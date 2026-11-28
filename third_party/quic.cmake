@@ -11,6 +11,8 @@
 # Defines msquic::msquic, a static library with OpenSSL inside it, whose
 # include directories hold both libraries' headers.
 
+include("${PROJECT_SOURCE_DIR}/cmake/windows_perl.cmake")
+
 set(RAWFRAME_MSQUIC_REVISION "a01333cf7c2659cce0ff03ef3f21e1ff15bb5b83")
 set(RAWFRAME_OPENSSL_REVISION "453eaaa9e6bb1304730abacfbb73d51868cb6ab9")
 
@@ -63,31 +65,8 @@ file(LOCK "${RAWFRAME_QUIC_PREFIX}.lock" GUARD PROCESS TIMEOUT 1200)
 if(NOT EXISTS "${RAWFRAME_QUIC_PREFIX}/complete")
     set(rawframe_quic_environment "")
     if(WIN32)
-        # OpenSSL's Configure needs a Windows Perl with its core modules: Git's
-        # perl lacks Locale::Maketext::Simple and fails deep in OpenSSL's log.
-        # Find one before the long build starts, and say so when there is none.
-        if(DEFINED ENV{RAWFRAME_PERL} AND NOT "$ENV{RAWFRAME_PERL}" STREQUAL "")
-            set(rawframe_perl_default "$ENV{RAWFRAME_PERL}")
-        else()
-            find_program(rawframe_perl_default NAMES perl PATHS "C:/Strawberry/perl/bin" NO_DEFAULT_PATH)
-            if(NOT rawframe_perl_default)
-                find_program(rawframe_perl_default NAMES perl)
-            endif()
-        endif()
-        set(RAWFRAME_PERL "${rawframe_perl_default}"
-            CACHE FILEPATH "The Perl OpenSSL's Configure runs with on Windows")
-        set(rawframe_perl_result 1)
-        if(RAWFRAME_PERL)
-            execute_process(COMMAND "${RAWFRAME_PERL}" -MLocale::Maketext::Simple -e 1
-                            RESULT_VARIABLE rawframe_perl_result OUTPUT_QUIET ERROR_QUIET)
-        endif()
-        if(NOT rawframe_perl_result EQUAL 0)
-            message(FATAL_ERROR
-                "OpenSSL's Configure needs a Windows Perl with Locale::Maketext::Simple (Strawberry Perl has it; "
-                "Git's perl does not). Found `${RAWFRAME_PERL}`. Set the environment variable RAWFRAME_PERL, or "
-                "-DRAWFRAME_PERL=, to its perl.exe, for example C:/Strawberry/perl/bin/perl.exe.")
-        endif()
-        set(rawframe_quic_environment "${CMAKE_COMMAND}" -E env "RAWFRAME_PERL=${RAWFRAME_PERL}")
+        rawframe_windows_perl(rawframe_perl)
+        set(rawframe_quic_environment "${CMAKE_COMMAND}" -E env "RAWFRAME_PERL=${rawframe_perl}")
     endif()
     message(STATUS "Building MsQuic and OpenSSL into ${RAWFRAME_QUIC_PREFIX}")
     execute_process(
