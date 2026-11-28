@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace rawframe::physics2d {
 
@@ -63,11 +64,14 @@ void Attachments::follow(world::World& world, std::uint64_t& refused) {
     }
     std::ranges::stable_sort(rows_, {}, &Row::depth);
     std::set<world::EntityHandle> refusedNow;
+    // Parents read through a const World: a read hands nothing out to be
+    // written, so what replication let sleep stays asleep.
+    const world::World& kReading = std::as_const(world);
     for (const Row& row : rows_) {
         const auto* const kParent = row.attach->parent.isNull()
                                         ? nullptr
-                                        : static_cast<const Pose2D*>(world.getErased(row.attach->parent, pose_));
-        if (row.depth > rows_.size() || kParent == nullptr || world.getErased(row.entity, body_) != nullptr) {
+                                        : static_cast<const Pose2D*>(kReading.getErased(row.attach->parent, pose_));
+        if (row.depth > rows_.size() || kParent == nullptr || kReading.getErased(row.entity, body_) != nullptr) {
             refusedNow.insert(row.entity);
             refused += refused_.contains(row.entity) ? 0U : 1U;
             continue;
