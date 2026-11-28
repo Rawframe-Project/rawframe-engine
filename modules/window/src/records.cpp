@@ -99,6 +99,8 @@ constexpr auto kRequests = std::to_array<std::pair<RequestKind, mwinRequestKind>
     {RequestKind::ClipboardWrite, mwin_requestClipboardWrite},
     {RequestKind::ClipboardRead, mwin_requestClipboardRead},
     {RequestKind::TextInputCaret, mwin_requestTextInputCaret},
+    {RequestKind::CursorShape, mwin_requestCursorShape},
+    {RequestKind::CursorImage, mwin_requestCursorImage},
 });
 
 Mode modeOf(mwinWindowMode mode) noexcept {

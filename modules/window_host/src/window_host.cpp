@@ -396,6 +396,7 @@ WindowHost::WindowHost(const host::HostRequest& request, WindowHostSettings sett
     lent_.push_back(composition::LentCapability{view::kWindowClosing.name, composition::provideAs(closing_)});
     lent_.push_back(composition::LentCapability{view::kWindowShowing.name, composition::provideAs(showing_)});
     lent_.push_back(composition::LentCapability{view::kWindowAsides.name, composition::provideAs(asides_)});
+    lent_.push_back(composition::LentCapability{view::kCursor.name, composition::provideAs(cursor_)});
     lent_.insert(lent_.end(), settings_.lent.begin(), settings_.lent.end());
     request_.lent = lent_;
     request_.suspended = &suspended_;
@@ -614,6 +615,7 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
             continue;
         }
         bridge_->take(*event);
+        takeCursor(windows, *event);
         if (clipboardRead(windows, *event)) {
             continue;
         }
@@ -801,6 +803,7 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
     // What the iterations asked the player's gamepads to feel.
     bridge_->feel(windows);
     followTextInput(windows);
+    followCursor(windows);
 #if RAWFRAME_THREADS
     const execution::MonotonicDuration kUntilDue = host_->due() - clock_.now();
     const auto kWait =

@@ -79,6 +79,36 @@ mwinCursorMode toMaul(CursorMode mode) noexcept {
     return mwin_cursorVisible;
 }
 
+mwinCursorShape toMaul(CursorShape shape) noexcept {
+    switch (shape) {
+    case CursorShape::Text:
+        return mwin_shapeText;
+    case CursorShape::Pointer:
+        return mwin_shapePointer;
+    case CursorShape::Crosshair:
+        return mwin_shapeCrosshair;
+    case CursorShape::Move:
+        return mwin_shapeMove;
+    case CursorShape::ResizeEastWest:
+        return mwin_shapeResizeEastWest;
+    case CursorShape::ResizeNorthSouth:
+        return mwin_shapeResizeNorthSouth;
+    case CursorShape::ResizeNortheastSouthwest:
+        return mwin_shapeResizeNortheastSouthwest;
+    case CursorShape::ResizeNorthwestSoutheast:
+        return mwin_shapeResizeNorthwestSoutheast;
+    case CursorShape::NotAllowed:
+        return mwin_shapeNotAllowed;
+    case CursorShape::Wait:
+        return mwin_shapeWait;
+    case CursorShape::Progress:
+        return mwin_shapeProgress;
+    case CursorShape::Default:
+        break;
+    }
+    return mwin_shapeDefault;
+}
+
 } // namespace
 
 mwinAppDef Platform::define(Platform& platform, const RunSettings& settings, mwinBackendKind backend) {
@@ -175,7 +205,19 @@ result::Status Windows::destroy(WindowId window) {
     if (status != mwin_success) {
         return failure(status, "a window was not destroyed");
     }
+    releaseCursor(window);
     return {};
+}
+
+void Windows::releaseCursor(WindowId window) noexcept {
+    auto& cursors = platform_->cursors;
+    for (auto at = cursors.begin(); at != cursors.end(); ++at) {
+        if (at->first == window) {
+            static_cast<void>(mwinDestroyCursor(platform_->context, at->second));
+            cursors.erase(at);
+            return;
+        }
+    }
 }
 
 result::Result<WindowState> Windows::state(WindowId window) const {
@@ -262,6 +304,49 @@ result::Result<RequestId> Windows::requestCursorMode(WindowId window, CursorMode
     mwinRequestId request{};
     const mwinResult kStatus = mwinWindow_RequestCursorMode(platform_->context, toMaul(window), toMaul(mode), &request);
     return requested(kStatus, request, "a cursor mode request");
+}
+
+result::Result<RequestId> Windows::requestCursorShape(WindowId window, CursorShape shape) {
+    mwinRequestId request{};
+    const mwinResult kStatus =
+        mwinWindow_RequestCursorShape(platform_->context, toMaul(window), toMaul(shape), &request);
+    if (kStatus == mwin_success) {
+        // The shape takes the image's place: the image is let go.
+        releaseCursor(window);
+    }
+    return requested(kStatus, request, "a cursor shape request");
+}
+
+result::Result<RequestId> Windows::requestCursorImage(WindowId window,
+                                                      std::span<const IconImage> images,
+                                                      std::uint32_t hotspotX,
+                                                      std::uint32_t hotspotY) {
+    std::vector<mwinIconImage> made;
+    for (const IconImage& kImage : images) {
+        made.push_back(mwinIconImage{.width = kImage.width,
+                                     .height = kImage.height,
+                                     .stride = static_cast<std::size_t>(kImage.width) * 4,
+                                     .pixels = kImage.pixels.data()});
+    }
+    mwinCursorDef def = mwinDefaultCursorDef();
+    def.images = made.data();
+    def.imageCount = static_cast<std::uint32_t>(made.size());
+    def.hotspotX = hotspotX;
+    def.hotspotY = hotspotY;
+    mwinCursorId cursor{};
+    if (const mwinResult kMade = mwinCreateCursor(platform_->context, &def, &cursor); kMade != mwin_success) {
+        return failure(kMade, "a cursor image");
+    }
+    mwinRequestId request{};
+    const mwinResult kStatus = mwinWindow_RequestCursorImage(platform_->context, toMaul(window), cursor, &request);
+    if (kStatus != mwin_success) {
+        static_cast<void>(mwinDestroyCursor(platform_->context, cursor));
+        return failure(kStatus, "a cursor image request");
+    }
+    // The window shows the new cursor; the one it kept is let go.
+    releaseCursor(window);
+    platform_->cursors.emplace_back(window, cursor);
+    return fromMaul(request);
 }
 
 result::Result<RequestId> Windows::requestTextInput(WindowId window, bool enabled) {

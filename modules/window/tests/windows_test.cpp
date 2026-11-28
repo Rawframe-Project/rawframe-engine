@@ -15,6 +15,7 @@
 #include "rawframe/window/windows.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -453,4 +454,47 @@ RAWFRAME_TEST(AWindowsDisplayFactsAreReadAsThePlatformTellsThem) {
         },
     }};
     RAWFRAME_EXPECT(testing::run(script, RunSettings{}).has_value());
+}
+
+RAWFRAME_TEST(ACursorTakesAShapeOrAnImageWithItsHotspot) {
+    std::optional<std::uint32_t> imageShown;
+    std::optional<std::uint32_t> shapeShown{7};
+    bool badHotspot = false;
+    bool tooLarge = false;
+    RequestId shape;
+    RequestId image;
+    Script script{{
+        [&](Windows& windows, Script& self) {
+            // A 2 by 2 cursor and the same at 4 by 4, its hotspot in the
+            // first image's pixels.
+            const std::vector<std::uint8_t> kSmall(std::size_t{2} * 2 * 4, 255);
+            const std::vector<std::uint8_t> kLarge(std::size_t{4} * 4 * 4, 255);
+            const std::array<IconImage, 2> kImages{IconImage{.width = 2, .height = 2, .pixels = kSmall},
+                                                   IconImage{.width = 4, .height = 4, .pixels = kLarge}};
+            image = *windows.requestCursorImage(self.window, kImages, 1, 1);
+            badHotspot = !windows.requestCursorImage(self.window, kImages, 2, 0).has_value();
+            const std::vector<std::uint8_t> kRow(std::size_t{129} * 4, 255);
+            const IconImage kWide{.width = 129, .height = 1, .pixels = kRow};
+            tooLarge = !windows.requestCursorImage(self.window, std::span{&kWide, 1}, 0, 0).has_value();
+        },
+        [&](Windows& windows, Script& self) {
+            imageShown = *testing::cursorImageOf(windows, self.window);
+            shape = *windows.requestCursorShape(self.window, CursorShape::Crosshair);
+        },
+        [&](Windows& windows, Script& self) {
+            shapeShown = *testing::cursorImageOf(windows, self.window);
+        },
+    }};
+    RAWFRAME_EXPECT(testing::run(script, RunSettings{}).has_value());
+    // The test platform's scale is 1: the first image.
+    RAWFRAME_EXPECT(imageShown.has_value() && *imageShown == 0);
+    RAWFRAME_EXPECT(!shapeShown.has_value());
+    RAWFRAME_EXPECT(badHotspot && tooLarge);
+    const auto done = [&](RequestId request, RequestKind kind) {
+        return std::ranges::any_of(script.events, [&](const Event& event) {
+            return event.kind == EventKind::RequestCompleted && event.completion.request == request &&
+                   event.completion.kind == kind && event.completion.outcome == Outcome::Done;
+        });
+    };
+    RAWFRAME_EXPECT(done(image, RequestKind::CursorImage) && done(shape, RequestKind::CursorShape));
 }

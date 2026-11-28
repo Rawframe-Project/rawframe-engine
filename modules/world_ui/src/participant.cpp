@@ -1,3 +1,4 @@
+#include "cursor.h"
 #include "keeper.h"
 #include "rawframe/assets/assets.h"
 #include "rawframe/composition/composition.h"
@@ -944,6 +945,7 @@ void registerParticipants(composition::ParticipantRegistrar& registrar) noexcept
         .budgetOwner = "ui",
         .hostPhases = composition::hostPhaseBit(composition::HostPhase::PresentationExtract),
     });
+    registerCursor(registrar);
 }
 
 } // namespace rawframe::world_ui

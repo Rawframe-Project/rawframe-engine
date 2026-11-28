@@ -16,6 +16,7 @@
 #include "rawframe/world/time.h"
 #include "rawframe/world/world.h"
 #include "rawframe/world_animation/animation.h"
+#include "rawframe/world_kest/cursor_doors.h"
 #include "rawframe/world_kest/drawings.h"
 #include "rawframe/world_kest/game.h"
 #include "rawframe/world_kest/starts.h"
@@ -91,6 +92,9 @@ public:
     /// volumes; none, as in a simulation, for nowhere. `volumes`
     /// outlives it.
     void setVolumesIn(PresentedVolumes* volumes) noexcept;
+    /// Where its present systems' `rawframe.cursor` asks write the
+    /// window's cursor; none for nowhere. `cursor` outlives it.
+    void setCursorIn(PresentedCursor* cursor) noexcept;
     /// Where its present systems' `rawframe.debug` shapes are drawn; none,
     /// as in a simulation, for nowhere. `drawings` outlives it, and each
     /// tick presented moves it on.

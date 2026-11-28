@@ -13,7 +13,10 @@ namespace rawframe::world_ui {
 /// game's layout, constrained to the game's aspect), and draws it, lent as
 /// `rawframe.ui.frames`. It logs `ui_summary` when the World stops. A
 /// game without node components, or a process without clients, leaves it
-/// idle.
+/// idle. And `rawframe.world_ui.cursor`, which carries what the first
+/// player's present systems ask of the mouse cursor (`rawframe.cursor`) to
+/// the window's cursor, where the host lends one, reading its image from
+/// the game's textures; it logs `cursor_summary` when the World stops.
 void registerParticipants(composition::ParticipantRegistrar& registrar) noexcept;
 
 inline constexpr std::uint8_t kScopes = composition::scopeBit(composition::LifetimeScope::World);

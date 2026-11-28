@@ -56,6 +56,12 @@ fn sample(into: [controls.Stick]) {
 
 Local players are slots; which slot each device plays is decided as it connects (`input.pairing`). `input.gamepads = false` leaves the machine's gamepads out. A game with split-screen `layout` lines gives each local player their own view.
 
+## The mouse cursor
+
+A client's present systems say what the cursor does over the window with `rawframe.cursor`: `cursor.mode` shows it, hides it, captures it for mouse look (locked in place and hidden, its motion read as the pointer's deltas) or keeps it inside the window; `cursor.shape` picks one of the system's shapes; `cursor.image` shows one of the game's textures, 8-bit RGBA and at most 128 texels a side, with its hotspot. Only the first local player's present systems move it, and in a simulation the calls do nothing. Untrusted code cannot call them.
+
+While the UI holds focus, or a field takes the keyboard, the cursor is shown free and plain whatever was asked, so it never stays captured over a menu; what the game asked comes back when focus goes. In a browser, capture is the page's pointer lock, which the browser grants only in answer to a press: one it refused is asked again at the player's next press.
+
 ## Rebinding
 
 A player's rebinding is an `input.overrides` document (`input.overrides`), a delta over the default bindings that never changes the action set; resetting a binding deletes its entry. Some controls are kept by the engine and cannot be bound. While the UI holds focus, the engine's navigation actions (arrow keys and the d-pad, Tab and the shoulders, Enter and the south button, Escape and the east) are the UI's, and no game action sees them.
