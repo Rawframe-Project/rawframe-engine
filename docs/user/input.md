@@ -58,7 +58,7 @@ Local players are slots; which slot each device plays is decided as it connects 
 
 ## The mouse cursor
 
-A client's present systems say what the cursor does over the window with `rawframe.cursor`: `cursor.mode` shows it, hides it, captures it for mouse look (locked in place and hidden, its motion read as the pointer's deltas) or keeps it inside the window; `cursor.shape` picks one of the system's shapes; `cursor.image` shows one of the game's textures, 8-bit RGBA and at most 128 texels a side, with its hotspot. Only the first local player's present systems move it, and in a simulation the calls do nothing. Untrusted code cannot call them.
+A client's present systems say what the cursor does over the window with `rawframe.cursor`: `cursor.mode` shows it, hides it, captures it for mouse look (locked in place and hidden, its motion read as the pointer's deltas) or keeps it inside the window; `cursor.shape` picks one of the system's shapes; `cursor.image` shows one of the game's textures, 8-bit RGBA and at most 128 texels a side, with its hotspot. A cursor's texture is imported with `"exact": true` ([assets.md](assets.md)): the cook compresses any other to BC7, which no window takes as a cursor, and the client then keeps the shape and logs why once. Only the first local player's present systems move it, and in a simulation the calls do nothing. Untrusted code cannot call them.
 
 While the UI holds focus, or a field takes the keyboard, the cursor is shown free and plain whatever was asked, so it never stays captured over a menu; what the game asked comes back when focus goes. In a browser, capture is the page's pointer lock, which the browser grants only in answer to a press: one it refused is asked again at the player's next press.
 

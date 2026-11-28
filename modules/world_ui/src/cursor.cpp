@@ -30,6 +30,8 @@ constexpr EventIdentity kCursorSummary{"world_ui", "cursor_summary"};
 constexpr std::uint64_t kCursorBudgetBytes = std::uint64_t{1} << 20U;
 /// The largest side a cursor's image has, as the window takes it.
 constexpr std::uint32_t kMostCursorSide = 128;
+/// The refused textures remembered, each told once while remembered.
+constexpr std::size_t kMostRefused = 16;
 constexpr std::string_view kMaybe[] = {world_kest::kPresentedCursor.name,
                                        view::kCursor.name,
                                        world_kest::kGameFiles.name,
@@ -87,15 +89,26 @@ public:
         seen_ = asked_->revision;
         waiting_ = false;
         view::Cursor& window = *window_;
-        window.mode = static_cast<view::CursorMode>(asked_->mode);
-        if (asked_->texture == 0) {
-            window.shape = static_cast<view::CursorShape>(asked_->shape);
-            window.images.clear();
-        } else {
-            image(window);
+        // The window is asked again only for what changes in it.
+        bool changed = false;
+        if (const auto kMode = static_cast<view::CursorMode>(asked_->mode); window.mode != kMode) {
+            window.mode = kMode;
+            changed = true;
         }
-        ++window.revision;
-        ++changes_;
+        if (asked_->texture == 0) {
+            const auto kShape = static_cast<view::CursorShape>(asked_->shape);
+            if (window.shape != kShape || !window.images.empty()) {
+                window.shape = kShape;
+                window.images.clear();
+                changed = true;
+            }
+        } else {
+            changed = image(window) || changed;
+        }
+        if (changed) {
+            ++window.revision;
+            ++changes_;
+        }
     }
 
     void stop() noexcept override {
@@ -112,25 +125,27 @@ public:
 
 private:
     /// Puts the asked texture into `window` as its image, or, while it is
-    /// being read, keeps what it shows and asks again next frame. A texture
-    /// that cannot be a cursor leaves the shape.
-    void image(view::Cursor& window) {
+    /// being read, keeps what it shows and looks again next frame. A
+    /// texture that cannot be a cursor leaves the shape. True when what
+    /// `window` shows changed.
+    bool image(view::Cursor& window) {
         const std::uint64_t kId = asked_->texture;
         if (const std::optional<result::Error> kNone = textures_.ask(kId)) {
             refused(kId, kNone->description());
-            window.images.clear();
-            return;
+            return shape(window);
         }
         const std::shared_ptr<const texture::Texture> kTexture = textures_.texture(kId, tick_);
         if (kTexture == nullptr) {
-            // Read on the CPU executor: asked again each frame until it is.
+            // Read on the CPU executor: looked at each frame until it is.
             waiting_ = !failed(kId);
-            return;
+            return false;
         }
         const texture::Level& kBase = kTexture->levels.front();
         if ((kTexture->format != texture::Format::Rgba8 && kTexture->format != texture::Format::Rgba8Srgb) ||
             kTexture->faces != 1 || kTexture->depth != 1) {
-            refused(kId, "a cursor is a texture of 8-bit RGBA texels");
+            refused(kId,
+                    "a cursor is a texture of 8-bit RGBA texels: import it with \"exact\": true, or the cook "
+                    "compresses it to BC7");
         } else if (kBase.width > kMostCursorSide || kBase.height > kMostCursorSide) {
             refused(kId, "a cursor is at most 128 texels a side");
         } else if (asked_->hotspotX >= kBase.width || asked_->hotspotY >= kBase.height) {
@@ -145,9 +160,17 @@ private:
             window.hotspotX = asked_->hotspotX;
             window.hotspotY = asked_->hotspotY;
             ++images_;
-            return;
+            return true;
         }
+        return shape(window);
+    }
+
+    /// Lets go of the image `window` shows, for its shape; true when it
+    /// showed one.
+    static bool shape(view::Cursor& window) {
+        const bool kShowed = !window.images.empty();
         window.images.clear();
+        return kShowed;
     }
 
     /// Whether reading `id` failed: it is never ready.
@@ -160,8 +183,15 @@ private:
         return false;
     }
 
+    /// Tells once that `id` cannot be a cursor, while it is remembered.
     void refused(std::uint64_t id, std::string_view why) {
+        if (failed(id)) {
+            return;
+        }
         ++imagesRefused_;
+        if (failed_.size() == kMostRefused) {
+            failed_.erase(failed_.begin());
+        }
         failed_.push_back(id);
         emitter_.log(
             diagnostics::Severity::Warning,
