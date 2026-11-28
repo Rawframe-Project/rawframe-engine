@@ -25,3 +25,11 @@ if(TARGET rawframe_network_quic)
         rawframe_policy rawframe::world_replication rawframe::network_loopback rawframe::network_quic rawframe::test)
     add_test(NAME scenario_replication_quic COMMAND rawframe_scenario_replication_quic_tests)
 endif()
+
+# The Perl a Windows configure builds OpenSSL with: refused, then heard
+# once set, in the same tree. The choice is plain CMake, so it is checked
+# on every system.
+add_test(NAME scenario_windows_perl
+         COMMAND "${CMAKE_COMMAND}" "-DRAWFRAME_SOURCE=${PROJECT_SOURCE_DIR}"
+                 "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/windows_perl"
+                 -P "${CMAKE_CURRENT_SOURCE_DIR}/windows_perl/windows_perl_test.cmake")
