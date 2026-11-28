@@ -71,8 +71,6 @@ constexpr std::uint64_t kAtlasId = ~std::uint64_t{0};
 constexpr std::uint64_t kFieldsId = ~std::uint64_t{1};
 /// And the color atlas.
 constexpr std::uint64_t kColorsId = ~std::uint64_t{2};
-/// The UI's share of a frame's uploads, for its images.
-constexpr std::uint64_t kImageUploadBytes = render::kUiImageUploadBytes;
 
 /// A texture's binding, its every level.
 mrhiBinding textureAt(std::uint32_t slot, mrhiResourceId resource) noexcept {
@@ -386,7 +384,8 @@ struct UiRenderer::State {
 
     /// Chooses the images this frame draws: each held, or none.
     void choose() {
-        held->begin(kImageUploadBytes);
+        // The UI's share of the frame's uploads, for its images.
+        held->begin(render::uiImageUploadBytes(*device));
         static_cast<void>(held->choose(0, clear));
         // The glyph atlas, a new texture whenever its coverage changed.
         atlasHeld = false;

@@ -59,6 +59,20 @@ public:
     device(void* physicalDevice, const void* createInfo, void* getInstanceProcAddr) = 0;
 };
 
+/// The bytes one frame may upload, and those its readbacks may hold, on
+/// the device: a 1080p picture read back fits, and a frame's
+/// textures upload within the first. Maul RHI keeps as many upload bytes
+/// again for each frame in flight.
+inline constexpr std::uint32_t kFrameUploadBytes = std::uint32_t{16} << 20U;
+/// The UI's share of a frame's uploads, for its images, at the default. One
+/// image past it never shows, so an editor's viewport asks for a streamed
+/// picture within it, and an editor asks its device for more
+/// (`DeviceSettings::frameTransferBytes`).
+inline constexpr std::uint32_t kUiImageUploadBytes = kFrameUploadBytes / 4;
+/// The most a device may be asked to upload a frame.
+inline constexpr std::uint32_t kMostFrameTransferBytes = std::uint32_t{256} << 20U;
+inline constexpr std::uint32_t kReadbackBytes = std::uint32_t{16} << 20U;
+
 struct DeviceSettings {
     /// Whether a rasterizer running on the CPU may serve: CI and tests,
     /// never a product's first choice.
@@ -82,6 +96,12 @@ struct DeviceSettings {
     /// version (`Device::pipelineCacheOutcome` says), never failing the
     /// device over it. At most `kMostPipelineCacheBytes`.
     std::span<const std::byte> pipelineCache;
+    /// The bytes one frame may upload, and read back, `kFrameUploadBytes`
+    /// to `kMostFrameTransferBytes`; Maul RHI keeps as many again for each
+    /// frame in flight. What is past the default goes to the UI's images
+    /// (`uiImageUploadBytes`): an editor showing a large picture each frame,
+    /// and the client streaming it, ask for more.
+    std::uint32_t frameTransferBytes = kFrameUploadBytes;
 };
 
 /// The largest pipeline cache a device is handed: a driver's cache of a
@@ -128,16 +148,6 @@ struct AdapterDescription {
     bool timestamps = false;
 };
 
-/// The bytes one frame may upload, and those its readbacks may hold, on
-/// the device: a 1080p picture read back fits, and a frame's
-/// textures upload within the first. Maul RHI keeps as many upload bytes
-/// again for each frame in flight.
-inline constexpr std::uint32_t kFrameUploadBytes = std::uint32_t{16} << 20U;
-/// The UI's share of them for its images. One image past it never shows,
-/// so an editor's viewport asks for a streamed picture within it.
-inline constexpr std::uint32_t kUiImageUploadBytes = kFrameUploadBytes / 4;
-inline constexpr std::uint32_t kReadbackBytes = std::uint32_t{16} << 20U;
-
 /// The present policies. Each falls back along its chain to what
 /// the surface offers: adaptive and low-latency vsync to vsync, immediate
 /// to low-latency vsync, then vsync, which every surface offers.
@@ -172,6 +182,12 @@ struct PreparedSurface {
 [[nodiscard]] constexpr std::uint64_t requestKey(std::uint32_t index1, std::uint32_t generation) noexcept {
     return (std::uint64_t{index1} << 32U) | generation;
 }
+
+class Device;
+
+/// The UI's share of `device`'s frame uploads for its images:
+/// `kUiImageUploadBytes`, and all the device was given past the default.
+[[nodiscard]] std::uint64_t uiImageUploadBytes(const Device& device) noexcept;
 
 class Device {
 public:
@@ -231,6 +247,12 @@ public:
     /// Whether the device was lost: the terminal failure of
     /// presentation in generation 1.
     [[nodiscard]] bool lost() const noexcept;
+
+    /// The bytes one frame may upload, as its settings asked.
+    [[nodiscard]] std::uint32_t frameTransferBytes() const noexcept;
+    /// The bytes one frame may read back: as many, at least
+    /// `kReadbackBytes`.
+    [[nodiscard]] std::uint32_t readbackBytes() const noexcept;
 
     /// The driver's pipeline cache as it is now, in Maul RHI's checked
     /// envelope, for a later device's `DeviceSettings::pipelineCache`; an

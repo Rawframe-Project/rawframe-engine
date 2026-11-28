@@ -17,28 +17,35 @@ namespace rawframe::studio {
 namespace {
 
 /// The picture a game streams into a viewport of `at`: its size, made
-/// smaller where its pixels would pass the UI's share of a frame's uploads
-/// and so never show; drawn stretched over the viewport.
+/// smaller where its pixels would pass `most`, the UI's share of a frame's
+/// uploads, and so never show; drawn stretched over the viewport.
 /// A rectangle of the layout in the window's device pixels: the
 /// viewport's picture is drawn at those, as sharp as the screen.
 ui::Rect devicePixels(ui::Rect at, float scale) {
     return ui::Rect{.x = at.x * scale, .y = at.y * scale, .width = at.width * scale, .height = at.height * scale};
 }
 
-std::array<std::uint32_t, 2> streamedSize(const ui::Rect& at) {
+std::array<std::uint32_t, 2> streamedSize(const ui::Rect& at, std::uint64_t most) {
     const double kWidth = at.width >= 64 ? std::floor(at.width) : 640.0;
     const double kHeight = at.height >= 64 ? std::floor(at.height) : 360.0;
     // Each row padded as a device copies it, 256 bytes.
     const auto kBytes = [](double width, double height) {
         return std::ceil(width * 4 / 256) * 256 * height;
     };
-    const double kMost = render::kUiImageUploadBytes;
+    const auto kMost = static_cast<double>(most);
     double scale = kBytes(kWidth, kHeight) > kMost ? std::sqrt(kMost / kBytes(kWidth, kHeight)) : 1.0;
     while (scale > 0.1 && kBytes(std::floor(kWidth * scale), std::floor(kHeight * scale)) > kMost) {
         scale -= 0.01;
     }
     return {static_cast<std::uint32_t>(std::max(64.0, std::floor(kWidth * scale))),
             static_cast<std::uint32_t>(std::max(64.0, std::floor(kHeight * scale)))};
+}
+
+/// The UI's share of the device's frame uploads, which a streamed
+/// viewport picture is sized within.
+std::uint64_t uiImageBudget(render::DeviceHolder* holder) noexcept {
+    const render::Device* kDevice = holder != nullptr ? holder->ready() : nullptr;
+    return kDevice != nullptr ? render::uiImageUploadBytes(*kDevice) : render::kUiImageUploadBytes;
 }
 
 /// Whether a game's description makes it a 2D one: its physics the 2D
@@ -161,16 +168,18 @@ void ShellParticipant::startPlaying(bool edited) {
     play_->viewport.reset();
     play_->device = device_;
     if (inViewport_.inViewport && !device_.has_value()) {
-        play_->viewport = streamedSize(
-            devicePixels(tree_->contains(viewport_) ? tree_->placedRectOf(viewport_) : ui::Rect{}, scale_));
+        play_->viewport =
+            streamedSize(devicePixels(tree_->contains(viewport_) ? tree_->placedRectOf(viewport_) : ui::Rect{}, scale_),
+                         uiImageBudget(deviceHolder_));
     }
     // With the players chosen, each a client; edited, one, in the
     // viewport.
     play_->players = edited ? 1 : players_;
     play_->edited = edited;
     if (edited && !play_->viewport.has_value()) {
-        play_->viewport = streamedSize(
-            devicePixels(tree_->contains(viewport_) ? tree_->placedRectOf(viewport_) : ui::Rect{}, scale_));
+        play_->viewport =
+            streamedSize(devicePixels(tree_->contains(viewport_) ? tree_->placedRectOf(viewport_) : ui::Rect{}, scale_),
+                         uiImageBudget(deviceHolder_));
     }
     auto started = Play::start(*play_);
     if (!started.has_value()) {

@@ -694,6 +694,7 @@ struct CanvasRenderer::State {
         statistics.uploadBytes = kHeld.uploadBytes;
         statistics.uploadsDeferred = kHeld.uploadsDeferred;
         statistics.texturesReplaced = kHeld.texturesReplaced;
+        statistics.texturesRewritten = kHeld.texturesRewritten;
         if (!submitted) {
             return;
         }

@@ -81,6 +81,18 @@ public:
                                                       .error()};
         }
         settings_ = DeviceSettings{.allowSoftware = *kWanted == "any"};
+        // An editor showing a large picture each frame asks for more.
+        RAWFRAME_TRY_ASSIGN(
+            const std::uint64_t kUploadMib,
+            context.configuration().unsignedInteger("render.frame_transfer_mib", kFrameUploadBytes >> 20U));
+        if (kUploadMib < (kFrameUploadBytes >> 20U) || kUploadMib > (kMostFrameTransferBytes >> 20U)) {
+            return std::unexpected<result::Error>{result::fail(result::ErrorClass::InvalidArgument,
+                                                               composition::kCompositionDomain,
+                                                               code(composition::CompositionError::BadConfiguration),
+                                                               "render.frame_transfer_mib is 16 to 256")
+                                                      .error()};
+        }
+        settings_->frameTransferBytes = static_cast<std::uint32_t>(kUploadMib << 20U);
         RAWFRAME_TRY_ASSIGN(says_, context.configuration().truth("render.unavailable_says", false));
         // A headset's runtime makes the device where one answered.
         if (context.has(kHeadset.name)) {

@@ -170,12 +170,14 @@ RAWFRAME_TEST(TheCanvasDrawsItsFrameInOrder) {
     RAWFRAME_EXPECT(renderer.statistics().draws == 2 && renderer.statistics().drawsLeftOut == 1 &&
                     renderer.statistics().texturesUploaded == 3);
 
-    // The same textures again are not uploaded again; a reload's new one is.
+    // The same textures again are not uploaded again; a reload's new one
+    // is, written into the texture held, which it shows.
     static_cast<void>(kDraw());
     RAWFRAME_EXPECT(renderer.statistics().texturesUploaded == 3 && renderer.statistics().texturesReplaced == 0);
     quarters = image(2, {0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255});
     const std::vector<std::byte> kReloaded = kDraw();
-    RAWFRAME_EXPECT(renderer.statistics().texturesUploaded == 4 && renderer.statistics().texturesReplaced == 1);
+    RAWFRAME_EXPECT(renderer.statistics().texturesUploaded == 4 && renderer.statistics().texturesReplaced == 0 &&
+                    renderer.statistics().texturesRewritten == 1);
     RAWFRAME_EXPECT(near(kReloaded, 4, 4, {0, 255, 0, 255}));
 }
 

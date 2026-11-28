@@ -256,6 +256,7 @@ result::Status Play::launch() {
                          "render.height",
                          "render.stream",
                          "render.frame_rate",
+                         "render.frame_transfer_mib",
                          "preview.flight",
                          "preview.edited"});
         const std::string kWidth = std::to_string((*settings_.viewport)[0]);
@@ -266,10 +267,14 @@ result::Status Play::launch() {
                      // Edited, its camera flown as an editor's.
                      // and its picture still while time alone moves it.
                      (settings_.edited ? "preview.flight = true\npreview.edited = true\n" : "") +
-                     // At most sixty pictures a second, a display's: each one
-                     // is read back and written whole to the stream, which a
-                     // device that keeps up did at its host's 120.
-                     "render.frame_rate = 60\n";
+                     // As many pictures as the device draws, at most the
+                     // host's 120 a second: each is read back and streamed,
+                     // and a limit of 60 beat against the host's iterations
+                     // and made 35 to 48 on a desktop GPU.
+                     "render.frame_rate = 0\n" +
+                     // Read back at the viewport's own pixels, as Studio uploads
+                     // them.
+                     "render.frame_transfer_mib = 48\n";
     }
     RAWFRAME_TRY(written(kAt / "client.conf",
                          settingsOf(kWithContent(given),
