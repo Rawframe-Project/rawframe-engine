@@ -12,6 +12,7 @@
 #include "rawframe/test/test.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -22,6 +23,8 @@
 #include <memory>
 #include <optional>
 #include <string_view>
+#include <utility>
+#include <vector>
 #include <vulkan/vulkan_core.h>
 
 using namespace rawframe;
@@ -43,8 +46,8 @@ bool vulkanRequired() {
 }
 
 /// A device opened, or none where no adapter answers and none is required.
-std::unique_ptr<render::Device> opened() {
-    auto device = render::Device::request({.allowSoftware = true});
+std::unique_ptr<render::Device> opened(const render::DeviceSettings& settings = {.allowSoftware = true}) {
+    auto device = render::Device::request(settings);
     RAWFRAME_EXPECT(device.has_value());
     if (!device.has_value()) {
         return nullptr;
@@ -223,6 +226,38 @@ RAWFRAME_TEST(ADeviceClearsATargetAndReadsItBack) {
                   image[at + 2] == 255 && image[at + 3] == 255;
     }
     RAWFRAME_EXPECT(cleared);
+}
+
+// A device's pipeline cache, handed to the next device, is taken; one
+// damaged is refused and the device opens all the same; none is owed
+// before the device is ready.
+RAWFRAME_TEST(ADriversPipelineCacheIsKeptForTheNextDevice) {
+    auto asked = render::Device::request({.allowSoftware = true});
+    RAWFRAME_EXPECT(asked.has_value() && !(*asked)->pipelineCache().has_value() &&
+                    (*asked)->pipelineCacheOutcome() == render::PipelineCacheOutcome::None);
+    std::vector<std::byte> cache;
+    {
+        auto first = opened();
+        if (first == nullptr) {
+            return;
+        }
+        RAWFRAME_EXPECT(first->pipelineCacheOutcome() == render::PipelineCacheOutcome::None);
+        auto kept = first->pipelineCache();
+        RAWFRAME_EXPECT(kept.has_value());
+        if (!kept.has_value()) {
+            return;
+        }
+        cache = std::move(*kept);
+    }
+    // Maul RHI's envelope, then the driver's own.
+    RAWFRAME_EXPECT(cache.size() > 64);
+    auto second = opened({.allowSoftware = true, .pipelineCache = cache});
+    RAWFRAME_EXPECT(second != nullptr && second->pipelineCacheOutcome() == render::PipelineCacheOutcome::Taken);
+    second.reset();
+    cache.back() ^= std::byte{1};
+    auto damaged = opened({.allowSoftware = true, .pipelineCache = cache});
+    RAWFRAME_EXPECT(damaged != nullptr && damaged->pipelineCacheOutcome() == render::PipelineCacheOutcome::Damaged);
+    RAWFRAME_EXPECT(render::nameOf(render::PipelineCacheOutcome::OtherDriver) == "other_driver");
 }
 
 RAWFRAME_TEST(NoHardwareAdapterIsNotASoftwareOne) {

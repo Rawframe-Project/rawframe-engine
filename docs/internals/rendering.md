@@ -15,7 +15,7 @@ How a client draws its mirrored World. The modules are `render` (the one device 
 
 ## The device
 
-`render` owns the process's one device: Maul RHI's instance, the adapter chosen and the device opened on it, lent to the canvas and scene renderers. Nothing else holds a device. Opening is a request answered later, as Maul RHI answers every request, so a client starts and plays before its device is ready. Vulkan draws on Linux and Android, Direct3D 12 on Windows, Metal on Apple's platforms, and WebGPU in the browser. In a headset the device is made by the XR runtime. With no GPU the tests draw on lavapipe, Mesa's CPU rasterizer, and read pixels back.
+`render` owns the process's one device: Maul RHI's instance, the adapter chosen and the device opened on it, lent to the canvas and scene renderers. Nothing else holds a device. Opening is a request answered later, as Maul RHI answers every request, so a client starts and plays before its device is ready. Vulkan draws on Linux and Android, Direct3D 12 on Windows, Metal on Apple's platforms, and WebGPU in the browser. In a headset the device is made by the XR runtime. With no GPU the tests draw on lavapipe, Mesa's CPU rasterizer, and read pixels back. Where `render.pipeline_cache` names a file, the device is made from the driver's pipeline cache an earlier run wrote there, in Maul RHI's envelope, which Maul RHI checks as hostile input and uses only from the same ABI version, driver and adapter; the client writes the cache anew, whole or not at all, as it ends, and its `device_ready` record says what became of the old one (`pipelineCache`).
 
 ## Frames and stages
 

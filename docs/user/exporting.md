@@ -60,6 +60,7 @@ A native client reads its settings from `client.conf` beside it, and a phone's f
 | `scene.width`, `scene.height` | The picture's size until a window gives one, 1 to 65,536 pixels (1,280 by 720). |
 | `scene.debug_channels` | Which channels of what the game's present systems draw with `rawframe.debug` are shown, bit n for channel n (all 32). Development builds only. |
 | `scene.client` | In a process holding several clients, the one whose World is drawn; a game showing several local players by its layout names none. |
+| `render.pipeline_cache` | A file where the graphics driver's compiled pipelines are kept from one run to the next, so the next builds them sooner; read as the device opens and written as the client ends. One damaged, past 64 MiB, or from another driver, graphics card or engine version is not used and is written anew. An exported native game keeps `pipelines.cache` beside the client. |
 
 ## Updates
 

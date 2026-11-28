@@ -1,4 +1,6 @@
 #include "frames.h"
+#include "rawframe/base/files.h"
+#include "rawframe/base/platform.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/composition/configuration.h"
 #include "rawframe/render/device.h"
@@ -6,10 +8,18 @@
 #include "rawframe/render/registrar.h"
 #include "rawframe/window/windows.h"
 
+#include <cstddef>
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <system_error>
+#include <vector>
+
+#if RAWFRAME_FILE_SYSTEM
+#include <filesystem>
+#endif
 
 namespace rawframe::render {
 
@@ -25,6 +35,8 @@ constexpr diagnostics::EventIdentity kSurfaceSummary{"render", "surface_summary"
 constexpr diagnostics::EventIdentity kUnasked{"render", "device_unasked"};
 constexpr diagnostics::EventIdentity kOutputRecord{"render", "output_record"};
 constexpr diagnostics::EventIdentity kOutputSubstituted{"render", "output_substituted"};
+constexpr diagnostics::EventIdentity kCacheKept{"render", "pipeline_cache_kept"};
+constexpr diagnostics::EventIdentity kCacheNotKept{"render", "pipeline_cache_not_kept"};
 
 /// The modes a record says its surface offers, apart by spaces.
 std::string offeredText(const OutputRecord& record) {
@@ -111,6 +123,7 @@ public:
         if (context.has(window::kSurfaces.name)) {
             RAWFRAME_TRY_ASSIGN(windows_, context.capability(window::kSurfaces));
         }
+        readCache(context.configuration());
         return {};
     }
 
@@ -126,6 +139,7 @@ public:
             unasked();
             return;
         }
+        keepCache();
         // Surfaces before their windows, which the host ends after the
         // Host; the device itself when this goes.
         for (const auto& [window, surface] : surfaces_) {
@@ -272,6 +286,9 @@ private:
             }
             requested_ = true;
             auto device = Device::request(*settings_);
+            // The device copied the cache it was handed.
+            cache_ = {};
+            settings_->pipelineCache = {};
             if (!device.has_value()) {
                 unavailable(device.error());
                 return;
@@ -299,7 +316,11 @@ private:
                          kReady,
                          "the device is ready",
                          {diagnostics::field("adapter", device_->adapter()->name),
-                          diagnostics::field("software", device_->adapter()->software)});
+                          diagnostics::field("software", device_->adapter()->software),
+                          diagnostics::field(
+                              "pipelineCache",
+                              nameOf(cacheTooLarge_ ? PipelineCacheOutcome::Damaged : device_->pipelineCacheOutcome())),
+                          diagnostics::field("pipelineCacheBytes", cacheRead_)});
         }
         if (!lostSeen_ && device_->lost()) {
             lostSeen_ = true;
@@ -391,7 +412,68 @@ private:
         }
     }
 
+    /// The driver's pipeline cache kept between runs, at
+    /// `render.pipeline_cache`: read as the device is asked for, written
+    /// whole as it ends. A file that cannot be read starts an empty cache;
+    /// Maul RHI refuses one damaged or from another driver.
+    void readCache(const composition::Configuration& configuration) {
+#if RAWFRAME_FILE_SYSTEM
+        cachePath_ = configuration.path("render.pipeline_cache");
+        if (!cachePath_.has_value() || !settings_.has_value()) {
+            return;
+        }
+        std::error_code error;
+        const std::uintmax_t kSize = std::filesystem::file_size(*cachePath_, error);
+        // One past the bound is left unread and said to be damaged.
+        if (error || kSize > kMostPipelineCacheBytes) {
+            cacheTooLarge_ = !error;
+            return;
+        }
+        if (auto read = base::readWholeFile(*cachePath_)) {
+            const auto kBytes = std::as_bytes(std::span{read->data(), read->size()});
+            cache_.assign(kBytes.begin(), kBytes.end());
+            cacheRead_ = cache_.size();
+            settings_->pipelineCache = cache_;
+        }
+#else
+        static_cast<void>(configuration);
+#endif
+    }
+
+    /// The driver's cache as it ends, put in place whole, or the old one
+    /// left; either is said.
+    void keepCache() noexcept {
+#if RAWFRAME_FILE_SYSTEM
+        if (!cachePath_.has_value() || !opened_ || lostSeen_) {
+            return;
+        }
+        auto cache = device_->pipelineCache();
+        if (!cache.has_value()) {
+            emitter_.log(diagnostics::Severity::Warning,
+                         kCacheNotKept,
+                         "the driver's pipeline cache could not be kept",
+                         {diagnostics::field("reason", std::string{cache.error().description()})});
+            return;
+        }
+        if (!base::replaceFile(*cachePath_, *cache)) {
+            emitter_.log(diagnostics::Severity::Warning,
+                         kCacheNotKept,
+                         "the driver's pipeline cache could not be kept",
+                         {diagnostics::field("reason", std::string{"it could not be written"})});
+            return;
+        }
+        emitter_.log(diagnostics::Severity::Info,
+                     kCacheKept,
+                     "the driver's pipeline cache was kept for the next run",
+                     {diagnostics::field("bytes", cache->size())});
+#endif
+    }
+
     std::optional<DeviceSettings> settings_;
+    std::optional<std::string> cachePath_;
+    std::vector<std::byte> cache_;
+    std::size_t cacheRead_ = 0;
+    bool cacheTooLarge_ = false;
     bool says_ = false;
     bool said_ = false;
     std::optional<std::string> failure_;

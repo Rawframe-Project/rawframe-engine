@@ -10,6 +10,7 @@
 #include <maul-rhi/device.h>
 #include <maul-rhi/frame.h>
 #include <maul-rhi/instance.h>
+#include <maul-rhi/pipeline.h>
 #include <maul-rhi/resources.h>
 #include <maul-rhi/surface.h>
 #include <maul-rhi/vulkan.h>
@@ -287,6 +288,9 @@ constexpr std::array<OutputMode, 1> kDrawn = {OutputMode::SdrSrgb};
 
 struct Device::State {
     DeviceSettings settings;
+    /// The pipeline cache the settings handed, kept until the device is
+    /// made from it.
+    std::vector<std::byte> pipelineCache;
     mrhiInstance* instance = nullptr;
     mrhiDevice* device = nullptr;
     Phase phase = Phase::Asking;
@@ -300,6 +304,8 @@ struct Device::State {
     /// device's own notification bound, since each asker takes its own.
     std::map<std::uint64_t, mrhiResult> answers;
     bool lost = false;
+    /// The settings handed a cache past `kMostPipelineCacheBytes`.
+    bool cacheTooLarge = false;
     /// What a runtime made, when `settings.vulkan` makes it; ended last.
     std::unique_ptr<Adopted> adopted;
     /// Images adopted as textures, by key, with their sizes.
@@ -435,6 +441,10 @@ struct Device::State {
         constexpr std::string_view kLabel = "rawframe.render";
         def.label = kLabel.data();
         def.labelLength = kLabel.size();
+        if (!pipelineCache.empty()) {
+            def.pipelineCache = pipelineCache.data();
+            def.pipelineCacheBytes = pipelineCache.size();
+        }
         // A runtime makes the device from the one Maul RHI would make,
         // which Maul RHI then adopts.
         mrhiDeviceVulkanAdopt adopt{};
@@ -472,6 +482,14 @@ Device::~Device() = default;
 result::Result<std::unique_ptr<Device>> Device::request(const DeviceSettings& settings) {
     auto state = std::make_unique<State>();
     state->settings = settings;
+    // One past the bound is handed on as a damaged cache, so the outcome
+    // says so, without being read.
+    if (settings.pipelineCache.size() <= kMostPipelineCacheBytes) {
+        state->pipelineCache.assign(settings.pipelineCache.begin(), settings.pipelineCache.end());
+    } else {
+        state->cacheTooLarge = true;
+    }
+    state->settings.pipelineCache = {};
     if (settings.vulkan != nullptr) {
         RAWFRAME_TRY(state->adoptInstance());
         return std::unique_ptr<Device>{new Device{std::move(state)}};
@@ -511,6 +529,8 @@ result::Result<bool> Device::open() {
                 RAWFRAME_TRY(state.fail(failed("the device did not open", record.outcome).error()));
             }
             state.phase = Phase::Ready;
+            // Read once made; not held past it.
+            state.pipelineCache = {};
         }
     }
     return state.phase == Phase::Ready;
@@ -629,6 +649,52 @@ std::optional<result::Status> Device::answer(std::uint64_t request) {
 
 bool Device::lost() const noexcept {
     return state_->lost;
+}
+
+std::string_view nameOf(PipelineCacheOutcome outcome) noexcept {
+    constexpr std::array<std::string_view, 5> kNames{"none", "taken", "other_version", "other_driver", "damaged"};
+    return kNames.at(static_cast<std::size_t>(outcome));
+}
+
+result::Result<std::vector<std::byte>> Device::pipelineCache() const {
+    if (state_->phase != Phase::Ready) {
+        return refuse(result::ErrorClass::Unavailable, RenderError::Device, "the device is not ready");
+    }
+    std::size_t size = 0;
+    if (const mrhiResult kSized = mrhiDevice_GetPipelineCache(state_->device, nullptr, 0, &size);
+        kSized != mrhi_success) {
+        return failed("the pipeline cache could not be sized", kSized);
+    }
+    if (size > kMostPipelineCacheBytes) {
+        return refuse(result::ErrorClass::ResourceExhausted, RenderError::Device, "the pipeline cache is too large");
+    }
+    std::vector<std::byte> bytes(size);
+    if (const mrhiResult kWritten = mrhiDevice_GetPipelineCache(state_->device, bytes.data(), bytes.size(), &size);
+        kWritten != mrhi_success) {
+        return failed("the pipeline cache could not be written", kWritten);
+    }
+    return bytes;
+}
+
+PipelineCacheOutcome Device::pipelineCacheOutcome() const noexcept {
+    if (state_->phase != Phase::Ready) {
+        return PipelineCacheOutcome::None;
+    }
+    if (state_->cacheTooLarge) {
+        return PipelineCacheOutcome::Damaged;
+    }
+    switch (mrhiDevice_GetPipelineCacheOutcome(state_->device)) {
+    case mrhi_success:
+        return PipelineCacheOutcome::Taken;
+    case mrhi_errorVersion:
+        return PipelineCacheOutcome::OtherVersion;
+    case mrhi_errorStale:
+        return PipelineCacheOutcome::OtherDriver;
+    case mrhi_errorFormat:
+        return PipelineCacheOutcome::Damaged;
+    default:
+        return PipelineCacheOutcome::None;
+    }
 }
 
 } // namespace rawframe::render

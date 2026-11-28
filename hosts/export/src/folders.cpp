@@ -182,8 +182,9 @@ bool writeNative(const Exported& exported, const std::array<fs::path, 4>& progra
         "scene.render_scale_least_percent = 50\n"
         "# No picture read back: that is for tests.\n"
         "render.read_every = 0\n"
-        "# The player's settings kept beside it between runs.\n"
-        "ui.kept = settings.json\nwindow.title = " +
+        "# The player's settings kept beside it between runs, and the graphics\n"
+        "# driver's compiled pipelines, so a later run builds them sooner.\n"
+        "ui.kept = settings.json\nrender.pipeline_cache = pipelines.cache\nwindow.title = " +
         exported.title + "\n" + kContent +
         "kest.plan_only = true\nnetwork.quic.pin_file = fingerprint\n"
         "bots.endpoint = 127.0.0.1:" +

@@ -18,11 +18,14 @@
 #include "rawframe/window/handles.h"
 #include "rawframe/window/surfaces.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
+#include <vector>
 
 // Maul RHI's own; only the rendering cluster (render, render_canvas,
 // render_scene) includes its headers and so can use one.
@@ -72,7 +75,35 @@ struct DeviceSettings {
     /// Who makes the Vulkan objects, when an OpenXR runtime does; the
     /// device layer makes its own when none. Outlives the device.
     VulkanMaker* vulkan = nullptr;
+    /// A pipeline cache an earlier device wrote (`Device::pipelineCache`),
+    /// so the driver builds the pipelines it already built from what it
+    /// kept; copied by `request`. Maul RHI checks it as hostile input and
+    /// uses it only when it came from the same driver, adapter and ABI
+    /// version (`Device::pipelineCacheOutcome` says), never failing the
+    /// device over it. At most `kMostPipelineCacheBytes`.
+    std::span<const std::byte> pipelineCache;
 };
+
+/// The largest pipeline cache a device is handed: a driver's cache of a
+/// game's few hundred pipelines takes some megabytes.
+inline constexpr std::size_t kMostPipelineCacheBytes = std::size_t{64} << 20U;
+
+/// What became of the pipeline cache a device was handed.
+enum class PipelineCacheOutcome : std::uint8_t {
+    /// It was handed none.
+    None,
+    /// The driver took it.
+    Taken,
+    /// Written by another version of Maul RHI or its envelope.
+    OtherVersion,
+    /// Written by another driver or adapter, or the driver declined it.
+    OtherDriver,
+    /// Damaged, or past `kMostPipelineCacheBytes`.
+    Damaged,
+};
+
+/// Its name in records: none, taken, other_version, other_driver, damaged.
+[[nodiscard]] std::string_view nameOf(PipelineCacheOutcome outcome) noexcept;
 
 /// The device's Vulkan objects, borrowed for its life: what an OpenXR
 /// session is bound to (`XrGraphicsBindingVulkan2KHR`).
@@ -200,6 +231,15 @@ public:
     /// Whether the device was lost: the terminal failure of
     /// presentation in generation 1.
     [[nodiscard]] bool lost() const noexcept;
+
+    /// The driver's pipeline cache as it is now, in Maul RHI's checked
+    /// envelope, for a later device's `DeviceSettings::pipelineCache`; an
+    /// error before the device is ready, or when the driver cannot write
+    /// it or it is past `kMostPipelineCacheBytes`.
+    [[nodiscard]] result::Result<std::vector<std::byte>> pipelineCache() const;
+    /// What became of the cache the settings handed, once ready; `None`
+    /// before.
+    [[nodiscard]] PipelineCacheOutcome pipelineCacheOutcome() const noexcept;
 
     /// Makes a surface from a window's handle bundle, the seam's one
     /// crossing for its generation; the key names it from then on. One
