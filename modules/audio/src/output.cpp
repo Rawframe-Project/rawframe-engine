@@ -159,9 +159,11 @@ struct Output::State {
     std::string chosen;
     /// The device the stream was made on: the null id follows the default.
     maudDeviceId openedOn{};
-    /// A chosen device that refused a stream (held by another program, or
-    /// its format refused): passed over for the default until it is
-    /// plugged again, as a new id, or chosen again.
+    /// A chosen device that refused to make a stream (held by another
+    /// program, or its format refused) while the default made one: passed
+    /// over for the default until the devices or the default change, or it
+    /// is chosen again. A stream the platform suspends on it (the audio
+    /// service restarting) is no refusal: the library resumes it.
     maudDeviceId refused{};
     Shared shared;
     /// The context is used by one thread at a time: the owner's, and the
@@ -254,9 +256,13 @@ struct Output::State {
         }
         bool made = make(device);
         if (!made && device.index1 != 0) {
-            refused = device;
-            device = maudDeviceId{};
-            made = make(device);
+            // The device is blamed only when the default does better: with
+            // neither, the platform has no sound to give.
+            made = make(maudDeviceId{});
+            if (made) {
+                refused = device;
+                device = maudDeviceId{};
+            }
         }
         if (!made) {
             return false;
@@ -279,14 +285,8 @@ struct Output::State {
             stays = maudStream_GetStatus(context, stream, &status) == maud_success &&
                     status.suspension != maud_suspendDeviceLost &&
                     maudStream_GetFormat(context, stream, &format) == maud_success && format.sampleRate == rate;
-            // A chosen device the platform failed to open the stream on
-            // (held, or restarting) refuses it: the default plays meanwhile.
-            if (stays && kWanted.index1 != 0 && status.suspension == maud_suspendPlatform) {
-                refused = kWanted;
-                stays = false;
-            }
         }
-        return !stays && reopen(same(kWanted, refused) ? maudDeviceId{} : kWanted);
+        return !stays && reopen(kWanted);
     }
 };
 
@@ -341,9 +341,11 @@ result::Result<std::unique_ptr<Output>> Output::open(const OutputSettings& setti
     maudResult made = maudCreateStream(state->context, &streamDef, &state->stream);
     if (made != maud_success && kOn.index1 != 0 && fallback.index1 != 0) {
         // A chosen device that refuses is passed over for the default.
-        state->refused = kOn;
         streamDef.device = maudDeviceId{};
         made = maudCreateStream(state->context, &streamDef, &state->stream);
+        if (made == maud_success) {
+            state->refused = kOn;
+        }
     }
     if (made != maud_success) {
         return std::unexpected<result::Error>{noDevice("no output device could be opened", made)
@@ -492,7 +494,12 @@ bool Output::follow() {
         case maud_notifyDeviceAdded:
         case maud_notifyDeviceRemoved:
         case maud_notifyDefaultChanged:
-            look = look || notification.direction == maud_directionOutput;
+            if (notification.direction == maud_directionOutput) {
+                // The devices changed: a chosen device that refused is
+                // tried again, as one another program let go may be free.
+                state_->refused = maudDeviceId{};
+                look = true;
+            }
             break;
         case maud_notifyStreamMoved:
             // The library moved a stream that follows the default.

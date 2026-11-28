@@ -111,7 +111,9 @@ public:
     /// empty key; a key no device has yet plays on the default until that
     /// device comes. A device that refuses a stream (held by another
     /// program, or its format refused) is passed over for the default until
-    /// it is plugged again or chosen again. Refuses a key longer than
+    /// the devices or the default change, or it is chosen again; a stream
+    /// the platform suspends a while on it (its audio service restarting)
+    /// stays, and resumes there. Refuses a key longer than
     /// kMaxDeviceKeyBytes.
     [[nodiscard]] result::Status choose(std::string_view key);
     /// The chosen key, empty when the output follows the default.
