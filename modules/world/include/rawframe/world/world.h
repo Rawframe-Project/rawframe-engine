@@ -74,10 +74,17 @@ public:
     }
 
     /// The component, or null if the handle is stale or the entity lacks it. A
-    /// tag has no value; use `has`.
+    /// tag has no value; use `has`. Through a mutable World the value is
+    /// handed out to be written, which wakes what replication let sleep;
+    /// a reader reads through a const World.
     template <schema::Component T> [[nodiscard]] T* get(EntityHandle entity, schema::ComponentKey<T> key) noexcept {
         RAWFRAME_ASSERT(registry_->owns(key), "a component key from another registry");
         return static_cast<T*>(getErased(entity, key.id));
+    }
+    template <schema::Component T>
+    [[nodiscard]] const T* get(EntityHandle entity, schema::ComponentKey<T> key) const noexcept {
+        RAWFRAME_ASSERT(registry_->owns(key), "a component key from another registry");
+        return static_cast<const T*>(getErased(entity, key.id));
     }
 
     template <schema::Component T>

@@ -106,10 +106,28 @@ struct ReplicationServer::State {
         std::size_t length = 0;
         /// The value in memory, while publish runs.
         const std::byte* source = nullptr;
+        /// Taken from the publish before, its chunk untouched since: the
+        /// same value, neither encoded nor compared again.
+        bool dormant = false;
     };
     std::vector<PresentValue> present;
-    /// The values as the queries gave them, before they are in order.
+    /// The values as the queries gave them, before they are in order, and
+    /// the publish before's.
     std::vector<PresentValue> gathered;
+    std::vector<PresentValue> previousGathered;
+    /// Each replicated component's chunks as a publish found them, in table
+    /// then archetype order: the version the World gave, and the run of
+    /// `gathered` its values took. One whose version has not moved since
+    /// the publish before is dormant: its values are that publish's.
+    struct ChunkSeen {
+        std::size_t component = 0;
+        std::size_t archetype = 0;
+        std::uint64_t version = 0;
+        std::size_t first = 0;
+        std::size_t count = 0;
+    };
+    std::vector<ChunkSeen> chunks;
+    std::vector<ChunkSeen> previousChunks;
     /// Where each slot's values start in `present`, and one past the last
     /// slot; and the next place for each while they are put in order.
     std::vector<std::size_t> valuesAt;

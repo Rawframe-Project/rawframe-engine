@@ -918,3 +918,38 @@ RAWFRAME_TEST(AnAttemptEndedUnansweredIsAskedAgainFromNothing) {
     }
     RAWFRAME_EXPECT(scenario.client->admitted() && scenario.mirrored() == 1);
 }
+
+RAWFRAME_TEST(WhatNothingWroteIsNeitherEncodedNorComparedAgain) {
+    // A hundred props nothing moves, beside a player that moves every tick:
+    // once sent, the props' chunk sleeps, its values taken whole from the
+    // publish before; a write to one of them wakes it, and the client
+    // hears the new value.
+    Scenario scenario{{.latency = MonotonicDuration::fromMilliseconds(20)}};
+    const auto kPosition = *scenario.schema->key<Position>();
+    std::vector<world::EntityHandle> props;
+    for (int index = 0; index < 100; ++index) {
+        props.push_back(*scenario.serverWorld.create());
+        RAWFRAME_EXPECT(
+            scenario.serverWorld.insert(props.back(), kPosition, Position{static_cast<float>(index), 0}).has_value());
+    }
+    for (int step = 0; step < 40; ++step) {
+        scenario.step(Steer{1, 0});
+    }
+    RAWFRAME_EXPECT(scenario.client->admitted() && scenario.mirrored() == 101);
+    const auto kBefore = scenario.server->statistics();
+    for (int step = 0; step < 20; ++step) {
+        scenario.step(Steer{1, 0});
+    }
+    const auto kAfter = scenario.server->statistics();
+    // Twenty publishes: the props' hundred values dormant in each, the
+    // player's two encoded in each.
+    RAWFRAME_EXPECT(kAfter.valuesDormant - kBefore.valuesDormant == 20 * 100);
+    RAWFRAME_EXPECT(kAfter.valuesEncoded - kBefore.valuesEncoded == 20 * 2);
+    // Written, it wakes, and the client sees it.
+    *scenario.serverWorld.get(props[7], kPosition) = Position{500, 0};
+    for (int step = 0; step < 10; ++step) {
+        scenario.step(Steer{1, 0});
+    }
+    RAWFRAME_EXPECT(std::ranges::contains(scenario.othersAt(), 500.0F) &&
+                    !std::ranges::contains(scenario.othersAt(), 7.0F));
+}

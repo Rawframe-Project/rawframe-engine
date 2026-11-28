@@ -79,10 +79,11 @@ void ColumnQuery::refresh(const World& world) {
         if (!matches) {
             continue;
         }
-        Match match{.archetype = seen_, .columns = {}};
+        Match match{.archetype = seen_, .columns = {}, .writes = {}};
         for (const ColumnTerm& term : terms_) {
             if (carriesData(term.access)) {
                 match.columns.push_back(archetype.columnIndex(term.component));
+                match.writes.push_back(term.access == Access::Write);
             }
         }
         matches_.push_back(std::move(match));
