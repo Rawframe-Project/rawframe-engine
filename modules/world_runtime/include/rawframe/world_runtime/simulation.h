@@ -69,6 +69,11 @@ public:
     /// The next tick to run.
     [[nodiscard]] virtual world::TickIndex tick() const noexcept = 0;
     [[nodiscard]] virtual world::TickRate rate() const noexcept = 0;
+    /// How far the Host's time was into the tick after the last one run,
+    /// from nought to one, as of the last iteration; nought while paused or
+    /// stopped. Presentation draws between the last two ticks by it; no
+    /// simulation reads it.
+    [[nodiscard]] virtual double overstep() const noexcept = 0;
 
     /// Counts World replacements. A participant that keeps entity handles
     /// checks it and lets them go when it changes: they name nothing in the

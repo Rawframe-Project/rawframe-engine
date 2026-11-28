@@ -167,6 +167,12 @@ RAWFRAME_TEST(HostIterationsRunTheTicksThePacerOwes) {
     RAWFRAME_EXPECT((movement->positions() == std::vector<std::int64_t>{5, 10, 15}));
     iterate(composition, 3, clock.now());
     RAWFRAME_EXPECT((movement->positions() == std::vector<std::int64_t>{5, 10, 15}));
+    // Caught up, and a quarter of the way into the next tick: what
+    // presentation draws between the last two ticks by.
+    RAWFRAME_EXPECT(movement->simulation().overstep() == 0);
+    clock.advance(MonotonicDuration::fromMilliseconds(25));
+    iterate(composition, 4, clock.now());
+    RAWFRAME_EXPECT(movement->simulation().overstep() == 0.25);
     composition.stop();
     movement = nullptr;
 }

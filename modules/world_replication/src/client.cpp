@@ -82,6 +82,7 @@ struct ReplicationClient::State {
     std::uint32_t ownedNet = 0;
     std::optional<Prediction> prediction;
     std::optional<Interpolation> interpolation;
+    std::optional<TickBlend> tickBlend;
     /// Table indices of the neighborhood components, and scratch.
     std::vector<std::size_t> neighborhood;
     std::vector<NeighborValue> neighborValues;
@@ -176,6 +177,9 @@ struct ReplicationClient::State {
                 if (interpolation) {
                     interpolation->retire(at->first);
                 }
+                if (tickBlend) {
+                    tickBlend->retire(at->first);
+                }
                 at = mirrored.erase(at);
             }
             // IDs are never reused in an epoch, so nothing late can reach a
@@ -203,6 +207,9 @@ struct ReplicationClient::State {
         }
         if (interpolation) {
             interpolation->reset();
+        }
+        if (tickBlend) {
+            tickBlend->reset();
         }
         accept.reset();
         received = {};
@@ -416,6 +423,14 @@ struct ReplicationClient::State {
                     std::span{staging}.subspan(record.offset, settings.table.components[record.component].size));
                 continue;
             }
+            const std::span<const std::byte> kStaged =
+                std::span{staging}.subspan(record.offset, settings.table.components[record.component].size);
+            if (tickBlend && tickBlend->blends(record.component) &&
+                !(record.net == ownedNet && predictedIndex[record.component].has_value())) {
+                // Shown a tick late, once the pump ends.
+                tickBlend->sample(record.net, record.component, kHeader->serverTick, kStaged);
+                continue;
+            }
             const schema::ComponentRuntimeId kId = table[record.component];
             void* const kValue = world->getErased(record.entity, kId);
             if (kValue != nullptr) {
@@ -455,7 +470,7 @@ struct ReplicationClient::State {
             if (kConfirmed && whole && kInterval != 0 && ++confirmations % kInterval == 0) {
                 sendChecksum(tick);
             }
-            present();
+            present(true);
         }
     }
 
@@ -522,6 +537,8 @@ struct ReplicationClient::State {
                 std::span<const std::byte> value;
                 if (interpolation && interpolation->interpolates(kIndex)) {
                     value = interpolation->newest(net, kIndex);
+                } else if (tickBlend && tickBlend->blends(kIndex) && !tickBlend->newest(net, kIndex).empty()) {
+                    value = tickBlend->newest(net, kIndex);
                 } else if (const void* const kHeld = std::as_const(*world).getErased(entity, table[kIndex])) {
                     value = std::span{static_cast<const std::byte*>(kHeld), codec.size};
                 }
@@ -535,16 +552,27 @@ struct ReplicationClient::State {
     }
 
     /// The player shows what is predicted for it, not the older server state.
-    void present() {
+    /// A blended component's newest prediction goes to tick blending; after
+    /// a `correction`, one it changed is shown at once.
+    void present(bool correction = false) {
         if (owned.isNull()) {
             return;
         }
+        // The newest input tick predicted, which a correction leaves as it is.
+        const std::uint64_t kTick = nextInputTick == 0 ? 0 : nextInputTick - 1;
         for (std::size_t index = 0; index < predictedIndex.size(); ++index) {
             if (!predictedIndex[index].has_value()) {
                 continue;
             }
             const auto kValue = prediction->current(*predictedIndex[index]);
             if (!kValue.has_value() || kValue->size() != settings.table.components[index].size) {
+                continue;
+            }
+            if (tickBlend && tickBlend->blends(index)) {
+                const std::span<const std::byte> kHeld = tickBlend->newest(ownedNet, index);
+                if (!correction || !std::ranges::equal(kHeld, *kValue)) {
+                    tickBlend->sample(ownedNet, index, kTick, *kValue, correction);
+                }
                 continue;
             }
             void* const kInto = world->getErased(owned, table[index]);
@@ -626,6 +654,25 @@ ReplicationClient::create(network::Sessions& sessions, world::World& world, Clie
         }
         state->interpolation.emplace(kInterpolation, settings.table.components, std::move(interpolated));
     }
+    if (settings.tickBlend) {
+        const TickBlendSettings& kBlend = *settings.tickBlend;
+        std::vector<bool> blended(settings.table.components.size());
+        for (const schema::ComponentTypeId kComponent : kBlend.blended) {
+            const auto kIn = std::ranges::find(settings.table.components, kComponent, &ComponentCodec::component);
+            if (kIn == settings.table.components.end()) {
+                return refuse(result::ErrorClass::InvalidArgument,
+                              ReplicationError::FieldUnsupported,
+                              "a blended component does not replicate");
+            }
+            blended[static_cast<std::size_t>(kIn - settings.table.components.begin())] = true;
+        }
+        if (kBlend.clock == nullptr || kBlend.maximumSpan == 0) {
+            return refuse(result::ErrorClass::InvalidArgument,
+                          ReplicationError::FieldUnsupported,
+                          "tick blending needs a clock and a span");
+        }
+        state->tickBlend.emplace(kBlend, settings.table.components, std::move(blended));
+    }
     if (settings.prediction) {
         for (const schema::ComponentTypeId kComponent : settings.prediction->neighborhood) {
             const auto kIn = std::ranges::find(settings.table.components, kComponent, &ComponentCodec::component);
@@ -673,6 +720,9 @@ void ReplicationClient::pump() {
             state.nextInputTick = event.accept.tickOrigin + 1;
             if (state.interpolation) {
                 state.interpolation->admitted(event.accept.tickRateTicks, event.accept.tickRateSeconds);
+            }
+            if (state.tickBlend) {
+                state.tickBlend->admitted(event.accept.tickRateTicks, event.accept.tickRateSeconds);
             }
             if (state.prediction) {
                 if (const auto kRate = world::TickRate::of(static_cast<std::uint32_t>(event.accept.tickRateTicks),
@@ -730,6 +780,9 @@ void ReplicationClient::pump() {
     state.sessions->flush();
     if (state.accept && state.interpolation) {
         state.interpolation->show(*state.world, state.mirrored, state.table);
+    }
+    if (state.accept && state.tickBlend) {
+        state.tickBlend->show(*state.world, state.mirrored, state.table);
     }
 }
 
@@ -896,7 +949,12 @@ std::optional<double> ReplicationClient::perceivedTick() const noexcept {
 }
 
 InterpolationStatistics ReplicationClient::interpolationStatistics() const noexcept {
-    return state_->interpolation ? state_->interpolation->statistics() : InterpolationStatistics{};
+    InterpolationStatistics statistics =
+        state_->interpolation ? state_->interpolation->statistics() : InterpolationStatistics{};
+    if (state_->tickBlend) {
+        state_->tickBlend->count(statistics);
+    }
+    return statistics;
 }
 
 } // namespace rawframe::world_replication

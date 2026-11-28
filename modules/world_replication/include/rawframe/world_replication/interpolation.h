@@ -6,6 +6,12 @@
 // is a fixed number of ticks behind the newest tick the server is estimated
 // to have run; the estimate follows the least delayed state datagrams of the
 // last two seconds, so jitter moves it little.
+//
+// Tick blending: what is not interpolated but changes tick by tick, the
+// client's own player as predicted or heard and, without interpolation,
+// every entity, is shown a tick late, between its last two values by the
+// time since the newer one arrived. It is presentation only: prediction
+// keeps its own state, and nothing is read back from what is shown.
 
 #include "rawframe/execution/time.h"
 #include "rawframe/schema/stable_id.h"
@@ -32,11 +38,29 @@ struct InterpolationSettings {
     std::uint32_t samples = 32;
 };
 
+struct TickBlendSettings {
+    /// Components blended, the same the game interpolates. Their
+    /// floating-point fields are blended; every other field shows the
+    /// newer value's.
+    std::vector<schema::ComponentTypeId> blended;
+    /// Where "now" comes from; it must outlive the client.
+    const execution::MonotonicSource* clock = nullptr;
+    /// Two values further apart than this many ticks blend over the last
+    /// tick alone: what rested starts moving a tick late, and what jumped
+    /// far is not slid towards for long. A predicted value a correction
+    /// changed, and the first, are shown at once.
+    std::uint32_t maximumSpan = 12;
+};
+
 struct InterpolationStatistics {
     /// Values shown between two states.
     std::uint64_t blended = 0;
     /// Values shown as the newest state, the moment being past it.
     std::uint64_t newest = 0;
+    /// Values tick blending showed between their last two ticks.
+    std::uint64_t tickBlended = 0;
+    /// Values it showed at once: a correction, or the first.
+    std::uint64_t tickJumps = 0;
 };
 
 } // namespace rawframe::world_replication

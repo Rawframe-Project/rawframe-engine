@@ -6,7 +6,8 @@
 // and retires them; a state datagram is decoded whole and staged before any
 // of it is applied, and a value older than the one already applied is not.
 // Remote entities' interpolated components are shown a little in the past,
-// between two received states (interpolation.h).
+// between two received states, and what else changes tick by tick a tick
+// late, between its last two values (interpolation.h).
 
 #include "rawframe/network/session.h"
 #include "rawframe/result/result.h"
@@ -42,6 +43,10 @@ struct ClientReplicationSettings {
     /// Showing remote entities between states; none shows each state as
     /// it arrives.
     std::optional<InterpolationSettings> interpolation;
+    /// Showing the player's own values, and others' that interpolation
+    /// does not show, between their last two ticks; none shows each as it
+    /// arrives or is predicted.
+    std::optional<TickBlendSettings> tickBlend;
     /// Where the game's messages go, when it sends any; the sessions
     /// must declare its lane. Outlives the client.
     MessageSink* messages = nullptr;
@@ -139,7 +144,7 @@ public:
     /// The server tick remote entities are shown at, fractional; none
     /// without interpolation or before the first state.
     [[nodiscard]] std::optional<double> perceivedTick() const noexcept;
-    /// All zero without interpolation.
+    /// All zero without interpolation and tick blending.
     [[nodiscard]] InterpolationStatistics interpolationStatistics() const noexcept;
 
     struct State;

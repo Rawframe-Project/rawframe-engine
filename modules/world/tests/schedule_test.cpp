@@ -322,3 +322,19 @@ RAWFRAME_TEST(PacingBoundsCatchUpAndKeepsTheDebt) {
     RAWFRAME_EXPECT(kNtsc.ticksIn(MonotonicDuration::fromMilliseconds(1001)) == 30);
     RAWFRAME_EXPECT(kNtsc.ticksIn(MonotonicDuration::fromSeconds(1001LL * 3600)) == 30000ULL * 3600);
 }
+
+RAWFRAME_TEST(PacingSaysHowFarIntoTheNextTickTimeIs) {
+    TickPacer pacer{*TickRate::of(50), 8, MonotonicInstant{}};
+    // A tick is twenty milliseconds: five into the first is a quarter.
+    RAWFRAME_EXPECT(pacer.overstep(MonotonicInstant{} + MonotonicDuration::fromMilliseconds(5)) == 0.25);
+    // A tick owed and not run is all the way.
+    const MonotonicInstant kLater = MonotonicInstant{} + MonotonicDuration::fromMilliseconds(30);
+    RAWFRAME_EXPECT(pacer.overstep(kLater) == 1);
+    pacer.ran(pacer.due(kLater).run);
+    RAWFRAME_EXPECT(pacer.overstep(kLater) == 0.5);
+    // Exact however long it has run: a week of ticks, and a half.
+    const MonotonicInstant kWeek =
+        MonotonicInstant{} + MonotonicDuration::fromSeconds(7LL * 24 * 3600) + MonotonicDuration::fromMilliseconds(10);
+    pacer.ran(static_cast<std::uint32_t>(pacer.due(kWeek).run + pacer.due(kWeek).debt));
+    RAWFRAME_EXPECT(pacer.overstep(kWeek) == 0.5);
+}

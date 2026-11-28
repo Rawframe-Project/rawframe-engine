@@ -13,6 +13,31 @@ constexpr std::int64_t kOffsetWindowNanoseconds = 2'000'000'000;
 
 } // namespace
 
+void blendFields(const ComponentCodec& codec,
+                 std::span<const std::byte> earlier,
+                 std::span<const std::byte> later,
+                 double fraction,
+                 std::vector<std::byte>& into) {
+    into.assign(earlier.begin(), earlier.end());
+    for (const WireField& field : codec.fields) {
+        if (field.kind == WireKind::F32) {
+            float from = 0;
+            float to = 0;
+            std::memcpy(&from, earlier.data() + field.offset, sizeof from);
+            std::memcpy(&to, later.data() + field.offset, sizeof to);
+            const auto kValue = static_cast<float>(from + ((static_cast<double>(to) - from) * fraction));
+            std::memcpy(into.data() + field.offset, &kValue, sizeof kValue);
+        } else if (field.kind == WireKind::F64) {
+            double from = 0;
+            double to = 0;
+            std::memcpy(&from, earlier.data() + field.offset, sizeof from);
+            std::memcpy(&to, later.data() + field.offset, sizeof to);
+            const double kValue = from + ((to - from) * fraction);
+            std::memcpy(into.data() + field.offset, &kValue, sizeof kValue);
+        }
+    }
+}
+
 Interpolation::Interpolation(const InterpolationSettings& settings,
                              std::span<const ComponentCodec> table,
                              std::vector<bool> interpolated)
@@ -78,27 +103,6 @@ std::optional<double> Interpolation::perceivedTick() const noexcept {
     return nowTicks() + offsets_.front().second - static_cast<double>(settings_.delay);
 }
 
-void Interpolation::blend(const ComponentCodec& codec, const State& earlier, const State& later, double fraction) {
-    shown_ = earlier.value;
-    for (const WireField& field : codec.fields) {
-        if (field.kind == WireKind::F32) {
-            float from = 0;
-            float to = 0;
-            std::memcpy(&from, earlier.value.data() + field.offset, sizeof from);
-            std::memcpy(&to, later.value.data() + field.offset, sizeof to);
-            const auto kValue = static_cast<float>(from + ((static_cast<double>(to) - from) * fraction));
-            std::memcpy(shown_.data() + field.offset, &kValue, sizeof kValue);
-        } else if (field.kind == WireKind::F64) {
-            double from = 0;
-            double to = 0;
-            std::memcpy(&from, earlier.value.data() + field.offset, sizeof from);
-            std::memcpy(&to, later.value.data() + field.offset, sizeof to);
-            const double kValue = from + ((to - from) * fraction);
-            std::memcpy(shown_.data() + field.offset, &kValue, sizeof kValue);
-        }
-    }
-}
-
 void Interpolation::show(world::World& world,
                          const std::map<std::uint32_t, world::EntityHandle>& mirrored,
                          std::span<const schema::ComponentRuntimeId> table) {
@@ -134,13 +138,108 @@ void Interpolation::show(world::World& world,
             const double kStart = std::max(static_cast<double>(from.tick),
                                            static_cast<double>(to.tick) - static_cast<double>(settings_.maximumSpan));
             const double kFraction = kAt <= kStart ? 0 : (kAt - kStart) / (static_cast<double>(to.tick) - kStart);
-            blend(codec, from, to, std::clamp(kFraction, 0.0, 1.0));
+            blendFields(codec, from.value, to.value, std::clamp(kFraction, 0.0, 1.0), shown_);
             ++statistics_.blended;
         }
         void* const kInto = world.getErased(entity->second, table[key.second]);
         if (kInto != nullptr) {
             std::memcpy(kInto, shown_.data(), codec.size);
         } else {
+            static_cast<void>(world.insertErased(entity->second, table[key.second], shown_.data()));
+        }
+    }
+}
+
+TickBlend::TickBlend(const TickBlendSettings& settings,
+                     std::span<const ComponentCodec> table,
+                     std::vector<bool> blended)
+    : settings_(settings), table_(table.begin(), table.end()), blended_(std::move(blended)) {
+}
+
+void TickBlend::admitted(std::uint64_t ticks, std::uint64_t seconds) noexcept {
+    nanosecondsPerTick_ = ticks == 0 ? 0 : static_cast<double>(seconds) * 1e9 / static_cast<double>(ticks);
+}
+
+void TickBlend::sample(
+    std::uint32_t net, std::size_t component, std::uint64_t tick, std::span<const std::byte> value, bool jump) {
+    const auto [kAt, kNew] = held_.try_emplace({net, component});
+    Held& held = kAt->second;
+    if (!kNew && !jump && tick < held.laterTick) {
+        return;
+    }
+    if (!kNew && !jump && tick == held.laterTick) {
+        // The same tick again: what it is now, on the same blend.
+        held.later.assign(value.begin(), value.end());
+        return;
+    }
+    const std::uint64_t kSpan = tick - held.laterTick;
+    // The first or a correction: shown at once, never slid towards; a
+    // respawned thing does not glide there.
+    held.blending = !kNew && !jump && nanosecondsPerTick_ > 0;
+    if (held.blending) {
+        held.earlier = std::move(held.later);
+        // Further apart than the span, after a rest the server sent nothing
+        // for or a long silence: over the last tick alone, so what starts
+        // moving again is a tick late like the rest, and what jumped far
+        // is there a tick on, not slid towards for long.
+        held.earlierTick = kSpan <= settings_.maximumSpan ? held.laterTick : tick - 1;
+    } else {
+        ++jumps_;
+    }
+    held.later.assign(value.begin(), value.end());
+    held.laterTick = tick;
+    held.at = settings_.clock->now().nanoseconds;
+}
+
+std::span<const std::byte> TickBlend::newest(std::uint32_t net, std::size_t component) const noexcept {
+    const auto kHeld = held_.find({net, component});
+    return kHeld == held_.end() ? std::span<const std::byte>{} : std::span<const std::byte>{kHeld->second.later};
+}
+
+void TickBlend::retire(std::uint32_t net) {
+    held_.erase(held_.lower_bound({net, 0}), held_.lower_bound({net + 1, 0}));
+}
+
+void TickBlend::reset() noexcept {
+    held_.clear();
+}
+
+void TickBlend::show(world::World& world,
+                     const std::map<std::uint32_t, world::EntityHandle>& mirrored,
+                     std::span<const schema::ComponentRuntimeId> table) {
+    const std::int64_t kNow = settings_.clock->now().nanoseconds;
+    auto entity = mirrored.begin();
+    for (auto& [key, held] : held_) {
+        while (entity != mirrored.end() && entity->first < key.first) {
+            ++entity;
+        }
+        if (entity == mirrored.end() || entity->first != key.first) {
+            continue;
+        }
+        const ComponentCodec& codec = table_[key.second];
+        std::span<const std::byte> value = held.later;
+        if (held.blending) {
+            // A tick late: the earlier at the later's arrival, the later
+            // once the ticks between them have passed again.
+            const double kLength = static_cast<double>(held.laterTick - held.earlierTick) * nanosecondsPerTick_;
+            const double kFraction = static_cast<double>(kNow - held.at) / kLength;
+            if (kFraction >= 1) {
+                held.blending = false;
+                held.earlier.clear();
+            } else {
+                blendFields(codec, held.earlier, held.later, std::max(kFraction, 0.0), shown_);
+                value = shown_;
+                ++shownBlended_;
+            }
+        }
+        void* const kInto = world.getErased(entity->second, table[key.second]);
+        if (kInto != nullptr) {
+            std::memcpy(kInto, value.data(), codec.size);
+        } else {
+            // Not yet on the mirror: inserted from a copy the World may take.
+            if (value.data() != shown_.data()) {
+                shown_.assign(value.begin(), value.end());
+            }
             static_cast<void>(world.insertErased(entity->second, table[key.second], shown_.data()));
         }
     }
