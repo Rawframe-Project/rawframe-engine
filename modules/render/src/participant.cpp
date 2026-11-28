@@ -35,8 +35,11 @@ constexpr diagnostics::EventIdentity kSurfaceSummary{"render", "surface_summary"
 constexpr diagnostics::EventIdentity kUnasked{"render", "device_unasked"};
 constexpr diagnostics::EventIdentity kOutputRecord{"render", "output_record"};
 constexpr diagnostics::EventIdentity kOutputSubstituted{"render", "output_substituted"};
+// Only where there are files to keep a pipeline cache in.
+#if RAWFRAME_FILE_SYSTEM
 constexpr diagnostics::EventIdentity kCacheKept{"render", "pipeline_cache_kept"};
 constexpr diagnostics::EventIdentity kCacheNotKept{"render", "pipeline_cache_not_kept"};
+#endif
 
 /// The modes a record says its surface offers, apart by spaces.
 std::string offeredText(const OutputRecord& record) {
