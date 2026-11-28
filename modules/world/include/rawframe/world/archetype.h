@@ -20,6 +20,9 @@ struct Column {
     std::size_t alignment = 1;
     schema::ComponentOperations operations;
     std::byte* data = nullptr;
+    /// How many times its values were handed out to be written: one that
+    /// has not moved since a reader last looked says nothing wrote them.
+    std::uint64_t written = 0;
 
     [[nodiscard]] void* at(std::size_t row) const noexcept {
         return data + (row * size);
@@ -77,6 +80,12 @@ public:
     /// that row is uninitialized until the caller constructs it.
     std::size_t appendRow(EntityHandle entity);
 
+    /// How many times a row came or went: one that has not moved since a
+    /// reader last looked says every row is where it was.
+    [[nodiscard]] std::uint64_t reshaped() const noexcept {
+        return reshaped_;
+    }
+
     /// Bytes its columns and rows hold, at their capacity.
     [[nodiscard]] std::size_t heldBytes() const noexcept;
 
@@ -100,6 +109,7 @@ private:
     std::vector<Column> columns_;                        // sorted by component
     std::vector<EntityHandle> entities_;
     std::size_t capacity_ = 0;
+    std::uint64_t reshaped_ = 0;
 };
 
 } // namespace rawframe::world::detail

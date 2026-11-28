@@ -97,10 +97,12 @@ std::size_t Archetype::appendRow(EntityHandle entity) {
         grow();
     }
     entities_.push_back(entity);
+    ++reshaped_;
     return entities_.size() - 1;
 }
 
 EntityHandle Archetype::removeRow(std::size_t row) noexcept {
+    ++reshaped_;
     const std::size_t kLast = entities_.size() - 1;
     for (Column& column : columns_) {
         column.destroy(column.at(row));

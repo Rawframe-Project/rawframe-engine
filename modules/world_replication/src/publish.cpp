@@ -79,14 +79,52 @@ void ReplicationServer::State::publish(world::World& world, world::TickIndex tic
     // The publish before's values are kept to compare with.
     std::swap(present, previousPresent);
     std::swap(encoded, previousEncoded);
+    std::swap(gathered, previousGathered);
+    std::swap(chunks, previousChunks);
     ++publishes;
     gathered.clear();
     encoded.clear();
+    chunks.clear();
     std::uint32_t slots = 0;
+    std::size_t before = 0;
     for (std::size_t index = 0; index < queries.size(); ++index) {
         const ComponentCodec& codec = settings.table.components[index];
         const std::size_t kWire = codec.wireSize();
         queries[index].forEachChunk(world, [&](const world::ColumnChunk& chunk) {
+            // The same chunk in the publish before, both lists in table then
+            // archetype order.
+            while (before < previousChunks.size() &&
+                   (previousChunks[before].component < index || (previousChunks[before].component == index &&
+                                                                 previousChunks[before].archetype < chunk.archetype))) {
+                ++before;
+            }
+            ChunkSeen seen{.component = index,
+                           .archetype = chunk.archetype,
+                           .version = chunk.version,
+                           .first = gathered.size(),
+                           .count = 0};
+            if (before < previousChunks.size() && previousChunks[before].component == index &&
+                previousChunks[before].archetype == chunk.archetype &&
+                previousChunks[before].version == chunk.version) {
+                // Nothing wrote it and no row came or went: its values are
+                // the publish before's, bytes and all.
+                const ChunkSeen& kThen = previousChunks[before];
+                for (std::size_t at = kThen.first; at < kThen.first + kThen.count; ++at) {
+                    PresentValue value = previousGathered[at];
+                    const std::size_t kOffset = encoded.size();
+                    encoded.insert(encoded.end(),
+                                   previousEncoded.begin() + static_cast<std::ptrdiff_t>(value.offset),
+                                   previousEncoded.begin() + static_cast<std::ptrdiff_t>(value.offset + value.length));
+                    value.offset = kOffset;
+                    value.dormant = true;
+                    slots = std::max(slots, value.entity.slot + 1);
+                    gathered.push_back(value);
+                }
+                statistics.valuesDormant += kThen.count;
+                seen.count = kThen.count;
+                chunks.push_back(seen);
+                return;
+            }
             for (std::size_t row = 0; row < chunk.entities.size(); ++row) {
                 const std::size_t kOffset = encoded.size();
                 encoded.resize(kOffset + kWire);
@@ -100,8 +138,12 @@ void ReplicationServer::State::publish(world::World& world, world::TickIndex tic
                                                 .component = index,
                                                 .offset = kOffset,
                                                 .length = kWire,
-                                                .source = chunk.columns[0] + (row * codec.size)});
+                                                .source = chunk.columns[0] + (row * codec.size),
+                                                .dormant = false});
+                ++statistics.valuesEncoded;
             }
+            seen.count = gathered.size() - seen.first;
+            chunks.push_back(seen);
         });
     }
     // Into entity then component order without comparing: a World has one
@@ -197,13 +239,14 @@ void ReplicationServer::State::noteChanges() {
         }
         // A value that names entities is encoded again for each
         // connection, whose names for them may have changed: always looked
-        // at.
+        // at. A dormant one is the publish before's.
         const bool kSame =
-            naming[value.component] == 0 && before < previousPresent.size() &&
-            previousPresent[before].entity == value.entity && previousPresent[before].component == value.component &&
-            sameBytes(std::span<const std::byte>{previousEncoded}.subspan(previousPresent[before].offset,
-                                                                          previousPresent[before].length),
-                      std::span<const std::byte>{encoded}.subspan(value.offset, value.length));
+            naming[value.component] == 0 &&
+            (value.dormant || (before < previousPresent.size() && previousPresent[before].entity == value.entity &&
+                               previousPresent[before].component == value.component &&
+                               sameBytes(std::span<const std::byte>{previousEncoded}.subspan(
+                                             previousPresent[before].offset, previousPresent[before].length),
+                                         std::span<const std::byte>{encoded}.subspan(value.offset, value.length))));
         if (!kSame && (newest.entities.empty() || newest.entities.back() != value.entity)) {
             newest.entities.push_back(value.entity);
         }

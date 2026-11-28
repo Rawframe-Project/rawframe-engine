@@ -26,7 +26,7 @@ An entity that must be found again across saves opts into a persistent identity,
 
 ## Storage and queries
 
-Components are stored by archetype: entities with the same set of component types share columns. A query names terms (`read`, `write`, `with`, `without`) and visits every entity whose archetype has all the required ones and none of the excluded. Iteration is in archetype creation order, then row order, both of which follow from the World's history alone, so the same history always iterates the same way. Matching archetypes are cached; only archetypes made since a query's last run are examined.
+Components are stored by archetype: entities with the same set of component types share columns. A query names terms (`read`, `write`, `with`, `without`) and visits every entity whose archetype has all the required ones and none of the excluded. Iteration is in archetype creation order, then row order, both of which follow from the World's history alone, so the same history always iterates the same way. Matching archetypes are cached; only archetypes made since a query's last run are examined. Each archetype counts the rows that came or went, and each of its columns the times it was handed out to be written; a column query gives each chunk the sum as its version, so a reader that saw the same version before knows nothing changed there (replication's dormancy). The counts never reach simulation state.
 
 ## Systems, the schedule and barriers
 

@@ -90,6 +90,9 @@ public:
         for (const Match& match : matches_) {
             detail::Archetype& archetype = *kArchetypes[match.archetype];
             const std::size_t kRows = archetype.size();
+            if (kRows != 0) {
+                markWrites(archetype, match, std::index_sequence_for<Terms...>{});
+            }
             for (std::size_t row = 0; row < kRows; ++row) {
                 std::apply(function,
                            std::tuple_cat(std::make_tuple(archetype.entity(row)),
@@ -149,6 +152,14 @@ private:
             }
             matches_.push_back(match);
         }
+    }
+
+    /// Each Write term's column is handed out to be written.
+    template <std::size_t... Index>
+    static void markWrites(detail::Archetype& archetype, const Match& match, std::index_sequence<Index...>) {
+        ((Terms::kData && Terms::kWrites ? static_cast<void>(++archetype.column(match.columns[Index]).written)
+                                         : static_cast<void>(0)),
+         ...);
     }
 
     template <std::size_t... Index>

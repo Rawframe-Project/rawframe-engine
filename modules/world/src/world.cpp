@@ -171,6 +171,7 @@ result::Status World::insertErased(EntityHandle entity, schema::ComponentRuntime
     if (current.has(component)) {
         if (descriptor.size != 0) {
             detail::Column& column = current.column(current.columnIndex(component));
+            ++column.written;
             column.destroy(column.at(record.row));
             column.moveConstruct(column.at(record.row), value);
         }
@@ -283,7 +284,13 @@ void* World::getErased(EntityHandle entity, schema::ComponentRuntimeId component
     const EntityRecord& record = records_[entity.slot];
     detail::Archetype& archetype = *archetypes_[record.archetype];
     const int kColumn = archetype.columnIndex(component);
-    return kColumn < 0 ? nullptr : archetype.column(kColumn).at(record.row);
+    if (kColumn < 0) {
+        return nullptr;
+    }
+    // Handed out to be written.
+    detail::Column& column = archetype.column(kColumn);
+    ++column.written;
+    return column.at(record.row);
 }
 
 const void* World::getErased(EntityHandle entity, schema::ComponentRuntimeId component) const noexcept {

@@ -8,6 +8,8 @@
 #include "rawframe/world/query.h"
 
 #include <array>
+#include <cstdint>
+#include <utility>
 #include <vector>
 
 using namespace rawframe::world;
@@ -82,4 +84,58 @@ RAWFRAME_TEST(ColumnQueryTermsAreChecked) {
 RAWFRAME_TEST(PlainDataIsDescribed) {
     RAWFRAME_EXPECT(rawframe::schema::describeComponent<Position>().plainData);
     RAWFRAME_EXPECT(!rawframe::schema::describeComponent<Tracked>().plainData);
+}
+
+RAWFRAME_TEST(AChunksVersionMovesOnlyWhenItCouldHaveChanged) {
+    // Reading leaves it; a Write term, a mutable get, a value inserted
+    // over one, and a row that comes or goes each move it. Another
+    // archetype's chunk is not moved by any of them.
+    World world{makeRegistry()};
+    const Keys kKeys = keysOf(world.registry());
+    const EntityHandle kFirst = *world.create();
+    const EntityHandle kSecond = *world.create();
+    const EntityHandle kElsewhere = *world.create();
+    RAWFRAME_EXPECT(world.insert(kFirst, kKeys.position, Position{1, 0}).has_value() &&
+                    world.insert(kSecond, kKeys.position, Position{2, 0}).has_value() &&
+                    world.insert(kElsewhere, kKeys.position, Position{3, 0}).has_value() &&
+                    world.insert(kElsewhere, kKeys.velocity, Velocity{1, 1}).has_value());
+    const std::array<ColumnTerm, 2> kRead = {ColumnTerm{kKeys.position.id, Access::Read},
+                                             ColumnTerm{kKeys.velocity.id, Access::Without}};
+    const std::array<ColumnTerm, 2> kOthers = {ColumnTerm{kKeys.position.id, Access::Read},
+                                               ColumnTerm{kKeys.velocity.id, Access::Read}};
+    auto reader = *ColumnQuery::resolve(kRead, world.registry());
+    auto others = *ColumnQuery::resolve(kOthers, world.registry());
+    const auto kVersion = [&world](ColumnQuery& query) {
+        std::uint64_t version = 0;
+        query.forEachChunk(world, [&version](const ColumnChunk& chunk) {
+            version = chunk.version;
+        });
+        return version;
+    };
+    const std::uint64_t kStart = kVersion(reader);
+    const std::uint64_t kOtherStart = kVersion(others);
+    RAWFRAME_EXPECT(kVersion(reader) == kStart && std::as_const(world).get(kFirst, kKeys.position)->x == 1 &&
+                    kVersion(reader) == kStart);
+    // A Write term, typed or not.
+    const std::array<ColumnTerm, 2> kWrite = {ColumnTerm{kKeys.position.id, Access::Write},
+                                              ColumnTerm{kKeys.velocity.id, Access::Without}};
+    auto writer = *ColumnQuery::resolve(kWrite, world.registry());
+    writer.forEachChunk(world, [](const ColumnChunk&) {});
+    const std::uint64_t kWritten = kVersion(reader);
+    RAWFRAME_EXPECT(kWritten > kStart);
+    auto typed = *Query<Write<Position>, Without<Velocity>>::resolve(world.registry());
+    typed.forEach(world, [](EntityHandle, Position&) {});
+    const std::uint64_t kTyped = kVersion(reader);
+    RAWFRAME_EXPECT(kTyped > kWritten);
+    // A mutable get, a value inserted over one, a row added and one gone.
+    RAWFRAME_EXPECT(world.get(kFirst, kKeys.position) != nullptr && kVersion(reader) > kTyped);
+    const std::uint64_t kGot = kVersion(reader);
+    RAWFRAME_EXPECT(world.insert(kFirst, kKeys.position, Position{9, 9}).has_value() && kVersion(reader) > kGot);
+    const std::uint64_t kInserted = kVersion(reader);
+    const EntityHandle kThird = *world.create();
+    RAWFRAME_EXPECT(world.insert(kThird, kKeys.position, Position{4, 0}).has_value() && kVersion(reader) > kInserted);
+    const std::uint64_t kAdded = kVersion(reader);
+    RAWFRAME_EXPECT(world.destroy(kSecond).has_value() && kVersion(reader) > kAdded);
+    // The other archetype's chunk saw none of it.
+    RAWFRAME_EXPECT(kVersion(others) == kOtherStart);
 }

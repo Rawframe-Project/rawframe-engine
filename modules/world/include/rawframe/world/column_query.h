@@ -30,9 +30,16 @@ struct ColumnTerm {
 /// One matching archetype's rows: its entities and, for each Read and Write
 /// term in term order, the first byte of that component's column. Row `n` of
 /// a column is at `columns[i] + n * size` for the component's size.
+///
+/// `archetype` names the archetype in its World, and `version` moves
+/// whenever a row came or went or one of those columns was handed out to be
+/// written, this chunk's Write terms included: a reader that saw the same
+/// pair before sees the same rows and values.
 struct ColumnChunk {
     std::span<const EntityHandle> entities;
     std::span<std::byte* const> columns;
+    std::size_t archetype = 0;
+    std::uint64_t version = 0;
 };
 
 /// The Query of code that knows components only by runtime ID: a script, a
@@ -55,10 +62,17 @@ public:
             if (archetype.size() == 0) {
                 continue;
             }
+            std::uint64_t version = archetype.reshaped();
             for (std::size_t index = 0; index < match.columns.size(); ++index) {
-                columns_[index] = archetype.column(match.columns[index]).data;
+                detail::Column& column = archetype.column(match.columns[index]);
+                column.written += match.writes[index] ? 1 : 0;
+                version += column.written;
+                columns_[index] = column.data;
             }
-            function(ColumnChunk{.entities = archetype.entities(), .columns = columns_});
+            function(ColumnChunk{.entities = archetype.entities(),
+                                 .columns = columns_,
+                                 .archetype = match.archetype,
+                                 .version = version});
         }
     }
 
@@ -76,6 +90,8 @@ private:
     struct Match {
         std::size_t archetype;
         std::vector<int> columns;
+        /// Whether each column is a Write term's.
+        std::vector<bool> writes;
     };
 
     void refresh(const World& world);
