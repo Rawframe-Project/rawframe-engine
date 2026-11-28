@@ -267,6 +267,10 @@ struct Pipelines {
     /// frame wants it, so the frames until the device answers go without
     /// it; an error if one could not be made.
     result::Result<bool> wanted(Effect effect);
+    /// Whether `effect`'s pipelines were asked for.
+    [[nodiscard]] bool askedFor(Effect effect) const noexcept {
+        return asked_.at(static_cast<std::size_t>(effect));
+    }
 
     /// Each of `named`'s programs' lit pipelines a frame draws with asked
     /// for, plain and, where the frame wants them, under decals and

@@ -1,0 +1,3 @@
+pipeline_states 1
+effects occlusion bloom fxaa multisampled
+samples 4

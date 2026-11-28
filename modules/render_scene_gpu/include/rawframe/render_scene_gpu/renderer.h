@@ -17,6 +17,7 @@
 #include "rawframe/render/device.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render_scene/scene.h"
+#include "rawframe/render_scene_gpu/states.h"
 #include "rawframe/result/result.h"
 #include "rawframe/texture/texture.h"
 
@@ -189,6 +190,15 @@ public:
     /// The light captured, once the device finished its frame; given once.
     /// Never waits.
     [[nodiscard]] std::optional<LightCapture> captured();
+
+    /// The effects a view wanted so far, and the samples its multisampled
+    /// passes take: what the next run's renderer is handed to `prewarm`.
+    [[nodiscard]] PipelineStates pipelineStates() const noexcept;
+    /// Asks for the pipelines of the effects `states` names now, as the
+    /// game loads, so the frame that first wants each finds it made or
+    /// being made. Multisampled passes are asked only at samples the
+    /// device takes, and only when no frame chose others first.
+    [[nodiscard]] result::Status prewarm(const PipelineStates& states);
 
     struct State;
 
