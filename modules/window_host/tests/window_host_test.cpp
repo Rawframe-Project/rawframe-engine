@@ -10,12 +10,15 @@
 #include "rawframe/execution/time.h"
 #include "rawframe/host/host.h"
 #include "rawframe/test/test.h"
+#include "rawframe/view/cursor.h"
 #include "rawframe/view/dialogs.h"
 #include "rawframe/window/testing.h"
 #include "rawframe/window_host/window_host.h"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -165,6 +168,82 @@ std::vector<view::FileDialogs::Answer> answersOf(std::string_view files,
     return std::exchange(answers, {});
 }
 
+/// A game that asks for an image cursor from its third frame, and for a
+/// crosshair from its sixth, as a present system would.
+class Cursoring final : public composition::Participant {
+public:
+    result::Status start(composition::ParticipantContext& context) noexcept override {
+        RAWFRAME_TRY_ASSIGN(cursor_, context.capability(view::kCursor));
+        return {};
+    }
+    void stop() noexcept override {
+    }
+    void runHostPhase(composition::HostPhase /*phase*/, const composition::HostFrame& /*frame*/) noexcept override {
+        ++frames_;
+        if (frames_ == 3) {
+            cursor_->mode = view::CursorMode::Hidden;
+            cursor_->images.assign(
+                1, view::CursorImage{.width = 2, .height = 2, .pixels = std::vector<std::uint8_t>(16, 255)});
+            cursor_->hotspotX = 1;
+            cursor_->hotspotY = 1;
+            ++cursor_->revision;
+        } else if (frames_ == 6) {
+            cursor_->images.clear();
+            cursor_->shape = view::CursorShape::Crosshair;
+            ++cursor_->revision;
+        }
+    }
+
+private:
+    view::Cursor* cursor_ = nullptr;
+    int frames_ = 0;
+};
+
+result::Result<composition::ParticipantOwner> makeCursoring(composition::ParticipantContext&) noexcept {
+    return composition::ParticipantOwner{new Cursoring};
+}
+
+constexpr std::array<std::string_view, 1> kCursors = {view::kCursor.name};
+
+void registerCursoring(composition::ParticipantRegistrar& registrar) noexcept {
+    registrar.submit(composition::ParticipantDeclaration{
+        .identity = "test.cursoring",
+        .factory = &makeCursoring,
+        .scope = composition::LifetimeScope::Runtime,
+        .requiredCapabilities = kCursors,
+        .lifecycle = {.stopBudget = execution::MonotonicDuration::fromMilliseconds(10)},
+        .hostPhases = composition::hostPhaseBit(composition::HostPhase::RunWorlds),
+    });
+}
+
+const std::array<composition::RegistrarEntry, 1> kCursoring = {composition::RegistrarEntry{
+    "window_host_test", &registerCursoring, composition::scopeBit(composition::LifetimeScope::Runtime)}};
+
+/// The window host, and whether its window showed an image cursor after
+/// each frame.
+struct Watching final : window::Program {
+    window_host::WindowHost& host;
+    std::vector<bool> imaged;
+
+    explicit Watching(window_host::WindowHost& player) : host(player) {
+    }
+
+    result::Status start(window::Windows& windows) override {
+        return host.start(windows);
+    }
+    window::FrameOutcome frame(window::Windows& windows) override {
+        const window::FrameOutcome kOutcome = host.frame(windows);
+        if (host.window().valid()) {
+            const auto kImage = window::testing::cursorImageOf(windows, host.window());
+            imaged.push_back(kImage.has_value() && kImage->has_value());
+        }
+        return kOutcome;
+    }
+    void stop(window::Windows& windows, const result::Status& status) override {
+        host.stop(windows, status);
+    }
+};
+
 } // namespace
 
 RAWFRAME_TEST(a_dialog_answers_its_paths_and_what_it_left_out) {
@@ -226,3 +305,22 @@ RAWFRAME_TEST(slow_iterations_due_together_one_a_frame) {
 }
 #endif
 #endif
+
+RAWFRAME_TEST(a_games_cursor_image_is_shown_until_it_asks_for_a_shape) {
+    auto configuration = composition::Configuration::parse("host.maximum_iterations = 12\n");
+    RAWFRAME_EXPECT(configuration.has_value());
+    if (!configuration.has_value()) {
+        return;
+    }
+    window_host::WindowHost player{host::HostRequest{
+        .role = composition::TargetRole::Client, .registrars = kCursoring, .configuration = &*configuration}};
+    Watching watching{player};
+    RAWFRAME_EXPECT(window::testing::run(watching, window::RunSettings{}).has_value());
+    // The image shows from the frame after it was asked, and goes with the
+    // shape asked for after it.
+    const auto kShown = std::ranges::find(watching.imaged, true);
+    RAWFRAME_EXPECT(kShown != watching.imaged.end());
+    RAWFRAME_EXPECT(kShown != watching.imaged.end() &&
+                    std::find(kShown, watching.imaged.end(), false) != watching.imaged.end());
+    RAWFRAME_EXPECT(!watching.imaged.empty() && !watching.imaged.back());
+}

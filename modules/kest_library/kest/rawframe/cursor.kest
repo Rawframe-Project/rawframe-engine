@@ -1,0 +1,54 @@
+module rawframe.cursor
+
+// The mouse cursor over the player's window, as a client's present systems
+// ask for it: shown, hidden, captured for mouse look or kept inside the
+// window, with one of the system's shapes or an image from the game's
+// textures. While the game's UI holds focus the cursor is shown free and
+// plain whatever was asked, and comes back as asked when focus goes. In
+// every simulation each does nothing.
+
+// Modes.
+const VISIBLE: u32 = 0
+const HIDDEN: u32 = 1
+// Locked in place and hidden; its motion reads as the pointer's deltas. In
+// a browser the page's pointer lock, which the browser grants only at a
+// press: it is asked again at the player's next one.
+const CAPTURED: u32 = 2
+const CONFINED: u32 = 3
+const CONFINED_HIDDEN: u32 = 4
+
+// The system's shapes.
+const DEFAULT: u32 = 0
+const TEXT: u32 = 1
+const POINTER: u32 = 2
+const CROSSHAIR: u32 = 3
+const MOVE: u32 = 4
+const RESIZE_EAST_WEST: u32 = 5
+const RESIZE_NORTH_SOUTH: u32 = 6
+const RESIZE_NORTHEAST_SOUTHWEST: u32 = 7
+const RESIZE_NORTHWEST_SOUTHEAST: u32 = 8
+const NOT_ALLOWED: u32 = 9
+const WAIT: u32 = 10
+const PROGRESS: u32 = 11
+
+extern fn Cursor.mode(mode: u32)
+extern fn Cursor.shape(shape: u32)
+extern fn Cursor.image(texture: u64, hotspotX: u32, hotspotY: u32)
+
+// How the cursor behaves: one of the modes above; another changes nothing.
+fn mode(wanted: u32) {
+    Cursor.mode(wanted)
+}
+
+// One of the system's shapes above, in place of an image.
+fn shape(wanted: u32) {
+    Cursor.shape(wanted)
+}
+
+// The texture the game's `texture` line names `texture` as the cursor: its
+// image of 8-bit RGBA texels, at most 128 a side, with its hotspot in the
+// image's texels from its top left. A texture that cannot be a cursor
+// leaves the shape, and says why in the client's log.
+fn image(texture: u64, hotspotX: u32, hotspotY: u32) {
+    Cursor.image(texture, hotspotX, hotspotY)
+}

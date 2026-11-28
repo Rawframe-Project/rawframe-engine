@@ -61,6 +61,7 @@ struct ClientPresentation::State {
     PlayerDoorContext playerDoor;
     UiDoorContext uiDoor;
     SoundDoorContext soundDoor;
+    CursorDoorContext cursorDoor;
     DebugDoorContext debugDoor;
     const PresentationStarts* starts = nullptr;
     PhysicsDoorContext physicsDoors;
@@ -134,6 +135,7 @@ struct ClientPresentation::State {
             RAWFRAME_TRY(addPlayerDoor(doors, &playerDoor));
             RAWFRAME_TRY(addUiDoors(doors, &uiDoor));
             RAWFRAME_TRY(addSoundDoors(doors, &soundDoor));
+            RAWFRAME_TRY(addCursorDoors(doors, &cursorDoor));
             RAWFRAME_TRY(addDebugDoors(doors, &debugDoor));
             RAWFRAME_TRY(services->addDoors(doors));
             RAWFRAME_TRY(effects->addDoors(doors));
@@ -398,6 +400,10 @@ void ClientPresentation::setVolumesIn(PresentedVolumes* volumes) noexcept {
     state_->soundDoor.volumes = volumes;
 }
 
+void ClientPresentation::setCursorIn(PresentedCursor* cursor) noexcept {
+    state_->cursorDoor.cursor = cursor;
+}
+
 void ClientPresentation::startWith(const PresentationStarts* starts) noexcept {
     state_->starts = starts;
 }
@@ -425,7 +431,7 @@ constexpr std::string_view kPresentedMaybe[] = {
 constexpr std::uint64_t kMostTicksPerFrame = 4;
 constexpr std::uint32_t kServer = composition::only(composition::TargetRole::DedicatedServer);
 constexpr std::string_view kPresentedProvided[] = {
-    world_animation::kPresentedPoses.name, kPresentedVolumes.name, kPresentedDrawings.name};
+    world_animation::kPresentedPoses.name, kPresentedVolumes.name, kPresentedDrawings.name, kPresentedCursor.name};
 
 /// Presents the Worlds of the process's local players, each a frame,
 /// and tells what draws them the poses it played them with.
@@ -445,6 +451,11 @@ public:
                 return {};
             }
             presented.presentation->setVolumesIn(&volumes_);
+            // One window, one cursor: the first player's present systems
+            // ask for it.
+            if (player == 0) {
+                presented.presentation->setCursorIn(&cursor_);
+            }
             // The first player's present systems draw over the scene, which
             // is the first player's view.
             if (player == 0) {
@@ -484,6 +495,9 @@ public:
         }
         if (capability == kPresentedVolumes.name) {
             return composition::provideAs<PresentedVolumes>(volumes_);
+        }
+        if (capability == kPresentedCursor.name) {
+            return composition::provideAs<PresentedCursor>(cursor_);
         }
         if (capability == kPresentedDrawings.name) {
             return composition::provideAs<PresentedDrawings>(drawings_);
@@ -602,6 +616,7 @@ private:
     const UiQueries* ui_ = nullptr;
     /// The player's volumes its present systems set.
     PresentedVolumes volumes_;
+    PresentedCursor cursor_;
     PresentedDrawings drawings_;
     /// Each local player's presentation, and the game messages it has read.
     struct Presented {

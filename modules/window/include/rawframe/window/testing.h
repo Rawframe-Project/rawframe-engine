@@ -11,6 +11,7 @@
 #include "rawframe/window/windows.h"
 
 #include <cstdint>
+#include <optional>
 #include <string_view>
 
 namespace rawframe::window::testing {
@@ -64,5 +65,9 @@ struct Rumble {
     std::uint32_t count = 0;
 };
 [[nodiscard]] result::Result<Rumble> rumbleOf(Windows& windows, GamepadId gamepad);
+
+/// Whether a window shows a cursor made from images, and which of them
+/// it took for the test platform's scale; none while it shows a shape.
+[[nodiscard]] result::Result<std::optional<std::uint32_t>> cursorImageOf(Windows& windows, WindowId window);
 
 } // namespace rawframe::window::testing

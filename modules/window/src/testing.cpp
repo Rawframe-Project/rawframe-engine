@@ -125,4 +125,15 @@ result::Result<Rumble> rumbleOf(Windows& windows, GamepadId gamepad) {
     return rumble;
 }
 
+result::Result<std::optional<std::uint32_t>> cursorImageOf(Windows& windows, WindowId window) {
+    mwinCursorId cursor{};
+    std::uint32_t image = 0;
+    RAWFRAME_TRY(checked(mwinWindow_GetTestCursor(Platform::contextOf(windows), toMaul(window), &cursor, &image),
+                         "a test window's cursor"));
+    if (cursor.index1 == 0) {
+        return std::optional<std::uint32_t>{};
+    }
+    return std::optional<std::uint32_t>{image};
+}
+
 } // namespace rawframe::window::testing

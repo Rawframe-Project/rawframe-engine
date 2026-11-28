@@ -10,8 +10,11 @@
 
 #include <maul-window/context.h>
 #include <maul-window/event.h>
+#include <maul-window/input.h>
 #include <optional>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace rawframe::window {
 
@@ -27,6 +30,8 @@ struct Platform {
     /// Run returned while the page's frames run the program on (the web):
     /// stop frees this Platform.
     bool outlivesRun = false;
+    /// The image cursor each window keeps, made by requestCursorImage.
+    std::vector<std::pair<WindowId, mwinCursorId>> cursors;
 
     /// The context behind a Windows, for the test platform's calls.
     [[nodiscard]] static mwinContext* contextOf(Windows& windows) noexcept {

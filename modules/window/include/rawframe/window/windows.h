@@ -35,6 +35,22 @@ enum class CursorMode : std::uint8_t {
     ConfinedHidden
 };
 
+/// The system's cursor images.
+enum class CursorShape : std::uint8_t {
+    Default,
+    Text,
+    Pointer,
+    Crosshair,
+    Move,
+    ResizeEastWest,
+    ResizeNorthSouth,
+    ResizeNortheastSouthwest,
+    ResizeNorthwestSoutheast,
+    NotAllowed,
+    Wait,
+    Progress
+};
+
 struct WindowSettings {
     /// UTF-8, at most the title limit.
     std::string title;
@@ -182,6 +198,18 @@ public:
     [[nodiscard]] result::Result<RequestId> requestVisible(WindowId window, bool visible);
     [[nodiscard]] result::Result<RequestId> requestFocus(WindowId window);
     [[nodiscard]] result::Result<RequestId> requestCursorMode(WindowId window, CursorMode mode);
+    /// One of the system's cursor images over the window, in place of an
+    /// image cursor until one is asked for again.
+    [[nodiscard]] result::Result<RequestId> requestCursorShape(WindowId window, CursorShape shape);
+    /// A cursor made from `images` over the window: the cursor at scale 1
+    /// first, then the same at higher scales, larger, at most four and 128
+    /// pixels a side, its hotspot in the first image's pixels from its top
+    /// left. The window keeps it until another image or a shape is asked
+    /// for, or the window goes. iOS answers Unsupported.
+    [[nodiscard]] result::Result<RequestId> requestCursorImage(WindowId window,
+                                                               std::span<const IconImage> images,
+                                                               std::uint32_t hotspotX,
+                                                               std::uint32_t hotspotY);
     /// While a window accepts text, input methods compose into it and the
     /// keys they consume make no key records.
     [[nodiscard]] result::Result<RequestId> requestTextInput(WindowId window, bool enabled);
@@ -229,6 +257,8 @@ public:
 
 private:
     friend struct Platform;
+    /// Lets go of the image cursor `window` keeps, if any.
+    void releaseCursor(WindowId window) noexcept;
     explicit Windows(Platform& platform) noexcept : platform_(&platform) {
     }
 

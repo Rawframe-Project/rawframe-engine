@@ -27,6 +27,7 @@
 #include "rawframe/view/asides.h"
 #include "rawframe/view/clipboard.h"
 #include "rawframe/view/closing.h"
+#include "rawframe/view/cursor.h"
 #include "rawframe/view/dialogs.h"
 #include "rawframe/view/dropping.h"
 #include "rawframe/view/headset.h"
@@ -79,6 +80,11 @@ public:
     window::FrameOutcome frame(window::Windows& windows) override;
     void stop(window::Windows& windows, const result::Status& status) override;
 
+    /// The window it shows; none before it starts.
+    [[nodiscard]] window::WindowId window() const noexcept {
+        return window_;
+    }
+
     /// How the Host ended, or nothing while it runs or when it never did.
     [[nodiscard]] std::optional<host::HostExit> exit() const noexcept {
         return exit_;
@@ -89,6 +95,13 @@ private:
     /// Asks the platform for text input, at the caret, while a UI field
     /// holds focus, and to stop when none does.
     void followTextInput(window::Windows& windows);
+    /// Carries out the cursor the game asked for (`rawframe.view.cursor`)
+    /// when it changes, shown free and plain while the UI holds focus
+    /// or a field takes the keyboard.
+    void followCursor(window::Windows& windows);
+    /// A capture the platform refused until a press (the web's pointer
+    /// lock) is asked again at the next press.
+    void takeCursor(window::Windows& windows, const window::Event& event);
     /// Tells a preview the wheel and the right button's drags.
     void moveView(const window::Event& event);
     /// The UI's readers told what changed, the window's scale and, on X11,
@@ -170,6 +183,16 @@ private:
     /// The caret the platform was last asked for text input at, none while
     /// it was not asked.
     std::optional<view::UiTyping::Caret> textInput_;
+    /// The cursor the game asks for, and what of it the window was last
+    /// asked: its revision, whether the UI's focus freed it, the mode,
+    /// whether the mode's request was refused, and that request.
+    view::Cursor cursor_;
+    std::uint64_t cursorShown_ = 0;
+    bool cursorFree_ = false;
+    bool cursorAsked_ = false;
+    window::CursorMode cursorMode_ = window::CursorMode::Visible;
+    bool cursorRefused_ = false;
+    window::RequestId cursorRequest_{};
     window::WindowId window_;
     /// From the platform's `suspending` until its `resumed`, and
     /// while a headset shows the person nothing.
