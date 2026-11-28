@@ -19,6 +19,7 @@
 #include "rawframe/world_kest/cursor_doors.h"
 #include "rawframe/world_kest/drawings.h"
 #include "rawframe/world_kest/game.h"
+#include "rawframe/world_kest/log_doors.h"
 #include "rawframe/world_kest/starts.h"
 #include "rawframe/world_kest/ui_queries.h"
 #include "rawframe/world_kest/volumes.h"
@@ -39,6 +40,8 @@ struct PresentationSettings {
     kest::MachineLimits limits;
     /// The game's animators, if it has any.
     std::optional<world_animation::AnimationSettings> animation;
+    /// What its present systems' log records keep.
+    LogSettings log;
 };
 
 struct PresentationStatistics {
