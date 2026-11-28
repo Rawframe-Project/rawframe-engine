@@ -29,7 +29,7 @@ void m3VoxelRebuildLinks(m3World* world)
         {
             continue; // the welding contract wants grid alignment
         }
-        double extentA = (double)((m3real)M3_VOXEL_DIM * world->voxels.voxelData[a].cellSize);
+        double extentA = (double)((float)M3_VOXEL_DIM * world->voxels.voxelData[a].cellSize);
         for (int32_t b = 0; b < maxSlot; ++b)
         {
             if (b == a || world->voxels.voxelPool.alive[b] == 0 ||
@@ -80,8 +80,8 @@ void m3VoxelRebuildLinks(m3World* world)
 // fully filled? Looks into the slot's own grid, or across the weld
 // into the neighbor's border layer when the box touches the chunk
 // boundary.
-static bool VoxelFaceCovered(const m3World* world, int32_t slot, const uint8_t lo[3],
-                             const uint8_t hi[3], int32_t face)
+M3_NODISCARD static bool VoxelFaceCovered(const m3World* world, int32_t slot, const uint8_t lo[3],
+                                          const uint8_t hi[3], int32_t face)
 {
     static const int32_t axisOf[6] = {0, 0, 1, 1, 2, 2};
     static const int32_t signOf[6] = {-1, 1, -1, 1, -1, 1};

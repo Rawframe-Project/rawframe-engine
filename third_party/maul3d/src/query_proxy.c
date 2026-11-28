@@ -21,7 +21,7 @@ typedef struct m3ProxyOverlapContext
     m3Pos3 base;
     const m3Vec3* points; // base-relative query cloud, <= 64
     int32_t pointCount;
-    m3real radius;
+    float radius;
     double lo[3];
     double hi[3];
     m3ShapeSelection selection;
@@ -31,8 +31,8 @@ typedef struct m3ProxyOverlapContext
 // GJK between the localized query cloud and an arbitrary point set
 // (a shape core, a voxel merged box, a mesh triangle), radii applied
 // analytically like the whole distance family.
-static int ProxyCloudReach(const m3Vec3* cloud, int32_t cloudCount, m3real cloudRadius,
-                           const m3Vec3* target, int32_t targetCount, m3real targetRadius)
+static int ProxyCloudReach(const m3Vec3* cloud, int32_t cloudCount, float cloudRadius,
+                           const m3Vec3* target, int32_t targetCount, float targetRadius)
 {
     m3DistanceInput input;
     memset(&input, 0, sizeof(input));
@@ -65,18 +65,18 @@ static int ProxyReachesShape(const m3ProxyOverlapContext* ctx, int32_t shape)
     m3Vec3 local[64];
     for (int32_t k = 0; k < ctx->pointCount; ++k)
     {
-        m3Vec3 w = {(m3real)(ctx->base.x + (double)ctx->points[k].x - xf.p.x),
-                    (m3real)(ctx->base.y + (double)ctx->points[k].y - xf.p.y),
-                    (m3real)(ctx->base.z + (double)ctx->points[k].z - xf.p.z)};
+        m3Vec3 w = {(float)(ctx->base.x + (double)ctx->points[k].x - xf.p.x),
+                    (float)(ctx->base.y + (double)ctx->points[k].y - xf.p.y),
+                    (float)(ctx->base.z + (double)ctx->points[k].z - xf.p.z)};
         local[k] = m3InvRotateVec3(xf.q, w);
     }
     if (type == (uint8_t)m3_planeShape)
     {
-        m3real best = 0.0f;
+        float best = 0.0f;
         for (int32_t k = 0; k < ctx->pointCount; ++k)
         {
-            m3real d = m3Dot3(world->shapes.shapeGeom[shape].v, local[k]) -
-                       world->shapes.shapeGeom[shape].s;
+            float d = m3Dot3(world->shapes.shapeGeom[shape].v, local[k]) -
+                      world->shapes.shapeGeom[shape].s;
             if (k == 0 || d < best)
             {
                 best = d;
@@ -84,11 +84,11 @@ static int ProxyReachesShape(const m3ProxyOverlapContext* ctx, int32_t shape)
         }
         return best <= ctx->radius;
     }
-    if (type == (uint8_t)m3_voxelShape)
+    if (type == (uint8_t)m3_voxelChunkShape)
     {
         int32_t slot = world->shapes.shapeVoxelIndex[shape];
         const m3VoxelSurface* surface = &world->voxels.voxelSurface[slot];
-        m3real cell = world->voxels.voxelData[slot].cellSize;
+        float cell = world->voxels.voxelData[slot].cellSize;
         m3Vec3 blo = local[0];
         m3Vec3 bhi = local[0];
         for (int32_t k = 1; k < ctx->pointCount; ++k)
@@ -102,13 +102,13 @@ static int ProxyReachesShape(const m3ProxyOverlapContext* ctx, int32_t shape)
         }
         blo = (m3Vec3){blo.x - ctx->radius, blo.y - ctx->radius, blo.z - ctx->radius};
         bhi = (m3Vec3){bhi.x + ctx->radius, bhi.y + ctx->radius, bhi.z + ctx->radius};
-        uint16_t gather[M3_MESH_MAX_TRIS];
-        int32_t gatherCount = m3MeshBvhGather(&surface->bvh, blo, bhi, gather, M3_COUNT_OF(gather));
-        for (int32_t g = 0; g < gatherCount; ++g)
+        m3MeshBvhHits gather;
+        m3MeshBvhGather(&surface->bvh, blo, bhi, &gather);
+        for (int32_t g = m3MeshBvhFirstHit(&gather); g >= 0; g = m3MeshBvhNextHit(&gather, g))
         {
             m3Vec3 lo;
             m3Vec3 hi;
-            m3VoxelBoxBounds(surface, cell, gather[g], &lo, &hi);
+            m3VoxelBoxBounds(surface, cell, g, &lo, &hi);
             m3Vec3 corners[8];
             for (int32_t c = 0; c < 8; ++c)
             {
@@ -169,11 +169,10 @@ static int ProxyReachesShape(const m3ProxyOverlapContext* ctx, int32_t shape)
         blo = (m3Vec3){blo.x - ctx->radius, blo.y - ctx->radius, blo.z - ctx->radius};
         bhi = (m3Vec3){bhi.x + ctx->radius, bhi.y + ctx->radius, bhi.z + ctx->radius};
         const m3MeshBvh* bvh = &world->meshes.meshBvh[world->shapes.shapeMeshIndex[shape]];
-        uint16_t gather[M3_MESH_MAX_TRIS];
-        int32_t gatherCount = m3MeshBvhGather(bvh, blo, bhi, gather, M3_COUNT_OF(gather));
-        for (int32_t g = 0; g < gatherCount; ++g)
+        m3MeshBvhHits gather;
+        m3MeshBvhGather(bvh, blo, bhi, &gather);
+        for (int32_t t = m3MeshBvhFirstHit(&gather); t >= 0; t = m3MeshBvhNextHit(&gather, t))
         {
-            int32_t t = gather[g];
             m3Vec3 tri[3] = {mesh->vertices[mesh->indices[3 * t + 0]],
                              mesh->vertices[mesh->indices[3 * t + 1]],
                              mesh->vertices[mesh->indices[3 * t + 2]]};
@@ -190,7 +189,7 @@ static int ProxyReachesShape(const m3ProxyOverlapContext* ctx, int32_t shape)
                            proxy.radius);
 }
 
-static bool ProxyOverlapCallback(int32_t shape, void* userContext)
+M3_NODISCARD static bool ProxyOverlapCallback(int32_t shape, void* userContext)
 {
     m3ProxyOverlapContext* ctx = (m3ProxyOverlapContext*)userContext;
     if (ctx->world->bodies.bodyEnabled[ctx->world->shapes.shapeBody[shape]] == 0)
@@ -211,9 +210,9 @@ static bool ProxyOverlapCallback(int32_t shape, void* userContext)
 }
 
 static int32_t ProxyOverlapGather(const m3World* world, m3ProxyOverlapContext* ctx,
-                                  m3ShapeId* shapes, int32_t capacity)
+                                  m3ShapeId* idsOut, int32_t capacity)
 {
-    ctx->selection = (m3ShapeSelection){shapes, capacity, 0};
+    ctx->selection = (m3ShapeSelection){idsOut, capacity, 0, 0};
     m3TreeQuery(&world->broadphase.tree, ctx->lo, ctx->hi, ProxyOverlapCallback, ctx);
     for (int32_t k = 0; k < world->shapes.planeCount; ++k)
     {
@@ -229,23 +228,22 @@ static int32_t ProxyOverlapGather(const m3World* world, m3ProxyOverlapContext* c
     return m3SelectionFinish(&ctx->selection);
 }
 
-static M3_NOINLINE int32_t WorldOverlapHullPointsWorker(const m3World* world, m3Pos3 base,
-                                                        const m3Vec3* points, int32_t count,
-                                                        m3real radius, m3ShapeId* shapes,
-                                                        int32_t capacity, m3QueryFilter filter)
+static M3_NOINLINE int32_t WorldOverlapHullWorker(const m3World* world, m3Pos3 base,
+                                                  const m3Vec3* points, int32_t count, float radius,
+                                                  m3QueryFilter filter, m3ShapeId* idsOut,
+                                                  int32_t capacity)
 {
-    if (world == NULL || points == NULL || count < 1 || count > 64 || shapes == NULL ||
-        capacity <= 0 || !m3FinitePos3(base) || !m3FiniteF(radius) || radius < 0.0f)
+    if (world == NULL || points == NULL || count < 1 || count > 64 ||
+        !m3ListOutputValid(idsOut, capacity) || !m3FinitePos3(base) || !m3FiniteF(radius) ||
+        radius < 0.0f)
     {
-        m3Refuse(world, m3_errorInvalid);
-        return 0;
+        return m3RefuseList(world, idsOut, capacity, sizeof(*idsOut));
     }
     for (int32_t k = 0; k < count; ++k)
     {
         if (!m3FiniteV3(points[k]))
         {
-            m3Refuse(world, m3_errorInvalid);
-            return 0;
+            return m3RefuseList(world, idsOut, capacity, sizeof(*idsOut));
         }
     }
     m3ProxyOverlapContext ctx;
@@ -279,53 +277,50 @@ static M3_NOINLINE int32_t WorldOverlapHullPointsWorker(const m3World* world, m3
         ctx.lo[a] -= (double)radius;
         ctx.hi[a] += (double)radius;
     }
-    return ProxyOverlapGather(world, &ctx, shapes, capacity);
+    return ProxyOverlapGather(world, &ctx, idsOut, capacity);
 }
 
-int32_t m3World_OverlapHullPoints(const m3World* world, m3Pos3 base, const m3Vec3* points,
-                                  int32_t count, m3real radius, m3ShapeId* shapes, int32_t capacity,
-                                  m3QueryFilter filter)
+int32_t m3World_OverlapHull(const m3World* world, m3Pos3 base, const m3Vec3* points, int32_t count,
+                            float radius, m3QueryFilter filter, m3ShapeId* idsOut, int32_t capacity)
 {
     uint64_t env = m3FloatEnvEnter();
     int32_t result =
-        WorldOverlapHullPointsWorker(world, base, points, count, radius, shapes, capacity, filter);
+        WorldOverlapHullWorker(world, base, points, count, radius, filter, idsOut, capacity);
     m3FloatEnvLeave(env);
     return result;
 }
 
-static M3_NOINLINE int32_t WorldOverlapCapsuleWorker(const m3World* world, m3Pos3 p1, m3Pos3 p2,
-                                                     m3real radius, m3ShapeId* shapes,
-                                                     int32_t capacity, m3QueryFilter filter)
+static M3_NOINLINE int32_t WorldOverlapCapsuleWorker(const m3World* world, m3Pos3 center,
+                                                     m3Vec3 point1, m3Vec3 point2, float radius,
+                                                     m3QueryFilter filter, m3ShapeId* idsOut,
+                                                     int32_t capacity)
 {
-    if (!m3FinitePos3(p1) || !m3FinitePos3(p2))
-    {
-        m3Refuse(world, m3_errorInvalid);
-        return 0;
-    }
-    m3Vec3 pts[2] = {{0.0f, 0.0f, 0.0f},
-                     {(m3real)(p2.x - p1.x), (m3real)(p2.y - p1.y), (m3real)(p2.z - p1.z)}};
-    return m3World_OverlapHullPoints(world, p1, pts, 2, radius, shapes, capacity, filter);
+    m3Vec3 points[2] = {point1, point2};
+    return WorldOverlapHullWorker(world, center, points, 2, radius, filter, idsOut, capacity);
 }
 
-int32_t m3World_OverlapCapsule(const m3World* world, m3Pos3 p1, m3Pos3 p2, m3real radius,
-                               m3ShapeId* shapes, int32_t capacity, m3QueryFilter filter)
+int32_t m3World_OverlapCapsule(const m3World* world, m3Pos3 center, m3Vec3 point1, m3Vec3 point2,
+                               float radius, m3QueryFilter filter, m3ShapeId* idsOut,
+                               int32_t capacity)
 {
     uint64_t env = m3FloatEnvEnter();
-    int32_t result = WorldOverlapCapsuleWorker(world, p1, p2, radius, shapes, capacity, filter);
+    int32_t result =
+        WorldOverlapCapsuleWorker(world, center, point1, point2, radius, filter, idsOut, capacity);
     m3FloatEnvLeave(env);
     return result;
 }
 
 static M3_NOINLINE int32_t WorldOverlapBoxWorker(const m3World* world, m3Pos3 center,
                                                  m3Vec3 halfExtents, m3Quat rotation,
-                                                 m3ShapeId* shapes, int32_t capacity,
-                                                 m3QueryFilter filter)
+                                                 m3QueryFilter filter, m3ShapeId* idsOut,
+                                                 int32_t capacity)
 {
+    float qq = rotation.x * rotation.x + rotation.y * rotation.y + rotation.z * rotation.z +
+               rotation.w * rotation.w;
     if (!m3FiniteV3(halfExtents) || !(halfExtents.x > 0.0f) || !(halfExtents.y > 0.0f) ||
-        !(halfExtents.z > 0.0f) || !m3FiniteQuat(rotation))
+        !(halfExtents.z > 0.0f) || !m3FiniteQuat(rotation) || !(qq > 0.98f) || !(qq < 1.02f))
     {
-        m3Refuse(world, m3_errorInvalid);
-        return 0;
+        return m3RefuseList(world, idsOut, capacity, sizeof(*idsOut));
     }
     m3Vec3 corners[8];
     for (int32_t c = 0; c < 8; ++c)
@@ -335,15 +330,15 @@ static M3_NOINLINE int32_t WorldOverlapBoxWorker(const m3World* world, m3Pos3 ce
                     (c & 4) != 0 ? halfExtents.z : -halfExtents.z};
         corners[c] = m3RotateVec3(rotation, e);
     }
-    return m3World_OverlapHullPoints(world, center, corners, 8, 0.0f, shapes, capacity, filter);
+    return m3World_OverlapHull(world, center, corners, 8, 0.0f, filter, idsOut, capacity);
 }
 
 int32_t m3World_OverlapBox(const m3World* world, m3Pos3 center, m3Vec3 halfExtents, m3Quat rotation,
-                           m3ShapeId* shapes, int32_t capacity, m3QueryFilter filter)
+                           m3QueryFilter filter, m3ShapeId* idsOut, int32_t capacity)
 {
     uint64_t env = m3FloatEnvEnter();
     int32_t result =
-        WorldOverlapBoxWorker(world, center, halfExtents, rotation, shapes, capacity, filter);
+        WorldOverlapBoxWorker(world, center, halfExtents, rotation, filter, idsOut, capacity);
     m3FloatEnvLeave(env);
     return result;
 }

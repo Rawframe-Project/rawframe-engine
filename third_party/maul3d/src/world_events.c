@@ -22,7 +22,7 @@ static M3_NOINLINE void WorldSetHitEventThresholdWorker(m3World* world, float va
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     if (world == NULL || !m3FiniteF(value) || value < 0.0f)
@@ -161,12 +161,12 @@ void m3AppendJointBreakEvent(m3World* world, m3JointId joint)
     world->joints.jointBreakEventCount += 1;
 }
 
-static M3_NOINLINE void WorldSetPreSolveCallbackWorker(m3World* world, m3PreSolveFn* fn,
+static M3_NOINLINE void WorldSetPreSolveCallbackWorker(m3World* world, m3PreSolveFunction* fn,
                                                        void* context)
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     if (world == NULL)
@@ -174,11 +174,11 @@ static M3_NOINLINE void WorldSetPreSolveCallbackWorker(m3World* world, m3PreSolv
         m3Refuse(world, m3_errorInvalid);
         return;
     }
-    world->preSolveFn = fn;
+    world->preSolveFunction = fn;
     world->preSolveContext = context;
 }
 
-void m3World_SetPreSolveCallback(m3World* world, m3PreSolveFn* fn, void* context)
+void m3World_SetPreSolveCallback(m3World* world, m3PreSolveFunction* fn, void* context)
 {
     uint64_t env = m3FloatEnvEnter();
     WorldSetPreSolveCallbackWorker(world, fn, context);
@@ -201,7 +201,9 @@ void m3ResetStepEvents(m3World* world)
 }
 
 // A pair that started or stopped touching. A pair whose shape died emits
-// nothing: its id would be stale.
+// nothing: its id would be stale. A shape's destroy clears the touch of
+// its pairs (m3ForgetShapePairs), so a slot reused since then never
+// emits the dead shape's end.
 static void EmitPairChange(m3World* world, uint64_t key, bool began)
 {
     int32_t sA = (int32_t)(key >> 32);
@@ -218,13 +220,20 @@ static void EmitPairChange(m3World* world, uint64_t key, bool began)
     m3Events* ev = &world->events;
     if (world->shapes.shapeSensor[sA] != 0 || world->shapes.shapeSensor[sB] != 0)
     {
+        // The broad phase drops a pair of two sensors, so exactly one
+        // side is the sensor.
+        bool aSenses = world->shapes.shapeSensor[sA] != 0;
+        m3ShapeId sensor = aSenses ? idA : idB;
+        m3ShapeId visitor = aSenses ? idB : idA;
         if (began && ev->sensorBeginEventCount < room)
         {
-            ev->sensorBeginEvents[ev->sensorBeginEventCount++] = begin;
+            ev->sensorBeginEvents[ev->sensorBeginEventCount++] =
+                (m3SensorBeginEvent){sensor, visitor, world->stepCount};
         }
         else if (!began && ev->sensorEndEventCount < room)
         {
-            ev->sensorEndEvents[ev->sensorEndEventCount++] = end;
+            ev->sensorEndEvents[ev->sensorEndEventCount++] =
+                (m3SensorEndEvent){sensor, visitor, world->stepCount};
         }
     }
     else if (began && ev->beginEventCount < room)

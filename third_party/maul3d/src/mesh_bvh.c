@@ -29,7 +29,7 @@ int32_t m3MeshBvhScratchBytes(int32_t count)
     return count * (3 * (int32_t)sizeof(m3Vec3) + (int32_t)sizeof(uint16_t));
 }
 
-static m3real CentroidAxis(const BvhScratch* scratch, uint16_t tri, int32_t axis)
+static float CentroidAxis(const BvhScratch* scratch, uint16_t tri, int32_t axis)
 {
     const m3Vec3* c = &scratch->centroid[tri];
     return axis == 0 ? c->x : (axis == 1 ? c->y : c->z);
@@ -53,8 +53,8 @@ static void SortByAxis(BvhScratch* scratch, uint16_t* order, int32_t s, int32_t 
     int32_t w = 0;
     while (a < mid && b < e)
     {
-        m3real ka = CentroidAxis(scratch, order[a], axis);
-        m3real kb = CentroidAxis(scratch, order[b], axis);
+        float ka = CentroidAxis(scratch, order[a], axis);
+        float kb = CentroidAxis(scratch, order[b], axis);
         if (ka < kb || (ka == kb && order[a] < order[b]))
         {
             scratch->tmp[w++] = order[a++];
@@ -78,7 +78,7 @@ static void SortByAxis(BvhScratch* scratch, uint16_t* order, int32_t s, int32_t 
 // A coordinate on the 16-bit grid, clamped to it. A NaN, from bounds or a
 // query far outside any real range, parks at the low edge instead of
 // reaching the cast; every other value lands where the plain clamp put it.
-static uint16_t QuantClamp(m3real q)
+static uint16_t QuantClamp(float q)
 {
     return (uint16_t)(q > 0.0f ? (q < 65535.0f ? q : 65535.0f) : 0.0f);
 }
@@ -113,12 +113,12 @@ static int32_t BuildRange(m3MeshBvh* bvh, BvhScratch* scratch, int32_t s, int32_
     // low corner, ceil on the high, clamped to the grid.
     for (int32_t k = 0; k < 3; ++k)
     {
-        m3real l = k == 0 ? lo.x : (k == 1 ? lo.y : lo.z);
-        m3real h = k == 0 ? hi.x : (k == 1 ? hi.y : hi.z);
-        m3real rl = k == 0 ? bvh->rootLo.x : (k == 1 ? bvh->rootLo.y : bvh->rootLo.z);
-        m3real sc = k == 0 ? bvh->quantScale.x : (k == 1 ? bvh->quantScale.y : bvh->quantScale.z);
-        m3real ql = floorf((l - rl) * sc);
-        m3real qh = ceilf((h - rl) * sc);
+        float l = k == 0 ? lo.x : (k == 1 ? lo.y : lo.z);
+        float h = k == 0 ? hi.x : (k == 1 ? hi.y : hi.z);
+        float rl = k == 0 ? bvh->rootLo.x : (k == 1 ? bvh->rootLo.y : bvh->rootLo.z);
+        float sc = k == 0 ? bvh->quantScale.x : (k == 1 ? bvh->quantScale.y : bvh->quantScale.z);
+        float ql = floorf((l - rl) * sc);
+        float qh = ceilf((h - rl) * sc);
         node->qlo[k] = QuantClamp(ql);
         node->qhi[k] = QuantClamp(qh);
     }
@@ -192,7 +192,7 @@ void m3MeshBvhFree(m3Heap* heap, m3MeshBvh* bvh)
 void m3MeshBvhBuildIn(m3MeshBvh* bvh, void* scratchBlock, const m3Vec3* los, const m3Vec3* his,
                       int32_t count)
 {
-    M3_ASSERT(count > 0 && count <= M3_MESH_MAX_TRIS);
+    M3_ASSERT(count > 0 && count <= M3_MAX_MESH_TRIANGLES);
     BvhScratch scratch;
     scratch.triLo = (m3Vec3*)scratchBlock;
     scratch.triHi = scratch.triLo + count;
@@ -221,7 +221,7 @@ bool m3MeshBvhBuildBounds(m3Heap* heap, m3MeshBvh* bvh, const m3Vec3* los, const
     // Derived data, exact-size: free the old build, size the
     // new one from the count (2 * count nodes bounds the tree).
     m3MeshBvhFree(heap, bvh);
-    if (count <= 0 || count > M3_MESH_MAX_TRIS)
+    if (count <= 0 || count > M3_MAX_MESH_TRIANGLES)
     {
         return count <= 0; // nothing to bound is an empty tree
     }
@@ -243,7 +243,7 @@ bool m3MeshBvhBuildBounds(m3Heap* heap, m3MeshBvh* bvh, const m3Vec3* los, const
 bool m3MeshBvhBuild(m3Heap* heap, m3MeshBvh* bvh, const m3MeshData* mesh)
 {
     int32_t triCount = mesh->triangleCount;
-    if (triCount <= 0 || triCount > M3_MESH_MAX_TRIS)
+    if (triCount <= 0 || triCount > M3_MAX_MESH_TRIANGLES)
     {
         m3MeshBvhFree(heap, bvh);
         return triCount <= 0;
@@ -274,91 +274,158 @@ bool m3MeshBvhBuild(m3Heap* heap, m3MeshBvh* bvh, const m3MeshData* mesh)
     return built;
 }
 
-// Ascending insertion of gathered leaves would cost per-element
-// shifting; gather instead collects leaf runs and merge sorts once at
-// the end (the caller contract is ascending order).
-static void SortAscending(uint16_t* values, int32_t count, uint16_t* tmp)
+static void HitsClear(m3MeshBvhHits* hits)
 {
-    if (count < 2)
-    {
-        return;
-    }
-    int32_t mid = count / 2;
-    SortAscending(values, mid, tmp);
-    SortAscending(values + mid, count - mid, tmp);
-    int32_t a = 0;
-    int32_t b = mid;
-    int32_t w = 0;
-    while (a < mid && b < count)
-    {
-        tmp[w++] = values[a] < values[b] ? values[a++] : values[b++];
-    }
-    while (a < mid)
-    {
-        tmp[w++] = values[a++];
-    }
-    while (b < count)
-    {
-        tmp[w++] = values[b++];
-    }
-    memcpy(values, tmp, (size_t)count * sizeof(uint16_t));
+    hits->count = 0;
+    hits->loWord = 1;
+    hits->hiWord = 0;
 }
 
-int32_t m3MeshBvhGather(const m3MeshBvh* bvh, m3Vec3 lo, m3Vec3 hi, uint16_t* out, int32_t capacity)
+// Marks one item, clearing the words the span grows over.
+static void HitsAdd(m3MeshBvhHits* hits, int32_t item)
 {
-    if (bvh->nodeCount == 0)
+    int32_t w = item >> 6;
+    if (hits->hiWord < hits->loWord)
     {
-        return 0;
+        hits->loWord = w;
+        hits->hiWord = w;
+        hits->words[w] = 0;
     }
-    // Float early-out first: a query outside the whole tree
-    // is free; clamping it onto the grid edge would over-visit.
-    if (hi.x < bvh->rootLo.x || lo.x > bvh->rootHi.x || hi.y < bvh->rootLo.y ||
-        lo.y > bvh->rootHi.y || hi.z < bvh->rootLo.z || lo.z > bvh->rootHi.z)
+    while (w < hits->loWord)
     {
-        return 0;
+        hits->words[--hits->loWord] = 0;
     }
-    // Quantize the query outward too: the doubly-rounded
-    // pair can only ADD candidates, never drop one.
-    uint16_t qlo[3];
-    uint16_t qhi[3];
-    for (int32_t k = 0; k < 3; ++k)
+    while (w > hits->hiWord)
     {
-        m3real l = k == 0 ? lo.x : (k == 1 ? lo.y : lo.z);
-        m3real h = k == 0 ? hi.x : (k == 1 ? hi.y : hi.z);
-        m3real rl = k == 0 ? bvh->rootLo.x : (k == 1 ? bvh->rootLo.y : bvh->rootLo.z);
-        m3real sc = k == 0 ? bvh->quantScale.x : (k == 1 ? bvh->quantScale.y : bvh->quantScale.z);
-        qlo[k] = QuantClamp(floorf((l - rl) * sc));
-        qhi[k] = QuantClamp(ceilf((h - rl) * sc));
+        hits->words[++hits->hiWord] = 0;
     }
+    hits->words[w] |= (uint64_t)1 << (item & 63);
+    hits->count += 1;
+}
+
+_Static_assert(M3_COUNT_OF(((m3MeshBvhHits*)0)->words) * 64 >= M3_MAX_MESH_TRIANGLES,
+               "a hit bit for every item id a tree can hold");
+
+void m3MeshBvhHitAll(m3MeshBvhHits* hits, int32_t count)
+{
+    HitsClear(hits);
+    for (int32_t item = 0; item < count; ++item)
+    {
+        HitsAdd(hits, item);
+    }
+}
+
+// Whether a gather enters a node: its quantized box, or its path.
+typedef bool NodeTest(const m3MeshBvh* bvh, const m3MeshBvhNode* node, const void* query);
+
+// Every item in a leaf the test enters. The hits read in ascending order,
+// so the walk's order does not matter.
+static void CollectLeaves(const m3MeshBvh* bvh, NodeTest* test, const void* query,
+                          m3MeshBvhHits* hits)
+{
     int32_t stack[64]; // median split depth is ~log2(2048/4) + 1; 64
                        // is unreachable headroom
     int32_t top = 0;
     stack[top++] = 0;
-    int32_t count = 0;
     while (top > 0)
     {
         int32_t index = stack[--top];
         const m3MeshBvhNode* node = &bvh->nodes[index];
-        if (qhi[0] < node->qlo[0] || qlo[0] > node->qhi[0] || qhi[1] < node->qlo[1] ||
-            qlo[1] > node->qhi[1] || qhi[2] < node->qlo[2] || qlo[2] > node->qhi[2])
+        if (!test(bvh, node, query))
         {
             continue;
         }
         if (node->right < 0)
         {
-            for (int32_t i = 0; i < node->count && count < capacity; ++i)
+            for (int32_t i = 0; i < node->count; ++i)
             {
-                out[count++] = bvh->order[node->start + i];
+                HitsAdd(hits, bvh->order[node->start + i]);
             }
             continue;
         }
         stack[top++] = node->right;
         stack[top++] = index + 1;
     }
-    // Stack scratch on purpose: gathers run inside steady-state
-    // steps, and stepping never allocates. 128 KiB at
-    // the 65k cap, one live instance per gather frame.
-    uint16_t tmp[M3_MESH_MAX_TRIS];
-    SortAscending(out, count, tmp);
-    return count;
+}
+
+typedef struct BoxQuery
+{
+    uint16_t qlo[3];
+    uint16_t qhi[3];
+} BoxQuery;
+
+M3_NODISCARD static bool NodeOverlapsBox(const m3MeshBvh* bvh, const m3MeshBvhNode* node,
+                                         const void* query)
+{
+    (void)bvh;
+    const BoxQuery* q = (const BoxQuery*)query;
+    return !(q->qhi[0] < node->qlo[0] || q->qlo[0] > node->qhi[0] || q->qhi[1] < node->qlo[1] ||
+             q->qlo[1] > node->qhi[1] || q->qhi[2] < node->qlo[2] || q->qlo[2] > node->qhi[2]);
+}
+
+void m3MeshBvhGather(const m3MeshBvh* bvh, m3Vec3 lo, m3Vec3 hi, m3MeshBvhHits* hits)
+{
+    HitsClear(hits);
+    if (bvh->nodeCount == 0)
+    {
+        return;
+    }
+    // Float early-out first: a query outside the whole tree
+    // is free; clamping it onto the grid edge would over-visit.
+    if (hi.x < bvh->rootLo.x || lo.x > bvh->rootHi.x || hi.y < bvh->rootLo.y ||
+        lo.y > bvh->rootHi.y || hi.z < bvh->rootLo.z || lo.z > bvh->rootHi.z)
+    {
+        return;
+    }
+    // Quantize the query outward too: the doubly-rounded
+    // pair can only ADD candidates, never drop one.
+    BoxQuery query;
+    for (int32_t k = 0; k < 3; ++k)
+    {
+        float l = k == 0 ? lo.x : (k == 1 ? lo.y : lo.z);
+        float h = k == 0 ? hi.x : (k == 1 ? hi.y : hi.z);
+        float rl = k == 0 ? bvh->rootLo.x : (k == 1 ? bvh->rootLo.y : bvh->rootLo.z);
+        float sc = k == 0 ? bvh->quantScale.x : (k == 1 ? bvh->quantScale.y : bvh->quantScale.z);
+        query.qlo[k] = QuantClamp(floorf((l - rl) * sc));
+        query.qhi[k] = QuantClamp(ceilf((h - rl) * sc));
+    }
+    CollectLeaves(bvh, NodeOverlapsBox, &query, hits);
+}
+
+// Whether a path comes within its reach of a node before path->until.
+// The node's box is taken one grid step wider on each side than its
+// quantized bounds, so it holds every box built into it however the
+// build rounded; a flat axis spans the root.
+M3_NODISCARD static bool NodeNearPath(const m3MeshBvh* bvh, const m3MeshBvhNode* node,
+                                      const void* query)
+{
+    const m3SurfacePath* path = (const m3SurfacePath*)query;
+    const double rl[3] = {(double)bvh->rootLo.x, (double)bvh->rootLo.y, (double)bvh->rootLo.z};
+    const double rh[3] = {(double)bvh->rootHi.x, (double)bvh->rootHi.y, (double)bvh->rootHi.z};
+    const double sc[3] = {(double)bvh->quantScale.x, (double)bvh->quantScale.y,
+                          (double)bvh->quantScale.z};
+    const double s[3] = {(double)path->start.x, (double)path->start.y, (double)path->start.z};
+    const double e[3] = {(double)path->end.x, (double)path->end.y, (double)path->end.z};
+    double r = (double)path->reach;
+    double t0 = 0.0;
+    double t1 = (double)path->until;
+    for (int32_t k = 0; k < 3; ++k)
+    {
+        double lo = sc[k] > 0.0 ? rl[k] + ((double)node->qlo[k] - 1.0) / sc[k] : rl[k];
+        double hi = sc[k] > 0.0 ? rl[k] + ((double)node->qhi[k] + 1.0) / sc[k] : rh[k];
+        if (!m3ClipSlab(s[k], e[k] - s[k], lo - r, hi + r, &t0, &t1))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+void m3MeshBvhGatherPath(const m3MeshBvh* bvh, const m3SurfacePath* path, m3MeshBvhHits* hits)
+{
+    HitsClear(hits);
+    if (bvh->nodeCount != 0)
+    {
+        CollectLeaves(bvh, NodeNearPath, path, hits);
+    }
 }

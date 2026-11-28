@@ -1,5 +1,7 @@
 #include "characters.h"
 
+#include "casts.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -55,16 +57,16 @@ void shift(m3Pos3& at, m3Vec3 by) noexcept {
     return (filter.categoryBits & mask) != 0 && (category & filter.maskBits) != 0;
 }
 
-using Planes = std::array<m3MoverPlane, M3_MOVER_PLANES>;
+using Planes = std::array<m3MoverPlane, M3_MAX_MOVER_PLANES>;
 
 /// The planes around the capsule at `at` that its filter sees, in Maul3D's
-/// order; at most M3_MOVER_PLANES.
+/// order; at most M3_MAX_MOVER_PLANES.
 std::int32_t collide(const m3World* world, const CharacterShape& shape, m3Pos3 at, Planes& planes) noexcept {
     std::array<m3MoverPlane, kGathered> gathered{};
     const std::int32_t kCount =
         m3World_CollideMover(world, at, shape.halfHeight, shape.radius, kCollar, gathered.data(), kGathered);
     std::int32_t kept = 0;
-    for (std::int32_t index = 0; index < kCount && kept < M3_MOVER_PLANES; ++index) {
+    for (std::int32_t index = 0; index < kCount && kept < M3_MAX_MOVER_PLANES; ++index) {
         if (sees(world, gathered[static_cast<std::size_t>(index)].shapeId, shape.filter)) {
             planes[static_cast<std::size_t>(kept++)] = gathered[static_cast<std::size_t>(index)];
         }
@@ -78,15 +80,18 @@ std::int32_t collide(const m3World* world, const CharacterShape& shape, m3Pos3 a
 }
 
 /// The closest hit of the thinner capsule at `at` swept along `translation`.
-[[nodiscard]] m3RayCastResult
+[[nodiscard]] CastResult
 cast(const m3World* world, const CharacterShape& shape, m3Pos3 at, m3Vec3 translation) noexcept {
-    return m3World_CastCapsuleClosest(world,
-                                      at,
-                                      m3Vec3{0, -shape.halfHeight, 0},
-                                      m3Vec3{0, shape.halfHeight, 0},
-                                      thinnerOf(shape),
-                                      translation,
-                                      shape.filter);
+    m3CastHit hit{};
+    const bool kHit = m3World_CastCapsuleClosest(world,
+                                                 at,
+                                                 m3Vec3{0, -shape.halfHeight, 0},
+                                                 m3Vec3{0, shape.halfHeight, 0},
+                                                 thinnerOf(shape),
+                                                 translation,
+                                                 shape.filter,
+                                                 &hit);
+    return castResult(kHit, hit);
 }
 
 /// The sweep of the thinner capsule from `at` along `translation`: the part
@@ -98,7 +103,7 @@ clearPart(const m3World* world, const CharacterShape& shape, m3Pos3 at, m3Vec3 t
     if (!(kLength > 0)) {
         return 0;
     }
-    const m3RayCastResult kHit = cast(world, shape, at, translation);
+    const CastResult kHit = cast(world, shape, at, translation);
     if (!kHit.hit || (kHit.normal.x == 0 && kHit.normal.y == 0 && kHit.normal.z == 0)) {
         return 1;
     }
@@ -161,7 +166,7 @@ slide(const m3World* world, const CharacterShape& shape, float groundNormal, m3P
                          m3Vec3 wish,
                          float progress,
                          m3Pos3& landed,
-                         m3RayCastResult& tread) noexcept {
+                         CastResult& tread) noexcept {
     const float kAcross = std::sqrt((wish.x * wish.x) + (wish.z * wish.z));
     const m3Vec3 kToward{wish.x / kAcross, 0, wish.z / kAcross};
     // No higher than the character is tall.
@@ -176,7 +181,7 @@ slide(const m3World* world, const CharacterShape& shape, float groundNormal, m3P
         return false;
     }
     const float kReach = kLift + kSkin;
-    const m3RayCastResult kLand = cast(world, shape, at, m3Vec3{0, -kReach, 0});
+    const CastResult kLand = cast(world, shape, at, m3Vec3{0, -kReach, 0});
     if (!kLand.hit || (kLand.normal.x == 0 && kLand.normal.y == 0 && kLand.normal.z == 0)) {
         return false;
     }
@@ -185,7 +190,7 @@ slide(const m3World* world, const CharacterShape& shape, float groundNormal, m3P
     const m3Pos3 kOrigin{
         at.x + static_cast<double>(kToward.x * kProbe), at.y, at.z + static_cast<double>(kToward.z * kProbe)};
     const float kDepth = shape.halfHeight + shape.radius + kTouching;
-    const m3RayCastResult kFloor = m3World_CastRayClosest(world, kOrigin, m3Vec3{0, -kDepth, 0}, shape.filter);
+    const CastResult kFloor = closestRay(world, kOrigin, m3Vec3{0, -kDepth, 0}, shape.filter);
     const double kBelow = static_cast<double>(shape.halfHeight + shape.radius);
     if (!kFloor.hit || kFloor.normal.y < character.groundNormal ||
         kFloor.point.y < at.y - kBelow - static_cast<double>(2 * kTouching) ||
@@ -238,7 +243,7 @@ void push(const m3World* world,
     if (!(character.mass > 0) || !(character.pushRatio > 0) || !(seconds > 0)) {
         return;
     }
-    std::array<float, M3_MOVER_PLANES> stopped{};
+    std::array<float, M3_MAX_MOVER_PLANES> stopped{};
     for (std::int32_t index = 0; index < count; ++index) {
         const m3MoverPlane& plane = planes[static_cast<std::size_t>(index)];
         // Ground is stood on, not pushed.
@@ -296,7 +301,7 @@ CharacterMove moveCharacter(const m3World* world,
 
     // Grounded, not rising, and stopped short across: a step it may climb.
     bool climbed = false;
-    m3RayCastResult tread{};
+    CastResult tread{};
     const float kAcross = std::sqrt((wish.x * wish.x) + (wish.z * wish.z));
     if (wasGrounded && character.stepHeight > 0 && wish.y <= 0 && kAcross > kStill) {
         const m3Vec3 kToward{wish.x / kAcross, 0, wish.z / kAcross};
@@ -327,7 +332,7 @@ CharacterMove moveCharacter(const m3World* world,
     // the snap below, if there is any.
     if (on.ground != physics::Ground::Grounded && wasGrounded && character.snap > 0 && wish.y <= 0) {
         const float kReach = character.snap + kSkin;
-        const m3RayCastResult kHit = cast(world, shape, at, m3Vec3{0, -kReach, 0});
+        const CastResult kHit = cast(world, shape, at, m3Vec3{0, -kReach, 0});
         if (kHit.hit && kHit.normal.y >= character.groundNormal) {
             const float kDrop = std::max(0.0F, (kHit.fraction * kReach) - kSkin);
             shift(at, m3Vec3{0, -kDrop, 0});
@@ -356,12 +361,13 @@ bool characterFits(const m3World* world, const CharacterShape& shape, m3Pos3 at)
     // The thinner capsule, so ground it stands a skin above is no overlap.
     std::array<m3ShapeId, 1> overlapped{};
     return m3World_OverlapCapsule(world,
-                                  m3Pos3{at.x, at.y - static_cast<double>(shape.halfHeight), at.z},
-                                  m3Pos3{at.x, at.y + static_cast<double>(shape.halfHeight), at.z},
+                                  at,
+                                  m3Vec3{0, -shape.halfHeight, 0},
+                                  m3Vec3{0, shape.halfHeight, 0},
                                   thinnerOf(shape),
+                                  shape.filter,
                                   overlapped.data(),
-                                  static_cast<std::int32_t>(overlapped.size()),
-                                  shape.filter) == 0;
+                                  static_cast<std::int32_t>(overlapped.size())) == 0;
 }
 
 m3Vec3 sweepCharacter(const m3World* world, const CharacterShape& shape, m3Pos3 from, m3Vec3 translation) noexcept {

@@ -31,7 +31,8 @@ typedef struct Sweeper
     int32_t shape;
     m3Pos3 base; // the fast body's start: the sweep frame's origin
     m3Sweep sweep;
-    m3real fraction; // the earliest impact so far
+    m3Sweep shapeSweep; // the fast shape's own sweep, its local transform composed
+    float fraction;     // the earliest impact so far
 } Sweeper;
 
 // A body's sweep over the step, relative to base so the kernels see small
@@ -41,14 +42,33 @@ static m3Sweep RelativeSweep(const m3World* world, int32_t body, const m3Pos3* c
 {
     m3Sweep sweep;
     sweep.localCenter = world->bodies.localCenters[body];
-    sweep.c1 = (m3Vec3){(m3real)(com0[body].x - base.x), (m3real)(com0[body].y - base.y),
-                        (m3real)(com0[body].z - base.z)};
+    sweep.c1 = (m3Vec3){(float)(com0[body].x - base.x), (float)(com0[body].y - base.y),
+                        (float)(com0[body].z - base.z)};
     m3Vec3 rlc = m3RotateVec3(world->bodies.transforms[body].q, world->bodies.localCenters[body]);
-    sweep.c2 = (m3Vec3){(m3real)(world->bodies.transforms[body].p.x + (double)rlc.x - base.x),
-                        (m3real)(world->bodies.transforms[body].p.y + (double)rlc.y - base.y),
-                        (m3real)(world->bodies.transforms[body].p.z + (double)rlc.z - base.z)};
+    sweep.c2 = (m3Vec3){(float)(world->bodies.transforms[body].p.x + (double)rlc.x - base.x),
+                        (float)(world->bodies.transforms[body].p.y + (double)rlc.y - base.y),
+                        (float)(world->bodies.transforms[body].p.z + (double)rlc.z - base.z)};
     sweep.q1 = rot0[body];
     sweep.q2 = world->bodies.transforms[body].q;
+    return sweep;
+}
+
+// The sweep of one shape of a body: the body's sweep carried through the
+// shape's local transform, so the shape's proxy and pieces, which are in
+// its own frame, move where the shape sits. The rotations take the local
+// rotation on the right, which keeps their angle and blend, and the
+// center of mass is read in the shape's frame.
+static m3Sweep ShapeSweep(const m3World* world, int32_t shape, m3Sweep sweep)
+{
+    if (world->shapes.shapeHasOffset[shape] == 0)
+    {
+        return sweep;
+    }
+    m3Quat lq = world->shapes.shapeLocalRot[shape];
+    sweep.localCenter =
+        m3InvRotateVec3(lq, m3Sub3(sweep.localCenter, world->shapes.shapeLocalPos[shape]));
+    sweep.q1 = m3MulQuat(sweep.q1, lq);
+    sweep.q2 = m3MulQuat(sweep.q2, lq);
     return sweep;
 }
 
@@ -61,25 +81,87 @@ static void TakeImpact(Sweeper* sw, const m3TOIInput* input)
     }
 }
 
-// The box the fast body's center of mass sweeps, padded by its reach,
-// in the frame of a target body (static meshes and voxel chunks keep
-// their triangles in their own frame).
-static void SweptBoxIn(const Sweeper* sw, int32_t target, m3Vec3* lo, m3Vec3* hi)
+// The fast body's path in the frame of a target shape (static meshes,
+// grids and voxel chunks keep their pieces in their own frame): its
+// center of mass moves on a line through the step, carrying the body
+// within its reach, up to the earliest impact so far.
+static m3SurfacePath SweptPathIn(const Sweeper* sw, int32_t target)
 {
     const m3World* world = sw->world;
-    const m3Transform* xfT = &world->bodies.transforms[target];
+    m3Transform xfS = m3ShapeWorldTransform(world, target);
+    const m3Transform* xfT = &xfS;
     const m3Transform* xfF = &world->bodies.transforms[sw->body];
     m3Pos3 start = sw->com0[sw->body];
     m3Vec3 rlc = m3RotateVec3(xfF->q, world->bodies.localCenters[sw->body]);
     m3Vec3 c1 =
-        m3InvRotateVec3(xfT->q, (m3Vec3){(m3real)(start.x - xfT->p.x), (m3real)(start.y - xfT->p.y),
-                                         (m3real)(start.z - xfT->p.z)});
-    m3Vec3 c2 = m3InvRotateVec3(xfT->q, (m3Vec3){(m3real)(xfF->p.x + (double)rlc.x - xfT->p.x),
-                                                 (m3real)(xfF->p.y + (double)rlc.y - xfT->p.y),
-                                                 (m3real)(xfF->p.z + (double)rlc.z - xfT->p.z)});
-    m3real pad = world->bodies.maxExtents[sw->body] + M3_AABB_MARGIN;
+        m3InvRotateVec3(xfT->q, (m3Vec3){(float)(start.x - xfT->p.x), (float)(start.y - xfT->p.y),
+                                         (float)(start.z - xfT->p.z)});
+    m3Vec3 c2 = m3InvRotateVec3(xfT->q, (m3Vec3){(float)(xfF->p.x + (double)rlc.x - xfT->p.x),
+                                                 (float)(xfF->p.y + (double)rlc.y - xfT->p.y),
+                                                 (float)(xfF->p.z + (double)rlc.z - xfT->p.z)});
+    return (m3SurfacePath){c1, c2, world->bodies.maxExtents[sw->body] + M3_AABB_MARGIN,
+                           sw->fraction};
+}
+
+// The box a path covers up to its until.
+static void PathBox(const m3SurfacePath* path, m3Vec3* lo, m3Vec3* hi)
+{
+    m3Vec3 c1 = path->start;
+    m3Vec3 c2 = m3Add3(c1, m3MulSV3(path->until, m3Sub3(path->end, c1)));
+    float pad = path->reach;
     *lo = (m3Vec3){m3MinF(c1.x, c2.x) - pad, m3MinF(c1.y, c2.y) - pad, m3MinF(c1.z, c2.z) - pad};
     *hi = (m3Vec3){m3MaxF(c1.x, c2.x) + pad, m3MaxF(c1.y, c2.y) + pad, m3MaxF(c1.z, c2.z) + pad};
+}
+
+// A sweep against a static surface's pieces: its triangles, or a voxel
+// chunk's boxes. Only pieces near the fast body's path are gathered, and
+// a piece is tried only while it lies in the path up to the earliest
+// impact found so far; one past it cannot come earlier.
+typedef struct SurfaceSweep
+{
+    Sweeper* sw;
+    m3SurfacePath path;
+    m3Vec3 scratch[2];
+    m3TOIInput input;
+} SurfaceSweep;
+
+static void SurfaceSweepBegin(Sweeper* sw, int32_t shape, int32_t body, SurfaceSweep* ss)
+{
+    ss->sw = sw;
+    ss->path = SweptPathIn(sw, shape);
+    ss->input.proxyB = m3MakeShapeProxy(sw->world, sw->shape, ss->scratch);
+    ss->input.sweepA =
+        ShapeSweep(sw->world, shape, RelativeSweep(sw->world, body, sw->com0, sw->rot0, sw->base));
+    ss->input.sweepB = sw->shapeSweep;
+}
+
+static void SweepPiece(SurfaceSweep* ss, const m3Vec3* points, int32_t count, m3Vec3 lo, m3Vec3 hi)
+{
+    m3Vec3 pathLo;
+    m3Vec3 pathHi;
+    PathBox(&ss->path, &pathLo, &pathHi);
+    if (hi.x < pathLo.x || lo.x > pathHi.x || hi.y < pathLo.y || lo.y > pathHi.y ||
+        hi.z < pathLo.z || lo.z > pathHi.z)
+    {
+        return;
+    }
+    ss->input.proxyA = (m3DistanceProxy){points, count, 0.0f};
+    ss->input.maxFraction = ss->sw->fraction;
+    TakeImpact(ss->sw, &ss->input);
+    ss->path.until = ss->sw->fraction;
+}
+
+M3_NODISCARD static bool SweepTriangle(const m3Vec3 tri[3], void* context)
+{
+    m3Vec3 tv[3] = {tri[0], tri[1], tri[2]};
+    m3Vec3 lo = {m3MinF(tv[0].x, m3MinF(tv[1].x, tv[2].x)),
+                 m3MinF(tv[0].y, m3MinF(tv[1].y, tv[2].y)),
+                 m3MinF(tv[0].z, m3MinF(tv[1].z, tv[2].z))};
+    m3Vec3 hi = {m3MaxF(tv[0].x, m3MaxF(tv[1].x, tv[2].x)),
+                 m3MaxF(tv[0].y, m3MaxF(tv[1].y, tv[2].y)),
+                 m3MaxF(tv[0].z, m3MaxF(tv[1].z, tv[2].z))};
+    SweepPiece((SurfaceSweep*)context, tv, 3, lo, hi);
+    return true;
 }
 
 // Sweeps against a voxel chunk's merged boxes, unextended: the seam
@@ -91,110 +173,80 @@ static void SweepVoxels(Sweeper* sw, int32_t shape, int32_t body)
     m3World* world = sw->world;
     int32_t slot = world->shapes.shapeVoxelIndex[shape];
     const m3VoxelSurface* surface = &world->voxels.voxelSurface[slot];
-    m3real cell = world->voxels.voxelData[slot].cellSize;
-    m3Vec3 scratch[2];
-    m3TOIInput input;
-    input.proxyB = m3MakeShapeProxy(world, sw->shape, scratch);
-    input.sweepA = RelativeSweep(world, body, sw->com0, sw->rot0, sw->base);
-    input.sweepB = sw->sweep;
-    m3Vec3 lo;
-    m3Vec3 hi;
-    SweptBoxIn(sw, body, &lo, &hi);
-    uint16_t gather[M3_MESH_MAX_TRIS];
-    int32_t count = m3MeshBvhGather(&surface->bvh, lo, hi, gather, M3_COUNT_OF(gather));
-    for (int32_t g = 0; g < count && g < 64; ++g)
+    float cell = world->voxels.voxelData[slot].cellSize;
+    SurfaceSweep ss;
+    SurfaceSweepBegin(sw, shape, body, &ss);
+    m3MeshBvhHits gather;
+    m3MeshBvhGatherPath(&surface->bvh, &ss.path, &gather);
+    for (int32_t g = m3MeshBvhFirstHit(&gather); g >= 0; g = m3MeshBvhNextHit(&gather, g))
     {
         m3Vec3 blo;
         m3Vec3 bhi;
-        m3VoxelBoxBounds(surface, cell, gather[g], &blo, &bhi);
+        m3VoxelBoxBounds(surface, cell, g, &blo, &bhi);
         m3Vec3 corners[8];
         for (int32_t k = 0; k < 8; ++k)
         {
             corners[k] = (m3Vec3){(k & 1) != 0 ? bhi.x : blo.x, (k & 2) != 0 ? bhi.y : blo.y,
                                   (k & 4) != 0 ? bhi.z : blo.z};
         }
-        input.proxyA = (m3DistanceProxy){corners, 8, 0.0f};
-        input.maxFraction = sw->fraction;
-        TakeImpact(sw, &input);
+        SweepPiece(&ss, corners, 8, blo, bhi);
     }
 }
 
-// Sweeps against the mesh triangles the swept box overlaps, at most 64,
-// in ascending triangle order.
+// Sweeps against the mesh triangles near the path, in ascending triangle
+// order.
 static void SweepMesh(Sweeper* sw, int32_t shape, int32_t body)
 {
     m3World* world = sw->world;
     const m3MeshData* mesh = &world->meshes.meshData[world->shapes.shapeMeshIndex[shape]];
-    m3Vec3 scratch[2];
-    m3TOIInput input;
-    input.proxyB = m3MakeShapeProxy(world, sw->shape, scratch);
-    input.sweepA = RelativeSweep(world, body, sw->com0, sw->rot0, sw->base);
-    input.sweepB = sw->sweep;
-    m3Vec3 lo;
-    m3Vec3 hi;
-    SweptBoxIn(sw, body, &lo, &hi);
-    uint16_t gather[M3_MESH_MAX_TRIS];
-    int32_t count = m3MeshBvhGather(&world->meshes.meshBvh[world->shapes.shapeMeshIndex[shape]], lo,
-                                    hi, gather, M3_COUNT_OF(gather));
-    int32_t budget = 64;
-    for (int32_t g = 0; g < count && budget > 0; ++g)
+    SurfaceSweep ss;
+    SurfaceSweepBegin(sw, shape, body, &ss);
+    m3MeshBvhHits gather;
+    m3MeshBvhGatherPath(&world->meshes.meshBvh[world->shapes.shapeMeshIndex[shape]], &ss.path,
+                        &gather);
+    for (int32_t t = m3MeshBvhFirstHit(&gather); t >= 0; t = m3MeshBvhNextHit(&gather, t))
     {
-        int32_t t = gather[g];
         m3Vec3 tv[3] = {mesh->vertices[mesh->indices[3 * t + 0]],
                         mesh->vertices[mesh->indices[3 * t + 1]],
                         mesh->vertices[mesh->indices[3 * t + 2]]};
-        m3Vec3 tlo = {m3MinF(tv[0].x, m3MinF(tv[1].x, tv[2].x)),
-                      m3MinF(tv[0].y, m3MinF(tv[1].y, tv[2].y)),
-                      m3MinF(tv[0].z, m3MinF(tv[1].z, tv[2].z))};
-        m3Vec3 thi = {m3MaxF(tv[0].x, m3MaxF(tv[1].x, tv[2].x)),
-                      m3MaxF(tv[0].y, m3MaxF(tv[1].y, tv[2].y)),
-                      m3MaxF(tv[0].z, m3MaxF(tv[1].z, tv[2].z))};
-        if (thi.x < lo.x || tlo.x > hi.x || thi.y < lo.y || tlo.y > hi.y || thi.z < lo.z ||
-            tlo.z > hi.z)
-        {
-            continue;
-        }
-        budget -= 1;
-        input.proxyA = (m3DistanceProxy){tv, 3, 0.0f};
-        input.maxFraction = sw->fraction;
-        TakeImpact(sw, &input);
+        (void)SweepTriangle(tv, &ss);
     }
 }
 
-// Whether the fast shape sweeps against shape at all: never itself or
-// its own body, disabled bodies, bullets or sensors; dynamic and
-// kinematic bodies only for a bullet; and only pairs the collision
-// filter lets meet.
-static bool SweepsAgainst(const Sweeper* sw, int32_t shape)
+// Sweeps against a height field grid's triangles near the path, in
+// ascending cell order, as for a mesh.
+static void SweepHeightField(Sweeper* sw, int32_t shape, int32_t body)
+{
+    m3World* world = sw->world;
+    SurfaceSweep ss;
+    SurfaceSweepBegin(sw, shape, body, &ss);
+    m3HeightFieldVisitPath(&world->heightFields.hfData[world->shapes.shapeHfIndex[shape]], &ss.path,
+                           SweepTriangle, &ss);
+}
+
+// Whether the fast shape sweeps against shape at all: only a pair the
+// narrowphase would let touch, never a bullet or a sensor, and moving
+// bodies only for a bullet. Static surfaces are always swept.
+M3_NODISCARD static bool SweepsAgainst(const Sweeper* sw, int32_t shape)
 {
     const m3World* world = sw->world;
     int32_t body = world->shapes.shapeBody[shape];
     uint8_t type = world->shapes.shapeType[shape];
-    if (shape == sw->shape || body == sw->body || world->bodies.bodyEnabled[body] == 0 ||
-        world->bodies.bulletFlags[body] != 0 || world->shapes.shapeSensor[shape] != 0)
+    if (world->bodies.bulletFlags[body] != 0 || world->shapes.shapeSensor[shape] != 0 ||
+        !m3PairAllowed(world, sw->shape, shape))
     {
         return false;
     }
-    if (type == (uint8_t)m3_voxelShape || type == (uint8_t)m3_meshShape)
+    if (type == (uint8_t)m3_voxelChunkShape || type == (uint8_t)m3_meshShape ||
+        type == (uint8_t)m3_heightFieldShape)
     {
-        return true; // static surfaces, filtered by their contacts
+        return true;
     }
-    if (world->bodies.types[body] != (uint8_t)m3_staticBody &&
-        world->bodies.bulletFlags[sw->body] == 0)
-    {
-        return false;
-    }
-    int32_t groupA = world->shapes.shapeGroup[shape];
-    int32_t groupB = world->shapes.shapeGroup[sw->shape];
-    if (groupA != 0 && groupA == groupB)
-    {
-        return groupA > 0;
-    }
-    return m3FilterPass(world->shapes.shapeCategory[shape], world->shapes.shapeMask[shape],
-                        world->shapes.shapeCategory[sw->shape], world->shapes.shapeMask[sw->shape]);
+    return world->bodies.types[body] == (uint8_t)m3_staticBody ||
+           world->bodies.bulletFlags[sw->body] != 0;
 }
 
-static bool SweepCallback(int32_t shape, void* context)
+M3_NODISCARD static bool SweepCallback(int32_t shape, void* context)
 {
     Sweeper* sw = (Sweeper*)context;
     m3World* world = sw->world;
@@ -204,7 +256,7 @@ static bool SweepCallback(int32_t shape, void* context)
     }
     int32_t body = world->shapes.shapeBody[shape];
     uint8_t type = world->shapes.shapeType[shape];
-    if (type == (uint8_t)m3_voxelShape)
+    if (type == (uint8_t)m3_voxelChunkShape)
     {
         SweepVoxels(sw, shape, body);
         return true;
@@ -214,13 +266,19 @@ static bool SweepCallback(int32_t shape, void* context)
         SweepMesh(sw, shape, body);
         return true;
     }
+    if (type == (uint8_t)m3_heightFieldShape)
+    {
+        SweepHeightField(sw, shape, body);
+        return true;
+    }
     m3Vec3 scratchA[2];
     m3Vec3 scratchB[2];
     m3TOIInput input;
     input.proxyA = m3MakeShapeProxy(world, shape, scratchA);
     input.proxyB = m3MakeShapeProxy(world, sw->shape, scratchB);
-    input.sweepA = RelativeSweep(world, body, sw->com0, sw->rot0, sw->base);
-    input.sweepB = sw->sweep;
+    input.sweepA =
+        ShapeSweep(world, shape, RelativeSweep(world, body, sw->com0, sw->rot0, sw->base));
+    input.sweepB = sw->shapeSweep;
     input.maxFraction = sw->fraction;
     TakeImpact(sw, &input);
     return true;
@@ -233,35 +291,36 @@ static bool SweepCallback(int32_t shape, void* context)
 // every step would erase its integration while its velocity stayed.
 static void SweepPlane(const m3World* world, Sweeper* sw, int32_t planeShape)
 {
-    m3Vec3 n = world->shapes.shapeGeom[planeShape].v;
-    m3real offset =
-        world->shapes.shapeGeom[planeShape].s -
-        (m3real)((double)n.x * sw->base.x + (double)n.y * sw->base.y + (double)n.z * sw->base.z);
+    double planeOffset;
+    m3Vec3 n = m3PlaneWorld(world, planeShape, &planeOffset);
+    float offset =
+        (float)planeOffset -
+        (float)((double)n.x * sw->base.x + (double)n.y * sw->base.y + (double)n.z * sw->base.z);
     m3Vec3 scratch[2];
     m3DistanceProxy proxy = m3MakeShapeProxy(world, sw->shape, scratch);
-    const m3real linearSlop = 0.005f;
-    m3real target = m3MaxF(linearSlop, proxy.radius - linearSlop);
-    m3real tolerance = 0.25f * linearSlop;
+    const float linearSlop = 0.005f;
+    float target = m3MaxF(linearSlop, proxy.radius - linearSlop);
+    float tolerance = 0.25f * linearSlop;
     // The gap closes no faster than the travel plus the fastest turn of
     // the farthest point.
-    m3real rate = m3Length3(m3Sub3(sw->sweep.c2, sw->sweep.c1)) +
-                  m3SweepAngularRateBound(&sw->sweep) * world->bodies.maxExtents[sw->body];
+    float rate = m3Length3(m3Sub3(sw->sweep.c2, sw->sweep.c1)) +
+                 m3SweepAngularRateBound(&sw->sweep) * world->bodies.maxExtents[sw->body];
     if (!(rate > 0.0f))
     {
         return;
     }
-    m3real t = 0.0f;
+    float t = 0.0f;
     for (int32_t iteration = 0; iteration < 25; ++iteration)
     {
-        m3Transform xf = m3GetSweepTransform(&sw->sweep, t);
-        m3real lowest = FLT_MAX;
+        m3Transform xf = m3GetSweepTransform(&sw->shapeSweep, t);
+        float lowest = FLT_MAX;
         for (int32_t k = 0; k < proxy.count; ++k)
         {
             m3Vec3 r = m3RotateVec3(xf.q, proxy.points[k]);
-            lowest = m3MinF(lowest, n.x * ((m3real)xf.p.x + r.x) + n.y * ((m3real)xf.p.y + r.y) +
-                                        n.z * ((m3real)xf.p.z + r.z));
+            lowest = m3MinF(lowest, n.x * ((float)xf.p.x + r.x) + n.y * ((float)xf.p.y + r.y) +
+                                        n.z * ((float)xf.p.z + r.z));
         }
-        m3real gap = lowest - offset;
+        float gap = lowest - offset;
         if (gap <= 0.0f)
         {
             return; // started behind or overlapped: the contacts own it
@@ -284,18 +343,20 @@ static void SweepPlane(const m3World* world, Sweeper* sw, int32_t planeShape)
 
 // Whether a body moved further than half its thinnest extent: the travel
 // of its center of mass plus the arc its farthest point can sweep.
-static bool MovedFast(const m3World* world, int32_t body, const m3Sweep* sweep)
+M3_NODISCARD static bool MovedFast(const m3World* world, int32_t body, const m3Sweep* sweep)
 {
-    m3real motion = m3Length3(m3Sub3(sweep->c2, sweep->c1)) +
-                    m3SweepAngularRateBound(sweep) * world->bodies.maxExtents[body];
+    float motion = m3Length3(m3Sub3(sweep->c2, sweep->c1)) +
+                   m3SweepAngularRateBound(sweep) * world->bodies.maxExtents[body];
     return motion > 0.5f * world->bodies.minExtents[body];
 }
 
-// Sweeps one shape of the fast body against the tree and the planes.
+// Sweeps one shape of the fast body against the tree and the planes it
+// meets.
 static void SweepShape(Sweeper* sw, int32_t shape)
 {
     m3World* world = sw->world;
     sw->shape = shape;
+    sw->shapeSweep = ShapeSweep(world, shape, sw->sweep);
     double pad = (double)(world->bodies.maxExtents[sw->body] + M3_AABB_MARGIN);
     m3Pos3 a = sw->com0[sw->body];
     m3Pos3 b = {sw->base.x + (double)sw->sweep.c2.x, sw->base.y + (double)sw->sweep.c2.y,
@@ -310,7 +371,10 @@ static void SweepShape(Sweeper* sw, int32_t shape)
     m3TreeQueryMask(&world->broadphase.tree, lo, hi, targets, SweepCallback, sw);
     for (int32_t k = 0; k < world->shapes.planeCount; ++k)
     {
-        SweepPlane(world, sw, world->shapes.planeShapes[k]);
+        if (SweepsAgainst(sw, world->shapes.planeShapes[k]))
+        {
+            SweepPlane(world, sw, world->shapes.planeShapes[k]);
+        }
     }
 }
 

@@ -25,7 +25,8 @@ bool m3ReplayCreateJoint(m3World* world, const m3ReplayRecord* r)
     m3NormalizeBoolByte(&record.def, offsetof(m3JointDef, enableLimit));
     m3NormalizeBoolByte(&record.def, offsetof(m3JointDef, enableMotor));
     m3NormalizeBoolByte(&record.def, offsetof(m3JointDef, enableCone));
-    m3NormalizeBoolByte(&record.def, offsetof(m3JointDef, collideConnected));
+    m3NormalizeBoolByte(&record.def, offsetof(m3JointDef, enableConnectedCollision));
+    m3NormalizeBoolByte(&record.def, offsetof(m3JointDef, enableSpring));
     int32_t bodyA = m3BodySlot(world, record.def.bodyIdA);
     int32_t bodyB = m3BodySlot(world, record.def.bodyIdB);
     if (bodyA < 0 || bodyB < 0)
@@ -60,22 +61,59 @@ bool m3ReplayDestroyJoint(m3World* world, const m3ReplayRecord* r)
     return true;
 }
 
-bool m3ReplayJointSetMotorPose(m3World* world, const m3ReplayRecord* r)
+bool m3ReplayMotorJointSetOffsets(m3World* world, const m3ReplayRecord* r)
 {
     const uint8_t* payload = r->payload;
     int32_t bytes = r->bytes;
-    m3OpJointSetMotorPose record;
+    m3OpMotorJointSetOffsets record;
     if (bytes != (int32_t)sizeof(record))
     {
         return false;
     }
     memcpy(&record, payload, sizeof(record));
     int32_t slot = m3JointSlot(world, record.id);
-    if (slot < 0 || !m3JointMotorPoseValid(world, slot, record.offset, record.rotation))
+    if (slot < 0 ||
+        !m3MotorJointOffsetsValid(world, slot, record.linearOffset, record.angularOffset))
     {
         return false; // hostile servo bytes fail loudly
     }
-    m3JointSetMotorPoseInternal(world, slot, record.offset, record.rotation);
+    m3MotorJointSetOffsetsInternal(world, slot, record.linearOffset, record.angularOffset);
+    return true;
+}
+
+bool m3ReplayDistanceJointSetLength(m3World* world, const m3ReplayRecord* r)
+{
+    m3OpDistanceJointSetLength record;
+    if (r->bytes != (int32_t)sizeof(record))
+    {
+        return false;
+    }
+    memcpy(&record, r->payload, sizeof(record));
+    int32_t slot = m3JointSlot(world, record.id);
+    if (slot < 0 || world->joints.jointType[slot] != (uint8_t)m3_distanceJoint ||
+        !m3DistanceRestLengthFits(record.length))
+    {
+        return false; // hostile length bytes fail loudly
+    }
+    m3DistanceJointSetLengthInternal(world, slot, record.length);
+    return true;
+}
+
+bool m3ReplaySphericalJointSetCone(m3World* world, const m3ReplayRecord* r)
+{
+    m3OpSphericalJointSetCone record;
+    if (r->bytes != (int32_t)sizeof(record))
+    {
+        return false;
+    }
+    memcpy(&record, r->payload, sizeof(record));
+    int32_t slot = m3JointSlot(world, record.id);
+    if (slot < 0 || world->joints.jointType[slot] != (uint8_t)m3_sphericalJoint ||
+        (record.enable != 0 && record.enable != 1) || !m3SphericalConeFits(record.angle))
+    {
+        return false; // hostile cone bytes fail loudly
+    }
+    m3SphericalJointSetConeInternal(world, slot, record.enable, record.angle);
     return true;
 }
 
@@ -119,7 +157,25 @@ bool m3ReplayJointVector(m3World* world, const m3ReplayRecord* r)
     }
     if (op == m3_opJointSetLimits)
     {
-        if (!m3JointLimitsValid(world->joints.jointType[slot], record.a, record.b))
+        uint8_t type = world->joints.jointType[slot];
+        // A distance joint's range is always on; a motor joint's budgets
+        // ride the limit record with its limit flag, which no call sets.
+        bool fits = false;
+        if (type == (uint8_t)m3_distanceJoint)
+        {
+            fits = record.enable == 1 && m3DistanceLengthsFit(record.a, record.b);
+        }
+        else if (type == (uint8_t)m3_motorJoint)
+        {
+            fits =
+                record.enable == 0 && m3JointLimitsCheck(type, 0, record.a, record.b) == m3_success;
+        }
+        else
+        {
+            fits = m3JointHasLimits(type) &&
+                   m3JointLimitsCheck(type, record.enable, record.a, record.b) == m3_success;
+        }
+        if (!fits)
         {
             return false;
         }
@@ -127,7 +183,8 @@ bool m3ReplayJointVector(m3World* world, const m3ReplayRecord* r)
     }
     else
     {
-        if (!m3JointMotorValid(world->joints.jointType[slot], record.enable, record.a, record.b))
+        if (!m3JointHasMotor(world->joints.jointType[slot]) ||
+            m3JointMotorCheck(record.a, record.b) != m3_success)
         {
             return false;
         }
@@ -136,11 +193,11 @@ bool m3ReplayJointVector(m3World* world, const m3ReplayRecord* r)
     return true;
 }
 
-bool m3ReplayJointSetCollide(m3World* world, const m3ReplayRecord* r)
+bool m3ReplayJointEnableConnectedCollision(m3World* world, const m3ReplayRecord* r)
 {
     const uint8_t* payload = r->payload;
     int32_t bytes = r->bytes;
-    m3OpJointSetCollide record;
+    m3OpJointEnableConnectedCollision record;
     if (bytes != (int32_t)sizeof(record))
     {
         return false;
@@ -151,7 +208,7 @@ bool m3ReplayJointSetCollide(m3World* world, const m3ReplayRecord* r)
     {
         return false;
     }
-    m3JointSetCollideInternal(world, slot, record.on);
+    m3JointEnableConnectedCollisionInternal(world, slot, record.on);
     return true;
 }
 
@@ -186,7 +243,7 @@ bool m3ReplayJointSetSpring(m3World* world, const m3ReplayRecord* r)
     }
     memcpy(&record, payload, sizeof(record));
     int32_t slot = m3JointSlot(world, record.id);
-    if (slot < 0 || !m3JointSpringValid(world, slot, record.hertz, record.zeta))
+    if (slot < 0 || !m3JointSpringValid(world, slot, record.enable, record.hertz, record.zeta))
     {
         return false; // hostile bytes fail loudly
     }
@@ -211,4 +268,17 @@ bool m3ReplayJointSetTarget(m3World* world, const m3ReplayRecord* r)
     }
     m3JointSetTargetInternal(world, slot, record.scalar, record.q);
     return true;
+}
+
+bool m3ReplayGenericJointSetSpring(m3World* world, const m3ReplayRecord* r)
+{
+    m3OpGenericJointSetSpring record;
+    if (r->bytes != (int32_t)sizeof(record))
+    {
+        return false;
+    }
+    memcpy(&record, r->payload, sizeof(record));
+    int32_t slot = m3JointSlot(world, record.id);
+    // The internal setter checks the type, the axis and the spring.
+    return slot >= 0 && m3GenericJointSetSpringInternal(world, slot, record.axis, &record.spring);
 }

@@ -26,7 +26,7 @@
 #include <stddef.h>
 #include <string.h>
 
-static bool ApplyCreateBody(m3World* world, const m3ReplayRecord* r)
+M3_NODISCARD static bool ApplyCreateBody(m3World* world, const m3ReplayRecord* r)
 {
     const uint8_t* payload = r->payload;
     int32_t bytes = r->bytes;
@@ -48,7 +48,7 @@ static bool ApplyCreateBody(m3World* world, const m3ReplayRecord* r)
     return true;
 }
 
-static bool ApplyDestroyBody(m3World* world, const m3ReplayRecord* r)
+M3_NODISCARD static bool ApplyDestroyBody(m3World* world, const m3ReplayRecord* r)
 {
     const uint8_t* payload = r->payload;
     int32_t bytes = r->bytes;
@@ -69,7 +69,7 @@ static bool ApplyDestroyBody(m3World* world, const m3ReplayRecord* r)
     return true;
 }
 
-static bool ApplySetLinearVelocity(m3World* world, const m3ReplayRecord* r)
+M3_NODISCARD static bool ApplySetLinearVelocity(m3World* world, const m3ReplayRecord* r)
 {
     const uint8_t* payload = r->payload;
     int32_t bytes = r->bytes;
@@ -80,15 +80,16 @@ static bool ApplySetLinearVelocity(m3World* world, const m3ReplayRecord* r)
     }
     memcpy(&record, payload, sizeof(record));
     int32_t index = m3BodySlot(world, record.id);
-    if (index < 0 || !m3BodyVelocityValid(world->bodies.types[index], record.v))
+    if (index < 0 || world->bodies.types[index] == (uint8_t)m3_staticBody ||
+        m3BodyVelocityCheck(world->bodies.types[index], record.v) != m3_success)
     {
-        return false; // hostile bytes fail loudly
+        return false; // hostile bytes fail loudly; the call refuses a static body
     }
     m3SetLinearVelocityInternal(world, index, record.v);
     return true;
 }
 
-static bool ApplySetAngularVelocity(m3World* world, const m3ReplayRecord* r)
+M3_NODISCARD static bool ApplySetAngularVelocity(m3World* world, const m3ReplayRecord* r)
 {
     const uint8_t* payload = r->payload;
     int32_t bytes = r->bytes;
@@ -99,15 +100,16 @@ static bool ApplySetAngularVelocity(m3World* world, const m3ReplayRecord* r)
     }
     memcpy(&record, payload, sizeof(record));
     int32_t index = m3BodySlot(world, record.id);
-    if (index < 0 || !m3BodySpinValid(record.v))
+    if (index < 0 || world->bodies.types[index] == (uint8_t)m3_staticBody ||
+        m3BodySpinCheck(world->bodies.types[index], record.v) != m3_success)
     {
-        return false; // hostile bytes fail loudly
+        return false; // hostile bytes fail loudly; the call refuses a static body
     }
     m3SetAngularVelocityInternal(world, index, record.v);
     return true;
 }
 
-static bool ApplyStepVetoes(m3World* world, const m3ReplayRecord* r)
+M3_NODISCARD static bool ApplyStepVetoes(m3World* world, const m3ReplayRecord* r)
 {
     const uint8_t* payload = r->payload;
     int32_t bytes = r->bytes;
@@ -120,7 +122,7 @@ static bool ApplyStepVetoes(m3World* world, const m3ReplayRecord* r)
     return true;
 }
 
-static bool ApplyStep(m3World* world, const m3ReplayRecord* r)
+M3_NODISCARD static bool ApplyStep(m3World* world, const m3ReplayRecord* r)
 {
     const uint8_t* payload = r->payload;
     int32_t bytes = r->bytes;
@@ -130,7 +132,7 @@ static bool ApplyStep(m3World* world, const m3ReplayRecord* r)
         return false;
     }
     memcpy(&record, payload, sizeof(record));
-    if (!m3StepValid(record.dt, record.substeps))
+    if (m3StepCheck(record.dt, record.substeps) != m3_success)
     {
         // The upper bound matters: one flipped bit could turn
         // substeps 4 into a billion and a two-second replay into
@@ -138,11 +140,11 @@ static bool ApplyStep(m3World* world, const m3ReplayRecord* r)
         // in proportion to their crime.
         return false;
     }
-    m3StepInternal(world, record.dt, record.substeps);
+    (void)m3StepInternal(world, record.dt, record.substeps); // a stall replays as one
     return true;
 }
 
-static bool ApplyBodyVector(m3World* world, const m3ReplayRecord* r)
+M3_NODISCARD static bool ApplyBodyVector(m3World* world, const m3ReplayRecord* r)
 {
     const uint8_t* payload = r->payload;
     int32_t bytes = r->bytes;
@@ -193,7 +195,7 @@ static bool ApplyBodyVector(m3World* world, const m3ReplayRecord* r)
     return true;
 }
 
-static bool ApplyBodyVectorAtPoint(m3World* world, const m3ReplayRecord* r)
+M3_NODISCARD static bool ApplyBodyVectorAtPoint(m3World* world, const m3ReplayRecord* r)
 {
     const uint8_t* payload = r->payload;
     int32_t bytes = r->bytes;
@@ -228,7 +230,7 @@ static bool ApplyBodyVectorAtPoint(m3World* world, const m3ReplayRecord* r)
     return true;
 }
 
-static bool ApplyBodyPose(m3World* world, const m3ReplayRecord* r)
+M3_NODISCARD static bool ApplyBodyPose(m3World* world, const m3ReplayRecord* r)
 {
     const uint8_t* payload = r->payload;
     int32_t bytes = r->bytes;
@@ -256,7 +258,7 @@ static bool ApplyBodyPose(m3World* world, const m3ReplayRecord* r)
     return true;
 }
 
-static bool ApplyBodyParam(m3World* world, const m3ReplayRecord* r)
+M3_NODISCARD static bool ApplyBodyParam(m3World* world, const m3ReplayRecord* r)
 {
     m3OpBodyParam record;
     if (r->bytes != (int32_t)sizeof(record))
@@ -266,7 +268,8 @@ static bool ApplyBodyParam(m3World* world, const m3ReplayRecord* r)
     memcpy(&record, r->payload, sizeof(record));
     int32_t index = m3BodySlot(world, record.id);
     if (index < 0 || record.param < m3_bodyParamGravityScale ||
-        record.param > m3_bodyParamAngularDamping || !m3BodyParamValid(record.param, record.value))
+        record.param > m3_bodyParamAngularDamping ||
+        m3BodyParamCheck(record.param, record.value) != m3_success)
     {
         return false; // hostile bytes fail loudly
     }
@@ -274,7 +277,7 @@ static bool ApplyBodyParam(m3World* world, const m3ReplayRecord* r)
     return true;
 }
 
-static bool ApplyUserData(m3World* world, const m3ReplayRecord* r)
+M3_NODISCARD static bool ApplyUserData(m3World* world, const m3ReplayRecord* r)
 {
     m3OpUserData record;
     if (r->bytes != (int32_t)sizeof(record))
@@ -302,7 +305,7 @@ static bool ApplyUserData(m3World* world, const m3ReplayRecord* r)
     return true;
 }
 
-static bool ApplyBodyByte(m3World* world, const m3ReplayRecord* r)
+M3_NODISCARD static bool ApplyBodyByte(m3World* world, const m3ReplayRecord* r)
 {
     const uint8_t* payload = r->payload;
     int32_t bytes = r->bytes;
@@ -320,7 +323,7 @@ static bool ApplyBodyByte(m3World* world, const m3ReplayRecord* r)
     }
     if (op == m3_opSetType)
     {
-        if (!m3TypeChangeValid(world, index, record.value))
+        if (m3TypeChangeCheck(world, index, record.value) != m3_success)
         {
             return false; // the public call refuses the same
         }
@@ -334,6 +337,14 @@ static bool ApplyBodyByte(m3World* world, const m3ReplayRecord* r)
     {
         m3SetBulletInternal(world, index, record.value);
     }
+    else if (op == m3_opSetDominance)
+    {
+        if (record.value < 0 || record.value > UINT8_MAX)
+        {
+            return false; // the call records one byte
+        }
+        m3SetDominanceInternal(world, index, (int8_t)(uint8_t)record.value);
+    }
     else
     {
         if (world->bodies.types[index] != (uint8_t)m3_dynamicBody)
@@ -345,7 +356,7 @@ static bool ApplyBodyByte(m3World* world, const m3ReplayRecord* r)
     return true;
 }
 
-static bool ApplySetMotionLocks(m3World* world, const m3ReplayRecord* r)
+M3_NODISCARD static bool ApplySetMotionLocks(m3World* world, const m3ReplayRecord* r)
 {
     const uint8_t* payload = r->payload;
     int32_t bytes = r->bytes;
@@ -364,7 +375,7 @@ static bool ApplySetMotionLocks(m3World* world, const m3ReplayRecord* r)
     return true;
 }
 
-static bool ApplySetSleepControls(m3World* world, const m3ReplayRecord* r)
+M3_NODISCARD static bool ApplySetSleepControls(m3World* world, const m3ReplayRecord* r)
 {
     const uint8_t* payload = r->payload;
     int32_t bytes = r->bytes;
@@ -383,7 +394,7 @@ static bool ApplySetSleepControls(m3World* world, const m3ReplayRecord* r)
     return true;
 }
 
-static bool ApplySetGravity(m3World* world, const m3ReplayRecord* r)
+M3_NODISCARD static bool ApplySetGravity(m3World* world, const m3ReplayRecord* r)
 {
     const uint8_t* payload = r->payload;
     int32_t bytes = r->bytes;
@@ -393,7 +404,7 @@ static bool ApplySetGravity(m3World* world, const m3ReplayRecord* r)
         return false;
     }
     memcpy(&gravity, payload, sizeof(gravity));
-    if (!m3GravityValid(gravity))
+    if (m3GravityCheck(gravity) != m3_success)
     {
         return false; // hostile bytes fail loudly
     }
@@ -401,7 +412,7 @@ static bool ApplySetGravity(m3World* world, const m3ReplayRecord* r)
     return true;
 }
 
-static bool ApplySetContactTuning(m3World* world, const m3ReplayRecord* r)
+M3_NODISCARD static bool ApplySetContactTuning(m3World* world, const m3ReplayRecord* r)
 {
     const uint8_t* payload = r->payload;
     int32_t bytes = r->bytes;
@@ -411,7 +422,7 @@ static bool ApplySetContactTuning(m3World* world, const m3ReplayRecord* r)
         return false;
     }
     memcpy(&record, payload, sizeof(record));
-    if (!m3ContactTuningValid(record.hertz, record.dampingRatio, record.pushSpeed))
+    if (m3ContactTuningCheck(record.hertz, record.dampingRatio, record.pushSpeed) != m3_success)
     {
         return false; // hostile bytes fail loudly
     }
@@ -419,7 +430,7 @@ static bool ApplySetContactTuning(m3World* world, const m3ReplayRecord* r)
     return true;
 }
 
-static bool ApplyWorldScalar(m3World* world, const m3ReplayRecord* r)
+M3_NODISCARD static bool ApplyWorldScalar(m3World* world, const m3ReplayRecord* r)
 {
     const uint8_t* payload = r->payload;
     int32_t bytes = r->bytes;
@@ -431,7 +442,7 @@ static bool ApplyWorldScalar(m3World* world, const m3ReplayRecord* r)
     }
     memcpy(&value, payload, sizeof(value));
     if (op == m3_opSetRestitutionThreshold ? !(m3FiniteF(value) && value >= 0.0f)
-                                           : !m3SpeedCapValid(value))
+                                           : m3SpeedCapCheck(value) != m3_success)
     {
         return false; // hostile bytes fail loudly
     }
@@ -446,7 +457,7 @@ static bool ApplyWorldScalar(m3World* world, const m3ReplayRecord* r)
     return true;
 }
 
-static bool ApplySetMaximumAngularSpeed(m3World* world, const m3ReplayRecord* r)
+M3_NODISCARD static bool ApplySetMaximumAngularSpeed(m3World* world, const m3ReplayRecord* r)
 {
     const uint8_t* payload = r->payload;
     int32_t bytes = r->bytes;
@@ -459,7 +470,7 @@ static bool ApplySetMaximumAngularSpeed(m3World* world, const m3ReplayRecord* r)
         return false;
     }
     memcpy(&value, payload, sizeof(value));
-    if (!m3SpeedCapValid(value))
+    if (m3SpeedCapCheck(value) != m3_success)
     {
         return false;
     }
@@ -467,7 +478,7 @@ static bool ApplySetMaximumAngularSpeed(m3World* world, const m3ReplayRecord* r)
     return true;
 }
 
-static bool ApplySetBodyName(m3World* world, const m3ReplayRecord* r)
+M3_NODISCARD static bool ApplySetBodyName(m3World* world, const m3ReplayRecord* r)
 {
     const uint8_t* payload = r->payload;
     int32_t bytes = r->bytes;
@@ -482,12 +493,16 @@ static bool ApplySetBodyName(m3World* world, const m3ReplayRecord* r)
     {
         return false;
     }
-    record.name[M3_BODY_NAME_CAPACITY - 1] = 0;
-    m3SetBodyNameInternal(world, index, record.name);
+    int32_t length;
+    if (!m3BodyNameSlotValid((const uint8_t*)record.name, &length))
+    {
+        return false;
+    }
+    m3SetBodyNameInternal(world, index, record.name, length);
     return true;
 }
 
-static bool ApplyRebuildBroadphase(m3World* world, const m3ReplayRecord* r)
+M3_NODISCARD static bool ApplyRebuildBroadphase(m3World* world, const m3ReplayRecord* r)
 {
     int32_t bytes = r->bytes;
     int32_t zero;
@@ -498,7 +513,7 @@ static bool ApplyRebuildBroadphase(m3World* world, const m3ReplayRecord* r)
     return m3RebuildBroadphaseInternal(world); // no memory refuses the replay
 }
 
-static bool ApplySetAllowFastRotation(m3World* world, const m3ReplayRecord* r)
+M3_NODISCARD static bool ApplySetAllowFastRotation(m3World* world, const m3ReplayRecord* r)
 {
     const uint8_t* payload = r->payload;
     int32_t bytes = r->bytes;
@@ -521,7 +536,7 @@ static bool ApplySetAllowFastRotation(m3World* world, const m3ReplayRecord* r)
     return true;
 }
 
-static bool ApplyWorldExplode(m3World* world, const m3ReplayRecord* r)
+M3_NODISCARD static bool ApplyWorldExplode(m3World* world, const m3ReplayRecord* r)
 {
     const uint8_t* payload = r->payload;
     int32_t bytes = r->bytes;
@@ -538,7 +553,7 @@ static bool ApplyWorldExplode(m3World* world, const m3ReplayRecord* r)
     return true;
 }
 
-static bool ApplyWorldFlag(m3World* world, const m3ReplayRecord* r)
+M3_NODISCARD static bool ApplyWorldFlag(m3World* world, const m3ReplayRecord* r)
 {
     const uint8_t* payload = r->payload;
     int32_t bytes = r->bytes;
@@ -549,9 +564,9 @@ static bool ApplyWorldFlag(m3World* world, const m3ReplayRecord* r)
         return false;
     }
     memcpy(&on, payload, sizeof(on));
-    if (op == m3_opEnableSleeping)
+    if (op == m3_opEnableSleep)
     {
-        m3EnableSleepingInternal(world, on);
+        m3EnableSleepInternal(world, on);
     }
     else
     {
@@ -560,7 +575,7 @@ static bool ApplyWorldFlag(m3World* world, const m3ReplayRecord* r)
     return true;
 }
 
-static bool ApplySetWind(m3World* world, const m3ReplayRecord* r)
+M3_NODISCARD static bool ApplySetWind(m3World* world, const m3ReplayRecord* r)
 {
     const uint8_t* payload = r->payload;
     int32_t bytes = r->bytes;
@@ -570,7 +585,7 @@ static bool ApplySetWind(m3World* world, const m3ReplayRecord* r)
         return false;
     }
     memcpy(&record, payload, sizeof(record));
-    if (!m3WindValid(record.dir, record.speed, record.gustHertz, record.gustScale))
+    if (m3WindCheck(record.dir, record.speed, record.gustHertz, record.gustScale) != m3_success)
     {
         return false; // hostile bytes fail loudly
     }
@@ -578,7 +593,7 @@ static bool ApplySetWind(m3World* world, const m3ReplayRecord* r)
     return true;
 }
 
-static bool ApplySetHitEventThreshold(m3World* world, const m3ReplayRecord* r)
+M3_NODISCARD static bool ApplySetHitEventThreshold(m3World* world, const m3ReplayRecord* r)
 {
     const uint8_t* payload = r->payload;
     int32_t bytes = r->bytes;
@@ -600,7 +615,7 @@ static bool ApplySetHitEventThreshold(m3World* world, const m3ReplayRecord* r)
 // function pointer rides in a struct so the table is plain const data.
 typedef struct ReplayCommand
 {
-    m3ReplayApplyFn* apply;
+    m3ReplayApplyFunction* apply;
 } ReplayCommand;
 
 static const ReplayCommand s_commands[m3_opCount] = {
@@ -665,26 +680,30 @@ static const ReplayCommand s_commands[m3_opCount] = {
     [m3_opDestroyWaterVolume] = {m3ReplayDestroyWaterVolume},
     [m3_opRebuildBroadphase] = {ApplyRebuildBroadphase},
     [m3_opSetMeshMaterials] = {m3ReplaySetMeshMaterials},
-    [m3_opJointSetMotorPose] = {m3ReplayJointSetMotorPose},
+    [m3_opMotorJointSetOffsets] = {m3ReplayMotorJointSetOffsets},
     [m3_opJointSetSteer] = {m3ReplayJointSetSteer},
     [m3_opSetShapeGeom] = {m3ReplaySetShapeGeom},
     [m3_opSetAllowFastRotation] = {ApplySetAllowFastRotation},
     [m3_opWorldExplode] = {ApplyWorldExplode},
-    [m3_opEnableSleeping] = {ApplyWorldFlag},
+    [m3_opEnableSleep] = {ApplyWorldFlag},
     [m3_opEnableContinuous] = {ApplyWorldFlag},
     [m3_opSetWind] = {ApplySetWind},
     [m3_opSetSurfaceVelocity] = {m3ReplaySetSurfaceVelocity},
     [m3_opSetFilter] = {m3ReplaySetFilter},
     [m3_opSetBodyParam] = {ApplyBodyParam},
     [m3_opSetBullet] = {ApplyBodyByte},
+    [m3_opSetDominance] = {ApplyBodyByte},
     [m3_opSetBodyUserData] = {ApplyUserData},
     [m3_opSetShapeUserData] = {ApplyUserData},
+    [m3_opDistanceJointSetLength] = {m3ReplayDistanceJointSetLength},
+    [m3_opSphericalJointSetCone] = {m3ReplaySphericalJointSetCone},
+    [m3_opGenericJointSetSpring] = {m3ReplayGenericJointSetSpring},
     [m3_opSetHitEventThreshold] = {ApplySetHitEventThreshold},
     [m3_opEnableShapeHitEvents] = {m3ReplayShapeFlag},
     [m3_opEnableShapePreSolve] = {m3ReplayShapeFlag},
     [m3_opJointSetLimits] = {m3ReplayJointVector},
     [m3_opJointSetMotor] = {m3ReplayJointVector},
-    [m3_opJointSetCollide] = {m3ReplayJointSetCollide},
+    [m3_opJointEnableConnectedCollision] = {m3ReplayJointEnableConnectedCollision},
     [m3_opJointSetBreak] = {m3ReplayJointSetBreak},
     [m3_opJointSetSpring] = {m3ReplayJointSetSpring},
     [m3_opJointSetTarget] = {m3ReplayJointSetTarget},
@@ -692,17 +711,17 @@ static const ReplayCommand s_commands[m3_opCount] = {
 
 // Applies a tape's ops in order through the command table and reports
 // the first refusal: m3_errorCapacity when the op that failed was
-// refused memory, m3_errorInvalid otherwise. Partial application is
+// refused memory, m3_errorFormat otherwise. Partial application is
 // possible here; m3World_ReplayJournal below makes the whole call atomic.
-static m3Result ReplayApply(m3World* world, const void* data, int32_t size)
+static m3Result ReplayApply(m3World* world, const void* data, int64_t size)
 {
     const uint8_t* stream = (const uint8_t*)data;
-    int32_t cursor = 0;
+    int64_t cursor = 0;
     while (cursor < size)
     {
         if (size - cursor < 8)
         {
-            return m3_errorInvalid; // truncated header: reject loudly
+            return m3_errorFormat; // truncated header: reject loudly
         }
         m3ReplayRecord r;
         memcpy(&r.op, stream + cursor, 4);
@@ -710,34 +729,38 @@ static m3Result ReplayApply(m3World* world, const void* data, int32_t size)
         cursor += 8;
         if (r.bytes < 0 || r.bytes > size - cursor)
         {
-            return m3_errorInvalid; // truncated payload
+            return m3_errorFormat; // truncated payload
         }
         r.payload = stream + cursor;
         cursor += r.bytes;
         if (r.op <= 0 || r.op >= m3_opCount || s_commands[r.op].apply == NULL)
         {
-            return m3_errorInvalid; // unknown op: reject loudly, never skip
+            return m3_errorFormat; // unknown op: reject loudly, never skip
         }
-        int64_t refused = world->heap.refusedCalls;
+        int64_t refused = world->heap.refusedCount;
         if (!s_commands[r.op].apply(world, &r))
         {
             // An op the allocator turned down leaves the tape good.
-            return world->heap.refusedCalls != refused ? m3_errorCapacity : m3_errorInvalid;
+            return world->heap.refusedCount != refused ? m3_errorCapacity : m3_errorFormat;
         }
     }
-    return cursor == size ? m3_success : m3_errorInvalid;
+    // A tape cut at a record boundary is whole: the vetoes of a step it
+    // does not hold go with that step, never to the host's next live one.
+    world->contacts.replayVetoCount = 0;
+    return cursor == size ? m3_success : m3_errorFormat;
 }
 
-static M3_NOINLINE m3Result WorldReplayJournalWorker(m3World* world, const void* data, int32_t size)
+static M3_NOINLINE m3Result WorldReplayJournalWorker(m3World* world, const void* data, int64_t size)
 {
     if (m3WorldBusy(world))
     {
-        return m3Refuse(world, m3_errorState);
+        return m3Refuse(world, m3_errorBusy);
     }
     // A tape is untrusted data like a snapshot: a damaged or truncated one
-    // is refused with m3_errorInvalid, one another release wrote with
-    // m3_errorVersion, and neither counts misuse.
-    if (world == NULL || size < 0 || (data == NULL && size > 0))
+    // is refused with m3_errorFormat, one another minor version wrote with
+    // m3_errorVersion, and neither counts misuse. A size no buffer of this
+    // target can have is the caller's bug.
+    if (world == NULL || size < 0 || !m3SizeFitsMemory(size) || (data == NULL && size > 0))
     {
         return m3Refuse(world, m3_errorInvalid);
     }
@@ -756,15 +779,13 @@ static M3_NOINLINE m3Result WorldReplayJournalWorker(m3World* world, const void*
     // restore of it prepared, backs out any partial application on
     // refusal without taking memory, so a damaged tape or an op the
     // allocator turns down can never leave a half-built world behind.
-    int64_t snapBytes = m3SnapshotBytes(world);
-    M3_ASSERT(m3SnapshotWithinBound(snapBytes));
-    int32_t snapSize = (int32_t)snapBytes; // within the bound
+    int64_t snapSize = m3SnapshotBytes(world);
     uint8_t* snap = (uint8_t*)m3AllocZeroed(&world->heap, snapSize);
     if (snap == NULL)
     {
         return m3_errorCapacity; // no memory for the guarantee means no replay
     }
-    int32_t written = 0;
+    int64_t written = 0;
     m3RestoreStage backOut;
     if (m3World_Snapshot(world, snap, snapSize, &written) != m3_success || written != snapSize ||
         m3RestorePrepare(world, snap, snapSize, &backOut) != m3_success)
@@ -773,8 +794,15 @@ static M3_NOINLINE m3Result WorldReplayJournalWorker(m3World* world, const void*
         m3Free(&world->heap, snap);
         return m3_errorCapacity;
     }
+    // A replayed step applies its recorded vetoes, none when it recorded
+    // none, and never asks the host: an installed pre-solve callback is
+    // set aside for the replay, so it cannot veto what the recording did
+    // not.
+    m3PreSolveFunction* preSolve = world->preSolveFunction;
+    world->preSolveFunction = NULL;
     m3Result applied = ReplayApply(world, (const uint8_t*)data + M3_JOURNAL_HEADER_BYTES,
                                    size - M3_JOURNAL_HEADER_BYTES);
+    world->preSolveFunction = preSolve;
     if (applied != m3_success)
     {
         m3RestoreCommit(world, &backOut);
@@ -787,7 +815,7 @@ static M3_NOINLINE m3Result WorldReplayJournalWorker(m3World* world, const void*
     return applied;
 }
 
-m3Result m3World_ReplayJournal(m3World* world, const void* data, int32_t size)
+m3Result m3World_ReplayJournal(m3World* world, const void* data, int64_t size)
 {
     uint64_t env = m3FloatEnvEnter();
     m3Result result = WorldReplayJournalWorker(world, data, size);

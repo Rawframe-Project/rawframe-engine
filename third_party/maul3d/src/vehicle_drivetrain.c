@@ -45,7 +45,7 @@ m3DrivetrainDef m3DefaultDrivetrainDef(void)
     def.shiftUpRpm = 5500.0f;
     def.shiftDownRpm = 2000.0f;
     def.clutchSteps = 12;
-    def.autoShift = true;
+    def.enableAutoShift = true;
     def.internalValue = M3_DRIVETRAIN_COOKIE;
     return def;
 }
@@ -55,8 +55,9 @@ m3DrivetrainDef m3DefaultDrivetrainDef(void)
 // it of every stored drivetrain.
 bool m3DrivetrainDefValid(const m3DrivetrainDef* def)
 {
-    if (def->curveCount < 2 || def->curveCount > M3_DRIVETRAIN_MAX_CURVE || def->gearCount < 1 ||
-        def->gearCount > M3_DRIVETRAIN_MAX_GEARS || def->clutchSteps < 0 || def->clutchSteps > 600)
+    if (def->curveCount < 2 || def->curveCount > M3_MAX_DRIVETRAIN_CURVE_POINTS ||
+        def->gearCount < 1 || def->gearCount > M3_MAX_DRIVETRAIN_GEARS || def->clutchSteps < 0 ||
+        def->clutchSteps > M3_MAX_CLUTCH_STEPS)
     {
         return false;
     }
@@ -86,8 +87,10 @@ bool m3DrivetrainDefValid(const m3DrivetrainDef* def)
     if (!(def->reverseRatio >= 0.0f && def->reverseRatio <= M3_RATIO_LIMIT) ||
         !(def->finalDrive > 0.0f && def->finalDrive <= M3_RATIO_LIMIT) ||
         !m3FiniteF(def->shiftUpRpm) || !m3FiniteF(def->shiftDownRpm) || def->shiftDownRpm < 0.0f ||
-        def->shiftUpRpm <= def->shiftDownRpm || def->diffMode < 0 || def->diffMode > 2 ||
-        !(def->diffCouple >= 0.0f && def->diffCouple <= M3_FORCE_LIMIT / M3_SPEED_LIMIT))
+        def->shiftUpRpm <= def->shiftDownRpm || def->differentialMode < m3_differentialOpen ||
+        def->differentialMode > m3_differentialLocked ||
+        !(def->differentialCoupling >= 0.0f &&
+          def->differentialCoupling <= M3_FORCE_LIMIT / M3_SPEED_LIMIT))
     {
         return false;
     }
@@ -102,28 +105,28 @@ bool m3VehicleDrivetrainInternal(m3World* world, int32_t slot, const m3Drivetrai
     }
     world->vehicles.vehDtActive[slot] = 1;
     world->vehicles.vehDtCurveCount[slot] = def->curveCount;
-    for (int32_t c = 0; c < M3_DRIVETRAIN_MAX_CURVE; ++c)
+    for (int32_t c = 0; c < M3_MAX_DRIVETRAIN_CURVE_POINTS; ++c)
     {
         int32_t inRange = c < def->curveCount;
-        world->vehicles.vehDtCurveRpm[slot * M3_DRIVETRAIN_MAX_CURVE + c] =
+        world->vehicles.vehDtCurveRpm[slot * M3_MAX_DRIVETRAIN_CURVE_POINTS + c] =
             inRange ? def->curveRpm[c] : 0.0f;
-        world->vehicles.vehDtCurveTorque[slot * M3_DRIVETRAIN_MAX_CURVE + c] =
+        world->vehicles.vehDtCurveTorque[slot * M3_MAX_DRIVETRAIN_CURVE_POINTS + c] =
             inRange ? def->curveTorque[c] : 0.0f;
     }
     world->vehicles.vehDtGearCount[slot] = def->gearCount;
-    for (int32_t g = 0; g < M3_DRIVETRAIN_MAX_GEARS; ++g)
+    for (int32_t g = 0; g < M3_MAX_DRIVETRAIN_GEARS; ++g)
     {
-        world->vehicles.vehDtGearRatio[slot * M3_DRIVETRAIN_MAX_GEARS + g] =
+        world->vehicles.vehDtGearRatio[slot * M3_MAX_DRIVETRAIN_GEARS + g] =
             g < def->gearCount ? def->gearRatio[g] : 0.0f;
     }
     world->vehicles.vehDtReverse[slot] = def->reverseRatio;
     world->vehicles.vehDtFinal[slot] = def->finalDrive;
-    world->vehicles.vehDtDiffMode[slot] = def->diffMode;
-    world->vehicles.vehDtDiffCouple[slot] = def->diffCouple;
+    world->vehicles.vehDtDiffMode[slot] = def->differentialMode;
+    world->vehicles.vehDtDiffCouple[slot] = def->differentialCoupling;
     world->vehicles.vehDtShiftUp[slot] = def->shiftUpRpm;
     world->vehicles.vehDtShiftDown[slot] = def->shiftDownRpm;
     world->vehicles.vehDtClutchSteps[slot] = def->clutchSteps;
-    world->vehicles.vehDtAutoShift[slot] = def->autoShift ? 1 : 0;
+    world->vehicles.vehDtAutoShift[slot] = def->enableAutoShift ? 1 : 0;
     world->vehicles.vehDtGear[slot] = 1;
     world->vehicles.vehDtClutch[slot] = 0;
     world->vehicles.vehDtRpm[slot] = 0.0f;
@@ -163,7 +166,7 @@ static M3_NOINLINE void VehicleSetDrivetrainWorker(m3World* world, m3VehicleId v
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     int32_t slot = m3VehicleSlot(world, vehicle);
@@ -198,7 +201,7 @@ static M3_NOINLINE void VehicleSelectGearWorker(m3World* world, m3VehicleId vehi
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     int32_t slot = m3VehicleSlot(world, vehicle);
@@ -222,7 +225,7 @@ static M3_NOINLINE void VehicleSelectGearWorker(m3World* world, m3VehicleId vehi
     }
 }
 
-void m3Vehicle_SelectGear(m3World* world, m3VehicleId vehicle, int32_t gear)
+void m3Vehicle_SetGear(m3World* world, m3VehicleId vehicle, int32_t gear)
 {
     uint64_t env = m3FloatEnvEnter();
     VehicleSelectGearWorker(world, vehicle, gear);
@@ -234,7 +237,7 @@ int32_t m3Vehicle_GetGear(const m3World* world, m3VehicleId vehicle)
     int32_t slot = m3VehicleSlot(world, vehicle);
     if (slot < 0)
     {
-        m3Refuse(world, m3MissingId(vehicle.index1));
+        m3Refuse(world, m3MissingId(world, vehicle.index1));
         return 0;
     }
     if (world->vehicles.vehDtActive[slot] == 0)
@@ -244,12 +247,12 @@ int32_t m3Vehicle_GetGear(const m3World* world, m3VehicleId vehicle)
     return (int32_t)world->vehicles.vehDtGear[slot];
 }
 
-static M3_NOINLINE m3real VehicleGetEngineRpmWorker(const m3World* world, m3VehicleId vehicle)
+static M3_NOINLINE float VehicleGetEngineRpmWorker(const m3World* world, m3VehicleId vehicle)
 {
     int32_t slot = m3VehicleSlot(world, vehicle);
     if (slot < 0)
     {
-        m3Refuse(world, m3MissingId(vehicle.index1));
+        m3Refuse(world, m3MissingId(world, vehicle.index1));
         return 0.0f;
     }
     if (world->vehicles.vehDtActive[slot] == 0)
@@ -259,10 +262,10 @@ static M3_NOINLINE m3real VehicleGetEngineRpmWorker(const m3World* world, m3Vehi
     return world->vehicles.vehDtRpm[slot];
 }
 
-m3real m3Vehicle_GetEngineRpm(const m3World* world, m3VehicleId vehicle)
+float m3Vehicle_GetEngineRpm(const m3World* world, m3VehicleId vehicle)
 {
     uint64_t env = m3FloatEnvEnter();
-    m3real result = VehicleGetEngineRpmWorker(world, vehicle);
+    float result = VehicleGetEngineRpmWorker(world, vehicle);
     m3FloatEnvLeave(env);
     return result;
 }

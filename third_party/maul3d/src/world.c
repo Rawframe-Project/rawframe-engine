@@ -15,6 +15,7 @@
 #include "journal.h"
 #include "misuse.h"
 #include "snapshot_walk.h"
+#include "step_scratch.h"
 #include "world_internal.h"
 #include "world_state.h"
 
@@ -40,17 +41,18 @@ m3WorldDef m3DefaultWorldDefValues(void)
     def.restitutionThreshold = M3_RESTITUTION_THRESHOLD_DEFAULT;
     def.maximumLinearSpeed = M3_MAX_LINEAR_SPEED_DEFAULT;
     def.maximumAngularSpeed = M3_MAX_ANGULAR_SPEED_DEFAULT;
-    def.enableSleeping = true;
+    def.enableSleep = true;
     def.enableContinuous = true;
     def.hitEventThreshold = M3_HIT_EVENT_THRESHOLD_DEFAULT;
     def.internalValue = M3_WORLD_COOKIE;
     return def;
 }
 
-// Frees every allocation a world owns, then the world itself. Safe on
-// a partially created world: every field starts zeroed, m3Free
-// accepts NULL, and the per-slot loops skip arrays that never arrived.
-static void FreeWorldStorage(m3World* world)
+// Frees every allocation a world's storage holds, but the world's own
+// block. Safe on a partially created world: every field starts zeroed,
+// m3Free accepts NULL, and the per-slot loops skip arrays that never
+// arrived.
+static void FreeWorldContent(m3World* world)
 {
     // Per-slot content first, while the arrays that hold it still exist.
     for (int32_t hf = 0; world->heightFields.hfData != NULL && hf < world->shapes.shapeCapacity;
@@ -86,66 +88,90 @@ static void FreeWorldStorage(m3World* world)
     m3IdPoolDestroy(&world->heap, &world->voxels.voxelPool);
     m3TreeDestroy(&world->heap, &world->broadphase.tree);
     m3StackDestroy(&world->heap, &world->scratch);
-    // The world's own block goes last, through a copy of the heap it lives in.
-    m3Heap heap = world->heap;
+}
+
+// Frees every allocation a world owns, then the world itself. The host's
+// free hook may read the world while its blocks go back, so the storage
+// is freed from a copy on the stack and the world is left empty: every
+// reader finds no object, and writers stay refused as busy until the
+// world's own block is freed.
+static void FreeWorldStorage(m3World* world)
+{
+    m3World dying = *world;
+    memset(world, 0, sizeof(*world));
+    world->heap = dying.heap;
+    world->heap.hostCalls = 1;
+    world->broadphase.tree.root = M3_TREE_NULL;
+    world->broadphase.tree.freeList = M3_TREE_NULL;
+    FreeWorldContent(&dying);
+    m3Heap heap = dying.heap;
     m3Free(&heap, world);
 }
 
 // User-input validation is contract, not invariant: a bad def is a
 // refusal, never an assert.
-bool m3GravityValid(m3Vec3 gravity)
+m3Result m3GravityCheck(m3Vec3 gravity)
 {
-    return m3WithinV3(gravity, M3_ACCEL_LIMIT);
+    return m3CheckWithinV3(gravity, M3_ACCEL_LIMIT);
 }
 
-bool m3ContactTuningValid(float hertz, float dampingRatio, float pushSpeed)
+m3Result m3ContactTuningCheck(float hertz, float dampingRatio, float pushSpeed)
 {
-    return hertz > 0.0f && hertz <= M3_HERTZ_LIMIT && dampingRatio > 0.0f &&
-           dampingRatio <= M3_RATIO_LIMIT && pushSpeed > 0.0f &&
-           pushSpeed <= M3_SPEED_LIMIT; // false for NaN
+    return m3BothChecks(m3BothChecks(m3CheckPositive(hertz, M3_HERTZ_LIMIT),
+                                     m3CheckPositive(dampingRatio, M3_RATIO_LIMIT)),
+                        m3CheckPositive(pushSpeed, M3_SPEED_LIMIT));
 }
 
-bool m3SpeedCapValid(float value)
+m3Result m3SpeedCapCheck(float value)
 {
-    return value > 0.0f && value <= M3_SPEED_LIMIT; // false for NaN
+    return m3CheckPositive(value, M3_SPEED_LIMIT);
 }
 
 // A blowing wind demands a near-unit direction; a still one any finite
 // direction.
-bool m3WindValid(m3Vec3 direction, float speed, float gustHertz, float gustScale)
+m3Result m3WindCheck(m3Vec3 direction, float speed, float gustHertz, float gustScale)
 {
-    if (!m3FiniteV3(direction) || !(speed >= 0.0f && speed <= M3_SPEED_LIMIT) ||
-        !(gustHertz >= 0.0f && gustHertz <= M3_HERTZ_LIMIT) ||
-        !(gustScale >= 0.0f && gustScale <= M3_RATIO_LIMIT))
+    m3Result result = m3BothChecks(m3BothChecks(m3CheckValid(m3FiniteV3(direction)),
+                                                m3CheckNonNegative(speed, M3_SPEED_LIMIT)),
+                                   m3BothChecks(m3CheckNonNegative(gustHertz, M3_HERTZ_LIMIT),
+                                                m3CheckNonNegative(gustScale, M3_RATIO_LIMIT)));
+    if (result != m3_success)
     {
-        return false;
+        return result;
     }
-    m3real len2 = m3Dot3(direction, direction);
-    return speed == 0.0f || (len2 >= 0.99f && len2 <= 1.01f);
+    float len2 = m3Dot3(direction, direction);
+    return m3CheckValid(speed == 0.0f || (len2 >= 0.99f && len2 <= 1.01f));
 }
 
-bool m3StepValid(float dt, int32_t substeps)
+// A step of zero or less is invalid; a positive one below the floor is
+// past it.
+m3Result m3StepCheck(float dt, int32_t substeps)
 {
-    return dt >= M3_STEP_MIN && dt <= M3_STEP_LIMIT && substeps >= 1 &&
-           substeps <= M3_MAX_SUBSTEPS; // false for NaN
+    m3Result step = m3CheckPositive(dt, M3_STEP_LIMIT);
+    step = step == m3_success ? m3CheckAtLeast(dt, M3_MIN_STEP) : step;
+    m3Result count = substeps < 1 ? m3_errorInvalid : m3CheckCount(substeps, M3_MAX_SUBSTEPS);
+    return m3BothChecks(step, count);
 }
 
-static bool ValidWorldDef(const m3WorldDef* def)
+static m3Result CheckWorldDef(const m3WorldDef* def)
 {
     bool capacities = def->bodyCapacity > 0 && def->shapeCapacity > 0 && def->meshCapacity > 0 &&
                       def->jointCapacity > 0 && def->voxelCapacity > 0 &&
                       def->characterCapacity > 0 && def->vehicleCapacity > 0 &&
-                      def->softBodyCapacity > 0 && def->shapeCapacity <= INT32_MAX / 8 &&
-                      def->voxelCapacity <= INT32_MAX / 6;
+                      def->softBodyCapacity > 0;
     bool tasks = (def->enqueueTask == NULL) == (def->finishTask == NULL);
-    bool tuning = m3GravityValid(def->gravity) &&
-                  m3ContactTuningValid(def->contactHertz, def->contactDampingRatio,
-                                       def->contactPushMaxSpeed) &&
-                  m3FiniteF(def->restitutionThreshold) && def->restitutionThreshold >= 0.0f &&
-                  m3SpeedCapValid(def->maximumLinearSpeed) &&
-                  m3SpeedCapValid(def->maximumAngularSpeed) && m3FiniteF(def->hitEventThreshold) &&
-                  def->hitEventThreshold >= 0.0f;
-    return capacities && tasks && tuning && m3AllocatorValid(&def->allocator);
+    m3Result result =
+        m3CheckValid(capacities && tasks && m3AllocatorValid(&def->allocator) &&
+                     m3FiniteF(def->restitutionThreshold) && def->restitutionThreshold >= 0.0f &&
+                     m3FiniteF(def->hitEventThreshold) && def->hitEventThreshold >= 0.0f);
+    result = m3BothChecks(result, m3CheckCount(def->shapeCapacity, M3_MAX_SHAPE_CAPACITY));
+    result = m3BothChecks(result, m3CheckCount(def->pairCapacity, M3_MAX_PAIR_CAPACITY));
+    result = m3BothChecks(result, m3CheckCount(def->voxelCapacity, M3_MAX_VOXEL_CAPACITY));
+    result = m3BothChecks(result, m3GravityCheck(def->gravity));
+    result = m3BothChecks(result, m3ContactTuningCheck(def->contactHertz, def->contactDampingRatio,
+                                                       def->contactPushMaxSpeed));
+    result = m3BothChecks(result, m3SpeedCapCheck(def->maximumLinearSpeed));
+    return m3BothChecks(result, m3SpeedCapCheck(def->maximumAngularSpeed));
 }
 
 // Copies the def's settings and capacities into a zeroed world.
@@ -158,7 +184,7 @@ static void ApplyWorldDef(m3World* world, const m3WorldDef* def)
     world->restitutionThreshold = def->restitutionThreshold;
     world->maximumLinearSpeed = def->maximumLinearSpeed;
     world->maximumAngularSpeed = def->maximumAngularSpeed;
-    world->sleepEnabled = def->enableSleeping ? 1 : 0;
+    world->sleepEnabled = def->enableSleep ? 1 : 0;
     world->continuousEnabled = def->enableContinuous ? 1 : 0;
     world->hitEventThreshold = def->hitEventThreshold;
     world->bodies.bodyCapacity = def->bodyCapacity;
@@ -172,7 +198,8 @@ static void ApplyWorldDef(m3World* world, const m3WorldDef* def)
     world->enqueueTask = def->enqueueTask;
     world->finishTask = def->finishTask;
     world->userTaskContext = def->userTaskContext;
-    world->contacts.pairCapacity = 8 * def->shapeCapacity;
+    world->contacts.pairCapacity =
+        def->pairCapacity > 0 ? def->pairCapacity : 8 * def->shapeCapacity;
 }
 
 // The proxy tree's nodes: a leaf per shape slot and the inner nodes
@@ -229,7 +256,7 @@ static void ClearLinks(m3World* world)
 // The slot pools, the proxy tree and the step scratch live outside the
 // state table. Each reports a refusal as zero capacity; their closed-form
 // footprints join the memory total.
-static bool CreatePools(m3World* world)
+M3_NODISCARD static bool CreatePools(m3World* world)
 {
     m3IdPool* pools[] = {
         &world->bodies.bodyPool,     &world->shapes.shapePool,    &world->hulls.hullPool,
@@ -253,19 +280,20 @@ static bool CreatePools(m3World* world)
     int32_t shapeCap = world->shapes.shapeCapacity;
     world->broadphase.tree = m3TreeCreate(&world->heap, TreeCapacity(shapeCap));
     world->memoryBytes += (int64_t)TreeCapacity(shapeCap) * (int64_t)sizeof(m3TreeNode);
-    // Step scratch grows between steps on m3_errorCapacity, never mid-step.
-    world->scratch = m3StackCreate(&world->heap, 256 * 1024);
+    // The step scratch, whole, so a step never asks the allocator; its
+    // size was checked against the 32-bit byte count before any block.
+    world->scratch = m3StackCreate(&world->heap, (int32_t)m3StepScratchBytes(world));
     // The voxel slots' trees come with their chunks; the build scratch
     // and the edit staging copy serve them all.
     int32_t voxelCap = world->voxels.voxelCapacity;
     world->voxels.voxelTrees = (void**)m3AllocArray(&world->heap, voxelCap, (int64_t)sizeof(void*));
     world->voxels.voxelTreeScratch =
-        m3AllocZeroed(&world->heap, m3MeshBvhScratchBytes(M3_VOXEL_MAX_BOXES));
+        m3AllocZeroed(&world->heap, m3MeshBvhScratchBytes(M3_MAX_VOXEL_SURFACE_BOXES));
     world->voxels.voxelStage =
         (m3VoxelChunkData*)m3AllocZeroed(&world->heap, (int32_t)sizeof(m3VoxelChunkData));
-    world->voxels.voxelBoxLimit = M3_VOXEL_MAX_BOXES;
+    world->voxels.voxelBoxLimit = M3_MAX_VOXEL_SURFACE_BOXES;
     world->memoryBytes += (int64_t)voxelCap * (int64_t)sizeof(void*) +
-                          m3MeshBvhScratchBytes(M3_VOXEL_MAX_BOXES) +
+                          m3MeshBvhScratchBytes(M3_MAX_VOXEL_SURFACE_BOXES) +
                           (int64_t)sizeof(m3VoxelChunkData);
     return ok && world->broadphase.tree.capacity != 0 && world->scratch.capacity != 0 &&
            world->voxels.voxelTrees != NULL && world->voxels.voxelTreeScratch != NULL &&
@@ -279,10 +307,9 @@ static M3_NOINLINE m3Result CreateWorldWorker(const m3WorldDef* def, m3World** w
         return m3_errorInvalid;
     }
     *worldOut = NULL;
-    // Before any solver kernel runs, make sure this CPU can execute the
-    // backend the binary was built for: a typed refusal beats a bare
-    // illegal-instruction trap on pre-Haswell hardware.
-    if (m3CheckCpu(NULL) == 0)
+    // Before any solver kernel runs, refuse a CPU that cannot run the
+    // binary's backend: a typed refusal beats an illegal-instruction trap.
+    if (!m3CheckCpu(NULL))
     {
         return m3_errorUnsupported;
     }
@@ -294,18 +321,18 @@ static M3_NOINLINE m3Result CreateWorldWorker(const m3WorldDef* def, m3World** w
     {
         return m3_errorVersion;
     }
-    if (!ValidWorldDef(def))
+    m3Result checked = CheckWorldDef(def);
+    if (checked != m3_success)
     {
-        return m3_errorInvalid;
+        return checked;
     }
-    // The world's snapshot must stay within M3_MAX_SNAPSHOT_BYTES whatever
-    // mesh and hull content it takes: measured on the def's capacities
+    // The step scratch is one block: measured on the def's capacities
     // alone, before anything is allocated.
     m3World measured;
     memset(&measured, 0, sizeof(measured));
     ApplyWorldDef(&measured, def);
     measured.broadphase.tree.capacity = TreeCapacity(def->shapeCapacity);
-    if (!m3SnapshotFitsCapacities(&measured))
+    if (m3StepScratchBytes(&measured) > INT32_MAX)
     {
         return m3_errorCapacity;
     }
@@ -342,7 +369,7 @@ static M3_NOINLINE void DestroyWorldWorker(m3World* world)
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     if (world != NULL)
@@ -358,12 +385,11 @@ void m3DestroyWorld(m3World* world)
     m3FloatEnvLeave(env);
 }
 
-int32_t m3World_GetBodies(const m3World* world, m3BodyId* ids, int32_t capacity)
+int32_t m3World_GetBodies(const m3World* world, m3BodyId* idsOut, int32_t capacity)
 {
-    if (world == NULL)
+    if (world == NULL || !m3ListOutputValid(idsOut, capacity))
     {
-        m3Refuse(world, m3_errorInvalid);
-        return 0;
+        return m3RefuseList(world, idsOut, capacity, sizeof(*idsOut));
     }
     int32_t total = 0;
     for (int32_t b = 0; b < world->bodies.bodyPool.maxIndex; ++b)
@@ -372,21 +398,20 @@ int32_t m3World_GetBodies(const m3World* world, m3BodyId* ids, int32_t capacity)
         {
             continue;
         }
-        if (ids != NULL && total < capacity)
+        if (total < capacity)
         {
-            ids[total] = (m3BodyId){b + 1, world->bodies.bodyPool.generations[b]};
+            idsOut[total] = (m3BodyId){b + 1, world->bodies.bodyPool.generations[b]};
         }
         total += 1;
     }
     return total;
 }
 
-int32_t m3World_GetJoints(const m3World* world, m3JointId* ids, int32_t capacity)
+int32_t m3World_GetJoints(const m3World* world, m3JointId* idsOut, int32_t capacity)
 {
-    if (world == NULL)
+    if (world == NULL || !m3ListOutputValid(idsOut, capacity))
     {
-        m3Refuse(world, m3_errorInvalid);
-        return 0;
+        return m3RefuseList(world, idsOut, capacity, sizeof(*idsOut));
     }
     int32_t total = 0;
     for (int32_t j = 0; j < world->joints.jointPool.maxIndex; ++j)
@@ -395,9 +420,9 @@ int32_t m3World_GetJoints(const m3World* world, m3JointId* ids, int32_t capacity
         {
             continue;
         }
-        if (ids != NULL && total < capacity)
+        if (total < capacity)
         {
-            ids[total] = (m3JointId){j + 1, world->joints.jointPool.generations[j]};
+            idsOut[total] = (m3JointId){j + 1, world->joints.jointPool.generations[j]};
         }
         total += 1;
     }
@@ -438,7 +463,7 @@ void m3SetMaximumAngularSpeedInternal(m3World* world, float value)
     world->maximumAngularSpeed = value;
 }
 
-void m3EnableSleepingInternal(m3World* world, int32_t on)
+void m3EnableSleepInternal(m3World* world, int32_t on)
 {
     world->sleepEnabled = on != 0 ? 1 : 0;
     if (on == 0)
@@ -466,10 +491,10 @@ static M3_NOINLINE void WorldSetGravityWorker(m3World* world, m3Vec3 gravity)
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
-    if (world == NULL || !m3GravityValid(gravity))
+    if (world == NULL || m3GravityCheck(gravity) != m3_success)
     {
         m3Refuse(world, m3_errorInvalid);
         return;
@@ -507,10 +532,10 @@ static M3_NOINLINE void WorldSetContactTuningWorker(m3World* world, float hertz,
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
-    if (world == NULL || !m3ContactTuningValid(hertz, dampingRatio, pushMaxSpeed))
+    if (world == NULL || m3ContactTuningCheck(hertz, dampingRatio, pushMaxSpeed) != m3_success)
     {
         m3Refuse(world, m3_errorInvalid);
         return;
@@ -538,7 +563,7 @@ static M3_NOINLINE void WorldSetRestitutionThresholdWorker(m3World* world, float
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     if (world == NULL || !m3FiniteF(value) || value < 0.0f)
@@ -564,10 +589,10 @@ static M3_NOINLINE void WorldSetMaximumLinearSpeedWorker(m3World* world, float v
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
-    if (world == NULL || !m3SpeedCapValid(value))
+    if (world == NULL || m3SpeedCapCheck(value) != m3_success)
     {
         m3Refuse(world, m3_errorInvalid);
         return;
@@ -590,10 +615,10 @@ static M3_NOINLINE void WorldSetMaximumAngularSpeedWorker(m3World* world, float 
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
-    if (world == NULL || !m3SpeedCapValid(value))
+    if (world == NULL || m3SpeedCapCheck(value) != m3_success)
     {
         m3Refuse(world, m3_errorInvalid);
         return;
@@ -612,131 +637,11 @@ void m3World_SetMaximumAngularSpeed(m3World* world, float value)
     m3FloatEnvLeave(env);
 }
 
-// Live slots without a scan: the pool hands out from the free queue
-// or bumps maxIndex, and retirement is the only other exit.
-static int32_t PoolLive(const m3IdPool* pool)
-{
-    return pool->maxIndex - pool->freeCount - pool->retiredCount;
-}
-
-static M3_NOINLINE m3MemoryUsage WorldGetMemoryUsageWorker(const m3World* world)
-{
-    m3MemoryUsage usage;
-    memset(&usage, 0, sizeof(usage));
-    if (world == NULL)
-    {
-        m3Refuse(world, m3_errorInvalid);
-        return usage;
-    }
-    usage.persistentBytes = world->memoryBytes;
-    // Count-derived content, summed live so it cannot drift: mesh
-    // payloads plus their derived BVHs, and heightfield samples.
-    for (int32_t m = 0; m < world->meshes.meshPool.maxIndex; ++m)
-    {
-        if (world->meshes.meshPool.alive[m] == 0)
-        {
-            continue;
-        }
-        const m3MeshData* mesh = &world->meshes.meshData[m];
-        usage.contentBytes += (int64_t)mesh->vertexCount * (int64_t)sizeof(m3Vec3);
-        usage.contentBytes += 3LL * mesh->triangleCount * (int64_t)sizeof(uint16_t);
-        usage.contentBytes += 2LL * mesh->triangleCount; // edge flags + materials
-        const m3MeshBvh* bvh = &world->meshes.meshBvh[m];
-        usage.contentBytes += (int64_t)bvh->nodeCount * (int64_t)sizeof(m3MeshBvhNode);
-        usage.contentBytes += (int64_t)mesh->triangleCount * (int64_t)sizeof(uint16_t); // order
-    }
-    for (int32_t h = 0; h < world->shapes.shapeCapacity; ++h)
-    {
-        const m3HeightFieldData* hf = &world->heightFields.hfData[h];
-        usage.contentBytes += (int64_t)hf->nx * (int64_t)hf->nz * (int64_t)sizeof(float);
-    }
-    for (int32_t v = 0; v < world->voxels.voxelCapacity; ++v)
-    {
-        usage.contentBytes += world->voxels.voxelTrees[v] != NULL ? M3_VOXEL_TREE_BYTES : 0;
-    }
-    usage.scratchCapacity = world->scratch.capacity;
-    usage.scratchPeak = world->lastScratchPeak;
-    return usage;
-}
-
-m3MemoryUsage m3World_GetMemoryUsage(const m3World* world)
-{
-    uint64_t env = m3FloatEnvEnter();
-    m3MemoryUsage result = WorldGetMemoryUsageWorker(world);
-    m3FloatEnvLeave(env);
-    return result;
-}
-
-m3Counters m3World_GetCounters(const m3World* world)
-{
-    m3Counters counters;
-    memset(&counters, 0, sizeof(counters));
-    if (world == NULL)
-    {
-        m3Refuse(world, m3_errorInvalid);
-        return counters;
-    }
-    counters.bodyCount = PoolLive(&world->bodies.bodyPool);
-    counters.shapeCount = PoolLive(&world->shapes.shapePool);
-    counters.jointCount = PoolLive(&world->joints.jointPool);
-    counters.contactCount = world->contacts.pairCount;
-    counters.characterCount = PoolLive(&world->characters.charPool);
-    counters.vehicleCount = PoolLive(&world->vehicles.vehPool);
-    counters.softBodyCount = PoolLive(&world->softBodies.softPool);
-    counters.voxelChunkCount = PoolLive(&world->voxels.voxelPool);
-    counters.hullCount = PoolLive(&world->hulls.hullPool);
-    counters.meshCount = PoolLive(&world->meshes.meshPool);
-    int32_t awake = 0;
-    int32_t maxBody = world->bodies.bodyPool.maxIndex;
-    for (int32_t i = 0; i < maxBody; ++i)
-    {
-        if (world->bodies.bodyPool.alive[i] != 0 &&
-            world->bodies.types[i] == (uint8_t)m3_dynamicBody && world->bodies.awake[i] != 0)
-        {
-            awake += 1;
-        }
-    }
-    counters.awakeCount = awake;
-    counters.islandCount = world->lastIslandCount;
-    counters.colorCount = world->lastColorCount;
-    counters.treeHeight = world->broadphase.tree.root != M3_TREE_NULL
-                              ? world->broadphase.tree.nodes[world->broadphase.tree.root].height
-                              : 0;
-    counters.scratchPeak = world->lastScratchPeak;
-    counters.scratchCapacity = world->scratch.capacity;
-    counters.voxelEditsRefused = world->voxels.voxelEditsRefused;
-    counters.heldPushRetakes = world->heldPushRetakes;
-    counters.snapshotBytes = m3World_SnapshotSize(world);
-    counters.allocCalls = world->heap.allocCalls;
-    counters.freeCalls = world->heap.freeCalls;
-    counters.misuse = m3MisuseCount(world);
-    return counters;
-}
-
-static M3_NOINLINE m3Profile WorldGetProfileWorker(const m3World* world)
-{
-    if (world == NULL)
-    {
-        m3Profile zero;
-        memset(&zero, 0, sizeof(zero));
-        return zero;
-    }
-    return world->profile;
-}
-
-m3Profile m3World_GetProfile(const m3World* world)
-{
-    uint64_t env = m3FloatEnvEnter();
-    m3Profile result = WorldGetProfileWorker(world);
-    m3FloatEnvLeave(env);
-    return result;
-}
-
-static M3_NOINLINE void WorldEnableSleepingWorker(m3World* world, bool flag)
+static M3_NOINLINE void WorldEnableSleepWorker(m3World* world, bool flag)
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     if (world == NULL)
@@ -747,19 +652,19 @@ static M3_NOINLINE void WorldEnableSleepingWorker(m3World* world, bool flag)
     if (world->recorder.journalActive != 0)
     {
         int32_t on = flag ? 1 : 0;
-        m3JournalRecord(world, m3_opEnableSleeping, &on, (int32_t)sizeof(on));
+        m3JournalRecord(world, m3_opEnableSleep, &on, (int32_t)sizeof(on));
     }
-    m3EnableSleepingInternal(world, flag ? 1 : 0);
+    m3EnableSleepInternal(world, flag ? 1 : 0);
 }
 
-void m3World_EnableSleeping(m3World* world, bool flag)
+void m3World_EnableSleep(m3World* world, bool flag)
 {
     uint64_t env = m3FloatEnvEnter();
-    WorldEnableSleepingWorker(world, flag);
+    WorldEnableSleepWorker(world, flag);
     m3FloatEnvLeave(env);
 }
 
-bool m3World_IsSleepingEnabled(const m3World* world)
+bool m3World_IsSleepEnabled(const m3World* world)
 {
     return world != NULL && world->sleepEnabled != 0;
 }
@@ -768,7 +673,7 @@ static M3_NOINLINE void WorldEnableContinuousWorker(m3World* world, bool flag)
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     if (world == NULL)
@@ -810,10 +715,10 @@ static M3_NOINLINE void WorldSetWindWorker(m3World* world, m3Vec3 direction, flo
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
-    if (world == NULL || !m3WindValid(direction, speed, gustHertz, gustScale))
+    if (world == NULL || m3WindCheck(direction, speed, gustHertz, gustScale) != m3_success)
     {
         m3Refuse(world, m3_errorInvalid);
         return;
@@ -866,7 +771,7 @@ static void DropRebuildScratch(m3World* world, RebuildScratch* scratch)
 
 // Takes the scratch for every live proxy. False, holding nothing, when
 // the allocator refuses; a world without proxies needs none.
-static bool TakeRebuildScratch(m3World* world, RebuildScratch* scratch)
+M3_NODISCARD static bool TakeRebuildScratch(m3World* world, RebuildScratch* scratch)
 {
     memset(scratch, 0, sizeof(*scratch));
     int32_t maxShape = world->shapes.shapePool.maxIndex;
@@ -905,10 +810,9 @@ static void RebuildWithScratch(m3World* world, RebuildScratch* scratch)
     {
         return;
     }
-    // Collect the live proxies in shape-slot order (the canonical
-    // list), carrying their CURRENT fat bounds: fatness is state,
-    // and preserving it keeps every downstream pair decision
-    // exactly where it was.
+    // Collect the live proxies in shape-slot order (the canonical list)
+    // with their CURRENT fat bounds: fatness is state, and keeping it
+    // keeps every downstream pair decision exactly where it was.
     int32_t maxShape = world->shapes.shapePool.maxIndex;
     int32_t n = 0;
     for (int32_t s = 0; s < maxShape; ++s)
@@ -954,7 +858,7 @@ static M3_NOINLINE m3Result WorldRebuildBroadphaseWorker(m3World* world)
 {
     if (m3WorldBusy(world))
     {
-        return m3Refuse(world, m3_errorState);
+        return m3Refuse(world, m3_errorBusy);
     }
     if (world == NULL)
     {

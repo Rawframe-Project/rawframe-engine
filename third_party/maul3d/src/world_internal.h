@@ -27,18 +27,23 @@
 // values are bit-identical: no real grid nears two billion cells.
 // nanPark picks which way a poisoned bound falls so lo/hi ranges
 // come out EMPTY, never huge.
-static inline int32_t m3CellFromF(m3real f, m3real nanPark)
+static inline int32_t m3CellFromF(float f, float nanPark)
 {
     f = f != f ? nanPark : f;
     f = f < -2.0e9f ? -2.0e9f : (f > 2.0e9f ? 2.0e9f : f);
     return (int32_t)f;
 }
 
-// What a create internal returns instead of a slot: the def failed its
-// checks (the caller's bug, or a damaged tape on replay), or a pool had no
-// room.
-#define M3_CREATE_INVALID (-1)
-#define M3_CREATE_FULL    (-2)
+// What a create internal returns instead of a slot, the negative status
+// of the refusal: the def failed its checks (the caller's bug, or a
+// damaged tape on replay), held a value past a published bound, or a pool
+// had no room. M3_CREATE_HELD is m3_errorLimit for a bound the world's
+// other shapes and joints decide, a body's total mass or a joint's lever
+// ratio, which counts no misuse.
+#define M3_CREATE_INVALID ((int32_t)m3_errorInvalid)
+#define M3_CREATE_LIMIT   ((int32_t)m3_errorLimit)
+#define M3_CREATE_FULL    ((int32_t)m3_errorCapacity)
+#define M3_CREATE_HELD    (-100)
 
 // Bumped on any change that alters simulation behavior (solver math,
 // integration order, constants). It is part of the snapshot config hash,
@@ -60,14 +65,12 @@ static inline int32_t m3CellFromF(m3real f, m3real nanPark)
 // Hard ceiling on substeps per step, enforced at the public wall
 // and the replay wall alike: far above any legitimate use,
 // low enough that a flipped tape bit cannot buy a billion substeps.
-#define M3_MAX_SUBSTEPS 256
 
 // Debug names: journaled and snapshot like userData, NEVER
 // hashed (a name moves no matter).
-#define M3_BODY_NAME_CAPACITY 32
-
-// Water volume slots per world: a fixed, small table.
-#define M3_MAX_WATER_VOLUMES 8
+// Each slot holds the name's bytes, then zeros to its end, so its last
+// byte is always zero.
+#define M3_BODY_NAME_CAPACITY (M3_MAX_BODY_NAME_BYTES + 1)
 
 // Immutable interned hull data (lifetime 3): vertices, face planes,
 // and face vertex loops for the SAT, plus unit-density mass
@@ -84,7 +87,8 @@ static inline int32_t m3CellFromF(m3real f, m3real nanPark)
 #define M3_HULL_MAX_FACES        124
 #define M3_HULL_MAX_FACE_INDICES 372
 #define M3_HULL_MAX_HALF_EDGES   372
-#define M3_HULL_MAX_INPUT        256 // QuickHull input point cap
+// NOLINTNEXTLINE(misc-redundant-expression): two limits that must agree
+_Static_assert(M3_MAX_CAST_POINTS == M3_HULL_MAX_VERTS, "a cast sweeps at most a hull's vertices");
 
 // Half-edge adjacency (the Gauss-map edge query reads the two faces
 // flanking every edge). Twins sit at 2k and 2k+1 by construction.
@@ -106,7 +110,7 @@ typedef struct m3HullData
     m3Mat3 unitInertiaCom; // at density one, about the centroid
     m3Vec3 vertices[M3_HULL_MAX_VERTS];
     m3Vec3 faceNormals[M3_HULL_MAX_FACES];
-    m3real faceOffsets[M3_HULL_MAX_FACES];
+    float faceOffsets[M3_HULL_MAX_FACES];
     uint8_t faceVertCounts[M3_HULL_MAX_FACES];
     uint16_t faceVertStart[M3_HULL_MAX_FACES]; // offsets reach 372
     uint8_t faceIndices[M3_HULL_MAX_FACE_INDICES];
@@ -120,14 +124,11 @@ _Static_assert(sizeof(m3HullData) == 5808, "hull data must be padding-free");
 // Static triangle mesh content: immutable, heap-allocated per slot and
 // sized by its counts (a fixed block at 65k triangles would cost
 // megabytes per empty slot), with 16-bit vertex indices.
-#define M3_MESH_MAX_VERTS 65535
-#define M3_MESH_MAX_TRIS  65535
 
 // Per-triangle surface material: a mesh carries up to eight
 // entries (the public m3MeshSurfaceMaterial) and a byte per
 // triangle naming one; count 0 means "use the shape material"
 // everywhere.
-#define M3_MESH_MAX_MATERIALS 8
 
 typedef struct m3MeshData
 {
@@ -144,14 +145,18 @@ typedef struct m3MeshData
     // its shape's material everywhere (canonical zeros throughout).
     int32_t materialCount;
     uint8_t* triMaterials; // one group index per triangle
-    m3MeshSurfaceMaterial materials[M3_MESH_MAX_MATERIALS];
+    m3MeshSurfaceMaterial materials[M3_MAX_MESH_MATERIALS];
 } m3MeshData;
+
+// The fewest vertices a live mesh holds: create, replay and restore each
+// refuse fewer.
+#define M3_MESH_MIN_VERTICES 3
 
 // Count-derived ownership: Alloc frees any old arrays and
 // sizes new ones from the counts already in the struct; Free
 // releases and zeroes. The snapshot read pass and every create
 // and destroy path share these two gates.
-bool m3MeshDataAlloc(m3Heap* heap, m3MeshData* mesh);
+M3_NODISCARD bool m3MeshDataAlloc(m3Heap* heap, m3MeshData* mesh);
 void m3MeshDataFree(m3Heap* heap, m3MeshData* mesh);
 
 // Bakes the edge flags. The scratch holds m3MeshEdgeScratchCount ints.
@@ -163,7 +168,6 @@ void m3BakeMeshEdgeFlags(m3MeshData* mesh, int32_t* scratch);
 // (ix, iz) spans x in [ix, ix+1] * cellSize, z likewise, and
 // splits into two CCW-from-above triangles along the ix+iz
 // diagonal parity (a fixed, deterministic split).
-#define M3_HEIGHTFIELD_MAX_DIM 255
 
 typedef struct m3HeightFieldData
 {
@@ -178,11 +182,11 @@ typedef struct m3HeightFieldData
 // Count-derived ownership: Alloc sizes from the counts already in the
 // struct, Free releases and zeroes.
 // The grid rules every door holds a height field to (create, replay,
-// restore): 2..M3_HEIGHTFIELD_MAX_DIM samples a side, a finite positive
+// restore): 2..M3_MAX_HEIGHTFIELD_SIZE samples a side, a finite positive
 // cell size and finite samples, read as packed bytes. Sets the extremes.
-bool m3HeightFieldSamplesValid(int32_t nx, int32_t nz, float cellSize, const void* samples,
-                               float* minOut, float* maxOut);
-bool m3HeightFieldDataAlloc(m3Heap* heap, m3HeightFieldData* hf);
+m3Result m3HeightFieldSamplesCheck(int32_t nx, int32_t nz, float cellSize, const void* samples,
+                                   float* minOut, float* maxOut);
+M3_NODISCARD bool m3HeightFieldDataAlloc(m3Heap* heap, m3HeightFieldData* hf);
 void m3HeightFieldDataFree(m3Heap* heap, m3HeightFieldData* hf);
 
 // One cell's two triangles, split by diagonal parity: the one rule every
@@ -190,12 +194,12 @@ void m3HeightFieldDataFree(m3Heap* heap, m3HeightFieldData* hf);
 static inline void m3HeightFieldCellTris(const m3HeightFieldData* hf, int32_t cx, int32_t cz,
                                          m3Vec3 out[2][3])
 {
-    m3real cs = hf->cellSize;
-    m3Vec3 a = {(m3real)cx * cs, hf->heights[cz * hf->nx + cx], (m3real)cz * cs};
-    m3Vec3 b = {(m3real)(cx + 1) * cs, hf->heights[cz * hf->nx + cx + 1], (m3real)cz * cs};
-    m3Vec3 c = {(m3real)(cx + 1) * cs, hf->heights[(cz + 1) * hf->nx + cx + 1],
-                (m3real)(cz + 1) * cs};
-    m3Vec3 d = {(m3real)cx * cs, hf->heights[(cz + 1) * hf->nx + cx], (m3real)(cz + 1) * cs};
+    float cs = hf->cellSize;
+    m3Vec3 a = {(float)cx * cs, hf->heights[cz * hf->nx + cx], (float)cz * cs};
+    m3Vec3 b = {(float)(cx + 1) * cs, hf->heights[cz * hf->nx + cx + 1], (float)cz * cs};
+    m3Vec3 c = {(float)(cx + 1) * cs, hf->heights[(cz + 1) * hf->nx + cx + 1],
+                (float)(cz + 1) * cs};
+    m3Vec3 d = {(float)cx * cs, hf->heights[(cz + 1) * hf->nx + cx], (float)(cz + 1) * cs};
     if ((cx + cz) % 2 == 0)
     {
         out[0][0] = a;
@@ -222,6 +226,65 @@ static inline void m3HeightFieldCellTris(const m3HeightFieldData* hf, int32_t cx
 // cells themselves.
 int32_t m3HeightFieldGather(const m3HeightFieldData* hf, m3Vec3 lo, m3Vec3 hi, m3Vec3 (*tris)[3],
                             int32_t cap);
+
+// Whether a triangle's bounds overlap the box lo..hi.
+M3_NODISCARD static inline bool m3TriangleTouchesBox(const m3Vec3 tri[3], m3Vec3 lo, m3Vec3 hi)
+{
+    m3Vec3 tlo = {m3MinF(tri[0].x, m3MinF(tri[1].x, tri[2].x)),
+                  m3MinF(tri[0].y, m3MinF(tri[1].y, tri[2].y)),
+                  m3MinF(tri[0].z, m3MinF(tri[1].z, tri[2].z))};
+    m3Vec3 thi = {m3MaxF(tri[0].x, m3MaxF(tri[1].x, tri[2].x)),
+                  m3MaxF(tri[0].y, m3MaxF(tri[1].y, tri[2].y)),
+                  m3MaxF(tri[0].z, m3MaxF(tri[1].z, tri[2].z))};
+    return !(thi.x < lo.x || tlo.x > hi.x || thi.y < lo.y || tlo.y > hi.y || thi.z < lo.z ||
+             tlo.z > hi.z);
+}
+
+// Hands visit the terrain triangles whose bounds overlap the
+// local-frame box lo..hi, two a cell in ascending cell order, until it
+// returns false.
+typedef bool m3TriangleVisit(const m3Vec3 tri[3], void* context);
+void m3HeightFieldVisit(const m3HeightFieldData* hf, m3Vec3 lo, m3Vec3 hi, m3TriangleVisit* visit,
+                        void* context);
+
+// A path through a surface's frame: a point moving from start to end,
+// carrying everything within reach of it, as a cast or a sweep does.
+// Only the part up to fraction until counts.
+typedef struct m3SurfacePath
+{
+    m3Vec3 start;
+    m3Vec3 end;
+    float reach;
+    float until;
+} m3SurfacePath;
+
+// Narrows t0..t1 to where the coordinate s + t d lies within lo..hi.
+// False when no part of t0..t1 does.
+M3_NODISCARD static inline bool m3ClipSlab(double s, double d, double lo, double hi, double* t0,
+                                           double* t1)
+{
+    if (d == 0.0)
+    {
+        return s >= lo && s <= hi;
+    }
+    double a = (lo - s) / d;
+    double b = (hi - s) / d;
+    double enter = a < b ? a : b;
+    double leave = a < b ? b : a;
+    *t0 = enter > *t0 ? enter : *t0;
+    *t1 = leave < *t1 ? leave : *t1;
+    return *t0 <= *t1;
+}
+
+// The terrain triangles a path may touch, handed to visit as
+// m3HeightFieldVisit does, in ascending cell order, but only from the
+// cells within reach of the path: each row of cells gets the stretch of
+// the path that comes within reach of it, and the cells across that
+// stretch's box. A path's cost follows its length, not its box: a
+// diagonal across a grid tries a band of cells, not every cell. visit
+// may lower path->until; each later row reads it.
+void m3HeightFieldVisitPath(const m3HeightFieldData* hf, const m3SurfacePath* path,
+                            m3TriangleVisit* visit, void* context);
 
 // Static per-mesh BVH: median split on the longest centroid
 // axis, ties broken by triangle index, leaves of up to four
@@ -260,35 +323,88 @@ typedef struct m3MeshBvh
 
 // Builds the mesh's BVH. False, with the BVH empty, when an allocation is
 // refused: an empty BVH gathers nothing, so the caller refuses its work.
-bool m3MeshBvhBuild(m3Heap* heap, m3MeshBvh* bvh, const m3MeshData* mesh);
+M3_NODISCARD bool m3MeshBvhBuild(m3Heap* heap, m3MeshBvh* bvh, const m3MeshData* mesh);
 
 // The element count of an array, for a call that takes a buffer's size.
 #define M3_COUNT_OF(array) ((int32_t)(sizeof(array) / sizeof((array)[0])))
 
-// Gather every triangle in a leaf whose box overlaps [lo, hi], in
-// ascending triangle order (each triangle lives in exactly one leaf,
-// so the list is duplicate-free). The result is a SUPERSET of the
-// exact per-triangle overlaps: every consumer keeps its own exact
-// reject test, so behavior stays bit-identical to the full scan this
-// replaces. It writes at most capacity entries to out. Every caller
-// passes a buffer that holds every entry its tree can return, so none
-// is left out: M3_MESH_MAX_TRIS for a mesh, M3_VOXEL_MAX_BOXES for a
-// voxel surface.
-int32_t m3MeshBvhGather(const m3MeshBvh* bvh, m3Vec3 lo, m3Vec3 hi, uint16_t* out,
-                        int32_t capacity);
+// The items a gather found, one bit per item id below
+// M3_MAX_MESH_TRIANGLES, which every tree's ids are (m3MeshBvhBuildIn
+// asserts it): the bits read in ascending order without a sort. 8 KiB,
+// so a caller keeps one on its stack. Only the words from loWord to
+// hiWord are written; the rest are never read.
+typedef struct m3MeshBvhHits
+{
+    int32_t count;
+    int32_t loWord;
+    int32_t hiWord; // below loWord when nothing was found
+    uint64_t words[(M3_MAX_MESH_TRIANGLES + 63) / 64];
+} m3MeshBvhHits;
+
+// Gather every triangle in a leaf whose box overlaps [lo, hi] (each
+// triangle lives in exactly one leaf, so none is found twice). The
+// result is a SUPERSET of the exact per-triangle overlaps: every
+// consumer keeps its own exact reject test, so behavior stays
+// bit-identical to the full scan this replaces. Read it in ascending
+// order with m3MeshBvhFirstHit and m3MeshBvhNextHit.
+void m3MeshBvhGather(const m3MeshBvh* bvh, m3Vec3 lo, m3Vec3 hi, m3MeshBvhHits* hits);
+// The same for a path: every item in a leaf whose box comes within the
+// path's reach of it up to path->until. A leaf off the path is left out
+// even when the path's box holds it, so a long diagonal gathers a band
+// of the tree, not all of it.
+void m3MeshBvhGatherPath(const m3MeshBvh* bvh, const m3SurfacePath* path, m3MeshBvhHits* hits);
+// Every item below count, as a tree-less mesh offers all its triangles.
+void m3MeshBvhHitAll(m3MeshBvhHits* hits, int32_t count);
+
+// The lowest item found at or above item, or -1 when none is.
+static inline int32_t m3MeshBvhHitFrom(const m3MeshBvhHits* hits, int32_t item)
+{
+    int32_t w = item >> 6;
+    uint64_t bits = 0;
+    if (w < hits->loWord)
+    {
+        w = hits->loWord;
+        bits = w <= hits->hiWord ? hits->words[w] : 0;
+    }
+    else if (w <= hits->hiWord)
+    {
+        bits = hits->words[w] & (~(uint64_t)0 << (item & 63));
+    }
+    while (bits == 0)
+    {
+        if (++w > hits->hiWord)
+        {
+            return -1;
+        }
+        bits = hits->words[w];
+    }
+    return (w << 6) + __builtin_ctzll(bits);
+}
+
+// The lowest item found, or -1.
+static inline int32_t m3MeshBvhFirstHit(const m3MeshBvhHits* hits)
+{
+    return m3MeshBvhHitFrom(hits, 0);
+}
+
+// The next item found after item, or -1.
+static inline int32_t m3MeshBvhNextHit(const m3MeshBvhHits* hits, int32_t item)
+{
+    return m3MeshBvhHitFrom(hits, item + 1);
+}
 void m3MeshBvhFree(m3Heap* heap, m3MeshBvh* bvh);
 
 // Generalized build: a BVH over caller-supplied bounds (the mesh
 // build wraps this with triangle boxes; the voxel surface feeds
-// merged-box bounds). Count is capped at M3_MESH_MAX_TRIS. False, with
+// merged-box bounds). Count is capped at M3_MAX_MESH_TRIANGLES. False, with
 // the BVH empty, when an allocation is refused.
-bool m3MeshBvhBuildBounds(m3Heap* heap, m3MeshBvh* bvh, const m3Vec3* los, const m3Vec3* his,
-                          int32_t count);
+M3_NODISCARD bool m3MeshBvhBuildBounds(m3Heap* heap, m3MeshBvh* bvh, const m3Vec3* los,
+                                       const m3Vec3* his, int32_t count);
 
 // The bytes of scratch a build over count bounds takes.
 int32_t m3MeshBvhScratchBytes(int32_t count);
 
-// Builds over count bounds (1 to M3_MESH_MAX_TRIS) into storage the
+// Builds over count bounds (1 to M3_MAX_MESH_TRIANGLES) into storage the
 // caller owns, allocating nothing: bvh->nodes holds 2 * count nodes,
 // bvh->order count entries, and scratch m3MeshBvhScratchBytes(count)
 // bytes.
@@ -305,18 +421,17 @@ void m3MeshBvhBuildIn(m3MeshBvh* bvh, void* scratch, const m3Vec3* los, const m3
 // padding-free snapshot block per slot. STATE ends there; the
 // merged-box surface and its BVH are derived (never snapshotted,
 // never hashed, rebuilt wherever content lands).
-#define M3_VOXEL_DIM       16
-#define M3_VOXEL_COUNT     (M3_VOXEL_DIM * M3_VOXEL_DIM * M3_VOXEL_DIM)
-#define M3_VOXEL_MAX_BOXES 2048 // the isolated-voxel (checkerboard) worst case
-// One slot's surface tree: 2 * M3_VOXEL_MAX_BOXES nodes, then
-// M3_VOXEL_MAX_BOXES order entries.
+#define M3_VOXEL_DIM   16
+#define M3_VOXEL_COUNT (M3_VOXEL_DIM * M3_VOXEL_DIM * M3_VOXEL_DIM)
+// One slot's surface tree: 2 * M3_MAX_VOXEL_SURFACE_BOXES nodes, then
+// M3_MAX_VOXEL_SURFACE_BOXES order entries.
 #define M3_VOXEL_TREE_BYTES                                                                        \
-    (2 * M3_VOXEL_MAX_BOXES * (int32_t)sizeof(m3MeshBvhNode) +                                     \
-     M3_VOXEL_MAX_BOXES * (int32_t)sizeof(uint16_t))
+    (2 * M3_MAX_VOXEL_SURFACE_BOXES * (int32_t)sizeof(m3MeshBvhNode) +                             \
+     M3_MAX_VOXEL_SURFACE_BOXES * (int32_t)sizeof(uint16_t))
 
 typedef struct m3VoxelChunkData
 {
-    m3real cellSize;
+    float cellSize;
     int32_t filledCount;
     uint8_t occupancy[M3_VOXEL_COUNT / 8];
     uint16_t payload[M3_VOXEL_COUNT];
@@ -331,36 +446,56 @@ typedef struct m3VoxelChunkData
 _Static_assert(sizeof(m3VoxelChunkData) == 8 + 512 + 8192 + 4096,
                "voxel chunk must be padding-free");
 
+// Whether every cell's fill and payload agree with its occupancy as the
+// library writes them: an occupied cell has a fill of 1 or more, and an
+// empty one a fill and a payload of 0. It reads the three arrays as
+// bytes, so a snapshot's unaligned copy can be checked where it lies.
+M3_NODISCARD static inline bool m3VoxelCellsAgree(const uint8_t* occupancy, const uint8_t* payload,
+                                                  const uint8_t* fill)
+{
+    for (int32_t v = 0; v < M3_VOXEL_COUNT; ++v)
+    {
+        bool occupied = ((occupancy[v >> 3] >> (v & 7)) & 1u) != 0;
+        bool agrees = occupied ? fill[v] != 0
+                               : fill[v] == 0 && payload[2 * v] == 0 && payload[2 * v + 1] == 0;
+        if (!agrees)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 typedef struct m3VoxelSurface
 {
     int32_t boxCount;
-    uint8_t boxLo[M3_VOXEL_MAX_BOXES][3]; // inclusive voxel coords
-    uint8_t boxHi[M3_VOXEL_MAX_BOXES][3];
+    uint8_t boxLo[M3_MAX_VOXEL_SURFACE_BOXES][3]; // inclusive voxel coords
+    uint8_t boxHi[M3_MAX_VOXEL_SURFACE_BOXES][3];
     // Seam welding: bit k of boxCovered[b] says face k of box
     // b (-x,+x,-y,+y,-z,+z) is fully flush against filled voxels,
     // in this chunk or a welded neighbor. A covered face is
     // interior geometry and can never be a contact feature.
-    uint8_t boxCovered[M3_VOXEL_MAX_BOXES];
+    uint8_t boxCovered[M3_MAX_VOXEL_SURFACE_BOXES];
     m3MeshBvh bvh;
 } m3VoxelSurface;
 
-bool m3VoxelGet(const m3VoxelChunkData* chunk, int32_t x, int32_t y, int32_t z);
+M3_NODISCARD bool m3VoxelGet(const m3VoxelChunkData* chunk, int32_t x, int32_t y, int32_t z);
 int32_t m3VoxelPack(m3VoxelChunkData* chunk, const uint8_t* voxels, const uint16_t* payload,
-                    m3real cellSize);
+                    float cellSize);
 // Whether a grid's surface merges into no more boxes than the world's
 // voxel trees hold (voxelBoxLimit). A grid that does not is never
 // landed, so every surface fits its tree.
-bool m3VoxelSurfaceFits(const m3World* world, const m3VoxelChunkData* chunk);
+M3_NODISCARD bool m3VoxelSurfaceFits(const m3World* world, const m3VoxelChunkData* chunk);
 
 // Takes slot's tree storage when it has none; false when refused.
-bool m3VoxelTreeReserve(m3World* world, int32_t slot);
+M3_NODISCARD bool m3VoxelTreeReserve(m3World* world, int32_t slot);
 
 // Rebuilds slot's surface from its grid, which fits, the tree into the
 // slot's storage: allocates nothing, so it never fails.
 void m3VoxelSurfaceBuild(m3World* world, int32_t slot);
-void m3VoxelBoxBounds(const m3VoxelSurface* surface, m3real cellSize, int32_t box, m3Vec3* lo,
+void m3VoxelBoxBounds(const m3VoxelSurface* surface, float cellSize, int32_t box, m3Vec3* lo,
                       m3Vec3* hi);
-void m3VoxelBoxHull(const m3VoxelSurface* surface, m3real cellSize, int32_t box, m3HullData* out);
+void m3VoxelBoxHull(const m3VoxelSurface* surface, float cellSize, int32_t box, m3HullData* out);
 
 // Geometry is one padding-free 32-byte record per shape, interpreted
 // by type: sphere {v=center, s=radius}, plane {v=normal, s=offset},
@@ -369,9 +504,9 @@ void m3VoxelBoxHull(const m3VoxelSurface* surface, m3real cellSize, int32_t box,
 typedef struct m3ShapeGeom
 {
     m3Vec3 v;  // sphere center | plane normal | box half extents | capsule p1
-    m3real s;  // radius | offset | unused | radius
+    float s;   // radius | offset | unused | radius
     m3Vec3 v2; // capsule p2
-    m3real s2; // reserved
+    float s2;  // reserved
 } m3ShapeGeom;
 
 _Static_assert(sizeof(m3ShapeGeom) == 32, "shape geom must be padding-free");
@@ -384,8 +519,8 @@ typedef struct m3ManifoldPoint
 {
     m3Vec3 anchorA;
     m3Vec3 anchorB;
-    m3real separation; // negative = penetration, positive = speculative
-    m3real normalImpulse;
+    float separation; // negative = penetration, positive = speculative
+    float normalImpulse;
     uint16_t id;    // feature id (spheres have exactly one feature: 0)
     uint16_t flags; // bit 0: persisted (impulses carried this rebuild)
 } m3ManifoldPoint;
@@ -405,7 +540,7 @@ typedef struct m3Manifold
     // WORLD frame so the next step's tangent basis re-projects it.
     // The rolling row warm-starts every substep from here too.
     m3Vec3 frictionImpulse;
-    m3real twistImpulse;
+    float twistImpulse;
     m3Vec3 rollingImpulse;
     m3ManifoldPoint points[M3_MANIFOLD_MAX_POINTS];
 } m3Manifold;
@@ -423,17 +558,22 @@ typedef struct m3Bodies
     m3Transform* transforms;
     m3Vec3* linearVelocities;
     m3Vec3* angularVelocities;
-    m3real* invMass;
+    float* invMass;
     m3Mat3* invInertiaLocal; // inverse inertia about the COM, body frame
-    m3Mat3* inertiaLocal;    // forward tensor (the gyroscopic solve reads it)
-    m3Vec3* localCenters;    // center of mass in the body frame
-    m3real* gravityScales;
-    m3real* linearDamping;
-    m3real* angularDamping;
+    m3Mat3* inertiaLocal;    // forward tensor about the COM, body frame
+    // The principal moments, largest first, and the rotation from the
+    // principal frame to the body frame; the free rotation reads them.
+    m3Vec3* principalMoments;
+    m3Quat* principalFrames;
+    m3Vec3* localCenters; // center of mass in the body frame
+    float* gravityScales;
+    float* linearDamping;
+    float* angularDamping;
     uint8_t* types;
     uint8_t* awake;       // 0 = sleeping (dynamic bodies only), frozen solid
     float* sleepTimes;    // seconds below the sleep threshold
     uint8_t* bulletFlags; // 1 = full continuous vs dynamics
+    int8_t* dominance;    // contact dominance; 0 is the default
     float* minExtents;    // per body: thinnest shape measure (CCD trigger)
     float* maxExtents;    // per body: farthest point from the COM (CCD arc bound)
     uint64_t* userData;
@@ -544,17 +684,18 @@ typedef struct m3Voxels
     int32_t* voxelShape;                 // owning shape per slot, -1 free
     int32_t* voxelNeighbors;             // derived: 6 welded slots per
     // Each slot's surface tree, M3_VOXEL_TREE_BYTES sized for
-    // M3_VOXEL_MAX_BOXES boxes and taken when a chunk first lands in the
+    // M3_MAX_VOXEL_SURFACE_BOXES boxes and taken when a chunk first lands in the
     // slot (NULL until then), so an edit, a fracture or a restore
     // rebuilds it in place and never asks the allocator. One build
     // scratch and one staging copy of a chunk serve every slot.
     void** voxelTrees;
     void* voxelTreeScratch;
     m3VoxelChunkData* voxelStage;
-    // The most boxes a surface may merge into: M3_VOXEL_MAX_BOXES, which
+    // The most boxes a surface may merge into: M3_MAX_VOXEL_SURFACE_BOXES, which
     // the storage holds; a whitebox test lowers it to reach the refusal.
     int32_t voxelBoxLimit;
-    uint64_t voxelEditsRefused; // edits whose surface would pass the limit
+    uint64_t voxelEditsRefused;  // edits whose surface would pass the limit
+    uint64_t voxelCarvesDropped; // explosion carves skipped for the same reason
 } m3Voxels;
 
 // Broadphase: the fat-AABB tree and each shape's proxy.
@@ -605,7 +746,8 @@ typedef struct m3Contacts
     // Veto bookkeeping. stepVeto* collects what the live
     // callback vetoed this step (journal fodder); replayVeto* is
     // the pending recorded set the NEXT step must apply, consumed
-    // by PrepareContacts and cleared by restore like events.
+    // by PrepareContacts and cleared by restore like events and by
+    // the end of a replay.
     uint64_t* stepVetoKeys;
     int32_t stepVetoCount;
     uint64_t* replayVetoKeys;
@@ -613,7 +755,49 @@ typedef struct m3Contacts
     m3Manifold* manifolds;
     int32_t pairCount;
     int32_t pairCapacity;
+    // The pair table is a max-heap while this step's pair update has
+    // more pairs than it holds: each further pair either replaces the
+    // highest key or is dropped.
+    uint8_t pairsHeaped;
+    // Pairs a step found and had no room for, cumulative. A counter,
+    // not state: never hashed or snapshotted.
+    uint64_t pairsDropped;
+    // How a destroy finds its shape's pairs without a full scan. The
+    // pairs where the shape is the lower slot are one run of the sorted
+    // keys; the others are indexed here by their higher slot: slot s's
+    // pair indices are pairsByHigh[highStarts[s]] up to the next slot's
+    // start. Derived from the keys and built by the first destroy after
+    // they change (pairIndexFresh); never state.
+    int32_t* pairsByHigh;
+    int32_t* highStarts;
+    uint8_t pairIndexFresh;
+    // Shape slots destroyed since the last pair update. The frozen buffer
+    // only grows between updates, so the keys a slot's dead shape left
+    // there are the ones below the buffer's length at its destroy,
+    // frozenDeadBefore[s]; later ones are the slot's next shape's. The
+    // next update drops the dead ones. Zero for a slot with none, and
+    // frozenDeadCount counts the others. Never state: a restore clears it.
+    int32_t* frozenDeadBefore;
+    int32_t frozenDeadCount;
 } m3Contacts;
+
+// A generic joint's drive springs, one per axis: linear x, y, z then
+// angular x, y, z. An axis that cannot carry a spring keeps zeros.
+typedef struct m3GenericSprings
+{
+    float hertz[6];
+    float dampingRatio[6];
+    float target[6];
+} m3GenericSprings;
+
+// One axis's spring, as a setter and its journal record carry it.
+typedef struct m3GenericSpring
+{
+    int32_t enable;
+    float hertz;
+    float dampingRatio;
+    float target;
+} m3GenericSpring;
 
 // Joints: SoA arenas, all persistent snapshot state, and the per-body
 // joint lists that drive the jointed-pair filter, the destroy cascade
@@ -629,6 +813,11 @@ typedef struct m3Joints
     m3Vec3* jointGenLinUpper;
     m3Vec3* jointGenAngLower;
     m3Vec3* jointGenAngUpper;
+    // Generic drive springs: which axes' springs are on (bits 0..5, in
+    // the springs' axis order) and their values. Zero on every other
+    // joint; folded into the hash only off that default.
+    uint8_t* jointGenSpringOn;
+    m3GenericSprings* jointGenSprings;
     // Pulley world anchors: fixed points the two rope
     // segments hang from, double like every world position. Folded
     // into the hash only for pulley-typed joints.
@@ -640,10 +829,10 @@ typedef struct m3Joints
     int32_t* jointBodyB;
     m3Vec3* jointLocalA;
     m3Vec3* jointLocalB;
-    uint8_t* jointCollide;
+    uint8_t* jointConnectedCollision;
     m3Vec3* jointImpulse;        // warm-start linear impulse
     m3Vec3* jointPerpImpulse;    // x, y = collinearity rows; z = motor
-    m3Vec3* jointLimitImpulse;   // x = lower, y = upper, z unused
+    m3Vec3* jointLimitImpulse;   // x = lower, y = upper, z = the spherical cone
     m3Vec3* jointAngularImpulse; // prismatic 3-DOF rotation lock
     m3Quat* jointFrameQA;        // joint frame in body A (axis = local z)
     m3Quat* jointFrameQB;
@@ -679,26 +868,26 @@ typedef struct m3Characters
     int32_t characterCapacity;
     m3IdPool charPool;
     int32_t* charBody; // the internal kinematic body slot
-    m3real* charRadius;
-    m3real* charHalfHeight;
-    m3real* charCosSlope;
-    m3real* charSnap;
-    m3real* charSkin;
-    m3real* charStepHeight;
+    float* charRadius;
+    float* charHalfHeight;
+    float* charCosSlope;
+    float* charSnap;
+    float* charSkin;
+    float* charStepHeight;
     uint8_t* charGrounded;
     m3Vec3* charGroundNormal;
-    m3real* charMass;        // kilograms; scales push impulses
-    m3real* charPushMax;     // heaviest pushable body / mass ratio
+    float* charMass;         // kilograms; scales push impulses
+    float* charPushMax;      // heaviest pushable body / mass ratio
     int32_t* charGroundBody; // body slot under our feet, -1 none
     uint32_t* charGroundGen; // that body's generation when recorded
 } m3Characters;
 
 // Vehicles: pooled raycast vehicles; per-slot config, per-wheel arrays at
-// slot * M3_VEHICLE_MAX_WHEELS + wheel, tank mode and the drivetrain.
+// slot * M3_MAX_VEHICLE_WHEELS + wheel, tank mode and the drivetrain.
 typedef struct m3Vehicles
 {
     // Vehicles: pooled raycast vehicles. Per-slot config plus
-    // per-wheel arrays at slot * M3_VEHICLE_MAX_WHEELS + wheel. All
+    // per-wheel arrays at slot * M3_MAX_VEHICLE_WHEELS + wheel. All
     // persistent simulation state: snapshotted, hashed for live
     // slots.
     int32_t vehicleCapacity;
@@ -706,57 +895,57 @@ typedef struct m3Vehicles
     int32_t* vehChassis;     // chassis body slot, -1 free
     uint32_t* vehChassisGen; // its generation at create
     int32_t* vehWheelCount;
-    m3real* vehMaxSteer;
-    m3real* vehDriveForce;
-    m3real* vehBrakeForce;
+    float* vehMaxSteer;
+    float* vehDriveForce;
+    float* vehBrakeForce;
     uint64_t* vehUserData;
     m3Vec3* vehWheelAnchor;
     m3Vec3* vehWheelDir;
-    m3real* vehWheelRest;
-    m3real* vehWheelTravel;
-    m3real* vehWheelHertz;
-    m3real* vehWheelZeta;
-    m3real* vehWheelRadius;
+    float* vehWheelRest;
+    float* vehWheelTravel;
+    float* vehWheelHertz;
+    float* vehWheelZeta;
+    float* vehWheelRadius;
     uint8_t* vehWheelFlags; // bit0 steerable, bit1 driven
-    m3real* vehWheelBrake;
+    float* vehWheelBrake;
     // Tank mode: per-side throttles; mode 0 = the normal
     // single-throttle path.
     uint8_t* vehTrackMode;
-    m3real* vehTrackLeft;
-    m3real* vehTrackRight;
-    m3real* vehLeanGain;
-    m3real* vehWheelCompression; // last step's suspension state
+    float* vehTrackLeft;
+    float* vehTrackRight;
+    float* vehLeanGain;
+    float* vehWheelCompression; // last step's suspension state
     uint8_t* vehWheelContact;
-    m3real* vehTireGrip; // friction circle scale
-    m3real* vehThrottle; // command state, journaled
-    m3real* vehSteer;
-    m3real* vehBrake;
-    m3real* vehWheelSpin; // accumulated spin angle, render state
+    float* vehTireGrip; // friction circle scale
+    float* vehThrottle; // command state, journaled
+    float* vehSteer;
+    float* vehBrake;
+    float* vehWheelSpin; // accumulated spin angle, render state
     // The drivetrain: per-vehicle engine curve and gearbox.
     // Def fields land by journaled op; gear, clutch countdown, and
     // last engine speed are simulation state (snapshot always,
     // hashed only when a drivetrain is attached).
     uint8_t* vehDtActive;
     int32_t* vehDtCurveCount;
-    m3real* vehDtCurveRpm;    // capacity * M3_DRIVETRAIN_MAX_CURVE
-    m3real* vehDtCurveTorque; // capacity * M3_DRIVETRAIN_MAX_CURVE
+    float* vehDtCurveRpm;    // capacity * M3_MAX_DRIVETRAIN_CURVE_POINTS
+    float* vehDtCurveTorque; // capacity * M3_MAX_DRIVETRAIN_CURVE_POINTS
     int32_t* vehDtGearCount;
-    m3real* vehDtGearRatio; // capacity * M3_DRIVETRAIN_MAX_GEARS
-    m3real* vehDtReverse;
-    m3real* vehDtFinal;
-    int32_t* vehDtDiffMode;  // 0 open, 1 limited, 2 locked
-    m3real* vehDtDiffCouple; // newtons per m/s of wheel disparity
-    m3real* vehWheelLon;     // per wheel: last step's contact speed
-                             // (cap * M3_VEHICLE_MAX_WHEELS); feeds
-                             // the diff coupling, hashed only when a
-                             // nonzero diff mode is attached
-    m3real* vehDtShiftUp;
-    m3real* vehDtShiftDown;
+    float* vehDtGearRatio; // capacity * M3_MAX_DRIVETRAIN_GEARS
+    float* vehDtReverse;
+    float* vehDtFinal;
+    int32_t* vehDtDiffMode; // 0 open, 1 limited, 2 locked
+    float* vehDtDiffCouple; // newtons per m/s of wheel disparity
+    float* vehWheelLon;     // per wheel: last step's contact speed
+                            // (cap * M3_MAX_VEHICLE_WHEELS); feeds
+                            // the diff coupling, hashed only when a
+                            // nonzero diff mode is attached
+    float* vehDtShiftUp;
+    float* vehDtShiftDown;
     int32_t* vehDtClutchSteps;
     uint8_t* vehDtAutoShift;
     int8_t* vehDtGear;    // -1 reverse, 0 neutral, 1..gearCount
     int32_t* vehDtClutch; // torque-cut countdown, steps
-    m3real* vehDtRpm;     // engine speed from the last pass
+    float* vehDtRpm;      // engine speed from the last pass
 } m3Vehicles;
 
 // Soft bodies: XPBD particle lattices in fixed-size blocks per slot.
@@ -770,25 +959,25 @@ typedef struct m3SoftBodies
     m3IdPool softPool;
     int32_t* softParticleCount;
     int32_t* softEdgeCount;
-    m3real* softCompliance;
-    m3real* softRadius;
-    m3real* softGravityScale;
+    float* softCompliance;
+    float* softRadius;
+    float* softGravityScale;
     uint64_t* softUserData;
-    m3Pos3* softPos;     // cap * M3_SOFTBODY_MAX_PARTICLES
-    m3Pos3* softPrev;    // cap * M3_SOFTBODY_MAX_PARTICLES
-    m3real* softInvMass; // cap * M3_SOFTBODY_MAX_PARTICLES
+    m3Pos3* softPos;    // cap * M3_MAX_SOFTBODY_PARTICLES
+    m3Pos3* softPrev;   // cap * M3_MAX_SOFTBODY_PARTICLES
+    float* softInvMass; // cap * M3_MAX_SOFTBODY_PARTICLES
     // Bend tethers: edges from softBendStart[slot] onward
     // solve with softBendCompliance[slot] instead of the stretch
     // compliance.
     int32_t* softBendStart;
-    m3real* softBendCompliance;
+    float* softBendCompliance;
     // Pressure: lattice dims + the create volume + target
     // multiplier; all folded off-default.
     uint16_t* softDimX;
     uint16_t* softDimY;
     uint16_t* softDimZ;
-    m3real* softRestVolume;
-    m3real* softPressure;
+    float* softRestVolume;
+    float* softPressure;
     // Tet volumes: four particle ids and a rest 6-volume per
     // tet, slot-strided like edges; count 0 = a lattice body.
     int32_t* softTetCount;
@@ -796,20 +985,20 @@ typedef struct m3SoftBodies
     uint16_t* softTetB;
     uint16_t* softTetC;
     uint16_t* softTetD;
-    m3real* softTetRestV6;
+    float* softTetRestV6;
     // Bind-pose tether: the create positions and the clamp
     // radius; radius 0 = off and the bind block stays canonical
     // zeros.
     m3Pos3* softBindPos;
-    m3real* softMaxDeviation;
+    float* softMaxDeviation;
     m3Vec3* softKick;    // pending explosion velocity kicks:
                          // integrated once next step, then zeroed,
                          // hashed only when nonzero (additive rule)
-    uint16_t* softEdgeA; // cap * M3_SOFTBODY_MAX_EDGES
+    uint16_t* softEdgeA; // cap * M3_MAX_SOFTBODY_EDGES
     uint16_t* softEdgeB;
-    m3real* softEdgeRest;
+    float* softEdgeRest;
     int32_t* softAnchorCount;    // per slot
-    int32_t* softAnchorParticle; // cap * M3_SOFTBODY_MAX_ANCHORS
+    int32_t* softAnchorParticle; // cap * M3_MAX_SOFTBODY_ANCHORS
     int32_t* softAnchorBody;
     uint32_t* softAnchorGen;
     m3Vec3* softAnchorLocal;
@@ -817,7 +1006,7 @@ typedef struct m3SoftBodies
     // lattice B's particle, released silently when EITHER side
     // dies.
     int32_t* softSoftCount;     // per slot (owner = LOWER slot)
-    int32_t* softSoftParticleA; // cap * M3_SOFTBODY_MAX_ANCHORS
+    int32_t* softSoftParticleA; // cap * M3_MAX_SOFTBODY_ANCHORS
     int32_t* softSoftSlotB;
     uint32_t* softSoftGenB;
     int32_t* softSoftParticleB;
@@ -852,8 +1041,8 @@ typedef struct m3Events
     int32_t moveEventCount;
     m3ContactBeginEvent* beginEvents;
     m3ContactEndEvent* endEvents;
-    m3ContactBeginEvent* sensorBeginEvents;
-    m3ContactEndEvent* sensorEndEvents;
+    m3SensorBeginEvent* sensorBeginEvents;
+    m3SensorEndEvent* sensorEndEvents;
     int32_t beginEventCount;
     int32_t endEventCount;
     // Fragment events: transient like every event stream;
@@ -874,8 +1063,8 @@ typedef struct m3Recorder
 
     // Journal cursor over a caller-owned buffer.
     uint8_t* journalBuffer;
-    int32_t journalCapacity;
-    int32_t journalCursor;
+    int64_t journalCapacity;
+    int64_t journalCursor;
     int32_t journalActive;
     int32_t journalOverflow;
 } m3Recorder;
@@ -910,26 +1099,26 @@ typedef struct m3World
     float windPhase;
     uint64_t stepCount;
     m3Heap heap; // the def's allocator; every allocation of this world goes through it
-    m3EnqueueTaskFn* enqueueTask; // host threading hooks (never state)
-    m3FinishTaskFn* finishTask;
+    m3EnqueueTaskFunction* enqueueTask; // host threading hooks (never state)
+    m3FinishTaskFunction* finishTask;
     void* userTaskContext;
     // Persistent bytes this world holds (arrays at create plus
     // count-derived content while it lives) and the step scratch
     // capacity; the scratch PEAK already rides m3Counters.
     int64_t memoryBytes;
-    m3PreSolveFn* preSolveFn; // host wiring, never state (like the task hooks)
+    m3PreSolveFunction* preSolveFunction; // host wiring, never state (like the task hooks)
     void* preSolveContext;
     // Per-step scratch, never snapshotted.
     m3Stack scratch;
-    m3real lastInvH; // last step's substep invH: readback scale,
+    float lastInvH; // last step's substep invH: readback scale,
     // Observer tail: profile and step statistics. NEVER
     // snapshot blocks, NEVER hash inputs; the walker and the hash
     // enumerate arrays explicitly and skip this region by design.
-    m3Profile profile;        // last completed step
-    int32_t lastIslandCount;  // last completed step
-    int32_t lastColorCount;   // last completed step
-    int32_t lastScratchPeak;  // bytes, last completed step
-    uint64_t heldPushRetakes; // held pushes taken again in double, cumulative
+    m3Profile profile;            // last completed step
+    int32_t lastIslandCount;      // last completed step
+    int32_t lastColorCount;       // last completed step
+    int32_t lastScratchPeak;      // bytes, last completed step
+    uint64_t heldPushRetakeCount; // held pushes taken again in double, cumulative
     // Cumulative refusals; atomic access only (m3Refuse, m3MisuseCount).
     // Both counters are 8-byte aligned, which a 64-bit integer in a struct
     // is not on 32-bit x86, so their atomics are lock-free everywhere.
@@ -958,7 +1147,7 @@ typedef struct m3World
 // Whether the body in slot index is a live character's own. A character
 // owns its body and the capsule on it: they go with the character, and no
 // call may destroy, retype, reshape or add to them on their own.
-static inline bool m3CharacterOwnsBody(const m3World* world, int32_t index)
+M3_NODISCARD static inline bool m3CharacterOwnsBody(const m3World* world, int32_t index)
 {
     const m3Characters* c = &world->characters;
     for (int32_t i = 0; i < c->charPool.maxIndex; ++i)

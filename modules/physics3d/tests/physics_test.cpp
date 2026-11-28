@@ -181,7 +181,7 @@ RAWFRAME_TEST(TheSameWorldAndWritesGiveTheSameBits) {
     RAWFRAME_EXPECT(kFirst.second == kSecond.second);
     // The same bits on every compiler and target the check builds, x86-64
     // and wasm32 alike: a moved digest says why in its commit.
-    RAWFRAME_EXPECT(kFirst.second == 0xec869c55f5be238bULL);
+    RAWFRAME_EXPECT(kFirst.second == 0xb7dfef2b1b43fbf9ULL);
     RAWFRAME_EXPECT(kFirst.first.size() == kSecond.first.size() &&
                     std::memcmp(kFirst.first.data(), kSecond.first.data(), kFirst.first.size() * sizeof(Pose3D)) == 0);
     // They moved: a pile spread by the pushes, not a still picture.
@@ -712,7 +712,7 @@ RAWFRAME_TEST(StepsPlatformsPushesAndStancesMoveByTheSameBitsEverywhere) {
     RAWFRAME_EXPECT(kCounted.stepsClimbed > 0 && kCounted.characterPushes > 0 && kCounted.charactersCarried > 0);
     // The same bits on every compiler and target the check builds, x86-64
     // and wasm32 alike: a moved digest says why in its commit.
-    RAWFRAME_EXPECT(digest == 0x894897f4a76366f7ULL);
+    RAWFRAME_EXPECT(digest == 0xf914de75e8cd72e3ULL);
 }
 
 RAWFRAME_TEST(ASphereSweptAndASphereOverlappedFindTheirBodies) {

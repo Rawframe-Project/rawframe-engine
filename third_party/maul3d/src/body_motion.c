@@ -17,7 +17,7 @@
 
 // Forces and impulses. One internal per op so replay and the
 // public wrappers share exactly one application path.
-static bool ForceTargetValid(const m3World* world, int32_t index)
+M3_NODISCARD static bool ForceTargetValid(const m3World* world, int32_t index)
 {
     return world->bodies.types[index] == (uint8_t)m3_dynamicBody &&
            world->bodies.invMass[index] > 0.0f;
@@ -63,9 +63,9 @@ void m3ApplyAngularImpulseInternal(m3World* world, int32_t index, m3Vec3 impulse
 static m3Vec3 ForceArm(const m3World* world, int32_t index, m3Pos3 point)
 {
     m3Vec3 rlc = m3RotateVec3(world->bodies.transforms[index].q, world->bodies.localCenters[index]);
-    return (m3Vec3){(m3real)(point.x - world->bodies.transforms[index].p.x) - rlc.x,
-                    (m3real)(point.y - world->bodies.transforms[index].p.y) - rlc.y,
-                    (m3real)(point.z - world->bodies.transforms[index].p.z) - rlc.z};
+    return (m3Vec3){(float)(point.x - world->bodies.transforms[index].p.x) - rlc.x,
+                    (float)(point.y - world->bodies.transforms[index].p.y) - rlc.y,
+                    (float)(point.z - world->bodies.transforms[index].p.z) - rlc.z};
 }
 
 // Whether a force or impulse may land: on a dynamic body with mass, the
@@ -73,15 +73,22 @@ static m3Vec3 ForceArm(const m3World* world, int32_t index, m3Pos3 point)
 // velocities an impulse leaves stay within M3_SPEED_LIMIT. Each computes
 // what its internal above writes, so the public calls and replay refuse
 // exactly what would not fit. NaN fails every comparison.
+// A force acts over the next step, so it lands only on a body that step
+// moves: a disabled body vanishes from the step, and refuses one.
+M3_NODISCARD static bool ForceHolderValid(const m3World* world, int32_t index)
+{
+    return ForceTargetValid(world, index) && world->bodies.bodyEnabled[index] != 0;
+}
+
 bool m3ForceFits(const m3World* world, int32_t index, m3Vec3 force)
 {
-    return ForceTargetValid(world, index) &&
+    return ForceHolderValid(world, index) &&
            m3WithinV3(m3Add3(world->bodies.bodyForce[index], force), M3_FORCE_LIMIT);
 }
 
 bool m3TorqueFits(const m3World* world, int32_t index, m3Vec3 torque)
 {
-    return ForceTargetValid(world, index) &&
+    return ForceHolderValid(world, index) &&
            m3WithinV3(m3Add3(world->bodies.bodyTorque[index], torque), M3_FORCE_LIMIT);
 }
 
@@ -128,18 +135,34 @@ bool m3ImpulseAtPointFits(const m3World* world, int32_t index, m3Vec3 impulse, m
            m3AngularImpulseFits(world, index, m3Cross3(arm, impulse));
 }
 
-// A kinematic body moves at whatever speed its host or its servo gives
-// it, within M3_KINEMATIC_SPEED_LIMIT; every other body within
-// M3_SPEED_LIMIT. Every body spins within M3_SPEED_LIMIT.
-bool m3BodyVelocityValid(uint8_t type, m3Vec3 velocity)
+// A static body never moves, so its velocities are zero, a negative zero
+// included, or the contacts would carry what touches it.
+M3_NODISCARD static bool StaticStill(uint8_t type, m3Vec3 velocity)
 {
-    return m3WithinV3(velocity, type == (uint8_t)m3_kinematicBody ? M3_KINEMATIC_SPEED_LIMIT
-                                                                  : M3_SPEED_LIMIT);
+    return type != (uint8_t)m3_staticBody ||
+           (velocity.x == 0.0f && velocity.y == 0.0f && velocity.z == 0.0f);
 }
 
-bool m3BodySpinValid(m3Vec3 velocity)
+// A kinematic body moves at whatever speed its host or its servo gives
+// it, within M3_KINEMATIC_SPEED_LIMIT; a dynamic body within
+// M3_SPEED_LIMIT. A moving body spins within M3_SPEED_LIMIT.
+m3Result m3BodyVelocityCheck(uint8_t type, m3Vec3 velocity)
 {
-    return m3WithinV3(velocity, M3_SPEED_LIMIT);
+    if (!StaticStill(type, velocity))
+    {
+        return m3_errorInvalid;
+    }
+    return m3CheckWithinV3(velocity, type == (uint8_t)m3_kinematicBody ? M3_KINEMATIC_SPEED_LIMIT
+                                                                       : M3_SPEED_LIMIT);
+}
+
+m3Result m3BodySpinCheck(uint8_t type, m3Vec3 velocity)
+{
+    if (!StaticStill(type, velocity))
+    {
+        return m3_errorInvalid;
+    }
+    return m3CheckWithinV3(velocity, M3_SPEED_LIMIT);
 }
 
 void m3ApplyForceAtPointInternal(m3World* world, int32_t index, m3Vec3 force, m3Pos3 point)
@@ -179,7 +202,7 @@ static M3_NOINLINE void BodyApplyForceWorker(m3World* world, m3BodyId body, m3Ve
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     int32_t index;
@@ -214,7 +237,7 @@ static M3_NOINLINE void BodyApplyTorqueWorker(m3World* world, m3BodyId body, m3V
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     int32_t index;
@@ -249,7 +272,7 @@ static M3_NOINLINE void BodyApplyLinearImpulseWorker(m3World* world, m3BodyId bo
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     int32_t index;
@@ -284,7 +307,7 @@ static M3_NOINLINE void BodyApplyAngularImpulseWorker(m3World* world, m3BodyId b
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     int32_t index;
@@ -320,7 +343,7 @@ static M3_NOINLINE void BodyApplyForceAtPointWorker(m3World* world, m3BodyId bod
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     int32_t index;
@@ -357,7 +380,7 @@ static M3_NOINLINE void BodyApplyLinearImpulseAtPointWorker(m3World* world, m3Bo
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     int32_t index;
@@ -393,7 +416,7 @@ static M3_NOINLINE void BodySetLinearVelocityWorker(m3World* world, m3BodyId bod
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     int32_t index;
@@ -401,10 +424,11 @@ static M3_NOINLINE void BodySetLinearVelocityWorker(m3World* world, m3BodyId bod
     {
         return; // stale or foreign id: contract, not invariant
     }
-    if (!m3BodyVelocityValid(world->bodies.types[index], velocity))
+    if (world->bodies.types[index] == (uint8_t)m3_staticBody ||
+        m3BodyVelocityCheck(world->bodies.types[index], velocity) != m3_success)
     {
         m3Refuse(world, m3_errorInvalid);
-        return; // hostile command: a documented no-op, never poison
+        return; // a static body or a hostile command: a documented no-op
     }
     if (world->recorder.journalActive != 0)
     {
@@ -428,7 +452,7 @@ static M3_NOINLINE void BodySetAngularVelocityWorker(m3World* world, m3BodyId bo
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     int32_t index;
@@ -436,10 +460,11 @@ static M3_NOINLINE void BodySetAngularVelocityWorker(m3World* world, m3BodyId bo
     {
         return; // stale or foreign id: contract, not invariant
     }
-    if (!m3BodySpinValid(velocity))
+    if (world->bodies.types[index] == (uint8_t)m3_staticBody ||
+        m3BodySpinCheck(world->bodies.types[index], velocity) != m3_success)
     {
         m3Refuse(world, m3_errorInvalid);
-        return; // hostile command: a documented no-op, never poison
+        return; // a static body or a hostile command: a documented no-op
     }
     if (world->recorder.journalActive != 0)
     {
@@ -482,7 +507,7 @@ static void SetBodyParam(m3World* world, m3BodyId bodyId, int32_t param, float v
     {
         return;
     }
-    if (!m3BodyParamValid(param, value))
+    if (m3BodyParamCheck(param, value) != m3_success)
     {
         m3Refuse(world, m3_errorInvalid);
         return;
@@ -503,7 +528,7 @@ static M3_NOINLINE void BodySetGravityScaleWorker(m3World* world, m3BodyId body,
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     SetBodyParam(world, body, m3_bodyParamGravityScale, scale);
@@ -520,7 +545,7 @@ static M3_NOINLINE void BodySetLinearDampingWorker(m3World* world, m3BodyId body
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     SetBodyParam(world, body, m3_bodyParamLinearDamping, damping);
@@ -537,7 +562,7 @@ static M3_NOINLINE void BodySetAngularDampingWorker(m3World* world, m3BodyId bod
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     SetBodyParam(world, body, m3_bodyParamAngularDamping, damping);
@@ -559,7 +584,7 @@ static M3_NOINLINE void BodySetBulletWorker(m3World* world, m3BodyId body, bool 
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     int32_t index;
@@ -578,9 +603,52 @@ static M3_NOINLINE void BodySetBulletWorker(m3World* world, m3BodyId body, bool 
     m3SetBulletInternal(world, index, flag ? 1 : 0);
 }
 
-void m3Body_SetBullet(m3World* world, m3BodyId body, bool flag)
+void m3Body_EnableBullet(m3World* world, m3BodyId body, bool flag)
 {
     uint64_t env = m3FloatEnvEnter();
     BodySetBulletWorker(world, body, flag);
+    m3FloatEnvLeave(env);
+}
+
+void m3SetDominanceInternal(m3World* world, int32_t index, int8_t dominance)
+{
+    world->bodies.dominance[index] = dominance;
+    if (world->bodies.types[index] == (uint8_t)m3_dynamicBody)
+    {
+        m3SetAwakeInternal(world, index, 1);
+    }
+}
+
+static M3_NOINLINE void BodySetDominanceWorker(m3World* world, m3BodyId body, int8_t dominance)
+{
+    if (m3WorldBusy(world))
+    {
+        m3Refuse(world, m3_errorBusy);
+        return;
+    }
+    int32_t index;
+    if (!m3ResolveBody(world, body, &index))
+    {
+        return;
+    }
+    if (world->bodies.dominance[index] == dominance)
+    {
+        return; // a call that changes nothing records nothing
+    }
+    if (world->recorder.journalActive != 0)
+    {
+        m3OpBodyByte record;
+        memset(&record, 0, sizeof(record));
+        record.id = body;
+        record.value = (uint8_t)dominance; // its byte, as maul2d records it
+        m3JournalRecord(world, m3_opSetDominance, &record, (int32_t)sizeof(record));
+    }
+    m3SetDominanceInternal(world, index, dominance);
+}
+
+void m3Body_SetDominance(m3World* world, m3BodyId body, int8_t dominance)
+{
+    uint64_t env = m3FloatEnvEnter();
+    BodySetDominanceWorker(world, body, dominance);
     m3FloatEnvLeave(env);
 }

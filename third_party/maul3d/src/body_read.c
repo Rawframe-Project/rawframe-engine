@@ -8,6 +8,7 @@
 #include "body_state.h"
 #include "broad_phase.h"
 #include "fpenv.h"
+#include "misuse.h"
 #include "world_internal.h"
 
 static M3_NOINLINE m3Transform BodyGetTransformWorker(const m3World* world, m3BodyId body)
@@ -43,17 +44,17 @@ float m3Body_GetMass(const m3World* world, m3BodyId body)
     return result;
 }
 
-static M3_NOINLINE m3Mat3 BodyGetRotationalInertiaWorker(const m3World* world, m3BodyId body)
+static M3_NOINLINE m3Mat3 BodyGetCentralInertiaWorker(const m3World* world, m3BodyId body)
 {
     int32_t index;
     return m3ResolveBody(world, body, &index) ? world->bodies.inertiaLocal[index]
                                               : m3MakeZeroMat3();
 }
 
-m3Mat3 m3Body_GetRotationalInertia(const m3World* world, m3BodyId body)
+m3Mat3 m3Body_GetCentralInertia(const m3World* world, m3BodyId body)
 {
     uint64_t env = m3FloatEnvEnter();
-    m3Mat3 result = BodyGetRotationalInertiaWorker(world, body);
+    m3Mat3 result = BodyGetCentralInertiaWorker(world, body);
     m3FloatEnvLeave(env);
     return result;
 }
@@ -128,8 +129,8 @@ static M3_NOINLINE m3Vec3 BodyGetLocalPointWorker(const m3World* world, m3BodyId
         return (m3Vec3){0.0f, 0.0f, 0.0f};
     }
     const m3Transform* xf = &world->bodies.transforms[index];
-    m3Vec3 d = {(m3real)(worldPoint.x - xf->p.x), (m3real)(worldPoint.y - xf->p.y),
-                (m3real)(worldPoint.z - xf->p.z)};
+    m3Vec3 d = {(float)(worldPoint.x - xf->p.x), (float)(worldPoint.y - xf->p.y),
+                (float)(worldPoint.z - xf->p.z)};
     return m3InvRotateVec3(xf->q, d);
 }
 
@@ -183,8 +184,8 @@ m3Vec3 m3Body_GetLocalVector(const m3World* world, m3BodyId body, m3Vec3 worldVe
 static m3Vec3 PointVelocity(const m3World* world, int32_t index, m3Pos3 worldPoint)
 {
     m3Pos3 com = ToWorld(&world->bodies.transforms[index], world->bodies.localCenters[index]);
-    m3Vec3 r = {(m3real)(worldPoint.x - com.x), (m3real)(worldPoint.y - com.y),
-                (m3real)(worldPoint.z - com.z)};
+    m3Vec3 r = {(float)(worldPoint.x - com.x), (float)(worldPoint.y - com.y),
+                (float)(worldPoint.z - com.z)};
     return m3Add3(world->bodies.linearVelocities[index],
                   m3Cross3(world->bodies.angularVelocities[index], r));
 }
@@ -269,16 +270,22 @@ float m3Body_GetAngularDamping(const m3World* world, m3BodyId body)
     return result;
 }
 
-bool m3Body_IsBullet(const m3World* world, m3BodyId body)
+bool m3Body_IsBulletEnabled(const m3World* world, m3BodyId body)
 {
     int32_t index;
     return m3ResolveBody(world, body, &index) && world->bodies.bulletFlags[index] != 0;
 }
 
-static M3_NOINLINE m3AabbResult BodyComputeAabbWorker(const m3World* world, m3BodyId body)
+int8_t m3Body_GetDominance(const m3World* world, m3BodyId body)
 {
     int32_t index;
-    m3AabbResult result = {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
+    return m3ResolveBody(world, body, &index) ? world->bodies.dominance[index] : (int8_t)0;
+}
+
+static M3_NOINLINE m3WorldAabb BodyComputeAabbWorker(const m3World* world, m3BodyId body)
+{
+    int32_t index;
+    m3WorldAabb result = {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
     if (!m3ResolveBody(world, body, &index))
     {
         return result;
@@ -321,19 +328,24 @@ static M3_NOINLINE m3AabbResult BodyComputeAabbWorker(const m3World* world, m3Bo
     return result;
 }
 
-m3AabbResult m3Body_ComputeAabb(const m3World* world, m3BodyId body)
+m3WorldAabb m3Body_ComputeAabb(const m3World* world, m3BodyId body)
 {
     uint64_t env = m3FloatEnvEnter();
-    m3AabbResult result = BodyComputeAabbWorker(world, body);
+    m3WorldAabb result = BodyComputeAabbWorker(world, body);
     m3FloatEnvLeave(env);
     return result;
 }
 
-int32_t m3Body_GetShapes(const m3World* world, m3BodyId body, m3ShapeId* ids, int32_t capacity)
+int32_t m3Body_GetShapes(const m3World* world, m3BodyId body, m3ShapeId* idsOut, int32_t capacity)
 {
+    if (world == NULL || !m3ListOutputValid(idsOut, capacity))
+    {
+        return m3RefuseList(world, idsOut, capacity, sizeof(*idsOut));
+    }
     int32_t index;
     if (!m3ResolveBody(world, body, &index))
     {
+        m3ClearListOutput(idsOut, capacity, sizeof(*idsOut));
         return 0;
     }
     int32_t total = 0;
@@ -343,20 +355,25 @@ int32_t m3Body_GetShapes(const m3World* world, m3BodyId body, m3ShapeId* ids, in
         {
             continue;
         }
-        if (ids != NULL && total < capacity)
+        if (total < capacity)
         {
-            ids[total] = (m3ShapeId){s + 1, world->shapes.shapePool.generations[s]};
+            idsOut[total] = (m3ShapeId){s + 1, world->shapes.shapePool.generations[s]};
         }
         total += 1;
     }
     return total;
 }
 
-int32_t m3Body_GetJoints(const m3World* world, m3BodyId body, m3JointId* ids, int32_t capacity)
+int32_t m3Body_GetJoints(const m3World* world, m3BodyId body, m3JointId* idsOut, int32_t capacity)
 {
+    if (world == NULL || !m3ListOutputValid(idsOut, capacity))
+    {
+        return m3RefuseList(world, idsOut, capacity, sizeof(*idsOut));
+    }
     int32_t index;
     if (!m3ResolveBody(world, body, &index))
     {
+        m3ClearListOutput(idsOut, capacity, sizeof(*idsOut));
         return 0;
     }
     int32_t total = 0;
@@ -367,9 +384,9 @@ int32_t m3Body_GetJoints(const m3World* world, m3BodyId body, m3JointId* ids, in
         {
             continue;
         }
-        if (ids != NULL && total < capacity)
+        if (total < capacity)
         {
-            ids[total] = (m3JointId){j + 1, world->joints.jointPool.generations[j]};
+            idsOut[total] = (m3JointId){j + 1, world->joints.jointPool.generations[j]};
         }
         total += 1;
     }

@@ -9,6 +9,54 @@
 
 #include "world_internal.h"
 
+// The full joint def: every m3Create*Joint fills one from its type's def,
+// with the defaults of m3JointDefaults in the fields the type does not
+// take, and m3CreateJointInternal builds the joint from it. The journal's
+// create record carries it as it is, so its layout is the record's and
+// src/format_layout.c pins it.
+typedef struct m3JointDef
+{
+    m3JointType type;
+    m3BodyId bodyIdA;
+    m3BodyId bodyIdB;
+    m3Vec3 localAnchorA;
+    m3Vec3 localAnchorB;
+    m3Vec3 localAxisA; // the wheel's localAxisB is its spin axis
+    m3Vec3 localAxisB;
+    bool enableLimit;
+    float lowerLimit; // the twist, angle or translation by type
+    float upperLimit;
+    bool enableMotor;
+    float motorSpeed;
+    float maxMotorEffort;
+    bool enableCone;
+    float coneAngle;
+    bool enableConnectedCollision;
+    m3AxisMode genericLinear[3];
+    m3AxisMode genericAngular[3];
+    uint8_t genericMotorAxis;
+    uint8_t genericSpring; // bits 0..5: the spring on each axis, linear x, y, z then angular
+    float genericLinearLower[3];
+    float genericLinearUpper[3];
+    float genericAngularLower[3];
+    float genericAngularUpper[3];
+    float genericSpringHertz[6];
+    float genericSpringDampingRatio[6];
+    float genericTarget[6];
+    float ratio;
+    m3Pos3 groundAnchorA;
+    m3Pos3 groundAnchorB;
+    float maxForce;
+    float maxTorque;
+    float minLength;
+    float maxLength;
+    float length;
+    bool enableSpring;
+    float springHertz;
+    float springDampingRatio;
+    int32_t internalValue; // M3_JOINT_COOKIE
+} m3JointDef;
+
 // Journal ops. The stream is [i32 op][i32 size][payload], replayed
 // through the same internal functions the public API uses.
 typedef enum m3Op
@@ -59,48 +107,52 @@ typedef enum m3Op
     m3_opSetContactTuning = 44,        // hertz + damping ratio + push speed
     m3_opSetRestitutionThreshold = 45, // world threshold
     m3_opSetMaximumLinearSpeed = 46,   // world speed cap
-    m3_opEnableSleeping = 47,          // world toggle (off wakes everyone)
+    m3_opEnableSleep = 47,             // world toggle (off wakes everyone)
     m3_opEnableContinuous = 48,
-    m3_opSetHitEventThreshold = 49,   // world hit speed gate
-    m3_opEnableShapeHitEvents = 50,   // shape + on/off
-    m3_opEnableShapePreSolve = 51,    // shape + on/off
-    m3_opJointSetLimits = 52,         // joint + enable + lower + upper
-    m3_opJointSetMotor = 53,          // joint + enable + speed + effort
-    m3_opJointSetCollide = 54,        // joint + collide-connected flag
-    m3_opJointSetBreak = 55,          // joint + force + torque caps
-    m3_opJointSetSpring = 56,         // joint + enable + hertz + zeta
-    m3_opJointSetTarget = 57,         // joint + scalar + quat drive target
-    m3_opDestroyShape = 58,           // shape id
-    m3_opSoftBodyAnchorSoft = 59,     // lattice<->lattice pin
-    m3_opSetWind = 60,                // world wind field
-    m3_opSetSurfaceVelocity = 61,     // shape conveyor velocity
-    m3_opVehicleDrivetrain = 62,      // vehicle + drivetrain def
-    m3_opVehicleGear = 63,            // vehicle + gear select
-    m3_opCharacterStance = 64,        // character + halfHeight + radius
-    m3_opSetAllowFastRotation = 65,   // body + 0/1 spin-cap escape
-    m3_opSetMaximumAngularSpeed = 66, // world spin cap
-    m3_opWorldExplode = 67,           // explosion def
-    m3_opSetBodyName = 68,            // body + 32 name bytes
-    m3_opSetShapeGeom = 69,           // shape + type + geom swap
-    m3_opJointSetSteer = 70,          // wheel strut drive
-    m3_opJointSetMotorPose = 71,      // motor joint servo aim
-    m3_opSetMeshMaterials = 72,       // per-triangle materials
-    m3_opRebuildBroadphase = 73,      // balanced tree rebuild
-    m3_opCreateWaterVolume = 74,      // water box
-    m3_opDestroyWaterVolume = 75,     // the tide goes out
-    m3_opCreateHeightFieldGrid = 76,  // native terrain chunk
-    m3_opCreateSoftBodyTet = 77,      // the incompressible jelly
-    m3_opVehicleTankCommands = 78,    // skid steer
+    m3_opSetHitEventThreshold = 49,          // world hit speed gate
+    m3_opEnableShapeHitEvents = 50,          // shape + on/off
+    m3_opEnableShapePreSolve = 51,           // shape + on/off
+    m3_opJointSetLimits = 52,                // joint + enable + lower + upper
+    m3_opJointSetMotor = 53,                 // joint + enable + speed + effort
+    m3_opJointEnableConnectedCollision = 54, // joint + collide-connected flag
+    m3_opJointSetBreak = 55,                 // joint + force + torque caps
+    m3_opJointSetSpring = 56,                // joint + enable + hertz + zeta
+    m3_opJointSetTarget = 57,                // joint + scalar + quat drive target
+    m3_opDestroyShape = 58,                  // shape id
+    m3_opSoftBodyAnchorSoft = 59,            // lattice<->lattice pin
+    m3_opSetWind = 60,                       // world wind field
+    m3_opSetSurfaceVelocity = 61,            // shape conveyor velocity
+    m3_opVehicleDrivetrain = 62,             // vehicle + drivetrain def
+    m3_opVehicleGear = 63,                   // vehicle + gear select
+    m3_opCharacterStance = 64,               // character + halfHeight + radius
+    m3_opSetAllowFastRotation = 65,          // body + 0/1 spin-cap escape
+    m3_opSetMaximumAngularSpeed = 66,        // world spin cap
+    m3_opWorldExplode = 67,                  // explosion def
+    m3_opSetBodyName = 68,                   // body + 32 name bytes
+    m3_opSetShapeGeom = 69,                  // shape + type + geom swap
+    m3_opJointSetSteer = 70,                 // wheel strut drive
+    m3_opMotorJointSetOffsets = 71,          // motor joint servo aim
+    m3_opSetMeshMaterials = 72,              // per-triangle materials
+    m3_opRebuildBroadphase = 73,             // balanced tree rebuild
+    m3_opCreateWaterVolume = 74,             // water box
+    m3_opDestroyWaterVolume = 75,            // the tide goes out
+    m3_opCreateHeightFieldGrid = 76,         // native terrain chunk
+    m3_opCreateSoftBodyTet = 77,             // the incompressible jelly
+    m3_opVehicleTankCommands = 78,           // skid steer
     // The pre-solve vetoes a step's callback made,
     // recorded BEFORE that step's own op so a bare replay applies
     // them without the host's callback. Payload: the vetoed pair
     // keys, canonical ascending (count = bytes / 8).
     m3_opStepVetoes = 79,
-    m3_opSetFilter = 80,        // shape + category, mask and group
-    m3_opSetBodyParam = 81,     // body + parameter + value
-    m3_opSetBullet = 82,        // body + 0/1
-    m3_opSetBodyUserData = 83,  // body + user data
-    m3_opSetShapeUserData = 84, // shape + user data
+    m3_opSetFilter = 80,              // shape + category, mask and group
+    m3_opSetBodyParam = 81,           // body + parameter + value
+    m3_opSetBullet = 82,              // body + 0/1
+    m3_opSetBodyUserData = 83,        // body + user data
+    m3_opSetShapeUserData = 84,       // shape + user data
+    m3_opDistanceJointSetLength = 85, // joint + spring rest length
+    m3_opSphericalJointSetCone = 86,  // joint + cone switch and angle
+    m3_opGenericJointSetSpring = 87,  // joint + axis + that axis's whole spring
+    m3_opSetDominance = 88,           // body + contact dominance
     m3_opCount
 } m3Op;
 
@@ -162,8 +214,8 @@ typedef struct m3OpCharacterMove
 typedef struct m3OpCharacterStance
 {
     m3CharacterId id;
-    m3real halfHeight;
-    m3real radius;
+    float halfHeight;
+    float radius;
 } m3OpCharacterStance;
 
 typedef struct m3OpCreateBody
@@ -195,7 +247,7 @@ typedef struct m3OpCreateVoxelChunkShape
     m3ShapeDef def;
     m3BodyId body;
     m3ShapeId expected;
-    m3real cellSize;
+    float cellSize;
 } m3OpCreateVoxelChunkShape;
 
 typedef struct m3OpCreateWaterVolume
@@ -211,18 +263,18 @@ typedef struct m3OpJointSetBreak
     float maxTorque;
 } m3OpJointSetBreak;
 
-typedef struct m3OpJointSetCollide
+typedef struct m3OpJointEnableConnectedCollision
 {
     m3JointId id;
     int32_t on;
-} m3OpJointSetCollide;
+} m3OpJointEnableConnectedCollision;
 
-typedef struct m3OpJointSetMotorPose
+typedef struct m3OpMotorJointSetOffsets
 {
     m3JointId id;
-    m3Vec3 offset;
-    m3Quat rotation;
-} m3OpJointSetMotorPose;
+    m3Vec3 linearOffset;
+    m3Quat angularOffset;
+} m3OpMotorJointSetOffsets;
 
 typedef struct m3OpJointSetSpring
 {
@@ -248,6 +300,30 @@ typedef struct m3OpJointSetTarget
     float scalar;
     m3Quat q;
 } m3OpJointSetTarget;
+
+typedef struct m3OpDistanceJointSetLength
+{
+    m3JointId id;
+    float length;
+} m3OpDistanceJointSetLength;
+
+// The cone's switch and angle share one record: each cone call records
+// the part it sets and the rest as the joint holds it.
+typedef struct m3OpSphericalJointSetCone
+{
+    m3JointId id;
+    int32_t enable;
+    float angle;
+} m3OpSphericalJointSetCone;
+
+// A generic joint's spring call records the axis's whole spring: the part
+// it sets and the rest as the joint holds it.
+typedef struct m3OpGenericJointSetSpring
+{
+    m3JointId id;
+    int32_t axis;
+    m3GenericSpring spring;
+} m3OpGenericJointSetSpring;
 
 typedef struct m3OpJointVector
 {
@@ -378,9 +454,9 @@ typedef struct m3OpStep
 typedef struct m3OpVehicleCommands
 {
     m3VehicleId id;
-    m3real throttle;
-    m3real steer;
-    m3real brake;
+    float throttle;
+    float steer;
+    float brake;
 } m3OpVehicleCommands;
 
 typedef struct m3OpVehicleDrivetrain
@@ -398,9 +474,9 @@ typedef struct m3OpVehicleGear
 typedef struct m3OpVehicleTankCommands
 {
     m3VehicleId id;
-    m3real left;
-    m3real right;
-    m3real brake;
+    float left;
+    float right;
+    float brake;
 } m3OpVehicleTankCommands;
 
 typedef struct m3OpVoxelClear
@@ -439,7 +515,7 @@ typedef struct m3SetMeshMaterialsOp
     m3ShapeId id;
     int32_t materialCount;
     int32_t triangleCount;
-    m3MeshSurfaceMaterial materials[M3_MESH_MAX_MATERIALS];
+    m3MeshSurfaceMaterial materials[M3_MAX_MESH_MATERIALS];
 } m3SetMeshMaterialsOp;
 
 // Journal payload for tet soft bodies: the fixed head,
@@ -502,7 +578,7 @@ typedef struct m3CreateHullShapeOp
     m3BodyId body;
     m3ShapeId expected;
     int32_t count;
-    m3Vec3 points[M3_HULL_MAX_INPUT];
+    m3Vec3 points[M3_MAX_HULL_POINTS];
 } m3CreateHullShapeOp;
 
 // Recording: appends one op; an overflow latches and fails the recording.
@@ -521,9 +597,9 @@ void m3JournalRecordParts(m3World* world, int32_t op, const m3JournalPart* parts
                           int32_t partCount);
 
 // A def as a record holds it: zeroed storage with every member copied in,
-// so a tape never carries what the caller's def held in its padding. The
-// defs without padding are copied whole; test_format holds every copy to
-// the compiler's own map of each def's padding.
+// so a tape never carries what the caller's def held in its padding, even
+// a def that has none today. test_format holds every copy to the
+// compiler's own map of each def's padding.
 void m3JournalBodyDef(m3BodyDef* out, const m3BodyDef* def);
 void m3JournalCharacterDef(m3CharacterDef* out, const m3CharacterDef* def);
 void m3JournalSoftBodyDef(m3SoftBodyDef* out, const m3SoftBodyDef* def);

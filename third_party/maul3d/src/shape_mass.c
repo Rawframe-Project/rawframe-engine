@@ -4,33 +4,35 @@
 // Shape mass properties and the body mass they sum to.
 
 #include "joint_lever.h"
+#include "rigid_flow.h"
 #include "shape.h"
 #include "world_internal.h"
 
 #include <float.h>
+#include <math.h>
 #include <string.h>
 
 // Invert a symmetric positive-definite 3x3 via the adjugate, writing its
 // determinant to *detOut. A singular or non-positive matrix returns zero
 // (an unrotatable body).
-static m3Mat3 AdjugateInverse(m3Mat3 m, m3real* detOut)
+static m3Mat3 AdjugateInverse(m3Mat3 m, float* detOut)
 {
-    m3real a = m.cx.x;
-    m3real b = m.cy.x; // = m.cx.y by symmetry
-    m3real c = m.cz.x;
-    m3real d = m.cy.y;
-    m3real e = m.cz.y;
-    m3real f = m.cz.z;
-    m3real co00 = d * f - e * e;
-    m3real co01 = c * e - b * f;
-    m3real co02 = b * e - c * d;
-    m3real det = a * co00 + b * co01 + c * co02;
+    float a = m.cx.x;
+    float b = m.cy.x; // = m.cx.y by symmetry
+    float c = m.cz.x;
+    float d = m.cy.y;
+    float e = m.cz.y;
+    float f = m.cz.z;
+    float co00 = d * f - e * e;
+    float co01 = c * e - b * f;
+    float co02 = b * e - c * d;
+    float det = a * co00 + b * co01 + c * co02;
     *detOut = det;
     if (!(det > 0.0f))
     {
         return m3MakeZeroMat3();
     }
-    m3real inv = 1.0f / det;
+    float inv = 1.0f / det;
     m3Mat3 r;
     r.cx = (m3Vec3){co00 * inv, co01 * inv, co02 * inv};
     r.cy = (m3Vec3){co01 * inv, (a * f - c * c) * inv, (b * c - a * e) * inv};
@@ -38,7 +40,7 @@ static m3Mat3 AdjugateInverse(m3Mat3 m, m3real* detOut)
     return r;
 }
 
-static bool FiniteMat3(m3Mat3 m)
+M3_NODISCARD static bool FiniteMat3(m3Mat3 m)
 {
     return m3FiniteV3(m.cx) && m3FiniteV3(m.cy) && m3FiniteV3(m.cz);
 }
@@ -51,18 +53,18 @@ static bool FiniteMat3(m3Mat3 m)
 // for that gets zero, as a singular one does.
 static m3Mat3 InvertSymmetric(m3Mat3 m)
 {
-    m3real det;
+    float det;
     m3Mat3 direct = AdjugateInverse(m, &det);
     if (det >= FLT_MIN && det <= FLT_MAX && FiniteMat3(direct))
     {
         return direct;
     }
-    m3real scale = m3MaxF(m.cx.x, m3MaxF(m.cy.y, m.cz.z));
+    float scale = m3MaxF(m.cx.x, m3MaxF(m.cy.y, m.cz.z));
     if (!(scale > 0.0f) || !(scale <= FLT_MAX))
     {
         return m3MakeZeroMat3();
     }
-    m3real k = 1.0f / scale;
+    float k = 1.0f / scale;
     m3Mat3 unit = {m3MulSV3(k, m.cx), m3MulSV3(k, m.cy), m3MulSV3(k, m.cz)};
     m3Mat3 r = AdjugateInverse(unit, &det);
     r = (m3Mat3){m3MulSV3(k, r.cx), m3MulSV3(k, r.cy), m3MulSV3(k, r.cz)};
@@ -132,10 +134,13 @@ static int MassPropsOf(uint8_t type, const m3ShapeGeom* geom, const m3HullData* 
     {
         // Closed form: a cylinder of length L plus two hemispheres.
         // About the COM (the segment midpoint), with u the unit axis:
-        //   I = Iperp * Identity + (Iaxial - Iperp) * (u outer u)
+        //   I = Iaxial * (u outer u) + Iperp * (Identity - u outer u)
         // because t1(x)t1 + t2(x)t2 = Identity - u(x)u for any
         // orthonormal basis {t1, u, t2}. No basis matrix needed and
-        // the result is exactly symmetric.
+        // the result is exactly symmetric. Identity - u(x)u's diagonal
+        // is the sum of the other two squares, never 1 - u.x^2: the
+        // perpendicular moment can dwarf the axial one by 1e8, and a
+        // difference of the two would leave the axial only noise.
         m3Vec3 p1 = geom->v;
         m3Vec3 p2 = geom->v2;
         float r = geom->s;
@@ -155,10 +160,13 @@ static int MassPropsOf(uint8_t type, const m3ShapeGeom* geom, const m3HullData* 
         *massOut = mCyl + mSph;
         *comOut = m3MulSV3(0.5f, m3Add3(p1, p2));
         m3Mat3 ic2 = m3MakeZeroMat3();
+        float xx = u.x * u.x;
+        float yy = u.y * u.y;
+        float zz = u.z * u.z;
         float d = axial - perp;
-        ic2.cx = (m3Vec3){perp + d * u.x * u.x, d * u.x * u.y, d * u.x * u.z};
-        ic2.cy = (m3Vec3){d * u.x * u.y, perp + d * u.y * u.y, d * u.y * u.z};
-        ic2.cz = (m3Vec3){d * u.x * u.z, d * u.y * u.z, perp + d * u.z * u.z};
+        ic2.cx = (m3Vec3){axial * xx + perp * (yy + zz), d * u.x * u.y, d * u.x * u.z};
+        ic2.cy = (m3Vec3){d * u.x * u.y, axial * yy + perp * (xx + zz), d * u.y * u.z};
+        ic2.cz = (m3Vec3){d * u.x * u.z, d * u.y * u.z, axial * zz + perp * (xx + yy)};
         *inertiaOut = ic2;
         return 1;
     }
@@ -187,7 +195,7 @@ static const m3HullData* ShapeHull(const m3World* world, int32_t s)
 // floor: inertia - floor E is positive semidefinite exactly when all
 // seven of its principal minors are non-negative. Doubles, no libm, so
 // every platform decides alike.
-static bool InertiaAtLeast(const m3Mat3* ic, double floor)
+M3_NODISCARD static bool InertiaAtLeast(const m3Mat3* ic, double floor)
 {
     double a = (double)ic->cx.x - floor;
     double d = (double)ic->cy.y - floor;
@@ -211,11 +219,12 @@ bool m3ShapeMassFloors(uint8_t type, const m3ShapeGeom* geom, const m3HullData* 
         return true;
     }
     *total += (double)m;
-    return m >= M3_MASS_FLOOR && InertiaAtLeast(&ic, (double)M3_INERTIA_FLOOR);
+    return m >= M3_MIN_MASS && InertiaAtLeast(&ic, (double)M3_MIN_INERTIA);
 }
 
 // A change to one of a body's shapes: slot takes the given type, geometry
-// and density, or leaves the body when removed.
+// and density, or leaves the body when removed, or only takes a filter
+// under which it can collide or not.
 typedef struct ShapeChange
 {
     int32_t slot;
@@ -223,52 +232,63 @@ typedef struct ShapeChange
     uint8_t type;
     const m3ShapeGeom* geom;
     float density;
+    bool refiltered;
+    bool collides;
 } ShapeChange;
 
-static m3LeverBody MassWith(const m3World* world, int32_t body, uint8_t type,
-                            const ShapeChange* change, m3Mat3* inertiaOut, bool* massiveOut);
+M3_NODISCARD static bool LeversFit(const m3World* world, int32_t body, uint8_t type,
+                                   const ShapeChange* change);
 
 // The mass floors and ceiling over body's shapes, with slot (or -1 for
 // none) taking the given type, geometry and density, and every joint on
 // the body within its lever ratio at the mass that gives.
-static bool MassFits(const m3World* world, int32_t body, int32_t slot, uint8_t type,
-                     const m3ShapeGeom* geom, float density)
+static m3MassFit MassFits(const m3World* world, int32_t body, int32_t slot, uint8_t type,
+                          const m3ShapeGeom* geom, float density)
 {
     double total = 0.0;
     for (int32_t s = world->bodies.bodyShapeHead[body]; s != -1; s = world->shapes.shapeNext[s])
     {
-        bool fits = s == slot ? m3ShapeMassFloors(type, geom, ShapeHull(world, s), density, &total)
-                              : m3ShapeMassFloors(world->shapes.shapeType[s],
-                                                  &world->shapes.shapeGeom[s], ShapeHull(world, s),
-                                                  world->shapes.shapeDensity[s], &total);
-        if (!fits)
+        if (s == slot)
         {
-            return false;
+            if (!m3ShapeMassFloors(type, geom, ShapeHull(world, s), density, &total))
+            {
+                return m3_massBelowFloor;
+            }
+        }
+        else if (!m3ShapeMassFloors(world->shapes.shapeType[s], &world->shapes.shapeGeom[s],
+                                    ShapeHull(world, s), world->shapes.shapeDensity[s], &total))
+        {
+            return m3_massPastWorld; // a shape of a body turning dynamic
         }
     }
     if (!(total <= (double)M3_MASS_LIMIT))
     {
-        return false;
+        return m3_massPastWorld;
     }
-    ShapeChange change = {slot, false, type, geom, density};
-    m3Mat3 inertia;
-    bool massive;
-    m3LeverBody next = MassWith(world, body, (uint8_t)m3_dynamicBody, slot >= 0 ? &change : NULL,
-                                &inertia, &massive);
-    return m3BodyJointsFit(world, body, &next);
+    ShapeChange change = {slot, false, type, geom, density, false, false};
+    return LeversFit(world, body, (uint8_t)m3_dynamicBody, slot >= 0 ? &change : NULL)
+               ? m3_massFits
+               : m3_massPastWorld;
+}
+
+m3MassFit m3ShapeMassFit(const m3World* world, int32_t slot, uint8_t type, const m3ShapeGeom* geom,
+                         float density)
+{
+    int32_t body = world->shapes.shapeBody[slot];
+    return world->bodies.types[body] != (uint8_t)m3_dynamicBody
+               ? m3_massFits
+               : MassFits(world, body, slot, type, geom, density);
 }
 
 bool m3ShapeMassFits(const m3World* world, int32_t slot, uint8_t type, const m3ShapeGeom* geom,
                      float density)
 {
-    int32_t body = world->shapes.shapeBody[slot];
-    return world->bodies.types[body] != (uint8_t)m3_dynamicBody ||
-           MassFits(world, body, slot, type, geom, density);
+    return m3ShapeMassFit(world, slot, type, geom, density) == m3_massFits;
 }
 
 bool m3BodyMassFits(const m3World* world, int32_t body)
 {
-    return MassFits(world, body, -1, 0, NULL, 0.0f);
+    return MassFits(world, body, -1, 0, NULL, 0.0f) == m3_massFits;
 }
 
 // Adds one shape's inertia about the body center: I += Ic + m (|d|^2 E -
@@ -368,10 +388,20 @@ static void ReadWorldShape(const void* context, int32_t s, m3MassShape* out)
     out->hasOffset = world->shapes.shapeHasOffset[s];
     out->localPos = world->shapes.shapeLocalPos[s];
     out->localRot = world->shapes.shapeLocalRot[s];
+    out->collides = m3ShapeCanCollide(world->shapes.shapeSensor[s], world->shapes.shapeCategory[s],
+                                      world->shapes.shapeMask[s], world->shapes.shapeGroup[s])
+                        ? 1
+                        : 0;
     out->next = world->shapes.shapeNext[s];
     if (change != NULL && s == change->slot)
     {
+        if (change->refiltered)
+        {
+            out->collides = change->collides ? 1 : 0;
+            return;
+        }
         out->type = change->removed ? (uint8_t)m3_planeShape : change->type;
+        out->collides = change->removed ? 0 : out->collides;
         if (!change->removed)
         {
             out->geom = *change->geom;
@@ -465,7 +495,9 @@ void m3RecomputeMass(m3World* world, int32_t bodyIndex)
     m3LeverBody next =
         MassWith(world, bodyIndex, world->bodies.types[bodyIndex], NULL, &inertia, &massive);
     world->bodies.invMass[bodyIndex] = next.invMass;
-    world->bodies.inertiaLocal[bodyIndex] = inertia; // the gyroscopic solve reads it
+    world->bodies.inertiaLocal[bodyIndex] = inertia;
+    m3PrincipalAxes(&inertia, &world->bodies.principalMoments[bodyIndex],
+                    &world->bodies.principalFrames[bodyIndex]);
     world->bodies.invInertiaLocal[bodyIndex] = next.invInertia;
     world->bodies.localCenters[bodyIndex] = next.center;
     if (!massive)
@@ -478,21 +510,108 @@ void m3RecomputeMass(m3World* world, int32_t bodyIndex)
                 &world->bodies.maxExtents[bodyIndex]);
 }
 
+// A point of a shape's frame in its body's frame.
+static m3Vec3 InBodyFrame(const m3MassShape* shape, m3Vec3 p)
+{
+    return shape->hasOffset != 0 ? m3Add3(shape->localPos, m3RotateVec3(shape->localRot, p)) : p;
+}
+
+// The square root of the turn a unit impulse at point p of the body
+// gives it (src/joint_lever.h). It is a seminorm of the arm, so a ball of
+// radius r around p turns it by at most this plus r over the root of the
+// smallest moment.
+static double TurnRoot(const m3Mat3* invInertia, m3Vec3 center, m3Vec3 p)
+{
+    return sqrt(m3LeverTurn(invInertia, m3Sub3(p, center)));
+}
+
+// The largest root turn any point of shape gives a body of this inverse
+// inertia, center and largest inverse moment.
+static double ShapeTurnRoot(const m3MassShape* shape, const m3Mat3* invInertia, m3Vec3 center,
+                            double largestInverse)
+{
+    const m3ShapeGeom* g = &shape->geom;
+    double radius = sqrt(largestInverse) * (double)g->s;
+    if (shape->type == (uint8_t)m3_sphereShape)
+    {
+        return TurnRoot(invInertia, center, InBodyFrame(shape, g->v)) + radius;
+    }
+    if (shape->type == (uint8_t)m3_capsuleShape)
+    {
+        return fmax(TurnRoot(invInertia, center, InBodyFrame(shape, g->v)),
+                    TurnRoot(invInertia, center, InBodyFrame(shape, g->v2))) +
+               radius;
+    }
+    double root = 0.0;
+    if (shape->type == (uint8_t)m3_hullShape && shape->hull != NULL)
+    {
+        for (int32_t v = 0; v < shape->hull->vertexCount; ++v)
+        {
+            root = fmax(root,
+                        TurnRoot(invInertia, center, InBodyFrame(shape, shape->hull->vertices[v])));
+        }
+    }
+    return root;
+}
+
+bool m3ContactLeverFits(m3MassShapeRead read, const void* context, int32_t head,
+                        const m3LeverBody* body, const m3Mat3* inertia, bool massive)
+{
+    if (!massive)
+    {
+        return true;
+    }
+    m3Vec3 moments;
+    m3Quat frame;
+    m3PrincipalAxes(inertia, &moments, &frame);
+    double largestInverse =
+        1.0 / fmin((double)moments.x, fmin((double)moments.y, (double)moments.z));
+    double root = 0.0;
+    m3MassShape shape;
+    for (int32_t s = head; s != -1; s = shape.next)
+    {
+        read(context, s, &shape);
+        if (shape.collides != 0)
+        {
+            root =
+                fmax(root, ShapeTurnRoot(&shape, &body->invInertia, body->center, largestInverse));
+        }
+    }
+    // The turn over the inverse mass: mass times the squared arm over the
+    // moment it turns, along the arm's own directions.
+    return root * root <= M3_CONTACT_LEVER_LIMIT * (double)body->invMass; // false for NaN
+}
+
+// Whether body, taking this type and change, keeps every joint on it
+// within its lever ratio and itself within its contact lever ratio.
+M3_NODISCARD static bool LeversFit(const m3World* world, int32_t body, uint8_t type,
+                                   const ShapeChange* change)
+{
+    m3Mat3 inertia;
+    bool massive;
+    m3LeverBody next = MassWith(world, body, type, change, &inertia, &massive);
+    WorldShapes shapes = {world, change};
+    return m3BodyJointsFit(world, body, &next) &&
+           (type != (uint8_t)m3_dynamicBody ||
+            m3ContactLeverFits(ReadWorldShape, &shapes, world->bodies.bodyShapeHead[body], &next,
+                               &inertia, massive));
+}
+
 bool m3ShapeRemovalFits(const m3World* world, int32_t slot)
 {
     int32_t body = world->shapes.shapeBody[slot];
-    ShapeChange change = {slot, true, 0, NULL, 0.0f};
-    m3Mat3 inertia;
-    bool massive;
-    m3LeverBody next =
-        MassWith(world, body, world->bodies.types[body], &change, &inertia, &massive);
-    return m3BodyJointsFit(world, body, &next);
+    ShapeChange change = {slot, true, 0, NULL, 0.0f, false, false};
+    return LeversFit(world, body, world->bodies.types[body], &change);
 }
 
 bool m3BodyTypeFits(const m3World* world, int32_t body, uint8_t type)
 {
-    m3Mat3 inertia;
-    bool massive;
-    m3LeverBody next = MassWith(world, body, type, NULL, &inertia, &massive);
-    return m3BodyJointsFit(world, body, &next);
+    return LeversFit(world, body, type, NULL);
+}
+
+bool m3ShapeFilterFits(const m3World* world, int32_t slot, bool collides)
+{
+    int32_t body = world->shapes.shapeBody[slot];
+    ShapeChange change = {slot, false, 0, NULL, 0.0f, true, collides};
+    return LeversFit(world, body, world->bodies.types[body], &change);
 }

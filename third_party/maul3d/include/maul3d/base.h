@@ -30,12 +30,19 @@
 // M3_NODISCARD marks a function whose result must be read: every
 // function that returns a status. The attribute is standard in C23 and
 // C++17 and left out for older dialects. MSVC keeps __cplusplus at
-// 199711L unless /Zc:__cplusplus is given, so _MSVC_LANG is read too.
+// 199711L unless /Zc:__cplusplus is given, so _MSVC_LANG is read too. In
+// C, any dialect after C17 whose compiler has the attribute takes it:
+// GCC 14 reports 202000L in its C23 mode.
 #if (defined(__cplusplus) && __cplusplus >= 201703L) ||                                            \
     (defined(_MSVC_LANG) && _MSVC_LANG >= 201703L)
 #define M3_NODISCARD [[nodiscard]]
-#elif !defined(__cplusplus) && defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L
+#elif !defined(__cplusplus) && defined(__STDC_VERSION__) && __STDC_VERSION__ > 201710L &&          \
+    defined(__has_c_attribute)
+#if __has_c_attribute(nodiscard)
 #define M3_NODISCARD [[nodiscard]]
+#else
+#define M3_NODISCARD
+#endif
 #else
 #define M3_NODISCARD
 #endif
@@ -58,29 +65,25 @@ extern "C"
 // The library version. CMake reads it from here, and release-please
 // moves it between the markers.
 // x-release-please-start-major
-#define M3_VERSION_MAJOR 0
+#define M3_VERSION_MAJOR 1
 // x-release-please-end
 // x-release-please-start-minor
-#define M3_VERSION_MINOR 7
+#define M3_VERSION_MINOR 4
 // x-release-please-end
 // x-release-please-start-patch
-#define M3_VERSION_PATCH 0
+#define M3_VERSION_PATCH 1
 // x-release-please-end
 
-// The binary interface a program is built for: the whole version before
-// 1.0, when any release may break it, and the major and minor version from
-// 1.0 on. The top bit is always set, so a zeroed def never matches. The
-// world def carries it (m3DefaultWorldDef), and m3CreateWorld refuses a
-// def built for another; every other def is used inside a world.
+// The binary interface a program is built for: the major and minor
+// version, since a patch release keeps it and a minor release may add a
+// field at the end of a def. The top bit is always set, so a zeroed def
+// never matches. The world def carries it (m3DefaultWorldDef), and
+// m3CreateWorld refuses a def built for another; every other def is used
+// inside a world.
 #define M3_ABI_VERSION                                                                             \
-    (UINT32_C(0x80000000) | ((uint32_t)M3_VERSION_MAJOR << 16) |                                   \
-     (M3_VERSION_MAJOR == 0 ? (((uint32_t)M3_VERSION_MINOR << 8) | (uint32_t)M3_VERSION_PATCH)     \
-                            : (uint32_t)M3_VERSION_MINOR))
+    (UINT32_C(0x80000000) | ((uint32_t)M3_VERSION_MAJOR << 16) | (uint32_t)M3_VERSION_MINOR)
 #if M3_VERSION_MAJOR > 0x7FFF || M3_VERSION_MINOR > 0xFFFF
 #error "M3_VERSION_MAJOR or M3_VERSION_MINOR does not fit M3_ABI_VERSION"
-#endif
-#if M3_VERSION_MAJOR == 0 && (M3_VERSION_MINOR > 0xFF || M3_VERSION_PATCH > 0xFF)
-#error "before 1.0, M3_VERSION_MINOR and M3_VERSION_PATCH must fit 8 bits each"
 #endif
 
     // The status a fallible function returns. Zero is success, negative
@@ -92,9 +95,9 @@ extern "C"
     {
         // The call did what was asked.
         m3_success = 0,
-        // An argument or def is invalid, or a snapshot or journal tape
-        // fails its checks (another build, another world shape, damaged
-        // bytes).
+        // An argument a correct program never passes: a null pointer, an
+        // id of the wrong kind, a NaN, a value outside its parameter's
+        // documented domain, a combination the call does not take.
         m3_errorInvalid = -1,
         // A fixed pool of the world, a caller buffer or the allocator is
         // too small for the result.
@@ -103,14 +106,28 @@ extern "C"
         m3_errorStale = -3,
         // The CPU cannot run the SIMD backend the library was built for.
         m3_errorUnsupported = -4,
-        // The call is not allowed now: a writer called from host code the
-        // world is running (a task hook, the pre-solve callback, a debug
-        // draw callback, the allocator), a journal call in the wrong
-        // recording state, or a stand-up the overlap check blocks.
+        // The call is not allowed in the world's current state, which only
+        // another call changes: a journal call in the wrong recording
+        // state, or a stand-up the overlap check blocks.
         m3_errorState = -6,
-        // A world def was built from headers of another binary interface
-        // than the library's (M3_ABI_VERSION).
+        // A world def, a snapshot, a journal tape or a replay container
+        // comes from another binary interface or release than the
+        // library's (M3_ABI_VERSION).
         m3_errorVersion = -7,
+        // Snapshot, journal tape or replay container bytes are malformed:
+        // every check a reader makes on them fails with this status, a
+        // bound included, unless the bytes come from another version.
+        m3_errorFormat = -8,
+        // An argument, or its content, passes a fixed bound the library
+        // publishes as a named constant, an infinity included. More room
+        // would not help. When a check finds both, an invalid value
+        // outranks one past a bound.
+        m3_errorLimit = -9,
+        // The world is in use by work under way: a writer called from host
+        // code the world is running (a task hook, the pre-solve callback,
+        // a debug draw callback, the allocator). The same call succeeds
+        // once that work ends.
+        m3_errorBusy = -10,
     };
 
     // The allocator a world takes in its def and keeps for its lifetime.
@@ -145,7 +162,7 @@ extern "C"
     /// @return A static, NUL-terminated string such as "m3_errorCapacity".
     /// @par Thread safety
     /// Safe from any thread.
-    M3_API const char* m3ResultName(m3Result result);
+    M3_API const char* m3GetResultName(m3Result result);
 
     /// Returns the SIMD backend the library was compiled for: "avx2",
     /// "neon" or "scalar". Every backend produces the same bits; this only
@@ -163,10 +180,10 @@ extern "C"
     /// backend with m3_errorUnsupported, so a program can call this first to
     /// choose another path, or build with -DMAUL3D_SIMD=scalar.
     ///
-    /// @return 1 when the CPU can run this library, 0 when it cannot.
+    /// @return Whether the CPU can run this library.
     /// @par Thread safety
     /// Safe from any thread.
-    M3_API int32_t m3CpuSupportsBackend(void);
+    M3_API bool m3IsCpuBackendSupported(void);
 
     // Ids of the objects a world owns: a 1-based slot (0 is the null id)
     // and the generation the slot had when the object was made, so an id
@@ -204,20 +221,100 @@ extern "C"
     /// @return The new running hash.
     /// @par Thread safety
     /// Safe from any thread.
-    M3_API uint64_t m3Hash64(uint64_t seed, const void* data, int32_t byteCount);
+    M3_API uint64_t m3Hash64(uint64_t seed, const void* data, int64_t byteCount);
 
 // The seed of an m3Hash64 chain.
 #define M3_HASH_INIT 0xCBF29CE484222325ull
 
-// The largest snapshot in bytes, INT32_MAX: snapshot sizes are int32_t
-// byte counts, and maul3d's journal records ops and never embeds a
-// snapshot, so a snapshot may take the whole range. (A replay container,
-// which holds one beside a tape, refuses a pair past INT32_MAX: see
-// m3GetEncodedReplaySize.) A world's snapshot never passes it:
-// m3CreateWorld refuses a def whose world could with its mesh and hull
-// content at the largest, and m3CreateHeightFieldGridShape refuses
-// samples that would carry it past.
-#define M3_MAX_SNAPSHOT_BYTES 2147483647
+// Fixed bounds. A call refuses an argument, or its content, past one of
+// these with m3_errorLimit; a snapshot, tape or replay container past one
+// is refused with m3_errorFormat. Each lies far past any real scene, and
+// together they keep every product the step forms finite.
+//
+// Magnitudes:
+// - an offset in a body's frame (a shape's local position, a joint anchor,
+//   a hull vertex, a lattice spacing, a wheel's anchor or rest length), m;
+#define M3_LOCAL_LIMIT 1.0e4f
+// - a shape's density, kg/m^3, which must also be positive;
+#define M3_DENSITY_LIMIT 1.0e6f
+// - a world position, m, per component: creates and teleports place every
+//   body and soft particle within it, and the step holds it there;
+#define M3_POSITION_LIMIT 1.0e15
+// - a body's velocity (m/s) or spin (rad/s), a surface velocity and a
+//   motor's speed; the step also holds every velocity within it;
+#define M3_SPEED_LIMIT 1.0e5f
+// - a kinematic body's linear speed, m/s, set or servoed, and how far a
+//   kinematic target may lie from where the body is now, m;
+#define M3_KINEMATIC_SPEED_LIMIT 1.0e10f
+#define M3_TARGET_REACH_LIMIT    1.0e6
+// - gravity, m/s^2;
+#define M3_ACCEL_LIMIT 1.0e4f
+// - a spring, contact, steering or suspension frequency, or the wind's
+//   gust frequency, Hz;
+#define M3_HERTZ_LIMIT 1.0e5f
+// - a dimensionless factor: a damping ratio, restitution, a gear or pulley
+//   ratio, a gravity scale, a gust or push scale;
+#define M3_RATIO_LIMIT 1.0e4f
+// - a step length, s;
+#define M3_MIN_STEP   1.0e-4f
+#define M3_STEP_LIMIT 10.0f
+// - a force (N) or torque (N m), held or applied, and a joint or vehicle
+//   effort;
+#define M3_FORCE_LIMIT 1.0e20f
+// - a mass-bearing shape's mass and smallest principal inertia, and a
+//   body's total mass (a character's and a soft particle's too), kg and
+//   kg m^2;
+#define M3_MIN_MASS    1.0e-6f
+#define M3_MIN_INERTIA 1.0e-12f
+#define M3_MASS_LIMIT  1.0e20f
+// - the ratio of the effective masses a joint couples;
+#define M3_JOINT_LEVER_LIMIT 1.0e10
+// - a dynamic body's mass times the squared arm, from its center of mass,
+//   of any point of a shape that can collide, over the moment that arm
+//   turns the body, the ratio M3_JOINT_LEVER_LIMIT bounds for an anchor;
+#define M3_CONTACT_LEVER_LIMIT 1.0e6
+// - a character stance's half height and radius, m;
+#define M3_MIN_STANCE   0.05f
+#define M3_STANCE_LIMIT 10.0f
+// - a vehicle wheel's radius, m;
+#define M3_MIN_WHEEL_RADIUS 1.0e-3f
+// - an explosion's impulse per square meter, N s/m^2;
+#define M3_EXPLOSION_IMPULSE_LIMIT 1.0e10f
+// - a cast's translation, m, per component;
+#define M3_CAST_LIMIT 1.0e18f
+// - a mesh vertex or height sample in its body's frame, m, per
+//   component, and a height field or voxel cell's size, m, positive: a
+//   grid of M3_MAX_HEIGHTFIELD_SIZE samples, or a voxel chunk, then stays
+//   within M3_GEOMETRY_LIMIT;
+#define M3_GEOMETRY_LIMIT 1.0e8f
+#define M3_CELL_LIMIT     1.0e5f
+//
+// Counts:
+// - a world's shape, pair and voxel capacities, which size tables of
+//   eight contact pairs a shape, an eight-byte key a pair and six
+//   neighbors a voxel chunk within an int32_t;
+#define M3_MAX_SHAPE_CAPACITY (INT32_MAX / 8)
+#define M3_MAX_PAIR_CAPACITY  (INT32_MAX / 8)
+#define M3_MAX_VOXEL_CAPACITY (INT32_MAX / 6)
+// - substeps per step;
+#define M3_MAX_SUBSTEPS 256
+// - the points a hull is built from, and the points a cast sweeps;
+#define M3_MAX_HULL_POINTS 256
+#define M3_MAX_CAST_POINTS 64
+// - a triangle mesh's vertices, triangles and surface materials;
+#define M3_MAX_MESH_VERTICES  65535
+#define M3_MAX_MESH_TRIANGLES 65535
+#define M3_MAX_MESH_MATERIALS 8
+// - a height field grid's samples along each axis, and those of a height
+//   field built as a mesh;
+#define M3_MAX_HEIGHTFIELD_SIZE      255
+#define M3_MAX_HEIGHTFIELD_MESH_SIZE 32
+// - the merged boxes of a voxel chunk's collision surface, the count a
+//   checkerboard of single voxels needs;
+#define M3_MAX_VOXEL_SURFACE_BOXES 2048
+// - the bytes of a body's name.
+#define M3_MAX_BODY_NAME_BYTES 31
+    // The soft body, vehicle and drivetrain counts are in their headers.
 
 #ifdef __cplusplus
 }

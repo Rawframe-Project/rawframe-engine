@@ -54,7 +54,7 @@ constexpr float kRatioLimit = 1e4F;
         .x = align.x, .y = align.y, .z = align.z, .qx = align.qx, .qy = align.qy, .qz = align.qz, .qw = align.qw};
 }
 
-/// A budget as Maul3D takes it, where nought is none at all: the least
+/// A budget as Maul3D takes it, where nought is no cap at all: the least
 /// there is, for a way the drive does not pull.
 [[nodiscard]] float budgetOf(float budget) noexcept {
     return budget > 0 ? budget : std::numeric_limits<float>::min();
@@ -191,15 +191,19 @@ void Drives::align(world::World& world,
             anchor.rotation = m3Body_GetRotation(physics, kBody);
             m3BodyId made{};
             if (m3CreateBody(physics, &anchor, &made) == m3_success) {
-                m3JointDef definition = m3DefaultJointDef();
-                definition.type = m3_motorJoint;
+                m3MotorJointDef definition = m3DefaultMotorJointDef();
                 definition.bodyIdA = made;
                 definition.bodyIdB = kBody;
+                definition.maxForce = budgetOf(wanted.maxForce);
+                definition.maxTorque = budgetOf(wanted.maxTorque);
+                definition.enableSpring = true;
+                definition.springHertz = wanted.hertz;
+                definition.springDampingRatio = wanted.dampingRatio;
                 m3JointId joint{};
-                if (m3CreateJoint(physics, &definition, &joint) == m3_success) {
-                    m3Joint_SetMotorPose(physics, joint, m3Vec3{0, 0, 0}, m3Quat{0, 0, 0, 1});
-                    m3Joint_SetSpring(physics, joint, true, wanted.hertz, wanted.dampingRatio);
-                    m3Joint_SetLimits(physics, joint, true, budgetOf(wanted.maxForce), budgetOf(wanted.maxTorque));
+                if (m3CreateMotorJoint(physics, &definition, &joint) == m3_success) {
+                    // A fresh servo holds the pose it was made at: aimed at
+                    // the anchor itself instead.
+                    m3MotorJoint_SetOffsets(physics, joint, m3Vec3{0, 0, 0}, m3Quat{0, 0, 0, 1});
                     m3Body_SetTransform(physics, made, anchor.position, rotationOf(kAim));
                     entry.anchor = made;
                     entry.joint = joint;

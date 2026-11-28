@@ -32,7 +32,7 @@ typedef struct Claims
 } Claims;
 
 // Claims a key; true when it was not claimed before.
-static bool Claim(int32_t* keys, int32_t* count, int32_t key)
+M3_NODISCARD static bool Claim(int32_t* keys, int32_t* count, int32_t key)
 {
     for (int32_t i = 0; i < *count; ++i)
     {
@@ -74,7 +74,7 @@ static int32_t ClaimTriangle(Claims* claims, const m3MeshData* mesh, int32_t t)
 // always collides; a tilted hull face on a triangle with any convex edge
 // is real too (a box teetering on a ridge), and on an all-flat triangle
 // only when nothing of the triangle was claimed yet.
-static bool WaitingSurvives(int32_t feature, uint8_t convex, int32_t fresh)
+M3_NODISCARD static bool WaitingSurvives(int32_t feature, uint8_t convex, int32_t fresh)
 {
     switch (feature)
     {
@@ -112,7 +112,7 @@ typedef struct MeshProbe
     m3Vec3 pRel;
     m3Vec3 s1; // sphere center, or capsule core ends
     m3Vec3 s2;
-    m3real radius;
+    float radius;
     const m3HullData* hull;
     m3Quat qHull; // mesh frame to hull frame
     m3Vec3 pHull;
@@ -136,8 +136,8 @@ static MeshProbe MakeMeshProbe(const m3World* world, const m3Transform* xfM, int
     m3Quat conjM = {-xfM->q.x, -xfM->q.y, -xfM->q.z, xfM->q.w};
     probe.type = world->shapes.shapeType[otherShape];
     probe.qRel = m3MulQuat(conjM, xfO.q);
-    m3Vec3 dp = {(m3real)(xfO.p.x - xfM->p.x), (m3real)(xfO.p.y - xfM->p.y),
-                 (m3real)(xfO.p.z - xfM->p.z)};
+    m3Vec3 dp = {(float)(xfO.p.x - xfM->p.x), (float)(xfO.p.y - xfM->p.y),
+                 (float)(xfO.p.z - xfM->p.z)};
     probe.pRel = m3InvRotateVec3(xfM->q, dp);
     probe.radius = world->shapes.shapeGeom[otherShape].s;
     probe.lo = (m3Vec3){FLT_MAX, FLT_MAX, FLT_MAX};
@@ -168,7 +168,8 @@ static MeshProbe MakeMeshProbe(const m3World* world, const m3Transform* xfM, int
 }
 
 // One triangle's contact in the mesh frame; false without points.
-static bool TriangleContact(const MeshProbe* probe, const m3Vec3 tri[3], m3TriManifold* local)
+M3_NODISCARD static bool TriangleContact(const MeshProbe* probe, const m3Vec3 tri[3],
+                                         m3TriManifold* local)
 {
     memset(local, 0, sizeof(*local));
     if (probe->type == (uint8_t)m3_sphereShape)
@@ -200,7 +201,7 @@ static bool TriangleContact(const MeshProbe* probe, const m3Vec3 tri[3], m3TriMa
 // Face contacts are trusted. A hull face resting on a triangle is trusted
 // too when its normal agrees with the triangle's or it sinks deep;
 // otherwise it waits like an edge or vertex contact.
-static bool TrustedContact(const m3TriManifold* local)
+M3_NODISCARD static bool TrustedContact(const m3TriManifold* local)
 {
     if (local->feature == 7)
     {
@@ -210,7 +211,7 @@ static bool TrustedContact(const m3TriManifold* local)
     {
         return false;
     }
-    m3real deepest = FLT_MAX;
+    float deepest = FLT_MAX;
     for (int32_t k = 0; k < local->pointCount; ++k)
     {
         deepest = m3MinF(deepest, local->separation[k]);
@@ -243,20 +244,19 @@ static void SortWaiting(m3MeshCandidate* waiting, int32_t count)
 // Runs every candidate triangle and welds the result: trusted contacts
 // first, then the waiting ones that survive the claims. Returns how many
 // contacts were accepted.
-static int32_t WeldTriangles(const m3MeshData* mesh, const uint16_t* gather, int32_t gatherCount,
+static int32_t WeldTriangles(const m3MeshData* mesh, const m3MeshBvhHits* gather,
                              const MeshProbe* probe, m3MeshCandidate* accepted)
 {
-    m3real reach = probe->radius + M3_SPECULATIVE_DISTANCE;
+    float reach = probe->radius + M3_SPECULATIVE_DISTANCE;
     m3MeshCandidate waiting[M3_MESH_CANDIDATE_CAP];
     int32_t acceptedCount = 0;
     int32_t waitingCount = 0;
-    for (int32_t g = 0; g < gatherCount; ++g)
+    for (int32_t t = m3MeshBvhFirstHit(gather); t >= 0; t = m3MeshBvhNextHit(gather, t))
     {
         if (acceptedCount >= M3_MESH_CANDIDATE_CAP || waitingCount >= M3_MESH_CANDIDATE_CAP)
         {
             break;
         }
-        int32_t t = gather[g];
         m3Vec3 tri[3] = {mesh->vertices[mesh->indices[3 * t + 0]],
                          mesh->vertices[mesh->indices[3 * t + 1]],
                          mesh->vertices[mesh->indices[3 * t + 2]]};
@@ -314,12 +314,12 @@ static void EmitMeshManifold(m3World* world, m3Manifold* fresh, const m3MeshData
                              int32_t meshShape, int32_t otherShape, int meshIsA)
 {
     int32_t rep = 0;
-    m3real deepest = FLT_MAX;
+    float deepest = FLT_MAX;
     for (int32_t k = 0; k < count; ++k)
     {
         for (int32_t p = 0; p < accepted[k].local.pointCount; ++p)
         {
-            m3real sep = accepted[k].local.separation[p];
+            float sep = accepted[k].local.separation[p];
             if (sep < deepest || (sep == deepest && accepted[k].triIndex < accepted[rep].triIndex))
             {
                 deepest = sep;
@@ -333,7 +333,7 @@ static void EmitMeshManifold(m3World* world, m3Manifold* fresh, const m3MeshData
         POINT_CAP = 2 * M3_MESH_CANDIDATE_CAP
     };
     m3Vec3 point[POINT_CAP];
-    m3real sep[POINT_CAP];
+    float sep[POINT_CAP];
     uint16_t id[POINT_CAP];
     uint16_t material[POINT_CAP];
     int32_t n = 0;
@@ -380,7 +380,7 @@ static void EmitMeshManifold(m3World* world, m3Manifold* fresh, const m3MeshData
         double px = xfM->p.x + (double)pw.x;
         double py = xfM->p.y + (double)pw.y;
         double pz = xfM->p.z + (double)pw.z;
-        m3real half = 0.5f * sep[c];
+        float half = 0.5f * sep[c];
         m3Vec3 onMesh =
             m3AnchorFromCom(world, meshBody, px - (double)(nWorld.x * half),
                             py - (double)(nWorld.y * half), pz - (double)(nWorld.z * half));
@@ -406,24 +406,20 @@ static void CollideMeshCore(m3World* world, m3Manifold* fresh, const m3MeshData*
 {
     m3Transform xfM = m3ShapeWorldTransform(world, meshShape);
     MeshProbe probe = MakeMeshProbe(world, &xfM, otherShape);
-    m3real reach = probe.radius + M3_SPECULATIVE_DISTANCE;
-    uint16_t gather[M3_MESH_MAX_TRIS];
-    int32_t gatherCount = mesh->triangleCount;
+    float reach = probe.radius + M3_SPECULATIVE_DISTANCE;
+    m3MeshBvhHits gather;
     if (bvh != NULL)
     {
         m3Vec3 lo = {probe.lo.x - reach, probe.lo.y - reach, probe.lo.z - reach};
         m3Vec3 hi = {probe.hi.x + reach, probe.hi.y + reach, probe.hi.z + reach};
-        gatherCount = m3MeshBvhGather(bvh, lo, hi, gather, M3_COUNT_OF(gather));
+        m3MeshBvhGather(bvh, lo, hi, &gather);
     }
     else
     {
-        for (int32_t t = 0; t < gatherCount; ++t)
-        {
-            gather[t] = (uint16_t)t;
-        }
+        m3MeshBvhHitAll(&gather, mesh->triangleCount);
     }
     m3MeshCandidate accepted[M3_MESH_CANDIDATE_CAP];
-    int32_t count = WeldTriangles(mesh, gather, gatherCount, &probe, accepted);
+    int32_t count = WeldTriangles(mesh, &gather, &probe, accepted);
     if (count > 0)
     {
         EmitMeshManifold(world, fresh, mesh, accepted, count, &xfM, meshShape, otherShape, meshIsA);
@@ -440,40 +436,47 @@ void m3CollideMeshConvex(m3World* world, m3Manifold* fresh, int32_t meshShape, i
 
 // Native heightfield versus convex: clip the convex's reach
 // to a cell window (a one-cell halo keeps the interior edge flags
-// correct at the window rim), lay the window out as a scratch mesh
+// correct at the window rim), lay the window out as a small mesh
 // in the heightfield frame, bake its edge flags, and run the SAME
 // welded pipeline. Window ids are window-local, so the warm carry
 // resets when the window shifts a cell: deterministic, documented.
-#define M3_HF_WINDOW 16 // cells per axis, halo included
+#define M3_HF_WINDOW           16 // cells per axis, halo included
+#define M3_HF_WINDOW_CORNERS   ((M3_HF_WINDOW + 1) * (M3_HF_WINDOW + 1))
+#define M3_HF_WINDOW_TRIANGLES (2 * M3_HF_WINDOW * M3_HF_WINDOW)
 
-// The height field cells [cx0, cx1] x [cz0, cz1] as a small mesh on the
-// step scratch, split by the diagonal parity rule, its edge flags baked.
-// False on a scratch stall.
-static bool HeightFieldWindow(m3World* world, const m3HeightFieldData* hf, int32_t cx0, int32_t cz0,
-                              int32_t cx1, int32_t cz1, m3MeshData* window)
+// The arrays of the largest window, about 16 KB. Each call keeps its own
+// on its stack: height field pairs run in the narrow phase's parallel
+// task ranges, so a buffer they shared, the step scratch included, would
+// be written from several threads at once.
+typedef struct m3HfWindowBuffer
+{
+    m3Vec3 verts[M3_HF_WINDOW_CORNERS];
+    uint16_t tris[3 * M3_HF_WINDOW_TRIANGLES];
+    uint8_t flags[M3_HF_WINDOW_TRIANGLES];
+    int32_t bake[2 * M3_HF_WINDOW_CORNERS + 1 + 3 * M3_HF_WINDOW_TRIANGLES];
+} m3HfWindowBuffer;
+
+// The height field cells [cx0, cx1] x [cz0, cz1], at most M3_HF_WINDOW a
+// side, as a small mesh in the buffer, split by the diagonal parity rule,
+// its edge flags baked.
+static void HeightFieldWindow(const m3HeightFieldData* hf, int32_t cx0, int32_t cz0, int32_t cx1,
+                              int32_t cz1, m3HfWindowBuffer* buffer, m3MeshData* window)
 {
     int32_t wx = cx1 - cx0 + 2; // window corners per axis
     int32_t wz = cz1 - cz0 + 2;
     int32_t vertCount = wx * wz;
     int32_t triCount = 2 * (wx - 1) * (wz - 1);
 
-    m3Vec3* verts = (m3Vec3*)m3StackAlloc(&world->scratch, vertCount * (int32_t)sizeof(m3Vec3));
-    uint16_t* tris =
-        (uint16_t*)m3StackAlloc(&world->scratch, 3 * triCount * (int32_t)sizeof(uint16_t));
-    uint8_t* flags = (uint8_t*)m3StackAlloc(&world->scratch, triCount);
-    uint8_t* mats = (uint8_t*)m3StackAlloc(&world->scratch, triCount);
-    if (verts == NULL || tris == NULL || flags == NULL || mats == NULL)
-    {
-        return false;
-    }
+    m3Vec3* verts = buffer->verts;
+    uint16_t* tris = buffer->tris;
     for (int32_t z = 0; z < wz; ++z)
     {
         for (int32_t x = 0; x < wx; ++x)
         {
             int32_t gx = cx0 + x;
             int32_t gz = cz0 + z;
-            verts[z * wx + x] = (m3Vec3){(m3real)gx * hf->cellSize, hf->heights[gz * hf->nx + gx],
-                                         (m3real)gz * hf->cellSize};
+            verts[z * wx + x] = (m3Vec3){(float)gx * hf->cellSize, hf->heights[gz * hf->nx + gx],
+                                         (float)gz * hf->cellSize};
         }
     }
     int32_t tw = 0;
@@ -510,16 +513,9 @@ static bool HeightFieldWindow(m3World* world, const m3HeightFieldData* hf, int32
     window->triangleCount = triCount;
     window->vertices = verts;
     window->indices = tris;
-    window->edgeFlags = flags;
-    window->triMaterials = mats; // zeros: no painted terrain (yet)
-    int32_t* bake = (int32_t*)m3StackAlloc(&world->scratch, m3MeshEdgeScratchCount(window) *
-                                                                (int32_t)sizeof(int32_t));
-    if (bake == NULL)
-    {
-        return false;
-    }
-    m3BakeMeshEdgeFlags(window, bake);
-    return true;
+    window->edgeFlags = buffer->flags;
+    window->triMaterials = NULL; // no painted terrain (yet): materialCount is 0
+    m3BakeMeshEdgeFlags(window, buffer->bake);
 }
 
 void m3CollideHeightFieldConvex(m3World* world, m3Manifold* fresh, int32_t hfShape,
@@ -530,14 +526,14 @@ void m3CollideHeightFieldConvex(m3World* world, m3Manifold* fresh, int32_t hfSha
     m3Transform xfOv = m3ShapeWorldTransform(world, otherShape);
     m3Quat conjH = {-xfHv.q.x, -xfHv.q.y, -xfHv.q.z, xfHv.q.w};
     m3Quat qRel = m3MulQuat(conjH, xfOv.q);
-    m3Vec3 dp = {(m3real)(xfOv.p.x - xfHv.p.x), (m3real)(xfOv.p.y - xfHv.p.y),
-                 (m3real)(xfOv.p.z - xfHv.p.z)};
+    m3Vec3 dp = {(float)(xfOv.p.x - xfHv.p.x), (float)(xfOv.p.y - xfHv.p.y),
+                 (float)(xfOv.p.z - xfHv.p.z)};
     m3Vec3 pRel = m3InvRotateVec3(xfHv.q, dp);
 
     // The convex's bounds in the heightfield frame (the core's own
     // recipe, repeated here only to pick the window).
     uint8_t otherType = world->shapes.shapeType[otherShape];
-    m3real radius = world->shapes.shapeGeom[otherShape].s;
+    float radius = world->shapes.shapeGeom[otherShape].s;
     m3Vec3 boundLo;
     m3Vec3 boundHi;
     if (otherType == (uint8_t)m3_hullShape)
@@ -574,9 +570,9 @@ void m3CollideHeightFieldConvex(m3World* world, m3Manifold* fresh, int32_t hfSha
         boundHi.y = m3MaxF(c1.y, c2.y);
         boundHi.z = m3MaxF(c1.z, c2.z);
     }
-    m3real reach = radius + M3_SPECULATIVE_DISTANCE;
+    float reach = radius + M3_SPECULATIVE_DISTANCE;
 
-    m3real inv = 1.0f / hf->cellSize;
+    float inv = 1.0f / hf->cellSize;
     int32_t cx0 = m3CellFromF(floorf((boundLo.x - reach) * inv), 2.0e9f) - 1; // the halo cell
     int32_t cx1 = m3CellFromF(floorf((boundHi.x + reach) * inv), -2.0e9f) + 1;
     int32_t cz0 = m3CellFromF(floorf((boundLo.z - reach) * inv), 2.0e9f) - 1;
@@ -597,11 +593,9 @@ void m3CollideHeightFieldConvex(m3World* world, m3Manifold* fresh, int32_t hfSha
     {
         cz1 = cz0 + M3_HF_WINDOW - 1;
     }
+    m3HfWindowBuffer buffer;
     m3MeshData window;
-    if (!HeightFieldWindow(world, hf, cx0, cz0, cx1, cz1, &window))
-    {
-        return; // transient scratch stall, grown next step
-    }
+    HeightFieldWindow(hf, cx0, cz0, cx1, cz1, &buffer, &window);
     CollideMeshCore(world, fresh, &window, NULL, hfShape, otherShape, hfIsA);
 }
 
@@ -620,7 +614,7 @@ void m3CollideVoxelConvex(m3World* world, m3Manifold* fresh, int32_t voxelShape,
     int32_t slot = world->shapes.shapeVoxelIndex[voxelShape];
     const m3VoxelChunkData* chunk = &world->voxels.voxelData[slot];
     const m3VoxelSurface* surface = &world->voxels.voxelSurface[slot];
-    m3real cell = chunk->cellSize;
+    float cell = chunk->cellSize;
     int32_t voxelBody = world->shapes.shapeBody[voxelShape];
     int32_t otherBody = world->shapes.shapeBody[otherShape];
     m3Transform xfVv = m3ShapeWorldTransform(world, voxelShape);
@@ -631,11 +625,11 @@ void m3CollideVoxelConvex(m3World* world, m3Manifold* fresh, int32_t voxelShape,
 
     m3Quat conjV = {-xfV->q.x, -xfV->q.y, -xfV->q.z, xfV->q.w};
     m3Quat qRel = m3MulQuat(conjV, xfO->q);
-    m3Vec3 dp = {(m3real)(xfO->p.x - xfV->p.x), (m3real)(xfO->p.y - xfV->p.y),
-                 (m3real)(xfO->p.z - xfV->p.z)};
+    m3Vec3 dp = {(float)(xfO->p.x - xfV->p.x), (float)(xfO->p.y - xfV->p.y),
+                 (float)(xfO->p.z - xfV->p.z)};
     m3Vec3 pRel = m3InvRotateVec3(xfV->q, dp);
 
-    m3real radius = world->shapes.shapeGeom[otherShape].s;
+    float radius = world->shapes.shapeGeom[otherShape].s;
     m3Vec3 s1 = {0.0f, 0.0f, 0.0f};
     m3Vec3 s2 = {0.0f, 0.0f, 0.0f};
     m3Vec3 boundLo;
@@ -677,7 +671,7 @@ void m3CollideVoxelConvex(m3World* world, m3Manifold* fresh, int32_t voxelShape,
         boundHi.y = m3MaxF(s1.y, s2.y);
         boundHi.z = m3MaxF(s1.z, s2.z);
     }
-    m3real reach = radius + M3_SPECULATIVE_DISTANCE;
+    float reach = radius + M3_SPECULATIVE_DISTANCE;
 
     // Interior depenetration: when the OTHER shape's center
     // is inside the solid, the surface candidates are meaningless
@@ -700,15 +694,15 @@ void m3CollideVoxelConvex(m3World* world, m3Manifold* fresh, int32_t voxelShape,
             center = m3MulSV3(0.5f, m3Add3(s1, s2));
         }
         m3Vec3 escapeNormal;
-        m3real escapePlane;
+        float escapePlane;
         if (m3VoxelEscape(world, slot, center, &escapeNormal, &escapePlane))
         {
-            m3real along = m3Dot3(escapeNormal, center);
-            m3real plane = escapePlane *
-                           (escapeNormal.x + escapeNormal.y + escapeNormal.z > 0.0f ? 1.0f : -1.0f);
-            m3real depth = plane - along; // distance from center to the
-                                          // exit plane along the normal
-            m3real maxStep = 2.0f * cell;
+            float along = m3Dot3(escapeNormal, center);
+            float plane = escapePlane *
+                          (escapeNormal.x + escapeNormal.y + escapeNormal.z > 0.0f ? 1.0f : -1.0f);
+            float depth = plane - along; // distance from center to the
+                                         // exit plane along the normal
+            float maxStep = 2.0f * cell;
             depth = m3MinF(depth, maxStep);
             m3Manifold escape;
             memset(&escape, 0, sizeof(escape));
@@ -740,17 +734,16 @@ void m3CollideVoxelConvex(m3World* world, m3Manifold* fresh, int32_t voxelShape,
         }
     }
 
-    uint16_t gather[M3_MESH_MAX_TRIS];
+    m3MeshBvhHits gather;
     m3Vec3 qlo = {boundLo.x - reach, boundLo.y - reach, boundLo.z - reach};
     m3Vec3 qhi = {boundHi.x + reach, boundHi.y + reach, boundHi.z + reach};
-    int32_t gatherCount = m3MeshBvhGather(&surface->bvh, qlo, qhi, gather, M3_COUNT_OF(gather));
+    m3MeshBvhGather(&surface->bvh, qlo, qhi, &gather);
 
     m3Manifold best;
     memset(&best, 0, sizeof(best));
-    m3real bestScore = 3.4e38f;
-    for (int32_t g = 0; g < gatherCount; ++g)
+    float bestScore = 3.4e38f;
+    for (int32_t box = m3MeshBvhFirstHit(&gather); box >= 0; box = m3MeshBvhNextHit(&gather, box))
     {
-        int32_t box = gather[g];
         m3Manifold local;
         memset(&local, 0, sizeof(local));
         // Seam welding: a covered face is interior geometry.
@@ -761,7 +754,7 @@ void m3CollideVoxelConvex(m3World* world, m3Manifold* fresh, int32_t voxelShape,
         m3Vec3 boxHi;
         m3VoxelBoxBounds(surface, cell, box, &boxLo, &boxHi);
         {
-            m3real ext = (m3real)M3_VOXEL_DIM * cell;
+            float ext = (float)M3_VOXEL_DIM * cell;
             uint8_t covered = surface->boxCovered[box];
             if ((covered & 1u) != 0)
             {
@@ -795,11 +788,11 @@ void m3CollideVoxelConvex(m3World* world, m3Manifold* fresh, int32_t voxelShape,
             m3Vec3 closest = {m3ClampF(s1.x, lo.x, hi.x), m3ClampF(s1.y, lo.y, hi.y),
                               m3ClampF(s1.z, lo.z, hi.z)};
             m3Vec3 d = m3Sub3(s1, closest);
-            m3real d2 = m3Dot3(d, d);
+            float d2 = m3Dot3(d, d);
             if (d2 > 0.0f)
             {
-                m3real dist = sqrtf(d2);
-                m3real sep = dist - radius;
+                float dist = sqrtf(d2);
+                float sep = dist - radius;
                 if (sep <= M3_SPECULATIVE_DISTANCE)
                 {
                     m3Vec3 n = m3MulSV3(1.0f / dist, d);
@@ -816,8 +809,8 @@ void m3CollideVoxelConvex(m3World* world, m3Manifold* fresh, int32_t voxelShape,
                 // Center inside the box: the least-deep face is the
                 // exact minimum translation (axis-aligned, so it is
                 // a six-way comparison, not an iteration).
-                m3real depth[6] = {s1.x - lo.x, hi.x - s1.x, s1.y - lo.y,
-                                   hi.y - s1.y, s1.z - lo.z, hi.z - s1.z};
+                float depth[6] = {s1.x - lo.x, hi.x - s1.x, s1.y - lo.y,
+                                  hi.y - s1.y, s1.z - lo.z, hi.z - s1.z};
                 int32_t face = 0;
                 for (int32_t k = 1; k < 6; ++k)
                 {
@@ -855,7 +848,7 @@ void m3CollideVoxelConvex(m3World* world, m3Manifold* fresh, int32_t voxelShape,
         {
             continue;
         }
-        m3real score = 3.4e38f;
+        float score = 3.4e38f;
         for (int32_t k = 0; k < local.pointCount; ++k)
         {
             score = m3MinF(score, local.points[k].separation);

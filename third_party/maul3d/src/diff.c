@@ -6,15 +6,16 @@
 // never inside the step.
 
 #include "fpenv.h"
+#include "misuse.h"
 #include "world_internal.h"
 
 #include "maul3d/replay.h"
 
 #include <string.h>
 
-static m3real DiffTotal(const m3BodyDiff* d)
+static float DiffTotal(const m3BodyDiff* d)
 {
-    m3real presence = (d->onlyInA || d->onlyInB) ? 1.0e30f : 0.0f;
+    float presence = (d->onlyInA || d->onlyInB) ? 1.0e30f : 0.0f;
     return presence + d->positionError + d->rotationError + d->velocityError;
 }
 
@@ -22,8 +23,8 @@ static int DiffCompare(const void* pa, const void* pb)
 {
     const m3BodyDiff* a = (const m3BodyDiff*)pa;
     const m3BodyDiff* b = (const m3BodyDiff*)pb;
-    m3real ta = DiffTotal(a);
-    m3real tb = DiffTotal(b);
+    float ta = DiffTotal(a);
+    float tb = DiffTotal(b);
     if (ta > tb)
     {
         return -1;
@@ -56,19 +57,20 @@ static void KeepWorst(m3BodyDiff* out, int32_t capacity, int32_t* written, const
     *written = last + 1;
 }
 
-static M3_NOINLINE int32_t WorldCompareWorker(const m3World* worldA, const m3World* worldB,
-                                              m3BodyDiff* out, int32_t capacity, int32_t* outCount)
+static M3_NOINLINE m3Result WorldCompareWorker(const m3World* worldA, const m3World* worldB,
+                                               m3BodyDiff* rowsOut, int32_t capacity,
+                                               int32_t* totalOut)
 {
     const m3World* a = worldA;
     const m3World* b = worldB;
-    if (a == NULL || b == NULL || out == NULL || capacity <= 0 || outCount == NULL ||
-        a->bodies.bodyCapacity != b->bodies.bodyCapacity)
+    if (a == NULL || b == NULL || totalOut == NULL || !m3ListOutputValid(rowsOut, capacity))
     {
-        if (outCount != NULL)
+        if (totalOut != NULL)
         {
-            *outCount = 0;
+            *totalOut = 0;
         }
-        return -1;
+        (void)m3RefuseList(a != NULL ? a : b, rowsOut, capacity, sizeof(*rowsOut));
+        return m3_errorInvalid;
     }
     int32_t maxA = a->bodies.bodyPool.maxIndex;
     int32_t maxB = b->bodies.bodyPool.maxIndex;
@@ -92,15 +94,15 @@ static M3_NOINLINE int32_t WorldCompareWorker(const m3World* worldA, const m3Wor
             d.onlyInA = aliveA != 0;
             d.onlyInB = aliveB != 0;
             found += 1;
-            KeepWorst(out, capacity, &written, &d);
+            KeepWorst(rowsOut, capacity, &written, &d);
             continue;
         }
-        m3Vec3 dp = {(m3real)(a->bodies.transforms[i].p.x - b->bodies.transforms[i].p.x),
-                     (m3real)(a->bodies.transforms[i].p.y - b->bodies.transforms[i].p.y),
-                     (m3real)(a->bodies.transforms[i].p.z - b->bodies.transforms[i].p.z)};
+        m3Vec3 dp = {(float)(a->bodies.transforms[i].p.x - b->bodies.transforms[i].p.x),
+                     (float)(a->bodies.transforms[i].p.y - b->bodies.transforms[i].p.y),
+                     (float)(a->bodies.transforms[i].p.z - b->bodies.transforms[i].p.z)};
         m3Quat qa = a->bodies.transforms[i].q;
         m3Quat qb = b->bodies.transforms[i].q;
-        m3real qdot = qa.x * qb.x + qa.y * qb.y + qa.z * qb.z + qa.w * qb.w;
+        float qdot = qa.x * qb.x + qa.y * qb.y + qa.z * qb.z + qa.w * qb.w;
         m3Vec3 dv = m3Sub3(a->bodies.linearVelocities[i], b->bodies.linearVelocities[i]);
         m3Vec3 dw = m3Sub3(a->bodies.angularVelocities[i], b->bodies.angularVelocities[i]);
         d.positionError = m3Length3(dp);
@@ -110,18 +112,18 @@ static M3_NOINLINE int32_t WorldCompareWorker(const m3World* worldA, const m3Wor
             a->bodies.awake[i] != b->bodies.awake[i])
         {
             found += 1;
-            KeepWorst(out, capacity, &written, &d);
+            KeepWorst(rowsOut, capacity, &written, &d);
         }
     }
-    *outCount = written;
-    return found;
+    *totalOut = found;
+    return m3_success;
 }
 
-int32_t m3World_Compare(const m3World* worldA, const m3World* worldB, m3BodyDiff* out,
-                        int32_t capacity, int32_t* outCount)
+m3Result m3World_Compare(const m3World* worldA, const m3World* worldB, m3BodyDiff* rowsOut,
+                         int32_t capacity, int32_t* totalOut)
 {
     uint64_t env = m3FloatEnvEnter();
-    int32_t result = WorldCompareWorker(worldA, worldB, out, capacity, outCount);
+    m3Result result = WorldCompareWorker(worldA, worldB, rowsOut, capacity, totalOut);
     m3FloatEnvLeave(env);
     return result;
 }

@@ -41,7 +41,7 @@ static m3Pos3 InPos(const uint8_t* block, int32_t i)
     return p;
 }
 
-static bool InRange(float x, float lo, float hi)
+M3_NODISCARD static bool InRange(float x, float lo, float hi)
 {
     return x >= lo && x <= hi; // false for NaN
 }
@@ -50,30 +50,31 @@ static bool InRange(float x, float lo, float hi)
 
 // The world's tuning as its setters took it, and the gust phase the step
 // wraps back each time it passes a turn, which lands within a turn of it.
-static bool WorldValid(const m3Incoming* inc)
+M3_NODISCARD static bool WorldValid(const m3Incoming* inc)
 {
     m3Vec3 gravity = InV3(M3_IN(gravity), 0);
     m3Vec3 windDir = InV3(M3_IN(windDir), 0);
-    return m3GravityValid(gravity) &&
-           m3ContactTuningValid(m3InF32(M3_IN(contactHertz), 0),
-                                m3InF32(M3_IN(contactDampingRatio), 0),
-                                m3InF32(M3_IN(contactPushMaxSpeed), 0)) &&
+    return (m3GravityCheck(gravity) == m3_success) &&
+           (m3ContactTuningCheck(m3InF32(M3_IN(contactHertz), 0),
+                                 m3InF32(M3_IN(contactDampingRatio), 0),
+                                 m3InF32(M3_IN(contactPushMaxSpeed), 0)) == m3_success) &&
            m3InF32(M3_IN(restitutionThreshold), 0) >= 0.0f &&
-           m3SpeedCapValid(m3InF32(M3_IN(maximumLinearSpeed), 0)) &&
-           m3SpeedCapValid(m3InF32(M3_IN(maximumAngularSpeed), 0)) &&
+           (m3SpeedCapCheck(m3InF32(M3_IN(maximumLinearSpeed), 0)) == m3_success) &&
+           (m3SpeedCapCheck(m3InF32(M3_IN(maximumAngularSpeed), 0)) == m3_success) &&
            m3InF32(M3_IN(hitEventThreshold), 0) >= 0.0f &&
-           m3WindValid(windDir, m3InF32(M3_IN(windSpeed), 0), m3InF32(M3_IN(windGustHertz), 0),
-                       m3InF32(M3_IN(windGustScale), 0)) &&
+           (m3WindCheck(windDir, m3InF32(M3_IN(windSpeed), 0), m3InF32(M3_IN(windGustHertz), 0),
+                        m3InF32(M3_IN(windGustScale), 0)) == m3_success) &&
            m3WithinF(m3InF32(M3_IN(windPhase), 0), 4.0f * M3_PI);
 }
 
 // --- Bodies and shapes ---------------------------------------------------------
 
 // A live body's position within reach, its velocities by its type, its
-// scales and damping, the force and torque it holds for the step, the
-// time it has spent below its sleep threshold, and a servo target within
-// reach of a kinematic body.
-static bool BodiesValid(const m3Incoming* inc)
+// scales and damping, the force and torque it holds for the step, its
+// sleep threshold, positive since create and the setter store the
+// default for zero, the time it has spent below it, and a servo target
+// within reach of a kinematic body.
+M3_NODISCARD static bool BodiesValid(const m3Incoming* inc)
 {
     const uint8_t* alive = M3_IN(bodies.bodyPool.alive);
     const uint8_t* types = M3_IN(bodies.types);
@@ -97,14 +98,16 @@ static bool BodiesValid(const m3Incoming* inc)
         }
         m3Transform pose;
         memcpy(&pose, poses + sizeof(m3Transform) * (size_t)b, sizeof(pose));
-        if (!m3BoundedPos3(pose.p) || !m3BodyVelocityValid(types[b], InV3(linear, b)) ||
-            !m3BodySpinValid(InV3(angular, b)) ||
-            !m3BodyParamValid(m3_bodyParamGravityScale, m3InF32(gravityScales, b)) ||
-            !m3BodyParamValid(m3_bodyParamLinearDamping, m3InF32(linearDamping, b)) ||
-            !m3BodyParamValid(m3_bodyParamAngularDamping, m3InF32(angularDamping, b)) ||
+        if (!m3BoundedPos3(pose.p) ||
+            m3BodyVelocityCheck(types[b], InV3(linear, b)) != m3_success ||
+            m3BodySpinCheck(types[b], InV3(angular, b)) != m3_success ||
+            m3BodyParamCheck(m3_bodyParamGravityScale, m3InF32(gravityScales, b)) != m3_success ||
+            m3BodyParamCheck(m3_bodyParamLinearDamping, m3InF32(linearDamping, b)) != m3_success ||
+            m3BodyParamCheck(m3_bodyParamAngularDamping, m3InF32(angularDamping, b)) !=
+                m3_success ||
             !m3WithinV3(InV3(forces, b), M3_FORCE_LIMIT) ||
-            !m3WithinV3(InV3(torques, b), M3_FORCE_LIMIT) || m3InF32(sleepThresholds, b) < 0.0f ||
-            m3InF32(sleepTimes, b) < 0.0f)
+            !m3WithinV3(InV3(torques, b), M3_FORCE_LIMIT) ||
+            !(m3InF32(sleepThresholds, b) > 0.0f) || m3InF32(sleepTimes, b) < 0.0f)
         {
             return false;
         }
@@ -122,7 +125,7 @@ static bool BodiesValid(const m3Incoming* inc)
 }
 
 // A live shape's material and offset as its def or setters took them.
-static bool ShapesValid(const m3Incoming* inc)
+M3_NODISCARD static bool ShapesValid(const m3Incoming* inc)
 {
     const uint8_t* alive = M3_IN(shapes.shapePool.alive);
     const uint8_t* density = M3_IN(shapes.shapeDensity);
@@ -135,10 +138,11 @@ static bool ShapesValid(const m3Incoming* inc)
     {
         if (alive[s] != 0 &&
             (!m3DensityF(m3InF32(density, s)) ||
-             !m3ShapeScalarValid(m3_opSetShapeFriction, m3InF32(friction, s)) ||
-             !m3ShapeScalarValid(m3_opSetShapeRestitution, m3InF32(restitution, s)) ||
-             !m3ShapeScalarValid(m3_opSetShapeRolling, m3InF32(rolling, s)) ||
-             !m3SurfaceVelocityValid(InV3(surface, s)) || !m3LocalV3(InV3(offsets, s))))
+             m3ShapeScalarCheck(m3_opSetShapeFriction, m3InF32(friction, s)) != m3_success ||
+             m3ShapeScalarCheck(m3_opSetShapeRestitution, m3InF32(restitution, s)) != m3_success ||
+             m3ShapeScalarCheck(m3_opSetShapeRolling, m3InF32(rolling, s)) != m3_success ||
+             m3SurfaceVelocityCheck(InV3(surface, s)) != m3_success ||
+             !m3LocalV3(InV3(offsets, s))))
         {
             return false;
         }
@@ -164,8 +168,9 @@ typedef struct JointFields
 // A joint's drive by its type: a spring as its setter took it (all zeros
 // until first set, then kept when switched off), and the motor, limit and
 // steering slots each type uses, the gear, pulley and motor joint reusing
-// them for their own values.
-static bool JointDriveValid(const JointFields* f, int32_t j)
+// them for their own values. Every other type keeps the motor slot's
+// third value at its create's 0.
+M3_NODISCARD static bool JointDriveValid(const JointFields* f, int32_t j)
 {
     uint8_t type = f->types[j];
     uint8_t flags = f->flags[j];
@@ -173,19 +178,27 @@ static bool JointDriveValid(const JointFields* f, int32_t j)
     m3Vec3 limits = InV3(f->limits, j);
     m3Vec3 spring = InV3(f->springs, j);
     bool springNeverSet = (flags & M3_JOINT_SPRING) == 0 && spring.x == 0.0f && spring.y == 0.0f;
-    if (!springNeverSet && !m3JointSpringFits(type, spring.x, spring.y))
+    if (!springNeverSet &&
+        !m3JointSpringFits(type, (flags & M3_JOINT_SPRING) != 0, spring.x, spring.y))
     {
         return false;
     }
     if (type == (uint8_t)m3_gearJoint)
     {
-        return m3WithinF(motor.z, M3_RATIO_LIMIT) && motor.z != 0.0f;
+        // The ratio, and each body's spin at create, which m3GearSpin
+        // keeps within a half turn.
+        return m3WithinF(motor.z, M3_RATIO_LIMIT) && motor.z != 0.0f && m3WithinF(motor.x, M3_PI) &&
+               m3WithinF(motor.y, M3_PI);
     }
     if (type == (uint8_t)m3_motorJoint)
     {
-        return m3JointLimitsValid(type, limits.x, limits.y); // the motor slot holds the aim
+        // The motor slot holds the aim, within the create's reach.
+        return m3JointLimitsCheck(type, (flags & M3_JOINT_LIMIT) != 0, limits.x, limits.y) ==
+                   m3_success &&
+               m3WithinF(motor.x, M3_SERVO_AIM_LIMIT) && m3WithinF(motor.y, M3_SERVO_AIM_LIMIT) &&
+               m3WithinF(motor.z, M3_SERVO_AIM_LIMIT);
     }
-    if (!m3JointMotorValid(type, (flags & M3_JOINT_MOTOR) != 0, motor.x, motor.y))
+    if (m3JointMotorCheck(motor.x, motor.y) != m3_success)
     {
         return false;
     }
@@ -201,13 +214,13 @@ static bool JointDriveValid(const JointFields* f, int32_t j)
         return m3JointSteerFits(type, (flags & M3_JOINT_STEER) != 0, motor.z, steer.x, steer.y,
                                 steer.z);
     }
-    return true;
+    return motor.z == 0.0f;
 }
 
 // A joint's target as its setter took it: an angle within a half turn on
 // a revolute joint, any travel on a prismatic or wheel joint, and none on
 // a type that takes no scalar target.
-static bool TargetScalarFits(uint8_t type, float scalar)
+M3_NODISCARD static bool TargetScalarFits(uint8_t type, float scalar)
 {
     if (type == (uint8_t)m3_revoluteJoint)
     {
@@ -219,7 +232,7 @@ static bool TargetScalarFits(uint8_t type, float scalar)
 // A generic joint's axis ranges as its def took them: on each limited
 // axis of the three whose modes start at bit shift of the packed modes,
 // the lower bound at most the upper. Every other joint packs no mode.
-static bool GenericRangesFit(uint32_t modes, int32_t shift, m3Vec3 lower, m3Vec3 upper)
+M3_NODISCARD static bool GenericRangesFit(uint32_t modes, int32_t shift, m3Vec3 lower, m3Vec3 upper)
 {
     const float lo[3] = {lower.x, lower.y, lower.z};
     const float hi[3] = {upper.x, upper.y, upper.z};
@@ -233,9 +246,97 @@ static bool GenericRangesFit(uint32_t modes, int32_t shift, m3Vec3 lower, m3Vec3
     return true;
 }
 
+// A generic joint's drive springs as its create and spring calls keep
+// them, by the check both run; every other joint keeps them off and zero.
+M3_NODISCARD static bool GenericSpringsFit(const m3Incoming* inc, int32_t j, uint8_t type,
+                                           uint16_t modes)
+{
+    uint8_t on = M3_IN(joints.jointGenSpringOn)[j];
+    m3GenericSprings springs;
+    memcpy(&springs, M3_IN(joints.jointGenSprings) + (size_t)j * sizeof(springs), sizeof(springs));
+    if (type == (uint8_t)m3_genericJoint)
+    {
+        return m3GenericSpringsCheck(modes, on, &springs) == m3_success;
+    }
+    bool zero = on == 0;
+    for (int32_t a = 0; a < 6 && zero; ++a)
+    {
+        zero = springs.hertz[a] == 0.0f && springs.dampingRatio[a] == 0.0f &&
+               springs.target[a] == 0.0f;
+    }
+    return zero;
+}
+
+// A joint's limits as its create and SetLimits keep them: ordered while
+// the limit is on, a spherical cone as its create and cone calls keep it,
+// and a pulley's rope constant, a sum of lengths, not negative. A
+// motor joint's limit slots hold its budgets, checked with its drive. A
+// distance joint's hold its length range, always on, and its spring's rest
+// length, as its create, SetLengthRange and SetLength keep them.
+M3_NODISCARD static bool JointLimitsFit(uint8_t type, uint8_t flags, m3Vec3 limits)
+{
+    if (type == (uint8_t)m3_motorJoint)
+    {
+        return true;
+    }
+    if (type == (uint8_t)m3_distanceJoint)
+    {
+        return (flags & M3_JOINT_LIMIT) != 0 && m3DistanceLengthsFit(limits.x, limits.y) &&
+               m3DistanceRestLengthFits(limits.z);
+    }
+    return !((flags & M3_JOINT_LIMIT) != 0 && !(limits.x <= limits.y)) &&
+           !(type == (uint8_t)m3_sphericalJoint && !m3SphericalConeFits(limits.z)) &&
+           !(type == (uint8_t)m3_pulleyJoint && limits.z < 0.0f);
+}
+
+// A joint's slots its type does not use, as its create leaves them and no
+// setter writes them: the third break and spring values; the limit range
+// off the types with a limit, a distance range or a servo's budgets; the
+// cone slot off the spherical, distance and pulley joints; the motor
+// values off the types with a motor, the servo's aim and the gear's spins;
+// the ground anchors off a pulley; the generic ranges off a generic joint;
+// and the motor flag off the types with a motor, the cone or steering
+// flag off the spherical and wheel joints, and the limit flag off the
+// types with a limit and the distance joint.
+M3_NODISCARD static bool JointUnusedSlotsClear(const JointFields* f, int32_t j,
+                                               const m3Vec3 genericRanges[4])
+{
+    uint8_t type = f->types[j];
+    uint8_t flags = f->flags[j];
+    m3Vec3 limits = InV3(f->limits, j);
+    m3Vec3 motor = InV3(f->motors, j);
+    bool limited = m3JointHasLimits(type);
+    bool ranged = limited || type == (uint8_t)m3_distanceJoint || type == (uint8_t)m3_motorJoint;
+    bool coned = type == (uint8_t)m3_sphericalJoint || type == (uint8_t)m3_distanceJoint ||
+                 type == (uint8_t)m3_pulleyJoint;
+    bool motored =
+        m3JointHasMotor(type) || type == (uint8_t)m3_motorJoint || type == (uint8_t)m3_gearJoint;
+    bool pulley = type == (uint8_t)m3_pulleyJoint;
+    m3Pos3 groundA = InPos(f->groundA, j);
+    m3Pos3 groundB = InPos(f->groundB, j);
+    bool grounded = pulley || (groundA.x == 0.0 && groundA.y == 0.0 && groundA.z == 0.0 &&
+                               groundB.x == 0.0 && groundB.y == 0.0 && groundB.z == 0.0);
+    bool generic = type == (uint8_t)m3_genericJoint;
+    for (int32_t k = 0; k < 4 && !generic; ++k)
+    {
+        if (genericRanges[k].x != 0.0f || genericRanges[k].y != 0.0f || genericRanges[k].z != 0.0f)
+        {
+            return false;
+        }
+    }
+    return InV3(f->breaks, j).z == 0.0f && InV3(f->springs, j).z == 0.0f &&
+           (ranged || (limits.x == 0.0f && limits.y == 0.0f)) && (coned || limits.z == 0.0f) &&
+           (motored || (motor.x == 0.0f && motor.y == 0.0f)) && grounded &&
+           ((flags & M3_JOINT_MOTOR) == 0 || m3JointHasMotor(type)) &&
+           ((flags & M3_JOINT_CONE) == 0 || type == (uint8_t)m3_sphericalJoint ||
+            type == (uint8_t)m3_wheelJoint) &&
+           ((flags & M3_JOINT_LIMIT) == 0 || limited || type == (uint8_t)m3_distanceJoint);
+}
+
 // A live joint's anchors in its bodies' frames, its break thresholds, its
-// target, its generic ranges and its drive.
-static bool JointsValid(const m3Incoming* inc)
+// target, its generic ranges, its limits, its drive and the slots its type
+// does not use.
+M3_NODISCARD static bool JointsValid(const m3Incoming* inc)
 {
     const uint8_t* alive = M3_IN(joints.jointPool.alive);
     const uint8_t* localA = M3_IN(joints.jointLocalA);
@@ -257,11 +358,15 @@ static bool JointsValid(const m3Incoming* inc)
             continue;
         }
         m3Vec3 thresholds = InV3(f.breaks, j);
+        const m3Vec3 ranges[4] = {InV3(linLower, j), InV3(linUpper, j), InV3(angLower, j),
+                                  InV3(angUpper, j)};
         if (!m3LocalV3(InV3(localA, j)) || !m3LocalV3(InV3(localB, j)) || thresholds.x < 0.0f ||
             thresholds.y < 0.0f || !TargetScalarFits(f.types[j], m3InF32(targets, j)) ||
             !GenericRangesFit(m3InU16(modes, j), 0, InV3(linLower, j), InV3(linUpper, j)) ||
             !GenericRangesFit(m3InU16(modes, j), 6, InV3(angLower, j), InV3(angUpper, j)) ||
-            !JointDriveValid(&f, j))
+            !JointLimitsFit(f.types[j], f.flags[j], InV3(f.limits, j)) || !JointDriveValid(&f, j) ||
+            !JointUnusedSlotsClear(&f, j, ranges) ||
+            !GenericSpringsFit(inc, j, f.types[j], m3InU16(modes, j)))
         {
             return false;
         }
@@ -274,7 +379,7 @@ static bool JointsValid(const m3Incoming* inc)
 // A live character's capsule and walker within the bounds its create and
 // stance changes keep: the cosine of a slope limit of at most 1.5 rad,
 // and a ground normal that is none or a contact's unit normal.
-static bool CharactersValid(const m3Incoming* inc)
+M3_NODISCARD static bool CharactersValid(const m3Incoming* inc)
 {
     const uint8_t* alive = M3_IN(characters.charPool.alive);
     const uint8_t* radius = M3_IN(characters.charRadius);
@@ -286,12 +391,12 @@ static bool CharactersValid(const m3Incoming* inc)
     for (int32_t c = 0; c < inc->world->characters.charPool.capacity; ++c)
     {
         m3Vec3 n = InV3(ground, c);
-        if (alive[c] != 0 &&
-            (!(m3InF32(radius, c) > 0.0f && m3LocalF(m3InF32(radius, c))) ||
-             !InRange(m3InF32(halfHeight, c), 0.0f, M3_LOCAL_LIMIT) ||
-             !InRange(m3InF32(mass, c), M3_MASS_FLOOR, M3_MASS_LIMIT) ||
-             !InRange(m3InF32(pushMax, c), 0.0f, M3_RATIO_LIMIT) ||
-             !InRange(m3InF32(cosSlope, c), 0.0f, 1.0f) || !(m3Dot3(n, n) <= 1.01f)))
+        if (alive[c] != 0 && (!(m3InF32(radius, c) > 0.0f && m3LocalF(m3InF32(radius, c))) ||
+                              !InRange(m3InF32(halfHeight, c), 0.0f, M3_LOCAL_LIMIT) ||
+                              !InRange(m3InF32(mass, c), M3_MIN_MASS, M3_MASS_LIMIT) ||
+                              !InRange(m3InF32(pushMax, c), 0.0f, M3_RATIO_LIMIT) ||
+                              !InRange(m3InF32(cosSlope, c), m3ComputeCosSin(1.5f).c, 1.0f) ||
+                              !(m3Dot3(n, n) <= 1.01f)))
         {
             return false;
         }
@@ -318,22 +423,26 @@ typedef struct VehicleFields
 // the last step, within its rest length, and the contact speed each
 // carries to the next step's differential: a point on the chassis against
 // one on a kinematic body, within twice the kinematic limit.
-static bool WheelsValid(const VehicleFields* f, int32_t v)
+M3_NODISCARD static bool WheelsValid(const VehicleFields* f, int32_t v)
 {
     for (int32_t w = 0; w < m3InI32(f->wheelCount, v); ++w)
     {
-        int32_t k = v * M3_VEHICLE_MAX_WHEELS + w;
+        int32_t k = v * M3_MAX_VEHICLE_WHEELS + w;
         m3WheelDef wheel;
         memset(&wheel, 0, sizeof(wheel));
         wheel.anchor = InV3(f->anchor, k);
         wheel.direction = InV3(f->dir, k);
         wheel.restLength = m3InF32(f->rest, k);
         wheel.travel = m3InF32(f->travel, k);
-        wheel.hertz = m3InF32(f->hertz, k);
-        wheel.zeta = m3InF32(f->zeta, k);
+        wheel.springHertz = m3InF32(f->hertz, k);
+        wheel.springDampingRatio = m3InF32(f->zeta, k);
         wheel.radius = m3InF32(f->radius, k);
         wheel.brakeShare = m3InF32(f->brakeShare, k);
-        if (!m3WheelDefValid(&wheel) ||
+        // Create stores the direction normalized, which leaves its squared
+        // length within a few ulps of 1, far inside this band.
+        float d2 = m3Dot3(wheel.direction, wheel.direction);
+        if (m3WheelDefCheck(&wheel) != m3_success ||
+            !(d2 > 1.0f - 1.0e-5f && d2 < 1.0f + 1.0e-5f) ||
             !InRange(m3InF32(f->compression, k), 0.0f, wheel.restLength) ||
             !m3WithinF(m3InF32(f->lon, k), 2.0f * M3_KINEMATIC_SPEED_LIMIT))
         {
@@ -344,7 +453,7 @@ static bool WheelsValid(const VehicleFields* f, int32_t v)
 }
 
 // Vehicle v's drivetrain, when it has one, as its setter took it.
-static bool DrivetrainValid(const m3Incoming* inc, int32_t v)
+M3_NODISCARD static bool DrivetrainValid(const m3Incoming* inc, int32_t v)
 {
     if (M3_IN(vehicles.vehDtActive)[v] == 0)
     {
@@ -353,30 +462,31 @@ static bool DrivetrainValid(const m3Incoming* inc, int32_t v)
     m3DrivetrainDef def;
     memset(&def, 0, sizeof(def));
     def.curveCount = m3InI32(M3_IN(vehicles.vehDtCurveCount), v);
-    for (int32_t c = 0; c < M3_DRIVETRAIN_MAX_CURVE; ++c)
+    for (int32_t c = 0; c < M3_MAX_DRIVETRAIN_CURVE_POINTS; ++c)
     {
-        def.curveRpm[c] = m3InF32(M3_IN(vehicles.vehDtCurveRpm), v * M3_DRIVETRAIN_MAX_CURVE + c);
+        def.curveRpm[c] =
+            m3InF32(M3_IN(vehicles.vehDtCurveRpm), v * M3_MAX_DRIVETRAIN_CURVE_POINTS + c);
         def.curveTorque[c] =
-            m3InF32(M3_IN(vehicles.vehDtCurveTorque), v * M3_DRIVETRAIN_MAX_CURVE + c);
+            m3InF32(M3_IN(vehicles.vehDtCurveTorque), v * M3_MAX_DRIVETRAIN_CURVE_POINTS + c);
     }
     def.gearCount = m3InI32(M3_IN(vehicles.vehDtGearCount), v);
-    for (int32_t g = 0; g < M3_DRIVETRAIN_MAX_GEARS; ++g)
+    for (int32_t g = 0; g < M3_MAX_DRIVETRAIN_GEARS; ++g)
     {
-        def.gearRatio[g] = m3InF32(M3_IN(vehicles.vehDtGearRatio), v * M3_DRIVETRAIN_MAX_GEARS + g);
+        def.gearRatio[g] = m3InF32(M3_IN(vehicles.vehDtGearRatio), v * M3_MAX_DRIVETRAIN_GEARS + g);
     }
     def.reverseRatio = m3InF32(M3_IN(vehicles.vehDtReverse), v);
     def.finalDrive = m3InF32(M3_IN(vehicles.vehDtFinal), v);
     def.shiftUpRpm = m3InF32(M3_IN(vehicles.vehDtShiftUp), v);
     def.shiftDownRpm = m3InF32(M3_IN(vehicles.vehDtShiftDown), v);
     def.clutchSteps = m3InI32(M3_IN(vehicles.vehDtClutchSteps), v);
-    def.diffMode = m3InI32(M3_IN(vehicles.vehDtDiffMode), v);
-    def.diffCouple = m3InF32(M3_IN(vehicles.vehDtDiffCouple), v);
+    def.differentialMode = m3InI32(M3_IN(vehicles.vehDtDiffMode), v);
+    def.differentialCoupling = m3InF32(M3_IN(vehicles.vehDtDiffCouple), v);
     return m3DrivetrainDefValid(&def);
 }
 
 // A live vehicle's forces and grips as its create took them, its commands
 // as their setters clamp them, its wheels and its drivetrain.
-static bool VehiclesValid(const m3Incoming* inc)
+M3_NODISCARD static bool VehiclesValid(const m3Incoming* inc)
 {
     const uint8_t* alive = M3_IN(vehicles.vehPool.alive);
     VehicleFields f = {M3_IN(vehicles.vehWheelCount),      M3_IN(vehicles.vehWheelAnchor),
@@ -412,7 +522,7 @@ static bool VehiclesValid(const m3Incoming* inc)
 // Soft body s's rest values as its create took them: each edge's length
 // and each tet's volume within what its points allow, and the lattice's
 // closed volume.
-static bool SoftRestValid(const m3Incoming* inc, int32_t s)
+M3_NODISCARD static bool SoftRestValid(const m3Incoming* inc, int32_t s)
 {
     const uint8_t* edgeRest = M3_IN(softBodies.softEdgeRest);
     const uint8_t* tetRest = M3_IN(softBodies.softTetRestV6);
@@ -422,14 +532,14 @@ static bool SoftRestValid(const m3Incoming* inc, int32_t s)
     }
     for (int32_t e = 0; e < m3InI32(M3_IN(softBodies.softEdgeCount), s); ++e)
     {
-        if (!InRange(m3InF32(edgeRest, s * M3_SOFTBODY_MAX_EDGES + e), 0.0f, M3_SOFT_EDGE_LIMIT))
+        if (!InRange(m3InF32(edgeRest, s * M3_MAX_SOFTBODY_EDGES + e), 0.0f, M3_SOFT_EDGE_LIMIT))
         {
             return false;
         }
     }
     for (int32_t t = 0; t < m3InI32(M3_IN(softBodies.softTetCount), s); ++t)
     {
-        if (!m3WithinF(m3InF32(tetRest, s * M3_SOFTBODY_MAX_TETS + t), M3_SOFT_TET_LIMIT))
+        if (!m3WithinF(m3InF32(tetRest, s * M3_MAX_SOFTBODY_TETS + t), M3_SOFT_TET_LIMIT))
         {
             return false;
         }
@@ -443,7 +553,7 @@ static bool SoftRestValid(const m3Incoming* inc, int32_t s)
 // inverse mass that of a mass within the floor and ceiling, or zero when
 // pinned, and a pending kick within the speed limit the step held it to;
 // its rest values; its anchors in their bodies' frames.
-static bool SoftBodiesValid(const m3Incoming* inc)
+M3_NODISCARD static bool SoftBodiesValid(const m3Incoming* inc)
 {
     const uint8_t* alive = M3_IN(softBodies.softPool.alive);
     const uint8_t* counts = M3_IN(softBodies.softParticleCount);
@@ -466,18 +576,18 @@ static bool SoftBodiesValid(const m3Incoming* inc)
             m3InF32(M3_IN(softBodies.softCompliance), s) < 0.0f ||
             m3InF32(M3_IN(softBodies.softBendCompliance), s) < 0.0f ||
             m3InF32(M3_IN(softBodies.softMaxDeviation), s) < 0.0f ||
-            m3InF32(M3_IN(softBodies.softPressure), s) > M3_SOFTBODY_MAX_PRESSURE ||
+            m3InF32(M3_IN(softBodies.softPressure), s) > M3_SOFTBODY_PRESSURE_LIMIT ||
             !SoftRestValid(inc, s))
         {
             return false;
         }
         for (int32_t i = 0; i < m3InI32(counts, s); ++i)
         {
-            int32_t k = s * M3_SOFTBODY_MAX_PARTICLES + i;
+            int32_t k = s * M3_MAX_SOFTBODY_PARTICLES + i;
             float w = m3InF32(invMass, k);
             if (!m3BoundedPos3(InPos(positions, k)) || !m3BoundedPos3(InPos(previous, k)) ||
                 !m3BoundedPos3(InPos(binds, k)) ||
-                (w != 0.0f && !InRange(w, 1.0f / M3_MASS_LIMIT, 1.0f / M3_MASS_FLOOR)) ||
+                (w != 0.0f && !InRange(w, 1.0f / M3_MASS_LIMIT, 1.0f / M3_MIN_MASS)) ||
                 !m3WithinV3(InV3(kicks, k), M3_SPEED_LIMIT))
             {
                 return false;
@@ -485,7 +595,7 @@ static bool SoftBodiesValid(const m3Incoming* inc)
         }
         for (int32_t a = 0; a < m3InI32(anchorCount, s); ++a)
         {
-            if (!m3LocalV3(InV3(anchorLocal, s * M3_SOFTBODY_MAX_ANCHORS + a)))
+            if (!m3LocalV3(InV3(anchorLocal, s * M3_MAX_SOFTBODY_ANCHORS + a)))
             {
                 return false;
             }
@@ -495,7 +605,7 @@ static bool SoftBodiesValid(const m3Incoming* inc)
 }
 
 // A live water volume as its create took it.
-static bool WaterValid(const m3Incoming* inc)
+M3_NODISCARD static bool WaterValid(const m3Incoming* inc)
 {
     const uint8_t* alive = M3_IN(water.waterPool.alive);
     for (int32_t v = 0; v < inc->world->water.waterPool.capacity; ++v)

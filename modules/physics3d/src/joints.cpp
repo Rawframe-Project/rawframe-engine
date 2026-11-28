@@ -70,10 +70,11 @@ bool same(const Joint3D& left, const Joint3D& right) noexcept {
            });
 }
 
-/// The Maul3D joint a Joint3D is, between two bodies; none for values out
-/// of range. Maul3D refuses the rest (a limit's order, the angular contract,
-/// a motor on a locked axis, a ratio out of range) when the joint is made.
-std::optional<m3JointDef> jointDef(const Joint3D& joint, m3BodyId a, m3BodyId b) noexcept {
+/// Makes the Maul3D joint a Joint3D is, of its kind, between two bodies;
+/// none for values out of range and for what Maul3D refuses (a limit's
+/// order, the angular contract, a motor on a locked axis, a ratio or a
+/// spring out of range).
+std::optional<m3JointId> makeJoint(m3World* physics, const Joint3D& joint, m3BodyId a, m3BodyId b) noexcept {
     const auto kAxisA = jointAxis(joint.axisAX, joint.axisAY, joint.axisAZ);
     const auto kAxisB = jointAxis(joint.axisBX, joint.axisBY, joint.axisBZ);
     const std::array<std::uint8_t, 6> kModes = {
@@ -85,87 +86,118 @@ std::optional<m3JointDef> jointDef(const Joint3D& joint, m3BodyId a, m3BodyId b)
         })) {
         return std::nullopt;
     }
-    m3JointDef definition = m3DefaultJointDef();
-    definition.bodyIdA = a;
-    definition.bodyIdB = b;
-    definition.localAnchorA = m3Vec3{joint.anchorAX, joint.anchorAY, joint.anchorAZ};
-    definition.localAnchorB = m3Vec3{joint.anchorBX, joint.anchorBY, joint.anchorBZ};
-    definition.localAxisA = *kAxisA;
-    definition.localAxisB = *kAxisB;
-    definition.collideConnected = joint.collideConnected;
+    const m3Vec3 kAnchorA{joint.anchorAX, joint.anchorAY, joint.anchorAZ};
+    const m3Vec3 kAnchorB{joint.anchorBX, joint.anchorBY, joint.anchorBZ};
+    const bool kSprung = joint.springHertz > 0;
+    m3JointId made{};
+    m3Result outcome = m3_errorInvalid;
     switch (static_cast<physics::JointKind>(joint.kind)) {
-    case physics::JointKind::Generic:
-        break;
-    case physics::JointKind::Distance:
-        // The range always; the spring rides on the motor fields, and its
-        // rest length on the cone angle, as Maul3D documents.
-        definition.type = m3_distanceJoint;
-        definition.enableLimit = true;
-        definition.lowerLimit = joint.minLength;
-        definition.upperLimit = joint.maxLength;
-        definition.enableMotor = joint.springHertz > 0;
-        definition.motorSpeed = joint.springHertz;
-        definition.maxMotorEffort = joint.springDampingRatio;
-        definition.coneAngle = joint.springLength;
-        return definition;
-    case physics::JointKind::Wheel:
-        // The suspension's spring is set once the joint is made (spring).
-        definition.type = m3_wheelJoint;
-        definition.enableLimit = joint.minLength < joint.maxLength;
-        definition.lowerLimit = joint.minLength;
-        definition.upperLimit = joint.maxLength;
+    case physics::JointKind::Generic: {
+        m3GenericJointDef definition = m3DefaultGenericJointDef();
+        definition.bodyIdA = a;
+        definition.bodyIdB = b;
+        definition.localAnchorA = kAnchorA;
+        definition.localAnchorB = kAnchorB;
+        definition.localAxisA = *kAxisA;
+        definition.localAxisB = *kAxisB;
+        // The modes are Maul3D's own numbers: locked, free, limited.
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            definition.linearModes[axis] = kModes[axis];
+            definition.angularModes[axis] = kModes[3 + axis];
+        }
+        definition.linearLower[0] = joint.linearLowerX;
+        definition.linearLower[1] = joint.linearLowerY;
+        definition.linearLower[2] = joint.linearLowerZ;
+        definition.linearUpper[0] = joint.linearUpperX;
+        definition.linearUpper[1] = joint.linearUpperY;
+        definition.linearUpper[2] = joint.linearUpperZ;
+        definition.angularLower[0] = joint.angularLowerX;
+        definition.angularLower[1] = joint.angularLowerY;
+        definition.angularLower[2] = joint.angularLowerZ;
+        definition.angularUpper[0] = joint.angularUpperX;
+        definition.angularUpper[1] = joint.angularUpperY;
+        definition.angularUpper[2] = joint.angularUpperZ;
+        definition.motorAxis =
+            joint.motor == 0 ? std::uint8_t{M3_GENERIC_NO_MOTOR} : static_cast<std::uint8_t>(joint.motor - 1);
         definition.enableMotor = joint.motor != 0;
         definition.motorSpeed = joint.motorSpeed;
         definition.maxMotorEffort = joint.motorEffort;
-        return definition;
-    case physics::JointKind::Pulley:
-        definition.type = m3_pulleyJoint;
-        definition.ratio = joint.ratio;
+        definition.enableConnectedCollision = joint.collideConnected;
+        outcome = m3CreateGenericJoint(physics, &definition, &made);
+        break;
+    }
+    case physics::JointKind::Distance: {
+        // The range always, and a spring toward its length inside it.
+        m3DistanceJointDef definition = m3DefaultDistanceJointDef();
+        definition.bodyIdA = a;
+        definition.bodyIdB = b;
+        definition.localAnchorA = kAnchorA;
+        definition.localAnchorB = kAnchorB;
+        definition.minLength = joint.minLength;
+        definition.maxLength = joint.maxLength;
+        definition.length = kSprung ? joint.springLength : joint.maxLength;
+        definition.enableSpring = kSprung;
+        definition.springHertz = joint.springHertz;
+        definition.springDampingRatio = joint.springDampingRatio;
+        definition.enableConnectedCollision = joint.collideConnected;
+        outcome = m3CreateDistanceJoint(physics, &definition, &made);
+        break;
+    }
+    case physics::JointKind::Wheel: {
+        // The suspension along axis A on a spring back toward where it was
+        // made, as Maul2D's wheel rests; the spin about axis B, driven by
+        // the motor.
+        m3WheelJointDef definition = m3DefaultWheelJointDef();
+        definition.bodyIdA = a;
+        definition.bodyIdB = b;
+        definition.localAnchorA = kAnchorA;
+        definition.localAnchorB = kAnchorB;
+        definition.localAxisA = *kAxisA;
+        definition.localSpinAxisB = *kAxisB;
+        definition.enableSpring = kSprung;
+        definition.springHertz = joint.springHertz;
+        definition.springDampingRatio = joint.springDampingRatio;
+        definition.enableLimit = joint.minLength < joint.maxLength;
+        definition.lowerTranslation = joint.minLength;
+        definition.upperTranslation = joint.maxLength;
+        definition.enableMotor = joint.motor != 0;
+        definition.motorSpeed = joint.motorSpeed;
+        definition.maxMotorEffort = joint.motorEffort;
+        definition.enableConnectedCollision = joint.collideConnected;
+        outcome = m3CreateWheelJoint(physics, &definition, &made);
+        break;
+    }
+    case physics::JointKind::Pulley: {
+        m3PulleyJointDef definition = m3DefaultPulleyJointDef();
+        definition.bodyIdA = a;
+        definition.bodyIdB = b;
+        definition.localAnchorA = kAnchorA;
+        definition.localAnchorB = kAnchorB;
         definition.groundAnchorA = m3Pos3{joint.groundAX, joint.groundAY, joint.groundAZ};
         definition.groundAnchorB = m3Pos3{joint.groundBX, joint.groundBY, joint.groundBZ};
-        return definition;
-    case physics::JointKind::Gear:
-        definition.type = m3_gearJoint;
         definition.ratio = joint.ratio;
-        return definition;
+        definition.enableConnectedCollision = joint.collideConnected;
+        outcome = m3CreatePulleyJoint(physics, &definition, &made);
+        break;
+    }
+    case physics::JointKind::Gear: {
+        m3GearJointDef definition = m3DefaultGearJointDef();
+        definition.bodyIdA = a;
+        definition.bodyIdB = b;
+        definition.localAxisA = *kAxisA;
+        definition.localAxisB = *kAxisB;
+        definition.ratio = joint.ratio;
+        definition.enableConnectedCollision = joint.collideConnected;
+        outcome = m3CreateGearJoint(physics, &definition, &made);
+        break;
+    }
     default:
         return std::nullopt;
     }
-    definition.type = m3_genericJoint;
-    // The modes are Maul3D's own numbers: locked, free, limited.
-    for (std::size_t axis = 0; axis < 3; ++axis) {
-        definition.genericLinear[axis] = kModes[axis];
-        definition.genericAngular[axis] = kModes[3 + axis];
+    if (outcome != m3_success) {
+        return std::nullopt;
     }
-    definition.genericLinearLower[0] = joint.linearLowerX;
-    definition.genericLinearLower[1] = joint.linearLowerY;
-    definition.genericLinearLower[2] = joint.linearLowerZ;
-    definition.genericLinearUpper[0] = joint.linearUpperX;
-    definition.genericLinearUpper[1] = joint.linearUpperY;
-    definition.genericLinearUpper[2] = joint.linearUpperZ;
-    definition.genericAngularLower[0] = joint.angularLowerX;
-    definition.genericAngularLower[1] = joint.angularLowerY;
-    definition.genericAngularLower[2] = joint.angularLowerZ;
-    definition.genericAngularUpper[0] = joint.angularUpperX;
-    definition.genericAngularUpper[1] = joint.angularUpperY;
-    definition.genericAngularUpper[2] = joint.angularUpperZ;
-    definition.genericMotorAxis = joint.motor == 0 ? std::uint8_t{255} : static_cast<std::uint8_t>(joint.motor - 1);
-    definition.motorSpeed = joint.motorSpeed;
-    definition.maxMotorEffort = joint.motorEffort;
-    return definition;
-}
-
-bool spring(m3World* physics, m3JointId made, const Joint3D& joint) noexcept {
-    if (static_cast<physics::JointKind>(joint.kind) != physics::JointKind::Wheel || !(joint.springHertz > 0)) {
-        return true;
-    }
-    if (!(joint.springHertz <= 1e5F) || !(joint.springDampingRatio >= 0) || !(joint.springDampingRatio <= 1e4F)) {
-        return false;
-    }
-    // Toward where it was made, as Maul2D's wheel rests.
-    m3Joint_SetSpring(physics, made, true, joint.springHertz, joint.springDampingRatio);
-    m3Joint_SetTargetTranslation(physics, made, 0);
-    return true;
+    return made;
 }
 
 } // namespace rawframe::physics3d

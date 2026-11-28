@@ -14,7 +14,7 @@
 m3Result m3Refuse(const m3World* world, m3Result reason)
 {
     if (world == NULL || reason == m3_errorCapacity || reason == m3_errorUnsupported ||
-        reason == m3_errorVersion)
+        reason == m3_errorVersion || reason == m3_errorFormat)
     {
         return reason; // not the caller's bug against this world
     }
@@ -65,8 +65,9 @@ bool m3WorldBusy(const m3World* world)
         return false;
     }
 #if defined(_MSC_VER)
-    return _InterlockedCompareExchange64((volatile long long*)&world->busyCount, 0, 0) != 0;
+    return world->heap.hostCalls != 0 ||
+           _InterlockedCompareExchange64((volatile long long*)&world->busyCount, 0, 0) != 0;
 #else
-    return __atomic_load_n(&world->busyCount, __ATOMIC_ACQUIRE) != 0;
+    return world->heap.hostCalls != 0 || __atomic_load_n(&world->busyCount, __ATOMIC_ACQUIRE) != 0;
 #endif
 }
