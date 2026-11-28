@@ -262,8 +262,11 @@ struct Mesh3D {
 /// false. All this is the generic kind; `kind` (physics::JointKind) makes it
 /// a distance joint (a rope, a rod, a spring), a wheel, a pulley, or a gear
 /// instead, each between the same anchors and axes (a wheel's suspension
-/// along `axisA`, its axle along `axisB`; a gear's spins about them). The
-/// generic kind has no spring yet.
+/// along `axisA`, its axle along `axisB`; a gear's spins about them). With
+/// `springHertz`, the generic kind springs each linear axis not locked
+/// toward `springLength` along it, and one angular axis (the limited one, a
+/// hinge's free one, or a ball's twist about the axis) back to the joint
+/// frames meeting.
 struct Joint3D {
     static constexpr schema::ComponentTypeId kComponentTypeId =
         schema::ComponentTypeId::fromText("963bf147-4afe-4047-9b33-bdf528bf026a");

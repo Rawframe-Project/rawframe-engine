@@ -7,6 +7,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 
 namespace rawframe::physics3d {
 
@@ -23,6 +24,47 @@ namespace {
         return m3Vec3{0, 0, 1};
     }
     return m3Vec3{static_cast<float>(x / kLength), static_cast<float>(y / kLength), static_cast<float>(z / kLength)};
+}
+
+/// The joint's one spring on each axis Maul3D lets carry one: every
+/// linear axis not locked, pulled to `springLength` along it, and one
+/// angular axis, pulled back to the joint frames meeting. That one is the
+/// limited angular axis if there is one, else the one free axis of a
+/// hinge, else, all three free, the twist about the joint's axis.
+void spring(m3GenericJointDef& definition, const std::array<std::uint8_t, 6>& modes, const Joint3D& joint) noexcept {
+    constexpr auto kLocked = static_cast<std::uint8_t>(physics::JointAxis::Locked);
+    constexpr auto kLimited = static_cast<std::uint8_t>(physics::JointAxis::Limited);
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        if (modes[axis] != kLocked) {
+            definition.enableLinearSpring[axis] = true;
+            definition.linearSpringHertz[axis] = joint.springHertz;
+            definition.linearSpringDampingRatio[axis] = joint.springDampingRatio;
+            definition.linearTarget[axis] = joint.springLength;
+        }
+    }
+    std::size_t free = 0;
+    std::optional<std::size_t> sprung;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        if (modes[3 + axis] == kLimited) {
+            sprung = axis;
+        }
+        free += modes[3 + axis] != kLocked ? 1 : 0;
+    }
+    if (!sprung.has_value() && free == 1) {
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            if (modes[3 + axis] != kLocked) {
+                sprung = axis;
+            }
+        }
+    }
+    if (!sprung.has_value() && free == 3) {
+        sprung = 2;
+    }
+    if (sprung.has_value()) {
+        definition.enableAngularSpring[*sprung] = true;
+        definition.angularSpringHertz[*sprung] = joint.springHertz;
+        definition.angularSpringDampingRatio[*sprung] = joint.springDampingRatio;
+    }
 }
 
 } // namespace
@@ -123,6 +165,9 @@ std::optional<m3JointId> makeJoint(m3World* physics, const Joint3D& joint, m3Bod
         definition.motorSpeed = joint.motorSpeed;
         definition.maxMotorEffort = joint.motorEffort;
         definition.enableConnectedCollision = joint.collideConnected;
+        if (kSprung) {
+            spring(definition, kModes, joint);
+        }
         outcome = m3CreateGenericJoint(physics, &definition, &made);
         break;
     }
