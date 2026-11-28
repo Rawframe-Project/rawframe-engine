@@ -39,6 +39,8 @@ enum class ChunkKind : std::uint16_t {
     /// One of the World's message queues each, in name order, when it has
     /// any.
     Queue = 7,
+    /// The World's lifecycle, whole, when it has readers.
+    Lifecycle = 8,
 };
 
 using Subject = std::array<std::byte, 16>;
