@@ -80,9 +80,8 @@ void m3VoxelFractureSweep(m3World* world, int32_t shape)
 
         // An unanchored island: remove it from the grid (part of the
         // edit's state transition) and emit the event.
-        m3real cell = chunk->cellSize;
+        float cell = chunk->cellSize;
         m3Vec3 com = {0.0f, 0.0f, 0.0f};
-        m3Vec3 comEq = {0.0f, 0.0f, 0.0f}; // unweighted twin (see below)
         int64_t fillSum = 0;
         uint8_t lo[3] = {255, 255, 255};
         uint8_t hi[3] = {0, 0, 0};
@@ -92,15 +91,14 @@ void m3VoxelFractureSweep(m3World* world, int32_t shape)
             int32_t x = v % M3_VOXEL_DIM;
             int32_t y = (v / M3_VOXEL_DIM) % M3_VOXEL_DIM;
             int32_t z = v / (M3_VOXEL_DIM * M3_VOXEL_DIM);
-            m3real w = (m3real)chunk->fill[v]; // fill-weighted
+            float w = (float)chunk->fill[v]; // fill-weighted
             fillSum += (int64_t)chunk->fill[v];
             chunk->occupancy[v >> 3] &= (uint8_t)~(1u << (v & 7));
             chunk->payload[v] = 0;
             chunk->fill[v] = 0;
-            m3Vec3 center = {((m3real)x + 0.5f) * cell, ((m3real)y + 0.5f) * cell,
-                             ((m3real)z + 0.5f) * cell};
+            m3Vec3 center = {((float)x + 0.5f) * cell, ((float)y + 0.5f) * cell,
+                             ((float)z + 0.5f) * cell};
             com = m3Add3(com, m3MulSV3(w, center));
-            comEq = m3Add3(comEq, center);
             lo[0] = x < lo[0] ? (uint8_t)x : lo[0];
             lo[1] = y < lo[1] ? (uint8_t)y : lo[1];
             lo[2] = z < lo[2] ? (uint8_t)z : lo[2];
@@ -110,20 +108,10 @@ void m3VoxelFractureSweep(m3World* world, int32_t shape)
         }
         chunk->filledCount -= count;
         removedAny = true;
-        if (fillSum > 0)
-        {
-            com = m3MulSV3(1.0f / (m3real)fillSum, com);
-        }
-        else
-        {
-            // A legitimate stream never gets here (occupied implies
-            // fill >= 1), but a mutated snapshot can set occupancy
-            // bits over zeroed fill bytes, and 1/0 would mint a NaN
-            // center that infects the whole simulation. The equal
-            // weight center is the fallback (count >= 1 in
-            // this branch by construction).
-            com = m3MulSV3(1.0f / (m3real)count, comEq);
-        }
+        // Every occupied cell has a fill of 1 or more: restore and replay
+        // refuse a chunk whose cells disagree (m3VoxelCellsAgree).
+        M3_ASSERT(fillSum > 0);
+        com = m3MulSV3(1.0f / (float)fillSum, com);
 
         if (world->events.fragmentEventCount >= M3_FRAGMENT_EVENT_CAP)
         {
@@ -151,17 +139,17 @@ void m3VoxelFractureSweep(m3World* world, int32_t shape)
                                   // still describe the island, loudly
             ev->recipeCount = 0;
         }
-        ev->comChunk = com;
+        ev->localCenter = com;
         int32_t body = world->shapes.shapeBody[shape];
         const m3Transform* xf = &world->bodies.transforms[body];
         m3Vec3 r = m3RotateVec3(xf->q, com);
-        ev->comWorld =
+        ev->worldCenter =
             (m3Pos3){xf->p.x + (double)r.x, xf->p.y + (double)r.y, xf->p.z + (double)r.z};
-        ev->mass = ((m3real)fillSum / 255.0f) * cell * cell * cell;
+        ev->mass = ((float)fillSum / 255.0f) * cell * cell * cell;
         for (int32_t k = 0; k < 3; ++k)
         {
-            ev->boundsLo[k] = lo[k];
-            ev->boundsHi[k] = hi[k];
+            ev->lowerBound[k] = lo[k];
+            ev->upperBound[k] = hi[k];
         }
         world->events.fragmentEventCount += 1;
     }
@@ -181,10 +169,10 @@ void m3VoxelFractureSweep(m3World* world, int32_t shape)
 // inside solid. The out parameters name the exit: a chunk-frame
 // axis normal and the exit plane coordinate along it.
 bool m3VoxelEscape(const m3World* world, int32_t slot, m3Vec3 localPoint, m3Vec3* outNormal,
-                   m3real* outPlane)
+                   float* outPlane)
 {
     const m3VoxelChunkData* chunk = &world->voxels.voxelData[slot];
-    m3real cell = chunk->cellSize;
+    float cell = chunk->cellSize;
     int32_t sx = m3CellFromF(localPoint.x / cell, 2.0e9f);
     int32_t sy = m3CellFromF(localPoint.y / cell, 2.0e9f);
     int32_t sz = m3CellFromF(localPoint.z / cell, 2.0e9f);
@@ -240,7 +228,7 @@ bool m3VoxelEscape(const m3World* world, int32_t slot, m3Vec3 localPoint, m3Vec3
             if (exit)
             {
                 int32_t axis = n / 2;
-                m3real sign = (n & 1) != 0 ? 1.0f : -1.0f;
+                float sign = (n & 1) != 0 ? 1.0f : -1.0f;
                 *outNormal = (m3Vec3){0.0f, 0.0f, 0.0f};
                 int32_t faceCell = (n & 1) != 0 ? (axis == 0 ? x + 1 : (axis == 1 ? y + 1 : z + 1))
                                                 : (axis == 0 ? x : (axis == 1 ? y : z));
@@ -256,7 +244,7 @@ bool m3VoxelEscape(const m3World* world, int32_t slot, m3Vec3 localPoint, m3Vec3
                 {
                     outNormal->z = sign;
                 }
-                *outPlane = (m3real)faceCell * cell;
+                *outPlane = (float)faceCell * cell;
                 return true;
             }
             if (nx < 0 || nx >= M3_VOXEL_DIM || ny < 0 || ny >= M3_VOXEL_DIM || nz < 0 ||

@@ -32,6 +32,10 @@ bool m3ReplayCreateShape(m3World* world, const m3ReplayRecord* r)
     {
         return false;
     }
+    if (record.type == (uint8_t)m3_capsuleShape && !m3CapsuleHasLength(&record.geom))
+    {
+        return false; // a capsule create refuses one whose points meet
+    }
     m3NormalizeShapeDefBools(&record.def);
     int32_t index = m3CreateShapeInternal(world, bodyIndex, record.type, &record.geom, &record.def,
                                           &(m3ShapeContent){NULL, NULL, NULL, NULL});
@@ -53,8 +57,8 @@ bool m3ReplayCreateMeshShape(m3World* world, const m3ReplayRecord* r)
         return false;
     }
     memcpy(&record, payload, sizeof(record));
-    if (record.vertexCount < 3 || record.vertexCount > M3_MESH_MAX_VERTS ||
-        record.triangleCount < 1 || record.triangleCount > M3_MESH_MAX_TRIS)
+    if (record.vertexCount < M3_MESH_MIN_VERTICES || record.vertexCount > M3_MAX_MESH_VERTICES ||
+        record.triangleCount < 1 || record.triangleCount > M3_MAX_MESH_TRIANGLES)
     {
         return false;
     }
@@ -112,7 +116,7 @@ bool m3ReplayCreateHullShape(m3World* world, const m3ReplayRecord* r)
     }
     memcpy(&record, payload, sizeof(record));
     int32_t bodyIndex = m3BodySlot(world, record.body);
-    if (bodyIndex < 0 || !m3HullCloudValid(record.points, record.count))
+    if (bodyIndex < 0 || m3HullCloudCheck(record.points, record.count) != m3_success)
     {
         return false;
     }
@@ -174,7 +178,7 @@ bool m3ReplayCreateVoxelChunkShape(m3World* world, const m3ReplayRecord* r)
     memset(&geom, 0, sizeof(geom));
     geom.s = record.cellSize;
     m3NormalizeShapeDefBools(&record.def);
-    int32_t index = m3CreateShapeInternal(world, bodyIndex, (uint8_t)m3_voxelShape, &geom,
+    int32_t index = m3CreateShapeInternal(world, bodyIndex, (uint8_t)m3_voxelChunkShape, &geom,
                                           &record.def, &(m3ShapeContent){NULL, NULL, chunk, NULL});
     m3Free(&world->heap, chunk);
     if (index < 0 || (uint32_t)index + 1u != record.expected.index1 ||
@@ -196,7 +200,7 @@ bool m3ReplayVoxelSet(m3World* world, const m3ReplayRecord* r)
     }
     memcpy(&record, payload, sizeof(record));
     int32_t shape = m3ShapeSlot(world, record.id);
-    if (shape < 0 || world->shapes.shapeType[shape] != (uint8_t)m3_voxelShape ||
+    if (shape < 0 || world->shapes.shapeType[shape] != (uint8_t)m3_voxelChunkShape ||
         !m3VoxelCoordsValid(record.x, record.y, record.z))
     {
         return false;
@@ -216,7 +220,7 @@ bool m3ReplayVoxelClear(m3World* world, const m3ReplayRecord* r)
     }
     memcpy(&record, payload, sizeof(record));
     int32_t shape = m3ShapeSlot(world, record.id);
-    if (shape < 0 || world->shapes.shapeType[shape] != (uint8_t)m3_voxelShape ||
+    if (shape < 0 || world->shapes.shapeType[shape] != (uint8_t)m3_voxelChunkShape ||
         !m3VoxelCoordsValid(record.x, record.y, record.z))
     {
         return false;
@@ -235,13 +239,14 @@ bool m3ReplayVoxelSetFill(m3World* world, const m3ReplayRecord* r)
     }
     memcpy(&record, payload, sizeof(record));
     int32_t shape = m3ShapeSlot(world, record.id);
-    if (shape < 0 || world->shapes.shapeType[shape] != (uint8_t)m3_voxelShape ||
+    if (shape < 0 || world->shapes.shapeType[shape] != (uint8_t)m3_voxelChunkShape ||
         !m3VoxelCoordsValid(record.x, record.y, record.z) || record.fill == 0)
     {
         return false;
     }
-    m3VoxelSetFillInternal(world, shape, record.x, record.y, record.z, record.fill);
-    return true;
+    // An empty cell takes no fill: its public call refuses one and records
+    // nothing.
+    return m3VoxelSetFillInternal(world, shape, record.x, record.y, record.z, record.fill);
 }
 
 bool m3ReplayVoxelClearBox(m3World* world, const m3ReplayRecord* r)
@@ -255,7 +260,7 @@ bool m3ReplayVoxelClearBox(m3World* world, const m3ReplayRecord* r)
     }
     memcpy(&record, payload, sizeof(record));
     int32_t shape = m3ShapeSlot(world, record.id);
-    if (shape < 0 || world->shapes.shapeType[shape] != (uint8_t)m3_voxelShape)
+    if (shape < 0 || world->shapes.shapeType[shape] != (uint8_t)m3_voxelChunkShape)
     {
         return false;
     }
@@ -307,7 +312,7 @@ bool m3ReplayShapeScalar(m3World* world, const m3ReplayRecord* r)
     }
     memcpy(&record, payload, sizeof(record));
     int32_t slot = m3ShapeSlot(world, record.id);
-    if (slot < 0 || !m3ShapeScalarValid(op, record.value))
+    if (slot < 0 || m3ShapeScalarCheck(op, record.value) != m3_success)
     {
         return false; // hostile bytes fail loudly
     }
@@ -360,7 +365,7 @@ bool m3ReplayCreateHeightFieldGrid(m3World* world, const m3ReplayRecord* r)
     m3NormalizeShapeDefBools(&head.def);
     int32_t bodyIndex = m3BodySlot(world, head.body);
     if (bodyIndex < 0 || world->bodies.types[bodyIndex] != (uint8_t)m3_staticBody || head.nx < 2 ||
-        head.nx > M3_HEIGHTFIELD_MAX_DIM || head.nz < 2 || head.nz > M3_HEIGHTFIELD_MAX_DIM ||
+        head.nx > M3_MAX_HEIGHTFIELD_SIZE || head.nz < 2 || head.nz > M3_MAX_HEIGHTFIELD_SIZE ||
         bytes != (int32_t)sizeof(head) + head.nx * head.nz * (int32_t)sizeof(float))
     {
         return false; // hostile grid bytes fail loudly
@@ -370,8 +375,8 @@ bool m3ReplayCreateHeightFieldGrid(m3World* world, const m3ReplayRecord* r)
     const uint8_t* sampleBytes = (const uint8_t*)payload + sizeof(head);
     float mn;
     float mx;
-    if (!m3HeightFieldSamplesValid(head.nx, head.nz, head.cellSize, sampleBytes, &mn, &mx) ||
-        !m3SnapshotTakesHeightField(world, head.nx, head.nz))
+    if (m3HeightFieldSamplesCheck(head.nx, head.nz, head.cellSize, sampleBytes, &mn, &mx) !=
+        m3_success)
     {
         return false;
     }
@@ -472,7 +477,7 @@ bool m3ReplaySetSurfaceVelocity(m3World* world, const m3ReplayRecord* r)
     }
     memcpy(&record, payload, sizeof(record));
     int32_t slot = m3ShapeSlot(world, record.id);
-    if (slot < 0 || !m3SurfaceVelocityValid(record.v))
+    if (slot < 0 || m3SurfaceVelocityCheck(record.v) != m3_success)
     {
         return false; // hostile bytes fail loudly
     }
@@ -489,7 +494,8 @@ bool m3ReplaySetFilter(m3World* world, const m3ReplayRecord* r)
     }
     memcpy(&record, r->payload, sizeof(record));
     int32_t slot = m3ShapeSlot(world, record.id);
-    if (slot < 0)
+    if (slot < 0 || !m3ShapeFilterKeepsLevers(world, slot, record.categoryBits, record.maskBits,
+                                              record.groupIndex))
     {
         return false; // hostile bytes fail loudly
     }

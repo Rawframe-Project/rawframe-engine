@@ -10,6 +10,7 @@ add_library(rawframe_maul3d_vendor STATIC
     src/body.c
     src/body_motion.c
     src/body_read.c
+    src/body_sleep.c
     src/body_state.c
     src/broad_phase.c
     src/character.c
@@ -21,17 +22,19 @@ add_library(rawframe_maul3d_vendor STATIC
     src/destruction.c
     src/diff.c
     src/distance.c
+    src/distance_joint_params.c
     src/draw.c
     src/dynamic_tree.c
     src/format_layout.c
     src/fpenv.c
+    src/generic_joint_params.c
     src/hash.c
     src/hull.c
     src/integrate.c
     src/island.c
     src/joint.c
+    src/joint_create.c
     src/joint_distance.c
-    src/joint_fixed.c
     src/joint_gear.c
     src/joint_generic.c
     src/joint_lever.c
@@ -44,10 +47,11 @@ add_library(rawframe_maul3d_vendor STATIC
     src/joint_row.c
     src/joint_solver.c
     src/joint_spherical.c
+    src/joint_weld.c
     src/joint_wheel.c
     src/journal.c
-    src/journal_replay_actors.c
     src/journal_replay.c
+    src/journal_replay_actors.c
     src/journal_replay_joints.c
     src/journal_replay_shapes.c
     src/manifold.c
@@ -55,6 +59,7 @@ add_library(rawframe_maul3d_vendor STATIC
     src/math_functions.c
     src/mesh_bvh.c
     src/misuse.c
+    src/motor_joint_params.c
     src/mover.c
     src/narrowphase.c
     src/parallel.c
@@ -63,6 +68,7 @@ add_library(rawframe_maul3d_vendor STATIC
     src/quickhull.c
     src/raycast.c
     src/replay.c
+    src/rigid_flow.c
     src/shape.c
     src/shape_cast.c
     src/shape_create.c
@@ -70,8 +76,8 @@ add_library(rawframe_maul3d_vendor STATIC
     src/shape_mass.c
     src/shape_params.c
     src/shape_state.c
-    src/snapshot_bounds.c
     src/snapshot.c
+    src/snapshot_bounds.c
     src/snapshot_links.c
     src/snapshot_mass.c
     src/snapshot_values.c
@@ -82,7 +88,9 @@ add_library(rawframe_maul3d_vendor STATIC
     src/softbody_solver.c
     src/solver.c
     src/solver_math.c
+    src/spherical_joint_params.c
     src/state_prefix.c
+    src/step_scratch.c
     src/triangle_contact.c
     src/vehicle.c
     src/vehicle_drivetrain.c
@@ -90,10 +98,12 @@ add_library(rawframe_maul3d_vendor STATIC
     src/voxel_coverage.c
     src/voxel_fracture.c
     src/water.c
+    src/wheel_joint_params.c
     src/world.c
     src/world_events.c
     src/world_hash.c
     src/world_state.c
+    src/world_stats.c
 )
 add_library(rawframe_maul3d_cpu OBJECT src/cpu.c)
 target_sources(rawframe_maul3d_vendor PRIVATE $<TARGET_OBJECTS:rawframe_maul3d_cpu>)

@@ -30,6 +30,14 @@ extern "C"
     /// library's, since its answer decides contacts.
     typedef struct m3World m3World;
 
+    /// A box in world space, its corners 64-bit positions: what a body or
+    /// shape covers, and the region a box query looks in.
+    typedef struct m3WorldAabb
+    {
+        m3Pos3 lowerBound;
+        m3Pos3 upperBound;
+    } m3WorldAabb;
+
     /// The task interface: the HOST owns the threads, the
     /// library only describes work. enqueueTask receives a task
     /// function, the item count, and a minimum grain; the host splits
@@ -38,11 +46,14 @@ extern "C"
     /// finishTask must block on. Determinism holds for ANY split and
     /// ANY schedule because parallel phases only ever write disjoint
     /// slots; the worker-twin gate proves it on every commit. Leave
-    /// both hooks null for serial execution.
-    typedef void m3TaskFn(int32_t startIndex, int32_t endIndex, void* taskContext);
-    typedef void* m3EnqueueTaskFn(m3TaskFn* task, int32_t itemCount, int32_t minRange,
-                                  void* taskContext, void* userContext);
-    typedef void m3FinishTaskFn(void* userTask, void* userContext);
+    /// both hooks null for serial execution. A range can run the
+    /// narrow phase, whose deepest call, a height field pair's, keeps
+    /// under 48 KiB on the stack: give the threads that run ranges at
+    /// least 64 KiB of stack.
+    typedef void m3TaskFunction(int32_t startIndex, int32_t endIndex, void* taskContext);
+    typedef void* m3EnqueueTaskFunction(m3TaskFunction* task, int32_t itemCount, int32_t minRange,
+                                        void* taskContext, void* userContext);
+    typedef void m3FinishTaskFunction(void* userTask, void* userContext);
 
     /// Query-side filter: a query behaves like a shape with
     /// these bits. A shape is visible to the query when the
@@ -55,6 +66,12 @@ extern "C"
         M3_ALIGN8 uint64_t maskBits;
     } m3QueryFilter;
 
+    /// Returns the filter that sees every shape: every category and mask
+    /// bit set.
+    ///
+    /// @return The filter.
+    /// @par Thread safety
+    /// Safe from any thread.
     M3_API m3QueryFilter m3DefaultQueryFilter(void);
 
     /// World definition. Build with m3DefaultWorldDef so the cookie and
@@ -72,12 +89,19 @@ extern "C"
         int32_t shapeCapacity;
         int32_t meshCapacity; // static triangle-mesh slots (24 KB each)
         int32_t jointCapacity;
-        int32_t voxelCapacity;        // voxel chunk slots
-        int32_t characterCapacity;    // character controllers
-        int32_t vehicleCapacity;      // raycast vehicles
-        int32_t softBodyCapacity;     // XPBD lattices
-        m3EnqueueTaskFn* enqueueTask; // both null = serial (the default)
-        m3FinishTaskFn* finishTask;
+        int32_t voxelCapacity;     // voxel chunk slots
+        int32_t characterCapacity; // character controllers
+        int32_t vehicleCapacity;   // raycast vehicles
+        int32_t softBodyCapacity;  // XPBD lattices
+        // Broadphase pairs a step can hold, up to M3_MAX_PAIR_CAPACITY; 0
+        // means 8 per shape of shapeCapacity, the default. A step that
+        // finds more keeps the pairs of the lowest shape indexes and
+        // drops the rest for that step: the shapes of a dropped pair get
+        // no contact and pass through each other. m3Counters.pairsDropped
+        // counts them; raise this when it grows.
+        int32_t pairCapacity;
+        m3EnqueueTaskFunction* enqueueTask; // both null = serial (the default)
+        m3FinishTaskFunction* finishTask;
         void* userTaskContext;
         // Tuning knobs. All journaled-settable at runtime too;
         // they are engine STATE: snapshots carry them and replays
@@ -88,7 +112,7 @@ extern "C"
         float restitutionThreshold; // impact speed under it: no bounce (1)
         float maximumLinearSpeed;   // hard velocity cap (400), up to 1e5
         float maximumAngularSpeed;  // spin cap, rad/s, unless a body opts out; up to 1e5
-        bool enableSleeping;        // islands may sleep (default true)
+        bool enableSleep;           // islands may sleep (default true)
         bool enableContinuous;      // the continuous phase runs (default true)
         float hitEventThreshold;    // hit events need approach speed
                                     // above this (default 1)
@@ -102,11 +126,15 @@ extern "C"
     /// vehicles, no task hooks, the C library's allocator, and the def
     /// cookie, with version left 0. Call m3DefaultWorldDef instead, which
     /// stamps the version of the program's headers.
+    ///
+    /// @return The defaults, with version 0.
+    /// @par Thread safety
+    /// Safe from any thread.
     M3_API m3WorldDef m3DefaultWorldDefValues(void);
 
     /// The world defaults, stamped with M3_ABI_VERSION of the headers the
     /// program is built with, so m3CreateWorld can refuse a def made for
-    /// another release's binary interface.
+    /// another minor version's binary interface.
     static inline m3WorldDef m3DefaultWorldDef(void)
     {
         m3WorldDef def = m3DefaultWorldDefValues();
@@ -114,33 +142,82 @@ extern "C"
         return def;
     }
 
-    /// Creates a world. The checks run in order: the CPU must run the
-    /// library's SIMD backend (m3_errorUnsupported), the def's cookie must
-    /// be valid (m3_errorInvalid), its version must be M3_ABI_VERSION
-    /// (m3_errorVersion), and the rest of the def must hold
-    /// (m3_errorInvalid). A def whose world could snapshot to more than
-    /// M3_MAX_SNAPSHOT_BYTES, with every mesh and hull slot's content at
-    /// its largest, is refused with m3_errorCapacity before anything is
-    /// allocated; the allocator may refuse too (m3_errorCapacity).
-    /// *worldOut is null on any failure.
+    /// Creates a world. The checks run in order: a null worldOut, then the
+    /// CPU, which must run the library's SIMD backend, then the def's
+    /// cookie, its version and the rest of its fields. A def whose step
+    /// scratch, sized at its capacities, would pass 2 GiB is refused before
+    /// anything is allocated; when the allocator refuses, nothing is left
+    /// allocated. The world takes the scratch a step needs here, about 918
+    /// bytes per pair of pairCapacity, 126 per body and 416 per joint on a
+    /// 64-bit target (m3MemoryUsage.scratchCapacity), so no step asks the
+    /// allocator. *worldOut is null on any failure. No world exists yet, so
+    /// no refusal counts misuse.
+    ///
+    /// @param def       The def, from m3DefaultWorldDef.
+    /// @param worldOut  Receives the new world.
+    /// @return m3_success; m3_errorUnsupported for a CPU that cannot run the
+    ///         library's SIMD backend; m3_errorInvalid for a null def or
+    ///         worldOut, a def m3DefaultWorldDef did not make, a body, shape,
+    ///         mesh, joint, voxel, character, vehicle or soft body capacity of
+    ///         0 or less, a negative pairCapacity, only one of enqueueTask and
+    ///         finishTask, an allocator with only one of alloc and free, a
+    ///         restitution or hit event threshold that is negative or not
+    ///         finite, a NaN gravity component, or a contact hertz, damping
+    ///         ratio, push speed or maximum linear or angular speed that is not
+    ///         positive or is NaN; m3_errorVersion for a def version other than
+    ///         M3_ABI_VERSION; m3_errorLimit for a shapeCapacity past
+    ///         M3_MAX_SHAPE_CAPACITY, a pairCapacity past M3_MAX_PAIR_CAPACITY,
+    ///         a voxelCapacity past M3_MAX_VOXEL_CAPACITY, a gravity component
+    ///         past M3_ACCEL_LIMIT, a contact hertz past M3_HERTZ_LIMIT, a
+    ///         damping ratio past M3_RATIO_LIMIT, or a push speed or speed cap
+    ///         past M3_SPEED_LIMIT, infinities included; m3_errorCapacity for a
+    ///         step scratch past 2 GiB or an allocator that refuses the world.
+    /// @par Thread safety
+    /// Safe from any thread; def's allocator is used by one thread at a time.
     M3_NODISCARD M3_API m3Result m3CreateWorld(const m3WorldDef* def, m3World** worldOut);
+
     /// Destroys a world and everything it owns; ids it issued mean nothing
-    /// after. Null is a no-op.
+    /// after. Null is a no-op. Called from host code the world is running,
+    /// it destroys nothing and counts one misuse.
+    ///
+    /// @param world  The world.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time.
     M3_API void m3DestroyWorld(m3World* world);
 
     /// Set the gravity vector, within 1e4 m/s^2 on every axis.
     /// Journaled; sleeping islands stay asleep until disturbed.
+    /// A null world does nothing. A NaN gravity component, or one past 1e4
+    /// m/s^2 or infinite, or a call from host code the world is running,
+    /// changes nothing, is not journaled and counts one misuse.
+    ///
+    /// @param world    The world.
+    /// @param gravity  The gravity, m/s^2, within 1e4 on every axis.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time.
     M3_API void m3World_SetGravity(m3World* world, m3Vec3 gravity);
 
-    /// Rebuild the broadphase tree top-down into a balanced shape
-    ///. Bulk shape creation grows the tree one insertion at
-    /// a time and can leave it lopsided; call this once after
-    /// building a level and queries walk a balanced tree instead.
+    /// Rebuild the broadphase tree top down, balanced. Bulk shape
+    /// creation grows the tree one insertion at a time and can leave it
+    /// lopsided; call this once after building a level and queries walk
+    /// a balanced tree instead.
     /// Deterministic and journaled: the rebuilt shape is a pure
     /// function of the live shapes, so twins and replays agree.
     /// Returns m3_errorCapacity, with the tree unchanged and nothing
     /// recorded, when the world's allocator refuses the scratch.
+    ///
+    /// @param world  The world.
+    /// @return m3_success; m3_errorCapacity as above; m3_errorInvalid for a
+    ///         null world; m3_errorBusy from host code the world is running,
+    ///         which counts one misuse.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time.
     M3_NODISCARD M3_API m3Result m3World_RebuildBroadphase(m3World* world);
+
+// Water volume slots per world: a fixed, small table. A create past it
+// is refused with m3_errorCapacity.
+#define M3_MAX_WATER_VOLUMES 8
+
     /// A water volume: a world-anchored axis-aligned box of
     /// still or flowing water. The surface is the box top; there is
     /// no fluid simulation BY LAW. Rigid bodies inside get buoyancy
@@ -149,11 +226,10 @@ extern "C"
     /// model is deliberately approximate and deterministically so.
     typedef struct m3WaterVolumeDef
     {
-        m3Pos3 lo;             // within 1e15 m of the origin
-        m3Pos3 hi;             // must exceed lo on every axis; within 1e15 m
-        m3real density;        // kg/m3; 1000 is water, > 0 and at most 1e6
-        m3real linearDrag;     // per-second rate toward the flow, >= 0
-        m3real angularDrag;    // per-second spin damping, >= 0
+        m3WorldAabb bounds;    // upper above lower on every axis, each within 1e15 m
+        float density;         // kg/m3; 1000 is water, > 0 and at most 1e6
+        float linearDrag;      // per-second rate toward the flow, >= 0
+        float angularDrag;     // per-second spin damping, >= 0
         m3Vec3 flow;           // current velocity, world frame, within 1e5 m/s
         int32_t internalValue; // from m3DefaultWaterVolumeDef
     } m3WaterVolumeDef;
@@ -166,16 +242,68 @@ extern "C"
 
     static const m3WaterVolumeId m3_nullWaterVolumeId = {0, 0};
 
+    /// Returns a water volume def with the defaults: the unit box at the
+    /// origin, density 1000, linear drag 2, angular drag 1 and no flow.
+    ///
+    /// @return The def, with the cookie m3CreateWaterVolume checks.
+    /// @par Thread safety
+    /// Safe from any thread.
     M3_API m3WaterVolumeDef m3DefaultWaterVolumeDef(void);
-    /// Up to 8 volumes per world; journaled, snapshotted, hashed
+
+    /// Creates a water volume. A box past M3_POSITION_LIMIT, a density past
+    /// M3_DENSITY_LIMIT or
+    /// a flow past M3_SPEED_LIMIT returns m3_errorLimit, any other bad
+    /// field m3_errorInvalid.
+    /// Up to M3_MAX_WATER_VOLUMES per world; journaled, snapshotted, hashed
     /// off-default. Creating or destroying a volume wakes every
     /// body whose bounds touch it (the tide moves things).
+    ///
+    /// @param world      The world.
+    /// @param def        The def, from m3DefaultWaterVolumeDef.
+    /// @param volumeOut  Receives the new id; any failure leaves the null id
+    ///                   there when it is not null.
+    /// @return m3_success; m3_errorInvalid for a null world, def or volumeOut,
+    ///         a def m3DefaultWaterVolumeDef did not make, a box that is empty
+    ///         or inverted on an axis, a NaN bound or flow, a density that is
+    ///         not positive or is NaN, or a drag that is not finite or is
+    ///         negative; m3_errorLimit as above, infinities included;
+    ///         m3_errorCapacity past M3_MAX_WATER_VOLUMES; m3_errorBusy from
+    ///         host code the world is running. Every refusal but a full table's
+    ///         and a null world's counts one misuse.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time.
     M3_NODISCARD M3_API m3Result m3CreateWaterVolume(m3World* world, const m3WaterVolumeDef* def,
                                                      m3WaterVolumeId* volumeOut);
+
+    /// Destroys a water volume, waking the bodies it touches. Journaled.
+    ///
+    /// @param world   The world.
+    /// @param volume  The volume.
+    /// @return m3_success; m3_errorInvalid for a null world or the null id;
+    ///         m3_errorStale for a gone volume; m3_errorBusy from host code the
+    ///         world is running. Each refusal but a null world's counts one
+    ///         misuse.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time.
     M3_NODISCARD M3_API m3Result m3DestroyWaterVolume(m3World* world, m3WaterVolumeId volume);
+
+    /// Returns whether the id names a live water volume of this world.
+    ///
+    /// @param world   The world; null gives false.
+    /// @param volume  The id.
+    /// @return Whether the volume is alive.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
     M3_API bool m3WaterVolume_IsValid(const m3World* world, m3WaterVolumeId volume);
 
     /// Current gravity.
+    ///
+    /// @param world  The world.
+    /// @return The gravity, m/s^2; zero for a null world.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
     M3_API m3Vec3 m3World_GetGravity(const m3World* world);
 
     /// Contact softness tuning: frequency (hertz, up to 1e5), damping
@@ -183,15 +311,42 @@ extern "C"
     /// m/s), each positive. Journaled. Static contacts
     /// use twice the frequency: a soft row against something
     /// immovable stores energy under a tall stack.
+    /// A null world does nothing. A hertz, damping ratio or push speed that is
+    /// not positive or is NaN, or past 1e5, 1e4 or 1e5 or infinite, or a call
+    /// from host code the world is running, changes nothing, is not journaled
+    /// and counts one misuse.
+    ///
+    /// @param world         The world.
+    /// @param hertz         The contact frequency, hertz.
+    /// @param dampingRatio  The contact damping ratio.
+    /// @param pushMaxSpeed  The maximum depenetration speed, m/s.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time.
     M3_API void m3World_SetContactTuning(m3World* world, float hertz, float dampingRatio,
                                          float pushMaxSpeed);
 
     /// Impact speed below the threshold does not bounce. Journaled.
+    /// A null world does nothing. A negative or non-finite threshold, or a call
+    /// from host code the world is running, changes nothing, is not journaled
+    /// and counts one misuse.
+    ///
+    /// @param world  The world.
+    /// @param value  The threshold, m/s, finite and not negative.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time.
     M3_API void m3World_SetRestitutionThreshold(m3World* world, float value);
 
     /// Hard cap on any body's linear speed, applied every substep:
     /// positive and at most 1e5 m/s, the speed the step holds every
     /// body within. Journaled.
+    /// A null world does nothing. A cap that is not positive or is NaN, or past
+    /// 1e5 or infinite, or a call from host code the world is running, changes
+    /// nothing, is not journaled and counts one misuse.
+    ///
+    /// @param world  The world.
+    /// @param value  The cap, m/s.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time.
     M3_API void m3World_SetMaximumLinearSpeed(m3World* world, float value);
 
     /// Hard cap on any body's angular speed in rad/s, applied every
@@ -200,19 +355,53 @@ extern "C"
     /// m3Body_EnableFastRotation bypass it. Positive and at most 1e5
     /// rad/s; the step holds every body, flagged or not, within 1e5
     /// rad/s. Journaled.
+    /// A null world does nothing. A cap that is not positive or is NaN, or past
+    /// 1e5 or infinite, or a call from host code the world is running, changes
+    /// nothing, is not journaled and counts one misuse.
+    ///
+    /// @param world  The world.
+    /// @param value  The cap, rad/s.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time.
     M3_API void m3World_SetMaximumAngularSpeed(m3World* world, float value);
 
     /// Turn island sleeping on or off. Turning it OFF wakes every
     /// sleeping body. Journaled.
-    M3_API void m3World_EnableSleeping(m3World* world, bool flag);
+    /// A null world does nothing; a call from host code the world is
+    /// running changes nothing, is not journaled and counts one misuse.
+    ///
+    /// @param world  The world.
+    /// @param flag   Whether islands may sleep.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time.
+    M3_API void m3World_EnableSleep(m3World* world, bool flag);
 
     /// Whether island sleeping is enabled.
-    M3_API bool m3World_IsSleepingEnabled(const m3World* world);
+    ///
+    /// @param world  The world.
+    /// @return Whether it is; false for a null world.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
+    M3_API bool m3World_IsSleepEnabled(const m3World* world);
 
     /// Turn the continuous phase (CCD) on or off. Journaled.
+    /// A null world does nothing; a call from host code the world is
+    /// running changes nothing, is not journaled and counts one misuse.
+    ///
+    /// @param world  The world.
+    /// @param flag   Whether the continuous phase runs.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time.
     M3_API void m3World_EnableContinuous(m3World* world, bool flag);
 
     /// Whether the continuous phase is enabled.
+    ///
+    /// @param world  The world.
+    /// @return Whether it is; false for a null world.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
     M3_API bool m3World_IsContinuousEnabled(const m3World* world);
 
     /// Wind: a deterministic field applied to soft-body
@@ -222,9 +411,22 @@ extern "C"
     /// randomness exists anywhere in it. speed zero disables.
     /// direction must be near-unit when speed is nonzero; speed is
     /// within 1e5 m/s, gustHertz within 1e5 and gustScale within 1e4,
-    /// each non-negative, on the call and on replay alike. Rigid
-    /// bodies are not wind-blown in v1 (documented: the force API
-    /// already serves them); journaled.
+    /// each non-negative, on the call and on replay alike. The wind
+    /// blows soft particles only; push rigid bodies with forces.
+    /// Journaled.
+    /// A null world does nothing. A non-finite direction, a negative or NaN
+    /// speed, gust frequency or gust scale, one past 1e5, 1e5 or 1e4 or
+    /// infinite, or a direction whose squared length is outside [0.99, 1.01]
+    /// while the speed is not zero, or a call from host code the world is
+    /// running, changes nothing, is not journaled and counts one misuse.
+    ///
+    /// @param world      The world.
+    /// @param direction  The wind's direction, near unit.
+    /// @param speed      The wind speed, m/s; 0 disables.
+    /// @param gustHertz  The gust frequency, hertz.
+    /// @param gustScale  The gust's share of the speed.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time.
     M3_API void m3World_SetWind(m3World* world, m3Vec3 direction, float speed, float gustHertz,
                                 float gustScale);
 
@@ -243,20 +445,41 @@ extern "C"
     /// The library keeps no process-wide state, so worlds may be
     /// created and destroyed on any threads at once. Reading a world
     /// WHILE it steps is undefined.
-    M3_API void m3World_Step(m3World* world, float dt, int32_t substeps);
+    ///
+    /// A step never asks the allocator: the world took the scratch a
+    /// step needs at its capacities when it was created. Returns
+    /// m3_errorInvalid for a NULL world, a NaN dt, a dt of zero or below
+    /// or fewer than one substep, m3_errorLimit for a dt below
+    /// M3_MIN_STEP or above M3_STEP_LIMIT, an infinite one included, or
+    /// more than M3_MAX_SUBSTEPS substeps, and m3_errorBusy when called
+    /// from host code the world is running; each changes nothing. A step that finds more
+    /// broadphase pairs than m3WorldDef.pairCapacity holds still runs
+    /// whole and returns m3_success: it keeps the pairs of the lowest
+    /// shape indexes, and the shapes of each pair it drops get no
+    /// contact that step and pass through each other.
+    /// m3Counters.pairsDropped counts the drops.
+    ///
+    /// @param world         The world.
+    /// @param dt            The step, seconds.
+    /// @param substepCount  The solver substeps, 1 to M3_MAX_SUBSTEPS.
+    /// @return m3_success, or one of the refusals above, each counting one
+    ///         misuse but a null world's.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time.
+    M3_NODISCARD M3_API m3Result m3World_Step(m3World* world, float dt, int32_t substepCount);
 
     /// Snapshot and rollback, first-class from day one. The format is
     /// portable and versioned: field blocks in little-endian order, laid
     /// out the same on every target, after a header carrying the state
     /// prefix (the writing release's M3_ABI_VERSION and the format's
     /// number), a config hash (solver revision, precision, FP policy)
-    /// and the world's capacities. Only the release that wrote a
-    /// snapshot reads it: restore refuses another release, format or
-    /// config with m3_errorVersion and another world shape with
-    /// m3_errorInvalid, restores in place, and the restored world
+    /// and the world's capacities. Only the releases of the minor
+    /// version that wrote a snapshot read it: restore refuses another
+    /// minor version, format or config with m3_errorVersion and another
+    /// world shape with m3_errorFormat, restores in place, and the restored world
     /// resimulates bit-exactly. Before any byte lands, every block is
     /// checked: out-of-range indices and counts, flags that are not
-    /// flags, and non-finite state refuse with m3_errorInvalid and leave
+    /// flags, and non-finite state refuse with m3_errorFormat and leave
     /// the world as it was. Then the structures are checked as wholes:
     /// restore refuses, the same way, any snapshot whose links, lists,
     /// pools, trees or per-record values this engine could not have
@@ -264,20 +487,62 @@ extern "C"
     /// tree, the contact pairs, shared content and its reference counts,
     /// and the records of characters, vehicles, soft bodies and joints),
     /// and any value past the limit its create or setter keeps (the
-    /// guide's "Magnitude limits"), positions included: creates place
-    /// every body and soft particle within 1e15 m and the step holds it
-    /// there. Replay and restore take a shape's geometry only in the form
+    /// magnitude limits of docs/user/limits.md), positions included:
+    /// creates place every body and soft particle within 1e15 m and the
+    /// step holds it there. Replay and restore take a shape's geometry only in the form
     /// its create leaves it. Mass, center, inertia and
     /// extents are not stored; restore rebuilds them from each body's
     /// type and shapes. A world restore accepts steps, queries and
     /// snapshots like one the API built.
-    /// Snapshot writes m3World_SnapshotSize bytes, never more than
-    /// M3_MAX_SNAPSHOT_BYTES, and sets *bytesOut; a smaller buffer
-    /// returns m3_errorCapacity.
-    M3_API int32_t m3World_SnapshotSize(const m3World* world);
+    /// Snapshot writes m3World_GetSnapshotSize bytes and sets *bytesOut;
+    /// a smaller buffer returns m3_errorCapacity. Any failure, a null
+    /// world's included, leaves *bytesOut zero and zeroes the buffer over
+    /// its whole capacity, so no part of a refused snapshot reads as a
+    /// valid one; a host that rings snapshot buffers sizes each with
+    /// m3World_GetSnapshotSize first. Sizes are 64-bit and
+    /// have no cap of their own: a world that fits memory snapshots. On a
+    /// 32-bit target Restore refuses a size past SIZE_MAX with
+    /// m3_errorInvalid before it forms a pointer.
+    ///
+    /// @param world  The world.
+    /// @return The snapshot's size in bytes; -1 for a null world.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
+    M3_API int64_t m3World_GetSnapshotSize(const m3World* world);
+
+    /// Writes the world's snapshot, as described above.
+    ///
+    /// @param world     The world.
+    /// @param buffer    Receives the snapshot.
+    /// @param capacity  buffer's length in bytes.
+    /// @param bytesOut  Receives the snapshot's length.
+    /// @return m3_success; m3_errorInvalid for a null world, buffer or
+    ///         bytesOut; m3_errorCapacity for a buffer smaller than
+    ///         m3World_GetSnapshotSize. Each refusal but a null world's counts
+    ///         one misuse.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
     M3_NODISCARD M3_API m3Result m3World_Snapshot(const m3World* world, void* buffer,
-                                                  int32_t capacity, int32_t* bytesOut);
-    M3_NODISCARD M3_API m3Result m3World_Restore(m3World* world, const void* data, int32_t size);
+                                                  int64_t capacity, int64_t* bytesOut);
+
+    /// Restores a snapshot into this world in place, as described above.
+    ///
+    /// @param world  The world.
+    /// @param data   The snapshot, as m3World_Snapshot wrote it.
+    /// @param size   The snapshot's length in bytes.
+    /// @return m3_success; m3_errorInvalid for a null world, a negative size,
+    ///         one this target cannot address, or null data with a positive
+    ///         size; m3_errorVersion or m3_errorFormat as above, which count no
+    ///         misuse; m3_errorCapacity, counting no misuse, for an allocator
+    ///         that refuses the scratch the checks take or the staged content;
+    ///         m3_errorBusy from host code the world is running. A refusal
+    ///         leaves the world as it was, and the invalid and busy refusals
+    ///         count one misuse but a null world's.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time.
+    M3_NODISCARD M3_API m3Result m3World_Restore(m3World* world, const void* data, int64_t size);
 
     /// Contact events: begin fires on the step two shapes
     /// first touch, end fires on the step they separate. Derived from
@@ -305,9 +570,9 @@ extern "C"
     {
         m3ShapeId shapeIdA;
         m3ShapeId shapeIdB;
-        m3Pos3 point;         // approximate contact point, world space
-        m3Vec3 normal;        // from shape A to shape B
-        m3real approachSpeed; // relative normal speed at impact, > 0
+        m3Pos3 point;        // approximate contact point, world space
+        m3Vec3 normal;       // from shape A to shape B
+        float approachSpeed; // relative normal speed at impact, > 0
     } m3ContactHitEvent;
 
     /// The contact streams of the LAST step, in canonical deterministic
@@ -326,19 +591,52 @@ extern "C"
         int32_t hitsDropped;
     } m3ContactEvents;
 
+    /// Returns the last step's contact events.
+    ///
+    /// @param world  The world.
+    /// @return The streams, owned by the world; empty for a null world.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
     M3_API m3ContactEvents m3World_GetContactEvents(const m3World* world);
 
+    /// A shape that began overlapping a sensor during a step. Two sensors
+    /// never detect each other, so every sensor event has exactly one
+    /// sensor. Begin and end events pair up as contact events do.
+    typedef struct m3SensorBeginEvent
+    {
+        m3ShapeId sensorShapeId;
+        m3ShapeId visitorShapeId; // the shape inside the sensor
+        M3_ALIGN8 uint64_t step;  // the step the event belongs to
+    } m3SensorBeginEvent;
+
+    /// A shape that stopped overlapping a sensor during a step.
+    typedef struct m3SensorEndEvent
+    {
+        m3ShapeId sensorShapeId; // ids as they were when the overlap ended
+        m3ShapeId visitorShapeId;
+        M3_ALIGN8 uint64_t step;
+    } m3SensorEndEvent;
+
     /// Sensor overlap events, the same law as contact events but in
-    /// their own streams (a sensor touch is not a contact). shapeIdA
-    /// is the lower shape index; either side may be the sensor.
+    /// their own streams (a sensor touch is not a contact), in canonical
+    /// pair order. An event's step is m3World_GetStepCount before that
+    /// step: the first step's events carry 0.
     typedef struct m3SensorEvents
     {
-        const m3ContactBeginEvent* beginEvents;
-        const m3ContactEndEvent* endEvents;
+        const m3SensorBeginEvent* beginEvents;
+        const m3SensorEndEvent* endEvents;
         int32_t beginCount;
         int32_t endCount;
     } m3SensorEvents;
 
+    /// Returns the last step's sensor events.
+    ///
+    /// @param world  The world.
+    /// @return The streams, owned by the world; empty for a null world.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
     M3_API m3SensorEvents m3World_GetSensorEvents(const m3World* world);
 
     /// A fragment-spawn event: a voxel edit disconnected an
@@ -355,6 +653,7 @@ extern "C"
     {
         m3ShapeId chunkShapeId;
         int32_t voxelCount;
+
         /// Range into m3FragmentEvents.recipe: chunk-local linear
         /// voxel indices (v = x + 16 * (y + 16 * z)). recipeStart is
         /// -1 when the recipe buffer overflowed (the event and the
@@ -362,12 +661,11 @@ extern "C"
         /// the island).
         int32_t recipeStart;
         int32_t recipeCount;
-        m3Vec3 comChunk;     /// island center of mass, chunk frame
-        m3Pos3 comWorld;     /// the same point in world space at emit time
-        m3real mass;         /// at density one (cell volume times count)
-        uint8_t boundsLo[3]; /// island voxel bounds, inclusive
-        uint8_t boundsHi[3];
-        uint8_t pad[2];
+        m3Vec3 localCenter;    /// island center of mass, chunk frame
+        m3Pos3 worldCenter;    /// the same point in world space at emit time
+        float mass;            /// at density one: cell volume times the summed fill / 255
+        uint8_t lowerBound[3]; /// island voxel bounds, inclusive
+        uint8_t upperBound[3];
     } m3FragmentEvent;
 
     /// The fragment events of the last step and their recipe buffer.
@@ -383,9 +681,24 @@ extern "C"
         int32_t fragmentsDropped;
     } m3FragmentEvents;
 
+    /// Returns the last step's fragment events.
+    ///
+    /// @param world  The world.
+    /// @return The streams, owned by the world; empty for a null world.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
     M3_API m3FragmentEvents m3World_GetFragmentEvents(const m3World* world);
 
     /// Hit events require approach speed above this. Journaled.
+    /// A null world does nothing. A negative or non-finite threshold, or a call
+    /// from host code the world is running, changes nothing, is not journaled
+    /// and counts one misuse.
+    ///
+    /// @param world  The world.
+    /// @param value  The threshold, m/s, finite and not negative.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time.
     M3_API void m3World_SetHitEventThreshold(m3World* world, float value);
 
     /// A body move event: one per body that MOVED this step
@@ -406,6 +719,13 @@ extern "C"
         int32_t moveCount;
     } m3BodyEvents;
 
+    /// Returns the last step's body move events.
+    ///
+    /// @param world  The world.
+    /// @return The streams, owned by the world; empty for a null world.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
     M3_API m3BodyEvents m3World_GetBodyEvents(const m3World* world);
 
     /// A joint break event. The id is already stale when the
@@ -422,56 +742,62 @@ extern "C"
         int32_t breakCount;
     } m3JointEvents;
 
+    /// Returns the last step's joint break events.
+    ///
+    /// @param world  The world.
+    /// @return The streams, owned by the world; empty for a null world.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
     M3_API m3JointEvents m3World_GetJointEvents(const m3World* world);
 
     /// Pre-solve veto: called during contact preparation, in
     /// canonical pair order, for pairs where either shape opted in
-    /// (m3Shape_EnablePreSolve). Return false to disable the contact
+    /// (m3Shape_EnablePreSolveEvents). Return false to disable the contact
     /// for THIS step (the one-way platform tool). point is the
     /// deepest contact point, normal points from shape A to shape B.
     ///
-    /// THE DETERMINISM CONTRACT, LOUD: the journal records inputs,
-    /// never host whims. The callback MUST be a pure function of its
-    /// arguments (and of host state that is itself bit-identical on
-    /// replay). Register the SAME pure callback before replaying a
-    /// journal or resimulating from a snapshot; a callback that
-    /// consults a clock, a random source, or mutable host state
-    /// breaks bit-exactness and that breakage is YOURS. The engine
-    /// calls it from the serial prepare pass, never from workers.
-    typedef bool m3PreSolveFn(m3ShapeId shapeA, m3ShapeId shapeB, m3Pos3 point, m3Vec3 normal,
-                              void* context);
+    /// THE DETERMINISM CONTRACT, LOUD: the callback MUST be a pure
+    /// function of its arguments (and of host state that is itself
+    /// bit-identical on every run). A journal replay never calls it:
+    /// each replayed step applies the vetoes its recording made. A
+    /// resimulation from a snapshot does call it, so register the SAME
+    /// pure callback before resimulating; a callback that consults a
+    /// clock, a random source, or mutable host state breaks
+    /// bit-exactness and that breakage is YOURS. The engine calls it
+    /// from the serial prepare pass, never from workers.
+    typedef bool m3PreSolveFunction(m3ShapeId shapeA, m3ShapeId shapeB, m3Pos3 point, m3Vec3 normal,
+                                    void* context);
 
     /// Register (or clear with NULL) the pre-solve callback. The
     /// REGISTRATION is host wiring (never journaled, never snapshot
     /// state), but the DECISIONS are not: every veto a step makes
-    /// is journaled as that step's annex, so a bare replay
-    /// (m3replay verify included) applies the recorded vetoes with
-    /// no callback installed and lands on the recorded bits. During
-    /// such a step the recorded set wins and any installed callback
-    /// stays silent; do not expect callbacks to fire under replay.
-    M3_API void m3World_SetPreSolveCallback(m3World* world, m3PreSolveFn* fn, void* context);
+    /// is journaled as that step's annex, so a replay (m3replay verify
+    /// included) applies each step's recorded vetoes, none for a step
+    /// that recorded none, and lands on the recorded bits. A replay
+    /// never calls the callback, installed or not; do not expect
+    /// callbacks to fire under replay.
+    /// A null world does nothing; a call from host code the world is
+    /// running changes nothing and counts one misuse.
+    ///
+    /// @param world    The world.
+    /// @param fn       The callback, or null to clear it.
+    /// @param context  Passed to every call of fn.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time.
+    M3_API void m3World_SetPreSolveCallback(m3World* world, m3PreSolveFunction* fn, void* context);
 
-    /// The closest hit of a ray or shape cast: origin in world doubles,
-    /// translation = direction times reach, fraction in [0, 1] along
-    /// the translation. Ties break to the lower shape index. A zero
-    /// translation misses.
-    typedef struct m3RayCastResult
-    {
-        m3ShapeId shapeId; // null when hit is false
-        m3Pos3 point;
-        m3Vec3 normal;
-        m3real fraction;
-        bool hit;
-    } m3RayCastResult;
-
-    /// One entry of m3World_CastRayAll.
-    typedef struct m3RayHit
+    /// One hit of a ray or shape cast, from a closest cast or from
+    /// m3World_CastRayAll: origin in world doubles, translation =
+    /// direction times reach, fraction in [0, 1] along the translation.
+    /// Ties break to the lower shape index. A zero translation misses.
+    typedef struct m3CastHit
     {
         m3ShapeId shapeId;
-        m3Pos3 point;
-        m3Vec3 normal;
-        m3real fraction;
-    } m3RayHit;
+        m3Pos3 point;   // the world hit point
+        m3Vec3 normal;  // the world surface normal; zero on initial overlap
+        float fraction; // the hit is origin + fraction * translation
+    } m3CastHit;
 
     /// The mover toolkit: pure queries and a pure plane
     /// solver for hosts that roll their own character movers (the
@@ -481,12 +807,12 @@ extern "C"
     typedef struct m3MoverPlane
     {
         m3ShapeId shapeId;
-        m3Vec3 normal;     // from the shape toward the mover
-        m3real separation; // gap along the normal; negative = overlap
+        m3Vec3 normal;    // from the shape toward the mover
+        float separation; // gap along the normal; negative = overlap
     } m3MoverPlane;
 
 /// Planes past this count take no part in the solve.
-#define M3_MOVER_PLANES 16
+#define M3_MAX_MOVER_PLANES 16
 
     typedef struct m3MoverMove
     {
@@ -495,24 +821,87 @@ extern "C"
     } m3MoverMove;
 
     /// Cast the mover capsule along a translation; the closest
-    /// blocking hit (sensors are invisible to movers).
-    M3_API m3RayCastResult m3World_CastMover(const m3World* world, m3Pos3 center, m3real halfHeight,
-                                             m3real radius, m3Vec3 translation);
+    /// blocking hit (sensors are invisible to movers), with the
+    /// closest casts' contract below.
+    ///
+    /// @param world        The world.
+    /// @param center       The capsule's center.
+    /// @param halfHeight   Half the distance between the cap centers, not
+    ///                     negative.
+    /// @param radius       The capsule's radius.
+    /// @param translation  The move to cast along.
+    /// @param hitOut       Receives the closest hit.
+    /// @return Whether the capsule hits a shape. hitOut is cleared first and
+    ///         holds the hit only on true. A null hitOut, or a null world, a
+    ///         center that is not finite, a half height that is negative or not
+    ///         finite, a radius that is not finite or not positive, or a
+    ///         translation that is NaN or past M3_CAST_LIMIT on an axis, is
+    ///         refused: it returns false and counts one misuse, but a null
+    ///         world counts none.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
+    M3_API bool m3World_CastMover(const m3World* world, m3Pos3 center, float halfHeight,
+                                  float radius, m3Vec3 translation, m3CastHit* hitOut);
 
     /// Collect contact planes for the mover at rest: every shape
-    /// within `skin` of the capsule contributes one plane. Returns
-    /// the count written (ascending shape order, deterministic).
-    M3_API int32_t m3World_CollideMover(const m3World* world, m3Pos3 center, m3real halfHeight,
-                                        m3real radius, m3real skin, m3MoverPlane* planes,
+    /// within `skin` of the capsule contributes one plane, the lowest
+    /// shape indexes first in ascending order. Like every list call it
+    /// writes at most capacity entries and returns the total, which may
+    /// exceed capacity; a NULL array with capacity 0 measures. A refused
+    /// list call returns 0 and zeroes the array over its whole capacity,
+    /// so no entry of an earlier call is read as the answer, and zeroed
+    /// ids are null ids; a successful answer, an empty one included,
+    /// writes only its entries and leaves the rest of the array as it
+    /// was. A list call only reads, so none is refused as busy. Pass the
+    /// smaller of the two to m3SolveMover.
+    ///
+    /// @param world       The world.
+    /// @param center      The capsule's center.
+    /// @param halfHeight  Half the distance between the cap centers.
+    /// @param radius      The capsule's radius.
+    /// @param skin        How far from the capsule a shape still counts.
+    /// @param planesOut   Receives up to capacity planes.
+    /// @param capacity    planesOut's length, at least 0.
+    /// @return The total number of planes; 0 on a refusal, which zeroes the
+    ///         array over its capacity and counts one misuse but a null
+    ///         world's: a null world, a negative capacity or a null array with
+    ///         a positive one, a center that is not finite, a half height or
+    ///         skin that is negative or not finite, or a radius that is not
+    ///         finite or not positive.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
+    M3_API int32_t m3World_CollideMover(const m3World* world, m3Pos3 center, float halfHeight,
+                                        float radius, float skin, m3MoverPlane* planesOut,
                                         int32_t capacity);
 
     /// The closest translation to the wish that no plane blocks, and
     /// the planes it rests on. Pure function, world-free. Only the
-    /// first M3_MOVER_PLANES planes take part.
+    /// first M3_MAX_MOVER_PLANES planes take part.
+    ///
+    /// @param wish    The wanted translation.
+    /// @param planes  The planes, as m3World_CollideMover wrote them.
+    /// @param count   The number of planes.
+    /// @return The move and its pressed planes; the wish unchanged with no
+    ///         plane pressed for a null planes, a count below 1 or a wish that
+    ///         is not finite. No world is involved, so nothing counts misuse.
+    /// @par Thread safety
+    /// Safe from any thread.
     M3_API m3MoverMove m3SolveMover(m3Vec3 wish, const m3MoverPlane* planes, int32_t count);
 
     /// The velocity closest to the given one that no pressed plane
     /// opposes: what is left after hitting them. Pure function.
+    ///
+    /// @param velocity  The velocity to clip.
+    /// @param planes    The planes m3SolveMover saw.
+    /// @param count     The number of planes.
+    /// @param pressed   m3MoverMove.pressed from that solve.
+    /// @return The clipped velocity; velocity unchanged for a null planes, a
+    ///         count below 1, a velocity that is not finite, or no pressed bit
+    ///         below both count and M3_MAX_MOVER_PLANES.
+    /// @par Thread safety
+    /// Safe from any thread.
     M3_API m3Vec3 m3ClipMoverVelocity(m3Vec3 velocity, const m3MoverPlane* planes, int32_t count,
                                       uint32_t pressed);
 
@@ -521,15 +910,54 @@ extern "C"
     /// all. The closest front-face hit along origin + t * translation
     /// for t in [0, 1]: rays MISS shapes they start inside or exactly
     /// on (front faces only); ask m3World_TestPoint for containment.
-    M3_API m3RayCastResult m3World_CastRayClosest(const m3World* world, m3Pos3 origin,
-                                                  m3Vec3 translation, m3QueryFilter filter);
+    /// Every closest cast clears hitOut first, then returns true on a
+    /// hit and writes it there, or returns false and leaves it zeroed:
+    /// on a miss, and on a hostile input or a null world, which count
+    /// one misuse. A null hitOut returns false and counts one misuse.
+    ///
+    /// @param world        The world.
+    /// @param origin       The ray's start.
+    /// @param translation  The ray's direction times its reach.
+    /// @param filter       The query filter; m3DefaultQueryFilter sees every
+    ///                     shape.
+    /// @param hitOut       Receives the closest hit.
+    /// @return Whether the ray hits a shape. hitOut is cleared first and holds
+    ///         the hit only on true. A null hitOut, or a null world, an origin
+    ///         that is not finite or a translation that is NaN or past
+    ///         M3_CAST_LIMIT on an axis, is refused: it returns false and
+    ///         counts one misuse, but a null world counts none. A zero
+    ///         translation is a clean miss.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
+    M3_API bool m3World_CastRayClosest(const m3World* world, m3Pos3 origin, m3Vec3 translation,
+                                       m3QueryFilter filter, m3CastHit* hitOut);
 
     /// Every ray hit along the translation, one entry point per
-    /// shape, sorted by fraction (ties to the lower shape index).
-    /// Returns the count written (never more than capacity; excess
-    /// hits are dropped from the FAR end, deterministically).
+    /// shape, sorted by fraction (ties to the lower shape index). It
+    /// writes the nearest capacity hits and returns the total, which
+    /// may exceed capacity; a NULL array with capacity 0 measures.
+    /// A refusal zeroes the array over its whole capacity; a success, an empty one included, writes
+    /// only its entries; a list call only reads, so none is refused as busy.
+    ///
+    /// @param world        The world.
+    /// @param origin       The ray's start.
+    /// @param translation  The ray's direction times its reach.
+    /// @param filter       The query filter; m3DefaultQueryFilter sees every
+    ///                     shape.
+    /// @param hitsOut      Receives up to capacity hits, nearest first.
+    /// @param capacity     hitsOut's length, at least 0.
+    /// @return The total number of hits found; 0 on a refusal, which zeroes the
+    ///         array over its capacity and counts one misuse but a null
+    ///         world's: a null world, a negative capacity or a null array with
+    ///         a positive one, an origin that is not finite, a zero
+    ///         translation, or a translation that is NaN or past M3_CAST_LIMIT
+    ///         on an axis.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
     M3_API int32_t m3World_CastRayAll(const m3World* world, m3Pos3 origin, m3Vec3 translation,
-                                      m3RayHit* hits, int32_t capacity, m3QueryFilter filter);
+                                      m3QueryFilter filter, m3CastHit* hitsOut, int32_t capacity);
 
     /// Closest-hit shape casts: sweep a sphere or a capsule along a
     /// translation. fraction is the earliest touch in [0, 1]; a cast
@@ -537,55 +965,249 @@ extern "C"
     /// normal (the documented start-inside contract; rays instead
     /// MISS shapes they start inside, front faces only).
     /// Generic convex casts: a box (with orientation) or a
-    /// caller point cloud (2..24 points, base-relative) swept along
+    /// caller point cloud (2 to M3_MAX_CAST_POINTS points, base-relative) swept along
     /// a translation, skinless. Same contracts as every cast: the
     /// earliest touch in [0, 1], start-overlapped reports fraction
     /// zero with a zero normal, hostile inputs miss. A single point
     /// is a ray: use the ray casts.
-    M3_API m3RayCastResult m3World_CastBoxClosest(const m3World* world, m3Pos3 center,
-                                                  m3Vec3 halfExtents, m3Quat rotation,
-                                                  m3Vec3 translation, m3QueryFilter filter);
-    M3_API m3RayCastResult m3World_CastHullClosest(const m3World* world, m3Pos3 base,
-                                                   const m3Vec3* points, int32_t count,
-                                                   m3Vec3 translation, m3QueryFilter filter);
-    M3_API m3RayCastResult m3World_CastSphereClosest(const m3World* world, m3Pos3 center,
-                                                     m3real radius, m3Vec3 translation,
-                                                     m3QueryFilter filter);
-    M3_API m3RayCastResult m3World_CastCapsuleClosest(const m3World* world, m3Pos3 center,
-                                                      m3Vec3 point1, m3Vec3 point2, m3real radius,
-                                                      m3Vec3 translation, m3QueryFilter filter);
+    ///
+    /// @param world        The world.
+    /// @param center       The box's center.
+    /// @param halfExtents  The box's half extents, each positive.
+    /// @param rotation     The box's rotation, a unit quaternion.
+    /// @param translation  The sweep.
+    /// @param filter       The query filter; m3DefaultQueryFilter sees every
+    ///                     shape.
+    /// @param hitOut       Receives the closest hit.
+    /// @return Whether the box hits a shape. hitOut is cleared first and holds
+    ///         the hit only on true. A null hitOut, or a null world, a center
+    ///         or translation that is not finite, a half extent that is not
+    ///         finite or not positive, a rotation that is not finite or whose
+    ///         squared length is not within 2 percent of 1, or a translation
+    ///         that is NaN or past M3_CAST_LIMIT on an axis, is refused: it
+    ///         returns false and counts one misuse, but a null world counts
+    ///         none.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
+    M3_API bool m3World_CastBoxClosest(const m3World* world, m3Pos3 center, m3Vec3 halfExtents,
+                                       m3Quat rotation, m3Vec3 translation, m3QueryFilter filter,
+                                       m3CastHit* hitOut);
 
-    /// The first shape (lowest index) whose volume contains the
-    /// point, or the null id. Meshes are open surfaces and never
-    /// contain points; planes are solid half spaces.
-    M3_API m3ShapeId m3World_TestPoint(const m3World* world, m3Pos3 point);
+    /// Sweeps a point cloud's hull along a translation; see above.
+    ///
+    /// @param world        The world.
+    /// @param base         The point the cloud is relative to.
+    /// @param points       The cloud, base-relative.
+    /// @param count        The number of points, 2 to M3_MAX_CAST_POINTS.
+    /// @param translation  The sweep.
+    /// @param filter       The query filter; m3DefaultQueryFilter sees every
+    ///                     shape.
+    /// @param hitOut       Receives the closest hit.
+    /// @return Whether the hull hits a shape. hitOut is cleared first and holds
+    ///         the hit only on true. A null hitOut, or a null world, null
+    ///         points, a count outside 2 to M3_MAX_CAST_POINTS, a base, point
+    ///         or translation that is not finite, or a translation that is NaN
+    ///         or past M3_CAST_LIMIT on an axis, is refused: it returns false
+    ///         and counts one misuse, but a null world counts none.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
+    M3_API bool m3World_CastHullClosest(const m3World* world, m3Pos3 base, const m3Vec3* points,
+                                        int32_t count, m3Vec3 translation, m3QueryFilter filter,
+                                        m3CastHit* hitOut);
 
-    /// Shapes whose tight bounds overlap the box, in ascending shape
-    /// index order. Returns the count written.
-    M3_API int32_t m3World_OverlapAabb(const m3World* world, m3Pos3 lo, m3Pos3 hi,
-                                       m3ShapeId* shapes, int32_t capacity, m3QueryFilter filter);
+    /// Sweeps a sphere along a translation; see above.
+    ///
+    /// @param world        The world.
+    /// @param center       The sphere's center.
+    /// @param radius       The sphere's radius.
+    /// @param translation  The sweep.
+    /// @param filter       The query filter; m3DefaultQueryFilter sees every
+    ///                     shape.
+    /// @param hitOut       Receives the closest hit.
+    /// @return Whether the sphere hits a shape. hitOut is cleared first and
+    ///         holds the hit only on true. A null hitOut, or a null world, a
+    ///         center that is not finite, a radius that is not finite or not
+    ///         positive, or a translation that is NaN or past M3_CAST_LIMIT on
+    ///         an axis, is refused: it returns false and counts one misuse, but
+    ///         a null world counts none.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
+    M3_API bool m3World_CastSphereClosest(const m3World* world, m3Pos3 center, float radius,
+                                          m3Vec3 translation, m3QueryFilter filter,
+                                          m3CastHit* hitOut);
 
-    /// Shapes within reach of the sphere (exact per family), in
-    /// ascending shape index order. Returns the count written.
-    M3_API int32_t m3World_OverlapSphere(const m3World* world, m3Pos3 center, m3real radius,
-                                         m3ShapeId* shapes, int32_t capacity, m3QueryFilter filter);
+    /// Sweeps a capsule along a translation; see above.
+    ///
+    /// @param world        The world.
+    /// @param center       The capsule's center.
+    /// @param point1       The first segment end, relative to center.
+    /// @param point2       The second segment end, relative to center.
+    /// @param radius       The capsule's radius.
+    /// @param translation  The sweep.
+    /// @param filter       The query filter; m3DefaultQueryFilter sees every
+    ///                     shape.
+    /// @param hitOut       Receives the closest hit.
+    /// @return Whether the capsule hits a shape. hitOut is cleared first and
+    ///         holds the hit only on true. A null hitOut, or a null world, a
+    ///         center or point that is not finite, a radius that is not finite
+    ///         or is negative, or a translation that is NaN or past
+    ///         M3_CAST_LIMIT on an axis, is refused: it returns false and
+    ///         counts one misuse, but a null world counts none.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
+    M3_API bool m3World_CastCapsuleClosest(const m3World* world, m3Pos3 center, m3Vec3 point1,
+                                           m3Vec3 point2, float radius, m3Vec3 translation,
+                                           m3QueryFilter filter, m3CastHit* hitOut);
+
+    /// The first shape (lowest index) the filter sees whose volume
+    /// contains the point, or the null id. A disabled body's shapes are
+    /// skipped. Meshes are open surfaces and never contain points;
+    /// planes are solid half spaces.
+    ///
+    /// @param world   The world.
+    /// @param point   The point.
+    /// @param filter  The query filter; m3DefaultQueryFilter sees every shape.
+    /// @return The shape's id; the null id when no shape holds the point, and
+    ///         for a null world or a point that is not finite, which counts one
+    ///         misuse but a null world's.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
+    M3_API m3ShapeId m3World_TestPoint(const m3World* world, m3Pos3 point, m3QueryFilter filter);
+
+    /// The overlap queries write the lowest capacity shape ids in
+    /// ascending shape index order and return the total, which may
+    /// exceed capacity; a NULL array with capacity 0 measures. A NULL
+    /// array with a positive capacity or a negative capacity refuses.
+    /// A refusal zeroes the array over its whole capacity; a success, an empty one included, writes
+    /// only its entries; a list call only reads, so none is refused as busy. Shapes whose tight
+    /// bounds overlap the box. A box with a non-finite bound, or with its lower bound above its
+    /// upper bound on any axis, is refused: the call returns 0, zeroes the array and counts one
+    /// misuse. A flat or one-point box, lower equal to upper on an axis, is a valid query.
+    ///
+    /// @param world     The world.
+    /// @param box       The box.
+    /// @param filter    The query filter; m3DefaultQueryFilter sees every
+    ///                  shape.
+    /// @param idsOut    Receives up to capacity shape ids, in ascending shape
+    ///                  index order.
+    /// @param capacity  idsOut's length, at least 0.
+    /// @return The total number of shapes found; 0 on a refusal, which zeroes
+    ///         the array over its capacity and counts one misuse but a null
+    ///         world's: a null world, a negative capacity or a null array with
+    ///         a positive one, a bound that is not finite, or a lower bound
+    ///         above the upper bound on an axis.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
+    M3_API int32_t m3World_OverlapAabb(const m3World* world, m3WorldAabb box, m3QueryFilter filter,
+                                       m3ShapeId* idsOut, int32_t capacity);
+
+    /// Shapes within reach of the sphere (exact per family).
+    ///
+    /// @param world     The world.
+    /// @param center    The sphere's center.
+    /// @param radius    The sphere's radius.
+    /// @param filter    The query filter; m3DefaultQueryFilter sees every
+    ///                  shape.
+    /// @param idsOut    Receives up to capacity shape ids, in ascending shape
+    ///                  index order.
+    /// @param capacity  idsOut's length, at least 0.
+    /// @return The total number of shapes found; 0 on a refusal, which zeroes
+    ///         the array over its capacity and counts one misuse but a null
+    ///         world's: a null world, a negative capacity or a null array with
+    ///         a positive one, a center that is not finite, or a radius that is
+    ///         not finite or not positive.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
+    M3_API int32_t m3World_OverlapSphere(const m3World* world, m3Pos3 center, float radius,
+                                         m3QueryFilter filter, m3ShapeId* idsOut, int32_t capacity);
 
     /// The exact overlap family: capsule, oriented box, and
     /// raw convex cloud queries with the same contract as the
     /// sphere: shapes within EXACT reach (GJK per candidate, planes
     /// and voxel/mesh handled per family), ascending shape index,
-    /// filtered, read-only. Clouds carry base-relative points (the
-    /// cast convention), at most 64 of them.
-    M3_API int32_t m3World_OverlapCapsule(const m3World* world, m3Pos3 p1, m3Pos3 p2, m3real radius,
-                                          m3ShapeId* shapes, int32_t capacity,
-                                          m3QueryFilter filter);
+    /// filtered, read-only. The capsule's two points are relative to
+    /// its center. Clouds carry base-relative points (the cast
+    /// convention), at most 64 of them. A box's rotation is within a
+    /// percent of unit length, as the box cast's: any other refuses.
+    ///
+    /// @param world     The world.
+    /// @param center    The capsule's center.
+    /// @param point1    The first segment end, relative to center.
+    /// @param point2    The second segment end, relative to center.
+    /// @param radius    The capsule's radius.
+    /// @param filter    The query filter; m3DefaultQueryFilter sees every
+    ///                  shape.
+    /// @param idsOut    Receives up to capacity shape ids, in ascending shape
+    ///                  index order.
+    /// @param capacity  idsOut's length, at least 0.
+    /// @return The total number of shapes found; 0 on a refusal, which zeroes
+    ///         the array over its capacity and counts one misuse but a null
+    ///         world's: a null world, a negative capacity or a null array with
+    ///         a positive one, a center or point that is not finite, or a
+    ///         radius that is not finite or is negative.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
+    M3_API int32_t m3World_OverlapCapsule(const m3World* world, m3Pos3 center, m3Vec3 point1,
+                                          m3Vec3 point2, float radius, m3QueryFilter filter,
+                                          m3ShapeId* idsOut, int32_t capacity);
+
+    /// Shapes within exact reach of an oriented box; see above.
+    ///
+    /// @param world        The world.
+    /// @param center       The box's center.
+    /// @param halfExtents  The box's half extents, each positive.
+    /// @param rotation     The box's rotation, a unit quaternion.
+    /// @param filter       The query filter; m3DefaultQueryFilter sees every
+    ///                     shape.
+    /// @param idsOut       Receives up to capacity shape ids, in ascending
+    ///                     shape index order.
+    /// @param capacity     idsOut's length, at least 0.
+    /// @return The total number of shapes found; 0 on a refusal, which zeroes
+    ///         the array over its capacity and counts one misuse but a null
+    ///         world's: a null world, a negative capacity or a null array with
+    ///         a positive one, a center that is not finite, a half extent that
+    ///         is not finite or not positive, or a rotation that is not finite
+    ///         or whose squared length is not within 2 percent of 1.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
     M3_API int32_t m3World_OverlapBox(const m3World* world, m3Pos3 center, m3Vec3 halfExtents,
-                                      m3Quat rotation, m3ShapeId* shapes, int32_t capacity,
-                                      m3QueryFilter filter);
-    M3_API int32_t m3World_OverlapHullPoints(const m3World* world, m3Pos3 base,
-                                             const m3Vec3* points, int32_t count, m3real radius,
-                                             m3ShapeId* shapes, int32_t capacity,
-                                             m3QueryFilter filter);
+                                      m3Quat rotation, m3QueryFilter filter, m3ShapeId* idsOut,
+                                      int32_t capacity);
+
+    /// Shapes within exact reach of a point cloud's hull, inflated by a
+    /// radius; see above.
+    ///
+    /// @param world     The world.
+    /// @param base      The point the cloud is relative to.
+    /// @param points    The cloud, base-relative.
+    /// @param count     The number of points, 1 to 64.
+    /// @param radius    The inflation radius, not negative.
+    /// @param filter    The query filter; m3DefaultQueryFilter sees every
+    ///                  shape.
+    /// @param idsOut    Receives up to capacity shape ids, in ascending shape
+    ///                  index order.
+    /// @param capacity  idsOut's length, at least 0.
+    /// @return The total number of shapes found; 0 on a refusal, which zeroes
+    ///         the array over its capacity and counts one misuse but a null
+    ///         world's: a null world, a negative capacity or a null array with
+    ///         a positive one, null points, a count outside 1 to 64, a base or
+    ///         point that is not finite, or a radius that is not finite or is
+    ///         negative.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
+    M3_API int32_t m3World_OverlapHull(const m3World* world, m3Pos3 base, const m3Vec3* points,
+                                       int32_t count, float radius, m3QueryFilter filter,
+                                       m3ShapeId* idsOut, int32_t capacity);
 
     /// Explosion definition: one journaled call pushes every
     /// dynamic convex shape in range. The impulse scales with the
@@ -609,11 +1231,26 @@ extern "C"
     /// Returns a def with pinned defaults (10 m radius, 5 m falloff,
     /// zero impulse, no carve, soft push 1, open filter) and a valid
     /// cookie.
+    ///
+    /// @return The def, with the cookie m3World_Explode checks.
+    /// @par Thread safety
+    /// Safe from any thread.
     M3_API m3ExplosionDef m3DefaultExplosionDef(void);
 
     /// Apply the explosion now. Journaled; hostile defs apply
     /// nothing and journal nothing. Every push leaves its body within
     /// 1e5 m/s and rad/s.
+    /// A null world does nothing. A null def, one m3DefaultExplosionDef did
+    /// not make, a position that is not finite or past 1e15 m, a radius,
+    /// falloff or voxel carve that is negative or not finite, an impulse per
+    /// area that is NaN or past 1e10 either way, a soft push that is NaN or
+    /// past 1e4 either way, or a call from host code the world is running,
+    /// changes nothing, is not journaled and counts one misuse.
+    ///
+    /// @param world  The world.
+    /// @param def    The def, from m3DefaultExplosionDef.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time.
     M3_API void m3World_Explode(m3World* world, const m3ExplosionDef* def);
 
     /// FNV-1a 64 over the deterministic state in canonical slot order:
@@ -626,13 +1263,51 @@ extern "C"
     /// left out, since nothing changes them after create, and so are
     /// derived data and observers (trees, events, counters, the
     /// profile). The value every gate compares.
+    ///
+    /// @param world  The world.
+    /// @return The hash; 0 for a null world.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
     M3_API uint64_t m3World_Hash(const m3World* world);
 
     /// Every live body or joint, up to capacity ids in ascending slot
-    /// order; returns the total. The step count is the number of steps
-    /// taken (snapshot state). Thread class: reader.
-    M3_API int32_t m3World_GetBodies(const m3World* world, m3BodyId* ids, int32_t capacity);
-    M3_API int32_t m3World_GetJoints(const m3World* world, m3JointId* ids, int32_t capacity);
+    /// order; returns the total, which may exceed capacity, and a NULL
+    /// array with capacity 0 measures. A refusal zeroes the array over its whole capacity; a
+    /// success, an empty one included, writes only its entries; a list call only reads, so none is
+    /// refused as busy.
+    ///
+    /// @param world     The world.
+    /// @param idsOut    Receives up to capacity body ids.
+    /// @param capacity  idsOut's length, at least 0.
+    /// @return The total number of live bodies; 0 on a refusal, which zeroes
+    ///         the array over its capacity and counts one misuse but a null
+    ///         world's: a null world, a negative capacity, or a null array with
+    ///         a positive one.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
+    M3_API int32_t m3World_GetBodies(const m3World* world, m3BodyId* idsOut, int32_t capacity);
+
+    /// Every live joint, as m3World_GetBodies lists the bodies.
+    ///
+    /// @param world     The world.
+    /// @param idsOut    Receives up to capacity joint ids.
+    /// @param capacity  idsOut's length, at least 0.
+    /// @return The total number of live joints; 0 on a refusal, as
+    ///         m3World_GetBodies lists them.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
+    M3_API int32_t m3World_GetJoints(const m3World* world, m3JointId* idsOut, int32_t capacity);
+
+    /// Returns the number of steps taken, which is snapshot state.
+    ///
+    /// @param world  The world.
+    /// @return The step count; 0 for a null world.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
     M3_API uint64_t m3World_GetStepCount(const m3World* world);
 
     /// Live contact readback: one entry per manifold touching
@@ -652,15 +1327,17 @@ extern "C"
     /// Live-world counters: pure observer data. Reading them
     /// never touches the simulation, the snapshot, or the hash. The
     /// count fields are themselves deterministic (twins report
-    /// identical counts); islandCount, colorCount, and scratchPeak
-    /// describe the last completed step and are zero before it.
+    /// identical counts); islandCount and colorCount describe the last
+    /// completed step and are zero before it. The step scratch is in
+    /// m3World_GetMemoryUsage and the snapshot size in
+    /// m3World_GetSnapshotSize.
     typedef struct m3Counters
     {
         int32_t bodyCount;
         int32_t shapeCount;
         int32_t jointCount;
         int32_t contactCount; // live broadphase pairs with manifolds
-        int32_t awakeCount;   // awake dynamic bodies
+        int32_t awakeCount;   // awake, enabled dynamic bodies
         int32_t islandCount;  // dynamic islands in the last step
         int32_t colorCount;   // solver graph colors in the last step
         int32_t characterCount;
@@ -670,28 +1347,42 @@ extern "C"
         int32_t hullCount; // interned hull slabs
         int32_t meshCount; // interned mesh slabs
         int32_t treeHeight;
-        int32_t scratchPeak;     // step scratch high water, bytes
-        int32_t scratchCapacity; // step scratch reserve, bytes
-        int32_t snapshotBytes;   // exact m3World_Snapshot size now
-        int64_t allocCalls;      // process-global persistent allocs
-        int64_t freeCalls;
-        uint64_t misuse; // stale-id, wrong-kind or bad-argument refusals, cumulative
-        // Voxel edits and explosion carves refused because the chunk's
-        // surface would merge into more boxes than its tree holds,
-        // cumulative; each changed nothing and journaled nothing. A
-        // counter, not state: it is not hashed or snapshotted, and a
+        int64_t allocCount;   // blocks the world took from its allocator, cumulative
+        int64_t freeCount;    // blocks it gave back, cumulative
+        uint64_t misuseCount; // stale-id, wrong-kind or bad-argument refusals, cumulative
+        // Voxel edits refused with m3_errorLimit because the chunk's
+        // surface would merge into more than M3_MAX_VOXEL_SURFACE_BOXES
+        // boxes, cumulative; each changed nothing and journaled nothing.
+        // A counter, not state: it is not hashed or snapshotted, and a
         // restore or a replay's back-out leaves it as it is, so a replay
         // refused after an edit was refused leaves it higher.
         uint64_t voxelEditsRefused;
+        // Explosion carves m3World_Explode skipped for the same bound,
+        // cumulative; each left its chunk as it was while the blast's
+        // impulses still landed, and no status told the caller. A
+        // counter, not state, like voxelEditsRefused.
+        uint64_t voxelCarvesDropped;
+        // Broadphase pairs a step found and had no room for, cumulative
+        // (m3WorldDef.pairCapacity): the shapes of each got no contact
+        // that step and passed through each other. A counter, not
+        // state, like voxelEditsRefused.
+        uint64_t pairsDropped;
         // Pushes the step lands on a body, a character's, a soft
         // particle's or a wheel's, whose float velocity or spin was not
         // finite and that were taken again in double, cumulative; each
         // still left the body within the speed limit. A counter, not
         // state: it is not hashed or snapshotted, and a restore or a
         // replay's back-out leaves it as it is.
-        uint64_t heldPushRetakes;
+        uint64_t heldPushRetakeCount;
     } m3Counters;
 
+    /// Returns the world's counters.
+    ///
+    /// @param world  The world.
+    /// @return The counters; zeros for a null world.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
     M3_API m3Counters m3World_GetCounters(const m3World* world);
 
     /// Per-world memory accounting, computed
@@ -710,13 +1401,21 @@ extern "C"
         int32_t scratchCapacity;
         int32_t scratchPeak;
     } m3MemoryUsage;
+
+    /// Returns the world's memory accounting.
+    ///
+    /// @param world  The world.
+    /// @return The usage; zeros for a null world.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
     M3_API m3MemoryUsage m3World_GetMemoryUsage(const m3World* world);
 
     /// Wall-clock milliseconds per phase of the last completed step,
     /// measured with a monotonic clock for observation only. Never
     /// deterministic, never hashed, never serialized; zero before
-    /// the first step, and a step that stalls on scratch growth
-    /// keeps the previous profile.
+    /// the first step, and a step that stalls keeps the previous
+    /// profile.
     typedef struct m3Profile
     {
         float step;        // the whole of m3World_Step
@@ -732,6 +1431,13 @@ extern "C"
         float softBodies;  // the soft body pass
     } m3Profile;
 
+    /// Returns the last completed step's profile.
+    ///
+    /// @param world  The world.
+    /// @return The profile; zeros for a null world.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
     M3_API m3Profile m3World_GetProfile(const m3World* world);
 
     /// Journal: every mutation of the world is a discrete recorded op,
@@ -740,32 +1446,73 @@ extern "C"
     /// caller-owned buffer (m3_errorState while a journal is already
     /// running); Stop sets *bytesOut to the bytes written, or returns
     /// m3_errorCapacity when the buffer overflowed (m3_errorState when
-    /// none was running); Replay applies a stream to this world. A tape
-    /// is laid out the same on every target (little-endian, each record
-    /// as on x86-64) and never holds a def's padding, so the same calls
-    /// write the same bytes anywhere. It starts with the 16-byte state
-    /// prefix, written when the journal starts, so the buffer holds at
-    /// least 16 bytes and a session of no op is those 16. Only the
-    /// release that wrote a tape replays it.
+    /// none was running), and any failure leaves *bytesOut zero but a
+    /// stop refused as busy, which leaves it as it was; Replay applies a stream to this
+    /// world. A tape is laid out the same on every target (little-endian, each record as on x86-64)
+    /// and never holds a def's padding, so the same calls write the same bytes anywhere. It starts
+    /// with the 16-byte state prefix, written when the journal starts, so the buffer holds at least
+    /// 16 bytes and a session of no op is those 16. Only the releases of the minor version that
+    /// wrote a tape replay it.
+    /// Sizes are 64-bit; on a 32-bit target Start refuses a capacity, and Replay a size, past
+    /// SIZE_MAX with m3_errorInvalid.
+    ///
+    /// @param world     The world.
+    /// @param buffer    The caller's buffer the tape is written into.
+    /// @param capacity  buffer's length in bytes, at least 16.
+    /// @return m3_success; m3_errorInvalid for a null world or buffer, a
+    ///         capacity below 16 or one this target cannot address;
+    ///         m3_errorState while a journal runs; m3_errorBusy from host code
+    ///         the world is running. Each refusal but a null world's counts one
+    ///         misuse.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time.
     M3_NODISCARD M3_API m3Result m3World_StartJournal(m3World* world, void* buffer,
-                                                      int32_t capacity);
-    M3_NODISCARD M3_API m3Result m3World_StopJournal(m3World* world, int32_t* bytesOut);
+                                                      int64_t capacity);
+
+    /// Stops the journal and reports the tape's length, as described
+    /// above.
+    ///
+    /// @param world     The world.
+    /// @param bytesOut  Receives the tape's length in bytes.
+    /// @return m3_success; m3_errorCapacity when the buffer overflowed;
+    ///         m3_errorInvalid for a null world or bytesOut; m3_errorState when
+    ///         no journal runs; m3_errorBusy from host code the world is
+    ///         running. Each refusal but an overflow's and a null world's
+    ///         counts one misuse.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time.
+    M3_NODISCARD M3_API m3Result m3World_StopJournal(m3World* world, int64_t* bytesOut);
+
     /// Replay a recorded session into this world. ATOMIC: on any
     /// refusal the world is restored to its pre-call state; a
     /// half-applied session is impossible. Returns m3_errorVersion for a
-    /// tape another release wrote, m3_errorInvalid for a damaged tape
+    /// tape another minor version wrote, m3_errorFormat for a damaged tape
     /// (truncation, corruption, an op that cannot re-mint its recorded
     /// id) and m3_errorCapacity when the world's
     /// allocator refuses what the replay or one of its ops needs.
     /// The back-out is taken before the first op so that it cannot
     /// fail: for the whole call the replay holds a snapshot of the
-    /// world (m3World_SnapshotSize bytes) and a second copy of its
+    /// world (m3World_GetSnapshotSize bytes) and a second copy of its
     /// mesh and height field content and mesh trees (about
     /// contentBytes of m3World_GetMemoryUsage) and arrays sized by the
     /// mesh, shape and voxel capacities. A tape that fits a tight allocator without that
     /// headroom is refused with m3_errorCapacity before any op runs.
+    ///
+    /// @param world  The world.
+    /// @param data   The tape.
+    /// @param size   The tape's length in bytes.
+    /// @return m3_success, a tape of the 16-byte prefix alone included;
+    ///         m3_errorInvalid for a null world, a negative size, one this
+    ///         target cannot address, or null data with a positive size;
+    ///         m3_errorVersion, m3_errorFormat or m3_errorCapacity as above,
+    ///         which count no misuse; m3_errorBusy from host code the world is
+    ///         running. The invalid and busy refusals count one misuse but a
+    ///         null world's. A replay is not recorded into a running journal,
+    ///         like a restore: stop a journal before replaying.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time.
     M3_NODISCARD M3_API m3Result m3World_ReplayJournal(m3World* world, const void* data,
-                                                       int32_t size);
+                                                       int64_t size);
 
 #ifdef __cplusplus
 }

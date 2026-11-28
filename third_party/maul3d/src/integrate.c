@@ -6,184 +6,12 @@
 #include "integrate.h"
 
 #include "body_state.h"
+#include "rigid_flow.h"
 #include "solver_math.h"
 #include "world_internal.h"
 
+#include <float.h>
 #include <math.h>
-
-// Twice the rotational energy of omega under the inertia i, given by its
-// six distinct entries: omega . (I omega).
-static m3real TwiceEnergy(const m3real i[6], m3Vec3 omega)
-{
-    m3Vec3 io = {i[0] * omega.x + i[1] * omega.y + i[2] * omega.z,
-                 i[1] * omega.x + i[3] * omega.y + i[4] * omega.z,
-                 i[2] * omega.x + i[4] * omega.y + i[5] * omega.z};
-    return m3Dot3(omega, io);
-}
-
-// One Newton iteration of I (w2 - w1) + h w2 x (I w2) = 0 from w2 = w1,
-// in body coordinates, for the inertia's six distinct entries
-// i00 i01 i02 i11 i12 i22, writing twice the start's energy,
-// w1 . I w1, to start. Returns false when the residual leaves float
-// range, for which the solve would take a zero step that reads as no
-// change; its sum is checked, and one that overflows only sends the step
-// to the next scale. The Jacobian's entries, the inertia plus h times the
-// inertia times one spin component, stay in range for a body within the
-// speed limit.
-static bool NewtonPiece(const m3real i[6], m3Vec3* omegaInOut, m3real h, m3real* start)
-{
-    const m3Vec3 omega = *omegaInOut;
-    const m3real i00 = i[0];
-    const m3real i01 = i[1];
-    const m3real i02 = i[2];
-    const m3real i11 = i[3];
-    const m3real i12 = i[4];
-    const m3real i22 = i[5];
-    // Residual b = I (w2 - w1) + h (w2 x I w2), Jacobian
-    // J = I + h (skew(w2) I - skew(I w2)).
-    const m3real w1 = omega.x;
-    const m3real w2 = omega.y;
-    const m3real w3 = omega.z;
-    const m3real Iw1 = i00 * w1 + i01 * w2 + i02 * w3;
-    const m3real Iw2 = i01 * w1 + i11 * w2 + i12 * w3;
-    const m3real Iw3 = i02 * w1 + i12 * w2 + i22 * w3;
-    // w2 - w1 is zero where the iteration starts, so the residual is just
-    // the gyroscopic term.
-    m3Vec3 b = {
-        h * (w2 * Iw3 - w3 * Iw2),
-        h * (w3 * Iw1 - w1 * Iw3),
-        h * (w1 * Iw2 - w2 * Iw1),
-    };
-    m3Mat3 J;
-    J.cx = (m3Vec3){i00 + h * (w2 * i02 - w3 * i01), i01 + h * (w3 * i00 - w1 * i02 - Iw3),
-                    i02 + h * (w1 * i01 - w2 * i00 + Iw2)};
-    J.cy = (m3Vec3){i01 + h * (w2 * i12 - w3 * i11 + Iw3), i11 + h * (w3 * i01 - w1 * i12),
-                    i12 + h * (w1 * i11 - w2 * i01 - Iw1)};
-    J.cz = (m3Vec3){i02 + h * (w2 * i22 - w3 * i12 - Iw2), i12 + h * (w3 * i02 - w1 * i22 + Iw1),
-                    i22 + h * (w1 * i12 - w2 * i02)};
-    *start = w1 * Iw1 + w2 * Iw2 + w3 * Iw3;
-    if (!m3FiniteF(b.x + b.y + b.z))
-    {
-        return false;
-    }
-    *omegaInOut = m3Sub3(omega, m3Solve3(&J, b));
-    return true;
-}
-
-// A single Newton iteration that changes the spin by more than this
-// fraction of it is redone in at least two pieces, up to
-// M3_GYRO_MAX_PIECES, that each turn the spin at most M3_GYRO_PIECE_TURN
-// radians.
-#define M3_GYRO_REDO_CHANGE 0.5f
-#define M3_GYRO_PIECE_TURN  0.5f
-enum
-{
-    M3_GYRO_MAX_PIECES = 32
-};
-static_assert(M3_GYRO_MAX_PIECES >= 2, "a redone step takes at least two pieces");
-// The energy the step may gain before it is scaled back: the two energies
-// are computed in float, and below this they differ by their own
-// rounding.
-#define M3_GYRO_ENERGY_SLACK 0x1p-20f
-
-// The gyroscopic term of Euler's equations, integrated implicitly. In
-// body coordinates the step solves I (w2 - w1) + h w2 x (I w2) = 0 for
-// w2. The exact solution never gains energy: w2 . I (w2 - w1) is zero, so
-// w2 . I w2 is at most w1 . I w1. One Newton iteration from w1 is close
-// to it while it changes the spin little, but it can gain energy, and
-// near a singular Jacobian it overshoots by orders of magnitude: past
-// about a radian of turn in the step, and for a rod or a plate, whose
-// spin precesses many times faster than it turns, at far less. So an
-// iteration that changes the spin by more than half of it is redone in
-// pieces, and any energy the step still gains is scaled away, keeping the
-// spin's direction.
-bool m3GyroscopicStep(const m3Mat3* inertia, m3real scale, m3Quat q, m3Vec3 w, m3real h,
-                      m3Vec3* out)
-{
-    const m3real i[6] = {inertia->cx.x / scale, inertia->cy.x / scale, inertia->cz.x / scale,
-                         inertia->cy.y / scale, inertia->cz.y / scale, inertia->cz.z / scale};
-    const m3Vec3 omega1 = m3InvRotateVec3(q, w);
-    const m3real redo = M3_GYRO_REDO_CHANGE;
-    m3Vec3 omega2 = omega1;
-    m3real before = 0.0f;
-    // One pass of one piece, and a second of at least two pieces when the
-    // first changes the spin too much; the second always ends the loop.
-    int32_t pieces = 1;
-    for (;;)
-    {
-        const m3real piece = h / (m3real)pieces;
-        omega2 = omega1;
-        for (int32_t k = 0; k < pieces; ++k)
-        {
-            m3real start;
-            if (!NewtonPiece(i, &omega2, piece, &start))
-            {
-                return false;
-            }
-            before = k == 0 ? start : before;
-        }
-        // Compared squared first, so an ordinary step takes no square
-        // root.
-        const m3Vec3 change = m3Sub3(omega2, omega1);
-        const m3real spin2 = m3Dot3(omega1, omega1);
-        if (pieces > 1 || !(m3Dot3(change, change) > redo * redo * spin2))
-        {
-            break;
-        }
-        // As many pieces as keep each one's turn within M3_GYRO_PIECE_TURN,
-        // at least two, compared as a float first so that a count past the
-        // int32 range takes the most.
-        const m3real wanted = m3MaxF(2.0f, ceilf(h * sqrtf(spin2) / M3_GYRO_PIECE_TURN));
-        pieces = wanted < (m3real)M3_GYRO_MAX_PIECES ? (int32_t)wanted : M3_GYRO_MAX_PIECES;
-    }
-    const m3real after = TwiceEnergy(i, omega2);
-    // A spin or an energy past float range leaves the step to the next
-    // scale.
-    if (!m3FiniteF(before) || !m3FiniteF(after))
-    {
-        return false;
-    }
-    if (after > before * (1.0f + M3_GYRO_ENERGY_SLACK))
-    {
-        omega2 = m3MulSV3(sqrtf(before / after), omega2);
-    }
-    *out = m3RotateVec3(q, omega2);
-    return true;
-}
-
-// An isotropic tensor skips the step: w x (c w) vanishes in real
-// arithmetic but not bit for bit in float, and spheres keep their exact
-// trajectories. The gate compares are exact, so the branch is
-// deterministic.
-static m3Vec3 Gyroscopic(const m3World* world, int32_t body, m3Vec3 w, m3real h)
-{
-    const m3Mat3* inertia = &world->bodies.inertiaLocal[body];
-    const m3real i00 = inertia->cx.x;
-    const m3real i11 = inertia->cy.y;
-    const m3real i22 = inertia->cz.z;
-    if (inertia->cy.x == 0.0f && inertia->cz.x == 0.0f && inertia->cz.y == 0.0f && i00 == i11 &&
-        i11 == i22)
-    {
-        return w; // isotropic (or massless): the term vanishes
-    }
-    m3Quat q = world->bodies.transforms[body].q;
-    m3Vec3 turned;
-    if (m3GyroscopicStep(inertia, 1.0f, q, w, h, &turned))
-    {
-        return turned;
-    }
-    // The Newton step works in w^2 times the inertia and its solve in the
-    // cube of that, which a large body takes past float range. Every term
-    // is linear in the inertia, so the step at unit inertia scale gives
-    // the same spin. Should even that fail, the spin goes on unchanged, as
-    // it does for a singular Jacobian.
-    m3real scale = m3MaxF(i00, m3MaxF(i11, i22));
-    if (scale > 0.0f && m3GyroscopicStep(inertia, scale, q, w, h, &turned))
-    {
-        return turned;
-    }
-    return w;
-}
 
 // The mover list: awake dynamics and kinematics in ascending slot order,
 // the bodies the substep loops touch. Kinematic targets turn into the
@@ -209,13 +37,13 @@ int32_t m3BuildMovers(m3World* world, int32_t* movers, float dt)
         // it there this step, and the target is spent.
         if (type == (uint8_t)m3_kinematicBody && world->bodies.bodyHasTarget[i] != 0)
         {
-            m3real servoInvDt = 1.0f / dt;
+            float servoInvDt = 1.0f / dt;
             const m3Transform* now = &world->bodies.transforms[i];
             const m3Transform* want = &world->bodies.bodyTarget[i];
             world->bodies.linearVelocities[i] =
-                (m3Vec3){(m3real)(want->p.x - now->p.x) * servoInvDt,
-                         (m3real)(want->p.y - now->p.y) * servoInvDt,
-                         (m3real)(want->p.z - now->p.z) * servoInvDt};
+                (m3Vec3){(float)(want->p.x - now->p.x) * servoInvDt,
+                         (float)(want->p.y - now->p.y) * servoInvDt,
+                         (float)(want->p.z - now->p.z) * servoInvDt};
             m3Quat dq = m3MulQuat(want->q, (m3Quat){-now->q.x, -now->q.y, -now->q.z, now->q.w});
             if (dq.w < 0.0f)
             {
@@ -230,8 +58,57 @@ int32_t m3BuildMovers(m3World* world, int32_t* movers, float dt)
     return moverCount;
 }
 
+// v plus an increment whose float sum left float range, which the
+// integrator takes again in double, exact, where every finite input stays
+// finite, and holds within M3_SPEED_LIMIT along its direction, the limit
+// the mover caps apply next. A double increment within it, as when float
+// terms that overflowed cancel, is kept as it is. An increment without a
+// direction, from an input that is not finite itself, is dropped. So a
+// velocity a drag or damping factor multiplies is always finite, and a
+// factor of zero leaves zero, never a NaN.
+static m3Vec3 AddHeld(m3Vec3 v, double x, double y, double z)
+{
+    double length = sqrt(x * x + y * y + z * z);
+    if (!(length > 0.0) || !(length <= DBL_MAX))
+    {
+        return v;
+    }
+    double k = length > (double)M3_SPEED_LIMIT ? (double)M3_SPEED_LIMIT / length : 1.0;
+    return m3Add3(v, (m3Vec3){(float)(k * x), (float)(k * y), (float)(k * z)});
+}
+
+// v + s f in float, as the step has always added it; only a sum that
+// leaves float range takes AddHeld instead, so a step whose arithmetic
+// stays finite keeps its bits.
+static m3Vec3 AddLinear(m3Vec3 v, float s, m3Vec3 f)
+{
+    m3Vec3 sum = m3Add3(v, m3MulSV3(s, f));
+    if (m3FiniteV3(sum))
+    {
+        return sum;
+    }
+    return AddHeld(v, (double)s * (double)f.x, (double)s * (double)f.y, (double)s * (double)f.z);
+}
+
+// w + h I t, I a world inverse inertia, held as AddLinear holds it.
+static m3Vec3 AddAngular(m3Vec3 w, float h, const m3Mat3* inv, m3Vec3 t)
+{
+    m3Vec3 sum = m3Add3(w, m3MulSV3(h, m3MulMV3(*inv, t)));
+    if (m3FiniteV3(sum))
+    {
+        return sum;
+    }
+    double x = (double)t.x;
+    double y = (double)t.y;
+    double z = (double)t.z;
+    return AddHeld(
+        w, (double)h * ((double)inv->cx.x * x + (double)inv->cy.x * y + (double)inv->cz.x * z),
+        (double)h * ((double)inv->cx.y * x + (double)inv->cy.y * y + (double)inv->cz.y * z),
+        (double)h * ((double)inv->cx.z * x + (double)inv->cy.z * y + (double)inv->cz.z * z));
+}
+
 void m3IntegrateVelocities(m3World* world, const int32_t* movers, int32_t moverCount,
-                           const m3Buoyancy* buoy, m3real h)
+                           const m3Buoyancy* buoy, float h)
 {
     // Integrate velocities (fixed body order): gravity, damping.
     for (int32_t m = 0; m < moverCount; ++m)
@@ -247,12 +124,12 @@ void m3IntegrateVelocities(m3World* world, const int32_t* movers, int32_t moverC
         // Host forces and torques integrate beside
         // gravity, every substep, so a force held for one step
         // delivers exactly force times dt.
-        v = m3Add3(v, m3MulSV3(h * world->bodies.invMass[i], world->bodies.bodyForce[i]));
+        v = AddLinear(v, h * world->bodies.invMass[i], world->bodies.bodyForce[i]);
         if (world->bodies.bodyTorque[i].x != 0.0f || world->bodies.bodyTorque[i].y != 0.0f ||
             world->bodies.bodyTorque[i].z != 0.0f)
         {
-            w = m3Add3(
-                w, m3MulSV3(h, m3MulMV3(m3WorldInvInertia(world, i), world->bodies.bodyTorque[i])));
+            m3Mat3 inv = m3WorldInvInertia(world, i);
+            w = AddAngular(w, h, &inv, world->bodies.bodyTorque[i]);
         }
         if (buoy->active > 0 && (buoy->lin[m] > 0.0f || buoy->force[m].y != 0.0f ||
                                  buoy->force[m].x != 0.0f || buoy->force[m].z != 0.0f))
@@ -261,15 +138,15 @@ void m3IntegrateVelocities(m3World* world, const int32_t* movers, int32_t moverC
             // about the submerged centroid, then drag pulls the
             // RELATIVE velocity toward the flow (the damping
             // recipe, recentered on the current).
-            v = m3Add3(v, m3MulSV3(h * world->bodies.invMass[i], buoy->force[m]));
-            w = m3Add3(w, m3MulSV3(h, m3MulMV3(m3WorldInvInertia(world, i), buoy->torque[m])));
+            v = AddLinear(v, h * world->bodies.invMass[i], buoy->force[m]);
+            m3Mat3 inv = m3WorldInvInertia(world, i);
+            w = AddAngular(w, h, &inv, buoy->torque[m]);
             m3Vec3 rel = m3Sub3(v, buoy->flow[m]);
             v = m3Add3(buoy->flow[m], m3MulSV3(1.0f / (1.0f + h * buoy->lin[m]), rel));
             w = m3MulSV3(1.0f / (1.0f + h * buoy->ang[m]), w);
         }
         v = m3MulSV3(1.0f / (1.0f + h * world->bodies.linearDamping[i]), v);
         w = m3MulSV3(1.0f / (1.0f + h * world->bodies.angularDamping[i]), w);
-        w = Gyroscopic(world, i, w, h);
         // Safety caps: a degenerate setup is held here instead of
         // pumping speed into infinity.
         v = m3CapSpeed(v, world->maximumLinearSpeed);
@@ -307,8 +184,29 @@ void m3CapMoverSpeeds(m3World* world, const int32_t* movers, int32_t moverCount)
     }
 }
 
+// A dynamic body free to turn about every axis rotates as a free rigid
+// body through the substep, which turns its spin with its pose and keeps
+// its world angular momentum; the solve has already applied every
+// impulse. A kinematic body, a body with a locked rotation axis or one
+// whose moments leave float range turns at its spin. Returns the new
+// rotation, and stores the new spin.
+static m3Quat TurnPose(m3World* world, int32_t i, uint8_t locks, m3Quat q, float h)
+{
+    m3Vec3 w = world->bodies.angularVelocities[i];
+    m3Vec3 moments = world->bodies.principalMoments[i];
+    if (world->bodies.types[i] == (uint8_t)m3_dynamicBody && (locks & 56u) == 0 &&
+        m3FreeRotationApplies(moments))
+    {
+        m3Quat turned;
+        m3FreeRotation(moments, world->bodies.principalFrames[i], q, w, h, &turned,
+                       &world->bodies.angularVelocities[i]);
+        return turned;
+    }
+    return m3IntegrateRotation(q, m3MulSV3(h, w));
+}
+
 void m3IntegratePositions(m3World* world, const int32_t* movers, int32_t moverCount,
-                          m3Vec3* deltaPos, m3Quat* deltaRot, m3real h)
+                          m3Vec3* deltaPos, m3Quat* deltaRot, float h)
 {
     // Integrate positions and accumulate the substep deltas the
     // separation tracking reads.
@@ -358,14 +256,15 @@ void m3IntegratePositions(m3World* world, const int32_t* movers, int32_t moverCo
         double cx = world->bodies.transforms[i].p.x + (double)rlcOld.x + (double)(h * v.x);
         double cy = world->bodies.transforms[i].p.y + (double)rlcOld.y + (double)(h * v.y);
         double cz = world->bodies.transforms[i].p.z + (double)rlcOld.z + (double)(h * v.z);
-        m3Vec3 dw = m3MulSV3(h, w);
-        world->bodies.transforms[i].q = m3IntegrateRotation(world->bodies.transforms[i].q, dw);
+        m3Quat q = world->bodies.transforms[i].q;
+        world->bodies.transforms[i].q = TurnPose(world, i, locks, q, h);
         m3Vec3 rlcNew = m3RotateVec3(world->bodies.transforms[i].q, lc);
         world->bodies.transforms[i].p.x = cx - (double)rlcNew.x;
         world->bodies.transforms[i].p.y = cy - (double)rlcNew.y;
         world->bodies.transforms[i].p.z = cz - (double)rlcNew.z;
         world->bodies.transforms[i].p = m3HoldPosition(world->bodies.transforms[i].p);
         deltaPos[i] = m3Add3(deltaPos[i], m3MulSV3(h, v));
-        deltaRot[i] = m3IntegrateRotation(deltaRot[i], dw);
+        m3Quat turn = m3MulQuat(world->bodies.transforms[i].q, (m3Quat){-q.x, -q.y, -q.z, q.w});
+        deltaRot[i] = m3NormalizeQuat(m3MulQuat(turn, deltaRot[i]));
     }
 }

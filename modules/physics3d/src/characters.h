@@ -32,7 +32,7 @@ struct CharacterMove {
     /// translation made at once, before the step, rather than as velocity.
     bool climbed = false;
     float lift = 0;
-    std::array<CharacterPush, M3_MOVER_PLANES> pushes{};
+    std::array<CharacterPush, M3_MAX_MOVER_PLANES> pushes{};
     std::int32_t pushCount = 0;
 };
 

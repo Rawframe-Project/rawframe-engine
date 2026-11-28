@@ -7,16 +7,11 @@
 // come from the one table in world_state.c, so a new array is one struct
 // field and one table row.
 //
-// A world's snapshot never passes M3_MAX_SNAPSHOT_BYTES, at any moment.
-// Its size is the header, the fixed prefix this table walks, and the
-// variable tail of mesh, hull and height field content. m3CreateWorld
-// refuses a def whose header, prefix and mesh and hull tails at their
-// largest would pass the bound, so no mesh or hull content can carry a
-// world past it. Height field content is the one tail that grows past
-// what create counts: a grid create, and its replay, refuse samples that
-// would carry the snapshot past the bound. A restore lands a state of the
-// size it reads and refuses one past the bound. Every size is computed in
-// 64 bits, from the one per-array size the walk copies.
+// A world's snapshot is the header, the fixed prefix this table walks,
+// and the variable tail of mesh, hull and height field content. Its size
+// has no cap of its own: every size is computed in 64 bits, from the one
+// per-array size the walk copies, and each array stays within INT32_MAX
+// bytes (m3AllocArray), so a world that fits memory fits its snapshot.
 
 #ifndef MAUL3D_SRC_WORLD_STATE_H
 #define MAUL3D_SRC_WORLD_STATE_H
@@ -26,7 +21,7 @@
 // Allocates every owned array, sized from the capacities already set in
 // the world, and adds them to its memory footprint. Returns false when
 // an allocation is refused; m3StateFree releases whatever was allocated.
-bool m3StateAllocate(m3World* world);
+M3_NODISCARD bool m3StateAllocate(m3World* world);
 void m3StateFree(m3World* world);
 
 // The bytes of the fixed snapshot prefix, from the capacities already set
@@ -46,6 +41,6 @@ int64_t m3StateFieldAt(const m3World* world, size_t fieldOffset);
 // Checks the incoming fixed snapshot prefix against the table before any
 // of it lands: every index in range, every flag a flag, every count
 // within its bound, every float finite.
-bool m3StateValidate(const m3World* world, const uint8_t* in);
+M3_NODISCARD bool m3StateValidate(const m3World* world, const uint8_t* in);
 
 #endif // MAUL3D_SRC_WORLD_STATE_H

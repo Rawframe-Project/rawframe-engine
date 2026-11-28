@@ -22,7 +22,7 @@ m3WaterVolumeDef m3DefaultWaterVolumeDef(void)
 {
     m3WaterVolumeDef def;
     memset(&def, 0, sizeof(def));
-    def.hi = (m3Pos3){1.0, 1.0, 1.0};
+    def.bounds.upperBound = (m3Pos3){1.0, 1.0, 1.0};
     def.density = 1000.0f;
     def.linearDrag = 2.0f;
     def.angularDrag = 1.0f;
@@ -30,7 +30,7 @@ m3WaterVolumeDef m3DefaultWaterVolumeDef(void)
     return def;
 }
 
-static bool WakeInBoxFn(int32_t shape, void* context)
+M3_NODISCARD static bool WakeInBoxFn(int32_t shape, void* context)
 {
     m3World* world = (m3World*)context;
     int32_t body = world->shapes.shapeBody[shape];
@@ -56,20 +56,30 @@ int32_t m3CreateWaterVolumeInternal(m3World* world, const m3WaterVolumeDef* def)
 {
     // The full wall, here because replay hands this function
     // raw journal bytes.
-    if (!m3BoundedPos3(def->lo) || !m3BoundedPos3(def->hi) || !(def->hi.x > def->lo.x) ||
-        !(def->hi.y > def->lo.y) || !(def->hi.z > def->lo.z) || !m3DensityF(def->density) ||
-        !m3FiniteF(def->linearDrag) || def->linearDrag < 0.0f || !m3FiniteF(def->angularDrag) ||
-        def->angularDrag < 0.0f || !m3WithinV3(def->flow, M3_SPEED_LIMIT))
+    m3Result result = m3BothChecks(m3CheckPosition(def->bounds.lowerBound),
+                                   m3CheckPosition(def->bounds.upperBound));
+    result = m3BothChecks(result, m3CheckPositive(def->density, M3_DENSITY_LIMIT));
+    result = m3BothChecks(result, m3CheckWithinV3(def->flow, M3_SPEED_LIMIT));
+    result =
+        m3BothChecks(result, m3CheckValid(m3FiniteF(def->linearDrag) && def->linearDrag >= 0.0f &&
+                                          m3FiniteF(def->angularDrag) && def->angularDrag >= 0.0f));
+    if (result == m3_success && !(def->bounds.upperBound.x > def->bounds.lowerBound.x &&
+                                  def->bounds.upperBound.y > def->bounds.lowerBound.y &&
+                                  def->bounds.upperBound.z > def->bounds.lowerBound.z))
     {
-        return M3_CREATE_INVALID;
+        result = m3_errorInvalid; // an empty or inverted box
+    }
+    if (result != m3_success)
+    {
+        return (int32_t)result;
     }
     int32_t slot = m3IdPoolAlloc(&world->water.waterPool);
     if (slot < 0)
     {
-        return M3_CREATE_FULL; // all 8 slots taken: loud at the caller
+        return M3_CREATE_FULL; // every slot taken: loud at the caller
     }
-    world->water.waterLo[slot] = def->lo;
-    world->water.waterHi[slot] = def->hi;
+    world->water.waterLo[slot] = def->bounds.lowerBound;
+    world->water.waterHi[slot] = def->bounds.upperBound;
     world->water.waterDensity[slot] = def->density;
     world->water.waterLinDrag[slot] = def->linearDrag;
     world->water.waterAngDrag[slot] = def->angularDrag;
@@ -100,7 +110,7 @@ static M3_NOINLINE m3Result CreateWaterVolumeWorker(m3World* world, const m3Wate
     *volumeOut = m3_nullWaterVolumeId;
     if (m3WorldBusy(world))
     {
-        return m3Refuse(world, m3_errorState);
+        return m3Refuse(world, m3_errorBusy);
     }
     if (world == NULL || def == NULL || def->internalValue != M3_WATER_COOKIE)
     {
@@ -152,12 +162,12 @@ static M3_NOINLINE m3Result DestroyWaterVolumeWorker(m3World* world, m3WaterVolu
 {
     if (m3WorldBusy(world))
     {
-        return m3Refuse(world, m3_errorState);
+        return m3Refuse(world, m3_errorBusy);
     }
     int32_t slot = WaterSlot(world, volume);
     if (slot < 0)
     {
-        return m3Refuse(world, m3MissingId(volume.index1));
+        return m3Refuse(world, m3MissingId(world, volume.index1));
     }
     if (world->recorder.journalActive != 0)
     {
@@ -274,7 +284,7 @@ void m3PrepareBuoyancy(m3World* world, const int32_t* movers, int32_t moverCount
     if (b->force == NULL || b->torque == NULL || b->flow == NULL || b->lin == NULL ||
         b->ang == NULL)
     {
-        b->active = 0; // a scratch stall: a dry step
+        b->active = 0; // a short scratch, which the world's sizing rules out
         return;
     }
     for (int32_t m = 0; m < moverCount; ++m)

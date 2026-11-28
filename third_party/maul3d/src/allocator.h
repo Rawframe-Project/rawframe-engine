@@ -27,9 +27,12 @@
 typedef struct m3Heap
 {
     m3Allocator allocator;
-    int64_t allocCalls;
-    int64_t freeCalls;
-    int64_t refusedCalls; // blocks the host's allocator refused
+    int64_t allocCount;
+    int64_t freeCount;
+    int64_t refusedCount; // blocks the host's allocator refused
+    // Calls into the host's alloc or free under way. Only the thread
+    // running a writer calls the allocator, so a plain count does.
+    int32_t hostCalls;
 } m3Heap;
 
 // The alignment of every block the library asks for, and the size of
@@ -43,7 +46,7 @@ typedef struct m3Heap
 m3Heap m3HeapMake(const m3Allocator* requested);
 
 // Whether an allocator is usable: both functions or neither.
-bool m3AllocatorValid(const m3Allocator* allocator);
+M3_NODISCARD bool m3AllocatorValid(const m3Allocator* allocator);
 
 // Persistent arrays. The field is NULL when the count is not positive,
 // the byte size overflows, or the allocator refuses; callers check it.
@@ -56,8 +59,9 @@ bool m3AllocatorValid(const m3Allocator* allocator);
     } while (0)
 
 // Zeroed memory, or NULL when bytes is not positive or the allocator
-// refuses. Running out of memory is a refusal, never an assert.
-void* m3AllocZeroed(m3Heap* heap, int32_t bytes);
+// refuses. Running out of memory is a refusal, never an assert, and so is
+// a size the target's size_t cannot hold with the block header.
+void* m3AllocZeroed(m3Heap* heap, int64_t bytes);
 // Zeroed array of count elements, or NULL when count or elementBytes is
 // not positive, when count * elementBytes does not fit the allocator's
 // 32-bit byte count, or when the allocator refuses.
@@ -67,8 +71,8 @@ void m3Free(m3Heap* heap, void* memory);
 
 /// Per-step scratch: a bump allocator with 16-byte alignment. Reset
 /// once per step. Exhaustion returns NULL and latches the overflow
-/// flag; the step propagates m3_errorCapacity and the world grows the
-/// stack between steps. Never aborts.
+/// flag, never aborts; a world takes its step scratch whole at
+/// creation, so a step never runs short.
 typedef struct m3Stack
 {
     uint8_t* base;
@@ -80,6 +84,12 @@ typedef struct m3Stack
 m3Stack m3StackCreate(m3Heap* heap, int32_t capacity);
 void m3StackDestroy(m3Heap* heap, m3Stack* stack);
 void* m3StackAlloc(m3Stack* stack, int32_t size);
+/// The bytes m3StackAlloc takes for an array of count elements, or of
+/// one element when count is not positive, as the step's callers ask.
+static inline int64_t m3StackBytes(int64_t count, int64_t elementBytes)
+{
+    return ((count > 0 ? count : 1) * elementBytes + 15) & ~(int64_t)15;
+}
 void m3StackReset(m3Stack* stack);
 
 /// A slot names objects under generations 0 to M3_LAST_GENERATION, then
@@ -113,7 +123,7 @@ void m3IdPoolFree(m3IdPool* pool, int32_t index);
 int m3IdPoolValid(const m3IdPool* pool, int32_t index, uint32_t generation);
 
 /// True when the next m3IdPoolAlloc will succeed.
-static inline bool m3IdPoolHasRoom(const m3IdPool* pool)
+M3_NODISCARD static inline bool m3IdPoolHasRoom(const m3IdPool* pool)
 {
     return pool->freeCount > 0 || pool->maxIndex < pool->capacity;
 }

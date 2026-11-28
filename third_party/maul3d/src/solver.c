@@ -33,35 +33,6 @@
 
 #include <string.h>
 
-static void SizeScratchForStep(m3World* world)
-{
-    // Pre-flight sizing: a starved step is deterministic, size-driven
-    // state evolution, and struct sizes are not part of the
-    // cross-platform contract. The estimate uses pinned per-item byte
-    // budgets chosen to dominate every platform's real sizes, and it
-    // runs after the pair scan so the pair count is this step's (a
-    // one-step lag let consumption race capacity on pileup spikes, and
-    // the winner depended on sizeof). Counts are pure state, so every
-    // platform grows on the same tick; the NULL checks that follow are
-    // backstops a correct run never reaches.
-    {
-        int64_t need = 64 * 1024 + 128 * (int64_t)world->bodies.bodyPool.maxIndex +
-                       64 * (int64_t)world->shapes.shapePool.maxIndex +
-                       1536 * (int64_t)world->contacts.pairCount + 64 * 1024 +
-                       1024 * (int64_t)world->joints.jointPool.maxIndex;
-        if (need > (int64_t)world->scratch.capacity && world->scratch.capacity < (1 << 28))
-        {
-            int32_t grown = world->scratch.capacity;
-            while ((int64_t)grown < need && grown < (1 << 28))
-            {
-                grown *= 2;
-            }
-            m3StackDestroy(&world->heap, &world->scratch);
-            world->scratch = m3StackCreate(&world->heap, grown);
-        }
-    }
-}
-
 // Begin-of-step centers of mass and rotations: the sweeps the continuous
 // pass needs.
 static void CaptureSweepStarts(const m3World* world, m3Pos3* com0, m3Quat* rot0)
@@ -91,12 +62,12 @@ static void AdvanceWind(m3World* world, float dt)
         if (world->windPhase > 2.0f * M3_PI)
         {
             world->windPhase -=
-                2.0f * M3_PI * (m3real)m3CellFromF(world->windPhase / (2.0f * M3_PI), 0.0f);
+                2.0f * M3_PI * (float)m3CellFromF(world->windPhase / (2.0f * M3_PI), 0.0f);
         }
     }
 }
 
-static void BreakJoints(m3World* world, m3real invH)
+static void BreakJoints(m3World* world, float invH)
 {
     // Joint breakage: reactions over threshold destroy the
     // joint and emit the break event, serially in ascending joint
@@ -110,14 +81,14 @@ static void BreakJoints(m3World* world, m3real invH)
             {
                 continue;
             }
-            m3real maxForce = world->joints.jointBreak[j].x;
-            m3real maxTorque = world->joints.jointBreak[j].y;
+            float maxForce = world->joints.jointBreak[j].x;
+            float maxTorque = world->joints.jointBreak[j].y;
             if (maxForce == 0.0f && maxTorque == 0.0f)
             {
                 continue;
             }
-            m3real force;
-            m3real torque;
+            float force;
+            float torque;
             m3JointReactionMagnitudes(world, j, invH, &force, &torque);
             if ((maxForce > 0.0f && force > maxForce) || (maxTorque > 0.0f && torque > maxTorque))
             {
@@ -160,8 +131,7 @@ static int32_t LabelIslands(m3World* world, const int32_t* islandParent)
 }
 
 // Everything one step takes from the scratch stack, in the order it takes
-// it. The order is part of the stall behavior: a starved step fails at
-// the same allocation on every platform.
+// it. m3StepScratchBytes counts the same arrays at the world's capacities.
 typedef struct m3StepScratch
 {
     m3Pos3* com0; // begin-of-step centers of mass (continuous, sleep, riders)
@@ -176,22 +146,9 @@ typedef struct m3StepScratch
     int32_t* movers;
     int32_t moverCount;
     m3Buoyancy buoy;
-    m3real h;
-    m3real invH;
+    float h;
+    float invH;
 } m3StepScratch;
-
-// A step that starved the scratch stalled harmlessly; the next one
-// arrives with double the room. Growth is driven by sizes alone, so twins
-// and replays stall and grow on the same ticks.
-static void GrowScratchAfterStall(m3World* world)
-{
-    if (world->scratch.overflow != 0 && world->scratch.capacity < (1 << 28))
-    {
-        int32_t bigger = world->scratch.capacity * 2;
-        m3StackDestroy(&world->heap, &world->scratch);
-        world->scratch = m3StackCreate(&world->heap, bigger);
-    }
-}
 
 // Copies the previous pairs and manifolds aside before the pair scan
 // overwrites them; the warm-start carry and the event walk read the copy.
@@ -224,15 +181,15 @@ static void* ScratchArray(m3World* world, int32_t count, int32_t elementSize)
 
 // The sweep starts, the island wake pass (a sleeping body touched by an
 // awake one joins this step) and the per-body drift accumulators. Returns
-// false on a scratch stall.
-static bool BeginStep(m3World* world, m3StepScratch* s)
+// false on a short scratch, which the world's sizing rules out.
+M3_NODISCARD static bool BeginStep(m3World* world, m3StepScratch* s)
 {
     int32_t maxBody = world->bodies.bodyPool.maxIndex;
     s->com0 = (m3Pos3*)ScratchArray(world, maxBody, (int32_t)sizeof(m3Pos3));
     s->rot0 = (m3Quat*)ScratchArray(world, maxBody, (int32_t)sizeof(m3Quat));
     if (s->com0 == NULL || s->rot0 == NULL)
     {
-        return false; // unreachable after SizeScratchForStep; a backstop
+        return false; // unreachable at m3StepScratchBytes; a backstop
     }
     CaptureSweepStarts(world, s->com0, s->rot0);
     s->islandParent = m3IslandWakePass(world);
@@ -257,10 +214,11 @@ static bool BeginStep(m3World* world, m3StepScratch* s)
 }
 
 // Contact and joint constraints, the graph coloring, the mover list and
-// the water field for the substep loop. Returns false on a scratch stall.
-static bool PrepareSolve(m3World* world, m3StepScratch* s, float dt, int32_t substeps)
+// the water field for the substep loop. Returns false on a short scratch,
+// which the world's sizing rules out.
+M3_NODISCARD static bool PrepareSolve(m3World* world, m3StepScratch* s, float dt, int32_t substeps)
 {
-    s->h = dt / (m3real)substeps;
+    s->h = dt / (float)substeps;
     s->invH = s->h > 0.0f ? 1.0f / s->h : 0.0f;
     s->contacts.count = m3PrepareContacts(world, s->contacts.constraints, s->h);
     s->contacts.deltaPos = s->deltaPos;
@@ -340,7 +298,15 @@ static void FinishSolve(m3World* world, const m3StepScratch* s, float dt)
     BreakJoints(world, s->invH);
 }
 
-void m3StepInternal(m3World* world, float dt, int32_t substeps)
+// A step whose scratch ran short, which cannot happen: the world was
+// created with m3StepScratchBytes.
+static m3Result ScratchRanShort(void)
+{
+    M3_ASSERT(false);
+    return m3_errorCapacity;
+}
+
+m3Result m3StepInternal(m3World* world, float dt, int32_t substeps)
 {
     // The profile is written to the world only when the step completes,
     // so a stalled step keeps the previous one. Observer data only.
@@ -348,7 +314,7 @@ void m3StepInternal(m3World* world, float dt, int32_t substeps)
     memset(&prof, 0, sizeof(prof));
     double tStep = m3NowMs();
 
-    GrowScratchAfterStall(world);
+    m3StackReset(&world->scratch);
     int32_t oldCount = StashPairs(world);
     const uint64_t* oldKeys = world->contacts.stashPairKeys;
     const m3Manifold* oldManifolds = world->contacts.stashManifolds;
@@ -360,38 +326,30 @@ void m3StepInternal(m3World* world, float dt, int32_t substeps)
     prof.vehicles = (float)(m3NowMs() - t0);
 
     t0 = m3NowMs();
-    m3Result pairsResult = m3UpdatePairs(world);
+    m3UpdatePairs(world); // a full table keeps the lowest keys
     prof.broadphase = (float)(m3NowMs() - t0);
     t0 = m3NowMs();
-    m3Result contactsResult = pairsResult == m3_success
-                                  ? m3UpdateContacts(world, oldKeys, oldManifolds, oldCount)
-                                  : pairsResult;
+    (void)m3UpdateContacts(world, oldKeys, oldManifolds, oldCount);
     prof.narrowphase = (float)(m3NowMs() - t0);
-    if (pairsResult != m3_success || contactsResult != m3_success)
-    {
-        return; // a scratch stall (grown next step) or a full pair table:
-                // the world stalls, never corrupts
-    }
 
     t0 = m3NowMs();
     StartEvents(world, oldKeys, oldManifolds, oldCount);
     prof.events = (float)(m3NowMs() - t0);
 
     t0 = m3NowMs();
-    SizeScratchForStep(world);
-    m3StackReset(&world->scratch);
+    m3StackReset(&world->scratch); // the pair update's cache is spent
     m3StepScratch s;
     memset(&s, 0, sizeof(s));
     if (!BeginStep(world, &s))
     {
-        return; // scratch stall, grown next step
+        return ScratchRanShort();
     }
     prof.prepare = (float)(m3NowMs() - t0);
 
     t0 = m3NowMs();
     if (!PrepareSolve(world, &s, dt, substeps))
     {
-        return; // scratch stall, grown next step
+        return ScratchRanShort();
     }
     SolveSubsteps(world, &s, substeps);
     FinishSolve(world, &s, dt);
@@ -425,23 +383,26 @@ void m3StepInternal(m3World* world, float dt, int32_t substeps)
     world->lastIslandCount = islands;
     world->lastColorCount = s.usedColors;
     world->lastScratchPeak = world->scratch.top;
+    // No take ran short, those with a fallback included: the scratch the
+    // world was created with covers a step.
+    M3_ASSERT(world->scratch.overflow == 0);
+    return m3_success;
 }
 
-static M3_NOINLINE void WorldStepWorker(m3World* world, float dt, int32_t substeps)
+static M3_NOINLINE m3Result WorldStepWorker(m3World* world, float dt, int32_t substepCount)
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
-        return;
+        return m3Refuse(world, m3_errorBusy);
     }
-    if (world == NULL || !m3StepValid(dt, substeps))
+    m3Result checked = world == NULL ? m3_errorInvalid : m3StepCheck(dt, substepCount);
+    if (checked != m3_success)
     {
-        m3Refuse(world, m3_errorInvalid);
-        return;
+        return m3Refuse(world, checked);
     }
     world->contacts.stepVetoCount = 0;
     m3WorldEnter(world);
-    m3StepInternal(world, dt, substeps);
+    m3Result result = m3StepInternal(world, dt, substepCount);
     m3WorldLeave(world);
     if (world->recorder.journalActive != 0)
     {
@@ -458,14 +419,16 @@ static M3_NOINLINE void WorldStepWorker(m3World* world, float dt, int32_t subste
         m3OpStep record;
         memset(&record, 0, sizeof(record));
         record.dt = dt;
-        record.substeps = substeps;
+        record.substeps = substepCount;
         m3JournalRecord(world, m3_opStep, &record, (int32_t)sizeof(record));
     }
+    return result;
 }
 
-void m3World_Step(m3World* world, float dt, int32_t substeps)
+m3Result m3World_Step(m3World* world, float dt, int32_t substepCount)
 {
     uint64_t env = m3FloatEnvEnter();
-    WorldStepWorker(world, dt, substeps);
+    m3Result result = WorldStepWorker(world, dt, substepCount);
     m3FloatEnvLeave(env);
+    return result;
 }

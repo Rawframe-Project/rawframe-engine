@@ -66,7 +66,8 @@ void reportContacts(world::World& world, const ContactReport& report) {
         return kOne < kOther ? std::pair{kOne, kOther} : std::pair{kOther, kOne};
     };
     for (std::int32_t index = 0; index < kOverlaps.beginCount; ++index) {
-        const auto kBetween = kPair(kOverlaps.beginEvents[index].shapeIdA, kOverlaps.beginEvents[index].shapeIdB);
+        const auto kBetween =
+            kPair(kOverlaps.beginEvents[index].sensorShapeId, kOverlaps.beginEvents[index].visitorShapeId);
         if (kBetween.first.isNull() || kBetween.first == kBetween.second || ++(*report.overlapping)[kBetween] != 1) {
             continue;
         }
@@ -81,7 +82,8 @@ void reportContacts(world::World& world, const ContactReport& report) {
     }
     for (std::int32_t index = 0; index < kOverlaps.endCount; ++index) {
         const auto kFound =
-            (*report.overlapping).find(kPair(kOverlaps.endEvents[index].shapeIdA, kOverlaps.endEvents[index].shapeIdB));
+            (*report.overlapping)
+                .find(kPair(kOverlaps.endEvents[index].sensorShapeId, kOverlaps.endEvents[index].visitorShapeId));
         if (kFound == (*report.overlapping).end() || --kFound->second != 0) {
             continue;
         }

@@ -31,23 +31,25 @@ typedef struct m3RayAllContext
     const m3World* world;
     m3Pos3 origin;
     m3Vec3 translation;
-    m3RayHit* hits;
+    m3CastHit* hits;
     int32_t capacity;
-    int32_t count;
+    int32_t count; // kept, at most capacity
+    int32_t total; // every hit
     m3QueryFilter filter;
 } m3RayAllContext;
 
 // The single-shape ray test lives in raycast.c; queries reuse it
 // through this internal hook.
 
-static void RayAllInsert(m3RayAllContext* ctx, const m3RayCastResult* hit, int32_t shapeIndex)
+static void RayAllInsert(m3RayAllContext* ctx, const m3CastResult* hit, int32_t shapeIndex)
 {
     // Insertion sort by (fraction, shape index): capacities are
     // small and the order is the contract.
+    ctx->total += 1;
     int32_t pos = ctx->count;
     while (pos > 0)
     {
-        const m3RayHit* prev = &ctx->hits[pos - 1];
+        const m3CastHit* prev = &ctx->hits[pos - 1];
         int after =
             hit->fraction > prev->fraction ||
             (hit->fraction == prev->fraction && shapeIndex > (int32_t)prev->shapeId.index1 - 1);
@@ -66,14 +68,14 @@ static void RayAllInsert(m3RayAllContext* ctx, const m3RayCastResult* hit, int32
     {
         ctx->hits[k] = ctx->hits[k - 1];
     }
-    ctx->hits[pos] = (m3RayHit){hit->shapeId, hit->point, hit->normal, hit->fraction};
+    ctx->hits[pos] = (m3CastHit){hit->shapeId, hit->point, hit->normal, hit->fraction};
     if (ctx->count < ctx->capacity)
     {
         ctx->count += 1;
     }
 }
 
-static bool RayAllCallback(int32_t shape, void* userContext)
+M3_NODISCARD static bool RayAllCallback(int32_t shape, void* userContext)
 {
     m3RayAllContext* ctx = (m3RayAllContext*)userContext;
     if (ctx->world->bodies.bodyEnabled[ctx->world->shapes.shapeBody[shape]] == 0)
@@ -85,7 +87,7 @@ static bool RayAllCallback(int32_t shape, void* userContext)
     {
         return true; // filtered out
     }
-    m3RayCastResult hit = m3RayTestOneShape(ctx->world, shape, ctx->origin, ctx->translation);
+    m3CastResult hit = m3RayTestOneShape(ctx->world, shape, ctx->origin, ctx->translation);
     if (hit.hit)
     {
         RayAllInsert(ctx, &hit, shape);
@@ -94,19 +96,18 @@ static bool RayAllCallback(int32_t shape, void* userContext)
 }
 
 static M3_NOINLINE int32_t WorldCastRayAllWorker(const m3World* world, m3Pos3 origin,
-                                                 m3Vec3 translation, m3RayHit* hits,
-                                                 int32_t capacity, m3QueryFilter filter)
+                                                 m3Vec3 translation, m3QueryFilter filter,
+                                                 m3CastHit* hitsOut, int32_t capacity)
 {
-    if (world == NULL || hits == NULL || capacity <= 0 || !m3FinitePos3(origin) ||
+    if (world == NULL || !m3ListOutputValid(hitsOut, capacity) || !m3FinitePos3(origin) ||
         !(m3Dot3(translation, translation) > 0.0f) ||
         !(translation.x >= -M3_CAST_LIMIT && translation.x <= M3_CAST_LIMIT) ||
         !(translation.y >= -M3_CAST_LIMIT && translation.y <= M3_CAST_LIMIT) ||
         !(translation.z >= -M3_CAST_LIMIT && translation.z <= M3_CAST_LIMIT))
     {
-        m3Refuse(world, m3_errorInvalid);
-        return 0;
+        return m3RefuseList(world, hitsOut, capacity, sizeof(*hitsOut));
     }
-    m3RayAllContext ctx = {world, origin, translation, hits, capacity, 0, filter};
+    m3RayAllContext ctx = {world, origin, translation, hitsOut, capacity, 0, 0, filter};
     double lo[3];
     double hi[3];
     double ex = origin.x + (double)translation.x;
@@ -125,21 +126,21 @@ static M3_NOINLINE int32_t WorldCastRayAllWorker(const m3World* world, m3Pos3 or
         if (m3FilterPass(filter.categoryBits, filter.maskBits, world->shapes.shapeCategory[s],
                          world->shapes.shapeMask[s]))
         {
-            m3RayCastResult hit = m3RayTestOneShape(world, s, origin, translation);
+            m3CastResult hit = m3RayTestOneShape(world, s, origin, translation);
             if (hit.hit)
             {
                 RayAllInsert(&ctx, &hit, s);
             }
         }
     }
-    return ctx.count;
+    return ctx.total;
 }
 
-int32_t m3World_CastRayAll(const m3World* world, m3Pos3 origin, m3Vec3 translation, m3RayHit* hits,
-                           int32_t capacity, m3QueryFilter filter)
+int32_t m3World_CastRayAll(const m3World* world, m3Pos3 origin, m3Vec3 translation,
+                           m3QueryFilter filter, m3CastHit* hitsOut, int32_t capacity)
 {
     uint64_t env = m3FloatEnvEnter();
-    int32_t result = WorldCastRayAllWorker(world, origin, translation, hits, capacity, filter);
+    int32_t result = WorldCastRayAllWorker(world, origin, translation, filter, hitsOut, capacity);
     m3FloatEnvLeave(env);
     return result;
 }
@@ -155,25 +156,25 @@ static int PointInShape(const m3World* world, int32_t shape, m3Pos3 point)
     m3Transform xfS7 = m3ShapeWorldTransform(world, shape);
     const m3Transform* xf = &xfS7;
     m3Vec3 local =
-        m3InvRotateVec3(xf->q, (m3Vec3){(m3real)(point.x - xf->p.x), (m3real)(point.y - xf->p.y),
-                                        (m3real)(point.z - xf->p.z)});
+        m3InvRotateVec3(xf->q, (m3Vec3){(float)(point.x - xf->p.x), (float)(point.y - xf->p.y),
+                                        (float)(point.z - xf->p.z)});
     uint8_t type = world->shapes.shapeType[shape];
     if (type == (uint8_t)m3_sphereShape)
     {
         m3Vec3 d = m3Sub3(local, world->shapes.shapeGeom[shape].v);
-        m3real r = world->shapes.shapeGeom[shape].s;
+        float r = world->shapes.shapeGeom[shape].s;
         return m3Dot3(d, d) <= r * r;
     }
     if (type == (uint8_t)m3_capsuleShape)
     {
         m3Vec3 p1 = world->shapes.shapeGeom[shape].v;
         m3Vec3 axis = m3Sub3(world->shapes.shapeGeom[shape].v2, p1);
-        m3real len2 = m3Dot3(axis, axis);
-        m3real t = len2 > 0.0f ? m3Dot3(m3Sub3(local, p1), axis) / len2 : 0.0f;
+        float len2 = m3Dot3(axis, axis);
+        float t = len2 > 0.0f ? m3Dot3(m3Sub3(local, p1), axis) / len2 : 0.0f;
         t = m3MaxF(0.0f, m3MinF(1.0f, t));
         m3Vec3 closest = m3Add3(p1, m3MulSV3(t, axis));
         m3Vec3 d = m3Sub3(local, closest);
-        m3real r = world->shapes.shapeGeom[shape].s;
+        float r = world->shapes.shapeGeom[shape].s;
         return m3Dot3(d, d) <= r * r;
     }
     if (type == (uint8_t)m3_hullShape)
@@ -194,7 +195,7 @@ static int PointInShape(const m3World* world, int32_t shape, m3Pos3 point)
         return m3Dot3(world->shapes.shapeGeom[shape].v, local) - world->shapes.shapeGeom[shape].s <=
                0.0f;
     }
-    if (type == (uint8_t)m3_voxelShape)
+    if (type == (uint8_t)m3_voxelChunkShape)
     {
         return PointInVoxel(world, shape, point);
     }
@@ -207,10 +208,10 @@ static int PointInVoxel(const m3World* world, int32_t shape, m3Pos3 point)
     m3Transform xfS = m3ShapeWorldTransform(world, shape);
     const m3Transform* xf = &xfS;
     m3Vec3 local =
-        m3InvRotateVec3(xf->q, (m3Vec3){(m3real)(point.x - xf->p.x), (m3real)(point.y - xf->p.y),
-                                        (m3real)(point.z - xf->p.z)});
+        m3InvRotateVec3(xf->q, (m3Vec3){(float)(point.x - xf->p.x), (float)(point.y - xf->p.y),
+                                        (float)(point.z - xf->p.z)});
     int32_t slot = world->shapes.shapeVoxelIndex[shape];
-    m3real cell = world->voxels.voxelData[slot].cellSize;
+    float cell = world->voxels.voxelData[slot].cellSize;
     int32_t x = m3CellFromF(local.x / cell, 2.0e9f);
     int32_t y = m3CellFromF(local.y / cell, 2.0e9f);
     int32_t z = m3CellFromF(local.z / cell, 2.0e9f);
@@ -222,7 +223,8 @@ static int PointInVoxel(const m3World* world, int32_t shape, m3Pos3 point)
     return m3VoxelGet(&world->voxels.voxelData[slot], x, y, z) ? 1 : 0;
 }
 
-static M3_NOINLINE m3ShapeId WorldTestPointWorker(const m3World* world, m3Pos3 point)
+static M3_NOINLINE m3ShapeId WorldTestPointWorker(const m3World* world, m3Pos3 point,
+                                                  m3QueryFilter filter)
 {
     if (world == NULL || !m3FinitePos3(point))
     {
@@ -232,7 +234,12 @@ static M3_NOINLINE m3ShapeId WorldTestPointWorker(const m3World* world, m3Pos3 p
     int32_t maxShape = world->shapes.shapePool.maxIndex;
     for (int32_t s = 0; s < maxShape; ++s)
     {
-        if (world->shapes.shapePool.alive[s] != 0 && PointInShape(world, s, point))
+        // Disabled bodies vanish from queries.
+        if (world->shapes.shapePool.alive[s] != 0 &&
+            world->bodies.bodyEnabled[world->shapes.shapeBody[s]] != 0 &&
+            m3FilterPass(filter.categoryBits, filter.maskBits, world->shapes.shapeCategory[s],
+                         world->shapes.shapeMask[s]) &&
+            PointInShape(world, s, point))
         {
             return (m3ShapeId){s + 1, world->shapes.shapePool.generations[s]};
         }
@@ -240,10 +247,10 @@ static M3_NOINLINE m3ShapeId WorldTestPointWorker(const m3World* world, m3Pos3 p
     return m3_nullShapeId;
 }
 
-m3ShapeId m3World_TestPoint(const m3World* world, m3Pos3 point)
+m3ShapeId m3World_TestPoint(const m3World* world, m3Pos3 point, m3QueryFilter filter)
 {
     uint64_t env = m3FloatEnvEnter();
-    m3ShapeId result = WorldTestPointWorker(world, point);
+    m3ShapeId result = WorldTestPointWorker(world, point, filter);
     m3FloatEnvLeave(env);
     return result;
 }
@@ -282,6 +289,7 @@ static void SelectionSiftDown(m3ShapeId* heap, int32_t size, int32_t i)
 void m3SelectionOffer(m3ShapeSelection* sel, const m3World* world, int32_t shape)
 {
     m3ShapeId id = {shape + 1, world->shapes.shapePool.generations[shape]};
+    sel->total += 1;
     if (sel->size < sel->capacity)
     {
         int32_t i = sel->size++;
@@ -301,7 +309,7 @@ void m3SelectionOffer(m3ShapeSelection* sel, const m3World* world, int32_t shape
     }
 }
 
-// Sorts the kept ids ascending and returns how many were written.
+// Sorts the kept ids ascending and returns how many were offered.
 int32_t m3SelectionFinish(m3ShapeSelection* sel)
 {
     for (int32_t end = sel->size - 1; end > 0; --end)
@@ -311,55 +319,55 @@ int32_t m3SelectionFinish(m3ShapeSelection* sel)
         sel->ids[end] = swap;
         SelectionSiftDown(sel->ids, end, 0);
     }
-    return sel->size;
+    return sel->total;
 }
 
 typedef struct m3OverlapContext
 {
     const m3World* world;
     m3Pos3 center;
-    m3real radius; // < 0 = pure AABB gather
+    float radius; // < 0 = pure AABB gather
     double lo[3];
     double hi[3];
     m3ShapeSelection selection;
     m3QueryFilter filter;
 } m3OverlapContext;
 
-static int SphereReachesShape(const m3World* world, int32_t shape, m3Pos3 center, m3real radius)
+static int SphereReachesShape(const m3World* world, int32_t shape, m3Pos3 center, float radius)
 {
     uint8_t type = world->shapes.shapeType[shape];
     if (type == (uint8_t)m3_planeShape)
     {
         m3Transform xfS3 = m3ShapeWorldTransform(world, shape);
         const m3Transform* xf = &xfS3;
-        m3Vec3 local = m3InvRotateVec3(xf->q, (m3Vec3){(m3real)(center.x - xf->p.x),
-                                                       (m3real)(center.y - xf->p.y),
-                                                       (m3real)(center.z - xf->p.z)});
-        m3real d =
+        m3Vec3 local = m3InvRotateVec3(xf->q, (m3Vec3){(float)(center.x - xf->p.x),
+                                                       (float)(center.y - xf->p.y),
+                                                       (float)(center.z - xf->p.z)});
+        float d =
             m3Dot3(world->shapes.shapeGeom[shape].v, local) - world->shapes.shapeGeom[shape].s;
         return d <= radius;
     }
-    if (type == (uint8_t)m3_voxelShape)
+    if (type == (uint8_t)m3_voxelChunkShape)
     {
         // Reach against the merged boxes: exact clamp per candidate
         // (boxes are axis-aligned in the chunk frame).
         m3Transform xfS4 = m3ShapeWorldTransform(world, shape);
         const m3Transform* xf = &xfS4;
-        m3Vec3 local = m3InvRotateVec3(xf->q, (m3Vec3){(m3real)(center.x - xf->p.x),
-                                                       (m3real)(center.y - xf->p.y),
-                                                       (m3real)(center.z - xf->p.z)});
+        m3Vec3 local = m3InvRotateVec3(xf->q, (m3Vec3){(float)(center.x - xf->p.x),
+                                                       (float)(center.y - xf->p.y),
+                                                       (float)(center.z - xf->p.z)});
         int32_t slot = world->shapes.shapeVoxelIndex[shape];
         const m3VoxelSurface* surface = &world->voxels.voxelSurface[slot];
-        m3real cell = world->voxels.voxelData[slot].cellSize;
-        uint16_t gather[M3_MESH_MAX_TRIS];
+        float cell = world->voxels.voxelData[slot].cellSize;
+        m3MeshBvhHits gather;
         m3Vec3 blo = {local.x - radius, local.y - radius, local.z - radius};
         m3Vec3 bhi = {local.x + radius, local.y + radius, local.z + radius};
-        int32_t gatherCount = m3MeshBvhGather(&surface->bvh, blo, bhi, gather, M3_COUNT_OF(gather));
-        for (int32_t g = 0; g < gatherCount; ++g)
+        m3MeshBvhGather(&surface->bvh, blo, bhi, &gather);
+        for (int32_t g = m3MeshBvhFirstHit(&gather); g >= 0; g = m3MeshBvhNextHit(&gather, g))
         {
             m3Vec3 lo;
             m3Vec3 hi;
-            m3VoxelBoxBounds(surface, cell, gather[g], &lo, &hi);
+            m3VoxelBoxBounds(surface, cell, g, &lo, &hi);
             m3Vec3 closest = {m3ClampF(local.x, lo.x, hi.x), m3ClampF(local.y, lo.y, hi.y),
                               m3ClampF(local.z, lo.z, hi.z)};
             m3Vec3 d = m3Sub3(local, closest);
@@ -376,9 +384,9 @@ static int SphereReachesShape(const m3World* world, int32_t shape, m3Pos3 center
         // mesh recipe over the cell gather.
         m3Transform xfS6 = m3ShapeWorldTransform(world, shape);
         const m3Transform* xfH = &xfS6;
-        m3Vec3 localH = m3InvRotateVec3(xfH->q, (m3Vec3){(m3real)(center.x - xfH->p.x),
-                                                         (m3real)(center.y - xfH->p.y),
-                                                         (m3real)(center.z - xfH->p.z)});
+        m3Vec3 localH = m3InvRotateVec3(xfH->q, (m3Vec3){(float)(center.x - xfH->p.x),
+                                                         (float)(center.y - xfH->p.y),
+                                                         (float)(center.z - xfH->p.z)});
         const m3HeightFieldData* hf =
             &world->heightFields.hfData[world->shapes.shapeHfIndex[shape]];
         m3Vec3 hfTris[512][3];
@@ -392,7 +400,7 @@ static int SphereReachesShape(const m3World* world, int32_t shape, m3Pos3 center
             m3Vec3 d0 = m3Sub3(localH, hfTris[t][0]);
             m3Vec3 d1 = m3Sub3(localH, hfTris[t][1]);
             m3Vec3 d2 = m3Sub3(localH, hfTris[t][2]);
-            m3real r2 = radius * radius;
+            float r2 = radius * radius;
             if (m3Dot3(d0, d0) <= r2 || m3Dot3(d1, d1) <= r2 || m3Dot3(d2, d2) <= r2)
             {
                 return 1;
@@ -405,18 +413,17 @@ static int SphereReachesShape(const m3World* world, int32_t shape, m3Pos3 center
         // Distance to any triangle within reach (bounded scan).
         m3Transform xfS5 = m3ShapeWorldTransform(world, shape);
         const m3Transform* xf = &xfS5;
-        m3Vec3 local = m3InvRotateVec3(xf->q, (m3Vec3){(m3real)(center.x - xf->p.x),
-                                                       (m3real)(center.y - xf->p.y),
-                                                       (m3real)(center.z - xf->p.z)});
+        m3Vec3 local = m3InvRotateVec3(xf->q, (m3Vec3){(float)(center.x - xf->p.x),
+                                                       (float)(center.y - xf->p.y),
+                                                       (float)(center.z - xf->p.z)});
         const m3MeshData* mesh = &world->meshes.meshData[world->shapes.shapeMeshIndex[shape]];
-        uint16_t gather[M3_MESH_MAX_TRIS];
+        m3MeshBvhHits gather;
         m3Vec3 blo = {local.x - radius, local.y - radius, local.z - radius};
         m3Vec3 bhi = {local.x + radius, local.y + radius, local.z + radius};
         const m3MeshBvh* bvh = &world->meshes.meshBvh[world->shapes.shapeMeshIndex[shape]];
-        int32_t gatherCount = m3MeshBvhGather(bvh, blo, bhi, gather, M3_COUNT_OF(gather));
-        for (int32_t g = 0; g < gatherCount; ++g)
+        m3MeshBvhGather(bvh, blo, bhi, &gather);
+        for (int32_t t = m3MeshBvhFirstHit(&gather); t >= 0; t = m3MeshBvhNextHit(&gather, t))
         {
-            int32_t t = gather[g];
             m3Vec3 a = mesh->vertices[mesh->indices[3 * t + 0]];
             m3Vec3 b = mesh->vertices[mesh->indices[3 * t + 1]];
             m3Vec3 c = mesh->vertices[mesh->indices[3 * t + 2]];
@@ -426,7 +433,7 @@ static int SphereReachesShape(const m3World* world, int32_t shape, m3Pos3 center
             m3Vec3 d0 = m3Sub3(local, a);
             m3Vec3 d1 = m3Sub3(local, b);
             m3Vec3 d2 = m3Sub3(local, c);
-            m3real r2 = (radius + 0.0f) * (radius + 0.0f);
+            float r2 = (radius + 0.0f) * (radius + 0.0f);
             if (m3Dot3(d0, d0) <= r2 || m3Dot3(d1, d1) <= r2 || m3Dot3(d2, d2) <= r2)
             {
                 return 1;
@@ -441,8 +448,8 @@ static int SphereReachesShape(const m3World* world, int32_t shape, m3Pos3 center
     m3Transform xfS8 = m3ShapeWorldTransform(world, shape);
     const m3Transform* xf = &xfS8;
     m3Vec3 local =
-        m3InvRotateVec3(xf->q, (m3Vec3){(m3real)(center.x - xf->p.x), (m3real)(center.y - xf->p.y),
-                                        (m3real)(center.z - xf->p.z)});
+        m3InvRotateVec3(xf->q, (m3Vec3){(float)(center.x - xf->p.x), (float)(center.y - xf->p.y),
+                                        (float)(center.z - xf->p.z)});
     m3Vec3 point = local;
     m3DistanceInput input;
     memset(&input, 0, sizeof(input));
@@ -457,7 +464,7 @@ static int SphereReachesShape(const m3World* world, int32_t shape, m3Pos3 center
     return out.distance - proxy.radius <= radius;
 }
 
-static bool OverlapCallback(int32_t shape, void* userContext)
+M3_NODISCARD static bool OverlapCallback(int32_t shape, void* userContext)
 {
     {
         m3OverlapContext* fctx = (m3OverlapContext*)userContext;
@@ -481,14 +488,17 @@ static bool OverlapCallback(int32_t shape, void* userContext)
     return true;
 }
 
-static int32_t OverlapGather(const m3World* world, m3OverlapContext* ctx, m3ShapeId* shapes,
+static int32_t OverlapGather(const m3World* world, m3OverlapContext* ctx, m3ShapeId* idsOut,
                              int32_t capacity)
 {
-    ctx->selection = (m3ShapeSelection){shapes, capacity, 0};
+    ctx->selection = (m3ShapeSelection){idsOut, capacity, 0, 0};
     m3TreeQuery(&world->broadphase.tree, ctx->lo, ctx->hi, OverlapCallback, ctx);
     for (int32_t k = 0; k < world->shapes.planeCount; ++k)
     {
         int32_t s = world->shapes.planeShapes[k];
+        if (world->bodies.bodyEnabled[world->shapes.shapeBody[s]] != 0 &&
+            m3FilterPass(ctx->filter.categoryBits, ctx->filter.maskBits,
+                         world->shapes.shapeCategory[s], world->shapes.shapeMask[s]))
         {
             int include;
             if (ctx->radius >= 0.0f)
@@ -518,15 +528,16 @@ static int32_t OverlapGather(const m3World* world, m3OverlapContext* ctx, m3Shap
     return m3SelectionFinish(&ctx->selection);
 }
 
-static M3_NOINLINE int32_t WorldOverlapAabbWorker(const m3World* world, m3Pos3 lo, m3Pos3 hi,
-                                                  m3ShapeId* shapes, int32_t capacity,
-                                                  m3QueryFilter filter)
+static M3_NOINLINE int32_t WorldOverlapAabbWorker(const m3World* world, m3WorldAabb box,
+                                                  m3QueryFilter filter, m3ShapeId* idsOut,
+                                                  int32_t capacity)
 {
-    if (world == NULL || shapes == NULL || capacity <= 0 || !m3FinitePos3(lo) ||
+    m3Pos3 lo = box.lowerBound;
+    m3Pos3 hi = box.upperBound;
+    if (world == NULL || !m3ListOutputValid(idsOut, capacity) || !m3FinitePos3(lo) ||
         !m3FinitePos3(hi) || hi.x < lo.x || hi.y < lo.y || hi.z < lo.z)
     {
-        m3Refuse(world, m3_errorInvalid);
-        return 0;
+        return m3RefuseList(world, idsOut, capacity, sizeof(*idsOut));
     }
     m3OverlapContext ctx;
     memset(&ctx, 0, sizeof(ctx));
@@ -539,27 +550,26 @@ static M3_NOINLINE int32_t WorldOverlapAabbWorker(const m3World* world, m3Pos3 l
     ctx.hi[0] = hi.x;
     ctx.hi[1] = hi.y;
     ctx.hi[2] = hi.z;
-    return OverlapGather(world, &ctx, shapes, capacity);
+    return OverlapGather(world, &ctx, idsOut, capacity);
 }
 
-int32_t m3World_OverlapAabb(const m3World* world, m3Pos3 lo, m3Pos3 hi, m3ShapeId* shapes,
-                            int32_t capacity, m3QueryFilter filter)
+int32_t m3World_OverlapAabb(const m3World* world, m3WorldAabb box, m3QueryFilter filter,
+                            m3ShapeId* idsOut, int32_t capacity)
 {
     uint64_t env = m3FloatEnvEnter();
-    int32_t result = WorldOverlapAabbWorker(world, lo, hi, shapes, capacity, filter);
+    int32_t result = WorldOverlapAabbWorker(world, box, filter, idsOut, capacity);
     m3FloatEnvLeave(env);
     return result;
 }
 
 static M3_NOINLINE int32_t WorldOverlapSphereWorker(const m3World* world, m3Pos3 center,
-                                                    m3real radius, m3ShapeId* shapes,
-                                                    int32_t capacity, m3QueryFilter filter)
+                                                    float radius, m3QueryFilter filter,
+                                                    m3ShapeId* idsOut, int32_t capacity)
 {
-    if (world == NULL || shapes == NULL || capacity <= 0 || !m3FiniteF(radius) ||
+    if (world == NULL || !m3ListOutputValid(idsOut, capacity) || !m3FiniteF(radius) ||
         !(radius > 0.0f) || !m3FinitePos3(center))
     {
-        m3Refuse(world, m3_errorInvalid);
-        return 0;
+        return m3RefuseList(world, idsOut, capacity, sizeof(*idsOut));
     }
     m3OverlapContext ctx;
     memset(&ctx, 0, sizeof(ctx));
@@ -573,14 +583,14 @@ static M3_NOINLINE int32_t WorldOverlapSphereWorker(const m3World* world, m3Pos3
     ctx.hi[0] = center.x + (double)radius;
     ctx.hi[1] = center.y + (double)radius;
     ctx.hi[2] = center.z + (double)radius;
-    return OverlapGather(world, &ctx, shapes, capacity);
+    return OverlapGather(world, &ctx, idsOut, capacity);
 }
 
-int32_t m3World_OverlapSphere(const m3World* world, m3Pos3 center, m3real radius, m3ShapeId* shapes,
-                              int32_t capacity, m3QueryFilter filter)
+int32_t m3World_OverlapSphere(const m3World* world, m3Pos3 center, float radius,
+                              m3QueryFilter filter, m3ShapeId* idsOut, int32_t capacity)
 {
     uint64_t env = m3FloatEnvEnter();
-    int32_t result = WorldOverlapSphereWorker(world, center, radius, shapes, capacity, filter);
+    int32_t result = WorldOverlapSphereWorker(world, center, radius, filter, idsOut, capacity);
     m3FloatEnvLeave(env);
     return result;
 }
@@ -621,59 +631,58 @@ static void FillContactData(const m3World* world, int32_t pair, m3ContactData* o
 }
 
 static M3_NOINLINE int32_t ShapeGetContactDataWorker(const m3World* world, m3ShapeId shape,
-                                                     m3ContactData* out, int32_t capacity)
+                                                     m3ContactData* dataOut, int32_t capacity)
 {
-    if (world == NULL || out == NULL || capacity <= 0)
+    if (world == NULL || !m3ListOutputValid(dataOut, capacity))
     {
-        m3Refuse(world, m3_errorInvalid);
-        return 0;
+        return m3RefuseList(world, dataOut, capacity, sizeof(*dataOut));
     }
     int32_t slot = m3ShapeSlot(world, shape);
     if (slot < 0)
     {
-        m3Refuse(world, m3_errorInvalid);
-        return 0;
+        return m3RefuseList(world, dataOut, capacity, sizeof(*dataOut));
     }
-    int32_t written = 0;
-    for (int32_t i = 0; i < world->contacts.pairCount && written < capacity; ++i)
+    int32_t total = 0;
+    for (int32_t i = 0; i < world->contacts.pairCount; ++i)
     {
         uint64_t key = world->contacts.pairKeys[i];
         int32_t shapeA = (int32_t)(key >> 32);
         int32_t shapeB = (int32_t)(key & 0xFFFFFFFFu);
         if ((shapeA == slot || shapeB == slot) && world->contacts.manifolds[i].pointCount > 0)
         {
-            FillContactData(world, i, &out[written]);
-            written += 1;
+            if (total < capacity)
+            {
+                FillContactData(world, i, &dataOut[total]);
+            }
+            total += 1;
         }
     }
-    return written;
+    return total;
 }
 
-int32_t m3Shape_GetContactData(const m3World* world, m3ShapeId shape, m3ContactData* out,
+int32_t m3Shape_GetContactData(const m3World* world, m3ShapeId shape, m3ContactData* dataOut,
                                int32_t capacity)
 {
     uint64_t env = m3FloatEnvEnter();
-    int32_t result = ShapeGetContactDataWorker(world, shape, out, capacity);
+    int32_t result = ShapeGetContactDataWorker(world, shape, dataOut, capacity);
     m3FloatEnvLeave(env);
     return result;
 }
 
 static M3_NOINLINE int32_t BodyGetContactDataWorker(const m3World* world, m3BodyId body,
-                                                    m3ContactData* out, int32_t capacity)
+                                                    m3ContactData* dataOut, int32_t capacity)
 {
-    if (world == NULL || out == NULL || capacity <= 0)
+    if (world == NULL || !m3ListOutputValid(dataOut, capacity))
     {
-        m3Refuse(world, m3_errorInvalid);
-        return 0;
+        return m3RefuseList(world, dataOut, capacity, sizeof(*dataOut));
     }
     int32_t bodyIndex = m3BodySlot(world, body);
     if (bodyIndex < 0)
     {
-        m3Refuse(world, m3_errorInvalid);
-        return 0;
+        return m3RefuseList(world, dataOut, capacity, sizeof(*dataOut));
     }
-    int32_t written = 0;
-    for (int32_t i = 0; i < world->contacts.pairCount && written < capacity; ++i)
+    int32_t total = 0;
+    for (int32_t i = 0; i < world->contacts.pairCount; ++i)
     {
         uint64_t key = world->contacts.pairKeys[i];
         int32_t shapeA = (int32_t)(key >> 32);
@@ -682,18 +691,21 @@ static M3_NOINLINE int32_t BodyGetContactDataWorker(const m3World* world, m3Body
              world->shapes.shapeBody[shapeB] == bodyIndex) &&
             world->contacts.manifolds[i].pointCount > 0)
         {
-            FillContactData(world, i, &out[written]);
-            written += 1;
+            if (total < capacity)
+            {
+                FillContactData(world, i, &dataOut[total]);
+            }
+            total += 1;
         }
     }
-    return written;
+    return total;
 }
 
-int32_t m3Body_GetContactData(const m3World* world, m3BodyId body, m3ContactData* out,
+int32_t m3Body_GetContactData(const m3World* world, m3BodyId body, m3ContactData* dataOut,
                               int32_t capacity)
 {
     uint64_t env = m3FloatEnvEnter();
-    int32_t result = BodyGetContactDataWorker(world, body, out, capacity);
+    int32_t result = BodyGetContactDataWorker(world, body, dataOut, capacity);
     m3FloatEnvLeave(env);
     return result;
 }

@@ -2,6 +2,7 @@
 
 #include "attachments.h"
 #include "bodies.h"
+#include "casts.h"
 #include "characters.h"
 #include "contacts.h"
 #include "drives.h"
@@ -47,7 +48,7 @@ struct Physics3D::State {
     bool stepped = false;
     mutable std::uint64_t raysRewound = 0;
     mutable std::uint64_t rewindsClamped = 0;
-    mutable std::vector<m3RayHit> rayHits;
+    mutable std::vector<m3CastHit> rayHits;
     mutable std::vector<m3ShapeId> overlapShapes;
     m3World* physics = nullptr;
     Physics3DStatistics statistics;
@@ -118,7 +119,7 @@ struct Physics3D::State {
         definition.angularVelocity = m3Vec3{row.velocity->angularX, row.velocity->angularY, row.velocity->angularZ};
         definition.linearDamping = body.linearDamping;
         definition.angularDamping = body.angularDamping;
-        definition.isBullet = body.bullet;
+        definition.enableBullet = body.bullet;
         if (body.fixedRotation) {
             definition.motionLocks.angularX = true;
             definition.motionLocks.angularY = true;
@@ -311,9 +312,11 @@ struct Physics3D::State {
                 from.x, from.y + static_cast<double>(kWanted) - static_cast<double>(entry.halfHeight), from.z};
             if (kWanted < entry.halfHeight || characterFits(physics, resized, kThere)) {
                 const m3Capsule kCapsule{.point1 = {0, -kWanted, 0}, .point2 = {0, kWanted, 0}, .radius = body.width};
-                m3Shape_SetCapsule(physics, entry.shape, &kCapsule);
+                // A capsule of the body's own radius and a height under
+                // its own, which Maul3D took when the body was made.
+                static_cast<void>(m3Shape_SetCapsule(physics, entry.shape, &kCapsule));
                 if (entry.trigger.index1 != 0) {
-                    m3Shape_SetCapsule(physics, entry.trigger, &kCapsule);
+                    static_cast<void>(m3Shape_SetCapsule(physics, entry.trigger, &kCapsule));
                 }
                 m3Body_SetTransform(physics, entry.body, kThere, m3Body_GetRotation(physics, entry.body));
                 entry.halfHeight = kWanted;
@@ -467,20 +470,15 @@ struct Physics3D::State {
             if (kJoint->broken) {
                 continue;
             }
-            const auto kDefinition =
-                kA.index1 != 0 && kB.index1 != 0 && !sameBody(kA, kB) ? jointDef(*kJoint, kA, kB) : std::nullopt;
-            if (kDefinition.has_value()) {
-                m3JointId made{};
-                entry.refused = m3CreateJoint(physics, &*kDefinition, &made) != m3_success;
-                if (!entry.refused && !spring(physics, made, *kJoint)) {
-                    // A joint made a moment ago, which nothing else holds.
-                    static_cast<void>(m3DestroyJoint(physics, made));
-                    entry.refused = true;
-                }
-                entry.joint = entry.refused ? m3JointId{} : made;
+            const auto kMade = kA.index1 != 0 && kB.index1 != 0 && !sameBody(kA, kB)
+                                   ? makeJoint(physics, *kJoint, kA, kB)
+                                   : std::nullopt;
+            if (kMade.has_value()) {
+                entry.joint = *kMade;
+                entry.refused = false;
             }
             if (!entry.refused && (kJoint->breakForce > 0 || kJoint->breakTorque > 0)) {
-                m3Joint_SetBreakThresholds(physics, entry.joint, kJoint->breakForce, kJoint->breakTorque);
+                m3Joint_SetBreakLimits(physics, entry.joint, kJoint->breakForce, kJoint->breakTorque);
             }
             ++(entry.refused ? statistics.jointsRefused : statistics.jointsMade);
         }
@@ -625,9 +623,13 @@ struct Physics3D::State {
                     if (entry.made.motion == static_cast<std::uint8_t>(physics::Motion::Kinematic) &&
                         std::isfinite(kGoal.x) && std::isfinite(kGoal.y) && std::isfinite(kGoal.z) &&
                         finite(kGoal.qx) && finite(kGoal.qy) && finite(kGoal.qz) && finite(kGoal.qw)) {
-                        m3Body_SetTargetTransform(
-                            physics, entry.body, m3Pos3{kGoal.x, kGoal.y, kGoal.z}, rotationOf(kGoal));
-                        ++statistics.targets;
+                        // A target too far to reach in one step is refused:
+                        // only those carried out are counted.
+                        if (m3Body_SetTargetTransform(
+                                physics, entry.body, m3Pos3{kGoal.x, kGoal.y, kGoal.z}, rotationOf(kGoal)) ==
+                            m3_success) {
+                            ++statistics.targets;
+                        }
                     }
                     kTarget->set = false;
                 }
@@ -645,7 +647,9 @@ struct Physics3D::State {
                 moveCharacter(row, mapped.find(row.entity)->second, kSeconds);
             }
         }
-        m3World_Step(physics, kSeconds, static_cast<std::int32_t>(settings.substeps));
+        // The tick's length and the substeps were checked as the step was
+        // made, and nothing else runs the world meanwhile.
+        static_cast<void>(m3World_Step(physics, kSeconds, static_cast<std::int32_t>(settings.substeps)));
         ++statistics.steps;
         carryCharacters();
 
@@ -690,7 +694,7 @@ struct Physics3D::State {
     }
 
     /// A cast's closest hit as the answer a script reads.
-    [[nodiscard]] RayHit3D hitOf(const m3RayCastResult& result) const {
+    [[nodiscard]] RayHit3D hitOf(const CastResult& result) const {
         if (!result.hit) {
             return RayHit3D{};
         }
@@ -777,7 +781,7 @@ result::Result<std::unique_ptr<Physics3D>> Physics3D::create(const Physics3DSett
                       Physics3DError::InvalidSettings,
                       "physics settings: finite gravity, 1 to 64 substeps, and capacities of 1 to 2^20");
     }
-    if (m3CpuSupportsBackend() == 0) {
+    if (!m3IsCpuBackendSupported()) {
         return refuse(result::ErrorClass::Unsupported,
                       Physics3DError::Unsupported,
                       "this processor cannot run the physics build's kernels");
@@ -801,7 +805,7 @@ result::Result<std::unique_ptr<Physics3D>> Physics3D::create(const Physics3DSett
     definition.shapeCapacity = static_cast<std::int32_t>(settings.shapeCapacity);
     definition.jointCapacity = static_cast<std::int32_t>(settings.jointCapacity);
     definition.meshCapacity = static_cast<std::int32_t>(settings.meshCapacity);
-    definition.enableSleeping = settings.sleeping;
+    definition.enableSleep = settings.sleeping;
     // Every hit is told, however slow: Contact3D says how hard.
     definition.hitEventThreshold = 0;
     if (const m3Result kMade = m3CreateWorld(&definition, &state->physics); kMade == m3_errorCapacity) {
@@ -882,8 +886,8 @@ RayHit3D Physics3D::castRay(double originX,
         return RayHit3D{};
     }
     // A ray never starts inside what it meets: Maul3D rays pass out of it.
-    RayHit3D hit = state_->hitOf(m3World_CastRayClosest(
-        state_->physics, m3Pos3{originX, originY, originZ}, m3Vec3{towardX, towardY, towardZ}, *kFilter));
+    RayHit3D hit = state_->hitOf(
+        closestRay(state_->physics, m3Pos3{originX, originY, originZ}, m3Vec3{towardX, towardY, towardZ}, *kFilter));
     hit.inside = false;
     return hit;
 }
@@ -900,8 +904,10 @@ RayHit3D Physics3D::castSphere(double originX,
     if (!kFilter.has_value() || !(radius > 0) || !std::isfinite(radius)) {
         return RayHit3D{};
     }
-    return state_->hitOf(m3World_CastSphereClosest(
-        state_->physics, m3Pos3{originX, originY, originZ}, radius, m3Vec3{towardX, towardY, towardZ}, *kFilter));
+    m3CastHit at{};
+    const bool kHit = m3World_CastSphereClosest(
+        state_->physics, m3Pos3{originX, originY, originZ}, radius, m3Vec3{towardX, towardY, towardZ}, *kFilter, &at);
+    return state_->hitOf(castResult(kHit, at));
 }
 
 void Physics3D::overlapSphere(
@@ -920,9 +926,9 @@ void Physics3D::overlapSphere(
         written = m3World_OverlapSphere(state_->physics,
                                         m3Pos3{x, y, z},
                                         radius,
+                                        *kFilter,
                                         shapes.data(),
-                                        static_cast<std::int32_t>(shapes.size()),
-                                        *kFilter);
+                                        static_cast<std::int32_t>(shapes.size()));
         if (static_cast<std::size_t>(written) < shapes.size()) {
             break;
         }
@@ -1026,15 +1032,15 @@ RayHit3D Physics3D::castRayAt(double originX,
         std::int32_t total = m3World_CastRayAll(state.physics,
                                                 kStart,
                                                 kDirection,
+                                                *kFilter,
                                                 state.rayHits.data(),
-                                                static_cast<std::int32_t>(state.rayHits.size()),
-                                                *kFilter);
+                                                static_cast<std::int32_t>(state.rayHits.size()));
         if (static_cast<std::size_t>(total) > state.rayHits.size()) {
             state.rayHits.resize(static_cast<std::size_t>(total));
-            total = m3World_CastRayAll(state.physics, kStart, kDirection, state.rayHits.data(), total, *kFilter);
+            total = m3World_CastRayAll(state.physics, kStart, kDirection, *kFilter, state.rayHits.data(), total);
         }
         const auto kEnd = state.rayHits.begin() + std::min<std::ptrdiff_t>(total, std::ssize(state.rayHits));
-        const auto kHit = std::find_if(state.rayHits.begin(), kEnd, [&entry](const m3RayHit& hit) {
+        const auto kHit = std::find_if(state.rayHits.begin(), kEnd, [&entry](const m3CastHit& hit) {
             return sameShape(hit.shapeId, entry.shape) ||
                    (entry.trigger.index1 != 0 && sameShape(hit.shapeId, entry.trigger)) ||
                    std::ranges::any_of(entry.pieces, [&hit](m3ShapeId piece) {

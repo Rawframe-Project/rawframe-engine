@@ -64,15 +64,21 @@ int32_t m3CreateCharacterInternal(m3World* world, const m3CharacterDef* def)
     // instead of minting a NaN capsule.
     // The capsule is bounded like any capsule shape; the walker's own mass
     // and push ratio are bounded like a body's.
-    if (!m3BoundedPos3(def->position) || !(def->radius > 0.0f && def->radius <= M3_LOCAL_LIMIT) ||
-        !(def->halfHeight >= 0.0f && def->halfHeight <= M3_LOCAL_LIMIT) ||
-        !m3FiniteF(def->maxSlopeAngle) || def->maxSlopeAngle <= 0.0f || def->maxSlopeAngle > 1.5f ||
-        !m3FiniteF(def->snapDistance) || def->snapDistance < 0.0f || !m3FiniteF(def->skin) ||
-        !(def->skin > 0.0f) || !m3FiniteF(def->stepHeight) || def->stepHeight < 0.0f ||
-        !(def->mass >= M3_MASS_FLOOR && def->mass <= M3_MASS_LIMIT) ||
-        !(def->pushMaxMassRatio >= 0.0f && def->pushMaxMassRatio <= M3_RATIO_LIMIT))
+    // A slope past 1.5 rad is no slope a walker can stand on, so it is
+    // invalid rather than past a bound.
+    m3Result result = m3CheckValid(
+        m3FiniteF(def->maxSlopeAngle) && def->maxSlopeAngle > 0.0f && def->maxSlopeAngle <= 1.5f &&
+        m3FiniteF(def->snapDistance) && def->snapDistance >= 0.0f && m3FiniteF(def->skin) &&
+        def->skin > 0.0f && m3FiniteF(def->stepHeight) && def->stepHeight >= 0.0f);
+    result = m3BothChecks(result, m3CheckPosition(def->position));
+    result = m3BothChecks(result, m3CheckPositive(def->radius, M3_LOCAL_LIMIT));
+    result = m3BothChecks(result, m3CheckNonNegative(def->halfHeight, M3_LOCAL_LIMIT));
+    result = m3BothChecks(result, m3CheckPositive(def->mass, M3_MASS_LIMIT));
+    result = m3BothChecks(result, m3CheckAtLeast(def->mass, M3_MIN_MASS));
+    result = m3BothChecks(result, m3CheckNonNegative(def->pushMaxMassRatio, M3_RATIO_LIMIT));
+    if (result != m3_success)
     {
-        return M3_CREATE_INVALID;
+        return (int32_t)result;
     }
     // A character takes a slot, a body and a shape. Room for all three is
     // checked first: a refused create is not journaled, so it must not
@@ -150,12 +156,12 @@ void m3DestroyCharacterInternal(m3World* world, int32_t slot)
 // the truth a walker cares about. The ray starts inside our own
 // capsule, and the ray contract (start-inside misses) filters self
 // for free.
-static bool WalkableBelow(m3World* world, int32_t slot, m3Pos3 center, m3real reach,
-                          m3RayCastResult* outHit)
+M3_NODISCARD static bool WalkableBelow(m3World* world, int32_t slot, m3Pos3 center, float reach,
+                                       m3CastResult* outHit)
 {
-    m3real depth = world->characters.charHalfHeight[slot] + world->characters.charRadius[slot] +
-                   reach + world->characters.charSkin[slot];
-    m3RayCastResult hit = m3RayClosestInternal(world, center, (m3Vec3){0.0f, -depth, 0.0f});
+    float depth = world->characters.charHalfHeight[slot] + world->characters.charRadius[slot] +
+                  reach + world->characters.charSkin[slot];
+    m3CastResult hit = m3RayClosestInternal(world, center, (m3Vec3){0.0f, -depth, 0.0f});
     if (hit.hit && hit.normal.y >= world->characters.charCosSlope[slot])
     {
         *outHit = hit;
@@ -167,7 +173,7 @@ static bool WalkableBelow(m3World* world, int32_t slot, m3Pos3 center, m3real re
 // Grounding is recorded WITH the body under the surface: the
 // carry pass ferries riders by that body's step motion, and the
 // generation guards against a recycled slot impersonating a floor.
-static void RecordGround(m3World* world, int32_t slot, const m3RayCastResult* hit)
+static void RecordGround(m3World* world, int32_t slot, const m3CastResult* hit)
 {
     int32_t shape = hit->shapeId.index1 - 1;
     int32_t under = world->shapes.shapeBody[shape];
@@ -187,8 +193,7 @@ static void ClearGround(m3World* world, int32_t slot)
 
 // One capsule cast from the character's center, excluding its own
 // body (the internal caster's ignore hook exists for exactly this).
-static m3RayCastResult CharacterCast(m3World* world, int32_t slot, m3Pos3 center,
-                                     m3Vec3 translation)
+static m3CastResult CharacterCast(m3World* world, int32_t slot, m3Pos3 center, m3Vec3 translation)
 {
     m3Vec3 points[2] = {{0.0f, world->characters.charHalfHeight[slot], 0.0f},
                         {0.0f, -world->characters.charHalfHeight[slot], 0.0f}};
@@ -201,21 +206,21 @@ void m3CharacterMoveInternal(m3World* world, int32_t slot, m3Vec3 translation)
     int32_t body = world->characters.charBody[slot];
     m3Pos3 pos = world->bodies.transforms[body].p;
     m3Vec3 remaining = translation;
-    m3real skin = world->characters.charSkin[slot];
-    m3real cosSlope = world->characters.charCosSlope[slot];
-    m3real stepHeight = world->characters.charStepHeight[slot];
+    float skin = world->characters.charSkin[slot];
+    float cosSlope = world->characters.charCosSlope[slot];
+    float stepHeight = world->characters.charStepHeight[slot];
     int wasDescending = translation.y < 0.0f;
     int wasGrounded = world->characters.charGrounded[slot] != 0;
     ClearGround(world, slot);
 
     for (int32_t iteration = 0; iteration < M3_CHARACTER_SLIDE_ITERATIONS; ++iteration)
     {
-        m3real len2 = m3Dot3(remaining, remaining);
+        float len2 = m3Dot3(remaining, remaining);
         if (len2 < 1.0e-10f)
         {
             break;
         }
-        m3RayCastResult hit = CharacterCast(world, slot, pos, remaining);
+        m3CastResult hit = CharacterCast(world, slot, pos, remaining);
         if (!hit.hit)
         {
             pos.x += (double)remaining.x;
@@ -231,23 +236,23 @@ void m3CharacterMoveInternal(m3World* world, int32_t slot, m3Vec3 translation)
         if (wasGrounded && stepHeight > 0.0f && hit.normal.y < cosSlope &&
             (remaining.x != 0.0f || remaining.z != 0.0f))
         {
-            m3RayCastResult up = CharacterCast(world, slot, pos, (m3Vec3){0.0f, stepHeight, 0.0f});
-            m3real lift = up.hit ? m3MaxF(up.fraction * stepHeight - skin, 0.0f) : stepHeight;
+            m3CastResult up = CharacterCast(world, slot, pos, (m3Vec3){0.0f, stepHeight, 0.0f});
+            float lift = up.hit ? m3MaxF(up.fraction * stepHeight - skin, 0.0f) : stepHeight;
             m3Pos3 lifted = {pos.x, pos.y + (double)lift, pos.z};
             m3Vec3 horizontal = {remaining.x, 0.0f, remaining.z};
-            m3real hLen2 = m3Dot3(horizontal, horizontal);
-            m3RayCastResult fwd = CharacterCast(world, slot, lifted, horizontal);
-            m3real hLen = sqrtf(hLen2);
-            m3real go = fwd.hit ? m3MaxF(fwd.fraction * hLen - skin, 0.0f) : hLen;
+            float hLen2 = m3Dot3(horizontal, horizontal);
+            m3CastResult fwd = CharacterCast(world, slot, lifted, horizontal);
+            float hLen = sqrtf(hLen2);
+            float go = fwd.hit ? m3MaxF(fwd.fraction * hLen - skin, 0.0f) : hLen;
             if (go > skin)
             {
-                m3real invH = hLen > 0.0f ? 1.0f / hLen : 0.0f;
+                float invH = hLen > 0.0f ? 1.0f / hLen : 0.0f;
                 m3Pos3 advanced = {lifted.x + (double)(horizontal.x * invH * go), lifted.y,
                                    lifted.z + (double)(horizontal.z * invH * go)};
-                m3real reach = lift + stepHeight;
-                m3RayCastResult land =
+                float reach = lift + stepHeight;
+                m3CastResult land =
                     CharacterCast(world, slot, advanced, (m3Vec3){0.0f, -reach, 0.0f});
-                m3RayCastResult floorHit = {0};
+                m3CastResult floorHit = {0};
                 // Acceptance is the RAY'S alone, and the ray probes
                 // HALF A RADIUS AHEAD of the landing axis. A steep
                 // ramp rising out of a walkable floor blocks the
@@ -261,10 +266,10 @@ void m3CharacterMoveInternal(m3World* world, int32_t slot, m3Vec3 translation)
                 // The probe start stays strictly inside our capsule,
                 // so the ray's start-inside contract still filters
                 // self. And the net rise must fit one step height.
-                m3real probeAhead = 0.5f * world->characters.charRadius[slot];
+                float probeAhead = 0.5f * world->characters.charRadius[slot];
                 m3Pos3 probe = {advanced.x + (double)(horizontal.x * invH * probeAhead), advanced.y,
                                 advanced.z + (double)(horizontal.z * invH * probeAhead)};
-                m3real drop = land.hit ? m3MaxF(land.fraction * reach - skin, 0.0f) : 0.0f;
+                float drop = land.hit ? m3MaxF(land.fraction * reach - skin, 0.0f) : 0.0f;
                 double landedY = advanced.y - (double)drop;
                 if (land.hit && WalkableBelow(world, slot, probe, reach, &floorHit) &&
                     landedY - pos.y <= (double)(stepHeight + skin))
@@ -273,7 +278,7 @@ void m3CharacterMoveInternal(m3World* world, int32_t slot, m3Vec3 translation)
                     RecordGround(world, slot, &floorHit);
                     // The horizontal budget is spent; vertical intent
                     // (host gravity) dissolves into the landing.
-                    m3real spent = hLen > 0.0f ? go * invH : 1.0f;
+                    float spent = hLen > 0.0f ? go * invH : 1.0f;
                     remaining = m3MulSV3(1.0f - spent, horizontal);
                     continue;
                 }
@@ -284,13 +289,13 @@ void m3CharacterMoveInternal(m3World* world, int32_t slot, m3Vec3 translation)
         // overlapped and report zero forever). The skin retreat is
         // NOT lost: it returns to the slide budget, or a hundred
         // grounded ticks would each quietly eat a skin of distance.
-        m3real len = sqrtf(len2);
-        m3real advance = hit.fraction * len - skin;
+        float len = sqrtf(len2);
+        float advance = hit.fraction * len - skin;
         if (advance < 0.0f)
         {
             advance = 0.0f;
         }
-        m3real inv = 1.0f / len;
+        float inv = 1.0f / len;
         pos.x += (double)(remaining.x * inv * advance);
         pos.y += (double)(remaining.y * inv * advance);
         pos.z += (double)(remaining.z * inv * advance);
@@ -309,8 +314,8 @@ void m3CharacterMoveInternal(m3World* world, int32_t slot, m3Vec3 translation)
         {
             int32_t hitShape = hit.shapeId.index1 - 1;
             int32_t hitBody = world->shapes.shapeBody[hitShape];
-            m3real blocked = len - advance;
-            m3real into = -m3Dot3(remaining, n) * inv;
+            float blocked = len - advance;
+            float into = -m3Dot3(remaining, n) * inv;
             if (world->bodies.types[hitBody] == (uint8_t)m3_dynamicBody && n.y < cosSlope &&
                 world->bodies.invMass[hitBody] > 0.0f &&
                 world->characters.charPushMax[slot] > 0.0f &&
@@ -320,11 +325,10 @@ void m3CharacterMoveInternal(m3World* world, int32_t slot, m3Vec3 translation)
             {
                 m3Vec3 rlc = m3RotateVec3(world->bodies.transforms[hitBody].q,
                                           world->bodies.localCenters[hitBody]);
-                m3Vec3 arm = {(m3real)(hit.point.x - world->bodies.transforms[hitBody].p.x) - rlc.x,
-                              (m3real)(hit.point.y - world->bodies.transforms[hitBody].p.y) - rlc.y,
-                              (m3real)(hit.point.z - world->bodies.transforms[hitBody].p.z) -
-                                  rlc.z};
-                m3real mass = world->characters.charMass[slot];
+                m3Vec3 arm = {(float)(hit.point.x - world->bodies.transforms[hitBody].p.x) - rlc.x,
+                              (float)(hit.point.y - world->bodies.transforms[hitBody].p.y) - rlc.y,
+                              (float)(hit.point.z - world->bodies.transforms[hitBody].p.z) - rlc.z};
+                float mass = world->characters.charMass[slot];
                 m3PushHeld(world, hitBody, -mass * blocked * into, n, arm);
                 world->bodies.awake[hitBody] = 1;
                 world->bodies.sleepTimes[hitBody] = 0.0f;
@@ -348,15 +352,15 @@ void m3CharacterMoveInternal(m3World* world, int32_t slot, m3Vec3 translation)
     // no floor in reach means airborne.
     if (wasDescending || world->characters.charGrounded[slot] != 0)
     {
-        m3RayCastResult down = CharacterCast(
-            world, slot, pos, (m3Vec3){0.0f, -world->characters.charSnap[slot], 0.0f});
-        m3RayCastResult floorHit;
+        m3CastResult down = CharacterCast(world, slot, pos,
+                                          (m3Vec3){0.0f, -world->characters.charSnap[slot], 0.0f});
+        m3CastResult floorHit;
         memset(&floorHit, 0, sizeof(floorHit));
         if (down.hit &&
             (down.normal.y >= cosSlope ||
              WalkableBelow(world, slot, pos, world->characters.charSnap[slot], &floorHit)))
         {
-            m3real drop = down.fraction * world->characters.charSnap[slot] - skin;
+            float drop = down.fraction * world->characters.charSnap[slot] - skin;
             if (drop > 0.0f)
             {
                 pos.y -= (double)drop;
@@ -385,9 +389,9 @@ void m3CharacterMoveInternal(m3World* world, int32_t slot, m3Vec3 translation)
 static void RefreshGroundingCore(m3World* world, int32_t slot)
 {
     m3Pos3 pos = world->bodies.transforms[world->characters.charBody[slot]].p;
-    m3RayCastResult down =
+    m3CastResult down =
         CharacterCast(world, slot, pos, (m3Vec3){0.0f, -world->characters.charSnap[slot], 0.0f});
-    m3RayCastResult floorHit;
+    m3CastResult floorHit;
     memset(&floorHit, 0, sizeof(floorHit));
     if (down.hit && down.normal.y >= world->characters.charCosSlope[slot])
     {
@@ -448,11 +452,11 @@ void m3CharacterCarryRiders(m3World* world, const m3Pos3* com0, const m3Quat* ro
             continue; // the floor did not move this step
         }
         m3Pos3 p0 = world->bodies.transforms[world->characters.charBody[slot]].p;
-        m3Vec3 rel = {(m3real)(p0.x - old.x), (m3real)(p0.y - old.y), (m3real)(p0.z - old.z)};
+        m3Vec3 rel = {(float)(p0.x - old.x), (float)(p0.y - old.y), (float)(p0.z - old.z)};
         m3Vec3 out = m3RotateVec3(now->q, m3InvRotateVec3(rot0[under], rel));
-        m3Vec3 carry = {(m3real)(now->p.x + (double)out.x - p0.x),
-                        (m3real)(now->p.y + (double)out.y - p0.y),
-                        (m3real)(now->p.z + (double)out.z - p0.z)};
+        m3Vec3 carry = {(float)(now->p.x + (double)out.x - p0.x),
+                        (float)(now->p.y + (double)out.y - p0.y),
+                        (float)(now->p.z + (double)out.z - p0.z)};
         m3CharacterMoveInternal(world, slot, carry);
         // A pure sideways carry ends the slide with no floor
         // contact and Move's snap only serves descents; the rider
@@ -473,7 +477,7 @@ static M3_NOINLINE m3Result CreateCharacterWorker(m3World* world, const m3Charac
     *characterOut = m3_nullCharacterId;
     if (m3WorldBusy(world))
     {
-        return m3Refuse(world, m3_errorState);
+        return m3Refuse(world, m3_errorBusy);
     }
     if (world == NULL || def == NULL || def->internalValue != M3_CHARACTER_COOKIE)
     {
@@ -509,12 +513,12 @@ static M3_NOINLINE m3Result DestroyCharacterWorker(m3World* world, m3CharacterId
 {
     if (m3WorldBusy(world))
     {
-        return m3Refuse(world, m3_errorState);
+        return m3Refuse(world, m3_errorBusy);
     }
     int32_t slot = m3CharacterSlot(world, character);
     if (slot < 0)
     {
-        return m3Refuse(world, m3MissingId(character.index1));
+        return m3Refuse(world, m3MissingId(world, character.index1));
     }
     if (world->recorder.journalActive != 0)
     {
@@ -542,7 +546,7 @@ static M3_NOINLINE void CharacterMoveWorker(m3World* world, m3CharacterId charac
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     int32_t slot = m3CharacterSlot(world, character);
@@ -550,7 +554,7 @@ static M3_NOINLINE void CharacterMoveWorker(m3World* world, m3CharacterId charac
     {
         // A stale id or a hostile move (non-finite, or past the caster's
         // float budget) changes nothing, never journals and counts once.
-        m3Refuse(world, slot < 0 ? m3MissingId(character.index1) : m3_errorInvalid);
+        m3Refuse(world, slot < 0 ? m3MissingId(world, character.index1) : m3_errorInvalid);
         return;
     }
     if (world->recorder.journalActive != 0)
@@ -595,7 +599,7 @@ bool m3Character_IsGrounded(const m3World* world, m3CharacterId character)
     int32_t slot = m3CharacterSlot(world, character);
     if (slot < 0)
     {
-        m3Refuse(world, m3MissingId(character.index1));
+        m3Refuse(world, m3MissingId(world, character.index1));
         return false;
     }
     return world->characters.charGrounded[slot] != 0;
@@ -626,7 +630,7 @@ m3BodyId m3Character_GetGroundBody(const m3World* world, m3CharacterId character
     int32_t slot = m3CharacterSlot(world, character);
     if (slot < 0)
     {
-        m3Refuse(world, m3MissingId(character.index1));
+        m3Refuse(world, m3MissingId(world, character.index1));
         return m3_nullBodyId;
     }
     if (world->characters.charGrounded[slot] == 0)
@@ -649,14 +653,15 @@ m3BodyId m3Character_GetGroundBody(const m3World* world, m3CharacterId character
 // refuses just like a pressing ceiling); the cast reaches one skin
 // upward so the standing gap survives the change. Shrinks skip the
 // veto by law: removing volume cannot create contact.
-m3Result m3CharacterStanceInternal(m3World* world, int32_t slot, m3real halfHeight, m3real radius)
+m3Result m3CharacterStanceInternal(m3World* world, int32_t slot, float halfHeight, float radius)
 {
-    if (!m3FiniteF(halfHeight) || !m3FiniteF(radius) || halfHeight < 0.05f || radius < 0.05f ||
-        halfHeight > 10.0f || radius > 10.0f)
+    m3Result size = m3BothChecks(m3CheckRange(halfHeight, M3_MIN_STANCE, M3_STANCE_LIMIT),
+                                 m3CheckRange(radius, M3_MIN_STANCE, M3_STANCE_LIMIT));
+    if (size != m3_success)
     {
         // Hostile dimensions never touch state. The public call counts
         // them as misuse; a replayed tape is data and counts nothing.
-        return m3_errorInvalid;
+        return size;
     }
     int32_t body = world->characters.charBody[slot];
     int32_t shape = world->bodies.bodyShapeHead[body]; // the capsule is the
@@ -668,16 +673,16 @@ m3Result m3CharacterStanceInternal(m3World* world, int32_t slot, m3real halfHeig
         M3_ASSERT(false);
         return m3_errorState;
     }
-    m3real oldHh = world->characters.charHalfHeight[slot];
-    m3real oldR = world->characters.charRadius[slot];
-    m3real rise = (halfHeight + radius) - (oldHh + oldR); // feet anchor
+    float oldHh = world->characters.charHalfHeight[slot];
+    float oldR = world->characters.charRadius[slot];
+    float rise = (halfHeight + radius) - (oldHh + oldR); // feet anchor
     m3Pos3 newCenter = world->bodies.transforms[body].p;
     newCenter.y += (double)rise;
     int grows = halfHeight > oldHh || radius > oldR;
     if (grows)
     {
         m3Vec3 points[2] = {{0.0f, halfHeight, 0.0f}, {0.0f, -halfHeight, 0.0f}};
-        m3RayCastResult hit =
+        m3CastResult hit =
             m3CastConvexClosestEx(world, newCenter, points, 2, radius,
                                   (m3Vec3){0.0f, world->characters.charSkin[slot], 0.0f}, body);
         if (hit.hit)
@@ -699,19 +704,19 @@ m3Result m3CharacterStanceInternal(m3World* world, int32_t slot, m3real halfHeig
 }
 
 static M3_NOINLINE m3Result CharacterSetStanceWorker(m3World* world, m3CharacterId character,
-                                                     m3real halfHeight, m3real radius)
+                                                     float halfHeight, float radius)
 {
     if (m3WorldBusy(world))
     {
-        return m3Refuse(world, m3_errorState);
+        return m3Refuse(world, m3_errorBusy);
     }
     int32_t slot = m3CharacterSlot(world, character);
     if (slot < 0)
     {
-        return m3Refuse(world, m3MissingId(character.index1));
+        return m3Refuse(world, m3MissingId(world, character.index1));
     }
     m3Result result = m3CharacterStanceInternal(world, slot, halfHeight, radius);
-    if (result == m3_errorInvalid)
+    if (result == m3_errorInvalid || result == m3_errorLimit)
     {
         return m3Refuse(world, result); // hostile dimensions
     }
@@ -731,8 +736,8 @@ static M3_NOINLINE m3Result CharacterSetStanceWorker(m3World* world, m3Character
     return m3_success;
 }
 
-m3Result m3Character_SetStance(m3World* world, m3CharacterId character, m3real halfHeight,
-                               m3real radius)
+m3Result m3Character_SetStance(m3World* world, m3CharacterId character, float halfHeight,
+                               float radius)
 {
     uint64_t env = m3FloatEnvEnter();
     m3Result result = CharacterSetStanceWorker(world, character, halfHeight, radius);
@@ -740,13 +745,13 @@ m3Result m3Character_SetStance(m3World* world, m3CharacterId character, m3real h
     return result;
 }
 
-void m3Character_GetStance(const m3World* world, m3CharacterId character, m3real* halfHeightOut,
-                           m3real* radiusOut)
+void m3Character_GetStance(const m3World* world, m3CharacterId character, float* halfHeightOut,
+                           float* radiusOut)
 {
     int32_t slot = m3CharacterSlot(world, character);
     if (slot < 0)
     {
-        m3Refuse(world, m3MissingId(character.index1));
+        m3Refuse(world, m3MissingId(world, character.index1));
     }
     if (halfHeightOut != NULL)
     {

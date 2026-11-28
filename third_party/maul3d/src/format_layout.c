@@ -31,6 +31,14 @@
 #define M3_PIN_AT(type, member, at)                                                                \
     _Static_assert(offsetof(type, member) == (at), #type "." #member " left the format's layout")
 
+// The public kinds and modes: fixed-width integers, as the records and
+// the defs below hold them.
+M3_PIN_SIZE(m3BodyType, 4);
+M3_PIN_SIZE(m3ShapeType, 4);
+M3_PIN_SIZE(m3JointType, 4);
+M3_PIN_SIZE(m3AxisMode, 4);
+M3_PIN_SIZE(m3DifferentialMode, 4);
+
 // The journal's records, in journal.h's order.
 M3_PIN_SIZE(m3OpBodyByte, 12);
 M3_PIN_AT(m3OpBodyByte, id, 0);
@@ -93,19 +101,35 @@ M3_PIN_SIZE(m3OpCreateWaterVolume, 88);
 M3_PIN_AT(m3OpCreateWaterVolume, def, 0);
 M3_PIN_AT(m3OpCreateWaterVolume, expected, 80);
 
+M3_PIN_SIZE(m3OpDistanceJointSetLength, 12);
+M3_PIN_AT(m3OpDistanceJointSetLength, id, 0);
+M3_PIN_AT(m3OpDistanceJointSetLength, length, 8);
+M3_PIN_SIZE(m3OpSphericalJointSetCone, 16);
+M3_PIN_AT(m3OpSphericalJointSetCone, id, 0);
+M3_PIN_AT(m3OpSphericalJointSetCone, enable, 8);
+M3_PIN_AT(m3OpSphericalJointSetCone, angle, 12);
+M3_PIN_SIZE(m3GenericSpring, 16);
+M3_PIN_AT(m3GenericSpring, enable, 0);
+M3_PIN_AT(m3GenericSpring, hertz, 4);
+M3_PIN_AT(m3GenericSpring, dampingRatio, 8);
+M3_PIN_AT(m3GenericSpring, target, 12);
+M3_PIN_SIZE(m3OpGenericJointSetSpring, 28);
+M3_PIN_AT(m3OpGenericJointSetSpring, id, 0);
+M3_PIN_AT(m3OpGenericJointSetSpring, axis, 8);
+M3_PIN_AT(m3OpGenericJointSetSpring, spring, 12);
 M3_PIN_SIZE(m3OpJointSetBreak, 16);
 M3_PIN_AT(m3OpJointSetBreak, id, 0);
 M3_PIN_AT(m3OpJointSetBreak, maxForce, 8);
 M3_PIN_AT(m3OpJointSetBreak, maxTorque, 12);
 
-M3_PIN_SIZE(m3OpJointSetCollide, 12);
-M3_PIN_AT(m3OpJointSetCollide, id, 0);
-M3_PIN_AT(m3OpJointSetCollide, on, 8);
+M3_PIN_SIZE(m3OpJointEnableConnectedCollision, 12);
+M3_PIN_AT(m3OpJointEnableConnectedCollision, id, 0);
+M3_PIN_AT(m3OpJointEnableConnectedCollision, on, 8);
 
-M3_PIN_SIZE(m3OpJointSetMotorPose, 36);
-M3_PIN_AT(m3OpJointSetMotorPose, id, 0);
-M3_PIN_AT(m3OpJointSetMotorPose, offset, 8);
-M3_PIN_AT(m3OpJointSetMotorPose, rotation, 20);
+M3_PIN_SIZE(m3OpMotorJointSetOffsets, 36);
+M3_PIN_AT(m3OpMotorJointSetOffsets, id, 0);
+M3_PIN_AT(m3OpMotorJointSetOffsets, linearOffset, 8);
+M3_PIN_AT(m3OpMotorJointSetOffsets, angularOffset, 20);
 
 M3_PIN_SIZE(m3OpJointSetSpring, 20);
 M3_PIN_AT(m3OpJointSetSpring, id, 0);
@@ -296,9 +320,9 @@ M3_PIN_AT(m3CreateMeshShapeOp, expected, 112);
 M3_PIN_AT(m3CreateMeshShapeOp, vertexCount, 120);
 M3_PIN_AT(m3CreateMeshShapeOp, triangleCount, 124);
 
-M3_PIN_SIZE(m3CreateJointOp, 232);
+M3_PIN_SIZE(m3CreateJointOp, 352);
 M3_PIN_AT(m3CreateJointOp, def, 0);
-M3_PIN_AT(m3CreateJointOp, expected, 224);
+M3_PIN_AT(m3CreateJointOp, expected, 344);
 
 M3_PIN_SIZE(m3CreateHullShapeOp, 3200);
 M3_PIN_AT(m3CreateHullShapeOp, def, 0);
@@ -319,13 +343,14 @@ M3_PIN_AT(m3BodyDef, gravityScale, 72);
 M3_PIN_AT(m3BodyDef, linearDamping, 76);
 M3_PIN_AT(m3BodyDef, angularDamping, 80);
 M3_PIN_AT(m3BodyDef, userData, 88);
-M3_PIN_AT(m3BodyDef, isBullet, 96);
+M3_PIN_AT(m3BodyDef, enableBullet, 96);
 M3_PIN_AT(m3BodyDef, motionLocks, 97);
 M3_PIN_AT(m3BodyDef, enableSleep, 103);
 M3_PIN_AT(m3BodyDef, sleepThreshold, 104);
-M3_PIN_AT(m3BodyDef, isEnabled, 108);
+M3_PIN_AT(m3BodyDef, enable, 108);
 M3_PIN_AT(m3BodyDef, enableFastRotation, 109);
 M3_PIN_AT(m3BodyDef, internalValue, 112);
+M3_PIN_AT(m3BodyDef, dominance, 116);
 
 M3_PIN_SIZE(m3CharacterDef, 72);
 M3_PIN_AT(m3CharacterDef, position, 0);
@@ -373,16 +398,16 @@ M3_PIN_AT(m3WheelDef, anchor, 0);
 M3_PIN_AT(m3WheelDef, direction, 12);
 M3_PIN_AT(m3WheelDef, restLength, 24);
 M3_PIN_AT(m3WheelDef, travel, 28);
-M3_PIN_AT(m3WheelDef, hertz, 32);
-M3_PIN_AT(m3WheelDef, zeta, 36);
+M3_PIN_AT(m3WheelDef, springHertz, 32);
+M3_PIN_AT(m3WheelDef, springDampingRatio, 36);
 M3_PIN_AT(m3WheelDef, radius, 40);
 M3_PIN_AT(m3WheelDef, steerable, 44);
 M3_PIN_AT(m3WheelDef, driven, 45);
 M3_PIN_AT(m3WheelDef, brakeShare, 48);
 
 M3_PIN_SIZE(m3WaterVolumeDef, 80);
-M3_PIN_AT(m3WaterVolumeDef, lo, 0);
-M3_PIN_AT(m3WaterVolumeDef, hi, 24);
+M3_PIN_AT(m3WaterVolumeDef, bounds.lowerBound, 0);
+M3_PIN_AT(m3WaterVolumeDef, bounds.upperBound, 24);
 M3_PIN_AT(m3WaterVolumeDef, density, 48);
 M3_PIN_AT(m3WaterVolumeDef, linearDrag, 52);
 M3_PIN_AT(m3WaterVolumeDef, angularDrag, 56);
@@ -406,7 +431,7 @@ M3_PIN_AT(m3ShapeDef, localPosition, 68);
 M3_PIN_AT(m3ShapeDef, localRotation, 80);
 M3_PIN_AT(m3ShapeDef, internalValue, 96);
 
-M3_PIN_SIZE(m3JointDef, 224);
+M3_PIN_SIZE(m3JointDef, 344);
 M3_PIN_AT(m3JointDef, type, 0);
 M3_PIN_AT(m3JointDef, bodyIdA, 4);
 M3_PIN_AT(m3JointDef, bodyIdB, 12);
@@ -422,19 +447,30 @@ M3_PIN_AT(m3JointDef, motorSpeed, 84);
 M3_PIN_AT(m3JointDef, maxMotorEffort, 88);
 M3_PIN_AT(m3JointDef, enableCone, 92);
 M3_PIN_AT(m3JointDef, coneAngle, 96);
-M3_PIN_AT(m3JointDef, collideConnected, 100);
-M3_PIN_AT(m3JointDef, genericLinear, 101);
-M3_PIN_AT(m3JointDef, genericAngular, 104);
-M3_PIN_AT(m3JointDef, genericMotorAxis, 107);
-M3_PIN_AT(m3JointDef, genericReserved, 108);
-M3_PIN_AT(m3JointDef, genericLinearLower, 112);
-M3_PIN_AT(m3JointDef, genericLinearUpper, 124);
-M3_PIN_AT(m3JointDef, genericAngularLower, 136);
-M3_PIN_AT(m3JointDef, genericAngularUpper, 148);
-M3_PIN_AT(m3JointDef, ratio, 160);
-M3_PIN_AT(m3JointDef, groundAnchorA, 168);
-M3_PIN_AT(m3JointDef, groundAnchorB, 192);
-M3_PIN_AT(m3JointDef, internalValue, 216);
+M3_PIN_AT(m3JointDef, enableConnectedCollision, 100);
+M3_PIN_AT(m3JointDef, genericLinear, 104);
+M3_PIN_AT(m3JointDef, genericAngular, 116);
+M3_PIN_AT(m3JointDef, genericMotorAxis, 128);
+M3_PIN_AT(m3JointDef, genericSpring, 129);
+M3_PIN_AT(m3JointDef, genericLinearLower, 132);
+M3_PIN_AT(m3JointDef, genericLinearUpper, 144);
+M3_PIN_AT(m3JointDef, genericAngularLower, 156);
+M3_PIN_AT(m3JointDef, genericAngularUpper, 168);
+M3_PIN_AT(m3JointDef, genericSpringHertz, 180);
+M3_PIN_AT(m3JointDef, genericSpringDampingRatio, 204);
+M3_PIN_AT(m3JointDef, genericTarget, 228);
+M3_PIN_AT(m3JointDef, ratio, 252);
+M3_PIN_AT(m3JointDef, groundAnchorA, 256);
+M3_PIN_AT(m3JointDef, groundAnchorB, 280);
+M3_PIN_AT(m3JointDef, maxForce, 304);
+M3_PIN_AT(m3JointDef, maxTorque, 308);
+M3_PIN_AT(m3JointDef, minLength, 312);
+M3_PIN_AT(m3JointDef, maxLength, 316);
+M3_PIN_AT(m3JointDef, length, 320);
+M3_PIN_AT(m3JointDef, enableSpring, 324);
+M3_PIN_AT(m3JointDef, springHertz, 328);
+M3_PIN_AT(m3JointDef, springDampingRatio, 332);
+M3_PIN_AT(m3JointDef, internalValue, 336);
 
 M3_PIN_SIZE(m3DrivetrainDef, 132);
 M3_PIN_AT(m3DrivetrainDef, curveCount, 0);
@@ -447,9 +483,9 @@ M3_PIN_AT(m3DrivetrainDef, finalDrive, 100);
 M3_PIN_AT(m3DrivetrainDef, shiftUpRpm, 104);
 M3_PIN_AT(m3DrivetrainDef, shiftDownRpm, 108);
 M3_PIN_AT(m3DrivetrainDef, clutchSteps, 112);
-M3_PIN_AT(m3DrivetrainDef, autoShift, 116);
-M3_PIN_AT(m3DrivetrainDef, diffMode, 120);
-M3_PIN_AT(m3DrivetrainDef, diffCouple, 124);
+M3_PIN_AT(m3DrivetrainDef, enableAutoShift, 116);
+M3_PIN_AT(m3DrivetrainDef, differentialMode, 120);
+M3_PIN_AT(m3DrivetrainDef, differentialCoupling, 124);
 M3_PIN_AT(m3DrivetrainDef, internalValue, 128);
 
 M3_PIN_SIZE(m3ExplosionDef, 64);
@@ -486,6 +522,11 @@ M3_PIN_SIZE(m3Pos3, 24);
 M3_PIN_AT(m3Pos3, x, 0);
 M3_PIN_AT(m3Pos3, y, 8);
 M3_PIN_AT(m3Pos3, z, 16);
+
+M3_PIN_SIZE(m3GenericSprings, 72);
+M3_PIN_AT(m3GenericSprings, hertz, 0);
+M3_PIN_AT(m3GenericSprings, dampingRatio, 24);
+M3_PIN_AT(m3GenericSprings, target, 48);
 
 M3_PIN_SIZE(m3HullData, 5808);
 M3_PIN_AT(m3HullData, vertexCount, 0);

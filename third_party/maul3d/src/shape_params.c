@@ -39,7 +39,7 @@ void m3SetShapeDensityInternal(m3World* world, int32_t slot, float value)
 }
 
 // One resolve + one journal + one internal, the body.c pattern.
-static bool ResolveShape(const m3World* world, m3ShapeId id, int32_t* slotOut)
+M3_NODISCARD static bool ResolveShape(const m3World* world, m3ShapeId id, int32_t* slotOut)
 {
     int32_t slot = m3ShapeSlot(world, id);
     if (slot < 0)
@@ -84,10 +84,10 @@ static M3_NOINLINE void ShapeSetFrictionWorker(m3World* world, m3ShapeId shape, 
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
-    if (!m3ShapeScalarValid(m3_opSetShapeFriction, friction))
+    if (m3ShapeScalarCheck(m3_opSetShapeFriction, friction) != m3_success)
     {
         m3Refuse(world, m3_errorInvalid);
         return;
@@ -121,10 +121,10 @@ static M3_NOINLINE void ShapeSetRestitutionWorker(m3World* world, m3ShapeId shap
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
-    if (!m3ShapeScalarValid(m3_opSetShapeRestitution, restitution))
+    if (m3ShapeScalarCheck(m3_opSetShapeRestitution, restitution) != m3_success)
     {
         m3Refuse(world, m3_errorInvalid);
         return;
@@ -158,10 +158,10 @@ static M3_NOINLINE void ShapeSetRollingResistanceWorker(m3World* world, m3ShapeI
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
-    if (!m3ShapeScalarValid(m3_opSetShapeRolling, value))
+    if (m3ShapeScalarCheck(m3_opSetShapeRolling, value) != m3_success)
     {
         m3Refuse(world, m3_errorInvalid);
         return;
@@ -190,23 +190,31 @@ float m3Shape_GetRollingResistance(const m3World* world, m3ShapeId shape)
     return result;
 }
 
-static M3_NOINLINE void ShapeSetDensityWorker(m3World* world, m3ShapeId shape, float density)
+static M3_NOINLINE m3Result ShapeSetDensityWorker(m3World* world, m3ShapeId shape, float density)
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
-        return;
+        return m3Refuse(world, m3_errorBusy);
     }
-    int32_t slot;
-    if (!ResolveShape(world, shape, &slot))
+    int32_t slot = m3ShapeSlot(world, shape);
+    if (slot < 0)
     {
-        return;
+        return m3Refuse(world, m3MissingId(world, shape.index1));
     }
-    if (!m3DensityF(density) || !m3ShapeMassFits(world, slot, world->shapes.shapeType[slot],
-                                                 &world->shapes.shapeGeom[slot], density))
+    m3Result result = m3CheckPositive(density, M3_DENSITY_LIMIT);
+    if (result != m3_success)
     {
-        m3Refuse(world, m3_errorInvalid);
-        return;
+        return m3Refuse(world, result);
+    }
+    m3MassFit fit = m3ShapeMassFit(world, slot, world->shapes.shapeType[slot],
+                                   &world->shapes.shapeGeom[slot], density);
+    if (fit == m3_massBelowFloor)
+    {
+        return m3Refuse(world, m3_errorLimit); // too light or too thin a shape
+    }
+    if (fit != m3_massFits)
+    {
+        return m3_errorLimit; // too heavy a body or a joint past its lever ratio
     }
     if (world->recorder.journalActive != 0)
     {
@@ -217,13 +225,15 @@ static M3_NOINLINE void ShapeSetDensityWorker(m3World* world, m3ShapeId shape, f
         m3JournalRecord(world, m3_opSetShapeDensity, &record, (int32_t)sizeof(record));
     }
     m3SetShapeDensityInternal(world, slot, density);
+    return m3_success;
 }
 
-void m3Shape_SetDensity(m3World* world, m3ShapeId shape, float density)
+m3Result m3Shape_SetDensity(m3World* world, m3ShapeId shape, float density)
 {
     uint64_t env = m3FloatEnvEnter();
-    ShapeSetDensityWorker(world, shape, density);
+    m3Result result = ShapeSetDensityWorker(world, shape, density);
     m3FloatEnvLeave(env);
+    return result;
 }
 
 static M3_NOINLINE float ShapeGetDensityWorker(const m3World* world, m3ShapeId shape)
@@ -279,7 +289,7 @@ static M3_NOINLINE void ShapeEnableHitEventsWorker(m3World* world, m3ShapeId sha
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     ShapeFlagOp(world, shape, m3_opEnableShapeHitEvents, flag);
@@ -302,20 +312,20 @@ static M3_NOINLINE void ShapeEnablePreSolveWorker(m3World* world, m3ShapeId shap
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     ShapeFlagOp(world, shape, m3_opEnableShapePreSolve, flag);
 }
 
-void m3Shape_EnablePreSolve(m3World* world, m3ShapeId shape, bool flag)
+void m3Shape_EnablePreSolveEvents(m3World* world, m3ShapeId shape, bool flag)
 {
     uint64_t env = m3FloatEnvEnter();
     ShapeEnablePreSolveWorker(world, shape, flag);
     m3FloatEnvLeave(env);
 }
 
-bool m3Shape_IsPreSolveEnabled(const m3World* world, m3ShapeId shape)
+bool m3Shape_IsPreSolveEventsEnabled(const m3World* world, m3ShapeId shape)
 {
     int32_t slot;
     return ResolveShape(world, shape, &slot) && world->shapes.shapePreSolve[slot] != 0;
@@ -324,7 +334,7 @@ bool m3Shape_IsPreSolveEnabled(const m3World* world, m3ShapeId shape)
 bool m3MeshMaterialsValid(const m3MeshSurfaceMaterial* materials, int32_t materialCount,
                           const uint8_t* triangleMaterials, int32_t triangleCount)
 {
-    if (materialCount < 1 || materialCount > M3_MESH_MAX_MATERIALS || triangleCount <= 0)
+    if (materialCount < 1 || materialCount > M3_MAX_MESH_MATERIALS || triangleCount <= 0)
     {
         return false;
     }
@@ -378,7 +388,7 @@ static M3_NOINLINE void ShapeSetMeshMaterialsWorker(m3World* world, m3ShapeId sh
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     int32_t slot;
@@ -414,7 +424,7 @@ static M3_NOINLINE void ShapeSetMeshMaterialsWorker(m3World* world, m3ShapeId sh
     }
 }
 
-void m3Shape_SetMeshMaterials(m3World* world, m3ShapeId shape,
+void m3MeshShape_SetMaterials(m3World* world, m3ShapeId shape,
                               const m3MeshSurfaceMaterial* materials, int32_t materialCount,
                               const uint8_t* triangleMaterials)
 {
@@ -438,7 +448,7 @@ static M3_NOINLINE void ShapeSetSurfaceVelocityWorker(m3World* world, m3ShapeId 
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     int32_t slot;
@@ -446,7 +456,7 @@ static M3_NOINLINE void ShapeSetSurfaceVelocityWorker(m3World* world, m3ShapeId 
     {
         return;
     }
-    if (!m3SurfaceVelocityValid(velocity))
+    if (m3SurfaceVelocityCheck(velocity) != m3_success)
     {
         m3Refuse(world, m3_errorInvalid);
         return;
@@ -497,18 +507,34 @@ void m3SetFilterInternal(m3World* world, int32_t slot, uint64_t categoryBits, ui
     world->shapes.shapeGroup[slot] = groupIndex;
 }
 
-static M3_NOINLINE void ShapeSetFilterWorker(m3World* world, m3ShapeId shape, uint64_t categoryBits,
-                                             uint64_t maskBits, int32_t groupIndex)
+bool m3ShapeFilterKeepsLevers(const m3World* world, int32_t slot, uint64_t categoryBits,
+                              uint64_t maskBits, int32_t groupIndex)
+{
+    uint8_t sensor = world->shapes.shapeSensor[slot];
+    bool collides = m3ShapeCanCollide(sensor, categoryBits, maskBits, groupIndex);
+    bool collided =
+        m3ShapeCanCollide(sensor, world->shapes.shapeCategory[slot], world->shapes.shapeMask[slot],
+                          world->shapes.shapeGroup[slot]);
+    // Only a shape that starts to collide can lengthen its body's reach.
+    return !collides || collided || m3ShapeFilterFits(world, slot, true);
+}
+
+static M3_NOINLINE m3Result ShapeSetFilterWorker(m3World* world, m3ShapeId shape,
+                                                 uint64_t categoryBits, uint64_t maskBits,
+                                                 int32_t groupIndex)
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
-        return;
+        return m3Refuse(world, m3_errorBusy);
     }
-    int32_t slot;
-    if (!ResolveShape(world, shape, &slot))
+    int32_t slot = m3ShapeSlot(world, shape);
+    if (slot < 0)
     {
-        return;
+        return m3Refuse(world, m3MissingId(world, shape.index1));
+    }
+    if (!m3ShapeFilterKeepsLevers(world, slot, categoryBits, maskBits, groupIndex))
+    {
+        return m3_errorLimit; // the body's masses decide it: no misuse
     }
     if (world->recorder.journalActive != 0)
     {
@@ -521,14 +547,16 @@ static M3_NOINLINE void ShapeSetFilterWorker(m3World* world, m3ShapeId shape, ui
         m3JournalRecord(world, m3_opSetFilter, &record, (int32_t)sizeof(record));
     }
     m3SetFilterInternal(world, slot, categoryBits, maskBits, groupIndex);
+    return m3_success;
 }
 
-void m3Shape_SetFilter(m3World* world, m3ShapeId shape, uint64_t categoryBits, uint64_t maskBits,
-                       int32_t groupIndex)
+m3Result m3Shape_SetFilter(m3World* world, m3ShapeId shape, uint64_t categoryBits,
+                           uint64_t maskBits, int32_t groupIndex)
 {
     uint64_t env = m3FloatEnvEnter();
-    ShapeSetFilterWorker(world, shape, categoryBits, maskBits, groupIndex);
+    m3Result result = ShapeSetFilterWorker(world, shape, categoryBits, maskBits, groupIndex);
     m3FloatEnvLeave(env);
+    return result;
 }
 
 void m3Shape_GetFilter(const m3World* world, m3ShapeId shape, uint64_t* categoryBitsOut,
@@ -569,10 +597,10 @@ bool m3Shape_IsSensor(const m3World* world, m3ShapeId shape)
     return ResolveShape(world, shape, &slot) && world->shapes.shapeSensor[slot] != 0;
 }
 
-static M3_NOINLINE m3AabbResult ShapeGetAabbWorker(const m3World* world, m3ShapeId shape)
+static M3_NOINLINE m3WorldAabb ShapeGetAabbWorker(const m3World* world, m3ShapeId shape)
 {
     int32_t slot;
-    m3AabbResult result = {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
+    m3WorldAabb result = {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
     if (ResolveShape(world, shape, &slot))
     {
         double lo[3];
@@ -584,10 +612,10 @@ static M3_NOINLINE m3AabbResult ShapeGetAabbWorker(const m3World* world, m3Shape
     return result;
 }
 
-m3AabbResult m3Shape_GetAabb(const m3World* world, m3ShapeId shape)
+m3WorldAabb m3Shape_GetAabb(const m3World* world, m3ShapeId shape)
 {
     uint64_t env = m3FloatEnvEnter();
-    m3AabbResult result = ShapeGetAabbWorker(world, shape);
+    m3WorldAabb result = ShapeGetAabbWorker(world, shape);
     m3FloatEnvLeave(env);
     return result;
 }
@@ -596,7 +624,7 @@ void m3Shape_SetUserData(m3World* world, m3ShapeId shape, uint64_t userData)
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     int32_t slot;
@@ -613,4 +641,212 @@ void m3Shape_SetUserData(m3World* world, m3ShapeId shape, uint64_t userData)
         m3JournalRecord(world, m3_opSetShapeUserData, &record, (int32_t)sizeof(record));
     }
     world->shapes.shapeUserData[slot] = userData;
+}
+
+// The slot of a live shape of one type, or -1 for a stale id and for
+// another type, each of which counts one misuse.
+static int32_t ShapeSlotOfType(const m3World* world, m3ShapeId shape, m3ShapeType type)
+{
+    int32_t slot;
+    if (!ResolveShape(world, shape, &slot))
+    {
+        return -1;
+    }
+    if (world->shapes.shapeType[slot] != (uint8_t)type)
+    {
+        m3Refuse(world, m3_errorInvalid);
+        return -1;
+    }
+    return slot;
+}
+
+m3Sphere m3Shape_GetSphere(const m3World* world, m3ShapeId shape)
+{
+    int32_t slot = ShapeSlotOfType(world, shape, m3_sphereShape);
+    m3Sphere sphere = {{0.0f, 0.0f, 0.0f}, 0.0f};
+    if (slot >= 0)
+    {
+        sphere.center = world->shapes.shapeGeom[slot].v;
+        sphere.radius = world->shapes.shapeGeom[slot].s;
+    }
+    return sphere;
+}
+
+m3Capsule m3Shape_GetCapsule(const m3World* world, m3ShapeId shape)
+{
+    int32_t slot = ShapeSlotOfType(world, shape, m3_capsuleShape);
+    m3Capsule capsule = {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.0f};
+    if (slot >= 0)
+    {
+        capsule.point1 = world->shapes.shapeGeom[slot].v;
+        capsule.point2 = world->shapes.shapeGeom[slot].v2;
+        capsule.radius = world->shapes.shapeGeom[slot].s;
+    }
+    return capsule;
+}
+
+m3Plane m3Shape_GetPlane(const m3World* world, m3ShapeId shape)
+{
+    int32_t slot = ShapeSlotOfType(world, shape, m3_planeShape);
+    m3Plane plane = {{0.0f, 0.0f, 0.0f}, 0.0f};
+    if (slot >= 0)
+    {
+        plane.normal = world->shapes.shapeGeom[slot].v;
+        plane.offset = world->shapes.shapeGeom[slot].s;
+    }
+    return plane;
+}
+
+void m3Shape_GetLocalPose(const m3World* world, m3ShapeId shape, m3Vec3* positionOut,
+                          m3Quat* rotationOut)
+{
+    int32_t slot;
+    bool live = ResolveShape(world, shape, &slot);
+    if (positionOut != NULL)
+    {
+        *positionOut = live ? world->shapes.shapeLocalPos[slot] : (m3Vec3){0.0f, 0.0f, 0.0f};
+    }
+    if (rotationOut != NULL)
+    {
+        *rotationOut = live ? world->shapes.shapeLocalRot[slot] : (m3Quat){0.0f, 0.0f, 0.0f, 1.0f};
+    }
+}
+
+int32_t m3HullShape_GetVertices(const m3World* world, m3ShapeId shape, m3Vec3* verticesOut,
+                                int32_t capacity)
+{
+    if (world == NULL || !m3ListOutputValid(verticesOut, capacity))
+    {
+        return m3RefuseList(world, verticesOut, capacity, sizeof(*verticesOut));
+    }
+    int32_t slot = ShapeSlotOfType(world, shape, m3_hullShape);
+    if (slot < 0)
+    {
+        m3ClearListOutput(verticesOut, capacity, sizeof(*verticesOut));
+        return 0;
+    }
+    const m3HullData* hull = &world->hulls.hullData[world->shapes.shapeHullIndex[slot]];
+    int32_t count = hull->vertexCount;
+    for (int32_t i = 0; i < count && i < capacity; ++i)
+    {
+        verticesOut[i] = hull->vertices[i];
+    }
+    return count;
+}
+
+int32_t m3MeshShape_GetVertices(const m3World* world, m3ShapeId shape, m3Vec3* verticesOut,
+                                int32_t capacity)
+{
+    if (world == NULL || !m3ListOutputValid(verticesOut, capacity))
+    {
+        return m3RefuseList(world, verticesOut, capacity, sizeof(*verticesOut));
+    }
+    int32_t slot = ShapeSlotOfType(world, shape, m3_meshShape);
+    if (slot < 0)
+    {
+        m3ClearListOutput(verticesOut, capacity, sizeof(*verticesOut));
+        return 0;
+    }
+    const m3MeshData* mesh = &world->meshes.meshData[world->shapes.shapeMeshIndex[slot]];
+    int32_t count = mesh->vertexCount;
+    for (int32_t i = 0; i < count && i < capacity; ++i)
+    {
+        verticesOut[i] = mesh->vertices[i];
+    }
+    return count;
+}
+
+int32_t m3MeshShape_GetIndices(const m3World* world, m3ShapeId shape, uint16_t* indicesOut,
+                               int32_t capacity)
+{
+    if (world == NULL || !m3ListOutputValid(indicesOut, capacity))
+    {
+        return m3RefuseList(world, indicesOut, capacity, sizeof(*indicesOut));
+    }
+    int32_t slot = ShapeSlotOfType(world, shape, m3_meshShape);
+    if (slot < 0)
+    {
+        m3ClearListOutput(indicesOut, capacity, sizeof(*indicesOut));
+        return 0;
+    }
+    const m3MeshData* mesh = &world->meshes.meshData[world->shapes.shapeMeshIndex[slot]];
+    int32_t count = 3 * mesh->triangleCount;
+    for (int32_t i = 0; i < count && i < capacity; ++i)
+    {
+        indicesOut[i] = mesh->indices[i];
+    }
+    return count;
+}
+
+int32_t m3HeightFieldShape_GetHeights(const m3World* world, m3ShapeId shape, float* heightsOut,
+                                      int32_t capacity, int32_t* nxOut, int32_t* nzOut,
+                                      float* cellSizeOut)
+{
+    int32_t total = 0;
+    int32_t nx = 0;
+    int32_t nz = 0;
+    float cellSize = 0.0f;
+    if (world == NULL || !m3ListOutputValid(heightsOut, capacity))
+    {
+        (void)m3RefuseList(world, heightsOut, capacity, sizeof(*heightsOut));
+    }
+    else
+    {
+        int32_t slot = ShapeSlotOfType(world, shape, m3_heightFieldShape);
+        if (slot < 0)
+        {
+            m3ClearListOutput(heightsOut, capacity, sizeof(*heightsOut));
+        }
+        else
+        {
+            const m3HeightFieldData* hf =
+                &world->heightFields.hfData[world->shapes.shapeHfIndex[slot]];
+            nx = hf->nx;
+            nz = hf->nz;
+            cellSize = hf->cellSize;
+            total = nx * nz;
+            for (int32_t i = 0; i < total && i < capacity; ++i)
+            {
+                heightsOut[i] = hf->heights[i];
+            }
+        }
+    }
+    if (nxOut != NULL)
+    {
+        *nxOut = nx;
+    }
+    if (nzOut != NULL)
+    {
+        *nzOut = nz;
+    }
+    if (cellSizeOut != NULL)
+    {
+        *cellSizeOut = cellSize;
+    }
+    return total;
+}
+
+int32_t m3VoxelChunkShape_GetVoxels(const m3World* world, m3ShapeId shape, uint8_t* fillOut,
+                                    uint16_t* payloadOut, float* cellSizeOut)
+{
+    int32_t slot = ShapeSlotOfType(world, shape, m3_voxelChunkShape);
+    const m3VoxelChunkData* chunk =
+        slot >= 0 ? &world->voxels.voxelData[world->shapes.shapeVoxelIndex[slot]] : NULL;
+    for (int32_t v = 0; v < M3_VOXEL_COUNT; ++v)
+    {
+        bool on = chunk != NULL && ((chunk->occupancy[v >> 3] >> (v & 7)) & 1) != 0;
+        if (fillOut != NULL)
+        {
+            fillOut[v] = on ? chunk->fill[v] : 0;
+        }
+        if (payloadOut != NULL)
+        {
+            payloadOut[v] = on ? chunk->payload[v] : 0;
+        }
+    }
+    if (cellSizeOut != NULL)
+    {
+        *cellSizeOut = chunk != NULL ? chunk->cellSize : 0.0f;
+    }
+    return chunk != NULL ? chunk->filledCount : 0;
 }

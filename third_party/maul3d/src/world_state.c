@@ -7,6 +7,7 @@
 #include "world_state.h"
 
 #include "allocator.h"
+#include "body_state.h"
 #include "manifold.h"
 #include "world_internal.h"
 
@@ -69,6 +70,7 @@ typedef enum m3Check
     m3_check_finite32,    // every float of every element finite
     m3_check_finite64,    // every double of every element finite
     m3_check_transform,   // a double position and a float rotation, finite
+    m3_check_bodyName,    // name slots of UTF-8 text, then zeros to the slot end
 } m3Check;
 
 #define M3_STATE_SNAPSHOT 0x01u // walked by snapshots and restores
@@ -129,15 +131,16 @@ static const m3StateArray s_state[] = {
     M3_STATE_CHECKED(bodies.transforms, m3Transform, body, M3_STATE_SNAPSHOT, transform, one),
     M3_STATE_CHECKED(bodies.linearVelocities, m3Vec3, body, M3_STATE_SNAPSHOT, finite32, one),
     M3_STATE_CHECKED(bodies.angularVelocities, m3Vec3, body, M3_STATE_SNAPSHOT, finite32, one),
-    M3_STATE_CHECKED(bodies.gravityScales, m3real, body, M3_STATE_SNAPSHOT, finite32, one),
-    M3_STATE_CHECKED(bodies.linearDamping, m3real, body, M3_STATE_SNAPSHOT, finite32, one),
-    M3_STATE_CHECKED(bodies.angularDamping, m3real, body, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(bodies.gravityScales, float, body, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(bodies.linearDamping, float, body, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(bodies.angularDamping, float, body, M3_STATE_SNAPSHOT, finite32, one),
     M3_STATE_CHECKED(bodies.types, uint8_t, body, M3_STATE_SNAPSHOT, bodyType, one),
     M3_STATE_CHECKED(bodies.awake, uint8_t, body, M3_STATE_SNAPSHOT, bool, one),
     M3_STATE_CHECKED(bodies.sleepTimes, float, body, M3_STATE_SNAPSHOT, finite32, one),
     M3_STATE_CHECKED(bodies.bulletFlags, uint8_t, body, M3_STATE_SNAPSHOT, bool, one),
+    M3_STATE_ARRAY(bodies.dominance, int8_t, body, M3_STATE_SNAPSHOT),
     M3_STATE_ARRAY(bodies.userData, uint64_t, body, M3_STATE_SNAPSHOT),
-    M3_STATE_ARRAY(bodies.bodyNames, char, bodyName, M3_STATE_SNAPSHOT),
+    M3_STATE_CHECKED(bodies.bodyNames, char, bodyName, M3_STATE_SNAPSHOT, bodyName, one),
     M3_STATE_CHECKED(bodies.bodyForce, m3Vec3, body, M3_STATE_SNAPSHOT, finite32, one),
     M3_STATE_CHECKED(bodies.bodyTorque, m3Vec3, body, M3_STATE_SNAPSHOT, finite32, one),
     M3_STATE_CHECKED(bodies.bodyEnabled, uint8_t, body, M3_STATE_SNAPSHOT, bool, one),
@@ -232,19 +235,17 @@ static const m3StateArray s_state[] = {
                      M3_STATE_SNAPSHOT | M3_STATE_BORROWED, index, shape),
     M3_STATE_POOL_CURSORS(heightFields.hfPool, shape),
     M3_STATE_CHECKED(characters.charBody, int32_t, character, M3_STATE_SNAPSHOT, indexOrNone, body),
-    M3_STATE_CHECKED(characters.charRadius, m3real, character, M3_STATE_SNAPSHOT, finite32, one),
-    M3_STATE_CHECKED(characters.charHalfHeight, m3real, character, M3_STATE_SNAPSHOT, finite32,
-                     one),
-    M3_STATE_CHECKED(characters.charCosSlope, m3real, character, M3_STATE_SNAPSHOT, finite32, one),
-    M3_STATE_CHECKED(characters.charSnap, m3real, character, M3_STATE_SNAPSHOT, finite32, one),
-    M3_STATE_CHECKED(characters.charSkin, m3real, character, M3_STATE_SNAPSHOT, finite32, one),
-    M3_STATE_CHECKED(characters.charStepHeight, m3real, character, M3_STATE_SNAPSHOT, finite32,
-                     one),
+    M3_STATE_CHECKED(characters.charRadius, float, character, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(characters.charHalfHeight, float, character, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(characters.charCosSlope, float, character, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(characters.charSnap, float, character, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(characters.charSkin, float, character, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(characters.charStepHeight, float, character, M3_STATE_SNAPSHOT, finite32, one),
     M3_STATE_CHECKED(characters.charGrounded, uint8_t, character, M3_STATE_SNAPSHOT, bool, one),
     M3_STATE_CHECKED(characters.charGroundNormal, m3Vec3, character, M3_STATE_SNAPSHOT, finite32,
                      one),
-    M3_STATE_CHECKED(characters.charMass, m3real, character, M3_STATE_SNAPSHOT, finite32, one),
-    M3_STATE_CHECKED(characters.charPushMax, m3real, character, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(characters.charMass, float, character, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(characters.charPushMax, float, character, M3_STATE_SNAPSHOT, finite32, one),
     M3_STATE_CHECKED(characters.charGroundBody, int32_t, character, M3_STATE_SNAPSHOT, indexOrNone,
                      body),
     M3_STATE_ARRAY(characters.charGroundGen, uint32_t, character, M3_STATE_SNAPSHOT),
@@ -259,59 +260,55 @@ static const m3StateArray s_state[] = {
     M3_STATE_ARRAY(vehicles.vehChassisGen, uint32_t, vehicle, M3_STATE_SNAPSHOT),
     M3_STATE_CHECKED(vehicles.vehWheelCount, int32_t, vehicle, M3_STATE_SNAPSHOT, countEach,
                      wheelsPerVehicle),
-    M3_STATE_CHECKED(vehicles.vehMaxSteer, m3real, vehicle, M3_STATE_SNAPSHOT, finite32, one),
-    M3_STATE_CHECKED(vehicles.vehDriveForce, m3real, vehicle, M3_STATE_SNAPSHOT, finite32, one),
-    M3_STATE_CHECKED(vehicles.vehBrakeForce, m3real, vehicle, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(vehicles.vehMaxSteer, float, vehicle, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(vehicles.vehDriveForce, float, vehicle, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(vehicles.vehBrakeForce, float, vehicle, M3_STATE_SNAPSHOT, finite32, one),
     M3_STATE_ARRAY(vehicles.vehUserData, uint64_t, vehicle, M3_STATE_SNAPSHOT),
     M3_STATE_CHECKED(vehicles.vehWheelAnchor, m3Vec3, vehicleWheel, M3_STATE_SNAPSHOT, finite32,
                      one),
     M3_STATE_CHECKED(vehicles.vehWheelDir, m3Vec3, vehicleWheel, M3_STATE_SNAPSHOT, finite32, one),
-    M3_STATE_CHECKED(vehicles.vehWheelRest, m3real, vehicleWheel, M3_STATE_SNAPSHOT, finite32, one),
-    M3_STATE_CHECKED(vehicles.vehWheelTravel, m3real, vehicleWheel, M3_STATE_SNAPSHOT, finite32,
+    M3_STATE_CHECKED(vehicles.vehWheelRest, float, vehicleWheel, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(vehicles.vehWheelTravel, float, vehicleWheel, M3_STATE_SNAPSHOT, finite32,
                      one),
-    M3_STATE_CHECKED(vehicles.vehWheelHertz, m3real, vehicleWheel, M3_STATE_SNAPSHOT, finite32,
-                     one),
-    M3_STATE_CHECKED(vehicles.vehWheelZeta, m3real, vehicleWheel, M3_STATE_SNAPSHOT, finite32, one),
-    M3_STATE_CHECKED(vehicles.vehWheelRadius, m3real, vehicleWheel, M3_STATE_SNAPSHOT, finite32,
+    M3_STATE_CHECKED(vehicles.vehWheelHertz, float, vehicleWheel, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(vehicles.vehWheelZeta, float, vehicleWheel, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(vehicles.vehWheelRadius, float, vehicleWheel, M3_STATE_SNAPSHOT, finite32,
                      one),
     M3_STATE_ARRAY(vehicles.vehWheelFlags, uint8_t, vehicleWheel, M3_STATE_SNAPSHOT),
-    M3_STATE_CHECKED(vehicles.vehWheelBrake, m3real, vehicleWheel, M3_STATE_SNAPSHOT, finite32,
-                     one),
+    M3_STATE_CHECKED(vehicles.vehWheelBrake, float, vehicleWheel, M3_STATE_SNAPSHOT, finite32, one),
     M3_STATE_CHECKED(vehicles.vehTrackMode, uint8_t, vehicle, M3_STATE_SNAPSHOT, bool, one),
-    M3_STATE_CHECKED(vehicles.vehTrackLeft, m3real, vehicle, M3_STATE_SNAPSHOT, finite32, one),
-    M3_STATE_CHECKED(vehicles.vehTrackRight, m3real, vehicle, M3_STATE_SNAPSHOT, finite32, one),
-    M3_STATE_CHECKED(vehicles.vehLeanGain, m3real, vehicle, M3_STATE_SNAPSHOT, finite32, one),
-    M3_STATE_CHECKED(vehicles.vehWheelCompression, m3real, vehicleWheel, M3_STATE_SNAPSHOT,
-                     finite32, one),
+    M3_STATE_CHECKED(vehicles.vehTrackLeft, float, vehicle, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(vehicles.vehTrackRight, float, vehicle, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(vehicles.vehLeanGain, float, vehicle, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(vehicles.vehWheelCompression, float, vehicleWheel, M3_STATE_SNAPSHOT, finite32,
+                     one),
     M3_STATE_CHECKED(vehicles.vehWheelContact, uint8_t, vehicleWheel, M3_STATE_SNAPSHOT, bool, one),
-    M3_STATE_CHECKED(vehicles.vehTireGrip, m3real, vehicle, M3_STATE_SNAPSHOT, finite32, one),
-    M3_STATE_CHECKED(vehicles.vehThrottle, m3real, vehicle, M3_STATE_SNAPSHOT, finite32, one),
-    M3_STATE_CHECKED(vehicles.vehSteer, m3real, vehicle, M3_STATE_SNAPSHOT, finite32, one),
-    M3_STATE_CHECKED(vehicles.vehBrake, m3real, vehicle, M3_STATE_SNAPSHOT, finite32, one),
-    M3_STATE_CHECKED(vehicles.vehWheelSpin, m3real, vehicleWheel, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(vehicles.vehTireGrip, float, vehicle, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(vehicles.vehThrottle, float, vehicle, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(vehicles.vehSteer, float, vehicle, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(vehicles.vehBrake, float, vehicle, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(vehicles.vehWheelSpin, float, vehicleWheel, M3_STATE_SNAPSHOT, finite32, one),
     M3_STATE_CHECKED(vehicles.vehDtActive, uint8_t, vehicle, M3_STATE_SNAPSHOT, bool, one),
     M3_STATE_CHECKED(vehicles.vehDtCurveCount, int32_t, vehicle, M3_STATE_SNAPSHOT, countEach,
                      curvePerVehicle),
-    M3_STATE_CHECKED(vehicles.vehDtCurveRpm, m3real, vehicleCurve, M3_STATE_SNAPSHOT, finite32,
-                     one),
-    M3_STATE_CHECKED(vehicles.vehDtCurveTorque, m3real, vehicleCurve, M3_STATE_SNAPSHOT, finite32,
+    M3_STATE_CHECKED(vehicles.vehDtCurveRpm, float, vehicleCurve, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(vehicles.vehDtCurveTorque, float, vehicleCurve, M3_STATE_SNAPSHOT, finite32,
                      one),
     M3_STATE_CHECKED(vehicles.vehDtGearCount, int32_t, vehicle, M3_STATE_SNAPSHOT, countEach,
                      gearsPerVehicle),
-    M3_STATE_CHECKED(vehicles.vehDtGearRatio, m3real, vehicleGear, M3_STATE_SNAPSHOT, finite32,
-                     one),
-    M3_STATE_CHECKED(vehicles.vehDtReverse, m3real, vehicle, M3_STATE_SNAPSHOT, finite32, one),
-    M3_STATE_CHECKED(vehicles.vehDtFinal, m3real, vehicle, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(vehicles.vehDtGearRatio, float, vehicleGear, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(vehicles.vehDtReverse, float, vehicle, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(vehicles.vehDtFinal, float, vehicle, M3_STATE_SNAPSHOT, finite32, one),
     M3_STATE_ARRAY(vehicles.vehDtDiffMode, int32_t, vehicle, M3_STATE_SNAPSHOT),
-    M3_STATE_CHECKED(vehicles.vehDtDiffCouple, m3real, vehicle, M3_STATE_SNAPSHOT, finite32, one),
-    M3_STATE_CHECKED(vehicles.vehWheelLon, m3real, vehicleWheel, M3_STATE_SNAPSHOT, finite32, one),
-    M3_STATE_CHECKED(vehicles.vehDtShiftUp, m3real, vehicle, M3_STATE_SNAPSHOT, finite32, one),
-    M3_STATE_CHECKED(vehicles.vehDtShiftDown, m3real, vehicle, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(vehicles.vehDtDiffCouple, float, vehicle, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(vehicles.vehWheelLon, float, vehicleWheel, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(vehicles.vehDtShiftUp, float, vehicle, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(vehicles.vehDtShiftDown, float, vehicle, M3_STATE_SNAPSHOT, finite32, one),
     M3_STATE_ARRAY(vehicles.vehDtClutchSteps, int32_t, vehicle, M3_STATE_SNAPSHOT),
     M3_STATE_CHECKED(vehicles.vehDtAutoShift, uint8_t, vehicle, M3_STATE_SNAPSHOT, bool, one),
     M3_STATE_ARRAY(vehicles.vehDtGear, int8_t, vehicle, M3_STATE_SNAPSHOT),
     M3_STATE_ARRAY(vehicles.vehDtClutch, int32_t, vehicle, M3_STATE_SNAPSHOT),
-    M3_STATE_CHECKED(vehicles.vehDtRpm, m3real, vehicle, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(vehicles.vehDtRpm, float, vehicle, M3_STATE_SNAPSHOT, finite32, one),
     M3_STATE_ARRAY(vehicles.vehPool.generations, uint32_t, vehicle,
                    M3_STATE_SNAPSHOT | M3_STATE_BORROWED),
     M3_STATE_CHECKED(vehicles.vehPool.alive, uint8_t, vehicle,
@@ -323,15 +320,15 @@ static const m3StateArray s_state[] = {
                      particlesPerSoft),
     M3_STATE_CHECKED(softBodies.softEdgeCount, int32_t, soft, M3_STATE_SNAPSHOT, countEach,
                      edgesPerSoft),
-    M3_STATE_CHECKED(softBodies.softCompliance, m3real, soft, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(softBodies.softCompliance, float, soft, M3_STATE_SNAPSHOT, finite32, one),
     M3_STATE_CHECKED(softBodies.softBendStart, int32_t, soft, M3_STATE_SNAPSHOT, countEach,
                      edgesPerSoft),
-    M3_STATE_CHECKED(softBodies.softBendCompliance, m3real, soft, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(softBodies.softBendCompliance, float, soft, M3_STATE_SNAPSHOT, finite32, one),
     M3_STATE_ARRAY(softBodies.softDimX, uint16_t, soft, M3_STATE_SNAPSHOT),
     M3_STATE_ARRAY(softBodies.softDimY, uint16_t, soft, M3_STATE_SNAPSHOT),
     M3_STATE_ARRAY(softBodies.softDimZ, uint16_t, soft, M3_STATE_SNAPSHOT),
-    M3_STATE_CHECKED(softBodies.softRestVolume, m3real, soft, M3_STATE_SNAPSHOT, finite32, one),
-    M3_STATE_CHECKED(softBodies.softPressure, m3real, soft, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(softBodies.softRestVolume, float, soft, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(softBodies.softPressure, float, soft, M3_STATE_SNAPSHOT, finite32, one),
     M3_STATE_CHECKED(softBodies.softTetCount, int32_t, soft, M3_STATE_SNAPSHOT, countEach,
                      tetsPerSoft),
     M3_STATE_CHECKED(softBodies.softTetA, uint16_t, softTet, M3_STATE_SNAPSHOT, index16,
@@ -342,23 +339,22 @@ static const m3StateArray s_state[] = {
                      particlesPerSoft),
     M3_STATE_CHECKED(softBodies.softTetD, uint16_t, softTet, M3_STATE_SNAPSHOT, index16,
                      particlesPerSoft),
-    M3_STATE_CHECKED(softBodies.softTetRestV6, m3real, softTet, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(softBodies.softTetRestV6, float, softTet, M3_STATE_SNAPSHOT, finite32, one),
     M3_STATE_CHECKED(softBodies.softBindPos, m3Pos3, softParticle, M3_STATE_SNAPSHOT, finite64,
                      one),
-    M3_STATE_CHECKED(softBodies.softMaxDeviation, m3real, soft, M3_STATE_SNAPSHOT, finite32, one),
-    M3_STATE_CHECKED(softBodies.softRadius, m3real, soft, M3_STATE_SNAPSHOT, finite32, one),
-    M3_STATE_CHECKED(softBodies.softGravityScale, m3real, soft, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(softBodies.softMaxDeviation, float, soft, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(softBodies.softRadius, float, soft, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(softBodies.softGravityScale, float, soft, M3_STATE_SNAPSHOT, finite32, one),
     M3_STATE_ARRAY(softBodies.softUserData, uint64_t, soft, M3_STATE_SNAPSHOT),
     M3_STATE_CHECKED(softBodies.softPos, m3Pos3, softParticle, M3_STATE_SNAPSHOT, finite64, one),
     M3_STATE_CHECKED(softBodies.softPrev, m3Pos3, softParticle, M3_STATE_SNAPSHOT, finite64, one),
-    M3_STATE_CHECKED(softBodies.softInvMass, m3real, softParticle, M3_STATE_SNAPSHOT, finite32,
-                     one),
+    M3_STATE_CHECKED(softBodies.softInvMass, float, softParticle, M3_STATE_SNAPSHOT, finite32, one),
     M3_STATE_CHECKED(softBodies.softKick, m3Vec3, softParticle, M3_STATE_SNAPSHOT, finite32, one),
     M3_STATE_CHECKED(softBodies.softEdgeA, uint16_t, softEdge, M3_STATE_SNAPSHOT, index16,
                      particlesPerSoft),
     M3_STATE_CHECKED(softBodies.softEdgeB, uint16_t, softEdge, M3_STATE_SNAPSHOT, index16,
                      particlesPerSoft),
-    M3_STATE_CHECKED(softBodies.softEdgeRest, m3real, softEdge, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_CHECKED(softBodies.softEdgeRest, float, softEdge, M3_STATE_SNAPSHOT, finite32, one),
     M3_STATE_CHECKED(softBodies.softAnchorCount, int32_t, soft, M3_STATE_SNAPSHOT, countEach,
                      anchorsPerSoft),
     M3_STATE_CHECKED(softBodies.softAnchorParticle, int32_t, softAnchor, M3_STATE_SNAPSHOT,
@@ -397,7 +393,7 @@ static const m3StateArray s_state[] = {
     M3_STATE_CHECKED(joints.jointBodyB, int32_t, joint, M3_STATE_SNAPSHOT, indexOrNone, body),
     M3_STATE_CHECKED(joints.jointLocalA, m3Vec3, joint, M3_STATE_SNAPSHOT, finite32, one),
     M3_STATE_CHECKED(joints.jointLocalB, m3Vec3, joint, M3_STATE_SNAPSHOT, finite32, one),
-    M3_STATE_CHECKED(joints.jointCollide, uint8_t, joint, M3_STATE_SNAPSHOT, bool, one),
+    M3_STATE_CHECKED(joints.jointConnectedCollision, uint8_t, joint, M3_STATE_SNAPSHOT, bool, one),
     M3_STATE_CHECKED(joints.jointImpulse, m3Vec3, joint, M3_STATE_SNAPSHOT, finite32, one),
     M3_STATE_CHECKED(joints.jointPerpImpulse, m3Vec3, joint, M3_STATE_SNAPSHOT, finite32, one),
     M3_STATE_CHECKED(joints.jointLimitImpulse, m3Vec3, joint, M3_STATE_SNAPSHOT, finite32, one),
@@ -417,6 +413,9 @@ static const m3StateArray s_state[] = {
     M3_STATE_CHECKED(joints.jointGenLinUpper, m3Vec3, joint, M3_STATE_SNAPSHOT, finite32, one),
     M3_STATE_CHECKED(joints.jointGenAngLower, m3Vec3, joint, M3_STATE_SNAPSHOT, finite32, one),
     M3_STATE_CHECKED(joints.jointGenAngUpper, m3Vec3, joint, M3_STATE_SNAPSHOT, finite32, one),
+    M3_STATE_ARRAY(joints.jointGenSpringOn, uint8_t, joint, M3_STATE_SNAPSHOT),
+    M3_STATE_CHECKED(joints.jointGenSprings, m3GenericSprings, joint, M3_STATE_SNAPSHOT, finite32,
+                     one),
     M3_STATE_CHECKED(joints.jointGroundA, m3Pos3, joint, M3_STATE_SNAPSHOT, finite64, one),
     M3_STATE_CHECKED(joints.jointGroundB, m3Pos3, joint, M3_STATE_SNAPSHOT, finite64, one),
     M3_STATE_INLINE_CHECKED(water.waterLo, M3_STATE_SNAPSHOT, finite64, one),
@@ -447,9 +446,11 @@ static const m3StateArray s_state[] = {
     // Owned but not snapshot state: derived data, per-slot content with
     // its own walk, event buffers and step scratch.
     M3_STATE_ARRAY(bodies.bodyIsland, int32_t, body, 0),
-    M3_STATE_ARRAY(bodies.invMass, m3real, body, 0),
+    M3_STATE_ARRAY(bodies.invMass, float, body, 0),
     M3_STATE_ARRAY(bodies.invInertiaLocal, m3Mat3, body, 0),
     M3_STATE_ARRAY(bodies.inertiaLocal, m3Mat3, body, 0),
+    M3_STATE_ARRAY(bodies.principalMoments, m3Vec3, body, 0),
+    M3_STATE_ARRAY(bodies.principalFrames, m3Quat, body, 0),
     M3_STATE_ARRAY(bodies.localCenters, m3Vec3, body, 0),
     M3_STATE_ARRAY(bodies.minExtents, float, body, 0),
     M3_STATE_ARRAY(bodies.maxExtents, float, body, 0),
@@ -467,12 +468,15 @@ static const m3StateArray s_state[] = {
     M3_STATE_ARRAY(events.fragmentRecipe, uint16_t, fragmentRecipe, 0),
     M3_STATE_ARRAY(events.beginEvents, m3ContactBeginEvent, pair, 0),
     M3_STATE_ARRAY(events.endEvents, m3ContactEndEvent, pair, 0),
-    M3_STATE_ARRAY(events.sensorBeginEvents, m3ContactBeginEvent, pair, 0),
-    M3_STATE_ARRAY(events.sensorEndEvents, m3ContactEndEvent, pair, 0),
+    M3_STATE_ARRAY(events.sensorBeginEvents, m3SensorBeginEvent, pair, 0),
+    M3_STATE_ARRAY(events.sensorEndEvents, m3SensorEndEvent, pair, 0),
     M3_STATE_ARRAY(events.hitEvents, m3ContactHitEvent, pair, 0),
     M3_STATE_ARRAY(events.moveEvents, m3BodyMoveEvent, body, 0),
     M3_STATE_ARRAY(joints.jointBreakEvents, m3JointBreakEvent, joint, 0),
     M3_STATE_ARRAY(contacts.sleepingPairKeys, uint64_t, pair, 0),
+    M3_STATE_ARRAY(contacts.pairsByHigh, int32_t, pair, 0),
+    M3_STATE_ARRAY(contacts.highStarts, int32_t, shape, 0),
+    M3_STATE_ARRAY(contacts.frozenDeadBefore, int32_t, shape, 0),
     M3_STATE_ARRAY(contacts.stepVetoKeys, uint64_t, pair, 0),
     M3_STATE_ARRAY(contacts.replayVetoKeys, uint64_t, pair, 0),
     M3_STATE_ARRAY(contacts.stashPairKeys, uint64_t, pair, 0),
@@ -508,21 +512,21 @@ static int64_t ExtentCount(const m3World* world, uint8_t extent)
     case m3_extent_vehicle:
         return world->vehicles.vehicleCapacity;
     case m3_extent_vehicleWheel:
-        return (int64_t)world->vehicles.vehicleCapacity * M3_VEHICLE_MAX_WHEELS;
+        return (int64_t)world->vehicles.vehicleCapacity * M3_MAX_VEHICLE_WHEELS;
     case m3_extent_vehicleCurve:
-        return (int64_t)world->vehicles.vehicleCapacity * M3_DRIVETRAIN_MAX_CURVE;
+        return (int64_t)world->vehicles.vehicleCapacity * M3_MAX_DRIVETRAIN_CURVE_POINTS;
     case m3_extent_vehicleGear:
-        return (int64_t)world->vehicles.vehicleCapacity * M3_DRIVETRAIN_MAX_GEARS;
+        return (int64_t)world->vehicles.vehicleCapacity * M3_MAX_DRIVETRAIN_GEARS;
     case m3_extent_soft:
         return world->softBodies.softBodyCapacity;
     case m3_extent_softAnchor:
-        return (int64_t)world->softBodies.softBodyCapacity * M3_SOFTBODY_MAX_ANCHORS;
+        return (int64_t)world->softBodies.softBodyCapacity * M3_MAX_SOFTBODY_ANCHORS;
     case m3_extent_softTet:
-        return (int64_t)world->softBodies.softBodyCapacity * M3_SOFTBODY_MAX_TETS;
+        return (int64_t)world->softBodies.softBodyCapacity * M3_MAX_SOFTBODY_TETS;
     case m3_extent_softParticle:
-        return (int64_t)world->softBodies.softBodyCapacity * M3_SOFTBODY_MAX_PARTICLES;
+        return (int64_t)world->softBodies.softBodyCapacity * M3_MAX_SOFTBODY_PARTICLES;
     case m3_extent_softEdge:
-        return (int64_t)world->softBodies.softBodyCapacity * M3_SOFTBODY_MAX_EDGES;
+        return (int64_t)world->softBodies.softBodyCapacity * M3_MAX_SOFTBODY_EDGES;
     case m3_extent_water:
         return M3_MAX_WATER_VOLUMES;
     case m3_extent_fragmentEvent:
@@ -530,19 +534,19 @@ static int64_t ExtentCount(const m3World* world, uint8_t extent)
     case m3_extent_fragmentRecipe:
         return M3_FRAGMENT_RECIPE_CAP;
     case m3_extent_wheelsPerVehicle:
-        return M3_VEHICLE_MAX_WHEELS;
+        return M3_MAX_VEHICLE_WHEELS;
     case m3_extent_curvePerVehicle:
-        return M3_DRIVETRAIN_MAX_CURVE;
+        return M3_MAX_DRIVETRAIN_CURVE_POINTS;
     case m3_extent_gearsPerVehicle:
-        return M3_DRIVETRAIN_MAX_GEARS;
+        return M3_MAX_DRIVETRAIN_GEARS;
     case m3_extent_particlesPerSoft:
-        return M3_SOFTBODY_MAX_PARTICLES;
+        return M3_MAX_SOFTBODY_PARTICLES;
     case m3_extent_edgesPerSoft:
-        return M3_SOFTBODY_MAX_EDGES;
+        return M3_MAX_SOFTBODY_EDGES;
     case m3_extent_tetsPerSoft:
-        return M3_SOFTBODY_MAX_TETS;
+        return M3_MAX_SOFTBODY_TETS;
     case m3_extent_anchorsPerSoft:
-        return M3_SOFTBODY_MAX_ANCHORS;
+        return M3_MAX_SOFTBODY_ANCHORS;
     default:
         M3_ASSERT(false);
         return 0;
@@ -593,7 +597,7 @@ void m3StateFree(m3World* world)
 }
 
 // Whether an array is snapshot state.
-static bool InSnapshot(const m3StateArray* entry)
+M3_NODISCARD static bool InSnapshot(const m3StateArray* entry)
 {
     return (entry->flags & M3_STATE_SNAPSHOT) != 0;
 }
@@ -671,12 +675,12 @@ int64_t m3StateFieldAt(const m3World* world, size_t fieldOffset)
     return -1;
 }
 
-static bool InRange(int64_t value, int64_t lo, int64_t hi)
+M3_NODISCARD static bool InRange(int64_t value, int64_t lo, int64_t hi)
 {
     return value >= lo && value <= hi;
 }
 
-static bool CheckInt32s(const uint8_t* data, size_t count, int64_t lo, int64_t hi)
+M3_NODISCARD static bool CheckInt32s(const uint8_t* data, size_t count, int64_t lo, int64_t hi)
 {
     for (size_t i = 0; i < count; ++i)
     {
@@ -690,7 +694,7 @@ static bool CheckInt32s(const uint8_t* data, size_t count, int64_t lo, int64_t h
     return true;
 }
 
-static bool CheckUint16s(const uint8_t* data, size_t count, int64_t range)
+M3_NODISCARD static bool CheckUint16s(const uint8_t* data, size_t count, int64_t range)
 {
     for (size_t i = 0; i < count; ++i)
     {
@@ -704,7 +708,7 @@ static bool CheckUint16s(const uint8_t* data, size_t count, int64_t range)
     return true;
 }
 
-static bool CheckBytes(const uint8_t* data, size_t count, uint8_t max)
+M3_NODISCARD static bool CheckBytes(const uint8_t* data, size_t count, uint8_t max)
 {
     for (size_t i = 0; i < count; ++i)
     {
@@ -716,7 +720,23 @@ static bool CheckBytes(const uint8_t* data, size_t count, uint8_t max)
     return true;
 }
 
-static bool CheckFinite(const uint8_t* data, size_t bytes, size_t width)
+// Each slot as the setter writes it: valid name text, then zeros to the
+// slot's end, its last byte always one of them. The getter measures the
+// slot up to its first zero, so a slot with no zero would read past it.
+M3_NODISCARD static bool CheckBodyNames(const uint8_t* data, size_t count)
+{
+    for (size_t slot = 0; slot + M3_BODY_NAME_CAPACITY <= count; slot += M3_BODY_NAME_CAPACITY)
+    {
+        int32_t length;
+        if (!m3BodyNameSlotValid(data + slot, &length))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+M3_NODISCARD static bool CheckFinite(const uint8_t* data, size_t bytes, size_t width)
 {
     for (size_t at = 0; at + width <= bytes; at += width)
     {
@@ -741,8 +761,31 @@ static bool CheckFinite(const uint8_t* data, size_t bytes, size_t width)
     return true;
 }
 
-static bool CheckStructs(const m3World* world, const m3StateArray* array, const uint8_t* data,
-                         size_t count, int64_t range)
+// One voxel chunk, unaligned in a snapshot: a finite cell size, a filled
+// count that the occupancy bits agree with (fracture and mass read it
+// without recounting), and cells whose fill and payload agree with them.
+M3_NODISCARD static bool VoxelChunkValid(const uint8_t* at)
+{
+    float cellSize;
+    int32_t filledCount;
+    memcpy(&cellSize, at + offsetof(m3VoxelChunkData, cellSize), sizeof(float));
+    memcpy(&filledCount, at + offsetof(m3VoxelChunkData, filledCount), sizeof(int32_t));
+    const uint8_t* occupancy = at + offsetof(m3VoxelChunkData, occupancy);
+    int32_t filled = 0;
+    for (int32_t byte = 0; byte < M3_VOXEL_COUNT / 8; ++byte)
+    {
+        for (uint32_t bits = occupancy[byte]; bits != 0; bits &= bits - 1)
+        {
+            filled += 1;
+        }
+    }
+    return m3FiniteF(cellSize) && filledCount == filled &&
+           m3VoxelCellsAgree(occupancy, at + offsetof(m3VoxelChunkData, payload),
+                             at + offsetof(m3VoxelChunkData, fill));
+}
+
+M3_NODISCARD static bool CheckStructs(const m3World* world, const m3StateArray* array,
+                                      const uint8_t* data, size_t count, int64_t range)
 {
     for (size_t i = 0; i < count; ++i)
     {
@@ -787,25 +830,8 @@ static bool CheckStructs(const m3World* world, const m3StateArray* array, const 
             break;
         }
         case m3_check_voxel:
-        {
-            m3VoxelChunkData chunk;
-            memcpy(&chunk.cellSize, at + offsetof(m3VoxelChunkData, cellSize), sizeof(m3real));
-            memcpy(&chunk.filledCount, at + offsetof(m3VoxelChunkData, filledCount),
-                   sizeof(int32_t));
-            // The count is derived from the occupancy bits, and fracture and
-            // mass read it without recounting, so the two must agree.
-            const uint8_t* occupancy = at + offsetof(m3VoxelChunkData, occupancy);
-            int32_t filled = 0;
-            for (int32_t byte = 0; byte < M3_VOXEL_COUNT / 8; ++byte)
-            {
-                for (uint32_t bits = occupancy[byte]; bits != 0; bits &= bits - 1)
-                {
-                    filled += 1;
-                }
-            }
-            ok = m3FiniteF(chunk.cellSize) && chunk.filledCount == filled;
+            ok = VoxelChunkValid(at);
             break;
-        }
         case m3_check_transform:
         {
             m3Transform xf;
@@ -825,8 +851,8 @@ static bool CheckStructs(const m3World* world, const m3StateArray* array, const 
     return true;
 }
 
-static bool CheckBlock(const m3World* world, const m3StateArray* array, const uint8_t* data,
-                       size_t count)
+M3_NODISCARD static bool CheckBlock(const m3World* world, const m3StateArray* array,
+                                    const uint8_t* data, size_t count)
 {
     int64_t range = ExtentCount(world, array->range);
     switch ((m3Check)array->check)
@@ -849,6 +875,8 @@ static bool CheckBlock(const m3World* world, const m3StateArray* array, const ui
         return CheckBytes(data, count, (uint8_t)(M3_SHAPE_TYPE_COUNT - 1));
     case m3_check_jointType:
         return CheckBytes(data, count, (uint8_t)m3_pulleyJoint);
+    case m3_check_bodyName:
+        return CheckBodyNames(data, count);
     case m3_check_finite32:
         return CheckFinite(data, count * array->elementSize, sizeof(float));
     case m3_check_finite64:

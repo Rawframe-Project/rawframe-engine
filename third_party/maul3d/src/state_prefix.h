@@ -16,14 +16,14 @@
 // is its name's four letters in file order, so a hex dump reads the name:
 // the little-endian uint32_t of "M3SN" is 0x4E53334D.
 #define M3_SNAPSHOT_MAGIC        0x4E53334Du // "M3SN"
-#define M3_SNAPSHOT_VERSION      5u          // 5: the state prefix
-#define M3_SNAPSHOT_HEADER_BYTES 56
+#define M3_SNAPSHOT_VERSION      8u          // 8: the bodies' contact dominance
+#define M3_SNAPSHOT_HEADER_BYTES 60
 #define M3_JOURNAL_MAGIC         0x4E4A334Du // "M3JN"
-#define M3_JOURNAL_VERSION       1u          // 1: the state prefix
+#define M3_JOURNAL_VERSION       9u          // 9: the bodies' contact dominance
 #define M3_JOURNAL_HEADER_BYTES  16
 #define M3_REPLAY_MAGIC          0x5052334Du // "M3RP"
-#define M3_REPLAY_VERSION        3u          // 3: the state prefix
-#define M3_REPLAY_HEADER_BYTES   40
+#define M3_REPLAY_VERSION        4u          // 4: 64-bit sizes and counts
+#define M3_REPLAY_HEADER_BYTES   56
 
 // The 16 bytes every state format starts with, the snapshot's, the
 // journal tape's and the replay container's alike, in the layout maul2d
@@ -42,12 +42,12 @@ typedef struct m3StatePrefix
 m3StatePrefix m3MakeStatePrefix(uint32_t magic, uint32_t formatVersion, int32_t headerBytes);
 
 // Checks the prefix of untrusted bytes, in the order every state format
-// shares: too short or another magic is m3_errorInvalid, since the bytes
+// shares: too short or another magic is m3_errorFormat, since the bytes
 // are not this format; another release or format number is
 // m3_errorVersion, since only the release that wrote them reads them; a
 // header size that is not this format's, or bytes too short to hold it,
-// is m3_errorInvalid. Counts nothing: the bytes are untrusted.
-m3Result m3CheckStatePrefix(const void* bytes, int32_t size, uint32_t magic, uint32_t formatVersion,
+// is m3_errorFormat. Counts nothing: the bytes are untrusted.
+m3Result m3CheckStatePrefix(const void* bytes, int64_t size, uint32_t magic, uint32_t formatVersion,
                             int32_t headerBytes);
 
 #endif // MAUL3D_SRC_STATE_PREFIX_H

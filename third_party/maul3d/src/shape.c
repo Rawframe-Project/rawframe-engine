@@ -42,48 +42,49 @@ m3ShapeDef m3DefaultShapeDef(void)
     return def;
 }
 
-bool m3ShapeScalarValid(int32_t op, float value)
+m3Result m3ShapeScalarCheck(int32_t op, float value)
 {
     if (op == m3_opSetShapeRestitution)
     {
-        return value >= 0.0f && value <= M3_RATIO_LIMIT; // false for NaN
+        return m3CheckNonNegative(value, M3_RATIO_LIMIT);
     }
-    return value >= 0.0f && m3FiniteF(value);
+    return m3CheckValid(value >= 0.0f && m3FiniteF(value));
 }
 
-bool m3SurfaceVelocityValid(m3Vec3 velocity)
+m3Result m3SurfaceVelocityCheck(m3Vec3 velocity)
 {
-    return m3WithinV3(velocity, M3_SPEED_LIMIT);
+    return m3CheckWithinV3(velocity, M3_SPEED_LIMIT);
 }
 
 // Materials and the compound pose, checked on every create door.
-bool m3ShapeDefValid(const m3ShapeDef* def)
+m3Result m3ShapeDefCheck(const m3ShapeDef* def)
 {
     m3Quat q = def->localRotation;
     float rotLen2 = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
-    return m3LocalV3(def->localPosition) && m3FiniteQuat(q) && rotLen2 >= 0.99f &&
-           rotLen2 <= 1.01f && m3DensityF(def->density) &&
-           m3ShapeScalarValid(m3_opSetShapeFriction, def->friction) &&
-           m3ShapeScalarValid(m3_opSetShapeRestitution, def->restitution) &&
-           m3ShapeScalarValid(m3_opSetShapeRolling, def->rollingResistance) &&
-           m3SurfaceVelocityValid(def->surfaceVelocity);
+    m3Result result = m3CheckValid(m3FiniteQuat(q) && rotLen2 >= 0.99f && rotLen2 <= 1.01f);
+    result = m3BothChecks(result, m3CheckLocalV3(def->localPosition));
+    result = m3BothChecks(result, m3CheckPositive(def->density, M3_DENSITY_LIMIT));
+    result = m3BothChecks(result, m3ShapeScalarCheck(m3_opSetShapeFriction, def->friction));
+    result = m3BothChecks(result, m3ShapeScalarCheck(m3_opSetShapeRestitution, def->restitution));
+    result = m3BothChecks(result, m3ShapeScalarCheck(m3_opSetShapeRolling, def->rollingResistance));
+    return m3BothChecks(result, m3SurfaceVelocityCheck(def->surfaceVelocity));
 }
 
 // A sphere or capsule lies in its body's frame like any other offset: its
 // points and radius within M3_LOCAL_LIMIT.
-static bool LocalRadius(float r)
+static m3Result LocalRadius(float r)
 {
-    return r > 0.0f && r <= M3_LOCAL_LIMIT; // false for NaN
+    return m3CheckPositive(r, M3_LOCAL_LIMIT);
 }
 
-static bool ZeroV3(m3Vec3 v)
+M3_NODISCARD static bool ZeroV3(m3Vec3 v)
 {
     return v.x == 0.0f && v.y == 0.0f && v.z == 0.0f;
 }
 
-static bool BoxExtents(m3Vec3 v)
+static m3Result BoxExtents(m3Vec3 v)
 {
-    return LocalRadius(v.x) && LocalRadius(v.y) && LocalRadius(v.z);
+    return m3BothChecks(m3BothChecks(LocalRadius(v.x), LocalRadius(v.y)), LocalRadius(v.z));
 }
 
 // The geometry a create leaves in a slot of each type; a field the type
@@ -93,74 +94,89 @@ static bool BoxExtents(m3Vec3 v)
 // from points. A voxel chunk keeps only its cell size, which restore
 // matches to the chunk's content. A zero-height capsule is legal: it is a
 // documented character stance.
-bool m3ShapeGeomValid(uint8_t type, const m3ShapeGeom* geom)
+m3Result m3ShapeGeomCheck(uint8_t type, const m3ShapeGeom* geom)
 {
     bool restZero = ZeroV3(geom->v2) && geom->s2 == 0.0f;
     switch (type)
     {
     case m3_sphereShape:
-        return m3LocalV3(geom->v) && LocalRadius(geom->s) && restZero;
+        return m3BothChecks(m3BothChecks(m3CheckLocalV3(geom->v), LocalRadius(geom->s)),
+                            m3CheckValid(restZero));
     case m3_planeShape:
     {
-        m3real n2 = m3Dot3(geom->v, geom->v);
-        double offset = (double)geom->s;
-        return n2 >= 1.0f - 1.0e-5f && n2 <= 1.0f + 1.0e-5f && offset >= -M3_POSITION_LIMIT &&
-               offset <= M3_POSITION_LIMIT && restZero; // false for NaN
+        float n2 = m3Dot3(geom->v, geom->v);
+        m3Pos3 offset = {(double)geom->s, 0.0, 0.0};
+        return m3BothChecks(m3CheckValid(n2 >= 1.0f - 1.0e-5f && n2 <= 1.0f + 1.0e-5f && restZero),
+                            m3CheckPosition(offset));
     }
     case m3_capsuleShape:
-        return m3LocalV3(geom->v) && m3LocalV3(geom->v2) && LocalRadius(geom->s) &&
-               geom->s2 == 0.0f;
+        return m3BothChecks(m3BothChecks(m3CheckLocalV3(geom->v), m3CheckLocalV3(geom->v2)),
+                            m3BothChecks(LocalRadius(geom->s), m3CheckValid(geom->s2 == 0.0f)));
     case m3_hullShape:
-        return (ZeroV3(geom->v) || BoxExtents(geom->v)) && geom->s == 0.0f && restZero;
+        return m3BothChecks(ZeroV3(geom->v) ? m3_success : BoxExtents(geom->v),
+                            m3CheckValid(geom->s == 0.0f && restZero));
     case m3_meshShape:
     case m3_heightFieldShape:
-        return ZeroV3(geom->v) && geom->s == 0.0f && restZero;
-    case m3_voxelShape:
-        return ZeroV3(geom->v) && m3FiniteF(geom->s) && restZero;
+        return m3CheckValid(ZeroV3(geom->v) && geom->s == 0.0f && restZero);
+    case m3_voxelChunkShape:
+        return m3BothChecks(m3CheckValid(ZeroV3(geom->v) && restZero),
+                            m3CheckPositive(geom->s, M3_CELL_LIMIT));
     default:
-        return false;
+        return m3_errorInvalid;
     }
+}
+
+bool m3CapsuleHasLength(const m3ShapeGeom* geom)
+{
+    m3Vec3 axis = m3Sub3(geom->v2, geom->v);
+    return m3Dot3(axis, axis) > 0.0f;
 }
 
 // The plain m3ShapeGeom door (journal op 4): spheres, planes, capsules
 // and box hulls, whose half extents ride in geom.v.
-bool m3PlainGeomValid(uint8_t type, const m3ShapeGeom* geom)
+m3Result m3PlainGeomCheck(uint8_t type, const m3ShapeGeom* geom)
 {
     switch (type)
     {
     case m3_sphereShape:
     case m3_planeShape:
     case m3_capsuleShape:
-        return m3ShapeGeomValid(type, geom);
+        return m3ShapeGeomCheck(type, geom);
     case m3_hullShape:
-        return BoxExtents(geom->v) && m3ShapeGeomValid(type, geom);
+        return m3BothChecks(BoxExtents(geom->v), m3ShapeGeomCheck(type, geom));
     default:
-        return false;
+        return m3_errorInvalid;
     }
 }
 
-static bool MeshContentValid(const m3MeshData* mesh)
+static m3Result MeshContentCheck(const m3MeshData* mesh)
 {
-    if (mesh->vertexCount < 3 || mesh->vertexCount > M3_MESH_MAX_VERTS || mesh->triangleCount < 1 ||
-        mesh->triangleCount > M3_MESH_MAX_TRIS)
+    if (mesh->vertexCount < M3_MESH_MIN_VERTICES || mesh->triangleCount < 1)
     {
-        return false;
+        return m3_errorInvalid;
+    }
+    m3Result counts = m3BothChecks(m3CheckCount(mesh->vertexCount, M3_MAX_MESH_VERTICES),
+                                   m3CheckCount(mesh->triangleCount, M3_MAX_MESH_TRIANGLES));
+    if (counts != m3_success)
+    {
+        return counts;
     }
     for (int32_t i = 0; i < 3 * mesh->triangleCount; ++i)
     {
         if (mesh->indices[i] >= (uint16_t)mesh->vertexCount)
         {
-            return false;
+            return m3_errorInvalid;
         }
     }
     for (int32_t i = 0; i < mesh->vertexCount; ++i)
     {
-        if (!m3FiniteV3(mesh->vertices[i]))
+        m3Result vertex = m3CheckWithinV3(mesh->vertices[i], M3_GEOMETRY_LIMIT);
+        if (vertex != m3_success)
         {
-            return false;
+            return vertex;
         }
     }
-    return true;
+    return m3_success;
 }
 
 // The body and content rules every create door shares, here because
@@ -168,30 +184,36 @@ static bool MeshContentValid(const m3MeshData* mesh)
 // terrain and voxel chunks are static geometry, a voxel chunk is never
 // a sensor and never empty, a mesh indexes only its own vertices, and a
 // hull is what the builders make.
-static bool ShapeContentValid(const m3World* world, int32_t bodyIndex, uint8_t type,
-                              const m3ShapeDef* def, const m3ShapeContent* content)
+static m3Result ShapeContentCheck(const m3World* world, int32_t bodyIndex, uint8_t type,
+                                  const m3ShapeDef* def, const m3ShapeContent* content)
 {
-    bool staticOnly = type == (uint8_t)m3_planeShape || type == (uint8_t)m3_meshShape ||
-                      type == (uint8_t)m3_heightFieldShape || type == (uint8_t)m3_voxelShape;
-    if (staticOnly && world->bodies.types[bodyIndex] != (uint8_t)m3_staticBody)
+    if (m3ShapeIsStaticOnly(type) && world->bodies.types[bodyIndex] != (uint8_t)m3_staticBody)
     {
-        return false;
+        return m3_errorInvalid;
     }
-    if (content->mesh != NULL && !MeshContentValid(content->mesh))
+    if (content->mesh != NULL)
     {
-        return false;
+        m3Result mesh = MeshContentCheck(content->mesh);
+        if (mesh != m3_success)
+        {
+            return mesh;
+        }
     }
     if (content->hull != NULL && !m3HullDataValid(content->hull))
     {
-        return false;
+        return m3_errorInvalid;
     }
     if (content->voxels != NULL)
     {
         const m3VoxelChunkData* chunk = content->voxels;
-        return !def->isSensor && m3FiniteF(chunk->cellSize) && chunk->cellSize > 0.0f &&
-               chunk->filledCount > 0;
+        // The public create packs agreeing cells; a journal's chunk is
+        // checked as recorded.
+        bool agrees =
+            m3VoxelCellsAgree(chunk->occupancy, (const uint8_t*)chunk->payload, chunk->fill);
+        return m3BothChecks(m3CheckValid(!def->isSensor && chunk->filledCount > 0 && agrees),
+                            m3CheckPositive(chunk->cellSize, M3_CELL_LIMIT));
     }
-    return true;
+    return m3_success;
 }
 
 static void WriteShapeSlot(m3World* world, int32_t index, int32_t bodyIndex, uint8_t type,
@@ -232,7 +254,7 @@ static void WriteShapeSlot(m3World* world, int32_t index, int32_t bodyIndex, uin
 
 // An interned hull: the one QuickHull built, or the box of the shape's
 // half extents, which answers to the same wall as any hull.
-static bool AttachHull(m3World* world, int32_t index, const m3HullData* hull)
+M3_NODISCARD static bool AttachHull(m3World* world, int32_t index, const m3HullData* hull)
 {
     m3Shapes* sh = &world->shapes;
     m3HullData box;
@@ -254,7 +276,8 @@ static bool AttachHull(m3World* world, int32_t index, const m3HullData* hull)
 // fresh mesh, height field or voxel slot. Meshes are big and authored,
 // so they are never deduplicated. The mesh BVH and the voxel surface are
 // derived here from the content.
-static bool AttachShapeContent(m3World* world, int32_t index, const m3ShapeContent* content)
+M3_NODISCARD static bool AttachShapeContent(m3World* world, int32_t index,
+                                            const m3ShapeContent* content)
 {
     m3Shapes* sh = &world->shapes;
     switch (sh->shapeType[index])
@@ -300,7 +323,7 @@ static bool AttachShapeContent(m3World* world, int32_t index, const m3ShapeConte
         sh->shapeHfIndex[index] = h;
         return true;
     }
-    case m3_voxelShape:
+    case m3_voxelChunkShape:
     {
         // A chunk whose surface passes the box limit has no room in the
         // slot's tree, and the slot's first chunk reserves that tree.
@@ -464,12 +487,13 @@ int32_t m3CreateShapeInternal(m3World* world, int32_t bodyIndex, uint8_t type,
 {
     bool prebuilt = content->hull != NULL || content->mesh != NULL ||
                     content->heightField != NULL || content->voxels != NULL;
-    bool geomValid = prebuilt ? m3ShapeGeomValid(type, geom) : m3PlainGeomValid(type, geom);
-    if (!m3ShapeDefValid(def) || !geomValid ||
-        !ShapeContentValid(world, bodyIndex, type, def, content) ||
-        m3CharacterOwnsBody(world, bodyIndex))
+    m3Result result = prebuilt ? m3ShapeGeomCheck(type, geom) : m3PlainGeomCheck(type, geom);
+    result = m3BothChecks(result, m3ShapeDefCheck(def));
+    result = m3BothChecks(result, ShapeContentCheck(world, bodyIndex, type, def, content));
+    result = m3BothChecks(result, m3CheckValid(!m3CharacterOwnsBody(world, bodyIndex)));
+    if (result != m3_success)
     {
-        return M3_CREATE_INVALID;
+        return (int32_t)result;
     }
     ShapeCreateMarks marks = {
         m3IdPoolMarkNow(&world->shapes.shapePool), m3IdPoolMarkNow(&world->hulls.hullPool),
@@ -482,11 +506,16 @@ int32_t m3CreateShapeInternal(m3World* world, int32_t bodyIndex, uint8_t type,
     }
     WriteShapeSlot(world, index, bodyIndex, type, geom, def);
     bool ok = AttachShapeContent(world, index, content);
-    if (ok && !m3ShapeMassFits(world, index, world->shapes.shapeType[index],
-                               &world->shapes.shapeGeom[index], world->shapes.shapeDensity[index]))
+    m3MassFit fit =
+        ok ? m3ShapeMassFit(world, index, world->shapes.shapeType[index],
+                            &world->shapes.shapeGeom[index], world->shapes.shapeDensity[index])
+           : m3_massFits;
+    if (fit != m3_massFits)
     {
         UndoShapeCreate(world, index, &marks);
-        return M3_CREATE_INVALID; // too light, too thin or too heavy a body
+        // Too light or too thin a shape, or too heavy a body or a joint
+        // past its lever ratio.
+        return fit == m3_massBelowFloor ? M3_CREATE_LIMIT : M3_CREATE_HELD;
     }
     // Infinite planes stay out of the tree and take the dedicated pair pass.
     world->broadphase.proxyIds[index] = M3_TREE_NULL;
@@ -528,6 +557,9 @@ void m3RebuildPlaneList(m3World* world)
 
 void m3DestroyShapeInternal(m3World* world, int32_t index)
 {
+    // The id goes stale first: releasing the content may call the host's
+    // free hook, and host code that reads the shape back must find it gone.
+    m3IdPoolFree(&world->shapes.shapePool, index);
     int32_t bodyIndex = world->shapes.shapeBody[index];
     bool plane = world->shapes.shapeType[index] == (uint8_t)m3_planeShape;
     UnlinkShape(world, index);
@@ -538,6 +570,7 @@ void m3DestroyShapeInternal(m3World* world, int32_t index)
         world->broadphase.moved[index] = 1;
     }
     ReleaseShapeContent(world, index);
+    m3ForgetShapePairs(world, index);
     m3Shapes* sh = &world->shapes;
     sh->shapeType[index] = 0;
     sh->shapeGeom[index] = (m3ShapeGeom){{0.0f, 0.0f, 0.0f}, 0.0f, {0.0f, 0.0f, 0.0f}, 0.0f};
@@ -556,7 +589,6 @@ void m3DestroyShapeInternal(m3World* world, int32_t index)
     sh->shapeLocalPos[index] = (m3Vec3){0.0f, 0.0f, 0.0f};
     sh->shapeLocalRot[index] = (m3Quat){0.0f, 0.0f, 0.0f, 1.0f};
     sh->shapeHasOffset[index] = 0;
-    m3IdPoolFree(&world->shapes.shapePool, index);
     m3RecomputeMass(world, bodyIndex);
     if (plane)
     {
@@ -564,41 +596,30 @@ void m3DestroyShapeInternal(m3World* world, int32_t index)
     }
 }
 
-bool m3SetShapeGeomInternal(m3World* world, int32_t slot, uint8_t type, const m3ShapeGeom* geom)
+m3Result m3ShapeSwapCheck(const m3World* world, int32_t slot, uint8_t type, const m3ShapeGeom* geom)
 {
-    // The validation wall: both doors pass through here.
     // Only geometry that LIVES in m3ShapeGeom swaps (sphere and
     // capsule, conversions included); interned slabs are immutable.
     uint8_t current = world->shapes.shapeType[slot];
     if ((current != (uint8_t)m3_sphereShape && current != (uint8_t)m3_capsuleShape) ||
-        m3CharacterOwnsBody(world, world->shapes.shapeBody[slot]))
+        m3CharacterOwnsBody(world, world->shapes.shapeBody[slot]) ||
+        (type != (uint8_t)m3_sphereShape && type != (uint8_t)m3_capsuleShape))
     {
-        return false; // a character's capsule changes only through its stance
+        return m3_errorInvalid; // a character's capsule changes only through its stance
     }
-    if (type == (uint8_t)m3_sphereShape)
+    m3Result result = m3PlainGeomCheck(type, geom);
+    if (result == m3_success && type == (uint8_t)m3_capsuleShape && !m3CapsuleHasLength(geom))
     {
-        if (!m3PlainGeomValid(type, geom))
-        {
-            return false;
-        }
+        return m3_errorInvalid; // a zero-length capsule is a sphere
     }
-    else if (type == (uint8_t)m3_capsuleShape)
-    {
-        if (!m3PlainGeomValid(type, geom))
-        {
-            return false;
-        }
-        m3Vec3 axis = m3Sub3(geom->v2, geom->v);
-        if (!(m3Dot3(axis, axis) > 0.0f))
-        {
-            return false; // a zero-length capsule is a sphere
-        }
-    }
-    else
-    {
-        return false;
-    }
-    if (!m3ShapeMassFits(world, slot, type, geom, world->shapes.shapeDensity[slot]))
+    return result;
+}
+
+bool m3SetShapeGeomInternal(m3World* world, int32_t slot, uint8_t type, const m3ShapeGeom* geom)
+{
+    // The validation wall: both doors pass through here.
+    if (m3ShapeSwapCheck(world, slot, type, geom) != m3_success ||
+        !m3ShapeMassFits(world, slot, type, geom, world->shapes.shapeDensity[slot]))
     {
         return false;
     }
@@ -626,20 +647,29 @@ bool m3SetShapeGeomInternal(m3World* world, int32_t slot, uint8_t type, const m3
     return true;
 }
 
-static bool SetShapeGeomPublic(m3World* world, m3ShapeId shapeId, uint8_t type,
-                               const m3ShapeGeom* geom)
+static m3Result SetShapeGeomPublic(m3World* world, m3ShapeId shapeId, uint8_t type,
+                                   const m3ShapeGeom* geom)
 {
     int32_t slot = m3ShapeSlot(world, shapeId);
     if (slot < 0)
     {
-        m3Refuse(world, m3MissingId(shapeId.index1));
-        return false;
+        return m3Refuse(world, m3MissingId(world, shapeId.index1));
     }
-    if (!m3SetShapeGeomInternal(world, slot, type, geom))
+    m3Result result = m3ShapeSwapCheck(world, slot, type, geom);
+    if (result != m3_success)
     {
-        m3Refuse(world, m3_errorInvalid);
-        return false; // refused swaps journal nothing
+        return m3Refuse(world, result); // refused swaps journal nothing
     }
+    m3MassFit fit = m3ShapeMassFit(world, slot, type, geom, world->shapes.shapeDensity[slot]);
+    if (fit == m3_massBelowFloor)
+    {
+        return m3Refuse(world, m3_errorLimit); // too light or too thin a shape
+    }
+    if (fit != m3_massFits)
+    {
+        return m3_errorLimit; // too heavy a body or a joint past its lever ratio
+    }
+    (void)m3SetShapeGeomInternal(world, slot, type, geom);
     if (world->recorder.journalActive != 0)
     {
         m3OpSetShapeGeom record;
@@ -649,62 +679,60 @@ static bool SetShapeGeomPublic(m3World* world, m3ShapeId shapeId, uint8_t type,
         record.geom = world->shapes.shapeGeom[slot];
         m3JournalRecord(world, m3_opSetShapeGeom, &record, (int32_t)sizeof(record));
     }
-    return true;
+    return m3_success;
 }
 
-static M3_NOINLINE void ShapeSetSphereWorker(m3World* world, m3ShapeId shape,
-                                             const m3Sphere* sphere)
+static M3_NOINLINE m3Result ShapeSetSphereWorker(m3World* world, m3ShapeId shape,
+                                                 const m3Sphere* sphere)
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
-        return;
+        return m3Refuse(world, m3_errorBusy);
     }
     if (sphere == NULL)
     {
-        m3Refuse(world, m3_errorInvalid);
-        return;
+        return m3Refuse(world, m3_errorInvalid);
     }
     m3ShapeGeom geom;
     memset(&geom, 0, sizeof(geom));
     geom.v = sphere->center;
     geom.s = sphere->radius;
-    SetShapeGeomPublic(world, shape, (uint8_t)m3_sphereShape, &geom);
+    return SetShapeGeomPublic(world, shape, (uint8_t)m3_sphereShape, &geom);
 }
 
-void m3Shape_SetSphere(m3World* world, m3ShapeId shape, const m3Sphere* sphere)
+m3Result m3Shape_SetSphere(m3World* world, m3ShapeId shape, const m3Sphere* sphere)
 {
     uint64_t env = m3FloatEnvEnter();
-    ShapeSetSphereWorker(world, shape, sphere);
+    m3Result result = ShapeSetSphereWorker(world, shape, sphere);
     m3FloatEnvLeave(env);
+    return result;
 }
 
-static M3_NOINLINE void ShapeSetCapsuleWorker(m3World* world, m3ShapeId shape,
-                                              const m3Capsule* capsule)
+static M3_NOINLINE m3Result ShapeSetCapsuleWorker(m3World* world, m3ShapeId shape,
+                                                  const m3Capsule* capsule)
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
-        return;
+        return m3Refuse(world, m3_errorBusy);
     }
     if (capsule == NULL)
     {
-        m3Refuse(world, m3_errorInvalid);
-        return;
+        return m3Refuse(world, m3_errorInvalid);
     }
     m3ShapeGeom geom;
     memset(&geom, 0, sizeof(geom));
     geom.v = capsule->point1;
     geom.s = capsule->radius;
     geom.v2 = capsule->point2;
-    SetShapeGeomPublic(world, shape, (uint8_t)m3_capsuleShape, &geom);
+    return SetShapeGeomPublic(world, shape, (uint8_t)m3_capsuleShape, &geom);
 }
 
-void m3Shape_SetCapsule(m3World* world, m3ShapeId shape, const m3Capsule* capsule)
+m3Result m3Shape_SetCapsule(m3World* world, m3ShapeId shape, const m3Capsule* capsule)
 {
     uint64_t env = m3FloatEnvEnter();
-    ShapeSetCapsuleWorker(world, shape, capsule);
+    m3Result result = ShapeSetCapsuleWorker(world, shape, capsule);
     m3FloatEnvLeave(env);
+    return result;
 }
 
 bool m3Shape_IsValid(const m3World* world, m3ShapeId shape)
@@ -729,12 +757,12 @@ static M3_NOINLINE m3Result DestroyShapeWorker(m3World* world, m3ShapeId shape)
 {
     if (m3WorldBusy(world))
     {
-        return m3Refuse(world, m3_errorState);
+        return m3Refuse(world, m3_errorBusy);
     }
     int32_t index = m3ShapeSlot(world, shape);
     if (index < 0)
     {
-        return m3Refuse(world, m3MissingId(shape.index1));
+        return m3Refuse(world, m3MissingId(world, shape.index1));
     }
     if (m3CharacterOwnsBody(world, world->shapes.shapeBody[index]))
     {
@@ -742,7 +770,7 @@ static M3_NOINLINE m3Result DestroyShapeWorker(m3World* world, m3ShapeId shape)
     }
     if (!m3ShapeRemovalFits(world, index))
     {
-        return m3Refuse(world, m3_errorInvalid); // a joint would pass its lever ratio
+        return m3_errorLimit; // a joint would pass its lever ratio: no misuse
     }
     if (world->recorder.journalActive != 0)
     {

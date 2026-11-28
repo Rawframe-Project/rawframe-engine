@@ -29,30 +29,31 @@ m3BodyDef m3DefaultBodyDef(void)
     def.rotation = m3MakeIdentityQuat();
     def.gravityScale = 1.0f;
     def.enableSleep = true;
-    def.isEnabled = true;
+    def.enable = true;
     def.internalValue = M3_BODY_COOKIE;
     return def;
 }
 
 int32_t m3CreateBodyInternal(m3World* world, const m3BodyDef* def)
 {
-    // Input checks live here because replay hands this function raw
-    // journal bytes: nothing non-finite reaches state, a
-    // rotation far from unit is a corrupted def, and a type byte
-    // outside the enum must never mint a body.
-    m3real qq = def->rotation.x * def->rotation.x + def->rotation.y * def->rotation.y +
-                def->rotation.z * def->rotation.z + def->rotation.w * def->rotation.w;
-    if ((def->type != m3_staticBody && def->type != m3_kinematicBody &&
-         def->type != m3_dynamicBody) ||
-        !m3BoundedPos3(def->position) || !m3FiniteQuat(def->rotation) ||
-        !m3BodyVelocityValid((uint8_t)def->type, def->linearVelocity) ||
-        !m3BodySpinValid(def->angularVelocity) ||
-        !m3BodyParamValid(m3_bodyParamGravityScale, def->gravityScale) ||
-        !m3FiniteF(def->linearDamping) || !m3FiniteF(def->angularDamping) ||
-        def->linearDamping < 0.0f || def->angularDamping < 0.0f || !(qq > 0.98f) || !(qq < 1.02f) ||
-        !m3FiniteF(def->sleepThreshold) || def->sleepThreshold < 0.0f)
+    // Input checks live here because replay hands this function raw journal
+    // bytes: nothing non-finite reaches state, a rotation far from unit is
+    // a corrupted def, and a type byte outside the enum never mints a body.
+    float qq = def->rotation.x * def->rotation.x + def->rotation.y * def->rotation.y +
+               def->rotation.z * def->rotation.z + def->rotation.w * def->rotation.w;
+    m3Result result = m3CheckValid((def->type == m3_staticBody || def->type == m3_kinematicBody ||
+                                    def->type == m3_dynamicBody) &&
+                                   m3FiniteQuat(def->rotation) && m3FiniteF(def->linearDamping) &&
+                                   m3FiniteF(def->angularDamping) && def->linearDamping >= 0.0f &&
+                                   def->angularDamping >= 0.0f && qq > 0.98f && qq < 1.02f &&
+                                   m3SleepThresholdValid(def->sleepThreshold));
+    result = m3BothChecks(result, m3CheckPosition(def->position));
+    result = m3BothChecks(result, m3BodyVelocityCheck((uint8_t)def->type, def->linearVelocity));
+    result = m3BothChecks(result, m3BodySpinCheck((uint8_t)def->type, def->angularVelocity));
+    result = m3BothChecks(result, m3BodyParamCheck(m3_bodyParamGravityScale, def->gravityScale));
+    if (result != m3_success)
     {
-        return M3_CREATE_INVALID;
+        return (int32_t)result;
     }
     int32_t index = m3IdPoolAlloc(&world->bodies.bodyPool);
     if (index < 0)
@@ -68,6 +69,8 @@ int32_t m3CreateBodyInternal(m3World* world, const m3BodyDef* def)
     world->bodies.invMass[index] = def->type == m3_dynamicBody ? 1.0f : 0.0f;
     world->bodies.invInertiaLocal[index] = m3MakeZeroMat3();
     world->bodies.inertiaLocal[index] = m3MakeZeroMat3();
+    world->bodies.principalMoments[index] = (m3Vec3){0.0f, 0.0f, 0.0f};
+    world->bodies.principalFrames[index] = m3MakeIdentityQuat();
     world->bodies.bulletFlags[index] = 0;
     world->bodies.awake[index] = 1;
     world->bodies.sleepTimes[index] = 0.0f;
@@ -78,9 +81,10 @@ int32_t m3CreateBodyInternal(m3World* world, const m3BodyDef* def)
     world->bodies.linearDamping[index] = def->linearDamping;
     world->bodies.angularDamping[index] = def->angularDamping;
     world->bodies.types[index] = (uint8_t)def->type;
-    world->bodies.bulletFlags[index] = def->isBullet ? 1 : 0;
+    world->bodies.bulletFlags[index] = def->enableBullet ? 1 : 0;
+    world->bodies.dominance[index] = def->dominance;
     world->bodies.userData[index] = def->userData;
-    world->bodies.bodyEnabled[index] = def->isEnabled ? 1 : 0;
+    world->bodies.bodyEnabled[index] = def->enable ? 1 : 0;
     world->bodies.bodyLocks[index] =
         (uint8_t)(m3LockBits(def->motionLocks) |
                   (def->enableFastRotation ? M3_LOCKS_ALLOW_FAST_ROTATION : 0u));
@@ -98,6 +102,9 @@ int32_t m3CreateBodyInternal(m3World* world, const m3BodyDef* def)
 
 void m3DestroyBodyInternal(m3World* world, int32_t index)
 {
+    // The id goes stale first: the shape cascade may call the host's free
+    // hook, and host code that reads the body back must find it gone.
+    m3IdPoolFree(&world->bodies.bodyPool, index);
     // Destroy attached joints first (the cascade, like shapes).
     while (world->joints.bodyJointHead[index] != -1)
     {
@@ -118,6 +125,7 @@ void m3DestroyBodyInternal(m3World* world, int32_t index)
     world->bodies.invInertiaLocal[index] = m3MakeZeroMat3();
     world->bodies.inertiaLocal[index] = m3MakeZeroMat3();
     world->bodies.bulletFlags[index] = 0;
+    world->bodies.dominance[index] = 0;
     world->bodies.awake[index] = 1;
     world->bodies.sleepTimes[index] = 0.0f;
     world->bodies.minExtents[index] = 1.0e30f;
@@ -160,18 +168,17 @@ void m3DestroyBodyInternal(m3World* world, int32_t index)
             m3DestroyVehicleInternal(world, v);
         }
     }
-    m3IdPoolFree(&world->bodies.bodyPool, index);
 }
 
 bool m3PoseValid(m3Transform pose)
 {
     m3Quat q = pose.q;
-    m3real qq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+    float qq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
     return m3BoundedPos3(pose.p) && m3FiniteQuat(q) && qq > 0.98f && qq < 1.02f;
 }
 
 // A servo target lands in one step at the distance over dt, so it must lie
-// within M3_SERVO_REACH of where the kinematic body is now: over the
+// within M3_TARGET_REACH_LIMIT of where the kinematic body is now: over the
 // shortest step that is M3_KINEMATIC_SPEED_LIMIT. Its turn, at most 2 / dt,
 // stays within M3_SPEED_LIMIT.
 bool m3TargetValid(const m3World* world, int32_t index, m3Transform pose)
@@ -188,56 +195,58 @@ bool m3TargetFits(uint8_t type, m3Pos3 now, m3Transform pose)
     double dx = pose.p.x - now.x;
     double dy = pose.p.y - now.y;
     double dz = pose.p.z - now.z;
-    double limit = (double)M3_SERVO_REACH;
+    double limit = (double)M3_TARGET_REACH_LIMIT;
     return dx * dx + dy * dy + dz * dz <= limit * limit;
 }
 
-// A type change keeps the linear velocity within the new type's limit
-// (turning static zeroes it), keeps static-only scenery (a plane, mesh,
-// height field or voxel chunk) static, as its create required, holds a
-// body turning dynamic to the mass bounds a dynamic body's shapes meet, and
-// keeps every joint on the body within its lever ratio at the mass the
-// new type gives it.
-bool m3TypeChangeValid(const m3World* world, int32_t index, int32_t type)
+// A type change keeps static-only scenery (a plane, mesh, height field or
+// voxel chunk) static, as its create required, and leaves a character's
+// body alone: m3_errorInvalid. It keeps every joint on the body within its
+// lever ratio at the mass the new type gives it, holds a body turning
+// dynamic to the mass bounds a dynamic body's shapes meet, and keeps the
+// linear velocity within the new type's limit (turning static zeroes it):
+// m3_errorLimit, which the body's state decides, not the argument.
+m3Result m3TypeChangeCheck(const m3World* world, int32_t index, int32_t type)
 {
     if (type < (int32_t)m3_staticBody || type > (int32_t)m3_dynamicBody ||
-        m3CharacterOwnsBody(world, index) || !m3BodyTypeFits(world, index, (uint8_t)type))
+        m3CharacterOwnsBody(world, index))
     {
-        return false;
+        return m3_errorInvalid;
+    }
+    if (type != (int32_t)m3_staticBody)
+    {
+        for (int32_t s = world->bodies.bodyShapeHead[index]; s != -1;
+             s = world->shapes.shapeNext[s])
+        {
+            if (m3ShapeIsStaticOnly(world->shapes.shapeType[s]))
+            {
+                return m3_errorInvalid;
+            }
+        }
+    }
+    if (!m3BodyTypeFits(world, index, (uint8_t)type))
+    {
+        return m3_errorLimit;
     }
     if (type == (int32_t)m3_staticBody)
     {
-        return true;
-    }
-    for (int32_t s = world->bodies.bodyShapeHead[index]; s != -1; s = world->shapes.shapeNext[s])
-    {
-        uint8_t shape = world->shapes.shapeType[s];
-        if (shape == (uint8_t)m3_planeShape || shape == (uint8_t)m3_meshShape ||
-            shape == (uint8_t)m3_heightFieldShape || shape == (uint8_t)m3_voxelShape)
-        {
-            return false;
-        }
+        return m3_success;
     }
     if (type == (int32_t)m3_dynamicBody && world->bodies.types[index] != (uint8_t)m3_dynamicBody &&
         !m3BodyMassFits(world, index))
     {
-        return false;
+        return m3_errorLimit;
     }
-    return m3BodyVelocityValid((uint8_t)type, world->bodies.linearVelocities[index]);
+    return m3BodyVelocityCheck((uint8_t)type, world->bodies.linearVelocities[index]);
 }
 
-bool m3SleepThresholdValid(float threshold)
-{
-    return m3FiniteF(threshold) && threshold >= 0.0f;
-}
-
-bool m3BodyParamValid(int32_t param, float value)
+m3Result m3BodyParamCheck(int32_t param, float value)
 {
     if (param == m3_bodyParamGravityScale)
     {
-        return m3WithinF(value, M3_RATIO_LIMIT);
+        return m3CheckWithin(value, M3_RATIO_LIMIT);
     }
-    return value >= 0.0f && m3FiniteF(value); // damping
+    return m3CheckValid(value >= 0.0f && m3FiniteF(value)); // damping
 }
 
 // Runtime control internals: replay and the wrappers share
@@ -288,6 +297,10 @@ void m3SetTypeInternal(m3World* world, int32_t index, uint8_t type)
     m3WakeRegionAabb(world, lo, hi);
     world->bodies.types[index] = type;
     world->bodies.bodyHasTarget[index] = 0; // a type change cancels a pending target
+    if (type != (uint8_t)m3_dynamicBody)
+    {
+        m3DropForcesInternal(world, index); // only a dynamic body takes one
+    }
     for (int32_t s = world->bodies.bodyShapeHead[index]; s != -1; s = world->shapes.shapeNext[s])
     {
         if (world->broadphase.proxyIds[s] != M3_TREE_NULL)
@@ -326,6 +339,10 @@ void m3SetEnabledInternal(m3World* world, int32_t index, int enabled)
         world->bodies.awake[index] = 1;
         world->bodies.sleepTimes[index] = 0.0f;
     }
+    else
+    {
+        m3DropForcesInternal(world, index); // the step no longer moves it
+    }
 }
 
 void m3SetMotionLocksInternal(m3World* world, int32_t index, uint8_t locks)
@@ -363,18 +380,6 @@ void m3SetMotionLocksInternal(m3World* world, int32_t index, uint8_t locks)
     }
 }
 
-void m3SetSleepControlsInternal(m3World* world, int32_t index, float threshold, int canSleep)
-{
-    world->bodies.bodySleepThreshold[index] =
-        threshold > 0.0f ? threshold : M3_SLEEP_VELOCITY_DEFAULT;
-    world->bodies.bodyCanSleep[index] = canSleep ? 1 : 0;
-    if (!canSleep)
-    {
-        world->bodies.awake[index] = 1;
-        world->bodies.sleepTimes[index] = 0.0f;
-    }
-}
-
 static M3_NOINLINE m3Result CreateBodyWorker(m3World* world, const m3BodyDef* def,
                                              m3BodyId* bodyOut)
 {
@@ -385,7 +390,7 @@ static M3_NOINLINE m3Result CreateBodyWorker(m3World* world, const m3BodyDef* de
     *bodyOut = m3_nullBodyId;
     if (m3WorldBusy(world))
     {
-        return m3Refuse(world, m3_errorState);
+        return m3Refuse(world, m3_errorBusy);
     }
     if (world == NULL || def == NULL || def->internalValue != M3_BODY_COOKIE)
     {
@@ -424,12 +429,12 @@ static M3_NOINLINE m3Result DestroyBodyWorker(m3World* world, m3BodyId body)
 {
     if (m3WorldBusy(world))
     {
-        return m3Refuse(world, m3_errorState);
+        return m3Refuse(world, m3_errorBusy);
     }
     int32_t index = m3BodySlot(world, body);
     if (index < 0)
     {
-        return m3Refuse(world, m3MissingId(body.index1));
+        return m3Refuse(world, m3MissingId(world, body.index1));
     }
     if (m3CharacterOwnsBody(world, index))
     {
@@ -537,7 +542,7 @@ static M3_NOINLINE void BodySetTransformWorker(m3World* world, m3BodyId body, m3
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     int32_t index;
@@ -569,24 +574,26 @@ void m3Body_SetTransform(m3World* world, m3BodyId body, m3Pos3 position, m3Quat 
     m3FloatEnvLeave(env);
 }
 
-static M3_NOINLINE void BodySetTargetTransformWorker(m3World* world, m3BodyId body, m3Pos3 position,
-                                                     m3Quat rotation)
+static M3_NOINLINE m3Result BodySetTargetTransformWorker(m3World* world, m3BodyId body,
+                                                         m3Pos3 position, m3Quat rotation)
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
-        return;
+        return m3Refuse(world, m3_errorBusy);
     }
-    int32_t index;
-    if (!m3ResolveBody(world, body, &index))
+    int32_t index = m3BodySlot(world, body);
+    if (index < 0)
     {
-        return;
+        return m3Refuse(world, m3MissingId(world, body.index1));
     }
     m3Transform pose = {position, rotation};
+    if (world->bodies.types[index] != (uint8_t)m3_kinematicBody || !m3PoseValid(pose))
+    {
+        return m3Refuse(world, m3_errorInvalid); // kinematic bodies only: the servo contract
+    }
     if (!m3TargetValid(world, index, pose))
     {
-        m3Refuse(world, m3_errorInvalid);
-        return; // kinematic bodies only, within reach: the servo contract
+        return m3_errorLimit; // out of reach of where the step left the body: no misuse
     }
     if (world->recorder.journalActive != 0)
     {
@@ -597,31 +604,36 @@ static M3_NOINLINE void BodySetTargetTransformWorker(m3World* world, m3BodyId bo
         m3JournalRecord(world, m3_opSetTargetTransform, &record, (int32_t)sizeof(record));
     }
     m3SetTargetTransformInternal(world, index, pose);
+    return m3_success;
 }
 
-void m3Body_SetTargetTransform(m3World* world, m3BodyId body, m3Pos3 position, m3Quat rotation)
+m3Result m3Body_SetTargetTransform(m3World* world, m3BodyId body, m3Pos3 position, m3Quat rotation)
 {
     uint64_t env = m3FloatEnvEnter();
-    BodySetTargetTransformWorker(world, body, position, rotation);
+    m3Result result = BodySetTargetTransformWorker(world, body, position, rotation);
     m3FloatEnvLeave(env);
+    return result;
 }
 
-static M3_NOINLINE void BodySetTypeWorker(m3World* world, m3BodyId body, m3BodyType type)
+static M3_NOINLINE m3Result BodySetTypeWorker(m3World* world, m3BodyId body, m3BodyType type)
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
-        return;
+        return m3Refuse(world, m3_errorBusy);
     }
-    int32_t index;
-    if (!m3ResolveBody(world, body, &index))
+    int32_t index = m3BodySlot(world, body);
+    if (index < 0)
     {
-        return;
+        return m3Refuse(world, m3MissingId(world, body.index1));
     }
-    if (!m3TypeChangeValid(world, index, (int32_t)type))
+    m3Result result = m3TypeChangeCheck(world, index, (int32_t)type);
+    if (result == m3_errorInvalid)
     {
-        m3Refuse(world, m3_errorInvalid);
-        return;
+        return m3Refuse(world, result);
+    }
+    if (result != m3_success)
+    {
+        return result; // the body's mass, joints or speed: no misuse
     }
     if (world->recorder.journalActive != 0)
     {
@@ -632,13 +644,15 @@ static M3_NOINLINE void BodySetTypeWorker(m3World* world, m3BodyId body, m3BodyT
         m3JournalRecord(world, m3_opSetType, &record, (int32_t)sizeof(record));
     }
     m3SetTypeInternal(world, index, (uint8_t)type);
+    return m3_success;
 }
 
-void m3Body_SetType(m3World* world, m3BodyId body, m3BodyType type)
+m3Result m3Body_SetType(m3World* world, m3BodyId body, m3BodyType type)
 {
     uint64_t env = m3FloatEnvEnter();
-    BodySetTypeWorker(world, body, type);
+    m3Result result = BodySetTypeWorker(world, body, type);
     m3FloatEnvLeave(env);
+    return result;
 }
 
 static void SetEnabled(m3World* world, m3BodyId bodyId, bool enabled)
@@ -659,37 +673,20 @@ static void SetEnabled(m3World* world, m3BodyId bodyId, bool enabled)
     m3SetEnabledInternal(world, index, enabled ? 1 : 0);
 }
 
-static M3_NOINLINE void BodyEnableWorker(m3World* world, m3BodyId body)
+static M3_NOINLINE void BodyEnableWorker(m3World* world, m3BodyId body, bool enable)
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
-    SetEnabled(world, body, true);
+    SetEnabled(world, body, enable);
 }
 
-void m3Body_Enable(m3World* world, m3BodyId body)
+void m3Body_Enable(m3World* world, m3BodyId body, bool enable)
 {
     uint64_t env = m3FloatEnvEnter();
-    BodyEnableWorker(world, body);
-    m3FloatEnvLeave(env);
-}
-
-static M3_NOINLINE void BodyDisableWorker(m3World* world, m3BodyId body)
-{
-    if (m3WorldBusy(world))
-    {
-        m3Refuse(world, m3_errorState);
-        return;
-    }
-    SetEnabled(world, body, false);
-}
-
-void m3Body_Disable(m3World* world, m3BodyId body)
-{
-    uint64_t env = m3FloatEnvEnter();
-    BodyDisableWorker(world, body);
+    BodyEnableWorker(world, body, enable);
     m3FloatEnvLeave(env);
 }
 
@@ -710,7 +707,7 @@ static M3_NOINLINE void BodySetMotionLocksWorker(m3World* world, m3BodyId body, 
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     int32_t index;
@@ -763,7 +760,7 @@ static M3_NOINLINE void BodyEnableFastRotationWorker(m3World* world, m3BodyId bo
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     int32_t index;
@@ -796,189 +793,89 @@ bool m3Body_IsFastRotationEnabled(const m3World* world, m3BodyId body)
            (world->bodies.bodyLocks[index] & M3_LOCKS_ALLOW_FAST_ROTATION) != 0;
 }
 
-void m3SetBodyNameInternal(m3World* world, int32_t index, const char* name)
+void m3SetBodyNameInternal(m3World* world, int32_t index, const char* name, int32_t byteCount)
 {
     char* slot = world->bodies.bodyNames + (size_t)index * M3_BODY_NAME_CAPACITY;
     memset(slot, 0, M3_BODY_NAME_CAPACITY);
-    if (name != NULL)
+    if (byteCount > 0)
     {
-        // Truncation is silent and the terminator is forced: names
-        // are debug labels, not data.
-        for (int32_t i = 0; i < M3_BODY_NAME_CAPACITY - 1 && name[i] != 0; ++i)
-        {
-            slot[i] = name[i];
-        }
+        memcpy(slot, name, (size_t)byteCount);
     }
 }
 
-void m3Body_SetName(m3World* world, m3BodyId body, const char* name)
+m3Result m3Body_SetName(m3World* world, m3BodyId body, const char* name, int32_t byteCount)
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
-        return;
+        return m3Refuse(world, m3_errorBusy);
     }
-    int32_t index;
-    if (!m3ResolveBody(world, body, &index))
+    int32_t index = m3BodySlot(world, body);
+    if (index < 0)
     {
-        return;
+        return m3Refuse(world, m3MissingId(world, body.index1));
+    }
+    if (byteCount < 0 || (name == NULL && byteCount > 0))
+    {
+        return m3Refuse(world, m3_errorInvalid);
+    }
+    if (byteCount > M3_MAX_BODY_NAME_BYTES)
+    {
+        return m3Refuse(world, m3_errorLimit); // before reading a byte of a long name
+    }
+    if (!m3BodyNameValid((const uint8_t*)name, byteCount))
+    {
+        return m3Refuse(world, m3_errorInvalid);
     }
     if (world->recorder.journalActive != 0)
     {
         m3OpSetBodyName record;
         memset(&record, 0, sizeof(record));
         record.id = body;
-        if (name != NULL)
+        if (byteCount > 0)
         {
-            for (int32_t i = 0; i < M3_BODY_NAME_CAPACITY - 1 && name[i] != 0; ++i)
-            {
-                record.name[i] = name[i];
-            }
+            memcpy(record.name, name, (size_t)byteCount);
         }
         m3JournalRecord(world, m3_opSetBodyName, &record, (int32_t)sizeof(record));
     }
-    m3SetBodyNameInternal(world, index, name);
+    m3SetBodyNameInternal(world, index, name, byteCount);
+    return m3_success;
 }
 
-const char* m3Body_GetName(const m3World* world, m3BodyId body)
+int32_t m3Body_GetName(const m3World* world, m3BodyId body, char* nameOut, int32_t capacity)
 {
-    int32_t index;
-    return m3ResolveBody(world, body, &index)
-               ? world->bodies.bodyNames + (size_t)index * M3_BODY_NAME_CAPACITY
-               : "";
-}
-
-// Both sleep settings travel in one journal op.
-static void SetSleepControls(m3World* world, m3BodyId bodyId, int32_t index, float threshold,
-                             bool canSleep)
-{
-    if (world->recorder.journalActive != 0)
+    if (world == NULL || !m3ListOutputValid(nameOut, capacity))
     {
-        m3OpSetSleepControls record;
-        memset(&record, 0, sizeof(record));
-        record.id = bodyId;
-        record.threshold = threshold;
-        record.canSleep = canSleep ? 1 : 0;
-        m3JournalRecord(world, m3_opSetSleepControls, &record, (int32_t)sizeof(record));
-    }
-    m3SetSleepControlsInternal(world, index, threshold, canSleep ? 1 : 0);
-}
-
-static M3_NOINLINE void BodyEnableSleepWorker(m3World* world, m3BodyId body, bool flag)
-{
-    if (m3WorldBusy(world))
-    {
-        m3Refuse(world, m3_errorState);
-        return;
+        return m3RefuseList(world, nameOut, capacity, 1);
     }
     int32_t index;
     if (!m3ResolveBody(world, body, &index))
     {
-        return;
+        m3ClearListOutput(nameOut, capacity, 1);
+        return 0;
     }
-    SetSleepControls(world, body, index, world->bodies.bodySleepThreshold[index], flag);
-}
-
-void m3Body_EnableSleep(m3World* world, m3BodyId body, bool flag)
-{
-    uint64_t env = m3FloatEnvEnter();
-    BodyEnableSleepWorker(world, body, flag);
-    m3FloatEnvLeave(env);
-}
-
-bool m3Body_IsSleepEnabled(const m3World* world, m3BodyId body)
-{
-    int32_t index;
-    return m3ResolveBody(world, body, &index) && world->bodies.bodyCanSleep[index] != 0;
-}
-
-static M3_NOINLINE void BodySetSleepThresholdWorker(m3World* world, m3BodyId body, float threshold)
-{
-    if (m3WorldBusy(world))
+    const char* slot = world->bodies.bodyNames + (size_t)index * M3_BODY_NAME_CAPACITY;
+    int32_t length = 0;
+    while (length < M3_MAX_BODY_NAME_BYTES && slot[length] != 0)
     {
-        m3Refuse(world, m3_errorState);
-        return;
+        length += 1;
     }
-    int32_t index;
-    if (!m3ResolveBody(world, body, &index))
+    if (length > capacity)
     {
-        return;
+        m3ClearListOutput(nameOut, capacity, 1); // never a cut inside a character
+        return length;
     }
-    if (!m3SleepThresholdValid(threshold))
+    if (length > 0)
     {
-        m3Refuse(world, m3_errorInvalid);
-        return;
+        memcpy(nameOut, slot, (size_t)length);
     }
-    SetSleepControls(world, body, index, threshold, world->bodies.bodyCanSleep[index] != 0);
-}
-
-void m3Body_SetSleepThreshold(m3World* world, m3BodyId body, float threshold)
-{
-    uint64_t env = m3FloatEnvEnter();
-    BodySetSleepThresholdWorker(world, body, threshold);
-    m3FloatEnvLeave(env);
-}
-
-static M3_NOINLINE float BodyGetSleepThresholdWorker(const m3World* world, m3BodyId body)
-{
-    int32_t index;
-    return m3ResolveBody(world, body, &index) ? world->bodies.bodySleepThreshold[index] : 0.0f;
-}
-
-float m3Body_GetSleepThreshold(const m3World* world, m3BodyId body)
-{
-    uint64_t env = m3FloatEnvEnter();
-    float result = BodyGetSleepThresholdWorker(world, body);
-    m3FloatEnvLeave(env);
-    return result;
-}
-
-bool m3Body_IsAwake(const m3World* world, m3BodyId body)
-{
-    int32_t index;
-    return m3ResolveBody(world, body, &index) && world->bodies.awake[index] != 0;
-}
-
-static M3_NOINLINE void BodySetAwakeWorker(m3World* world, m3BodyId body, bool awake)
-{
-    if (m3WorldBusy(world))
-    {
-        m3Refuse(world, m3_errorState);
-        return;
-    }
-    int32_t index;
-    if (!m3ResolveBody(world, body, &index))
-    {
-        return;
-    }
-    if (world->bodies.types[index] != (uint8_t)m3_dynamicBody)
-    {
-        m3Refuse(world, m3_errorInvalid);
-        return;
-    }
-    if (world->recorder.journalActive != 0)
-    {
-        m3OpBodyByte record;
-        memset(&record, 0, sizeof(record));
-        record.id = body;
-        record.value = awake ? 1 : 0;
-        m3JournalRecord(world, m3_opSetAwake, &record, (int32_t)sizeof(record));
-    }
-    m3SetAwakeInternal(world, index, awake ? 1 : 0);
-}
-
-void m3Body_SetAwake(m3World* world, m3BodyId body, bool awake)
-{
-    uint64_t env = m3FloatEnvEnter();
-    BodySetAwakeWorker(world, body, awake);
-    m3FloatEnvLeave(env);
+    return length;
 }
 
 void m3Body_SetUserData(m3World* world, m3BodyId body, uint64_t userData)
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
+        m3Refuse(world, m3_errorBusy);
         return;
     }
     int32_t index;

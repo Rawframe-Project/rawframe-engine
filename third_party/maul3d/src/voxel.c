@@ -41,7 +41,7 @@ static void VoxelSet(m3VoxelChunkData* chunk, int32_t v)
 // Pack a caller-friendly grid (one byte per voxel, zero = empty)
 // into chunk state. Returns the filled count.
 int32_t m3VoxelPack(m3VoxelChunkData* chunk, const uint8_t* voxels, const uint16_t* payload,
-                    m3real cellSize)
+                    float cellSize)
 {
     memset(chunk, 0, sizeof(*chunk));
     chunk->cellSize = cellSize;
@@ -80,27 +80,27 @@ static int32_t FilledVoxels(const m3VoxelChunkData* chunk)
 
 // The midphase over the merged boxes, built into the slot's own tree
 // storage.
-static void BuildSurfaceTree(m3World* world, int32_t slot, m3VoxelSurface* surface, m3real cell)
+static void BuildSurfaceTree(m3World* world, int32_t slot, m3VoxelSurface* surface, float cell)
 {
     if (surface->boxCount == 0)
     {
         return; // an empty chunk keeps the empty tree, which gathers nothing
     }
     // Bounds per merged box, in chunk-frame meters.
-    m3Vec3 los[M3_VOXEL_MAX_BOXES];
-    m3Vec3 his[M3_VOXEL_MAX_BOXES];
+    m3Vec3 los[M3_MAX_VOXEL_SURFACE_BOXES];
+    m3Vec3 his[M3_MAX_VOXEL_SURFACE_BOXES];
     for (int32_t b = 0; b < surface->boxCount; ++b)
     {
-        los[b] = (m3Vec3){(m3real)surface->boxLo[b][0] * cell, (m3real)surface->boxLo[b][1] * cell,
-                          (m3real)surface->boxLo[b][2] * cell};
-        his[b] = (m3Vec3){(m3real)(surface->boxHi[b][0] + 1) * cell,
-                          (m3real)(surface->boxHi[b][1] + 1) * cell,
-                          (m3real)(surface->boxHi[b][2] + 1) * cell};
+        los[b] = (m3Vec3){(float)surface->boxLo[b][0] * cell, (float)surface->boxLo[b][1] * cell,
+                          (float)surface->boxLo[b][2] * cell};
+        his[b] = (m3Vec3){(float)(surface->boxHi[b][0] + 1) * cell,
+                          (float)(surface->boxHi[b][1] + 1) * cell,
+                          (float)(surface->boxHi[b][2] + 1) * cell};
     }
     uint8_t* tree = (uint8_t*)world->voxels.voxelTrees[slot];
     M3_ASSERT(tree != NULL); // taken when the chunk landed
     surface->bvh.nodes = (m3MeshBvhNode*)tree;
-    surface->bvh.order = (uint16_t*)(tree + 2 * M3_VOXEL_MAX_BOXES * sizeof(m3MeshBvhNode));
+    surface->bvh.order = (uint16_t*)(tree + 2 * M3_MAX_VOXEL_SURFACE_BOXES * sizeof(m3MeshBvhNode));
     m3MeshBvhBuildIn(&surface->bvh, world->voxels.voxelTreeScratch, los, his, surface->boxCount);
 }
 
@@ -244,21 +244,21 @@ void m3VoxelSurfaceBuild(m3World* world, int32_t slot)
 }
 
 // Chunk-frame bounds of one merged box.
-void m3VoxelBoxBounds(const m3VoxelSurface* surface, m3real cellSize, int32_t box, m3Vec3* lo,
+void m3VoxelBoxBounds(const m3VoxelSurface* surface, float cellSize, int32_t box, m3Vec3* lo,
                       m3Vec3* hi)
 {
-    *lo = (m3Vec3){(m3real)surface->boxLo[box][0] * cellSize,
-                   (m3real)surface->boxLo[box][1] * cellSize,
-                   (m3real)surface->boxLo[box][2] * cellSize};
-    *hi = (m3Vec3){(m3real)(surface->boxHi[box][0] + 1) * cellSize,
-                   (m3real)(surface->boxHi[box][1] + 1) * cellSize,
-                   (m3real)(surface->boxHi[box][2] + 1) * cellSize};
+    *lo =
+        (m3Vec3){(float)surface->boxLo[box][0] * cellSize, (float)surface->boxLo[box][1] * cellSize,
+                 (float)surface->boxLo[box][2] * cellSize};
+    *hi = (m3Vec3){(float)(surface->boxHi[box][0] + 1) * cellSize,
+                   (float)(surface->boxHi[box][1] + 1) * cellSize,
+                   (float)(surface->boxHi[box][2] + 1) * cellSize};
 }
 
 // A merged box as hull data in the CHUNK frame (m3BuildBoxHull
 // makes an origin-centered box; translate the vertices and shift
 // the face plane offsets by the same center).
-void m3VoxelBoxHull(const m3VoxelSurface* surface, m3real cellSize, int32_t box, m3HullData* out)
+void m3VoxelBoxHull(const m3VoxelSurface* surface, float cellSize, int32_t box, m3HullData* out)
 {
     m3Vec3 lo;
     m3Vec3 hi;
@@ -287,7 +287,7 @@ typedef struct m3VoxelWakeContext
     m3World* world;
 } m3VoxelWakeContext;
 
-static bool VoxelWakeCallback(int32_t shape, void* userContext)
+M3_NODISCARD static bool VoxelWakeCallback(int32_t shape, void* userContext)
 {
     m3World* world = ((m3VoxelWakeContext*)userContext)->world;
     int32_t body = world->shapes.shapeBody[shape];
@@ -298,7 +298,7 @@ static bool VoxelWakeCallback(int32_t shape, void* userContext)
 static void VoxelWakeRegion(m3World* world, int32_t shape, const int32_t lo[3], const int32_t hi[3])
 {
     int32_t slot = world->shapes.shapeVoxelIndex[shape];
-    m3real cell = world->voxels.voxelData[slot].cellSize;
+    float cell = world->voxels.voxelData[slot].cellSize;
     int32_t body = world->shapes.shapeBody[shape];
     const m3Transform* xf = &world->bodies.transforms[body];
     // The region's eight corners in the chunk frame, rotated out,
@@ -307,9 +307,9 @@ static void VoxelWakeRegion(m3World* world, int32_t shape, const int32_t lo[3], 
     double whi[3] = {-1.0e30, -1.0e30, -1.0e30};
     for (int32_t c = 0; c < 8; ++c)
     {
-        m3Vec3 corner = {(m3real)((c & 1) != 0 ? hi[0] + 1 : lo[0]) * cell,
-                         (m3real)((c & 2) != 0 ? hi[1] + 1 : lo[1]) * cell,
-                         (m3real)((c & 4) != 0 ? hi[2] + 1 : lo[2]) * cell};
+        m3Vec3 corner = {(float)((c & 1) != 0 ? hi[0] + 1 : lo[0]) * cell,
+                         (float)((c & 2) != 0 ? hi[1] + 1 : lo[1]) * cell,
+                         (float)((c & 4) != 0 ? hi[2] + 1 : lo[2]) * cell};
         m3Vec3 r = m3RotateVec3(xf->q, corner);
         double p[3] = {xf->p.x + (double)r.x, xf->p.y + (double)r.y, xf->p.z + (double)r.z};
         for (int32_t k = 0; k < 3; ++k)
@@ -336,9 +336,9 @@ static void VoxelWakeRegion(m3World* world, int32_t shape, const int32_t lo[3], 
             continue;
         }
         const m3Pos3* p = &world->bodies.transforms[world->characters.charBody[c]].p;
-        m3real reachDown = world->characters.charHalfHeight[c] + world->characters.charRadius[c] +
-                           world->characters.charSnap[c] + M3_AABB_MARGIN;
-        m3real reachSide = world->characters.charRadius[c] + M3_AABB_MARGIN;
+        float reachDown = world->characters.charHalfHeight[c] + world->characters.charRadius[c] +
+                          world->characters.charSnap[c] + M3_AABB_MARGIN;
+        float reachSide = world->characters.charRadius[c] + M3_AABB_MARGIN;
         if (p->x + (double)reachSide < wlo[0] || p->x - (double)reachSide > whi[0] ||
             p->z + (double)reachSide < wlo[2] || p->z - (double)reachSide > whi[2] ||
             p->y - (double)reachDown > whi[1] || p->y + (double)reachDown < wlo[1])
@@ -369,13 +369,13 @@ static void VoxelWakeRegion(m3World* world, int32_t shape, const int32_t lo[3], 
         const m3Transform* cxf = &world->bodies.transforms[chassis];
         for (int32_t w = 0; w < world->vehicles.vehWheelCount[v]; ++w)
         {
-            int32_t k = v * M3_VEHICLE_MAX_WHEELS + w;
+            int32_t k = v * M3_MAX_VEHICLE_WHEELS + w;
             m3Vec3 anchorR = m3RotateVec3(cxf->q, world->vehicles.vehWheelAnchor[k]);
             double ax = cxf->p.x + (double)anchorR.x;
             double ay = cxf->p.y + (double)anchorR.y;
             double az = cxf->p.z + (double)anchorR.z;
             m3Vec3 dir = m3RotateVec3(cxf->q, world->vehicles.vehWheelDir[k]);
-            m3real reach = world->vehicles.vehWheelRest[k] + world->vehicles.vehWheelRadius[k];
+            float reach = world->vehicles.vehWheelRest[k] + world->vehicles.vehWheelRadius[k];
             double ex = ax + (double)(dir.x * reach);
             double ey = ay + (double)(dir.y * reach);
             double ez = az + (double)(dir.z * reach);
@@ -402,8 +402,9 @@ bool m3VoxelCoordsValid(int32_t x, int32_t y, int32_t z)
 
 // An edit lands in the world's staging copy of the chunk first: one whose
 // surface would pass the box limit is refused before anything changes,
-// counted and journaled by no one. Otherwise the copy lands, and the
-// surface, the fracture sweep and the seam coverage follow it.
+// counted in the counter the caller names and journaled by no one.
+// Otherwise the copy lands, and the surface, the fracture sweep and the
+// seam coverage follow it.
 static m3VoxelChunkData* StageChunk(m3World* world, int32_t slot)
 {
     m3VoxelChunkData* stage = world->voxels.voxelStage;
@@ -411,11 +412,12 @@ static m3VoxelChunkData* StageChunk(m3World* world, int32_t slot)
     return stage;
 }
 
-static bool LandStaged(m3World* world, int32_t shape, int32_t slot, bool fracture)
+M3_NODISCARD static bool LandStaged(m3World* world, int32_t shape, int32_t slot, bool fracture,
+                                    uint64_t* refusals)
 {
     if (!m3VoxelSurfaceFits(world, world->voxels.voxelStage))
     {
-        world->voxels.voxelEditsRefused += 1;
+        *refusals += 1;
         return false;
     }
     world->voxels.voxelData[slot] = *world->voxels.voxelStage;
@@ -457,7 +459,7 @@ bool m3VoxelSetInternal(m3World* world, int32_t shape, int32_t x, int32_t y, int
         chunk->fill[v] = 255;
         chunk->filledCount += 1;
         // No fracture sweep: adding a voxel can only CONNECT islands.
-        if (!LandStaged(world, shape, slot, false))
+        if (!LandStaged(world, shape, slot, false, &world->voxels.voxelEditsRefused))
         {
             return false;
         }
@@ -476,7 +478,7 @@ bool m3VoxelClearInternal(m3World* world, int32_t shape, int32_t x, int32_t y, i
         m3VoxelChunkData* chunk = StageChunk(world, slot);
         ClearCell(chunk, x, y, z);
         chunk->filledCount -= 1;
-        if (!LandStaged(world, shape, slot, true))
+        if (!LandStaged(world, shape, slot, true, &world->voxels.voxelEditsRefused))
         {
             return false;
         }
@@ -509,7 +511,7 @@ int32_t m3VoxelClearBoxInternal(m3World* world, int32_t shape, const int32_t lo[
     if (cleared > 0)
     {
         chunk->filledCount -= cleared;
-        if (!LandStaged(world, shape, slot, true))
+        if (!LandStaged(world, shape, slot, true, &world->voxels.voxelEditsRefused))
         {
             return -1;
         }
@@ -536,7 +538,7 @@ bool m3VoxelSetFillInternal(m3World* world, int32_t shape, int32_t x, int32_t y,
     return true;
 }
 
-int32_t m3VoxelCarveSphereInternal(m3World* world, int32_t shape, m3Vec3 center, m3real radius)
+int32_t m3VoxelCarveSphereInternal(m3World* world, int32_t shape, m3Vec3 center, float radius)
 {
     // The explosion bite: clear every cell whose center lies
     // inside the sphere (center in the CHUNK frame), then ONE
@@ -544,21 +546,21 @@ int32_t m3VoxelCarveSphereInternal(m3World* world, int32_t shape, m3Vec3 center,
     // the ClearBox economy. Cell (x,y,z) spans [x, x+1) * cellSize.
     int32_t slot = world->shapes.shapeVoxelIndex[shape];
     m3VoxelChunkData* chunk = StageChunk(world, slot);
-    m3real cell = chunk->cellSize;
+    float cell = chunk->cellSize;
     int32_t lo[3];
     int32_t hi[3];
-    m3real c[3] = {center.x, center.y, center.z};
+    float c[3] = {center.x, center.y, center.z};
     for (int32_t a = 0; a < 3; ++a)
     {
-        m3real f0 = (c[a] - radius) / cell;
-        m3real f1 = (c[a] + radius) / cell;
+        float f0 = (c[a] - radius) / cell;
+        float f1 = (c[a] + radius) / cell;
         int32_t i0 = m3CellFromF(floorf(f0), 2.0e9f);
         int32_t i1 = m3CellFromF(floorf(f1), -2.0e9f);
         lo[a] = i0 < 0 ? 0 : (i0 > M3_VOXEL_DIM - 1 ? M3_VOXEL_DIM - 1 : i0);
         hi[a] = i1 < 0 ? 0 : (i1 > M3_VOXEL_DIM - 1 ? M3_VOXEL_DIM - 1 : i1);
     }
     int32_t cleared = 0;
-    m3real r2 = radius * radius;
+    float r2 = radius * radius;
     for (int32_t z = lo[2]; z <= hi[2]; ++z)
     {
         for (int32_t y = lo[1]; y <= hi[1]; ++y)
@@ -569,9 +571,9 @@ int32_t m3VoxelCarveSphereInternal(m3World* world, int32_t shape, m3Vec3 center,
                 {
                     continue;
                 }
-                m3real dx = ((m3real)x + 0.5f) * cell - center.x;
-                m3real dy = ((m3real)y + 0.5f) * cell - center.y;
-                m3real dz = ((m3real)z + 0.5f) * cell - center.z;
+                float dx = ((float)x + 0.5f) * cell - center.x;
+                float dy = ((float)y + 0.5f) * cell - center.y;
+                float dz = ((float)z + 0.5f) * cell - center.z;
                 if (dx * dx + dy * dy + dz * dz > r2)
                 {
                     continue;
@@ -584,7 +586,7 @@ int32_t m3VoxelCarveSphereInternal(m3World* world, int32_t shape, m3Vec3 center,
     if (cleared > 0)
     {
         chunk->filledCount -= cleared;
-        if (!LandStaged(world, shape, slot, true))
+        if (!LandStaged(world, shape, slot, true, &world->voxels.voxelCarvesDropped))
         {
             return -1;
         }
@@ -594,39 +596,41 @@ int32_t m3VoxelCarveSphereInternal(m3World* world, int32_t shape, m3Vec3 center,
 }
 
 // Public entries: validate, journal, apply (the command pattern).
-static bool ResolveVoxelShape(const m3World* world, m3ShapeId id, int32_t* shapeOut)
+static m3Result ResolveVoxelShape(const m3World* world, m3ShapeId id, int32_t* shapeOut)
 {
     int32_t shape = m3ShapeSlot(world, id);
-    if (shape < 0 || world->shapes.shapeType[shape] != (uint8_t)m3_voxelShape)
+    if (shape < 0)
     {
-        m3Refuse(world, m3_errorInvalid);
-        return false; // stale, or not a voxel chunk: contract
+        return m3Refuse(world, m3MissingId(world, id.index1));
+    }
+    if (world->shapes.shapeType[shape] != (uint8_t)m3_voxelChunkShape)
+    {
+        return m3Refuse(world, m3_errorInvalid); // not a voxel chunk
     }
     *shapeOut = shape;
-    return true;
+    return m3_success;
 }
 
-static M3_NOINLINE void VoxelChunkSetVoxelWorker(m3World* world, m3ShapeId shape, int32_t x,
-                                                 int32_t y, int32_t z, uint16_t payload)
+static M3_NOINLINE m3Result VoxelChunkSetVoxelWorker(m3World* world, m3ShapeId shape, int32_t x,
+                                                     int32_t y, int32_t z, uint16_t payload)
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
-        return;
+        return m3Refuse(world, m3_errorBusy);
     }
-    int32_t index;
-    if (!ResolveVoxelShape(world, shape, &index))
+    int32_t index = -1;
+    m3Result resolved = ResolveVoxelShape(world, shape, &index);
+    if (resolved != m3_success)
     {
-        return;
+        return resolved;
     }
     if (!m3VoxelCoordsValid(x, y, z))
     {
-        m3Refuse(world, m3_errorInvalid);
-        return;
+        return m3Refuse(world, m3_errorInvalid);
     }
     if (!m3VoxelSetInternal(world, index, x, y, z, payload))
     {
-        return; // the surface would pass the box limit: counted, nothing changed
+        return m3_errorLimit; // the surface would pass its bound: counted, nothing changed
     }
     if (world->recorder.journalActive != 0)
     {
@@ -639,37 +643,38 @@ static M3_NOINLINE void VoxelChunkSetVoxelWorker(m3World* world, m3ShapeId shape
         record.payload = payload;
         m3JournalRecord(world, m3_opVoxelSet, &record, (int32_t)sizeof(record));
     }
+    return m3_success;
 }
 
-void m3VoxelChunk_SetVoxel(m3World* world, m3ShapeId shape, int32_t x, int32_t y, int32_t z,
-                           uint16_t payload)
+m3Result m3VoxelChunkShape_SetVoxel(m3World* world, m3ShapeId shape, int32_t x, int32_t y,
+                                    int32_t z, uint16_t payload)
 {
     uint64_t env = m3FloatEnvEnter();
-    VoxelChunkSetVoxelWorker(world, shape, x, y, z, payload);
+    m3Result result = VoxelChunkSetVoxelWorker(world, shape, x, y, z, payload);
     m3FloatEnvLeave(env);
+    return result;
 }
 
-static M3_NOINLINE void VoxelChunkClearVoxelWorker(m3World* world, m3ShapeId shape, int32_t x,
-                                                   int32_t y, int32_t z)
+static M3_NOINLINE m3Result VoxelChunkClearVoxelWorker(m3World* world, m3ShapeId shape, int32_t x,
+                                                       int32_t y, int32_t z)
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
-        return;
+        return m3Refuse(world, m3_errorBusy);
     }
-    int32_t index;
-    if (!ResolveVoxelShape(world, shape, &index))
+    int32_t index = -1;
+    m3Result resolved = ResolveVoxelShape(world, shape, &index);
+    if (resolved != m3_success)
     {
-        return;
+        return resolved;
     }
     if (!m3VoxelCoordsValid(x, y, z))
     {
-        m3Refuse(world, m3_errorInvalid);
-        return;
+        return m3Refuse(world, m3_errorInvalid);
     }
     if (!m3VoxelClearInternal(world, index, x, y, z))
     {
-        return; // the surface would pass the box limit: counted, nothing changed
+        return m3_errorLimit; // the surface would pass its bound: counted, nothing changed
     }
     if (world->recorder.journalActive != 0)
     {
@@ -681,38 +686,39 @@ static M3_NOINLINE void VoxelChunkClearVoxelWorker(m3World* world, m3ShapeId sha
         record.z = z;
         m3JournalRecord(world, m3_opVoxelClear, &record, (int32_t)sizeof(record));
     }
+    return m3_success;
 }
 
-void m3VoxelChunk_ClearVoxel(m3World* world, m3ShapeId shape, int32_t x, int32_t y, int32_t z)
+m3Result m3VoxelChunkShape_ClearVoxel(m3World* world, m3ShapeId shape, int32_t x, int32_t y,
+                                      int32_t z)
 {
     uint64_t env = m3FloatEnvEnter();
-    VoxelChunkClearVoxelWorker(world, shape, x, y, z);
+    m3Result result = VoxelChunkClearVoxelWorker(world, shape, x, y, z);
     m3FloatEnvLeave(env);
+    return result;
 }
 
-static M3_NOINLINE void VoxelChunkSetFillWorker(m3World* world, m3ShapeId shape, int32_t x,
-                                                int32_t y, int32_t z, uint8_t fill)
+static M3_NOINLINE m3Result VoxelChunkSetFillWorker(m3World* world, m3ShapeId shape, int32_t x,
+                                                    int32_t y, int32_t z, uint8_t fill)
 {
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
-        return;
+        return m3Refuse(world, m3_errorBusy);
     }
-    int32_t index;
-    if (!ResolveVoxelShape(world, shape, &index))
+    int32_t index = -1;
+    m3Result resolved = ResolveVoxelShape(world, shape, &index);
+    if (resolved != m3_success)
     {
-        return;
+        return resolved;
     }
     if (!m3VoxelCoordsValid(x, y, z) || fill == 0)
     {
-        m3Refuse(world, m3_errorInvalid);
-        return; // fill zero is a clear in disguise: refused
+        return m3Refuse(world, m3_errorInvalid); // fill zero is a clear in disguise
     }
     int32_t slot = world->shapes.shapeVoxelIndex[index];
     if (!m3VoxelGet(&world->voxels.voxelData[slot], x, y, z))
     {
-        m3Refuse(world, m3_errorInvalid);
-        return;
+        return m3Refuse(world, m3_errorInvalid);
     }
     if (world->recorder.journalActive != 0)
     {
@@ -725,47 +731,56 @@ static M3_NOINLINE void VoxelChunkSetFillWorker(m3World* world, m3ShapeId shape,
         record.fill = fill;
         m3JournalRecord(world, m3_opVoxelSetFill, &record, (int32_t)sizeof(record));
     }
-    m3VoxelSetFillInternal(world, index, x, y, z, fill);
+    // The cell is occupied, checked above, so the fill lands.
+    (void)m3VoxelSetFillInternal(world, index, x, y, z, fill);
+    return m3_success;
 }
 
-void m3VoxelChunk_SetFill(m3World* world, m3ShapeId shape, int32_t x, int32_t y, int32_t z,
-                          uint8_t fill)
+m3Result m3VoxelChunkShape_SetFill(m3World* world, m3ShapeId shape, int32_t x, int32_t y, int32_t z,
+                                   uint8_t fill)
 {
     uint64_t env = m3FloatEnvEnter();
-    VoxelChunkSetFillWorker(world, shape, x, y, z, fill);
+    m3Result result = VoxelChunkSetFillWorker(world, shape, x, y, z, fill);
     m3FloatEnvLeave(env);
+    return result;
 }
 
-static M3_NOINLINE int32_t VoxelChunkClearBoxWorker(m3World* world, m3ShapeId shape,
-                                                    const int32_t lo[3], const int32_t hi[3])
+static M3_NOINLINE m3Result VoxelChunkClearBoxWorker(m3World* world, m3ShapeId shape,
+                                                     const int32_t lo[3], const int32_t hi[3],
+                                                     int32_t* clearedOut)
 {
+    // A call back in from the world's own callback writes nothing: the
+    // call in progress may own clearedOut. Every other failure zeroes it.
     if (m3WorldBusy(world))
     {
-        m3Refuse(world, m3_errorState);
-        return -1;
+        return m3Refuse(world, m3_errorBusy);
     }
-    int32_t index;
-    if (!ResolveVoxelShape(world, shape, &index))
+    if (clearedOut == NULL)
     {
-        return -1;
+        return m3Refuse(world, m3_errorInvalid);
+    }
+    *clearedOut = 0;
+    int32_t index = -1;
+    m3Result resolved = ResolveVoxelShape(world, shape, &index);
+    if (resolved != m3_success)
+    {
+        return resolved;
     }
     if (lo == NULL || hi == NULL)
     {
-        m3Refuse(world, m3_errorInvalid);
-        return -1;
+        return m3Refuse(world, m3_errorInvalid);
     }
     for (int32_t k = 0; k < 3; ++k)
     {
         if (lo[k] < 0 || hi[k] >= M3_VOXEL_DIM || lo[k] > hi[k])
         {
-            m3Refuse(world, m3_errorInvalid);
-            return -1; // a region out of the chunk or inverted
+            return m3Refuse(world, m3_errorInvalid); // a region out of the chunk or inverted
         }
     }
     int32_t cleared = m3VoxelClearBoxInternal(world, index, lo, hi);
     if (cleared < 0)
     {
-        return -1; // the surface would pass the box limit: counted, nothing changed
+        return m3_errorLimit; // the surface would pass its bound: counted, nothing changed
     }
     if (world->recorder.journalActive != 0)
     {
@@ -779,14 +794,15 @@ static M3_NOINLINE int32_t VoxelChunkClearBoxWorker(m3World* world, m3ShapeId sh
         }
         m3JournalRecord(world, m3_opVoxelClearBox, &record, (int32_t)sizeof(record));
     }
-    return cleared;
+    *clearedOut = cleared;
+    return m3_success;
 }
 
-int32_t m3VoxelChunk_ClearBox(m3World* world, m3ShapeId shape, const int32_t lo[3],
-                              const int32_t hi[3])
+m3Result m3VoxelChunkShape_ClearBox(m3World* world, m3ShapeId shape, const int32_t lo[3],
+                                    const int32_t hi[3], int32_t* clearedOut)
 {
     uint64_t env = m3FloatEnvEnter();
-    int32_t result = VoxelChunkClearBoxWorker(world, shape, lo, hi);
+    m3Result result = VoxelChunkClearBoxWorker(world, shape, lo, hi, clearedOut);
     m3FloatEnvLeave(env);
     return result;
 }
