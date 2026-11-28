@@ -38,7 +38,7 @@ struct OutputSettings {
     std::uint32_t periodFrames = 256;
     /// The key of the device a player chose (`OutputDevice::key`), or empty
     /// to follow the system's default. A key no device has yet plays on the
-    /// default until that device comes.
+    /// default until that device comes, and so does one that refuses.
     std::string device;
 };
 
@@ -109,7 +109,12 @@ public:
     [[nodiscard]] result::Result<std::vector<OutputDevice>> devices() const;
     /// Plays on the device with `key` from now on, or on the default for an
     /// empty key; a key no device has yet plays on the default until that
-    /// device comes. Refuses a key longer than kMaxDeviceKeyBytes.
+    /// device comes. A device that refuses a stream (held by another
+    /// program, or its format refused) is passed over for the default until
+    /// the devices or the default change, or it is chosen again; a stream
+    /// the platform suspends a while on it (its audio service restarting)
+    /// stays, and resumes there. Refuses a key longer than
+    /// kMaxDeviceKeyBytes.
     [[nodiscard]] result::Status choose(std::string_view key);
     /// The chosen key, empty when the output follows the default.
     [[nodiscard]] std::string chosen() const;
@@ -119,7 +124,8 @@ public:
     /// to the device it should be on: to the new default when it follows
     /// the default, to the default when the chosen device goes, and back to
     /// the chosen one when its key comes back. The owner calls it regularly,
-    /// as once a frame, from its own thread. True when it moved.
+    /// as once a frame, from its own thread. True when it moved; a move that
+    /// found no device to play on leaves the output lost, and is no move.
     bool follow();
 
     /// The null backend's devices are scripted, as a platform's are plugged
