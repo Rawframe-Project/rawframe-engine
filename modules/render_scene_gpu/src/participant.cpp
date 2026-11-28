@@ -32,9 +32,12 @@ namespace {
 constexpr diagnostics::EventIdentity kDrawingSummary{"scene", "scene_drawing_summary"};
 constexpr diagnostics::EventIdentity kFailed{"scene", "scene_drawing_failed"};
 constexpr diagnostics::EventIdentity kEyesDrawingSummary{"scene", "scene_eyes_drawing_summary"};
-constexpr diagnostics::EventIdentity kStatesPrewarmed{"scene", "pipeline_states_prewarmed"};
 constexpr diagnostics::EventIdentity kStatesRefused{"scene", "pipeline_states_refused"};
+// Only where there are files to keep the states in.
+#if RAWFRAME_FILE_SYSTEM
+constexpr diagnostics::EventIdentity kStatesPrewarmed{"scene", "pipeline_states_prewarmed"};
 constexpr diagnostics::EventIdentity kStatesKept{"scene", "pipeline_states_kept"};
+#endif
 constexpr std::string_view kMaybe[] = {
     render::kFrames.name, render_scene::kSceneFrames.name, view::kPreviewCamera.name};
 constexpr std::string_view kProvided[] = {kSceneCaptures.name};
