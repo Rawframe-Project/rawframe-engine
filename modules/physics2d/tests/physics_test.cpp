@@ -1077,10 +1077,11 @@ RAWFRAME_TEST(ARodARopeAndASpringHoldWhatHangsFromThem) {
     // A rope of a meter lets it fall from half a meter, then holds it.
     const auto [kRope, kRopeFarthest] = kHang({.y = 4.5}, {.kind = kDistance, .maxLength = 1});
     RAWFRAME_EXPECT(std::abs(kRope - 1) < 0.02 && kRopeFarthest < 1.03);
-    // A spring toward a meter holds it a little past that, inside its range.
+    // A spring toward a meter sags by g over its angular frequency squared.
     const auto [kSpring, kSpringFarthest] = kHang(
         {.y = 4}, {.kind = kDistance, .maxLength = 3, .springHertz = 2, .springDampingRatio = 1, .springLength = 1});
-    RAWFRAME_EXPECT(kSpring > 1.005 && kSpring < 1.1 && kSpringFarthest < 1.2);
+    const double kSag = 10 / ((2 * std::numbers::pi * 2) * (2 * std::numbers::pi * 2));
+    RAWFRAME_EXPECT(std::abs(kSpring - (1 + kSag)) < 0.02 && kSpringFarthest < 1.2);
 }
 
 RAWFRAME_TEST(APulleyTradesOneSideForTheOther) {
