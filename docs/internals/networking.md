@@ -48,6 +48,8 @@ Nothing reaches the game before admission. Datagrams before it, or on another la
 
 Commands are untrusted: one of the wrong kind or size strikes its connection, at most eight a tick are sent, and past 32 a tick a connection's are dropped.
 
+A `message` or `command` line marked `unreliable` or `unreliable_ordered` sends each record in a datagram of its own instead, on the state lane or the input lane: its kind as a varint, then its value to the end, at most 1,024 bytes, under the sender's next sequence on that lane. A receiver takes each sequence once, from a window of the newest and the 64 before it, so a duplicated datagram is taken once and one older than the window is dropped; for an ordered kind it also drops one older than the newest of that kind it took. A command that comes in a datagram when its line is guaranteed, or on the lane when it is not, strikes its connection.
+
 ## Replication
 
 The server gives each admitted connection a player entity with the game's `player` components. In `apply_inputs` it consumes each connection's input exactly once per input tick, holding the last command for a few ticks when the next has not arrived and then going neutral. In `replication` it reads committed state and sends each connection datagrams for the entities whose mappings that connection has acknowledged.

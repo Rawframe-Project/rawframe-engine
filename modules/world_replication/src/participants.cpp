@@ -159,6 +159,8 @@ public:
                     .predicted = {plan->predictedComponents().begin(), plan->predictedComponents().end()},
                     .captureDivergences = kCapture,
                     .commandSizes = {plan->commandSizes().begin(), plan->commandSizes().end()},
+                    .commandDeliveries = {plan->commandDeliveries().begin(), plan->commandDeliveries().end()},
+                    .messageDeliveries = {plan->messageDeliveries().begin(), plan->messageDeliveries().end()},
                     .own = {plan->ownComponents().begin(), plan->ownComponents().end()}}));
         return simulation_->addSystems(*server_);
     }

@@ -300,7 +300,10 @@ struct ReplicationServer::State {
     void onChecksum(Peer& peer, const network::SessionEvent& event);
     /// A record on the game's command lane: checked by kind and size, and
     /// held for the game unless the connection has too many waiting.
-    void onCommand(Peer& peer, network::SessionEvent& event);
+    /// A command from the game's lane, or `unreliable` from a datagram;
+    /// one that came the way its kind does not travel strikes.
+    void onCommand(Peer& peer, std::uint64_t kind, std::vector<std::byte> value, bool unreliable);
+    void onUnreliableCommand(Peer& peer, const network::SessionEvent& event);
 
     /// The server's own checksum of the connection's predicted scope at the
     /// tick it publishes: its player's values as this tick encoded them.

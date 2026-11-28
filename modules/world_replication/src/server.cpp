@@ -170,6 +170,10 @@ void ReplicationServer::State::onInput(Peer& peer, const network::SessionEvent& 
         onChecksum(peer, event);
         return;
     }
+    if (event.laneEpoch == peer.accept.inputEpoch && event.payloadType == kGameCommandPayload) {
+        onUnreliableCommand(peer, event);
+        return;
+    }
     // A record from before the lane's epoch changed is late, not malformed;
     // a payload of no kind this lane carries is.
     if (!settings.input || event.laneEpoch != peer.accept.inputEpoch || event.payloadType != kInputWindowPayload) {
@@ -317,9 +321,14 @@ Perception ReplicationServer::State::perceived(Peer& peer,
     return Perception{.baseTick = kKept.moment.baseTick, .fraction = kKept.moment.fraction, .viewer = peer.viewer};
 }
 
-void ReplicationServer::State::onCommand(Peer& peer, network::SessionEvent& event) {
+void ReplicationServer::State::onCommand(Peer& peer,
+                                         std::uint64_t kind,
+                                         std::vector<std::byte> value,
+                                         bool unreliable) {
     const std::vector<std::size_t>& kSizes = settings.commandSizes;
-    if (event.payloadType >= kSizes.size() || event.payload.size() != kSizes[event.payloadType]) {
+    const bool kUnreliable =
+        kind < settings.commandDeliveries.size() && settings.commandDeliveries[kind] != Delivery::Guaranteed;
+    if (kind >= kSizes.size() || value.size() != kSizes[kind] || kUnreliable != unreliable) {
         strike(peer);
         return;
     }
@@ -337,9 +346,34 @@ void ReplicationServer::State::onCommand(Peer& peer, network::SessionEvent& even
     ++statistics.commandsTaken;
     commandConnections.push_back(peer.connection.value);
     commands.push_back(ReceivedCommand{.player = peer.player,
-                                       .kind = static_cast<std::uint32_t>(event.payloadType),
-                                       .value = std::move(event.payload),
+                                       .kind = static_cast<std::uint32_t>(kind),
+                                       .value = std::move(value),
                                        .tick = world::TickIndex{pumpTick}});
+}
+
+void ReplicationServer::State::onUnreliableCommand(Peer& peer, const network::SessionEvent& event) {
+    const auto kRecord = decodeGameRecord(event.payload);
+    if (!kRecord.has_value()) {
+        ++statistics.inputsRefused;
+        strike(peer);
+        return;
+    }
+    // A duplicated datagram is taken once; for an ordered kind, one older
+    // than the newest taken is dropped.
+    if (!peer.commandsSeen.take(event.sequence)) {
+        ++statistics.commandsStale;
+        return;
+    }
+    if (kRecord->kind < settings.commandDeliveries.size() &&
+        settings.commandDeliveries[kRecord->kind] == Delivery::UnreliableOrdered) {
+        peer.newestCommand.resize(settings.commandDeliveries.size());
+        if (event.sequence <= peer.newestCommand[kRecord->kind]) {
+            ++statistics.commandsStale;
+            return;
+        }
+        peer.newestCommand[kRecord->kind] = event.sequence;
+    }
+    onCommand(peer, kRecord->kind, {kRecord->value.begin(), kRecord->value.end()}, true);
 }
 
 void ReplicationServer::State::onChecksum(Peer& peer, const network::SessionEvent& event) {
@@ -630,7 +664,7 @@ void ReplicationServer::pump(world::World& world, world::TickIndex tick) {
             // The command lane is the only one a client sends on:
             // its sessions refuse a stream on any other.
             if (kPeer != state.peers.end() && event.eventLane == kGameCommandLane) {
-                state.onCommand(kPeer->second, event);
+                state.onCommand(kPeer->second, event.payloadType, std::move(event.payload), false);
                 if (kPeer->second.gone) {
                     state.forget(world, kPeer);
                 }
@@ -778,19 +812,45 @@ void ReplicationServer::noticeStopping() noexcept {
 
 void ReplicationServer::post(const world::World& world, const PostedMessage& message) noexcept {
     State& state = *state_;
+    const Delivery kDelivery = message.kind < state.settings.messageDeliveries.size()
+                                   ? state.settings.messageDeliveries[message.kind]
+                                   : Delivery::Guaranteed;
+    // A record the transport cannot keep on the game's lane ends its
+    // connection there, which the next pump hears of: nothing sent reliably
+    // is dropped. One sent unreliably goes in a datagram of its own.
+    std::array<std::byte, kMaximumUnreliableValue + 8> datagram{};
+    std::span<const std::byte> record;
+    if (kDelivery != Delivery::Guaranteed) {
+        network::Writer writer{datagram};
+        if (!encodeGameRecord(writer, GameRecord{.kind = message.kind, .value = message.value}).has_value()) {
+            ++state.statistics.messagesUndelivered;
+            return;
+        }
+        record = writer.written();
+    }
+    const auto kSend = [&](Peer& peer) {
+        const bool kSent =
+            kDelivery == Delivery::Guaranteed
+                ? state.sessions->sendEvent(peer.connection, kGameMessageLane, message.kind, message.value).has_value()
+                : state.sessions
+                      ->sendDatagram(peer.connection,
+                                     network::DatagramRecord{.lane = network::DatagramLane::State,
+                                                             .laneEpoch = peer.accept.replicationEpoch,
+                                                             .sequence = ++peer.gameSequence,
+                                                             .payloadType = kGameMessagePayload,
+                                                             .payload = record})
+                      .has_value();
+        ++(kSent ? state.statistics.messagesSent : state.statistics.messagesUndelivered);
+    };
     if (message.audience == Audience::Player) {
         const auto kPeer = std::ranges::find_if(state.peers, [&](const auto& peer) {
             return !peer.second.gone && peer.second.player == message.player;
         });
-        // A record the transport cannot keep ends its connection there,
-        // which the next pump hears of: nothing sent reliably is dropped.
-        if (kPeer == state.peers.end() ||
-            !state.sessions->sendEvent(kPeer->second.connection, kGameMessageLane, message.kind, message.value)
-                 .has_value()) {
+        if (kPeer == state.peers.end()) {
             ++state.statistics.messagesUndelivered;
             return;
         }
-        ++state.statistics.messagesSent;
+        kSend(kPeer->second);
         return;
     }
     std::optional<schema::ComponentRuntimeId> holding;
@@ -821,13 +881,8 @@ void ReplicationServer::post(const world::World& world, const PostedMessage& mes
         return false;
     };
     for (auto& [id, peer] : state.peers) {
-        if (peer.gone || !kReaches(peer)) {
-            continue;
-        }
-        if (state.sessions->sendEvent(peer.connection, kGameMessageLane, message.kind, message.value).has_value()) {
-            ++state.statistics.messagesSent;
-        } else {
-            ++state.statistics.messagesUndelivered;
+        if (!peer.gone && kReaches(peer)) {
+            kSend(peer);
         }
     }
 }

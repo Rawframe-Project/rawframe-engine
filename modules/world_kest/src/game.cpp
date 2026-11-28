@@ -122,6 +122,20 @@ bool writesALookup(const GameSystem& system) {
     });
 }
 
+/// How a message or command line's record travels, from the word at `at`
+/// if it names one, which `at` then steps past.
+world_replication::Delivery deliveryOf(std::span<const std::string_view> words, std::size_t& at) {
+    if (words.size() > at && words[at] == "unreliable") {
+        ++at;
+        return world_replication::Delivery::Unreliable;
+    }
+    if (words.size() > at && words[at] == "unreliable_ordered") {
+        ++at;
+        return world_replication::Delivery::UnreliableOrdered;
+    }
+    return world_replication::Delivery::Guaranteed;
+}
+
 bool declared(const GameDescription& game, std::string_view component) {
     for (const GameComponent& known : game.components) {
         if (known.name == component) {
@@ -777,19 +791,25 @@ result::Result<GameDescription> parseGame(std::string_view text) {
             }
             game.effects.push_back(std::move(*effect));
         } else if (kKeyword == "message") {
-            // message <name> <Kest type> [holders <component>]
-            const bool kHolders = kWords.size() == 5 && kWords[3] == "holders";
-            if ((kWords.size() != 3 && !kHolders) || !lowerSnake(kWords[1]) ||
+            // message <name> <Kest type> [unreliable | unreliable_ordered] [holders <component>]
+            std::size_t at = 3;
+            const auto kDelivery = deliveryOf(kWords, at);
+            const bool kHolders = kWords.size() == at + 2 && kWords[at] == "holders";
+            if ((kWords.size() != at && !kHolders) || !lowerSnake(kWords[1]) ||
                 std::ranges::contains(game.messages, kWords[1], &GameMessage::name) ||
                 game.messages.size() >= kMaximumMessages) {
                 return badLine(number,
                                WorldKestError::BadGameLine,
                                "a message line is `message <lower_snake name> <Kest type>`, then optionally "
-                               "`holders <component>`, each name once, at most 64");
+                               "`unreliable` or `unreliable_ordered`, then optionally `holders <component>`, each "
+                               "name once, at most 64");
             }
-            GameMessage message{.name = std::string{kWords[1]}, .kestType = std::string{kWords[2]}, .holders = {}};
+            GameMessage message{.name = std::string{kWords[1]},
+                                .kestType = std::string{kWords[2]},
+                                .holders = {},
+                                .delivery = kDelivery};
             if (kHolders) {
-                message.holders = std::string{kWords[4]};
+                message.holders = std::string{kWords[at + 1]};
                 uses.emplace_back(number, message.holders);
             }
             game.messages.push_back(std::move(message));
@@ -804,15 +824,19 @@ result::Result<GameDescription> parseGame(std::string_view text) {
             }
             game.queues.push_back(std::move(*queue));
         } else if (kKeyword == "command") {
-            if (kWords.size() != 3 || !lowerSnake(kWords[1]) ||
+            // command <name> <Kest type> [unreliable | unreliable_ordered]
+            std::size_t at = 3;
+            const auto kDelivery = deliveryOf(kWords, at);
+            if (kWords.size() != at || !lowerSnake(kWords[1]) ||
                 std::ranges::contains(game.commands, kWords[1], &GameCommand::name) ||
                 game.commands.size() >= kMaximumCommands) {
-                return badLine(
-                    number,
-                    WorldKestError::BadGameLine,
-                    "a command line is `command <lower_snake name> <Kest type>`, each name once, at most 64");
+                return badLine(number,
+                               WorldKestError::BadGameLine,
+                               "a command line is `command <lower_snake name> <Kest type>`, then optionally "
+                               "`unreliable` or `unreliable_ordered`, each name once, at most 64");
             }
-            game.commands.push_back(GameCommand{.name = std::string{kWords[1]}, .kestType = std::string{kWords[2]}});
+            game.commands.push_back(
+                GameCommand{.name = std::string{kWords[1]}, .kestType = std::string{kWords[2]}, .delivery = kDelivery});
         } else if (kKeyword == "interest") {
             // interest <component> <field>... within <radius>
             double radius = 0;

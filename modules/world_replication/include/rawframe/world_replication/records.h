@@ -57,10 +57,14 @@ struct NetEntityId {
 /// Payload types on the state lane (server to client).
 inline constexpr std::uint64_t kStatePayload = 1;
 inline constexpr std::uint64_t kPacePayload = 2;
+/// A game message sent unreliably.
+inline constexpr std::uint64_t kGameMessagePayload = 3;
 /// Payload types on the input lane (client to server).
 inline constexpr std::uint64_t kInputWindowPayload = 1;
 inline constexpr std::uint64_t kStateAckPayload = 2;
 inline constexpr std::uint64_t kChecksumPayload = 3;
+/// A game command sent unreliably.
+inline constexpr std::uint64_t kGameCommandPayload = 4;
 
 /// Consecutive mapping IDs, the first of them and how many.
 struct MappingRun {
@@ -219,5 +223,35 @@ struct ChecksumRecord {
 [[nodiscard]] result::Status encodeInputWindow(network::Writer& writer, const InputWindow& window);
 /// The decoded commands borrow from `payload`.
 [[nodiscard]] result::Result<InputWindow> decodeInputWindow(std::span<const std::byte> payload);
+
+/// The most bytes of a game message's or command's value sent unreliably:
+/// with its kind, it fits one datagram's payload.
+inline constexpr std::size_t kMaximumUnreliableValue = 1024;
+
+/// A game message or command sent unreliably, in one datagram: which of the
+/// game's kinds, by its place among them, and its value's bytes, which run
+/// to the end of the payload.
+struct GameRecord {
+    std::uint32_t kind = 0;
+    std::span<const std::byte> value;
+};
+
+[[nodiscard]] result::Status encodeGameRecord(network::Writer& writer, const GameRecord& record);
+/// The decoded value borrows from `payload`.
+[[nodiscard]] result::Result<GameRecord> decodeGameRecord(std::span<const std::byte> payload);
+
+/// Which unreliable sequences a receiver has taken, so a duplicated datagram
+/// is taken once: the newest, and a bit for each of the 64 before it. One
+/// older than those is taken as never seen too late to tell, so it is
+/// refused.
+class SequenceWindow {
+public:
+    /// Whether `sequence` is new, marking it seen.
+    [[nodiscard]] bool take(std::uint64_t sequence) noexcept;
+
+private:
+    std::uint64_t newest_ = 0;
+    std::uint64_t earlier_ = 0;
+};
 
 } // namespace rawframe::world_replication

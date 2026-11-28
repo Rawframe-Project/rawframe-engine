@@ -52,6 +52,8 @@ With `input <component> perceived`, each command records the moment its player s
 - A **message** (`message <name> <Kest type>`) is a guaranteed value a server system sends, delivered after the tick commits: to one player with `Messages.<name>(to, value)`, to every player with `MessagesToAll.<name>(value)`, or to every player whose connection holds an entity in its interest, and that entity's own player, with `MessagesSeeing.<name>(entity, value)`. A line ending `holders <component>` adds `MessagesHolding.<name>(value)`, to every player whose entity holds that component, a team's tag for example. Each connection reached gets one record, and whom a message reaches is worked out when it goes out, after the tick.
 - A **command** (`command <name> <Kest type>`) is a value a player's client sends the server with `Commands.<name>(value)`, which the server's systems read on the next tick, with its sender. Commands are untrusted and checked: at most 1,024 bytes, eight sent a tick, and one of the wrong kind or size strikes the connection.
 
+Both are guaranteed: in order, and never lost while the connection lasts. A value that is stale a moment later, such as where a player aims, need not use up the guaranteed lane's bounds: a line ending `unreliable` (before any `holders`) sends each in a datagram of its own, which may be lost and is never repeated, and each is taken at most once; `unreliable_ordered` also drops one that arrives older than the newest of its kind already taken, so the newest wins. Such a value is at most 1,024 bytes. Commands sent this way are checked as the others are, and one that comes the way its line does not say strikes its connection.
+
 Neither may hold an entity: an entity names something in one World only.
 
 ## Admission

@@ -1,8 +1,9 @@
 // Coverage-guided fuzzing of replication's records: what a client
 // sends a server (input windows, state acknowledgements, checksums, the
-// perception it claims) and what a server sends a client (mappings, pace,
-// state). Every decoder here is exact, so a payload any of them accepts
-// must write back to the very same bytes.
+// perception it claims, unreliable commands) and what a server sends a
+// client (mappings, pace, state, unreliable messages). Every decoder here
+// is exact, so a payload any of them accepts must write back to the very
+// same bytes.
 
 #include "rawframe/world_replication/records.h"
 
@@ -40,6 +41,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     exact(kBytes, decodeMappingDeclaration, encodeMappingDeclaration);
     exact(kBytes, decodeMappingRetirement, encodeMappingRetirement);
     exact(kBytes, decodePace, encodePace);
+    exact(kBytes, decodeGameRecord, encodeGameRecord);
     // A state payload: its header, then as many record heads as it reads.
     network::Reader reader{kBytes};
     if (decodeStateHeader(reader).has_value()) {

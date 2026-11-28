@@ -157,6 +157,11 @@ struct ServerReplicationSettings {
     /// record of another kind or size strikes its connection. None
     /// for a game without commands.
     std::vector<std::size_t> commandSizes;
+    /// How each of the game's commands and messages travels, by its place
+    /// among them; one past the end is guaranteed. A command arriving the
+    /// other way strikes its connection.
+    std::vector<Delivery> commandDeliveries;
+    std::vector<Delivery> messageDeliveries;
     /// Commands one connection may send a tick: a sample's eight in each of
     /// the four ticks a client late by a burst catches up at once. Past
     /// them each is dropped unread and counted.
@@ -226,9 +231,9 @@ struct ServerReplicationStatistics {
     /// publish before because nothing wrote their chunk since: dormant.
     std::uint64_t valuesEncoded = 0;
     std::uint64_t valuesDormant = 0;
-    /// Game messages sent on the game's lane, one for each connection
-    /// reached; and those that went nowhere: one to a player not
-    /// connected, or a record a connection could not keep.
+    /// Game messages sent, on the game's lane or each in a datagram, one
+    /// for each connection reached; and those that went nowhere: one to a
+    /// player not connected, or a record a connection could not keep.
     std::uint64_t messagesSent = 0;
     std::uint64_t messagesUndelivered = 0;
     /// Sessions ended by the game or an operator.
@@ -237,6 +242,9 @@ struct ServerReplicationStatistics {
     /// past `commandsPerTick`.
     std::uint64_t commandsTaken = 0;
     std::uint64_t commandsLimited = 0;
+    /// Unreliable commands dropped as already taken, or older than the
+    /// newest of an ordered kind.
+    std::uint64_t commandsStale = 0;
 };
 
 /// One connection's replication so far, for a tool's profile: the

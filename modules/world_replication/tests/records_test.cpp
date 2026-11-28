@@ -235,6 +235,46 @@ RAWFRAME_TEST(StateAcknowledgementsCarryABitmap) {
     RAWFRAME_EXPECT(!encodeStateAck(zeroWriter, StateAck{}).has_value());
 }
 
+RAWFRAME_TEST(UnreliableGameRecordsCarryAKindAndTheRest) {
+    std::array<std::byte, 1100> out{};
+    network::Writer writer{out};
+    const std::array<std::byte, 3> kValue = {std::byte{7}, std::byte{8}, std::byte{9}};
+    RAWFRAME_EXPECT(encodeGameRecord(writer, GameRecord{.kind = 300, .value = kValue}).has_value());
+    // A two-byte varint, then the value to the end.
+    RAWFRAME_EXPECT(writer.written().size() == 5 && writer.written()[2] == std::byte{7});
+    const auto kBack = decodeGameRecord(writer.written());
+    RAWFRAME_EXPECT(kBack.has_value() && kBack->kind == 300 && std::ranges::equal(kBack->value, kValue));
+    // A kind past 32 bits, a cut varint, and a value past the bound are
+    // refused; an empty value is a value.
+    const std::array<std::byte, 6> kHuge = {
+        std::byte{0xC0}, std::byte{0x00}, std::byte{0x00}, std::byte{0x01}, std::byte{0x00}, std::byte{0x00}};
+    RAWFRAME_EXPECT(!decodeGameRecord(std::span{kHuge}.first(5)).has_value());
+    RAWFRAME_EXPECT(!decodeGameRecord(std::span{kHuge}.first(1)).has_value());
+    std::vector<std::byte> tooLong(1 + kMaximumUnreliableValue + 1);
+    RAWFRAME_EXPECT(failedWith(decodeGameRecord(tooLong), ReplicationError::Malformed));
+    tooLong.pop_back();
+    RAWFRAME_EXPECT(decodeGameRecord(tooLong).has_value());
+    network::Writer again{out};
+    RAWFRAME_EXPECT(!encodeGameRecord(again, GameRecord{.kind = 0, .value = std::span{tooLong}}).has_value());
+    const std::array<std::byte, 1> kKindOnly = {std::byte{4}};
+    const auto kEmpty = decodeGameRecord(kKindOnly);
+    RAWFRAME_EXPECT(kEmpty.has_value() && kEmpty->kind == 4 && kEmpty->value.empty());
+}
+
+RAWFRAME_TEST(ASequenceWindowTakesEachSequenceOnce) {
+    SequenceWindow window;
+    // The first, then one later; a repeat of either is refused, and one
+    // skipped between them is still taken once.
+    RAWFRAME_EXPECT(window.take(5) && window.take(9) && !window.take(9) && !window.take(5));
+    RAWFRAME_EXPECT(window.take(7) && !window.take(7));
+    // Nought is never a sequence a sender uses, and taken as never new.
+    RAWFRAME_EXPECT(!window.take(0));
+    // Sixty-four back is still told; sixty-five back is too late to tell.
+    RAWFRAME_EXPECT(window.take(200) && window.take(136) && !window.take(135));
+    // A jump past the window forgets everything before it.
+    RAWFRAME_EXPECT(window.take(1000) && !window.take(200) && window.take(999));
+}
+
 RAWFRAME_TEST(AClaimedMomentIsKeptNearWhatItsConnectionUsuallyClaims) {
     std::optional<double> lag;
     // The first claim is taken as it is and sets the lag: ten ticks.

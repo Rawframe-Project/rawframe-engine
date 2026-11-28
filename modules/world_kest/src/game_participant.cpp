@@ -195,6 +195,12 @@ public:
         // where they run, run where the World is authoritative: what they
         // send goes out after the tick.
         RAWFRAME_TRY_ASSIGN(messages_, MessageDoors::create(game_, *program_, MessageDoors::Role::Send));
+        for (const GameMessage& message : game_.messages) {
+            messageDeliveries_.push_back(message.delivery);
+        }
+        for (const GameCommand& command : game_.commands) {
+            commandDeliveries_.push_back(command.delivery);
+        }
         // And the command lane, by the commands' sizes.
         RAWFRAME_TRY_ASSIGN(commands_, CommandDoors::create(game_, *program_, CommandDoors::Role::Read));
         // And its queues between systems, by their types' sizes.
@@ -674,6 +680,13 @@ public:
         }
     }
 
+    std::span<const world_replication::Delivery> messageDeliveries() const noexcept override {
+        return messageDeliveries_;
+    }
+    std::span<const world_replication::Delivery> commandDeliveries() const noexcept override {
+        return commandDeliveries_;
+    }
+
     std::span<const std::size_t> commandSizes() const noexcept override {
         return commands_ != nullptr ? commands_->sizes() : std::span<const std::size_t>{};
     }
@@ -1072,6 +1085,8 @@ private:
     std::vector<schema::ComponentDescriptor> descriptors_;
     world_replication::ReplicationTable table_;
     std::vector<schema::ComponentTypeId> playerComponents_;
+    std::vector<world_replication::Delivery> messageDeliveries_;
+    std::vector<world_replication::Delivery> commandDeliveries_;
     std::optional<world_replication::ComponentCodec> input_;
     network::Fingerprint fingerprint_;
     /// The mods the game runs with, as a checkpoint records them.

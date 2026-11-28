@@ -5,8 +5,10 @@
 #include "rawframe/network/close.h"
 #include "rawframe/world_replication/checksum.h"
 #include "rawframe/world_replication/errors.h"
+#include "rawframe/world_replication/records.h"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <deque>
 #include <limits>
@@ -111,6 +113,10 @@ struct ReplicationClient::State {
     std::optional<std::int64_t> lastLead;
     std::map<std::uint64_t, std::vector<std::byte>> unconsumed;
     std::uint64_t inputSequence = 0;
+    /// The unreliable game messages taken, by sequence and, for an ordered
+    /// kind, the newest of each kind.
+    SequenceWindow messagesSeen;
+    std::vector<std::uint64_t> newestMessage;
 
     std::vector<network::SessionEvent> events;
     std::vector<std::byte> staging;
@@ -313,9 +319,36 @@ struct ReplicationClient::State {
         }
     }
 
+    /// A game message sent unreliably: delivered once, and for an ordered
+    /// kind only when newer than the newest of its kind delivered.
+    void onGameMessage(const network::SessionEvent& event) {
+        const auto kRecord = decodeGameRecord(event.payload);
+        const std::vector<Delivery>& kDeliveries = settings.messageDeliveries;
+        if (!kRecord.has_value() || settings.messages == nullptr || kRecord->kind >= kDeliveries.size() ||
+            kDeliveries[kRecord->kind] == Delivery::Guaranteed || !messagesSeen.take(event.sequence)) {
+            ++statistics.messagesDropped;
+            return;
+        }
+        if (kDeliveries[kRecord->kind] == Delivery::UnreliableOrdered) {
+            newestMessage.resize(kDeliveries.size());
+            if (event.sequence <= newestMessage[kRecord->kind]) {
+                ++statistics.messagesDropped;
+                return;
+            }
+            newestMessage[kRecord->kind] = event.sequence;
+        }
+        ++statistics.messagesReceived;
+        settings.messages->deliver(
+            ReceivedMessage{.kind = kRecord->kind, .value = {kRecord->value.begin(), kRecord->value.end()}});
+    }
+
     void onState(const network::SessionEvent& event) {
         if (event.laneEpoch == accept->replicationEpoch && event.payloadType == kPacePayload) {
             onPace(event);
+            return;
+        }
+        if (event.laneEpoch == accept->replicationEpoch && event.payloadType == kGameMessagePayload) {
+            onGameMessage(event);
             return;
         }
         if (event.laneEpoch != accept->replicationEpoch || event.payloadType != kStatePayload) {
@@ -739,7 +772,21 @@ result::Status ReplicationClient::sendCommand(const PostedCommand& command) {
                       ReplicationError::InputRefused,
                       "a command needs an admitted session");
     }
-    RAWFRAME_TRY(state.sessions->sendEvent(*state.connection, kGameCommandLane, command.kind, command.value));
+    if (command.kind < state.settings.commandDeliveries.size() &&
+        state.settings.commandDeliveries[command.kind] != Delivery::Guaranteed) {
+        // In a datagram of its own on the input lane, under its sequence.
+        std::array<std::byte, kMaximumUnreliableValue + 8> datagram{};
+        network::Writer writer{datagram};
+        RAWFRAME_TRY(encodeGameRecord(writer, GameRecord{.kind = command.kind, .value = command.value}));
+        RAWFRAME_TRY(state.sessions->sendDatagram(*state.connection,
+                                                  network::DatagramRecord{.lane = network::DatagramLane::Input,
+                                                                          .laneEpoch = state.accept->inputEpoch,
+                                                                          .sequence = ++state.inputSequence,
+                                                                          .payloadType = kGameCommandPayload,
+                                                                          .payload = writer.written()}));
+    } else {
+        RAWFRAME_TRY(state.sessions->sendEvent(*state.connection, kGameCommandLane, command.kind, command.value));
+    }
     ++state.statistics.commandsSent;
     return {};
 }

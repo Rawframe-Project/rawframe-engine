@@ -338,15 +338,19 @@ public:
             }
             RAWFRAME_TRY_ASSIGN(
                 bot.client,
-                ReplicationClient::create(*bot.sessions,
-                                          *bot.world,
-                                          ClientReplicationSettings{.table = plan_->table(),
-                                                                    .input = plan_->input(),
-                                                                    .perception = plan_->perceivedInput(),
-                                                                    .maximumMapped = plan_->maximumMapped(),
-                                                                    .prediction = prediction,
-                                                                    .interpolation = interpolation,
-                                                                    .messages = bot.messages.get()}));
+                ReplicationClient::create(
+                    *bot.sessions,
+                    *bot.world,
+                    ClientReplicationSettings{
+                        .table = plan_->table(),
+                        .input = plan_->input(),
+                        .perception = plan_->perceivedInput(),
+                        .maximumMapped = plan_->maximumMapped(),
+                        .prediction = prediction,
+                        .interpolation = interpolation,
+                        .messages = bot.messages.get(),
+                        .messageDeliveries = {plan_->messageDeliveries().begin(), plan_->messageDeliveries().end()},
+                        .commandDeliveries = {plan_->commandDeliveries().begin(), plan_->commandDeliveries().end()}}));
             if (plan_->input()) {
                 bot.input.assign(plan_->input()->size, std::byte{0});
             }

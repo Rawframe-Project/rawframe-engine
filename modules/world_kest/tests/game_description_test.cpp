@@ -751,6 +751,14 @@ RAWFRAME_TEST(MessagesAreDeclaredByLine) {
     const std::string kTeam = "component 0d3f8a3e-7c55-4b8e-9d0e-2a61f3c4b5a1 a.red Red\n";
     const auto kHeld = parseGame(kHead + kTeam + "message news News holders a.red\n");
     RAWFRAME_EXPECT(kHeld.has_value() && kHeld->messages.size() == 1 && kHeld->messages[0].holders == "a.red");
+    // Unreliable, before any holders.
+    const auto kQuick = parseGame(kHead + kTeam + "message aim Aim unreliable_ordered holders a.red\n" +
+                                  "message ping Ping unreliable\n");
+    RAWFRAME_EXPECT(kQuick.has_value() && kQuick->messages.size() == 2 &&
+                    kQuick->messages[0].delivery == world_replication::Delivery::UnreliableOrdered &&
+                    kQuick->messages[0].holders == "a.red" &&
+                    kQuick->messages[1].delivery == world_replication::Delivery::Unreliable);
+    RAWFRAME_EXPECT(!parseGame(kHead + kTeam + "message aim Aim holders a.red unreliable\n").has_value());
     RAWFRAME_EXPECT(!parseGame(kHead + kTeam + "message news News holders a.blue\n").has_value());
     for (const std::string_view kLines : {"message hurt\n",
                                           "message Hurt Hurt\n",
@@ -766,8 +774,15 @@ RAWFRAME_TEST(CommandsAreDeclaredByLine) {
     const std::string kHead = "program p.kest\n";
     const auto kGame = parseGame(kHead + "command collect controls.Collect\ncommand push Push\n");
     RAWFRAME_EXPECT(kGame.has_value() && kGame->commands.size() == 2 && kGame->commands[0].name == "collect" &&
-                    kGame->commands[0].kestType == "controls.Collect");
+                    kGame->commands[0].kestType == "controls.Collect" &&
+                    kGame->commands[0].delivery == world_replication::Delivery::Guaranteed);
+    const auto kQuick = parseGame(kHead + "command aim Aim unreliable_ordered\ncommand ping Ping unreliable\n");
+    RAWFRAME_EXPECT(kQuick.has_value() && kQuick->commands.size() == 2 &&
+                    kQuick->commands[0].delivery == world_replication::Delivery::UnreliableOrdered &&
+                    kQuick->commands[1].delivery == world_replication::Delivery::Unreliable);
     for (const std::string_view kLines : {"command push\n",
+                                          "command push Push unreliable unreliable\n",
+                                          "command push Push reliable\n",
                                           "command Push Push\n",
                                           "command push Push extra\n",
                                           "command push Push\ncommand push Other\n"}) {

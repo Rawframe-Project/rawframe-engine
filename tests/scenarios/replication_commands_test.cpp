@@ -188,3 +188,103 @@ RAWFRAME_TEST(AMessageReachesEachConnectionItsAudienceHoldsOnce) {
     RAWFRAME_EXPECT(scenario.server->statistics().messagesSent == 6 &&
                     scenario.server->statistics().messagesUndelivered == 0);
 }
+
+RAWFRAME_TEST(UnreliableMessagesAndCommandsAreTakenOnceAndOrderedOnesNeverGoBack) {
+    // Over a link that reorders and duplicates datagrams: kind 0 travels
+    // unreliably and kind 1 unreliably ordered, each way. Each record is
+    // taken at most once; an ordered kind is never taken older than the
+    // newest of it already taken; the guaranteed kind 2 still arrives whole
+    // and in order.
+    using world_replication::Delivery;
+    const std::vector<Delivery> kDeliveries = {Delivery::Unreliable, Delivery::UnreliableOrdered};
+    Heard heard;
+    Scenario scenario{{.latency = MonotonicDuration::fromMilliseconds(20),
+                       .jitter = MonotonicDuration::fromMilliseconds(30),
+                       .datagramDuplicatePerMillion = 300'000,
+                       .seed = 11},
+                      {.commandSizes = {4, 4, 4},
+                       .messages = &heard,
+                       .messageDeliveries = kDeliveries,
+                       .commandDeliveries = kDeliveries}};
+    for (int step = 0; step < 30; ++step) {
+        scenario.step(Steer{});
+    }
+    const world::EntityHandle kPlayer = scenario.server->player(network::ConnectionId{1});
+    RAWFRAME_EXPECT(scenario.client->admitted() && !kPlayer.isNull());
+    const auto kBytes = [](std::uint32_t value) {
+        std::vector<std::byte> bytes(sizeof value);
+        std::memcpy(bytes.data(), &value, sizeof value);
+        return bytes;
+    };
+    // Forty of each kind each way, one of each a step, valued kind * 1000 +
+    // the step.
+    std::vector<world_replication::ReceivedCommand> taken;
+    for (std::uint32_t step = 1; step <= 40; ++step) {
+        for (std::uint32_t kind = 0; kind < 3; ++kind) {
+            RAWFRAME_EXPECT(
+                scenario.client->sendCommand({.kind = kind, .value = kBytes(kind * 1000 + step)}).has_value());
+            scenario.server->post(
+                scenario.serverWorld,
+                world_replication::PostedMessage{.player = kPlayer, .kind = kind, .value = kBytes(kind * 1000 + step)});
+        }
+        scenario.step(Steer{});
+        scenario.server->takeCommands(taken);
+    }
+    for (int step = 0; step < 30; ++step) {
+        scenario.step(Steer{});
+        scenario.server->takeCommands(taken);
+    }
+    std::vector<std::uint32_t> commandValues;
+    for (const world_replication::ReceivedCommand& command : taken) {
+        std::uint32_t value = 0;
+        std::memcpy(&value, command.value.data(), sizeof value);
+        RAWFRAME_EXPECT(value / 1000 == command.kind);
+        commandValues.push_back(value);
+    }
+    // Per kind: no value twice; the ordered kind ascending; the guaranteed
+    // kind all forty, in order. Nothing is lost on this link, so the
+    // unreliable kind is all forty in some order.
+    const auto kOf = [](const std::vector<std::uint32_t>& values, std::uint32_t kind) {
+        std::vector<std::uint32_t> of;
+        for (const std::uint32_t kValue : values) {
+            if (kValue / 1000 == kind) {
+                of.push_back(kValue % 1000);
+            }
+        }
+        return of;
+    };
+    std::vector<std::uint32_t> every(40);
+    for (std::uint32_t at = 0; at < 40; ++at) {
+        every[at] = at + 1;
+    }
+    for (const std::vector<std::uint32_t>* kValues : {&commandValues, &heard.values}) {
+        std::vector<std::uint32_t> loose = kOf(*kValues, 0);
+        std::ranges::sort(loose);
+        RAWFRAME_EXPECT(loose == every);
+        const std::vector<std::uint32_t> kOrdered = kOf(*kValues, 1);
+        RAWFRAME_EXPECT(!kOrdered.empty() && std::ranges::is_sorted(kOrdered) &&
+                        std::ranges::adjacent_find(kOrdered) == kOrdered.end() && kOrdered.back() == 40);
+        RAWFRAME_EXPECT(kOf(*kValues, 2) == every);
+    }
+    // The link did reorder and duplicate: some were dropped as stale.
+    RAWFRAME_EXPECT(scenario.server->statistics().commandsStale > 0 &&
+                    scenario.client->statistics().messagesDropped > 0);
+    // The guaranteed kind sent in a datagram is not how it travels: struck.
+    const std::uint64_t kStrikes = scenario.server->statistics().strikes;
+    std::array<std::byte, 16> record{};
+    network::Writer writer{record};
+    const std::vector<std::byte> kValue = kBytes(2001);
+    RAWFRAME_EXPECT(world_replication::encodeGameRecord(writer, {.kind = 2, .value = kValue}).has_value());
+    RAWFRAME_EXPECT(scenario.clientSessions
+                        ->sendDatagram(network::ConnectionId{1},
+                                       network::DatagramRecord{.lane = network::DatagramLane::Input,
+                                                               .laneEpoch = scenario.client->accept()->inputEpoch,
+                                                               .sequence = 100'000,
+                                                               .payloadType = world_replication::kGameCommandPayload,
+                                                               .payload = writer.written()})
+                        .has_value());
+    for (int step = 0; step < 5; ++step) {
+        scenario.step(Steer{});
+    }
+    RAWFRAME_EXPECT(scenario.server->statistics().strikes == kStrikes + 1);
+}

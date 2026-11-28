@@ -5,6 +5,9 @@
 
 namespace rawframe::world_kest {
 
+// Every command fits a datagram of its own when it travels unreliably.
+static_assert(kMaximumCommandRecord <= world_replication::kMaximumUnreliableValue);
+
 result::Result<std::vector<CommandKind>>
 commandKindsOf(const GameDescription& game, const kest::Program& program, bool everyOne) {
     std::vector<CommandKind> kinds;

@@ -65,9 +65,9 @@ The phase is one of the World's (`simulation` for most gameplay). Columns follow
 | `own <component>...` | Replicated components sent only to the connection whose player holds them. |
 | `interest <component> <x> [<y> [<z>]] within <meters>` | Sends each connection only what lies within the radius of its player. |
 | `mapped <count>` | Entities one connection may hold at once, past the default 4,096. |
-| `message <name> <Kest type>`, then optionally `holders <component>` | A guaranteed message a server system sends one player, every player, every player who sees an entity, or, with `holders`, every player whose entity holds that component. |
+| `message <name> <Kest type>`, then optionally `unreliable` or `unreliable_ordered`, then optionally `holders <component>` | A message a server system sends one player, every player, every player who sees an entity, or, with `holders`, every player whose entity holds that component. Guaranteed unless `unreliable`: then each goes in a datagram of its own, may be lost, and is at most 1,024 bytes; `unreliable_ordered` also drops one older than the newest of its kind already taken. |
 | `queue <name> <Kest type> lasts <ticks> [holds <count>]` | Values a server's systems write and later systems read, each kept that many ticks, at most `holds` at once (1,024 by default). See [gameplay in Kest](gameplay-in-kest.md#queues). |
-| `command <name> <Kest type>` | A value a player's client sends the server, at most 1,024 bytes. |
+| `command <name> <Kest type>`, then optionally `unreliable` or `unreliable_ordered` | A value a player's client sends the server, at most 1,024 bytes, guaranteed unless `unreliable` or `unreliable_ordered`, as for a message. |
 | `effect <name> predicted\|confirmed_only [sound <id>] [felt <output> <amplitude> <hertz> <ms>]` | A presentation effect a predicted system emits. |
 
 See [multiplayer](multiplayer.md).
