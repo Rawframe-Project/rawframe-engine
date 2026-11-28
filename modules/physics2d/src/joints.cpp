@@ -157,6 +157,9 @@ namespace rawframe::physics2d {
         definition.enableLimit = (kAlongX ? joint.linearX : joint.linearY) == kLimited;
         definition.lowerTranslation = kAlongX ? joint.linearLowerX : joint.linearLowerY;
         definition.upperTranslation = kAlongX ? joint.linearUpperX : joint.linearUpperY;
+        definition.enableSpring = joint.springHertz > 0;
+        definition.springHertz = joint.springHertz;
+        definition.springDampingRatio = joint.springDampingRatio;
         definition.enableMotor = joint.motor != 0;
         definition.motorSpeed = joint.motorSpeed;
         definition.maxMotorEffort = joint.motorEffort;
