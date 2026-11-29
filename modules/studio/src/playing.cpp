@@ -197,9 +197,17 @@ void ShellParticipant::startPlaying(bool edited) {
     }
     playing_.emplace(std::move(*started));
     ++played_;
-    // Drawn in Studio's own frame, the window is laid out again around it.
+    // Drawn in Studio's own frame, the window is laid out again around it,
+    // the scene chosen shown again in the panels made anew, its viewport
+    // among them.
     if (playing_->inProcess()) {
         rebuild();
+        if (!scene_.empty() && sceneAt_ < scenes_.size()) {
+            showScene(sceneAt_);
+            if (!documentChosen()) {
+                showView();
+            }
+        }
     }
     // Its logs read into the Console as they grow, each from its start.
     tails_.clear();
@@ -287,9 +295,16 @@ void ShellParticipant::stopPlaying() {
     const bool kWasHere = playing_->inProcess();
     stopping_ = std::move(playing_);
     playing_.reset();
-    // And laid out as it was once the scene is no longer drawn in its frame.
+    // And laid out as it was once the scene is no longer drawn in its frame,
+    // the scene chosen shown again.
     if (kWasHere) {
         rebuild();
+        if (!scene_.empty() && sceneAt_ < scenes_.size()) {
+            showScene(sceneAt_);
+            if (!documentChosen()) {
+                showView();
+            }
+        }
     }
     // The scene's own entities again in the Hierarchy.
     if (live_.on) {
