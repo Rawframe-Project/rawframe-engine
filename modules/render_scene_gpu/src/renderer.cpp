@@ -261,6 +261,7 @@ struct SceneRenderer::State {
         if (!wants) {
             return false;
         }
+        pipelines->frameWants(effect);
         return pipelines->wanted(effect);
     }
 
@@ -1009,6 +1010,36 @@ void SceneRenderer::capture() noexcept {
 
 std::optional<LightCapture> SceneRenderer::captured() {
     return state_->capturing->taken();
+}
+
+PipelineStates SceneRenderer::pipelineStates() const noexcept {
+    PipelineStates states;
+    for (std::size_t at = 0; at < kEffects; ++at) {
+        if (state_->pipelines->frameWanted(static_cast<Effect>(at))) {
+            states.effects |= 1U << at;
+        }
+    }
+    states.samples = state_->pipelines->frameWanted(Effect::Multisampled) ? state_->pipelines->samples : 0;
+    return states;
+}
+
+result::Status SceneRenderer::prewarm(const PipelineStates& states) {
+    Pipelines& pipelines = *state_->pipelines;
+    for (std::size_t at = 0; at < kEffects; ++at) {
+        const auto kEffect = static_cast<Effect>(at);
+        if ((states.effects & (1U << at)) == 0) {
+            continue;
+        }
+        // The multisampled passes are asked for at the count the first frame
+        // that multisamples chooses: one claimed here from the last run
+        // would leave a view asking another count never multisampled.
+        if (kEffect == Effect::Multisampled || pipelines.askedFor(kEffect)) {
+            continue;
+        }
+        RAWFRAME_TRY(pipelines.wanted(kEffect).transform([](bool) {}));
+        ++state_->statistics.effectsPrewarmed;
+    }
+    return {};
 }
 
 } // namespace rawframe::render_scene_gpu

@@ -1,10 +1,14 @@
+#include "rawframe/base/files.h"
+#include "rawframe/base/platform.h"
 #include "rawframe/composition/composition.h"
+#include "rawframe/composition/configuration.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render_scene/frames.h"
 #include "rawframe/render_scene/still.h"
 #include "rawframe/render_scene_gpu/captures.h"
 #include "rawframe/render_scene_gpu/registrar.h"
 #include "rawframe/render_scene_gpu/renderer.h"
+#include "rawframe/render_scene_gpu/states.h"
 #include "rawframe/view/preview.h"
 
 #include <algorithm>
@@ -13,8 +17,13 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
+
+#if RAWFRAME_FILE_SYSTEM
+#include <filesystem>
+#endif
 
 namespace rawframe::render_scene_gpu {
 
@@ -23,6 +32,15 @@ namespace {
 constexpr diagnostics::EventIdentity kDrawingSummary{"scene", "scene_drawing_summary"};
 constexpr diagnostics::EventIdentity kFailed{"scene", "scene_drawing_failed"};
 constexpr diagnostics::EventIdentity kEyesDrawingSummary{"scene", "scene_eyes_drawing_summary"};
+constexpr diagnostics::EventIdentity kStatesRefused{"scene", "pipeline_states_refused"};
+// Only where there are files to keep the states in.
+#if RAWFRAME_FILE_SYSTEM
+constexpr diagnostics::EventIdentity kStatesPrewarmed{"scene", "pipeline_states_prewarmed"};
+constexpr diagnostics::EventIdentity kStatesKept{"scene", "pipeline_states_kept"};
+/// The frames after which what a run's frames wanted is taken as all it
+/// wants: ten seconds at 60.
+constexpr std::uint64_t kSettledFrames = 600;
+#endif
 constexpr std::string_view kMaybe[] = {
     render::kFrames.name, render_scene::kSceneFrames.name, view::kPreviewCamera.name};
 constexpr std::string_view kProvided[] = {kSceneCaptures.name};
@@ -56,6 +74,9 @@ public:
         textures_ = [scene = scene_](std::uint64_t id) {
             return scene->texture(id);
         };
+#if RAWFRAME_FILE_SYSTEM
+        statesPath_ = context.configuration().path("scene.pipeline_states");
+#endif
         return {};
     }
 
@@ -112,6 +133,7 @@ public:
                 return;
             }
             renderer_ = std::move(*made);
+            prewarm();
             // The render textures' views first, so the scene samples what
             // they drew in the same frame.
             for (const render_scene::TextureFrame& kTexture : scene_->textureFrames()) {
@@ -134,6 +156,8 @@ public:
             frames_->join(*renderer_, kOrder);
             frames_->join(renderer_->composed(), kComposedOrder);
         }
+        // What the frames so far wanted, for the next run.
+        keepStates();
         // The render scale follows how the frames keep up.
         if (const render::FramePace kPace = frames_->pace(); kPace.done != paced_) {
             paced_ = kPace.done;
@@ -431,6 +455,90 @@ public:
     }
 
 private:
+    /// The effects the last run's views wanted, read from
+    /// `scene.pipeline_states`, asked for as the renderer is made, while
+    /// the game loads. A file missing, or not their canonical spelling
+    /// (said so), asks for nothing.
+    void prewarm() noexcept {
+#if RAWFRAME_FILE_SYSTEM
+        if (!statesPath_.has_value()) {
+            return;
+        }
+        std::error_code error;
+        const std::uintmax_t kSize = std::filesystem::file_size(*statesPath_, error);
+        if (error) {
+            return;
+        }
+        // One past the bound is not read.
+        if (kSize > kMostPipelineStatesBytes) {
+            refusedStates("the pipeline states are too long");
+            return;
+        }
+        const std::optional<std::string> kText = base::readWholeFile(*statesPath_);
+        if (!kText.has_value()) {
+            return;
+        }
+        auto states = readPipelineStates(*kText);
+        if (!states.has_value()) {
+            refusedStates(states.error().description());
+            return;
+        }
+        kept_ = *states;
+        if (const result::Status kAsked = renderer_->prewarm(*states); !kAsked.has_value()) {
+            refusedStates(kAsked.error().description());
+            return;
+        }
+        emitter_.log(diagnostics::Severity::Info,
+                     kStatesPrewarmed,
+                     "the last run's pipeline states were asked for as the game loads",
+                     {diagnostics::field("states", writePipelineStates(*states)),
+                      diagnostics::field("effectsAsked", renderer_->statistics().effectsPrewarmed)});
+#endif
+    }
+
+    void refusedStates(std::string_view why) noexcept {
+        emitter_.log(diagnostics::Severity::Warning,
+                     kStatesRefused,
+                     "the last run's pipeline states were not used",
+                     {diagnostics::field("reason", std::string{why})});
+    }
+
+    /// What this run's frames wanted, put in place whole for the next
+    /// whenever it differs from what the file holds: at once when a frame
+    /// wants something the file lacks, a few times a run, mostly as the
+    /// game loads; once the frames have settled when they want less, so an
+    /// effect a game stopped using drops out without the file shrinking
+    /// to what the first frames happened to want. Never on stopping, whose
+    /// budget is for letting go.
+    void keepStates() noexcept {
+#if RAWFRAME_FILE_SYSTEM
+        if (!statesPath_.has_value()) {
+            return;
+        }
+        const PipelineStates kNow = renderer_->pipelineStates();
+        if (kept_ == kNow) {
+            return;
+        }
+        const bool kLess = kept_.has_value() && (kNow.effects & ~kept_->effects) == 0 &&
+                           (kNow.samples == 0 || kNow.samples == kept_->samples);
+        if (kLess && renderer_->statistics().frames < kSettledFrames) {
+            return;
+        }
+        // Tried once for each change, kept or not.
+        kept_ = kNow;
+        const std::string kText = writePipelineStates(kNow);
+        const bool kKept = base::replaceFile(*statesPath_, std::as_bytes(std::span{kText.data(), kText.size()}));
+        emitter_.log(kKept ? diagnostics::Severity::Info : diagnostics::Severity::Warning,
+                     kStatesKept,
+                     kKept ? "this run's pipeline states were kept for the next"
+                           : "this run's pipeline states could not be kept",
+                     {diagnostics::field("states", kText)});
+#endif
+    }
+
+    std::optional<std::string> statesPath_;
+    /// What the states file holds, as far as this run knows.
+    std::optional<PipelineStates> kept_;
     render::Frames* frames_ = nullptr;
     view::PreviewCamera* preview_ = nullptr;
     render_scene::SceneFrames* scene_ = nullptr;

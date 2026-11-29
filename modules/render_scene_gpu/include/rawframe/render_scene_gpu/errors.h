@@ -18,6 +18,9 @@ enum class SceneGpuError : std::uint32_t {
     OverLimit = 2,
     /// Asked of a device that is not ready, or was lost.
     State = 3,
+    /// Text that is not the canonical spelling of what it holds: a run's
+    /// pipeline states.
+    Format = 4,
 };
 
 [[nodiscard]] constexpr result::ErrorCode code(SceneGpuError error) noexcept {

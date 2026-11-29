@@ -63,6 +63,7 @@ A native client reads its settings from `client.conf` beside it, and a phone's f
 | `scene.client` | In a process holding several clients, the one whose World is drawn; a game showing several local players by its layout names none. |
 | `render.frame_transfer_mib` | The megabytes one frame may upload to the graphics device and read back from it, 16 (the default) to 256; what is past 16 of the uploads goes to the UI's images, and the device keeps as many again for each frame in flight. Studio and the client it shows in its viewport ask for 48, so the viewport's picture is drawn, read back and shown at the window's own pixels. |
 | `render.pipeline_cache` | A file where the graphics driver's compiled pipelines are kept from one run to the next, so the next builds them sooner; read as the device opens and written as the client ends. One damaged, past 64 MiB, or from another driver, graphics card or engine version is not used and is written anew. An exported native game keeps `pipelines.cache` beside the client. |
+| `scene.pipeline_states` | A file where the effects the game's views wanted (ambient occlusion, bloom, multisampling and the others) are kept from one run to the next, so the next asks for their pipelines while the game loads rather than on the frame that first shows each. Written as the client ends; one that is not as the client writes it is not used and is written anew. An exported native game keeps `pipelines.states` beside the client. |
 
 ## Updates
 
