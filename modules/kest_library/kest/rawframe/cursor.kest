@@ -47,8 +47,10 @@ fn shape(wanted: u32) {
 
 // The texture the game's `texture` line names `texture` as the cursor: its
 // image of 8-bit RGBA texels, at most 128 a side, with its hotspot in the
-// image's texels from its top left. A texture that cannot be a cursor
-// leaves the shape, and says why in the client's log.
+// image's texels from its top left. Import the texture with "exact": true,
+// or the cook compresses it to BC7, which cannot be a cursor. A texture
+// that cannot be a cursor leaves the shape, and says why once in the
+// client's log.
 fn image(texture: u64, hotspotX: u32, hotspotY: u32) {
     Cursor.image(texture, hotspotX, hotspotY)
 }
