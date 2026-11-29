@@ -193,6 +193,56 @@ std::optional<view::Typing> typingOf(const window::Event& event) {
     }
 }
 
+/// A window's event as a preview's input, at the window's own points;
+/// none for one a preview does not read.
+std::optional<world_tooling::WindowInput> previewInputOf(const window::Event& event) {
+    using Kind = world_tooling::WindowInput::Kind;
+    const auto kButton = [&event]() -> std::optional<std::uint8_t> {
+        switch (event.pointer.button) {
+        case window::MouseButton::Left:
+            return 0;
+        case window::MouseButton::Right:
+            return 1;
+        case window::MouseButton::Middle:
+            return 2;
+        default:
+            return std::nullopt;
+        }
+    };
+    switch (event.kind) {
+    case window::EventKind::ButtonDown:
+    case window::EventKind::ButtonUp:
+        if (const std::optional<std::uint8_t> kPressed = kButton(); kPressed.has_value()) {
+            return world_tooling::WindowInput{.kind = event.kind == window::EventKind::ButtonDown ? Kind::Press
+                                                                                                  : Kind::Release,
+                                              .x = event.pointer.position.x,
+                                              .y = event.pointer.position.y,
+                                              .button = *kPressed,
+                                              .modifiers = event.pointer.modifiers};
+        }
+        return std::nullopt;
+    case window::EventKind::CursorMoved:
+        return world_tooling::WindowInput{.kind = Kind::Move,
+                                          .x = event.pointer.position.x,
+                                          .y = event.pointer.position.y,
+                                          .modifiers = event.pointer.modifiers};
+    case window::EventKind::CursorLeft:
+    case window::EventKind::FocusLost:
+        return world_tooling::WindowInput{.kind = Kind::Leave};
+    case window::EventKind::Wheel:
+        return world_tooling::WindowInput{.kind = Kind::Wheel, .deltaX = event.motion.x, .deltaY = event.motion.y};
+    case window::EventKind::KeyDown:
+    case window::EventKind::KeyUp:
+        return world_tooling::WindowInput{.kind =
+                                              event.kind == window::EventKind::KeyDown ? Kind::KeyDown : Kind::KeyUp,
+                                          .usage = event.key.usage,
+                                          .repeat = event.key.repeat,
+                                          .modifiers = event.key.modifiers};
+    default:
+        return std::nullopt;
+    }
+}
+
 /// An editor's input as the window's own record, for `window`.
 std::optional<window::Event> windowEventOf(const world_tooling::WindowInput& given, window::WindowId window) {
     window::Event made{.window = window};
@@ -238,19 +288,6 @@ std::optional<window::Event> windowEventOf(const world_tooling::WindowInput& giv
 }
 
 } // namespace
-
-std::optional<view::Ray> WindowHost::previewRay(float x, float y) const {
-    const view::ViewSize kWindow = views_.window();
-    const view::Region kRegion = view::previewRegion(settings_.preview->others().size() + 1, 0);
-    const float kLeft = kRegion.left * kWindow.width;
-    const float kTop = kRegion.top * kWindow.height;
-    const view::ViewSize kSize{.width = kRegion.width * kWindow.width, .height = kRegion.height * kWindow.height};
-    if (x < kLeft || y < kTop || x >= kLeft + kSize.width || y >= kTop + kSize.height) {
-        return std::nullopt;
-    }
-    const auto kRay = view::pointToRay(*settings_.preview->looking(), kSize, x - kLeft, y - kTop);
-    return kRay.has_value() ? std::optional<view::Ray>{*kRay} : std::nullopt;
-}
 
 bool WindowHost::asFinger(window::Event& event) noexcept {
     // One finger, its id as a platform's are: stable from down to up.
@@ -439,7 +476,8 @@ result::Status WindowHost::start(window::Windows& windows) {
             showWhenAsked_ = false;
         }
         // An editor's viewport, its camera flown here.
-        RAWFRAME_TRY_ASSIGN(flying_, kConfiguration->truth("preview.flight", false));
+        RAWFRAME_TRY_ASSIGN(const bool kFlying, kConfiguration->truth("preview.flight", false));
+        control_.fly(kFlying);
         // An editor's edited World, its picture standing while time alone
         // moves it.
         RAWFRAME_TRY_ASSIGN(const bool kEdited, kConfiguration->truth("preview.edited", false));
@@ -607,9 +645,16 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
                 windows.requestMode(window_, kWhole ? window::Mode::Windowed : window::Mode::BorderlessFullscreen));
             continue;
         }
-        // A flown preview's input is its camera's alone.
-        if (fly(*event)) {
-            continue;
+        // A preview's input moves its camera, picks and points there; a
+        // flown preview's is its camera's alone.
+        if (settings_.preview != nullptr) {
+            if (const auto kInput = previewInputOf(*event);
+                kInput.has_value() &&
+                control_.take(*settings_.preview,
+                              *kInput,
+                              view::ViewSize{.width = views_.window().width, .height = views_.window().height})) {
+                continue;
+            }
         }
         bridge_->take(*event);
         takeCursor(windows, *event);
@@ -662,14 +707,6 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
                 view::UiPointing::Held{.control = kHolds(window::Modifier::Control) || kHolds(window::Modifier::Meta),
                                        .shift = kHolds(window::Modifier::Shift),
                                        .secondary = event->pointer.button == window::MouseButton::Right});
-            // Where an author clicked in the preview, as a ray.
-            if (settings_.preview != nullptr && settings_.preview->looking().has_value() &&
-                event->pointer.button == window::MouseButton::Left) {
-                if (const auto kRay = previewRay(event->pointer.position.x, event->pointer.position.y);
-                    kRay.has_value()) {
-                    settings_.preview->clicked(*kRay, event->pointer.modifiers);
-                }
-            }
         } else if (event->kind == window::EventKind::TouchDown || event->kind == window::EventKind::TouchMoved ||
                    event->kind == window::EventKind::TouchUp || event->kind == window::EventKind::TouchCancelled) {
             // A finger is the pointer while it touches.
@@ -681,31 +718,14 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
             pointing_.touched(kTouching, event->touch.id, event->touch.position.x, event->touch.position.y);
         } else if (event->kind == window::EventKind::ButtonUp) {
             pointing_.released();
-            // And where the press was let go, for a drag.
-            if (settings_.preview != nullptr && settings_.preview->looking().has_value() &&
-                event->pointer.button == window::MouseButton::Left) {
-                if (const auto kRay = previewRay(event->pointer.position.x, event->pointer.position.y);
-                    kRay.has_value()) {
-                    settings_.preview->released(*kRay);
-                }
-            }
         }
         if (event->kind == window::EventKind::Wheel) {
             pointing_.wheeled(event->motion.x, event->motion.y);
         }
-        moveView(*event);
         if (event->kind == window::EventKind::CursorMoved) {
             pointing_.pointAt(event->pointer.position.x, event->pointer.position.y);
-            // And where it points in a preview, so the handle under it is
-            // drawn lit.
-            if (settings_.preview != nullptr && settings_.preview->looking().has_value()) {
-                settings_.preview->pointed(previewRay(event->pointer.position.x, event->pointer.position.y));
-            }
         } else if (event->kind == window::EventKind::CursorLeft || event->kind == window::EventKind::FocusLost) {
             pointing_.left();
-            if (settings_.preview != nullptr) {
-                settings_.preview->pointed(std::nullopt);
-            }
         }
         // A field holding focus takes what is typed; the keys still
         // reach the players' input, whose gated actions they no longer move.
@@ -749,7 +769,7 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
     }
     // The flown preview's view moved by what the input asked, at the
     // frame's pace.
-    if (flying_ && settings_.preview != nullptr) {
+    if (control_.flying() && settings_.preview != nullptr) {
         const execution::MonotonicInstant kNow = clock_.now();
         const double kSeconds = flown_.has_value() ? static_cast<double>((kNow - *flown_).nanoseconds) / 1e9 : 0.0;
         flown_ = kNow;
@@ -874,173 +894,6 @@ void WindowHost::followAccess(window::Windows& windows) {
     // A platform that refuses an update leaves the UI as it was last read;
     // the game plays on.
     static_cast<void>(access_.update());
-}
-
-bool WindowHost::fly(const window::Event& event) {
-    if (!flying_ || settings_.preview == nullptr || !settings_.preview->looking().has_value()) {
-        return false;
-    }
-    view::Steering& steering = settings_.preview->steering();
-    const auto kHeld = [](std::uint16_t modifiers, window::Modifier modifier) {
-        return (modifiers & static_cast<std::uint16_t>(modifier)) != 0;
-    };
-    switch (event.kind) {
-    case window::EventKind::ButtonDown: {
-        const std::array<float, 2> kAt{event.pointer.position.x, event.pointer.position.y};
-        if (event.pointer.button == window::MouseButton::Right) {
-            turning_ = kAt;
-            return true;
-        }
-        if (event.pointer.button == window::MouseButton::Middle) {
-            panning_ = kAt;
-            return true;
-        }
-        if (event.pointer.button == window::MouseButton::Left &&
-            kHeld(event.pointer.modifiers, window::Modifier::Alt)) {
-            altOrbiting_ = kAt;
-            return true;
-        }
-        // A left press picks and drags, as it does in any preview.
-        return false;
-    }
-    case window::EventKind::ButtonUp:
-        if (event.pointer.button == window::MouseButton::Right) {
-            turning_.reset();
-            // The keys fly only while it is held.
-            steering = view::Steering{.turn = steering.turn, .pan = steering.pan, .orbit = steering.orbit};
-            return true;
-        }
-        if (event.pointer.button == window::MouseButton::Middle) {
-            panning_.reset();
-            return true;
-        }
-        if (event.pointer.button == window::MouseButton::Left && altOrbiting_.has_value()) {
-            altOrbiting_.reset();
-            return true;
-        }
-        return false;
-    case window::EventKind::CursorMoved: {
-        const std::array<float, 2> kAt{event.pointer.position.x, event.pointer.position.y};
-        const auto kCarry = [&kAt](std::optional<std::array<float, 2>>& from, std::array<double, 2>& into) {
-            if (from.has_value()) {
-                into[0] += kAt[0] - (*from)[0];
-                into[1] += kAt[1] - (*from)[1];
-                from = kAt;
-            }
-        };
-        kCarry(turning_, steering.turn);
-        kCarry(panning_, steering.pan);
-        kCarry(altOrbiting_, steering.orbit);
-        // The pointer still points, for the handle lit under it.
-        return false;
-    }
-    case window::EventKind::Wheel:
-        // The window's wheel turned away is positive; toward the author
-        // counts so here. With the right button held, it sets the speed.
-        (turning_.has_value() ? steering.speedWheel : steering.wheel) += -event.motion.y;
-        return true;
-    case window::EventKind::KeyDown:
-    case window::EventKind::KeyUp: {
-        const bool kDown = event.kind == window::EventKind::KeyDown;
-        constexpr std::uint16_t kW = 0x1A;
-        constexpr std::uint16_t kA = 0x04;
-        constexpr std::uint16_t kS = 0x16;
-        constexpr std::uint16_t kD = 0x07;
-        constexpr std::uint16_t kQ = 0x14;
-        constexpr std::uint16_t kE = 0x08;
-        constexpr std::uint16_t kLeftShift = 0xE1;
-        constexpr std::uint16_t kRightShift = 0xE5;
-        bool* held = nullptr;
-        switch (event.key.usage) {
-        case kW:
-            held = &steering.forward;
-            break;
-        case kA:
-            held = &steering.left;
-            break;
-        case kS:
-            held = &steering.back;
-            break;
-        case kD:
-            held = &steering.right;
-            break;
-        case kQ:
-            held = &steering.down;
-            break;
-        case kE:
-            held = &steering.up;
-            break;
-        case kLeftShift:
-        case kRightShift:
-            steering.faster = kDown;
-            return turning_.has_value();
-        default:
-            return false;
-        }
-        // Flown only while the right button turns, else the key is the
-        // editor's (W, E, R choose a tool).
-        if (!turning_.has_value()) {
-            *held = false;
-            return false;
-        }
-        *held = kDown;
-        return true;
-    }
-    default:
-        return false;
-    }
-}
-
-void WindowHost::moveView(const window::Event& event) {
-    // A preview's view moved as an editor's viewport is: the wheel
-    // zooms and a drag with the right button orbits, both told to the
-    // preview, which the author's session reads.
-    if (settings_.preview == nullptr || !settings_.preview->looking().has_value()) {
-        orbiting_.reset();
-        return;
-    }
-    // With Shift held, freelook's: the view turned about its eye and flown
-    // along.
-    // A wheel's record names no modifiers, so the last a key or the
-    // pointer told are kept.
-    if (event.kind == window::EventKind::KeyDown || event.kind == window::EventKind::KeyUp) {
-        modifiers_ = event.key.modifiers;
-        // A Shift key's own record may tell the modifiers before it, so it
-        // is read by its place: HID's left and right Shift.
-        constexpr std::uint16_t kLeftShift = 0xE1;
-        constexpr std::uint16_t kRightShift = 0xE5;
-        if (event.key.usage == kLeftShift || event.key.usage == kRightShift) {
-            const auto kShift = static_cast<std::uint16_t>(window::Modifier::Shift);
-            modifiers_ = event.kind == window::EventKind::KeyDown ? static_cast<std::uint16_t>(modifiers_ | kShift)
-                                                                  : static_cast<std::uint16_t>(modifiers_ & ~kShift);
-        }
-    } else if (event.kind == window::EventKind::CursorMoved || event.kind == window::EventKind::ButtonDown ||
-               event.kind == window::EventKind::ButtonUp) {
-        modifiers_ = event.pointer.modifiers;
-    }
-    const bool kFree = (modifiers_ & static_cast<std::uint16_t>(window::Modifier::Shift)) != 0;
-    if (event.kind == window::EventKind::Wheel) {
-        // The window's wheel turned away is positive; the preview counts
-        // toward the author so.
-        if (kFree) {
-            settings_.preview->flown(-event.motion.y);
-        } else {
-            settings_.preview->wheeled(-event.motion.y);
-        }
-    } else if (event.kind == window::EventKind::ButtonDown && event.pointer.button == window::MouseButton::Right) {
-        orbiting_ = std::array<float, 2>{event.pointer.position.x, event.pointer.position.y};
-    } else if (event.kind == window::EventKind::ButtonUp && event.pointer.button == window::MouseButton::Right) {
-        orbiting_.reset();
-    } else if (event.kind == window::EventKind::CursorMoved && orbiting_.has_value()) {
-        const double kAcross = event.pointer.position.x - (*orbiting_)[0];
-        const double kUp = event.pointer.position.y - (*orbiting_)[1];
-        if (kFree) {
-            settings_.preview->looked(kAcross, kUp);
-        } else {
-            settings_.preview->orbited(kAcross, kUp);
-        }
-        orbiting_ = std::array<float, 2>{event.pointer.position.x, event.pointer.position.y};
-    }
 }
 
 void WindowHost::followTextInput(window::Windows& windows) {

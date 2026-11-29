@@ -27,6 +27,7 @@
 #include "rawframe/view/asides.h"
 #include "rawframe/view/clipboard.h"
 #include "rawframe/view/closing.h"
+#include "rawframe/view/control.h"
 #include "rawframe/view/cursor.h"
 #include "rawframe/view/dialogs.h"
 #include "rawframe/view/dropping.h"
@@ -102,8 +103,6 @@ private:
     /// A capture the platform refused until a press (the web's pointer
     /// lock) is asked again at the next press.
     void takeCursor(window::Windows& windows, const window::Event& event);
-    /// Tells a preview the wheel and the right button's drags.
-    void moveView(const window::Event& event);
     /// The UI's readers told what changed, the window's scale and, on X11,
     /// its place first; on Android, Windows, and macOS, read once a
     /// client asks, for each view, its root handed to the window.
@@ -127,9 +126,6 @@ private:
     bool forwardedOver_ = false;
     /// Whether `event` was handed over, in place of acted on.
     bool forwarded(const window::Event& event);
-    /// The ray from the preview's look through window point (`x`, `y`),
-    /// in its region of a split window; none outside it.
-    [[nodiscard]] std::optional<view::Ray> previewRay(float x, float y) const;
     view::UiTyping typing_;
     view::UiNavigation navigation_;
     /// Where the window's UI is read for assistive technology, and
@@ -163,23 +159,12 @@ private:
     /// `event` made a finger's where the mouse plays one; whether it is
     /// still acted on, a touch screen having no hover or other buttons.
     bool asFinger(window::Event& event) noexcept;
-    /// Where the pointer was while the right button is held in a preview,
-    /// so its moves orbit the preview's view; none while it is not.
-    std::optional<std::array<float, 2>> orbiting_;
-    /// Flown as an editor's viewport camera, where `preview.flight`
-    /// says so: the input is the preview's, the game hears none of it.
-    /// Where the pointer was while the right button turns, the middle
-    /// pans, or Alt and the left orbit; when it was last flown.
-    bool flying_ = false;
-    std::optional<std::array<float, 2>> turning_;
-    std::optional<std::array<float, 2>> panning_;
-    std::optional<std::array<float, 2>> altOrbiting_;
+    /// What the preview's input does to its camera: flown as an editor's
+    /// viewport camera where `preview.flight` says so, the input then the
+    /// preview's and the game hearing none of it; and when it was last
+    /// flown.
+    view::PreviewControl control_;
     std::optional<execution::MonotonicInstant> flown_;
-    /// What the input asks of a flown preview's view; whether it took it.
-    bool fly(const window::Event& event);
-    /// The modifiers last told while a preview looks, for the wheel's
-    /// records, which name none.
-    std::uint16_t modifiers_ = 0;
     /// The caret the platform was last asked for text input at, none while
     /// it was not asked.
     std::optional<view::UiTyping::Caret> textInput_;
