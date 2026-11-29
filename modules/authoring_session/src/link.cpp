@@ -8,6 +8,7 @@
 #include "rawframe/document/json.h"
 #include "rawframe/execution/time.h"
 #include "rawframe/network_quic/quic.h"
+#include "rawframe/world_tooling/direct.h"
 #include "rawframe/world_tooling/server.h"
 #include "replies.h"
 
@@ -38,10 +39,19 @@ bool answered(std::string_view reply) {
     return kParsed.has_value() && kParsed->find("answer") != nullptr;
 }
 
-ToolingLink::ToolingLink() = default;
+namespace {
 
-ToolingLink::~ToolingLink() {
-    if (client_ != nullptr) {
+/// A link over QUIC.
+class QuicLink final : public ToolingLink {
+public:
+    QuicLink(std::unique_ptr<network_quic::QuicNetwork> network,
+             std::unique_ptr<network::Provider> provider,
+             std::unique_ptr<LineClient> client)
+        : network_(std::move(network)), provider_(std::move(provider)), client_(std::move(client)) {
+    }
+    QuicLink(const QuicLink&) = delete;
+    QuicLink& operator=(const QuicLink&) = delete;
+    ~QuicLink() override {
         // Said for the endpoint, waited for until it is received, not
         // answered: a busy program answers only in its next frame. A
         // program already stopped receives nothing, and its link once
@@ -52,6 +62,119 @@ ToolingLink::~ToolingLink() {
         }
         client_->close();
     }
+
+    std::optional<std::string> ask(std::string_view record) override {
+        return client_->ask(record);
+    }
+    bool tellLast(std::string_view record) override {
+        return client_->tell(record, kEndWithin);
+    }
+    bool send(std::string_view record) override {
+        return client_->send(record);
+    }
+    std::vector<std::string> heard() override {
+        return client_->heard(0);
+    }
+    [[nodiscard]] bool closed() const noexcept override {
+        return client_->closed();
+    }
+    [[nodiscard]] bool overran() const noexcept override {
+        return client_->overran();
+    }
+    [[nodiscard]] bool silent() const noexcept override {
+        return client_->silent();
+    }
+
+private:
+    // The client speaks through the provider, which the network runs:
+    // they go client first.
+    std::unique_ptr<network_quic::QuicNetwork> network_;
+    std::unique_ptr<network::Provider> provider_;
+    std::unique_ptr<LineClient> client_;
+};
+
+/// A link to a Runtime this process runs, answered at once.
+class DirectLink final : public ToolingLink {
+public:
+    explicit DirectLink(world_tooling::DirectTooling& tooling) : tooling_(tooling) {
+    }
+
+    std::optional<std::string> ask(std::string_view record) override {
+        world_tooling::DirectEndpoint* endpoint = closed_ ? nullptr : tooling_.endpoint();
+        silent_ = endpoint == nullptr;
+        if (endpoint == nullptr) {
+            // The Runtime stopped: nothing answers again.
+            closed_ = true;
+            return std::nullopt;
+        }
+        bool ended = false;
+        std::string reply = endpoint->answer(record, ended);
+        closed_ = ended;
+        // A record is answered with one line.
+        if (!reply.empty() && reply.back() == '\n') {
+            reply.pop_back();
+        }
+        return reply;
+    }
+    bool tellLast(std::string_view record) override {
+        return ask(record).has_value();
+    }
+    bool send(std::string_view record) override {
+        std::optional<std::string> reply = ask(record);
+        if (!reply.has_value()) {
+            return false;
+        }
+        // Kept as a connection's link keeps what it hears: its newest, to
+        // a bound.
+        unheardBytes_ += reply->size() + kUnheardLineCost;
+        unheard_.push_back(std::move(*reply));
+        while (unheardBytes_ > kMostUnheardBytes) {
+            unheardBytes_ -= unheard_.front().size() + kUnheardLineCost;
+            unheard_.erase(unheard_.begin());
+        }
+        return true;
+    }
+    std::vector<std::string> heard() override {
+        unheardBytes_ = 0;
+        return std::exchange(unheard_, {});
+    }
+    [[nodiscard]] bool closed() const noexcept override {
+        return closed_;
+    }
+    [[nodiscard]] bool overran() const noexcept override {
+        // Nothing comes in pieces to run past a limit.
+        return false;
+    }
+    [[nodiscard]] bool silent() const noexcept override {
+        return silent_;
+    }
+
+private:
+    world_tooling::DirectTooling& tooling_;
+    std::vector<std::string> unheard_;
+    std::size_t unheardBytes_ = 0;
+    bool closed_ = false;
+    bool silent_ = false;
+};
+
+} // namespace
+
+std::unique_ptr<ToolingLink> ToolingLink::direct(world_tooling::DirectTooling& tooling, std::string& said) {
+    auto link = std::make_unique<DirectLink>(tooling);
+    document::Value hello = document::Value::object();
+    hello.add("kind", document::Value::string("tooling.hello"));
+    hello.add("id", document::Value::integer(0));
+    hello.add("protocolVersion", document::Value::integer(world_tooling::kToolingProtocolVersion));
+    auto welcome = link->ask(document::writeCompact(hello));
+    if (!welcome.has_value()) {
+        said = "the game is not running";
+        return nullptr;
+    }
+    said = std::move(*welcome);
+    if (!answered(said)) {
+        return nullptr;
+    }
+    return link;
 }
 
 std::unique_ptr<ToolingLink>
@@ -77,10 +200,7 @@ ToolingLink::open(std::string_view endpoint, const char* pinFile, const char* to
         said = "no provider for the tooling protocol";
         return nullptr;
     }
-    std::unique_ptr<ToolingLink> link{new ToolingLink};
-    link->network_ = std::move(*network);
-    link->provider_ = std::move(*provider);
-    auto client = std::make_unique<LineClient>(*link->provider_, world_tooling::toolingProfile(1).maximumStreamSend);
+    auto client = std::make_unique<LineClient>(**provider, world_tooling::toolingProfile(1).maximumStreamSend);
     if (!client->connected(endpoint)) {
         said = "the endpoint could not be reached, or did not trust the pin";
         return nullptr;
@@ -99,36 +219,7 @@ ToolingLink::open(std::string_view endpoint, const char* pinFile, const char* to
     if (!answered(said)) {
         return nullptr;
     }
-    link->client_ = std::move(client);
-    return link;
-}
-
-std::optional<std::string> ToolingLink::ask(std::string_view record) {
-    return client_->ask(record);
-}
-
-bool ToolingLink::tellLast(std::string_view record) {
-    return client_->tell(record, kEndWithin);
-}
-
-bool ToolingLink::send(std::string_view record) {
-    return client_->send(record);
-}
-
-std::vector<std::string> ToolingLink::heard() {
-    return client_->heard(0);
-}
-
-bool ToolingLink::closed() const noexcept {
-    return client_->closed();
-}
-
-bool ToolingLink::silent() const noexcept {
-    return client_->silent();
-}
-
-bool ToolingLink::overran() const noexcept {
-    return client_->overran();
+    return std::make_unique<QuicLink>(std::move(*network), std::move(*provider), std::move(client));
 }
 
 HostLink::HostLink() = default;

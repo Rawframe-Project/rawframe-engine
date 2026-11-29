@@ -79,9 +79,10 @@ public:
     Held(std::filesystem::path game,
          std::filesystem::path root,
          std::filesystem::path cook,
-         std::filesystem::path thumbnail)
-        : game_(std::move(game)), root_(std::filesystem::weakly_canonical(root)), cook_(cook),
-          cooking_(std::move(cook)), meshPictures_{.tool = std::move(thumbnail)},
+         std::filesystem::path thumbnail,
+         ToolingOpener opener)
+        : game_(std::move(game)), root_(std::filesystem::weakly_canonical(root)), preview_(std::move(opener)),
+          cook_(cook), cooking_(std::move(cook)), meshPictures_{.tool = std::move(thumbnail)},
           sheets_(root_, ".styles", "style sheet"), uis_(root_, ".ui", "UI document"),
           materials_(root_, ".rfmaterial", "material instance"),
           games_(root_, ".game", "game description", &readsGameDescription),
@@ -1302,8 +1303,9 @@ struct Session::State {
     State(std::filesystem::path game,
           std::filesystem::path root,
           std::filesystem::path cook,
-          std::filesystem::path thumbnail)
-        : held(std::move(game), std::move(root), std::move(cook), std::move(thumbnail)) {
+          std::filesystem::path thumbnail,
+          ToolingOpener opener)
+        : held(std::move(game), std::move(root), std::move(cook), std::move(thumbnail), std::move(opener)) {
     }
     Held held;
 };
@@ -1311,8 +1313,10 @@ struct Session::State {
 Session::Session(std::filesystem::path game,
                  std::filesystem::path root,
                  std::filesystem::path cook,
-                 std::filesystem::path thumbnail)
-    : state_(std::make_unique<State>(std::move(game), std::move(root), std::move(cook), std::move(thumbnail))) {
+                 std::filesystem::path thumbnail,
+                 ToolingOpener opener)
+    : state_(std::make_unique<State>(
+          std::move(game), std::move(root), std::move(cook), std::move(thumbnail), std::move(opener))) {
 }
 
 Session::~Session() = default;

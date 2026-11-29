@@ -20,7 +20,7 @@ Downloaded games, mods, scripts, assets, network peers and external data are unt
 
 - **The server decides.** Clients send input and commands, never state; a server consumes each input once and checks every command's kind, size and rate before any system reads it ([networking.md](networking.md#lanes)).
 - **Admission first.** Nothing reaches a game before a connection is admitted. Compatibility is exact, with no downgrade. A peer that breaks the protocol is closed, and repeated malformed input ends the connection.
-- **Secrets compared in constant time.** Tokens (tooling endpoints, shared sessions) are compared in a time that depends only on their lengths. A tooling endpoint grants only what its configuration names, and the debugger attaches only on loopback.
+- **Secrets compared in constant time.** Tokens (tooling endpoints, shared sessions) are compared in a time that depends only on their lengths. A tooling endpoint grants only what its configuration names, and the debugger attaches only on loopback. A client in the endpoint's own process (`rawframe.tooling.direct`) needs no token, since only the host that runs the game can lend it, and is never granted the debugger.
 - **Unpredictable values from the OS.** Session nonces and epochs come from the operating system's secure source; simulation randomness never does.
 
 ## Content and updates

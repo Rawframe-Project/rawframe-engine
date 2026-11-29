@@ -6,11 +6,13 @@
 
 #include "rawframe/schema/registry.h"
 #include "rawframe/test/test.h"
+#include "rawframe/world_runtime/debugging.h"
 #include "rawframe/world_tooling/server.h"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -492,4 +494,93 @@ RAWFRAME_TEST(EntitiesAreListedInPagesAndReadByTheirFields) {
     RAWFRAME_EXPECT(replyTo(kSent, "6").find(R"("code":"malformed")") != std::string::npos);
     RAWFRAME_EXPECT(replyTo(kSent, "7").find(R"("code":"malformed")") != std::string::npos);
     RAWFRAME_EXPECT(provider.closed.empty());
+}
+
+namespace {
+
+/// A game's scripts that never stop.
+class NeverStopped final : public world_runtime::Debugging {
+public:
+    world_runtime::DebugBroken breakAt(std::vector<std::string>,
+                                       std::vector<world_runtime::DebugLine>) noexcept override {
+        return {};
+    }
+    void whileStopped(std::function<bool()>) noexcept override {
+    }
+    bool step(world_runtime::DebugStep) noexcept override {
+        return false;
+    }
+    bool stopped() const noexcept override {
+        return false;
+    }
+    std::uint64_t stops() const noexcept override {
+        return 0;
+    }
+    std::vector<world_runtime::DebugFrame> stack() const override {
+        return {};
+    }
+};
+
+} // namespace
+
+RAWFRAME_TEST(AClientInTheProcessIsAnsweredAsAConnectionIs) {
+    // One server answering both a connection and a client in its own
+    // process, with no token: what each record is answered is the same.
+    FedProvider provider;
+    KeptPreview preview;
+    NeverStopped debugging;
+    auto server = *ToolingServer::create(provider,
+                                         {.token = kToken,
+                                          .grants = {.inspect = true, .view = true, .debug = true},
+                                          .previewer = &preview,
+                                          .debugging = &debugging});
+    provider.accept(1);
+    provider.say(1, hello());
+    server->serve(nullptr, {}, {});
+    bool ended = false;
+    const std::string kWelcome =
+        server->answerDirect(R"({"kind":"tooling.hello","id":1,"protocolVersion":1})", nullptr, {}, ended);
+    RAWFRAME_EXPECT(!ended && provider.sent[1].find(R"("grants":["inspect","view","debug"])") != std::string::npos);
+    // A debugger stops the thread that asks: a client in the process is
+    // never granted one, though a connection is.
+    RAWFRAME_EXPECT(kWelcome.find(R"("grants":["inspect","view"])") != std::string::npos);
+    provider.sent[1].clear();
+    provider.say(1, std::string{R"({"kind":"debug.status","id":8})"} + "\n");
+    server->serve(nullptr, {}, {});
+    RAWFRAME_EXPECT(provider.sent[1].find(R"("kind":"debug.status")") != std::string::npos);
+    RAWFRAME_EXPECT(
+        server->answerDirect(R"({"kind":"debug.status","id":8})", nullptr, {}, ended).find(R"("code":"not_granted")") !=
+            std::string::npos &&
+        !ended);
+    for (const std::string_view kRecord :
+         {R"({"kind":"tooling.status","id":2})",
+          R"({"kind":"tooling.read_entity","id":3,"entity":"1:1"})",
+          R"({"kind":"tooling.look","id":4,"view":{"eye":[0,8,10],"target":[0,0,0],"fieldOfView":60}})",
+          R"({"kind":"tooling.clicked","id":5})",
+          R"({"kind":"tooling.pick","id":6,"origin":[0,0,0],"toward":[0,0,1]})",
+          R"({"kind":"tooling.nothing","id":7})"}) {
+        provider.sent[1].clear();
+        provider.say(1, std::string{kRecord} + "\n");
+        server->serve(nullptr, {}, {});
+        const std::string kDirect = server->answerDirect(kRecord, nullptr, {}, ended);
+        RAWFRAME_EXPECT(!kDirect.empty() && kDirect == provider.sent[1] && !ended);
+    }
+    RAWFRAME_EXPECT(preview.kept.has_value() && preview.kept->eye[2] == 10);
+    // Ended where a connection would be closed: a record out of form or
+    // past the limit, a hello of another version, and an end.
+    for (const std::string& kRecord :
+         {std::string{"not a record"},
+          R"({"kind":"tooling.status","id":9,"pad":")" + std::string(1U << 20U, 'x') + "\"}",
+          std::string{R"({"kind":"tooling.hello","id":10,"protocolVersion":2})"},
+          std::string{R"({"kind":"tooling.end","id":11})"}}) {
+        ended = false;
+        RAWFRAME_EXPECT(server->answerDirect(kRecord, nullptr, {}, ended).ends_with("\n") && ended);
+    }
+    RAWFRAME_EXPECT(provider.closed.empty());
+    // A server for clients in its process alone needs no token.
+    auto direct = ToolingServer::direct({.grants = {.inspect = true}});
+    RAWFRAME_EXPECT(direct.has_value() &&
+                    (*direct)
+                            ->answerDirect(R"({"kind":"tooling.status","id":1})", nullptr, {}, ended)
+                            .find(R"("kind":"tooling.status")") != std::string::npos);
 }

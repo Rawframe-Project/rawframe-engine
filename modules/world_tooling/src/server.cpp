@@ -113,8 +113,13 @@ struct Client {
     execution::MonotonicInstant since;
     std::optional<network::StreamId> stream;
     std::string pending;
+    /// What it is answered, until it is sent.
+    std::string answered;
     bool admitted = false;
     bool closing = false;
+    /// A client in the Runtime's own process: admitted with no token, and
+    /// never debugging, since a stop would hold the thread it asks from.
+    bool direct = false;
     /// When it began closing: the client closes once it has read the last
     /// reply, or the server does a second later. Closing at once can cut
     /// the reply off: a provider hands bytes on before its peer has them.
@@ -166,22 +171,49 @@ struct ToolingServer::State {
     bool carryOn = false;
     world::TickIndex lastTick;
 
-    void send(network::ConnectionId connection, Client& client, std::string_view line) {
-        if (!client.stream.has_value()) {
+    /// Sends what `client` was answered on its stream.
+    void flush(network::ConnectionId connection, Client& client) {
+        const std::string kLines = std::exchange(client.answered, {});
+        if (!client.stream.has_value() || kLines.empty()) {
             return;
         }
-        const std::span<const std::byte> kBytes{reinterpret_cast<const std::byte*>(line.data()), line.size()};
+        const std::span<const std::byte> kBytes{reinterpret_cast<const std::byte*>(kLines.data()), kLines.size()};
         if (!provider->send(connection, *client.stream, kBytes).has_value()) {
             client.closing = true;
         }
     }
 
+    static void say(Client& client, std::string_view line) {
+        client.answered += line;
+    }
+
     /// Answers with an error and closes the connection.
-    void refuse(
-        network::ConnectionId connection, Client& client, const Value& id, ToolingError error, std::string_view why) {
-        send(connection, client, errorLine(id, error, why));
+    void refuse(Client& client, const Value& id, ToolingError error, std::string_view why) {
+        say(client, errorLine(id, error, why));
         client.closing = true;
         ++statistics.refused;
+    }
+
+    /// The welcome, naming what the client may do.
+    void welcome(Client& client, const Value& id) const {
+        Value grants = Value::array();
+        if (settings.grants.inspect) {
+            grants.push(Value::string("inspect"));
+        }
+        if (settings.grants.view) {
+            grants.push(Value::string("view"));
+        }
+        if (settings.grants.debug && settings.debugging != nullptr && !client.direct) {
+            grants.push(Value::string("debug"));
+        }
+        if (settings.grants.run && settings.simulation != nullptr) {
+            grants.push(Value::string("run"));
+        }
+        Value made = Value::object();
+        made.add("kind", Value::string("tooling.welcome"));
+        made.add("protocolVersion", Value::integer(kToolingProtocolVersion));
+        made.add("grants", std::move(grants));
+        say(client, replyLine(id, "answer", std::move(made)));
     }
 
     Value status(const world::World* world, world::TickIndex tick) const {
@@ -326,102 +358,79 @@ struct ToolingServer::State {
         return made;
     }
 
-    /// One whole record from a client.
-    void answer(network::ConnectionId connection,
-                Client& client,
-                std::string_view line,
-                const world::World* world,
-                world::TickIndex tick) {
+    /// One whole record from a client, answered on it.
+    void answer(Client& client, std::string_view line, const world::World* world, world::TickIndex tick) {
         ++statistics.records;
         auto parsed = document::parse(line, document::ReadLimits{.maximumBytes = settings.maximumRecord});
         const Value kNone;
         if (!parsed.has_value() || parsed->kind() != Value::Kind::Object) {
-            refuse(connection, client, kNone, ToolingError::Malformed, "a record is one strict JSON object a line");
+            refuse(client, kNone, ToolingError::Malformed, "a record is one strict JSON object a line");
             return;
         }
         const Value* kId = parsed->find("id");
         const Value& id = kId != nullptr ? *kId : kNone;
         const Value* kKind = parsed->find("kind");
         const std::string* kind = kKind != nullptr && kKind->kind() == Value::Kind::String ? kKind->text() : nullptr;
-        if (!client.admitted) {
+        // A client in this process is admitted already; its hello still
+        // names the version, and is welcomed with what it may do.
+        if (!client.admitted || (client.direct && kind != nullptr && *kind == "tooling.hello")) {
             const Value* kVersion = parsed->find("protocolVersion");
             const Value* kToken = parsed->find("token");
-            if (kind == nullptr || *kind != "tooling.hello" || kToken == nullptr ||
-                kToken->kind() != Value::Kind::String) {
-                refuse(connection, client, id, ToolingError::Unauthenticated, "a connection begins with hello");
+            if (kind == nullptr || *kind != "tooling.hello" ||
+                (!client.direct && (kToken == nullptr || kToken->kind() != Value::Kind::String))) {
+                refuse(client, id, ToolingError::Unauthenticated, "a connection begins with hello");
                 return;
             }
             if (kVersion == nullptr || kVersion->integer() != kToolingProtocolVersion) {
-                refuse(connection,
-                       client,
-                       id,
-                       ToolingError::Unsupported,
-                       "this endpoint speaks tooling protocol version 1 only");
+                refuse(client, id, ToolingError::Unsupported, "this endpoint speaks tooling protocol version 1 only");
                 return;
             }
-            if (!base::sameSecret(*kToken->text(), settings.token)) {
-                refuse(connection, client, id, ToolingError::Unauthenticated, "the token is not this endpoint's");
+            if (!client.direct && !base::sameSecret(*kToken->text(), settings.token)) {
+                refuse(client, id, ToolingError::Unauthenticated, "the token is not this endpoint's");
                 return;
             }
-            client.admitted = true;
-            ++statistics.admitted;
-            Value grants = Value::array();
-            if (settings.grants.inspect) {
-                grants.push(Value::string("inspect"));
+            if (!client.admitted) {
+                client.admitted = true;
+                ++statistics.admitted;
             }
-            if (settings.grants.view) {
-                grants.push(Value::string("view"));
-            }
-            if (settings.grants.debug && settings.debugging != nullptr) {
-                grants.push(Value::string("debug"));
-            }
-            if (settings.grants.run && settings.simulation != nullptr) {
-                grants.push(Value::string("run"));
-            }
-            Value made = Value::object();
-            made.add("kind", Value::string("tooling.welcome"));
-            made.add("protocolVersion", Value::integer(kToolingProtocolVersion));
-            made.add("grants", std::move(grants));
-            send(connection, client, replyLine(id, "answer", std::move(made)));
+            welcome(client, id);
             return;
         }
         // Inside a stopped tick the World is half-stepped: only the
         // debugger is answered.
         const bool kDebugVerb = kind != nullptr && kind->starts_with("debug.");
         if (stopped && !kDebugVerb) {
-            send(connection,
-                 client,
-                 errorLine(id, ToolingError::Stopped, "the game is stopped at a breakpoint; only debug verbs answer"));
+            say(client,
+                errorLine(id, ToolingError::Stopped, "the game is stopped at a breakpoint; only debug verbs answer"));
             return;
         }
         if (kDebugVerb) {
-            debug(connection, client, id, *kind, *parsed);
+            debug(client, id, *kind, *parsed);
             return;
         }
         if (kind != nullptr && *kind == "tooling.status") {
             if (!settings.grants.inspect) {
-                send(connection, client, errorLine(id, ToolingError::NotGranted, "status needs the inspect grant"));
+                say(client, errorLine(id, ToolingError::NotGranted, "status needs the inspect grant"));
                 return;
             }
-            send(connection, client, replyLine(id, "answer", status(world, tick)));
+            say(client, replyLine(id, "answer", status(world, tick)));
             return;
         }
         if (kind != nullptr && (*kind == "tooling.entities" || *kind == "tooling.read_entity")) {
             if (!settings.grants.inspect) {
-                send(connection, client, errorLine(id, ToolingError::NotGranted, "reading needs the inspect grant"));
+                say(client, errorLine(id, ToolingError::NotGranted, "reading needs the inspect grant"));
                 return;
             }
             if (world == nullptr) {
-                send(connection, client, errorLine(id, ToolingError::NotFound, "no World is running"));
+                say(client, errorLine(id, ToolingError::NotFound, "no World is running"));
                 return;
             }
             if (*kind == "tooling.entities") {
                 std::string refusal;
                 Value made = entities(*world, *parsed, settings.picking, refusal);
-                send(connection,
-                     client,
-                     refusal.empty() ? replyLine(id, "answer", std::move(made))
-                                     : errorLine(id, ToolingError::Malformed, refusal));
+                say(client,
+                    refusal.empty() ? replyLine(id, "answer", std::move(made))
+                                    : errorLine(id, ToolingError::Malformed, refusal));
                 return;
             }
             const Value* kEntity = parsed->find("entity");
@@ -429,13 +438,11 @@ struct ToolingServer::State {
                                      ? entityNamed(*kEntity->text())
                                      : std::nullopt;
             if (!kHandle.has_value()) {
-                send(connection,
-                     client,
-                     errorLine(id, ToolingError::Malformed, "entity names an entity as slot:generation"));
+                say(client, errorLine(id, ToolingError::Malformed, "entity names an entity as slot:generation"));
             } else if (!world->alive(*kHandle)) {
-                send(connection, client, errorLine(id, ToolingError::NotFound, "no such entity is alive"));
+                say(client, errorLine(id, ToolingError::NotFound, "no such entity is alive"));
             } else {
-                send(connection, client, replyLine(id, "answer", entity(*world, *kHandle)));
+                say(client, replyLine(id, "answer", entity(*world, *kHandle)));
             }
             return;
         }
@@ -443,19 +450,19 @@ struct ToolingServer::State {
         // the run verbs.
         if (kind != nullptr) {
             if (std::optional<std::string> answered = answerRun(*kind, *parsed, id, settings)) {
-                send(connection, client, *answered);
+                say(client, *answered);
                 return;
             }
             if (std::optional<std::string> answered = answerTraffic(*kind, id, settings, tick)) {
-                send(connection, client, *answered);
+                say(client, *answered);
                 return;
             }
             if (std::optional<std::string> answered = answerProfile(*kind, id, settings)) {
-                send(connection, client, *answered);
+                say(client, *answered);
                 return;
             }
             if (std::optional<std::string> answered = answerPreview(*kind, *parsed, id, settings)) {
-                send(connection, client, *answered);
+                say(client, *answered);
                 return;
             }
         }
@@ -463,27 +470,25 @@ struct ToolingServer::State {
             // What an author did in an editor's viewport showing the
             // preview: the view's, as its look is.
             if (!settings.grants.view) {
-                send(connection, client, errorLine(id, ToolingError::NotGranted, "input needs the view grant"));
+                say(client, errorLine(id, ToolingError::NotGranted, "input needs the view grant"));
                 return;
             }
             const Value* kEvents = parsed->find("events");
             const auto kRead = kEvents != nullptr ? windowInputsOf(*kEvents) : std::nullopt;
             if (!kRead.has_value()) {
-                send(connection,
-                     client,
-                     errorLine(id, ToolingError::Malformed, "events are at most 64 input events that read"));
+                say(client, errorLine(id, ToolingError::Malformed, "events are at most 64 input events that read"));
                 return;
             }
             Value made = Value::object();
             made.add("kind", Value::string("tooling.inputted"));
             made.add("taken", Value::boolean(settings.previewer != nullptr && settings.previewer->input(*kRead)));
-            send(connection, client, replyLine(id, "answer", std::move(made)));
+            say(client, replyLine(id, "answer", std::move(made)));
             return;
         }
         if (kind != nullptr && *kind == "tooling.clicked") {
             // Where the author pressed in the preview: the view's.
             if (!settings.grants.view) {
-                send(connection, client, errorLine(id, ToolingError::NotGranted, "clicks need the view grant"));
+                say(client, errorLine(id, ToolingError::NotGranted, "clicks need the view grant"));
                 return;
             }
             const std::optional<Clicked> kClicked =
@@ -535,28 +540,27 @@ struct ToolingServer::State {
                     made.add("releaseToward", kPoint(kClicked->releaseToward));
                 }
             }
-            send(connection, client, replyLine(id, "answer", std::move(made)));
+            say(client, replyLine(id, "answer", std::move(made)));
             return;
         }
         if (kind != nullptr && *kind == "tooling.pick") {
             // What a ray from an author's view meets, and where it was
             // authored: reading, so the inspect grant's.
             if (!settings.grants.inspect) {
-                send(connection, client, errorLine(id, ToolingError::NotGranted, "picking needs the inspect grant"));
+                say(client, errorLine(id, ToolingError::NotGranted, "picking needs the inspect grant"));
                 return;
             }
             if (settings.picking == nullptr) {
-                send(connection, client, errorLine(id, ToolingError::NotFound, "this Runtime has no bodies to pick"));
+                say(client, errorLine(id, ToolingError::NotFound, "this Runtime has no bodies to pick"));
                 return;
             }
             const auto kOrigin = pointOf(parsed->find("origin"));
             const auto kToward = pointOf(parsed->find("toward"));
             if (!kOrigin.has_value() || !kToward.has_value() || parsed->names().size() != 4) {
-                send(connection,
-                     client,
-                     errorLine(id,
-                               ToolingError::Malformed,
-                               "a pick is an origin and a toward of three numbers within a million metres"));
+                say(client,
+                    errorLine(id,
+                              ToolingError::Malformed,
+                              "a pick is an origin and a toward of three numbers within a million metres"));
                 return;
             }
             const std::optional<world_runtime::Picked> kPicked = settings.picking->pick(*kOrigin, *kToward);
@@ -575,26 +579,25 @@ struct ToolingServer::State {
                              ? Value{}
                              : Value::string(std::string{schema::formatStableIdText(kPicked->source).data(), 36}));
             }
-            send(connection, client, replyLine(id, "answer", std::move(made)));
+            say(client, replyLine(id, "answer", std::move(made)));
             return;
         }
         if (kind != nullptr && *kind == "tooling.end") {
             Value made = Value::object();
             made.add("kind", Value::string("tooling.ended"));
-            send(connection, client, replyLine(id, "answer", std::move(made)));
+            say(client, replyLine(id, "answer", std::move(made)));
             client.closing = true;
             return;
         }
-        send(connection, client, errorLine(id, ToolingError::Unsupported, "this endpoint has no such verb"));
+        say(client, errorLine(id, ToolingError::Unsupported, "this endpoint has no such verb"));
     }
 
     /// `debug.break` (`functions`, names, and `lines`, each a `file` and a
     /// `line`), `debug.status`, `debug.continue`, and `debug.step`
     /// (`how`: over, into, or out), under the debug grant.
-    void debug(
-        network::ConnectionId connection, Client& client, const Value& id, std::string_view kind, const Value& record) {
-        if (!settings.grants.debug || settings.debugging == nullptr) {
-            send(connection, client, errorLine(id, ToolingError::NotGranted, "debugging needs the debug grant"));
+    void debug(Client& client, const Value& id, std::string_view kind, const Value& record) {
+        if (!settings.grants.debug || settings.debugging == nullptr || client.direct) {
+            say(client, errorLine(id, ToolingError::NotGranted, "debugging needs the debug grant"));
             return;
         }
         world_runtime::Debugging& debugging = *settings.debugging;
@@ -612,17 +615,14 @@ struct ToolingServer::State {
                 }
             }
             if (!named) {
-                send(connection,
-                     client,
-                     errorLine(id, ToolingError::Malformed, "functions is a list of up to 64 function names"));
+                say(client, errorLine(id, ToolingError::Malformed, "functions is a list of up to 64 function names"));
                 return;
             }
             const std::optional<std::vector<world_runtime::DebugLine>> kLines = linesOf(record.find("lines"));
             if (!kLines.has_value()) {
-                send(connection,
-                     client,
-                     errorLine(
-                         id, ToolingError::Malformed, "lines is a list of up to 64 of a file and a line from one"));
+                say(client,
+                    errorLine(
+                        id, ToolingError::Malformed, "lines is a list of up to 64 of a file and a line from one"));
                 return;
             }
             const world_runtime::DebugBroken kBroken = debugging.breakAt(std::move(names), *kLines);
@@ -658,7 +658,7 @@ struct ToolingServer::State {
             made.add("frames", std::move(frames));
         } else if (kind == "debug.continue") {
             if (!stopped) {
-                send(connection, client, errorLine(id, ToolingError::Stopped, "the game is not stopped"));
+                say(client, errorLine(id, ToolingError::Stopped, "the game is not stopped"));
                 return;
             }
             carryOn = true;
@@ -673,20 +673,20 @@ struct ToolingServer::State {
                 : kSaid == "out"  ? std::optional{world_runtime::DebugStep::Out}
                                   : std::nullopt;
             if (!kStep.has_value()) {
-                send(connection, client, errorLine(id, ToolingError::Malformed, "how is over, into, or out"));
+                say(client, errorLine(id, ToolingError::Malformed, "how is over, into, or out"));
                 return;
             }
             if (!stopped || !debugging.step(*kStep)) {
-                send(connection, client, errorLine(id, ToolingError::Stopped, "the game is not stopped"));
+                say(client, errorLine(id, ToolingError::Stopped, "the game is not stopped"));
                 return;
             }
             carryOn = true;
             made.add("kind", Value::string("debug.stepped"));
         } else {
-            send(connection, client, errorLine(id, ToolingError::Unsupported, "this endpoint has no such verb"));
+            say(client, errorLine(id, ToolingError::Unsupported, "this endpoint has no such verb"));
             return;
         }
-        send(connection, client, replyLine(id, "answer", std::move(made)));
+        say(client, replyLine(id, "answer", std::move(made)));
     }
 
     void bytes(network::ConnectionId connection,
@@ -694,6 +694,9 @@ struct ToolingServer::State {
                const network::Event& event,
                const world::World* world,
                world::TickIndex tick) {
+        const auto kFlushed = [&] {
+            flush(connection, client);
+        };
         // One stream a client: the first it opens carries every record.
         if (!client.stream.has_value()) {
             if (!event.stream.openedByConnector() || event.stream.unidirectional()) {
@@ -703,20 +706,22 @@ struct ToolingServer::State {
             }
             client.stream = event.stream;
         } else if (!(*client.stream == event.stream)) {
-            refuse(connection, client, Value{}, ToolingError::Malformed, "a client speaks on one stream");
+            refuse(client, Value{}, ToolingError::Malformed, "a client speaks on one stream");
+            kFlushed();
             return;
         }
         client.pending.append(reinterpret_cast<const char*>(event.bytes.data()), event.bytes.size());
         std::size_t start = 0;
         for (std::size_t end = client.pending.find('\n'); end != std::string::npos && !client.closing;
              end = client.pending.find('\n', start)) {
-            answer(connection, client, std::string_view{client.pending}.substr(start, end - start), world, tick);
+            answer(client, std::string_view{client.pending}.substr(start, end - start), world, tick);
+            kFlushed();
             start = end + 1;
         }
         client.pending.erase(0, start);
         if (!client.closing && client.pending.size() > settings.maximumRecord) {
-            refuse(
-                connection, client, Value{}, ToolingError::LimitExceeded, "a record is at most the endpoint's limit");
+            refuse(client, Value{}, ToolingError::LimitExceeded, "a record is at most the endpoint's limit");
+            kFlushed();
         }
     }
 };
@@ -745,6 +750,25 @@ result::Result<std::unique_ptr<ToolingServer>> ToolingServer::create(network::Pr
     return std::unique_ptr<ToolingServer>{new ToolingServer{std::move(state)}};
 }
 
+result::Result<std::unique_ptr<ToolingServer>> ToolingServer::direct(ToolingSettings settings) {
+    auto state = std::make_unique<State>();
+    state->settings = std::move(settings);
+    return std::unique_ptr<ToolingServer>{new ToolingServer{std::move(state)}};
+}
+
+std::string
+ToolingServer::answerDirect(std::string_view record, const world::World* world, world::TickIndex tick, bool& ended) {
+    State& state = *state_;
+    Client client{.admitted = true, .direct = true};
+    if (record.size() > state.settings.maximumRecord) {
+        state.refuse(client, Value{}, ToolingError::LimitExceeded, "a record is at most the endpoint's limit");
+    } else {
+        state.answer(client, record, world, tick);
+    }
+    ended = client.closing;
+    return std::move(client.answered);
+}
+
 ToolingServer::ToolingServer(std::unique_ptr<State> state) noexcept : state_(std::move(state)) {
 }
 
@@ -768,6 +792,9 @@ void ToolingServer::serve(const world::World* world, world::TickIndex tick, exec
         state.lastTick = tick;
     }
     state.events.clear();
+    if (state.provider == nullptr) {
+        return;
+    }
     state.provider->poll(state.events, 1024);
     for (const network::Event& event : state.events) {
         switch (event.kind) {
@@ -793,11 +820,8 @@ void ToolingServer::serve(const world::World* world, world::TickIndex tick, exec
     for (auto at = state.clients.begin(); at != state.clients.end();) {
         Client& client = at->second;
         if (!client.admitted && !client.closing && now - client.since > state.settings.helloWithin) {
-            state.refuse(network::ConnectionId{at->first},
-                         client,
-                         Value{},
-                         ToolingError::Unauthenticated,
-                         "no hello came in time");
+            state.refuse(client, Value{}, ToolingError::Unauthenticated, "no hello came in time");
+            state.flush(network::ConnectionId{at->first}, client);
         }
         if (client.closing && !client.closingSince.has_value()) {
             client.closingSince = now;
