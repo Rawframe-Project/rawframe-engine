@@ -17,6 +17,17 @@ foreach(scenario compensation game_subassets game_tilemaps install kest_bots rep
     add_test(NAME scenario_${scenario} COMMAND rawframe_scenario_${scenario}_tests)
 endforeach()
 
+# An editor's World drawn where it is kept, as Studio's viewport draws it.
+add_executable(rawframe_scenario_scene_preview_tests scene_preview_test.cpp)
+rawframe_windows_program(rawframe_scenario_scene_preview_tests)
+target_link_libraries(rawframe_scenario_scene_preview_tests PRIVATE
+    rawframe_policy rawframe::render_scene rawframe::world_kest rawframe::physics3d rawframe::world_replication
+    rawframe::game_content rawframe::world_animation rawframe::view rawframe::cook
+    rawframe::test)
+target_compile_definitions(rawframe_scenario_scene_preview_tests PRIVATE
+    RAWFRAME_SAMPLE_GAMES="${RAWFRAME_TEST_FILES}/games/")
+add_test(NAME scenario_scene_preview COMMAND rawframe_scenario_scene_preview_tests)
+
 # A join over QUIC, where the transport's own bounds are what is held.
 if(TARGET rawframe_network_quic)
     add_executable(rawframe_scenario_replication_quic_tests replication_quic_test.cpp)

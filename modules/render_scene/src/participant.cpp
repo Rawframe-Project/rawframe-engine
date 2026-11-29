@@ -56,7 +56,8 @@ constexpr std::string_view kMaybe[] = {world_replication::kClientWorlds.name,
                                        world_kest::kPresentedDrawings.name};
 
 /// Draws one client's mirrored World in 3D each frame through its player's
-/// camera: the extract stage in `presentation_extract`, the queue stage in
+/// camera, or an editor's World, which has no player, from where the preview
+/// looks: the extract stage in `presentation_extract`, the queue stage in
 /// `present`. Idle without a game that has models or without clients. The
 /// frame it queued is lent to a device's recording
 /// (`rawframe.render_scene.frames`).
@@ -480,11 +481,15 @@ private:
         if (kOwned && cameras_.read(*kView.world, kView.owned, camera_)) {
             ++viewed_;
         }
+        // A World with no player, an editor's, is seen only from where the
+        // preview looks; a played one once its player is there.
+        const bool kNoPlayer = kView.owned.isNull() && !clients_->playerClient().has_value();
+        const bool kSeen = kOwned || (kNoPlayer && preview_ != nullptr && preview_->looking().has_value());
         // Seen from where the preview looks, exposed as the player's camera
         // says.
         // Lit, but where the preview draws otherwise while it looks.
         camera_.mode = view::ViewMode::Lit;
-        if (kOwned && preview_ != nullptr && preview_->looking().has_value()) {
+        if (kSeen && preview_ != nullptr && preview_->looking().has_value()) {
             const view::Perspective& kLook = *preview_->looking();
             camera_.eye = kLook.eye;
             camera_.yaw = kLook.yaw;
@@ -507,9 +512,9 @@ private:
         scene_->hideLayers(preview_ != nullptr ? preview_->hidden() : std::vector<std::uint32_t>{});
         scene_->extract(*kView.world, posesOf(*kView.world), &hands);
         extracted_ = true;
-        extractSplits(*kView.world, kOwned);
+        extractSplits(*kView.world, kSeen);
         extractEyes(*kView.world, hands);
-        if (!kOwned) {
+        if (!kSeen) {
             return;
         }
         // What the preview marks, as three axes a meter long, red along X,
@@ -715,8 +720,8 @@ private:
     /// A split preview's other looks, each extracted into a scene
     /// of its own and seen as the preview's look is but from where it
     /// looks; none while the preview is not split.
-    void extractSplits(world::World& world, bool owned) {
-        const bool kSplit = owned && preview_ != nullptr && preview_->looking().has_value();
+    void extractSplits(world::World& world, bool seen) {
+        const bool kSplit = seen && preview_ != nullptr && preview_->looking().has_value();
         splits_ = kSplit ? preview_->others().size() : 0;
         for (std::size_t at = 0; at < splits_; ++at) {
             if (at == splitScenes_.size()) {
