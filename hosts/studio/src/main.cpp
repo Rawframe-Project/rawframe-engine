@@ -71,8 +71,8 @@ int main(int argc, char** argv) {
                            .drive = &play,
                            // The shell's own stop takes up to four seconds
                            // beside the others', and the game it edits up
-                           // to 3.1 more.
-                           .defaultShutdownBudgetMs = 12600,
+                           // to 5.1 more.
+                           .defaultShutdownBudgetMs = 14600,
                            // Opened as an application is, with no file: drawn on the
                            // best device there is, a game given as its argument opened.
                            // The viewport's picture uploaded each frame at the

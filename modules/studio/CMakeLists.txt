@@ -20,7 +20,11 @@ rawframe_embedded_file(TARGET rawframe_studio FILE "${CMAKE_CURRENT_SOURCE_DIR}/
 rawframe_embedded_file(TARGET rawframe_studio FILE "${CMAKE_CURRENT_SOURCE_DIR}/icons/app_icon.rgba"
                        HEADER studio_app_icon.h SYMBOL kStudioAppIcon)
 
-rawframe_module_tests(NAME studio SOURCES tests/records_test.cpp tests/console_test.cpp tests/hierarchy_test.cpp tests/hints_test.cpp tests/blockout_plan_test.cpp tests/preferences_test.cpp tests/version_control_test.cpp)
+rawframe_module_tests(NAME studio SOURCES tests/records_test.cpp tests/console_test.cpp tests/hierarchy_test.cpp tests/hints_test.cpp tests/blockout_plan_test.cpp tests/preferences_test.cpp tests/version_control_test.cpp tests/edited_game_test.cpp)
+if(TARGET rawframe_studio_tests)
+    # A sample game an edited game is opened on, from its sources.
+    target_compile_definitions(rawframe_studio_tests PRIVATE RAWFRAME_SAMPLE_GAMES="${RAWFRAME_TEST_FILES}/games/")
+endif()
 if(TARGET rawframe_studio_tests AND TARGET rawframe_process_child)
     # A program that ends at once on every system, for a played game whose
     # server ends as it starts: the process tests' child, given an

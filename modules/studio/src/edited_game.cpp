@@ -9,6 +9,7 @@
 #include "rawframe/render/frame.h"
 #include "rawframe/render_scene/registrar.h"
 #include "rawframe/render_scene_gpu/registrar.h"
+#include "rawframe/studio/errors.h"
 #include "rawframe/view/control.h"
 #include "rawframe/view/tooling.h"
 #include "rawframe/world_animation/registrar.h"
@@ -23,6 +24,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
@@ -61,10 +63,11 @@ constexpr std::string_view kProvided[] = {kEditedGame.name};
 constexpr std::string_view kMaybe[] = {render::kFrames.name};
 
 /// The game's set stops within this, its participants' budgets together
-/// (its saves' a second, its content's and checkpoints' half a second
-/// each), and the participant within a little more.
-constexpr auto kGameStopBudget = execution::MonotonicDuration::fromMilliseconds(3000);
-constexpr auto kStopBudget = execution::MonotonicDuration::fromMilliseconds(3100);
+/// (its QUIC endpoint's two seconds, its saves' a second, its content's
+/// and checkpoints' half a second each, and the rest's tenths), and the
+/// participant within a little more.
+constexpr auto kGameStopBudget = execution::MonotonicDuration::fromMilliseconds(5000);
+constexpr auto kStopBudget = execution::MonotonicDuration::fromMilliseconds(5100);
 
 /// Every phase, as the game's set runs in each.
 constexpr auto kEveryPhase = static_cast<std::uint16_t>((1U << composition::kHostPhaseCount) - 1U);
@@ -117,7 +120,15 @@ public:
                                                                          .shutdownBudget = kGameStopBudget},
                                          problems);
         if (!plan.has_value()) {
-            return std::unexpected<result::Error>{std::move(plan).error()};
+            // The plan's own error says only that it was refused: what
+            // refused it is in its problems, said where Studio says why.
+            std::string why = "the edited game's set cannot be composed:";
+            for (const composition::Problem& kProblem : problems) {
+                why += " " + kProblem.subject + ": " + kProblem.detail + ";";
+            }
+            return std::unexpected<result::Error>{
+                result::fail(result::ErrorClass::Unavailable, kStudioDomain, code(StudioError::PlayFailed), why)
+                    .error()};
         }
         game->plan.emplace(std::move(*plan));
         game->lending.push_back(
@@ -219,6 +230,10 @@ void registerEditedGame(composition::ParticipantRegistrar& registrar) noexcept {
         .scope = composition::LifetimeScope::World,
         .providedCapabilities = kProvided,
         .optionalCapabilities = kMaybe,
+        // Handed on to the game's set, whose content, saves and
+        // checkpoints read and write files and whose World works on the
+        // CPU's workers.
+        .executor = {.cpu = true, .blockingIo = true, .quota = {.maximumPendingTasks = 64}},
         .lifecycle = {.stopBudget = kStopBudget},
         .observabilityIdentity = "studio.edited_game",
         .budgetOwner = "ui",
