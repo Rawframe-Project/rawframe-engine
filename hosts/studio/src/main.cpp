@@ -70,8 +70,9 @@ int main(int argc, char** argv) {
                            .registrars = kRegistrars,
                            .drive = &play,
                            // The shell's own stop takes up to four seconds
-                           // beside the others'.
-                           .defaultShutdownBudgetMs = 9500,
+                           // beside the others', and the game it edits up
+                           // to 1.6 more.
+                           .defaultShutdownBudgetMs = 11100,
                            // Opened as an application is, with no file: drawn on the
                            // best device there is, a game given as its argument opened.
                            // The viewport's picture uploaded each frame at the

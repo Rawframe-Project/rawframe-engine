@@ -1,3 +1,4 @@
+#include "edited_game.h"
 #include "generated/studio_app_icon.h"
 #include "generated/studio_font.h"
 #include "generated/studio_font_mono.h"
@@ -893,6 +894,7 @@ std::span<const std::uint8_t> appIconPixels() noexcept {
 }
 
 void registerParticipants(composition::ParticipantRegistrar& registrar) noexcept {
+    registerEditedGame(registrar);
     registrar.submit(composition::ParticipantDeclaration{
         .identity = "rawframe.studio.shell",
         .factory = &make,

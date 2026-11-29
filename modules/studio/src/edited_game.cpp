@@ -1,0 +1,197 @@
+#include "edited_game.h"
+
+#include "rawframe/composition/composition.h"
+#include "rawframe/composition/configuration.h"
+#include "rawframe/game_content/registrar.h"
+#include "rawframe/physics2d/registrar.h"
+#include "rawframe/physics3d/registrar.h"
+#include "rawframe/render/frame.h"
+#include "rawframe/render_scene/registrar.h"
+#include "rawframe/render_scene_gpu/registrar.h"
+#include "rawframe/world_animation/registrar.h"
+#include "rawframe/world_kest/registrar.h"
+#include "rawframe/world_replication/registrar.h"
+#include "rawframe/world_runtime/registrar.h"
+
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+namespace rawframe::studio {
+
+namespace {
+
+/// The game's runtime set, each module's own registrar: what a client
+/// draws its World with, the World kept here instead of mirrored.
+constexpr std::array<composition::RegistrarEntry, 9> kGameRegistrars = {
+    composition::RegistrarEntry{"game_content", &game_content::registerParticipants, game_content::kScopes},
+    composition::RegistrarEntry{"physics2d", &physics2d::registerParticipants, physics2d::kScopes},
+    composition::RegistrarEntry{"physics3d", &physics3d::registerParticipants, physics3d::kScopes},
+    composition::RegistrarEntry{"world_kest", &world_kest::registerParticipants, world_kest::kScopes},
+    composition::RegistrarEntry{"world_runtime", &world_runtime::registerParticipants, world_runtime::kScopes},
+    composition::RegistrarEntry{
+        "world_replication", &world_replication::registerLocalView, world_replication::kScopes},
+    composition::RegistrarEntry{
+        "world_animation", &world_animation::registerParticipants, world_animation::kScopes},
+    composition::RegistrarEntry{"render_scene", &render_scene::registerParticipants, render_scene::kScopes},
+    composition::RegistrarEntry{
+        "render_scene_gpu", &render_scene_gpu::registerParticipants, render_scene_gpu::kScopes},
+};
+
+/// What the game's set is lent: Studio's frames, which its scene draws
+/// into first, and the preview camera it is seen through.
+constexpr std::string_view kLentWithFrames[] = {render::kFrames.name, view::kPreviewCamera.name};
+constexpr std::string_view kLentAlone[] = {view::kPreviewCamera.name};
+
+constexpr std::string_view kProvided[] = {kEditedGame.name};
+constexpr std::string_view kMaybe[] = {render::kFrames.name};
+
+/// The game's set stops within this, and the participant within a little
+/// more.
+constexpr auto kGameStopBudget = execution::MonotonicDuration::fromMilliseconds(1500);
+constexpr auto kStopBudget = execution::MonotonicDuration::fromMilliseconds(1600);
+
+/// Every phase, as the game's set runs in each.
+constexpr auto kEveryPhase = static_cast<std::uint16_t>((1U << composition::kHostPhaseCount) - 1U);
+
+class EditedGameParticipant final : public composition::Participant, public EditedGame {
+public:
+    composition::CapabilityObject provide(std::string_view capability) noexcept override {
+        if (capability == kEditedGame.name) {
+            return composition::provideAs<EditedGame>(*this);
+        }
+        return {};
+    }
+
+    result::Status load(composition::ParticipantContext& context) {
+        context_ = &context;
+        if (context.has(render::kFrames.name)) {
+            RAWFRAME_TRY_ASSIGN(frames_, context.capability(render::kFrames));
+        }
+        return {};
+    }
+
+    result::Status open(const EditedGameSettings& settings) override {
+        close();
+        // An editor's World: nothing plays, and the scenes the session
+        // writes reach it as a running server's do, its sources looked at
+        // ten times a second at Studio's 60 iterations. Kept however far
+        // behind a busy machine leaves it: an author's view, not a
+        // player's game.
+        std::string text = "kest.game = " + settings.game.generic_string() +
+                           "\nworld.edited = true\nkest.reload_every = 6\nworld.overload_ms = 0\n";
+        std::error_code error;
+        if (!settings.content.empty() &&
+            std::filesystem::is_regular_file(settings.content / "content.manifest", error)) {
+            text += "content.root = " + settings.content.generic_string() + "\n";
+        }
+        text += settings.settings;
+        auto configuration = composition::Configuration::parse(text);
+        if (!configuration.has_value()) {
+            return std::unexpected<result::Error>{std::move(configuration).error()};
+        }
+        auto game = std::make_unique<Game>();
+        game->configuration.emplace(std::move(*configuration));
+        const std::span<const std::string_view> kLent =
+            frames_ != nullptr ? std::span<const std::string_view>{kLentWithFrames}
+                               : std::span<const std::string_view>{kLentAlone};
+        std::vector<composition::Problem> problems;
+        auto plan = composition::compose(composition::CompositionRequest{.registrars = kGameRegistrars,
+                                                                         .role = composition::TargetRole::Tool,
+                                                                         .lent = kLent,
+                                                                         .shutdownBudget = kGameStopBudget},
+                                         problems);
+        if (!plan.has_value()) {
+            return std::unexpected<result::Error>{std::move(plan).error()};
+        }
+        game->plan.emplace(std::move(*plan));
+        game->lending.push_back(
+            composition::LentCapability{view::kPreviewCamera.name, composition::provideAs(camera_)});
+        if (frames_ != nullptr) {
+            game->lending.push_back(
+                composition::LentCapability{render::kFrames.name, composition::provideAs(*frames_)});
+        }
+        game->composition.emplace(*game->plan,
+                                  composition::HostServices{.clock = &context_->clock(),
+                                                            .scope = &context_->scope(),
+                                                            .cpu = context_->cpuExecutor(),
+                                                            .blockingIo = context_->blockingIoExecutor(),
+                                                            .emitter = context_->emitter(),
+                                                            .configuration = &*game->configuration,
+                                                            .files = context_->heldFiles(),
+                                                            .lent = game->lending});
+        RAWFRAME_TRY(game->composition->start());
+        game_ = std::move(game);
+        return {};
+    }
+
+    void close() noexcept override {
+        if (game_ != nullptr) {
+            game_->composition->stop();
+            game_.reset();
+        }
+    }
+
+    [[nodiscard]] bool running() const noexcept override {
+        return game_ != nullptr;
+    }
+
+    [[nodiscard]] view::PreviewCamera& camera() noexcept override {
+        return camera_;
+    }
+
+    void runHostPhase(composition::HostPhase phase, const composition::HostFrame& frame) noexcept override {
+        if (game_ != nullptr) {
+            game_->composition->runHostPhase(phase, frame);
+        }
+    }
+
+    void stop() noexcept override {
+        close();
+    }
+
+private:
+    /// A running game's set, held at one address: its composition holds
+    /// its plan, its configuration and what it is lent.
+    struct Game {
+        std::optional<composition::Configuration> configuration;
+        std::optional<composition::Plan> plan;
+        std::vector<composition::LentCapability> lending;
+        std::optional<composition::Composition> composition;
+    };
+
+    composition::ParticipantContext* context_ = nullptr;
+    render::Frames* frames_ = nullptr;
+    view::PreviewCamera camera_;
+    std::unique_ptr<Game> game_;
+};
+
+result::Result<composition::ParticipantOwner> makeEditedGame(composition::ParticipantContext& context) noexcept {
+    auto participant = std::make_unique<EditedGameParticipant>();
+    RAWFRAME_TRY(participant->load(context));
+    return composition::ParticipantOwner{participant.release()};
+}
+
+} // namespace
+
+void registerEditedGame(composition::ParticipantRegistrar& registrar) noexcept {
+    registrar.submit(composition::ParticipantDeclaration{
+        .identity = "rawframe.studio.edited_game",
+        .factory = &makeEditedGame,
+        .scope = composition::LifetimeScope::World,
+        .providedCapabilities = kProvided,
+        .optionalCapabilities = kMaybe,
+        .lifecycle = {.stopBudget = kStopBudget},
+        .observabilityIdentity = "studio.edited_game",
+        .budgetOwner = "ui",
+        .hostPhases = kEveryPhase,
+    });
+}
+
+} // namespace rawframe::studio
