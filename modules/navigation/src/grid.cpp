@@ -1,0 +1,147 @@
+#include "rawframe/navigation/grid.h"
+
+#include "rawframe/navigation/errors.h"
+
+#include <algorithm>
+#include <cmath>
+#include <maul-nav/bake.h>
+#include <maul-nav/query.h>
+#include <string>
+#include <string_view>
+#include <utility>
+
+namespace rawframe::navigation {
+
+namespace {
+
+std::unexpected<result::Error> invalid(std::string_view why) {
+    return std::unexpected<result::Error>{
+        result::fail(result::ErrorClass::InvalidArgument, kNavigationDomain, code(NavigationError::Invalid), why)
+            .error()};
+}
+
+/// The first area a cost other than one takes: 0 is closed, 1 costs one.
+constexpr std::size_t kFirstCostedArea = 2;
+
+} // namespace
+
+struct Grid::State {
+    std::vector<mnavAreaType> areas;
+    mnavGrid grid{};
+    mnavQueryFilter filter = mnavDefaultQueryFilter();
+    mnavQuery* query = nullptr;
+
+    State() = default;
+    State(const State&) = delete;
+    State& operator=(const State&) = delete;
+    ~State() {
+        mnavDestroyQuery(query);
+    }
+};
+
+Grid::Grid(std::unique_ptr<State> state) noexcept : state_(std::move(state)) {
+}
+
+Grid::~Grid() = default;
+
+result::Result<std::unique_ptr<Grid>> Grid::create(const GridSettings& settings) {
+    if (settings.columns < 1 || settings.rows < 1 || settings.columns > kMostGridSide ||
+        settings.rows > kMostGridSide) {
+        return invalid("a grid is 1 to " + std::to_string(kMostGridSide) + " cells each way");
+    }
+    if (!std::isfinite(settings.cellSize) || !(settings.cellSize > 0)) {
+        return invalid("a grid's cell is above nought meters");
+    }
+    if (settings.costs.size() != static_cast<std::size_t>(settings.columns) * static_cast<std::size_t>(settings.rows)) {
+        return invalid("a grid has a cost for each of its cells");
+    }
+    auto state = std::make_unique<State>();
+    state->areas.reserve(settings.costs.size());
+    // Each cost besides one is an area of its own, in the order first met,
+    // so the same grid makes the same areas.
+    std::vector<double> costed;
+    for (const double kCost : settings.costs) {
+        if (kCost == 0) {
+            state->areas.push_back(mnav_areaNone);
+            continue;
+        }
+        if (!(kCost >= kLeastGridCost && kCost <= kMostGridCost)) {
+            return invalid("a grid's cell costs nought, to close it, or from a thousandth to a million a meter");
+        }
+        if (kCost == 1) {
+            state->areas.push_back(mnav_areaWalkable);
+            continue;
+        }
+        auto kFound = std::ranges::find(costed, kCost);
+        if (kFound == costed.end()) {
+            if (costed.size() == kMostGridCosts) {
+                return invalid("a grid's cells have at most " + std::to_string(kMostGridCosts) + " costs besides one");
+            }
+            costed.push_back(kCost);
+            kFound = costed.end() - 1;
+            state->filter.costs[kFirstCostedArea + costed.size() - 1] = static_cast<float>(kCost);
+        }
+        state->areas.push_back(static_cast<mnavAreaType>(kFirstCostedArea + (kFound - costed.begin())));
+    }
+    state->grid = mnavGrid{.areas = state->areas.data(),
+                           .width = settings.columns,
+                           .height = settings.rows,
+                           .cellSize = static_cast<float>(settings.cellSize),
+                           .moves = mnav_gridMovesEight};
+    const mnavQueryDef kQuery = mnavDefaultQueryDef();
+    if (mnavCreateQuery(&kQuery, &state->query) != mnav_success) {
+        return std::unexpected<result::Error>{result::fail(result::ErrorClass::ResourceExhausted,
+                                                           kNavigationDomain,
+                                                           code(NavigationError::Limit),
+                                                           "a grid's search could not be made")
+                                                  .error()};
+    }
+    return std::unique_ptr<Grid>{new Grid{std::move(state)}};
+}
+
+result::Result<GridPath> Grid::path(GridCell from, GridCell to, GridMoves moves) {
+    State& state = *state_;
+    const auto kInside = [&state](GridCell cell) {
+        return cell.column >= 0 && cell.row >= 0 && cell.column < state.grid.width && cell.row < state.grid.height;
+    };
+    if (!kInside(from) || !kInside(to)) {
+        return invalid("a grid path is between two of its cells");
+    }
+    state.grid.moves = moves == GridMoves::Four ? mnav_gridMovesFour : mnav_gridMovesEight;
+    mnavGridPath found{};
+    const mnavResult kFound = mnavQuery_FindGridPath(state.query,
+                                                     &state.grid,
+                                                     mnavCell{.x = from.column, .y = from.row},
+                                                     mnavCell{.x = to.column, .y = to.row},
+                                                     &state.filter,
+                                                     &found);
+    if (kFound != mnav_success) {
+        return std::unexpected<result::Error>{
+            invalid("a grid path was refused").error().withContext("outcome", std::to_string(kFound))};
+    }
+    // Maul Nav says a path from a closed cell and one that cannot reach the
+    // end alike; the first goes nowhere, the second as near as it can.
+    const bool kClosed = state.areas[(static_cast<std::size_t>(from.row) * static_cast<std::size_t>(state.grid.width)) +
+                                     static_cast<std::size_t>(from.column)] == mnav_areaNone;
+    GridPath made{.end = found.end == mnav_pathFound ? PathEnd::Reached
+                         : kClosed                   ? PathEnd::OffMesh
+                                                     : PathEnd::Partial,
+                  .cells = {},
+                  .cost = found.cost,
+                  .length = found.length};
+    made.cells.reserve(static_cast<std::size_t>(found.cellCount));
+    for (std::int32_t at = 0; at < found.cellCount; ++at) {
+        made.cells.push_back(GridCell{.column = found.cells[at].x, .row = found.cells[at].y});
+    }
+    return made;
+}
+
+std::int32_t Grid::columns() const noexcept {
+    return state_->grid.width;
+}
+
+std::int32_t Grid::rows() const noexcept {
+    return state_->grid.height;
+}
+
+} // namespace rawframe::navigation

@@ -154,6 +154,7 @@ struct ClientPresentation::State {
             if (game.navigation.has_value()) {
                 RAWFRAME_TRY(addNavigationDoors(doors, nullptr));
             }
+            RAWFRAME_TRY(addGridDoors(doors, nullptr));
             RAWFRAME_TRY(addSplineDoors(doors, nullptr));
             RAWFRAME_TRY(addSequenceDoors(doors, nullptr));
             RAWFRAME_TRY_ASSIGN(systems,

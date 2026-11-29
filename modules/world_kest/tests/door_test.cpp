@@ -7,6 +7,7 @@
 // of the full check find nothing. A server's systems log through the
 // host's diagnostics.
 
+#include "../src/navigation.h"
 #include "../src/predictor.h"
 #include "game_harness.h"
 #include "rawframe/diagnostics/router.h"
@@ -17,14 +18,18 @@
 #include "rawframe/physics3d/registrar.h"
 #include "rawframe/test/executors.h"
 #include "rawframe/test/test.h"
+#include "rawframe/tilemap/tilemap.h"
 #include "rawframe/world/persistent.h"
 #include "rawframe/world/query.h"
 #include "rawframe/world_kest/game_files.h"
 #include "rawframe/world_kest/layouts.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <memory>
 #include <string>
+#include <string_view>
 
 using namespace rawframe;
 using namespace rawframe::game_test;
@@ -120,6 +125,43 @@ RAWFRAME_TEST(EveryTwoDimensionalQueryAnswersHostileValues) {
             RAWFRAME_EXPECT(body.motion != 2 || pose.y < 3);
         });
     });
+}
+
+RAWFRAME_TEST(AWalkerAsksItsWayAcrossATilemapsCells) {
+    // A wall down the middle column, with a gap in the bottom row, each cell
+    // a meter; tile 2 costs nine a meter.
+    constexpr std::string_view kMap = "tilemap 1\ntileset 0000000000000001 4 1\ncell 1\nsolid 1\ncost 9 2\n"
+                                      "grid 5 4\ntiles\n. . 1 . .\n. . 1 . .\n. . 1 . .\n. . . . .\n";
+    auto parsed = tilemap::parseTilemap(kMap);
+    RAWFRAME_EXPECT(parsed.has_value());
+    if (!parsed.has_value()) {
+        return;
+    }
+    world_kest::GameGrids grids{{world_kest::GameTilemapResource{
+        .id = 0xc1, .path = "walled.tilemap", .map = std::make_shared<const tilemap::Tilemap>(std::move(*parsed))}}};
+    // On eight, down the wall's left to its gap: the next turn is the middle
+    // of a cell left of the wall and below the start, the way longer than
+    // straight across.
+    const world_kest::GridStep kEight = grids.step(0xc1, 0.5, -0.5, 4.5, -0.5, true);
+    RAWFRAME_EXPECT(kEight.found && kEight.remaining > 4 && kEight.x < 2 && kEight.y < -0.5 &&
+                    std::fmod(kEight.x, 1.0) == 0.5);
+    // On four: ten meters, round the wall by its gap, the next turn the
+    // middle of a cell on the wall's left (which of the ways of ten it takes
+    // is Maul Nav's).
+    const world_kest::GridStep kFour = grids.step(0xc1, 0.5, -0.5, 4.5, -0.5, false);
+    RAWFRAME_EXPECT(kFour.found && kFour.remaining == 10 && kFour.x < 2 && std::fmod(kFour.x, 1.0) == 0.5 &&
+                    std::fmod(-kFour.y, 1.0) == 0.5);
+    // Beside the end, the end itself.
+    const world_kest::GridStep kLast = grids.step(0xc1, 3.5, -0.5, 4.25, -0.75, true);
+    RAWFRAME_EXPECT(kLast.found && kLast.x == 4.25 && kLast.y == -0.75);
+    // From inside the wall, off the map, and on a tilemap the game lacks: the
+    // point itself, not found.
+    for (const world_kest::GridStep& kNone : {grids.step(0xc1, 2.5, -0.5, 4.5, -0.5, true),
+                                              grids.step(0xc1, -1, 0.5, 4.5, -0.5, true),
+                                              grids.step(0xc2, 0.5, -0.5, 4.5, -0.5, true)}) {
+        RAWFRAME_EXPECT(!kNone.found && kNone.remaining == 0);
+    }
+    RAWFRAME_EXPECT(grids.step(0xc1, 2.5, -0.5, 4.5, -0.5, true).x == 2.5);
 }
 
 RAWFRAME_TEST(StructuralDoorsTwiceOverAreSkippedAtTheBarrier) {

@@ -6,11 +6,14 @@
 // physics steps, and baked again over the ground a change of them touches;
 // and the `Navigation.next` door its programs ask the way with, which
 // answers from the navmesh as the last bake left it, and on a machine that
-// bakes none (a client) answers that there is no way.
+// bakes none (a client) answers that there is no way. And the game's
+// tilemaps as grids, each made on its first asking, for the
+// `Navigation.gridNext` door: a tile game's way from cell to cell.
 
 #include "rawframe/diagnostics/emitter.h"
 #include "rawframe/kest/doors.h"
 #include "rawframe/navigation/avoidance.h"
+#include "rawframe/navigation/grid.h"
 #include "rawframe/navigation/navmesh.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/physics3d/physics.h"
@@ -18,6 +21,7 @@
 #include "rawframe/world/entity.h"
 #include "rawframe/world/query.h"
 #include "rawframe/world_kest/game.h"
+#include "rawframe/world_kest/game_files.h"
 #include "rawframe/world_runtime/simulation.h"
 
 #include <array>
@@ -143,5 +147,49 @@ private:
 /// answered from `navmesh`'s navmesh (none while it has none, and for a null
 /// `navmesh`). Safe for untrusted code: it reads, and its search is bounded.
 [[nodiscard]] result::Status addNavigationDoors(kest::DoorTable& doors, GameNavmesh* navmesh);
+
+/// The way's next turn across a grid, as `rawframe.navigation.GridStep`
+/// lays it out: where to walk to, how far the whole way is, and whether it
+/// reaches the end.
+struct GridStep {
+    double x = 0;
+    double y = 0;
+    float remaining = 0;
+    bool found = false;
+};
+
+/// The game's tilemaps as grids: a solid tile's cell closed, a costed
+/// tile's at its cost a meter, every other cell and an empty one at one.
+/// Each is made on its first asking and kept: the tilemaps do not change
+/// while the game runs.
+class GameGrids {
+public:
+    explicit GameGrids(std::vector<GameTilemapResource> tilemaps) noexcept;
+
+    /// Tilemap `id`'s grid, none for a tilemap the game does not declare
+    /// or one a grid cannot be made of.
+    [[nodiscard]] navigation::Grid* grid(std::uint64_t id);
+    /// The next turn of the cheapest way across tilemap `id`'s cells from
+    /// one point to another, in the map's meters from its top-left corner
+    /// with +Y up, on eight neighbours with `diagonal`, else on four: the
+    /// middle of the cell it turns at next, or the end itself once nothing
+    /// turns before it. Off the map, from a closed cell, for a tilemap that
+    /// is no grid, or with no way on, the point itself, nought, not found.
+    [[nodiscard]] GridStep step(std::uint64_t id, double fromX, double fromY, double toX, double toY, bool diagonal);
+    /// Tilemap `id`'s side of a cell in meters, nought for none.
+    [[nodiscard]] double cell(std::uint64_t id) const noexcept;
+
+private:
+    std::vector<GameTilemapResource> tilemaps_;
+    std::map<std::uint64_t, std::unique_ptr<navigation::Grid>> grids_;
+};
+
+/// Adds `Navigation.gridNext(tilemap, fromX, fromY, toX, toY, diagonal)`,
+/// the next turn of the cheapest way across tilemap `tilemap`'s cells, in
+/// the map's meters from its top-left corner with +Y up, on eight
+/// neighbours or four; answered from `grids` (none for a null `grids`, a
+/// client's). Safe for untrusted code: it reads the game's own documents,
+/// and its search is bounded.
+[[nodiscard]] result::Status addGridDoors(kest::DoorTable& doors, GameGrids* grids);
 
 } // namespace rawframe::world_kest

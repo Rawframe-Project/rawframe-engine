@@ -333,6 +333,9 @@ public:
             navmesh_->attach(doorContext_.queries3d);
             RAWFRAME_TRY(addNavigationDoors(doors, navmesh_.get()));
         }
+        // And its tilemaps as grids, each made on its first asking.
+        grids_ = std::make_unique<GameGrids>(files_->tilemaps());
+        RAWFRAME_TRY(addGridDoors(doors, grids_.get()));
         RAWFRAME_TRY_ASSIGN(const std::uint64_t kHeap, configuration.unsignedInteger("kest.heap_bytes", 64U << 20U));
         // Half a million steps: about 3.5 ms of a spinning loop here, so a
         // system that runs away is stopped within the 8 ms
@@ -1126,6 +1129,7 @@ private:
     std::optional<physics3d::Physics3DSettings> physics3d_;
     PhysicsDoorContext doorContext_;
     std::unique_ptr<GameNavmesh> navmesh_;
+    std::unique_ptr<GameGrids> grids_;
     std::unique_ptr<GameSplines> splines_;
     std::unique_ptr<GameSequences> sequences_;
     std::unique_ptr<GameTimers> timers_;

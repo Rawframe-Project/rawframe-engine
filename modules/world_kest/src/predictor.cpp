@@ -142,6 +142,7 @@ public:
         if (game.navigation.has_value()) {
             RAWFRAME_TRY(addNavigationDoors(doors, nullptr));
         }
+        RAWFRAME_TRY(addGridDoors(doors, nullptr));
         // Nor does it measure splines: a predicted follower finds none.
         RAWFRAME_TRY(addSplineDoors(doors, nullptr));
         // Nor sequences: a predicted reader finds no event.
