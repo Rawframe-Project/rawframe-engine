@@ -1,6 +1,8 @@
 // A run's pipeline states: written in their one spelling and read back,
 // every other text refused; and a renderer handed them asks for those
-// effects' pipelines as it is made, before any frame wants them. The
+// effects' pipelines as it is made, before any frame wants them, leaving
+// the multisampled ones to the first frame and counting none of them as
+// wanted. The
 // renderer's part skips where no adapter answers, unless
 // RAWFRAME_REQUIRE_GPU is set.
 
@@ -77,12 +79,38 @@ RAWFRAME_TEST(ARendererHandedStatesAsksForTheirEffectsAsItIsMade) {
     // Nothing wanted before a frame.
     RAWFRAME_EXPECT((*renderer)->pipelineStates() == PipelineStates{});
     RAWFRAME_EXPECT((*renderer)->prewarm({.effects = kOcclusion | kBloom | kFxaa}).has_value());
-    const PipelineStates kAsked = (*renderer)->pipelineStates();
-    RAWFRAME_EXPECT(kAsked.effects == (kOcclusion | kBloom | kFxaa) && kAsked.samples == 0);
-    // Samples no pass takes are not asked for.
-    RAWFRAME_EXPECT((*renderer)->prewarm({.effects = kMultisampled, .samples = 3}).has_value());
-    RAWFRAME_EXPECT((*renderer)->pipelineStates() == kAsked);
-    // A second view's renderer shares what the first asked for.
-    auto second = SceneRenderer::create(*device, **renderer);
-    RAWFRAME_EXPECT(second.has_value() && (*second)->pipelineStates() == kAsked);
+    RAWFRAME_EXPECT((*renderer)->statistics().effectsPrewarmed == 3);
+    // What a prewarm asked for is not what this run's frames wanted, so an
+    // effect a game stopped using drops out of the states it keeps.
+    RAWFRAME_EXPECT((*renderer)->pipelineStates() == PipelineStates{});
+    // Asked for once: a second prewarm of the same asks nothing more.
+    RAWFRAME_EXPECT((*renderer)->prewarm({.effects = kBloom}).has_value());
+    RAWFRAME_EXPECT((*renderer)->statistics().effectsPrewarmed == 3);
+    // The multisampled passes are left to the first frame's count.
+    RAWFRAME_EXPECT((*renderer)->prewarm({.effects = kMultisampled, .samples = 4}).has_value());
+    RAWFRAME_EXPECT((*renderer)->statistics().effectsPrewarmed == 3);
+}
+
+// What a frame wants is what the states keep: a frame smoothed by FXAA
+// names fxaa, and nothing the frame did not want.
+RAWFRAME_TEST(AFramesEffectsAreWhatTheStatesKeep) {
+    auto device = opened();
+    if (device == nullptr) {
+        return;
+    }
+    auto renderer = SceneRenderer::create(*device);
+    auto framer = render::Framer::create(*device);
+    RAWFRAME_EXPECT(renderer.has_value() && framer.has_value());
+    if (!renderer.has_value() || !framer.has_value()) {
+        return;
+    }
+    const MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    render_scene::SceneFrame frame = looking();
+    frame.draws = {box(8, 2, {0, 0, 0, 1})};
+    frame.fxaa = true;
+    static_cast<void>(drawnWith(**framer, **renderer, frame, kMeshes, &RendererStatistics::framesSmoothed));
+    RAWFRAME_EXPECT((*renderer)->statistics().framesSmoothed > 0 &&
+                    (*renderer)->pipelineStates() == PipelineStates{.effects = kFxaa});
 }

@@ -267,9 +267,19 @@ struct Pipelines {
     /// frame wants it, so the frames until the device answers go without
     /// it; an error if one could not be made.
     result::Result<bool> wanted(Effect effect);
-    /// Whether `effect`'s pipelines were asked for.
+    /// Whether `effect`'s pipelines were asked for, by a frame or a
+    /// prewarm.
     [[nodiscard]] bool askedFor(Effect effect) const noexcept {
         return asked_.at(static_cast<std::size_t>(effect));
+    }
+    /// A frame of this run wants `effect`, as `wanted` asks for it; a
+    /// prewarm's asking is not a frame's wanting.
+    void frameWants(Effect effect) noexcept {
+        framesWanted_.at(static_cast<std::size_t>(effect)) = true;
+    }
+    /// Whether a frame of this run wanted `effect`.
+    [[nodiscard]] bool frameWanted(Effect effect) const noexcept {
+        return framesWanted_.at(static_cast<std::size_t>(effect));
     }
 
     /// Each of `named`'s programs' lit pipelines a frame draws with asked
@@ -307,6 +317,7 @@ private:
     /// Which effects have been asked for, and the prepass's and the
     /// picture's pipelines, which the surfaces and FXAA are made from.
     std::array<bool, kEffects> asked_{};
+    std::array<bool, kEffects> framesWanted_{};
     mrhiGraphicsPipelineDef prepass_{};
     mrhiGraphicsPipelineDef picture_{};
     /// The lit, masked, and translucent models' pipelines, which their

@@ -72,6 +72,8 @@ struct RendererStatistics {
     std::uint64_t modelsLeftOut = 0;
     /// Posed models whose vertices were skinned, summed over frames.
     std::uint64_t modelsSkinned = 0;
+    /// Effects whose pipelines a prewarm asked for before a frame did.
+    std::uint64_t effectsPrewarmed = 0;
     std::uint64_t meshesUploaded = 0;
     /// The materials' textures uploaded, and their bytes, apart
     /// from the meshes'.
@@ -191,13 +193,15 @@ public:
     /// Never waits.
     [[nodiscard]] std::optional<LightCapture> captured();
 
-    /// The effects a view wanted so far, and the samples its multisampled
-    /// passes take: what the next run's renderer is handed to `prewarm`.
+    /// The effects this run's frames wanted so far, and the samples its
+    /// multisampled passes take: what the next run's renderer is handed to
+    /// `prewarm`. What a prewarm asked for counts only once a frame wants
+    /// it, so an effect a game stopped using drops out.
     [[nodiscard]] PipelineStates pipelineStates() const noexcept;
     /// Asks for the pipelines of the effects `states` names now, as the
     /// game loads, so the frame that first wants each finds it made or
-    /// being made. Multisampled passes are asked only at samples the
-    /// device takes, and only when no frame chose others first.
+    /// being made (`effectsPrewarmed`). The multisampled passes are left to
+    /// the first frame that multisamples, at the count it chooses.
     [[nodiscard]] result::Status prewarm(const PipelineStates& states);
 
     struct State;

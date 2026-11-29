@@ -29,7 +29,6 @@
 #include "temporal.h"
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -262,6 +261,7 @@ struct SceneRenderer::State {
         if (!wants) {
             return false;
         }
+        pipelines->frameWants(effect);
         return pipelines->wanted(effect);
     }
 
@@ -1015,11 +1015,11 @@ std::optional<LightCapture> SceneRenderer::captured() {
 PipelineStates SceneRenderer::pipelineStates() const noexcept {
     PipelineStates states;
     for (std::size_t at = 0; at < kEffects; ++at) {
-        if (state_->pipelines->askedFor(static_cast<Effect>(at))) {
+        if (state_->pipelines->frameWanted(static_cast<Effect>(at))) {
             states.effects |= 1U << at;
         }
     }
-    states.samples = state_->pipelines->askedFor(Effect::Multisampled) ? state_->pipelines->samples : 0;
+    states.samples = state_->pipelines->frameWanted(Effect::Multisampled) ? state_->pipelines->samples : 0;
     return states;
 }
 
@@ -1030,18 +1030,14 @@ result::Status SceneRenderer::prewarm(const PipelineStates& states) {
         if ((states.effects & (1U << at)) == 0) {
             continue;
         }
-        if (kEffect == Effect::Multisampled) {
-            // At samples the device takes, as a frame would choose them:
-            // a count, one bit of the device's mask.
-            if (pipelines.samples == 0 && states.samples > 1 && std::has_single_bit(states.samples) &&
-                (state_->sampleCounts & states.samples) != 0) {
-                pipelines.samples = states.samples;
-            }
-            if (pipelines.samples != states.samples) {
-                continue;
-            }
+        // The multisampled passes are asked for at the count the first frame
+        // that multisamples chooses: one claimed here from the last run
+        // would leave a view asking another count never multisampled.
+        if (kEffect == Effect::Multisampled || pipelines.askedFor(kEffect)) {
+            continue;
         }
         RAWFRAME_TRY(pipelines.wanted(kEffect).transform([](bool) {}));
+        ++state_->statistics.effectsPrewarmed;
     }
     return {};
 }

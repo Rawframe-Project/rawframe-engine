@@ -37,6 +37,9 @@ constexpr diagnostics::EventIdentity kStatesRefused{"scene", "pipeline_states_re
 #if RAWFRAME_FILE_SYSTEM
 constexpr diagnostics::EventIdentity kStatesPrewarmed{"scene", "pipeline_states_prewarmed"};
 constexpr diagnostics::EventIdentity kStatesKept{"scene", "pipeline_states_kept"};
+/// The frames after which what a run's frames wanted is taken as all it
+/// wants: ten seconds at 60.
+constexpr std::uint64_t kSettledFrames = 600;
 #endif
 constexpr std::string_view kMaybe[] = {
     render::kFrames.name, render_scene::kSceneFrames.name, view::kPreviewCamera.name};
@@ -488,7 +491,8 @@ private:
         emitter_.log(diagnostics::Severity::Info,
                      kStatesPrewarmed,
                      "the last run's pipeline states were asked for as the game loads",
-                     {diagnostics::field("states", writePipelineStates(renderer_->pipelineStates()))});
+                     {diagnostics::field("states", writePipelineStates(*states)),
+                      diagnostics::field("effectsAsked", renderer_->statistics().effectsPrewarmed)});
 #endif
     }
 
@@ -499,10 +503,13 @@ private:
                      {diagnostics::field("reason", std::string{why})});
     }
 
-    /// What this run's views wanted, put in place whole for the next
-    /// whenever it differs from what the file holds: as a view first wants
-    /// an effect, a few times a run, mostly as the game loads; never on
-    /// stopping, whose budget is for letting go.
+    /// What this run's frames wanted, put in place whole for the next
+    /// whenever it differs from what the file holds: at once when a frame
+    /// wants something the file lacks, a few times a run, mostly as the
+    /// game loads; once the frames have settled when they want less, so an
+    /// effect a game stopped using drops out without the file shrinking
+    /// to what the first frames happened to want. Never on stopping, whose
+    /// budget is for letting go.
     void keepStates() noexcept {
 #if RAWFRAME_FILE_SYSTEM
         if (!statesPath_.has_value()) {
@@ -510,6 +517,11 @@ private:
         }
         const PipelineStates kNow = renderer_->pipelineStates();
         if (kept_ == kNow) {
+            return;
+        }
+        const bool kLess = kept_.has_value() && (kNow.effects & ~kept_->effects) == 0 &&
+                           (kNow.samples == 0 || kNow.samples == kept_->samples);
+        if (kLess && renderer_->statistics().frames < kSettledFrames) {
             return;
         }
         // Tried once for each change, kept or not.
