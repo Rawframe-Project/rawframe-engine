@@ -53,8 +53,8 @@ public:
 
 /// Puts the calling thread to sleep for a span, as closely as the platform
 /// times it. A plain sleep on Windows ends on the system timer's tick, 15.6 ms
-/// unless a foreground program asked for finer: an 8.3 ms wait took 15.6,
-/// holding a 120 a second host loop to 64. There it waits on a
+/// unless a foreground program asked for finer: an 8.3 ms wait takes 15.6,
+/// which would hold a 120 a second host loop to 64. There it waits on a
 /// high-resolution timer of its own instead, so a thread that paces itself
 /// holds one. Where the target has no threads, it does not sleep.
 class Sleeper {

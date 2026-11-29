@@ -237,7 +237,7 @@ private:
     std::unique_ptr<host::Host> host_;
     execution::SteadyClock clock_;
     /// What the loop waits on between iterations: precise on Windows,
-    /// where a plain sleep of 4 ms took 15.6.
+    /// where a plain sleep of 4 ms takes 15.6.
     execution::Sleeper sleeper_;
     std::optional<host::HostExit> exit_;
 };
