@@ -76,8 +76,9 @@ if(RAWFRAME_BUILD_TESTS AND RAWFRAME_XVFB)
     # the iteration that read it (median 23 ms) and done by a median of
     # 26 ms, 95th percentile 31 to 36 ms. It fails at four times that, an
     # iteration's or a flight's 95th percentile of 100 ms or more, or fewer
-    # than 40 flights: a guard against the viewport falling a frame or more
-    # behind, not the GPU targets (rendering.md).
+    # than 40 flights: a guard against the viewport falling about four
+    # frames behind at that pace, loose enough for a loaded machine, not
+    # the GPU targets (rendering.md).
     add_test(NAME studio_viewport_paces
              COMMAND ${CMAKE_COMMAND} -E env "STUDIO_SETTINGS=studio.cook = $<TARGET_FILE:rawframe_host_cook_tool>"
                      ${RAWFRAME_SHELL} ${PROJECT_SOURCE_DIR}/tools/xvfb_run.sh -s "-screen 0 1280x720x24 -br" ${RAWFRAME_SHELL}
