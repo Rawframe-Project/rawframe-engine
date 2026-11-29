@@ -236,6 +236,17 @@ public:
             camera_.aspect = static_cast<float>(width_) / static_cast<float>(height_);
             if (splits_ > 0) {
                 presentSplits(frame.now);
+            } else if (regions_.empty() && preview_ != nullptr && preview_->placed().has_value()) {
+                // Placed among an editor's panels: its one view there.
+                if (regionFrames_.empty()) {
+                    regionFrames_.resize(1);
+                }
+                for (std::size_t at = 1; at < regionFrames_.size(); ++at) {
+                    regionFrames_[at] = RegionFrame{};
+                }
+                regionFrames_[0] = within(view::Region{});
+                camera_.aspect =
+                    static_cast<float>(regionFrames_[0].width) / static_cast<float>(regionFrames_[0].height);
             } else {
                 // A split ended: its regions show nothing, as a game's own
                 // regions are placed again.
@@ -746,6 +757,25 @@ private:
         }
     }
 
+    /// `region` of the area the scene is drawn in, in the frame's pixels: the
+    /// part of the frame an editor placed its preview in, or all of it.
+    /// At least a pixel each way.
+    [[nodiscard]] RegionFrame within(const view::Region& region) const noexcept {
+        const view::Region kArea =
+            preview_ != nullptr && preview_->placed().has_value() ? *preview_->placed() : view::Region{};
+        const auto kWidth = static_cast<float>(width_);
+        const auto kHeight = static_cast<float>(height_);
+        const float kLeft = (kArea.left + (region.left * kArea.width)) * kWidth;
+        const float kTop = (kArea.top + (region.top * kArea.height)) * kHeight;
+        const auto kPixels = [](float value) {
+            return static_cast<std::uint32_t>(std::lround(std::clamp(value, 0.0F, 16384.0F)));
+        };
+        return RegionFrame{.x = kPixels(kLeft),
+                           .y = kPixels(kTop),
+                           .width = std::max(1U, kPixels(region.width * kArea.width * kWidth)),
+                           .height = std::max(1U, kPixels(region.height * kArea.height * kHeight))};
+    }
+
     /// The preview's look in the first of the split's regions and the
     /// others' frames in theirs.
     void presentSplits(execution::MonotonicInstant now) {
@@ -758,14 +788,7 @@ private:
                 regionFrames_[at] = RegionFrame{};
                 continue;
             }
-            const view::Region kRegion = view::previewRegion(kCount, at);
-            regionFrames_[at] = RegionFrame{
-                .x = static_cast<std::uint32_t>(std::lround(kRegion.left * static_cast<float>(width_))),
-                .y = static_cast<std::uint32_t>(std::lround(kRegion.top * static_cast<float>(height_))),
-                .width =
-                    std::max(1U, static_cast<std::uint32_t>(std::lround(kRegion.width * static_cast<float>(width_)))),
-                .height = std::max(
-                    1U, static_cast<std::uint32_t>(std::lround(kRegion.height * static_cast<float>(height_))))};
+            regionFrames_[at] = within(view::previewRegion(kCount, at));
         }
         camera_.aspect = static_cast<float>(regionFrames_[0].width) / static_cast<float>(regionFrames_[0].height);
         for (std::size_t at = 0; at < splits_; ++at) {
@@ -785,11 +808,12 @@ private:
     void presentPlayers(execution::MonotonicInstant now) {
         for (std::size_t at = 0; at < regions_.size(); ++at) {
             const world_kest::GameRegion& kRegion = regions_[at];
-            const world_kest::RegionPixels kWhole = world_kest::pixelsOf(kRegion, width_, height_);
+            const RegionFrame kArea = within(view::Region{});
+            const world_kest::RegionPixels kWhole = world_kest::pixelsOf(kRegion, kArea.width, kArea.height);
             const world_kest::RegionPixels kPixels =
                 aspect_.has_value() ? world_kest::constrainedTo(kWhole, *aspect_) : kWhole;
-            regionFrames_[at] =
-                RegionFrame{.x = kPixels.x, .y = kPixels.y, .width = kPixels.width, .height = kPixels.height};
+            regionFrames_[at] = RegionFrame{
+                .x = kArea.x + kPixels.x, .y = kArea.y + kPixels.y, .width = kPixels.width, .height = kPixels.height};
         }
         if (regionFrames_[0].width != 0 && regionFrames_[0].height != 0) {
             camera_.aspect = static_cast<float>(regionFrames_[0].width) / static_cast<float>(regionFrames_[0].height);

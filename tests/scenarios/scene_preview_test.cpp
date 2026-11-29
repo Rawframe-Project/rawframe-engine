@@ -36,6 +36,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -167,6 +168,27 @@ RAWFRAME_TEST(AnEditorsWorldIsDrawnFromWherePreviewLooks) {
             RAWFRAME_EXPECT(queued->eye == kLook->eye);
         }
     }
+    // Placed among an editor's panels, in the middle of a 1280 by 720
+    // frame: its view is that part of the frame, shaped as it is.
+    preview.placeIn(view::Region{.left = 0.25F, .top = 0.1F, .width = 0.5F, .height = 0.8F});
+    const render_scene::SceneFrame* placed = nullptr;
+    for (int tries = 0; tries < 30 && placed == nullptr; ++tries) {
+        clock.advance(execution::MonotonicDuration::fromMilliseconds(17));
+        iterate(composition, iteration++, clock.now());
+        placed = frames->queued();
+    }
+    RAWFRAME_EXPECT(placed != nullptr);
+    RAWFRAME_EXPECT(frames->regionFrames().size() == 1);
+    if (!frames->regionFrames().empty()) {
+        const render_scene::RegionFrame& kRegion = frames->regionFrames()[0];
+        RAWFRAME_EXPECT(kRegion.x == 320 && kRegion.y == 72 && kRegion.width == 640 && kRegion.height == 576);
+        RAWFRAME_EXPECT(kRegion.frame == placed);
+    }
+    // And back over the whole frame.
+    preview.placeIn(std::nullopt);
+    clock.advance(execution::MonotonicDuration::fromMilliseconds(17));
+    iterate(composition, iteration++, clock.now());
+    RAWFRAME_EXPECT(frames->regionFrames().empty() || frames->regionFrames()[0].width == 0);
     composition.stop();
     frames = nullptr;
     std::filesystem::remove_all(kBase);
