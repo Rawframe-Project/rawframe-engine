@@ -57,16 +57,33 @@ constexpr std::uint64_t kFinishNanoseconds = 100'000'000;
 /// empty picture one.
 constexpr std::size_t kMostColors = 4096;
 
-/// The pixels of a read-back picture drawn over: those not the black it
-/// was cleared to.
-std::uint64_t coveredOf(const std::vector<std::byte>& pixels) noexcept {
+/// What a read-back picture holds: the pixels drawn over, those not the
+/// black it was cleared to, and its colors, up to `kMostColors`.
+struct PictureScan {
     std::uint64_t covered = 0;
+    std::uint64_t colors = 0;
+};
+
+/// One pass over the picture, the set of colors asked only where a pixel
+/// differs from the one before: a picture is mostly runs (sky, floor, the
+/// cleared border), and asking the set of each of 3 million pixels took
+/// 6 ms a frame at 2600x1180.
+PictureScan scanOf(const std::vector<std::byte>& pixels) {
+    PictureScan scan;
+    std::unordered_set<std::uint32_t> colors;
+    std::optional<std::uint32_t> last;
     for (std::size_t at = 0; at + 3 < pixels.size(); at += 4) {
-        if (pixels[at] != std::byte{0} || pixels[at + 1] != std::byte{0} || pixels[at + 2] != std::byte{0}) {
-            ++covered;
+        const std::uint32_t kColor = std::to_integer<std::uint32_t>(pixels[at]) |
+                                     (std::to_integer<std::uint32_t>(pixels[at + 1]) << 8U) |
+                                     (std::to_integer<std::uint32_t>(pixels[at + 2]) << 16U);
+        scan.covered += kColor != 0 ? 1U : 0U;
+        if (kColor != last && colors.size() < kMostColors) {
+            colors.insert(kColor);
+            last = kColor;
         }
     }
-    return covered;
+    scan.colors = colors.size();
+    return scan;
 }
 
 /// The limit the frames came closest to, and the most they took of it in
@@ -91,17 +108,6 @@ std::pair<std::string_view, std::uint64_t> fullestOf(const FrameUsage& most, con
         }
     }
     return fullest;
-}
-
-/// The colors of a read-back picture, up to `kMostColors`.
-std::uint64_t colorsOf(const std::vector<std::byte>& pixels) {
-    std::unordered_set<std::uint32_t> colors;
-    for (std::size_t at = 0; at + 3 < pixels.size() && colors.size() < kMostColors; at += 4) {
-        colors.insert(std::to_integer<std::uint32_t>(pixels[at]) |
-                      (std::to_integer<std::uint32_t>(pixels[at + 1]) << 8U) |
-                      (std::to_integer<std::uint32_t>(pixels[at + 2]) << 16U));
-    }
-    return colors.size();
 }
 
 /// Owns the frames: at the start of each `present` it plans the
@@ -527,9 +533,10 @@ private:
             // the capture; a picture read back only to be streamed, each
             // frame, is not scanned twice more over: its 33 MB at 4K.
             if (!stream_.has_value() || capture_.has_value() || readBacks_ % kScannedEvery == 1) {
-                lastCovered_ = coveredOf(*pixels);
+                const PictureScan kScan = scanOf(*pixels);
+                lastCovered_ = kScan.covered;
                 mostCovered_ = std::max(mostCovered_, lastCovered_);
-                lastColors_ = colorsOf(*pixels);
+                lastColors_ = kScan.colors;
                 mostColors_ = std::max(mostColors_, lastColors_);
             }
             // A frame of one color, the target as cleared (a stopping
