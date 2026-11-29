@@ -28,8 +28,11 @@ struct TextureStatistics {
     std::uint64_t texturesUploaded = 0;
     std::uint64_t uploadBytes = 0;
     std::uint64_t uploadsDeferred = 0;
-    /// Textures made again for a reload's new revision.
+    /// Textures made again for a new revision of another shape.
     std::uint64_t texturesReplaced = 0;
+    /// Textures written again in place for a new revision of the same
+    /// shape: a reload's, or a streamed picture's.
+    std::uint64_t texturesRewritten = 0;
 };
 
 class DeviceTextures {

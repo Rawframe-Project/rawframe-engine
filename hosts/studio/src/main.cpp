@@ -74,8 +74,11 @@ int main(int argc, char** argv) {
                            .defaultShutdownBudgetMs = 9500,
                            // Opened as an application is, with no file: drawn on the
                            // best device there is, a game given as its argument opened.
+                           // The viewport's picture uploaded each frame at the
+                           // window's pixels: a 4K viewport takes 33 MB.
                            .defaults = "render.device = any\nrender.unavailable_says = true\nwindow.shown_when_asked = "
                                        "true\nwindow.maximized = "
-                                       "true\nwindow.width = 1280\nwindow.height = 760\n",
+                                       "true\nwindow.width = 1280\nwindow.height = 760\n"
+                                       "render.frame_transfer_mib = 48\n",
                            .fileKey = "studio.game"});
 }

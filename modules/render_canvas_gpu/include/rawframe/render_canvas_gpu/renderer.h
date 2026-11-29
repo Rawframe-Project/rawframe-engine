@@ -60,8 +60,11 @@ struct RendererStatistics {
     std::uint64_t texturesUploaded = 0;
     std::uint64_t uploadBytes = 0;
     std::uint64_t uploadsDeferred = 0;
-    /// Textures replaced by a reload's new revision.
+    /// Textures made anew for a reload's new revision of another shape.
     std::uint64_t texturesReplaced = 0;
+    /// Written again in place for a reload's new revision of the same
+    /// shape.
+    std::uint64_t texturesRewritten = 0;
     /// Emitters drawn, those the pool could not hold, the particles
     /// they spawned, and the trails and beams drawn, over every frame.
     std::uint64_t emittersDrawn = 0;

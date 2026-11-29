@@ -430,8 +430,9 @@ struct Device::State {
         def.adapter = chosen;
         def.features.textureCompressionBc = features.textureCompressionBc;
         def.features.timestampQuery = features.timestampQuery;
-        def.budgets.frameUploadBytes = kFrameUploadBytes;
-        def.budgets.readbackBytes = kReadbackBytes;
+        def.budgets.frameUploadBytes =
+            std::clamp(settings.frameTransferBytes, kFrameUploadBytes, kMostFrameTransferBytes);
+        def.budgets.readbackBytes = std::clamp(settings.frameTransferBytes, kReadbackBytes, kMostFrameTransferBytes);
         def.budgets.framePasses = settings.framePasses;
         def.budgets.frameCommandBytes = settings.frameCommandBytes;
         // Where Maul RHI says which check or limit refused a call: a frame's
@@ -649,6 +650,18 @@ std::optional<result::Status> Device::answer(std::uint64_t request) {
 
 bool Device::lost() const noexcept {
     return state_->lost;
+}
+
+std::uint32_t Device::frameTransferBytes() const noexcept {
+    return std::clamp(state_->settings.frameTransferBytes, kFrameUploadBytes, kMostFrameTransferBytes);
+}
+
+std::uint32_t Device::readbackBytes() const noexcept {
+    return std::clamp(state_->settings.frameTransferBytes, kReadbackBytes, kMostFrameTransferBytes);
+}
+
+std::uint64_t uiImageUploadBytes(const Device& device) noexcept {
+    return std::uint64_t{kUiImageUploadBytes} + (device.frameTransferBytes() - kFrameUploadBytes);
 }
 
 std::string_view nameOf(PipelineCacheOutcome outcome) noexcept {

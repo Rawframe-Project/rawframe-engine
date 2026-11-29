@@ -1,6 +1,7 @@
 // Textures held on the device: a new revision of a texture that the
 // frame's budget cannot take yet leaves the one held drawn, of its shape,
-// until a later frame uploads it. A machine with no adapter skips,
+// until a later frame uploads it, into the texture held; one of another
+// shape is made anew. A machine with no adapter skips,
 // unless RAWFRAME_REQUIRE_GPU is set.
 
 #include "rawframe/render/device.h"
@@ -74,12 +75,17 @@ RAWFRAME_TEST(ANewRevisionPastTheBudgetLeavesTheOneHeldDrawn) {
     RAWFRAME_EXPECT(held.choose(kPicture, kNext));
     RAWFRAME_EXPECT(held.statistics().uploadsDeferred == 1 && held.statistics().texturesReplaced == 0);
     held.ended(true);
-    // With room again it replaces it.
+    // With room again it is written into the texture held, not a new one.
     held.begin(std::uint64_t{1} << 20U);
     RAWFRAME_EXPECT(held.choose(kPicture, kNext));
+    RAWFRAME_EXPECT(held.statistics().texturesRewritten == 1 && held.statistics().texturesReplaced == 0);
+    held.ended(true);
+    // One of another size with room is a texture made anew.
+    held.begin(std::uint64_t{1} << 20U);
+    RAWFRAME_EXPECT(held.choose(kPicture, picture(32, std::byte{4})));
     RAWFRAME_EXPECT(held.statistics().texturesReplaced == 1);
     held.ended(true);
     // One of another size cannot be drawn from the one held: it waits.
     held.begin(1000);
-    RAWFRAME_EXPECT(!held.choose(kPicture, picture(32, std::byte{3})));
+    RAWFRAME_EXPECT(!held.choose(kPicture, picture(16, std::byte{3})));
 }

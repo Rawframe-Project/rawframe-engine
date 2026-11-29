@@ -147,9 +147,18 @@ bool DeviceTextures::choose(std::uint64_t id, const std::shared_ptr<const textur
         state.chosen.emplace(id, &found->second);
         return true;
     }
+    // A new revision of the same shape: written into the texture held, as
+    // a streamed picture is each frame, rather than a texture made and
+    // destroyed for every one. The frames before that draw it read it
+    // before the upload writes it, in the device's order.
+    if (found != state.held.end() && found->second.source != image && sameShape(*found->second.source, *image)) {
+        found->second.source = image;
+        found->second.uploaded = false;
+        ++state.statistics.texturesRewritten;
+    }
     if (found != state.held.end() && found->second.source != image) {
-        // A reload's new revision: the old one is retired once the frames
-        // that draw it are done.
+        // A reload's new revision of another shape: the old one is retired
+        // once the frames that draw it are done.
         static_cast<void>(mrhiDestroyTexture(state.native, found->second.texture));
         state.held.erase(found);
         ++state.statistics.texturesReplaced;
