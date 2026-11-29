@@ -7,19 +7,18 @@
 
 // A source-level debugger. Breakpoints are written into the code and taken out
 // again, so a machine nobody is debugging pays nothing at all: there is no test
-// in the dispatch loop, because one measured a third of the machine. See D991.
+// in the dispatch loop, because one measured a third of the machine.
 //
 // Two things talk to a person through it: `kest debug`, which is words on two
 // streams, and `kest dap`, which is an editor's debug protocol. What stops,
-// steps and reads is here once, and each of those is how it is asked. See
-// D1182.
+// steps and reads is here once, and each of those is how it is asked.
 
 #define KEST_MOST_BREAKPOINTS 64
 
 // One byte written over, and what was there. A breakpoint costs the machine
 // nothing because it *is* the machine: the byte the debugger wrote is the one
 // instruction nothing compiles to, and putting the old one back is how the
-// machine carries on. See D991.
+// machine carries on.
 typedef struct {
     int32_t entry;
     uint32_t at;
@@ -87,11 +86,15 @@ bool kest_debugger_frame(KestDebugger *held, uint32_t deep, const char **body,
                          const char **path, uint32_t *line, uint32_t *column);
 
 // A frame's slots, and what the body called one and holds in it, written the
-// way the language writes a value. NULL for a slot the body gave no name.
+// way the language writes a value. A piece of text is answered in `text` and
+// `length` as long as it is, with nothing in `value`, for the caller to say
+// between quotes: written into `value`, it was cut where `room` ended. NULL
+// for a slot the body gave no name.
 uint16_t kest_debugger_wide(KestDebugger *held, uint32_t deep);
 const char *kest_debugger_local(KestDebugger *held, uint32_t deep,
                                 uint16_t slot, char *value, size_t room,
-                                uint16_t *slots);
+                                uint16_t *slots, const char **text,
+                                uint32_t *length);
 
 // Every byte written over put back, so the program is the program again.
 void kest_debugger_close(KestDebugger *held);

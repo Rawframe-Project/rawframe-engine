@@ -6,7 +6,7 @@
 typedef enum {
     KEST_TOK_EOF,
     // A statement terminator. Emitted for a line break only where a statement
-    // could actually have ended; see kest_lexer_next.
+    // could actually have ended; see lexer_next.
     KEST_TOK_NEWLINE,
 
     KEST_TOK_IDENT,
@@ -103,14 +103,12 @@ typedef struct {
 
 // Tokenises the whole source into arena memory. The parser needs to look
 // further ahead than one token, and a file's token count is bounded by its
-// size, so there is nothing to stream.
-// How many tokens the last array had room for, against how many were put in
-// it. A chunk says `room` beside `bytes` for the same reason: a reader with
-// both can see what was taken against what was wanted. See D783.
-uint32_t kest_lex_room(void);
-
+// size, so there is nothing to stream. `room`, when it is not NULL, is how many
+// tokens the array had room for, against how many were put in it: a chunk says
+// `room` beside `bytes` for the same reason, that a reader with both can see
+// what was taken against what was wanted. Nought when nothing came back.
 KestToken *kest_lex_all(KestArena *arena, const KestSource *source,
-                        KestDiags *diags, uint32_t *count);
+                        KestDiags *diags, uint32_t *count, uint32_t *room);
 
 // Tokenises one region of the source. The offsets a token carries are into
 // the whole file either way, so what comes back from inside a string reports
@@ -121,10 +119,14 @@ KestToken *kest_lex_range(KestArena *arena, const KestSource *source,
 
 // Tokenises one region of the source the way the file around it is read: a
 // piece of a program read a second time, rather than the inside of a hole.
-// See D1264.
 KestToken *kest_lex_again(KestArena *arena, const KestSource *source,
                           KestDiags *diags, uint32_t start, uint32_t end,
                           uint32_t *count);
+
+// The next token from `offset` that is not the end of a line, and `offset`
+// moved past it. Kept nowhere and said to nobody, so it needs no memory: what
+// it is for is reading back a word or two of a file already read whole.
+KestToken kest_lex_one(const KestSource *source, uint32_t *offset);
 
 // What a string literal holds: the characters between its quotes with the
 // escapes read. The span is the content, without them.
@@ -142,7 +144,7 @@ const char *kest_literal_text(KestArena *arena, const KestSource *source,
 // walks written text looking for what it is made of asks here rather than
 // stepping over one character: the brace after a `\u` is not a hole, and the
 // walk that read it as one made `"\u{645}"` a piece of text with the number
-// 1605 written into it. See D1056.
+// 1605 written into it.
 uint32_t kest_escape_width(const KestSource *source, uint32_t at);
 
 // What a number literal is worth, as a double. An `f32` is narrowed by
@@ -162,7 +164,7 @@ const char *kest_token_name(KestTokenKind kind);
 // The buffer is the caller's, so nothing here holds state between calls;
 // `KEST_TOKEN_NAME_ROOM` is room for the longest of them. Three places walked
 // the name taking the backticks out, in three files, and three walks over one
-// question are three answers the day any of them moves. See D771.
+// question are three answers the day any of them moves.
 #define KEST_TOKEN_NAME_ROOM 16
 const char *kest_token_bare(KestTokenKind kind, char *into, size_t room);
 
@@ -179,10 +181,9 @@ bool kest_lexer_ends_statement(KestTokenKind kind);
 const char *kest_nearest_keyword(const char *name, size_t length);
 
 // Every comment in a file, in the order they were written, and how many there
-// are — which is the answer whether or not there was room for them all. A
+// are -- which is the answer whether or not there was room for them all. A
 // comment is not a token and the lexer steps over one; this is the one place
 // that says where they were.
-uint32_t kest_comments(const KestSource *source, KestSpan *into,
-                       uint32_t room);
+uint32_t kest_comments(const KestSource *source, KestSpan *into, uint32_t room);
 
 #endif

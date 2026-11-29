@@ -21,17 +21,21 @@
 // which of the two ways of reading a file notices that is a thing about the
 // disk: one filesystem says a directory is nought bytes and the next says nine
 // quintillion, so one goes down the stream and the other down the sized read.
-// Both ask here, so there is one answer rather than one for each way in. See
-// D865.
+// Both ask here, so there is one answer rather than one for each way in.
 static bool read_failed(FILE *file) {
     return ferror(file) != 0;
 }
 
-static char *read_stream(KestArena *arena, FILE *file, size_t *length) {
+static char *read_stream(KestArena *arena, FILE *file, size_t *length,
+                         bool *starved) {
     size_t room = 4096;
     size_t used = 0;
     char *text = kest_arena_alloc(arena, room, 1);
-    while (text != NULL) {
+    if (text == NULL) {
+        *starved = true;
+        return NULL;
+    }
+    while (true) {
         size_t read = fread(text + used, 1, room - used - 1, file);
         used += read;
         if (read == 0 || feof(file)) {
@@ -40,82 +44,28 @@ static char *read_stream(KestArena *arena, FILE *file, size_t *length) {
         if (used + 1 < room) {
             continue;
         }
+        // Twice a size past half of what a size can say is no size: where
+        // sizes are 32 bits wide it wrapped to nothing past 2 GiB, and what
+        // was read was copied into that. No room is what it is.
+        if (room > SIZE_MAX / 2) {
+            *starved = true;
+            return NULL;
+        }
         char *grown = kest_arena_alloc(arena, room * 2, 1);
         if (grown == NULL) {
+            *starved = true;
             return NULL;
         }
         memcpy(grown, text, used);
         text = grown;
         room *= 2;
     }
-    if (text == NULL || read_failed(file)) {
+    if (read_failed(file)) {
         return NULL;
     }
     text[used] = '\0';
     *length = used;
     return text;
-}
-
-// What an editor has in buffers that are not on the disk yet, read before the
-// disk is: a language server that answered about the saved copy would answer
-// about a file the person in front of it is not looking at. There is more than
-// one, because an editor holds more than one open and a program is more than
-// one file -- checking the file being typed in reads everything it imports, and
-// an import that is itself open and unsaved has to be read as the person can
-// see it rather than as it was last saved. Set and cleared by whoever is
-// driving; nothing else in this tree ever sets one. See D977 and D1143.
-typedef struct {
-    const char *path;
-    const char *text;
-    size_t length;
-} Overlaid;
-
-static Overlaid *overlaid;
-static size_t overlaid_count;
-static size_t overlaid_room;
-
-// A NULL path takes every one away, which is what a driver does when it has
-// finished with the set. A NULL text takes away the one path names, which is
-// what a client closing a document means. Giving room can fail, and a path
-// that could not be held is read from the disk: the answer is then about the
-// saved copy, which is where this began, rather than about nothing.
-void kest_loader_overlay(const char *path, const char *text, size_t length) {
-    if (path == NULL) {
-        free(overlaid);
-        overlaid = NULL;
-        overlaid_count = 0;
-        overlaid_room = 0;
-        return;
-    }
-    for (size_t i = 0; i < overlaid_count; i++) {
-        if (strcmp(overlaid[i].path, path) != 0) {
-            continue;
-        }
-        if (text == NULL) {
-            overlaid[i] = overlaid[overlaid_count - 1];
-            overlaid_count--;
-            return;
-        }
-        overlaid[i].text = text;
-        overlaid[i].length = length;
-        return;
-    }
-    if (text == NULL) {
-        return;
-    }
-    if (overlaid_count == overlaid_room) {
-        size_t grown = overlaid_room == 0 ? 4 : overlaid_room * 2;
-        Overlaid *moved = realloc(overlaid, grown * sizeof(*moved));
-        if (moved == NULL) {
-            return;
-        }
-        overlaid = moved;
-        overlaid_room = grown;
-    }
-    overlaid[overlaid_count].path = path;
-    overlaid[overlaid_count].text = text;
-    overlaid[overlaid_count].length = length;
-    overlaid_count++;
 }
 
 static const char *tidied(KestArena *arena, const char *path);
@@ -133,8 +83,13 @@ static const KestFile *handed_file(KestArena *arena, const KestUnits *units,
     return NULL;
 }
 
+// NULL for a file that could not be read, and for one there was no room to
+// read, which `starved` says: the two were one answer, and a file too big for
+// what was left was refused as one that could not be read -- K0701 rather than
+// that the room had run out.
 static char *read_file(KestArena *arena, const KestUnits *units,
-                       const char *path, size_t *length) {
+                       const char *path, size_t *length, bool *starved) {
+    *starved = false;
     if (units != NULL && units->handed != NULL) {
         const KestFile *file = handed_file(arena, units, path);
         if (file == NULL || file->text == NULL) {
@@ -142,6 +97,7 @@ static char *read_file(KestArena *arena, const KestUnits *units,
         }
         char *held = kest_arena_alloc(arena, file->length + 1, 1);
         if (held == NULL) {
+            *starved = true;
             return NULL;
         }
         memcpy(held, file->text, file->length);
@@ -149,17 +105,19 @@ static char *read_file(KestArena *arena, const KestUnits *units,
         *length = file->length;
         return held;
     }
-    for (size_t i = 0; i < overlaid_count; i++) {
-        if (strcmp(overlaid[i].path, path) != 0) {
+    for (uint32_t i = 0; units != NULL && i < units->over_count; i++) {
+        const KestFile *over = &units->over[i];
+        if (strcmp(over->path, path) != 0) {
             continue;
         }
-        char *held = kest_arena_alloc(arena, overlaid[i].length + 1, 1);
+        char *held = kest_arena_alloc(arena, over->length + 1, 1);
         if (held == NULL) {
+            *starved = true;
             return NULL;
         }
-        memcpy(held, overlaid[i].text, overlaid[i].length);
-        held[overlaid[i].length] = '\0';
-        *length = overlaid[i].length;
+        memcpy(held, over->text, over->length);
+        held[over->length] = '\0';
+        *length = over->length;
         return held;
     }
 
@@ -173,27 +131,29 @@ static char *read_file(KestArena *arena, const KestUnits *units,
     rewind(file);
     // Not a mistake: a stream that cannot say how long it is is read to the end
     // instead of being refused for not knowing. `LONG_MAX` is the same answer
-    // said the other way round — a directory on one filesystem here measures
+    // said the other way round -- a directory on one filesystem here measures
     // nought and on the next measures nine quintillion, and nothing has that
     // many bytes in it. Asking the arena for them is how the second was caught
     // before this: not by the read failing but by an allocation nobody could
     // ever have made, which is the right answer for the wrong reason and a
-    // different reason on every disk. See D865.
+    // different reason on every disk.
     if (size < 0 || size == LONG_MAX) {
-        char *text = read_stream(arena, file, length);
+        char *text = read_stream(arena, file, length, starved);
         fclose(file);
         return text;
     }
 
     char *text = kest_arena_alloc(arena, (size_t)size + 1, 1);
     if (text == NULL) {
+        *starved = true;
         fclose(file);
         return NULL;
     }
     size_t read = fread(text, 1, (size_t)size, file);
     // A read that failed is not a file this read. A directory opens and refuses
-    // to be read, and reading nought bytes of it fails at nothing — so one more
-    // byte than there is said to be is asked for, whatever that number was.
+    // to be read, and reading nought bytes of it fails at nothing -- so one
+    // more byte than there is said to be is asked for, whatever that number
+    // was.
     //
     // Always, rather than only when a file measured nought. How many bytes
     // there are to read is what the filesystem says a directory is, and that is
@@ -203,7 +163,7 @@ static char *read_file(KestArena *arena, const KestUnits *units,
     // compiler said `this file declares nothing` about a directory on one disk
     // and `cannot read` on another, and the hole written to catch that caught
     // it on one disk only. Asking past the end is the same question on both: a
-    // file gives end-of-file and a directory gives an error. See D865.
+    // file gives end-of-file and a directory gives an error.
     fgetc(file);
     bool broke = read_failed(file);
     fclose(file);
@@ -216,12 +176,12 @@ static char *read_file(KestArena *arena, const KestUnits *units,
 }
 
 // What a byte in a path means. A separator is the one thing about a path that
-// belongs to the platform rather than to the program, and D953 said a port
-// changes this and nothing else in this file. This is that port: on Windows a
+// belongs to the platform rather than to the program, so a port changes this
+// and nothing else in this file. This is that port: on Windows a
 // path is separated by either byte and a name may hold neither, so both are
 // read; everywhere else a backslash is a character a filename may have and
 // reading it as a separator would cut a name in half. What is *written* is
-// always `/`, which every platform this builds on accepts. See D970.
+// always `/`, which every platform this builds on accepts.
 #if defined(_WIN32)
 #define KEST_PATH_SEPARATOR(c) ((c) == '/' || (c) == '\\')
 #else
@@ -250,7 +210,7 @@ static const char *directory_of(KestArena *arena, const char *path) {
         kest_arena_strndup(arena, path, (size_t)(slash - path) + 1);
     // No room for the directory is the same answer as there being none: what
     // is written round it is a path, and a path built onto nothing is a path
-    // that will not be read. See D510.
+    // that will not be read.
     return kept == NULL ? "" : kept;
 }
 
@@ -264,11 +224,11 @@ static const char *path_of_import(KestArena *arena, const char *directory,
     if (path == NULL) {
         return NULL;
     }
-    size_t used = (size_t)snprintf(path, room, "%s", directory);
+    size_t used = kest_put(path, room, 0, "%s", directory);
     for (size_t i = 0; i < length; i++) {
         path[used++] = dotted[i] == '.' ? '/' : dotted[i];
     }
-    snprintf(path + used, room - used, ".kest");
+    kest_put(path, room, used, ".kest");
     return path;
 }
 
@@ -289,7 +249,7 @@ static const char *root_of(KestArena *arena, const char *path,
     for (size_t i = 0; i < length; i++) {
         suffix[i] = dotted[i] == '.' ? '/' : dotted[i];
     }
-    snprintf(suffix + length, room - length, ".kest");
+    kest_put(suffix, room, length, ".kest");
 
     size_t path_length = strlen(path);
     size_t suffix_length = strlen(suffix);
@@ -310,9 +270,10 @@ static const char *last_segment(KestArena *arena, const char *dotted,
             start = i + 1;
         }
     }
-    const char *kept = kest_arena_strndup(arena, dotted + start, length - start);
+    const char *kept =
+        kest_arena_strndup(arena, dotted + start, length - start);
     // An alias nobody could write is an alias nothing matches, which is what a
-    // file that named no module already has. See D510.
+    // file that named no module already has.
     return kept == NULL ? "" : kept;
 }
 
@@ -335,7 +296,7 @@ static KestUnitInfo *reserve(KestArena *arena, KestUnits *units) {
 // The same file spelled two ways is the same file. A command line names
 // `lib/std/random.kest` and an import of it resolves to `./lib/std/random.kest`
 // from the library root, and reading both would declare everything in it
-// twice — which is what happened, and what it said was that the file disagreed
+// twice -- which is what happened, and what it said was that the file disagreed
 // with itself.
 //
 // Only the spellings that arise from putting paths together: a leading `./`, a
@@ -368,8 +329,8 @@ static const char *tidied(KestArena *arena, const char *path) {
             while (back > 0 && out[back - 1] != '/') {
                 back--;
             }
-            bool upwards = used - back == 3 && out[back] == '.' &&
-                           out[back + 1] == '.';
+            bool upwards =
+                used - back == 3 && out[back] == '.' && out[back + 1] == '.';
             if (!upwards) {
                 used = back;
                 i += 3;
@@ -398,9 +359,10 @@ static bool already_loaded(const KestUnits *units, const char *path) {
 // was read and the shape kept for each of them; `lines` is where every line of
 // every file begins, four bytes a line, held so that a message can say `12:7`
 // without counting newlines from the top; `paths` and `names` are the text it
-// kept that is not the files themselves — where each came from, what each calls
-// itself, and what each imports. The source text is not counted here, because
-// `read` already says it file by file. See D785.
+// kept that is not the files themselves -- where each came from, what each
+// calls itself, and what each imports. The source text is not counted here,
+// because
+// `read` already says it file by file.
 void kest_units_hold(const KestUnits *units, uint32_t *files, uint32_t *lines,
                      uint32_t *paths, uint32_t *names) {
     *files = (uint32_t)(units->capacity * sizeof(KestUnitInfo));
@@ -435,11 +397,18 @@ static bool is_library(const char *dotted, size_t length) {
 // The roots a project says its modules are under, and where the manifest that
 // said so is. A file's own root -- worked out from what it calls itself and
 // where it is -- is the first place an import is looked for, and these are the
-// rest. See D1049.
+// rest.
 typedef struct {
     const char *sources[KEST_MOST_SOURCES];
     uint32_t count;
+    // And where its tests are, which name what its sources declare.
+    const char *tests;
     const char *where;
+    // A manifest that is there and could not be read as a project, and what
+    // was wrong with it. Nothing above it is looked at: the project a file is
+    // in is the nearest manifest, and a broken one is not a missing one.
+    const char *broken;
+    const char *why;
 } Roots;
 
 // The project above a file, if there is one: `kest.project` in the directory
@@ -448,10 +417,13 @@ typedef struct {
 // program is rather than about who asked for it -- and a host embedding one
 // file of a project then resolves what the command line resolves. Bounded,
 // because a walk up a path is a walk with a machine at the end of it.
-static void roots_above(KestArena *arena, KestUnits *units,
-                        const char *path, Roots *roots) {
+static void roots_above(KestArena *arena, KestUnits *units, const char *path,
+                        Roots *roots) {
     roots->count = 0;
+    roots->tests = NULL;
     roots->where = NULL;
+    roots->broken = NULL;
+    roots->why = NULL;
     if (path == NULL) {
         return;
     }
@@ -465,34 +437,36 @@ static void roots_above(KestArena *arena, KestUnits *units,
         if (units != NULL && units->handed != NULL) {
             // Only the manifests the read was handed, and never one that
             // happens to be on a disk where the program is run.
-            char manifest[1024];
-            kest_project_path(at, manifest, sizeof(manifest));
+            const char *manifest = kest_project_path(arena, at);
             const KestFile *file =
-                handed_file(arena, units, tidied(arena, manifest));
-            const char *text =
-                file == NULL || file->text == NULL
+                manifest == NULL
                     ? NULL
-                    : kest_arena_strndup(arena, file->text, file->length);
-            project = text == NULL ? NULL
-                                   : kest_project_from(arena, at, text, &why);
+                    : handed_file(arena, units, tidied(arena, manifest));
+            project = file == NULL || file->text == NULL
+                          ? NULL
+                          : kest_project_from(arena, at, file->text, &why);
         } else {
             project = kest_project_read(arena, at, &why);
         }
         if (project != NULL) {
             // Kept, as what it said, for whoever carries what a program was
-            // read from.
+            // read from: the text the project was read from, rather than the
+            // file read off the disk a second time.
             if (units != NULL) {
-                size_t length = 0;
-                char *text = read_file(arena, units, project->path, &length);
-                if (text != NULL) {
-                    units->manifest_path = project->path;
-                    units->manifest_text = text;
-                }
+                units->manifest_path = project->path;
+                units->manifest_text = project->text;
             }
             for (uint32_t i = 0; i < project->source_count; i++) {
                 roots->sources[roots->count++] = project->sources[i];
             }
+            roots->tests = project->tests;
             roots->where = at[0] == '\0' ? "./" : at;
+            return;
+        }
+        if (why != NULL) {
+            const char *manifest = kest_project_path(arena, at);
+            roots->broken = manifest == NULL ? at : manifest;
+            roots->why = why;
             return;
         }
         // The directory above this one, which is this one with its last piece
@@ -509,8 +483,8 @@ static void roots_above(KestArena *arena, KestUnits *units,
         while (length > 0 && at[length - 1] != '/') {
             length--;
         }
-        const char *up_one = length == 0 ? "" : kest_arena_strndup(arena, at,
-                                                                   length);
+        const char *up_one =
+            length == 0 ? "" : kest_arena_strndup(arena, at, length);
         if (up_one == NULL || strcmp(up_one, at) == 0) {
             return;
         }
@@ -531,11 +505,39 @@ static const char *beneath(KestArena *arena, const char *where,
     if (joined == NULL) {
         return source;
     }
-    size_t used = (size_t)snprintf(joined, room, "%s%s", where, source);
+    size_t used = kest_put(joined, room, 0, "%s%s", where, source);
     if (used > 0 && joined[used - 1] != '/') {
-        snprintf(joined + used, room - used, "/");
+        kest_put(joined, room, used, "/");
     }
     return joined;
+}
+
+bool kest_project_above(KestArena *arena, const char *path, const char **where,
+                        const char **roots, uint32_t *count) {
+    *where = NULL;
+    *count = 0;
+    Roots found;
+    roots_above(arena, NULL, path, &found);
+    if (found.where == NULL) {
+        return false;
+    }
+    for (uint32_t i = 0; i <= found.count; i++) {
+        const char *one = i < found.count ? found.sources[i] : found.tests;
+        if (one == NULL || one[0] == '\0') {
+            continue;
+        }
+        // Put under the project, or not at all: a root left as it was written
+        // is a root under wherever this was run, and the files under it are
+        // somebody else's.
+        const char *under = beneath(arena, found.where, one);
+        if (under == one) {
+            *count = 0;
+            return false;
+        }
+        roots[(*count)++] = under;
+    }
+    *where = found.where;
+    return true;
 }
 
 // Whether a file is there to be read, which is what says an import resolved
@@ -567,9 +569,9 @@ static void refuse_to_read(KestDiags *diags, const char *path, KestSpan blame,
 }
 
 static bool load_one(KestArena *arena, KestDiags *diags, const char *root,
-                     const char *library, const Roots *roots,
-                     const char *given, KestUnits *units,
-                     KestSpan blame, const KestSource *blamed_in, bool follow,
+                     const char *library, const Roots *roots, const char *given,
+                     KestUnits *units, KestSpan blame,
+                     const KestSource *blamed_in, bool follow,
                      bool from_library, const char **root_out) {
     // One spelling per file, whether it was named on a command line or worked
     // out from an import.
@@ -582,9 +584,8 @@ static bool load_one(KestArena *arena, KestDiags *diags, const char *root,
         kest_diags_in(diags, blamed_in);
         kest_diags_add(diags, KEST_SEVERITY_ERROR, "K0704", blame,
                        "this file imports itself");
-        kest_diags_suggest(diags,
-                           "its own names are its own already, written "
-                           "without a module in front of them");
+        kest_diags_suggest(diags, "its own names are its own already, written "
+                                  "without a module in front of them");
         return true;
     }
     if (already_loaded(units, path)) {
@@ -592,7 +593,12 @@ static bool load_one(KestArena *arena, KestDiags *diags, const char *root,
     }
 
     size_t length = 0;
-    char *text = read_file(arena, units, path, &length);
+    bool starved = false;
+    char *text = read_file(arena, units, path, &length, &starved);
+    if (starved) {
+        kest_diags_starve(diags);
+        return false;
+    }
     if (text == NULL) {
         // A missing import is reported where it was written, unless this is
         // the file the command named, which has nowhere to point at.
@@ -612,20 +618,32 @@ static bool load_one(KestArena *arena, KestDiags *diags, const char *root,
             } else if (roots != NULL && roots->count > 0) {
                 // A project says where its modules are, so what a reader
                 // needs is the list that was looked under rather than the one
-                // path that happened to be tried first. See D1049.
-                char under[512];
-                size_t written = 0;
-                for (uint32_t r = 0; r < roots->count && written + 1 < sizeof
-                                                             under; r++) {
-                    int said = snprintf(under + written,
-                                        sizeof under - written, "%s`%s`",
-                                        r == 0 ? "" : ", ",
-                                        roots->sources[r]);
-                    if (said < 0) {
-                        break;
-                    }
-                    written += (size_t)said;
+                // path that happened to be tried first.
+                // Written whole, into the arena: in 512 bytes of its own, a
+                // project with long source paths was told a list that
+                // stopped inside one of them.
+                size_t needed = 1;
+                for (uint32_t r = 0; r < roots->count; r++) {
+                    needed += strlen(roots->sources[r]) + 4;
                 }
+                char *under = kest_arena_alloc(arena, needed, 1);
+                if (under == NULL) {
+                    kest_diags_starve(diags);
+                    return false;
+                }
+                size_t written = 0;
+                for (uint32_t r = 0; r < roots->count; r++) {
+                    if (r > 0) {
+                        memcpy(under + written, ", ", 2);
+                        written += 2;
+                    }
+                    size_t one = strlen(roots->sources[r]);
+                    under[written++] = '`';
+                    memcpy(under + written, roots->sources[r], one);
+                    written += one;
+                    under[written++] = '`';
+                }
+                under[written] = '\0';
                 kest_diags_suggest(diags,
                                    "an import resolves from where the file "
                                    "that wrote it is, which is `%.*s`, and "
@@ -654,7 +672,7 @@ static bool load_one(KestArena *arena, KestDiags *diags, const char *root,
         // stage above reads is a count of files and a count of errors, and no
         // files with nothing wrong is a program with nothing in it: a build
         // given a ceiling under what reading it costs came back nought and
-        // said nothing at all. See D843.
+        // said nothing at all.
         kest_diags_starve(diags);
         return false;
     }
@@ -673,7 +691,7 @@ static bool load_one(KestArena *arena, KestDiags *diags, const char *root,
     // The tree goes where the trees go, and what it costs is charged here
     // rather than when they are given back: a ceiling refuses against what a
     // build asked for, and a build that asked while reading its fourth file
-    // has to be refused at the fourth file. See D748.
+    // has to be refused at the fourth file.
     KestArena *into = units->trees == NULL ? arena : units->trees;
     size_t was = units->trees == NULL ? 0 : kest_arena_used(units->trees);
     size_t was_held = units->trees == NULL ? 0 : kest_arena_held(units->trees);
@@ -701,11 +719,11 @@ static bool load_one(KestArena *arena, KestDiags *diags, const char *root,
         // is the one thing `kest_parse` answers no for. It used to be the
         // build's own arena that ran out and the stage above that said so;
         // the trees have an arena of their own now, and nothing above it is
-        // watching one. See D748.
+        // watching one.
         //
         // And the refusal comes back with it, because the ceiling that stopped
         // this one is written on the arena above and the refusal happened
-        // below it. See D843.
+        // below it.
         kest_arena_also_refused(arena, units->trees);
         kest_diags_starve(diags);
         return false;
@@ -722,12 +740,10 @@ static bool load_one(KestArena *arena, KestDiags *diags, const char *root,
         if (units->items[self].unit.items[i]->kind == KEST_DECL_MODULE) {
             module = units->items[self].unit.items[i];
             units->items[self].alias = last_segment(
-                arena,
-                kest_span_text(&units->items[self].source, module->name),
+                arena, kest_span_text(&units->items[self].source, module->name),
                 module->name.length);
             const char *whole = kest_arena_strndup(
-                arena,
-                kest_span_text(&units->items[self].source, module->name),
+                arena, kest_span_text(&units->items[self].source, module->name),
                 module->name.length);
             units->items[self].module = whole == NULL ? "" : whole;
             units->items[self].from_library = is_library(
@@ -781,13 +797,12 @@ static bool load_one(KestArena *arena, KestDiags *diags, const char *root,
     }
 
     if (root_out != NULL) {
-        *root_out = root_of(arena, path,
-                            module == NULL
-                                ? NULL
-                                : kest_span_text(
-                                      &units->items[self].source,
-                                      module->name),
-                            module == NULL ? 0 : module->name.length);
+        *root_out =
+            root_of(arena, path,
+                    module == NULL ? NULL
+                                   : kest_span_text(&units->items[self].source,
+                                                    module->name),
+                    module == NULL ? 0 : module->name.length);
         root = *root_out;
     }
 
@@ -802,9 +817,9 @@ static bool load_one(KestArena *arena, KestDiags *diags, const char *root,
 
         bool library_import = is_library(name, decl->name.length);
         const char *from = library_import ? library : root;
-        const char *next =
-            path_of_import(arena, from, name, decl->name.length);
+        const char *next = path_of_import(arena, from, name, decl->name.length);
         if (next == NULL) {
+            kest_diags_starve(diags);
             return false;
         }
         // And where a project says its modules are, which is the whole answer
@@ -813,7 +828,7 @@ static bool load_one(KestArena *arena, KestDiags *diags, const char *root,
         // the project is written wrongly. A module found under two of them is
         // two modules of one name -- which is the thing a vendored copy is
         // most likely to be -- so it is refused rather than taken from
-        // whichever was looked in first. See D1049.
+        // whichever was looked in first.
         if (!library_import && roots != NULL && roots->count > 0) {
             const char *found = NULL;
             const char *twice = NULL;
@@ -869,15 +884,18 @@ static bool load_one(KestArena *arena, KestDiags *diags, const char *root,
     loaded->imports = KEST_ARENA_ARRAY(arena, const char *, imports + 1);
     loaded->import_paths = KEST_ARENA_ARRAY(arena, const char *, imports + 1);
     loaded->import_reached = KEST_ARENA_ARRAY(arena, bool, imports + 1);
+    // Said here, because the stage above reads a false as a file that was not
+    // read: `fmt` told its reader so about a file it had read whole, and
+    // `parse` printed no tree and came back nought.
     if (loaded->imports == NULL || loaded->import_paths == NULL ||
         loaded->import_reached == NULL) {
+        kest_diags_starve(diags);
         return false;
     }
     for (uint32_t i = 0; i < loaded->unit.count; i++) {
         const KestDecl *decl = loaded->unit.items[i];
         if (decl->kind == KEST_DECL_IMPORT) {
-            const char *written =
-                kest_span_text(&loaded->source, decl->name);
+            const char *written = kest_span_text(&loaded->source, decl->name);
             const char *whole =
                 kest_arena_strndup(arena, written, decl->name.length);
             loaded->import_paths[loaded->import_count] =
@@ -894,7 +912,7 @@ bool kest_load_many(KestArena *arena, KestDiags *diags, const char *library,
     // A library named without a separator at its end is the same directory as
     // one named with it, and every import is that and a module's path run
     // together. `KEST_LIB` has always been read that way; a host handing the
-    // same words to `kest_build` was looked for in `libstd`. See D1145.
+    // same words to `kest_build` was looked for in `libstd`.
     size_t named = library == NULL ? 0 : strlen(library);
     if (named > 0 && !KEST_PATH_SEPARATOR(library[named - 1])) {
         char *ended = kest_arena_alloc(arena, named + 2, 1);
@@ -913,14 +931,38 @@ bool kest_load_many(KestArena *arena, KestDiags *diags, const char *library,
     if (units->trees == NULL) {
         // Said, because nothing after this asks: a build that read nothing
         // has nothing wrong with it, and a run of it answered nought having
-        // run nothing at all. See D1251.
+        // run nothing at all.
         kest_diags_starve(diags);
         return false;
     }
+    kest_arena_watched_by(units->trees, arena);
+    // Where the program stands and what project it is in, each of which copes
+    // with no room by answering as though there were nothing there: a
+    // directory with no room for its name is the one the command ran in, and a
+    // manifest with no room to read it is no manifest. A project's sources
+    // were then never looked under, and an import from one said it could not
+    // be read. So a refusal anywhere in the two is said as what it is.
+    bool refused_before = kest_arena_refused_anywhere(arena);
     const char *root = directory_of(arena, paths[0]);
     Roots roots;
     roots_above(arena, units, paths[0], &roots);
+    if (!refused_before && kest_arena_refused_anywhere(arena)) {
+        kest_diags_starve(diags);
+        return false;
+    }
     KestSpan nowhere = {0, 0};
+    // Said rather than read past. A manifest with a line this does not know
+    // was taken for no manifest, so its sources were never looked under and
+    // an import from one said it could not be read; one naming an edition
+    // this does not know had its program read in the first.
+    if (roots.why != NULL) {
+        kest_diags_in(diags, NULL);
+        kest_diags_add(diags, KEST_SEVERITY_ERROR, "K0709", nowhere,
+                       "`%s` cannot be read as a project: %s", roots.broken,
+                       roots.why);
+        kest_diags_suggest(diags, "`kest doctor` says what it read of it");
+        return false;
+    }
     for (int i = 0; i < count; i++) {
         // The first file settles the root; the rest are read against it.
         if (!load_one(arena, diags, root, library, &roots, paths[i], units,
@@ -931,23 +973,47 @@ bool kest_load_many(KestArena *arena, KestDiags *diags, const char *library,
     return true;
 }
 
-// Whether the standard library is here, asked by looking for a file that is
-// always in it. A path that is merely plausible is worse than no path.
-static bool library_is_at(const char *directory) {
-    char probe[1024];
-    int written = snprintf(probe, sizeof(probe), "%sstd/io.kest", directory);
-    if (written <= 0 || (size_t)written >= sizeof(probe)) {
-        return false;
+// The first `length` bytes of `head` and then `tail`, in memory of the
+// machine's that the caller frees: as long as the two are, because a path cut
+// at a buffer's end names somewhere else. Only for the probes below, which are
+// gone before anything is answered, so what a build cost is what it kept.
+static char *joined(const char *head, size_t length, const char *tail) {
+    size_t more = strlen(tail);
+    char *path = kest_malloc(length + more + 1);
+    if (path != NULL) {
+        memcpy(path, head, length);
+        memcpy(path + length, tail, more + 1);
     }
-    FILE *file = fopen(probe, "rb");
-    if (file == NULL) {
-        return false;
-    }
-    fclose(file);
-    return true;
+    return path;
 }
 
-bool kest_library_has(const char *library, const char *name, size_t length) {
+// Whether the standard library is here, asked by looking for a file that is
+// always in it. A path that is merely plausible is worse than no path. No room
+// to ask is its own answer: read as "not here", it sent the lookup on to the
+// next place, and a lookup that ran out of memory named a library somewhere
+// else.
+typedef enum {
+    LIBRARY_HERE,
+    LIBRARY_NOT_HERE,
+    LIBRARY_NO_ROOM,
+} LibraryAt;
+
+static LibraryAt library_is_at(const char *directory) {
+    char *probe = joined(directory, strlen(directory), "std/io.kest");
+    if (probe == NULL) {
+        return LIBRARY_NO_ROOM;
+    }
+    FILE *file = fopen(probe, "rb");
+    free(probe);
+    if (file == NULL) {
+        return LIBRARY_NOT_HERE;
+    }
+    fclose(file);
+    return LIBRARY_HERE;
+}
+
+bool kest_library_has(KestArena *arena, const char *library, const char *name,
+                      size_t length) {
     // A module is one file, so a name with a separator in it is not one: the
     // library is flat and `..` is the only way a name could reach out of it.
     if (library == NULL || length == 0 || length > 64) {
@@ -962,13 +1028,16 @@ bool kest_library_has(const char *library, const char *name, size_t length) {
         }
     }
     // The same path an import of it would resolve to: the library root holds
-    // `std`, which holds the modules.
-    char probe[1024];
-    int written = snprintf(probe, sizeof(probe), "%sstd/%.*s.kest", library,
-                           (int)length, name);
-    if (written <= 0 || (size_t)written >= sizeof(probe)) {
+    // `std`, which holds the modules. Sized to the library's path, because a
+    // path the file system opens is one an import reads, and a fixed buffer
+    // said a library over a thousand bytes deep had no modules in it. Out of
+    // the arena, so a refusal is one the report says.
+    size_t room = strlen(library) + sizeof("std/.kest") + length;
+    char *probe = kest_arena_alloc(arena, room, 1);
+    if (probe == NULL) {
         return false;
     }
+    snprintf(probe, room, "%sstd/%.*s.kest", library, (int)length, name);
     FILE *file = fopen(probe, "rb");
     if (file == NULL) {
         return false;
@@ -983,24 +1052,24 @@ bool kest_library_has(const char *library, const char *name, size_t length) {
 // somebody happened to be standing in -- which is how an unpacked archive
 // with its `bin` on the path could not find the library sitting next to it,
 // while the same binary named with a path could. The walk is the one the
-// shell already did, in libc and nothing else. See D1128.
+// shell already did, in libc and nothing else.
 #if defined(_WIN32)
 #define KEST_PATH_LIST_SEPARATOR ';'
 #else
 #define KEST_PATH_LIST_SEPARATOR ':'
 #endif
-static bool found_on_path(const char *program, char *into, size_t room) {
+static char *found_on_path(const char *program, bool *starved) {
     // A host that hands over no program at all -- `kest_build` with no
     // library named does, through `build.c` -- is asking about the directory
     // it is standing in and not about any binary. Walking `PATH` for the
     // empty name would open each directory on it, which `fopen` on a
     // directory is happy to do on glibc, and answer with the first one.
     if (program == NULL || program[0] == '\0') {
-        return false;
+        return NULL;
     }
     const char *path = getenv("PATH");
     if (path == NULL || path[0] == '\0') {
-        return false;
+        return NULL;
     }
     for (const char *at = path; *at != '\0';) {
         const char *end = at;
@@ -1012,86 +1081,110 @@ static bool found_on_path(const char *program, char *into, size_t room) {
         // read as the root.
         if (end != at) {
             size_t length = (size_t)(end - at);
-            int written = snprintf(into, room, "%.*s%s%s", (int)length, at,
-                                   KEST_PATH_SEPARATOR(at[length - 1]) ? ""
-                                                                       : "/",
-                                   program);
-            if (written > 0 && (size_t)written < room) {
-                FILE *file = fopen(into, "rb");
-                if (file != NULL) {
-                    fclose(file);
-                    return true;
-                }
+            char *directory = joined(
+                at, length, KEST_PATH_SEPARATOR(at[length - 1]) ? "" : "/");
+            char *into = directory == NULL
+                             ? NULL
+                             : joined(directory, strlen(directory), program);
+            free(directory);
+            // No room to ask about one directory is no answer about any of
+            // them, rather than a reason to try the next.
+            if (into == NULL) {
+                *starved = true;
+                return NULL;
             }
+            FILE *file = fopen(into, "rb");
+            if (file != NULL) {
+                fclose(file);
+                return into;
+            }
+            free(into);
         }
         at = *end == '\0' ? end : end + 1;
     }
-    return false;
+    return NULL;
 }
 
-const char *kest_library_path(KestArena *arena, const char *program) {
-    // A caller that has no arena yet gets one answer at a time, which is all
-    // anybody needs of this.
-    static char scratch[1024];
-
+char *kest_library_found(const char *program) {
     const char *given = getenv("KEST_LIB");
     if (given != NULL && given[0] != '\0') {
         size_t length = strlen(given);
-        snprintf(scratch, sizeof(scratch), "%s%s", given,
-                 given[length - 1] == '/' ? "" : "/");
-    } else {
-        char found[1024];
-        if (last_separator(program) == NULL &&
-            found_on_path(program, found, sizeof(found))) {
-            program = found;
+        return joined(given, length, given[length - 1] == '/' ? "" : "/");
+    }
+    bool starved = false;
+    char *found = last_separator(program) == NULL
+                      ? found_on_path(program, &starved)
+                      : NULL;
+    if (starved) {
+        return NULL;
+    }
+    if (found != NULL) {
+        program = found;
+    }
+    const char *slash = last_separator(program);
+    size_t length = slash == NULL ? 0 : (size_t)(slash - program) + 1;
+    // Beside the program, which is where it is in a source tree, and then
+    // where it is once installed, which is beside the program's own directory
+    // rather than inside it. And where it was put when the language was
+    // installed, which is what a host that is not the command line has to fall
+    // back on.
+    const char *const beside[] = {"lib/", "../lib/kest/"};
+    for (size_t i = 0; i < 2; i++) {
+        char *probe = joined(program, length, beside[i]);
+        LibraryAt at = probe == NULL ? LIBRARY_NO_ROOM : library_is_at(probe);
+        if (at == LIBRARY_HERE) {
+            free(found);
+            return probe;
         }
-        const char *slash = last_separator(program);
-        int length = slash == NULL ? 0 : (int)(slash - program) + 1;
-
-        // Beside the program, which is where it is in a source tree, and then
-        // where it is once installed, which is beside the program's own
-        // directory rather than inside it.
-        snprintf(scratch, sizeof(scratch), "%.*slib/", length, program);
-        if (!library_is_at(scratch)) {
-            snprintf(scratch, sizeof(scratch), "%.*s../lib/kest/", length,
-                     program);
-        }
-        // And where it was put when the language was installed, which is what
-        // a host that is not the command line has to fall back on.
-        if (!library_is_at(scratch)) {
-            snprintf(scratch, sizeof(scratch), "%s", KEST_LIB_DIR);
+        free(probe);
+        if (at == LIBRARY_NO_ROOM) {
+            free(found);
+            return NULL;
         }
     }
+    free(found);
+    return joined(KEST_LIB_DIR, strlen(KEST_LIB_DIR), "");
+}
 
+const char *kest_library_path(KestArena *arena, const char *program) {
     if (arena == NULL) {
-        return scratch;
+        return NULL;
     }
-    // The same answer the caller with no arena gets, and the same promise: one
-    // at a time. A copy is what an arena is for and not what this needs to be
-    // right. See D510.
-    const char *kept = kest_arena_strndup(arena, scratch, strlen(scratch));
-    return kept == NULL ? scratch : kept;
+    char *found = kest_library_found(program);
+    if (found == NULL) {
+        return NULL;
+    }
+    const char *kept = kest_arena_strndup(arena, found, strlen(found));
+    free(found);
+    return kept;
 }
 
 bool kest_read_source(KestArena *arena, KestDiags *diags, const char *path,
                       KestSource *into) {
     const char *tidy = tidied(arena, path);
     size_t length = 0;
-    char *text = read_file(arena, NULL, tidy, &length);
+    bool starved = false;
+    char *text = read_file(arena, NULL, tidy, &length, &starved);
+    if (starved) {
+        kest_diags_starve(diags);
+        return false;
+    }
     if (text == NULL) {
         KestSpan nowhere = {0, 0};
         refuse_to_read(diags, tidy, nowhere, NULL);
         return false;
     }
     const char *owned = kest_arena_strndup(arena, tidy, strlen(tidy));
-    return owned != NULL &&
-           kest_source_init(into, arena, owned, text, length);
+    if (owned == NULL || !kest_source_init(into, arena, owned, text, length)) {
+        kest_diags_starve(diags);
+        return false;
+    }
+    return true;
 }
 
 bool kest_read_unit(KestArena *arena, KestDiags *diags, const char *path,
-                     KestUnits *units) {
+                    KestUnits *units) {
     KestSpan nowhere = {0, 0};
     return load_one(arena, diags, "", "", NULL, path, units, nowhere, NULL,
-                    false,
-                    false, NULL);
+                    false, false, NULL);
 }

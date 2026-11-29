@@ -36,17 +36,80 @@ static void send(Adapter *adapter, KestSaid *said) {
     kest_wire_let_go(said);
 }
 
+// A command's name as it can be written back with no escaping and no memory,
+// or the empty one: every name the protocol has is short and plain.
+static const char *plain_name(const KestJson *command, int *length) {
+    *length = 0;
+    if (command == NULL || command->kind != KEST_JSON_TEXT ||
+        command->length > 64) {
+        return "";
+    }
+    for (size_t i = 0; i < command->length; i++) {
+        char c = command->text[i];
+        if (c < ' ' || c > '~' || c == '"' || c == '\\') {
+            return "";
+        }
+    }
+    *length = (int)command->length;
+    return command->text;
+}
+
+// The reply to a request when there was no memory to write the one it was
+// owed: refused, so the editor is not left waiting, and written where no
+// memory is needed.
+// The `seq` a reply names as the request it answers. One that is not a whole
+// number in range is answered as 0, the way a request with none is: a cast of
+// it was undefined.
+static unsigned request_seq(const KestJson *request) {
+    uint32_t seq = 0;
+    if (!kest_wire_count(kest_wire_member(request, "seq"), &seq)) {
+        return 0;
+    }
+    return (unsigned)seq;
+}
+
+static void answer_without_room(Adapter *adapter, const KestJson *request) {
+    int length = 0;
+    const char *name =
+        plain_name(kest_wire_member(request, "command"), &length);
+    char said[384];
+    int written =
+        snprintf(said, sizeof said,
+                 "{\"seq\":%u,\"type\":\"response\",\"request_seq\":%u,"
+                 "\"success\":false,\"command\":\"%.*s\",\"message\":"
+                 "\"" KEST_STARVED_CODE ": " KEST_STARVED_SAYS "\"}",
+                 ++adapter->sent, request_seq(request), length, name);
+    if (written > 0 && (size_t)written < sizeof said) {
+        kest_wire_send(adapter->out, said, (size_t)written);
+    }
+}
+
+// A message that could not be read cannot be answered, because a reply names
+// the request it answers and that is in what was not read. What is left is to
+// tell the person at the editor, in the console, written where no memory is
+// needed.
+static void unread(Adapter *adapter, const char *why) {
+    char said[384];
+    int written = snprintf(
+        said, sizeof said,
+        "{\"seq\":%u,\"type\":\"event\",\"event\":\"output\",\"body\":{"
+        "\"category\":\"important\",\"output\":\"%s\\n\"}}",
+        ++adapter->sent, why);
+    if (written > 0 && (size_t)written < sizeof said) {
+        kest_wire_send(adapter->out, said, (size_t)written);
+    }
+}
+
 // A reply to one request, with what goes in its body already written as JSON,
 // or NULL for none.
 static void answer(Adapter *adapter, const KestJson *request, bool success,
                    const char *message, const char *body) {
-    const KestJson *seq = kest_wire_member(request, "seq");
     const KestJson *command = kest_wire_member(request, "command");
     KestSaid said = {0};
-    kest_wire_sayf(&said, "{\"seq\":%u,\"type\":\"response\",\"request_seq\":%u,"
-                          "\"success\":%s,\"command\":",
-                   ++adapter->sent,
-                   seq == NULL ? 0u : (unsigned)seq->number,
+    kest_wire_sayf(&said,
+                   "{\"seq\":%u,\"type\":\"response\",\"request_seq\":%u,"
+                   "\"success\":%s,\"command\":",
+                   ++adapter->sent, request_seq(request),
                    success ? "true" : "false");
     kest_wire_escaped(&said, command == NULL ? "" : command->text,
                       command == NULL ? 0 : command->length);
@@ -59,13 +122,18 @@ static void answer(Adapter *adapter, const KestJson *request, bool success,
         kest_wire_say(&said, body);
     }
     kest_wire_char(&said, '}');
+    if (said.broke) {
+        kest_wire_let_go(&said);
+        answer_without_room(adapter, request);
+        return;
+    }
     send(adapter, &said);
 }
 
 static void event(Adapter *adapter, const char *name, const char *body) {
     KestSaid said = {0};
-    kest_wire_sayf(&said, "{\"seq\":%u,\"type\":\"event\",\"event\":",
-                   ++adapter->sent);
+    kest_wire_sayf(
+        &said, "{\"seq\":%u,\"type\":\"event\",\"event\":", ++adapter->sent);
     kest_wire_text(&said, name);
     if (body != NULL) {
         kest_wire_say(&said, ",\"body\":");
@@ -127,9 +195,10 @@ static void after(Adapter *adapter, KestDebugState state, const char *why) {
     relay(adapter, adapter->wrote, &adapter->read_to, "stdout");
     if (state == KEST_DEBUG_STOPPED) {
         char body[160];
-        snprintf(body, sizeof body,
-                 "{\"reason\":\"%s\",\"threadId\":1,\"allThreadsStopped\":true}",
-                 why);
+        snprintf(
+            body, sizeof body,
+            "{\"reason\":\"%s\",\"threadId\":1,\"allThreadsStopped\":true}",
+            why);
         event(adapter, "stopped", body);
         return;
     }
@@ -187,9 +256,9 @@ static const char *launch(Adapter *adapter, const char *program,
         kest_build_report(adapter->build, diagnostics, KEST_FORM_TEXT);
         return "the program did not start";
     }
-    adapter->entry = kest_entry(adapter->runtime,
-                                kest_build_name(adapter->build, KEST_MAIN));
-    if (adapter->entry < 0) {
+    if (!kest_entry(adapter->runtime,
+                    kest_build_name(adapter->build, KEST_MAIN),
+                    &adapter->entry)) {
         return "this program has no `main` to run";
     }
     kest_debugger_open(&adapter->debugger, adapter->build, adapter->runtime,
@@ -204,19 +273,22 @@ static void breakpoints(Adapter *adapter, const KestJson *request) {
     const KestJson *wanted = kest_wire_member(arguments, "breakpoints");
     KestSaid said = {0};
     kest_wire_say(&said, "{\"breakpoints\":[");
-    const char *file = path != NULL && path->kind == KEST_JSON_TEXT
-                           ? path->text
-                           : NULL;
+    const char *file =
+        path != NULL && path->kind == KEST_JSON_TEXT ? path->text : NULL;
     // The editor sends a file's whole list every time, so what was there
     // before is taken out first.
     if (adapter->debugging && file != NULL) {
         kest_debugger_unbreak(&adapter->debugger, file);
     }
-    for (uint32_t i = 0; wanted != NULL && wanted->kind == KEST_JSON_LIST &&
-                         i < wanted->count;
+    for (uint32_t i = 0;
+         wanted != NULL && wanted->kind == KEST_JSON_LIST && i < wanted->count;
          i++) {
         const KestJson *line = kest_wire_member(wanted->items[i], "line");
-        uint32_t at = line == NULL ? 0 : (uint32_t)line->number;
+        // Line 0 is no line, which is what one out of range is refused as.
+        uint32_t at = 0;
+        if (!kest_wire_count(line, &at)) {
+            at = 0;
+        }
         bool put = adapter->debugging && file != NULL &&
                    kest_debugger_break(&adapter->debugger, file, at) > 0;
         kest_wire_sayf(&said, "%s{\"verified\":%s,\"line\":%u}",
@@ -242,9 +314,8 @@ static const char *last_piece(const char *path) {
 // also the number its locals are asked for by.
 static void stack(Adapter *adapter, const KestJson *request) {
     KestSaid said = {0};
-    uint32_t deep = adapter->debugging
-                        ? kest_debugger_frames(&adapter->debugger)
-                        : 0;
+    uint32_t deep =
+        adapter->debugging ? kest_debugger_frames(&adapter->debugger) : 0;
     kest_wire_say(&said, "{\"stackFrames\":[");
     for (uint32_t i = deep; i > 0; i--) {
         const char *body = NULL;
@@ -272,22 +343,48 @@ static void stack(Adapter *adapter, const KestJson *request) {
     kest_wire_let_go(&said);
 }
 
+// A frame a request names, counted from 1, and 0 for none: a number that is
+// not one is no frame.
+static unsigned frame_named(const KestJson *json) {
+    uint32_t frame = 0;
+    if (!kest_wire_count(json, &frame)) {
+        return 0;
+    }
+    return (unsigned)frame;
+}
+
 static void scopes(Adapter *adapter, const KestJson *request) {
     const KestJson *frame = kest_wire_down(request, "arguments", "frameId");
     char body[160];
     snprintf(body, sizeof body,
              "{\"scopes\":[{\"name\":\"Locals\",\"variablesReference\":%u,"
              "\"expensive\":false}]}",
-             frame == NULL ? 0u : (unsigned)frame->number);
+             frame_named(frame));
     answer(adapter, request, true, NULL, body);
 }
 
 // What a body called its slots and what is in them. A value wider than a slot
 // is said at its first slot, the way `kest debug` says it.
+// A piece of text as the value of a local, between the quotes the language
+// writes it in, as long as it is. No room for it is a reply that breaks, which
+// the editor is answered for the way any other is.
+static void quoted_text(KestSaid *said, const char *text, uint32_t length) {
+    char *quoted = malloc((size_t)length + 2);
+    if (quoted == NULL) {
+        said->broke = true;
+        return;
+    }
+    quoted[0] = '"';
+    memcpy(quoted + 1, text, length);
+    quoted[(size_t)length + 1] = '"';
+    kest_wire_escaped(said, quoted, (size_t)length + 2);
+    free(quoted);
+}
+
 static void variables(Adapter *adapter, const KestJson *request) {
     const KestJson *which =
         kest_wire_down(request, "arguments", "variablesReference");
-    uint32_t frame = which == NULL ? 0 : (uint32_t)which->number;
+    uint32_t frame = frame_named(which);
     KestSaid said = {0};
     kest_wire_say(&said, "{\"variables\":[");
     if (adapter->debugging && frame > 0 &&
@@ -298,13 +395,20 @@ static void variables(Adapter *adapter, const KestJson *request) {
         for (uint16_t slot = 0; slot < wide;) {
             char value[256];
             uint16_t slots = 1;
-            const char *name = kest_debugger_local(
-                &adapter->debugger, deep, slot, value, sizeof value, &slots);
+            const char *text = NULL;
+            uint32_t length = 0;
+            const char *name =
+                kest_debugger_local(&adapter->debugger, deep, slot, value,
+                                    sizeof value, &slots, &text, &length);
             if (name != NULL) {
                 kest_wire_say(&said, first ? "{\"name\":" : ",{\"name\":");
                 kest_wire_text(&said, name);
                 kest_wire_say(&said, ",\"value\":");
-                kest_wire_text(&said, value);
+                if (text == NULL) {
+                    kest_wire_text(&said, value);
+                } else {
+                    quoted_text(&said, text, length);
+                }
                 kest_wire_say(&said, ",\"variablesReference\":0}");
                 first = false;
             }
@@ -345,8 +449,8 @@ static void handle(Adapter *adapter, const KestJson *request) {
                "\"supportsTerminateRequest\":true}");
         event(adapter, "initialized", NULL);
     } else if (command_is(command, "launch")) {
-        const KestJson *program = kest_wire_down(request, "arguments",
-                                                 "program");
+        const KestJson *program =
+            kest_wire_down(request, "arguments", "program");
         if (program == NULL || program->kind != KEST_JSON_TEXT) {
             answer(adapter, request, false,
                    "`launch` names the program to run as `program`", NULL);
@@ -411,15 +515,39 @@ int kest_dap_serve(const char *library, KestHostMaker make, FILE *in,
         return 1;
     }
     while (!adapter.over) {
+        char *body = NULL;
         size_t length = 0;
-        char *body = kest_wire_next(in, &length);
-        if (body == NULL) {
+        KestWireNext next = kest_wire_next(in, &body, &length);
+        if (next == KEST_WIRE_ENDED) {
             break;
         }
+        if (next == KEST_WIRE_UNHELD) {
+            unread(&adapter, KEST_STARVED_CODE
+                   ": a message was not read: " KEST_STARVED_SAYS);
+            continue;
+        }
         KestMark before = kest_arena_mark(arena);
-        KestJson *request = kest_wire_read(arena, body, length);
-        if (request != NULL) {
+        KestJson *request = NULL;
+        KestWireRead read = kest_wire_read(arena, body, length, &request);
+        switch (read) {
+        case KEST_WIRE_JSON:
             handle(&adapter, request);
+            break;
+        case KEST_WIRE_NO_ROOM:
+            unread(&adapter, KEST_STARVED_CODE
+                   ": a message was not read: " KEST_STARVED_SAYS);
+            break;
+        case KEST_WIRE_NOT_JSON:
+            unread(&adapter, "a message that is not JSON was not read");
+            break;
+        case KEST_WIRE_TOO_DEEP: {
+            char why[96];
+            snprintf(why, sizeof why,
+                     "a message nesting more than %d deep was not read",
+                     KEST_WIRE_DEEPEST);
+            unread(&adapter, why);
+            break;
+        }
         }
         kest_arena_rewind(arena, before);
         free(body);

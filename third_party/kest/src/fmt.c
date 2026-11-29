@@ -2,7 +2,6 @@
 
 #include <string.h>
 
-
 #define LINE_LIMIT 80
 
 typedef struct {
@@ -122,7 +121,7 @@ static void flush_comments_above(Printer *printer, uint32_t offset,
         // Without whatever was left at the end of it. A comment is kept as it
         // was written, and space nobody can see is not something anybody
         // wrote: two files differing only in it are the same words, and a
-        // form that keeps it is a form there are two of. See D395.
+        // form that keeps it is a form there are two of.
         while (span.length > 0) {
             char last = printer->source->text[span.offset + span.length - 1];
             if (last != ' ' && last != '\t') {
@@ -172,7 +171,7 @@ static void lead_through(Printer *printer, uint32_t offset, uint32_t through) {
 //
 // Written out rather than left to a `default`, because a kind of expression
 // added without a decision about this is one more thing a comment could be
-// lifted out of quietly. See D398.
+// lifted out of quietly.
 static bool holds_a_body(const KestExpr *expr) {
     if (expr == NULL) {
         return false;
@@ -229,8 +228,7 @@ static bool holds_a_body(const KestExpr *expr) {
     // A block in braces is lines of its own; one that gives a value is as
     // long as that value.
     case KEST_EXPR_BLOCK:
-        return expr->lambda->value == NULL ||
-               holds_a_body(expr->lambda->value);
+        return expr->lambda->value == NULL || holds_a_body(expr->lambda->value);
     case KEST_EXPR_IF:
         return expr->branch->then_body.count > 0 ||
                expr->branch->else_body.count > 0 ||
@@ -250,10 +248,10 @@ static void lead(Printer *printer, uint32_t offset) {
 }
 
 // A dotted name, which is more than one token and is held in one span. What
-// is between the pieces is whitespace a line may have been ended in — `.`
-// carries on to the next line — and none of it is part of the name, so it is
+// is between the pieces is whitespace a line may have been ended in -- `.`
+// carries on to the next line -- and none of it is part of the name, so it is
 // left out rather than copied. Everything else printed from a span is one
-// token and has nothing inside it. See D397.
+// token and has nothing inside it.
 static void print_name(Printer *printer, KestSpan span) {
     for (uint32_t i = 0; i < span.length; i++) {
         char c = printer->source->text[span.offset + i];
@@ -288,8 +286,8 @@ static void print_type(Printer *printer, const KestTypeRef *type) {
         if (type->count.length > 0) {
             put(printer, "; ");
             // A count may be a name with a dot in it, and what a line break
-            // left between the pieces is not part of it — the same reason the
-            // type beside it is printed this way. See D682.
+            // left between the pieces is not part of it -- the same reason the
+            // type beside it is printed this way.
             print_name(printer, type->count);
         }
         put_char(printer, ']');
@@ -310,7 +308,7 @@ static void print_type(Printer *printer, const KestTypeRef *type) {
             print_type(printer, type->element);
         }
         // One order wherever they are written: two orders would be two forms
-        // of one thing, and this language has one form. See D853.
+        // of one thing, and this language has one form.
         if (type->no_alloc) {
             put(printer, " no.alloc");
         }
@@ -325,7 +323,6 @@ static void print_type(Printer *printer, const KestTypeRef *type) {
 }
 
 // The parser's, so the two cannot disagree about where brackets are needed.
-// See D1236.
 static int precedence_of(KestTokenKind op) {
     return kest_binary_precedence(op);
 }
@@ -423,18 +420,20 @@ static void print_items(Printer *printer, KestExpr **items, uint32_t count,
 // no precedence to compare against -- they end where the expression holding
 // them ends -- so one written where something follows is always bracketed.
 // Printing one without was a formatter that wrote a different program and said
-// nothing about it. See D1085.
+// nothing about it. So is a block that gives a value, `|x| value`, whose value
+// takes as much as it can the same way: `(|| c + 1) * 2` without its brackets
+// is a block giving `c + 1 * 2`, and `(|| f)()` one giving `f()`. A block in
+// braces ends at its brace and needs none.
 static bool takes_what_follows(const KestExpr *expr) {
     return expr != NULL &&
-           (expr->kind == KEST_EXPR_IF || expr->kind == KEST_EXPR_MATCH);
+           (expr->kind == KEST_EXPR_IF || expr->kind == KEST_EXPR_MATCH ||
+            (expr->kind == KEST_EXPR_BLOCK && expr->lambda->value != NULL));
 }
 
 static void print_operand(Printer *printer, const KestExpr *expr, int limit) {
-    bool needs =
-        expr != NULL &&
-        ((expr->kind == KEST_EXPR_BINARY &&
-          precedence_of(expr->binary.op) < limit) ||
-         takes_what_follows(expr));
+    bool needs = expr != NULL && ((expr->kind == KEST_EXPR_BINARY &&
+                                   precedence_of(expr->binary.op) < limit) ||
+                                  takes_what_follows(expr));
     if (needs) {
         put_char(printer, '(');
     }
@@ -453,7 +452,7 @@ static uint32_t else_width(Printer *printer, const KestBranch *branch) {
     }
     if (branch->else_value != NULL) {
         return width + (uint32_t)strlen(" -> ") +
-           measure(printer, branch->else_value);
+               measure(printer, branch->else_value);
     }
     return width;
 }
@@ -477,7 +476,7 @@ static void print_expr(Printer *printer, const KestExpr *expr, int outer) {
     case KEST_EXPR_TEXT: {
         // What is between the holes is the author's and is copied out as
         // written, escapes and all. What is in a hole is code, and code in
-        // this language has one form, so it is printed like any other — flat,
+        // this language has one form, so it is printed like any other -- flat,
         // because a text literal is one line by what it is.
         bool was = printer->flat;
         printer->flat = true;
@@ -543,7 +542,7 @@ static void print_expr(Printer *printer, const KestExpr *expr, int outer) {
         bool may_break = !printer->counting && !printer->flat;
 
         print_operand(printer, head, level);
-        // All of them or none, like a list — but asked after the left is
+        // All of them or none, like a list -- but asked after the left is
         // printed, and about what is left to print. Asking beforehand, from
         // the flat width of the whole thing, broke chains whose left side had
         // already broken inside itself: `1.0) >` and `0.0001 {` on two lines
@@ -554,11 +553,11 @@ static void print_expr(Printer *printer, const KestExpr *expr, int outer) {
         // the writing off, and measuring this from inside itself is how it
         // first went round forever.
         // And only where the break would be legal. The operator ends the line,
-        // so the line has to be one that carries on — and `>` is the one
+        // so the line has to be one that carries on -- and `>` is the one
         // operator a line may end after, because `ref<Npc>` ends in one. A
         // chain holding one of those is written on the line it is on however
         // long that is: breaking before the operator would end the line on a
-        // value, which is the same refusal from the other side. See D384.
+        // value, which is the same refusal from the other side.
         bool carries_on = true;
         for (uint32_t i = 0; i < count; i++) {
             if (kest_lexer_ends_statement(operators[i])) {
@@ -572,7 +571,7 @@ static void print_expr(Printer *printer, const KestExpr *expr, int outer) {
         printer->depth += printer->in_condition ? 2 : 1;
         for (uint32_t i = count; i > 0; i--) {
             // The operator ends the line rather than starting the next one,
-            // because D003 is what makes the break legal: a line that ends in
+            // because that is what makes the break legal: a line that ends in
             // an operator continues, and one that ends in a value does not.
             put_char(printer, ' ');
             print_operator(printer, operators[i - 1]);
@@ -609,7 +608,6 @@ static void print_expr(Printer *printer, const KestExpr *expr, int outer) {
         put_char(printer, ']');
         break;
     // `|x, y| value`, or `|x| {` and the body. Nothing handed over is `||`.
-    // See D1257.
     case KEST_EXPR_BLOCK: {
         const KestLambda *lambda = expr->lambda;
         put(printer, "|");
@@ -648,10 +646,10 @@ static void print_expr(Printer *printer, const KestExpr *expr, int outer) {
         // An `if` that gives a value has one place it can break: before the
         // `else`, which is why the parser looks past a line break for one.
         // Everything else about it is one line by what it is.
-        bool split = branch->then_value != NULL && !printer->counting &&
-                     !printer->flat &&
-                     printer->column + else_width(printer, branch) >
-                         room(printer);
+        bool split =
+            branch->then_value != NULL && !printer->counting &&
+            !printer->flat &&
+            printer->column + else_width(printer, branch) > room(printer);
         if (split) {
             printer->depth++;
             put_char(printer, '\n');
@@ -687,22 +685,21 @@ static void print_expr(Printer *printer, const KestExpr *expr, int outer) {
         printer->previous_line = 0;
         for (uint32_t i = 0; i < expr->choose->arm_count; i++) {
             const KestArm *arm = &expr->choose->arms[i];
-            uint32_t begins = arm->span.length > 0 ? arm->span.offset
-                                                   : expr->span.offset;
+            uint32_t begins =
+                arm->span.length > 0 ? arm->span.offset : expr->span.offset;
             // An arm that gives a value is one line when it is printed, so
-            // everything written inside it — over however many lines the
-            // author took — belongs above it.
+            // everything written inside it -- over however many lines the
+            // author took -- belongs above it.
             if (arm->value != NULL) {
                 // To the end of the line the value ends on, not to the end of
                 // the value: what is written after it on that line was written
                 // about this arm, and stopping at the value left it above the
-                // arm underneath — a comment about something the author did
+                // arm underneath -- a comment about something the author did
                 // not write it about, which is the mistake `rest_of_line`
                 // exists to prevent and which arms were not going through.
-                // See D389.
-                lead_through(printer, begins,
-                             rest_of_line(printer,
-                                          arm->value->span.offset +
+                lead_through(
+                    printer, begins,
+                    rest_of_line(printer, arm->value->span.offset +
                                               arm->value->span.length));
             } else {
                 lead(printer, begins);
@@ -730,10 +727,10 @@ static void print_expr(Printer *printer, const KestExpr *expr, int outer) {
                 // the one place it can: a line ending in `->` carries on, and
                 // what follows is the whole of what the arm gives.
                 put(printer, " ->");
-                bool wrapped = !printer->counting && !printer->flat &&
-                               printer->column + 1 +
-                                       measure(printer, arm->value) >
-                                   room(printer);
+                bool wrapped =
+                    !printer->counting && !printer->flat &&
+                    printer->column + 1 + measure(printer, arm->value) >
+                        room(printer);
                 if (wrapped) {
                     printer->depth++;
                     put_char(printer, '\n');
@@ -767,9 +764,8 @@ static void print_expr(Printer *printer, const KestExpr *expr, int outer) {
         // about this, and nothing was flushing it at all. Before the indent
         // comes back out, so a comment about the end of the arms is written
         // where the arms are.
-        flush_comments(printer,
-                       rest_of_line(printer,
-                                    expr->span.offset + expr->span.length));
+        flush_comments(printer, rest_of_line(printer, expr->span.offset +
+                                                          expr->span.length));
         printer->depth--;
         indent(printer);
         put_char(printer, '}');
@@ -825,14 +821,14 @@ static void print_stmt(Printer *printer, const KestStmt *stmt, bool bare) {
     if (!bare) {
         // Through the whole of it when the whole of it is one line. A
         // statement written over two lines had whatever was at the end of the
-        // second one left behind, and it came out above the statement after —
+        // second one left behind, and it came out above the statement after --
         // a comment about something the author did not write it about, which
         // is what `rest_of_line` is for and what a statement longer than a
-        // line was slipping past. See D398.
+        // line was slipping past.
         if (prints_flat(stmt) && stmt->span.length > 0) {
-            lead_through(printer, stmt->span.offset,
-                         rest_of_line(printer, stmt->span.offset +
-                                                   stmt->span.length));
+            lead_through(
+                printer, stmt->span.offset,
+                rest_of_line(printer, stmt->span.offset + stmt->span.length));
         } else {
             lead(printer, stmt->span.offset);
         }
@@ -961,10 +957,9 @@ static void print_block(Printer *printer, const KestBlock *block,
     }
     // To the end of the line the brace is on, not to the brace: what is
     // written after `}` on that line was written about the block that is
-    // ending, and stopping at the brace left it above whatever came next —
+    // ending, and stopping at the brace left it above whatever came next --
     // the next declaration, the next statement, or the end of the file. It is
     // the same rule `lead` keeps and the same one `match` arms were missing.
-    // See D390.
     flush_comments(printer, rest_of_line(printer, closing));
     printer->depth--;
     indent(printer);
@@ -985,7 +980,7 @@ static void print_type_params(Printer *printer, const KestDecl *decl) {
         // What it has to be able to do, in the order this file writes them in
         // rather than the order they were typed: one form of a file, and a
         // list whose order is a reader's choice is a list two files disagree
-        // about. See D1043.
+        // about.
         uint8_t wants = decl->type_params[i].wants;
         if (wants == 0) {
             continue;
@@ -1057,10 +1052,10 @@ static void print_decl(Printer *printer, const KestDecl *decl,
         // From the first thing written above it rather than from the
         // declaration itself. A comment between two one-line declarations is
         // written about the second of them, so it is where the second one
-        // begins as far as this is concerned — measuring from the declaration
+        // begins as far as this is concerned -- measuring from the declaration
         // counted the comment's own line as a gap, put a blank line in that
         // was not there, and made a file that had been formatted once come
-        // out different when it was formatted again. See D394.
+        // out different when it was formatted again.
         uint32_t begins = decl->span.offset;
         if (printer->comment_next < printer->comment_count &&
             printer->comments[printer->comment_next].offset < begins) {
@@ -1107,9 +1102,9 @@ static void print_decl(Printer *printer, const KestDecl *decl,
         for (uint32_t i = 0; i < decl->record.field_count; i++) {
             const KestField *field = decl->record.fields[i];
             // Where the field before this one ended, which is where its type
-            // ended. A field written over two lines — broken after the `:`,
-            // which carries on — made the next one look further down than it
-            // is, and a blank line went between them. See D397.
+            // ended. A field written over two lines -- broken after the `:`,
+            // which carries on -- made the next one look further down than it
+            // is, and a blank line went between them.
             if (i > 0) {
                 const KestTypeRef *before = decl->record.fields[i - 1]->type;
                 KestSpan ended = before != NULL
@@ -1131,9 +1126,8 @@ static void print_decl(Printer *printer, const KestDecl *decl,
             print_type(printer, field->type);
             put_char(printer, '\n');
         }
-        flush_comments(printer,
-                       rest_of_line(printer,
-                                    decl->span.offset + decl->span.length));
+        flush_comments(printer, rest_of_line(printer, decl->span.offset +
+                                                          decl->span.length));
         printer->depth--;
         put(printer, "}\n");
         break;
@@ -1151,9 +1145,8 @@ static void print_decl(Printer *printer, const KestDecl *decl,
             print_span(printer, decl->choice.cases[i]->name);
             put_char(printer, '\n');
         }
-        flush_comments(printer,
-                       rest_of_line(printer,
-                                    decl->span.offset + decl->span.length));
+        flush_comments(printer, rest_of_line(printer, decl->span.offset +
+                                                          decl->span.length));
         printer->depth--;
         put(printer, "}\n");
         break;
@@ -1167,17 +1160,16 @@ static void print_decl(Printer *printer, const KestDecl *decl,
         for (uint32_t i = 0; i < decl->choice.case_count; i++) {
             const KestVariant *variant = decl->choice.cases[i];
             // Where the case before this one ended, which is the end of the
-            // last thing it carries. A case written over two lines — a
-            // payload broken at its comma — made the one after it look two
+            // last thing it carries. A case written over two lines -- a
+            // payload broken at its comma -- made the one after it look two
             // lines down, and a blank line nobody wrote went between them. It
             // is the mistake a statement had, and an arm, and a declaration.
-            // See D396.
             if (i > 0) {
                 const KestVariant *before = decl->choice.cases[i - 1];
-                KestSpan ended = before->payload_count > 0
-                                     ? before->payload[before->payload_count -
-                                                       1]->span
-                                     : before->name;
+                KestSpan ended =
+                    before->payload_count > 0
+                        ? before->payload[before->payload_count - 1]->span
+                        : before->name;
                 printer->previous_line =
                     line_of(printer, ended.offset + ended.length);
             }
@@ -1194,9 +1186,8 @@ static void print_decl(Printer *printer, const KestDecl *decl,
             }
             put_char(printer, '\n');
         }
-        flush_comments(printer,
-                       rest_of_line(printer,
-                                    decl->span.offset + decl->span.length));
+        flush_comments(printer, rest_of_line(printer, decl->span.offset +
+                                                          decl->span.length));
         printer->depth--;
         put(printer, "}\n");
         break;
@@ -1211,8 +1202,8 @@ static void print_decl(Printer *printer, const KestDecl *decl,
         put_char(printer, '\n');
         break;
     }
-    printer->previous_line = line_of(printer, decl->span.offset +
-                                                  decl->span.length);
+    printer->previous_line =
+        line_of(printer, decl->span.offset + decl->span.length);
 }
 
 const char *kest_format(const KestUnit *unit, const KestSource *source,
@@ -1221,7 +1212,7 @@ const char *kest_format(const KestUnit *unit, const KestSource *source,
     printer.source = source;
     printer.arena = arena;
     // As many as there are. This was a run of four thousand and ninety-six,
-    // and a file with more lost the rest without saying so — the count kept
+    // and a file with more lost the rest without saying so -- the count kept
     // was what fitted rather than what was there.
     printer.comment_count = kest_comments(source, NULL, 0);
     if (printer.comment_count > 0) {
@@ -1234,7 +1225,8 @@ const char *kest_format(const KestUnit *unit, const KestSource *source,
     }
 
     for (uint32_t i = 0; i < unit->count; i++) {
-        print_decl(&printer, unit->items[i], i == 0 ? NULL : unit->items[i - 1]);
+        print_decl(&printer, unit->items[i],
+                   i == 0 ? NULL : unit->items[i - 1]);
     }
     // Anything written after the last declaration is still the author's.
     flush_comments(&printer, (uint32_t)source->length);
@@ -1249,4 +1241,135 @@ const char *kest_format(const KestUnit *unit, const KestSource *source,
     printer.buffer[printer.used] = '\0';
     *length = printer.used;
     return printer.buffer;
+}
+
+// Whether a token is one the formatter may write differently or not at all.
+static bool reshaped(KestTokenKind kind) {
+    return kind == KEST_TOK_NEWLINE || kind == KEST_TOK_LPAREN ||
+           kind == KEST_TOK_RPAREN || kind == KEST_TOK_EOF;
+}
+
+// The same text, leaving out spaces, tabs and brackets inside a string's
+// holes, which the formatter writes back from the tree as it does the code
+// around them: `"{ a  +  1 }"` and `"{a + 1}"` are the same words, and so are
+// `"{(x)}"` and `"{x}"`.
+static bool reprinted(char c) {
+    return c == ' ' || c == '\t' || c == '(' || c == ')';
+}
+
+static bool same_text(const char *a, size_t a_length, const char *b,
+                      size_t b_length, bool in_string) {
+    if (!in_string) {
+        return a_length == b_length && memcmp(a, b, a_length) == 0;
+    }
+    size_t i = 0;
+    size_t j = 0;
+    uint32_t a_depth = 0;
+    uint32_t b_depth = 0;
+    while (true) {
+        while (i < a_length && a_depth > 0 && reprinted(a[i])) {
+            i++;
+        }
+        while (j < b_length && b_depth > 0 && reprinted(b[j])) {
+            j++;
+        }
+        if (i == a_length || j == b_length) {
+            return i == a_length && j == b_length;
+        }
+        if (a[i] != b[j]) {
+            return false;
+        }
+        // An escaped brace is a character of the text, not a hole.
+        if (a[i] == '\\' && i + 1 < a_length && j + 1 < b_length) {
+            if (a[i + 1] != b[j + 1]) {
+                return false;
+            }
+            i += 2;
+            j += 2;
+            continue;
+        }
+        if (a[i] == '{') {
+            a_depth++;
+            b_depth++;
+        } else if (a[i] == '}' && a_depth > 0) {
+            a_depth--;
+            b_depth--;
+        }
+        i++;
+        j++;
+    }
+}
+
+// A comment's text without what ends its line, which a file may end `\r\n`
+// and the formatter ends `\n`.
+static size_t comment_length(const KestSource *source, KestSpan span) {
+    const char *text = kest_span_text(source, span);
+    size_t length = span.length;
+    while (length > 0 && (text[length - 1] == ' ' || text[length - 1] == '\t' ||
+                          text[length - 1] == '\r')) {
+        length--;
+    }
+    return length;
+}
+
+KestWords kest_format_same_words(KestArena *arena, const KestSource *before,
+                                 const KestSource *after) {
+    KestDiags quiet;
+    kest_diags_init(&quiet, arena);
+    kest_diags_mute(&quiet, true);
+    uint32_t before_count = 0;
+    uint32_t after_count = 0;
+    KestToken *was = kest_lex_all(arena, before, &quiet, &before_count, NULL);
+    KestToken *now = kest_lex_all(arena, after, &quiet, &after_count, NULL);
+    if (was == NULL || now == NULL) {
+        return KEST_WORDS_NO_ROOM;
+    }
+    uint32_t i = 0;
+    uint32_t j = 0;
+    while (true) {
+        while (i < before_count && reshaped(was[i].kind)) {
+            i++;
+        }
+        while (j < after_count && reshaped(now[j].kind)) {
+            j++;
+        }
+        if (i == before_count || j == after_count) {
+            if (i != before_count || j != after_count) {
+                return KEST_WORDS_CHANGED;
+            }
+            break;
+        }
+        if (was[i].kind != now[j].kind ||
+            !same_text(kest_span_text(before, was[i].span), was[i].span.length,
+                       kest_span_text(after, now[j].span), now[j].span.length,
+                       was[i].kind == KEST_TOK_STRING)) {
+            return KEST_WORDS_CHANGED;
+        }
+        i++;
+        j++;
+    }
+
+    uint32_t comments = kest_comments(before, NULL, 0);
+    if (kest_comments(after, NULL, 0) != comments) {
+        return KEST_WORDS_CHANGED;
+    }
+    if (comments == 0) {
+        return KEST_WORDS_SAME;
+    }
+    KestSpan *had = KEST_ARENA_ARRAY(arena, KestSpan, comments);
+    KestSpan *has = KEST_ARENA_ARRAY(arena, KestSpan, comments);
+    if (had == NULL || has == NULL) {
+        return KEST_WORDS_NO_ROOM;
+    }
+    kest_comments(before, had, comments);
+    kest_comments(after, has, comments);
+    for (uint32_t k = 0; k < comments; k++) {
+        size_t had_length = comment_length(before, had[k]);
+        if (comment_length(after, has[k]) != had_length ||
+            memcmp(kest_span_text(before, had[k]),
+                   kest_span_text(after, has[k]), had_length) != 0) {
+            return KEST_WORDS_CHANGED;
+        }
+    }
+    return KEST_WORDS_SAME;
 }

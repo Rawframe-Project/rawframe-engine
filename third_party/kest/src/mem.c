@@ -3,16 +3,17 @@
 // And the one thing outside this file that wants the answer `mem.h` works out.
 // It lives here rather than beside `kest_version`, where a reader would look
 // for it, because `src/kest.c` is above this file in the pipeline and a file
-// may not reach down — and what it answers is this file's own reading of the
+// may not reach down -- and what it answers is this file's own reading of the
 // compiler. A host outside the tree cannot include `mem.h`, and a host inside
 // it should not have to: what it wants to know is about the library it is
-// linked against and not about its own build. See D828.
+// linked against and not about its own build.
 #include "kest.h"
 
 bool kest_checked(void) {
     return KEST_CHECKED != 0;
 }
 
+#include <stdatomic.h>
 #include <stdbool.h>
 // Only the sanitised build says anything, and only when this arena has stopped
 // agreeing with itself. The release build includes nothing but what it uses.
@@ -59,7 +60,7 @@ struct KestArena {
     Block *first;
     // The block that last answered `kest_arena_holds`. A host handing the same
     // handle over every frame asks about the same block every frame, and the
-    // block it is in may be an old one — the walk would be as long as the
+    // block it is in may be an old one -- the walk would be as long as the
     // program has grown, at a crossing that happens every frame.
     Block *recent;
     // What all the blocks together sit between. A pointer outside it belongs
@@ -78,13 +79,12 @@ struct KestArena {
     // And what was handed out on its behalf by an arena that has since been
     // given back: the tokens a file is read into live in one of those. A
     // ceiling is refused against both, because what a build asked the host for
-    // is the same number whether it kept it or not. See D747.
+    // is the same number whether it kept it or not.
     size_t also;
     // And how many of those have been given back. What is asked for and what
     // is held apart by exactly this: an arena taken on another's behalf is
     // charged where it grows, because a ceiling refuses there, and returned
     // where it is freed, because that is when the host has the room again.
-    // See D748.
     size_t returned;
     // How many times it has handed something out. What a block has given away
     // is what was asked for plus the gap the sanitised build keeps after it,
@@ -96,28 +96,34 @@ struct KestArena {
     // arenas taken under this one hold now, which its ceiling counts beside
     // its own; and the most this one and everything under it ever held at
     // once, which is what a build given exactly what it cost has to have had
-    // room for. See D1247.
+    // room for.
     KestArena *under;
     size_t beneath;
     size_t widest;
     // And the most the arenas under this one held at once, which is what a
     // build needed on top of what it keeps: what it holds afterwards grows
-    // with what is asked of it, and this does not. See D1247.
+    // with what is asked of it, and this does not.
     size_t most_beneath;
     // What the last allocation this arena refused was asking for. A ceiling
     // stops a program at the allocation that would have crossed it, so what a
-    // host reads afterwards is a total that stopped short — and the difference
+    // host reads afterwards is a total that stopped short -- and the difference
     // between missing by eight bytes and missing by a megabyte is the whole of
-    // what a host does about it. See D248.
+    // what a host does about it.
     size_t refused;
     // And what was held when a ceiling refused it, counting what was held
     // under it then: what is held afterwards may be less, once a stage that
-    // worked in memory of its own has given it back. See D1247.
+    // worked in memory of its own has given it back.
     size_t refused_holding;
     // And which of the two refused it: the ceiling above, or the host with
     // nothing left. Read beside the number, because a refusal of nought bytes
-    // is not a thing that happens. See D321.
+    // is not a thing that happens.
     bool refused_by_ceiling;
+    // The arena that answers for every arena of one build whether any of them
+    // has refused anything, NULL when this one is that arena; and its answer.
+    // A build's own and not the process's: a build on another thread running
+    // out of room is not this one running out.
+    KestArena *watched_by;
+    bool refused_anywhere;
 };
 
 // The four things this arena keeps rather than works out: the block it started
@@ -180,7 +186,7 @@ static void holds_together(const KestArena *arena, const char *after) {
 }
 // And what it hands out: nought, every time. A block is taken zeroed, a reset
 // clears what had been handed out of the one it keeps, and what an extension
-// gains is cleared where it is gained — three places, each of which is the
+// gains is cleared where it is gained -- three places, each of which is the
 // promise and none of which is the whole of it. What reads an allocation
 // expecting nought is everything above this file: a header whose unwritten
 // fields are noughts, a length nobody has set yet, a slot nobody has stored to.
@@ -212,9 +218,10 @@ static Block *block_new(size_t capacity) {
     return block;
 }
 
-// Whether any arena has refused anything since this build began, defined
-// with the rest of what refusals keep further down.
-static bool anybody_refused;
+// The arena that keeps this one's `refused_anywhere`.
+static KestArena *watcher(const KestArena *arena) {
+    return arena->watched_by != NULL ? arena->watched_by : (KestArena *)arena;
+}
 
 // What an arena holds with what is taken under it, which is what its ceiling
 // is asked about.
@@ -240,7 +247,7 @@ static bool crosses(KestArena *arena, size_t taking) {
         arena->refused = taking;
         arena->refused_by_ceiling = true;
         arena->refused_holding = holding(arena);
-        anybody_refused = true;
+        watcher(arena)->refused_anywhere = true;
     }
     return over;
 }
@@ -275,21 +282,51 @@ static void shrank(KestArena *arena, size_t lost) {
 // first block, and the refusals above are aimed at what an arena hands out,
 // so every stage that takes an arena of its own -- the verifier, the bodies,
 // a machine -- had never been seen told no. `KEST_REFUSE_ARENA=n` refuses the
-// n-th, in the build that checks itself only. See D1251.
-static uint64_t arenas_so_far;
+// n-th, in the build that checks itself only.
+//
+// Counted for the process, which is what aiming at the n-th means, and so
+// atomic: two builds on two threads count at once.
+static atomic_ullong arenas_so_far;
+
+// The number the environment says for `name`, read once for the process:
+// `asked` is nought until then and one more than the number after. Two
+// threads that both read it read the same environment, so they agree.
+static unsigned long long asked_once(const char *name, atomic_ullong *asked) {
+    unsigned long long known =
+        atomic_load_explicit(asked, memory_order_relaxed);
+    if (known == 0) {
+        const char *said = getenv(name);
+        known = (said == NULL ? 0 : strtoull(said, NULL, 10)) + 1;
+        atomic_store_explicit(asked, known, memory_order_relaxed);
+    }
+    return known - 1;
+}
 
 static bool refuse_this_arena(void) {
-    static uint64_t refuse_arena_at;
-    static bool asked;
-    if (!asked) {
-        const char *said = getenv("KEST_REFUSE_ARENA");
-        refuse_arena_at = said == NULL ? 0 : strtoull(said, NULL, 10);
-        asked = true;
-    }
-    arenas_so_far++;
-    return refuse_arena_at != 0 && arenas_so_far == refuse_arena_at;
+    static atomic_ullong asked;
+    unsigned long long at = asked_once("KEST_REFUSE_ARENA", &asked);
+    unsigned long long counted =
+        atomic_fetch_add_explicit(&arenas_so_far, 1, memory_order_relaxed) + 1;
+    return at != 0 && counted == at;
 }
 #endif
+
+void *kest_malloc(size_t size) {
+#if KEST_CHECKED
+    // The n-th and no other, unlike `KEST_REFUSE_AT`: a lookup that fell
+    // through to the next place to look after a refusal answers somewhere
+    // else, and only a run that goes on afterwards can show it.
+    static atomic_ullong asked;
+    static atomic_ullong so_far;
+    unsigned long long at = asked_once("KEST_REFUSE_MALLOC", &asked);
+    unsigned long long counted =
+        atomic_fetch_add_explicit(&so_far, 1, memory_order_relaxed) + 1;
+    if (at != 0 && counted == at) {
+        return NULL;
+    }
+#endif
+    return malloc(size);
+}
 
 KestArena *kest_arena_new(void) {
 #if KEST_CHECKED
@@ -318,8 +355,15 @@ KestArena *kest_arena_new_under(KestArena *under) {
     KestArena *arena = kest_arena_new();
     if (arena != NULL) {
         arena->under = under;
+        kest_arena_watched_by(arena, under);
     }
     return arena;
+}
+
+void kest_arena_watched_by(KestArena *arena, const KestArena *by) {
+    if (arena != NULL && by != NULL) {
+        arena->watched_by = watcher(by);
+    }
 }
 
 void kest_arena_free(KestArena *arena) {
@@ -344,7 +388,8 @@ void kest_arena_free(KestArena *arena) {
 // than below what the block holds: a pointer into the part nobody has been
 // given is a pointer this arena has not given anybody.
 static bool block_holds(const Block *block, const unsigned char *address) {
-    size_t reach = block->used < block->capacity ? block->used : block->capacity;
+    size_t reach =
+        block->used < block->capacity ? block->used : block->capacity;
     return address >= block->data && address < block->data + reach;
 }
 
@@ -462,35 +507,22 @@ void kest_arena_rewind(KestArena *arena, KestMark mark) {
 // release build and a run nobody aimed at is the run it always was.
 //
 // It is the only way to ask a compiler what it says when it has nothing left
-// and mean a particular nothing. See D880.
-static uint64_t allocations_so_far;
-static uint64_t refuse_at;
-static bool refuse_asked;
+// and mean a particular nothing.
+static atomic_ullong allocations_so_far;
 
 static bool refuse_this_one(void) {
-    if (!refuse_asked) {
-        const char *said = getenv("KEST_REFUSE_AT");
-        refuse_at = said == NULL ? 0 : strtoull(said, NULL, 10);
-        refuse_asked = true;
-    }
-    allocations_so_far++;
-    return refuse_at != 0 && allocations_so_far >= refuse_at;
+    static atomic_ullong asked;
+    unsigned long long at = asked_once("KEST_REFUSE_AT", &asked);
+    unsigned long long counted =
+        atomic_fetch_add_explicit(&allocations_so_far, 1,
+                                  memory_order_relaxed) +
+        1;
+    return at != 0 && counted >= at;
 }
 #endif
 
-// Whether anything has been refused since the last build opened. One bit,
-// because that is what a reader needs: not which arena ran out but that one
-// did. See D880.
-static bool anybody_refused;
-
-
-
-bool kest_arena_refused_anywhere(void) {
-    return anybody_refused;
-}
-
-void kest_arena_forget_refusals(void) {
-    anybody_refused = false;
+bool kest_arena_refused_anywhere(const KestArena *arena) {
+    return arena != NULL && watcher(arena)->refused_anywhere;
 }
 
 void *kest_arena_alloc(KestArena *arena, size_t size, size_t align) {
@@ -506,7 +538,7 @@ void *kest_arena_alloc(KestArena *arena, size_t size, size_t align) {
     if (refuse_this_one()) {
         arena->refused = taking;
         arena->refused_by_ceiling = false;
-        anybody_refused = true;
+        watcher(arena)->refused_anywhere = true;
         return NULL;
     }
 #endif
@@ -520,12 +552,12 @@ void *kest_arena_alloc(KestArena *arena, size_t size, size_t align) {
         if (block == NULL) {
             // The other way to be refused, and the same number either way:
             // what the allocation that failed was asking for. The block the
-            // host would not give may be bigger than that — a block is at
-            // least what a block is — but what a reader wants is what was
-            // being made when this happened. See D320.
+            // host would not give may be bigger than that -- a block is at
+            // least what a block is -- but what a reader wants is what was
+            // being made when this happened.
             arena->refused = taking;
             arena->refused_by_ceiling = false;
-            anybody_refused = true;
+            watcher(arena)->refused_anywhere = true;
             return NULL;
         }
         block->next = arena->head;
@@ -553,8 +585,7 @@ void *kest_arena_alloc(KestArena *arena, size_t size, size_t align) {
     return result;
 }
 
-void *kest_arena_extend(KestArena *arena, void *last, size_t was,
-                        size_t want) {
+void *kest_arena_extend(KestArena *arena, void *last, size_t was, size_t want) {
     if (arena == NULL || last == NULL || want <= was) {
         return NULL;
     }
@@ -708,3 +739,47 @@ size_t kest_arena_most_beneath(const KestArena *arena) {
     return arena->most_beneath;
 }
 
+KestSized kest_sized_read(void *into, size_t least, size_t known,
+                          const void *given) {
+    memset(into, 0, known);
+    size_t size = 0;
+    memcpy(&size, given, sizeof size);
+    if (size < least) {
+        return KEST_SIZED_SHORT;
+    }
+    if (size > known && size - known > 4096) {
+        return KEST_SIZED_ASKS_MORE;
+    }
+    memcpy(into, given, size < known ? size : known);
+    const unsigned char *bytes = given;
+    for (size_t at = known; at < size; at++) {
+        if (bytes[at] != 0) {
+            return KEST_SIZED_ASKS_MORE;
+        }
+    }
+    return KEST_SIZED_READ;
+}
+
+bool kest_sized_out(void *into, size_t least, size_t known) {
+    size_t size = 0;
+    memcpy(&size, into, sizeof size);
+    if (size < least) {
+        return false;
+    }
+    if (size > known) {
+        memcpy(into, &known, sizeof known);
+    }
+    return true;
+}
+
+bool kest_sized_give(void *into, size_t least, const void *full, size_t known) {
+    size_t size = 0;
+    memcpy(&size, into, sizeof size);
+    if (size < least) {
+        return false;
+    }
+    size_t wrote = size < known ? size : known;
+    memcpy(into, full, wrote);
+    memcpy(into, &wrote, sizeof wrote);
+    return true;
+}

@@ -1,6 +1,9 @@
 #include "diag.h"
 
 #include <stdarg.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static const char *severity_name(KestSeverity severity) {
@@ -46,7 +49,7 @@ uint64_t kest_mark_bytes(uint64_t mark, const void *bytes, size_t length) {
 
 uint64_t kest_mark_number(uint64_t mark, uint64_t value, unsigned bytes) {
     // Low byte first, so that the number a fold answers with is about what was
-    // folded rather than about the machine that folded it. See D660.
+    // folded rather than about the machine that folded it.
     for (unsigned at = 0; at < bytes; at++) {
         unsigned char byte = (unsigned char)((value >> (at * 8)) & 0xffU);
         mark = kest_mark_bytes(mark, &byte, 1);
@@ -63,7 +66,7 @@ bool kest_source_init(KestSource *source, KestArena *arena, const char *path,
     // FNV-1a over the bytes, the same way `hash` over text is written in the
     // machine: text is its bytes, and so is a file. Taken here because this
     // already walks the file once for its lines, so it costs the walk it was
-    // going to make anyway. See D658.
+    // going to make anyway.
 
     // A line ends at a line feed, and at a carriage return that has no line
     // feed after it: a file written where lines end with two characters ends
@@ -73,7 +76,7 @@ bool kest_source_init(KestSource *source, KestArena *arena, const char *path,
     // to find.
     // The lines are counted in the same walk as the mark is taken: the mark
     // is a multiplication waiting on the one before, and a byte compared
-    // beside it costs nothing more. See D1276.
+    // beside it costs nothing more.
     uint64_t mark = KEST_MARK_START;
     uint32_t lines = 1;
     for (size_t i = 0; i < length; i++) {
@@ -117,12 +120,12 @@ uint32_t kest_word_distance(const char *a, size_t a_len, const char *b,
 
     // Three rows of a table, kept where a caller need not think about them.
     // What decides the width is what a name can be: names are compared
-    // qualified — `examples.game.npc.Npc` against what somebody wrote — so
+    // qualified -- `examples.game.npc.Npc` against what somebody wrote -- so
     // sixty-four letters was a ceiling a real name could reach, and a name
     // past it was near nothing without a word about why. Two hundred and
     // fifty-six is past anything a reader would write down twice, and three
     // rows of it is three kilobytes of a stack nothing else is using. Past
-    // that, a name is answered for with nothing at all. See D300.
+    // that, a name is answered for with nothing at all.
     uint32_t before[FAR_ENOUGH] = {0};
     uint32_t previous[FAR_ENOUGH];
     uint32_t current[FAR_ENOUGH];
@@ -203,7 +206,7 @@ void kest_diags_init(KestDiags *diags, KestArena *arena) {
     diags->starved = false;
     // Kept, counted, and what was held back: a run of diagnostics keeps
     // everything until somebody says otherwise, which is what compiling does
-    // and what a machine says otherwise about. See D618.
+    // and what a machine says otherwise about.
     diags->most = 0;
     diags->not_said = 0;
     diags->held_back = false;
@@ -233,14 +236,13 @@ bool kest_diags_worked_out(KestDiags *diags) {
 // What a run was trying to say when it found it had nowhere to say it. Kept in
 // the list itself, which is the one place a run with no room left still has:
 // the first one to be lost is the one kept, because what stopped a run is the
-// first thing it could not say and everything after it is a consequence. See
-// D848.
+// first thing it could not say and everything after it is a consequence.
 // What the machine was about to say when it found it had nowhere to say it. It
 // is worth keeping when there was still room to work it out in and worth
 // nothing when there was not: a name nobody declared, where the table the name
 // would have been in could not be grown, is the compiler's afternoon written
 // as the program's mistake. Which of the two it was is what the caller saw
-// before it asked for room to keep this. See D880.
+// before it asked for room to keep this.
 static void keep_the_last_words(KestDiags *diags, const char *code,
                                 const char *format, va_list args,
                                 bool after_the_room) {
@@ -308,7 +310,7 @@ static bool diags_reserve(KestDiags *diags) {
 // for up to the size the list is made at and counts the rest: it does not end,
 // so a program refused every frame would otherwise hand a host that never asks
 // a frame's words for as long as it ran. Nought is no limit, which is what
-// compiling has. See D618.
+// compiling has.
 static bool room_to_keep(KestDiags *diags) {
     if (diags->most != 0 && diags->count >= diags->most) {
         diags->not_said++;
@@ -319,8 +321,8 @@ static bool room_to_keep(KestDiags *diags) {
 }
 
 static void add_formatted(KestDiags *diags, KestSeverity severity,
-                          const char *code, KestSpan span,
-                          const char *message, bool after_the_room) {
+                          const char *code, KestSpan span, const char *message,
+                          bool after_the_room) {
     diags->held_back = false;
     KestDiag *diag = &diags->items[diags->count++];
     diag->severity = severity;
@@ -341,16 +343,15 @@ static void add_formatted(KestDiags *diags, KestSeverity severity,
 // The message is formatted into the arena and is as long as it is. A caller
 // that wrote it into a buffer of its own first would cut a message off in the
 // middle of a name, which is what every one of them used to do.
-void kest_diags_addv(KestDiags *diags, KestSeverity severity,
-                     const char *code, KestSpan span, const char *format,
-                     va_list args) {
+void kest_diags_addv(KestDiags *diags, KestSeverity severity, const char *code,
+                     KestSpan span, const char *format, va_list args) {
     if (diags->muted) {
         return;
     }
     // Asked before anything here takes room of its own, so that what it says
     // is whether the room had gone before this was worked out rather than
     // whether keeping it is what finished the room off.
-    bool after_the_room = kest_arena_refused_anywhere();
+    bool after_the_room = kest_arena_refused_anywhere(diags->arena);
     if (!room_to_keep(diags)) {
         return;
     }
@@ -377,7 +378,7 @@ void kest_diags_add(KestDiags *diags, KestSeverity severity, const char *code,
     if (diags->muted) {
         return;
     }
-    bool after_the_room = kest_arena_refused_anywhere();
+    bool after_the_room = kest_arena_refused_anywhere(diags->arena);
     if (!room_to_keep(diags)) {
         return;
     }
@@ -428,12 +429,13 @@ void kest_diags_suggest(KestDiags *diags, const char *format, ...) {
 // diagnostic and a note about one further back are the same thing said to a
 // different item.
 static void note_on(KestDiags *diags, KestDiag *diag, const KestSource *source,
-                    KestSpan span, const char *format, va_list args, bool kept) {
+                    KestSpan span, const char *format, va_list args,
+                    bool kept) {
     bool full = diag->note_count == KEST_MOST_PLACES;
     if (full && !kept) {
         // Counted rather than dropped. What a caller does about it is the
-        // caller's — several of them keep room for a note that says what is
-        // under it — and what happens to one that does not is this.
+        // caller's -- several of them keep room for a note that says what is
+        // under it -- and what happens to one that does not is this.
         diag->left_out++;
         return;
     }
@@ -445,7 +447,7 @@ static void note_on(KestDiags *diags, KestDiag *diag, const KestSource *source,
     // being the one thing left out. Which copy of a generic a body's sentences
     // are about is not the ninth thing a reader wants: it is what the other
     // eight are about, and it used to go last and be dropped first. What is
-    // counted instead is the candidate it displaced. See D762.
+    // counted instead is the candidate it displaced.
     KestNote *note = full ? &diag->notes[KEST_MOST_PLACES - 1]
                           : &diag->notes[diag->note_count++];
     if (full) {
@@ -463,8 +465,8 @@ void kest_diags_note(KestDiags *diags, const KestSource *source, KestSpan span,
     }
     va_list args;
     va_start(args, format);
-    note_on(diags, &diags->items[diags->count - 1], source, span, format,
-            args, false);
+    note_on(diags, &diags->items[diags->count - 1], source, span, format, args,
+            false);
     va_end(args);
 }
 
@@ -478,22 +480,28 @@ void kest_diags_note_at(KestDiags *diags, uint32_t which,
     va_start(args, format);
     // Kept, because a note put on a diagnostic that is already finished is a
     // note about the whole of it rather than one more place in it: nothing
-    // reaches back to a diagnostic to add a ninth candidate. See D762.
+    // reaches back to a diagnostic to add a ninth candidate.
     note_on(diags, &diags->items[which], source, span, format, args, true);
     va_end(args);
 }
 
 // The words of one, written again where they are being put. What is absorbed
 // is a machine's, and what a machine says is written in the room it owns and
-// handed back when the machine goes (D617): a diagnostic carried over as it
+// handed back when the machine goes: a diagnostic carried over as it
 // stands is a sentence pointing into memory that went with the machine it came
-// from. The code is this compiler's own and is never in that room.
-static const char *said_again(KestArena *arena, const char *words) {
-    if (words == NULL) {
-        return NULL;
+// from. The code is this compiler's own and is never in that room. False when
+// there was no room for the copy, and then the words are not carried at all:
+// the ones it was asked about are about to be given back.
+static bool said_again(KestArena *arena, const char **words) {
+    if (*words == NULL) {
+        return true;
     }
-    const char *copy = kest_arena_strndup(arena, words, strlen(words));
-    return copy == NULL ? words : copy;
+    const char *copy = kest_arena_strndup(arena, *words, strlen(*words));
+    if (copy == NULL) {
+        return false;
+    }
+    *words = copy;
+    return true;
 }
 
 void kest_diags_absorb(KestDiags *into, const KestDiags *from) {
@@ -501,7 +509,7 @@ void kest_diags_absorb(KestDiags *into, const KestDiags *from) {
         kest_diags_starve(into);
     }
     // What it did not keep goes too: a count of what nobody will ever read is
-    // still the news that there was more of it. See D618.
+    // still the news that there was more of it.
     into->not_said += from->not_said;
     for (uint32_t i = 0; i < from->count; i++) {
         if (!diags_reserve(into)) {
@@ -509,11 +517,14 @@ void kest_diags_absorb(KestDiags *into, const KestDiags *from) {
             return;
         }
         KestDiag carried = from->items[i];
-        carried.message = said_again(into->arena, carried.message);
-        carried.suggestion = said_again(into->arena, carried.suggestion);
-        for (uint8_t n = 0; n < carried.note_count; n++) {
-            carried.notes[n].label =
-                said_again(into->arena, carried.notes[n].label);
+        bool kept = said_again(into->arena, &carried.message) &&
+                    said_again(into->arena, &carried.suggestion);
+        for (uint8_t n = 0; kept && n < carried.note_count; n++) {
+            kept = said_again(into->arena, &carried.notes[n].label);
+        }
+        if (!kept) {
+            kest_diags_starve(into);
+            return;
         }
         into->items[into->count++] = carried;
         if (carried.severity == KEST_SEVERITY_ERROR) {
@@ -556,12 +567,13 @@ typedef struct {
     bool cut_after;
 } Shown;
 
-static Shown shown_part(const KestSource *source, uint32_t line, KestSpan span) {
+static Shown shown_part(const KestSource *source, uint32_t line,
+                        KestSpan span) {
     uint32_t start = source->line_offsets[line - 1];
     uint32_t end = line < source->line_count ? source->line_offsets[line]
                                              : (uint32_t)source->length;
-    while (end > start && (source->text[end - 1] == '\n' ||
-                           source->text[end - 1] == '\r')) {
+    while (end > start &&
+           (source->text[end - 1] == '\n' || source->text[end - 1] == '\r')) {
         end--;
     }
 
@@ -580,7 +592,25 @@ static Shown shown_part(const KestSource *source, uint32_t line, KestSpan span) 
     }
     shown.start = from;
     shown.end = from + SHOWN_COLUMNS;
-    shown.cut_before = from > start;
+    // And where whole characters start and end, never in the middle of one:
+    // a line of names that are not ASCII was shown cut inside a character,
+    // and the line it was shown on was not UTF-8. Three bytes at most each
+    // way, which is the most of a character that can follow its first byte:
+    // a line that is not UTF-8 at all is shown as it was, rather than walked
+    // back past the span it is shown for.
+    for (int moved = 0;
+         moved < 3 && shown.start < shown.end &&
+         ((unsigned char)source->text[shown.start] & 0xc0) == 0x80;
+         moved++) {
+        shown.start++;
+    }
+    for (int moved = 0;
+         moved < 3 && shown.end > shown.start && shown.end < end &&
+         ((unsigned char)source->text[shown.end] & 0xc0) == 0x80;
+         moved++) {
+        shown.end--;
+    }
+    shown.cut_before = shown.start > start;
     shown.cut_after = shown.end < end;
     return shown;
 }
@@ -648,6 +678,9 @@ static void render_frame(const KestSource *source, KestSpan span,
     }
 
     uint32_t at = span.offset < shown.start ? shown.start : span.offset;
+    if (at > shown.end) {
+        at = shown.end;
+    }
     indent = put_expanded(source, shown.start, at, indent, NULL);
     fprintf(out, "\n%*s| %*s", gutter + 1, "", (int)indent, "");
 
@@ -657,7 +690,7 @@ static void render_frame(const KestSource *source, KestSpan span,
     // line fourteen long and points at nothing for the other twenty-six: what
     // is on the next line is on the next line. Where the line itself was cut
     // it stops at the cut, because the mark after it already says there is
-    // more. See D539.
+    // more.
     if (at + width > shown.end) {
         width = shown.end - at;
     }
@@ -680,7 +713,6 @@ static void render_frame(const KestSource *source, KestSpan span,
 // on a list of diagnostics, because recording it is the one thing a run with
 // no memory can do; which of the two it was is not recorded at all, because
 // the arena the list is kept in is the arena that ran out and it remembers.
-// See D843.
 static const char *starved_code(const KestDiags *diags) {
     if (diags->worked_out) {
         return KEST_WORKED_CODE;
@@ -732,18 +764,32 @@ static const char *starved_says(const KestDiags *diags, char *room,
 // out while it still had room and nothing after: the rest is a guess at what
 // the program would have said next and it reads like an answer. A run that did
 // not starve says all of it, because an allocation refused and coped with is
-// not a mistake in anybody's program. See D880.
+// not a mistake in anybody's program.
 static bool worth_saying(const KestDiags *diags, const KestDiag *one) {
     return !diags->starved || !one->after_the_room;
 }
 
+bool kest_diags_worth_saying(const KestDiags *diags, const KestDiag *one) {
+    return worth_saying(diags, one);
+}
+
+const char *kest_diags_starved_words(const KestDiags *diags, const char **code,
+                                     char *room, size_t space) {
+    if (diags == NULL || !diags->starved) {
+        *code = NULL;
+        return NULL;
+    }
+    *code = starved_code(diags);
+    return starved_says(diags, room, space);
+}
+
 void kest_diags_render(const KestDiags *diags, FILE *out) {
     // What a program printed before this happened goes first. The two streams
-    // are kept apart on purpose — what a program says is an answer and what
-    // went wrong is not — and a shell that puts both in one pipe reads a
+    // are kept apart on purpose -- what a program says is an answer and what
+    // went wrong is not -- and a shell that puts both in one pipe reads a
     // buffer that empties when the run ends, so the failure would arrive
     // before the lines that led to it. Which is a lie about the order things
-    // happened in, told by the machine that watched them happen. See D308.
+    // happened in, told by the machine that watched them happen.
     if (out != stdout) {
         fflush(stdout);
     }
@@ -816,16 +862,65 @@ void kest_diags_render(const KestDiags *diags, FILE *out) {
     // And what was not kept, for the same reason and in the same place: a
     // machine holds so much of what nobody has asked for and counts the rest,
     // and a list that stopped where a reader would take it for the end would
-    // be the one thing a report must not be. See D618 and D200.
+    // be the one thing a report must not be.
     if (diags->not_said > 0) {
         fprintf(out, "and %u more since, which this machine did not keep\n\n",
                 diags->not_said);
     }
 }
 
+size_t kest_utf8_width(const char *bytes, size_t length, bool *whole) {
+    *whole = false;
+    if (length == 0) {
+        return 0;
+    }
+    unsigned char lead = (unsigned char)bytes[0];
+    if (lead < 0x80) {
+        *whole = true;
+        return 1;
+    }
+    // How many follow the lead, and the range the first of them may be in:
+    // the narrower ones are what keep out a character written longer than it
+    // needs, a surrogate and anything past U+10FFFF.
+    size_t follow = 0;
+    unsigned char low = 0x80;
+    unsigned char high = 0xbf;
+    if (lead >= 0xc2 && lead <= 0xdf) {
+        follow = 1;
+    } else if (lead >= 0xe0 && lead <= 0xef) {
+        follow = 2;
+        low = lead == 0xe0 ? 0xa0 : 0x80;
+        high = lead == 0xed ? 0x9f : 0xbf;
+    } else if (lead >= 0xf0 && lead <= 0xf4) {
+        follow = 3;
+        low = lead == 0xf0 ? 0x90 : 0x80;
+        high = lead == 0xf4 ? 0x8f : 0xbf;
+    } else {
+        return 1;
+    }
+    for (size_t at = 1; at <= follow; at++) {
+        if (at == length) {
+            return at;
+        }
+        unsigned char next = (unsigned char)bytes[at];
+        if (next < low || next > high) {
+            return at;
+        }
+        low = 0x80;
+        high = 0xbf;
+    }
+    *whole = true;
+    return follow + 1;
+}
+
 void kest_json_text(const char *text, FILE *out) {
+    kest_json_bytes(text, strlen(text), out);
+}
+
+void kest_json_bytes(const char *text, size_t length, FILE *out) {
     fputc('"', out);
-    for (const unsigned char *p = (const unsigned char *)text; *p; p++) {
+    const unsigned char *end = (const unsigned char *)text + length;
+    for (const unsigned char *p = (const unsigned char *)text; p < end; p++) {
         switch (*p) {
         case '"':
             fputs("\\\"", out);
@@ -842,8 +937,18 @@ void kest_json_text(const char *text, FILE *out) {
         default:
             if (*p < 0x20) {
                 fprintf(out, "\\u%04x", *p);
-            } else {
+            } else if (*p < 0x80) {
                 fputc(*p, out);
+            } else {
+                bool whole = false;
+                size_t width =
+                    kest_utf8_width((const char *)p, (size_t)(end - p), &whole);
+                if (whole) {
+                    fwrite(p, 1, width, out);
+                } else {
+                    fputs("\\ufffd", out);
+                }
+                p += width - 1;
             }
         }
     }
@@ -883,7 +988,7 @@ void kest_diags_write_json(const KestDiags *diags, FILE *out) {
     // field a tool reads before it knows what the rest of them mean. It is
     // written here rather than at each command because every one of those goes
     // through this door: a command that wrote its own would be a command that
-    // could forget. See D947.
+    // could forget.
     fprintf(out, "\"schema\":%d,", KEST_JSON_SCHEMA);
     fputs("\"diagnostics\":[", out);
     uint32_t said = 0;
@@ -951,7 +1056,7 @@ void kest_diags_write_json(const KestDiags *diags, FILE *out) {
         // Written out here rather than made and put in the list, because
         // making one is what there was no room for. Two of them where there
         // are two things to say: what it was about to say, and that it had
-        // nowhere to say it. See D848.
+        // nowhere to say it.
         char room[160];
         if (diags->last_code[0] != '\0') {
             fprintf(out,
@@ -980,4 +1085,228 @@ FILE *kest_scratch_file(void) {
 #else
     return tmpfile();
 #endif
+}
+
+size_t kest_put(char *out, size_t room, size_t at, const char *format, ...) {
+    if (room == 0) {
+        return 0;
+    }
+    if (at >= room - 1) {
+        out[room - 1] = '\0';
+        return room - 1;
+    }
+    va_list args;
+    va_start(args, format);
+    int wrote = vsnprintf(out + at, room - at, format, args);
+    va_end(args);
+    if (wrote < 0) {
+        out[at] = '\0';
+        return at;
+    }
+    size_t end = at + (size_t)wrote;
+    if (end < room) {
+        return end;
+    }
+    // Cut where the last whole character ends. A name is any UTF-8, and a
+    // list cut at the last byte that fit ended in half a character, which is
+    // a message no reader decodes. What was there before `at` is whole
+    // already. Still answered as full, so a list stops adding to it, with
+    // noughts where the half was.
+    size_t cut = room - 1;
+    size_t lead = cut;
+    while (lead > at && ((unsigned char)out[lead - 1] & 0xc0) == 0x80) {
+        lead--;
+    }
+    if (lead > at) {
+        unsigned char first = (unsigned char)out[lead - 1];
+        size_t width = first >= 0xf0   ? 4
+                       : first >= 0xe0 ? 3
+                       : first >= 0xc0 ? 2
+                                       : 1;
+        if (cut - (lead - 1) < width) {
+            memset(out + lead - 1, 0, cut - (lead - 1));
+        }
+    }
+    return room - 1;
+}
+
+// How many significant digits a number is read with. A `double` is decided by
+// no more than 767 of them, so past these what is left can only say whether
+// the rest is nought, and a digit after the last one kept says that.
+#define KEST_REAL_KEPT 800
+
+static int digit_value(char c, bool hex) {
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (hex && c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+    }
+    if (hex && c >= 'A' && c <= 'F') {
+        return c - 'A' + 10;
+    }
+    return -1;
+}
+
+// The character `ahead` places on from `at`, and the end of the text where
+// that is at or past `stop`: a number in a source file is a span with the rest
+// of the file after it and no end of its own, and a NULL `stop` is a string
+// that has one.
+static char char_at(const char *at, size_t ahead, const char *stop) {
+    return stop == NULL || (size_t)(stop - at) > ahead ? at[ahead] : '\0';
+}
+
+// The digits with the point taken out and the exponent moved to make up for
+// it, so what `strtod` is handed has no decimal point in it to be read in the
+// host's locale: `12.5e3` is read as `125e2`, and `0x1.8p0` as `0x18p-4`.
+// Nought before the first digit that is not and after the last that is are
+// left out, so a number written with a thousand of them still fits.
+static double real_read(const char *text, const char *stop, char **end) {
+    const char *at = text;
+    while (char_at(at, 0, stop) == ' ' ||
+           (char_at(at, 0, stop) >= '\t' && char_at(at, 0, stop) <= '\r')) {
+        at++;
+    }
+    bool negative = char_at(at, 0, stop) == '-';
+    if (char_at(at, 0, stop) == '+' || char_at(at, 0, stop) == '-') {
+        at++;
+    }
+    bool hex = char_at(at, 0, stop) == '0' &&
+               (char_at(at, 1, stop) == 'x' || char_at(at, 1, stop) == 'X') &&
+               (digit_value(char_at(at, 2, stop), true) >= 0 ||
+                (char_at(at, 2, stop) == '.' &&
+                 digit_value(char_at(at, 3, stop), true) >= 0));
+    if (hex) {
+        at += 2;
+    }
+    if (digit_value(char_at(at, 0, stop), hex) < 0 &&
+        !(char_at(at, 0, stop) == '.' &&
+          digit_value(char_at(at, 1, stop), hex) >= 0)) {
+        // `inf` and `nan`, which have no point in them, are `strtod`'s to
+        // read. Anything else is no number, and is not handed to it either:
+        // under `de_DE` it read `,5` as a half, and the C locale reads
+        // nothing there.
+        // A number with an end is a literal of the language, which is
+        // never one of those, so they are read only from a whole string.
+        if (stop == NULL &&
+            (*at == 'i' || *at == 'I' || *at == 'n' || *at == 'N')) {
+            return strtod(text, end);
+        }
+        if (end != NULL) {
+            *end = (char *)text;
+        }
+        return 0.0;
+    }
+    // A digit of a hexadecimal number is four of the binary exponent's.
+    long long step = hex ? 4 : 1;
+    char kept[KEST_REAL_KEPT + 40];
+    size_t count = 0;
+    size_t used = 0;
+    if (negative) {
+        kept[used++] = '-';
+    }
+    if (hex) {
+        kept[used++] = '0';
+        kept[used++] = 'x';
+    }
+    long long moved = 0;
+    bool more = false;
+    bool fraction = false;
+    for (;; at++) {
+        char c = char_at(at, 0, stop);
+        if (c == '.' && !fraction) {
+            fraction = true;
+            continue;
+        }
+        if (digit_value(c, hex) < 0) {
+            break;
+        }
+        if (count == 0 && c == '0') {
+            moved -= fraction ? step : 0;
+        } else if (count < KEST_REAL_KEPT) {
+            kept[used + count++] = c;
+            moved -= fraction ? step : 0;
+        } else {
+            more = more || c != '0';
+            moved += fraction ? 0 : step;
+        }
+    }
+    long long exponent = 0;
+    const char *mark = at;
+    char mark_at = char_at(at, 0, stop);
+    if (hex ? (mark_at == 'p' || mark_at == 'P')
+            : (mark_at == 'e' || mark_at == 'E')) {
+        const char *after = at + 1;
+        char sign = char_at(after, 0, stop);
+        bool below = sign == '-';
+        if (sign == '+' || sign == '-') {
+            after++;
+        }
+        char d = char_at(after, 0, stop);
+        if (d >= '0' && d <= '9') {
+            for (; d >= '0' && d <= '9'; d = char_at(++after, 0, stop)) {
+                // Far past where every number is nought or too wide to hold.
+                if (exponent < 100000000) {
+                    exponent = exponent * 10 + (d - '0');
+                }
+            }
+            exponent = below ? -exponent : exponent;
+            mark = after;
+        }
+    }
+    if (end != NULL) {
+        *end = (char *)mark;
+    }
+    if (count == 0) {
+        return negative ? -0.0 : 0.0;
+    }
+    if (more) {
+        kept[used + count++] = '1';
+        moved -= step;
+    } else {
+        while (kept[used + count - 1] == '0') {
+            count--;
+            moved += step;
+        }
+    }
+    used += count;
+    snprintf(kept + used, sizeof(kept) - used, "%c%lld", hex ? 'p' : 'e',
+             exponent + moved);
+    return strtod(kept, NULL);
+}
+
+double kest_real_read(const char *text, char **end) {
+    return real_read(text, NULL, end);
+}
+
+double kest_real_read_within(const char *text, size_t length) {
+    return real_read(text, text + length, NULL);
+}
+
+size_t kest_real_write(char *into, size_t room, char conversion, int digits,
+                       double value) {
+    if (room == 0) {
+        return 0;
+    }
+    if (conversion == 'a') {
+        snprintf(into, room, "%a", value);
+    } else if (digits < 0) {
+        snprintf(into, room, "%g", value);
+    } else {
+        snprintf(into, room, "%.*g", digits, value);
+    }
+    // Whatever stands between the digits that is none of what a number is
+    // otherwise written with is the locale's decimal point, a comma or a
+    // character of two bytes, and is written as the language writes one.
+    static const char NUMBER[] = "0123456789abcdefABCDEFxXpP+-iInNtTyY";
+    size_t length = strlen(into);
+    size_t point = strspn(into, NUMBER);
+    if (point < length) {
+        size_t wide = strcspn(into + point, NUMBER);
+        into[point] = '.';
+        memmove(into + point + 1, into + point + wide,
+                length - point - wide + 1);
+        length -= wide - 1;
+    }
+    return length;
 }

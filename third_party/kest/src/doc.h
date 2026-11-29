@@ -12,8 +12,9 @@
 // starts, anything else whole -- with the comment written above it. Markdown,
 // or the same as JSON. The words are the file's own and nothing is made up: a
 // declaration nobody wrote a comment above is said with nothing under it.
-// False when there was no room for the file's comments. See D1258.
-bool kest_doc(const KestUnitInfo *file, KestArena *arena, bool json,
-              FILE *out);
+// As JSON the object starts with what `diags` holds, the way every command's
+// does. False when there was no room for the file's comments.
+bool kest_doc(const KestUnitInfo *file, KestArena *arena,
+              const KestDiags *diags, bool json, FILE *out);
 
 #endif

@@ -2,13 +2,9 @@
 
 // What this module keeps of Kest's C API. Private: only src/ includes kest.h.
 
+#include "kest.h"
 #include "rawframe/kest/doors.h"
 #include "rawframe/kest/program.h"
-
-// Kest's header declares C functions without saying so to C++.
-extern "C" {
-#include "kest.h"
-}
 
 #include <atomic>
 #include <cstddef>

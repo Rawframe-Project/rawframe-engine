@@ -4,7 +4,7 @@
 #include <string.h>
 
 // What a walk says when there was no room to take it in, which is a thing
-// about the machine and not about the chunk. See D1251.
+// about the machine and not about the chunk.
 #define WANTED_ROOM "could not be checked for want of memory"
 
 // Which chunk first reaches the heap, following calls, or -1. `where` is left
@@ -12,7 +12,7 @@
 // Where a promise is broken in what was emitted, and which chunk it is in. The
 // same walk for both promises, because the thing that differs is one
 // instruction: what reaches the heap is a list of them, and what reaches the
-// host is `KEST_OP_CALL_HOST` and nothing else. See D853.
+// host is `KEST_OP_CALL_HOST` and nothing else.
 static int32_t breaks_in(const KestModule *module, uint32_t which,
                          uint8_t *state, uint32_t *where, int about) {
     if (state[which] != 0) {
@@ -34,7 +34,6 @@ static int32_t breaks_in(const KestModule *module, uint32_t which,
         // And a crossing out of the simulation profile, which is a crossing to
         // a door that does not promise it is inside one. `no.host` refuses
         // every crossing; this refuses the ones nobody has vouched for.
-        // See D942.
         if (about == 2 && op == KEST_OP_CALL_HOST) {
             uint16_t door = kest_chunk_u16(chunk, at + 1);
             if (door >= module->extern_count ||
@@ -46,8 +45,7 @@ static int32_t breaks_in(const KestModule *module, uint32_t which,
         if (op == KEST_OP_CALL) {
             uint16_t callee = kest_chunk_u16(chunk, at + 1);
             if (callee < module->count) {
-                int32_t found =
-                    breaks_in(module, callee, state, where, about);
+                int32_t found = breaks_in(module, callee, state, where, about);
                 if (found >= 0) {
                     return found;
                 }
@@ -75,13 +73,14 @@ static KestOperand operand_of(uint8_t op, uint32_t k) {
 // machine reads without asking, proved before it runs. Answers the code and
 // says what was wrong into `said`, or answers NULL. A body whose instructions
 // cannot be told apart has already been refused by the walk above this, which
-// is what makes the table of where each one starts worth building. See D1237.
+// is what makes the table of where each one starts worth building.
 static const char *names_only_what_is_there(const KestModule *module,
                                             const KestChunk *chunk,
                                             uint8_t *starts, char *said,
                                             size_t room) {
     memset(starts, 0, ((size_t)chunk->code_count + 8) / 8);
-    for (uint32_t at = 0; at < chunk->code_count; at += kest_op_wide(chunk->code[at])) {
+    for (uint32_t at = 0; at < chunk->code_count;
+         at += kest_op_wide(chunk->code[at])) {
         starts[at / 8] = (uint8_t)(starts[at / 8] | (1u << (at % 8)));
     }
     for (uint32_t at = 0; at < chunk->code_count;) {
@@ -136,7 +135,8 @@ static const char *names_only_what_is_there(const KestModule *module,
                 break;
             }
             case KEST_OPERAND_BACKWARD:
-                if (value > at + wide || !starts_at(starts, at + wide - value)) {
+                if (value > at + wide ||
+                    !starts_at(starts, at + wide - value)) {
                     snprintf(said, room,
                              "`%s` at %u jumps back %u, to where no "
                              "instruction starts",
@@ -147,8 +147,8 @@ static const char *names_only_what_is_there(const KestModule *module,
             }
             if (wrong != NULL) {
                 snprintf(said, room,
-                         "`%s` at %u names %s %u of the %u there are",
-                         name, at, wrong,
+                         "`%s` at %u names %s %u of the %u there are", name, at,
+                         wrong,
                          operand_of(op, k) == KEST_OPERAND_SLOT_RUN ||
                                  operand_of(op, k) == KEST_OPERAND_CONSTANT_RUN
                              ? previous + value
@@ -159,17 +159,24 @@ static const char *names_only_what_is_there(const KestModule *module,
             previous = value;
         }
         // Three read a run with a stride between its pieces, and what they
-        // read last is the first plus the stride times the count.
+        // read last is the first plus the stride times the count, or, of the
+        // two in the frame, as far into the last as they read of each.
         if (op == KEST_OP_CONST_AT || op == KEST_OP_LOAD_SLOTS ||
             op == KEST_OP_STORE_SLOTS) {
             uint32_t first = kest_chunk_u16(chunk, at + 1);
-            uint32_t reach = first + kest_chunk_u16(chunk, at + 3) * kest_chunk_u16(chunk, at + 5);
+            uint32_t stride = kest_chunk_u16(chunk, at + 3);
+            uint32_t count = kest_chunk_u16(chunk, at + 5);
+            uint32_t reach = first + stride * count;
+            if (op != KEST_OP_CONST_AT && count > 0) {
+                reach = first + stride * (count - 1) +
+                        kest_chunk_u16(chunk, at + 7);
+            }
             uint32_t has = op == KEST_OP_CONST_AT ? chunk->constant_count
                                                   : chunk->slot_count;
             if (reach > has) {
                 snprintf(said, room,
-                         "`%s` at %u reads to %u of the %u there are",
-                         name, at, reach, has);
+                         "`%s` at %u reads to %u of the %u there are", name, at,
+                         reach, has);
                 return "K0408";
             }
         }
@@ -191,15 +198,15 @@ static const char *names_only_what_is_there(const KestModule *module,
         }
         if (into != UINT32_MAX && into + width > chunk->slot_count) {
             snprintf(said, room,
-                     "`%s` at %u reaches to slot %u of the %u there are",
-                     name, at, into + width, chunk->slot_count);
+                     "`%s` at %u reaches to slot %u of the %u there are", name,
+                     at, into + width, chunk->slot_count);
             return "K0408";
         }
         // And two that move what is on the stack by counts the machine does
         // not ask about: turning a run of none rolls one fewer than none,
         // which is every value there could be, and a piece taken past the
         // end of the value it is taken out of is whatever is above the top.
-        // Found by changing instructions nobody's compiler wrote. See D1253.
+        // Found by changing instructions nobody's compiler wrote.
         if (op == KEST_OP_ROTATE && kest_chunk_u16(chunk, at + 1) == 0) {
             snprintf(said, room, "`%s` at %u turns a run of none", name, at);
             return "K0410";
@@ -207,11 +214,10 @@ static const char *names_only_what_is_there(const KestModule *module,
         if (op == KEST_OP_FIELD &&
             kest_chunk_u16(chunk, at + 1) + kest_chunk_u16(chunk, at + 3) >
                 kest_chunk_u16(chunk, at + 5)) {
-            snprintf(said, room,
-                     "`%s` at %u takes %u from %u of a value %u wide", name,
-                     at, kest_chunk_u16(chunk, at + 3),
-                     kest_chunk_u16(chunk, at + 1),
-                     kest_chunk_u16(chunk, at + 5));
+            snprintf(
+                said, room, "`%s` at %u takes %u from %u of a value %u wide",
+                name, at, kest_chunk_u16(chunk, at + 3),
+                kest_chunk_u16(chunk, at + 1), kest_chunk_u16(chunk, at + 5));
             return "K0410";
         }
         at += wide;
@@ -225,12 +231,16 @@ static const char *names_only_what_is_there(const KestModule *module,
 // body was given room for, and a `return` hands back exactly what the
 // declaration says with nothing under it. The machine moves `top` without
 // asking any of that, so this is what makes an operand an operand. What cannot
-// be reached is not walked, because nothing runs it. See D1239.
+// be reached is not walked, because nothing runs it.
 static const char *stack_on_every_path(const KestModule *module,
-                                       const KestChunk *chunk,
-                                       uint16_t *depth, uint32_t *work,
-                                       char *said, size_t room) {
-    const uint16_t unknown = UINT16_MAX;
+                                       const KestChunk *chunk, uint32_t *depth,
+                                       uint32_t *work, char *said,
+                                       size_t room) {
+    // Wider than any depth: a body may be given room for 65535 slots and
+    // reach every one of them, and a place reached at the depth that meant
+    // not yet reached was walked again every time a way arrived at it, with
+    // nothing held against the depth it arrived with.
+    const uint32_t unknown = UINT32_MAX;
     for (uint32_t at = 0; at < chunk->code_count; at++) {
         depth[at] = unknown;
     }
@@ -250,14 +260,13 @@ static const char *stack_on_every_path(const KestModule *module,
             uint32_t gives = 0;
             const char *why = kest_op_stack(module, chunk, at, &takes, &gives);
             if (why != NULL) {
-                snprintf(said, room, "`%s` at %u %s", name, at,
-                         why);
+                snprintf(said, room, "`%s` at %u %s", name, at, why);
                 return "K0410";
             }
             if (takes > here) {
                 snprintf(said, room,
-                         "`%s` at %u takes %u slot(s) and %u are there",
-                         name, at, takes, here);
+                         "`%s` at %u takes %u slot(s) and %u are there", name,
+                         at, takes, here);
                 return "K0410";
             }
             uint32_t after = here - takes + gives;
@@ -295,14 +304,13 @@ static const char *stack_on_every_path(const KestModule *module,
             }
             if (lands != UINT32_MAX) {
                 if (depth[lands] == unknown) {
-                    depth[lands] = (uint16_t)after;
+                    depth[lands] = after;
                     work[waiting++] = lands;
                 } else if (depth[lands] != after) {
                     snprintf(said, room,
                              "`%s` at %u arrives at %u with %u slot(s) where "
                              "another way arrives with %u",
-                             name, at, lands, after,
-                             depth[lands]);
+                             name, at, lands, after, depth[lands]);
                     return "K0410";
                 }
             }
@@ -311,8 +319,7 @@ static const char *stack_on_every_path(const KestModule *module,
             }
             uint32_t next = at + wide;
             if (next >= chunk->code_count) {
-                snprintf(said, room, "`%s` at %u runs off the end",
-                         name, at);
+                snprintf(said, room, "`%s` at %u runs off the end", name, at);
                 return "K0410";
             }
             if (depth[next] != unknown) {
@@ -325,7 +332,7 @@ static const char *stack_on_every_path(const KestModule *module,
                 }
                 break;
             }
-            depth[next] = (uint16_t)after;
+            depth[next] = after;
             at = next;
         }
     }
@@ -336,8 +343,7 @@ static const char *stack_on_every_path(const KestModule *module,
 // machine keeps nothing beside a value that says what it is: a slot is eight
 // bytes read as a number, as where a piece of text is, or as a handle, by
 // whichever instruction reads it. So what one holds is proved here, before
-// anything runs, for every slot at every instruction a body can reach. See
-// D1242.
+// anything runs, for every slot at every instruction a body can reach.
 typedef enum {
     // Nothing this body wrote: what the frame before it left there, which may
     // be an address, and reading one is a value made out of the machine.
@@ -359,7 +365,7 @@ typedef enum {
     HOLDS_FUNCTION,
     // The tag of an enum, with which of its cases it can be, and a slot of
     // what the case carries, which is what the tag that many slots before it
-    // says it is. See D1242.
+    // says it is.
     HOLDS_TAG,
     HOLDS_PAYLOAD,
     // One of several of those: moved and kept, never read as any of them.
@@ -407,7 +413,7 @@ typedef struct {
     uint32_t enum_room;
     // What proving is counted against, beside everything else compiling
     // does: a walk goes over a place once for every way into it that says
-    // something new, which is more than once. See D1248.
+    // something new, which is more than once.
     KestDiags *diags;
 } Verifying;
 
@@ -436,8 +442,8 @@ static uint32_t enum_number(Verifying *v, const KestType *type) {
 // working memory gives back when it closes.
 static bool made_on_the_heap(Holds holds) {
     return holds == HOLDS_TEXT || holds == HOLDS_LENGTH ||
-           holds == HOLDS_ARRAY || holds == HOLDS_STORE ||
-           holds == HOLDS_TAG || holds == HOLDS_PAYLOAD;
+           holds == HOLDS_ARRAY || holds == HOLDS_STORE || holds == HOLDS_TAG ||
+           holds == HOLDS_PAYLOAD;
 }
 
 // A kind made at least `depth` blocks deep.
@@ -449,15 +455,23 @@ static Kind deeper_of(Kind kind, uint32_t depth) {
 }
 
 static bool same_enum(const Verifying *v, uint32_t a, uint32_t b) {
-    return a == b || (a != 0 && b != 0 && kest_type_equal(v->enums[a - 1],
-                                                          v->enums[b - 1]));
+    return a == b || (a != 0 && b != 0 &&
+                      kest_type_equal(v->enums[a - 1], v->enums[b - 1]));
 }
 
 static const char *const HOLDS_NAMES[] = {
-    "nothing this body wrote", "nought",         "a number",
-    "text",                    "the length of text", "an array",
-    "a store",                 "an address",     "a function",
-    "a tag",                   "what a case carries", "one of several things",
+    "nothing this body wrote",
+    "nought",
+    "a number",
+    "text",
+    "the length of text",
+    "an array",
+    "a store",
+    "an address",
+    "a function",
+    "a tag",
+    "what a case carries",
+    "one of several things",
 };
 
 typedef struct {
@@ -646,7 +660,8 @@ static Kind joined(Verifying *v, Kind a, Kind b) {
         (x == HOLDS_NUMBER && y == HOLDS_NUMBER)) {
         return HOLDS_NUMBER;
     }
-    if (x == HOLDS_TAG && y == HOLDS_TAG && same_enum(v, LAID_OF(a), LAID_OF(b))) {
+    if (x == HOLDS_TAG && y == HOLDS_TAG &&
+        same_enum(v, LAID_OF(a), LAID_OF(b))) {
         return deeper_of(KIND(HOLDS_TAG, LAID_OF(a)) |
                              ((Kind)(BELOW_DEPTH(a) | BELOW_DEPTH(b)) << 32),
                          DEPTH_OF(a) > DEPTH_OF(b) ? DEPTH_OF(a) : DEPTH_OF(b));
@@ -666,7 +681,8 @@ static Kind joined(Verifying *v, Kind a, Kind b) {
         return HOLDS_NUMBER;
     }
     if (x == y && (x == HOLDS_ARRAY || x == HOLDS_STORE)) {
-        return deeper_of(same_laid(module, LAID_OF(a), LAID_OF(b)) ? a : KIND(x, 0),
+        return deeper_of(same_laid(module, LAID_OF(a), LAID_OF(b)) ? a
+                                                                   : KIND(x, 0),
                          DEPTH_OF(a) > DEPTH_OF(b) ? DEPTH_OF(a) : DEPTH_OF(b));
     }
     if (x == HOLDS_ADDRESS && y == HOLDS_ADDRESS) {
@@ -685,8 +701,8 @@ static Kind joined(Verifying *v, Kind a, Kind b) {
 }
 
 // What a value of a type holds, a slot at a time, from where `at` stands.
-static void typed(Verifying *v, const KestType *type, Kind *into,
-                  uint32_t *at, bool flat) {
+static void typed(Verifying *v, const KestType *type, Kind *into, uint32_t *at,
+                  bool flat) {
     const KestModule *module = v->module;
     if (type == NULL) {
         into[(*at)++] = HOLDS_ANY;
@@ -807,7 +823,7 @@ static void typed(Verifying *v, const KestType *type, Kind *into,
 // can say anything about.
 static uint32_t laid_out(Verifying *v, uint32_t which, Kind *into) {
     const KestModule *module = v->module;
-    const KestLayout *layout = &module->layouts[which];
+    const KestLaid *layout = &module->layouts[which];
     const KestType *type = module->layout_types[which];
     uint32_t at = 0;
     typed(v, type, into, &at, false);
@@ -946,8 +962,9 @@ typedef enum {
 } Needs;
 
 static const char *const NEEDS_NAMES[] = {
-    "a number", "text",       "the length of text", "an array",
-    "a store",  "an address", "a function", "nought", "a value",
+    "a number",   "text",    "the length of text",
+    "an array",   "a store", "an address",
+    "a function", "nought",  "a value",
 };
 
 // Whether a slot holding `has` is read safely as `wants`, of layout `of` where
@@ -1042,9 +1059,8 @@ static const char *needs_top(Kinds *w, uint32_t n, Needs wants) {
 static const char *needs_slot_of(Kinds *w, uint32_t s, Needs wants,
                                  uint32_t of) {
     Kind has = resolved(w->v, w->now, 0, s);
-    return will_do(w->v, has, wants, of)
-               ? NULL
-               : wrong_kind(w, "slot", s, has, wants);
+    return will_do(w->v, has, wants, of) ? NULL
+                                         : wrong_kind(w, "slot", s, has, wants);
 }
 
 static const char *needs_slot(Kinds *w, uint32_t s, Needs wants) {
@@ -1132,8 +1148,8 @@ static const char *fits_enum(Kinds *w, uint32_t laid, uint32_t pos) {
         Kind carried[64];
         uint32_t payload = case_payload(v, type, c, carried);
         if (payload + 1u < type->slots) {
-            return wrong_kind(w, "what a case carries at", pos + 1,
-                              HOLDS_ANY, NEEDS_ANYTHING);
+            return wrong_kind(w, "what a case carries at", pos + 1, HOLDS_ANY,
+                              NEEDS_ANYTHING);
         }
         for (uint32_t k = 1; k <= payload; k++) {
             Kind want = carried[k - 1];
@@ -1186,9 +1202,9 @@ static const char *fits_top(Kinds *w, uint32_t which, uint32_t n_from_top) {
             return wrong;
         }
         if (HOLDS_OF(laid) == HOLDS_TEXT && s + 1 < slots &&
-            !one_piece(resolved(w->v, w->now, w->chunk->slot_count, base + s),
-                       resolved(w->v, w->now, w->chunk->slot_count,
-                                base + s + 1))) {
+            !one_piece(
+                resolved(w->v, w->now, w->chunk->slot_count, base + s),
+                resolved(w->v, w->now, w->chunk->slot_count, base + s + 1))) {
             return not_one_piece(w, base + s);
         }
     }
@@ -1324,8 +1340,8 @@ static const char *element_field(Kinds *w, Kind array, uint32_t offset,
     if (HOLDS_OF(array) == HOLDS_ZERO) {
         return NULL;
     }
-    if (of == 0 || !field_of(w->module, w->module->layout_types[of - 1],
-                             offset, w->module->layout_types[field])) {
+    if (of == 0 || !field_of(w->module, w->module->layout_types[of - 1], offset,
+                             w->module->layout_types[field])) {
         snprintf(w->said, w->room,
                  "`%s` at %u reads layout %u at %u bytes into an element that "
                  "has no such field there",
@@ -1335,17 +1351,34 @@ static const char *element_field(Kinds *w, Kind array, uint32_t offset,
     return NULL;
 }
 
-// Whether `whole` holds, somewhere inside it, a run of `count` things each
-// `step` bytes wide with a value of type `field` at `offset` bytes into the
-// first of them: what an address stepped along that run reads.
+// Whether all of `whole` is a run of `count` things each `step` bytes wide
+// with a value of type `field` at `offset` bytes into the first of them: a
+// fixed run of them, or a run of runs read as one run of what the innermost
+// holds, which is how a place at more than one index worked out while running
+// is reached. Each of the outer run's has to be all of a run of the inner, and
+// nothing less: a run found inside one of them would be stepped along past its
+// end into the next.
+static bool all_a_run(const KestType *whole, uint32_t step, uint32_t count,
+                      uint32_t offset, const KestType *field) {
+    if (whole == NULL || whole->tag != KEST_T_FIXED || whole->element == NULL) {
+        return false;
+    }
+    if (whole->count == count && whole->element->byte_size == step &&
+        offset < step && field_of(NULL, whole->element, offset, field)) {
+        return true;
+    }
+    return whole->count > 0 && count % whole->count == 0 &&
+           all_a_run(whole->element, step, count / whole->count, offset, field);
+}
+
+// Whether `whole` holds, somewhere inside it, such a run: what an address
+// stepped along that run reads.
 static bool run_holds(const KestType *whole, uint32_t step, uint32_t count,
                       uint32_t offset, const KestType *field) {
     if (whole == NULL) {
         return false;
     }
-    if (whole->tag == KEST_T_FIXED && whole->count == count &&
-        whole->element != NULL && whole->element->byte_size == step &&
-        offset < step && field_of(NULL, whole->element, offset, field)) {
+    if (all_a_run(whole, step, count, offset, field)) {
         return true;
     }
     if (whole->tag == KEST_T_STRUCT) {
@@ -1358,7 +1391,36 @@ static bool run_holds(const KestType *whole, uint32_t step, uint32_t count,
             }
         }
     }
+    // Inside one of a run at an index written down: each of them is laid out
+    // alike, so the one the offset falls in is asked, as `field_of` does.
+    if (whole->tag == KEST_T_FIXED && whole->element != NULL &&
+        whole->element->byte_size > 0 && offset < whole->byte_size &&
+        run_holds(whole->element, step, count,
+                  offset % whole->element->byte_size, field)) {
+        return true;
+    }
     return false;
+}
+
+// The same of one of a run inside an element, read or written at an index
+// worked out while running: `count` of them `step` bytes apart, with the
+// field `offset` bytes into the first.
+static const char *element_run(Kinds *w, Kind array, uint32_t offset,
+                               uint32_t field, uint32_t step, uint32_t count) {
+    uint32_t of = LAID_OF(array);
+    if (HOLDS_OF(array) == HOLDS_ZERO) {
+        return NULL;
+    }
+    if (of == 0 || count == 0 ||
+        !run_holds(w->module->layout_types[of - 1], step, count, offset,
+                   w->module->layout_types[field])) {
+        snprintf(w->said, w->room,
+                 "`%s` at %u reads %u of layout %u at %u bytes into an "
+                 "element that has no such run there",
+                 w->name, w->at, count, field, offset);
+        return "K0411";
+    }
+    return NULL;
 }
 
 // Every address this body holds, once something may have moved what they
@@ -1466,9 +1528,9 @@ static const char *simply(Kinds *w, const char *reads, const char *leaves) {
             }
             if (wrong == NULL) {
                 uint32_t at = w->chunk->slot_count + w->depth - n + 1;
-                if (!one_piece(resolved(w->v, w->now, w->chunk->slot_count, at),
-                               resolved(w->v, w->now, w->chunk->slot_count,
-                                        at + 1))) {
+                if (!one_piece(
+                        resolved(w->v, w->now, w->chunk->slot_count, at),
+                        resolved(w->v, w->now, w->chunk->slot_count, at + 1))) {
                     wrong = not_one_piece(w, at);
                 }
             }
@@ -1595,7 +1657,7 @@ static const char *kinds_step(Kinds *w) {
     case KEST_OP_FIELD: {
         // `offset`, `size`, `total`: the `size` slots at `offset` of the
         // `total` on top are what is left. One past the end of its value was
-        // refused before this walk and is not followed here. See D1253.
+        // refused before this walk and is not followed here.
         if (u[0] + u[1] > u[2]) {
             return NULL;
         }
@@ -1607,7 +1669,7 @@ static const char *kinds_step(Kinds *w) {
     case KEST_OP_ROTATE: {
         // The top one moved under the rest, so what a case carries is read
         // through its tag first, where the tag still is. A rotation of none
-        // was refused before this walk, and moves nothing here. See D1253.
+        // was refused before this walk, and moves nothing here.
         if (u[0] == 0) {
             return NULL;
         }
@@ -1679,7 +1741,8 @@ static const char *kinds_step(Kinds *w) {
         if ((wrong = fits_top(w, u[0], slots)) != NULL ||
             (wrong = needs_top_of(w, slots + 1, NEEDS_ARRAY, u[0] + 1)) !=
                 NULL ||
-            (wrong = kept_in(w, FROM_TOP(w, slots + 1), slots, slots)) != NULL) {
+            (wrong = kept_in(w, FROM_TOP(w, slots + 1), slots, slots)) !=
+                NULL) {
             return wrong;
         }
         w->depth -= slots + 1;
@@ -1852,12 +1915,11 @@ static const char *kinds_step(Kinds *w) {
         uint32_t of = LAID_OF(FROM_TOP(w, 1));
         uint32_t stepped = STEPPED(FROM_TOP(w, 1));
         if (of == 0 ||
-            !(stepped == 0
-                  ? field_of(module, module->layout_types[of - 1], u[0],
-                             module->layout_types[u[1]])
-                  : run_holds(module->layout_types[of - 1], stepped >> 16,
-                              stepped & 0xFFFFu, u[0],
-                              module->layout_types[u[1]]))) {
+            !(stepped == 0 ? field_of(module, module->layout_types[of - 1],
+                                      u[0], module->layout_types[u[1]])
+                           : run_holds(module->layout_types[of - 1],
+                                       stepped >> 16, stepped & 0xFFFFu, u[0],
+                                       module->layout_types[u[1]]))) {
             snprintf(w->said, w->room,
                      "`%s` at %u reads layout %u at %u bytes into what an "
                      "address is at, which has no such field there",
@@ -1876,6 +1938,31 @@ static const char *kinds_step(Kinds *w) {
         }
         push_laid_at(w, u[1], DEPTH_OF(FROM_TOP(w, 2)));
         return NULL;
+    case KEST_OP_LOAD_ELEM_RUN:
+        if ((wrong = needs_top(w, 1, NEEDS_NUMBER)) != NULL ||
+            (wrong = needs_top(w, 2, NEEDS_NUMBER)) != NULL ||
+            (wrong = needs_top(w, 3, NEEDS_ARRAY)) != NULL ||
+            (wrong = element_run(w, FROM_TOP(w, 3), u[0], u[1], u[2], u[3])) !=
+                NULL) {
+            return wrong;
+        }
+        push_laid_at(w, u[1], DEPTH_OF(FROM_TOP(w, 3)));
+        return NULL;
+    case KEST_OP_STORE_ELEM_RUN: {
+        uint32_t slots = module->layouts[u[1]].slots;
+        if ((wrong = fits_top(w, u[1], slots)) != NULL ||
+            (wrong = needs_top(w, slots + 1, NEEDS_NUMBER)) != NULL ||
+            (wrong = needs_top(w, slots + 2, NEEDS_NUMBER)) != NULL ||
+            (wrong = needs_top(w, slots + 3, NEEDS_ARRAY)) != NULL ||
+            (wrong = element_run(w, FROM_TOP(w, slots + 3), u[0], u[1], u[2],
+                                 u[3])) != NULL ||
+            (wrong = kept_in(w, FROM_TOP(w, slots + 3), slots, slots)) !=
+                NULL) {
+            return wrong;
+        }
+        w->depth -= slots + 3;
+        return NULL;
+    }
     case KEST_OP_STORE_ELEM: {
         uint32_t slots = module->layouts[u[1]].slots;
         if ((wrong = fits_top(w, u[1], slots)) != NULL ||
@@ -1883,7 +1970,8 @@ static const char *kinds_step(Kinds *w) {
             (wrong = needs_top(w, slots + 2, NEEDS_ARRAY)) != NULL ||
             (wrong = element_field(w, FROM_TOP(w, slots + 2), u[0], u[1])) !=
                 NULL ||
-            (wrong = kept_in(w, FROM_TOP(w, slots + 2), slots, slots)) != NULL) {
+            (wrong = kept_in(w, FROM_TOP(w, slots + 2), slots, slots)) !=
+                NULL) {
             return wrong;
         }
         w->depth -= slots + 2;
@@ -1894,7 +1982,7 @@ static const char *kinds_step(Kinds *w) {
             return wrong;
         }
         w->depth--;
-        for (uint32_t k = 0; k < u[1]; k++) {
+        for (uint32_t k = 0; k < u[3]; k++) {
             Kind all = resolved(v, w->now, 0, u[0] + k);
             for (uint32_t row = 1; row < u[2]; row++) {
                 all = joined(v, all,
@@ -1910,26 +1998,28 @@ static const char *kinds_step(Kinds *w) {
     case KEST_OP_STORE_SLOTS: {
         // A row a run chooses is any of them, so each is what it held or what
         // is written, whichever it turns out to be.
-        for (uint32_t k = 0; k < u[1]; k++) {
-            if ((wrong = needs_top(w, u[1] - k, NEEDS_ANYTHING)) != NULL) {
+        for (uint32_t k = 0; k < u[3]; k++) {
+            if ((wrong = needs_top(w, u[3] - k, NEEDS_ANYTHING)) != NULL) {
                 return wrong;
             }
         }
-        if ((wrong = needs_top(w, u[1] + 1, NEEDS_NUMBER)) != NULL) {
+        if ((wrong = needs_top(w, u[3] + 1, NEEDS_NUMBER)) != NULL) {
             return wrong;
         }
         for (uint32_t row = 0; row < u[2]; row++) {
-            for (uint32_t k = 0; k < u[1]; k++) {
+            for (uint32_t k = 0; k < u[3]; k++) {
                 uint32_t s = u[0] + row * u[1] + k;
-                SLOT(w, s) = joined(
-                    v, resolved(v, w->now, 0, s),
-                    resolved(v, w->now, chunk->slot_count,
-                             chunk->slot_count + w->depth - (u[1] - k)));
+                SLOT(w, s) =
+                    joined(v, resolved(v, w->now, 0, s),
+                           resolved(v, w->now, chunk->slot_count,
+                                    chunk->slot_count + w->depth - (u[3] - k)));
             }
         }
-        w->depth -= u[1] + 1;
+        w->depth -= u[3] + 1;
         return NULL;
     }
+    case KEST_OP_IN_RUN:
+        return needs_top(w, 1, NEEDS_NUMBER);
 
     case KEST_OP_LEN:
         return simply(w, "h", "n");
@@ -2001,7 +2091,7 @@ static const char *kinds_step(Kinds *w) {
         push_made(w, LENGTH_KIND);
         return NULL;
     // The same, with a piece a number in one slot where its bit is set; the
-    // top of the stack is the last piece. See D1277.
+    // top of the stack is the last piece.
     case KEST_OP_CONCAT_I: {
         if (u[0] > KEST_NUMBERED_MOST || (u[1] >> u[0]) != 0) {
             snprintf(w->said, w->room,
@@ -2694,8 +2784,8 @@ static bool weighs_a_slot(const KestChunk *chunk, const uint8_t *lands,
 
 // Whether a way arriving at `place` has as many blocks of working memory open
 // as every way before it did.
-static const char *same_blocks(uint8_t *opened, uint32_t place,
-                               uint32_t region, Kinds *w) {
+static const char *same_blocks(uint8_t *opened, uint32_t place, uint32_t region,
+                               Kinds *w) {
     if (opened[place] == 0xFF) {
         opened[place] = (uint8_t)region;
         return NULL;
@@ -2714,15 +2804,14 @@ static const char *same_blocks(uint8_t *opened, uint32_t place,
 // the first with what the declaration says the arguments are and nothing in
 // the rest, and folded where two ways meet. Every instruction's reading is
 // held to what it reads; `depth` is where the stack stands at each, which the
-// walk before this one proved. See D1242.
+// walk before this one proved.
 // The places still to walk, nearest the start first. A walk that takes the
 // newest place first reaches the head of a loop before everything that flows
 // into it has, and walks the loop again for each; nearest first walks what
 // comes before a place before the place, so a body is walked about once.
 // Tetromino's 1,189 instructions took 2,106 steps the other way and 1,607
 // this way. The order is what it costs and not what it proves: the walk ends
-// where everything has stopped changing, whichever way it got there. See
-// D1276.
+// where everything has stopped changing, whichever way it got there.
 static void place_push(uint32_t *work, uint32_t *waiting, uint32_t place) {
     uint32_t at = (*waiting)++;
     while (at > 0 && work[(at - 1) / 2] > place) {
@@ -2756,7 +2845,7 @@ static uint32_t place_pop(uint32_t *work, uint32_t *waiting) {
 
 // What a host asked about one slot and the one after it at one place, joined
 // over every time the walk stood there, so what it ends with is what the slot
-// holds on every way into the place. See D1291.
+// holds on every way into the place.
 typedef struct {
     uint32_t at;
     uint32_t slot;
@@ -2779,10 +2868,9 @@ static void tell_asked(Verifying *v, Asked *asked, const Kind *now,
 }
 
 static const char *holds_on_every_path(Verifying *v, const KestChunk *chunk,
-                                       const uint16_t *depth, Kind *laid,
-                                       uint32_t laid_room,
-                                       KestArena *scratch, char *said,
-                                       size_t room, Asked *asked) {
+                                       const uint32_t *depth, Kind *laid,
+                                       uint32_t laid_room, KestArena *scratch,
+                                       char *said, size_t room, Asked *asked) {
     const KestModule *module = v->module;
     uint32_t wide = (uint32_t)chunk->slot_count + chunk->stack_needed + 1;
     uint32_t count = chunk->code_count;
@@ -2834,12 +2922,13 @@ static const char *holds_on_every_path(Verifying *v, const KestChunk *chunk,
     place_push(work, &waiting, 0);
     queued[0] = 1;
     const char *wrong = NULL;
-    Kinds w = {module, v, chunk, now, 0, laid, laid_room, spare, 0, 0, NULL,
-               said, room};
+    Kinds w = {module, v, chunk, now,  0,    laid, laid_room,
+               spare,  0, 0,     NULL, said, room};
     while (waiting > 0 && wrong == NULL && !starved) {
         uint32_t at = place_pop(work, &waiting);
         queued[at] = 0;
-        memcpy(now, kept[at], sizeof(Kind) * ((size_t)chunk->slot_count + depth[at]));
+        memcpy(now, kept[at],
+               sizeof(Kind) * ((size_t)chunk->slot_count + depth[at]));
         w.region = opened[at];
         // Out of work is a build that stops, which it has already been told:
         // what is left of this body is not walked.
@@ -2894,7 +2983,8 @@ static const char *holds_on_every_path(Verifying *v, const KestChunk *chunk,
                               &leaves_on_equal) &&
                 weighed < chunk->slot_count) {
                 Kind tag = resolved(v, now, 0, weighed);
-                if (HOLDS_OF(tag) == HOLDS_TAG && against >= 0 && against < 24) {
+                if (HOLDS_OF(tag) == HOLDS_TAG && against >= 0 &&
+                    against < 24) {
                     tag_slot = weighed;
                     equal = BELOW_DEPTH(tag) & (1u << against);
                     other = BELOW_DEPTH(tag) & ~(1u << against);
@@ -2902,19 +2992,21 @@ static const char *holds_on_every_path(Verifying *v, const KestChunk *chunk,
             }
             Kind weighed_tag = HOLDS_JUNK;
             if (tag_slot != UINT32_MAX) {
-                weighed_tag = resolved(v, now, 0, tag_slot) &
-                              ~((Kind)ALL_CASES << 32);
-                now[tag_slot] =
-                    weighed_tag | ((Kind)(leaves_on_equal ? equal : other) << 32);
+                weighed_tag =
+                    resolved(v, now, 0, tag_slot) & ~((Kind)ALL_CASES << 32);
+                now[tag_slot] = weighed_tag |
+                                ((Kind)(leaves_on_equal ? equal : other) << 32);
             }
             for (uint32_t k = 0; k < (size - 1) / 2; k++) {
                 uint32_t value = kest_chunk_u16(chunk, at + 1 + 2 * k);
                 KestOperand is = operand_of(op, k);
-                uint32_t place = is == KEST_OPERAND_FORWARD    ? at + size + value
-                                 : is == KEST_OPERAND_BACKWARD ? at + size - value
-                                                               : UINT32_MAX;
+                uint32_t place = is == KEST_OPERAND_FORWARD ? at + size + value
+                                 : is == KEST_OPERAND_BACKWARD
+                                     ? at + size - value
+                                     : UINT32_MAX;
                 if (place != UINT32_MAX &&
-                    (wrong = same_blocks(opened, place, w.region, &w)) != NULL) {
+                    (wrong = same_blocks(opened, place, w.region, &w)) !=
+                        NULL) {
                     break;
                 }
                 if (place != UINT32_MAX &&
@@ -2930,8 +3022,8 @@ static const char *holds_on_every_path(Verifying *v, const KestChunk *chunk,
                 break;
             }
             if (tag_slot != UINT32_MAX) {
-                now[tag_slot] =
-                    weighed_tag | ((Kind)(leaves_on_equal ? other : equal) << 32);
+                now[tag_slot] = weighed_tag |
+                                ((Kind)(leaves_on_equal ? other : equal) << 32);
             }
             uint32_t next = at + size;
             if (lands[next]) {
@@ -2966,8 +3058,12 @@ bool kest_module_prove(const KestModule *module, KestArena *arena,
     if (module->count == 0) {
         return true;
     }
+    // Said rather than only answered: the build reads what was reported, and a
+    // proof that never started reported nothing, so a module nobody proved
+    // was handed on as one that had been.
     uint8_t *state = kest_arena_alloc(arena, module->count, 1);
     if (state == NULL) {
+        kest_diags_starve(diags);
         return false;
     }
 
@@ -2978,7 +3074,7 @@ bool kest_module_prove(const KestModule *module, KestArena *arena,
     // what the host gave the build, and what it held at its widest is part of
     // what the build cost: `examples/embed.c` builds a program inside what it
     // cost a moment before, and was refused 4,100 bytes short when proving
-    // took from the build's own. See D1237 and D1247.
+    // took from the build's own.
     uint32_t largest = 1;
     for (uint32_t i = 0; i < module->count; i++) {
         if (module->functions[i]->code_count > largest) {
@@ -2987,11 +3083,11 @@ bool kest_module_prove(const KestModule *module, KestArena *arena,
     }
     KestArena *scratch = kest_arena_new_under(arena);
     uint8_t *starts = NULL;
-    uint16_t *depth = NULL;
+    uint32_t *depth = NULL;
     uint32_t *work = NULL;
     if (scratch != NULL) {
         starts = kest_arena_alloc(scratch, ((size_t)largest + 8) / 8, 1);
-        depth = KEST_ARENA_ARRAY(scratch, uint16_t, largest);
+        depth = KEST_ARENA_ARRAY(scratch, uint32_t, largest);
         work = KEST_ARENA_ARRAY(scratch, uint32_t, largest);
         if (depth == NULL || work == NULL) {
             starts = NULL;
@@ -3003,7 +3099,8 @@ bool kest_module_prove(const KestModule *module, KestArena *arena,
             widest = module->layouts[i].slots;
         }
     }
-    Kind *laid = scratch == NULL ? NULL : KEST_ARENA_ARRAY(scratch, Kind, widest);
+    Kind *laid =
+        scratch == NULL ? NULL : KEST_ARENA_ARRAY(scratch, Kind, widest);
     Verifying verifying = {module, NULL, 0, 0, diags};
     if (scratch != NULL) {
         verifying.enums = KEST_ARENA_ARRAY(scratch, const KestType *, 256);
@@ -3016,7 +3113,7 @@ bool kest_module_prove(const KestModule *module, KestArena *arena,
     // instruction says it takes lands exactly on the end. A width that is
     // wrong for one instruction puts everything after it out of step, and a
     // walk that reads the middle of an instruction as an instruction is how
-    // half the calls in a program went unseen once (D057).
+    // half the calls in a program went unseen once.
     uint32_t known = (uint32_t)KEST_OP_STOP + 1;
     for (uint32_t i = 0; i < module->count; i++) {
         const KestChunk *chunk = module->functions[i];
@@ -3066,13 +3163,12 @@ bool kest_module_prove(const KestModule *module, KestArena *arena,
             held = false;
         }
         // Every number an instruction carries names something that is there,
-        // and every jump lands on an instruction. See D1237.
+        // and every jump lands on an instruction.
         if (wrong == NULL) {
             char said[200];
             const char *code = NULL;
             if (starts == NULL) {
-                snprintf(said, sizeof said,
-                         WANTED_ROOM);
+                snprintf(said, sizeof said, WANTED_ROOM);
                 code = "K0408";
             }
             if (code == NULL) {
@@ -3086,12 +3182,11 @@ bool kest_module_prove(const KestModule *module, KestArena *arena,
             if (code == NULL) {
                 code = laid == NULL
                            ? "K0411"
-                           : holds_on_every_path(&verifying, chunk, depth,
-                                                 laid, widest, scratch, said,
+                           : holds_on_every_path(&verifying, chunk, depth, laid,
+                                                 widest, scratch, said,
                                                  sizeof said, NULL);
                 if (code != NULL && laid == NULL) {
-                    snprintf(said, sizeof said,
-                             WANTED_ROOM);
+                    snprintf(said, sizeof said, WANTED_ROOM);
                 }
             }
             // A walk that ran out of room found nothing wrong: it is said
@@ -3136,7 +3231,6 @@ bool kest_module_prove(const KestModule *module, KestArena *arena,
     // of it: what the promises would say about it is about code nobody will
     // run. An instruction this machine has not got was once read past the
     // end of the table of widths here; the table answers one for it now.
-    // See D1253 and D1286.
     if (!held) {
         kest_arena_free(scratch);
         return false;
@@ -3164,26 +3258,23 @@ bool kest_module_prove(const KestModule *module, KestArena *arena,
             const char *written = module->functions[i]->wrote;
 
             kest_diags_in(diags, guilty->source);
-            kest_diags_add(diags, KEST_SEVERITY_ERROR, "K0405", span,
-                           about == 2
-                               ? "this reaches outside the simulation "
-                                 "profile, and `%s` promises `deterministic`"
-                           : about == 1
-                               ? "this calls the host, and `%s` promises "
-                                 "`no.host`"
-                               : "this reaches the heap, and `%s` promises "
-                                 "`no.alloc`",
-                           written);
-            kest_diags_fault(diags,
-                             "the promise was allowed and the code says "
-                             "otherwise");
+            kest_diags_add(
+                diags, KEST_SEVERITY_ERROR, "K0405", span,
+                about == 2   ? "this reaches outside the simulation "
+                               "profile, and `%s` promises `deterministic`"
+                : about == 1 ? "this calls the host, and `%s` promises "
+                               "`no.host`"
+                             : "this reaches the heap, and `%s` promises "
+                               "`no.alloc`",
+                written);
+            kest_diags_fault(diags, "the promise was allowed and the code says "
+                                    "otherwise");
             held = false;
         }
     }
     kest_arena_free(scratch);
     return held;
 }
-
 
 KestProved kest_module_proved(const KestModule *module, uint32_t which,
                               uint32_t at, uint32_t slot, KestArena *under) {
@@ -3222,7 +3313,7 @@ KestProved kest_module_proved(const KestModule *module, uint32_t which,
     }
     uint32_t count = chunk->code_count;
     uint8_t *starts = kest_arena_alloc(scratch, ((size_t)count + 8) / 8, 1);
-    uint16_t *depth = KEST_ARENA_ARRAY(scratch, uint16_t, count);
+    uint32_t *depth = KEST_ARENA_ARRAY(scratch, uint32_t, count);
     uint32_t *work = KEST_ARENA_ARRAY(scratch, uint32_t, count);
     Kind *laid = KEST_ARENA_ARRAY(scratch, Kind, widest);
     const KestType **enums = KEST_ARENA_ARRAY(scratch, const KestType *, 256);
@@ -3248,9 +3339,9 @@ KestProved kest_module_proved(const KestModule *module, uint32_t which,
                      (LAID_OF(asked.kinds[0]) & PAIRED) != 0 &&
                      (LAID_OF(asked.kinds[1]) & PAIRED) != 0;
         bool nothing = one == HOLDS_ZERO && two == HOLDS_ZERO;
-        proved = one == HOLDS_JUNK        ? KEST_PROVED_UNWRITTEN
-                 : piece || nothing       ? KEST_PROVED_TEXT
-                                          : KEST_PROVED_WRITTEN;
+        proved = one == HOLDS_JUNK  ? KEST_PROVED_UNWRITTEN
+                 : piece || nothing ? KEST_PROVED_TEXT
+                                    : KEST_PROVED_WRITTEN;
     }
     kest_arena_free(scratch);
     return proved;
