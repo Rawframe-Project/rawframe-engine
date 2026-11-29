@@ -366,6 +366,49 @@ extern "C"
     MUNI_NODISCARD MUNI_API muniResult muniSegmentIterator_NextLineBreak(
         muniSegmentIterator* iterator, size_t* offsetOut, bool* mandatoryOut);
 
+    /// Finds the boundaries around a byte offset: the last at or before
+    /// it and the first after it, as the iterator would report them, but
+    /// without reading the text from its start. The call backs up from the
+    /// offset to a boundary every rule of the iterator's kind and settings
+    /// makes whatever text came before, and reads forward from there to
+    /// the boundary after the offset, so its cost grows with that stretch
+    /// of text alone: in ordinary text a few code points for grapheme
+    /// clusters, words and lines, and back to the last sentence ending or
+    /// paragraph separator for sentences. Text with no such boundary (one base and many marks,
+    /// a long run of regional indicators, or of SA text with a word
+    /// segmenter set) is read back to its start, at most twice over.
+    ///
+    /// The iterator must hold its whole text: one given to its init call
+    /// with no more to follow. The call reads the text and settings it
+    /// holds and leaves it as it was, wherever its own iteration stands.
+    /// With a word segmenter set, the segmenter may be asked about part of
+    /// a run, as when a piece boundary falls inside one, and the
+    /// boundaries found are those of the whole text.
+    ///
+    /// @param iterator   The iterator.
+    /// @param offset     A byte offset into the text, at most its length.
+    ///                   Inside a code point, it stands for that code
+    ///                   point's start.
+    /// @param beforeOut  Receives the last boundary at or before offset, or
+    ///                   0, the start of the text, when there is none.
+    ///                   Left as it was unless the call returns
+    ///                   `muni_success`.
+    /// @param afterOut   Receives the first boundary after offset, or the
+    ///                   text's length when offset is its length. Left as
+    ///                   it was unless the call returns `muni_success`.
+    /// @return `muni_success`; `muni_errorState` for an iterator that does
+    ///         not hold its whole text; `muni_errorBusy` when called from
+    ///         inside the iterator's word segmenter; `muni_errorInvalid`
+    ///         for a NULL argument, an iterator no init call set up or an
+    ///         offset past the end of the text. `muni_errorInvalid` is
+    ///         reported before `muni_errorBusy`, and that before
+    ///         `muni_errorState`.
+    /// @par Thread safety
+    /// Safe from any thread; an iterator is used by one thread at a time,
+    /// and calls the segmenter on that thread.
+    MUNI_NODISCARD MUNI_API muniResult muniSegmentIterator_FindBreaksAround(
+        const muniSegmentIterator* iterator, size_t offset, size_t* beforeOut, size_t* afterOut);
+
     // What a word segment holds: the highest kind among its code points.
     // ICU's word rule statuses give a segment of letters or digits alone
     // the same kind; on a mixed one ICU reports the rule it matched last,
@@ -422,6 +465,19 @@ extern "C"
         // ill-formed UTF-8 subpart, two past U+FFFF. In UTF-8 text its
         // boundaries are the code point boundaries.
         muni_unitUtf16 = 2,
+        // A column of a fixed-cell font, as a console or terminal sets
+        // text: a grapheme cluster takes 0, 1 or 2. Two for a wide or
+        // fullwidth character (East_Asian_Width W or F), an emoji in
+        // emoji presentation (Emoji_Presentation, or U+FE0F after an
+        // emoji) and a flag; none for a control, a line or paragraph
+        // separator, a default ignorable or a mark with no base; one for
+        // the rest, East Asian Ambiguous characters included. Its
+        // boundaries are the grapheme cluster boundaries.
+        muni_unitColumn = 3,
+        // A column as muni_unitColumn counts it, but with East Asian
+        // Ambiguous characters two columns wide, as in legacy East Asian
+        // text and in terminals set to treat them as wide.
+        muni_unitColumnWide = 4,
     };
 
     /// Finds the longest prefix of UTF-8 text that ends at a boundary of
@@ -431,14 +487,17 @@ extern "C"
     /// SIZE_MAX), a count of units as a byte offset (maxBytes SIZE_MAX,
     /// maxUnits the count), text cut to fit a buffer without splitting a
     /// character (maxBytes the buffer's size, maxUnits SIZE_MAX), and the
-    /// units of a whole text. With muni_unitGraphemeCluster it reads at
-    /// most one cluster past the prefix.
+    /// units of a whole text. With the column units it also gives the
+    /// columns a text takes and cuts it to a number of columns. With the
+    /// units of clusters and columns it reads at most one cluster past the
+    /// prefix.
     ///
     /// @param text       The text. May be NULL when length is 0. Each
     ///                   maximal ill-formed subpart counts as one U+FFFD.
     /// @param length     The text's length in bytes.
-    /// @param unit       muni_unitCodePoint, muni_unitGraphemeCluster or
-    ///                   muni_unitUtf16.
+    /// @param unit       muni_unitCodePoint, muni_unitGraphemeCluster,
+    ///                   muni_unitUtf16, muni_unitColumn or
+    ///                   muni_unitColumnWide.
     /// @param maxBytes   The most bytes the prefix may have; the whole text
     ///                   when it is length or more. When it falls inside a
     ///                   code point or a cluster, the prefix ends at the
@@ -446,7 +505,9 @@ extern "C"
     /// @param maxUnits   The most units the prefix may have. When it falls
     ///                   inside a code point, between the two UTF-16 units of
     ///                   one past U+FFFF, the prefix ends before that code
-    ///                   point, so it has one unit fewer.
+    ///                   point, so it has one unit fewer; the same for a
+    ///                   cluster of two columns. Clusters of no column right
+    ///                   after a prefix that has all maxUnits belong to it.
     /// @param bytesOut   Receives the prefix's length in bytes, 0 when the
     ///                   first unit does not fit. May be NULL.
     /// @param unitsOut   Receives the prefix's length in units. May be

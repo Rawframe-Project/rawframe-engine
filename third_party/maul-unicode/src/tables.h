@@ -13,14 +13,33 @@
 
 uint8_t muniLookupGeneralCategory(uint32_t codePoint);
 extern const uint64_t muniGeneralCategoryHash;
-uint8_t muniLookupGraphemeClusterBreak(uint32_t codePoint);
-extern const uint64_t muniGraphemeClusterBreakHash;
+// Grapheme_Cluster_Break, Indic_Conjunct_Break and Extended_Pictographic
+// in one table, as the muni_graphemeProperty bits below, so that the
+// grapheme rules read a code point with one lookup.
+enum
+{
+    muni_graphemePropertyBreak = 0x0F,        // Grapheme_Cluster_Break
+    muni_graphemePropertyConjunct = 0x30,     // Indic_Conjunct_Break, shifted by 4
+    muni_graphemePropertyPictographic = 0x40, // Extended_Pictographic
+};
+uint8_t muniLookupGraphemeProperties(uint32_t codePoint);
+extern const uint64_t muniGraphemePropertiesHash;
+
+static inline uint8_t muniLookupGraphemeClusterBreak(uint32_t codePoint)
+{
+    return (uint8_t)(muniLookupGraphemeProperties(codePoint) & muni_graphemePropertyBreak);
+}
+
+static inline uint8_t muniLookupIndicConjunctBreak(uint32_t codePoint)
+{
+    return (uint8_t)((muniLookupGraphemeProperties(codePoint) & muni_graphemePropertyConjunct) >>
+                     4);
+}
+
 uint8_t muniLookupWordBreak(uint32_t codePoint);
 extern const uint64_t muniWordBreakHash;
 uint8_t muniLookupSentenceBreak(uint32_t codePoint);
 extern const uint64_t muniSentenceBreakHash;
-uint8_t muniLookupIndicConjunctBreak(uint32_t codePoint);
-extern const uint64_t muniIndicConjunctBreakHash;
 // The emoji properties of UTS #51 as the muni_emoji bits below.
 uint8_t muniLookupEmoji(uint32_t codePoint);
 extern const uint64_t muniEmojiHash;
@@ -53,6 +72,21 @@ uint8_t muniLookupBidiClass(uint32_t codePoint);
 extern const uint64_t muniBidiClassHash;
 uint8_t muniLookupCombiningClass(uint32_t codePoint);
 extern const uint64_t muniCombiningClassHash;
+// The four quick-check properties (UAX #15 section 9) as the
+// muni_quickCheck bits below, and whether the Canonical_Combining_Class
+// is nonzero; in the normalization component.
+enum
+{
+    muni_quickCheckNfcNo = 0x01,
+    muni_quickCheckNfcMaybe = 0x02,
+    muni_quickCheckNfkcNo = 0x04,
+    muni_quickCheckNfkcMaybe = 0x08,
+    muni_quickCheckNfdNo = 0x10,
+    muni_quickCheckNfkdNo = 0x20,
+    muni_quickCheckMarked = 0x40,
+};
+uint8_t muniLookupQuickCheck(uint32_t codePoint);
+extern const uint64_t muniQuickCheckHash;
 // The Script table stores an index into muniScriptTags.
 uint8_t muniLookupScript(uint32_t codePoint);
 extern const uint64_t muniScriptHash;
@@ -162,6 +196,26 @@ extern const uint16_t muniConfusableRanks[];
 extern const uint16_t muniConfusables[];
 extern const uint16_t muniConfusablePool[];
 extern const uint16_t muniConfusableBlockCount;
+
+// RGI emoji sequences (UTS #51), as tools/munigen/emoji.c describes:
+// Flags has bit 26 * first + second for each pair of regional indicator
+// letters that is a flag; Unmodifiable lists the Emoji_Modifier_Base
+// code points that take no modifier; Tags holds the tag letters of each
+// tag sequence on U+1F3F4. ZwjBases are the bases of ZWJ elements,
+// sorted; the skeletons whose first base is ZwjBases[b] sit in
+// ZwjSkeletons from ZwjStarts[b] to ZwjStarts[b + 1], each a header (the
+// element count in the low four bits, 16 when it comes without
+// modifiers, 32 when its modifiers must all differ), the mask of the
+// elements that take a modifier, and the index of each element's base.
+extern const uint8_t muniEmojiFlags[];
+extern const uint32_t muniEmojiUnmodifiable[];
+extern const uint8_t muniEmojiUnmodifiableCount;
+extern const char muniEmojiTags[][9];
+extern const uint8_t muniEmojiTagCount;
+extern const uint32_t muniEmojiZwjBases[];
+extern const uint16_t muniEmojiZwjBaseCount;
+extern const uint16_t muniEmojiZwjStarts[];
+extern const uint8_t muniEmojiZwjSkeletons[];
 
 enum
 {

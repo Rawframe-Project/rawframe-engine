@@ -58,6 +58,7 @@ set(MUNI_SOURCES
     src/bidi_line.c
     src/complex.c
     src/cursor.c
+    src/emoji_sequence.c
     src/encoding.c
     src/generated/bidi_bracket.c
     src/generated/bidi_class.c
@@ -67,10 +68,10 @@ set(MUNI_SOURCES
     src/generated/decimal_zeros.c
     src/generated/east_asian_width.c
     src/generated/emoji.c
+    src/generated/emoji_sequences.c
     src/generated/general_category.c
-    src/generated/grapheme_cluster_break.c
+    src/generated/grapheme_properties.c
     src/generated/identifier.c
-    src/generated/indic_conjunct_break.c
     src/generated/line_break.c
     src/generated/script.c
     src/generated/script_extensions.c
@@ -90,6 +91,7 @@ set(MUNI_SOURCES
     src/script_runs.c
     src/segment.c
     src/sentence.c
+    src/width.c
     src/word.c
     src/word_kind.c)
 set(MUNI_NORMALIZATION_SOURCES
@@ -98,7 +100,8 @@ set(MUNI_NORMALIZATION_SOURCES
     src/generated/compatibility_blocks.c
     src/generated/compatibility_data.c
     src/generated/decomposition_blocks.c
-    src/generated/decomposition_data.c)
+    src/generated/decomposition_data.c
+    src/generated/quick_check.c)
 set(MUNI_CASE_SOURCES
     src/case.c
     src/case_map.c
@@ -263,7 +266,8 @@ endif()
 # The generator writes src/generated/ from tools/ucd/:
 #   munigen tools/ucd src/generated
 if(MAUL_UNICODE_BUILD_TOOLS)
-    add_executable(munigen tools/munigen/case.c tools/munigen/main.c tools/munigen/normalization.c
+    add_executable(munigen tools/munigen/case.c tools/munigen/emoji.c tools/munigen/main.c
+                           tools/munigen/normalization.c
                            tools/munigen/properties.c tools/munigen/security.c
                            tools/munigen/table.c tools/munigen/ucd.c)
     maul_apply_flags(munigen)

@@ -47,9 +47,10 @@ MUNI_NODISCARD static bool JoinsHangul(uint8_t before, uint8_t after)
     return (before == muni_gcbLvt || before == muni_gcbT) && after == muni_gcbT;
 }
 
-bool muniGraphemeIsBoundary(const muniGraphemeRules* state, uint8_t after, uint32_t codePoint)
+bool muniGraphemeIsBoundary(const muniGraphemeRules* state, uint8_t properties)
 {
     uint8_t before = state->previous;
+    uint8_t after = properties & muni_graphemePropertyBreak;
     if (before == muni_gcbCr && after == muni_gcbLf)
     {
         return false; // GB3
@@ -67,12 +68,12 @@ bool muniGraphemeIsBoundary(const muniGraphemeRules* state, uint8_t after, uint3
     {
         return false; // GB9, GB9a, GB9b
     }
-    if (state->linker && muniLookupIndicConjunctBreak(codePoint) == muni_incbConsonant)
+    if (state->linker && (properties & muni_graphemePropertyConjunct) >> 4 == muni_incbConsonant)
     {
         return false; // GB9c
     }
     if (state->emoji == EmojiJoined && before == muni_gcbZwj &&
-        (muniLookupEmoji(codePoint) & muni_emojiExtendedPictographic) != 0)
+        (properties & muni_graphemePropertyPictographic) != 0)
     {
         return false; // GB11
     }
@@ -84,18 +85,20 @@ bool muniGraphemeIsBoundary(const muniGraphemeRules* state, uint8_t after, uint3
     return true; // GB999
 }
 
-void muniGraphemeAdvance(muniGraphemeRules* state, uint8_t value, uint32_t codePoint)
+void muniGraphemeAdvance(muniGraphemeRules* state, uint8_t properties)
 {
-    if (codePoint < 0x80)
+    if (properties == 0)
     {
-        // ASCII has no InCB value and nothing Extended_Pictographic.
+        // Other, no Indic_Conjunct_Break and nothing Extended_Pictographic,
+        // as most letters are: every field starts over.
         state->linker = false;
         state->emoji = EmojiNone;
         state->oddRegional = false;
-        state->previous = value;
+        state->previous = muni_gcbOther;
         return;
     }
-    uint8_t conjunct = muniLookupIndicConjunctBreak(codePoint);
+    uint8_t value = properties & muni_graphemePropertyBreak;
+    uint8_t conjunct = (properties & muni_graphemePropertyConjunct) >> 4;
     if (conjunct == muni_incbLinker)
     {
         state->linker = true;
@@ -104,7 +107,7 @@ void muniGraphemeAdvance(muniGraphemeRules* state, uint8_t value, uint32_t codeP
     {
         state->linker = false;
     }
-    if ((muniLookupEmoji(codePoint) & muni_emojiExtendedPictographic) != 0)
+    if ((properties & muni_graphemePropertyPictographic) != 0)
     {
         state->emoji = EmojiPictographic;
     }
@@ -124,25 +127,114 @@ void muniGraphemeAdvance(muniGraphemeRules* state, uint8_t value, uint32_t codeP
     state->previous = value;
 }
 
+// muniGraphemeAdvance sets every field from the code point alone, except
+// that InCB=Extend carries a linker on, Extend and ZWJ carry an emoji
+// sequence on, and a regional indicator flips the count. An open linker
+// would join a consonant (GB9c) that a segmenter started at the code
+// point breaks before, so InCB=Extend, ZWJ among it, ends no window. An
+// open emoji sequence decides only after a ZWJ (GB11), and an open count
+// only between two regional indicators, where that segmenter, counting
+// one, joins; either way it never breaks where the whole text joins, and
+// the boundary check refuses a position it does not break at.
+bool muniGraphemeRestarts(uint32_t codePoint)
+{
+    return codePoint < 0x80 || muniLookupIndicConjunctBreak(codePoint) != muni_incbExtend;
+}
+
+// The value the engine carries is the code point's grapheme properties.
 static void Absorb(muniSegmenter* segmenter, uint8_t value, uint32_t codePoint)
 {
-    muniGraphemeAdvance(&segmenter->rules.grapheme, value, codePoint);
+    (void)codePoint;
+    muniGraphemeAdvance(&segmenter->rules.grapheme, value);
 }
 
+// Before a code point whose grapheme properties are 0 (Other, no
+// Indic_Conjunct_Break and nothing Extended_Pictographic, as most
+// letters are) the rules join only after a prepended character (GB9b):
+// such a code point is no control, no extending character, no spacing
+// mark, no part of a Hangul syllable, no consonant and no regional
+// indicator. Before the rest of ASCII they join only LF after CR (GB3)
+// and anything but a control after a prepended character (GB9b): it is
+// a control only when it is CR, LF or Control.
 static muniDecision Decide(const muniSegmenter* segmenter, uint8_t value, uint32_t codePoint)
 {
-    return muniGraphemeIsBoundary(&segmenter->rules.grapheme, value, codePoint) ? muni_decideBreak
-                                                                                : muni_decideJoin;
+    const muniGraphemeRules* state = &segmenter->rules.grapheme;
+    bool boundary;
+    if (value == 0)
+    {
+        boundary = state->previous != muni_gcbPrepend;
+        MUNI_ASSERT(boundary == muniGraphemeIsBoundary(state, value));
+    }
+    else if (codePoint < 0x80)
+    {
+        boundary = !(state->previous == muni_gcbCr && value == muni_gcbLf) &&
+                   !(state->previous == muni_gcbPrepend && !IsControl(value));
+        MUNI_ASSERT(boundary == muniGraphemeIsBoundary(state, value));
+    }
+    else
+    {
+        boundary = muniGraphemeIsBoundary(state, value);
+    }
+    return boundary ? muni_decideBreak : muni_decideJoin;
 }
 
+// ASCII's grapheme properties without the table: its Grapheme_Cluster_Break
+// is CR, LF, Control for the other C0 controls and DEL, or Other, and it
+// has no Indic_Conjunct_Break and nothing Extended_Pictographic.
 static uint8_t Lookup(const muniSegmenter* segmenter, uint32_t codePoint)
 {
     (void)segmenter;
-    return muniLookupGraphemeClusterBreak(codePoint);
+    if (codePoint < 0x80)
+    {
+        uint8_t value = codePoint == '\r'                       ? muni_gcbCr
+                        : codePoint == '\n'                     ? muni_gcbLf
+                        : codePoint < 0x20 || codePoint == 0x7F ? muni_gcbControl
+                                                                : muni_gcbOther;
+        MUNI_ASSERT(value == muniLookupGraphemeProperties(codePoint));
+        return value;
+    }
+    return muniLookupGraphemeProperties(codePoint);
+}
+
+// The engine with the grapheme rules, in both entries below. The engine
+// is called here once, so it stays inlined with the rules (segmenter.h).
+static MUNI_ALWAYS_INLINE muniResult Step(muniSegmenter* segmenter, size_t* offsetOut)
+{
+    // Decide never holds, so Decide stands in for the resolve rule too.
+    return muniSegmenterNext(segmenter, offsetOut, Lookup, Decide, Decide, Absorb, nullptr);
 }
 
 muniResult muniNextGraphemeSegment(muniSegmenter* segmenter, size_t* offsetOut)
 {
-    // Decide never holds, so Decide stands in for the resolve rule too.
-    return muniSegmenterNext(segmenter, offsetOut, Lookup, Decide, Decide, Absorb, nullptr);
+    return Step(segmenter, offsetOut);
+}
+
+muniResult muniFillGraphemeSegments(muniSegmenter* segmenter, size_t* offsets, size_t capacity,
+                                    size_t* countOut)
+{
+    size_t count = 0;
+    muniResult status = muni_success;
+    while (count < capacity)
+    {
+        size_t offset;
+        status = Step(segmenter, &offset);
+        if (status != muni_success)
+        {
+            break;
+        }
+        offsets[count] = offset;
+        count += 1;
+    }
+    *countOut = count;
+    return status;
+}
+
+// The rules read only the state muniGraphemeAdvance keeps.
+size_t muniGraphemeWindow(const muniSegmenter* segmenter, uint32_t before, uint32_t last,
+                          uint32_t next)
+{
+    (void)segmenter;
+    (void)before;
+    (void)next;
+    return muniGraphemeRestarts(last) ? 1 : 0;
 }

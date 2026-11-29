@@ -129,17 +129,9 @@ static muniDecision DecideNumbers(const muniWordRules* state, uint8_t value)
     return muni_decideContinue;
 }
 
-static muniDecision Decide(const muniSegmenter* segmenter, uint8_t value, uint32_t codePoint)
+// WB3 to WB999 in order.
+static muniDecision DecideAll(const muniWordRules* state, uint8_t value, uint32_t codePoint)
 {
-    const muniWordRules* state = &segmenter->rules.word;
-    muniComplexAnswer complex = muniComplexBreakAt(segmenter);
-    if (complex != muni_complexNone)
-    {
-        // Inside an SA run the caller's segmenter replaces the rules,
-        // except that WB4 keeps marks with their letters.
-        return complex == muni_complexBreak && !In(value, Ignored) ? muni_decideBreak
-                                                                   : muni_decideJoin;
-    }
     muniDecision decision = DecideAdjacent(state, value, codePoint);
     if (decision == muni_decideContinue)
     {
@@ -159,6 +151,71 @@ static muniDecision Decide(const muniSegmenter* segmenter, uint8_t value, uint32
         return muni_decideJoin; // WB15, WB16
     }
     return muni_decideBreak; // WB999
+}
+
+// What the rules decide between two adjacent code points when no code
+// point that WB4 skips lies between them, so that the actual previous
+// code point is the previous one: for each class of the previous code
+// point, the classes after it that join, that start a hold, and that the
+// rules decide only with more than the two (WB3c reads Extended_
+// Pictographic, WB7, WB7c and WB11 the code point before, and WB15 and
+// WB16 the count of regional indicators). The rest break. Rows not
+// named join only Extend, Format and ZWJ (WB4).
+typedef struct WordPair
+{
+    uint32_t join;
+    uint32_t hold;
+    uint32_t more;
+} WordPair;
+
+static const WordPair s_pairs[muni_wbWSegSpace + 1] = {
+    [muni_wbOther] = {Ignored, 0, 0},
+    [muni_wbCr] = {BIT(muni_wbLf), 0, 0},
+    [muni_wbLf] = {0, 0, 0},
+    [muni_wbNewline] = {0, 0, 0},
+    [muni_wbExtend] = {Ignored, 0, 0},
+    [muni_wbZwj] = {0, 0, ~0u},
+    [muni_wbRegionalIndicator] = {Ignored, 0, BIT(muni_wbRegionalIndicator)},
+    [muni_wbFormat] = {Ignored, 0, 0},
+    [muni_wbKatakana] = {Ignored | Katakana | ExtendNumLet, 0, 0},
+    [muni_wbHebrewLetter] = {Ignored | AHLetter | Numeric | ExtendNumLet | BIT(muni_wbSingleQuote),
+                             (MidLetterQ & ~BIT(muni_wbSingleQuote)) | BIT(muni_wbDoubleQuote), 0},
+    [muni_wbALetter] = {Ignored | AHLetter | Numeric | ExtendNumLet, MidLetterQ, 0},
+    [muni_wbSingleQuote] = {Ignored, 0, AHLetter | Numeric},
+    [muni_wbDoubleQuote] = {Ignored, 0, Hebrew},
+    [muni_wbMidNumLet] = {Ignored, 0, AHLetter | Numeric},
+    [muni_wbMidLetter] = {Ignored, 0, AHLetter},
+    [muni_wbMidNum] = {Ignored, 0, Numeric},
+    [muni_wbNumeric] = {Ignored | AHLetter | Numeric | ExtendNumLet, MidNumQ, 0},
+    [muni_wbExtendNumLet] = {Ignored | AHLetter | Numeric | Katakana | ExtendNumLet, 0, 0},
+    [muni_wbWSegSpace] = {Ignored | BIT(muni_wbWSegSpace), 0, 0},
+};
+
+static muniDecision Decide(const muniSegmenter* segmenter, uint8_t value, uint32_t codePoint)
+{
+    const muniWordRules* state = &segmenter->rules.word;
+    muniComplexAnswer complex = muniComplexBreakAt(segmenter);
+    if (complex != muni_complexNone)
+    {
+        // Inside an SA run the caller's segmenter replaces the rules,
+        // except that WB4 keeps marks with their letters.
+        return complex == muni_complexBreak && !In(value, Ignored) ? muni_decideBreak
+                                                                   : muni_decideJoin;
+    }
+    if (state->actual == state->previous)
+    {
+        // Load keeps previous within the classes.
+        const WordPair* pair = &s_pairs[state->previous];
+        if (!In(value, pair->more))
+        {
+            muniDecision decision = In(value, pair->join)   ? muni_decideJoin
+                                    : In(value, pair->hold) ? muni_decideHold
+                                                            : muni_decideBreak;
+            MUNI_ASSERT(decision == DecideAll(state, value, codePoint));
+            return decision;
+        }
+    }
+    return DecideAll(state, value, codePoint);
 }
 
 // While a hold is open, previous is the middle code point and before is
@@ -244,4 +301,23 @@ static uint8_t Lookup(const muniSegmenter* segmenter, uint32_t codePoint)
 muniResult muniNextWordSegment(muniSegmenter* segmenter, size_t* offsetOut)
 {
     return muniSegmenterNext(segmenter, offsetOut, Lookup, Decide, Resolve, Absorb, Boundary);
+}
+
+// When neither code point is skipped by WB4, they are the actual,
+// previous and before code points, and the count of regional indicators
+// is even unless last is one. A hold can be open only at last (WB6, WB7b,
+// WB12), and whether it is depends on before and last alone: the rules
+// that read what precedes before (WB7, WB7c, WB11) never hold, and decide
+// about a class no holding rule takes. The kind of the segment so far
+// stays open, but no decision reads it.
+size_t muniWordWindow(const muniSegmenter* segmenter, uint32_t before, uint32_t last, uint32_t next)
+{
+    uint8_t first = Lookup(segmenter, before);
+    uint8_t second = Lookup(segmenter, last);
+    if (In(first, Ignored) || In(second, Ignored) || second == muni_wbRegionalIndicator ||
+        muniComplexInside(segmenter, last, next))
+    {
+        return 0;
+    }
+    return 2;
 }

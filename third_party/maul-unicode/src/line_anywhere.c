@@ -52,9 +52,9 @@ static muniDecision Decide(const muniSegmenter* segmenter, uint8_t value, uint32
     {
         return muni_decideJoin; // LB6
     }
-    uint8_t cluster = muniLookupGraphemeClusterBreak(codePoint);
-    return muniGraphemeIsBoundary(&state->grapheme, cluster, codePoint) ? muni_decideBreak
-                                                                        : muni_decideJoin;
+    return muniGraphemeIsBoundary(&state->grapheme, muniLookupGraphemeProperties(codePoint))
+               ? muni_decideBreak
+               : muni_decideJoin;
 }
 
 // Keeps only the class for LB4 to LB6 and the grapheme cluster rules.
@@ -62,11 +62,22 @@ static void Absorb(muniSegmenter* segmenter, uint8_t value, uint32_t codePoint)
 {
     muniLineRules* state = &segmenter->rules.line;
     state->actual = value;
-    muniGraphemeAdvance(&state->grapheme, muniLookupGraphemeClusterBreak(codePoint), codePoint);
+    muniGraphemeAdvance(&state->grapheme, muniLookupGraphemeProperties(codePoint));
 }
 
 muniResult muniNextLineAnywhereSegment(muniSegmenter* segmenter, size_t* offsetOut)
 {
     // Decide never holds, so Decide stands in for the resolve rule too.
     return muniSegmenterNext(segmenter, offsetOut, Lookup, Decide, Decide, Absorb, nullptr);
+}
+
+// The grapheme rules' state, and the class of the last code point, which
+// the hard breaks read.
+size_t muniLineAnywhereWindow(const muniSegmenter* segmenter, uint32_t before, uint32_t last,
+                              uint32_t next)
+{
+    (void)segmenter;
+    (void)before;
+    (void)next;
+    return muniGraphemeRestarts(last) ? 1 : 0;
 }

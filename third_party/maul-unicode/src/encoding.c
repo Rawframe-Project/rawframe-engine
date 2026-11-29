@@ -13,6 +13,50 @@
 
 #include <string.h>
 
+muniResult muniStepUtf8Slow(const uint8_t* bytes, size_t length, uint32_t* codePointOut,
+                            size_t* sizeOut)
+{
+    uint8_t first = bytes[0];
+    *codePointOut = MUNI_REPLACEMENT_CHARACTER;
+    *sizeOut = 1;
+    if (first < 0x80)
+    {
+        *codePointOut = first;
+        return muni_success;
+    }
+    muniUtf8Lead lead;
+    muniResult status = muniClassifyUtf8Lead(first, &lead);
+    if (status != muni_success)
+    {
+        return status;
+    }
+    uint32_t codePoint = lead.payload;
+    for (size_t i = 1; i <= lead.continuations; i++)
+    {
+        *sizeOut = i;
+        if (i >= length)
+        {
+            return muni_errorUtf8Truncated;
+        }
+        uint8_t byte = bytes[i];
+        uint8_t low = i == 1 ? lead.low : 0x80;
+        uint8_t high = i == 1 ? lead.high : 0xBF;
+        if (byte < low || byte > high)
+        {
+            bool continuation = byte >= 0x80 && byte <= 0xBF;
+            if (i == 1 && continuation)
+            {
+                return byte < low ? lead.belowLow : lead.aboveHigh;
+            }
+            return muni_errorUtf8Continuation;
+        }
+        codePoint = (codePoint << 6) | (byte & 0x3Fu);
+    }
+    *codePointOut = codePoint;
+    *sizeOut = lead.continuations + 1;
+    return muni_success;
+}
+
 MUNI_NODISCARD static bool IsHighSurrogate(uint32_t unit)
 {
     return unit >= 0xD800 && unit <= 0xDBFF;
@@ -461,4 +505,83 @@ muniTextResult muniConvertUtf32ToUtf8(const uint32_t* codePoints, size_t length,
         needed += encodedSize;
     }
     return Finish(needed, capacity, stopped, neededOut);
+}
+
+// The length the text from start has once each maximal ill-formed subpart
+// is U+FFFD, three bytes, or SIZE_MAX when that does not fit in size_t. A
+// subpart is one to three bytes, so the text only grows.
+static size_t RepairedLength(const uint8_t* text, size_t length, size_t start)
+{
+    size_t repaired = length;
+    size_t offset = start;
+    while (offset < length)
+    {
+        uint32_t codePoint;
+        size_t size;
+        if (muniStepUtf8(text + offset, length - offset, &codePoint, &size) != muni_success)
+        {
+            MUNI_ASSERT(size <= 3);
+            size_t growth = 3 - size;
+            if (repaired > SIZE_MAX - growth)
+            {
+                return SIZE_MAX;
+            }
+            repaired += growth;
+        }
+        offset += size;
+    }
+    return repaired;
+}
+
+muniResult muniRepairUtf8(char* bytes, size_t length, size_t capacity, size_t* lengthOut)
+{
+    if ((bytes == nullptr && capacity != 0) || capacity < length || lengthOut == nullptr)
+    {
+        return muni_errorInvalid;
+    }
+    muniTextResult valid = muniValidateUtf8(bytes, length);
+    if (valid.status == muni_success)
+    {
+        *lengthOut = length;
+        return muni_success;
+    }
+    uint8_t* text = (uint8_t*)bytes;
+    size_t first = valid.offset;
+    size_t repaired = RepairedLength(text, length, first);
+    if (repaired > capacity)
+    {
+        *lengthOut = repaired;
+        return muni_errorCapacity;
+    }
+    // The text from the first error moves to the end of the repaired
+    // length and is rewritten forward from there. The bytes written up to
+    // any point are the bytes read so far plus their growth, and the
+    // growth so far is at most the whole growth, the distance moved, so
+    // the writer never passes the reader.
+    size_t shift = repaired - length;
+    memmove(text + first + shift, text + first, length - first);
+    size_t read = first + shift;
+    size_t written = first;
+    while (read < repaired)
+    {
+        uint32_t codePoint;
+        size_t size;
+        if (muniStepUtf8(text + read, repaired - read, &codePoint, &size) == muni_success)
+        {
+            memmove(text + written, text + read, size);
+            written += size;
+        }
+        else
+        {
+            text[written] = 0xEF;
+            text[written + 1] = 0xBF;
+            text[written + 2] = 0xBD;
+            written += 3;
+        }
+        read += size;
+        MUNI_ASSERT(written <= read);
+    }
+    MUNI_ASSERT(written == repaired);
+    *lengthOut = repaired;
+    return muni_success;
 }
