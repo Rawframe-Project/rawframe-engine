@@ -14,6 +14,7 @@
 #include <numbers>
 #include <optional>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace rawframe;
@@ -218,6 +219,35 @@ RAWFRAME_TEST(GameplayWritesAreCommands) {
     scene.run(1);
     // The crate, made again by its teleport, and now this one.
     RAWFRAME_EXPECT(scene.physics->statistics().bodiesMade == 3);
+}
+
+RAWFRAME_TEST(ABodyOfHigherDominanceIsNotPushedByWhatItMeets) {
+    // Three carts of a crate's weight sliding at 4 m/s into resting crates
+    // as heavy: one that dominates the crate keeps its speed and drives it
+    // ahead; one that does not shares its speed with it; and one meeting a
+    // crate below the default dominates it as much.
+    Scene scene{{.gravityY = 0}};
+    Body3D dominant = kCrate;
+    dominant.dominance = 1;
+    Body3D below = kCrate;
+    below.dominance = -1;
+    const world::EntityHandle kDominant = scene.body(dominant, {}, {.x = 4});
+    const world::EntityHandle kDriven = scene.body(kCrate, {.x = 2});
+    const world::EntityHandle kPlain = scene.body(kCrate, {.y = 5}, {.x = 4});
+    const world::EntityHandle kShared = scene.body(kCrate, {.x = 2, .y = 5});
+    const world::EntityHandle kOver = scene.body(kCrate, {.y = 10}, {.x = 4});
+    const world::EntityHandle kUnder = scene.body(below, {.x = 2, .y = 10});
+    scene.run(60);
+    for (const auto& [kCart, kCrateMet] : {std::pair{kDominant, kDriven}, std::pair{kOver, kUnder}}) {
+        RAWFRAME_EXPECT(std::abs(scene.velocity(kCart).x - 4) < 0.05);
+        RAWFRAME_EXPECT(scene.pose(kCrateMet).x > scene.pose(kCart).x + 0.9 && scene.velocity(kCrateMet).x >= 3.95);
+    }
+    RAWFRAME_EXPECT(scene.velocity(kPlain).x < 3 && scene.velocity(kShared).x > 1);
+    RAWFRAME_EXPECT(scene.physics->statistics().bodiesRefused == 0);
+    // Dominance enters the contact solve: the same bits on every compiler
+    // and target the check builds, x86-64 and wasm32 alike.
+    std::printf("dominance digest %016llx\n", static_cast<unsigned long long>(scene.physics->digest()));
+    RAWFRAME_EXPECT(scene.physics->digest() == 0xdf2bab9360d13d30ULL);
 }
 
 RAWFRAME_TEST(AKinematicBodyIsCarriedToItsTargetPushingWhatItMeets) {

@@ -58,12 +58,14 @@ kest::TypeLayout layerLayout() {
 
 /// The engine's layout of one of its components.
 kest::TypeLayout engineLayout(const schema::ComponentLayout& engine) {
-    constexpr std::array<kest::FieldKind, 6> kKinds = {kest::FieldKind::U8,
+    // In schema::FieldType's order.
+    constexpr std::array<kest::FieldKind, 7> kKinds = {kest::FieldKind::U8,
                                                        kest::FieldKind::U32,
                                                        kest::FieldKind::U64,
                                                        kest::FieldKind::Bool,
                                                        kest::FieldKind::F32,
-                                                       kest::FieldKind::F64};
+                                                       kest::FieldKind::F64,
+                                                       kest::FieldKind::I8};
     kest::TypeLayout made{.size = engine.size, .alignment = engine.alignment, .mark = 0, .fields = {}};
     for (const schema::ComponentField& field : engine.fields) {
         made.fields.push_back(kest::Field{.name = std::string{field.name},
@@ -197,6 +199,8 @@ result::Status checkPhysicsLayouts(const GameDescription& game,
     const PhysicsFacts kFacts = physicsFacts(game.physics->dimensions);
     const auto kType = [](kest::FieldKind kind) -> std::optional<schema::FieldType> {
         switch (kind) {
+        case kest::FieldKind::I8:
+            return schema::FieldType::I8;
         case kest::FieldKind::U8:
             return schema::FieldType::U8;
         case kest::FieldKind::U32:

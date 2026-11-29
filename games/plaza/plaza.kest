@@ -65,8 +65,8 @@ fn join(count: i32, bodies: [physics3d.Body3D], poses: [physics3d.Pose3D], chara
             let lamp = world.create()
             Lamp.insert(lamp, Lamp(entities[i]))
             Pose3D.insert(lamp, physics3d.Pose3D(0.0, -100.0, 0.0, 0.0, 0.0, 0.0, 1.0))
-            bodies[i] = physics3d.Body3D(physics3d.KINEMATIC, physics3d.CAPSULE, false, false, false, WALKER, 0.3,
-                                         0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+            bodies[i] = physics3d.Body3D(physics3d.KINEMATIC, physics3d.CAPSULE, false, false, false, i8(0), WALKER,
+                                         0.3, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
             animators[i] = animation.Animator(WALKER_GAIT, animation.PRESENTATION, u32(0), u64(0))
             poses[i] = physics3d.Pose3D(random.unit(0) * 30.0 - 15.0, 1.3, random.unit(0) * 30.0 - 15.0, 0.0, 0.0,
                                         0.0, 1.0)

@@ -10,12 +10,13 @@ using schema::ComponentField;
 using schema::ComponentLayout;
 using schema::FieldType;
 
-constexpr std::array<ComponentField, 14> kBodyFields = {{
+constexpr std::array<ComponentField, 15> kBodyFields = {{
     {"motion", offsetof(Body3D, motion), FieldType::U8},
     {"shape", offsetof(Body3D, shape), FieldType::U8},
     {"fixedRotation", offsetof(Body3D, fixedRotation), FieldType::Bool},
     {"bullet", offsetof(Body3D, bullet), FieldType::Bool},
     {"sensor", offsetof(Body3D, sensor), FieldType::Bool},
+    {"dominance", offsetof(Body3D, dominance), FieldType::I8},
     {"collisionClass", offsetof(Body3D, collisionClass), FieldType::U64},
     {"width", offsetof(Body3D, width), FieldType::F32},
     {"height", offsetof(Body3D, height), FieldType::F32},

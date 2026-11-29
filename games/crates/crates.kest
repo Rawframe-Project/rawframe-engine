@@ -22,7 +22,7 @@ fn join(count: i32, bodies: [physics2d.Body2D], poses: [physics2d.Pose2D]) {
     let i = 0
     while i < count {
         if bodies[i].width == 0.0 {
-            bodies[i] = physics2d.Body2D(physics2d.DYNAMIC, physics2d.CIRCLE, false, false, false, BALL, 0.4,
+            bodies[i] = physics2d.Body2D(physics2d.DYNAMIC, physics2d.CIRCLE, false, false, false, i8(0), BALL, 0.4,
                                          0.0, 1.0, 0.8, 0.1, 0.2, 0.5)
             poses[i] = physics2d.Pose2D(random.unit(0) * 30.0 - 15.0, 3.0, 1.0, 0.0)
         }

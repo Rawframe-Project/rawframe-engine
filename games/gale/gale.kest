@@ -179,8 +179,8 @@ fn launch(count: i32, ships: [Ship], bodies: [physics3d.Body3D], poses: [physics
             let x = f64(launched % u32(4)) * SPACING - f64(1.5) * SPACING
             let z = f64(launched / u32(4)) * ROWS
             ships[i] = Ship(true, HULL, u32(0), u32(0), u32(0), ships[i].volleys)
-            bodies[i] = physics3d.Body3D(physics3d.DYNAMIC, physics3d.BOX, false, false, false, SHIP, BEAM, HEIGHT,
-                                         LENGTH, DENSITY, 0.4, 0.0, 0.4, 1.5)
+            bodies[i] = physics3d.Body3D(physics3d.DYNAMIC, physics3d.BOX, false, false, false, i8(0), SHIP, BEAM,
+                                         HEIGHT, LENGTH, DENSITY, 0.4, 0.0, 0.4, 1.5)
             poses[i] = physics3d.Pose3D(x, f64(0.2), z, 0.0, 0.0, 0.0, 1.0)
             velocities[i] = physics3d.Velocity3D(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
             launched = launched + u32(1)
@@ -443,8 +443,8 @@ fn fire(ship: world.Entity, pose: physics3d.Pose3D, moving: physics3d.Velocity3D
     let up = turned(pose, Offset(0.0, 1.0, 0.0))
     let ball = world.create()
     Shot.insert(ball, Shot(ship, u32(0)))
-    Body3D.insert(ball, physics3d.Body3D(physics3d.DYNAMIC, physics3d.SPHERE, false, true, false, SHOT, BALL, 0.0,
-                                         0.0, IRON, 0.3, 0.1, 0.0, 0.0))
+    Body3D.insert(ball, physics3d.Body3D(physics3d.DYNAMIC, physics3d.SPHERE, false, true, false, i8(0), SHOT, BALL,
+                                         0.0, 0.0, IRON, 0.3, 0.1, 0.0, 0.0))
     Pose3D.insert(ball, physics3d.Pose3D(pose.x + f64(across.x * PORTS + up.x * HEIGHT),
                                          pose.y + f64(across.y * PORTS + up.y * HEIGHT),
                                          pose.z + f64(across.z * PORTS + up.z * HEIGHT), 0.0, 0.0, 0.0, 1.0))

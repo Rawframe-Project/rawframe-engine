@@ -120,7 +120,7 @@ fn join(count: i32, seats: [Seat], entities: [world.Entity]) {
 fn give(player: world.Entity, side: u8, seat: Seat) {
     let hand = world.create()
     Hand.insert(hand, Hand(player, side, false, player))
-    Body3D.insert(hand, physics3d.Body3D(physics3d.KINEMATIC, physics3d.SPHERE, false, false, false, HAND,
+    Body3D.insert(hand, physics3d.Body3D(physics3d.KINEMATIC, physics3d.SPHERE, false, false, false, i8(0), HAND,
                                          HAND_RADIUS, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0))
     let at = place(seat, side, controls.Hands(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
     Pose3D.insert(hand, at)

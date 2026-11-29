@@ -26,6 +26,7 @@ std::unexpected<result::Error> invalid(std::string_view why) {
 std::size_t sizeOf(schema::FieldType type) noexcept {
     switch (type) {
     case schema::FieldType::U8:
+    case schema::FieldType::I8:
     case schema::FieldType::Bool:
         return 1;
     case schema::FieldType::U32:
@@ -49,6 +50,11 @@ void write(std::byte* data, const PropertyField& field, double value) noexcept {
     case schema::FieldType::U8:
     case schema::FieldType::Bool: {
         const auto kMade = static_cast<std::uint8_t>(kWhole(255.0));
+        std::memcpy(at, &kMade, sizeof kMade);
+        return;
+    }
+    case schema::FieldType::I8: {
+        const auto kMade = static_cast<std::int8_t>(std::clamp(std::trunc(value), -128.0, 127.0));
         std::memcpy(at, &kMade, sizeof kMade);
         return;
     }
@@ -80,6 +86,11 @@ double read(const std::byte* data, const ParameterField& field) noexcept {
     case schema::FieldType::U8:
     case schema::FieldType::Bool: {
         std::uint8_t value = 0;
+        std::memcpy(&value, at, sizeof value);
+        return value;
+    }
+    case schema::FieldType::I8: {
+        std::int8_t value = 0;
         std::memcpy(&value, at, sizeof value);
         return value;
     }

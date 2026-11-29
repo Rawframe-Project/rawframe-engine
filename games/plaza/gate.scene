@@ -2,7 +2,7 @@
   "kind": "rawframe.scene",
   "formatVersion": 1,
   "schema": {
-    "rawframe.physics3d.body": "333aeeed8b31cb31",
+    "rawframe.physics3d.body": "e613bb351eedb5aa",
     "rawframe.physics3d.joint": "6c7151d2bc9df6ff",
     "rawframe.physics3d.pose": "4c7ea4a8be350db8",
     "rawframe.physics3d.velocity": "26f3f6625f0df9ec"

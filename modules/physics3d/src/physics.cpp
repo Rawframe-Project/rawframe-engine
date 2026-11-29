@@ -120,6 +120,7 @@ struct Physics3D::State {
         definition.linearDamping = body.linearDamping;
         definition.angularDamping = body.angularDamping;
         definition.enableBullet = body.bullet;
+        definition.dominance = body.dominance;
         if (body.fixedRotation) {
             definition.motionLocks.angularX = true;
             definition.motionLocks.angularY = true;

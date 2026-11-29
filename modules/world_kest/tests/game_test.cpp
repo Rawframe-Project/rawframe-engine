@@ -4,6 +4,7 @@
 
 #include "game_harness.h"
 #include "rawframe/composition/composition.h"
+#include "rawframe/network/wire.h"
 #include "rawframe/physics2d/components.h"
 #include "rawframe/physics2d/registrar.h"
 #include "rawframe/physics3d/components.h"
@@ -27,6 +28,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -85,6 +87,66 @@ RAWFRAME_TEST(AKestGameRunsInTheWorld) {
     RAWFRAME_EXPECT(bounced);
     composition.stop();
     simulation = nullptr;
+}
+
+RAWFRAME_TEST(ABodysDominanceCrossesTheWireAsASignedByte) {
+    // The engine's Body2D as a program declares it (the layout the game
+    // checks its program against): the dominance a signed byte in what was
+    // padding after `sensor`, sent field by field, never as raw bytes.
+    const auto kLayouts = physics2d::componentLayouts();
+    const auto kBody = std::ranges::find(kLayouts, physics2d::Body2D::kComponentTypeId, &schema::ComponentLayout::id);
+    RAWFRAME_EXPECT(kBody != kLayouts.end());
+    if (kBody == kLayouts.end()) {
+        return;
+    }
+    const auto kKind = [](schema::FieldType type) {
+        switch (type) {
+        case schema::FieldType::U8:
+            return kest::FieldKind::U8;
+        case schema::FieldType::I8:
+            return kest::FieldKind::I8;
+        case schema::FieldType::U32:
+            return kest::FieldKind::U32;
+        case schema::FieldType::U64:
+            return kest::FieldKind::U64;
+        case schema::FieldType::Bool:
+            return kest::FieldKind::Bool;
+        case schema::FieldType::F32:
+            return kest::FieldKind::F32;
+        case schema::FieldType::F64:
+            return kest::FieldKind::F64;
+        }
+        return kest::FieldKind::Other;
+    };
+    kest::TypeLayout layout{.size = kBody->size, .alignment = kBody->alignment, .mark = 0, .fields = {}};
+    for (const schema::ComponentField& field : kBody->fields) {
+        layout.fields.push_back(
+            kest::Field{.name = std::string{field.name}, .offset = field.offset, .kind = kKind(field.type)});
+    }
+    const auto kCodec = world_kest::codecFor(physics2d::Body2D::kComponentTypeId, layout, {});
+    RAWFRAME_EXPECT(kCodec.has_value() && kCodec->valid());
+    if (!kCodec.has_value()) {
+        return;
+    }
+    const bool kSigned = std::ranges::any_of(kCodec->fields, [](const world_replication::WireField& field) {
+        return field.offset == offsetof(physics2d::Body2D, dominance) && field.kind == world_replication::WireKind::I8;
+    });
+    // Five bytes before it, one for it, the class, and seven reals: no
+    // padding crosses.
+    RAWFRAME_EXPECT(kSigned && kCodec->wireSize() == 5 + 1 + 8 + (7 * 4));
+
+    const physics2d::Body2D kSent{
+        .motion = 2, .shape = 1, .dominance = -3, .width = 0.5F, .height = 0.25F, .density = 1};
+    std::array<std::byte, 64> out{};
+    network::Writer writer{out};
+    RAWFRAME_EXPECT(kCodec->encode(reinterpret_cast<const std::byte*>(&kSent), writer).has_value());
+    RAWFRAME_EXPECT(writer.written().size() == kCodec->wireSize() &&
+                    std::to_integer<unsigned>(writer.written()[5]) == 0xFDU);
+    physics2d::Body2D back{};
+    network::Reader reader{writer.written()};
+    RAWFRAME_EXPECT(kCodec->decode(reader, reinterpret_cast<std::byte*>(&back)).has_value());
+    RAWFRAME_EXPECT(back.dominance == -3 && back.motion == 2 && back.shape == 1 && back.width == 0.5F &&
+                    back.height == 0.25F && back.density == 1);
 }
 
 RAWFRAME_TEST(WithoutAGameNothingLoads) {

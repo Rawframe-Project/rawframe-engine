@@ -32,7 +32,7 @@ Gameplay that pushes bodies runs `before` the step; gameplay that reads where th
 
 ## Collision
 
-A game has one collision document (`collision` lines): classes, each with a name and a durable identity, a rule between pairs of classes (`collide`, `trigger` or `ignore`), and the rule for every pair not listed. It becomes the libraries' category and mask bits: a solid meets another class's solid where the rule is `collide`, and its sensors where the rule is not `ignore`. Bodies may be shapes, meshes the cook made (`mesh` lines, including blockouts and terrain) or a tilemap's tiles.
+A game has one collision document (`collision` lines): classes, each with a name and a durable identity, a rule between pairs of classes (`collide`, `trigger` or `ignore`), and the rule for every pair not listed. It becomes the libraries' category and mask bits: a solid meets another class's solid where the rule is `collide`, and its sensors where the rule is not `ignore`. Bodies may be shapes, meshes the cook made (`mesh` lines, including blockouts and terrain) or a tilemap's tiles. A body's `dominance` settles who pushes whom between dynamic bodies without game code running per contact: in a contact, the higher side is not pushed by the lower, so a vehicle or a character's body drives through light crates rather than being shoved by them; static and kinematic bodies outrank every dynamic one, and joints are unaffected.
 
 ## Characters, joints and attachments
 
