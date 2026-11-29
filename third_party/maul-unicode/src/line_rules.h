@@ -86,6 +86,9 @@ enum : uint64_t
     QuoteClosers = Hard | BIT(muni_lbSp) | BIT(muni_lbGl) | BIT(muni_lbWj) | BIT(muni_lbCl) |
                    BIT(muni_lbQu) | BIT(muni_lbCp) | BIT(muni_lbEx) | BIT(muni_lbIs) |
                    BIT(muni_lbSy) | BIT(muni_lbZw),
+    // Classes no rule folds or counts across: after two of them, or one
+    // and a space, the state is theirs (muniLineWindowOf).
+    Plain = Letters | Ideographs | BIT(muni_lbNu),
     // What may precede an LB20a word-initial hyphen.
     WordStarts =
         BIT(Sot) | Hard | BIT(muni_lbSp) | BIT(muni_lbZw) | BIT(muni_lbCb) | BIT(muni_lbGl),
@@ -454,11 +457,10 @@ static inline muniDecision DecideRest(const muniLineRules* state, uint8_t value,
     return muni_decideBreak; // LB31
 }
 
-// The rules of UAX #14, with the breaks of the strictness level when
-// tailored. line.c passes false and line_tailored.c true, each a constant,
-// so the default rules test no setting.
-static inline muniDecision muniLineDecide(const muniSegmenter* segmenter, uint8_t value,
-                                          uint32_t codePoint, bool tailored)
+// The rules of UAX #14 in order, with the breaks of the strictness level
+// when tailored.
+static inline muniDecision DecideAll(const muniSegmenter* segmenter, uint8_t value,
+                                     uint32_t codePoint, bool tailored)
 {
     const muniLineRules* state = &segmenter->rules.line;
     muniDecision decision = DecideHard(state, value);
@@ -498,6 +500,167 @@ static inline muniDecision muniLineDecide(const muniSegmenter* segmenter, uint8_
         decision = DecideSyllables(state, value, codePoint);
     }
     return decision == muni_decideContinue ? DecideRest(state, value, codePoint) : decision;
+}
+
+// What the default rules decide between two code points from their
+// classes alone, when the previous code point is the actual one (no mark
+// folded into it, LB9) and the last one other than a space (no SP*
+// between, LB14 to LB17), and no SA break applies. For each class of the
+// previous code point: the classes after it that join, that start the
+// LB25 hold (PR or PO before OP), and that need more than the two
+// classes; the rest break. A row of ALL_CLASSES in more is a class the
+// rules read more about (the hard breaks, ZW, QU, the hyphens of LB20a
+// and LB21a, the aksaras of LB28a, RI), or one LB1 resolves away. Columns
+// that need more: QU (LB15a to LB19a read General_Category and East
+// Asian width), EM (LB30b reads the code point before), Affixes or NU
+// after CL, CP, IS or SY (LB25's number state), OP after a letter or a
+// number and a letter or a number after CP (LB30 reads East Asian width),
+// and the aksaras after AL, which may be U+25CC (LB28a).
+//
+// The table reads nothing but the two classes, so it holds only for the
+// state the rules read beside them: numbers lists the LB25 number states
+// a row's answers hold for, and the previous code point must not be
+// U+25CC (LB28a). Those follow from the previous class in any state the
+// library left, but the caller holds the state, and Load checks each
+// field, not how they agree; any other state takes the rules in order.
+typedef struct LinePair
+{
+    uint64_t join;
+    uint64_t hold;
+    uint64_t more;
+    uint8_t numbers;
+} LinePair;
+
+enum : uint64_t
+{
+    ALL_CLASSES = BIT(muni_lbHh + 1) - 1,
+    // What every row joins: LB6 to LB15d before any class (the rows are
+    // no SP, hyphen or space), LB21 and LB22.
+    PAIR_JOINS = Hard | BIT(muni_lbSp) | BIT(muni_lbZw) | Marks | BIT(muni_lbWj) | BIT(muni_lbGl) |
+                 BIT(muni_lbCl) | BIT(muni_lbCp) | BIT(muni_lbEx) | BIT(muni_lbSy) |
+                 BIT(muni_lbIs) | BIT(muni_lbBa) | Hyphens | BIT(muni_lbNs) | BIT(muni_lbIn),
+    PAIR_MORE = BIT(muni_lbQu) | BIT(muni_lbEm),
+    AKSARAS = BIT(muni_lbAk) | BIT(muni_lbAs) | BIT(muni_lbVf) | BIT(muni_lbVi),
+};
+
+// The number states of LinePair.numbers.
+enum
+{
+    NUMBER_NONE = 1 << NumberNone,
+    NUMBER_DIGITS = 1 << NumberDigits,
+    NUMBER_CLOSED = 1 << NumberClosed,
+    // A row whose answers no number state changes: LB25 comes after
+    // them, or reads only columns the row sends to the rules.
+    NUMBER_ANY = NUMBER_NONE | NUMBER_DIGITS | NUMBER_CLOSED,
+};
+
+#define PAIR_SLOW {0, 0, ALL_CLASSES, 0}
+
+static const LinePair s_linePairs[muni_lbHh + 1] = {
+    [muni_lbXx] = PAIR_SLOW,
+    [muni_lbBk] = PAIR_SLOW,
+    [muni_lbCr] = PAIR_SLOW,
+    [muni_lbLf] = PAIR_SLOW,
+    [muni_lbCm] = PAIR_SLOW,
+    [muni_lbNl] = PAIR_SLOW,
+    [muni_lbSg] = PAIR_SLOW,
+    // LB11, LB12: everything joins.
+    [muni_lbWj] = {ALL_CLASSES, 0, 0, NUMBER_ANY},
+    [muni_lbZw] = PAIR_SLOW,
+    [muni_lbGl] = {ALL_CLASSES, 0, 0, NUMBER_ANY},
+    [muni_lbSp] = PAIR_SLOW,
+    [muni_lbZwj] = PAIR_SLOW,
+    [muni_lbB2] = {PAIR_JOINS | BIT(muni_lbB2), 0, PAIR_MORE, NUMBER_NONE}, // LB17
+    [muni_lbBa] = {PAIR_JOINS, 0, PAIR_MORE, NUMBER_NONE},
+    // LB21: everything joins but CB (LB20).
+    [muni_lbBb] = {ALL_CLASSES & ~BIT(muni_lbCb), 0, 0, NUMBER_ANY},
+    [muni_lbHy] = PAIR_SLOW,
+    // LB20: only what LB6 to LB15d join joins.
+    [muni_lbCb] = {PAIR_JOINS & ~(BIT(muni_lbBa) | Hyphens | BIT(muni_lbNs) | BIT(muni_lbIn)), 0,
+                   BIT(muni_lbQu), NUMBER_ANY},
+    [muni_lbCl] = {PAIR_JOINS, 0, PAIR_MORE | Affixes, NUMBER_NONE | NUMBER_CLOSED},
+    [muni_lbCp] = {PAIR_JOINS, 0, PAIR_MORE | Affixes | Letters | BIT(muni_lbNu), NUMBER_ANY},
+    [muni_lbEx] = {PAIR_JOINS, 0, PAIR_MORE, NUMBER_NONE},
+    [muni_lbIn] = {PAIR_JOINS, 0, PAIR_MORE, NUMBER_NONE},
+    [muni_lbNs] = {PAIR_JOINS, 0, PAIR_MORE, NUMBER_NONE},
+    // LB14: everything joins.
+    [muni_lbOp] = {ALL_CLASSES, 0, 0, NUMBER_ANY},
+    [muni_lbQu] = PAIR_SLOW,
+    // LB29, LB25.
+    [muni_lbIs] = {PAIR_JOINS | Letters | BIT(muni_lbNu), 0, PAIR_MORE | Affixes, NUMBER_ANY},
+    // LB23, LB25.
+    [muni_lbNu] = {PAIR_JOINS | Letters | Affixes | BIT(muni_lbNu), 0, PAIR_MORE | BIT(muni_lbOp),
+                   NUMBER_DIGITS},
+    // LB24, LB25.
+    [muni_lbPo] = {PAIR_JOINS | Letters | BIT(muni_lbNu), BIT(muni_lbOp), PAIR_MORE, NUMBER_NONE},
+    // LB23a, LB24, LB25, LB27.
+    [muni_lbPr] = {PAIR_JOINS | Letters | BIT(muni_lbNu) | Ideographs | Jamo, BIT(muni_lbOp),
+                   BIT(muni_lbQu), NUMBER_NONE},
+    // LB21b, LB25.
+    [muni_lbSy] = {PAIR_JOINS | BIT(muni_lbHl), 0, PAIR_MORE | Affixes | BIT(muni_lbNu),
+                   NUMBER_ANY},
+    [muni_lbAi] = PAIR_SLOW,
+    // LB23, LB24, LB28.
+    [muni_lbAl] = {PAIR_JOINS | Letters | Affixes | BIT(muni_lbNu), 0,
+                   PAIR_MORE | BIT(muni_lbOp) | AKSARAS, NUMBER_ANY},
+    [muni_lbCj] = PAIR_SLOW,
+    // LB23a, LB30b.
+    [muni_lbEb] = {PAIR_JOINS | BIT(muni_lbPo) | BIT(muni_lbEm), 0, BIT(muni_lbQu), NUMBER_NONE},
+    [muni_lbEm] = {PAIR_JOINS | BIT(muni_lbPo), 0, PAIR_MORE, NUMBER_NONE},
+    // LB26, LB27.
+    [muni_lbH2] = {PAIR_JOINS | BIT(muni_lbPo) | BIT(muni_lbJv) | BIT(muni_lbJt), 0, PAIR_MORE,
+                   NUMBER_NONE},
+    [muni_lbH3] = {PAIR_JOINS | BIT(muni_lbPo) | BIT(muni_lbJt), 0, PAIR_MORE, NUMBER_NONE},
+    // LB23, LB24, LB28.
+    [muni_lbHl] = {PAIR_JOINS | Letters | Affixes | BIT(muni_lbNu), 0, PAIR_MORE | BIT(muni_lbOp),
+                   NUMBER_ANY},
+    // LB23a.
+    [muni_lbId] = {PAIR_JOINS | BIT(muni_lbPo), 0, PAIR_MORE, NUMBER_NONE},
+    // LB26, LB27.
+    [muni_lbJl] = {PAIR_JOINS | BIT(muni_lbPo) | BIT(muni_lbJl) | BIT(muni_lbJv) | BIT(muni_lbH2) |
+                       BIT(muni_lbH3),
+                   0, PAIR_MORE, NUMBER_NONE},
+    [muni_lbJv] = {PAIR_JOINS | BIT(muni_lbPo) | BIT(muni_lbJv) | BIT(muni_lbJt), 0, PAIR_MORE,
+                   NUMBER_NONE},
+    [muni_lbJt] = {PAIR_JOINS | BIT(muni_lbPo) | BIT(muni_lbJt), 0, PAIR_MORE, NUMBER_NONE},
+    [muni_lbRi] = PAIR_SLOW,
+    [muni_lbSa] = PAIR_SLOW,
+    [muni_lbAk] = PAIR_SLOW,
+    [muni_lbAp] = PAIR_SLOW,
+    [muni_lbAs] = PAIR_SLOW,
+    [muni_lbVf] = {PAIR_JOINS, 0, PAIR_MORE, NUMBER_NONE},
+    [muni_lbVi] = PAIR_SLOW,
+    [muni_lbHh] = PAIR_SLOW,
+};
+
+#undef PAIR_SLOW
+
+// The rules of UAX #14, with the breaks of the strictness level when
+// tailored. line.c passes false and line_tailored.c true, each a constant,
+// so the default rules test no setting. The default rules answer from
+// s_linePairs when they can.
+static inline muniDecision muniLineDecide(const muniSegmenter* segmenter, uint8_t value,
+                                          uint32_t codePoint, bool tailored)
+{
+    const muniLineRules* state = &segmenter->rules.line;
+    if (!tailored && state->actual == state->previous && state->lead == state->previous &&
+        muniComplexBreakAt(segmenter) != muni_complexBreak)
+    {
+        // Load keeps previous within the classes and number within its
+        // states.
+        const LinePair* pair = &s_linePairs[state->previous];
+        if (!In(value, pair->more) && (pair->numbers >> state->number & 1) != 0 &&
+            state->previousCodePoint != DOTTED_CIRCLE)
+        {
+            muniDecision decision = In(value, pair->join) ? muni_decideJoin
+                                    : In(value, pair->hold)
+                                        ? (muniDecision)(muni_decideHold + HoldPrefix)
+                                        : muni_decideBreak;
+            MUNI_ASSERT(decision == DecideAll(segmenter, value, codePoint, tailored));
+            return decision;
+        }
+    }
+    return DecideAll(segmenter, value, codePoint, tailored);
 }
 
 // While a hold is open: marks fold into the held code point (LB9), and
@@ -577,6 +740,35 @@ static inline void Absorb(muniSegmenter* segmenter, uint8_t value, uint32_t code
     state->beforeCodePoint = state->previousCodePoint;
     state->previous = value;
     state->previousCodePoint = codePoint;
+}
+
+// The window of muniLineWindow. After a hard break the state is that of
+// the start of the text, but for the class before the break, which a
+// rule reads only after a quotation mark, hyphen or virama (LB19a, LB20a,
+// LB21a, LB28a). Two classes of Plain, or one and a space, are previous
+// and before, the last class other than SP, a number started or not and
+// an even count of regional indicators. A hold open before them ends at
+// them, and whether one opens at the second (LB28a holds between two
+// aksaras, and U+25CC, an AL, is one) depends on the two alone. Inside an SA run the breaker
+// answers about the whole run, so a position between two SA code points fixes nothing.
+static inline size_t muniLineWindowOf(const muniSegmenter* segmenter, uint32_t before,
+                                      uint32_t last, uint32_t next, bool tailored)
+{
+    if (muniComplexInside(segmenter, last, next))
+    {
+        return 0;
+    }
+    uint8_t second = muniLineLookup(segmenter, last, tailored);
+    if (In(second, Hard))
+    {
+        return 1;
+    }
+    uint8_t first = muniLineLookup(segmenter, before, tailored);
+    if (In(first, Plain) && In(second, Plain | BIT(muni_lbSp)))
+    {
+        return 2;
+    }
+    return 0;
 }
 
 #endif // MAUL_UNICODE_SRC_LINE_RULES_H

@@ -9,6 +9,7 @@
 
 #include "encoding.h"
 #include "segmenter.h"
+#include "width.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -414,6 +415,9 @@ static muniResult Next(muniSegmenter* segmenter, size_t* offsetOut)
                    ? muniNextLineAnywhereSegment(segmenter, offsetOut)
                    : muniNextLineTailoredSegment(segmenter, offsetOut);
     default:
+        // Load refuses any other kind, and Find and InitLocal set one of
+        // these.
+        MUNI_ASSERT(false);
         return muni_errorInvalid;
     }
 }
@@ -468,6 +472,212 @@ muniResult muniSegmentIterator_NextLineBreak(muniSegmentIterator* iterator, size
     return status;
 }
 
+// The window of the iterator's rule set: see muniGraphemeWindow.
+static size_t Window(const muniSegmenter* segmenter, uint32_t before, uint32_t last, uint32_t next)
+{
+    switch (segmenter->kind)
+    {
+    case muni_segmentGrapheme:
+        return muniGraphemeWindow(segmenter, before, last, next);
+    case muni_segmentWord:
+        return muniWordWindow(segmenter, before, last, next);
+    case muni_segmentSentence:
+        return muniSentenceWindow(segmenter, before, last, next);
+    case muni_segmentLine:
+        if (segmenter->lineSettings == 0)
+        {
+            return muniLineWindow(segmenter, before, last, next);
+        }
+        return muniLineStrictness(segmenter) == muni_lineBreakAnywhere
+                   ? muniLineAnywhereWindow(segmenter, before, last, next)
+                   : muniLineTailoredWindow(segmenter, before, last, next);
+    default:
+        // Its only caller, Restart, gets the segmenter FindBreaksAround
+        // loaded, so Load has checked the kind.
+        MUNI_ASSERT(false);
+        return 0;
+    }
+}
+
+// The start of the code point that holds the byte at offset, as reading
+// from the start of the text finds it. Any byte other than a continuation
+// byte starts a code point there, so the code point starts at the last
+// such byte among the four up to offset, read on from there; with none,
+// the byte is a continuation byte no lead byte reaches, which reads as a
+// code point of its own.
+static size_t Align(const uint8_t* text, size_t length, size_t offset)
+{
+    size_t lowest = offset > 3 ? offset - 3 : 0;
+    size_t start = offset;
+    while ((text[start] & 0xC0u) == 0x80u && start > lowest)
+    {
+        start--;
+    }
+    if ((text[start] & 0xC0u) == 0x80u)
+    {
+        return offset;
+    }
+    for (;;)
+    {
+        uint32_t codePoint;
+        size_t size;
+        (void)muniStepUtf8(text + start, length - start, &codePoint, &size);
+        if (start + size > offset)
+        {
+            return start;
+        }
+        start += size;
+    }
+}
+
+// The code point at start, and its size; an ill-formed sequence reads as
+// the cursor reads it.
+static uint32_t CodePointAt(const uint8_t* text, size_t length, size_t start, size_t* sizeOut)
+{
+    uint32_t codePoint;
+    (void)muniStepUtf8(text + start, length - start, &codePoint, sizeOut);
+    return codePoint;
+}
+
+// A segmenter with the iterator's settings, at the start of text.
+static void InitLocal(muniSegmenter* local, const muniSegmenter* segmenter, const uint8_t* text,
+                      size_t length, bool moreFollows)
+{
+    memset(local, 0, sizeof(*local));
+    local->kind = segmenter->kind;
+    local->lineSettings = segmenter->lineSettings;
+    local->overrides = segmenter->overrides;
+    if (segmenter->kind == muni_segmentWord)
+    {
+        local->rules.word.overrideCount = segmenter->rules.word.overrideCount;
+    }
+    else if (segmenter->kind == muni_segmentSentence)
+    {
+        local->rules.sentence.overrideCount = segmenter->rules.sentence.overrideCount;
+    }
+    local->complex.breaker = segmenter->complex.breaker;
+    local->complex.context = segmenter->complex.context;
+    muniCursorInit(&local->cursor, (const char*)text, length, moreFollows);
+}
+
+// Whether there is a boundary at position, which a window from start
+// leads up to: a segmenter started there and given the text up to the end
+// of the code point at position decides it, since the window fixes its
+// state at position.
+MUNI_NODISCARD static bool BreaksAt(const muniSegmenter* segmenter, const uint8_t* text,
+                                    size_t start, size_t position, size_t end)
+{
+    muniSegmenter local;
+    InitLocal(&local, segmenter, text + start, end - start, true);
+    size_t offset;
+    while (Next(&local, &offset) == muni_success)
+    {
+        if (offset >= position - start)
+        {
+            return offset == position - start;
+        }
+    }
+    return false;
+}
+
+// Backs up from offset to a boundary at a window's end, where the rules
+// break whatever came before the window, or to the start of the text.
+// Returns the window's start, where a segmenter can start, and writes the
+// boundary to restartOut. The caller handles an offset at the end of the
+// text, so offset is below length, and so is the start of the code point
+// that holds it: there is always a code point at position to read.
+static size_t Restart(const muniSegmenter* segmenter, const uint8_t* text, size_t length,
+                      size_t offset, size_t* restartOut)
+{
+    size_t position = Align(text, length, offset);
+    size_t nextSize;
+    uint32_t next = CodePointAt(text, length, position, &nextSize);
+    while (position > 0)
+    {
+        size_t last = Align(text, length, position - 1);
+        if (last == 0)
+        {
+            break;
+        }
+        size_t before = Align(text, length, last - 1);
+        size_t size;
+        uint32_t lastCodePoint = CodePointAt(text, length, last, &size);
+        uint32_t beforeCodePoint = CodePointAt(text, length, before, &size);
+        size_t window = Window(segmenter, beforeCodePoint, lastCodePoint, next);
+        size_t start = window == 1 ? last : before;
+        if (window != 0 && BreaksAt(segmenter, text, start, position, position + nextSize))
+        {
+            *restartOut = position;
+            return start;
+        }
+        nextSize = position - last;
+        next = lastCodePoint;
+        position = last;
+    }
+    *restartOut = 0;
+    return 0;
+}
+
+muniResult muniSegmentIterator_FindBreaksAround(const muniSegmentIterator* iterator, size_t offset,
+                                                size_t* beforeOut, size_t* afterOut)
+{
+    if (iterator == nullptr || beforeOut == nullptr || afterOut == nullptr)
+    {
+        return muni_errorInvalid;
+    }
+    muniSegmenter segmenter;
+    if (!Load(iterator, &segmenter))
+    {
+        return muni_errorInvalid;
+    }
+    const muniCursor* cursor = &segmenter.cursor;
+    if (offset > cursor->length)
+    {
+        return muni_errorInvalid;
+    }
+    if (segmenter.phase == muni_phaseBusy)
+    {
+        return muni_errorBusy;
+    }
+    // The piece is the whole text when it starts at offset 0 and nothing
+    // follows it.
+    if (cursor->moreFollows || cursor->pendingCount != 0 || cursor->offset != cursor->position)
+    {
+        return muni_errorState;
+    }
+    size_t length = cursor->length;
+    if (offset == length)
+    {
+        *beforeOut = length;
+        *afterOut = length;
+        return muni_success;
+    }
+    const uint8_t* text = cursor->text;
+    size_t restart;
+    size_t start = Restart(&segmenter, text, length, offset, &restart);
+    muniSegmenter local;
+    InitLocal(&local, &segmenter, text + start, length - start, false);
+    size_t before = restart;
+    size_t after = length;
+    size_t found;
+    while (Next(&local, &found) == muni_success)
+    {
+        found += start;
+        if (found > offset)
+        {
+            after = found;
+            break;
+        }
+        if (found >= restart)
+        {
+            before = found;
+        }
+    }
+    *beforeOut = before;
+    *afterOut = after;
+    return muni_success;
+}
+
 static muniResult Find(uint8_t kind, const char* text, size_t length, size_t* offsets,
                        bool* mandatory, size_t capacity, size_t* countOut)
 {
@@ -481,6 +691,25 @@ static muniResult Find(uint8_t kind, const char* text, size_t length, size_t* of
     segmenter.kind = kind;
     muniCursorInit(&segmenter.cursor, text, length, false);
     size_t count = 0;
+    if (kind == muni_segmentGrapheme)
+    {
+        // The engine fills the caller's array while it has room, then a
+        // scratch array that only counts the rest.
+        size_t scratch[64];
+        muniResult status;
+        do
+        {
+            size_t found;
+            status = count < capacity
+                         ? muniFillGraphemeSegments(&segmenter, offsets + count, capacity - count,
+                                                    &found)
+                         : muniFillGraphemeSegments(&segmenter, scratch,
+                                                    sizeof(scratch) / sizeof(scratch[0]), &found);
+            count += found;
+        } while (status == muni_success);
+        *countOut = count;
+        return count > capacity ? muni_errorCapacity : muni_success;
+    }
     size_t offset;
     while (Next(&segmenter, &offset) == muni_success)
     {
@@ -573,9 +802,11 @@ static size_t MeasureCodePoints(const char* text, size_t length, bool utf16, siz
 }
 
 // The same at grapheme cluster boundaries: the last that fits, found by
-// reading up to the first one past it.
-static size_t MeasureClusters(const char* text, size_t length, size_t maxBytes, size_t maxUnits,
-                              size_t* unitsOut)
+// reading up to the first one past it. Each cluster weighs one unit, or
+// for the column units its columns, which may be 0: a prefix that has
+// all its columns still takes the clusters of no column after it.
+static size_t MeasureClusters(const char* text, size_t length, muniTextUnit unit, size_t maxBytes,
+                              size_t maxUnits, size_t* unitsOut)
 {
     muniSegmenter segmenter;
     memset(&segmenter, 0, sizeof(segmenter));
@@ -584,10 +815,18 @@ static size_t MeasureClusters(const char* text, size_t length, size_t maxBytes, 
     size_t bytes = 0;
     size_t units = 0;
     size_t offset;
-    while (units < maxUnits && Next(&segmenter, &offset) == muni_success && offset <= maxBytes)
+    while (Next(&segmenter, &offset) == muni_success && offset <= maxBytes)
     {
+        size_t weight = unit == muni_unitGraphemeCluster
+                            ? 1
+                            : muniClusterWidth((const uint8_t*)text + bytes, offset - bytes,
+                                               unit == muni_unitColumnWide);
+        if (weight > maxUnits - units)
+        {
+            break;
+        }
         bytes = offset;
-        units++;
+        units += weight;
     }
     *unitsOut = units;
     return bytes;
@@ -596,21 +835,25 @@ static size_t MeasureClusters(const char* text, size_t length, size_t maxBytes, 
 muniResult muniMeasureUtf8(const char* text, size_t length, muniTextUnit unit, size_t maxBytes,
                            size_t maxUnits, size_t* bytesOut, size_t* unitsOut)
 {
-    if ((text == nullptr && length != 0) ||
-        (unit != muni_unitCodePoint && unit != muni_unitGraphemeCluster && unit != muni_unitUtf16))
+    if ((text == nullptr && length != 0) || (uint32_t)unit > muni_unitColumnWide)
     {
         return muni_errorInvalid;
     }
     size_t bytes = length;
     size_t units = 0;
-    if (maxBytes < length || maxUnits < length || unitsOut != nullptr)
+    // A cut that fits whole and counts nothing needs no walk. A text has
+    // no more units than bytes, but in the wide column unit up to twice
+    // as many: an ill-formed byte reads as U+FFFD, which is Ambiguous. In
+    // the other column unit a cluster of two columns has two bytes or
+    // more, since its first code point is a well-formed one past U+1000
+    // or it holds U+FE0F or two regional indicators.
+    bool fitsAll = unit == muni_unitColumnWide ? maxUnits / 2 >= length : maxUnits >= length;
+    if (maxBytes < length || !fitsAll || unitsOut != nullptr)
     {
-        // A cut that fits whole and counts nothing needs no walk: a unit is
-        // at least a byte.
-        bytes = unit == muni_unitGraphemeCluster
-                    ? MeasureClusters(text, length, maxBytes, maxUnits, &units)
-                    : MeasureCodePoints(text, length, unit == muni_unitUtf16, maxBytes, maxUnits,
-                                        &units);
+        bytes = unit == muni_unitCodePoint || unit == muni_unitUtf16
+                    ? MeasureCodePoints(text, length, unit == muni_unitUtf16, maxBytes, maxUnits,
+                                        &units)
+                    : MeasureClusters(text, length, unit, maxBytes, maxUnits, &units);
     }
     if (bytesOut != nullptr)
     {

@@ -80,52 +80,44 @@ static inline muniResult muniClassifyUtf8Lead(uint8_t byte, muniUtf8Lead* leadOu
     return byte < 0xF8 ? muni_errorUtf8TooLarge : muni_errorUtf8Lead;
 }
 
+// The general path of muniStepUtf8, for every sequence: four-byte ones
+// and ill-formed ones, which the inline fast paths leave to it.
+muniResult muniStepUtf8Slow(const uint8_t* bytes, size_t length, uint32_t* codePointOut,
+                            size_t* sizeOut);
+
 // Decodes the sequence at bytes[0], with length >= 1 bytes available. On
 // success writes the code point and the sequence length; on an error
 // writes U+FFFD and the length of the maximal ill-formed subpart, which
-// is at least 1, so a caller that skips it always makes progress.
+// is at least 1, so a caller that skips it always makes progress. ASCII
+// and well-formed two- and three-byte sequences, most text, decode
+// inline; the rest calls muniStepUtf8Slow, which gives the same result
+// for those too.
 static inline muniResult muniStepUtf8(const uint8_t* bytes, size_t length, uint32_t* codePointOut,
                                       size_t* sizeOut)
 {
     uint8_t first = bytes[0];
-    *codePointOut = MUNI_REPLACEMENT_CHARACTER;
-    *sizeOut = 1;
     if (first < 0x80)
     {
         *codePointOut = first;
+        *sizeOut = 1;
         return muni_success;
     }
-    muniUtf8Lead lead;
-    muniResult status = muniClassifyUtf8Lead(first, &lead);
-    if (status != muni_success)
+    if (first >= 0xC2 && first <= 0xDF && length >= 2 && (bytes[1] & 0xC0u) == 0x80)
     {
-        return status;
+        *codePointOut = (uint32_t)(first & 0x1Fu) << 6 | (bytes[1] & 0x3Fu);
+        *sizeOut = 2;
+        return muni_success;
     }
-    uint32_t codePoint = lead.payload;
-    for (size_t i = 1; i <= lead.continuations; i++)
+    if ((first & 0xF0u) == 0xE0 && length >= 3 && (bytes[1] & 0xC0u) == 0x80 &&
+        (bytes[2] & 0xC0u) == 0x80 && (first != 0xE0 || bytes[1] >= 0xA0) &&
+        (first != 0xED || bytes[1] < 0xA0))
     {
-        *sizeOut = i;
-        if (i >= length)
-        {
-            return muni_errorUtf8Truncated;
-        }
-        uint8_t byte = bytes[i];
-        uint8_t low = i == 1 ? lead.low : 0x80;
-        uint8_t high = i == 1 ? lead.high : 0xBF;
-        if (byte < low || byte > high)
-        {
-            bool continuation = byte >= 0x80 && byte <= 0xBF;
-            if (i == 1 && continuation)
-            {
-                return byte < low ? lead.belowLow : lead.aboveHigh;
-            }
-            return muni_errorUtf8Continuation;
-        }
-        codePoint = (codePoint << 6) | (byte & 0x3Fu);
+        *codePointOut = (uint32_t)(first & 0x0Fu) << 12 | (uint32_t)(bytes[1] & 0x3Fu) << 6 |
+                        (bytes[2] & 0x3Fu);
+        *sizeOut = 3;
+        return muni_success;
     }
-    *codePointOut = codePoint;
-    *sizeOut = lead.continuations + 1;
-    return muni_success;
+    return muniStepUtf8Slow(bytes, length, codePointOut, sizeOut);
 }
 
 #endif // MAUL_UNICODE_SRC_ENCODING_H
