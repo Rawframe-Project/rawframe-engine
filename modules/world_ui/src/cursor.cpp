@@ -156,6 +156,12 @@ private:
             for (std::size_t at = 0; at < kBase.bytes.size(); ++at) {
                 made.pixels[at] = static_cast<std::uint8_t>(kBase.bytes[at]);
             }
+            // The same image at the same hotspot asks the window nothing.
+            if (window.images.size() == 1 && window.images[0].width == made.width &&
+                window.images[0].height == made.height && window.images[0].pixels == made.pixels &&
+                window.hotspotX == asked_->hotspotX && window.hotspotY == asked_->hotspotY) {
+                return false;
+            }
             window.images.assign(1, std::move(made));
             window.hotspotX = asked_->hotspotX;
             window.hotspotY = asked_->hotspotY;
