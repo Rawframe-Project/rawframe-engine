@@ -7,7 +7,8 @@
 // double and the C library computes in it (glibc on x86 and arm64), else
 // against its double function, which is allowed its own error. The test
 // checks each promise on a few thousand inputs a sweep; the
-// rawframe_elementary_ulps program measures every sweep on a million, and
+// rawframe_elementary_ulps program measures every sweep on a million where
+// the reference is long double, and skips where it is not, and
 // the numbers in rawframe/base/elementary.h are what it reports.
 
 #include "rawframe/base/elementary.h"

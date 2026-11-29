@@ -210,6 +210,16 @@ class LibmCalls(unittest.TestCase):
         self.assertIsNone(libm_call_in('    out += "    return sin(a); // wave\\n";'))
         self.assertEqual(libm_call_in('    out += "// a wave"; return std::sin(a);'), "sin")
 
+    def test_a_quote_character_does_not_open_a_string(self):
+        self.assertIsNone(libm_call_in("""    if (c == '"') out += "sin(x)";"""))
+        self.assertEqual(libm_call_in("""    if (c == '"') y = std::sin(x) + g("a");"""), "sin")
+        self.assertIsNone(libm_call_in("""    if (c == '\\'') out += "sin(x)";"""))
+        self.assertEqual(libm_call_in("""    out += "'"; y = std::cos(x) + g('a');"""), "cos")
+
+    def test_a_digit_separator_is_not_a_character(self):
+        self.assertEqual(libm_call_in("    const double kX = 1'000'000 * std::exp(y) + 0xFF'FF;"), "exp")
+        self.assertIsNone(libm_call_in("    const int kN = 1'000; out += \"pow(x, 2)\";"))
+
     def test_presentation_says_so(self):
         self.assertIsNone(libm_call_in("    const float kYaw = std::atan2(x, z); // presentation only"))
 

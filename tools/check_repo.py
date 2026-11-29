@@ -104,7 +104,10 @@ LIBM_CALL = re.compile(
     r"(?<![\w:.>])(?:::)?(?:std::)?"
     r"(sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|asinh|acosh|atanh|sincos|exp|exp2|expm1|log|log2|log10"
     r"|log1p|pow|cbrt|hypot|erf|erfc|tgamma|lgamma)[fl]?\s*\(")
-STRING_LITERAL = re.compile(r'"(?:[^"\\]|\\.)*"')
+# A string, or a character: one character or one escape between quotes, not
+# after a digit, so a digit separator (1'000'000, 0xFF'FF) is not one. Read
+# from the left, whichever opens first, so '"' is a character and "'" a string.
+LITERAL = re.compile(r'"(?:[^"\\]|\\.)*"' r"|(?<![0-9A-Fa-f])'(?:[^'\\]|\\(?:'|[^']+))'")
 PRESENTATION_ONLY = "// presentation only"
 BOUNDS_HEADER = Path("modules/execution/include/rawframe/execution/bounds.h")
 BOUNDS_LITERAL = re.compile(r"\b(4096|1024)\b|from(Milli)?[Ss]econds\(\s*\d")
@@ -279,9 +282,11 @@ def libm_call_in(line):
     not say it only presents what it computes."""
     if PRESENTATION_ONLY in line:
         return None
-    # Strings first, so a string that holds `//` (shader text a module
-    # writes) is not read as a comment, nor what follows it as code.
-    found = LIBM_CALL.search(STRING_LITERAL.sub('""', line).split("//")[0])
+    # Literals first, so a string that holds `//` (shader text a module
+    # writes) is not read as a comment, nor what follows it as code, and a
+    # '"' does not open a string.
+    blank = LITERAL.sub(lambda literal: literal.group(0)[0] * 2, line)
+    found = LIBM_CALL.search(blank.split("//")[0])
     return found.group(1) if found else None
 
 
