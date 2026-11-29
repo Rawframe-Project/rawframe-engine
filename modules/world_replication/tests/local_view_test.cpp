@@ -102,3 +102,31 @@ RAWFRAME_TEST(ALocalViewShowsTheWorldWhereItIsKept) {
     shown = nullptr;
     simulated = nullptr;
 }
+
+RAWFRAME_TEST(ALocalViewOfAPlayedGameIsRefused) {
+    std::vector<composition::Problem> problems;
+    const auto kPlan = composition::compose(
+        composition::CompositionRequest{.registrars = kRegistrars,
+                                        .shutdownBudget = execution::MonotonicDuration::fromSeconds(1)},
+        problems);
+    // Not an editor's World: it runs a game, which a server decides.
+    const auto kConfiguration = composition::Configuration::parse("world.tick_rate = 10\n");
+    RAWFRAME_EXPECT(kPlan.has_value() && kConfiguration.has_value());
+    if (!kPlan.has_value() || !kConfiguration.has_value()) {
+        return;
+    }
+    execution::ManualClock clock;
+    execution::CancellationScope root{clock};
+    composition::Composition composition{*kPlan,
+                                         composition::HostServices{.clock = &clock,
+                                                                   .scope = &root,
+                                                                   .cpu = &test::cpuExecutor(),
+                                                                   .blockingIo = &test::blockingIoExecutor(),
+                                                                   .configuration = &*kConfiguration}};
+    const result::Status kStarted = composition.start();
+    RAWFRAME_EXPECT(!kStarted.has_value());
+    RAWFRAME_EXPECT(shown == nullptr);
+    composition.stop();
+    shown = nullptr;
+    simulated = nullptr;
+}

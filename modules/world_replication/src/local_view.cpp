@@ -1,5 +1,7 @@
 #include "rawframe/composition/composition.h"
+#include "rawframe/composition/configuration.h"
 #include "rawframe/world_replication/client_worlds.h"
+#include "rawframe/world_replication/errors.h"
 #include "rawframe/world_replication/registrar.h"
 #include "rawframe/world_runtime/simulation.h"
 
@@ -27,6 +29,15 @@ public:
     }
 
     result::Status load(composition::ParticipantContext& context) {
+        // Shown where it is kept only while it is edited: a World that runs
+        // a game is the server's, and a client sees it through replication.
+        RAWFRAME_TRY_ASSIGN(const bool kEdited, context.configuration().truth("world.edited", false));
+        if (!kEdited) {
+            return result::fail(result::ErrorClass::FailedPrecondition,
+                                kReplicationDomain,
+                                code(ReplicationError::NotEdited),
+                                "a local view shows an editor's World alone (world.edited = true)");
+        }
         RAWFRAME_TRY_ASSIGN(simulation_, context.capability(world_runtime::kSimulation));
         return {};
     }
