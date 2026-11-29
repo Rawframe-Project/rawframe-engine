@@ -17,6 +17,7 @@
 #include "rawframe/world_runtime/registrar.h"
 #include "rawframe/world_tooling/preview.h"
 #include "rawframe/world_tooling/registrar.h"
+#include "viewport_pace.h"
 
 #include <array>
 #include <cstdint>
@@ -60,6 +61,8 @@ constexpr std::string_view kLentWithFrames[] = {render::kFrames.name,
                                                 world_tooling::kDirectTooling.name};
 constexpr std::string_view kLentAlone[] = {
     view::kPreviewCamera.name, world_tooling::kPreviewer.name, world_tooling::kDirectTooling.name};
+
+constexpr diagnostics::EventIdentity kPaced{"studio", "edited_viewport_pace"};
 
 constexpr std::string_view kProvided[] = {kEditedGame.name};
 constexpr std::string_view kMaybe[] = {render::kFrames.name};
@@ -161,6 +164,22 @@ public:
         if (game_ != nullptr) {
             game_->composition->stop();
             game_.reset();
+            // What its viewport took while it ran, for the run's records
+            // and the edit viewport's benchmark.
+            const ViewportPaceSummary kPace = pace_.summary();
+            context_->emitter().log(diagnostics::Severity::Info,
+                                    kPaced,
+                                    "how the edited game's viewport kept up",
+                                    {diagnostics::field("iterations", kPace.iterations),
+                                     diagnostics::field("iterationMedianUs", kPace.iterationMedianUs),
+                                     diagnostics::field("iterationP95Us", kPace.iterationP95Us),
+                                     diagnostics::field("flights", kPace.flights),
+                                     diagnostics::field("submittedMedianUs", kPace.submittedMedianUs),
+                                     diagnostics::field("submittedP95Us", kPace.submittedP95Us),
+                                     diagnostics::field("doneMedianUs", kPace.doneMedianUs),
+                                     diagnostics::field("doneP95Us", kPace.doneP95Us),
+                                     diagnostics::field("doneMostUs", kPace.doneMostUs)});
+            pace_ = ViewportPace{};
         }
     }
 
@@ -178,7 +197,16 @@ public:
 
     bool steer(const world_tooling::WindowInput& input, view::ViewSize size) override {
         steered_ = size;
-        return control_.take(previewer_.camera, input, size);
+        const view::Steering kBefore = previewer_.camera.steering();
+        const bool kTaken = control_.take(previewer_.camera, input, size);
+        // What turns, pans, orbits or wheels the view is a flight, timed to
+        // the frame that shows it.
+        const view::Steering& kAfter = previewer_.camera.steering();
+        if (context_ != nullptr && (kAfter.turn != kBefore.turn || kAfter.pan != kBefore.pan ||
+                                    kAfter.orbit != kBefore.orbit || kAfter.wheel != kBefore.wheel)) {
+            pace_.moved(context_->clock().now());
+        }
+        return kTaken;
     }
 
     void runHostPhase(composition::HostPhase phase, const composition::HostFrame& frame) noexcept override {
@@ -194,6 +222,9 @@ public:
             previewer_.camera.fly(kSeconds, static_cast<double>(steered_.height));
         }
         game_->composition->runHostPhase(phase, frame);
+        if (phase == composition::HostPhase::FrameEnd && frames_ != nullptr) {
+            pace_.ended(frame.now, context_->clock().now(), frames_->pace());
+        }
     }
 
     void stop() noexcept override {
@@ -224,6 +255,8 @@ private:
     view::PreviewControl control_{true};
     view::ViewSize steered_{.width = 1280, .height = 720};
     std::optional<execution::MonotonicInstant> flown_;
+    /// How its viewport keeps up while a game runs.
+    ViewportPace pace_;
     std::unique_ptr<Game> game_;
 };
 
