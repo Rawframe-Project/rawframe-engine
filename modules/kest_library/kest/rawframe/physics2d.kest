@@ -35,6 +35,10 @@ struct Body2D {
     bullet: bool
     // Detects what overlaps it and pushes nothing: a trigger zone.
     sensor: bool
+    // In a contact between two dynamic bodies, the higher side is not
+    // pushed by the lower. Static and kinematic bodies outrank every
+    // dynamic one; nought is the default.
+    dominance: i8
     // Its collision class's identity, as the game's collision lines declare
     // it; nought is none.
     collisionClass: u64

@@ -13,6 +13,7 @@
 #include <numbers>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace rawframe;
@@ -199,6 +200,35 @@ RAWFRAME_TEST(ATilesBodyIsStaticSolidAndOfAKnownTilemap) {
         const auto kMade = Physics2D::create(kSettings);
         RAWFRAME_EXPECT(!kMade.has_value() && kMade.error().code() == code(Physics2DError::InvalidSettings));
     }
+}
+
+RAWFRAME_TEST(ABodyOfHigherDominanceIsNotPushedByWhatItMeets) {
+    // Three carts of a crate's weight sliding at 4 m/s into resting crates
+    // as heavy: one that dominates the crate keeps its speed and drives it
+    // ahead; one that does not shares its speed with it; and one meeting a
+    // crate below the default dominates it as much.
+    Scene scene{{.gravityY = 0}};
+    Body2D dominant = kCrate;
+    dominant.dominance = 1;
+    Body2D below = kCrate;
+    below.dominance = -1;
+    const world::EntityHandle kDominant = scene.body(dominant, {.c = 1}, {.x = 4});
+    const world::EntityHandle kDriven = scene.body(kCrate, {.x = 2, .c = 1});
+    const world::EntityHandle kPlain = scene.body(kCrate, {.y = 5, .c = 1}, {.x = 4});
+    const world::EntityHandle kShared = scene.body(kCrate, {.x = 2, .y = 5, .c = 1});
+    const world::EntityHandle kOver = scene.body(kCrate, {.y = 10, .c = 1}, {.x = 4});
+    const world::EntityHandle kUnder = scene.body(below, {.x = 2, .y = 10, .c = 1});
+    scene.run(60);
+    for (const auto& [kCart, kCrateMet] : {std::pair{kDominant, kDriven}, std::pair{kOver, kUnder}}) {
+        RAWFRAME_EXPECT(std::abs(scene.velocity(kCart).x - 4) < 0.05);
+        RAWFRAME_EXPECT(scene.pose(kCrateMet).x > scene.pose(kCart).x + 0.9 && scene.velocity(kCrateMet).x >= 3.95);
+    }
+    RAWFRAME_EXPECT(scene.velocity(kPlain).x < 3 && scene.velocity(kShared).x > 1);
+    RAWFRAME_EXPECT(scene.physics->statistics().bodiesRefused == 0);
+    // Dominance enters the contact solve: the same bits on every compiler
+    // and target the check builds, x86-64 and wasm32 alike.
+    std::printf("dominance digest %016llx\n", static_cast<unsigned long long>(scene.physics->digest()));
+    RAWFRAME_EXPECT(scene.physics->digest() == 0xc8a18eb8206cd2eeULL);
 }
 
 RAWFRAME_TEST(AKinematicBodyIsCarriedToItsTargetPushingWhatItMeets) {

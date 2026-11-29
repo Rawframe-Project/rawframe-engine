@@ -44,10 +44,10 @@ template <typename T> [[nodiscard]] bool same(const T& left, const T& right) noe
         return std::bit_cast<std::uint32_t>(value);
     };
     return left.motion == right.motion && left.shape == right.shape && left.fixedRotation == right.fixedRotation &&
-           left.bullet == right.bullet && left.sensor == right.sensor && left.collisionClass == right.collisionClass &&
-           kBits(left.width) == kBits(right.width) && kBits(left.height) == kBits(right.height) &&
-           kBits(left.density) == kBits(right.density) && kBits(left.friction) == kBits(right.friction) &&
-           kBits(left.restitution) == kBits(right.restitution) &&
+           left.bullet == right.bullet && left.sensor == right.sensor && left.dominance == right.dominance &&
+           left.collisionClass == right.collisionClass && kBits(left.width) == kBits(right.width) &&
+           kBits(left.height) == kBits(right.height) && kBits(left.density) == kBits(right.density) &&
+           kBits(left.friction) == kBits(right.friction) && kBits(left.restitution) == kBits(right.restitution) &&
            kBits(left.linearDamping) == kBits(right.linearDamping) &&
            kBits(left.angularDamping) == kBits(right.angularDamping);
 }
@@ -228,6 +228,7 @@ struct Physics2D::State {
         definition.angularDamping = body.angularDamping;
         definition.motionLocks.angularZ = body.fixedRotation;
         definition.enableBullet = body.bullet;
+        definition.dominance = body.dominance;
         definition.userData = (std::uint64_t{row.entity.slot} << 32U) | row.entity.generation;
         m2BodyId kBody{};
         if (m2CreateBody(physics, &definition, &kBody) != m2_success) {

@@ -221,7 +221,7 @@ fn raise(owner: world.Entity, x: i32, z: i32) {
     let stall = world.create()
     Stall.insert(stall, Stall(owner, x, z, u32(1)))
     Till.insert(stall, Till(i64(0)))
-    Body3D.insert(stall, physics3d.Body3D(physics3d.STATIC, physics3d.BOX, true, false, false, STALLS, 1.5, 1.0,
+    Body3D.insert(stall, physics3d.Body3D(physics3d.STATIC, physics3d.BOX, true, false, false, i8(0), STALLS, 1.5, 1.0,
                                           1.5, 0.0, 0.0, 0.0, 0.0, 0.0))
     Pose3D.insert(stall, physics3d.Pose3D(middleOf(x), 1.0, middleOf(z), 0.0, 0.0, 0.0, 1.0))
     Velocity3D.insert(stall, physics3d.Velocity3D(0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
@@ -410,8 +410,8 @@ fn open(count: i32, gates: [Gate]) {
 fn arrive(fromX: f64, x: f64, z: f64) {
     let customer = world.create()
     Customer.insert(customer, Customer(x, z, u32(0)))
-    Body3D.insert(customer, physics3d.Body3D(physics3d.KINEMATIC, physics3d.SPHERE, false, false, true, CUSTOMERS,
-                                             0.35, 0.35, 0.35, 0.0, 0.0, 0.0, 0.0, 0.0))
+    Body3D.insert(customer, physics3d.Body3D(physics3d.KINEMATIC, physics3d.SPHERE, false, false, true, i8(0),
+                                             CUSTOMERS, 0.35, 0.35, 0.35, 0.0, 0.0, 0.0, 0.0, 0.0))
     Pose3D.insert(customer, physics3d.Pose3D(fromX, 0.35, HALF, 0.0, 0.0, 0.0, 1.0))
     Velocity3D.insert(customer, physics3d.Velocity3D(0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
     // Steered round the other customers, a little faster than it walks

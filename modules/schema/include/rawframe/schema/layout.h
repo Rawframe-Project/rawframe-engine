@@ -20,6 +20,7 @@ enum class FieldType : std::uint8_t {
     Bool,
     F32,
     F64,
+    I8,
 };
 
 struct ComponentField {

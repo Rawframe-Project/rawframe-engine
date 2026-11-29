@@ -58,6 +58,12 @@ struct Body3D {
     bool bullet = false;
     /// Detects what overlaps it and pushes nothing (a trigger zone).
     bool sensor = false;
+    /// In a contact between two dynamic bodies, the side with the higher
+    /// dominance is not pushed by the lower: a vehicle or a character
+    /// that light crates must not shove. Static and kinematic bodies
+    /// outrank every dynamic one; joints are unaffected. Nought is the
+    /// default.
+    std::int8_t dominance = 0;
     /// Its collision class's durable identity (rawframe.physics); nought is
     /// none.
     std::uint64_t collisionClass = 0;
