@@ -1171,6 +1171,31 @@ RAWFRAME_TEST(AHingesSpringPullsItBackToWhereItWasMade) {
     RAWFRAME_EXPECT(scene.pose(kSprung).y > 4.8 && scene.pose(kSprung).x > 0.45);
 }
 
+RAWFRAME_TEST(ASlidersSpringHoldsItsTravelNearWhereItWasMade) {
+    // A bar held by its middle half a meter below a post, free up and down
+    // it on a spring of 2 Hz: it sags by g over the spring's angular
+    // frequency squared, and no further. Held by its middle, so the spring
+    // pulls on the bar's mass alone, with no lever to turn it.
+    Scene scene;
+    const world::EntityHandle kPost = scene.body(kPostBody, {.y = 5});
+    const world::EntityHandle kSprung = scene.body(kBar, {.y = 4.5});
+    Joint2D slider{.a = kPost, .b = kSprung, .anchorAY = -0.5F};
+    slider.linearY = kFree;
+    slider.springHertz = 2;
+    slider.springDampingRatio = 1;
+    static_cast<void>(joint(scene, slider));
+    // And one without a spring, which falls.
+    const world::EntityHandle kOtherPost = scene.body(kPostBody, {.x = 5, .y = 5});
+    const world::EntityHandle kLoose = scene.body(kBar, {.x = 5, .y = 4.5});
+    Joint2D loose{.a = kOtherPost, .b = kLoose, .anchorAY = -0.5F};
+    loose.linearY = kFree;
+    static_cast<void>(joint(scene, loose));
+    scene.run(120);
+    const double kSag = 10 / ((2 * std::numbers::pi * 2) * (2 * std::numbers::pi * 2));
+    RAWFRAME_EXPECT(std::abs(scene.pose(kSprung).y - (4.5 - kSag)) < 0.02 && std::abs(scene.pose(kSprung).x) < 0.01);
+    RAWFRAME_EXPECT(scene.pose(kLoose).y < 3);
+}
+
 RAWFRAME_TEST(AConstantForceActsEveryStepInTheFrameItIsGiven) {
     // A crate of one kilogram held up against gravity by ten newtons.
     Scene scene;

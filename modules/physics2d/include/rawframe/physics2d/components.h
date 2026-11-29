@@ -237,7 +237,8 @@ struct Character2D {
 /// false. All this is the generic kind; `kind` (physics::JointKind) makes it
 /// a distance joint (a rope, a rod, a spring), a wheel (its suspension along
 /// `axis`), a pulley, or a gear instead, between the same anchors. A
-/// hinge's spring pulls its angle back to where it was made.
+/// hinge's spring pulls its angle back to where it was made, and a
+/// slider's its travel.
 struct Joint2D {
     static constexpr schema::ComponentTypeId kComponentTypeId =
         schema::ComponentTypeId::fromText("217eaf04-507b-4d94-b363-2c8bf99f4174");
