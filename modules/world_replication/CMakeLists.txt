@@ -3,10 +3,10 @@
 # that turns committed World state into state datagrams and input datagrams
 # into World input. Owns NetEntityId.
 rawframe_module(NAME world_replication
-    SOURCES src/bots_participant.cpp src/checksum.cpp src/client.cpp src/codec.cpp src/interpolation.cpp src/participants.cpp src/prediction.cpp src/publish.cpp src/records.cpp src/server.cpp
+    SOURCES src/bots_participant.cpp src/checksum.cpp src/client.cpp src/codec.cpp src/interpolation.cpp src/local_view.cpp src/participants.cpp src/prediction.cpp src/publish.cpp src/records.cpp src/server.cpp
     DEPS game_content world_runtime network world composition schema execution diagnostics result base
 )
 
-rawframe_module_tests(NAME world_replication SOURCES tests/checksums_test.cpp tests/effects_test.cpp tests/prediction_test.cpp
-                      tests/records_test.cpp)
+rawframe_module_tests(NAME world_replication SOURCES tests/checksums_test.cpp tests/effects_test.cpp tests/local_view_test.cpp
+                      tests/prediction_test.cpp tests/records_test.cpp)
 rawframe_module_fuzz(NAME world_replication TARGET records SEEDS tests/seeds SOURCES tests/fuzz_records.cpp)

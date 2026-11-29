@@ -58,6 +58,8 @@ Each replicated component has a codec built from its Kest layout, which writes i
 
 The client mirrors mapped entities in its own World. It applies only whole, validated datagrams and never an older value over a newer one. `interpolate` components of other entities are shown between received states, a little in the past, rather than as each arrives.
 
+What a client draws, plays and hears reads its mirror World through the client worlds `world_replication` lends. An editor's World (`world.edited`), which plays nothing, is lent the same way where it is kept (`rawframe.replication.local_view`): one client with no player, nothing replicated, so Studio draws the scene it edits without a server and a replica in between. A played game always goes through a server: the local view refuses to start for a World without `world.edited`.
+
 ## Interest
 
 Without an `interest` line every entity is in every connection's interest. With one, an entity whose position component lies within the radius of the player enters, and leaves beyond a slightly larger radius, so one at the edge does not flicker. An entity without the component is in every connection's interest, and a connection's own player always is. An entity that leaves is retired from the connection as though it were gone; one that comes back is declared afresh under a new id. A district a scene spawns enters together and stays while any of its entities is in range.

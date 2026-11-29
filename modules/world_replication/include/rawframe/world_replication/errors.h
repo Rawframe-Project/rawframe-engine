@@ -27,6 +27,9 @@ enum class ReplicationError : std::uint32_t {
     StaleEpoch = 6,
     /// An input window over its bound, or from too far ahead.
     InputRefused = 7,
+    /// A local view of a World that is not an editor's: a played game
+    /// is shown through its server.
+    NotEdited = 8,
 };
 
 [[nodiscard]] constexpr result::ErrorCode code(ReplicationError error) noexcept {
