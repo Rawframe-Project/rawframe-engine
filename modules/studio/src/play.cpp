@@ -166,21 +166,10 @@ result::Result<Play> Play::start(const PlaySettings& settings) {
 
 result::Status Play::openInProcess() {
     ++launches_;
-    // The fourth port of a block, which a played game's server, client
-    // and endpoints never take.
-    const auto kPort = static_cast<std::uint16_t>(20003 + (base::secureRandomWord() % 2500) * 4);
-    std::error_code error;
-    std::filesystem::remove(directory_ / "edit.fingerprint", error);
-    const std::string kSettings = "tooling.endpoint = 127.0.0.1:" + std::to_string(kPort) +
-                                  "\ntooling.token_file = " + (directory_ / "token").generic_string() +
-                                  "\ntooling.grants = inspect debug run view\nnetwork.quic.self_signed = true\n"
-                                  "network.quic.fingerprint_file = " +
-                                  (directory_ / "edit.fingerprint").generic_string() + "\n";
-    RAWFRAME_TRY(settings_.inProcess->open(
-        EditedGameSettings{.game = settings_.game, .content = settings_.content, .settings = kSettings}));
-    endpointPort_ = kPort;
-    serverEndpointPort_ = kPort;
-    return {};
+    // Reached in this process, with no socket: never the debugger, whose
+    // stop would hold the thread that asks.
+    return settings_.inProcess->open(EditedGameSettings{
+        .game = settings_.game, .content = settings_.content, .settings = "tooling.grants = inspect view run\n"});
 }
 
 result::Status Play::launch() {
@@ -420,20 +409,18 @@ void Play::startOthers() {
 
 std::optional<Preview> Play::preview() {
     std::error_code error;
-    // In Studio's own process, once its endpoint has said who it is: the
-    // client's and the server's at once.
+    // In Studio's own process, once it runs: the client's and the
+    // server's at once, reached through the session's opener, which
+    // names no endpoint, pin or token.
     if (settings_.inProcess != nullptr) {
-        if (!settings_.inProcess->running() ||
-            std::filesystem::file_size(directory_ / "edit.fingerprint", error) == 0 || error) {
+        if (!settings_.inProcess->running()) {
             return std::nullopt;
         }
-        const std::string kEndpoint = "127.0.0.1:" + std::to_string(endpointPort_);
-        const std::string kPin = (directory_ / "edit.fingerprint").string();
-        return Preview{.endpoint = kEndpoint,
-                       .pinFile = kPin,
-                       .tokenFile = (directory_ / "token").string(),
-                       .serverEndpoint = kEndpoint,
-                       .serverPinFile = kPin};
+        return Preview{.endpoint = std::string{kEditedHere},
+                       .pinFile = std::string{kEditedHere},
+                       .tokenFile = std::string{kEditedHere},
+                       .serverEndpoint = std::string{kEditedHere},
+                       .serverPinFile = std::string{kEditedHere}};
     }
     if (std::filesystem::file_size(directory_ / "client.fingerprint", error) == 0 || error) {
         return std::nullopt;

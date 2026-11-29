@@ -3,7 +3,6 @@
 #include "rawframe/composition/composition.h"
 #include "rawframe/composition/configuration.h"
 #include "rawframe/game_content/registrar.h"
-#include "rawframe/network_quic/registrar.h"
 #include "rawframe/physics2d/registrar.h"
 #include "rawframe/physics3d/registrar.h"
 #include "rawframe/render/frame.h"
@@ -36,9 +35,9 @@ namespace {
 
 /// The game's runtime set, each module's own registrar: what a client
 /// draws its World with, the World kept here instead of mirrored, and the
-/// tooling endpoint the session's preview speaks to, as it would to a
-/// client's and a server's.
-constexpr std::array<composition::RegistrarEntry, 11> kGameRegistrars = {
+/// tooling the session's preview speaks to, in this process with no
+/// socket, as it would to a client's and a server's endpoints.
+constexpr std::array<composition::RegistrarEntry, 10> kGameRegistrars = {
     composition::RegistrarEntry{"game_content", &game_content::registerParticipants, game_content::kScopes},
     composition::RegistrarEntry{"physics2d", &physics2d::registerParticipants, physics2d::kScopes},
     composition::RegistrarEntry{"physics3d", &physics3d::registerParticipants, physics3d::kScopes},
@@ -48,26 +47,29 @@ constexpr std::array<composition::RegistrarEntry, 11> kGameRegistrars = {
     composition::RegistrarEntry{"world_animation", &world_animation::registerParticipants, world_animation::kScopes},
     composition::RegistrarEntry{"render_scene", &render_scene::registerParticipants, render_scene::kScopes},
     composition::RegistrarEntry{"render_scene_gpu", &render_scene_gpu::registerParticipants, render_scene_gpu::kScopes},
-    composition::RegistrarEntry{"network_quic", &network_quic::registerParticipants, network_quic::kScopes},
     composition::RegistrarEntry{"world_tooling", &world_tooling::registerParticipants, world_tooling::kScopes},
 };
 
 /// What the game's set is lent: Studio's frames, which its scene draws
-/// into first, the preview camera it is seen through, and the preview's
-/// tooling over that camera, which its endpoint answers with.
-constexpr std::string_view kLentWithFrames[] = {
-    render::kFrames.name, view::kPreviewCamera.name, world_tooling::kPreviewer.name};
-constexpr std::string_view kLentAlone[] = {view::kPreviewCamera.name, world_tooling::kPreviewer.name};
+/// into first, the preview camera it is seen through, the preview's
+/// tooling over that camera, which its endpoint answers with, and where
+/// that endpoint is reached in this process.
+constexpr std::string_view kLentWithFrames[] = {render::kFrames.name,
+                                                view::kPreviewCamera.name,
+                                                world_tooling::kPreviewer.name,
+                                                world_tooling::kDirectTooling.name};
+constexpr std::string_view kLentAlone[] = {
+    view::kPreviewCamera.name, world_tooling::kPreviewer.name, world_tooling::kDirectTooling.name};
 
 constexpr std::string_view kProvided[] = {kEditedGame.name};
 constexpr std::string_view kMaybe[] = {render::kFrames.name};
 
 /// The game's set stops within this, its participants' budgets together
-/// (its QUIC endpoint's two seconds, its saves' a second, its content's
-/// and checkpoints' half a second each, and the rest's tenths), and the
-/// participant within a little more.
-constexpr auto kGameStopBudget = execution::MonotonicDuration::fromMilliseconds(5000);
-constexpr auto kStopBudget = execution::MonotonicDuration::fromMilliseconds(5100);
+/// (its saves' a second, its content's and checkpoints' half a second
+/// each, and the rest's tenths: 2.95 seconds), and the participant within a
+/// little more. It serves no socket, so no transport's stop is among them.
+constexpr auto kGameStopBudget = execution::MonotonicDuration::fromMilliseconds(3000);
+constexpr auto kStopBudget = execution::MonotonicDuration::fromMilliseconds(3100);
 
 /// Every phase, as the game's set runs in each.
 constexpr auto kEveryPhase = static_cast<std::uint16_t>((1U << composition::kHostPhaseCount) - 1U);
@@ -135,6 +137,8 @@ public:
             composition::LentCapability{view::kPreviewCamera.name, composition::provideAs(previewer_.camera)});
         game->lending.push_back(composition::LentCapability{
             world_tooling::kPreviewer.name, composition::provideAs<world_tooling::Previewer>(previewer_)});
+        game->lending.push_back(
+            composition::LentCapability{world_tooling::kDirectTooling.name, composition::provideAs(direct_)});
         if (frames_ != nullptr) {
             game->lending.push_back(
                 composition::LentCapability{render::kFrames.name, composition::provideAs(*frames_)});
@@ -166,6 +170,10 @@ public:
 
     [[nodiscard]] view::PreviewCamera& camera() noexcept override {
         return previewer_.camera;
+    }
+
+    world_tooling::DirectTooling& direct() noexcept override {
+        return direct_;
     }
 
     bool steer(const world_tooling::WindowInput& input, view::ViewSize size) override {
@@ -207,6 +215,10 @@ private:
     /// The preview camera and the tooling over it, kept from game to game:
     /// a view moved stays where it was moved.
     view::PreviewTooling previewer_;
+    /// Where its tooling is reached in this process, kept from game to
+    /// game: its participant reaches it as it starts and lets go as it
+    /// stops, so it outlives every link the session holds.
+    world_tooling::DirectTooling direct_;
     /// Steered as an editor's viewport camera is flown, the viewport last
     /// `steered_` large; when it was last flown.
     view::PreviewControl control_{true};

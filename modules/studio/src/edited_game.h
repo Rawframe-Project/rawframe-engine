@@ -13,6 +13,7 @@
 #include "rawframe/result/result.h"
 #include "rawframe/view/preview.h"
 #include "rawframe/view/view.h"
+#include "rawframe/world_tooling/direct.h"
 #include "rawframe/world_tooling/window_input.h"
 
 #include <filesystem>
@@ -27,9 +28,8 @@ struct EditedGameSettings {
     /// The game's content as Studio cooked it, where it holds a
     /// manifest; empty for none.
     std::filesystem::path content;
-    /// Further settings lines: its tooling endpoint's (`tooling.*` and the
-    /// QUIC identity it serves with), where the session previews it, and
-    /// the scene's (`scene.*`).
+    /// Further settings lines: its tooling's (`tooling.grants`, what the
+    /// session's preview may do) and the scene's (`scene.*`).
     std::string settings;
 };
 
@@ -54,6 +54,10 @@ public:
     /// as an editor's viewport camera is flown: the view moves in the
     /// frame drawn this iteration. Whether the camera took it alone.
     virtual bool steer(const world_tooling::WindowInput& input, view::ViewSize size) = 0;
+    /// Where the session's preview reaches its tooling in this process
+    /// (`ToolingLink::direct`): its endpoint while it runs, none
+    /// otherwise. It outlives every game opened.
+    [[nodiscard]] virtual world_tooling::DirectTooling& direct() noexcept = 0;
 };
 
 inline constexpr composition::Capability<EditedGame> kEditedGame{"rawframe.studio.edited_game"};

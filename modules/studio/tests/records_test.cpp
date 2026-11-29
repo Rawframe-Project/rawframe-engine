@@ -465,6 +465,9 @@ public:
     bool steer(const rawframe::world_tooling::WindowInput& /*input*/, rawframe::view::ViewSize /*size*/) override {
         return false;
     }
+    rawframe::world_tooling::DirectTooling& direct() noexcept override {
+        return direct_;
+    }
 
     int opens = 0;
     bool refused = false;
@@ -473,6 +476,7 @@ public:
 private:
     bool running_ = false;
     rawframe::view::PreviewCamera camera_;
+    rawframe::world_tooling::DirectTooling direct_;
 };
 
 } // namespace
@@ -497,34 +501,23 @@ RAWFRAME_TEST(AnEditedGameIsOpenedInStudiosProcessWhereOneIsGiven) {
     }
     RAWFRAME_EXPECT(play->inProcess() && here.opens == 1 && play->launches() == 1);
     RAWFRAME_EXPECT(here.opened.game == "g.game" && here.opened.content == kRoot / "content");
-    // Its tooling endpoint served on a port of its own, with the token
-    // and the identity the preview pins in the play directory.
-    const std::string kSettings = here.opened.settings;
-    const std::size_t kEndpointAt = kSettings.find("tooling.endpoint = 127.0.0.1:");
-    RAWFRAME_EXPECT(kEndpointAt != std::string::npos);
-    RAWFRAME_EXPECT(kSettings.find("tooling.token_file = " + (kRoot / "play" / "token").generic_string()) !=
-                    std::string::npos);
-    RAWFRAME_EXPECT(kSettings.find("network.quic.fingerprint_file = " +
-                                   (kRoot / "play" / "edit.fingerprint").generic_string()) != std::string::npos);
+    // Reached in this process with no socket: never the debugger, whose
+    // stop would hold the thread that asks.
+    RAWFRAME_EXPECT(here.opened.settings == "tooling.grants = inspect view run\n");
     RAWFRAME_EXPECT(play->advance().has_value());
     RAWFRAME_EXPECT(play->running() && !play->ended());
-    // No preview until its endpoint has said who it is; then the same
-    // endpoint is the client's and the server's.
-    RAWFRAME_EXPECT(!play->preview().has_value());
-    {
-        std::ofstream{kRoot / "play" / "edit.fingerprint"} << "ab\n";
-    }
+    // Its preview, once it runs, names no endpoint, pin or token: the
+    // session's opener reaches the client and the server, the same game.
     const std::optional<Preview> kPreview = play->preview();
     RAWFRAME_EXPECT(kPreview.has_value());
-    if (kPreview.has_value() && kEndpointAt != std::string::npos) {
-        const std::size_t kPortAt = kEndpointAt + std::string_view{"tooling.endpoint = "}.size();
-        RAWFRAME_EXPECT(kPreview->endpoint == kSettings.substr(kPortAt, kSettings.find('\n', kPortAt) - kPortAt));
-        RAWFRAME_EXPECT(kPreview->serverEndpoint == kPreview->endpoint);
-        RAWFRAME_EXPECT(kPreview->pinFile == kPreview->serverPinFile);
+    if (kPreview.has_value()) {
+        RAWFRAME_EXPECT(kPreview->endpoint == kEditedHere && kPreview->serverEndpoint == kEditedHere);
+        RAWFRAME_EXPECT(kPreview->pinFile == kEditedHere && kPreview->serverPinFile == kEditedHere);
     }
-    // Stopped, it is closed, and it has ended.
+    // Stopped, it is closed, and it has ended, with no preview.
     play->stop();
     RAWFRAME_EXPECT(!here.running() && play->ended() && !play->running());
+    RAWFRAME_EXPECT(!play->preview().has_value());
     std::filesystem::remove_all(kRoot, error);
 }
 

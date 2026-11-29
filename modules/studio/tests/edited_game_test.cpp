@@ -3,8 +3,14 @@
 // stopped whole; one that cannot be composed or started refused, saying why.
 
 #include "../src/edited_game.h"
+#include "../src/play.h"
+#include "../src/records.h"
+#include "rawframe/authoring/operations.h"
+#include "rawframe/authoring_session/link.h"
+#include "rawframe/authoring_session/session.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/composition/configuration.h"
+#include "rawframe/document/json.h"
 #include "rawframe/execution/cancellation.h"
 #include "rawframe/execution/time.h"
 #include "rawframe/test/executors.h"
@@ -15,6 +21,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -104,7 +112,8 @@ RAWFRAME_TEST(AnEditedGameRunsInStudiosProcessUntilItIsClosed) {
     // A game from its sources, edited: composed, started and run in every
     // phase as Studio's own iterations run.
     const std::filesystem::path kRunners = std::filesystem::path{RAWFRAME_SAMPLE_GAMES} / "runners" / "runners.game";
-    const result::Status kOpened = edited->open(studio::EditedGameSettings{.game = kRunners});
+    const result::Status kOpened =
+        edited->open(studio::EditedGameSettings{.game = kRunners, .settings = "tooling.grants = inspect view run\n"});
     said(kOpened);
     RAWFRAME_EXPECT(kOpened.has_value() && edited->running());
     for (std::uint64_t iteration = 0; iteration < 10; ++iteration) {
@@ -112,9 +121,48 @@ RAWFRAME_TEST(AnEditedGameRunsInStudiosProcessUntilItIsClosed) {
         iterate(composition, iteration, clock.now());
     }
     RAWFRAME_EXPECT(edited->running());
-    // Closed, it has stopped whole.
+    // Its tooling reached in this process, as the session's preview reaches
+    // it: welcomed at once with what it was granted, and answered at once.
+    std::string said;
+    std::unique_ptr<authoring_session::ToolingLink> link =
+        authoring_session::ToolingLink::direct(edited->direct(), said);
+    RAWFRAME_EXPECT(link != nullptr && said.find("\"view\"") != std::string::npos);
+    if (link != nullptr) {
+        const std::optional<std::string> kAnswer = link->ask(R"({"kind":"tooling.status","id":1})");
+        RAWFRAME_EXPECT(kAnswer.has_value() && kAnswer->find("\"id\":1") != std::string::npos);
+    }
+    // Studio's session previews it as Play names it, with no address: its
+    // opener reaches the game directly, and one that declines fails at once
+    // rather than wait on a socket this thread would have to answer.
+    bool declined = false;
+    authoring_session::Session session{
+        kRunners,
+        kRunners.parent_path(),
+        {},
+        {},
+        [&](const authoring::PreviewTarget& /*target*/, bool /*server*/, std::string& reason) {
+            return declined ? nullptr : authoring_session::ToolingLink::direct(edited->direct(), reason);
+        }};
+    bool ended = false;
+    RAWFRAME_EXPECT(session
+                        .answer(R"({"kind":"authoring.hello","id":1,"surfaceGeneration":)" +
+                                    std::to_string(authoring::kSurfaceGeneration) + "}",
+                                ended)
+                        .find(R"("answer")") != std::string::npos);
+    const std::string kHere{studio::kEditedHere};
+    const studio::Preview kPreview{
+        .endpoint = kHere, .pinFile = kHere, .tokenFile = kHere, .serverEndpoint = kHere, .serverPinFile = kHere};
+    const std::string kAsked = document::writeCompact(studio::previewRecord(2, "level.scene", &kPreview));
+    RAWFRAME_EXPECT(session.answer(kAsked, ended).find(R"("previewing":true)") != std::string::npos);
+    declined = true;
+    RAWFRAME_EXPECT(session.answer(kAsked, ended).find(R"("code":"capability_denied")") != std::string::npos);
+    // Closed, it has stopped whole, and its tooling is no longer reached.
     edited->close();
-    RAWFRAME_EXPECT(!edited->running());
+    RAWFRAME_EXPECT(!edited->running() && edited->direct().endpoint() == nullptr);
+    if (link != nullptr) {
+        RAWFRAME_EXPECT(!link->ask(R"({"kind":"tooling.status","id":2})").has_value() && link->closed());
+    }
+    link.reset();
     // One whose settings are not settings is refused, and none runs.
     const result::Status kRefused =
         edited->open(studio::EditedGameSettings{.game = kRunners, .settings = "not a setting\n"});

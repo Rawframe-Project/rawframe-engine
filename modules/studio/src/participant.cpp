@@ -6,6 +6,7 @@
 #include "generated/studio_icons.h"
 #include "rawframe/authoring_session/attach.h"
 #include "rawframe/authoring_session/game.h"
+#include "rawframe/authoring_session/link.h"
 #include "rawframe/material/instance.h"
 #include "rawframe/process/self.h"
 #include "shell.h"
@@ -354,7 +355,24 @@ void ShellParticipant::settle(const std::filesystem::path& description, const st
         play_->content = cookAt_ / "content";
     }
     if (held_.joinEndpoint.empty()) {
-        session_ = std::make_unique<authoring_session::Session>(description, root, cookTool_, thumbnailTool_);
+        // A game edited in Studio's own process is previewed there, its
+        // tooling answered at once (`ToolingLink::direct`); a played one at
+        // its loopback endpoints. This shell, which holds the session, stops
+        // before the edited game it needs, so no link outlives what it
+        // reaches.
+        session_ = std::make_unique<authoring_session::Session>(
+            description,
+            root,
+            cookTool_,
+            thumbnailTool_,
+            [this](const authoring::PreviewTarget& /*target*/,
+                   bool /*server*/,
+                   std::string& said) -> std::unique_ptr<authoring_session::ToolingLink> {
+                if (editedGame_ == nullptr || !playing_.has_value() || !playing_->inProcess()) {
+                    return nullptr;
+                }
+                return authoring_session::ToolingLink::direct(editedGame_->direct(), said);
+            });
     }
     description_ = description;
     sceneRoot_ = root;

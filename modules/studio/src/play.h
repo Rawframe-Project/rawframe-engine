@@ -80,6 +80,10 @@ struct PlaySettings {
                                      std::initializer_list<std::pair<std::string_view, std::string>> defaults,
                                      std::initializer_list<std::pair<std::string_view, std::string>> owned);
 
+/// What the preview of a game edited in Studio's own process names for its
+/// endpoints, pin and token: the session's opener reaches it with none.
+inline constexpr std::string_view kEditedHere = "edited";
+
 class Play {
 public:
     /// Writes the server's and the client's settings and a token, and
