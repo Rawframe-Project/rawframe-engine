@@ -1,0 +1,197 @@
+// An editor's World drawn where it is kept: the plaza loaded edited, lent as
+// a client's with no player, and its scene queued from where the preview
+// looks, as Studio's own viewport draws it.
+
+#include "rawframe/composition/composition.h"
+#include "rawframe/composition/configuration.h"
+#include "rawframe/cook/animation.h"
+#include "rawframe/cook/audio.h"
+#include "rawframe/cook/cook.h"
+#include "rawframe/cook/game.h"
+#include "rawframe/cook/kest.h"
+#include "rawframe/cook/material.h"
+#include "rawframe/cook/mesh.h"
+#include "rawframe/cook/mod.h"
+#include "rawframe/cook/scene.h"
+#include "rawframe/cook/text.h"
+#include "rawframe/cook/texture.h"
+#include "rawframe/execution/cancellation.h"
+#include "rawframe/execution/time.h"
+#include "rawframe/game_content/registrar.h"
+#include "rawframe/physics3d/registrar.h"
+#include "rawframe/render_scene/frames.h"
+#include "rawframe/render_scene/registrar.h"
+#include "rawframe/test/executors.h"
+#include "rawframe/test/scratch.h"
+#include "rawframe/test/test.h"
+#include "rawframe/view/preview.h"
+#include "rawframe/view/view.h"
+#include "rawframe/world_animation/registrar.h"
+#include "rawframe/world_kest/registrar.h"
+#include "rawframe/world_replication/registrar.h"
+#include "rawframe/world_runtime/registrar.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+using namespace rawframe;
+
+namespace {
+
+/// The scene's frames, found through a participant of the test's own.
+render_scene::SceneFrames* frames = nullptr;
+
+constexpr std::string_view kNeeds[] = {render_scene::kSceneFrames.name};
+
+result::Result<composition::ParticipantOwner> makeReader(composition::ParticipantContext& context) noexcept {
+    RAWFRAME_TRY_ASSIGN(frames, context.capability(render_scene::kSceneFrames));
+    struct Reader final : composition::Participant {};
+    return composition::ParticipantOwner{new Reader{}};
+}
+
+void registerReader(composition::ParticipantRegistrar& registrar) noexcept {
+    registrar.submit(composition::ParticipantDeclaration{
+        .identity = "test.scene_reader",
+        .factory = &makeReader,
+        .scope = composition::LifetimeScope::World,
+        .requiredCapabilities = kNeeds,
+        .lifecycle = {.stopBudget = execution::MonotonicDuration::fromMilliseconds(10)},
+    });
+}
+
+const std::array<composition::RegistrarEntry, 8> kRegistrars = {
+    composition::RegistrarEntry{"game_content", &game_content::registerParticipants, game_content::kScopes},
+    composition::RegistrarEntry{"physics3d", &physics3d::registerParticipants, physics3d::kScopes},
+    composition::RegistrarEntry{"world_kest", &world_kest::registerParticipants, world_kest::kScopes},
+    composition::RegistrarEntry{"world_runtime", &world_runtime::registerParticipants, world_runtime::kScopes},
+    composition::RegistrarEntry{"local_view", &world_replication::registerLocalView, world_replication::kScopes},
+    composition::RegistrarEntry{"world_animation", &world_animation::registerParticipants, world_animation::kScopes},
+    composition::RegistrarEntry{"render_scene", &render_scene::registerParticipants, render_scene::kScopes},
+    composition::RegistrarEntry{"test", &registerReader, world_runtime::kScopes},
+};
+
+void iterate(composition::Composition& composition, std::uint64_t iteration, execution::MonotonicInstant now) {
+    for (std::size_t phase = 0; phase < composition::kHostPhaseCount; ++phase) {
+        composition.runHostPhase(static_cast<composition::HostPhase>(phase),
+                                 composition::HostFrame{.iteration = iteration, .now = now});
+    }
+}
+
+} // namespace
+
+RAWFRAME_TEST(AnEditorsWorldIsDrawnFromWherePreviewLooks) {
+    view::PreviewCamera preview;
+    constexpr std::string_view kLent[] = {view::kPreviewCamera.name};
+    const std::array<composition::LentCapability, 1> kLending = {
+        composition::LentCapability{view::kPreviewCamera.name, composition::provideAs(preview)}};
+    std::vector<composition::Problem> problems;
+    const auto kPlan = composition::compose(
+        composition::CompositionRequest{
+            .registrars = kRegistrars, .lent = kLent, .shutdownBudget = execution::MonotonicDuration::fromSeconds(4)},
+        problems);
+    RAWFRAME_EXPECT(kPlan.has_value());
+    for (const composition::Problem& kProblem : problems) {
+        std::fprintf(stderr, "problem: %s: %s\n", kProblem.subject.c_str(), kProblem.detail.c_str());
+    }
+    // The plaza cooked, as Studio cooks a game it opens: its materials are
+    // read from its content.
+    const std::filesystem::path kBase = test::scratchDirectory("scene_preview");
+    std::filesystem::remove_all(kBase);
+    static const std::array<cook::Importer, 12> kImporters = {cook::animationImporter(),
+                                                              cook::audioImporter(),
+                                                              cook::canvasImporter(),
+                                                              cook::gameImporter(),
+                                                              cook::kestImporter(),
+                                                              cook::materialImporter(),
+                                                              cook::meshImporter(),
+                                                              cook::modImporter(),
+                                                              cook::postProcessImporter(),
+                                                              cook::sceneImporter(),
+                                                              cook::textImporter(),
+                                                              cook::textureImporter()};
+    const std::filesystem::path kPlaza = std::filesystem::path{RAWFRAME_SAMPLE_GAMES} / "plaza";
+    const auto kCooked =
+        cook::cookSources(cook::CookRequest{.sources = kPlaza, .output = kBase / "content", .importers = kImporters});
+    RAWFRAME_EXPECT(kCooked.has_value() && kCooked->failures.empty());
+    const auto kConfiguration = composition::Configuration::parse(
+        "kest.game = " + (kPlaza / "plaza.game").generic_string() +
+        "\ncontent.root = " + (kBase / "content").generic_string() + "\nworld.edited = true\n");
+    RAWFRAME_EXPECT(kConfiguration.has_value());
+    if (!kPlan.has_value() || !kConfiguration.has_value()) {
+        return;
+    }
+    execution::ManualClock clock;
+    execution::CancellationScope root{clock};
+    composition::Composition composition{*kPlan,
+                                         composition::HostServices{.clock = &clock,
+                                                                   .scope = &root,
+                                                                   .cpu = &test::cpuExecutor(),
+                                                                   .blockingIo = &test::blockingIoExecutor(),
+                                                                   .configuration = &*kConfiguration,
+                                                                   .lent = kLending}};
+    const result::Status kStarted = composition.start();
+    RAWFRAME_EXPECT(kStarted.has_value());
+    if (!kStarted.has_value()) {
+        std::fprintf(stderr,
+                     "start: %.*s\n",
+                     static_cast<int>(kStarted.error().description().size()),
+                     kStarted.error().description().data());
+    }
+    RAWFRAME_EXPECT(frames != nullptr);
+    if (frames == nullptr) {
+        composition.stop();
+        return;
+    }
+    // Looked at from above the square, then from beside it: each frame
+    // queued is seen from where the preview looks now, with no player.
+    const auto kAbove = view::lookingAt({0, 30, 20}, {0, 0, 0}, 1.0F);
+    const auto kBeside = view::lookingAt({25, 3, 0}, {0, 2, 0}, 0.8F);
+    RAWFRAME_EXPECT(kAbove.has_value() && kBeside.has_value());
+    std::uint64_t iteration = 0;
+    for (const auto& kLook : {kAbove, kBeside}) {
+        preview.look(kLook);
+        const render_scene::SceneFrame* queued = nullptr;
+        for (int tries = 0; tries < 30 && queued == nullptr; ++tries) {
+            clock.advance(execution::MonotonicDuration::fromMilliseconds(17));
+            iterate(composition, iteration++, clock.now());
+            queued = frames->queued();
+        }
+        RAWFRAME_EXPECT(queued != nullptr);
+        if (queued != nullptr && kLook.has_value()) {
+            RAWFRAME_EXPECT(queued->eye == kLook->eye);
+        }
+    }
+    // Placed among an editor's panels, in the middle of a 1280 by 720
+    // frame: its view is that part of the frame, shaped as it is.
+    preview.placeIn(view::Region{.left = 0.25F, .top = 0.1F, .width = 0.5F, .height = 0.8F}, {18, 19, 23});
+    const render_scene::SceneFrame* placed = nullptr;
+    for (int tries = 0; tries < 30 && placed == nullptr; ++tries) {
+        clock.advance(execution::MonotonicDuration::fromMilliseconds(17));
+        iterate(composition, iteration++, clock.now());
+        placed = frames->queued();
+    }
+    RAWFRAME_EXPECT(placed != nullptr);
+    RAWFRAME_EXPECT(frames->regionFrames().size() == 1);
+    if (!frames->regionFrames().empty()) {
+        const render_scene::RegionFrame& kRegion = frames->regionFrames()[0];
+        RAWFRAME_EXPECT(kRegion.x == 320 && kRegion.y == 72 && kRegion.width == 640 && kRegion.height == 576);
+        RAWFRAME_EXPECT(kRegion.frame == placed);
+        // The rest cleared to what lies under the editor's panels.
+        RAWFRAME_EXPECT((frames->bars() == std::array<std::uint8_t, 3>{18, 19, 23}));
+    }
+    // And back over the whole frame.
+    preview.placeIn(std::nullopt);
+    clock.advance(execution::MonotonicDuration::fromMilliseconds(17));
+    iterate(composition, iteration++, clock.now());
+    RAWFRAME_EXPECT(frames->regionFrames().empty() || frames->regionFrames()[0].width == 0);
+    composition.stop();
+    frames = nullptr;
+    std::filesystem::remove_all(kBase);
+}
