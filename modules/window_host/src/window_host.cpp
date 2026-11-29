@@ -13,9 +13,6 @@
 #include <utility>
 #include <variant>
 
-#if RAWFRAME_THREADS
-#include <thread>
-#endif
 #if defined(__ANDROID__)
 #include <android/native_activity.h>
 #endif
@@ -808,9 +805,7 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
     const execution::MonotonicDuration kUntilDue = host_->due() - clock_.now();
     const auto kWait =
         std::min<std::chrono::nanoseconds>(std::chrono::nanoseconds{kUntilDue.nanoseconds}, kLongestWait);
-    if (kWait.count() > 0) {
-        std::this_thread::sleep_for(kWait);
-    }
+    sleeper_.sleep(execution::MonotonicDuration{kWait.count()});
 #endif
     return window::FrameOutcome::Continue;
 }
