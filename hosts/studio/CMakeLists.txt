@@ -18,7 +18,7 @@ if(WIN32)
     target_link_options(rawframe_host_studio_tool PRIVATE "LINKER:/ENTRY:mainCRTStartup")
 endif()
 
-# Six end-to-end scenarios that drive Studio's window under an X server of
+# Seven end-to-end scenarios that drive Studio's window under an X server of
 # their own. Studio's behavior is otherwise tested through the authoring
 # session it speaks (hosts/author/tests, modules/authoring_session/tests);
 # its look is not tested.
@@ -66,6 +66,32 @@ if(RAWFRAME_BUILD_TESTS AND RAWFRAME_XVFB)
                          SKIP_REGULAR_EXPRESSION "skip: no device"
                          PASS_REGULAR_EXPRESSION
                          "\"status\":\"previewing level.scene\".*\"status\":\"playing needs rawframe-server and rawframe-client.*\"exit\":\"clean_stop\"")
+    # The edit viewport's benchmark: plaza's gate drawn in Studio's own
+    # frame on lavapipe, its camera flown by right-drags on the viewport,
+    # and how it kept up said as the edited game closes: each iteration's
+    # time, and each flight from the input read to its frame submitted and
+    # done (`edited_viewport_pace`). Measured on the workstation at a load
+    # of 10 to 15 on 32 processors, three runs: an iteration's median 23 ms
+    # and 95th percentile 25 to 27 ms, and 80 flights, each submitted in
+    # the iteration that read it (median 23 ms) and done by a median of
+    # 26 ms, 95th percentile 31 to 36 ms. It fails at four times that, an
+    # iteration's or a flight's 95th percentile of 100 ms or more, or fewer
+    # than 40 flights: a guard against the viewport falling a frame or more
+    # behind, not the GPU targets (rendering.md).
+    add_test(NAME studio_viewport_paces
+             COMMAND ${CMAKE_COMMAND} -E env "STUDIO_SETTINGS=studio.cook = $<TARGET_FILE:rawframe_host_cook_tool>"
+                     ${RAWFRAME_SHELL} ${PROJECT_SOURCE_DIR}/tools/xvfb_run.sh -s "-screen 0 1280x720x24 -br" ${RAWFRAME_SHELL}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/clicked.sh $<TARGET_FILE:rawframe_host_studio_tool>
+                     games/plaza/plaza.game gate.scene "until=studio_said,status=\"previewing gate.scene" wait=2
+                     orbit=600,250,660,255 orbit=660,255,600,250 orbit=600,250,640,280 orbit=640,280,600,250
+                     orbit=600,250,680,250 orbit=680,250,600,250 orbit=600,250,620,220 orbit=620,220,600,250
+             WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+    set_tests_properties(studio_viewport_paces PROPERTIES
+                         SKIP_REGULAR_EXPRESSION "skip: no device"
+                         PASS_REGULAR_EXPRESSION
+                         "\"code\":\"edited_viewport_pace\"[^
+]*\"iterationP95Us\":[0-9][0-9]?[0-9]?[0-9]?[0-9]?,\"flights\":([4-9][0-9]|[1-9][0-9][0-9]+),[^
+]*\"doneP95Us\":[0-9][0-9]?[0-9]?[0-9]?[0-9]?,.*\"exit\":\"clean_stop\"")
     # Working together: Studio joined to a shared session's host hears
     # another collaborator's rename, made headless, shows it, and cooks on
     # the host.
