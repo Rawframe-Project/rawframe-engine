@@ -53,15 +53,10 @@ static void SiftUp(mnavQuery* query, int32_t at)
     Place(query, at, e);
 }
 
-static int32_t Pop(mnavQuery* query)
+// Moves entry e down from slot at to where it belongs.
+static void SiftDown(mnavQuery* query, int32_t at, mnavHeapEntry e)
 {
-    MNAV_ASSERT(query->heapCount > 0);
-    int32_t top = query->heap[0].node;
-    MNAV_ASSERT(query->nodes[top].heap == 0);
-    query->nodes[top].heap = MNAV_NO_NODE;
-    mnavHeapEntry last = query->heap[--query->heapCount];
-    int32_t at = 0;
-    while (query->heapCount > 0)
+    while (true)
     {
         int32_t child = 2 * at + 1;
         if (child >= query->heapCount)
@@ -72,16 +67,61 @@ static int32_t Pop(mnavQuery* query)
         {
             child += 1;
         }
-        if (!Sooner(query->heap[child], last))
+        if (!Sooner(query->heap[child], e))
         {
             break;
         }
         Place(query, at, query->heap[child]);
         at = child;
     }
+    Place(query, at, e);
+}
+
+// Checks the heap's order around slot at: its parent leaves no later, and
+// neither child sooner.
+static void CheckHeapAt(const mnavQuery* query, int32_t at)
+{
+    MNAV_ASSERT(at == 0 || !Sooner(query->heap[at], query->heap[(at - 1) / 2]));
+    for (int32_t child = 2 * at + 1; child <= 2 * at + 2 && child < query->heapCount; ++child)
+    {
+        MNAV_ASSERT(!Sooner(query->heap[child], query->heap[at]));
+    }
+    (void)query;
+    (void)at;
+}
+
+// Puts open node n where its new total belongs. Its point may have moved,
+// so the total may rise as well as fall.
+static void Resift(mnavQuery* query, int32_t n)
+{
+    int32_t at = query->nodes[n].heap;
+    mnavHeapEntry e = EntryOf(query, n);
+    bool rose = Sooner(query->heap[at], e);
+    query->heap[at] = e;
+    if (rose)
+    {
+        SiftDown(query, at, e);
+    }
+    else
+    {
+        SiftUp(query, at);
+    }
+    if (MNAV_INVARIANTS)
+    {
+        CheckHeapAt(query, query->nodes[n].heap);
+    }
+}
+
+static int32_t Pop(mnavQuery* query)
+{
+    MNAV_ASSERT(query->heapCount > 0);
+    int32_t top = query->heap[0].node;
+    MNAV_ASSERT(query->nodes[top].heap == 0);
+    query->nodes[top].heap = MNAV_NO_NODE;
+    mnavHeapEntry last = query->heap[--query->heapCount];
     if (query->heapCount > 0)
     {
-        Place(query, at, last);
+        SiftDown(query, 0, last);
     }
     return top;
 }
@@ -115,6 +155,43 @@ static mnavPos3 Midpoint(mnavPos3 a, mnavPos3 b)
     return (mnavPos3){(a.x + b.x) * 0.5, (a.y + b.y) * 0.5, (a.z + b.z) * 0.5};
 }
 
+// Where a node stands on portal ab, seen from its parent's point p: the
+// point of the portal on the shortest way on the ground from p through it
+// to the end point e, a straight line, or folded at the portal when both
+// lie on one side, held to the portal's ends; its height is the portal's
+// there.
+static mnavPos3 Toward(mnavPos3 p, mnavPos3 a, mnavPos3 b, mnavPos3 e)
+{
+    double dx = b.x - a.x;
+    double dz = b.z - a.z;
+    double span = dx * dx + dz * dz;
+    if (span == 0.0)
+    {
+        return a;
+    }
+    // Sides of p and e against the portal's line, and e folded over it to
+    // p's other side when they share one.
+    double sp = dx * (p.z - a.z) - dz * (p.x - a.x);
+    double se = dx * (e.z - a.z) - dz * (e.x - a.x);
+    double ex = e.x;
+    double ez = e.z;
+    if ((sp > 0.0 && se > 0.0) || (sp < 0.0 && se < 0.0))
+    {
+        ex += 2.0 * se / span * dz;
+        ez -= 2.0 * se / span * dx;
+    }
+    double wx = ex - p.x;
+    double wz = ez - p.z;
+    double across = wx * dz - wz * dx;
+    double t = 0.5;
+    if (across != 0.0)
+    {
+        t = (wx * (p.z - a.z) - wz * (p.x - a.x)) / across;
+        t = t < 0.0 ? 0.0 : (t > 1.0 ? 1.0 : t);
+    }
+    return (mnavPos3){a.x + t * dx, a.y + t * (b.y - a.y), a.z + t * dz};
+}
+
 // What names a node: the polygon entered, its slot, the portal's tag and
 // the link's start along the side. Only these four, so that a key costs
 // no more to make than they do.
@@ -126,8 +203,9 @@ typedef struct Key
     int32_t low;
 } Key;
 
-// Opens the node behind a portal from node from, or lowers its cost when
-// this way is cheaper; closed nodes are final.
+// Opens the node behind a portal from node from, or, when this way is
+// cheaper, lowers its cost and moves it to this way's point; closed nodes
+// are final.
 static void Open(mnavSearch* s, int32_t from, const Key* key, mnavPos3 a, mnavPos3 b,
                  double linkCost)
 {
@@ -139,17 +217,31 @@ static void Open(mnavSearch* s, int32_t from, const Key* key, mnavPos3 a, mnavPo
     const mnavSearchNode* parent = &query->nodes[from];
     bool offMesh = key->tag == MNAV_TAG_OFFMESH;
     // Where the walk in the parent's polygon goes, and where the node
-    // stands: a portal's midpoint, the end point, or an off-mesh link's
-    // takeoff and landing points.
-    mnavPos3 via = key->tag == MNAV_TAG_END ? s->end : (offMesh ? a : Midpoint(a, b));
+    // stands: a portal's point toward the end, or its midpoint in a search
+    // with no end; the end point; or an off-mesh link's takeoff and landing
+    // points.
+    mnavPos3 via = key->tag == MNAV_TAG_END ? s->end
+                   : offMesh                ? a
+                   : s->toward              ? Toward(parent->at, a, b, s->end)
+                                            : Midpoint(a, b);
     mnavPos3 at = offMesh ? b : via;
     // The walk lies in the parent's polygon, which is convex.
     const mnavPolygon* crossed =
         &s->navmesh->slots[parent->slot].tile->mesh.polygons[parent->polygon];
+    const mnavPolygon* entered = &s->navmesh->slots[key->slot].tile->mesh.polygons[key->polygon];
     double step = Distance(parent->at, via);
     double span = offMesh ? Distance(a, b) : 0.0;
-    double cost = parent->cost + step * (double)s->filter->costs[crossed->area] + linkCost;
-    // Area costs and link costs are positive or 0, so no step lowers it.
+    // A backward search walks the way from its end: the agent steps from
+    // the polygon opened into the parent's, and pays to enter that. A node
+    // opened beyond its cluster stands for a transition into the cluster,
+    // whose edge pays to enter the crossing polygon: the join leaves it.
+    bool outside = s->clusterOf != nullptr && s->clusterOf[key->slot] != s->cluster;
+    double enter = !s->backward ? mnavEnterCost(s->filter, crossed->area, entered->area)
+                   : outside    ? 0.0
+                                : mnavEnterCost(s->filter, entered->area, crossed->area);
+    double cost = parent->cost + step * (double)s->filter->costs[crossed->area] + linkCost + enter;
+    // Area, link and entering costs are positive or 0, so no step lowers
+    // it.
     MNAV_ASSERT(cost >= parent->cost);
     double length = parent->length + step + span;
     double toEnd = key->tag == MNAV_TAG_END ? 0.0 : Distance(at, s->end);
@@ -166,11 +258,12 @@ static void Open(mnavSearch* s, int32_t from, const Key* key, mnavPos3 a, mnavPo
         MNAV_ASSERT(node->heap == MNAV_NO_NODE || query->heap[node->heap].node == n);
         if (node->heap != MNAV_NO_NODE && cost < node->cost)
         {
+            node->at = at;
+            node->remaining = toEnd * s->cheapest;
             node->cost = cost;
             node->length = length;
             node->parent = from;
-            query->heap[node->heap] = EntryOf(query, n);
-            SiftUp(query, node->heap);
+            Resift(query, n);
         }
         return;
     }
@@ -388,10 +481,12 @@ MNAV_NODISCARD static bool Nearer(const mnavQuery* query, int32_t a, int32_t b)
 double mnavHeuristicScale(const mnavNavmesh* navmesh, const mnavQueryFilter* filter)
 {
     double scale = mnavCheapest(filter);
-    for (int32_t k = 0; k < MNAV_LINK_KINDS; ++k)
+    // Only the kinds the navmesh has links of and the filter crosses.
+    uint64_t kinds = navmesh->linkKinds & filter->kinds;
+    for (int32_t k = 0; kinds != 0 && k < MNAV_LINK_KINDS; ++k)
     {
         double perMeter = navmesh->costPerMeter[k];
-        scale = mnavCrosses(filter, (mnavLinkKind)k) && perMeter < scale ? perMeter : scale;
+        scale = ((kinds >> k) & 1u) != 0 && perMeter < scale ? perMeter : scale;
     }
     return scale;
 }
@@ -457,7 +552,9 @@ mnavResult mnavBeginPathWork(mnavQuery* query, const mnavNavmesh* navmesh,
                       -1,
                       false,
                       false,
-                      {-1, -1, -1, -1}};
+                      {-1, -1, -1, -1},
+                      true,
+                      filter != nullptr && !filter->pullByLength};
     query->nodes[0] = (mnavSearchNode){start,
                                        start,
                                        start,
@@ -508,6 +605,7 @@ void mnavConfineSearch(mnavQuery* query, const int32_t* clusterOf, int32_t clust
     s->beyond = beyond;
     if (noEnd)
     {
+        s->toward = false;
         s->endSlot = -1;
         s->cheapest = 0.0;
         query->nodes[0].remaining = 0.0;
@@ -533,6 +631,7 @@ void mnavAimSearch(mnavQuery* query, mnavPos3 end, int32_t endSlot, int32_t endP
     s->end = end;
     s->endSlot = endSlot;
     s->endPolygon = endPolygon;
+    s->toward = true;
 }
 
 // The rank of node index v among the sorted indices.
@@ -677,6 +776,27 @@ mnavResult mnavQuery_ContinuePath(mnavQuery* query, const mnavNavmesh* navmesh, 
     return result;
 }
 
+// Takes an ended search's nodes out of the table again, newest first so
+// that each one's probe still finds it, when that costs less than the next
+// search clearing the whole table, which then clears nothing: a probe
+// costs about as much as clearing FORGET_CELLS cells.
+#define FORGET_CELLS 32u
+
+static void Forget(mnavQuery* query)
+{
+    if ((uint32_t)query->nodeCount * FORGET_CELLS > query->tableMask + 1u)
+    {
+        return;
+    }
+    for (int32_t k = query->nodeCount - 1; k >= 0; --k)
+    {
+        const mnavSearchNode* node = &query->nodes[k];
+        query->table[mnavFindNode(query, node->slot, node->polygon, node->tag, node->low)] =
+            MNAV_NO_NODE;
+    }
+    query->tableClean = true;
+}
+
 mnavResult mnavFinishPathWork(mnavQuery* query, const mnavNavmesh* navmesh, mnavPath* pathOut)
 {
     if (query != nullptr && mnavHostCalledBack(&query->host))
@@ -698,7 +818,8 @@ mnavResult mnavFinishPathWork(mnavQuery* query, const mnavNavmesh* navmesh, mnav
                                                : mnav_pathUnfinished;
     int32_t last = s->found != MNAV_NO_NODE ? s->found : s->best;
     int32_t linkCount = 0;
-    int32_t pointCount = mnavStraighten(query, navmesh, last, &linkCount);
+    int32_t pointCount =
+        mnavStraighten(query, navmesh, last, s->weighs ? s->filter : nullptr, &linkCount);
     *pathOut = (mnavPath){end,
                           query->nodes[last].cost,
                           query->nodes[last].length,
@@ -712,6 +833,7 @@ mnavResult mnavFinishPathWork(mnavQuery* query, const mnavNavmesh* navmesh, mnav
                           0};
     mnavKeepPath(query, pathOut);
     s->active = false;
+    Forget(query);
     return mnav_success;
 }
 
@@ -810,6 +932,7 @@ mnavResult mnavCheckReachableWork(mnavQuery* query, const mnavNavmesh* navmesh,
     mnavSearch* s = &query->search;
     *endOut = s->found != MNAV_NO_NODE ? mnav_pathFound : EndOf(s);
     s->active = false;
+    Forget(query);
     return mnav_success;
 }
 

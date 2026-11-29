@@ -283,9 +283,10 @@ static double Distance(mnavPos3 a, mnavPos3 b)
 }
 
 // Offers polygon p, not yet done, a way into polygon q through the portal
-// from left to right: it stands at the portal's midpoint.
+// from left to right: it stands at the portal's midpoint, and pays q's
+// area cost per meter and the cost of entering it.
 static void Offer(mnavNavFlow* f, int32_t p, int32_t q, mnavPos3 left, mnavPos3 right,
-                  double areaCost)
+                  double areaCost, double enter)
 {
     if (f->places[p] == DONE)
     {
@@ -293,7 +294,7 @@ static void Offer(mnavNavFlow* f, int32_t p, int32_t q, mnavPos3 left, mnavPos3 
     }
     mnavPos3 middle = {(left.x + right.x) * 0.5, (left.y + right.y) * 0.5,
                        (left.z + right.z) * 0.5};
-    double cost = f->ways[q].cost + Distance(middle, f->ways[q].place) * areaCost;
+    double cost = f->ways[q].cost + Distance(middle, f->ways[q].place) * areaCost + enter;
     if (cost < f->ways[p].cost)
     {
         Way way = {cost, middle, left, right, q, -1};
@@ -365,7 +366,8 @@ static void ExpandEdges(mnavNavFlow* f, int32_t q, int32_t slot, int32_t polygon
         mnavPos3 a = mnavVertexWorld(&frame, &tile->mesh.vertices[poly->vertices[j]]);
         mnavPos3 b =
             mnavVertexWorld(&frame, &tile->mesh.vertices[poly->vertices[(j + 1) % poly->count]]);
-        Offer(f, f->firsts[slot] + next, q, b, a, areaCost);
+        Offer(f, f->firsts[slot] + next, q, b, a, areaCost,
+              mnavEnterCost(&f->filter, tile->mesh.polygons[next].area, poly->area));
     }
     for (int32_t l = tile->firstLink[polygon]; l < tile->firstLink[polygon + 1]; ++l)
     {
@@ -396,13 +398,17 @@ static void ExpandEdges(mnavNavFlow* f, int32_t q, int32_t slot, int32_t polygon
                            a.z + tHigh * (b.z - a.z)};
         bool rising = bu > au;
         int32_t p = f->firsts[link->target.slot - 1] + (int32_t)link->target.polygon;
-        Offer(f, p, q, rising ? second : first, rising ? first : second, areaCost);
+        const mnavTile* across = navmesh->slots[link->target.slot - 1].tile;
+        double enter =
+            mnavEnterCost(&f->filter, across->mesh.polygons[link->target.polygon].area, poly->area);
+        Offer(f, p, q, rising ? second : first, rising ? first : second, areaCost, enter);
     }
 }
 
 // Steps back from polygon q over the off-mesh links landing on it.
-static void ExpandLinks(mnavNavFlow* f, int32_t q, double areaCost)
+static void ExpandLinks(mnavNavFlow* f, int32_t q, mnavAreaType area)
 {
+    double areaCost = (double)f->filter.costs[area];
     const mnavNavmesh* navmesh = f->navmesh;
     // The first landing on q, by a binary search of the sorted keys.
     uint64_t low = (uint64_t)(uint32_t)q << 32;
@@ -427,8 +433,9 @@ static void ExpandLinks(mnavNavFlow* f, int32_t q, double areaCost)
         }
         mnavPos3 takeoff = a.reverse ? link->state.end : link->state.start;
         mnavPos3 landing = a.reverse ? link->state.start : link->state.end;
+        mnavAreaType from = navmesh->slots[a.slot].tile->mesh.polygons[a.polygon].area;
         double cost = f->ways[q].cost + Distance(landing, f->ways[q].place) * areaCost +
-                      (double)link->def.cost;
+                      (double)link->def.cost + mnavEnterCost(&f->filter, from, area);
         if (cost < f->ways[p].cost)
         {
             Way way = {cost, takeoff, takeoff, takeoff, q, a.link};
@@ -614,7 +621,7 @@ static MNAV_NOINLINE mnavResult ContinueNavFlowWork(mnavNavFlow* field, const mn
         Polygon(field, q, &slot, &polygon);
         const mnavTile* tile = navmesh->slots[slot].tile;
         ExpandEdges(field, q, slot, polygon);
-        ExpandLinks(field, q, (double)field->filter.costs[tile->mesh.polygons[polygon].area]);
+        ExpandLinks(field, q, tile->mesh.polygons[polygon].area);
     }
     field->ended = field->heapCount == 0;
     if (endedOut != nullptr)

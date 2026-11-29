@@ -22,6 +22,8 @@ extern "C"
 // The cheapest and dearest an area's cost may be.
 #define MNAV_MIN_AREA_COST 0.001f
 #define MNAV_MAX_AREA_COST 1000000.0f
+// The dearest entering an area may be.
+#define MNAV_MAX_ENTER_COST 1000000.0f
 
     // Which polygons a query may use and what crossing them costs, by area
     // type. Build it with mnavDefaultQueryFilter.
@@ -38,6 +40,24 @@ extern "C"
         // Bit n set when the agent may cross off-mesh links of kind n; every
         // kind by default.
         uint64_t kinds;
+        // What entering each area type costs, 0 to MNAV_MAX_ENTER_COST; 0 by
+        // default. The path, grid and graph searches and the flow fields
+        // pay it once on each step from a polygon, cell or graph edge of
+        // another area into one of this area, never for staying in it, and
+        // never for the area a path starts in; mnavQuery_FindShortestPath
+        // refuses a filter that has any. Every
+        // call that takes a filter refuses an entering cost as it does a
+        // cost per meter: NaN with mnav_errorInvalid, below 0 or past the
+        // bound, an infinity included, with mnav_errorLimit.
+        float enterCosts[MNAV_AREA_TYPES];
+        // Whether straight paths are pulled tight by length alone, as
+        // Detour pulls them; false by default. Otherwise a straight path
+        // weighs each area's cost per meter: where the cost changes along
+        // the corridor it is pulled tight run by run, crossing from one
+        // run into the next where the way costs least, so it never costs
+        // more than the path pulled by length, and is that path where
+        // every area it crosses costs the same per meter.
+        bool pullByLength;
     } mnavQueryFilter;
 
 // The cookie mnavDefaultQueryFilter sets and every query checks.
@@ -236,11 +256,16 @@ extern "C"
     typedef struct mnavPath
     {
         mnavPathEnd end;
-        // The cost of the way searched, through the midpoints of the edges
-        // the corridor crosses: each step's length times the cost of the
-        // area it lies in.
+        // The cost of the way searched, through the points where it crossed
+        // the edges of the corridor: each step's length times the cost of
+        // the area it lies in, and the entering cost of each area entered.
+        // Each point is chosen toward the end point, so
+        // the cost from a to b may differ from the cost from b to a.
         double cost;
-        // That way's length in meters; the straight path is never longer.
+        // That way's length in meters. The straight path never costs more
+        // than the corridor pulled tight by length, and where every area
+        // the corridor crosses costs the same per meter, or under a filter
+        // that pulls by length, it is that path, never longer than the way.
         double length;
         // The polygons from the start polygon on, each visit once: a polygon
         // an off-mesh link leaves and lands back on appears before the link
@@ -248,9 +273,10 @@ extern "C"
         const mnavPolygonId* polygons;
         int32_t polygonCount;
         // The straight path from the start point, the corridor pulled
-        // tight: its corners and, last, the end point or, short of it, the
-        // midpoint of the last edge crossed. In the context's memory until
-        // its next search; never cut short.
+        // tight, weighing the filter's costs per meter as its pullByLength
+        // describes: its corners and, last, the end point or, short of it,
+        // the point where the way searched crossed the last edge. In the
+        // context's memory until its next search; never cut short.
         const mnavPos3* points;
         int32_t pointCount;
         // The off-mesh links crossed, in order, in the context's memory
@@ -330,17 +356,22 @@ extern "C"
     /// code the object runs calls back in.
     MNAV_API uint64_t mnavQuery_GetMisuse(const mnavQuery* query);
 
-    /// Searches for the shortest way from a point on one polygon to a point
+    /// Searches for a short way from a point on one polygon to a point
     /// on another: A* over the edges between polygons, its
     /// heuristic the straight distance to the end point; ties go to the
-    /// node made first. A step costs its length times the cost of the area
-    /// it crosses, and the heuristic is scaled by the cheapest included
-    /// area's cost; polygons of excluded areas other than the start
-    /// polygon are not entered. Attached off-mesh links of included kinds are
-    /// crossed at their declared cost, the heuristic scaled down to the
-    /// lowest cost per meter among them. The corridor found is pulled
-    /// tight into a straight path with the funnel algorithm, stretch by
-    /// stretch between links.
+    /// node made first. The way crosses each edge at the edge's point on
+    /// the shortest way from the point before to the end point, so it
+    /// searches toward the end and is not exact: its straight path is close
+    /// to the shortest, which mnavQuery_FindShortestPath gives exactly. A
+    /// step costs its length times the cost of the area it crosses, and the
+    /// entering cost of the polygon it enters when that polygon's area is
+    /// another, and the heuristic is scaled by the cheapest included area's
+    /// cost; polygons of
+    /// excluded areas other than the start polygon are not entered. Attached
+    /// off-mesh links of included kinds are crossed at their declared cost,
+    /// the heuristic scaled down to the lowest cost per meter among them.
+    /// The corridor found is pulled tight into a straight path with the
+    /// funnel algorithm, stretch by stretch between links.
     ///
     /// @param query        The context; its memory holds the result.
     /// @param navmesh      The navmesh.
@@ -377,7 +408,8 @@ extern "C"
     /// root, the start, a corner turned at or an off-mesh link's landing
     /// point. Every included area must have the same cost: a step costs its
     /// length times that cost, so the way found is the shortest the navmesh
-    /// allows, measured in x and z, not a way through portal midpoints.
+    /// allows, measured in x and z, not a way through points chosen portal
+    /// by portal.
     /// Polygons of excluded areas other than the start polygon are not
     /// entered. Attached off-mesh links of included kinds are crossed at
     /// their declared cost, from the takeoff point to the landing point.
@@ -403,7 +435,8 @@ extern "C"
     /// `mnav_errorInvalid` for a NULL argument, a point that is not finite, a
     /// polygon id that never existed, a filter not built from
     /// mnavDefaultQueryFilter or with a NaN cost or one whose included areas
-    /// differ in cost; `mnav_errorLimit` for a point more than
+    /// differ in cost or cost anything to enter; `mnav_errorLimit` for a
+    /// point more than
     /// MNAV_MAX_QUERY_DISTANCE from the navmesh's origin on an axis, or a
     /// filter cost past MNAV_MIN_AREA_COST or MNAV_MAX_AREA_COST, an infinity
     /// included; `mnav_errorStale` for a polygon id whose tile has been
@@ -654,7 +687,9 @@ extern "C"
                                                                  int32_t* validCountOut);
 
     /// Finds a corridor's straight path from its position to its target:
-    /// the funnel over the portals between its polygons.
+    /// the funnel over the portals between its polygons, by length, as
+    /// under a filter that pulls by length; mnavQuery_FindCorridorCornersFiltered
+    /// weighs a filter's costs.
     ///
     /// @param query    The context; its memory holds the corners.
     /// @param corridor The corridor.
@@ -710,6 +745,64 @@ extern "C"
     MNAV_NODISCARD MNAV_API mnavResult mnavQuery_FindCorridorAreas(
         mnavQuery* query, const mnavCorridor* corridor, const mnavNavmesh* navmesh,
         mnavCorners* cornersOut, mnavAreaRun* runsOut, int32_t capacity, int32_t* countOut);
+
+    /// Finds a corridor's straight path as mnavQuery_FindCorridorCorners
+    /// does, weighing a filter's costs per meter as its pullByLength
+    /// describes: the straight path mnavQuery_FindPath gives under the
+    /// same filter, for the same corridor, position and target. The
+    /// filter's costs alone are read; the corridor's polygons and links
+    /// are taken as they are, as mnavQuery_FindCorridorCorners takes them.
+    ///
+    /// @param query    The context; its memory holds the corners.
+    /// @param corridor The corridor.
+    /// @param navmesh  The navmesh.
+    /// @param filter   The costs to weigh, or NULL to pull by length.
+    /// @param cornersOut Receives the straight path. Zeroed on any failure but
+    ///                   mnav_errorBusy, which leaves it as it was.
+    /// @return As mnavQuery_FindCorridorCorners; also `mnav_errorInvalid` for
+    /// a filter not built from mnavDefaultQueryFilter or with a NaN cost, and
+    /// `mnav_errorLimit` for a filter cost past MNAV_MIN_AREA_COST or
+    /// MNAV_MAX_AREA_COST, an infinity included. Also `mnav_errorBusy` when
+    /// called back in from host code a call using the context runs (a link
+    /// generation's clearance test, a hierarchy's allocator as it builds),
+    /// one misuse counted.
+    /// @par Thread safety
+    /// Safe from any thread; the context is used by one thread at a time.
+    MNAV_NODISCARD MNAV_API mnavResult mnavQuery_FindCorridorCornersFiltered(
+        mnavQuery* query, const mnavCorridor* corridor, const mnavNavmesh* navmesh,
+        const mnavQueryFilter* filter, mnavCorners* cornersOut);
+
+    /// Finds the areas along a corridor's straight path as
+    /// mnavQuery_FindCorridorAreas does, along the straight path
+    /// mnavQuery_FindCorridorCornersFiltered gives under a filter.
+    ///
+    /// @param query      The context; its memory holds the corners.
+    /// @param corridor   The corridor.
+    /// @param navmesh    The navmesh.
+    /// @param filter     The costs to weigh, or NULL to pull by length.
+    /// @param cornersOut Receives the straight path, or NULL. Zeroed on any
+    ///                   failure but mnav_errorBusy, which leaves it as it was.
+    /// @param runsOut    Receives the runs, in order. May be NULL when
+    ///                   capacity is 0. Zeroed over the capacity on any
+    ///                   failure but mnav_errorCapacity, which keeps the first
+    ///                   capacity, and mnav_errorBusy, which leaves it as it
+    ///                   was.
+    /// @param capacity   How many runs fit, at least 0.
+    /// @param countOut   Receives how many runs there are, also when they do not
+    ///                   all fit. Zeroed on any failure but mnav_errorCapacity,
+    ///                   which gives the total, and mnav_errorBusy, which leaves
+    ///                   it as it was.
+    /// @return As mnavQuery_FindCorridorAreas; also as
+    /// mnavQuery_FindCorridorCornersFiltered for the filter. Also
+    /// `mnav_errorBusy` when called back in from host code a call using the
+    /// context runs (a link generation's clearance test, a hierarchy's
+    /// allocator as it builds), one misuse counted.
+    /// @par Thread safety
+    /// Safe from any thread; the context is used by one thread at a time.
+    MNAV_NODISCARD MNAV_API mnavResult mnavQuery_FindCorridorAreasFiltered(
+        mnavQuery* query, const mnavCorridor* corridor, const mnavNavmesh* navmesh,
+        const mnavQueryFilter* filter, mnavCorners* cornersOut, mnavAreaRun* runsOut,
+        int32_t capacity, int32_t* countOut);
 
     // The fastest mnavSteer may steer, and the longest distance it slows
     // or stops within, in meters per second and meters.
@@ -930,6 +1023,18 @@ extern "C"
     // The longest side a grid may have, in cells.
 #define MNAV_MAX_GRID_SIDE 32768
 
+    // The neighbours a grid search steps to from a cell.
+    typedef int32_t mnavGridMoves;
+
+    enum
+    {
+        // The 8 neighbours, a diagonal step only where both cells beside
+        // it are open, so that no step cuts a blocked corner.
+        mnav_gridMovesEight = 0,
+        // The 4 neighbours across a side.
+        mnav_gridMovesFour = 1,
+    };
+
     // A grid for grid pathfinding: cells in rows from (0, 0),
     // each an area; mnav_areaNone, and areas a filter leaves out, block a
     // cell.
@@ -942,6 +1047,9 @@ extern "C"
         int32_t height;
         // A cell's side, in meters, more than 0.
         float cellSize;
+        // The neighbours a search steps to; mnav_gridMovesEight when left
+        // zeroed.
+        mnavGridMoves moves;
     } mnavGrid;
 
     // A cell of a grid.
@@ -973,13 +1081,18 @@ extern "C"
     } mnavGridPath;
 
     /// Finds the cheapest path between two cells of a grid, moving to the
-    /// 8 neighbours and never across a blocked corner: a diagonal step
-    /// needs both cells beside it open. A step costs its length times the
-    /// mean of its two cells' area costs. When every area the filter
-    /// includes costs the same, the search is jump point search, else A*;
-    /// both keep the context's node limit and path length, and end as
-    /// mnavQuery_FindPath does, with the path to the cell nearest the end when
-    /// the end is not reached. A grid search ends any sliced search.
+    /// neighbours the grid's moves name: the 8 neighbours, never across a
+    /// blocked corner (a diagonal step needs both cells beside it open), or
+    /// the 4 across a side. A step costs its length times the mean of its
+    /// two cells' area costs, and the entering cost of the cell it steps
+    /// into when that cell's area is another. On 8 neighbours, when every
+    /// area the filter includes costs the same and none costs anything to
+    /// enter, the search is jump point search, else A*
+    /// with the octile distance; on 4 it is A* with the Manhattan
+    /// distance. Each keeps the context's node limit and path length, and
+    /// ends as mnavQuery_FindPath does, with the path to the cell nearest
+    /// the end when the end is not reached. A grid search ends any sliced
+    /// search.
     ///
     /// @param query   The context; its memory holds the path.
     /// @param grid    The grid.
@@ -990,8 +1103,9 @@ extern "C"
     ///                the start is blocked. Zeroed on any failure but
     ///                mnav_errorBusy, which leaves it as it was.
     /// @return `mnav_success`; `mnav_errorInvalid` for a NULL argument, a grid
-    /// with no areas, a side below 1 or a cell size not more than 0 or not
-    /// finite, a cell outside the grid, or a filter not built from
+    /// with no areas, a side below 1, a cell size not more than 0 or not
+    /// finite or moves neither mnav_gridMovesEight nor mnav_gridMovesFour, a
+    /// cell outside the grid, or a filter not built from
     /// mnavDefaultQueryFilter or with a NaN cost; `mnav_errorLimit` for a side
     /// past MNAV_MAX_GRID_SIDE or a filter cost past MNAV_MIN_AREA_COST or
     /// MNAV_MAX_AREA_COST, an infinity included. Also `mnav_errorBusy` when
