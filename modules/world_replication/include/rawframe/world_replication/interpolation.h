@@ -7,11 +7,13 @@
 // to have run; the estimate follows the least delayed state datagrams of the
 // last two seconds, so jitter moves it little.
 //
-// Tick blending: what is not interpolated but changes tick by tick, the
-// client's own player as predicted or heard and, without interpolation,
-// every entity, is shown a tick late, between its last two values by the
-// time since the newer one arrived. It is presentation only: prediction
-// keeps its own state, and nothing is read back from what is shown.
+// Tick blending: the client's own player, which interpolation leaves out,
+// changes tick by tick as predicted or heard; it is shown a tick late,
+// between its last two values by the time since the newer one arrived. A
+// client given tick blending and no interpolation blends every entity so;
+// the client the bots participant builds pairs the two. It is
+// presentation only: prediction keeps its own state, and nothing is read
+// back from what is shown.
 
 #include "rawframe/execution/time.h"
 #include "rawframe/schema/stable_id.h"

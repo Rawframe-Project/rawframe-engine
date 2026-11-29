@@ -43,9 +43,9 @@ struct ClientReplicationSettings {
     /// Showing remote entities between states; none shows each state as
     /// it arrives.
     std::optional<InterpolationSettings> interpolation;
-    /// Showing the player's own values, and others' that interpolation
-    /// does not show, between their last two ticks; none shows each as it
-    /// arrives or is predicted.
+    /// Showing the player's own values between their last two ticks, and,
+    /// with no interpolation, every entity's; none shows each as it arrives
+    /// or is predicted.
     std::optional<TickBlendSettings> tickBlend;
     /// Where the game's messages go, when it sends any; the sessions
     /// must declare its lane. Outlives the client.
