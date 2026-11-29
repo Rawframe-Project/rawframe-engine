@@ -452,6 +452,8 @@ public:
                                                                               : now_ + *framePeriod_;
             }
             submittedAt_ = clock_.now();
+            pace_.submitted = submitted_;
+            pace_.submittedAt = submittedAt_;
             runningAt_.reset();
             lastWidth_ = target_.width;
             lastHeight_ = target_.height;
@@ -523,6 +525,7 @@ private:
         pace_.done = submitted_;
         pace_.atLeast = runningAt_.has_value() ? *runningAt_ - submittedAt_ : execution::MonotonicDuration{};
         pace_.atMost = kNow - submittedAt_;
+        pace_.doneAt = kNow;
         pace_.budget = framePeriod_.value_or(kSixtieth);
     }
 
