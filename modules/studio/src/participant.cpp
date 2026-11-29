@@ -1,3 +1,4 @@
+#include "edited_game.h"
 #include "generated/studio_app_icon.h"
 #include "generated/studio_font.h"
 #include "generated/studio_font_mono.h"
@@ -5,6 +6,7 @@
 #include "generated/studio_icons.h"
 #include "rawframe/authoring_session/attach.h"
 #include "rawframe/authoring_session/game.h"
+#include "rawframe/authoring_session/link.h"
 #include "rawframe/material/instance.h"
 #include "rawframe/process/self.h"
 #include "shell.h"
@@ -17,7 +19,8 @@ namespace rawframe::studio {
 namespace {
 
 constexpr std::string_view kProvided[] = {ui::kUiFrames.name};
-constexpr std::string_view kMaybe[] = {view::kUiPointing.name,
+constexpr std::string_view kMaybe[] = {kEditedGame.name,
+                                       view::kUiPointing.name,
                                        view::kPlayerViews.name,
                                        view::kUiTyping.name,
                                        ui::kAccessSeat.name,
@@ -296,6 +299,10 @@ result::Status ShellParticipant::load(composition::ParticipantContext& context) 
     if (context.has(view::kWindowAsides.name)) {
         RAWFRAME_TRY_ASSIGN(docking_.windows, context.capability(view::kWindowAsides));
     }
+    // The game edited in Studio's own process, drawn in its frame.
+    if (context.has(kEditedGame.name)) {
+        RAWFRAME_TRY_ASSIGN(editedGame_, context.capability(kEditedGame));
+    }
     // The device Studio draws with, to know when there is none.
     if (context.has(render::kDevice.name)) {
         RAWFRAME_TRY_ASSIGN(deviceHolder_, context.capability(render::kDevice));
@@ -348,7 +355,24 @@ void ShellParticipant::settle(const std::filesystem::path& description, const st
         play_->content = cookAt_ / "content";
     }
     if (held_.joinEndpoint.empty()) {
-        session_ = std::make_unique<authoring_session::Session>(description, root, cookTool_, thumbnailTool_);
+        // A game edited in Studio's own process is previewed there, its
+        // tooling answered at once (`ToolingLink::direct`); a played one at
+        // its loopback endpoints. This shell, which holds the session, stops
+        // before the edited game it needs, so no link outlives what it
+        // reaches.
+        session_ = std::make_unique<authoring_session::Session>(
+            description,
+            root,
+            cookTool_,
+            thumbnailTool_,
+            [this](const authoring::PreviewTarget& /*target*/,
+                   bool /*server*/,
+                   std::string& said) -> std::unique_ptr<authoring_session::ToolingLink> {
+                if (editedGame_ == nullptr || !playing_.has_value() || !playing_->inProcess()) {
+                    return nullptr;
+                }
+                return authoring_session::ToolingLink::direct(editedGame_->direct(), said);
+            });
     }
     description_ = description;
     sceneRoot_ = root;
@@ -529,7 +553,16 @@ result::Status ShellParticipant::start(composition::ParticipantContext& context)
     return {};
 }
 
-void ShellParticipant::runHostPhase(composition::HostPhase, const composition::HostFrame&) noexcept {
+void ShellParticipant::runHostPhase(composition::HostPhase phase, const composition::HostFrame&) noexcept {
+    // A scene drawn in Studio's own frame is steered by what landed on its
+    // viewport before the frame is extracted, so a flight shows in the
+    // frame it was read for.
+    if (phase == composition::HostPhase::Ingress) {
+        if (playing_.has_value() && playing_->inProcess()) {
+            forwardInput();
+        }
+        return;
+    }
     drawn_ = nullptr;
     // No device, so not a word of Studio can be drawn: the device said why
     // in the platform's box (render.unavailable_says), and Studio closes
@@ -595,7 +628,9 @@ void ShellParticipant::runHostPhase(composition::HostPhase, const composition::H
     }
     readLive(kSeconds);
     followPicture();
-    forwardInput();
+    if (!playing_.has_value() || !playing_->inProcess()) {
+        forwardInput();
+    }
     takeDrops();
     takeDialogs();
     showNothingChosen();
@@ -893,6 +928,7 @@ std::span<const std::uint8_t> appIconPixels() noexcept {
 }
 
 void registerParticipants(composition::ParticipantRegistrar& registrar) noexcept {
+    registerEditedGame(registrar);
     registrar.submit(composition::ParticipantDeclaration{
         .identity = "rawframe.studio.shell",
         .factory = &make,
@@ -905,7 +941,9 @@ void registerParticipants(composition::ParticipantRegistrar& registrar) noexcept
         .lifecycle = {.stopBudget = execution::MonotonicDuration::fromMilliseconds(4000)},
         .observabilityIdentity = "studio.shell",
         .budgetOwner = "ui",
-        .hostPhases = composition::hostPhaseBit(composition::HostPhase::PresentationExtract),
+        .hostPhases =
+            static_cast<std::uint16_t>(composition::hostPhaseBit(composition::HostPhase::Ingress) |
+                                       composition::hostPhaseBit(composition::HostPhase::PresentationExtract)),
     });
 }
 } // namespace rawframe::studio

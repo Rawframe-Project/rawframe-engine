@@ -1335,6 +1335,7 @@ private:
     view::WindowClosing* closing_ = nullptr;
     view::WindowShowing* showing_ = nullptr;
     render::DeviceHolder* deviceHolder_ = nullptr;
+    EditedGame* editedGame_ = nullptr;
     bool deviceFailed_ = false;
     std::uint64_t dialogTickets_ = 0;
     std::vector<std::pair<std::uint64_t, std::string>> dialogsAsked_;

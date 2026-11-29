@@ -11,6 +11,36 @@
 namespace rawframe::studio {
 
 void ShellParticipant::followPicture() {
+    // Edited in Studio's own process, the scene is drawn in Studio's frame
+    // in the viewport's place among the panels, which are drawn over the
+    // rest: nothing is streamed.
+    if (playing_.has_value() && playing_->inProcess()) {
+        if (editedGame_ != nullptr) {
+            const ui::Rect kAt = tree_->contains(viewport_) ? tree_->placedRectOf(viewport_) : ui::Rect{};
+            const auto kWidth = static_cast<float>(width_);
+            const auto kHeight = static_cast<float>(height_);
+            constexpr std::array<std::uint8_t, 3> kAround = {
+                (kBackground >> 24U) & 0xFFU, (kBackground >> 16U) & 0xFFU, (kBackground >> 8U) & 0xFFU};
+            // With no viewport shown, as while another document is chosen,
+            // the scene shrinks to a pixel's place at the top left and the
+            // window is filled over it as it is when nothing is drawn under
+            // the panels: never the whole frame, behind what was left clear
+            // for it.
+            const bool kInView = kAt.width > 0 && kAt.height > 0;
+            editedGame_->camera().placeIn(kInView ? view::Region{.left = kAt.x * scale_ / kWidth,
+                                                                 .top = kAt.y * scale_ / kHeight,
+                                                                 .width = kAt.width * scale_ / kWidth,
+                                                                 .height = kAt.height * scale_ / kHeight}
+                                                  : view::Region{.width = 0, .height = 0},
+                                          kAround);
+            static_cast<void>(tree_->setLook(root_, ui::Look{.fill = kInView ? 0 : kBackground}));
+            static_cast<void>(tree_->setLook(centerColumn_, ui::Look{.fill = kInView ? 0 : look::kPanelFill}));
+            if (kInView) {
+                static_cast<void>(tree_->setLook(viewport_, ui::Look{}));
+            }
+        }
+        return;
+    }
     if (!playing_.has_value() || !play_.has_value() || !play_->viewport.has_value()) {
         return;
     }
@@ -462,7 +492,9 @@ void ShellParticipant::showViewportNote() {
     // What the viewport shows while it has no picture: the cook
     // the edit view waits for, the game starting, or that it stopped.
     std::string note;
-    if (tree_->contains(viewport_) && (inViewport_.picture == nullptr || !playing_.has_value())) {
+    // Edited in Studio's own process, the scene itself is there.
+    const bool kDrawnHere = playing_.has_value() && playing_->inProcess() && playing_->running();
+    if (tree_->contains(viewport_) && !kDrawnHere && (inViewport_.picture == nullptr || !playing_.has_value())) {
         note = cooking_.has_value()                          ? "Cooking the game to show it here..."
                : playing_.has_value() && playing_->running() ? "Starting the game..."
                : playing_.has_value() || held_.editStopped   ? "The game stopped. The Console says why."
@@ -577,10 +609,12 @@ void ShellParticipant::forwardInput() {
     // tab, a card, a wire, or an edge.
     const bool kStudioHolds = browser_.held.has_value() || heldEntity_.has_value() || docking_.held.has_value() ||
                               held_.cardHeld.has_value() || held_.wiring.has_value() || resizing_.has_value();
+    // Drawn in Studio's own frame, its scene is there with no picture.
+    const bool kDrawnHere = playing_.has_value() && playing_->inProcess() && editedGame_ != nullptr;
     const bool kPlaysHere = playing_.has_value() && play_.has_value() && play_->viewport.has_value() &&
-                            inViewport_.picture != nullptr && tree_->contains(viewport_) && !scene_.empty() &&
-                            !popup_.has_value() && !dialog_.has_value() && !held_.exportDialog.has_value() &&
-                            !kStudioHolds;
+                            (inViewport_.picture != nullptr || kDrawnHere) && tree_->contains(viewport_) &&
+                            !scene_.empty() && !popup_.has_value() && !dialog_.has_value() &&
+                            !held_.exportDialog.has_value() && !kStudioHolds;
     if (!kPlaysHere) {
         inViewport_.forwarding->forwardOver(std::nullopt);
         static_cast<void>(inViewport_.forwarding->take());
@@ -636,6 +670,21 @@ void ShellParticipant::forwardInput() {
             contextAt = std::array<float, 2>{kLeft + (kEvent.x * kPer), kTop + (kEvent.y * kPer)};
             inViewport_.secondaryAt.reset();
         }
+    }
+    // Drawn here, the camera is steered at once, in the frame this
+    // iteration draws, and the session reads where it was flown to
+    // through the preview's endpoint as it would a client's.
+    if (kDrawnHere) {
+        const view::ViewSize kSize{.width = std::max(0.0F, kRight - kLeft) / kPer,
+                                   .height = std::max(0.0F, kBottom - kTop) / kPer};
+        for (const world_tooling::WindowInput& kEvent : events) {
+            static_cast<void>(editedGame_->steer(kEvent, kSize));
+        }
+        inViewport_.inputsForwarded += events.size();
+        if (contextAt.has_value()) {
+            showContext((*contextAt)[0], (*contextAt)[1]);
+        }
+        return;
     }
     // At the picture's pixels, fewer than the viewport's where it would
     // pass the UI's uploads or the viewport grew since it started.

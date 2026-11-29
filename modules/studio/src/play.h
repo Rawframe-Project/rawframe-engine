@@ -7,6 +7,7 @@
 // preview once it says who it is, and stops them; a process still running
 // when Studio goes is killed. Nothing here waits.
 
+#include "edited_game.h"
 #include "rawframe/process/child.h"
 #include "rawframe/result/result.h"
 #include "records.h"
@@ -61,6 +62,11 @@ struct PlaySettings {
     /// Played to be edited: the server's World edited, so it shows
     /// the documents and nothing plays, and follows them often.
     bool edited = false;
+    /// Edited in Studio's own process instead, where one is given: no
+    /// server or client is started; the game's set runs in it, drawn in
+    /// Studio's frame, and its tooling endpoint is the preview, the
+    /// client's and the server's at once. Edited only.
+    EditedGame* inProcess = nullptr;
 };
 
 /// Makes `path` a directory of this user's alone, or refuses one that is
@@ -73,6 +79,10 @@ struct PlaySettings {
 [[nodiscard]] std::string settingsOf(const std::string& given,
                                      std::initializer_list<std::pair<std::string_view, std::string>> defaults,
                                      std::initializer_list<std::pair<std::string_view, std::string>> owned);
+
+/// What the preview of a game edited in Studio's own process names for its
+/// endpoints, pin and token: the session's opener reaches it with none.
+inline constexpr std::string_view kEditedHere = "edited";
 
 class Play {
 public:
@@ -100,6 +110,11 @@ public:
     /// Whether it is played to be edited, not played.
     [[nodiscard]] bool edited() const noexcept {
         return settings_.edited;
+    }
+    /// Whether it is edited in Studio's own process, drawn in its frame
+    /// rather than streamed.
+    [[nodiscard]] bool inProcess() const noexcept {
+        return settings_.inProcess != nullptr;
     }
     /// How many times the game has been launched.
     [[nodiscard]] int launches() const noexcept {
@@ -130,6 +145,9 @@ private:
     result::Status launch();
     /// The other players' clients, once the first's player is in.
     void startOthers();
+    /// Opens the game in Studio's own process, its tooling endpoint on a
+    /// port of its own.
+    result::Status openInProcess();
 
     Play() = default;
 

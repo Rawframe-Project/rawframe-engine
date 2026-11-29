@@ -157,11 +157,25 @@ result::Result<Play> Play::start(const PlaySettings& settings) {
     Play play;
     play.directory_ = settings.directory;
     play.settings_ = settings;
-    RAWFRAME_TRY(play.launch());
+    if (!settings.edited) {
+        play.settings_.inProcess = nullptr;
+    }
+    RAWFRAME_TRY(play.settings_.inProcess != nullptr ? play.openInProcess() : play.launch());
     return play;
 }
 
+result::Status Play::openInProcess() {
+    ++launches_;
+    // Reached in this process, with no socket: never the debugger, whose
+    // stop would hold the thread that asks.
+    return settings_.inProcess->open(EditedGameSettings{
+        .game = settings_.game, .content = settings_.content, .settings = "tooling.grants = inspect view run\n"});
+}
+
 result::Status Play::launch() {
+    if (settings_.inProcess != nullptr) {
+        return openInProcess();
+    }
     for (std::optional<process::Child>* each : {&client_, &server_}) {
         if (each->has_value() && !(*each)->exited().has_value()) {
             (*each)->kill();
@@ -350,6 +364,9 @@ result::Status Play::launch() {
 }
 
 result::Status Play::advance() {
+    if (settings_.inProcess != nullptr) {
+        return {};
+    }
     // A port another process took ends the server or the client as it
     // starts; until the client's player is in, the game is launched again
     // on other ports, a few times.
@@ -392,6 +409,19 @@ void Play::startOthers() {
 
 std::optional<Preview> Play::preview() {
     std::error_code error;
+    // In Studio's own process, once it runs: the client's and the
+    // server's at once, reached through the session's opener, which
+    // names no endpoint, pin or token.
+    if (settings_.inProcess != nullptr) {
+        if (!settings_.inProcess->running()) {
+            return std::nullopt;
+        }
+        return Preview{.endpoint = std::string{kEditedHere},
+                       .pinFile = std::string{kEditedHere},
+                       .tokenFile = std::string{kEditedHere},
+                       .serverEndpoint = std::string{kEditedHere},
+                       .serverPinFile = std::string{kEditedHere}};
+    }
     if (std::filesystem::file_size(directory_ / "client.fingerprint", error) == 0 || error) {
         return std::nullopt;
     }
@@ -427,6 +457,9 @@ std::optional<Preview> Play::preview() {
 }
 
 bool Play::running() noexcept {
+    if (settings_.inProcess != nullptr) {
+        return settings_.inProcess->running();
+    }
     return server_.has_value() && !server_->exited().has_value() &&
            (!client_.has_value() || !client_->exited().has_value()) &&
            std::ranges::none_of(others_, [](process::Child& other) {
@@ -435,6 +468,9 @@ bool Play::running() noexcept {
 }
 
 bool Play::ended() noexcept {
+    if (settings_.inProcess != nullptr) {
+        return !settings_.inProcess->running();
+    }
     return (!server_.has_value() || server_->exited().has_value()) &&
            (!client_.has_value() || client_->exited().has_value()) &&
            std::ranges::all_of(others_, [](process::Child& other) {
@@ -443,6 +479,10 @@ bool Play::ended() noexcept {
 }
 
 bool Play::ended(std::chrono::steady_clock::time_point until) noexcept {
+    if (settings_.inProcess != nullptr) {
+        settings_.inProcess->close();
+        return true;
+    }
     const auto kRunning = [this] {
         return std::ranges::any_of(others_,
                                    [](process::Child& other) {
@@ -461,6 +501,10 @@ bool Play::ended(std::chrono::steady_clock::time_point until) noexcept {
 }
 
 void Play::stop() noexcept {
+    if (settings_.inProcess != nullptr) {
+        settings_.inProcess->close();
+        return;
+    }
     for (process::Child& other : others_) {
         if (!other.exited().has_value()) {
             static_cast<void>(other.requestStop());

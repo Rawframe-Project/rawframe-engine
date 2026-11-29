@@ -182,6 +182,9 @@ void ShellParticipant::startPlaying(bool edited) {
     }
     play_->players = edited ? 1 : players_;
     play_->edited = edited;
+    // Edited, in Studio's own process where it has one, as Studio's
+    // own: at a host joined, it is played here as the host's.
+    play_->inProcess = edited && held_.joined == nullptr ? editedGame_ : nullptr;
     if (edited && !play_->viewport.has_value()) {
         play_->viewport =
             streamedSize(devicePixels(tree_->contains(viewport_) ? tree_->placedRectOf(viewport_) : ui::Rect{}, scale_),
@@ -194,6 +197,18 @@ void ShellParticipant::startPlaying(bool edited) {
     }
     playing_.emplace(std::move(*started));
     ++played_;
+    // Drawn in Studio's own frame, the window is laid out again around it,
+    // the scene chosen shown again in the panels made anew, its viewport
+    // among them.
+    if (playing_->inProcess()) {
+        rebuild();
+        if (!scene_.empty() && sceneAt_ < scenes_.size()) {
+            showScene(sceneAt_);
+            if (!documentChosen()) {
+                showView();
+            }
+        }
+    }
     // Its logs read into the Console as they grow, each from its start.
     tails_.clear();
     tails_.emplace_back(playing_->directory() / "server.log", ConsoleLine::Source::Server);
@@ -277,8 +292,20 @@ void ShellParticipant::stopPlaying() {
     // Kept until both have ended: dropping a process kills it, and a
     // stopping one ends as a Host does, its records written.
     playing_->stop();
+    const bool kWasHere = playing_->inProcess();
     stopping_ = std::move(playing_);
     playing_.reset();
+    // And laid out as it was once the scene is no longer drawn in its frame,
+    // the scene chosen shown again.
+    if (kWasHere) {
+        rebuild();
+        if (!scene_.empty() && sceneAt_ < scenes_.size()) {
+            showScene(sceneAt_);
+            if (!documentChosen()) {
+                showView();
+            }
+        }
+    }
     // The scene's own entities again in the Hierarchy.
     if (live_.on) {
         switchLive();
