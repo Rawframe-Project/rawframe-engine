@@ -197,6 +197,10 @@ void ShellParticipant::startPlaying(bool edited) {
     }
     playing_.emplace(std::move(*started));
     ++played_;
+    // Drawn in Studio's own frame, the window is laid out again around it.
+    if (playing_->inProcess()) {
+        rebuild();
+    }
     // Its logs read into the Console as they grow, each from its start.
     tails_.clear();
     tails_.emplace_back(playing_->directory() / "server.log", ConsoleLine::Source::Server);
@@ -280,8 +284,13 @@ void ShellParticipant::stopPlaying() {
     // Kept until both have ended: dropping a process kills it, and a
     // stopping one ends as a Host does, its records written.
     playing_->stop();
+    const bool kWasHere = playing_->inProcess();
     stopping_ = std::move(playing_);
     playing_.reset();
+    // And laid out as it was once the scene is no longer drawn in its frame.
+    if (kWasHere) {
+        rebuild();
+    }
     // The scene's own entities again in the Hierarchy.
     if (live_.on) {
         switchLive();

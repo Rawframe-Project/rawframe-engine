@@ -19,12 +19,16 @@ void ShellParticipant::followPicture() {
             const ui::Rect kAt = tree_->contains(viewport_) ? tree_->placedRectOf(viewport_) : ui::Rect{};
             const auto kWidth = static_cast<float>(width_);
             const auto kHeight = static_cast<float>(height_);
+            constexpr std::array<std::uint8_t, 3> kAround = {
+                (kBackground >> 24U) & 0xFFU, (kBackground >> 16U) & 0xFFU, (kBackground >> 8U) & 0xFFU};
             editedGame_->camera().placeIn(kAt.width > 0 && kAt.height > 0
                                               ? std::optional{view::Region{.left = kAt.x * scale_ / kWidth,
                                                                            .top = kAt.y * scale_ / kHeight,
                                                                            .width = kAt.width * scale_ / kWidth,
                                                                            .height = kAt.height * scale_ / kHeight}}
-                                              : std::nullopt);
+                                              : std::nullopt,
+                                          kAround);
+            static_cast<void>(tree_->setLook(viewport_, ui::Look{}));
         }
         return;
     }
@@ -479,7 +483,9 @@ void ShellParticipant::showViewportNote() {
     // What the viewport shows while it has no picture: the cook
     // the edit view waits for, the game starting, or that it stopped.
     std::string note;
-    if (tree_->contains(viewport_) && (inViewport_.picture == nullptr || !playing_.has_value())) {
+    // Edited in Studio's own process, the scene itself is there.
+    const bool kDrawnHere = playing_.has_value() && playing_->inProcess() && playing_->running();
+    if (tree_->contains(viewport_) && !kDrawnHere && (inViewport_.picture == nullptr || !playing_.has_value())) {
         note = cooking_.has_value()                          ? "Cooking the game to show it here..."
                : playing_.has_value() && playing_->running() ? "Starting the game..."
                : playing_.has_value() || held_.editStopped   ? "The game stopped. The Console says why."

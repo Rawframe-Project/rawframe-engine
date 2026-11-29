@@ -185,12 +185,16 @@ result::Status ShellParticipant::pressWords(ui::Node node, std::string_view text
 }
 
 result::Status ShellParticipant::build() {
+    // Edited in Studio's own process, the scene is drawn first in the
+    // viewport's place: what lies under the viewport is left unpainted, the
+    // rest of the frame cleared to the window's fill around the scene.
+    const std::uint32_t kUnder = playing_.has_value() && playing_->inProcess() ? 0 : kBackground;
     RAWFRAME_TRY_ASSIGN(
         root_,
         box(std::nullopt,
             ui::Layout{.width = ui::share(1), .height = ui::share(1), .direction = ui::Direction::Column},
-            kBackground));
-    RAWFRAME_TRY(tree_->setLook(root_, ui::Look{.fill = kBackground}));
+            kUnder));
+    RAWFRAME_TRY(tree_->setLook(root_, ui::Look{.fill = kUnder}));
     held_.buttonParts.clear();
     held_.commandButtons.clear();
     // The title row: the mark, the menus, what is open in the middle, the
@@ -222,7 +226,7 @@ result::Status ShellParticipant::build() {
     }
     RAWFRAME_TRY_ASSIGN(
         const ui::Node kBody,
-        box(root_, ui::Layout{.minHeight = ui::pixels(0), .direction = ui::Direction::Row, .grow = 1}, kBackground));
+        box(root_, ui::Layout{.minHeight = ui::pixels(0), .direction = ui::Direction::Row, .grow = 1}, kUnder));
     if (gameOpen()) {
         RAWFRAME_TRY(statusBar(root_));
     }
@@ -242,12 +246,12 @@ result::Status ShellParticipant::build() {
     }
     RAWFRAME_TRY_ASSIGN(
         const ui::Node kMain,
-        box(kBody, ui::Layout{.width = ui::pixels(0), .direction = ui::Direction::Column, .grow = 1}, kBackground));
+        box(kBody, ui::Layout{.width = ui::pixels(0), .direction = ui::Direction::Column, .grow = 1}, kUnder));
     RAWFRAME_TRY_ASSIGN(
         const ui::Node kUpper,
         box(kMain,
             ui::Layout{.height = ui::pixels(0), .minHeight = ui::pixels(0), .direction = ui::Direction::Row, .grow = 3},
-            kBackground));
+            kUnder));
     // What a button stands for that the frame does not draw: kept
     // apart from the window, so the menus, the keys, and the palette still
     // find what it does.
@@ -316,8 +320,8 @@ result::Status ShellParticipant::build() {
         box(kUpper,
             ui::Layout{
                 .width = ui::pixels(0), .minHeight = ui::pixels(0), .direction = ui::Direction::Column, .grow = 2},
-            look::kPanelFill));
-    RAWFRAME_TRY(tree_->setLook(centerColumn_, ui::Look{.fill = look::kPanelFill}));
+            kUnder == 0 ? 0 : look::kPanelFill));
+    RAWFRAME_TRY(tree_->setLook(centerColumn_, ui::Look{.fill = kUnder == 0 ? 0 : look::kPanelFill}));
     RAWFRAME_TRY(tree_->setName(centerColumn_, "Documents"));
     RAWFRAME_TRY_ASSIGN(tabsRow_, tabStrip(centerColumn_));
     RAWFRAME_TRY(tree_->setLook(tabsRow_, ui::Look{.fill = look::kBarFill, .borderColor = look::kLine}));
