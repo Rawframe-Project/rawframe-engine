@@ -5,7 +5,6 @@
 #include "../src/edited_game.h"
 #include "../src/play.h"
 #include "../src/records.h"
-#include "rawframe/authoring/operations.h"
 #include "rawframe/authoring_session/link.h"
 #include "rawframe/authoring_session/session.h"
 #include "rawframe/composition/composition.h"
@@ -144,11 +143,9 @@ RAWFRAME_TEST(AnEditedGameRunsInStudiosProcessUntilItIsClosed) {
             return declined ? nullptr : authoring_session::ToolingLink::direct(edited->direct(), reason);
         }};
     bool ended = false;
-    RAWFRAME_EXPECT(session
-                        .answer(R"({"kind":"authoring.hello","id":1,"surfaceGeneration":)" +
-                                    std::to_string(authoring::kSurfaceGeneration) + "}",
-                                ended)
-                        .find(R"("answer")") != std::string::npos);
+    RAWFRAME_EXPECT(
+        session.answer(R"({"kind":"authoring.hello","id":1,"surfaceGeneration":1})", ended).find(R"("answer")") !=
+        std::string::npos);
     const std::string kHere{studio::kEditedHere};
     const studio::Preview kPreview{
         .endpoint = kHere, .pinFile = kHere, .tokenFile = kHere, .serverEndpoint = kHere, .serverPinFile = kHere};
