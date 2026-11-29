@@ -9,6 +9,7 @@ How a client draws its mirrored World. The modules are `render` (the one device 
 - [Views](#views)
 - [The canvas](#the-canvas)
 - [The scene](#the-scene)
+- [Editor viewports](#editor-viewports)
 - [Color](#color)
 - [Shaders](#shaders)
 - [What a server carries](#what-a-server-carries)
@@ -39,6 +40,24 @@ The canvas draws 2D: sprites (`rawframe.canvas.Sprite`) where their poses put th
 ## The scene
 
 The scene draws 3D: models (`rawframe.model`) with a physically based lit model, skinned by a compute pass where animated; a sun with cascaded shadows; clustered point and spot lights with atlas shadows and soft filtering; an image-lit sky and reflection probes; ambient occlusion, screen-space reflections and contact shadows; decals; bloom, motion blur and depth of field; temporal, FXAA and multisampled anti-aliasing; and post-process materials inserted into the chain. Probes are baked offline by `rawframe-bake`.
+
+## Editor viewports
+
+Studio's edit viewport is drawn today by a second process: a hidden client draws offscreen, reads each frame back and streams it, and Studio copies, uploads and draws it ([authoring.md](authoring.md#previews-and-running-games)). On a 4K desktop that held the viewport near 32 frames a second at its own pixels, and an edit reached it through a scene file, a server and a replica. The edit viewport is to be drawn in Studio's own frame instead, from an editor's World kept where the session is: a view of session state needs no server, and it then needs no readback, no CPU copies and no second process. A played game keeps its server and client, and its picture is to cross between the processes as a shared texture rather than as bytes.
+
+The module graph allows it: `studio` may depend on `render_scene`, `render_scene_gpu`, `world_runtime`, `world_kest` and `game_content`, and the Studio host on `render_scene`, `render_scene_gpu` and `particles_gpu` (`tools/modules.txt`). No runtime reaches `studio`, so no closure changes, and Maul RHI stays behind the rendering modules. The parts land one by one, each saying here how it works as it does: the scene drawn from an editor's World with no player into the viewport's rect, frames paced on the window's swapchain where it has one, and a played game's picture shared between the processes.
+
+The targets they are measured against, on a release build of Studio at the viewport's own pixels, 2600 by 1180 on a 3840 by 2160 desktop at 192%, through Direct3D 12 and Vulkan on the workstation's GPU:
+
+| Target | empty scene | the plaza |
+|---|---|---|
+| Edit viewport, presenting immediately | 500 frames a second, CPU under 1 ms a frame | 144 frames a second at full scale |
+| Edit viewport, vsync at 120 Hz | every refresh | every refresh, scale at least 75% while moving |
+| Input to photon, edit, vsync at 120 Hz | 2 refreshes (17 ms) | 2 refreshes (17 ms) |
+| Played picture, shared | the client's rate, 1 Studio frame behind | the client's rate, 1 Studio frame behind |
+| Input to photon, played, vsync at 120 Hz | the client's own plus 1 Studio frame | the client's own plus 1 Studio frame |
+
+Input to photon is the time from the window's event to the present of the first frame that shows it. A benchmark of the CPU time a frame takes, drawn on lavapipe, is to guard the first rows in the `full` tier once the edit viewport draws in Studio.
 
 ## Color
 

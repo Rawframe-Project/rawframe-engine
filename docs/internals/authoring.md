@@ -43,7 +43,14 @@ A shared session is one session several collaborators speak to over QUIC, on its
 
 ## Previews and running games
 
-A running client or server can serve a tooling endpoint ([../operations/debugging.md](../operations/debugging.md#a-running-game)). A session attaches a client's endpoint to a scene: the view each scene is told or stepped to is shown there, edits to a scene reach the running World as the difference between what it authored and what it authors now, and the played game's pictures and input can stream through the editor's viewport. A preview splits into up to four views, its window's halves or quarters (`authoring.split`), each another look at the scene, with no setting made ahead in the client. The profiler, network panel and live World read the same endpoint.
+A running client or server can serve a tooling endpoint ([../operations/debugging.md](../operations/debugging.md#a-running-game)). The profiler, network panel and live World read it, and so does a played game's preview: the view each scene is told or stepped to is shown there, edits to a scene reach the running World as the difference between what it authored and what it authors now, and the played game's pictures and input pass through the editor's viewport. A preview splits into up to four views, its window's halves or quarters (`authoring.split`), each another look at the scene, with no setting made ahead in the client.
+
+Editing and playing hold different Worlds, and Studio is moving to show them two ways ([rendering.md](rendering.md#editor-viewports)):
+
+- **Editing** is a view of session state, so it is to be drawn in the process that holds the session: an editor's World (`world.edited`: only the systems that run while editing tick, so nothing plays) built from the game's content and the session's open scenes, and changed by each committed change as the same difference a running server reads from its sources. In the process that holds the session the difference is handed over in memory; a collaborator in a shared session gets the same differences over the session connection, as it reads documents from the host, and its own Studio applies them to its own editor's World. The scene is drawn into the viewport's rect of Studio's own frame, with no readback and no second process.
+- **Playing** is a game, so a server decides it: Play starts a server and a client, admitted as any player is. Their picture is to reach Studio's viewport through textures the two processes share on the GPU, with input sent to the client as it arrives; the client's own window stays an option.
+
+Until each lands, a client is shown as it is today: drawn offscreen, read back each frame (`render.read_every`) and written whole to a picture stream Studio reads, bounded by `render.frame_transfer_mib`, Studio's edit viewport among them. That stream stays where a texture cannot be shared: a test drawing on lavapipe, a headless session, a driver that does not share.
 
 ## Studio
 
