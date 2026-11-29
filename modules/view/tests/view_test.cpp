@@ -6,6 +6,7 @@
 #include "rawframe/test/test.h"
 #include "rawframe/view/dropping.h"
 #include "rawframe/view/preview.h"
+#include "rawframe/view/tooling.h"
 #include "rawframe/view/view.h"
 
 #include <array>
@@ -135,4 +136,24 @@ RAWFRAME_TEST(DroppedFilesAreTakenOldestFirst) {
     }
     const auto kFirst = dropped.take();
     RAWFRAME_EXPECT(kFirst.has_value() && kFirst->x == 2 && kFirst->paths == std::vector<std::string>{"/a/2"});
+}
+
+RAWFRAME_TEST(ToolingLooksThroughThePreviewsCamera) {
+    view::PreviewTooling tooling;
+    // A look is the camera's view, orbited about its target.
+    RAWFRAME_EXPECT(tooling.look(world_tooling::Look{.eye = {0, 0, 10}, .target = {0, 0, 0}, .fieldOfView = 60}));
+    RAWFRAME_EXPECT(tooling.camera.looking().has_value());
+    // One that looks nowhere is refused, and none stops looking.
+    RAWFRAME_EXPECT(!tooling.look(world_tooling::Look{.eye = {1, 2, 3}, .target = {1, 2, 3}, .fieldOfView = 60}));
+    RAWFRAME_EXPECT(tooling.look(std::nullopt) && !tooling.camera.looking().has_value());
+    // Overlays and view modes by their names, an unknown name refused
+    // whole.
+    RAWFRAME_EXPECT(tooling.overlay({"grid", "lights"}));
+    RAWFRAME_EXPECT(tooling.camera.overlays() == (static_cast<std::uint8_t>(view::Overlay::Grid) |
+                                                  static_cast<std::uint8_t>(view::Overlay::Lights)));
+    RAWFRAME_EXPECT(!tooling.overlay({"grid", "fog"}));
+    RAWFRAME_EXPECT(tooling.viewMode("normals") && tooling.camera.mode() == view::ViewMode::Normals);
+    RAWFRAME_EXPECT(!tooling.viewMode("x-ray") && tooling.camera.mode() == view::ViewMode::Normals);
+    // Nothing pressed or moved: nothing clicked.
+    RAWFRAME_EXPECT(!tooling.clicked().has_value());
 }
