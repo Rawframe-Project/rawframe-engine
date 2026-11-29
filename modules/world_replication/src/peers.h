@@ -286,6 +286,12 @@ struct Peer {
     std::vector<std::byte> lastCommand;
     std::uint32_t held = 0;
     std::uint64_t stateSequence = 0;
+    /// The game messages sent it unreliably, each its own sequence; and the
+    /// unreliable commands it sent that were taken, by sequence and, for an
+    /// ordered kind, the newest of each kind.
+    std::uint64_t gameSequence = 0;
+    SequenceWindow commandsSeen;
+    std::vector<std::uint64_t> newestCommand;
     std::deque<SentState> sent;
     /// The newest command's tick heard, and how far ahead of the tick being
     /// consumed it stood at the least since the last pace: what a

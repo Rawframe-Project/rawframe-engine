@@ -177,6 +177,10 @@ struct Options {
     /// Where the client's game messages go; the game's lane is declared,
     /// for messages of four bytes, with one.
     world_replication::MessageSink* messages = nullptr;
+    /// How the game's messages and commands travel, by kind; guaranteed
+    /// past the end.
+    std::vector<world_replication::Delivery> messageDeliveries;
+    std::vector<world_replication::Delivery> commandDeliveries;
 };
 
 inline std::vector<network::EventLaneDeclaration> lanesFor(const Options& options) {
@@ -236,6 +240,8 @@ struct Scenario {
              .mappingBytesPerPublish = options.mappingBytesPerPublish,
              .mappingsPerPublish = options.mappingsPerPublish,
              .commandSizes = options.commandSizes,
+             .commandDeliveries = options.commandDeliveries,
+             .messageDeliveries = options.messageDeliveries,
              .own = std::move(options.own)});
         std::vector<world::SystemDeclaration> declarations;
         RAWFRAME_EXPECT(server->declareSystems(*schema, declarations).has_value());
@@ -258,7 +264,9 @@ struct Scenario {
                                   ? std::optional{world_replication::InterpolationSettings{
                                         .interpolated = {Position::kComponentTypeId}, .clock = &clock}}
                                   : std::nullopt,
-             .messages = options.messages});
+             .messages = options.messages,
+             .messageDeliveries = options.messageDeliveries,
+             .commandDeliveries = options.commandDeliveries});
         RAWFRAME_EXPECT(
             client
                 ->connect(

@@ -66,6 +66,14 @@ public:
     [[nodiscard]] virtual std::span<const std::size_t> commandSizes() const noexcept {
         return {};
     }
+    /// How each of the game's messages and commands travels, by its place
+    /// among them; empty for every one guaranteed.
+    [[nodiscard]] virtual std::span<const Delivery> messageDeliveries() const noexcept {
+        return {};
+    }
+    [[nodiscard]] virtual std::span<const Delivery> commandDeliveries() const noexcept {
+        return {};
+    }
     /// Hands the game's systems the commands a server took from its
     /// players, checked, each for the tick it names. On the Host thread
     /// between ticks.

@@ -23,12 +23,16 @@ MessageDoors::create(const GameDescription& game, const kest::Program& program, 
     for (std::size_t index = 0; index < game.messages.size(); ++index) {
         const GameMessage& message = game.messages[index];
         const auto kLayout = program.layout(message.kestType);
-        if (!kLayout.has_value() || holdsEntity(*kLayout) || kLayout->size > network::kMaximumEventRecord) {
+        const std::size_t kMost = message.delivery == world_replication::Delivery::Guaranteed
+                                      ? network::kMaximumEventRecord
+                                      : world_replication::kMaximumUnreliableValue;
+        if (!kLayout.has_value() || holdsEntity(*kLayout) || kLayout->size > kMost) {
             return std::unexpected<result::Error>{
                 result::fail(result::ErrorClass::InvalidArgument,
                              kWorldKestDomain,
                              code(WorldKestError::BadGameLine),
-                             "a message's type is one the program lays out, of at most 64 KiB, holding no entity")
+                             "a message's type is one the program lays out, of at most 64 KiB (1,024 bytes "
+                             "unreliable), holding no entity")
                     .error()
                     .withContext("message", message.name)};
         }

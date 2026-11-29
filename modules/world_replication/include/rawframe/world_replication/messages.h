@@ -19,6 +19,19 @@
 
 namespace rawframe::world_replication {
 
+/// How a game's message or command travels.
+enum class Delivery : std::uint8_t {
+    /// On its event lane: in order, and never lost while the connection
+    /// lasts.
+    Guaranteed,
+    /// In a datagram of its own: lost when the datagram is, never repeated,
+    /// and taken at most once.
+    Unreliable,
+    /// As Unreliable, and one older than the newest of its kind taken is
+    /// dropped: the newest value wins.
+    UnreliableOrdered,
+};
+
 /// The game's event lane. Lane nought is kept for the engine's own.
 inline constexpr std::uint64_t kGameMessageLane = 1;
 

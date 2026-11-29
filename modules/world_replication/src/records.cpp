@@ -292,4 +292,51 @@ keepPerception(PerceptionContext claimed, std::uint64_t arrived, double skew, st
         .clamped = true};
 }
 
+result::Status encodeGameRecord(network::Writer& writer, const GameRecord& record) {
+    if (record.value.size() > kMaximumUnreliableValue) {
+        return malformed("an unreliable game record's value is at most 1024 bytes");
+    }
+    RAWFRAME_TRY(writer.varint(record.kind));
+    return writer.bytes(record.value);
+}
+
+result::Result<GameRecord> decodeGameRecord(std::span<const std::byte> payload) {
+    network::Reader reader{payload};
+    RAWFRAME_TRY_ASSIGN(const std::uint64_t kKind, reader.varintAtMost(std::numeric_limits<std::uint32_t>::max()));
+    if (reader.remaining() > kMaximumUnreliableValue) {
+        return malformed("an unreliable game record's value is at most 1024 bytes");
+    }
+    RAWFRAME_TRY_ASSIGN(const std::span<const std::byte> kValue, reader.bytes(reader.remaining()));
+    return GameRecord{.kind = static_cast<std::uint32_t>(kKind), .value = kValue};
+}
+
+bool SequenceWindow::take(std::uint64_t sequence) noexcept {
+    // Senders start their sequences at one.
+    if (sequence == 0) {
+        return false;
+    }
+    if (sequence > newest_) {
+        const std::uint64_t kShift = sequence - newest_;
+        if (newest_ == 0 || kShift > 64) {
+            earlier_ = 0;
+        } else {
+            // The old newest becomes bit `kShift - 1`; what slides past 64
+            // is forgotten.
+            earlier_ = (kShift == 64 ? 0 : earlier_ << kShift) | (std::uint64_t{1} << (kShift - 1));
+        }
+        newest_ = sequence;
+        return true;
+    }
+    const std::uint64_t kBack = newest_ - sequence;
+    if (kBack == 0 || kBack > 64) {
+        return false;
+    }
+    const std::uint64_t kBit = std::uint64_t{1} << (kBack - 1);
+    if ((earlier_ & kBit) != 0) {
+        return false;
+    }
+    earlier_ |= kBit;
+    return true;
+}
+
 } // namespace rawframe::world_replication

@@ -134,6 +134,7 @@
 #include "rawframe/world/column_query.h"
 #include "rawframe/world/lifecycle.h"
 #include "rawframe/world/schedule.h"
+#include "rawframe/world_replication/messages.h"
 #include "rawframe/world_replication/prediction.h"
 #include "rawframe/world_replication/records.h"
 
@@ -260,6 +261,9 @@ struct GameMessage {
     /// From `holders <component>` on the line: the component whose holders
     /// `MessagesHolding.<name>(value)` sends to; empty for none.
     std::string holders;
+    /// From `unreliable` or `unreliable_ordered` after the type: each in a
+    /// datagram of its own, at most kMaximumUnreliableValue bytes.
+    world_replication::Delivery delivery = world_replication::Delivery::Guaranteed;
 };
 
 /// Messages a game declares at most.
@@ -289,6 +293,9 @@ inline constexpr std::size_t kMaximumGameQueues = 64;
 struct GameCommand {
     std::string name;
     std::string kestType;
+    /// From `unreliable` or `unreliable_ordered` after the type: each in a
+    /// datagram of its own, at most kMaximumUnreliableValue bytes.
+    world_replication::Delivery delivery = world_replication::Delivery::Guaranteed;
 };
 
 /// Commands a game declares at most.

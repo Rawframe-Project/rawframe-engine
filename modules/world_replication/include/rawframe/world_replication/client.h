@@ -45,6 +45,10 @@ struct ClientReplicationSettings {
     /// Where the game's messages go, when it sends any; the sessions
     /// must declare its lane. Outlives the client.
     MessageSink* messages = nullptr;
+    /// How each of the game's messages and commands travels, by its place
+    /// among them; one past the end is guaranteed.
+    std::vector<Delivery> messageDeliveries;
+    std::vector<Delivery> commandDeliveries;
 };
 
 struct ClientReplicationStatistics {
@@ -63,6 +67,10 @@ struct ClientReplicationStatistics {
     std::uint64_t acknowledgementsSent = 0;
     /// Game messages received.
     std::uint64_t messagesReceived = 0;
+    /// Unreliable game messages dropped: already taken, older than the
+    /// newest of an ordered kind, of a kind not sent unreliably, or
+    /// malformed.
+    std::uint64_t messagesDropped = 0;
     /// The player's commands sent on the game's command lane.
     std::uint64_t commandsSent = 0;
 };
