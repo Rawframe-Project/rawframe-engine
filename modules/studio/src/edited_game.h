@@ -25,7 +25,9 @@ struct EditedGameSettings {
     /// The game's content as Studio cooked it, where it holds a
     /// manifest; empty for none.
     std::filesystem::path content;
-    /// Further settings lines, the scene's (`scene.*`) among them.
+    /// Further settings lines: its tooling endpoint's (`tooling.*` and the
+    /// QUIC identity it serves with), where the session previews it, and
+    /// the scene's (`scene.*`).
     std::string settings;
 };
 

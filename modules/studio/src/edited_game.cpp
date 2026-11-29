@@ -3,15 +3,19 @@
 #include "rawframe/composition/composition.h"
 #include "rawframe/composition/configuration.h"
 #include "rawframe/game_content/registrar.h"
+#include "rawframe/network_quic/registrar.h"
 #include "rawframe/physics2d/registrar.h"
 #include "rawframe/physics3d/registrar.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render_scene/registrar.h"
 #include "rawframe/render_scene_gpu/registrar.h"
+#include "rawframe/view/tooling.h"
 #include "rawframe/world_animation/registrar.h"
 #include "rawframe/world_kest/registrar.h"
 #include "rawframe/world_replication/registrar.h"
 #include "rawframe/world_runtime/registrar.h"
+#include "rawframe/world_tooling/preview.h"
+#include "rawframe/world_tooling/registrar.h"
 
 #include <array>
 #include <cstdint>
@@ -28,26 +32,29 @@ namespace rawframe::studio {
 namespace {
 
 /// The game's runtime set, each module's own registrar: what a client
-/// draws its World with, the World kept here instead of mirrored.
-constexpr std::array<composition::RegistrarEntry, 9> kGameRegistrars = {
+/// draws its World with, the World kept here instead of mirrored, and the
+/// tooling endpoint the session's preview speaks to, as it would to a
+/// client's and a server's.
+constexpr std::array<composition::RegistrarEntry, 11> kGameRegistrars = {
     composition::RegistrarEntry{"game_content", &game_content::registerParticipants, game_content::kScopes},
     composition::RegistrarEntry{"physics2d", &physics2d::registerParticipants, physics2d::kScopes},
     composition::RegistrarEntry{"physics3d", &physics3d::registerParticipants, physics3d::kScopes},
     composition::RegistrarEntry{"world_kest", &world_kest::registerParticipants, world_kest::kScopes},
     composition::RegistrarEntry{"world_runtime", &world_runtime::registerParticipants, world_runtime::kScopes},
-    composition::RegistrarEntry{
-        "world_replication", &world_replication::registerLocalView, world_replication::kScopes},
-    composition::RegistrarEntry{
-        "world_animation", &world_animation::registerParticipants, world_animation::kScopes},
+    composition::RegistrarEntry{"world_replication", &world_replication::registerLocalView, world_replication::kScopes},
+    composition::RegistrarEntry{"world_animation", &world_animation::registerParticipants, world_animation::kScopes},
     composition::RegistrarEntry{"render_scene", &render_scene::registerParticipants, render_scene::kScopes},
-    composition::RegistrarEntry{
-        "render_scene_gpu", &render_scene_gpu::registerParticipants, render_scene_gpu::kScopes},
+    composition::RegistrarEntry{"render_scene_gpu", &render_scene_gpu::registerParticipants, render_scene_gpu::kScopes},
+    composition::RegistrarEntry{"network_quic", &network_quic::registerParticipants, network_quic::kScopes},
+    composition::RegistrarEntry{"world_tooling", &world_tooling::registerParticipants, world_tooling::kScopes},
 };
 
 /// What the game's set is lent: Studio's frames, which its scene draws
-/// into first, and the preview camera it is seen through.
-constexpr std::string_view kLentWithFrames[] = {render::kFrames.name, view::kPreviewCamera.name};
-constexpr std::string_view kLentAlone[] = {view::kPreviewCamera.name};
+/// into first, the preview camera it is seen through, and the preview's
+/// tooling over that camera, which its endpoint answers with.
+constexpr std::string_view kLentWithFrames[] = {
+    render::kFrames.name, view::kPreviewCamera.name, world_tooling::kPreviewer.name};
+constexpr std::string_view kLentAlone[] = {view::kPreviewCamera.name, world_tooling::kPreviewer.name};
 
 constexpr std::string_view kProvided[] = {kEditedGame.name};
 constexpr std::string_view kMaybe[] = {render::kFrames.name};
@@ -99,9 +106,9 @@ public:
         }
         auto game = std::make_unique<Game>();
         game->configuration.emplace(std::move(*configuration));
-        const std::span<const std::string_view> kLent =
-            frames_ != nullptr ? std::span<const std::string_view>{kLentWithFrames}
-                               : std::span<const std::string_view>{kLentAlone};
+        const std::span<const std::string_view> kLent = frames_ != nullptr
+                                                            ? std::span<const std::string_view>{kLentWithFrames}
+                                                            : std::span<const std::string_view>{kLentAlone};
         std::vector<composition::Problem> problems;
         auto plan = composition::compose(composition::CompositionRequest{.registrars = kGameRegistrars,
                                                                          .role = composition::TargetRole::Tool,
@@ -113,7 +120,9 @@ public:
         }
         game->plan.emplace(std::move(*plan));
         game->lending.push_back(
-            composition::LentCapability{view::kPreviewCamera.name, composition::provideAs(camera_)});
+            composition::LentCapability{view::kPreviewCamera.name, composition::provideAs(previewer_.camera)});
+        game->lending.push_back(composition::LentCapability{
+            world_tooling::kPreviewer.name, composition::provideAs<world_tooling::Previewer>(previewer_)});
         if (frames_ != nullptr) {
             game->lending.push_back(
                 composition::LentCapability{render::kFrames.name, composition::provideAs(*frames_)});
@@ -144,7 +153,7 @@ public:
     }
 
     [[nodiscard]] view::PreviewCamera& camera() noexcept override {
-        return camera_;
+        return previewer_.camera;
     }
 
     void runHostPhase(composition::HostPhase phase, const composition::HostFrame& frame) noexcept override {
@@ -169,7 +178,9 @@ private:
 
     composition::ParticipantContext* context_ = nullptr;
     render::Frames* frames_ = nullptr;
-    view::PreviewCamera camera_;
+    /// The preview camera and the tooling over it, kept from game to game:
+    /// a view moved stays where it was moved.
+    view::PreviewTooling previewer_;
     std::unique_ptr<Game> game_;
 };
 
