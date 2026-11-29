@@ -59,7 +59,7 @@ The targets they are measured against, on a release build of Studio at the viewp
 | Played picture, shared | the client's rate, 1 Studio frame behind | the client's rate, 1 Studio frame behind |
 | Input to photon, played, vsync at 120 Hz | the client's own plus 1 Studio frame | the client's own plus 1 Studio frame |
 
-Input to photon is the time from the window's event to the present of the first frame that shows it. A benchmark of the CPU time a frame takes and of a flight's input to photon, drawn on lavapipe, is to guard the first rows in the `full` tier; it is the next part to land.
+Input to photon is the time from the window's event to the present of the first frame that shows it. On lavapipe the edit viewport is measured in the `full` tier (`studio_viewport_paces`): Studio opens plaza's gate, its camera is flown by right-drags on the viewport, and as the edited game closes Studio says how its viewport kept up (`edited_viewport_pace`): each iteration's time from its start to its end, and each flight from the input read to the frame that shows it, submitted and done (`render::FramePace`). On the workstation an iteration takes a median 23 ms there, and a flight is submitted in the iteration that read it and done by a median 26 ms; the test fails at four times that. The rows above are the GPU's, measured by hand.
 
 ## Color
 

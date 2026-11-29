@@ -255,12 +255,18 @@ inline constexpr bool kWindowsKeepTheirPictures = false;
 /// until the last iteration that found it running, and at most until the
 /// first that found it done. Its budget is `render.frame_rate`'s period, a
 /// sixtieth of a second where there is no limit. `done` counts the frames
-/// found done, so a reader takes each once.
+/// found done, so a reader takes each once; `submitted` counts those handed
+/// to the device, the last at `submittedAt`, so a reader finds when the
+/// frame made after something it changed was submitted and when it was done
+/// (`doneAt`, the first iteration that found it so).
 struct FramePace {
     std::uint64_t done = 0;
     execution::MonotonicDuration atLeast{};
     execution::MonotonicDuration atMost{};
     execution::MonotonicDuration budget{};
+    std::uint64_t submitted = 0;
+    execution::MonotonicInstant submittedAt{};
+    execution::MonotonicInstant doneAt{};
 };
 
 class Frames {
