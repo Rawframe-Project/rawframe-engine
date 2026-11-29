@@ -918,6 +918,40 @@ double distance(const Pose3D& from, double x, double y, double z) {
 
 } // namespace
 
+RAWFRAME_TEST(AGenericJointsSpringHoldsItsSliderAndItsHinge) {
+    Scene scene;
+    const world::EntityHandle kPost = scene.body(kPostBody, {.y = 5});
+    // Held by its middle half a meter below the post, free along the joint's
+    // axis, turned to point down, on a spring of 2 Hz: it sags by g over the
+    // spring's angular frequency squared, and no further. Held by its
+    // middle, so the spring pulls on the bar's mass alone, with no lever to
+    // turn it.
+    const world::EntityHandle kSliding = scene.body(kBar, {.y = 4.5, .z = -2});
+    Joint3D slider{.a = kPost, .b = kSliding, .anchorAY = -0.5F, .anchorAZ = -2};
+    slider.axisAY = -1;
+    slider.axisBY = -1;
+    slider.linearZ = kFree;
+    slider.springHertz = 2;
+    slider.springDampingRatio = 1;
+    static_cast<void>(joint(scene, slider));
+    // A hinge about z on a spring: gravity bends the bar down a little; the
+    // spring holds it near level.
+    const world::EntityHandle kSprung = scene.body(kBar, {.x = 0.5, .y = 5, .z = 2});
+    Joint3D hinge = heldAtItsEnd(kPost, kSprung);
+    hinge.anchorAZ = 2;
+    hinge.angularZ = kFree;
+    hinge.springHertz = 3;
+    hinge.springDampingRatio = 1;
+    static_cast<void>(joint(scene, hinge));
+    scene.run(120);
+
+    const double kSag = 10 / ((2 * std::numbers::pi * 2) * (2 * std::numbers::pi * 2));
+    const Pose3D& kSlid = scene.pose(kSliding);
+    RAWFRAME_EXPECT(std::abs(kSlid.y - (4.5 - kSag)) < 0.02 && std::abs(kSlid.x) < 0.01);
+    RAWFRAME_EXPECT(scene.pose(kSprung).y > 4.8 && scene.pose(kSprung).x > 0.45);
+    RAWFRAME_EXPECT(scene.physics->statistics().jointsMade == 2 && scene.physics->statistics().jointsRefused == 0);
+}
+
 RAWFRAME_TEST(AHingeSwingsAWeldHoldsAndASliderStopsAtItsLimit) {
     Scene scene;
     const world::EntityHandle kPost = scene.body(kPostBody, {.y = 5});
