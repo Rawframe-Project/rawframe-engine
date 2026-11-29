@@ -8,9 +8,10 @@
 #                            ones. Run it before every push.
 #   tools/check.sh pr        what the pull request check runs: every rule on
 #                            every file, clang-development and clang-sanitize
-#                            built, the reached tests in both trees, and the
-#                            integration tests the change reaches in
-#                            clang-development, a few at a time.
+#                            built, the reached tests in both trees,
+#                            wasm-development built, and the integration
+#                            tests the change reaches in clang-development, a
+#                            few at a time.
 #   tools/check.sh full      what main runs after a merge: every test in
 #                            clang-sanitize, gcc-debug and clang-thread, the
 #                            web build and its tests, the web page against the
@@ -291,7 +292,10 @@ changed)
     build_and_test clang-development reached unit "$jobs"
     ;;
 pr)
-    in_parallel "clang-development reached unit" "clang-sanitize reached unit"
+    # The web closure is built too, its tests left to full: what the web
+    # build alone refuses (a header another library brings in natively, a
+    # constant only the native trees use) then never reaches main.
+    in_parallel "clang-development reached unit" "clang-sanitize reached unit" "wasm-development none every"
     [ "$failures" -eq 0 ] && build_and_test clang-development reached integration "$jobs"
     ;;
 full | nightly)
