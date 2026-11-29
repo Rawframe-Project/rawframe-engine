@@ -18,7 +18,7 @@ if(WIN32)
     target_link_options(rawframe_host_studio_tool PRIVATE "LINKER:/ENTRY:mainCRTStartup")
 endif()
 
-# Five end-to-end scenarios that drive Studio's window under an X server of
+# Six end-to-end scenarios that drive Studio's window under an X server of
 # their own. Studio's behavior is otherwise tested through the authoring
 # session it speaks (hosts/author/tests, modules/authoring_session/tests);
 # its look is not tested.
@@ -51,6 +51,21 @@ if(RAWFRAME_BUILD_TESTS AND RAWFRAME_XVFB)
                          SKIP_REGULAR_EXPRESSION "skip: no device"
                          PASS_REGULAR_EXPRESSION
                          "pressed Control_L\\+z.*found commands at.*typed redo at.*found Edit at.*found Undo  Ctrl\\+Z at.*pressed Delete.*level.scene written: yes.*\"code\":\"studio_summary\"[^\n]*\"applied\":2,\"refused\":0,\"undone\":2,\"redone\":1,[^\n]*\"status\":\"entity deleted\".*\"exit\":\"clean_stop\"")
+    # Edited where it is held: with neither the dedicated server's program
+    # nor the client's beside it or named, the scene opened is still shown,
+    # drawn in Studio's own process from what its cook made, and Play says
+    # what it lacks.
+    add_test(NAME studio_edits_alone
+             COMMAND ${CMAKE_COMMAND} -E env "STUDIO_SETTINGS=studio.cook = $<TARGET_FILE:rawframe_host_cook_tool>"
+                     ${RAWFRAME_SHELL} ${PROJECT_SOURCE_DIR}/tools/xvfb_run.sh -s "-screen 0 1280x720x24 -br" ${RAWFRAME_SHELL}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/clicked.sh $<TARGET_FILE:rawframe_host_studio_tool>
+                     games/runners/runners.game level.scene @level.scene "until=studio_said,status=\"previewing level.scene"
+                     @Play "until=studio_said,status=\"playing needs"
+             WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+    set_tests_properties(studio_edits_alone PROPERTIES
+                         SKIP_REGULAR_EXPRESSION "skip: no device"
+                         PASS_REGULAR_EXPRESSION
+                         "\"status\":\"previewing level.scene\".*\"status\":\"playing needs rawframe-server and rawframe-client.*\"exit\":\"clean_stop\"")
     # Working together: Studio joined to a shared session's host hears
     # another collaborator's rename, made headless, shows it, and cooks on
     # the host.

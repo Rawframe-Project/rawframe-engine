@@ -135,6 +135,11 @@ void ShellParticipant::keepEditing() {
     if (!cookTool_.empty() && !std::filesystem::is_regular_file(cookAt_ / "content" / "content.manifest", error)) {
         return;
     }
+    // With no programs to play it, a scene is edited only in Studio's own
+    // process.
+    if ((editedGame_ == nullptr || held_.joined != nullptr) && (play_->server.empty() || play_->client.empty())) {
+        return;
+    }
     startPlaying(true);
 }
 
@@ -154,6 +159,14 @@ bool ShellParticipant::cookBehind() const {
 void ShellParticipant::startPlaying(bool edited) {
     if (stopping_.has_value()) {
         say("the last game is still stopping");
+        return;
+    }
+    // Played, or edited where Studio cannot hold the game, it needs the
+    // dedicated server's and the client's programs.
+    if ((!edited || editedGame_ == nullptr || held_.joined != nullptr) &&
+        (play_->server.empty() || play_->client.empty())) {
+        say("playing needs rawframe-server and rawframe-client beside Studio, or studio.play.server and "
+            "studio.play.client naming them");
         return;
     }
     // At a host joined, what this author cooked there is played here.
