@@ -274,7 +274,7 @@ result::Status Play::launch() {
                      "render.frame_rate = 0\n" +
                      // Read back at the viewport's own pixels, as Studio uploads
                      // them.
-                     "render.frame_transfer_mib = 48\n";
+                     "render.frame_transfer_mib = " + std::to_string(settings_.frameTransferMib) + "\n";
     }
     RAWFRAME_TRY(written(kAt / "client.conf",
                          settingsOf(kWithContent(given),

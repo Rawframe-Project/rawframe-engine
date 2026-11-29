@@ -174,6 +174,12 @@ void ShellParticipant::startPlaying(bool edited) {
     }
     // With the players chosen, each a client; edited, one, in the
     // viewport.
+    // Read back with as much room as Studio's device uploads, so the
+    // picture it sized for its own share is never refused.
+    if (const render::Device* kDevice = deviceHolder_ != nullptr ? deviceHolder_->ready() : nullptr;
+        kDevice != nullptr) {
+        play_->frameTransferMib = kDevice->frameTransferBytes() >> 20U;
+    }
     play_->players = edited ? 1 : players_;
     play_->edited = edited;
     if (edited && !play_->viewport.has_value()) {

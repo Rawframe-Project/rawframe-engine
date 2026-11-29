@@ -6,10 +6,13 @@
 #include "../src/records.h"
 #include "rawframe/test/test.h"
 
+#include <array>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <set>
+#include <sstream>
 #include <string>
 #include <thread>
 
@@ -427,6 +430,30 @@ RAWFRAME_TEST(APlayedGamesFilesAreItsOwnersAlone) {
                                               .game = "g.game",
                                               .directory = kRoot / "linked"})
                          .has_value());
+    std::filesystem::remove_all(kRoot, error);
+}
+
+RAWFRAME_TEST(TheViewportsClientReadsBackWhatStudioUploads) {
+    std::error_code error;
+    const std::filesystem::path kRoot = std::filesystem::temp_directory_path() / ("studio-play-" + mintedIdentity());
+    // A client's own settings asking for less are Studio's to override.
+    std::filesystem::create_directories(kRoot);
+    {
+        std::ofstream{kRoot / "client.settings"} << "render.frame_transfer_mib = 16\n";
+    }
+    static_cast<void>(Play::start(PlaySettings{.server = "/nonexistent",
+                                               .client = "/nonexistent",
+                                               .game = "g.game",
+                                               .clientSettings = kRoot / "client.settings",
+                                               .directory = kRoot / "play",
+                                               .viewport = std::array<std::uint32_t, 2>{3840, 2000},
+                                               .frameTransferMib = 128}));
+    std::stringstream made;
+    made << std::ifstream{kRoot / "play" / "client.conf"}.rdbuf();
+    const std::string kMade = made.str();
+    RAWFRAME_EXPECT(kMade.find("render.frame_transfer_mib = 128\n") != std::string::npos);
+    RAWFRAME_EXPECT(kMade.find("render.frame_transfer_mib = 16\n") == std::string::npos);
+    RAWFRAME_EXPECT(kMade.find("render.width = 3840\n") != std::string::npos);
     std::filesystem::remove_all(kRoot, error);
 }
 
