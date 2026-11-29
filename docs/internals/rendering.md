@@ -9,6 +9,7 @@ How a client draws its mirrored World. The modules are `render` (the one device 
 - [Views](#views)
 - [The canvas](#the-canvas)
 - [The scene](#the-scene)
+- [Editor viewports](#editor-viewports)
 - [Color](#color)
 - [Shaders](#shaders)
 - [What a server carries](#what-a-server-carries)
@@ -39,6 +40,29 @@ The canvas draws 2D: sprites (`rawframe.canvas.Sprite`) where their poses put th
 ## The scene
 
 The scene draws 3D: models (`rawframe.model`) with a physically based lit model, skinned by a compute pass where animated; a sun with cascaded shadows; clustered point and spot lights with atlas shadows and soft filtering; an image-lit sky and reflection probes; ambient occlusion, screen-space reflections and contact shadows; decals; bloom, motion blur and depth of field; temporal, FXAA and multisampled anti-aliasing; and post-process materials inserted into the chain. Probes are baked offline by `rawframe-bake`.
+
+## Editor viewports
+
+Studio draws its edit viewport in its own frame ([authoring.md](authoring.md#previews-and-running-games)). Its host composes the scene's CPU and GPU halves beside the canvas and the UI, so its one device draws the scene and the window together: `studio` gains `render_scene`, `render_scene_gpu`, `world_runtime`, `world_kest` and `game_content` in `tools/modules.txt`, and the Studio host registers their participants. No runtime reaches `studio`, so no closure changes, and the dedicated server still reaches none of them. The scene's CPU half reads the editor's World through the same client worlds a client lends it, one World and no player, and its camera from the session's view where there is no player's camera.
+
+- **Drawing.** The viewport is a view drawn apart (`render_scene_gpu::TextureView`) at the viewport's pixels times its render scale, and the UI's image in the viewport's rect samples its picture in the same frame, as a material samples a render texture. Split views are four of them. Nothing is read back and nothing is copied on the processor.
+- **Frame pacing.** Studio's host iterates at the display's rate under `render.present = vsync`, or as fast as it can under `immediate`, and each iteration makes at most one frame, as a client's does. An idle viewport draws nothing; while its view moves, a gizmo is dragged or its World changes, it draws every frame.
+- **Input.** A camera move, drag or pick read from the window in an iteration is applied to the view before that iteration's extract, so it is in the next frame submitted: no record crosses a process and no picture waits on a stream.
+- **Render scale.** An edit view follows its frames as a player's does (`scene.render_scale_percent` and `scene.render_scale_least_percent`, which Studio sets to 50) while it moves, and once it is still it draws one frame at its full scale, so a still viewport is always shown at its own pixels.
+- **Playing.** A played client's picture arrives in textures Maul RHI shares between the two processes' devices, a ring of two or three the client draws into and hands over in turn; Studio samples the newest handed over and hands back the ones it did not draw. Neither process waits on the other's fences.
+- **Fallback.** Where a texture cannot be shared (WebGPU, lavapipe, no window), a client draws offscreen, reads its frames back and streams them; Studio uploads each picture into the texture it holds when the picture keeps its shape.
+
+Each is measured on a release build of Studio at the viewport's own pixels, 2600 by 1180 on a 3840 by 2160 desktop at 192%, through Direct3D 12 and Vulkan on the workstation's GPU, and reported in Studio's `frame_summary`:
+
+| | empty scene | the plaza |
+|---|---|---|
+| Edit viewport, `immediate` | 500 frames a second, CPU under 1 ms a frame | 144 frames a second at full scale |
+| Edit viewport, `vsync` at 120 Hz | every refresh | every refresh, scale at least 75% while moving |
+| Input to photon, edit, `vsync` at 120 Hz | 2 refreshes (17 ms) | 2 refreshes (17 ms) |
+| Played picture, shared | the client's rate, 1 Studio frame behind | the client's rate, 1 Studio frame behind |
+| Input to photon, played, `vsync` at 120 Hz | the client's own plus 1 Studio frame | the client's own plus 1 Studio frame |
+
+Input to photon is the time from the window's event to the present of the first frame that shows it, read from the device's present timing where the driver reports it and from the frame's completion plus one refresh where it does not. A benchmark in the `full` tier draws both scenes in the edit viewport for a fixed number of frames on lavapipe and fails when the CPU time a frame takes grows past its recorded bound, so a regression is caught without the workstation's GPU.
 
 ## Color
 
