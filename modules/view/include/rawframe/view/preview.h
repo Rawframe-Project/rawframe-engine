@@ -141,10 +141,15 @@ public:
     }
     /// Drawn in `region` of the frame from now on, as fractions of its
     /// width and height: an editor's viewport among its panels, which are
-    /// drawn over the rest. A split preview divides the region as it would
-    /// the frame. None for the whole frame.
-    void placeIn(std::optional<Region> region) noexcept {
+    /// drawn over the rest, the frame cleared around it to `around` (8-bit
+    /// sRGB). A split preview divides the region as it would the frame.
+    /// None for the whole frame.
+    void placeIn(std::optional<Region> region, std::array<std::uint8_t, 3> around = {}) noexcept {
         region_ = region;
+        around_ = around;
+    }
+    [[nodiscard]] std::array<std::uint8_t, 3> around() const noexcept {
+        return around_;
     }
     [[nodiscard]] const std::optional<Region>& placed() const noexcept {
         return region_;
@@ -404,6 +409,7 @@ public:
 private:
     std::optional<Perspective> view_;
     std::optional<Region> region_;
+    std::array<std::uint8_t, 3> around_{};
     Steering steering_;
     Flight flight_;
     std::uint64_t flights_ = 0;

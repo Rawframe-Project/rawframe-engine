@@ -170,7 +170,7 @@ RAWFRAME_TEST(AnEditorsWorldIsDrawnFromWherePreviewLooks) {
     }
     // Placed among an editor's panels, in the middle of a 1280 by 720
     // frame: its view is that part of the frame, shaped as it is.
-    preview.placeIn(view::Region{.left = 0.25F, .top = 0.1F, .width = 0.5F, .height = 0.8F});
+    preview.placeIn(view::Region{.left = 0.25F, .top = 0.1F, .width = 0.5F, .height = 0.8F}, {18, 19, 23});
     const render_scene::SceneFrame* placed = nullptr;
     for (int tries = 0; tries < 30 && placed == nullptr; ++tries) {
         clock.advance(execution::MonotonicDuration::fromMilliseconds(17));
@@ -183,6 +183,8 @@ RAWFRAME_TEST(AnEditorsWorldIsDrawnFromWherePreviewLooks) {
         const render_scene::RegionFrame& kRegion = frames->regionFrames()[0];
         RAWFRAME_EXPECT(kRegion.x == 320 && kRegion.y == 72 && kRegion.width == 640 && kRegion.height == 576);
         RAWFRAME_EXPECT(kRegion.frame == placed);
+        // The rest cleared to what lies under the editor's panels.
+        RAWFRAME_EXPECT((frames->bars() == std::array<std::uint8_t, 3>{18, 19, 23}));
     }
     // And back over the whole frame.
     preview.placeIn(std::nullopt);

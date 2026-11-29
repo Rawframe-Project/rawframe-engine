@@ -429,6 +429,10 @@ public:
     }
 
     std::array<std::uint8_t, 3> bars() const noexcept override {
+        // Placed among an editor's panels, cleared to what lies under them.
+        if (preview_ != nullptr && preview_->placed().has_value()) {
+            return preview_->around();
+        }
         return aspect_.has_value() ? aspect_->bars : std::array<std::uint8_t, 3>{};
     }
 
