@@ -11,8 +11,14 @@
 // (determinism.md). Each states its range and the accuracy its tests hold
 // it to. A length is `std::sqrt` of a sum of squares, never `std::hypot`.
 //
-// The functions are the Rawframe family's elementary.c, carried into C++;
-// their constants are tools/gen_math_constants.py's.
+// exp, exp2, log, cbrt, pow, sinCos and atan2 are the Rawframe family's
+// elementary.c, carried into C++ step for step; their constants are
+// tools/gen_math_constants.py's. log2, sin, cos, tan, atan, asin and acos are
+// the engine's own, composed on those. Each error stated below is what
+// rawframe_elementary_ulps (modules/base/tests/elementary_ulps.cpp) holds the
+// function to, measured against glibc's long double functions over the
+// sweeps of modules/base/tests/elementary_sweeps.h, near tan's poles and far
+// out among them; the base tests check the same on fewer inputs.
 
 namespace rawframe::base {
 
@@ -38,10 +44,9 @@ namespace rawframe::base {
 /// the root is a double; 0, infinity and NaN return themselves.
 [[nodiscard]] double cbrt(double x) noexcept;
 
-/// x to the y for x >= 0, within 1 ulp while |y ln x| <= 32, past which the
-/// error grows with |y ln x| by about 5e-18 of it relative; exact where the
-/// power is a double the logarithm's pair resolves, as 2^k and 10^k for k up
-/// to 22. C's values where x or y is 0, 1 or infinite; NaN for a negative x.
+/// x to the y for x >= 0, within 1 ulp while |y ln x| <= 32; exact where
+/// the power is a double the logarithm's pair resolves, as 2^k and 10^k for
+/// k up to 22. C's values where x or y is 0, 1 or infinite; NaN for a negative x.
 /// As in the family's elementary.c and unlike C, -0 is taken as +0: -0 to a
 /// positive odd integer is +0 and to a negative one +infinity, where C gives
 /// -0 and -infinity.
@@ -61,8 +66,10 @@ struct SineCosine {
 [[nodiscard]] double sin(double x) noexcept;
 /// `sinCos`'s cosine.
 [[nodiscard]] double cos(double x) noexcept;
-/// The sine over the cosine, within 2.1 ulps: the worst of six million
-/// inputs, near and far, measured 2.08.
+/// The sine over the cosine, within 2.5 ulps: the worst of twenty million
+/// inputs over each of its six sweeps, near its poles and far, measured
+/// 2.21, and the worst creeps up with more. `sinCos`'s 1 ulp each and the
+/// division's half bound it by 4.5.
 [[nodiscard]] double tan(double x) noexcept;
 
 /// The angle of the point (x, y) from the positive x axis, in radians from

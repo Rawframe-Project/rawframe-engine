@@ -279,7 +279,9 @@ def libm_call_in(line):
     not say it only presents what it computes."""
     if PRESENTATION_ONLY in line:
         return None
-    found = LIBM_CALL.search(STRING_LITERAL.sub('""', line.split("//")[0]))
+    # Strings first, so a string that holds `//` (shader text a module
+    # writes) is not read as a comment, nor what follows it as code.
+    found = LIBM_CALL.search(STRING_LITERAL.sub('""', line).split("//")[0])
     return found.group(1) if found else None
 
 

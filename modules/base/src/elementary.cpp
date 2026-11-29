@@ -406,8 +406,10 @@ double log2(double x) noexcept {
     if (std::isinf(x)) {
         return x;
     }
-    // A power of two is its exponent exactly; else ln x / ln 2, the pair
-    // multiplied by 1 / ln 2 carried in two parts.
+    // A power of two is its exponent exactly; else ln x / ln 2: the
+    // logarithm's pair times the nearest double to 1 / ln 2, the high
+    // product kept exactly as a pair and the low part's product added to its
+    // error, rounded once.
     int e = 0;
     if (std::frexp(x, &e) == 0.5) {
         return static_cast<double>(e - 1);

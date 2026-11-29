@@ -27,6 +27,16 @@ rawframe_module_tests(NAME base SOURCES
     tests/sha256_test.cpp
 )
 
+# The measurement rawframe/base/elementary.h's numbers come from: every sweep
+# of tests/elementary_sweeps.h on a million inputs, too long for a test. Run
+# it through tools/heavy.sh where the reference is long double (Linux).
+if(TARGET rawframe_base_tests)
+    add_executable(rawframe_elementary_ulps tests/elementary_ulps.cpp)
+    rawframe_windows_program(rawframe_elementary_ulps)
+    target_link_libraries(rawframe_elementary_ulps PRIVATE rawframe::base rawframe_policy)
+    add_dependencies(rawframe_base_tests rawframe_elementary_ulps)
+endif()
+
 # SHA-256 is optimized in every configuration: the cook hashes its own
 # executable and every source for its keys, and unoptimized hashing under
 # the sanitizers took a recook past the runners_recooked test's window.

@@ -206,6 +206,10 @@ class LibmCalls(unittest.TestCase):
         self.assertIsNone(libm_call_in("    // sin(x) for x in [0, pi/2], by its series"))
         self.assertIsNone(libm_call_in('    fail("a pow(x, y) of a negative x");'))
 
+    def test_a_string_that_holds_a_comment_is_still_a_string(self):
+        self.assertIsNone(libm_call_in('    out += "    return sin(a); // wave\\n";'))
+        self.assertEqual(libm_call_in('    out += "// a wave"; return std::sin(a);'), "sin")
+
     def test_presentation_says_so(self):
         self.assertIsNone(libm_call_in("    const float kYaw = std::atan2(x, z); // presentation only"))
 
