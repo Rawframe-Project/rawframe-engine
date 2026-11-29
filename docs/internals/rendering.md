@@ -43,26 +43,21 @@ The scene draws 3D: models (`rawframe.model`) with a physically based lit model,
 
 ## Editor viewports
 
-Studio draws its edit viewport in its own frame ([authoring.md](authoring.md#previews-and-running-games)). Its host composes the scene's CPU and GPU halves beside the canvas and the UI, so its one device draws the scene and the window together: `studio` gains `render_scene`, `render_scene_gpu`, `world_runtime`, `world_kest` and `game_content` in `tools/modules.txt`, and the Studio host registers their participants. No runtime reaches `studio`, so no closure changes, and the dedicated server still reaches none of them. The scene's CPU half reads the editor's World through the same client worlds a client lends it, one World and no player, and its camera from the session's view where there is no player's camera.
+Studio's edit viewport is drawn today by a second process: a hidden client draws offscreen, reads each frame back and streams it, and Studio copies, uploads and draws it ([authoring.md](authoring.md#previews-and-running-games)). On a 4K desktop that held the viewport near 32 frames a second at its own pixels, and an edit reached it through a scene file, a server and a replica. The edit viewport is to be drawn in Studio's own frame instead, from an editor's World kept where the session is: a view of session state needs no server, and it then needs no readback, no CPU copies and no second process. A played game keeps its server and client, and its picture is to cross between the processes as a shared texture rather than as bytes.
 
-- **Drawing.** The viewport is a view drawn apart (`render_scene_gpu::TextureView`) at the viewport's pixels times its render scale, and the UI's image in the viewport's rect samples its picture in the same frame, as a material samples a render texture. Split views are four of them. Nothing is read back and nothing is copied on the processor.
-- **Frame pacing.** Where a window has a swapchain, Studio's loop waits on it, not on a timer: on Direct3D 12 the swapchain's frame-latency waitable object, on Vulkan present wait, so an iteration begins as the display can take a frame and reads its input as late as it can. Under `render.present = vsync` that is the display's rate; under `immediate`, as fast as frames are made. Each iteration makes at most one frame, as a client's does. A loop with no swapchain to wait on (headless, offscreen or capped by `render.frame_rate`) waits on the host's precise timer ([runtime.md](runtime.md)). An idle viewport draws nothing; while its view moves, a gizmo is dragged or its World changes, it draws every frame.
-- **Input.** A camera move, drag or pick read from the window in an iteration is applied to the view before that iteration's extract, so it is in the next frame submitted: no record crosses a process and no picture waits on a stream.
-- **Render scale.** An edit view follows its frames as a player's does (`scene.render_scale_percent` and `scene.render_scale_least_percent`, which Studio sets to 50) while it moves, and once it is still it draws one frame at its full scale, so a still viewport is always shown at its own pixels.
-- **Playing.** A played client's picture arrives in textures Maul RHI shares between the two processes' devices, a ring of two or three the client draws into and hands over in turn; Studio samples the newest handed over and hands back the ones it did not draw. Neither process waits on the other's fences. Direct3D 12 shares them on every adapter; Vulkan and Metal follow as Maul RHI grants them there, and WebGPU never does.
-- **Fallback.** Where a texture cannot be shared (a driver Maul RHI does not share on, lavapipe, no window), a client draws offscreen, reads its frames back and streams them; Studio uploads each picture into the texture it holds when the picture keeps its shape.
+The module graph allows it: `studio` may depend on `render_scene`, `render_scene_gpu`, `world_runtime`, `world_kest` and `game_content`, and the Studio host on `render_scene`, `render_scene_gpu` and `particles_gpu` (`tools/modules.txt`). No runtime reaches `studio`, so no closure changes, and Maul RHI stays behind the rendering modules. The parts land one by one, each saying here how it works as it does: the scene drawn from an editor's World with no player into the viewport's rect, frames paced on the window's swapchain where it has one, and a played game's picture shared between the processes.
 
-Each is measured on a release build of Studio at the viewport's own pixels, 2600 by 1180 on a 3840 by 2160 desktop at 192%, through Direct3D 12 and Vulkan on the workstation's GPU, and reported in Studio's `frame_summary`:
+The targets they are measured against, on a release build of Studio at the viewport's own pixels, 2600 by 1180 on a 3840 by 2160 desktop at 192%, through Direct3D 12 and Vulkan on the workstation's GPU:
 
-| | empty scene | the plaza |
+| Target | empty scene | the plaza |
 |---|---|---|
-| Edit viewport, `immediate` | 500 frames a second, CPU under 1 ms a frame | 144 frames a second at full scale |
-| Edit viewport, `vsync` at 120 Hz | every refresh | every refresh, scale at least 75% while moving |
-| Input to photon, edit, `vsync` at 120 Hz | 2 refreshes (17 ms) | 2 refreshes (17 ms) |
+| Edit viewport, presenting immediately | 500 frames a second, CPU under 1 ms a frame | 144 frames a second at full scale |
+| Edit viewport, vsync at 120 Hz | every refresh | every refresh, scale at least 75% while moving |
+| Input to photon, edit, vsync at 120 Hz | 2 refreshes (17 ms) | 2 refreshes (17 ms) |
 | Played picture, shared | the client's rate, 1 Studio frame behind | the client's rate, 1 Studio frame behind |
-| Input to photon, played, `vsync` at 120 Hz | the client's own plus 1 Studio frame | the client's own plus 1 Studio frame |
+| Input to photon, played, vsync at 120 Hz | the client's own plus 1 Studio frame | the client's own plus 1 Studio frame |
 
-Input to photon is the time from the window's event to the present of the first frame that shows it, read from the device's present timing where the driver reports it and from the frame's completion plus one refresh where it does not. A benchmark in the `full` tier draws both scenes in the edit viewport for a fixed number of frames on lavapipe and fails when the CPU time a frame takes grows past its recorded bound, so a regression is caught without the workstation's GPU.
+Input to photon is the time from the window's event to the present of the first frame that shows it. A benchmark of the CPU time a frame takes, drawn on lavapipe, is to guard the first rows in the `full` tier once the edit viewport draws in Studio.
 
 ## Color
 
