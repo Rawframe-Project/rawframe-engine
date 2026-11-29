@@ -3,7 +3,7 @@
 // For `KEST_CHECKED`, which is the one thing this file wants from the module
 // above it: whether this build is the one that checks its own work. Asking the
 // compiler again here would be two readings of one question that agree until
-// one of them moves. See D330.
+// one of them moves.
 #include "mem.h"
 
 #include <stdlib.h>
@@ -15,8 +15,8 @@
 // sanitised build is told instead: a plot is poisoned when it is taken, a
 // place is opened to what was asked for and no further, and a place given back
 // is closed again. Off the end of a thing is the read this project has got
-// wrong before, and this is what makes it visible -- the arena beside this one
-// has said it since D786, and what a program makes moved off the arena.
+// wrong before, and this is what makes it visible, as the arena beside this
+// one does.
 //
 // Opened to what was asked for and not a byte further, which is what makes a
 // read one element past the end of a value visible: a place is wider than the
@@ -49,7 +49,7 @@
 
 // The one place in this tree that asks the host for aligned memory. An address
 // says which place it is in by being masked, so the places have to sit at a
-// known boundary — and the two compilers do not spell that the same. ISO C has
+// known boundary -- and the two compilers do not spell that the same. ISO C has
 // `aligned_alloc` and the older of the two Windows libraries has never had it.
 #if defined(_WIN32)
 #include <malloc.h>
@@ -78,14 +78,14 @@
 #define BITMAP_WORDS (MOST_PLACES / 64u)
 
 // What this hands out, in bytes. Everything wider than the last of them gets a
-// plot to itself. The steps are close together where the values are — a piece
-// of text is tens of bytes and a run of numbers is hundreds — and double after
+// plot to itself. The steps are close together where the values are -- a piece
+// of text is tens of bytes and a run of numbers is hundreds -- and double after
 // that, because a program that asks for four kilobytes is not a program whose
 // memory is decided by the difference between four and six.
 static const uint32_t WIDTHS[] = {
-    16,    32,    48,    64,    96,     128,    192,    256,   384,
-    512,   768,   1024,  1536,  2048,   3072,   4096,   6144,  8192,
-    12288, 16384, 24576, 32768, 49152,  65536,  98304,  131072};
+    16,    32,    48,    64,    96,    128,   192,   256,   384,
+    512,   768,   1024,  1536,  2048,  3072,  4096,  6144,  8192,
+    12288, 16384, 24576, 32768, 49152, 65536, 98304, 131072};
 #define WIDTH_COUNT (sizeof(WIDTHS) / sizeof(WIDTHS[0]))
 #define WIDEST 131072u
 
@@ -118,7 +118,7 @@ typedef struct Plot {
     uint32_t taken;
     // How many of the places have ever been handed out. Below this a free
     // place is found in the bitmap, and at it a place is had for the first
-    // time — which is what keeps a fresh plot from reading a bitmap of
+    // time -- which is what keeps a fresh plot from reading a bitmap of
     // nothing to find the first place in it.
     uint32_t reached;
     // Where a search for a free place starts, so a plot that is filling up
@@ -144,6 +144,14 @@ typedef struct Plot {
     // nine.
     uint64_t kind_low[BITMAP_WORDS];
     uint64_t kind_high[BITMAP_WORDS];
+    // Which plain places were asked for less than they are wide, each of which
+    // says by how much in the last of the bytes it was not asked for. A piece
+    // of text a host hands back is an address and a length the host wrote, and
+    // what the length is held to is what the text asked for: past that is what
+    // a value the place held before left behind. A bit a place here rather
+    // than a number, which would cost a quarter of what a plot of the
+    // narrowest places holds.
+    uint64_t short_of[BITMAP_WORDS];
 } Plot;
 
 static void say_kind(Plot *plot, uint32_t place, KestGroundKind kind) {
@@ -176,7 +184,6 @@ static void holds_together(const KestGround *ground, const char *after);
 // own, multiplied by a sequence in which every run of six bits is different,
 // leaves which it was in the top six. Stepping a bit at a time was most of
 // what giving back and finding a place cost in a plot with a few places free.
-// See D1173.
 static uint32_t lowest_set(uint64_t word) {
     static const uint8_t AT[64] = {
         0,  1,  56, 2,  57, 49, 28, 3,  61, 58, 42, 50, 38, 29, 17, 4,
@@ -207,7 +214,7 @@ typedef struct Counts {
     // a program that is all short pieces of text and one that is all wide runs
     // have the same total and nothing else in common. Counted here rather than
     // worked out from the plots, because a plot says what is in it now and
-    // this is what was ever handed out. See D1032.
+    // this is what was ever handed out.
     uint64_t by_kind[4];
     uint64_t by_width[WIDTH_COUNT + 1];
 } Counts;
@@ -242,7 +249,7 @@ typedef struct KestGround {
     // at an allocation, a sweep or a plot -- a program does millions of
     // instructions between any two of those, and a counter there costs
     // nothing measurable where one at the top of the dispatch loop cost a
-    // third of the machine. See D979 for that one and D1007 for these.
+    // third of the machine.
     Counts counted;
 } KestGround;
 
@@ -330,7 +337,8 @@ static size_t scatter(uintptr_t unit) {
 static bool index_put(KestGround *ground, uintptr_t unit, Plot *plot);
 
 static bool index_grow(KestGround *ground) {
-    size_t bigger = ground->index_capacity == 0 ? 64 : ground->index_capacity * 2;
+    size_t bigger =
+        ground->index_capacity == 0 ? 64 : ground->index_capacity * 2;
     Plot **was = ground->index;
     size_t was_capacity = ground->index_capacity;
     Plot **now = calloc(bigger, sizeof(Plot *) * 2);
@@ -446,7 +454,8 @@ static Plot *plot_holding(const KestGround *ground, const void *at) {
         return NULL;
     }
     const unsigned char *low = plot->data;
-    const unsigned char *high = plot->data + (size_t)plot->places * plot->stride;
+    const unsigned char *high =
+        plot->data + (size_t)plot->places * plot->stride;
     if ((const unsigned char *)at < low || (const unsigned char *)at >= high) {
         return NULL;
     }
@@ -549,6 +558,11 @@ static bool remember(KestGround *ground, void *at) {
         size_t bigger = block->capacity == 0 ? 32 : block->capacity * 2;
         void **grown = realloc(block->took, bigger * sizeof(void *));
         if (grown == NULL) {
+            // Said as a refusal like a plot the host would not give, because
+            // it is one: the machine reads what was asked from here, and with
+            // nothing here said the program had asked for nought more.
+            ground->refused = bigger * sizeof(void *);
+            ground->refused_by_ceiling = false;
             return false;
         }
         block->took = grown;
@@ -576,18 +590,72 @@ static void give_back(KestGround *ground, Plot *plot, uint32_t place) {
 static void *room_in_a_plot(KestGround *ground, size_t bytes,
                             KestGroundKind kind, Plot **held);
 
-void *kest_ground_take(KestGround *ground, size_t bytes,
-                       KestGroundKind kind) {
+// Writes down how much of a plain place was asked for, in the place: its last
+// byte is how many bytes short of the width that is, up to 255, and past that
+// the last byte is nought and the four before it say it. A place asked for
+// whole has no byte to spare and needs none.
+//
+// The bytes not asked for are poisoned in a checked build, and the sanitiser
+// opens and closes memory eight bytes at a time, so what is opened to write
+// or read the count is closed again from where the asking stopped: anything
+// narrower would leave a few of them open to a read past the end.
+static void say_asked(Plot *plot, uint32_t place, size_t bytes) {
+    uint64_t bit = (uint64_t)1 << (place % 64);
+    if (bytes >= plot->stride) {
+        plot->short_of[place / 64] &= ~bit;
+        return;
+    }
+    plot->short_of[place / 64] |= bit;
+    size_t short_by = plot->stride - bytes;
+    unsigned char *start = plot->data + (size_t)place * plot->stride;
+    unsigned char *end = start + plot->stride;
+    if (short_by < 256) {
+        OPEN(end - 1, 1);
+        end[-1] = (unsigned char)short_by;
+    } else {
+        uint32_t wide = (uint32_t)short_by;
+        OPEN(end - 5, 5);
+        memcpy(end - 5, &wide, sizeof(wide));
+        end[-1] = 0;
+    }
+    POISON(start + bytes, short_by);
+}
+
+// And reads it back.
+static size_t asked_of(const Plot *plot, uint32_t place) {
+    if ((plot->short_of[place / 64] & ((uint64_t)1 << (place % 64))) == 0) {
+        return plot->stride;
+    }
+    const unsigned char *start = plot->data + (size_t)place * plot->stride;
+    const unsigned char *end = start + plot->stride;
+    OPEN(end - 5, 5);
+    size_t short_by = end[-1];
+    if (short_by == 0) {
+        uint32_t wide = 0;
+        memcpy(&wide, end - 5, sizeof(wide));
+        short_by = wide;
+    }
+    POISON(start + (plot->stride - short_by), short_by);
+    return plot->stride - short_by;
+}
+
+void *kest_ground_take(KestGround *ground, size_t bytes, KestGroundKind kind) {
     Plot *plot = NULL;
     void *at = room_in_a_plot(ground, bytes, kind, &plot);
     if (at != NULL) {
+        uint32_t place = place_of(plot, at);
+        if (kind == KEST_GROUND_PLAIN) {
+            say_asked(plot, place, bytes);
+        } else {
+            plot->short_of[place / 64] &= ~((uint64_t)1 << (place % 64));
+        }
         ground->counted.allocations++;
         ground->counted.asked += bytes;
         ground->counted.given += plot->stride;
         ground->counted.by_kind[(unsigned)kind & 3u]++;
-        ground->counted.by_width[plot->width_index >= WIDTH_COUNT
-                                     ? WIDTH_COUNT
-                                     : plot->width_index]++;
+        ground->counted
+            .by_width[plot->width_index >= WIDTH_COUNT ? WIDTH_COUNT
+                                                       : plot->width_index]++;
     }
     return at;
 }
@@ -728,6 +796,10 @@ void *kest_ground_grow(KestGround *ground, void *was, size_t had, size_t want) {
     // value that used to be there left behind.
     OPEN((unsigned char *)was + had, want - had);
     memset((unsigned char *)was + had, 0, want - had);
+    uint32_t place = place_of(plot, was);
+    if (kind_of(plot, place) == KEST_GROUND_PLAIN) {
+        say_asked(plot, place, want);
+    }
     ground->counted.grown++;
     return was;
 }
@@ -735,6 +807,28 @@ void *kest_ground_grow(KestGround *ground, void *was, size_t had, size_t want) {
 size_t kest_ground_room(const KestGround *ground, const void *at) {
     const Plot *plot = plot_holding(ground, at);
     return plot == NULL ? 0 : plot->stride;
+}
+
+bool kest_ground_spans(const KestGround *ground, const void *at,
+                       size_t length) {
+    if (ground == NULL) {
+        return false;
+    }
+    const Plot *plot = plot_holding(ground, at);
+    if (plot == NULL) {
+        return false;
+    }
+    uint32_t place = place_of(plot, at);
+    if ((plot->used[place / 64] & ((uint64_t)1 << (place % 64))) == 0) {
+        return false;
+    }
+    if (kind_of(plot, place) != KEST_GROUND_PLAIN) {
+        return false;
+    }
+    size_t into = (size_t)((const unsigned char *)at - plot->data) -
+                  (size_t)place * plot->stride;
+    size_t asked = asked_of(plot, place);
+    return into <= asked && length <= asked - into;
 }
 
 bool kest_ground_holds(const KestGround *ground, const void *at) {
@@ -747,6 +841,24 @@ bool kest_ground_holds(const KestGround *ground, const void *at) {
     }
     uint32_t place = place_of(plot, at);
     return (plot->used[place / 64] & ((uint64_t)1 << (place % 64))) != 0;
+}
+
+bool kest_ground_fronts(const KestGround *ground, const void *at,
+                        KestGroundKind kind) {
+    if (ground == NULL) {
+        return false;
+    }
+    const Plot *plot = plot_holding(ground, at);
+    if (plot == NULL) {
+        return false;
+    }
+    uint32_t place = place_of(plot, at);
+    if ((const unsigned char *)at !=
+        plot->data + (size_t)place * plot->stride) {
+        return false;
+    }
+    uint64_t bit = (uint64_t)1 << (place % 64);
+    return (plot->used[place / 64] & bit) != 0 && kind_of(plot, place) == kind;
 }
 
 bool kest_ground_reached(KestGround *ground, const void *at, void **start,
@@ -887,7 +999,7 @@ void kest_ground_empty(KestGround *ground) {
     ground->taken = 0;
     // A ground with nothing on it has refused nobody. A host raises a ceiling
     // by what the last allocation asked for, and one raised by a number about
-    // a heap that has gone is raised for nothing. See D826.
+    // a heap that has gone is raised for nothing.
     ground->refused = 0;
     ground->refused_by_ceiling = false;
     for (uint32_t open = 0; open < ground->block_count; open++) {
@@ -914,6 +1026,8 @@ bool kest_ground_open(KestGround *ground) {
         struct Block *grown =
             realloc(ground->blocks, (size_t)bigger * sizeof(struct Block));
         if (grown == NULL) {
+            ground->refused = (size_t)bigger * sizeof(struct Block);
+            ground->refused_by_ceiling = false;
             return false;
         }
         memset(grown + ground->block_room, 0,

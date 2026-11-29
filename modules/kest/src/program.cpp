@@ -96,6 +96,17 @@ result::Status checkAbi() {
     return {};
 }
 
+/// What a build is handed: the library named, if one is, its report written
+/// into `errors` as text, and the room it compiles in.
+KestBuildOptions buildOptions(const CompileSettings& settings, ReportFile& errors) {
+    KestBuildOptions options = kest_build_options();
+    options.library = settings.library.empty() ? nullptr : settings.library.c_str();
+    options.errors = errors.file();
+    options.form = KEST_FORM_TEXT;
+    options.room = settings.roomBytes;
+    return options;
+}
+
 result::Result<std::shared_ptr<const Program>> finish(KestBuild* build, ReportFile& errors, std::string* report) {
     if (build == nullptr) {
         if (report != nullptr) {
@@ -160,12 +171,8 @@ Program::compile(std::span<const SourceFile> files, const CompileSettings& setti
         handed.push_back(KestFile{.path = file.path.c_str(), .text = file.text.c_str(), .length = file.text.size()});
     }
     ReportFile errors;
-    KestBuild* const kBuild = kest_build_from(handed.data(),
-                                              static_cast<std::uint32_t>(handed.size()),
-                                              settings.library.empty() ? nullptr : settings.library.c_str(),
-                                              errors.file(),
-                                              KEST_FORM_TEXT,
-                                              settings.roomBytes);
+    const KestBuildOptions kOptions = buildOptions(settings, errors);
+    KestBuild* const kBuild = kest_build_from(handed.data(), static_cast<std::uint32_t>(handed.size()), &kOptions);
     return finish(kBuild, errors, report);
 }
 
@@ -179,11 +186,8 @@ Program::compileFile(const std::string& path, const CompileSettings& settings, s
                             "a program needs a path and a finite room to compile in");
     }
     ReportFile errors;
-    KestBuild* const kBuild = kest_build(path.c_str(),
-                                         settings.library.empty() ? nullptr : settings.library.c_str(),
-                                         errors.file(),
-                                         KEST_FORM_TEXT,
-                                         settings.roomBytes);
+    const KestBuildOptions kOptions = buildOptions(settings, errors);
+    KestBuild* const kBuild = kest_build(path.c_str(), &kOptions);
     return finish(kBuild, errors, report);
 }
 

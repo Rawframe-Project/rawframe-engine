@@ -126,6 +126,44 @@ bool sameFile(std::string_view built, std::string_view asked) {
 /// The most bytes of a text local said.
 constexpr std::uint32_t kMostTextSaid = 200;
 
+/// The instruction the machine stopped at, -1 where it is not stopped.
+std::int64_t stoppedAt(const KestRuntime* runtime) {
+    std::uint32_t at = 0;
+    return kest_stopped(runtime, &at) ? std::int64_t{at} : -1;
+}
+
+/// The body the machine stopped in, -1 where it is not stopped.
+std::int32_t stoppedIn(const KestRuntime* runtime) {
+    std::int32_t entry = -1;
+    return kest_stopped_in(runtime, &entry) ? entry : -1;
+}
+
+/// The instruction after `at` in `entry`, -1 past its last.
+std::int64_t nextAt(const KestRuntime* runtime, std::int32_t entry, std::uint32_t at) {
+    std::uint32_t next = 0;
+    return kest_next_at(runtime, entry, at, &next) ? std::int64_t{next} : -1;
+}
+
+/// Where in the source `entry`'s instruction at `at` was compiled from,
+/// -1 where Kest cannot say.
+std::int64_t cameFrom(const KestRuntime* runtime, std::int32_t entry, std::uint32_t at) {
+    std::uint32_t offset = 0;
+    return kest_came_from(runtime, entry, at, &offset) ? std::int64_t{offset} : -1;
+}
+
+/// The body the frame `deep` of a stopped machine runs, -1 for none.
+std::int32_t stackEntry(const KestRuntime* runtime, std::uint32_t deep) {
+    std::int32_t entry = -1;
+    return kest_stack_entry(runtime, deep, &entry) ? entry : -1;
+}
+
+/// The instruction the frame `deep` of a stopped machine stands at, -1 for
+/// none.
+std::int64_t stackIp(const KestRuntime* runtime, std::uint32_t deep) {
+    std::uint32_t at = 0;
+    return kest_stack_ip(runtime, deep, &at) ? std::int64_t{at} : -1;
+}
+
 /// What a stopped frame's slot holds, as text: numbers and truths by value,
 /// text by its bytes where Kest proves it one piece of text, and nothing
 /// read as an address. Asked with the breakpoints out.
@@ -135,15 +173,15 @@ std::string saidOf(const KestRuntime* runtime,
                    std::uint8_t kind,
                    std::uint16_t slots,
                    KestValue value) {
-    if (!kest_frame_written(runtime, frame, slot)) {
+    if (!kest_stack_written(runtime, frame, slot)) {
         return "(not written yet)";
     }
-    if (kest_frame_at_address(runtime, frame, slot)) {
+    if (kest_stack_by_address(runtime, frame, slot)) {
         return "(an element)";
     }
     if (kind == KEST_L_TEXT) {
         std::uint32_t length = 0;
-        const char* const kBytes = kest_frame_text(runtime, frame, slot, &length);
+        const char* const kBytes = kest_stack_text(runtime, frame, slot, &length);
         if (kBytes == nullptr) {
             return "(text, not one piece here)";
         }
@@ -204,8 +242,8 @@ struct Machine::State {
 
     /// The breakpoint the machine stands on, taken out so it can move.
     void takeOutWhereItStands() {
-        const std::int64_t kAt = kest_stopped(runtime);
-        const std::int32_t kIn = kest_stopped_in(runtime);
+        const std::int64_t kAt = stoppedAt(runtime);
+        const std::int32_t kIn = stoppedIn(runtime);
         for (Program::State::Written& one : built().written) {
             if (one.entry == kIn && static_cast<std::int64_t>(one.at) == kAt && !one.out) {
                 built().put(runtime, one, false);
@@ -253,12 +291,12 @@ struct Machine::State {
 
     /// Where the machine stands: its body, line, and depth.
     [[nodiscard]] Stepping standing(Step how) const {
-        const std::int32_t kIn = kest_stopped_in(runtime);
+        const std::int32_t kIn = stoppedIn(runtime);
         showCompiled(true);
-        const std::optional<SourceLine> kLine = lineOf(kIn, kest_stopped(runtime));
+        const std::optional<SourceLine> kLine = lineOf(kIn, stoppedAt(runtime));
         showCompiled(false);
         return Stepping{
-            .how = how, .in = kIn, .line = kLine.has_value() ? kLine->line : 0, .deep = kest_frames_deep(runtime)};
+            .how = how, .in = kIn, .line = kLine.has_value() ? kLine->line : 0, .deep = kest_stack_depth(runtime)};
     }
 
     /// A stop: the machine's own breakpoints taken out and those asked for
@@ -267,8 +305,8 @@ struct Machine::State {
     /// only where it ends the step asked for, and is otherwise a step
     /// past a breakpoint or a move of a step not yet done.
     bool arrive() {
-        const std::int64_t kAt = kest_stopped(runtime);
-        const std::int32_t kIn = kest_stopped_in(runtime);
+        const std::int64_t kAt = stoppedAt(runtime);
+        const std::int32_t kIn = stoppedIn(runtime);
         putBack();
         if (asked(kIn, kAt)) {
             stepping.reset();
@@ -305,7 +343,7 @@ struct Machine::State {
                 starts.push_back(static_cast<std::uint32_t>(at));
                 last = kNumber;
             }
-            const std::int64_t kNext = kest_next_at(runtime, entry, static_cast<std::uint32_t>(at));
+            const std::int64_t kNext = nextAt(runtime, entry, static_cast<std::uint32_t>(at));
             at = kNext > at ? kNext : -1;
         }
         return starts;
@@ -318,8 +356,8 @@ struct Machine::State {
     /// and at the first instruction of every line of each body the step may
     /// stop in: every body for one into, else those of the frames.
     void carryOn() {
-        const std::int64_t kAt = kest_stopped(runtime);
-        const std::int32_t kIn = kest_stopped_in(runtime);
+        const std::int64_t kAt = stoppedAt(runtime);
+        const std::int32_t kIn = stoppedIn(runtime);
         std::vector<std::pair<std::int32_t, std::uint32_t>> starts;
         if (stepping.has_value()) {
             std::vector<std::int32_t> bodies;
@@ -328,8 +366,8 @@ struct Machine::State {
                     bodies.push_back(index);
                 }
             } else {
-                for (std::uint32_t deep = 0; deep < kest_frames_deep(runtime); ++deep) {
-                    bodies.push_back(kest_frame_in(runtime, deep));
+                for (std::uint32_t deep = 0; deep < kest_stack_depth(runtime); ++deep) {
+                    bodies.push_back(stackEntry(runtime, deep));
                 }
             }
             showCompiled(true);
@@ -344,7 +382,7 @@ struct Machine::State {
             return;
         }
         takeOutWhereItStands();
-        writeTemporary(kIn, kest_next_at(runtime, kIn, static_cast<std::uint32_t>(kAt)));
+        writeTemporary(kIn, nextAt(runtime, kIn, static_cast<std::uint32_t>(kAt)));
         for (const auto& [kBody, kStart] : starts) {
             if (kBody != kIn || static_cast<std::int64_t>(kStart) != kAt) {
                 writeTemporary(kBody, kStart);
@@ -371,7 +409,7 @@ struct Machine::State {
         if (at < 0) {
             return std::nullopt;
         }
-        const std::int64_t kFrom = kest_came_from(runtime, entry, static_cast<std::uint32_t>(at));
+        const std::int64_t kFrom = cameFrom(runtime, entry, static_cast<std::uint32_t>(at));
         const char* const kFile = kest_entry_source(runtime, entry);
         std::uint32_t line = 0;
         std::uint32_t column = 0;
@@ -460,12 +498,13 @@ result::Result<std::unique_ptr<Machine>> Machine::start(std::shared_ptr<const Pr
                                           .shape = std::move(shape),
                                           .name = std::string{kName}});
     }
-    KestLimits kestLimits{.stack_slots = limits.stackSlots,
+    KestLimits kestLimits{.size = sizeof(KestLimits),
+                          .stack_slots = limits.stackSlots,
                           .call_depth = limits.callDepth,
                           .heap_bytes = limits.heapBytes,
                           .fuel = limits.fuelPerCall};
     if (kestLimits.stack_slots == 0 || kestLimits.call_depth == 0) {
-        KestLimits least{};
+        KestLimits least{.size = sizeof(KestLimits)};
         if (!kest_needs(kBuild, &least, nullptr)) {
             return refuse(result::ErrorClass::InvalidArgument,
                           KestError::MissingLimit,
@@ -490,8 +529,10 @@ result::Result<std::unique_ptr<Machine>> Machine::start(std::shared_ptr<const Pr
     }
     // A machine keeps its own copy of what was bound, so the host goes now.
     // Untrusted code runs only what Kest's verifier proved.
-    state->runtime = trust == Trust::Untrusted ? kest_start_untrusted(kBuild, kHost, &kestLimits)
-                                               : kest_start(kBuild, kHost, &kestLimits);
+    KestStartOptions options = kest_start_options();
+    options.limits = &kestLimits;
+    options.untrusted = trust == Trust::Untrusted ? 1 : 0;
+    state->runtime = kest_start(kBuild, kHost, &options);
     kest_host_free(kHost);
     if (state->runtime == nullptr) {
         ReportFile said;
@@ -509,14 +550,14 @@ result::Result<std::unique_ptr<Machine>> Machine::start(std::shared_ptr<const Pr
 
 result::Result<Entry> Machine::entry(std::string_view name) {
     const std::string kName{name};
-    const std::int32_t kIndex = kest_entry(state_->runtime, kName.c_str());
-    if (kIndex < 0) {
+    std::int32_t index = -1;
+    if (!kest_entry(state_->runtime, kName.c_str(), &index)) {
         static_cast<void>(takeReport());
         return refuse(result::ErrorClass::NotFound,
                       KestError::UnknownEntry,
                       "the program defines no one function of this name to call");
     }
-    return Entry{.index = kIndex, .frameSlots = kest_frame_slots(state_->runtime, kIndex)};
+    return Entry{.index = index, .frameSlots = kest_frame_slots(state_->runtime, index)};
 }
 
 result::Status Machine::checkArguments(Entry entry, std::span<const Argument> takes) {
@@ -571,7 +612,7 @@ execution::TaskOutcome<void> Machine::call(Entry entry, std::span<Value> frame, 
     // Stopped at a breakpoint: the handler sees it, and the call
     // carries on from it, stepping past it or a line as the handler
     // asked; a stop that is only a move of either carries on unseen.
-    while (!went && kest_stopped(state_->runtime) >= 0) {
+    while (!went && stoppedAt(state_->runtime) >= 0) {
         if (state_->arrive()) {
             ++state_->stops;
             if (state_->whenStopped) {
@@ -698,7 +739,7 @@ Breaks Machine::breakAt(std::span<const std::string> functions, std::span<const 
                     breaks.lines[kAsked] = true;
                 }
             }
-            const std::int64_t kNext = kest_next_at(state.runtime, index, static_cast<std::uint32_t>(at));
+            const std::int64_t kNext = nextAt(state.runtime, index, static_cast<std::uint32_t>(at));
             at = kNext > at ? kNext : -1;
         }
     }
@@ -710,7 +751,7 @@ Breaks Machine::breakAt(std::span<const std::string> functions, std::span<const 
     // Asked while stopped, in the middle of a call: one where the machine
     // stands is out until it carries on, or carrying on would stop on it
     // again at once.
-    if (kest_stopped(state.runtime) >= 0) {
+    if (stoppedAt(state.runtime) >= 0) {
         state.takeOutWhereItStands();
     }
     static_cast<void>(takeReport());
@@ -722,7 +763,7 @@ void Machine::whenStopped(std::function<void()> handler) {
 }
 
 void Machine::step(Step how) {
-    if (kest_stopped(state_->runtime) >= 0) {
+    if (stoppedAt(state_->runtime) >= 0) {
         state_->stepping = state_->standing(how);
     }
 }
@@ -730,32 +771,32 @@ void Machine::step(Step how) {
 std::vector<StoppedFrame> Machine::stack() const {
     std::vector<StoppedFrame> frames;
     const KestRuntime* const kRuntime = state_->runtime;
-    if (kest_stopped(kRuntime) < 0) {
+    if (stoppedAt(kRuntime) < 0) {
         return frames;
     }
-    const std::uint32_t kDeep = kest_frames_deep(kRuntime);
+    const std::uint32_t kDeep = kest_stack_depth(kRuntime);
     for (std::uint32_t at = kDeep; at > 0; --at) {
         const std::uint32_t kFrame = at - 1;
         StoppedFrame& made = frames.emplace_back();
-        const char* const kWrote = kest_entry_wrote(state_->runtime, kest_frame_in(kRuntime, kFrame));
+        const char* const kWrote = kest_entry_wrote(state_->runtime, stackEntry(kRuntime, kFrame));
         made.function = kWrote != nullptr ? kWrote : "?";
         // Where it stands, its body read as compiled, as the proof
         // below is too.
         state_->showCompiled(true);
-        made.at = state_->lineOf(kest_frame_in(kRuntime, kFrame), kest_frame_ip(kRuntime, kFrame));
+        made.at = state_->lineOf(stackEntry(kRuntime, kFrame), stackIp(kRuntime, kFrame));
         // Every slot the body named, each said only as Kest's proof
         // of the body allows: one not written on every path to where the
         // frame stands holds what the stack held, an address among it, and
         // is said as not written; text is said where it is proved one piece
         // of text; nothing is followed as an address. The proof is of the
         // body as compiled, so it is asked with the breakpoints out.
-        const std::uint16_t kWide = kest_frame_wide(kRuntime, kFrame);
+        const std::uint16_t kWide = kest_stack_wide(kRuntime, kFrame);
         for (std::uint16_t slot = 0; slot < kWide; ++slot) {
             std::uint16_t slots = 1;
             std::uint8_t kind = KEST_L_WORD;
-            const char* const kName = kest_frame_name(kRuntime, kFrame, slot, &slots, &kind);
+            const char* const kName = kest_stack_name(kRuntime, kFrame, slot, &slots, &kind);
             KestValue value{};
-            if (kName == nullptr || !kest_frame_slot(kRuntime, kFrame, slot, &value)) {
+            if (kName == nullptr || !kest_stack_slot(kRuntime, kFrame, slot, &value)) {
                 continue;
             }
             made.locals.emplace_back(kName, saidOf(kRuntime, kFrame, slot, kind, slots, value));

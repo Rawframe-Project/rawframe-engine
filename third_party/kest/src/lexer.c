@@ -10,36 +10,44 @@ typedef struct {
 } Keyword;
 
 static const Keyword KEYWORDS[] = {
-    {"break", KEST_TOK_BREAK}, {"const", KEST_TOK_CONST},
-    {"continue", KEST_TOK_CONTINUE}, {"defer", KEST_TOK_DEFER},
-    {"else", KEST_TOK_ELSE}, {"enum", KEST_TOK_ENUM},
-    {"extern", KEST_TOK_EXTERN}, {"false", KEST_TOK_FALSE},
-    {"fn", KEST_TOK_FN}, {"for", KEST_TOK_FOR},
-    {"if", KEST_TOK_IF}, {"import", KEST_TOK_IMPORT},
-    {"in", KEST_TOK_IN}, {"let", KEST_TOK_LET},
-    {"match", KEST_TOK_MATCH}, {"module", KEST_TOK_MODULE},
-    {"none", KEST_TOK_NONE}, {"return", KEST_TOK_RETURN},
-    {"struct", KEST_TOK_STRUCT}, {"true", KEST_TOK_TRUE},
+    {"break", KEST_TOK_BREAK},
+    {"const", KEST_TOK_CONST},
+    {"continue", KEST_TOK_CONTINUE},
+    {"defer", KEST_TOK_DEFER},
+    {"else", KEST_TOK_ELSE},
+    {"enum", KEST_TOK_ENUM},
+    {"extern", KEST_TOK_EXTERN},
+    {"false", KEST_TOK_FALSE},
+    {"fn", KEST_TOK_FN},
+    {"for", KEST_TOK_FOR},
+    {"if", KEST_TOK_IF},
+    {"import", KEST_TOK_IMPORT},
+    {"in", KEST_TOK_IN},
+    {"let", KEST_TOK_LET},
+    {"match", KEST_TOK_MATCH},
+    {"module", KEST_TOK_MODULE},
+    {"none", KEST_TOK_NONE},
+    {"return", KEST_TOK_RETURN},
+    {"struct", KEST_TOK_STRUCT},
+    {"true", KEST_TOK_TRUE},
     {"while", KEST_TOK_WHILE},
 };
 
 static const char *const TOKEN_NAMES[] = {
-    "end of file", "end of line", "identifier", "integer",  "float",
-    "string",      "byte",        "`break`",     "`const`",    "`continue`",
-    "`defer`",     "`else`",
-    "`enum`",      "`extern`",    "`false`",    "`fn`",     "`for`",
-    "`if`",        "`import`",    "`in`",       "`let`",    "`match`",
-    "`module`",    "`none`",
-    "`return`",    "`struct`",    "`true`",     "`while`",  "`(`",  "`)`",
-    "`{`",         "`}`",         "`[`",        "`]`",      "`,`",
-    "`;`",
-    "`.`",         "`..`",        "`:`",        "`?`",      "`->`",
-    "`=`",
-    "`==`",        "`!=`",        "`<`",        "`<=`",     "`>`",
-    "`>=`",        "`+`",         "`-`",        "`*`",      "`/`",
-    "`%`",         "`!`",         "`&&`",       "`||`",     "`&`",
-    "`|`",         "`^`",         "`~`",        "`<<`",     "`>>`",
-    "`+=`",        "`-=`",        "`*=`",       "`/=`",     "invalid token",
+    "end of file", "end of line",   "identifier", "integer",  "float",
+    "string",      "byte",          "`break`",    "`const`",  "`continue`",
+    "`defer`",     "`else`",        "`enum`",     "`extern`", "`false`",
+    "`fn`",        "`for`",         "`if`",       "`import`", "`in`",
+    "`let`",       "`match`",       "`module`",   "`none`",   "`return`",
+    "`struct`",    "`true`",        "`while`",    "`(`",      "`)`",
+    "`{`",         "`}`",           "`[`",        "`]`",      "`,`",
+    "`;`",         "`.`",           "`..`",       "`:`",      "`?`",
+    "`->`",        "`=`",           "`==`",       "`!=`",     "`<`",
+    "`<=`",        "`>`",           "`>=`",       "`+`",      "`-`",
+    "`*`",         "`/`",           "`%`",        "`!`",      "`&&`",
+    "`||`",        "`&`",           "`|`",        "`^`",      "`~`",
+    "`<<`",        "`>>`",          "`+=`",       "`-=`",     "`*=`",
+    "`/=`",        "invalid token",
 };
 
 // What an escape is written as and what it stands for. One list: what a piece
@@ -58,7 +66,7 @@ typedef struct {
 // character itself: a mark with no width is refused by `K0108` where it is
 // written, and text that has to carry one -- a zero-width non-joiner between
 // the parts of a Persian word, a non-breaking space in front of a French
-// question mark -- has nowhere else to be written. See D1056.
+// question mark -- has nowhere else to be written.
 static const Escape ESCAPES[] = {
     {'n', '\n', false},  {'t', '\t', false}, {'r', '\r', false},
     {'\\', '\\', false}, {'"', '"', false},  {'{', '{', false},
@@ -78,6 +86,11 @@ static const Escape *escape_named(char written) {
 // The list a reader is given when they write one that is not there, built
 // from the same table rather than written out beside it.
 static const char *escapes_written(KestArena *arena) {
+    // A lexer reading a token or two back has diagnostics with no arena, and
+    // says nothing to anybody: it was read once already.
+    if (arena == NULL) {
+        return "";
+    }
     size_t room = sizeof(ESCAPES) / sizeof(ESCAPES[0]) * 9 + 1;
     char *out = kest_arena_alloc(arena, room, 1);
     if (out == NULL) {
@@ -178,7 +191,7 @@ static NumberRead character_number(const char *text, uint32_t length,
 
 // The character written out as the bytes it is, and how many there are. The
 // one encoder there is, the way `decoded` below is the one decoder: a
-// character this writes is a character that reads back. See D971.
+// character this writes is a character that reads back.
 static uint32_t utf8_written(uint32_t code, char *out) {
     if (code < 0x80) {
         out[0] = (char)code;
@@ -204,7 +217,7 @@ static uint32_t utf8_written(uint32_t code, char *out) {
 
 // The bytes a written piece of text stands for, and how many there are. The
 // count is handed back rather than measured afterwards, because a nought is a
-// byte text may hold since D971 and measuring would stop at the first one.
+// byte text may hold and measuring would stop at the first one.
 const char *kest_literal_text(KestArena *arena, const KestSource *source,
                               KestSpan span, size_t *length_out) {
     const char *raw = kest_span_text(source, span);
@@ -249,7 +262,7 @@ const char *kest_literal_text(KestArena *arena, const KestSource *source,
     }
     // Still ended with a nought, for a host that reads the bytes as a C
     // string where it knows there is none inside. What says how long it is is
-    // the count beside it. See D964 and D971.
+    // the count beside it.
     text[used] = '\0';
     if (length_out != NULL) {
         *length_out = used;
@@ -258,9 +271,8 @@ const char *kest_literal_text(KestArena *arena, const KestSource *source,
 }
 
 uint32_t kest_escape_width(const KestSource *source, uint32_t at) {
-    const Escape *escape = at + 1 < source->length
-                               ? escape_named(source->text[at + 1])
-                               : NULL;
+    const Escape *escape =
+        at + 1 < source->length ? escape_named(source->text[at + 1]) : NULL;
     if (escape == NULL || !escape->reads) {
         return 2;
     }
@@ -271,12 +283,11 @@ uint32_t kest_escape_width(const KestSource *source, uint32_t at) {
     return 2 + width;
 }
 
+// Read where it stands rather than copied out: a copy had sixty-four bytes,
+// and a literal longer than that was read as nothing at all, so
+// `1.5000...` written out to seventy places was nought.
 double kest_literal_real(const KestSource *source, KestSpan span) {
-    char buffer[64];
-    size_t length = span.length < sizeof(buffer) - 1 ? span.length : 0;
-    memcpy(buffer, kest_span_text(source, span), length);
-    buffer[length] = '\0';
-    return strtod(buffer, NULL);
+    return kest_real_read_within(kest_span_text(source, span), span.length);
 }
 
 // One name a kind, and the compiler counts them. `check-tables.sh` holds the
@@ -314,7 +325,7 @@ const char *kest_nearest_keyword(const char *name, size_t length) {
 
 // A comment runs to the end of its line, and a string may hold two slashes
 // that begin nothing, which is the only reason this is not a search. The
-// lexer throws them away — they are not tokens — and this is where anything
+// lexer throws them away -- they are not tokens -- and this is where anything
 // that wants them asks, so that the formatter and a tool reading a file are
 // not two answers to one question.
 uint32_t kest_comments(const KestSource *source, KestSpan *into,
@@ -380,16 +391,16 @@ const char *kest_token_bare(KestTokenKind kind, char *into, size_t room) {
     return into;
 }
 
-static void kest_lexer_init(KestLexer *lexer, const KestSource *source,
-                     KestDiags *diags) {
+static void lexer_init(KestLexer *lexer, const KestSource *source,
+                       KestDiags *diags) {
     lexer->source = source;
     lexer->diags = diags;
     lexer->offset = 0;
     lexer->bracket_depth = 0;
     lexer->previous = KEST_TOK_NEWLINE;
     // Which nothing set, so it was whatever the stack held. The one thing
-    // that read it was a suggestion — a file-level escape mistake could be
-    // told that a hole holds code — so the mistake it made was to say
+    // that read it was a suggestion -- a file-level escape mistake could be
+    // told that a hole holds code -- so the mistake it made was to say
     // something wrong to somebody now and then, and a wrong suggestion costs
     // more than none. Nothing here catches an unset field: the sanitisers
     // this project builds under do not read memory that was never written.
@@ -434,9 +445,9 @@ static KestSpan span_from(uint32_t start, uint32_t end) {
 static uint32_t scan_character_escape(KestLexer *lexer, uint32_t at) {
     uint32_t width = 0;
     uint32_t code = 0;
-    NumberRead read = character_number(lexer->source->text,
-                                       (uint32_t)lexer->source->length, at + 2,
-                                       &width, &code);
+    NumberRead read =
+        character_number(lexer->source->text, (uint32_t)lexer->source->length,
+                         at + 2, &width, &code);
     KestSpan span = span_from(at, at + 2);
     switch (read) {
     case NUMBER_READ:
@@ -586,7 +597,7 @@ static KestToken scan_ident(KestLexer *lexer, uint32_t start) {
     // be are the run under its first letter, found by halving rather than by
     // walking up to it: nearly every name is not a keyword, and a walk from
     // the top was a third of lexing. A keyword out of order would be read as
-    // a name, which the gate's `keywords` row refuses. See D1276 and D1284.
+    // a name, which the gate's `keywords` row refuses.
     size_t low = 0;
     size_t high = sizeof(KEYWORDS) / sizeof(KEYWORDS[0]);
     while (low < high) {
@@ -668,7 +679,10 @@ static KestToken scan_string(KestLexer *lexer, uint32_t start) {
             lexer->offset++;
             return make(lexer, KEST_TOK_STRING, start);
         }
-        if (c == '\0' || c == '\n') {
+        // The end of its line, which in a file whose lines end `\r\n` is
+        // the carriage return: read as a byte inside the text, it was said
+        // to be one written as itself besides the string not being closed.
+        if (c == '\0' || c == '\n' || (c == '\r' && at(lexer, 1) == '\n')) {
             kest_diags_add(lexer->diags, KEST_SEVERITY_ERROR, "K0101",
                            span_from(start, start + 1),
                            "string is not terminated");
@@ -677,7 +691,17 @@ static KestToken scan_string(KestLexer *lexer, uint32_t start) {
         }
         if (c == '\\') {
             char escape = at(lexer, 1);
-            const Escape *known = escape == '\0' ? NULL : escape_named(escape);
+            // A backslash with nothing after it on its line, or in its file,
+            // is no escape: the string ends unterminated there, and is said
+            // so. A line may end `\r\n`, which the lexer reads. Read as one,
+            // the line break was taken into the string and written into the
+            // message, and at the end of the file the token ran a byte past
+            // it.
+            if (escape == '\0' || escape == '\n' || escape == '\r') {
+                lexer->offset++;
+                continue;
+            }
+            const Escape *known = escape_named(escape);
             if (known == NULL) {
                 kest_diags_add(lexer->diags, KEST_SEVERITY_ERROR, "K0103",
                                span_from(lexer->offset, lexer->offset + 2),
@@ -687,9 +711,8 @@ static KestToken scan_string(KestLexer *lexer, uint32_t start) {
                 lexer->offset += 2;
                 continue;
             }
-            lexer->offset += known->reads
-                                 ? scan_character_escape(lexer, lexer->offset)
-                                 : 2;
+            lexer->offset +=
+                known->reads ? scan_character_escape(lexer, lexer->offset) : 2;
             continue;
         }
         // A byte that ends a line on another machine, written inside text as
@@ -728,7 +751,6 @@ static void skip_blanks(KestLexer *lexer) {
             // can read it either: at the level of the file the whole string
             // is one token, so no tool is told there is a comment there. A
             // comment nobody can read and nothing can keep is not a comment.
-            // See D392.
             uint32_t said = lexer->offset;
             while (at(lexer, 0) != '\n' && at(lexer, 0) != '\r' &&
                    at(lexer, 0) != '\0' &&
@@ -751,7 +773,7 @@ static void skip_blanks(KestLexer *lexer) {
     }
 }
 
-static KestToken kest_lexer_next(KestLexer *lexer) {
+static KestToken lexer_next(KestLexer *lexer) {
     kest_diags_work(lexer->diags, 1);
     while (true) {
         skip_blanks(lexer);
@@ -781,34 +803,32 @@ static KestToken kest_lexer_next(KestLexer *lexer) {
         }
 
         // `'a'` is one byte written the way it reads. Text is its bytes
-        // (D021), so this is not a character type: it is a `u8` and anything
+        //, so this is not a character type: it is a `u8` and anything
         // that is not exactly one byte is refused.
         if (c == '\'') {
             lexer->offset++;
             while (at(lexer, 0) != '\'' && at(lexer, 0) != '\n' &&
-                   at(lexer, 0) != '\0') {
-                if (at(lexer, 0) == '\\' && at(lexer, 1) != '\0') {
+                   at(lexer, 0) != '\0' &&
+                   !(at(lexer, 0) == '\r' && at(lexer, 1) == '\n')) {
+                if (at(lexer, 0) == '\\' && at(lexer, 1) != '\0' &&
+                    at(lexer, 1) != '\n' && at(lexer, 1) != '\r') {
                     // The same escapes text has, said the same way: a byte
                     // written on its own and a byte written in a piece of
                     // text are one spelling, and one spelling is one list.
                     const Escape *known = escape_named(at(lexer, 1));
                     if (known == NULL) {
-                        kest_diags_add(lexer->diags, KEST_SEVERITY_ERROR,
-                                       "K0103",
-                                       span_from(lexer->offset,
-                                                 lexer->offset + 2),
-                                       "unknown escape sequence `\\%c`",
-                                       at(lexer, 1));
-                        kest_diags_suggest(lexer->diags,
-                                           "known escapes are %s",
-                                           escapes_written(
-                                               lexer->diags->arena));
+                        kest_diags_add(
+                            lexer->diags, KEST_SEVERITY_ERROR, "K0103",
+                            span_from(lexer->offset, lexer->offset + 2),
+                            "unknown escape sequence `\\%c`", at(lexer, 1));
+                        kest_diags_suggest(
+                            lexer->diags, "known escapes are %s",
+                            escapes_written(lexer->diags->arena));
                     }
-                    lexer->offset += known != NULL && known->reads
-                                         ? scan_character_escape(lexer,
-                                                                 lexer->offset)
-                                               - 1
-                                         : 1;
+                    lexer->offset +=
+                        known != NULL && known->reads
+                            ? scan_character_escape(lexer, lexer->offset) - 1
+                            : 1;
                 } else if (at(lexer, 0) == '\r') {
                     kest_diags_add(lexer->diags, KEST_SEVERITY_ERROR, "K0109",
                                    span_from(lexer->offset, lexer->offset + 1),
@@ -928,7 +948,7 @@ static KestToken kest_lexer_next(KestLexer *lexer) {
             return make(lexer, KEST_TOK_STAR, start);
         case '/':
             if (next == '*') {
-                kest_diags_add(lexer->diags, KEST_SEVERITY_ERROR, "K0106",
+                kest_diags_add(lexer->diags, KEST_SEVERITY_ERROR, "K0112",
                                span_from(start, start + 2),
                                "block comments are not part of the language");
                 kest_diags_suggest(lexer->diags, "use `//` on each line");
@@ -965,10 +985,10 @@ static KestToken kest_lexer_next(KestLexer *lexer) {
             break;
         }
 
-        kest_diags_add(lexer->diags, KEST_SEVERITY_ERROR, "K0102",
-                       span_from(start, lexer->offset),
-                       "unexpected character `%.*s`",
-                       (int)(lexer->offset - start), lexer->source->text + start);
+        kest_diags_add(
+            lexer->diags, KEST_SEVERITY_ERROR, "K0102",
+            span_from(start, lexer->offset), "unexpected character `%.*s`",
+            (int)(lexer->offset - start), lexer->source->text + start);
         if (lexer->source->text[start] == '\\') {
             // The mistake everybody makes once: escaping a quote inside a
             // hole. What is in one is code, so a string in it is written the
@@ -985,7 +1005,7 @@ static KestToken kest_lexer_next(KestLexer *lexer) {
 }
 
 static KestToken *lex_from(KestArena *arena, KestLexer *lexer, uint32_t end,
-                           uint32_t *count);
+                           uint32_t *count, uint32_t *room);
 
 typedef struct {
     uint32_t from;
@@ -996,8 +1016,16 @@ typedef struct {
 // Characters that are in a file without being on the screen. A name may hold
 // any character the writer's language has, and none of these are one: they
 // either look like a space and are not one, or take no room at all, or say
-// which way the rest of the line is to be read.
+// which way the rest of the line is to be read. The control characters a file
+// has no use for are among them, a nought first: the lexer reads one as the end
+// of its input, so everything after it went unread, and `fmt -w` wrote the file
+// back without it.
 static const Unseen UNSEEN[] = {
+    {0x0000, 0x0000, "a nought byte, which ends what the lexer reads"},
+    {0x0001, 0x0008, "a control character"},
+    {0x000b, 0x000c, "a control character"},
+    {0x000e, 0x001f, "a control character"},
+    {0x007f, 0x007f, "a control character"},
     {0x00a0, 0x00a0, "a space that is not the space"},
     {0x00ad, 0x00ad, "a hyphen that is not shown"},
     {0x1680, 0x1680, "a space that is not the space"},
@@ -1074,21 +1102,30 @@ static uint32_t decoded(const char *text, uint32_t length, uint32_t at,
 static void check_text(const KestSource *source, KestDiags *diags) {
     uint32_t at = 0;
     while (at < source->length) {
-        if ((unsigned char)source->text[at] < 0x80) {
+        unsigned char byte = (unsigned char)source->text[at];
+        if (byte < 0x80) {
+            const char *control = unseen_what(byte);
+            if (control != NULL) {
+                KestSpan span = {at, 1};
+                kest_diags_add(diags, KEST_SEVERITY_ERROR, "K0108", span,
+                               "`U+%04X` is %s", (unsigned)byte, control);
+                kest_diags_suggest(diags, "take it out: what a file looks "
+                                          "like is what it is");
+            }
             at++;
             continue;
         }
 
         uint32_t code = 0;
-        uint32_t width = decoded(source->text, (uint32_t)source->length, at,
-                                 &code);
+        uint32_t width =
+            decoded(source->text, (uint32_t)source->length, at, &code);
         if (width == 0) {
             KestSpan span = {at, 1};
             kest_diags_add(diags, KEST_SEVERITY_ERROR, "K0107", span,
                            "the byte `0x%02x` starts no character",
                            (unsigned char)source->text[at]);
-            kest_diags_suggest(diags,
-                               "a file this language reads is UTF-8 throughout");
+            kest_diags_suggest(
+                diags, "a file this language reads is UTF-8 throughout");
             at++;
             continue;
         }
@@ -1111,17 +1148,16 @@ static void check_text(const KestSource *source, KestDiags *diags) {
     }
 }
 
-
 // Whether a run of bytes is UTF-8, and where it stops being so. Text in this
 // language is UTF-8 -- a file is held to it by `K0107` and this is the same
 // question asked of bytes that arrive at runtime, from an array or from a
 // host. It is the one decoder there is, so a byte the compiler refuses and a
-// byte the machine refuses are the same byte. See D971.
+// byte the machine refuses are the same byte.
 bool kest_utf8_whole(const char *bytes, uint32_t length, uint32_t *bad) {
     uint32_t at = 0;
     while (at < length) {
         // Eight bytes of which none has its top bit set are eight characters,
-        // which is most of any text a program makes. See D1169.
+        // which is most of any text a program makes.
         if (length - at >= 8) {
             uint64_t eight;
             memcpy(&eight, bytes + at, 8);
@@ -1151,39 +1187,51 @@ KestToken *kest_lex_range(KestArena *arena, const KestSource *source,
                           KestDiags *diags, uint32_t start, uint32_t end,
                           uint32_t *count) {
     KestLexer lexer;
-    kest_lexer_init(&lexer, source, diags);
+    lexer_init(&lexer, source, diags);
     lexer.offset = start;
     // The only range anything asks for is the inside of a hole.
     lexer.in_hole = true;
-    return lex_from(arena, &lexer, end, count);
+    return lex_from(arena, &lexer, end, count, NULL);
 }
 
 KestToken *kest_lex_again(KestArena *arena, const KestSource *source,
                           KestDiags *diags, uint32_t start, uint32_t end,
                           uint32_t *count) {
     KestLexer lexer;
-    kest_lexer_init(&lexer, source, diags);
+    lexer_init(&lexer, source, diags);
     lexer.offset = start;
-    return lex_from(arena, &lexer, end, count);
+    return lex_from(arena, &lexer, end, count, NULL);
+}
+
+KestToken kest_lex_one(const KestSource *source, uint32_t *offset) {
+    KestDiags quiet;
+    kest_diags_init(&quiet, NULL);
+    kest_diags_mute(&quiet, true);
+    KestLexer lexer;
+    lexer_init(&lexer, source, &quiet);
+    lexer.offset = *offset;
+    KestToken token;
+    do {
+        token = lexer_next(&lexer);
+    } while (token.kind == KEST_TOK_NEWLINE);
+    *offset = lexer.offset;
+    return token;
 }
 
 KestToken *kest_lex_all(KestArena *arena, const KestSource *source,
-                        KestDiags *diags, uint32_t *count) {
+                        KestDiags *diags, uint32_t *count, uint32_t *room) {
     check_text(source, diags);
 
     KestLexer lexer;
-    kest_lexer_init(&lexer, source, diags);
-    return lex_from(arena, &lexer, (uint32_t)source->length, count);
-}
-
-static uint32_t LAST_ROOM;
-
-uint32_t kest_lex_room(void) {
-    return LAST_ROOM;
+    lexer_init(&lexer, source, diags);
+    return lex_from(arena, &lexer, (uint32_t)source->length, count, room);
 }
 
 static KestToken *lex_from(KestArena *arena, KestLexer *lexer, uint32_t end,
-                           uint32_t *count) {
+                           uint32_t *count, uint32_t *room) {
+    if (room != NULL) {
+        *room = 0;
+    }
 
     KestToken *tokens = NULL;
     uint32_t used = 0;
@@ -1197,16 +1245,15 @@ static KestToken *lex_from(KestArena *arena, KestLexer *lexer, uint32_t end,
         if (used == capacity) {
             // A quarter more, not twice as much. Doubling is what an array
             // that copies itself grows by, because the copy has to be paid
-            // for less often than it happens; this one does not copy — D746
-            // made it the last thing in its arena so it grows where it
-            // stands — so the factor is free to be chosen for the room it
+            // for less often than it happens; this one does not copy (it is
+            // the last thing in its arena, so it grows where it stands), so
+            // the factor is free to be chosen for the room it
             // leaves rather than for the copy it is not making. Twice as much
             // left a third of every token array never written to, which is
             // 15094 slots of the 46592 this tree asks for. A quarter more is
             // an eighth, and the number of extensions stays a logarithm
-            // rather than becoming a count of the file. See D783.
-            uint32_t grown =
-                capacity == 0 ? 256 : capacity + capacity / 4;
+            // rather than becoming a count of the file.
+            uint32_t grown = capacity == 0 ? 256 : capacity + capacity / 4;
             // And never room for more tokens than there are bytes left to
             // make them out of: the shortest token there is is one byte, so
             // what is still to come cannot outnumber what is still to be
@@ -1223,13 +1270,12 @@ static KestToken *lex_from(KestArena *arena, KestLexer *lexer, uint32_t end,
             // where it stands. What that saves is every size it passed
             // through: a file of two thousand tokens grew through two hundred
             // and fifty-six, five hundred and twelve, a thousand and two
-            // thousand, and kept all four. See D746.
+            // thousand, and kept all four.
             KestToken *moved =
-                capacity == 0
-                    ? NULL
-                    : kest_arena_extend(arena, tokens,
-                                        sizeof(KestToken) * capacity,
-                                        sizeof(KestToken) * grown);
+                capacity == 0 ? NULL
+                              : kest_arena_extend(arena, tokens,
+                                                  sizeof(KestToken) * capacity,
+                                                  sizeof(KestToken) * grown);
             if (moved == NULL) {
                 // A diagnostic was recorded since the last token, so something
                 // else is the last thing handed out. Then it is what it was
@@ -1252,14 +1298,24 @@ static KestToken *lex_from(KestArena *arena, KestLexer *lexer, uint32_t end,
             tokens[used++] = done;
             break;
         }
-        tokens[used] = kest_lexer_next(lexer);
+        tokens[used] = lexer_next(lexer);
+        // And what starts past the end is not in what was asked for: the
+        // spaces before the `}` that closes a hole are skipped on the way to
+        // it, and the brace was read as the last thing in the hole.
+        if (tokens[used].kind != KEST_TOK_EOF &&
+            tokens[used].span.offset >= end) {
+            KestSpan stop = {end, 0};
+            KestToken done = {KEST_TOK_EOF, stop};
+            tokens[used++] = done;
+            break;
+        }
         // A block holds statements, so a line inside one ends where it is
         // written even when the block is inside brackets: what the count of
         // brackets is for is a line break inside `(` and `[`, and a brace puts
         // that count aside until the brace that closes it. The field beside
         // the count has said so since it was written and nothing did it, so
         // `f(match d {` ran the arms together and the parser refused the
-        // second one. See D1085.
+        // second one.
         //
         // A brace inside brackets is a brace inside an expression, and 128
         // expressions one inside another is the most this language parses, so
@@ -1274,9 +1330,8 @@ static KestToken *lex_from(KestArena *arena, KestLexer *lexer, uint32_t end,
         } else if (tokens[used].kind == KEST_TOK_RBRACE && braces > 0) {
             braces--;
             lexer->bracket_depth =
-                braces < (uint32_t)(sizeof held / sizeof held[0])
-                    ? held[braces]
-                    : 0;
+                braces < (uint32_t)(sizeof held / sizeof held[0]) ? held[braces]
+                                                                  : 0;
         }
         if (tokens[used++].kind == KEST_TOK_EOF) {
             break;
@@ -1284,7 +1339,9 @@ static KestToken *lex_from(KestArena *arena, KestLexer *lexer, uint32_t end,
     }
 
     *count = used;
-    LAST_ROOM = capacity;
+    if (room != NULL) {
+        *room = capacity;
+    }
     return tokens;
 }
 
@@ -1299,8 +1356,8 @@ uint64_t kest_token_integer(const char *text, size_t length, bool *overflow) {
     *overflow = false;
     for (; at < length; at++) {
         char c = text[at];
-        uint64_t digit = c <= '9' ? (uint64_t)(c - '0')
-                                  : (uint64_t)((c | 0x20) - 'a' + 10);
+        uint64_t digit =
+            c <= '9' ? (uint64_t)(c - '0') : (uint64_t)((c | 0x20) - 'a' + 10);
         if (value > (UINT64_MAX - digit) / base) {
             *overflow = true;
             return UINT64_MAX;

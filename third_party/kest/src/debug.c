@@ -12,7 +12,7 @@ typedef KestDebugger Debugger;
 // The program as it was written, for as long as it takes to ask it something.
 // Everything that reads the code walks it an instruction at a time, and a walk
 // that met a breakpoint would read a one-byte instruction where a three-byte
-// one is and step into the middle of the next. See D991.
+// one is and step into the middle of the next.
 static void as_it_was(Debugger *held);
 static void as_it_is(Debugger *held);
 
@@ -52,12 +52,13 @@ static void say_where(Debugger *held, int32_t entry, uint32_t at,
     }
     const KestSource *source = source_of(held, entry);
     as_it_was(held);
-    int64_t from = kest_came_from(held->runtime, entry, at);
+    uint32_t from = 0;
+    bool came = kest_came_from(held->runtime, entry, at, &from);
     as_it_is(held);
     uint32_t line = 0;
     uint32_t column = 0;
-    if (from >= 0 && source != NULL) {
-        kest_source_locate(source, (uint32_t)from, &line, &column);
+    if (came && source != NULL) {
+        kest_source_locate(source, from, &line, &column);
     }
     fprintf(held->out, "%s%s:%u:%u in %s\n", before,
             source == NULL ? "?" : source->path, line, column,
@@ -90,8 +91,8 @@ static uint8_t really_at(Debugger *held, int32_t entry, uint32_t at,
 static void as_it_was(Debugger *held) {
     for (uint32_t i = 0; i < held->count; i++) {
         uint32_t many = 0;
-        uint8_t *code = kest_code_of(held->runtime, held->written[i].entry,
-                                     &many);
+        uint8_t *code =
+            kest_code_of(held->runtime, held->written[i].entry, &many);
         if (code != NULL && held->written[i].at < many) {
             code[held->written[i].at] = held->written[i].was;
         }
@@ -101,8 +102,8 @@ static void as_it_was(Debugger *held) {
 static void as_it_is(Debugger *held) {
     for (uint32_t i = 0; i < held->count; i++) {
         uint32_t many = 0;
-        uint8_t *code = kest_code_of(held->runtime, held->written[i].entry,
-                                     &many);
+        uint8_t *code =
+            kest_code_of(held->runtime, held->written[i].entry, &many);
         if (code != NULL && held->written[i].at < many) {
             code[held->written[i].at] = (uint8_t)KEST_OP_STOP;
         }
@@ -111,7 +112,8 @@ static void as_it_is(Debugger *held) {
 
 static bool write_one(Debugger *held, int32_t entry, uint32_t at,
                       bool asked_for) {
-    if (held->count == KEST_MOST_BREAKPOINTS || already_written(held, entry, at)) {
+    if (held->count == KEST_MOST_BREAKPOINTS ||
+        already_written(held, entry, at)) {
         return false;
     }
     uint32_t many = 0;
@@ -161,8 +163,10 @@ static void write_every_line(Debugger *held, int32_t entry) {
     bool first = true;
     as_it_was(held);
     for (uint32_t at = 0; at < many;) {
-        int64_t from = kest_came_from(held->runtime, entry, at);
-        uint32_t line = from < 0 ? 0 : line_of(held, entry, (uint32_t)from);
+        uint32_t from = 0;
+        uint32_t line = kest_came_from(held->runtime, entry, at, &from)
+                            ? line_of(held, entry, from)
+                            : 0;
         if (first || line != last) {
             write_one(held, entry, at, false);
             last = line;
@@ -178,10 +182,11 @@ static void write_every_line(Debugger *held, int32_t entry) {
 // one. A stop is not a refusal, so the two are told apart rather than both
 // reported.
 static KestDebugState carried_on(Debugger *held, bool went) {
-    if (kest_stopped(held->runtime) >= 0) {
-        int32_t in = kest_stopped_in(held->runtime);
-        int64_t at = kest_stopped(held->runtime);
-        say_where(held, in, (uint32_t)at, "stopped at ");
+    uint32_t at = 0;
+    if (kest_stopped(held->runtime, &at)) {
+        int32_t in = -1;
+        kest_stopped_in(held->runtime, &in);
+        say_where(held, in, at, "stopped at ");
         return KEST_DEBUG_STOPPED;
     }
     held->running = false;
@@ -206,14 +211,14 @@ static KestDebugState carried_on(Debugger *held, bool went) {
 // standing on one stops on it again and nothing moves. Answers whether one a
 // person asked for came out, so it can go back.
 static bool clear_where_it_stands(Debugger *held, Written *keeping) {
-    int64_t at = kest_stopped(held->runtime);
-    int32_t in = kest_stopped_in(held->runtime);
-    if (at < 0 || in < 0) {
+    uint32_t at = 0;
+    int32_t in = -1;
+    if (!kest_stopped(held->runtime, &at) ||
+        !kest_stopped_in(held->runtime, &in)) {
         return false;
     }
     for (uint32_t i = 0; i < held->count; i++) {
-        if (held->written[i].entry != in ||
-            held->written[i].at != (uint32_t)at) {
+        if (held->written[i].entry != in || held->written[i].at != at) {
             continue;
         }
         bool asked_for = held->written[i].asked_for;
@@ -229,9 +234,10 @@ static bool clear_where_it_stands(Debugger *held, Written *keeping) {
 // to the line it came from, and the patch that would have caught it is the one
 // that had to come out for the machine to move at all.
 static void write_the_next_one(Debugger *held) {
-    int64_t at = kest_stopped(held->runtime);
-    int32_t in = kest_stopped_in(held->runtime);
-    if (at < 0 || in < 0) {
+    uint32_t at = 0;
+    int32_t in = -1;
+    if (!kest_stopped(held->runtime, &at) ||
+        !kest_stopped_in(held->runtime, &in)) {
         return;
     }
     uint32_t many = 0;
@@ -239,8 +245,8 @@ static void write_the_next_one(Debugger *held) {
     if (code == NULL) {
         return;
     }
-    uint32_t wide = kest_op_wide(really_at(held, in, (uint32_t)at, code));
-    uint32_t after = (uint32_t)at + (wide == 0 ? 1 : wide);
+    uint32_t wide = kest_op_wide(really_at(held, in, at, code));
+    uint32_t after = at + (wide == 0 ? 1 : wide);
     if (after < many) {
         write_one(held, in, after, false);
     }
@@ -250,14 +256,15 @@ static void write_the_next_one(Debugger *held) {
 // moved. Nought and -1 for a machine that is not stopped.
 static void standing(Debugger *held, int32_t *in, uint32_t *line,
                      uint32_t *deep) {
-    *in = kest_stopped_in(held->runtime);
-    int64_t at = kest_stopped(held->runtime);
-    *deep = kest_frames_deep(held->runtime);
+    uint32_t at = 0;
+    bool stopped =
+        kest_stopped_in(held->runtime, in) && kest_stopped(held->runtime, &at);
+    *deep = kest_stack_depth(held->runtime);
     as_it_was(held);
-    int64_t from = *in < 0 ? -1 : kest_came_from(held->runtime, *in,
-                                                 (uint32_t)(at < 0 ? 0 : at));
+    uint32_t from = 0;
+    bool came = stopped && kest_came_from(held->runtime, *in, at, &from);
     as_it_is(held);
-    *line = from < 0 ? 0 : line_of(held, *in, (uint32_t)from);
+    *line = came ? line_of(held, *in, from) : 0;
 }
 
 // One instruction of movement: everything that could be next is patched, the
@@ -266,14 +273,17 @@ static void standing(Debugger *held, int32_t *in, uint32_t *line,
 // to the line it came from stop there rather than run to the end.
 static bool one_move(Debugger *held, bool into, Written *keeping,
                      bool *putting_back, bool *went) {
-    uint32_t deep = kest_frames_deep(held->runtime);
+    uint32_t deep = kest_stack_depth(held->runtime);
     if (into) {
         for (uint32_t i = 0; i < held->build->module.count; i++) {
             write_every_line(held, (int32_t)i);
         }
     } else {
         for (uint32_t i = 0; i < deep; i++) {
-            write_every_line(held, kest_frame_in(held->runtime, i));
+            int32_t in = -1;
+            if (kest_stack_entry(held->runtime, i, &in)) {
+                write_every_line(held, in);
+            }
         }
     }
     write_the_next_one(held);
@@ -284,7 +294,7 @@ static bool one_move(Debugger *held, bool into, Written *keeping,
     }
     *went = kest_resume(held->runtime, held->answer, 8);
     take_the_steps_out(held);
-    return kest_stopped(held->runtime) >= 0;
+    return kest_stopped(held->runtime, NULL);
 }
 
 // To the next line. Into stops wherever the machine goes; over carries on
@@ -342,7 +352,7 @@ static KestDebugState let_it_go(Debugger *held) {
     Written keeping = {0, 0, 0, false};
     bool putting_back = false;
     bool went = false;
-    if (kest_stopped(held->runtime) >= 0) {
+    if (kest_stopped(held->runtime, NULL)) {
         if (!one_move(held, false, &keeping, &putting_back, &went)) {
             if (putting_back) {
                 write_one(held, keeping.entry, keeping.at, true);
@@ -372,17 +382,21 @@ static KestDebugState let_it_go(Debugger *held) {
 }
 
 static void say_frames(Debugger *held) {
-    uint32_t deep = kest_frames_deep(held->runtime);
+    uint32_t deep = kest_stack_depth(held->runtime);
     if (deep == 0) {
         fprintf(held->out, "nothing is running\n");
         return;
     }
     for (uint32_t i = deep; i > 0; i--) {
-        int32_t in = kest_frame_in(held->runtime, i - 1);
-        int64_t at = kest_frame_ip(held->runtime, i - 1);
+        int32_t in = -1;
+        uint32_t at = 0;
+        if (!kest_stack_entry(held->runtime, i - 1, &in) ||
+            !kest_stack_ip(held->runtime, i - 1, &at)) {
+            continue;
+        }
         char before[32];
         snprintf(before, sizeof(before), "  %s", i == deep ? "-> " : "   ");
-        say_where(held, in, at < 0 ? 0 : (uint32_t)at, before);
+        say_where(held, in, at, before);
     }
 }
 
@@ -393,7 +407,7 @@ static void value_of(char *into, size_t room, KestValue value, uint8_t kind) {
     switch (kind) {
     case KEST_L_F32:
     case KEST_L_F64:
-        snprintf(into, room, "%g", value.real);
+        kest_real_write(into, room, 'g', -1, value.real);
         break;
     case KEST_L_BOOL:
         snprintf(into, room, "%s", value.integer != 0 ? "true" : "false");
@@ -409,30 +423,34 @@ static void value_of(char *into, size_t room, KestValue value, uint8_t kind) {
 // local the body has not reached holds what the frame before it left: read as
 // text, that is the machine's memory wherever it points, and `locals` before
 // a text was written ended the debugger on a fault. The proof is of the body
-// as it was compiled, so it is asked with the breakpoints out. See D1291.
+// as it was compiled, so it is asked with the breakpoints out.
 static void local_said(Debugger *held, uint32_t deep, uint16_t slot,
-                       uint8_t kind, KestValue value, char *into,
-                       size_t room) {
+                       uint8_t kind, KestValue value, char *into, size_t room,
+                       const char **whole, uint32_t *whole_length) {
+    *whole = NULL;
+    *whole_length = 0;
+    into[0] = '\0';
     as_it_was(held);
-    bool written = kest_frame_written(held->runtime, deep, slot);
+    bool written = kest_stack_written(held->runtime, deep, slot);
     uint32_t length = 0;
     const char *text = kind == KEST_L_TEXT
-                           ? kest_frame_text(held->runtime, deep, slot, &length)
+                           ? kest_stack_text(held->runtime, deep, slot, &length)
                            : NULL;
     as_it_is(held);
     if (!written) {
         snprintf(into, room, "not written yet");
-    } else if (kest_frame_at_address(held->runtime, deep, slot)) {
+    } else if (kest_stack_by_address(held->runtime, deep, slot)) {
         // A slot that holds where the value is rather than the value, which
-        // a `for` does for an element the body never writes (D866). Saying
+        // a `for` does for an element the body never writes. Saying
         // the number as though it were the value is saying an address is a
-        // `Body`. See D1081.
+        // `Body`.
         snprintf(into, room, "at %p", value.object);
     } else if (kind == KEST_L_TEXT) {
         if (text == NULL) {
             snprintf(into, room, "text, not one piece here");
         } else {
-            snprintf(into, room, "\"%.*s\"", (int)length, text);
+            *whole = text;
+            *whole_length = length;
         }
     } else {
         value_of(into, room, value, kind);
@@ -440,18 +458,18 @@ static void local_said(Debugger *held, uint32_t deep, uint16_t slot,
 }
 
 static void say_locals(Debugger *held, const char *only) {
-    uint32_t deep = kest_frames_deep(held->runtime);
+    uint32_t deep = kest_stack_depth(held->runtime);
     if (deep == 0) {
         fprintf(held->out, "nothing is running\n");
         return;
     }
-    uint16_t wide = kest_frame_wide(held->runtime, deep - 1);
+    uint16_t wide = kest_stack_wide(held->runtime, deep - 1);
     uint32_t said = 0;
     for (uint16_t slot = 0; slot < wide; slot++) {
         uint16_t slots = 1;
         uint8_t kind = KEST_L_WORD;
         const char *name =
-            kest_frame_name(held->runtime, deep - 1, slot, &slots, &kind);
+            kest_stack_name(held->runtime, deep - 1, slot, &slots, &kind);
         if (name == NULL) {
             continue;
         }
@@ -459,13 +477,20 @@ static void say_locals(Debugger *held, const char *only) {
             continue;
         }
         KestValue value = {0};
-        if (!kest_frame_slot(held->runtime, deep - 1, slot, &value)) {
+        if (!kest_stack_slot(held->runtime, deep - 1, slot, &value)) {
             continue;
         }
         char said_value[256];
+        const char *text = NULL;
+        uint32_t length = 0;
         local_said(held, deep - 1, slot, kind, value, said_value,
-                   sizeof said_value);
+                   sizeof said_value, &text, &length);
         fprintf(held->out, "  %-20s slot %u  %s", name, slot, said_value);
+        if (text != NULL) {
+            fputc('"', held->out);
+            fwrite(text, 1, length, held->out);
+            fputc('"', held->out);
+        }
         if (slots > 1) {
             fprintf(held->out, "  (and %u slot(s) more)", slots - 1);
         }
@@ -486,9 +511,9 @@ static bool break_at(Debugger *held, const char *in, uint32_t wanted) {
     // another: a line number on its own means the file in front of the person,
     // and line 13 of the standard library is not that. `break io.kest:13` is
     // how to mean the other one.
-    const KestSource *root =
-        held->build->units.count > 0 ? &held->build->units.items[0].source
-                                     : NULL;
+    const KestSource *root = held->build->units.count > 0
+                                 ? &held->build->units.items[0].source
+                                 : NULL;
     for (uint32_t entry = 0; entry < held->build->module.count; entry++) {
         const KestSource *came_from = source_of(held, (int32_t)entry);
         if (came_from == NULL) {
@@ -510,9 +535,11 @@ static bool break_at(Debugger *held, const char *in, uint32_t wanted) {
         bool first = true;
         as_it_was(held);
         for (uint32_t at = 0; at < many;) {
-            int64_t from = kest_came_from(held->runtime, (int32_t)entry, at);
+            uint32_t from = 0;
             uint32_t line =
-                from < 0 ? 0 : line_of(held, (int32_t)entry, (uint32_t)from);
+                kest_came_from(held->runtime, (int32_t)entry, at, &from)
+                    ? line_of(held, (int32_t)entry, from)
+                    : 0;
             if ((first || line != last) && line == wanted) {
                 if (write_one(held, (int32_t)entry, at, true)) {
                     say_where(held, (int32_t)entry, at, "  breakpoint at ");
@@ -548,15 +575,15 @@ uint32_t kest_debugger_break(KestDebugger *held, const char *file,
 }
 
 void kest_debugger_unbreak(KestDebugger *held, const char *file) {
-    const KestSource *root =
-        held->build->units.count > 0 ? &held->build->units.items[0].source
-                                     : NULL;
+    const KestSource *root = held->build->units.count > 0
+                                 ? &held->build->units.items[0].source
+                                 : NULL;
     for (uint32_t i = held->count; i > 0; i--) {
-        const KestSource *came_from = source_of(held, held->written[i - 1].entry);
-        bool here = file == NULL
-                        ? came_from == root
-                        : came_from != NULL &&
-                              strstr(came_from->path, file) != NULL;
+        const KestSource *came_from =
+            source_of(held, held->written[i - 1].entry);
+        bool here = file == NULL ? came_from == root
+                                 : came_from != NULL &&
+                                       strstr(came_from->path, file) != NULL;
         if (held->written[i - 1].asked_for && here) {
             take_one_out(held, i - 1);
         }
@@ -579,25 +606,27 @@ KestDebugState kest_debugger_step(KestDebugger *held, KestStep how) {
 }
 
 uint32_t kest_debugger_frames(KestDebugger *held) {
-    return kest_frames_deep(held->runtime);
+    return kest_stack_depth(held->runtime);
 }
 
 bool kest_debugger_frame(KestDebugger *held, uint32_t deep, const char **body,
-                         const char **path, uint32_t *line,
-                         uint32_t *column) {
-    if (deep >= kest_frames_deep(held->runtime)) {
+                         const char **path, uint32_t *line, uint32_t *column) {
+    if (deep >= kest_stack_depth(held->runtime)) {
         return false;
     }
-    int32_t in = kest_frame_in(held->runtime, deep);
-    int64_t at = kest_frame_ip(held->runtime, deep);
+    int32_t in = -1;
+    uint32_t at = 0;
+    bool known = kest_stack_entry(held->runtime, deep, &in) &&
+                 kest_stack_ip(held->runtime, deep, &at);
     const KestSource *source = source_of(held, in);
     as_it_was(held);
-    int64_t from = kest_came_from(held->runtime, in, at < 0 ? 0 : (uint32_t)at);
+    uint32_t from = 0;
+    bool came = known && kest_came_from(held->runtime, in, at, &from);
     as_it_is(held);
     *line = 0;
     *column = 0;
-    if (from >= 0 && source != NULL) {
-        kest_source_locate(source, (uint32_t)from, line, column);
+    if (came && source != NULL) {
+        kest_source_locate(source, from, line, column);
     }
     *path = source == NULL ? NULL : source->path;
     *body = in >= 0 && (uint32_t)in < held->build->module.count
@@ -607,23 +636,24 @@ bool kest_debugger_frame(KestDebugger *held, uint32_t deep, const char **body,
 }
 
 uint16_t kest_debugger_wide(KestDebugger *held, uint32_t deep) {
-    return kest_frame_wide(held->runtime, deep);
+    return kest_stack_wide(held->runtime, deep);
 }
 
 const char *kest_debugger_local(KestDebugger *held, uint32_t deep,
                                 uint16_t slot, char *value, size_t room,
-                                uint16_t *slots) {
+                                uint16_t *slots, const char **text,
+                                uint32_t *length) {
     uint8_t kind = KEST_L_WORD;
     *slots = 1;
-    const char *name = kest_frame_name(held->runtime, deep, slot, slots, &kind);
+    const char *name = kest_stack_name(held->runtime, deep, slot, slots, &kind);
     if (name == NULL) {
         return NULL;
     }
     KestValue held_there = {0};
-    if (!kest_frame_slot(held->runtime, deep, slot, &held_there)) {
+    if (!kest_stack_slot(held->runtime, deep, slot, &held_there)) {
         return NULL;
     }
-    local_said(held, deep, slot, kind, held_there, value, room);
+    local_said(held, deep, slot, kind, held_there, value, room, text, length);
     return name;
 }
 
@@ -632,6 +662,71 @@ void kest_debugger_close(KestDebugger *held) {
     while (held->count > 0) {
         take_one_out(held, held->count - 1);
     }
+}
+
+// The longest command read, which is room for any path a file system names
+// and a line number after it many times over. A line is read past this and
+// refused rather than held: what reading a stream nobody ends costs is
+// otherwise every byte of it, on a machine other programs share.
+#define KEST_MOST_COMMAND_BYTES 65536
+
+// What reading one command came to: a whole line, the end of the stream, a
+// line longer than a command may be, or one there was no memory to hold. The
+// last two are read past, so their rest is not taken for another command.
+typedef enum {
+    COMMAND_READ,
+    COMMAND_ENDED,
+    COMMAND_TOO_LONG,
+    COMMAND_NO_ROOM,
+} CommandRead;
+
+// One command, read whole into `line`, which grows to hold it and is the
+// caller's to free. It used to be read 512 bytes at a time, and the rest of a
+// longer line was run as a command of its own: a breakpoint named by a full
+// path was refused, and the end of the path was run as a word.
+static CommandRead read_command(FILE *in, char **line, size_t *room) {
+    size_t used = 0;
+    CommandRead got = COMMAND_READ;
+    int c;
+    while ((c = getc(in)) != EOF && c != '\n') {
+        if (got != COMMAND_READ) {
+            continue;
+        }
+        if (used == KEST_MOST_COMMAND_BYTES) {
+            got = COMMAND_TOO_LONG;
+            continue;
+        }
+        if (used + 1 >= *room) {
+            size_t bigger = *room == 0 ? 128 : *room * 2;
+            if (bigger > KEST_MOST_COMMAND_BYTES + 1) {
+                bigger = KEST_MOST_COMMAND_BYTES + 1;
+            }
+            char *grown = realloc(*line, bigger);
+            if (grown == NULL) {
+                got = COMMAND_NO_ROOM;
+                continue;
+            }
+            *line = grown;
+            *room = bigger;
+        }
+        (*line)[used++] = (char)c;
+    }
+    if (c == EOF && used == 0 && got == COMMAND_READ) {
+        return COMMAND_ENDED;
+    }
+    if (got != COMMAND_READ) {
+        return got;
+    }
+    if (*line == NULL) {
+        char *empty = malloc(1);
+        if (empty == NULL) {
+            return COMMAND_NO_ROOM;
+        }
+        *line = empty;
+        *room = 1;
+    }
+    (*line)[used] = '\0';
+    return COMMAND_READ;
 }
 
 static void help(FILE *out) {
@@ -647,27 +742,64 @@ static void help(FILE *out) {
           out);
 }
 
+// The line a `break` names: digits and nothing else, and no more than a line
+// number holds. `strtoul` read past spaces and a sign, stopped at whatever was
+// not a digit and wrapped at 2^32, so `break 3x` and `break 4294967299` were
+// both a breakpoint at line 3.
+static bool line_number(const char *text, uint32_t *line) {
+    uint64_t number = 0;
+    if (*text == '\0') {
+        return false;
+    }
+    for (const char *at = text; *at != '\0'; at++) {
+        if (*at < '0' || *at > '9') {
+            return false;
+        }
+        number = number * 10 + (uint64_t)(*at - '0');
+        if (number > UINT32_MAX) {
+            return false;
+        }
+    }
+    *line = (uint32_t)number;
+    return true;
+}
+
 int kest_debug_serve(KestBuild *build, KestRuntime *runtime, const char *entry,
                      FILE *in, FILE *out) {
     Debugger held;
     kest_debugger_open(&held, build, runtime, out);
 
-    int32_t start = kest_entry(runtime, entry);
-    if (start < 0) {
+    int32_t start = -1;
+    if (!kest_entry(runtime, entry, &start)) {
         fprintf(out, "this program has no `%s` to run\n", entry);
         return 1;
     }
     fprintf(out, "kest debug. `help` says what there is.\n");
 
-    char line[512];
-    while (!held.over && fgets(line, sizeof(line), in) != NULL) {
+    char *line = NULL;
+    size_t room = 0;
+    while (!held.over) {
+        CommandRead got = read_command(in, &line, &room);
+        if (got == COMMAND_ENDED) {
+            break;
+        }
+        if (got == COMMAND_TOO_LONG) {
+            fprintf(out,
+                    "a command is at most %d bytes, and this one is longer\n",
+                    KEST_MOST_COMMAND_BYTES);
+            continue;
+        }
+        if (got == COMMAND_NO_ROOM) {
+            fprintf(out, "there was no memory to hold that command\n");
+            continue;
+        }
         char *at = line;
         while (*at == ' ' || *at == '\t') {
             at++;
         }
         char *end = at + strlen(at);
-        while (end > at && (end[-1] == '\n' || end[-1] == '\r' ||
-                            end[-1] == ' ')) {
+        while (end > at &&
+               (end[-1] == '\n' || end[-1] == '\r' || end[-1] == ' ')) {
             *--end = '\0';
         }
         char *rest = strchr(at, ' ');
@@ -695,8 +827,12 @@ int kest_debug_serve(KestBuild *build, KestRuntime *runtime, const char *entry,
                     named_file = rest;
                     rest = colon + 1;
                 }
-                if (!break_at(&held, named_file,
-                              (uint32_t)strtoul(rest, NULL, 10))) {
+                uint32_t line_at = 0;
+                if (!line_number(rest, &line_at)) {
+                    fprintf(out,
+                            "`%s` is not a line: `break` wants its number\n",
+                            rest);
+                } else if (!break_at(&held, named_file, line_at)) {
                     fprintf(out, "no instruction came from line %s%s%s\n",
                             named_file == NULL ? "" : named_file,
                             named_file == NULL ? "" : ":", rest);
@@ -720,8 +856,8 @@ int kest_debug_serve(KestBuild *build, KestRuntime *runtime, const char *entry,
                 fprintf(out, "nothing is running: `run` first\n");
                 continue;
             }
-            kest_debugger_step(&held, at[0] == 's' ? KEST_STEP_INTO
-                                                   : KEST_STEP_OVER);
+            kest_debugger_step(&held,
+                               at[0] == 's' ? KEST_STEP_INTO : KEST_STEP_OVER);
         } else if (strcmp(at, "where") == 0 || strcmp(at, "w") == 0) {
             say_frames(&held);
         } else if (strcmp(at, "locals") == 0 || strcmp(at, "l") == 0) {
@@ -732,6 +868,7 @@ int kest_debug_serve(KestBuild *build, KestRuntime *runtime, const char *entry,
             fprintf(out, "`%s` is not a word here. `help` says what is.\n", at);
         }
     }
+    free(line);
     kest_debugger_close(&held);
     return 0;
 }

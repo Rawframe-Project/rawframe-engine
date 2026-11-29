@@ -11,10 +11,10 @@
 // function of the host's, and what reaches it is whatever the program put in
 // the frame: every number there is at every width, every float including the
 // ones that are not numbers, text of no length and of a great deal and with a
-// nought in it, a case of every enum, an optional holding nothing. The verifier
+// nought in it, a case of every enum, a set of flags from none of them to
+// every one, an optional holding nothing. The verifier
 // holds a program to handing each door what the door declares; what the door
 // does with it is the host's to get right, and this is the program that asks.
-// See D1254.
 
 typedef struct {
     KestArena *arena;
@@ -120,8 +120,8 @@ static void a_whole(Written *out, const KestType *type, uint64_t *state) {
 
 static void a_float(Written *out, const KestType *type, uint64_t *state) {
     static const char *const ENDS[] = {
-        "0.0", "-0.0", "(0.0 / 0.0)", "(1.0 / 0.0)", "(-1.0 / 0.0)", "1.0",
-        "-1.0", "0.000001",
+        "0.0",          "-0.0", "(0.0 / 0.0)", "(1.0 / 0.0)",
+        "(-1.0 / 0.0)", "1.0",  "-1.0",        "0.000001",
     };
     uint64_t which = next(state) % 10;
     if (which < 8) {
@@ -131,8 +131,9 @@ static void a_float(Written *out, const KestType *type, uint64_t *state) {
     // The largest and the smallest the width holds, written so they are that
     // width's and not rounded into infinity on the way.
     bool narrow = type->width == 32;
-    put(out, "%s", which == 8 ? (narrow ? "3.4e38" : "1.7e308")
-                              : (narrow ? "1.0e-45" : "5.0e-324"));
+    put(out, "%s",
+        which == 8 ? (narrow ? "3.4e38" : "1.7e308")
+                   : (narrow ? "1.0e-45" : "5.0e-324"));
 }
 
 static void a_text(Written *out, uint64_t *state) {
@@ -242,7 +243,28 @@ static bool a_value(Written *out, const KestType *type, const char *module,
         if (name == NULL) {
             return false;
         }
-        put(out, "%s()", name);
+        // The empty set, every flag it has a name for, one of them, or some
+        // of them. A door handed a set is handed its bits, and the one with
+        // every named bit set is the widest a program can make; it was handed
+        // the empty one every time.
+        uint32_t named = type->case_count < 64 ? type->case_count : 64;
+        uint64_t all = named == 64 ? ~(uint64_t)0 : ((uint64_t)1 << named) - 1;
+        uint64_t which = next(state) % 4;
+        uint64_t bits = named == 0 || which == 0 ? 0
+                        : which == 1             ? all
+                        : which == 2 ? (uint64_t)1 << (next(state) % named)
+                                     : next(state) & all;
+        if (bits == 0) {
+            put(out, "%s()", name);
+            return true;
+        }
+        const char *between = "";
+        for (uint32_t c = 0; c < named; c++) {
+            if (((bits >> c) & 1u) != 0) {
+                put(out, "%s%s.%s", between, name, type->cases[c].name);
+                between = " | ";
+            }
+        }
         return true;
     }
     case KEST_T_OPTIONAL:
@@ -298,9 +320,8 @@ static bool a_value(Written *out, const KestType *type, const char *module,
 }
 
 const char *kest_hostile_calls(KestProgram *program, KestArena *arena,
-                               const char *path, uint64_t seed,
-                               uint32_t rounds, uint32_t *called,
-                               uint32_t *passed) {
+                               const char *path, uint64_t seed, uint32_t rounds,
+                               uint32_t *called, uint32_t *passed) {
     Written out = {arena, NULL, 0, 0, false};
     uint64_t state = seed * 2654435761u + 1;
     *called = 0;
@@ -311,15 +332,13 @@ const char *kest_hostile_calls(KestProgram *program, KestArena *arena,
     put(&out,
         "\n// Every door this file declares, called with what a program "
         "nobody\n// trusts could hand it: `kest hostile` wrote this from seed "
-        "%" PRIu64 ".\n// `hostile` says how many `hostileN` there are. See "
-        "D1254.\n",
+        "%" PRIu64 ".\n// `hostile` says how many `hostileN` there are.\n",
         seed);
     for (uint32_t i = 0; i < program->global_count; i++) {
         const KestSymbol *symbol = &program->globals[i];
         const KestType *door = symbol->type;
         if (door == NULL || door->tag != KEST_T_FN || !door->is_foreign ||
-            symbol->source == NULL ||
-            strcmp(symbol->source->path, path) != 0) {
+            symbol->source == NULL || strcmp(symbol->source->path, path) != 0) {
             continue;
         }
         // The file's module is what is in front of the door's own name, which

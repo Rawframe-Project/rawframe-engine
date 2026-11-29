@@ -10,38 +10,20 @@ bool kest_resumes_spans(const KestSource *source, const KestDecl *decl,
     }
     // Read by the lexer rather than by looking at the bytes, because between
     // the two names there may be anything a line may hold: a line ended after
-    // the dot, a comment. Only a function that waits is read this way.
-    KestArena *arena = kest_arena_new();
-    if (arena == NULL) {
-        return false;
-    }
-    KestDiags quiet;
-    kest_diags_init(&quiet, arena);
-    uint32_t count = 0;
-    KestToken *tokens =
-        kest_lex_again(arena, source, &quiet, decl->function.resumes - 1,
-                       (uint32_t)source->length, &count);
-    KestSpan names[2] = {{0, 0}, {0, 0}};
-    uint32_t found = 0;
-    bool dotted = false;
-    for (uint32_t i = 0; tokens != NULL && i < count && found < 2; i++) {
-        if (tokens[i].kind == KEST_TOK_NEWLINE) {
-            continue;
-        }
-        if (tokens[i].kind == KEST_TOK_IDENT && (found == 0 || dotted)) {
-            names[found++] = tokens[i].span;
-            continue;
-        }
-        if (tokens[i].kind == KEST_TOK_DOT && found == 1 && !dotted) {
-            dotted = true;
-            continue;
-        }
-        break;
-    }
-    kest_arena_free(arena);
-    *param = names[0];
-    *field = names[1];
-    return found == 2;
+    // the dot, a comment. A token at a time and kept nowhere, so it needs no
+    // memory: the tokens were once lexed into an arena of their own, and a
+    // function whose arena was refused was read as one that does not wait --
+    // `fmt` printed it without `resumes` and the checker blamed its `wait`.
+    uint32_t offset = decl->function.resumes - 1;
+    KestToken named = kest_lex_one(source, &offset);
+    KestToken dot = kest_lex_one(source, &offset);
+    KestToken held = kest_lex_one(source, &offset);
+    KestSpan nowhere = {0, 0};
+    bool read = named.kind == KEST_TOK_IDENT && dot.kind == KEST_TOK_DOT &&
+                held.kind == KEST_TOK_IDENT;
+    *param = named.kind == KEST_TOK_IDENT ? named.span : nowhere;
+    *field = read ? held.span : nowhere;
+    return read;
 }
 
 // What a generic may ask of a type it is given. Two, and each is a thing this
@@ -49,7 +31,7 @@ bool kest_resumes_spans(const KestSource *source, const KestDecl *decl,
 // they are not, and some of them have an order. There is no third for `hash`,
 // because `hash` stands for what compares and applies exactly where `==` does
 // -- a word for it would be a second spelling of the first. Nothing here is a
-// thing a program declares for a type of its own. See D1043.
+// thing a program declares for a type of its own.
 static const KestCapabilityName CAPABILITIES[KEST_CAPABILITY_COUNT] = {
     {"compares", KEST_WANTS_COMPARES},
     {"orders", KEST_WANTS_ORDERS},
@@ -63,7 +45,7 @@ void kest_capability_list(char *out, size_t room) {
     size_t written = 0;
     for (uint32_t at = 0; at < KEST_CAPABILITY_COUNT && written + 1 < room;
          at++) {
-        const char *between = at == 0                        ? ""
+        const char *between = at == 0                           ? ""
                               : at + 1 == KEST_CAPABILITY_COUNT ? " and "
                                                                 : ", ";
         int said = snprintf(out + written, room - written, "%s`%s`", between,
@@ -254,8 +236,8 @@ static void print_expr(const KestExpr *expr, const KestSource *source,
         } else {
             // What is in it and not how much of it. This said how many
             // statements were in an arm, so two programs that differ in what
-            // an `if` does had one tree — and what says a formatted file means
-            // the same is this tree. See D447.
+            // an `if` does had one tree -- and what says a formatted file means
+            // the same is this tree.
             fputc('\n', out);
             print_block(&branch->then_body, source, depth + 1, out);
             indent(out, depth);
@@ -495,7 +477,8 @@ static void print_decl(const KestDecl *decl, const KestSource *source,
             indent(out, 1);
             fputs("(case ", out);
             print_span(source, decl->choice.cases[i]->name, out);
-            for (uint32_t p = 0; p < decl->choice.cases[i]->payload_count; p++) {
+            for (uint32_t p = 0; p < decl->choice.cases[i]->payload_count;
+                 p++) {
                 fputc(' ', out);
                 print_type(decl->choice.cases[i]->payload[p], source, out);
             }

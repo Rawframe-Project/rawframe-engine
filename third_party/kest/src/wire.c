@@ -1,5 +1,6 @@
 #include "wire.h"
 
+#include <math.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,6 +10,13 @@ typedef struct {
     const char *end;
     KestArena *arena;
     bool broke;
+    // Broken by having no room rather than by what was sent, which is a
+    // different thing to tell the client.
+    bool starved;
+    // How many objects and lists are open around where this is, and whether
+    // one more was refused for being past the deepest.
+    uint32_t depth;
+    bool too_deep;
 } Reading;
 
 static KestJson *read_value(Reading *reading);
@@ -25,6 +33,7 @@ static KestJson *made(Reading *reading, KestJsonKind kind) {
     KestJson *one = KEST_ARENA_ARRAY(reading->arena, KestJson, 1);
     if (one == NULL) {
         reading->broke = true;
+        reading->starved = true;
         return NULL;
     }
     memset(one, 0, sizeof(*one));
@@ -42,6 +51,7 @@ static bool room_for_one(Reading *reading, KestJson *held) {
     size_t *lengths = KEST_ARENA_ARRAY(reading->arena, size_t, grown);
     if (items == NULL || names == NULL || lengths == NULL) {
         reading->broke = true;
+        reading->starved = true;
         return false;
     }
     for (uint32_t i = 0; i < held->count; i++) {
@@ -104,6 +114,7 @@ static KestJson *read_text(Reading *reading) {
     char *out = kest_arena_alloc(reading->arena, most, 1);
     if (out == NULL) {
         reading->broke = true;
+        reading->starved = true;
         return NULL;
     }
     size_t used = 0;
@@ -118,11 +129,21 @@ static KestJson *read_text(Reading *reading) {
         }
         char what = *reading->at++;
         switch (what) {
-        case 'n': out[used++] = '\n'; break;
-        case 't': out[used++] = '\t'; break;
-        case 'r': out[used++] = '\r'; break;
-        case 'b': out[used++] = '\b'; break;
-        case 'f': out[used++] = '\f'; break;
+        case 'n':
+            out[used++] = '\n';
+            break;
+        case 't':
+            out[used++] = '\t';
+            break;
+        case 'r':
+            out[used++] = '\r';
+            break;
+        case 'b':
+            out[used++] = '\b';
+            break;
+        case 'f':
+            out[used++] = '\f';
+            break;
         case 'u': {
             if (reading->end - reading->at < 4) {
                 reading->broke = true;
@@ -142,10 +163,20 @@ static KestJson *read_text(Reading *reading) {
                     reading->at += 6;
                 }
             }
+            // And a half with no other half is no character, which UTF-8 has
+            // no bytes for: what it would take are three bytes the lexer says
+            // start nothing. An editor saving the same buffer writes U+FFFD in
+            // its place, so that is what is read, and the buffer is the
+            // program `kest check` reads from the file.
+            if (code >= 0xd800 && code <= 0xdfff) {
+                code = 0xfffd;
+            }
             used += put_utf8(out + used, code);
             break;
         }
-        default: out[used++] = what; break;
+        default:
+            out[used++] = what;
+            break;
         }
     }
     if (reading->at < reading->end) {
@@ -161,7 +192,81 @@ static KestJson *read_text(Reading *reading) {
     return one;
 }
 
+static KestJson *read_any(Reading *reading);
+
+// One level of nesting is one frame of the stack, because the members of an
+// object or a list are read by coming back here. So the levels are counted and
+// refused past the deepest, rather than left to run the stack out, which no
+// amount of memory would stop.
 static KestJson *read_value(Reading *reading) {
+    skip_space(reading);
+    bool opens = reading->at < reading->end &&
+                 (*reading->at == '{' || *reading->at == '[');
+    if (opens && reading->depth >= KEST_WIRE_DEEPEST) {
+        reading->too_deep = true;
+        reading->broke = true;
+        return NULL;
+    }
+    reading->depth += opens ? 1u : 0u;
+    KestJson *value = read_any(reading);
+    reading->depth -= opens ? 1u : 0u;
+    return value;
+}
+
+// Whether `word` is spelt at the front of what is left, and past it if so.
+static bool spelt(Reading *reading, const char *word) {
+    size_t length = strlen(word);
+    if ((size_t)(reading->end - reading->at) < length ||
+        memcmp(reading->at, word, length) != 0) {
+        return false;
+    }
+    reading->at += length;
+    return true;
+}
+
+static const char *digits_from(const char *at, const char *end) {
+    while (at < end && *at >= '0' && *at <= '9') {
+        at++;
+    }
+    return at;
+}
+
+// Where a number JSON writes ends, or NULL where none starts: a minus, a
+// nought or digits not starting with one, then a point and digits, then an
+// `e` with a sign and digits, the last two each if there at all.
+static const char *number_end(const char *at, const char *end) {
+    if (at < end && *at == '-') {
+        at++;
+    }
+    if (at < end && *at == '0') {
+        at++;
+    } else if (at < end && *at >= '1' && *at <= '9') {
+        at = digits_from(at, end);
+    } else {
+        return NULL;
+    }
+    if (at < end && *at == '.') {
+        const char *fraction = digits_from(at + 1, end);
+        if (fraction == at + 1) {
+            return NULL;
+        }
+        at = fraction;
+    }
+    if (at < end && (*at == 'e' || *at == 'E')) {
+        at++;
+        if (at < end && (*at == '+' || *at == '-')) {
+            at++;
+        }
+        const char *exponent = digits_from(at, end);
+        if (exponent == at) {
+            return NULL;
+        }
+        at = exponent;
+    }
+    return at;
+}
+
+static KestJson *read_any(Reading *reading) {
     skip_space(reading);
     if (reading->at >= reading->end || reading->broke) {
         reading->broke = true;
@@ -175,7 +280,8 @@ static KestJson *read_value(Reading *reading) {
         bool object = c == '{';
         char closing = object ? '}' : ']';
         reading->at++;
-        KestJson *held = made(reading, object ? KEST_JSON_OBJECT : KEST_JSON_LIST);
+        KestJson *held =
+            made(reading, object ? KEST_JSON_OBJECT : KEST_JSON_LIST);
         if (held == NULL) {
             return NULL;
         }
@@ -227,25 +333,31 @@ static KestJson *read_value(Reading *reading) {
         reading->broke = true;
         return NULL;
     }
-    if (c == 't' && reading->end - reading->at >= 4) {
-        reading->at += 4;
+    // The words spelt out, where the first letter and a length used to be
+    // enough: `txyz` was read as `true`.
+    if (spelt(reading, "true")) {
         return made(reading, KEST_JSON_TRUE);
     }
-    if (c == 'f' && reading->end - reading->at >= 5) {
-        reading->at += 5;
+    if (spelt(reading, "false")) {
         return made(reading, KEST_JSON_FALSE);
     }
-    if (c == 'n' && reading->end - reading->at >= 4) {
-        reading->at += 4;
+    if (spelt(reading, "null")) {
         return made(reading, KEST_JSON_NOTHING);
     }
-    char *after = NULL;
-    double value = strtod(reading->at, &after);
-    if (after == reading->at) {
+    // A number as JSON writes one and nothing else `strtod` reads: `inf`,
+    // `NaN`, `0x10` and `+1` were numbers, and so was `1e400`, as infinity.
+    // A reply writes an id back as the number it was, and infinity written
+    // back is not JSON, so the client never had its answer.
+    const char *stop = number_end(reading->at, reading->end);
+    double value =
+        stop == NULL
+            ? 0.0
+            : kest_real_read_within(reading->at, (size_t)(stop - reading->at));
+    if (stop == NULL || !isfinite(value)) {
         reading->broke = true;
         return NULL;
     }
-    reading->at = after;
+    reading->at = stop;
     KestJson *one = made(reading, KEST_JSON_NUMBER);
     if (one == NULL) {
         return NULL;
@@ -269,48 +381,142 @@ const KestJson *kest_wire_member(const KestJson *object, const char *name) {
 }
 
 const KestJson *kest_wire_down(const KestJson *object, const char *first,
-                        const char *second) {
+                               const char *second) {
     return kest_wire_member(kest_wire_member(object, first), second);
 }
 
-
-KestJson *kest_wire_read(KestArena *arena, const char *bytes, size_t length) {
-    Reading reading = {bytes, bytes + length, arena, false};
+KestWireRead kest_wire_read(KestArena *arena, const char *bytes, size_t length,
+                            KestJson **value) {
+    Reading reading = {bytes, bytes + length, arena, false, false, 0, false};
     KestJson *message = read_value(&reading);
-    return reading.broke ? NULL : message;
+    *value = reading.broke ? NULL : message;
+    if (reading.starved) {
+        return KEST_WIRE_NO_ROOM;
+    }
+    if (reading.too_deep) {
+        return KEST_WIRE_TOO_DEEP;
+    }
+    return reading.broke ? KEST_WIRE_NOT_JSON : KEST_WIRE_JSON;
 }
 
-char *kest_wire_next(FILE *in, size_t *length) {
-    char header[512];
+bool kest_wire_count(const KestJson *json, uint32_t *into) {
+    *into = 0;
+    // Written so that NaN fails it too, though a reader never makes one.
+    if (json == NULL || json->kind != KEST_JSON_NUMBER ||
+        !(json->number >= 0.0 && json->number <= (double)UINT32_MAX)) {
+        return false;
+    }
+    uint32_t whole = (uint32_t)json->number;
+    if ((double)whole != json->number) {
+        return false;
+    }
+    *into = whole;
+    return true;
+}
+
+// What one header line was: the blank one that ends the header, any other, or
+// the stream ending first.
+typedef enum {
+    HEADER_ENDED,
+    HEADER_BLANK,
+    HEADER_LINE,
+} HeaderLine;
+
+// One header line, read to its end whatever its length. It used to be read
+// into 512 bytes, and the rest of a longer line was read as a line of its own:
+// a rest of `\r\n` was the blank line, which ended the header before its
+// length, and a rest that began `Content-Length: ` was taken for the length.
+// Nothing here keeps the line, so nothing limits it. Anything that is not a
+// length is skipped: a client may send a content type and this does not care
+// what it says. A length too long to count is SIZE_MAX, which the caller
+// cannot hold.
+static HeaderLine header_line(FILE *in, bool *saw_length, size_t *wanted) {
+    static const char named[] = "Content-Length:";
+    enum { NAMING, SPACING, COUNTING, SKIPPING } at = NAMING;
+    size_t taken = 0;
+    bool first_return = false;
+    bool counted = false;
+    size_t number = 0;
+    int c;
+    while ((c = getc(in)) != EOF && c != '\n') {
+        if (taken == 0) {
+            first_return = c == '\r';
+        }
+        if (at == NAMING) {
+            at = c == named[taken] ? NAMING : SKIPPING;
+            if (at == NAMING && taken + 1 == sizeof(named) - 1) {
+                at = SPACING;
+            }
+        } else if (at == SPACING && c != ' ' && c != '\t') {
+            at = c >= '0' && c <= '9' ? COUNTING : SKIPPING;
+        }
+        if (at == COUNTING) {
+            if (c < '0' || c > '9') {
+                at = SKIPPING;
+            } else {
+                size_t digit = (size_t)(c - '0');
+                number = number > (SIZE_MAX - digit) / 10 ? SIZE_MAX
+                                                          : number * 10 + digit;
+                counted = true;
+            }
+        }
+        taken++;
+    }
+    if (c == EOF) {
+        return HEADER_ENDED;
+    }
+    if (taken == 0 || (taken == 1 && first_return)) {
+        return HEADER_BLANK;
+    }
+    if (counted) {
+        *wanted = number;
+        *saw_length = true;
+    }
+    return HEADER_LINE;
+}
+
+KestWireNext kest_wire_next(FILE *in, char **body, size_t *length) {
+    *body = NULL;
+    *length = 0;
     size_t wanted = 0;
     bool saw_length = false;
-    // The header, line by line, to the blank one. Anything that is not a
-    // length is skipped: a client may send a content type and this does not
-    // care what it says.
-    while (fgets(header, sizeof(header), in) != NULL) {
-        if (header[0] == '\r' || header[0] == '\n') {
+    // The header, line by line, to the blank one.
+    for (;;) {
+        HeaderLine line = header_line(in, &saw_length, &wanted);
+        if (line == HEADER_ENDED) {
+            return KEST_WIRE_ENDED;
+        }
+        if (line == HEADER_BLANK) {
             break;
         }
-        unsigned long said = 0;
-        if (sscanf(header, "Content-Length: %lu", &said) == 1) {
-            wanted = (size_t)said;
-            saw_length = true;
+    }
+    // A length with no room for the nought after it cannot be held, and the
+    // one more byte asked for would come round to none at all.
+    if (!saw_length || wanted == 0 || wanted == SIZE_MAX) {
+        return KEST_WIRE_ENDED;
+    }
+    char *held = malloc(wanted + 1);
+    if (held == NULL) {
+        // Read past rather than left in the stream, where its bytes would be
+        // taken for the next header and every message after it lost too.
+        char past[512];
+        while (wanted > 0) {
+            size_t step = wanted < sizeof(past) ? wanted : sizeof(past);
+            if (fread(past, 1, step, in) != step) {
+                return KEST_WIRE_ENDED;
+            }
+            wanted -= step;
         }
+        return KEST_WIRE_UNHELD;
     }
-    if (!saw_length || wanted == 0) {
-        return NULL;
+    if (fread(held, 1, wanted, in) != wanted) {
+        free(held);
+        return KEST_WIRE_ENDED;
     }
-    char *body = malloc(wanted + 1);
-    if (body == NULL) {
-        return NULL;
-    }
-    if (fread(body, 1, wanted, in) != wanted) {
-        free(body);
-        return NULL;
-    }
-    body[wanted] = '\0';
+    held[wanted] = '\0';
+    *body = held;
     *length = wanted;
-    return body;
+    return KEST_WIRE_HELD;
 }
 
 void kest_wire_send(FILE *out, const char *body, size_t length) {
@@ -318,7 +524,6 @@ void kest_wire_send(FILE *out, const char *body, size_t length) {
     fwrite(body, 1, length, out);
     fflush(out);
 }
-
 
 static void said_bytes(KestSaid *said, const char *bytes, size_t length) {
     if (said->broke) {
@@ -388,16 +593,38 @@ void kest_wire_escaped(KestSaid *out, const char *text, size_t length) {
     for (size_t i = 0; i < length; i++) {
         unsigned char c = (unsigned char)text[i];
         switch (c) {
-        case '"': kest_wire_say(out, "\\\""); break;
-        case '\\': kest_wire_say(out, "\\\\"); break;
-        case '\n': kest_wire_say(out, "\\n"); break;
-        case '\r': kest_wire_say(out, "\\r"); break;
-        case '\t': kest_wire_say(out, "\\t"); break;
+        case '"':
+            kest_wire_say(out, "\\\"");
+            break;
+        case '\\':
+            kest_wire_say(out, "\\\\");
+            break;
+        case '\n':
+            kest_wire_say(out, "\\n");
+            break;
+        case '\r':
+            kest_wire_say(out, "\\r");
+            break;
+        case '\t':
+            kest_wire_say(out, "\\t");
+            break;
         default:
             if (c < 0x20) {
                 kest_wire_sayf(out, "\\u%04x", c);
-            } else {
+            } else if (c < 0x80) {
                 kest_wire_char(out, (char)c);
+            } else {
+                // What is not a character, as U+FFFD, the way
+                // `kest_json_bytes` writes it: an editor reading a message
+                // that is not UTF-8 reads none of it.
+                bool whole = false;
+                size_t width = kest_utf8_width(text + i, length - i, &whole);
+                if (whole) {
+                    said_bytes(out, text + i, width);
+                } else {
+                    kest_wire_say(out, "\\ufffd");
+                }
+                i += width - 1;
             }
         }
     }
@@ -405,6 +632,6 @@ void kest_wire_escaped(KestSaid *out, const char *text, size_t length) {
 }
 
 void kest_wire_text(KestSaid *out, const char *text) {
-    kest_wire_escaped(out, text == NULL ? "" : text, text == NULL ? 0 : strlen(text));
+    kest_wire_escaped(out, text == NULL ? "" : text,
+                      text == NULL ? 0 : strlen(text));
 }
-
