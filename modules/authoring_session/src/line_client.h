@@ -5,6 +5,7 @@
 // running Runtime's tooling endpoint and one to a shared session's host.
 
 #include "rawframe/document/json.h"
+#include "rawframe/execution/time.h"
 #include "rawframe/network/provider.h"
 
 #include <chrono>
@@ -93,6 +94,9 @@ private:
     void keep(std::string line);
 
     network::Provider& provider_;
+    /// What a wait for the endpoint sleeps on between looks: a plain
+    /// sleep of 1 ms takes 15.6 on Windows, on every question asked.
+    execution::Sleeper sleeper_;
     network::ConnectionId connection_;
     network::StreamId stream_;
     std::vector<network::Event> events_;
