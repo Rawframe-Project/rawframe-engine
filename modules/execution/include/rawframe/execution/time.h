@@ -51,6 +51,28 @@ public:
     [[nodiscard]] MonotonicInstant now() const noexcept override;
 };
 
+/// Puts the calling thread to sleep for a span, as closely as the platform
+/// times it. A plain sleep on Windows ends on the system timer's tick, 15.6 ms
+/// unless a foreground program asked for finer: an 8.3 ms wait took 15.6,
+/// holding a 120 a second host loop to 64. There it waits on a
+/// high-resolution timer of its own instead, so a thread that paces itself
+/// holds one. Where the target has no threads, it does not sleep.
+class Sleeper {
+public:
+    Sleeper() noexcept;
+    ~Sleeper();
+    Sleeper(const Sleeper&) = delete;
+    Sleeper& operator=(const Sleeper&) = delete;
+
+    /// Returns once `span` has passed, or at once for none.
+    void sleep(MonotonicDuration span) noexcept;
+
+private:
+    /// The platform's timer, where it has one; none where it is refused,
+    /// which sleeps as the standard library does. Only Windows has one.
+    [[maybe_unused]] void* timer_ = nullptr;
+};
+
 /// A clock that moves only when told to, for deterministic tests of deadlines
 /// and budgets. Safe to read from any thread.
 class ManualClock final : public MonotonicSource {

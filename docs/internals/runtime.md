@@ -41,7 +41,7 @@ The NDJSON sink serializes, truncates and redacts on the emitting thread into a 
 
 - A **job scope** runs work that finishes before the scope does, so jobs may borrow anything that outlives it. Submission cannot fail: when the queue or quota is full, the submitting thread runs the job itself. Waiting helps run queued work rather than blocking a worker.
 - **Cancellation** is a tree that follows ownership: a scope is created from its parent, cancelled when it is, and destroyed before it. Cancellation is cooperative and flows parent to child only.
-- **Time** is monotonic, in nanoseconds, and never converted from wall time. The Host owns the clock; tests own a `ManualClock` that moves only when told to.
+- **Time** is monotonic, in nanoseconds, and never converted from wall time. The Host owns the clock; tests own a `ManualClock` that moves only when told to. A loop that waits between iterations waits on an `execution::Sleeper`, which on Windows is a high-resolution timer: a plain sleep there ends on the system's 15.6 ms tick, which held a 120 Hz loop to 64 iterations a second.
 
 On the web, which has no threads, executors are drained by the Host, locks are empty, and every wait runs the work it waits on; a wait still unsatisfied after that is a deadlock and takes the fatal path.
 

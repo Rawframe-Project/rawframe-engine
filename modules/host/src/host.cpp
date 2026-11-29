@@ -805,10 +805,11 @@ HostExit runHost(const HostRequest& request) noexcept {
     const execution::SteadyClock clock;
     // The host thread is not a CPU worker, so pacing by sleeping here blocks
     // no pool.
+    execution::Sleeper sleeper;
     while (host.iterate()) {
         const execution::MonotonicInstant kNow = clock.now();
         if (kNow < host.due()) {
-            std::this_thread::sleep_for(std::chrono::nanoseconds{(host.due() - kNow).nanoseconds});
+            sleeper.sleep(host.due() - kNow);
         }
     }
     return host.stop();
