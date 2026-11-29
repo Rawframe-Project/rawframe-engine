@@ -1,5 +1,6 @@
 #include "rawframe/audio/errors.h"
 #include "rawframe/audio_import/import.h"
+#include "rawframe/base/elementary.h"
 
 #include <algorithm>
 #include <cmath>
@@ -84,7 +85,7 @@ result::Result<audio::Clip> resample(const audio::Clip& clip, std::uint32_t rate
             }
             const double kArgument = 2.0 * kCutoff * kDistance;
             const double kSinc =
-                kArgument == 0 ? 1.0 : std::sin(std::numbers::pi * kArgument) / (std::numbers::pi * kArgument);
+                kArgument == 0 ? 1.0 : base::sin(std::numbers::pi * kArgument) / (std::numbers::pi * kArgument);
             const double kWindow = besselZero(kKaiserBeta * std::sqrt(1.0 - (kRatio * kRatio))) / kWindowScale;
             row[tap] = 2.0 * kCutoff * kSinc * kWindow;
             sum += row[tap];

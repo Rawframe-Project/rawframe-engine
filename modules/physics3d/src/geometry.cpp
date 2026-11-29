@@ -1,5 +1,7 @@
 #include "geometry.h"
 
+#include "rawframe/base/elementary.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -38,7 +40,8 @@ void addPrism(StaticGeometry& into, const m3Transform& frame, double radius, dou
     for (const double kY : {half, -half}) {
         for (std::int32_t side = 0; side < sides; ++side) {
             const double kAngle = 2 * std::numbers::pi * side / sides;
-            addPoint(into, frame, Turned{radius * std::cos(kAngle), kY, radius * std::sin(kAngle)});
+            const base::SineCosine kTurn = base::sinCos(kAngle);
+            addPoint(into, frame, Turned{radius * kTurn.cosine, kY, radius * kTurn.sine});
         }
     }
     for (std::int32_t side = 1; side + 1 < sides; ++side) {

@@ -80,6 +80,7 @@ rules() {
     python3 tools/reap_test.py -q || fail "reap.py's tests"
     python3 tools/gen_shaders.py --check || fail "the shader containers' stamps"
     python3 tools/gen_shaders_test.py -q || fail "gen_shaders.py's tests"
+    python3 tools/gen_math_constants.py --check || fail "the math constants"
     if [ -f "$org/scripts/docs_check.py" ]; then
         local exclude=()
         while read -r path; do

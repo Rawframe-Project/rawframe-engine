@@ -1,49 +1,13 @@
 #include "rotation.h"
 
+#include "rawframe/base/elementary.h"
+
 #include <cmath>
 #include <cstddef>
 
 namespace rawframe::animation {
 
 namespace {
-
-/// (-1)^n / (2n+1)!, the sine series' coefficients, made by the compiler.
-constexpr std::array<double, 12> kSineTerms = [] {
-    std::array<double, 12> made{};
-    double factorial = 1.0;
-    for (std::size_t n = 0; n < made.size(); ++n) {
-        if (n > 0) {
-            factorial *= static_cast<double>(2 * n) * static_cast<double>((2 * n) + 1);
-        }
-        made[n] = (n % 2 == 0 ? 1.0 : -1.0) / factorial;
-    }
-    return made;
-}();
-
-/// sin(x) for x in [0, pi/2], by its series to x^23: the next term is below
-/// 1e-20 there.
-double sine(double x) noexcept {
-    const double kSquare = x * x;
-    double sum = 0.0;
-    for (std::size_t n = kSineTerms.size(); n-- > 0;) {
-        sum = kSineTerms[n] + (kSquare * sum);
-    }
-    return x * sum;
-}
-
-/// atan(u) for u in [0, 1]: halved twice, to u <= tan(pi/16), then its
-/// series to u^25, whose next term is below 1e-18 there.
-double arcTangent(double u) noexcept {
-    for (int halving = 0; halving < 2; ++halving) {
-        u = u / (1.0 + std::sqrt(1.0 + (u * u)));
-    }
-    const double kSquare = u * u;
-    double sum = 0.0;
-    for (int n = 12; n >= 0; --n) {
-        sum = ((n % 2 == 0 ? 1.0 : -1.0) / ((2.0 * n) + 1.0)) + (kSquare * sum);
-    }
-    return 4.0 * u * sum;
-}
 
 double lengthOf(const std::array<double, 4>& value) noexcept {
     return std::sqrt((value[0] * value[0]) + (value[1] * value[1]) + (value[2] * value[2]) + (value[3] * value[3]));
@@ -97,13 +61,13 @@ std::array<double, 4> slerp(const std::array<double, 4>& from, const std::array<
     }
     // The angle between them from half-chords, |a-b|/|a+b| = tan(angle/2),
     // which stays exact where the arc cosine of a dot product does not.
-    const double kAngle = 2.0 * arcTangent(lengthOf(apart) / lengthOf(together));
+    const double kAngle = 2.0 * base::atan(lengthOf(apart) / lengthOf(together));
     double fromWeight = 1.0 - at;
     double toWeight = at;
     if (kAngle > 1e-6) {
-        const double kSine = sine(kAngle);
-        fromWeight = sine((1.0 - at) * kAngle) / kSine;
-        toWeight = sine(at * kAngle) / kSine;
+        const double kSine = base::sin(kAngle);
+        fromWeight = base::sin((1.0 - at) * kAngle) / kSine;
+        toWeight = base::sin(at * kAngle) / kSine;
     }
     std::array<double, 4> made{};
     for (std::size_t each = 0; each < 4; ++each) {

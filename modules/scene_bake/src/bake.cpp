@@ -1,5 +1,7 @@
 #include "rawframe/scene_bake/bake.h"
 
+#include "rawframe/base/elementary.h"
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -49,7 +51,8 @@ faceCameras(const std::array<double, 3>& eye, float aspect, float exposure) noex
         {{-kQuarter, 0}, {kQuarter, 0}, {0, kQuarter}, {0, -kQuarter}, {std::numbers::pi_v<float>, 0}, {0, 0}}};
     // Tall or wide, neither side sees less than a quarter turn and more.
     const float kAspect = aspect > 0 && std::isfinite(aspect) ? aspect : 1.0F;
-    const float kFovY = kAspect >= 1 ? kQuarterAndMore : 2 * std::atan(std::tan(kQuarterAndMore / 2) / kAspect);
+    const float kFovY =
+        kAspect >= 1 ? kQuarterAndMore : 2 * static_cast<float>(base::atan(base::tan(kQuarterAndMore / 2) / kAspect));
     std::array<render_scene::SceneCamera, 6> made{};
     for (std::size_t face = 0; face < 6; ++face) {
         made[face] = render_scene::SceneCamera{.eye = eye,

@@ -1,5 +1,6 @@
 #include "rawframe/texture_import/import.h"
 
+#include "rawframe/base/elementary.h"
 #include "rawframe/texture/errors.h"
 
 #include <algorithm>
@@ -42,7 +43,7 @@ const std::array<float, 256>& linearTable() {
         for (std::size_t index = 0; index < table.size(); ++index) {
             const double kValue = static_cast<double>(index) / 255.0;
             table[index] =
-                static_cast<float>(kValue <= 0.04045 ? kValue / 12.92 : std::pow((kValue + 0.055) / 1.055, 2.4));
+                static_cast<float>(kValue <= 0.04045 ? kValue / 12.92 : base::pow((kValue + 0.055) / 1.055, 2.4));
         }
         return table;
     }();
@@ -56,7 +57,7 @@ std::byte byteOf(double value) noexcept {
 /// A linear value as an sRGB byte.
 std::byte srgbByte(double linear) noexcept {
     const double kClamped = std::clamp(linear, 0.0, 1.0);
-    return byteOf(kClamped <= 0.0031308 ? kClamped * 12.92 : (1.055 * std::pow(kClamped, 1.0 / 2.4)) - 0.055);
+    return byteOf(kClamped <= 0.0031308 ? kClamped * 12.92 : (1.055 * base::pow(kClamped, 1.0 / 2.4)) - 0.055);
 }
 
 /// The image halved: each texel the alpha-weighted average of the up to

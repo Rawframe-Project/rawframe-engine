@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from check_repo import attribution_in, inline_python_in, run_blocks  # noqa: E402
+from check_repo import attribution_in, inline_python_in, libm_call_in, run_blocks  # noqa: E402
 
 # The squash message of #38, which explains the rule and so names every
 # attribution it refuses, quoted and wrapped.
@@ -163,6 +163,28 @@ class WorkflowBlocks(unittest.TestCase):
     def test_an_apostrophe_in_a_blocks_program_fails(self):
         script = run_blocks(WORKFLOW.replace('print(test["name"])', 'print("the test\'s name")'))[0][1]
         self.assertEqual(len(inline_python_in(script.replace("${{ matrix.on }}", "0"))), 1)
+
+
+class LibmCalls(unittest.TestCase):
+    def test_the_c_librarys_transcendentals_are_found(self):
+        self.assertEqual(libm_call_in("    const double kS = std::sin(at.yaw / 2);"), "sin")
+        self.assertEqual(libm_call_in("    return std::hypot(x, y, z);"), "hypot")
+        self.assertEqual(libm_call_in("    const float kA = atan2f(y, x);"), "atan2")
+        self.assertEqual(libm_call_in("    return exp (x) * 2;"), "exp")
+
+    def test_the_engines_own_and_other_names_pass(self):
+        self.assertIsNone(libm_call_in("    const double kS = base::sin(at.yaw / 2);"))
+        self.assertIsNone(libm_call_in("    emitter_.log(severity, kEvent, text);"))
+        self.assertIsNone(libm_call_in("    state->log(record);"))
+        self.assertIsNone(libm_call_in("    const double kRoot = std::sqrt(x);"))
+        self.assertIsNone(libm_call_in("    const double kCosine = cosine(x);"))
+
+    def test_a_comment_or_a_string_is_not_a_call(self):
+        self.assertIsNone(libm_call_in("    // sin(x) for x in [0, pi/2], by its series"))
+        self.assertIsNone(libm_call_in('    fail("a pow(x, y) of a negative x");'))
+
+    def test_presentation_says_so(self):
+        self.assertIsNone(libm_call_in("    const float kYaw = std::atan2(x, z); // presentation only"))
 
 
 if __name__ == "__main__":

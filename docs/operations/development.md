@@ -91,6 +91,7 @@ Some files are committed because CI cannot regenerate them. Never edit them by h
 | `modules/*/src/generated/*.mrsc` | The shader containers, compiled from each module's `shaders/*.slang` for every driver family (SPIR-V, WGSL, MSL, DXIL) | `tools/gen_shaders.py`, with the shader toolchain above |
 | `modules/render_scene_gpu/tests/generated/*.mrsc` | The test materials' containers, from `tests/materials/*.slang` | `tools/gen_shaders.py` |
 | `modules/localization/src/generated/` | The CLDR tables | `tools/generate_cldr.py` |
+| `modules/base/src/generated/math_constants.h` | The constants of the engine's own exponential, logarithm and trigonometry, each computed to 80 digits and rounded once | `tools/gen_math_constants.py` |
 | `modules/material/library/` | The material functions every graph may call | `tools/make_functions.py modules/material/library` |
 | `modules/studio/icons/icons.rgba`, `modules/studio/src/icons.h` | Studio's icons, drawn by a headless Chrome | `tools/make_studio_icons.py` |
 | `modules/build/tests/golden/` | The packing format's golden vectors | the build tests with `RAWFRAME_WRITE_GOLDEN=1` |

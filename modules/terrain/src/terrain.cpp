@@ -84,6 +84,13 @@ std::string metersOf(std::int32_t millimeters) {
     return text == "-0" ? "0" : text;
 }
 
+/// How far apart two points are that lie `x` and `z` apart: the square root
+/// IEEE 754 rounds exactly, not a C library's hypot, whose last bit differs
+/// between platforms and would reach the heights.
+double across(double x, double z) {
+    return std::sqrt((x * x) + (z * z));
+}
+
 /// How much of a brush's effect reaches `distance` from its middle: one
 /// there, falling smoothly to nought at its edge.
 double falloff(double distance, double radius) {
@@ -312,7 +319,7 @@ std::size_t raise(Terrain& terrain, const Brush& brush, double meters, const Ter
     for (std::uint32_t row = 0; row < terrain.rows; ++row) {
         for (std::uint32_t column = 0; column < terrain.columns; ++column) {
             const double kReach =
-                falloff(std::hypot((column * terrain.cell) - brush.x, (row * terrain.cell) - brush.z), brush.radius);
+                falloff(across((column * terrain.cell) - brush.x, (row * terrain.cell) - brush.z), brush.radius);
             std::int32_t& height = terrain.heights[(row * terrain.columns) + column];
             const auto kAfter = static_cast<std::int32_t>(std::clamp<double>(
                 height + std::round(meters * 1000 * kReach), -limits.mostMillimeters, limits.mostMillimeters));
@@ -334,7 +341,7 @@ std::size_t smooth(Terrain& terrain, const Brush& brush, double strength) {
     for (std::uint32_t row = 0; row < terrain.rows; ++row) {
         for (std::uint32_t column = 0; column < terrain.columns; ++column) {
             const double kReach =
-                falloff(std::hypot((column * terrain.cell) - brush.x, (row * terrain.cell) - brush.z), brush.radius);
+                falloff(across((column * terrain.cell) - brush.x, (row * terrain.cell) - brush.z), brush.radius);
             if (kReach == 0) {
                 continue;
             }
@@ -365,7 +372,7 @@ std::size_t paint(Terrain& terrain, const Brush& brush, std::uint8_t layer) {
     std::size_t changed = 0;
     for (std::uint32_t row = 0; row + 1 < terrain.rows; ++row) {
         for (std::uint32_t column = 0; column + 1 < terrain.columns; ++column) {
-            if (std::hypot(((column + 0.5) * terrain.cell) - brush.x, ((row + 0.5) * terrain.cell) - brush.z) >
+            if (across(((column + 0.5) * terrain.cell) - brush.x, ((row + 0.5) * terrain.cell) - brush.z) >
                 brush.radius) {
                 continue;
             }
