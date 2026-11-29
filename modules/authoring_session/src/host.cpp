@@ -16,7 +16,6 @@
 #include <optional>
 #include <span>
 #include <system_error>
-#include <thread>
 #include <utility>
 
 namespace rawframe::authoring_session {
@@ -766,9 +765,12 @@ result::Status hostSession(Session& session, const HostSettings& settings, const
         return invalid("the fingerprint file could not be written", 0);
     }
     const execution::SteadyClock kClock;
+    // A plain sleep of 2 ms takes 15.6 on Windows, which would answer each
+    // collaborator's record that much later.
+    execution::Sleeper sleeper;
     while (!stopping()) {
         host->serve(kClock.now());
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        sleeper.sleep(execution::MonotonicDuration::fromMilliseconds(2));
     }
     return {};
 }

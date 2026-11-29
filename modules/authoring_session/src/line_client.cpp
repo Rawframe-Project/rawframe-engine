@@ -11,7 +11,6 @@
 #include <iterator>
 #include <span>
 #include <system_error>
-#include <thread>
 #include <utility>
 
 namespace rawframe::authoring_session {
@@ -71,7 +70,7 @@ bool LineClient::connected(std::string_view endpoint) {
             stream_ = *stream;
             return true;
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        sleeper_.sleep(execution::MonotonicDuration::fromMilliseconds(1));
     }
     return false;
 }
@@ -120,7 +119,7 @@ std::optional<std::string> LineClient::ask(std::string_view record, std::chrono:
                            kSent.error().code() == network::code(network::NetworkError::Exhausted));
         while (!kOwn && !closed_ && std::chrono::steady_clock::now() < kUntil) {
             pump();
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            sleeper_.sleep(execution::MonotonicDuration::fromMilliseconds(1));
         }
         silent_ = quiet_;
         return std::nullopt;
@@ -141,7 +140,7 @@ std::optional<std::string> LineClient::ask(std::string_view record, std::chrono:
             silent_ = quiet_;
             return std::nullopt;
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        sleeper_.sleep(execution::MonotonicDuration::fromMilliseconds(1));
     }
     silent_ = !closed_ || quiet_;
     return std::nullopt;
@@ -167,7 +166,7 @@ bool LineClient::tell(std::string_view record, std::chrono::milliseconds within)
             silent_ = false;
             return true;
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        sleeper_.sleep(execution::MonotonicDuration::fromMilliseconds(1));
     }
     silent_ = true;
     return false;
@@ -207,7 +206,7 @@ std::vector<std::string> LineClient::heard(std::int64_t withinMilliseconds) {
         if (!unasked_.empty() || closed_ || std::chrono::steady_clock::now() >= kUntil) {
             break;
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        sleeper_.sleep(execution::MonotonicDuration::fromMilliseconds(1));
     }
     std::vector<std::string> said{std::make_move_iterator(unasked_.begin()), std::make_move_iterator(unasked_.end())};
     unasked_.clear();
