@@ -123,6 +123,9 @@ public:
     world::TickRate rate() const noexcept override {
         return settings_.rate;
     }
+    double overstep() const noexcept override {
+        return running_ && !paused_ ? overstep_ : 0;
+    }
     std::uint64_t generation() const noexcept override {
         return generation_;
     }
@@ -275,6 +278,7 @@ public:
                 pacer_->ran(1);
             }
         }
+        overstep_ = pacer_->overstep(frame.now);
         // Its debt at most once a second, however often it falls behind and
         // catches up; caught up, nought once.
         if ((kDue.debt != 0 || debtShown_ != 0) &&
@@ -400,6 +404,8 @@ private:
     bool paused_ = false;
     std::uint32_t steps_ = 0;
     std::optional<execution::MonotonicInstant> lastFrame_;
+    /// How far into the next tick the last iteration was.
+    double overstep_ = 0;
     std::optional<world::TickIndex> hold_;
     composition::ParticipantContext* context_ = nullptr;
     diagnostics::Emitter emitter_;

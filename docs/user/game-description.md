@@ -61,7 +61,7 @@ The phase is one of the World's (`simulation` for most gameplay). Columns follow
 | `input <component> [perceived]` | The player component a player's input is written into; `perceived` also records the moment the player saw, for lag-compensated queries. |
 | `predict <component>...` | The player's components a client predicts from its own input. |
 | `nearby <component>...` | Other entities' components a predicting client puts beside its player. |
-| `interpolate <component>...` | Components shown between received states on every entity but the player's. |
+| `interpolate <component>...` | Components shown between received states on every entity but the player's, and the player's drawn between its last two ticks. |
 | `own <component>...` | Replicated components sent only to the connection whose player holds them. |
 | `interest <component> <x> [<y> [<z>]] within <meters>` | Sends each connection only what lies within the radius of its player. |
 | `mapped <count>` | Entities one connection may hold at once, past the default 4,096. |

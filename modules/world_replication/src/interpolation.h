@@ -15,6 +15,14 @@
 
 namespace rawframe::world_replication {
 
+/// `earlier` with its floating-point fields `fraction` of the way to
+/// `later`'s, into `into`; both are values of `codec`'s component.
+void blendFields(const ComponentCodec& codec,
+                 std::span<const std::byte> earlier,
+                 std::span<const std::byte> later,
+                 double fraction,
+                 std::vector<std::byte>& into);
+
 /// A client's interpolation bookkeeping: the server tick estimate, and the
 /// states received for each remote entity's interpolated components.
 class Interpolation {
@@ -59,7 +67,6 @@ private:
     };
 
     [[nodiscard]] double nowTicks() const noexcept;
-    void blend(const ComponentCodec& codec, const State& earlier, const State& later, double fraction);
 
     InterpolationSettings settings_;
     std::vector<ComponentCodec> table_;
@@ -71,6 +78,64 @@ private:
     std::map<std::pair<std::uint32_t, std::size_t>, std::deque<State>> states_;
     std::vector<std::byte> shown_;
     InterpolationStatistics statistics_;
+};
+
+/// A client's tick blending: each blended value's last two, by entity ID
+/// and replication table index, and when the newer arrived.
+class TickBlend {
+public:
+    /// `blended` is by replication table index.
+    TickBlend(const TickBlendSettings& settings, std::span<const ComponentCodec> table, std::vector<bool> blended);
+
+    [[nodiscard]] bool blends(std::size_t component) const noexcept {
+        return blended_[component];
+    }
+
+    /// Admitted at this tick rate.
+    void admitted(std::uint64_t ticks, std::uint64_t seconds) noexcept;
+    /// One entity's component's value at `tick`, in memory layout, arrived
+    /// just now; with `jump`, shown at once. One older than the newest held
+    /// is passed over.
+    void sample(std::uint32_t net,
+                std::size_t component,
+                std::uint64_t tick,
+                std::span<const std::byte> value,
+                bool jump = false);
+    /// The newest value held of one entity's component; empty if none.
+    [[nodiscard]] std::span<const std::byte> newest(std::uint32_t net, std::size_t component) const noexcept;
+    void retire(std::uint32_t net);
+    void reset() noexcept;
+
+    /// Writes into `world` what each blended value is now. `mirrored` maps
+    /// IDs to entities and `table` indices to component IDs.
+    void show(world::World& world,
+              const std::map<std::uint32_t, world::EntityHandle>& mirrored,
+              std::span<const schema::ComponentRuntimeId> table);
+
+    void count(InterpolationStatistics& statistics) const noexcept {
+        statistics.tickBlended = shownBlended_;
+        statistics.tickJumps = jumps_;
+    }
+
+private:
+    struct Held {
+        std::vector<std::byte> earlier;
+        std::vector<std::byte> later;
+        std::uint64_t earlierTick = 0;
+        std::uint64_t laterTick = 0;
+        /// When the later arrived, and whether the two still blend.
+        std::int64_t at = 0;
+        bool blending = false;
+    };
+
+    TickBlendSettings settings_;
+    std::vector<ComponentCodec> table_;
+    std::vector<bool> blended_;
+    double nanosecondsPerTick_ = 0;
+    std::map<std::pair<std::uint32_t, std::size_t>, Held> held_;
+    std::vector<std::byte> shown_;
+    std::uint64_t shownBlended_ = 0;
+    std::uint64_t jumps_ = 0;
 };
 
 } // namespace rawframe::world_replication

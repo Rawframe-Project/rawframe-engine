@@ -45,6 +45,10 @@ public:
 
     /// What is owed at `now`. Call `ran` with the ticks actually run.
     [[nodiscard]] Due due(execution::MonotonicInstant now) const noexcept;
+    /// How far `now` is into the tick after those run, from nought below
+    /// one, and one while a tick is owed and not run: for presentation to
+    /// draw between the last two ticks. It reaches no simulation.
+    [[nodiscard]] double overstep(execution::MonotonicInstant now) const noexcept;
     void ran(std::uint32_t ticks) noexcept {
         executed_ += ticks;
     }

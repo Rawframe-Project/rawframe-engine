@@ -53,6 +53,7 @@ using diagnostics::EventIdentity;
 
 constexpr EventIdentity kRollbackAlarm{"replication", "rollback_rate_alarm"};
 constexpr EventIdentity kBotsSummary{"replication", "bots_summary"};
+constexpr EventIdentity kBotsShownSummary{"replication", "bots_shown_summary"};
 constexpr EventIdentity kBotsAdmitted{"replication", "bots_admitted"};
 constexpr EventIdentity kChecksumCapture{"replication", "checksum_capture"};
 constexpr EventIdentity kConnectionLost{"replication", "connection_lost"};
@@ -274,9 +275,15 @@ public:
             return missing("bots.interpolate is true or false");
         }
         std::optional<InterpolationSettings> interpolation;
+        std::optional<TickBlendSettings> tickBlend;
         if (!plan_->interpolatedComponents().empty() && kInterpolate != "false") {
             interpolation = InterpolationSettings{
                 .interpolated = {plan_->interpolatedComponents().begin(), plan_->interpolatedComponents().end()},
+                .clock = &context.clock()};
+            // What interpolation leaves stepping at the tick rate, the
+            // player's own pose, is drawn between ticks the same way.
+            tickBlend = TickBlendSettings{
+                .blended = {plan_->interpolatedComponents().begin(), plan_->interpolatedComponents().end()},
                 .clock = &context.clock()};
         }
         InputSourcePlan* sources = nullptr;
@@ -348,6 +355,7 @@ public:
                         .maximumMapped = plan_->maximumMapped(),
                         .prediction = prediction,
                         .interpolation = interpolation,
+                        .tickBlend = tickBlend,
                         .messages = bot.messages.get(),
                         .messageDeliveries = {plan_->messageDeliveries().begin(), plan_->messageDeliveries().end()},
                         .commandDeliveries = {plan_->commandDeliveries().begin(), plan_->commandDeliveries().end()}}));
@@ -555,8 +563,11 @@ public:
         }
         for (Bot& bot : bots_) {
             handed += bot.source != nullptr ? 1 : 0;
-            interpolated.blended += bot.client->interpolationStatistics().blended;
-            interpolated.newest += bot.client->interpolationStatistics().newest;
+            const InterpolationStatistics kShown = bot.client->interpolationStatistics();
+            interpolated.blended += kShown.blended;
+            interpolated.newest += kShown.newest;
+            interpolated.tickBlended += kShown.tickBlended;
+            interpolated.tickJumps += kShown.tickJumps;
             admitted += bot.client->admitted() ? 1 : 0;
             // A bot asking again counts by the refusal it last heard.
             const std::optional<network::RejectReason> kRefusal = bot.client->admitted() ? std::nullopt
@@ -617,14 +628,21 @@ public:
                       diagnostics::field("messagesReceived", messagesReceived),
                       diagnostics::field("commandsSent", commandsSent),
                       diagnostics::field("terminated", terminated),
-                      diagnostics::field("blended", interpolated.blended),
-                      diagnostics::field("shownNewest", interpolated.newest),
                       diagnostics::field("retried", retried_),
                       // Input windows sent, one a frame however many ticks it
                       // samples, and samples left unlabelled to bring an early
                       // client back.
                       diagnostics::field("inputWindowsSent", windowsSent),
                       diagnostics::field("samplesHeldBack", heldBack)});
+        // What the clients showed between what they heard, a record of its
+        // own: a record holds only so many fields.
+        emitter_.log(diagnostics::Severity::Info,
+                     kBotsShownSummary,
+                     "what the bots' clients showed between states and ticks",
+                     {diagnostics::field("blended", interpolated.blended),
+                      diagnostics::field("shownNewest", interpolated.newest),
+                      diagnostics::field("tickBlended", interpolated.tickBlended),
+                      diagnostics::field("tickJumps", interpolated.tickJumps)});
     }
 
 private:

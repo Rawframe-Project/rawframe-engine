@@ -166,6 +166,9 @@ struct Options {
     /// Districts streamed as units, outliving the scenario.
     const world_replication::StreamedUnits* units = nullptr;
     bool interpolating = false;
+    /// Positions shown between their last two ticks where interpolation
+    /// does not show them.
+    bool blending = false;
     /// How much time one step is.
     MonotonicDuration stepLength = MonotonicDuration::fromMilliseconds(16);
     /// The game's commands' sizes; the command lane is declared with any.
@@ -264,6 +267,9 @@ struct Scenario {
                                   ? std::optional{world_replication::InterpolationSettings{
                                         .interpolated = {Position::kComponentTypeId}, .clock = &clock}}
                                   : std::nullopt,
+             .tickBlend = options.blending ? std::optional{world_replication::TickBlendSettings{
+                                                 .blended = {Position::kComponentTypeId}, .clock = &clock}}
+                                           : std::nullopt,
              .messages = options.messages,
              .messageDeliveries = options.messageDeliveries,
              .commandDeliveries = options.commandDeliveries});

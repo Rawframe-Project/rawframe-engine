@@ -35,7 +35,7 @@ Effects that should be felt at once, such as a jump's sound, are `effect <name> 
 
 ## Others, smoothly
 
-`interpolate` components of other entities are shown between received states, slightly in the past, rather than jumping as each arrives. Physics games usually interpolate their body poses.
+`interpolate` components of other entities are shown between received states, slightly in the past, rather than jumping as each arrives. The player's own are drawn a tick late between its last two ticks, so it moves smoothly when frames come faster than ticks; a correction or a respawn shows at once. Physics games usually interpolate their body poses.
 
 ## Shooting what you saw
 
