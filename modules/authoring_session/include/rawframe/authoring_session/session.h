@@ -10,12 +10,28 @@
 // speaks.
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
+namespace rawframe::authoring {
+struct PreviewTarget;
+} // namespace rawframe::authoring
+
 namespace rawframe::authoring_session {
+
+class ToolingLink;
+
+/// How a session reaches a `preview` record's target: its client's link,
+/// or with `server` its server's (`serverEndpoint`), welcomed; or none,
+/// `said` saying why. One that gives none and says nothing leaves the
+/// target to be reached over QUIC at its loopback endpoint, as a session
+/// given no opener reaches every target. A host that runs the previewed
+/// game in its own process reaches it so (`ToolingLink::direct`).
+using ToolingOpener =
+    std::function<std::unique_ptr<ToolingLink>(const authoring::PreviewTarget& target, bool server, std::string& said)>;
 
 /// What answers a session's records, a line each: a session held in this
 /// process, or a shared session's host joined (link.h), which a
@@ -41,11 +57,12 @@ public:
     /// The game described at `game`, its scenes under `root`; read at
     /// `hello`. `cook` is the cook tool `authoring.cook` runs; none
     /// refuses it. `thumbnail` is the tool that draws a mesh's thumbnail;
-    /// none refuses a mesh's.
+    /// none refuses a mesh's. `opener` reaches a preview's endpoints.
     Session(std::filesystem::path game,
             std::filesystem::path root,
             std::filesystem::path cook = {},
-            std::filesystem::path thumbnail = {});
+            std::filesystem::path thumbnail = {},
+            ToolingOpener opener = {});
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;
     /// Gives a preview's player its camera back.

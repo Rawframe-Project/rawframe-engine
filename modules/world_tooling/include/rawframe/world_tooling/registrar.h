@@ -10,7 +10,10 @@ namespace rawframe::world_tooling {
 /// serves the tooling protocol (server.h) on a provider of its own
 /// from the composition's transport. A composition selects it with its
 /// endpoint; without one it does nothing. A dedicated server's reads its
-/// World; a client's moves its preview camera.
+/// World; a client's moves its preview camera. A host running the Runtime
+/// in its own process that lends `rawframe.tooling.direct` (direct.h) is
+/// answered through it, with or without an endpoint; the token file and
+/// the clients then go with the endpoint alone.
 ///
 ///   tooling.endpoint         where to listen; without it, nothing
 ///   tooling.token_file       the secret a client's hello names, at least

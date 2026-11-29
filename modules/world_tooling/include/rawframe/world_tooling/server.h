@@ -63,6 +63,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 
 namespace rawframe::world_replication {
 class ReplicationTraffic;
@@ -122,6 +123,9 @@ public:
     /// (`Configuration`) a token under 32 bytes.
     [[nodiscard]] static result::Result<std::unique_ptr<ToolingServer>> create(network::Provider& provider,
                                                                                ToolingSettings settings);
+    /// A server with no provider, answering only clients in its own
+    /// process (`answerDirect`); it needs no token.
+    [[nodiscard]] static result::Result<std::unique_ptr<ToolingServer>> direct(ToolingSettings settings);
 
     ToolingServer(const ToolingServer&) = delete;
     ToolingServer& operator=(const ToolingServer&) = delete;
@@ -136,6 +140,16 @@ public:
     /// Whether to carry on: a client said so, or no admitted client is left
     /// to.
     [[nodiscard]] bool serveStopped(execution::MonotonicInstant now);
+    /// One record, a line without its line feed, of a client in the
+    /// Runtime's own process (direct.h), answered at once from `world` as
+    /// it is between ticks, as a connection's would be: its reply lines,
+    /// each with its line feed. Such a client is admitted with no token: a
+    /// hello names the version alone, and is welcomed with the endpoint's
+    /// grants. It never debugs, since a stop would hold the thread it asks
+    /// from. `ended` is set where a connection would close: an `end`, or a
+    /// record refused out of form or past the limit.
+    [[nodiscard]] std::string
+    answerDirect(std::string_view record, const world::World* world, world::TickIndex tick, bool& ended);
 
     struct Statistics {
         std::uint64_t accepted = 0;

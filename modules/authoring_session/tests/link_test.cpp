@@ -1,14 +1,21 @@
 // A tooling link against an endpoint that misbehaves, over QUIC on this
 // machine's loopback interface: a line past the most the tooling protocol
 // sends at once ends the link, and what the endpoint says unasked is kept
-// to its last kMostUnheardBytes.
+// to its last kMostUnheardBytes. A link over QUIC and one in this process
+// are answered alike, and a session reaches its preview through the
+// opener it is given.
 
+#include "rawframe/authoring/operations.h"
+#include "rawframe/authoring/session.h"
 #include "rawframe/authoring_session/link.h"
+#include "rawframe/authoring_session/session.h"
 #include "rawframe/document/json.h"
 #include "rawframe/network/provider.h"
 #include "rawframe/network_quic/certificate.h"
 #include "rawframe/network_quic/quic.h"
+#include "rawframe/test/scratch.h"
 #include "rawframe/test/test.h"
+#include "rawframe/world_tooling/direct.h"
 #include "rawframe/world_tooling/server.h"
 
 #include <algorithm>
@@ -17,6 +24,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <memory>
@@ -264,4 +272,169 @@ RAWFRAME_TEST(WhatAnEndpointSaysUnaskedIsKeptToItsLastBytes) {
     RAWFRAME_EXPECT(kAskAll());
     const std::vector<std::string> kNext = kLink->heard();
     RAWFRAME_EXPECT(kNext.size() == 64 && kNext.front() + "\n" == saidLine(76, kLine));
+}
+
+namespace {
+
+/// The token the served endpoint takes.
+const std::string kServedToken(40, 's');
+
+/// A tooling server answering over QUIC on its own thread, as a Runtime's
+/// endpoint does in its frames.
+class Served {
+public:
+    explicit Served(world_tooling::ToolingSettings settings) {
+        const auto kIdentity = network_quic::makeSelfSignedCertificate("rawframe-test", 1);
+        auto network = network_quic::QuicNetwork::create(network_quic::QuicSettings{.certificate = *kIdentity});
+        network_ = std::move(*network);
+        provider_ = std::move(*network_->provider(world_tooling::toolingProfile(1)));
+        port_ = freePort();
+        RAWFRAME_EXPECT(provider_->listen({"127.0.0.1:" + std::to_string(port_)}).has_value());
+        std::ofstream{"link_test_served.pin"}
+            << network_quic::formatFingerprint(*network_quic::fingerprintOf(*kIdentity)) << "\n";
+        std::ofstream{"link_test_served.token"} << kServedToken << "\n";
+        settings.token = kServedToken;
+        server_ = std::move(*world_tooling::ToolingServer::create(*provider_, std::move(settings)));
+        thread_ = std::thread{[this] {
+            const execution::SteadyClock kClock;
+            while (!stop_.load()) {
+                server_->serve(nullptr, {}, kClock.now());
+                std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            }
+        }};
+    }
+    Served(const Served&) = delete;
+    Served& operator=(const Served&) = delete;
+    ~Served() {
+        stop_.store(true);
+        thread_.join();
+    }
+
+    [[nodiscard]] std::unique_ptr<ToolingLink> link(std::string& said) const {
+        return ToolingLink::open(
+            "127.0.0.1:" + std::to_string(port_), "link_test_served.pin", "link_test_served.token", said);
+    }
+
+private:
+    std::unique_ptr<network_quic::QuicNetwork> network_;
+    std::unique_ptr<network::Provider> provider_;
+    std::unique_ptr<world_tooling::ToolingServer> server_;
+    std::uint16_t port_ = 0;
+    std::atomic<bool> stop_{false};
+    std::thread thread_;
+};
+
+/// A Runtime this process runs, its endpoint reached through `tooling`, as
+/// its host lends it: its tooling participant's part, while it runs.
+class InProcess final : public world_tooling::DirectEndpoint {
+public:
+    InProcess(world_tooling::DirectTooling& tooling, world_tooling::ToolingSettings settings)
+        : tooling_(tooling), server_(std::move(*world_tooling::ToolingServer::direct(std::move(settings)))) {
+        tooling_.reach(this);
+    }
+    InProcess(const InProcess&) = delete;
+    InProcess& operator=(const InProcess&) = delete;
+    ~InProcess() override {
+        tooling_.reach(nullptr);
+    }
+
+    std::string answer(std::string_view record, bool& ended) override {
+        return server_->answerDirect(record, nullptr, {}, ended);
+    }
+
+private:
+    world_tooling::DirectTooling& tooling_;
+    std::unique_ptr<world_tooling::ToolingServer> server_;
+};
+
+/// What a link is answered to the same records: asked, sent and heard,
+/// and the end.
+std::vector<std::string> answersOf(ToolingLink& link) {
+    std::vector<std::string> said;
+    for (const std::string_view kRecord : {R"({"kind":"tooling.status","id":1})",
+                                           R"({"kind":"tooling.read_entity","id":2,"entity":"1:1"})",
+                                           R"({"kind":"tooling.pick","id":3,"origin":[0,0,0],"toward":[0,0,1]})",
+                                           R"({"kind":"debug.status","id":4})",
+                                           R"({"kind":"tooling.nothing","id":5})"}) {
+        said.push_back(link.ask(kRecord).value_or("none"));
+    }
+    // Sent, its reply heard by the time the next asked is answered.
+    RAWFRAME_EXPECT(link.send(R"({"kind":"tooling.clicked","id":"clicked"})"));
+    said.push_back(link.ask(R"({"kind":"tooling.status","id":6})").value_or("none"));
+    for (std::string& each : link.heard()) {
+        said.push_back(std::move(each));
+    }
+    said.push_back(link.ask(R"({"kind":"tooling.end","id":7})").value_or("none"));
+    return said;
+}
+
+} // namespace
+
+RAWFRAME_TEST(ALinkInTheProcessIsAnsweredAsOneOverQuic) {
+    const world_tooling::ToolingSettings kSettings{.grants = {.inspect = true, .view = true}};
+    const Served kServed{kSettings};
+    std::string welcomed;
+    const auto kQuic = kServed.link(welcomed);
+    RAWFRAME_EXPECT(kQuic != nullptr);
+    // What the host lends outlives the Runtime and the links.
+    world_tooling::DirectTooling lent;
+    std::optional<InProcess> game{std::in_place, lent, kSettings};
+    std::string welcomedHere;
+    const auto kHere = ToolingLink::direct(lent, welcomedHere);
+    RAWFRAME_EXPECT(kHere != nullptr);
+    if (kQuic == nullptr || kHere == nullptr) {
+        return;
+    }
+    RAWFRAME_EXPECT(welcomed == welcomedHere && welcomed.find(R"("grants":["inspect","view"])") != std::string::npos);
+    const std::vector<std::string> kOverQuic = answersOf(*kQuic);
+    const std::vector<std::string> kInProcess = answersOf(*kHere);
+    RAWFRAME_EXPECT(kOverQuic.size() == 8 && kOverQuic == kInProcess);
+    RAWFRAME_EXPECT(kOverQuic.size() == 8 && kOverQuic[6].find(R"("id":"clicked")") != std::string::npos);
+    RAWFRAME_EXPECT(kHere->closed() && !kHere->silent() && !kHere->overran());
+
+    // A link to a Runtime that stopped is closed, silent; one to a Runtime
+    // not running is not made.
+    std::string said;
+    const auto kSecond = ToolingLink::direct(lent, said);
+    RAWFRAME_EXPECT(kSecond != nullptr && !kSecond->closed());
+    game.reset();
+    RAWFRAME_EXPECT(kSecond != nullptr && !kSecond->ask(R"({"kind":"tooling.status","id":1})").has_value() &&
+                    kSecond->closed() && kSecond->silent());
+    world_tooling::DirectTooling stopped;
+    RAWFRAME_EXPECT(ToolingLink::direct(stopped, said) == nullptr && said == "the game is not running");
+}
+
+RAWFRAME_TEST(ASessionReachesItsPreviewThroughItsOpener) {
+    const std::filesystem::path kGame = test::scratchDirectory("opened");
+    std::filesystem::create_directories(kGame);
+    std::ofstream{kGame / "g.game"} << "program p.kest\n";
+    std::ofstream{kGame / "p.kest"} << "module p\n";
+    world_tooling::DirectTooling lent;
+    const InProcess kRunning{lent, {.grants = {.inspect = true, .view = true}}};
+    std::vector<bool> asked;
+    bool declined = false;
+    Session session{
+        kGame / "g.game", kGame, {}, {}, [&](const authoring::PreviewTarget& target, bool server, std::string& said) {
+            asked.push_back(server);
+            RAWFRAME_EXPECT(target.endpoint == "edited");
+            return declined ? nullptr : ToolingLink::direct(lent, said);
+        }};
+    bool ended = false;
+    RAWFRAME_EXPECT(session
+                        .answer(R"({"kind":"authoring.hello","id":1,"surfaceGeneration":)" +
+                                    std::to_string(authoring::kSurfaceGeneration) + "}",
+                                ended)
+                        .find(R"("answer")") != std::string::npos);
+    // Its endpoint is no address: only the opener reaches it, the game's
+    // client and its server alike.
+    const std::string kPreview =
+        R"({"kind":"authoring.preview","id":2,"scene":"g.game","preview":{"endpoint":"edited","pinFile":"-",)"
+        R"("tokenFile":"-","server":{"endpoint":"edited","pinFile":"-"}}})";
+    RAWFRAME_EXPECT(session.answer(kPreview, ended).find(R"("previewing":true)") != std::string::npos);
+    RAWFRAME_EXPECT((asked == std::vector{false, true}));
+    // An opener that gives none and says nothing leaves the target to QUIC,
+    // which reaches a loopback address alone.
+    declined = true;
+    RAWFRAME_EXPECT(session.answer(kPreview, ended).find(R"("code":"capability_denied")") != std::string::npos);
+    RAWFRAME_EXPECT((asked == std::vector{false, true, false}));
 }

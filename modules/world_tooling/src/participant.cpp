@@ -5,6 +5,7 @@
 #include "rawframe/world_runtime/component_fields.h"
 #include "rawframe/world_runtime/debugging.h"
 #include "rawframe/world_runtime/simulation.h"
+#include "rawframe/world_tooling/direct.h"
 #include "rawframe/world_tooling/errors.h"
 #include "rawframe/world_tooling/registrar.h"
 #include "rawframe/world_tooling/server.h"
@@ -25,8 +26,10 @@ constexpr EventIdentity kListening{"tooling", "listening"};
 constexpr EventIdentity kSummary{"tooling", "summary"};
 
 // A client has no simulation of its own, and a preview's endpoint reads no
-// World.
+// World. A Runtime run in its host's own process is lent where its host
+// reaches it.
 constexpr std::string_view kMaybe[] = {world_runtime::kSimulation.name,
+                                       kDirectTooling.name,
                                        network::kTransport.name,
                                        world_runtime::kComponentFields.name,
                                        kPreviewer.name,
@@ -63,25 +66,30 @@ result::Result<std::string> tokenFrom(const std::string& path) {
     return text;
 }
 
-class EndpointParticipant final : public composition::Participant {
+class EndpointParticipant final : public composition::Participant, public DirectEndpoint {
 public:
-    result::Status load(composition::ParticipantContext& context, std::string endpoint) {
+    /// Serves at `endpoint` where one is named, and through `direct` where
+    /// the host lends it; at least one is.
+    result::Status load(composition::ParticipantContext& context, std::string endpoint, DirectTooling* direct) {
         endpoint_ = std::move(endpoint);
+        direct_ = direct;
         if (context.has(world_runtime::kSimulation.name)) {
             RAWFRAME_TRY_ASSIGN(simulation_, context.capability(world_runtime::kSimulation));
         }
         if (context.has(kPreviewer.name)) {
             RAWFRAME_TRY_ASSIGN(settings_.previewer, context.capability(kPreviewer));
         }
-        if (!context.has(network::kTransport.name)) {
-            return misconfigured("a tooling endpoint needs a transport");
-        }
-        const auto kTokenFile = context.configuration().path("tooling.token_file");
-        if (!kTokenFile.has_value()) {
-            return misconfigured("a tooling endpoint needs tooling.token_file");
-        }
         ToolingSettings settings = std::move(settings_);
-        RAWFRAME_TRY_ASSIGN(settings.token, tokenFrom(std::string{*kTokenFile}));
+        if (!endpoint_.empty()) {
+            if (!context.has(network::kTransport.name)) {
+                return misconfigured("a tooling endpoint needs a transport");
+            }
+            const auto kTokenFile = context.configuration().path("tooling.token_file");
+            if (!kTokenFile.has_value()) {
+                return misconfigured("a tooling endpoint needs tooling.token_file");
+            }
+            RAWFRAME_TRY_ASSIGN(settings.token, tokenFrom(std::string{*kTokenFile}));
+        }
         // Grants are words apart by spaces: inspect, and view.
         const std::string kGrants{context.configuration().text("tooling.grants").value_or("inspect")};
         std::size_t at = 0;
@@ -120,6 +128,10 @@ public:
                 RAWFRAME_TRY_ASSIGN(stopRequest_, context.capability(composition::kStopRequest));
             }
         }
+        if (endpoint_.empty()) {
+            RAWFRAME_TRY_ASSIGN(server_, ToolingServer::direct(std::move(settings)));
+            return {};
+        }
         RAWFRAME_TRY_ASSIGN(const std::uint64_t kClients,
                             context.configuration().unsignedInteger("tooling.maximum_clients", 4));
         if (kClients == 0 || kClients > 16) {
@@ -131,9 +143,22 @@ public:
         return {};
     }
 
+    std::string answer(std::string_view record, bool& ended) override {
+        return server_->answerDirect(record,
+                                     simulation_ != nullptr ? simulation_->world() : nullptr,
+                                     simulation_ != nullptr ? simulation_->tick() : world::TickIndex{},
+                                     ended);
+    }
+
     result::Status start(composition::ParticipantContext& context) noexcept override {
         emitter_ = context.emitter();
         if (server_ == nullptr) {
+            return {};
+        }
+        if (direct_ != nullptr) {
+            direct_->reach(this);
+        }
+        if (provider_ == nullptr) {
             return {};
         }
         RAWFRAME_TRY(provider_->listen(network::Endpoint{endpoint_}));
@@ -164,6 +189,9 @@ public:
         if (server_ == nullptr) {
             return;
         }
+        if (direct_ != nullptr) {
+            direct_->reach(nullptr);
+        }
         const ToolingServer::Statistics kStatistics = server_->statistics();
         emitter_.log(diagnostics::Severity::Info,
                      kSummary,
@@ -181,6 +209,7 @@ public:
 
 private:
     std::string endpoint_;
+    DirectTooling* direct_ = nullptr;
     world_runtime::Simulation* simulation_ = nullptr;
     ToolingSettings settings_;
     std::unique_ptr<network::Provider> provider_;
@@ -194,8 +223,12 @@ private:
 result::Result<composition::ParticipantOwner> makeEndpoint(composition::ParticipantContext& context) noexcept {
     auto participant = std::make_unique<EndpointParticipant>();
     const auto kEndpoint = context.configuration().text("tooling.endpoint");
-    if (kEndpoint.has_value()) {
-        RAWFRAME_TRY(participant->load(context, std::string{*kEndpoint}));
+    DirectTooling* direct = nullptr;
+    if (context.has(kDirectTooling.name)) {
+        RAWFRAME_TRY_ASSIGN(direct, context.capability(kDirectTooling));
+    }
+    if (kEndpoint.has_value() || direct != nullptr) {
+        RAWFRAME_TRY(participant->load(context, std::string{kEndpoint.value_or("")}, direct));
     }
     return composition::ParticipantOwner{participant.release()};
 }

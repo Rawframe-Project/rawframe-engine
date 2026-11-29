@@ -12,6 +12,7 @@
 #include "rawframe/authoring/authored_scene.h"
 #include "rawframe/authoring/session.h"
 #include "rawframe/authoring_session/link.h"
+#include "rawframe/authoring_session/session.h"
 #include "rawframe/document/json.h"
 #include "rawframe/result/result.h"
 #include "viewing.h"
@@ -29,7 +30,9 @@ namespace rawframe::authoring_session {
 
 class Preview {
 public:
-    Preview() = default;
+    /// Reaching targets through `opener` before QUIC (session.h).
+    explicit Preview(ToolingOpener opener = {}) : opener_(std::move(opener)) {
+    }
     Preview(const Preview&) = delete;
     Preview& operator=(const Preview&) = delete;
     ~Preview() {
@@ -149,6 +152,12 @@ private:
     /// its newest press, and whether the last input it answered was taken.
     void hear();
 
+    /// The link `opener_` gives to the target's client, or with `server`
+    /// to its server; none, `said` empty, where it gives none.
+    [[nodiscard]] std::unique_ptr<ToolingLink>
+    opened(const authoring::PreviewTarget& target, bool server, std::string& said) const;
+
+    ToolingOpener opener_;
     /// The preview, and the scene it shows, the view it was last
     /// told, and the looks asked of it.
     std::unique_ptr<ToolingLink> preview_;

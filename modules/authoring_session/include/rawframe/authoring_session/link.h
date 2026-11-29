@@ -2,7 +2,8 @@
 
 // A client of a running Runtime's tooling endpoint (world_tooling/server.h):
 // what `rawframe-author connect` speaks through, and a session's
-// preview; and a collaborator's of a shared session's host
+// preview, over QUIC or, for a Runtime this process runs, directly
+// (world_tooling/direct.h); and a collaborator's of a shared session's host
 // (host.h), what `rawframe-author join` speaks through.
 
 #include "rawframe/authoring/authored_scene.h"
@@ -21,6 +22,10 @@
 #include <string_view>
 #include <vector>
 
+namespace rawframe::world_tooling {
+class DirectTooling;
+} // namespace rawframe::world_tooling
+
 namespace rawframe::authoring_session {
 
 /// The most a link keeps of what its endpoint says unasked until `heard`
@@ -36,13 +41,14 @@ inline constexpr std::size_t kUnheardLineCost = 64;
 class LineClient;
 class Preview;
 
-/// One connection to a tooling endpoint, welcomed; said `tooling.end` and
-/// closed when it goes.
+/// One connection to a tooling endpoint, welcomed: over QUIC (`open`),
+/// said `tooling.end` and closed when it goes, or in this process to a
+/// Runtime it runs (`direct`).
 class ToolingLink {
 public:
     ToolingLink(const ToolingLink&) = delete;
     ToolingLink& operator=(const ToolingLink&) = delete;
-    ~ToolingLink();
+    virtual ~ToolingLink() = default;
 
     /// Connects to `endpoint`, trusting only the certificate `pinFile`
     /// names, and says hello with the token in `tokenFile`, each the first
@@ -51,40 +57,44 @@ public:
     /// reached; the link only when welcomed.
     static std::unique_ptr<ToolingLink>
     open(std::string_view endpoint, const char* pinFile, const char* tokenFile, std::string& said);
+    /// The endpoint of a Runtime this process runs, found through what its
+    /// host lends it, `tooling`, which outlives the link; said hello with
+    /// no token. `said` is the welcome, or why there is none: the Runtime
+    /// is not running. Asked only between the Runtime's phases, on the
+    /// thread that runs them, it answers at once: a record sent is
+    /// answered by the time `heard` is next asked. The link closes when
+    /// the Runtime stops.
+    static std::unique_ptr<ToolingLink> direct(world_tooling::DirectTooling& tooling, std::string& said);
 
     /// Sends one record and waits for its reply line; none when the
     /// endpoint closed or kept silent.
-    std::optional<std::string> ask(std::string_view record);
+    virtual std::optional<std::string> ask(std::string_view record) = 0;
     /// Sends a last record before the link is let go, waiting only until
     /// the endpoint has received it, and at most a moment: a busy program
     /// answers only in its next frame, and one stopped by the system never
     /// does. Whether it was received.
-    bool tellLast(std::string_view record);
+    virtual bool tellLast(std::string_view record) = 0;
     /// Sends one record answered later: its reply kept for `heard`
     /// under the record's own id, so who sends it never waits on the
     /// endpoint's next frame. Whether it was sent.
-    bool send(std::string_view record);
+    virtual bool send(std::string_view record) = 0;
     /// The replies to records sent since last asked, each under its own
     /// id, and what the endpoint said unasked, at most
     /// `kMostUnheardBytes`; without waiting.
-    std::vector<std::string> heard();
+    virtual std::vector<std::string> heard() = 0;
     /// Whether the connection ended: the endpoint closed it, or this side
     /// did on a line past its limit (`overran`).
-    [[nodiscard]] bool closed() const noexcept;
+    [[nodiscard]] virtual bool closed() const noexcept = 0;
     /// Whether the endpoint sent a line past the most the tooling protocol
     /// sends at once, 4 MiB, and the link ended rather than hold it.
-    [[nodiscard]] bool overran() const noexcept;
+    [[nodiscard]] virtual bool overran() const noexcept = 0;
     /// Whether the last record asked got no reply because the endpoint
     /// said nothing: its wait ran out, or the connection ended at the idle
     /// timeout while it waited.
-    [[nodiscard]] bool silent() const noexcept;
+    [[nodiscard]] virtual bool silent() const noexcept = 0;
 
-private:
-    ToolingLink();
-
-    std::unique_ptr<network_quic::QuicNetwork> network_;
-    std::unique_ptr<network::Provider> provider_;
-    std::unique_ptr<LineClient> client_;
+protected:
+    ToolingLink() = default;
 };
 
 /// One collaborator's connection to a shared session's host, welcomed;

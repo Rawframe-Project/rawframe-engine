@@ -39,22 +39,38 @@ std::optional<std::array<double, 3>> pointOf(const Value* point) {
 
 } // namespace
 
+std::unique_ptr<ToolingLink>
+Preview::opened(const authoring::PreviewTarget& target, bool server, std::string& said) const {
+    if (!opener_) {
+        return nullptr;
+    }
+    std::unique_ptr<ToolingLink> link = opener_(target, server, said);
+    if (link == nullptr && said.empty()) {
+        return nullptr;
+    }
+    return link;
+}
+
 result::Status Preview::open(const authoring::SessionRecord& record) {
     letGo();
     if (!record.preview.has_value()) {
         return {};
     }
-    // A preview is a client on this machine: its token never leaves
-    // it for an endpoint a record names.
-    const std::optional<std::string> kEndpoint = loopbackEndpoint(record.preview->endpoint);
-    if (!kEndpoint.has_value()) {
-        return std::unexpected{failure(authoring::AuthoringError::CapabilityDenied,
-                                       result::ErrorClass::PermissionDenied,
-                                       "a preview's endpoint is a loopback address literal")
-                                   .withContext("endpoint", record.preview->endpoint)};
-    }
     std::string said;
-    preview_ = ToolingLink::open(*kEndpoint, record.preview->pinFile.c_str(), record.preview->tokenFile.c_str(), said);
+    preview_ = opened(*record.preview, false, said);
+    if (preview_ == nullptr && said.empty()) {
+        // A preview is a client on this machine: its token never leaves
+        // it for an endpoint a record names.
+        const std::optional<std::string> kEndpoint = loopbackEndpoint(record.preview->endpoint);
+        if (!kEndpoint.has_value()) {
+            return std::unexpected{failure(authoring::AuthoringError::CapabilityDenied,
+                                           result::ErrorClass::PermissionDenied,
+                                           "a preview's endpoint is a loopback address literal")
+                                       .withContext("endpoint", record.preview->endpoint)};
+        }
+        preview_ =
+            ToolingLink::open(*kEndpoint, record.preview->pinFile.c_str(), record.preview->tokenFile.c_str(), said);
+    }
     if (preview_ == nullptr) {
         return std::unexpected{failure(authoring::AuthoringError::CapabilityDenied,
                                        result::ErrorClass::Unavailable,
@@ -77,13 +93,16 @@ result::Status Preview::open(const authoring::SessionRecord& record) {
     // The server the game plays on, for picking: a loopback
     // client too, granting inspect.
     if (record.preview->serverEndpoint.has_value()) {
-        const std::optional<std::string> kServer = loopbackEndpoint(*record.preview->serverEndpoint);
         std::string welcomed;
-        server_ =
-            kServer.has_value()
-                ? ToolingLink::open(
-                      *kServer, record.preview->serverPinFile->c_str(), record.preview->tokenFile.c_str(), welcomed)
-                : nullptr;
+        server_ = opened(*record.preview, true, welcomed);
+        if (server_ == nullptr && welcomed.empty()) {
+            const std::optional<std::string> kServer = loopbackEndpoint(*record.preview->serverEndpoint);
+            server_ =
+                kServer.has_value()
+                    ? ToolingLink::open(
+                          *kServer, record.preview->serverPinFile->c_str(), record.preview->tokenFile.c_str(), welcomed)
+                    : nullptr;
+        }
         if (server_ == nullptr || welcomed.find("\"inspect\"") == std::string::npos) {
             letGo();
             return std::unexpected{failure(authoring::AuthoringError::CapabilityDenied,
