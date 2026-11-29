@@ -21,14 +21,23 @@ void ShellParticipant::followPicture() {
             const auto kHeight = static_cast<float>(height_);
             constexpr std::array<std::uint8_t, 3> kAround = {
                 (kBackground >> 24U) & 0xFFU, (kBackground >> 16U) & 0xFFU, (kBackground >> 8U) & 0xFFU};
-            editedGame_->camera().placeIn(kAt.width > 0 && kAt.height > 0
-                                              ? std::optional{view::Region{.left = kAt.x * scale_ / kWidth,
-                                                                           .top = kAt.y * scale_ / kHeight,
-                                                                           .width = kAt.width * scale_ / kWidth,
-                                                                           .height = kAt.height * scale_ / kHeight}}
-                                              : std::nullopt,
+            // With no viewport shown, as while another document is chosen,
+            // the scene shrinks to a pixel's place at the top left and the
+            // window is filled over it as it is when nothing is drawn under
+            // the panels: never the whole frame, behind what was left clear
+            // for it.
+            const bool kInView = kAt.width > 0 && kAt.height > 0;
+            editedGame_->camera().placeIn(kInView ? view::Region{.left = kAt.x * scale_ / kWidth,
+                                                                 .top = kAt.y * scale_ / kHeight,
+                                                                 .width = kAt.width * scale_ / kWidth,
+                                                                 .height = kAt.height * scale_ / kHeight}
+                                                  : view::Region{.width = 0, .height = 0},
                                           kAround);
-            static_cast<void>(tree_->setLook(viewport_, ui::Look{}));
+            static_cast<void>(tree_->setLook(root_, ui::Look{.fill = kInView ? 0 : kBackground}));
+            static_cast<void>(tree_->setLook(centerColumn_, ui::Look{.fill = kInView ? 0 : look::kPanelFill}));
+            if (kInView) {
+                static_cast<void>(tree_->setLook(viewport_, ui::Look{}));
+            }
         }
         return;
     }
