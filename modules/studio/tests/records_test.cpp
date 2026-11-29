@@ -2,8 +2,10 @@
 // a field's text made a value of its kind or refused, an outcome read, and
 // a minted identity in the form the session reads.
 
+#include "../src/edited_game.h"
 #include "../src/play.h"
 #include "../src/records.h"
+#include "rawframe/studio/errors.h"
 #include "rawframe/test/test.h"
 
 #include <array>
@@ -430,6 +432,125 @@ RAWFRAME_TEST(APlayedGamesFilesAreItsOwnersAlone) {
                                               .game = "g.game",
                                               .directory = kRoot / "linked"})
                          .has_value());
+    std::filesystem::remove_all(kRoot, error);
+}
+
+namespace {
+
+/// An edited game that runs once opened, until closed, and says what
+/// it was opened with: Play's side of it alone.
+class OpenedHere final : public EditedGame {
+public:
+    rawframe::result::Status open(const EditedGameSettings& settings) override {
+        ++opens;
+        opened = settings;
+        if (refused) {
+            return std::unexpected<rawframe::result::Error>{
+                rawframe::result::fail(
+                    rawframe::result::ErrorClass::Unavailable, kStudioDomain, code(StudioError::PlayFailed), "refused")
+                    .error()};
+        }
+        running_ = true;
+        return {};
+    }
+    void close() noexcept override {
+        running_ = false;
+    }
+    [[nodiscard]] bool running() const noexcept override {
+        return running_;
+    }
+    [[nodiscard]] rawframe::view::PreviewCamera& camera() noexcept override {
+        return camera_;
+    }
+    bool steer(const rawframe::world_tooling::WindowInput& /*input*/, rawframe::view::ViewSize /*size*/) override {
+        return false;
+    }
+
+    int opens = 0;
+    bool refused = false;
+    EditedGameSettings opened;
+
+private:
+    bool running_ = false;
+    rawframe::view::PreviewCamera camera_;
+};
+
+} // namespace
+
+RAWFRAME_TEST(AnEditedGameIsOpenedInStudiosProcessWhereOneIsGiven) {
+    std::error_code error;
+    const std::filesystem::path kRoot = std::filesystem::temp_directory_path() / ("studio-play-" + mintedIdentity());
+    OpenedHere here;
+    // Edited with one given: opened here, no program started, though none
+    // is there to start.
+    auto play = Play::start(PlaySettings{.server = "/nonexistent",
+                                         .client = "/nonexistent",
+                                         .game = "g.game",
+                                         .directory = kRoot / "play",
+                                         .content = kRoot / "content",
+                                         .edited = true,
+                                         .inProcess = &here});
+    RAWFRAME_EXPECT(play.has_value());
+    if (!play.has_value()) {
+        std::filesystem::remove_all(kRoot, error);
+        return;
+    }
+    RAWFRAME_EXPECT(play->inProcess() && here.opens == 1 && play->launches() == 1);
+    RAWFRAME_EXPECT(here.opened.game == "g.game" && here.opened.content == kRoot / "content");
+    // Its tooling endpoint served on a port of its own, with the token
+    // and the identity the preview pins in the play directory.
+    const std::string kSettings = here.opened.settings;
+    const std::size_t kEndpointAt = kSettings.find("tooling.endpoint = 127.0.0.1:");
+    RAWFRAME_EXPECT(kEndpointAt != std::string::npos);
+    RAWFRAME_EXPECT(kSettings.find("tooling.token_file = " + (kRoot / "play" / "token").generic_string()) !=
+                    std::string::npos);
+    RAWFRAME_EXPECT(kSettings.find("network.quic.fingerprint_file = " +
+                                   (kRoot / "play" / "edit.fingerprint").generic_string()) != std::string::npos);
+    RAWFRAME_EXPECT(play->advance().has_value());
+    RAWFRAME_EXPECT(play->running() && !play->ended());
+    // No preview until its endpoint has said who it is; then the same
+    // endpoint is the client's and the server's.
+    RAWFRAME_EXPECT(!play->preview().has_value());
+    {
+        std::ofstream{kRoot / "play" / "edit.fingerprint"} << "ab\n";
+    }
+    const std::optional<Preview> kPreview = play->preview();
+    RAWFRAME_EXPECT(kPreview.has_value());
+    if (kPreview.has_value() && kEndpointAt != std::string::npos) {
+        const std::size_t kPortAt = kEndpointAt + std::string_view{"tooling.endpoint = "}.size();
+        RAWFRAME_EXPECT(kPreview->endpoint == kSettings.substr(kPortAt, kSettings.find('\n', kPortAt) - kPortAt));
+        RAWFRAME_EXPECT(kPreview->serverEndpoint == kPreview->endpoint);
+        RAWFRAME_EXPECT(kPreview->pinFile == kPreview->serverPinFile);
+    }
+    // Stopped, it is closed, and it has ended.
+    play->stop();
+    RAWFRAME_EXPECT(!here.running() && play->ended() && !play->running());
+    std::filesystem::remove_all(kRoot, error);
+}
+
+RAWFRAME_TEST(AGamePlayedOrRefusedIsNotOpenedInStudiosProcess) {
+    std::error_code error;
+    const std::filesystem::path kRoot = std::filesystem::temp_directory_path() / ("studio-play-" + mintedIdentity());
+    OpenedHere here;
+    // Played, not edited: its programs are started, never the one given.
+    auto played = Play::start(PlaySettings{.server = "/nonexistent",
+                                           .client = "/nonexistent",
+                                           .game = "g.game",
+                                           .directory = kRoot / "played",
+                                           .inProcess = &here});
+    RAWFRAME_EXPECT(here.opens == 0 && (!played.has_value() || !played->inProcess()));
+    // One that refuses to open refuses the start, saying why.
+    here.refused = true;
+    auto refused = Play::start(PlaySettings{.server = "/nonexistent",
+                                            .client = "/nonexistent",
+                                            .game = "g.game",
+                                            .directory = kRoot / "refused",
+                                            .edited = true,
+                                            .inProcess = &here});
+    RAWFRAME_EXPECT(here.opens == 1 && !refused.has_value());
+    if (!refused.has_value()) {
+        RAWFRAME_EXPECT(refused.error().description() == "refused");
+    }
     std::filesystem::remove_all(kRoot, error);
 }
 
