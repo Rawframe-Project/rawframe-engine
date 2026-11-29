@@ -9,6 +9,7 @@
 #include "rawframe/render/frame.h"
 #include "rawframe/render_scene/registrar.h"
 #include "rawframe/render_scene_gpu/registrar.h"
+#include "rawframe/view/control.h"
 #include "rawframe/view/tooling.h"
 #include "rawframe/world_animation/registrar.h"
 #include "rawframe/world_kest/registrar.h"
@@ -156,10 +157,24 @@ public:
         return previewer_.camera;
     }
 
+    bool steer(const world_tooling::WindowInput& input, view::ViewSize size) override {
+        steered_ = size;
+        return control_.take(previewer_.camera, input, size);
+    }
+
     void runHostPhase(composition::HostPhase phase, const composition::HostFrame& frame) noexcept override {
-        if (game_ != nullptr) {
-            game_->composition->runHostPhase(phase, frame);
+        if (game_ == nullptr) {
+            return;
         }
+        // Flown by what the viewport's input asked, before the scene is
+        // extracted: the view moves in the frame this iteration draws.
+        if (phase == composition::HostPhase::PresentationExtract) {
+            const double kSeconds =
+                flown_.has_value() ? static_cast<double>((frame.now - *flown_).nanoseconds) / 1e9 : 0.0;
+            flown_ = frame.now;
+            previewer_.camera.fly(kSeconds, static_cast<double>(steered_.height));
+        }
+        game_->composition->runHostPhase(phase, frame);
     }
 
     void stop() noexcept override {
@@ -181,6 +196,11 @@ private:
     /// The preview camera and the tooling over it, kept from game to game:
     /// a view moved stays where it was moved.
     view::PreviewTooling previewer_;
+    /// Steered as an editor's viewport camera is flown, the viewport last
+    /// `steered_` large; when it was last flown.
+    view::PreviewControl control_{true};
+    view::ViewSize steered_{.width = 1280, .height = 720};
+    std::optional<execution::MonotonicInstant> flown_;
     std::unique_ptr<Game> game_;
 };
 

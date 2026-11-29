@@ -12,6 +12,8 @@
 #include "rawframe/composition/registrar.h"
 #include "rawframe/result/result.h"
 #include "rawframe/view/preview.h"
+#include "rawframe/view/view.h"
+#include "rawframe/world_tooling/window_input.h"
 
 #include <filesystem>
 #include <string>
@@ -47,6 +49,11 @@ public:
     [[nodiscard]] virtual bool running() const noexcept = 0;
     /// Where its scene is drawn from and placed in the frame.
     [[nodiscard]] virtual view::PreviewCamera& camera() noexcept = 0;
+    /// What landed on the viewport its scene is drawn in, `size` logical
+    /// pixels, its points from the viewport's top left, steering the camera
+    /// as an editor's viewport camera is flown: the view moves in the
+    /// frame drawn this iteration. Whether the camera took it alone.
+    virtual bool steer(const world_tooling::WindowInput& input, view::ViewSize size) = 0;
 };
 
 inline constexpr composition::Capability<EditedGame> kEditedGame{"rawframe.studio.edited_game"};

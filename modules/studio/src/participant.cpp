@@ -535,7 +535,16 @@ result::Status ShellParticipant::start(composition::ParticipantContext& context)
     return {};
 }
 
-void ShellParticipant::runHostPhase(composition::HostPhase, const composition::HostFrame&) noexcept {
+void ShellParticipant::runHostPhase(composition::HostPhase phase, const composition::HostFrame&) noexcept {
+    // A scene drawn in Studio's own frame is steered by what landed on its
+    // viewport before the frame is extracted, so a flight shows in the
+    // frame it was read for.
+    if (phase == composition::HostPhase::Ingress) {
+        if (playing_.has_value() && playing_->inProcess()) {
+            forwardInput();
+        }
+        return;
+    }
     drawn_ = nullptr;
     // No device, so not a word of Studio can be drawn: the device said why
     // in the platform's box (render.unavailable_says), and Studio closes
@@ -601,7 +610,9 @@ void ShellParticipant::runHostPhase(composition::HostPhase, const composition::H
     }
     readLive(kSeconds);
     followPicture();
-    forwardInput();
+    if (!playing_.has_value() || !playing_->inProcess()) {
+        forwardInput();
+    }
     takeDrops();
     takeDialogs();
     showNothingChosen();
@@ -912,7 +923,9 @@ void registerParticipants(composition::ParticipantRegistrar& registrar) noexcept
         .lifecycle = {.stopBudget = execution::MonotonicDuration::fromMilliseconds(4000)},
         .observabilityIdentity = "studio.shell",
         .budgetOwner = "ui",
-        .hostPhases = composition::hostPhaseBit(composition::HostPhase::PresentationExtract),
+        .hostPhases =
+            static_cast<std::uint16_t>(composition::hostPhaseBit(composition::HostPhase::Ingress) |
+                                       composition::hostPhaseBit(composition::HostPhase::PresentationExtract)),
     });
 }
 } // namespace rawframe::studio

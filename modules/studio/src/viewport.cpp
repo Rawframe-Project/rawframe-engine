@@ -600,10 +600,12 @@ void ShellParticipant::forwardInput() {
     // tab, a card, a wire, or an edge.
     const bool kStudioHolds = browser_.held.has_value() || heldEntity_.has_value() || docking_.held.has_value() ||
                               held_.cardHeld.has_value() || held_.wiring.has_value() || resizing_.has_value();
+    // Drawn in Studio's own frame, its scene is there with no picture.
+    const bool kDrawnHere = playing_.has_value() && playing_->inProcess() && editedGame_ != nullptr;
     const bool kPlaysHere = playing_.has_value() && play_.has_value() && play_->viewport.has_value() &&
-                            inViewport_.picture != nullptr && tree_->contains(viewport_) && !scene_.empty() &&
-                            !popup_.has_value() && !dialog_.has_value() && !held_.exportDialog.has_value() &&
-                            !kStudioHolds;
+                            (inViewport_.picture != nullptr || kDrawnHere) && tree_->contains(viewport_) &&
+                            !scene_.empty() && !popup_.has_value() && !dialog_.has_value() &&
+                            !held_.exportDialog.has_value() && !kStudioHolds;
     if (!kPlaysHere) {
         inViewport_.forwarding->forwardOver(std::nullopt);
         static_cast<void>(inViewport_.forwarding->take());
@@ -659,6 +661,21 @@ void ShellParticipant::forwardInput() {
             contextAt = std::array<float, 2>{kLeft + (kEvent.x * kPer), kTop + (kEvent.y * kPer)};
             inViewport_.secondaryAt.reset();
         }
+    }
+    // Drawn here, the camera is steered at once, in the frame this
+    // iteration draws, and the session reads where it was flown to
+    // through the preview's endpoint as it would a client's.
+    if (kDrawnHere) {
+        const view::ViewSize kSize{.width = std::max(0.0F, kRight - kLeft) / kPer,
+                                   .height = std::max(0.0F, kBottom - kTop) / kPer};
+        for (const world_tooling::WindowInput& kEvent : events) {
+            static_cast<void>(editedGame_->steer(kEvent, kSize));
+        }
+        inViewport_.inputsForwarded += events.size();
+        if (contextAt.has_value()) {
+            showContext((*contextAt)[0], (*contextAt)[1]);
+        }
+        return;
     }
     // At the picture's pixels, fewer than the viewport's where it would
     // pass the UI's uploads or the viewport grew since it started.
