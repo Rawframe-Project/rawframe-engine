@@ -157,11 +157,36 @@ result::Result<Play> Play::start(const PlaySettings& settings) {
     Play play;
     play.directory_ = settings.directory;
     play.settings_ = settings;
-    RAWFRAME_TRY(play.launch());
+    if (!settings.edited) {
+        play.settings_.inProcess = nullptr;
+    }
+    RAWFRAME_TRY(play.settings_.inProcess != nullptr ? play.openInProcess() : play.launch());
     return play;
 }
 
+result::Status Play::openInProcess() {
+    ++launches_;
+    // The fourth port of a block, which a played game's server, client
+    // and endpoints never take.
+    const auto kPort = static_cast<std::uint16_t>(20003 + (base::secureRandomWord() % 2500) * 4);
+    std::error_code error;
+    std::filesystem::remove(directory_ / "edit.fingerprint", error);
+    const std::string kSettings = "tooling.endpoint = 127.0.0.1:" + std::to_string(kPort) +
+                                  "\ntooling.token_file = " + (directory_ / "token").generic_string() +
+                                  "\ntooling.grants = inspect debug run view\nnetwork.quic.self_signed = true\n"
+                                  "network.quic.fingerprint_file = " +
+                                  (directory_ / "edit.fingerprint").generic_string() + "\n";
+    RAWFRAME_TRY(settings_.inProcess->open(
+        EditedGameSettings{.game = settings_.game, .content = settings_.content, .settings = kSettings}));
+    endpointPort_ = kPort;
+    serverEndpointPort_ = kPort;
+    return {};
+}
+
 result::Status Play::launch() {
+    if (settings_.inProcess != nullptr) {
+        return openInProcess();
+    }
     for (std::optional<process::Child>* each : {&client_, &server_}) {
         if (each->has_value() && !(*each)->exited().has_value()) {
             (*each)->kill();
@@ -350,6 +375,9 @@ result::Status Play::launch() {
 }
 
 result::Status Play::advance() {
+    if (settings_.inProcess != nullptr) {
+        return {};
+    }
     // A port another process took ends the server or the client as it
     // starts; until the client's player is in, the game is launched again
     // on other ports, a few times.
@@ -392,6 +420,21 @@ void Play::startOthers() {
 
 std::optional<Preview> Play::preview() {
     std::error_code error;
+    // In Studio's own process, once its endpoint has said who it is: the
+    // client's and the server's at once.
+    if (settings_.inProcess != nullptr) {
+        if (!settings_.inProcess->running() ||
+            std::filesystem::file_size(directory_ / "edit.fingerprint", error) == 0 || error) {
+            return std::nullopt;
+        }
+        const std::string kEndpoint = "127.0.0.1:" + std::to_string(endpointPort_);
+        const std::string kPin = (directory_ / "edit.fingerprint").string();
+        return Preview{.endpoint = kEndpoint,
+                       .pinFile = kPin,
+                       .tokenFile = (directory_ / "token").string(),
+                       .serverEndpoint = kEndpoint,
+                       .serverPinFile = kPin};
+    }
     if (std::filesystem::file_size(directory_ / "client.fingerprint", error) == 0 || error) {
         return std::nullopt;
     }
@@ -427,6 +470,9 @@ std::optional<Preview> Play::preview() {
 }
 
 bool Play::running() noexcept {
+    if (settings_.inProcess != nullptr) {
+        return settings_.inProcess->running();
+    }
     return server_.has_value() && !server_->exited().has_value() &&
            (!client_.has_value() || !client_->exited().has_value()) &&
            std::ranges::none_of(others_, [](process::Child& other) {
@@ -435,6 +481,9 @@ bool Play::running() noexcept {
 }
 
 bool Play::ended() noexcept {
+    if (settings_.inProcess != nullptr) {
+        return !settings_.inProcess->running();
+    }
     return (!server_.has_value() || server_->exited().has_value()) &&
            (!client_.has_value() || client_->exited().has_value()) &&
            std::ranges::all_of(others_, [](process::Child& other) {
@@ -443,6 +492,10 @@ bool Play::ended() noexcept {
 }
 
 bool Play::ended(std::chrono::steady_clock::time_point until) noexcept {
+    if (settings_.inProcess != nullptr) {
+        settings_.inProcess->close();
+        return true;
+    }
     const auto kRunning = [this] {
         return std::ranges::any_of(others_,
                                    [](process::Child& other) {
@@ -461,6 +514,10 @@ bool Play::ended(std::chrono::steady_clock::time_point until) noexcept {
 }
 
 void Play::stop() noexcept {
+    if (settings_.inProcess != nullptr) {
+        settings_.inProcess->close();
+        return;
+    }
     for (process::Child& other : others_) {
         if (!other.exited().has_value()) {
             static_cast<void>(other.requestStop());

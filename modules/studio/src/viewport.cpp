@@ -11,6 +11,23 @@
 namespace rawframe::studio {
 
 void ShellParticipant::followPicture() {
+    // Edited in Studio's own process, the scene is drawn in Studio's frame
+    // in the viewport's place among the panels, which are drawn over the
+    // rest: nothing is streamed.
+    if (playing_.has_value() && playing_->inProcess()) {
+        if (editedGame_ != nullptr) {
+            const ui::Rect kAt = tree_->contains(viewport_) ? tree_->placedRectOf(viewport_) : ui::Rect{};
+            const auto kWidth = static_cast<float>(width_);
+            const auto kHeight = static_cast<float>(height_);
+            editedGame_->camera().placeIn(kAt.width > 0 && kAt.height > 0
+                                              ? std::optional{view::Region{.left = kAt.x * scale_ / kWidth,
+                                                                           .top = kAt.y * scale_ / kHeight,
+                                                                           .width = kAt.width * scale_ / kWidth,
+                                                                           .height = kAt.height * scale_ / kHeight}}
+                                              : std::nullopt);
+        }
+        return;
+    }
     if (!playing_.has_value() || !play_.has_value() || !play_->viewport.has_value()) {
         return;
     }

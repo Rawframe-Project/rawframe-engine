@@ -182,6 +182,9 @@ void ShellParticipant::startPlaying(bool edited) {
     }
     play_->players = edited ? 1 : players_;
     play_->edited = edited;
+    // Edited, in Studio's own process where it has one, as Studio's
+    // own: at a host joined, it is played here as the host's.
+    play_->inProcess = edited && held_.joined == nullptr ? editedGame_ : nullptr;
     if (edited && !play_->viewport.has_value()) {
         play_->viewport =
             streamedSize(devicePixels(tree_->contains(viewport_) ? tree_->placedRectOf(viewport_) : ui::Rect{}, scale_),

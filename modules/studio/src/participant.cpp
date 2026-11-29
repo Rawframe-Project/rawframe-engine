@@ -18,7 +18,8 @@ namespace rawframe::studio {
 namespace {
 
 constexpr std::string_view kProvided[] = {ui::kUiFrames.name};
-constexpr std::string_view kMaybe[] = {view::kUiPointing.name,
+constexpr std::string_view kMaybe[] = {kEditedGame.name,
+                                       view::kUiPointing.name,
                                        view::kPlayerViews.name,
                                        view::kUiTyping.name,
                                        ui::kAccessSeat.name,
@@ -296,6 +297,10 @@ result::Status ShellParticipant::load(composition::ParticipantContext& context) 
     // Windows beside its own, for a pane shown apart.
     if (context.has(view::kWindowAsides.name)) {
         RAWFRAME_TRY_ASSIGN(docking_.windows, context.capability(view::kWindowAsides));
+    }
+    // The game edited in Studio's own process, drawn in its frame.
+    if (context.has(kEditedGame.name)) {
+        RAWFRAME_TRY_ASSIGN(editedGame_, context.capability(kEditedGame));
     }
     // The device Studio draws with, to know when there is none.
     if (context.has(render::kDevice.name)) {
