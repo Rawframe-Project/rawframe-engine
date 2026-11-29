@@ -44,6 +44,10 @@ struct PlaySettings {
     /// window kept hidden, its pictures drawn at this size and streamed to
     /// `picture()`; none to play in the client's own window.
     std::optional<std::array<std::uint32_t, 2>> viewport;
+    /// The bytes, in MiB, each frame of the viewport's client may upload
+    /// and read back: Studio's own device's, so a picture as large as
+    /// Studio shows is read back whole.
+    std::uint32_t frameTransferMib = 48;
     /// The players, each a client of its own: the first as above,
     /// each other in a window of its own beside it, its log
     /// `client-<n>.log`; one to four.
