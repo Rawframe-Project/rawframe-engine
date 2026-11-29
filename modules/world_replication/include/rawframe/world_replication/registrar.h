@@ -42,6 +42,13 @@ namespace rawframe::world_replication {
 ///   bots.retry_ms     how long after such a refusal it asks (1000)
 void registerParticipants(composition::ParticipantRegistrar& registrar) noexcept;
 
+/// Contributes `rawframe.replication.local_view`, in place of the two above:
+/// the World runtime's own World lent as `kClientWorlds`, one client with
+/// no player, so what draws a client's World draws it where it is kept. An
+/// editor's World (`world.edited`), never a played game's: a played game
+/// is decided by a server. It reads no settings.
+void registerLocalView(composition::ParticipantRegistrar& registrar) noexcept;
+
 inline constexpr std::uint8_t kScopes = composition::scopeBit(composition::LifetimeScope::World);
 
 } // namespace rawframe::world_replication
