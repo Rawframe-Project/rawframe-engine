@@ -196,16 +196,15 @@ result::Status ShellParticipant::load(composition::ParticipantContext& context) 
     // Where it plays and cooks, playing or not: a Studio that cannot play
     // still cooks there.
     playDirectory_ = std::string{configuration.path("studio.play.directory").value_or("")};
-    if (kPlayServer.has_value()) {
-        play_ =
-            PlaySettings{.server = *kPlayServer,
-                         .client = *kPlayClient,
+    // With neither, a scene is still edited in Studio's own process, and
+    // Play says what it lacks.
+    play_ = PlaySettings{.server = kPlayServer.value_or(""),
+                         .client = kPlayClient.value_or(""),
                          .serverSettings = std::string{configuration.path("studio.play.server_settings").value_or("")},
                          .clientSettings = std::string{configuration.path("studio.play.client_settings").value_or("")}};
-        // Played in the viewport, or in the client's own window,
-        // the viewport by default now its input reaches the game.
-        RAWFRAME_TRY_ASSIGN(inViewport_.inViewport, configuration.truth("studio.play_in_viewport", true));
-    }
+    // Played in the viewport, or in the client's own window,
+    // the viewport by default now its input reaches the game.
+    RAWFRAME_TRY_ASSIGN(inViewport_.inViewport, configuration.truth("studio.play_in_viewport", true));
     // The scene being edited shown in the viewport, played edited.
     RAWFRAME_TRY_ASSIGN(editView_, configuration.truth("studio.edit_view", true));
     // The cook tool: named, or beside Studio, where an export puts it; the
