@@ -42,6 +42,9 @@ namespace rawframe::base {
 /// error grows with |y ln x| by about 5e-18 of it relative; exact where the
 /// power is a double the logarithm's pair resolves, as 2^k and 10^k for k up
 /// to 22. C's values where x or y is 0, 1 or infinite; NaN for a negative x.
+/// As in the family's elementary.c and unlike C, -0 is taken as +0: -0 to a
+/// positive odd integer is +0 and to a negative one +infinity, where C gives
+/// -0 and -infinity.
 [[nodiscard]] double pow(double x, double y) noexcept;
 
 struct SineCosine {
@@ -58,7 +61,8 @@ struct SineCosine {
 [[nodiscard]] double sin(double x) noexcept;
 /// `sinCos`'s cosine.
 [[nodiscard]] double cos(double x) noexcept;
-/// The sine over the cosine, within 2 ulps.
+/// The sine over the cosine, within 2.1 ulps: the worst of six million
+/// inputs, near and far, measured 2.08.
 [[nodiscard]] double tan(double x) noexcept;
 
 /// The angle of the point (x, y) from the positive x axis, in radians from

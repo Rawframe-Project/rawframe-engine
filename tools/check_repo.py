@@ -44,8 +44,10 @@
    processor's RDSEED, which AMD's Zen 5 answers with zero for many calls
    under load, so what it mints repeats. Fresh values come from
    rawframe/base/secure_random.h.
-13. No C library transcendental in the source of a module whose results
-   reach the simulation or a cooked output (`DETERMINISTIC`): glibc, the
+13. No C library transcendental in the source or the headers of a module
+   whose results reach the simulation or a cooked output (`DETERMINISTIC`),
+   however it is spelled (`sin`, `std::sin`, `::sin`, `::std::sin`, `sinf`,
+   `sinl`): glibc, the
    MSVC runtime and Apple's libm each round the last bit of `sin`, `exp`,
    `pow` and the rest their own way, so a server and a client, or two
    machines cooking one game, would differ. Such code calls
@@ -88,17 +90,20 @@ RANDOM_DEVICE = re.compile(r"\bstd::random_device\b")
 # The modules whose results reach a World, physics, navigation, replication,
 # a checksum, or what the cook writes (docs/internals/determinism.md).
 DETERMINISTIC = {
-    "animation", "animation_import", "audio_import", "blockout", "build", "content", "cook", "game_content", "kest",
-    "mesh", "mesh_import", "navigation", "physics", "physics2d", "physics3d", "scatter", "scene", "scene_bake",
-    "sequence", "spline", "terrain", "texture", "texture_import", "tilemap", "input_kest", "world", "world_animation",
-    "world_kest", "world_replication", "world_runtime", "world_save", "world_snapshot",
+    "animation", "animation_import", "audio_import", "blockout", "build", "content", "cook", "font_import",
+    "game_content", "kest", "material", "mesh", "mesh_import", "navigation", "physics", "physics2d", "physics3d",
+    "scatter", "scene", "scene_bake", "sequence", "spline", "terrain", "texture", "texture_import", "tilemap",
+    "input_kest", "world", "world_animation", "world_kest", "world_replication", "world_runtime", "world_save",
+    "world_snapshot",
 }
-# A call of one of the C library's transcendentals, std:: or not, in either
-# precision; a member's or another namespace's function of the same name is
-# not one.
+# A call of one of the C library's transcendentals, qualified by std::, by
+# the global namespace or by both, or not at all, in any precision (an f or an
+# l after its name); a member's or another namespace's function of the same
+# name is not one.
 LIBM_CALL = re.compile(
-    r"(?<![\w:.>])(?:std::)?(sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|exp|exp2|expm1|log|log2|log10|log1p"
-    r"|pow|cbrt|hypot)f?\s*\(")
+    r"(?<![\w:.>])(?:::)?(?:std::)?"
+    r"(sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|asinh|acosh|atanh|sincos|exp|exp2|expm1|log|log2|log10"
+    r"|log1p|pow|cbrt|hypot|erf|erfc|tgamma|lgamma)[fl]?\s*\(")
 STRING_LITERAL = re.compile(r'"(?:[^"\\]|\\.)*"')
 PRESENTATION_ONLY = "// presentation only"
 BOUNDS_HEADER = Path("modules/execution/include/rawframe/execution/bounds.h")
@@ -282,7 +287,7 @@ def check_libm_calls(files, findings):
     for path in files:
         relative = path.relative_to(ROOT)
         if (relative.parts[0] != "modules" or len(relative.parts) < 3 or relative.parts[1] not in DETERMINISTIC
-                or relative.parts[2] != "src" or path.suffix not in SOURCE_SUFFIXES):
+                or relative.parts[2] not in ("src", "include") or path.suffix not in SOURCE_SUFFIXES):
             continue
         for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
             called = libm_call_in(line)

@@ -172,12 +172,35 @@ class LibmCalls(unittest.TestCase):
         self.assertEqual(libm_call_in("    const float kA = atan2f(y, x);"), "atan2")
         self.assertEqual(libm_call_in("    return exp (x) * 2;"), "exp")
 
+    def test_every_qualification_is_found(self):
+        self.assertEqual(libm_call_in("    return sin(x);"), "sin")
+        self.assertEqual(libm_call_in("    return ::sin(x);"), "sin")
+        self.assertEqual(libm_call_in("    return std::cos(x);"), "cos")
+        self.assertEqual(libm_call_in("    return ::std::cos(x);"), "cos")
+        self.assertEqual(libm_call_in("    return (::pow(x, y));"), "pow")
+
+    def test_every_precision_is_found(self):
+        self.assertEqual(libm_call_in("    return sinf(x);"), "sin")
+        self.assertEqual(libm_call_in("    return std::sinl(x);"), "sin")
+        self.assertEqual(libm_call_in("    return ::powl(x, y);"), "pow")
+        self.assertEqual(libm_call_in("    return std::erfcf(x);"), "erfc")
+
+    def test_every_function_is_found(self):
+        for name in ("sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh", "asinh", "acosh",
+                     "atanh", "sincos", "exp", "exp2", "expm1", "log", "log2", "log10", "log1p", "pow", "cbrt", "hypot",
+                     "erf", "erfc", "tgamma", "lgamma"):
+            self.assertEqual(libm_call_in(f"    return std::{name}(x);"), name)
+            self.assertEqual(libm_call_in(f"    return ::{name}l(x);"), name)
+
     def test_the_engines_own_and_other_names_pass(self):
         self.assertIsNone(libm_call_in("    const double kS = base::sin(at.yaw / 2);"))
         self.assertIsNone(libm_call_in("    emitter_.log(severity, kEvent, text);"))
         self.assertIsNone(libm_call_in("    state->log(record);"))
         self.assertIsNone(libm_call_in("    const double kRoot = std::sqrt(x);"))
         self.assertIsNone(libm_call_in("    const double kCosine = cosine(x);"))
+        self.assertIsNone(libm_call_in("    return rawframe::base::cos(x);"))
+        self.assertIsNone(libm_call_in("    return std::ldexp(x, e);"))
+        self.assertIsNone(libm_call_in("    return std::sinusoid(x);"))
 
     def test_a_comment_or_a_string_is_not_a_call(self):
         self.assertIsNone(libm_call_in("    // sin(x) for x in [0, pi/2], by its series"))

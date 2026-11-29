@@ -243,7 +243,7 @@ RAWFRAME_TEST(EachIsWithinTheErrorItPromises) {
                                       [](Wide x) {
                                           return std::tan(x);
                                       }),
-                            3));
+                            2.1));
     RAWFRAME_EXPECT(kWithin(worstOver(-1e3,
                                       1e3,
                                       14,
@@ -291,6 +291,8 @@ RAWFRAME_TEST(EdgesAreTheCStandardsValues) {
     RAWFRAME_EXPECT(same(base::cbrt(27), 3) && same(base::cbrt(-8), -2) && same(base::cbrt(-0.0), -0.0));
     RAWFRAME_EXPECT(same(base::pow(2, 10), 1024) && same(base::pow(10, 22), 1e22) && same(base::pow(0, 0), 1) &&
                     same(base::pow(0, 2), 0) && base::pow(0, -1) == kInfinity && std::isnan(base::pow(-2, 0.5)));
+    // As elementary.c and unlike C, -0 is +0 to any power.
+    RAWFRAME_EXPECT(same(base::pow(-0.0, 3), 0) && base::pow(-0.0, -3) == kInfinity);
     RAWFRAME_EXPECT(same(base::sin(0), 0) && same(base::sin(-0.0), -0.0) && same(base::cos(0), 1));
     RAWFRAME_EXPECT(std::isnan(base::sin(kInfinity)) && std::isnan(base::cos(std::nan(""))));
     // The NaN a non-finite angle gives is the same bits everywhere.
