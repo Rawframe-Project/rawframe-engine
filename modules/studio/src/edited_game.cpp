@@ -52,10 +52,11 @@ constexpr std::string_view kLentAlone[] = {view::kPreviewCamera.name};
 constexpr std::string_view kProvided[] = {kEditedGame.name};
 constexpr std::string_view kMaybe[] = {render::kFrames.name};
 
-/// The game's set stops within this, and the participant within a little
-/// more.
-constexpr auto kGameStopBudget = execution::MonotonicDuration::fromMilliseconds(1500);
-constexpr auto kStopBudget = execution::MonotonicDuration::fromMilliseconds(1600);
+/// The game's set stops within this, its participants' budgets together
+/// (its saves' a second, its content's and checkpoints' half a second
+/// each), and the participant within a little more.
+constexpr auto kGameStopBudget = execution::MonotonicDuration::fromMilliseconds(3000);
+constexpr auto kStopBudget = execution::MonotonicDuration::fromMilliseconds(3100);
 
 /// Every phase, as the game's set runs in each.
 constexpr auto kEveryPhase = static_cast<std::uint16_t>((1U << composition::kHostPhaseCount) - 1U);
