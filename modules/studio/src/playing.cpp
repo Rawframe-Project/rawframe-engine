@@ -1,4 +1,5 @@
 #include "rawframe/authoring_session/cooked_copy.h"
+#include "rawframe/base/elementary.h"
 #include "rawframe/render/device.h"
 #include "shell.h"
 
@@ -664,14 +665,16 @@ void ShellParticipant::scaleDragged(const Moved& moved, std::map<std::string, do
         if (kEye != nullptr && kTarget != nullptr && kEye->items().size() == 3 && kTarget->items().size() == 3) {
             const double kX = kTarget->items()[0].real().value_or(0) - kEye->items()[0].real().value_or(0);
             const double kZ = kTarget->items()[2].real().value_or(0) - kEye->items()[2].real().value_or(0);
-            const double kLength = std::hypot(kX, kZ);
+            const double kLength = std::sqrt((kX * kX) + (kZ * kZ));
             if (kLength > 1e-6) {
                 right = {-kZ / kLength, kX / kLength};
             }
         }
     }
     const double kAlong = moved.how == Moved::How::Height ? moved.y : moved.x * right[0] + moved.z * right[1];
-    const double kFactor = std::clamp(std::exp2(kAlong), 0.05, 20.0);
+    // The engine's own power of two: the size written is the same bits on
+    // every platform.
+    const double kFactor = std::clamp(base::exp2(kAlong), 0.05, 20.0);
     static_cast<void>(pose);
     std::string why;
     const std::optional<Catalog::Component> kBody = componentNamed(catalog_, "rawframe.physics3d.body", why);
@@ -763,15 +766,18 @@ void ShellParticipant::moveDragged(const Moved& moved, bool live) {
     } else {
         // The angle about +Y from where it was pressed to where it was
         // let go, seen from the entity's place; composed before its turn.
-        const double kTurn = snapped(std::atan2(moved.from[2] - pose["z"], moved.from[0] - pose["x"]) -
-                                         std::atan2(moved.to[2] - pose["z"], moved.to[0] - pose["x"]),
+        // The engine's own angles, sine and cosine: the turn written is the
+        // same bits on every platform.
+        const double kTurn = snapped(base::atan2(moved.from[2] - pose["z"], moved.from[0] - pose["x"]) -
+                                         base::atan2(moved.to[2] - pose["z"], moved.to[0] - pose["x"]),
                                      snap_.turn * std::numbers::pi / 180);
         const bool kNone = pose["qx"] == 0 && pose["qy"] == 0 && pose["qz"] == 0 && pose["qw"] == 0;
         const std::array<double, 4> kWas = kNone
                                                ? std::array<double, 4>{0, 0, 0, 1}
                                                : std::array<double, 4>{pose["qx"], pose["qy"], pose["qz"], pose["qw"]};
-        const double kSin = std::sin(kTurn / 2);
-        const double kCos = std::cos(kTurn / 2);
+        const base::SineCosine kHalfTurn = base::sinCos(kTurn / 2);
+        const double kSin = kHalfTurn.sine;
+        const double kCos = kHalfTurn.cosine;
         // (0, s, 0, c) times (x, y, z, w).
         changed = {{"qx", kCos * kWas[0] + kSin * kWas[2]},
                    {"qy", kCos * kWas[1] + kSin * kWas[3]},

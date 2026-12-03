@@ -1,4 +1,5 @@
 #include "hints.h"
+#include "rawframe/base/elementary.h"
 #include "shell.h"
 
 // The Inspector as the screen design draws it: the entity's head,
@@ -109,9 +110,9 @@ std::array<double, 3> degreesOf(const std::array<double, 4>& quaternion) noexcep
     const double z = kZ / kLength;
     const double w = kW / kLength;
     constexpr double kDegrees = 180 / std::numbers::pi;
-    const double kPitch = std::asin(std::clamp(2 * ((w * x) - (y * z)), -1.0, 1.0));
-    const double kYaw = std::atan2(2 * ((x * z) + (w * y)), 1 - (2 * ((x * x) + (y * y))));
-    const double kRoll = std::atan2(2 * ((x * y) + (w * z)), 1 - (2 * ((x * x) + (z * z))));
+    const double kPitch = base::asin(std::clamp(2 * ((w * x) - (y * z)), -1.0, 1.0));
+    const double kYaw = base::atan2(2 * ((x * z) + (w * y)), 1 - (2 * ((x * x) + (y * y))));
+    const double kRoll = base::atan2(2 * ((x * y) + (w * z)), 1 - (2 * ((x * x) + (z * z))));
     // Shown to a hundredth, without a negative nought.
     const auto kRoundedOf = [](double radians) {
         const double kRounded = std::round(radians * kDegrees * 100) / 100;
@@ -121,13 +122,18 @@ std::array<double, 3> degreesOf(const std::array<double, 4>& quaternion) noexcep
 }
 
 std::array<double, 4> quaternionOf(const std::array<double, 3>& degrees) noexcept {
+    // The engine's own sine and cosine: the quaternion is written to the
+    // scene, the same bits on every platform.
     constexpr double kHalf = std::numbers::pi / 360;
-    const double kCx = std::cos(degrees[0] * kHalf);
-    const double kSx = std::sin(degrees[0] * kHalf);
-    const double kCy = std::cos(degrees[1] * kHalf);
-    const double kSy = std::sin(degrees[1] * kHalf);
-    const double kCz = std::cos(degrees[2] * kHalf);
-    const double kSz = std::sin(degrees[2] * kHalf);
+    const base::SineCosine kX = base::sinCos(degrees[0] * kHalf);
+    const base::SineCosine kY = base::sinCos(degrees[1] * kHalf);
+    const base::SineCosine kZ = base::sinCos(degrees[2] * kHalf);
+    const double kCx = kX.cosine;
+    const double kSx = kX.sine;
+    const double kCy = kY.cosine;
+    const double kSy = kY.sine;
+    const double kCz = kZ.cosine;
+    const double kSz = kZ.sine;
     // Yaw, then pitch, then roll: qy qx qz.
     return {(kCy * kSx * kCz) + (kSy * kCx * kSz),
             (kSy * kCx * kCz) - (kCy * kSx * kSz),
@@ -242,7 +248,7 @@ result::Status ShellParticipant::vectorRow(const std::string& component,
     if (kFlatTurn) {
         const double kC = axes[0].text.has_value() ? std::strtod(axes[0].text->c_str(), nullptr) : 1.0;
         const double kS = axes[1].text.has_value() ? std::strtod(axes[1].text->c_str(), nullptr) : 0.0;
-        flatAngle = std::atan2(kS, kC) * 180.0 / std::numbers::pi;
+        flatAngle = base::atan2(kS, kC) * 180.0 / std::numbers::pi;
         if (std::abs(flatAngle) < 1e-9) {
             flatAngle = 0;
         }

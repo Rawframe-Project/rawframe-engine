@@ -1,4 +1,5 @@
 #include "hints.h"
+#include "rawframe/base/elementary.h"
 #include "shell.h"
 
 #include <algorithm>
@@ -889,10 +890,12 @@ void ShellParticipant::apply(const FieldRow& row, const std::string& text) {
         }
         // A 2D pose's angle is its cosine and sine.
         if (row.field == "angle") {
-            const double kRadians = kDegrees * std::numbers::pi / 180.0;
+            // The engine's own sine and cosine, so the scene written is the
+            // same bits on every platform.
+            const base::SineCosine kTurn = base::sinCos(kDegrees * std::numbers::pi / 180.0);
             std::vector<Value> operations;
             for (const auto& [kPart, kNumber] :
-                 {std::pair<std::string_view, double>{"c", std::cos(kRadians)}, {"s", std::sin(kRadians)}}) {
+                 {std::pair<std::string_view, double>{"c", kTurn.cosine}, {"s", kTurn.sine}}) {
                 Value part = operationOn("scene.set_field");
                 part.add("component", Value::string(row.component));
                 part.add("field", Value::string(std::string{kPart}));
