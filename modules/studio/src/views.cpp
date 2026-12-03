@@ -123,7 +123,10 @@ std::optional<Value> flatView(const std::optional<Value>& view, bool flat) {
             (*kInto)[axis] = *kReal;
         }
     }
-    const double kFar = std::max(std::hypot(eye[0] - target[0], eye[1] - target[1], eye[2] - target[2]), 3.0);
+    const double kDx = eye[0] - target[0];
+    const double kDy = eye[1] - target[1];
+    const double kDz = eye[2] - target[2];
+    const double kFar = std::max(std::sqrt((kDx * kDx) + (kDy * kDy) + (kDz * kDz)), 3.0);
     Value made = Value::object();
     if (flat) {
         made.add("eye", point(target[0], target[1], target[2] + kFar));

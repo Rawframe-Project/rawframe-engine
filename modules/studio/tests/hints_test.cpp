@@ -6,7 +6,9 @@
 #include "rawframe/test/test.h"
 
 #include <array>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 
 using namespace rawframe::studio;
 
@@ -73,4 +75,16 @@ RAWFRAME_TEST(ATurnInDegreesReadsBackAsTyped) {
     const std::array<double, 4> kQuarter = quaternionOf({0, 90, 0});
     RAWFRAME_EXPECT(std::abs(kQuarter[1] - std::sqrt(0.5)) < 1e-9 && std::abs(kQuarter[3] - std::sqrt(0.5)) < 1e-9);
     RAWFRAME_EXPECT((degreesOf({0, 0, 0, 1}) == std::array<double, 3>{0, 0, 0}));
+}
+
+// A turn typed is written as the same bits on every platform: the engine's
+// own sine and cosine, never the C library's, so a scene an agent writes on
+// Linux and one written on Windows match.
+RAWFRAME_TEST(ATurnTypedIsWrittenAsTheSameBitsEverywhere) {
+    const std::array<double, 4> kWritten = quaternionOf({20, -70, 15});
+    constexpr std::array<std::uint64_t, 4> kBits = {
+        0x3fb13a70da474833ULL, 0xbfe283dd1cf3688eULL, 0x3fca1e24269638e7ULL, 0x3fe92d8258250752ULL};
+    for (std::size_t part = 0; part < 4; ++part) {
+        RAWFRAME_EXPECT(std::bit_cast<std::uint64_t>(kWritten[part]) == kBits[part]);
+    }
 }
