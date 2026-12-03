@@ -236,11 +236,13 @@ RAWFRAME_TEST(ADriversPipelineCacheIsKeptForTheNextDevice) {
     RAWFRAME_EXPECT(asked.has_value() && !(*asked)->pipelineCache().has_value() &&
                     (*asked)->pipelineCacheOutcome() == render::PipelineCacheOutcome::None);
     std::vector<std::byte> cache;
+    bool vulkan = false;
     {
         auto first = opened();
         if (first == nullptr) {
             return;
         }
+        vulkan = first->vulkan().has_value();
         RAWFRAME_EXPECT(first->pipelineCacheOutcome() == render::PipelineCacheOutcome::None);
         auto kept = first->pipelineCache();
         RAWFRAME_EXPECT(kept.has_value());
@@ -249,8 +251,11 @@ RAWFRAME_TEST(ADriversPipelineCacheIsKeptForTheNextDevice) {
         }
         cache = std::move(*kept);
     }
-    // Maul RHI's envelope, then the driver's own.
-    RAWFRAME_EXPECT(cache.size() > 64);
+    // Maul RHI's envelope, then the driver's own where it keeps one: a
+    // Vulkan driver does; Direct3D 12 and Metal keep none yet, so their
+    // cache is the envelope alone, still taken and still checked.
+    RAWFRAME_EXPECT(cache.size() >= 64);
+    RAWFRAME_EXPECT(!vulkan || cache.size() > 64);
     auto second = opened({.allowSoftware = true, .pipelineCache = cache});
     RAWFRAME_EXPECT(second != nullptr && second->pipelineCacheOutcome() == render::PipelineCacheOutcome::Taken);
     second.reset();
