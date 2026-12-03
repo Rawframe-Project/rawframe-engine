@@ -230,18 +230,37 @@ struct Output::State {
     /// Makes a stream on `device` at the rate the mixer renders at: the
     /// platform converts where it can; the null device runs at any rate
     /// without conversion, which a device may also do.
-    [[nodiscard]] bool make(maudDeviceId device) noexcept {
+    [[nodiscard]] bool make(maudDeviceId device, maudStreamId& into) noexcept {
         maudStreamDef def = streamDef(device);
         def.sampleRate = rate;
         constexpr std::array<maudRatePolicy, 2> kPolicies{maud_ratePlatformConverted, maud_rateRequired};
         for (const maudRatePolicy kPolicy : std::span{kPolicies}.subspan(offline() ? 1 : 0)) {
             def.ratePolicy = kPolicy;
-            if (maudCreateStream(context, &def, &stream) == maud_success) {
+            if (maudCreateStream(context, &def, &into) == maud_success) {
                 return true;
             }
         }
-        stream = {};
+        into = {};
         return false;
+    }
+
+    /// Whether the stream plays on: made, and not on a device gone.
+    [[nodiscard]] bool playing() const noexcept {
+        maudStreamStatus status{};
+        return stream.index1 != 0 && maudStream_GetStatus(context, stream, &status) == maud_success &&
+               status.suspension != maud_suspendDeviceLost;
+    }
+
+    /// Lets the stream go for `made`, started if the output renders.
+    void take(maudDeviceId device, maudStreamId made) noexcept {
+        if (stream.index1 != 0) {
+            // Returns once the device's thread has left its last callback.
+            static_cast<void>(maudDestroyStream(context, stream));
+        }
+        stream = made;
+        shared.moves.fetch_add(1, std::memory_order_relaxed);
+        openedOn = device;
+        lost = rendering && maudStream_Start(context, stream) != maud_success;
     }
 
     /// Makes the stream again on `device` (the null id for the default),
@@ -249,28 +268,45 @@ struct Output::State {
     /// the default. True when a stream was made; with none, the output is
     /// lost until a device takes one. The lock is held.
     bool reopen(maudDeviceId device) noexcept {
+        // Another device is tried beside a stream that plays on, which goes
+        // only once the new one is made, so a move leaves no gap. One that
+        // refuses beside the default leaves the sound there, with no move;
+        // beside another chosen device, the default is made beside it and
+        // takes the sound, as a refusal is passed over for the default. On
+        // the same device the old stream goes first, as a device may take
+        // one stream at a time.
+        if (device.index1 != 0 && !same(device, openedOn) && playing()) {
+            maudStreamId tried{};
+            if (make(device, tried)) {
+                take(device, tried);
+                return true;
+            }
+            refused = device;
+            if (openedOn.index1 != 0 && make(maudDeviceId{}, tried)) {
+                take(maudDeviceId{}, tried);
+                return true;
+            }
+            // With the default refusing too, the sound stays where it plays.
+            return false;
+        }
         if (stream.index1 != 0) {
             // Returns once the device's thread has left its last callback.
             static_cast<void>(maudDestroyStream(context, stream));
             stream = {};
         }
-        bool made = make(device);
-        if (!made && device.index1 != 0) {
-            // The device is blamed only when the default does better: with
-            // neither, the platform has no sound to give.
-            made = make(maudDeviceId{});
-            if (made) {
-                refused = device;
-                device = maudDeviceId{};
-            }
+        maudStreamId made{};
+        if (make(device, made)) {
+            take(device, made);
+            return true;
         }
-        if (!made) {
-            return false;
+        // The device is blamed only when the default does better: with
+        // neither, the platform has no sound to give.
+        if (device.index1 != 0 && make(maudDeviceId{}, made)) {
+            refused = device;
+            take(maudDeviceId{}, made);
+            return true;
         }
-        shared.moves.fetch_add(1, std::memory_order_relaxed);
-        openedOn = device;
-        lost = rendering && maudStream_Start(context, stream) != maud_success;
-        return true;
+        return false;
     }
 
     /// Puts the stream on the device it should be on; true when it moved.
