@@ -269,17 +269,25 @@ struct Output::State {
     /// lost until a device takes one. The lock is held.
     bool reopen(maudDeviceId device) noexcept {
         // Another device is tried beside a stream that plays on, which goes
-        // only once the new one is made: one that refuses leaves the sound
-        // as it was, with no gap and no move. On the same device the old
-        // stream goes first, as a device may take one stream at a time.
+        // only once the new one is made, so a move leaves no gap. One that
+        // refuses beside the default leaves the sound there, with no move;
+        // beside another chosen device, the default is made beside it and
+        // takes the sound, as a refusal is passed over for the default. On
+        // the same device the old stream goes first, as a device may take
+        // one stream at a time.
         if (device.index1 != 0 && !same(device, openedOn) && playing()) {
             maudStreamId tried{};
-            if (!make(device, tried)) {
-                refused = device;
-                return false;
+            if (make(device, tried)) {
+                take(device, tried);
+                return true;
             }
-            take(device, tried);
-            return true;
+            refused = device;
+            if (openedOn.index1 != 0 && make(maudDeviceId{}, tried)) {
+                take(maudDeviceId{}, tried);
+                return true;
+            }
+            // With the default refusing too, the sound stays where it plays.
+            return false;
         }
         if (stream.index1 != 0) {
             // Returns once the device's thread has left its last callback.
