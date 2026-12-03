@@ -249,8 +249,13 @@ RAWFRAME_TEST(ADriversPipelineCacheIsKeptForTheNextDevice) {
         }
         cache = std::move(*kept);
     }
-    // Maul RHI's envelope, then the driver's own.
+    // Maul RHI's envelope, then the driver's own where it keeps one: Vulkan
+    // does, the driver on Linux; Direct3D 12 and Metal keep none yet, so
+    // their cache is the envelope alone, still taken and still checked.
+    RAWFRAME_EXPECT(cache.size() >= 64);
+#if defined(__linux__)
     RAWFRAME_EXPECT(cache.size() > 64);
+#endif
     auto second = opened({.allowSoftware = true, .pipelineCache = cache});
     RAWFRAME_EXPECT(second != nullptr && second->pipelineCacheOutcome() == render::PipelineCacheOutcome::Taken);
     second.reset();
