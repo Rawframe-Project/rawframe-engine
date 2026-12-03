@@ -19,7 +19,8 @@
 #                            games, and every integration test.
 #   tools/check.sh nightly   also clang-shipping and wasm-shipping, the
 #                            tick and web download budgets measured in them,
-#                            and the tests labeled quarantined.
+#                            the elementary functions' errors against long
+#                            double, and the tests labeled quarantined.
 #
 # The builds are the presets of CMakePresets.json, in out/<preset>, reused
 # from run to run. Each tree's logs sit beside it. JOBS (default 8) bounds
@@ -80,6 +81,7 @@ rules() {
     python3 tools/reap_test.py -q || fail "reap.py's tests"
     python3 tools/gen_shaders.py --check || fail "the shader containers' stamps"
     python3 tools/gen_shaders_test.py -q || fail "gen_shaders.py's tests"
+    python3 tools/gen_math_constants.py --check || fail "the math constants"
     if [ -f "$org/scripts/docs_check.py" ]; then
         local exclude=()
         while read -r path; do
@@ -315,6 +317,8 @@ full | nightly)
             step "web budget"
             tools/web_budget.sh check || fail "web budget"
         fi
+        step "elementary error"
+        out/clang-development/modules/base/rawframe_elementary_ulps || fail "elementary error"
     fi
     ;;
 esac

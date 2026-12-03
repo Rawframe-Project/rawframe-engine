@@ -1,5 +1,6 @@
 #include "rawframe/input_kest/sources.h"
 
+#include "rawframe/base/elementary.h"
 #include "rawframe/input/actions.h"
 #include "rawframe/input/navigation.h"
 #include "rawframe/input/pairing.h"
@@ -240,12 +241,13 @@ public:
             // A hand somewhere before the chest, turned a little, now and
             // then not located.
             const float kTurn = kSigned() * 0.3F;
-            event.pose = input::Pose{.position = {kSigned() * 0.4F,
-                                                  1.0F + (random_.nextFloat() * 0.5F),
-                                                  -0.2F - (random_.nextFloat() * 0.4F)},
-                                     .orientation = {0, std::sin(kTurn), 0, std::cos(kTurn)},
-                                     .located = random_.nextU32() % 8 != 0,
-                                     .tracked = false};
+            event.pose = input::Pose{
+                .position = {kSigned() * 0.4F,
+                             1.0F + (random_.nextFloat() * 0.5F),
+                             -0.2F - (random_.nextFloat() * 0.4F)},
+                .orientation = {0, static_cast<float>(base::sin(kTurn)), 0, static_cast<float>(base::cos(kTurn))},
+                .located = random_.nextU32() % 8 != 0,
+                .tracked = false};
             break;
         }
         case input::ControlShape::Axis2:
@@ -256,8 +258,8 @@ public:
                 // Anywhere in the stick's circle, now and then let go.
                 const float kAngle = random_.nextFloat() * 6.2831853F;
                 const float kReach = random_.nextU32() % 4 == 0 ? 0.0F : std::sqrt(random_.nextFloat());
-                event.x = std::cos(kAngle) * kReach;
-                event.y = std::sin(kAngle) * kReach;
+                event.x = static_cast<float>(base::cos(kAngle)) * kReach;
+                event.y = static_cast<float>(base::sin(kAngle)) * kReach;
             }
             break;
         }

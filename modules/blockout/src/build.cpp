@@ -1,3 +1,4 @@
+#include "rawframe/base/elementary.h"
 #include "rawframe/blockout/blockout.h"
 #include "rawframe/mesh/errors.h"
 
@@ -289,7 +290,7 @@ std::vector<Polygon> facesOf(const Solid& solid) {
             ring.clear();
             for (std::uint32_t each = 0; each < solid.sides; ++each) {
                 const double kAngle = 2 * std::numbers::pi * each / solid.sides;
-                ring.push_back({kHalfX * std::cos(kAngle), kHalfZ * std::sin(kAngle)});
+                ring.push_back({kHalfX * base::cos(kAngle), kHalfZ * base::sin(kAngle)});
             }
         }
         const std::size_t kCount = ring.size();
@@ -312,8 +313,8 @@ std::vector<Polygon> facesOf(const Solid& solid) {
     }
     // Turned about +Y, then placed.
     const double kTurn = solid.turn * std::numbers::pi / 180;
-    const double kCos = std::cos(kTurn);
-    const double kSin = std::sin(kTurn);
+    const double kCos = base::cos(kTurn);
+    const double kSin = base::sin(kTurn);
     for (Point& corner : corners) {
         corner = {(corner[0] * kCos) + (corner[2] * kSin) + solid.at[0],
                   corner[1] + solid.at[1],

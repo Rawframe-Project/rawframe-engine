@@ -1,5 +1,6 @@
 #include "game_scenes.h"
 
+#include "rawframe/base/elementary.h"
 #include "rawframe/physics2d/components.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/scene/resolve.h"
@@ -330,8 +331,8 @@ void place(GameSpawnComponent& pose, const scatter::Placement& at, bool threeDim
         qw = kQx == 0 && kQy == 0 && kQz == 0 && qw == 0 ? 1 : qw;
         // The turn's quaternion, (0, sin, 0, cos) of half the angle, times
         // the pose's.
-        const double kS = std::sin(at.yaw / 2);
-        const double kC = std::cos(at.yaw / 2);
+        const double kS = base::sin(at.yaw / 2);
+        const double kC = base::cos(at.yaw / 2);
         setField(pose, "qx", (kC * kQx) + (kS * kQz));
         setField(pose, "qy", (kC * kQy) + (kS * qw));
         setField(pose, "qz", (kC * kQz) - (kS * kQx));
@@ -347,8 +348,8 @@ void place(GameSpawnComponent& pose, const scatter::Placement& at, bool threeDim
     double c = fieldOf(pose, "c");
     const double kS0 = fieldOf(pose, "s");
     c = c == 0 && kS0 == 0 ? 1 : c;
-    setField(pose, "c", (std::cos(at.yaw) * c) - (std::sin(at.yaw) * kS0));
-    setField(pose, "s", (std::sin(at.yaw) * c) + (std::cos(at.yaw) * kS0));
+    setField(pose, "c", (base::cos(at.yaw) * c) - (base::sin(at.yaw) * kS0));
+    setField(pose, "s", (base::sin(at.yaw) * c) + (base::cos(at.yaw) * kS0));
 }
 
 } // namespace

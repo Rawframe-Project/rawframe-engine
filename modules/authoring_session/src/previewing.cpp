@@ -451,7 +451,8 @@ Value Preview::movedTo(const std::optional<Point>& origin, const std::optional<P
     // The plane: level, or upright facing the eye along the press.
     std::array<double, 3> normal{0, 1, 0};
     if (kHeight) {
-        const double kAcross = std::hypot(pressed_->toward[0], pressed_->toward[2]);
+        const double kAcross =
+            std::sqrt((pressed_->toward[0] * pressed_->toward[0]) + (pressed_->toward[2] * pressed_->toward[2]));
         normal = kAcross > 1e-9 ? std::array<double, 3>{pressed_->toward[0] / kAcross, 0, pressed_->toward[2] / kAcross}
                                 : std::array<double, 3>{0, 0, 0};
     }

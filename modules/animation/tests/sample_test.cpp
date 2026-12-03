@@ -10,9 +10,11 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstdio>
 #include <memory>
 #include <numbers>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace rawframe;
@@ -198,7 +200,11 @@ RAWFRAME_TEST(EvaluationIsTheSameBitsEverywhere) {
         hex.push_back("0123456789abcdef"[std::to_integer<std::size_t>(kByte) >> 4U]);
         hex.push_back("0123456789abcdef"[std::to_integer<std::size_t>(kByte) & 0xFU]);
     }
-    RAWFRAME_EXPECT(hex == "372dffcc9502c76df2de13be54a617e10bf8f4630905da1a1d5be546cbf8d629");
+    constexpr std::string_view kPinned = "2dffea7f3323c2cccb2a2dc11bd27577e4bfa4992da8e85a4aff7f6016471360";
+    if (hex != kPinned) {
+        std::fprintf(stderr, "pose digest %s\n", hex.c_str());
+    }
+    RAWFRAME_EXPECT(hex == kPinned);
 }
 
 RAWFRAME_TEST(AClipBindsOnlyToItsSkeleton) {

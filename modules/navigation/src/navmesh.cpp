@@ -275,7 +275,12 @@ result::Result<Path> Navmesh::path(const Point& from, const Point& to, double re
         if (at > 0) {
             const Point& kFrom = path.points[static_cast<std::size_t>(at) - 1];
             const Point& kTo = path.points.back();
-            path.length += std::hypot(kTo[0] - kFrom[0], kTo[1] - kFrom[1], kTo[2] - kFrom[2]);
+            // The square root IEEE 754 rounds exactly, not a C library's
+            // hypot, whose last bit differs between platforms.
+            const double kX = kTo[0] - kFrom[0];
+            const double kY = kTo[1] - kFrom[1];
+            const double kZ = kTo[2] - kFrom[2];
+            path.length += std::sqrt((kX * kX) + (kY * kY) + (kZ * kZ));
         }
     }
     return path;

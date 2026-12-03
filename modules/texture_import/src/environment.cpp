@@ -1,3 +1,4 @@
+#include "rawframe/base/elementary.h"
 #include "rawframe/texture/errors.h"
 #include "rawframe/texture_import/import.h"
 
@@ -196,7 +197,8 @@ Vec directionOf(std::uint32_t face, double s, double t) noexcept {
         direction = {-s, -t, -1};
         break;
     }
-    const double kLength = std::hypot(direction[0], direction[1], direction[2]);
+    const double kLength =
+        std::sqrt((direction[0] * direction[0]) + (direction[1] * direction[1]) + (direction[2] * direction[2]));
     return {direction[0] / kLength, direction[1] / kLength, direction[2] / kLength};
 }
 
@@ -241,7 +243,7 @@ FacePoint faceOf(const Vec& direction) noexcept {
 std::array<double, 3> pictureDirection(double u, double v) noexcept {
     const double kAround = (u - 0.5) * 2 * std::numbers::pi;
     const double kUp = (0.5 - v) * std::numbers::pi;
-    return {std::sin(kAround) * std::cos(kUp), std::sin(kUp), -std::cos(kAround) * std::cos(kUp)};
+    return {base::sin(kAround) * base::cos(kUp), base::sin(kUp), -base::cos(kAround) * base::cos(kUp)};
 }
 
 namespace {
@@ -249,8 +251,8 @@ namespace {
 /// The picture's light in a direction, bilinear, wrapping across and
 /// clamped at the poles: where `pictureDirection` puts it.
 Rgb pictureAt(const LightImage& image, const Vec& direction) noexcept {
-    const double kU = 0.5 + (std::atan2(direction[0], -direction[2]) / (2 * std::numbers::pi));
-    const double kV = 0.5 - (std::asin(std::clamp(direction[1], -1.0, 1.0)) / std::numbers::pi);
+    const double kU = 0.5 + (base::atan2(direction[0], -direction[2]) / (2 * std::numbers::pi));
+    const double kV = 0.5 - (base::asin(std::clamp(direction[1], -1.0, 1.0)) / std::numbers::pi);
     const double kX = (kU * image.width) - 0.5;
     const double kY = std::clamp((kV * image.height) - 0.5, 0.0, static_cast<double>(image.height - 1));
     const double kLeft = std::floor(kX);
@@ -400,8 +402,8 @@ CubeLevel prefilter(const std::vector<CubeLevel>& chain, std::uint32_t side, dou
                     const double kSin = std::sqrt(std::max(0.0, 1 - (kCos * kCos)));
                     Vec half{};
                     for (std::size_t axis = 0; axis < 3; ++axis) {
-                        half[axis] = (kTangent[axis] * kSin * std::cos(kPhi)) +
-                                     (kBitangent[axis] * kSin * std::sin(kPhi)) + (kNormal[axis] * kCos);
+                        half[axis] = (kTangent[axis] * kSin * base::cos(kPhi)) +
+                                     (kBitangent[axis] * kSin * base::sin(kPhi)) + (kNormal[axis] * kCos);
                     }
                     const double kHalfCos = dot(kNormal, half);
                     Vec light{};
@@ -417,7 +419,7 @@ CubeLevel prefilter(const std::vector<CubeLevel>& chain, std::uint32_t side, dou
                     const double kDenominator = (kHalfCos * kHalfCos * (kAlpha2 - 1)) + 1;
                     const double kDistribution = kAlpha2 / (std::numbers::pi * kDenominator * kDenominator);
                     const double kSampleAngle = 4 / (samples * kDistribution);
-                    const double kLevel = (0.5 * std::log2(kSampleAngle / kTexelAngle)) + 1;
+                    const double kLevel = (0.5 * base::log2(kSampleAngle / kTexelAngle)) + 1;
                     const Rgb kLight = chainAt(chain, normalized(light), kLevel);
                     for (std::size_t channel = 0; channel < 3; ++channel) {
                         sum[channel] += kLight[channel] * kLightCos;

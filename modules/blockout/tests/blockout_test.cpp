@@ -3,11 +3,18 @@
 // they bound, so a face turned the wrong way or a cut that leaves a hole
 // open shows; and what is not a blockout refused by its line.
 
+#include "rawframe/base/sha256.h"
 #include "rawframe/blockout/blockout.h"
 #include "rawframe/test/test.h"
 
+#include <array>
+#include <bit>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
 #include <numbers>
+#include <string>
 #include <string_view>
 
 using namespace rawframe;
@@ -158,4 +165,35 @@ RAWFRAME_TEST(ASolidsFootprintIsWhereItsCornersReachFromAbove) {
     // Four sides: corners on the axes, a meter out.
     const Footprint kC = footprintOf(kRead->solids[2]);
     RAWFRAME_EXPECT(near(kC.minX, -1) && near(kC.maxX, 1) && near(kC.minZ, -1) && near(kC.maxZ, 1));
+}
+
+RAWFRAME_TEST(RimsAndTurnsAreTheSameBitsOnEveryPlatform) {
+    // A cylinder's rim and a solid's turn come from the engine's own sine
+    // and cosine (rawframe/base/elementary.h): the positions are pinned, so
+    // a platform that rounds one bit otherwise fails here, as a cook would
+    // differ.
+    const mesh::Mesh kCylinder =
+        made("blockout 1\ncylinder p at 1 0 2 radius 0.5 height 3 sides 7\nbox b at -2 0 1 size 2 1 3 turn 30\n");
+    base::Sha256 digest;
+    for (const auto& kAt : kCylinder.positions) {
+        for (const float kValue : kAt) {
+            const auto kBits = std::bit_cast<std::uint32_t>(kValue);
+            const std::array<std::byte, 4> kBytes{static_cast<std::byte>(kBits),
+                                                  static_cast<std::byte>(kBits >> 8U),
+                                                  static_cast<std::byte>(kBits >> 16U),
+                                                  static_cast<std::byte>(kBits >> 24U)};
+            digest.update(kBytes);
+        }
+    }
+    constexpr std::string_view kDigits = "0123456789abcdef";
+    std::string text;
+    for (const std::byte kByte : digest.finish()) {
+        text.push_back(kDigits[std::to_integer<unsigned>(kByte) >> 4U]);
+        text.push_back(kDigits[std::to_integer<unsigned>(kByte) & 0xFU]);
+    }
+    constexpr std::string_view kPinned = "cfb81b1dbd3c97cee7fe3f2e8868b85b8de6f9dcd423700a8c4730fddbadafd0";
+    if (text != kPinned) {
+        std::fprintf(stderr, "blockout positions: digest %s\n", text.c_str());
+    }
+    RAWFRAME_EXPECT(text == kPinned);
 }
