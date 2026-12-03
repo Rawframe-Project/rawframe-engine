@@ -268,25 +268,29 @@ struct Output::State {
     /// the default. True when a stream was made; with none, the output is
     /// lost until a device takes one. The lock is held.
     bool reopen(maudDeviceId device) noexcept {
-        // Another device is tried beside a stream that plays on, which goes
-        // only once the new one is made, so a move leaves no gap. One that
-        // refuses beside the default leaves the sound there, with no move;
-        // beside another chosen device, the default is made beside it and
-        // takes the sound, as a refusal is passed over for the default. On
-        // the same device the old stream goes first, as a device may take
-        // one stream at a time.
-        if (device.index1 != 0 && !same(device, openedOn) && playing()) {
+        // Another device, the default too, is tried beside a stream that
+        // plays on, which goes only once the new one is made, so a move
+        // leaves no gap. A chosen device that refuses beside the default
+        // leaves the sound there, with no move; beside another chosen
+        // device, the default is made beside it and takes the sound, as a
+        // refusal is passed over for the default. With the default refusing
+        // too, the sound stays where it plays, however often it is placed.
+        // On the same device the old stream goes first, as a device may
+        // take one stream at a time.
+        if (!same(device, openedOn) && playing()) {
             maudStreamId tried{};
             if (make(device, tried)) {
                 take(device, tried);
                 return true;
+            }
+            if (device.index1 == 0) {
+                return false;
             }
             refused = device;
             if (openedOn.index1 != 0 && make(maudDeviceId{}, tried)) {
                 take(maudDeviceId{}, tried);
                 return true;
             }
-            // With the default refusing too, the sound stays where it plays.
             return false;
         }
         if (stream.index1 != 0) {
