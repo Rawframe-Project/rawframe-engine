@@ -21,6 +21,7 @@
 #include "sequences.h"
 #include "splines.h"
 #include "ui_doors.h"
+#include "waypoints.h"
 
 #include <cstddef>
 #include <cstring>
@@ -139,10 +140,9 @@ public:
             RAWFRAME_TRY(addPhysicsDoors(doors, dimensions_, &doorContext_));
         }
         // A client bakes no navmesh: its prediction is told there is no way.
-        if (game.navigation.has_value()) {
-            RAWFRAME_TRY(addNavigationDoors(doors, nullptr));
-        }
+        RAWFRAME_TRY(addNavigationDoors(doors, nullptr));
         RAWFRAME_TRY(addGridDoors(doors, nullptr));
+        RAWFRAME_TRY(addWaypointDoors(doors, nullptr));
         // Nor does it measure splines: a predicted follower finds none.
         RAWFRAME_TRY(addSplineDoors(doors, nullptr));
         // Nor sequences: a predicted reader finds no event.

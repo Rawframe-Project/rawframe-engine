@@ -723,6 +723,9 @@ struct GameDescription {
     std::size_t mapped = world_replication::kMappedByDefault;
     std::optional<GamePhysics> physics;
     std::optional<GameNavigation> navigation;
+    /// From a `waypoints` line: the game places waypoints and roads, a graph
+    /// its programs ask the way across.
+    bool waypoints = false;
     GameCollision collision;
     /// From an `actions <file>` line and a `sample <program> <entry>` line,
     /// which come together and need an `input` line.

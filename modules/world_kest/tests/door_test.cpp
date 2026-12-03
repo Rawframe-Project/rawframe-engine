@@ -164,6 +164,38 @@ RAWFRAME_TEST(AWalkerAsksItsWayAcrossATilemapsCells) {
     RAWFRAME_EXPECT(grids.step(0xc1, 2.5, -0.5, 4.5, -0.5, true).x == 2.5);
 }
 
+RAWFRAME_TEST(AWalkerAsksItsWayAcrossTheWaypoints) {
+    // roads.kest's Ask, as the program lays it out.
+    struct Ask {
+        std::uint32_t nextId = 0;
+        double nextX = 0;
+        float remaining = 0;
+        bool found = false;
+        bool unknownFound = false;
+        std::uint32_t unknownId = 0;
+    };
+    play("roads.game", 3, [](world::World& world) {
+        const auto kAsk =
+            world.registry().find(schema::ComponentTypeId::fromText("6f2d8a41-9c7e-4b15-a3d0-58e1b2c7f904"));
+        RAWFRAME_EXPECT(kAsk.has_value());
+        if (!kAsk.has_value()) {
+            return;
+        }
+        const std::array<world::ColumnTerm, 1> kTerms = {world::ColumnTerm{*kAsk, world::Access::Read}};
+        auto query = world::ColumnQuery::resolve(kTerms, world.registry());
+        Ask asked;
+        query->forEachChunk(world, [&asked](const world::ColumnChunk& chunk) {
+            if (!chunk.entities.empty()) {
+                std::memcpy(&asked, chunk.columns[0], sizeof asked);
+            }
+        });
+        // By the cheap road round the east: waypoint 2 next, twenty meters.
+        RAWFRAME_EXPECT(asked.found && asked.nextId == 2 && asked.nextX == 10 && asked.remaining == 20);
+        // To a waypoint no one placed: the start, not found.
+        RAWFRAME_EXPECT(!asked.unknownFound && asked.unknownId == 1);
+    });
+}
+
 RAWFRAME_TEST(StructuralDoorsTwiceOverAreSkippedAtTheBarrier) {
     play("churn.game", 3, [](world::World& world) {
         // The four marked entities are gone, their second destroy and the
