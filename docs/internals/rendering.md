@@ -27,7 +27,7 @@ Each Host iteration makes one frame:
 3. **Record**: the GPU halves record the queued draws into the frame `render` owns, the scene first, then the canvas, then the UI over both.
 4. **Display**: the frame is submitted once and shown on each window's surface.
 
-Textures and meshes are uploaded once, and again when a reload replaces them; a frame's uploads keep within a budget, and what would pass it waits for a later frame. A view whose frames would draw the same picture as before draws nothing, so an idle editor viewport costs no processor.
+Textures and meshes are uploaded once, and again when a reload replaces them; a frame's uploads keep within a budget, and what would pass it waits for a later frame. A texture is cooked in BC7 for a desktop, ASTC 4x4 for a phone, or ETC2 with EAC alpha for a phone without ASTC (`texture::Format`); a device asks for each of those features its adapter has, and a texture whose format it cannot sample is drawn as nothing, never as garbage, and said once (`scene_texture_refused`, naming the texture and its format). A view whose frames would draw the same picture as before draws nothing, so an idle editor viewport costs no processor.
 
 ## Views
 

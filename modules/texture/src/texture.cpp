@@ -19,6 +19,10 @@ constexpr std::size_t kLevelIndexBytes = 3 * 8;
 // Khronos Data Format constants (khr_df.h) for the formats here.
 constexpr std::uint32_t kModelRgbsda = 1;
 constexpr std::uint32_t kModelBc7 = 134;
+constexpr std::uint32_t kModelEtc2 = 161;
+constexpr std::uint32_t kModelAstc = 162;
+// ETC2's color channel; its EAC alpha is the alpha channel.
+constexpr std::uint32_t kChannelEtc2Color = 2;
 constexpr std::uint32_t kPrimariesBt709 = 1;
 constexpr std::uint32_t kTransferLinear = 1;
 constexpr std::uint32_t kTransferSrgb = 2;
@@ -40,8 +44,19 @@ std::unexpected<result::Error> overLimit(std::string_view why) {
 }
 
 bool compressed(Format format) noexcept {
-    return format == Format::Bc7 || format == Format::Bc7Srgb;
+    return isBlockCompressed(format);
 }
+
+constexpr std::array<Format, 10> kFormats = {Format::Rgba8,
+                                             Format::Rgba8Srgb,
+                                             Format::Bc7,
+                                             Format::Bc7Srgb,
+                                             Format::Rgba16Float,
+                                             Format::R8,
+                                             Format::Astc4x4,
+                                             Format::Astc4x4Srgb,
+                                             Format::Etc2Rgba8,
+                                             Format::Etc2Rgba8Srgb};
 
 std::uint32_t vulkanFormat(Format format) noexcept {
     switch (format) {
@@ -57,6 +72,14 @@ std::uint32_t vulkanFormat(Format format) noexcept {
         return 97; // VK_FORMAT_R16G16B16A16_SFLOAT
     case Format::R8:
         return 9; // VK_FORMAT_R8_UNORM
+    case Format::Astc4x4:
+        return 157; // VK_FORMAT_ASTC_4x4_UNORM_BLOCK
+    case Format::Astc4x4Srgb:
+        return 158; // VK_FORMAT_ASTC_4x4_SRGB_BLOCK
+    case Format::Etc2Rgba8:
+        return 151; // VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK
+    case Format::Etc2Rgba8Srgb:
+        return 152; // VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK
     }
     return 0;
 }
@@ -77,8 +100,7 @@ std::uint32_t typeSize(Format format) noexcept {
 }
 
 std::optional<Format> formatOfVulkan(std::uint32_t value) noexcept {
-    for (const Format kFormat :
-         {Format::Rgba8, Format::Rgba8Srgb, Format::Bc7, Format::Bc7Srgb, Format::Rgba16Float, Format::R8}) {
+    for (const Format kFormat : kFormats) {
         if (vulkanFormat(kFormat) == value) {
             return kFormat;
         }
@@ -96,16 +118,39 @@ std::size_t alignmentOf(Format format) noexcept {
 std::vector<std::uint32_t> descriptorOf(Format format) {
     const std::uint32_t kTransfer = isSrgb(format) ? kTransferSrgb : kTransferLinear;
     std::vector<std::uint32_t> words;
-    if (compressed(format)) {
-        constexpr std::uint32_t kBlockBytes = 24 + 16;
+    if (format == Format::Etc2Rgba8 || format == Format::Etc2Rgba8Srgb) {
+        constexpr std::uint32_t kBlockBytes = 24 + (2 * 16);
+        // Two samples: the block's first 64 bits, its EAC alpha (linear even
+        // in an sRGB format), then 64 bits of ETC2 color.
+        const std::uint32_t kAlphaType = kChannelAlpha | (isSrgb(format) ? kSampleLinear : 0U);
         words = {4 + kBlockBytes,
                  0,
                  kVersion13 | (kBlockBytes << 16U),
-                 kModelBc7 | (kPrimariesBt709 << 8U) | (kTransfer << 16U),
+                 kModelEtc2 | (kPrimariesBt709 << 8U) | (kTransfer << 16U),
                  3U | (3U << 8U),
                  16,
                  0,
-                 // One sample: 128 bits of BC7 color.
+                 0U | (63U << 16U) | (kAlphaType << 24U),
+                 0,
+                 0,
+                 0xFFFFFFFFU,
+                 64U | (63U << 16U) | (kChannelEtc2Color << 24U),
+                 0,
+                 0,
+                 0xFFFFFFFFU};
+        return words;
+    }
+    if (compressed(format)) {
+        constexpr std::uint32_t kBlockBytes = 24 + 16;
+        const bool kAstc = format == Format::Astc4x4 || format == Format::Astc4x4Srgb;
+        words = {4 + kBlockBytes,
+                 0,
+                 kVersion13 | (kBlockBytes << 16U),
+                 (kAstc ? kModelAstc : kModelBc7) | (kPrimariesBt709 << 8U) | (kTransfer << 16U),
+                 3U | (3U << 8U),
+                 16,
+                 0,
+                 // One sample: the block's 128 bits.
                  0U | (127U << 16U),
                  0,
                  0,
@@ -238,7 +283,39 @@ float floatOf(std::uint16_t half) noexcept {
 }
 
 bool isSrgb(Format format) noexcept {
-    return format == Format::Rgba8Srgb || format == Format::Bc7Srgb;
+    return format == Format::Rgba8Srgb || format == Format::Bc7Srgb || format == Format::Astc4x4Srgb ||
+           format == Format::Etc2Rgba8Srgb;
+}
+
+bool isBlockCompressed(Format format) noexcept {
+    return format == Format::Bc7 || format == Format::Bc7Srgb || format == Format::Astc4x4 ||
+           format == Format::Astc4x4Srgb || format == Format::Etc2Rgba8 || format == Format::Etc2Rgba8Srgb;
+}
+
+std::string_view nameOf(Format format) noexcept {
+    switch (format) {
+    case Format::Rgba8:
+        return "rgba8";
+    case Format::Rgba8Srgb:
+        return "rgba8_srgb";
+    case Format::Bc7:
+        return "bc7";
+    case Format::Bc7Srgb:
+        return "bc7_srgb";
+    case Format::Rgba16Float:
+        return "rgba16f";
+    case Format::R8:
+        return "r8";
+    case Format::Astc4x4:
+        return "astc_4x4";
+    case Format::Astc4x4Srgb:
+        return "astc_4x4_srgb";
+    case Format::Etc2Rgba8:
+        return "etc2_rgba8";
+    case Format::Etc2Rgba8Srgb:
+        return "etc2_rgba8_srgb";
+    }
+    return "unknown";
 }
 
 std::size_t levelBytes(Format format, std::uint32_t width, std::uint32_t height) noexcept {

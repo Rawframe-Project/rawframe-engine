@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <vector>
 
 using namespace rawframe;
 
@@ -88,4 +89,62 @@ RAWFRAME_TEST(ANewRevisionPastTheBudgetLeavesTheOneHeldDrawn) {
     // One of another size cannot be drawn from the one held: it waits.
     held.begin(1000);
     RAWFRAME_EXPECT(!held.choose(kPicture, picture(16, std::byte{3})));
+}
+
+RAWFRAME_TEST(AFormatIsSampledWhereTheAdapterTakesIt) {
+    using texture::Format;
+    const render::AdapterDescription kDesktop{.blockCompression = true};
+    const render::AdapterDescription kPhone{.astc = true, .etc2 = true};
+    const render::AdapterDescription kOldPhone{.etc2 = true};
+    for (const Format kAlways : {Format::Rgba8, Format::Rgba8Srgb, Format::Rgba16Float, Format::R8}) {
+        RAWFRAME_EXPECT(render::samples(render::AdapterDescription{}, kAlways));
+    }
+    RAWFRAME_EXPECT(render::samples(kDesktop, Format::Bc7Srgb) && !render::samples(kDesktop, Format::Astc4x4) &&
+                    !render::samples(kDesktop, Format::Etc2Rgba8Srgb));
+    RAWFRAME_EXPECT(!render::samples(kPhone, Format::Bc7) && render::samples(kPhone, Format::Astc4x4Srgb) &&
+                    render::samples(kPhone, Format::Etc2Rgba8));
+    RAWFRAME_EXPECT(!render::samples(kOldPhone, Format::Astc4x4) && render::samples(kOldPhone, Format::Etc2Rgba8Srgb));
+}
+
+// A texture of each block-compressed format is drawn where the device
+// samples it, and otherwise refused, drawn as nothing and said once.
+RAWFRAME_TEST(ATextureInAFormatTheDeviceCannotSampleIsRefusedOnce) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto textures = render::DeviceTextures::create(*kDevice);
+    RAWFRAME_EXPECT(textures.has_value() && kDevice->adapter().has_value());
+    if (!textures.has_value() || !kDevice->adapter().has_value()) {
+        return;
+    }
+    render::DeviceTextures& held = **textures;
+    std::uint64_t id = 100;
+    std::uint64_t refused = 0;
+    for (const texture::Format kFormat : {texture::Format::Bc7,
+                                          texture::Format::Astc4x4,
+                                          texture::Format::Astc4x4Srgb,
+                                          texture::Format::Etc2Rgba8,
+                                          texture::Format::Etc2Rgba8Srgb}) {
+        texture::Texture made{.format = kFormat};
+        made.levels.push_back(texture::Level{.width = 8, .height = 8, .bytes = std::vector<std::byte>(4 * 16)});
+        const auto kImage = std::make_shared<const texture::Texture>(std::move(made));
+        const bool kSampled = render::samples(*kDevice->adapter(), kFormat);
+        held.begin(std::uint64_t{1} << 20U);
+        RAWFRAME_EXPECT(held.choose(id, kImage) == kSampled);
+        // Asked again, it is not said again.
+        RAWFRAME_EXPECT(held.choose(id, kImage) == kSampled);
+        const std::vector<render::RefusedTexture> kSaid = held.refused();
+        const render::RefusedTexture kExpected{.id = id, .format = kFormat};
+        RAWFRAME_EXPECT(kSampled ? kSaid.empty() : (kSaid.size() == 1 && kSaid[0] == kExpected));
+        refused += kSampled ? 0 : 1;
+        held.ended(true);
+        ++id;
+    }
+    RAWFRAME_EXPECT(held.statistics().formatsRefused == refused && held.refused().empty());
+    std::printf("adapter %s: bc %d, astc %d, etc2 %d\n",
+                kDevice->adapter()->name.c_str(),
+                static_cast<int>(kDevice->adapter()->blockCompression),
+                static_cast<int>(kDevice->adapter()->astc),
+                static_cast<int>(kDevice->adapter()->etc2));
 }

@@ -56,7 +56,15 @@ std::uint32_t wordAt(std::span<const std::byte> bytes, std::size_t at) {
 } // namespace
 
 RAWFRAME_TEST(EveryFormatRoundTripsWithItsLevels) {
-    for (const Format kFormat : {Format::Rgba8, Format::Rgba8Srgb, Format::Bc7, Format::Bc7Srgb, Format::R8}) {
+    for (const Format kFormat : {Format::Rgba8,
+                                 Format::Rgba8Srgb,
+                                 Format::Bc7,
+                                 Format::Bc7Srgb,
+                                 Format::R8,
+                                 Format::Astc4x4,
+                                 Format::Astc4x4Srgb,
+                                 Format::Etc2Rgba8,
+                                 Format::Etc2Rgba8Srgb}) {
         for (const Texture& kTexture : {chain(kFormat, 5, 3), chain(kFormat, 64, 16), chain(kFormat, 9, 9, 1)}) {
             const auto kBytes = encode(kTexture);
             RAWFRAME_EXPECT(kBytes.has_value());
@@ -87,7 +95,11 @@ RAWFRAME_TEST(TheContainerIsKhronossForEachFormat) {
                              Case{Format::Rgba8Srgb, 43, 1, 2},
                              Case{Format::Bc7, 145, 134, 1},
                              Case{Format::Bc7Srgb, 146, 134, 2},
-                             Case{Format::R8, 9, 1, 1}}) {
+                             Case{Format::R8, 9, 1, 1},
+                             Case{Format::Astc4x4, 157, 162, 1},
+                             Case{Format::Astc4x4Srgb, 158, 162, 2},
+                             Case{Format::Etc2Rgba8, 151, 161, 1},
+                             Case{Format::Etc2Rgba8Srgb, 152, 161, 2}}) {
         const auto kBytes = encode(chain(each.format, 8, 8));
         RAWFRAME_EXPECT(kBytes.has_value());
         if (!kBytes.has_value()) {
@@ -101,10 +113,19 @@ RAWFRAME_TEST(TheContainerIsKhronossForEachFormat) {
             const std::uint32_t kAlpha = wordAt(*kBytes, kDescriptorAt + 28 + (3 * 16));
             RAWFRAME_EXPECT((kAlpha >> 24U) == (15U | 0x10U));
         }
+        // ETC2 RGBA8's two samples: 64 bits of EAC alpha (linear in an sRGB
+        // format), then 64 bits of color.
+        if (each.format == Format::Etc2Rgba8 || each.format == Format::Etc2Rgba8Srgb) {
+            const std::uint32_t kAlpha = wordAt(*kBytes, kDescriptorAt + 28);
+            const std::uint32_t kColor = wordAt(*kBytes, kDescriptorAt + 28 + 16);
+            RAWFRAME_EXPECT((kAlpha & 0xFFFFU) == 0 && ((kAlpha >> 16U) & 0xFFU) == 63 &&
+                            (kAlpha >> 24U) == (each.format == Format::Etc2Rgba8Srgb ? (15U | 0x10U) : 15U));
+            RAWFRAME_EXPECT((kColor & 0xFFFFU) == 64 && ((kColor >> 16U) & 0xFFU) == 63 && (kColor >> 24U) == 2);
+        }
         // Levels are smallest first, each on its block's alignment.
         const std::uint64_t kFirst = wordAt(*kBytes, 80);
         const std::uint64_t kLast = wordAt(*kBytes, 80 + (3 * 24));
-        const std::uint64_t kAlignment = each.format == Format::Bc7 || each.format == Format::Bc7Srgb ? 16 : 4;
+        const std::uint64_t kAlignment = isBlockCompressed(each.format) ? 16 : 4;
         RAWFRAME_EXPECT(kLast < kFirst && kFirst % kAlignment == 0 && kLast % kAlignment == 0);
     }
 }

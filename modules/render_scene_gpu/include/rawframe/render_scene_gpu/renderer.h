@@ -16,6 +16,7 @@
 #include "rawframe/mesh/mesh.h"
 #include "rawframe/render/device.h"
 #include "rawframe/render/frame.h"
+#include "rawframe/render/textures.h"
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/render_scene_gpu/states.h"
 #include "rawframe/result/result.h"
@@ -177,6 +178,9 @@ public:
     void ended(bool submitted) noexcept override;
 
     [[nodiscard]] const RendererStatistics& statistics() const noexcept;
+    /// The scene's textures refused since this was last asked for a format
+    /// the device does not sample, each once (`DeviceTextures::refused`).
+    [[nodiscard]] std::vector<render::RefusedTexture> refusedTextures();
 
     /// What the scene draws over the composed picture (`final_output` post
     /// processes): a recorder of its own, to be recorded after every

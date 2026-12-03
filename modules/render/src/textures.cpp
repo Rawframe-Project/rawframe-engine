@@ -2,6 +2,7 @@
 
 #include "rawframe/render/errors.h"
 
+#include <algorithm>
 #include <map>
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/frame.h>
@@ -39,12 +40,20 @@ mrhiFormat formatOf(texture::Format format) noexcept {
         return mrhi_formatRgba16Float;
     case texture::Format::R8:
         return mrhi_formatR8Unorm;
+    case texture::Format::Astc4x4:
+        return mrhi_formatAstc4x4Unorm;
+    case texture::Format::Astc4x4Srgb:
+        return mrhi_formatAstc4x4UnormSrgb;
+    case texture::Format::Etc2Rgba8:
+        return mrhi_formatEtc2Rgba8Unorm;
+    case texture::Format::Etc2Rgba8Srgb:
+        return mrhi_formatEtc2Rgba8UnormSrgb;
     }
     return mrhi_formatRgba8Unorm;
 }
 
 bool blocks(texture::Format format) noexcept {
-    return format == texture::Format::Bc7 || format == texture::Format::Bc7Srgb;
+    return texture::isBlockCompressed(format);
 }
 
 /// Whether a texture made for `held` can draw what `image` holds.
@@ -90,6 +99,10 @@ struct DeviceTextures::State {
     std::map<std::uint64_t, mrhiResourceId> lent;
     std::vector<std::uint64_t> uploads;
     std::uint64_t budget = 0;
+    /// Refused for their format: every one, so each is said once, and
+    /// those not yet asked for.
+    std::vector<RefusedTexture> refusedEver;
+    std::vector<RefusedTexture> refusedNew;
 
     ~State() {
         if (native == nullptr) {
@@ -101,6 +114,26 @@ struct DeviceTextures::State {
         }
     }
 };
+
+bool samples(const AdapterDescription& adapter, texture::Format format) noexcept {
+    switch (format) {
+    case texture::Format::Bc7:
+    case texture::Format::Bc7Srgb:
+        return adapter.blockCompression;
+    case texture::Format::Astc4x4:
+    case texture::Format::Astc4x4Srgb:
+        return adapter.astc;
+    case texture::Format::Etc2Rgba8:
+    case texture::Format::Etc2Rgba8Srgb:
+        return adapter.etc2;
+    case texture::Format::Rgba8:
+    case texture::Format::Rgba8Srgb:
+    case texture::Format::Rgba16Float:
+    case texture::Format::R8:
+        return true;
+    }
+    return false;
+}
 
 DeviceTextures::DeviceTextures(std::unique_ptr<State> state) noexcept : state_(std::move(state)) {
 }
@@ -131,8 +164,18 @@ bool DeviceTextures::choose(std::uint64_t id, const std::shared_ptr<const textur
     if (state.chosen.contains(id)) {
         return true;
     }
-    if (image == nullptr || image->levels.empty() ||
-        (blocks(image->format) && !state.device->adapter()->blockCompression)) {
+    if (image == nullptr || image->levels.empty()) {
+        return false;
+    }
+    // A format the device cannot sample is drawn as nothing, and said once.
+    if (!state.device->adapter().has_value() || !samples(*state.device->adapter(), image->format)) {
+        const RefusedTexture kRefused{.id = id, .format = image->format};
+        if (std::ranges::find(state.refusedEver, kRefused) == state.refusedEver.end() &&
+            state.refusedEver.size() < state.limits.maximumTextures) {
+            state.refusedEver.push_back(kRefused);
+            state.refusedNew.push_back(kRefused);
+            ++state.statistics.formatsRefused;
+        }
         return false;
     }
     auto found = state.held.find(id);
@@ -258,6 +301,10 @@ bool DeviceTextures::cube(std::uint64_t id) const noexcept {
 bool DeviceTextures::volume(std::uint64_t id) const noexcept {
     const auto kFound = state_->chosen.find(id);
     return kFound != state_->chosen.end() && kFound->second->source->depth > 1;
+}
+
+std::vector<RefusedTexture> DeviceTextures::refused() {
+    return std::exchange(state_->refusedNew, {});
 }
 
 bool DeviceTextures::compressed(std::uint64_t id) const noexcept {
