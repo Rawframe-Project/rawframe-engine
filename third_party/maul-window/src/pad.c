@@ -37,12 +37,21 @@ static void Store(mwinGamepad* gamepad, const mwinGamepadInfo* info)
         info->nameLength < MWIN_GAMEPAD_NAME_BYTES ? info->nameLength : MWIN_GAMEPAD_NAME_BYTES;
     muniTextResult valid = muniValidateUtf8(info->name, length);
     gamepad->info.nameLength = valid.status == muni_success ? length : (uint32_t)valid.offset;
-    uint8_t buttons = info->rawButtonCount < MWIN_GAMEPAD_RAW_BUTTONS ? info->rawButtonCount
-                                                                      : MWIN_GAMEPAD_RAW_BUTTONS;
-    uint8_t axes =
-        info->rawAxisCount < MWIN_GAMEPAD_RAW_AXES ? info->rawAxisCount : MWIN_GAMEPAD_RAW_AXES;
-    gamepad->info.rawButtonCount = info->mapped ? 0 : buttons;
-    gamepad->info.rawAxisCount = info->mapped ? 0 : axes;
+    gamepad->info.rawButtonCount = info->mapped ? 0 : info->rawButtonCount;
+    gamepad->info.rawAxisCount = info->mapped ? 0 : info->rawAxisCount;
+}
+
+// Keeps a gamepad's facts, its raw counts held to what its storage holds.
+static void StoreWithin(const mwinContext* context, mwinGamepad* gamepad,
+                        const mwinGamepadInfo* info)
+{
+    Store(gamepad, info);
+    uint32_t buttons = context->limits.rawButtonsPerGamepad;
+    uint32_t axes = context->limits.rawAxesPerGamepad;
+    gamepad->info.rawButtonCount =
+        gamepad->info.rawButtonCount < buttons ? gamepad->info.rawButtonCount : buttons;
+    gamepad->info.rawAxisCount =
+        gamepad->info.rawAxisCount < axes ? gamepad->info.rawAxisCount : axes;
 }
 
 static void PostGlobal(mwinContext* context, uint32_t slot, mwinEventKind type, uint64_t timeNs)
@@ -63,9 +72,11 @@ int32_t mwinAddGamepad(mwinContext* context, const mwinGamepadInfo* info, uint64
             gamepad->generation += 1;
             gamepad->arrival = context->arrivals++;
             gamepad->state = (mwinGamepadState){0};
+            memset(gamepad->rawButtons, 0, context->limits.rawButtonsPerGamepad * sizeof(bool));
+            memset(gamepad->rawAxes, 0, context->limits.rawAxesPerGamepad * sizeof(float));
             gamepad->motionOn = false;
             gamepad->motion = (mwinGamepadMotion){0};
-            Store(gamepad, info);
+            StoreWithin(context, gamepad, info);
             PostGlobal(context, i, mwin_eventGamepadAdded, timeNs);
             return (int32_t)i;
         }
@@ -76,7 +87,7 @@ int32_t mwinAddGamepad(mwinContext* context, const mwinGamepadInfo* info, uint64
 void mwinChangeGamepad(mwinContext* context, uint32_t slot, const mwinGamepadInfo* info,
                        uint64_t timeNs)
 {
-    Store(&context->gamepads[slot], info);
+    StoreWithin(context, &context->gamepads[slot], info);
     PostGlobal(context, slot, mwin_eventGamepadChanged, timeNs);
 }
 
@@ -95,37 +106,55 @@ void mwinReleaseGamepad(mwinContext* context, mwinGamepadId gamepad)
     }
 }
 
-void mwinPostGamepadButton(mwinContext* context, uint32_t slot, uint8_t button, bool down,
+void mwinPostGamepadButton(mwinContext* context, uint32_t slot, uint32_t button, bool down,
                            uint64_t timeNs)
 {
     mwinGamepad* gamepad = &context->gamepads[slot];
-    uint8_t count = gamepad->info.mapped ? MWIN_GAMEPAD_BUTTONS : gamepad->info.rawButtonCount;
-    uint32_t bit = 1u << (button & 31u);
-    if (button >= count || ((gamepad->state.buttons & bit) != 0) == down)
+    bool mapped = gamepad->info.mapped;
+    if (button >= (mapped ? MWIN_GAMEPAD_BUTTONS : gamepad->info.rawButtonCount))
     {
         return;
     }
-    gamepad->state.buttons = down ? gamepad->state.buttons | bit : gamepad->state.buttons & ~bit;
+    uint32_t bit = 1u << (button & 31u);
+    bool held = mapped ? (gamepad->state.buttons & bit) != 0 : gamepad->rawButtons[button];
+    if (held == down)
+    {
+        return;
+    }
+    if (mapped)
+    {
+        gamepad->state.buttons =
+            down ? gamepad->state.buttons | bit : gamepad->state.buttons & ~bit;
+    }
+    else
+    {
+        gamepad->rawButtons[button] = down;
+    }
     mwinEvent event = {.kind = down ? mwin_eventGamepadButtonDown : mwin_eventGamepadButtonUp,
                        .timeNs = timeNs};
-    event.data.gamepadButton =
-        (mwinGamepadButtonEvent){mwinGamepadIdOf(context, slot), button, !gamepad->info.mapped};
+    event.data.gamepadButton = (mwinGamepadButtonEvent){mwinGamepadIdOf(context, slot),
+                                                        (mwinGamepadButton)button, !mapped};
     mwinPostGamepadRecord(context, &event);
 }
 
-void mwinPostGamepadAxis(mwinContext* context, uint32_t slot, uint8_t axis, float value,
+void mwinPostGamepadAxis(mwinContext* context, uint32_t slot, uint32_t axis, float value,
                          uint64_t timeNs)
 {
     mwinGamepad* gamepad = &context->gamepads[slot];
-    uint8_t count = gamepad->info.mapped ? MWIN_GAMEPAD_AXES : gamepad->info.rawAxisCount;
-    if (axis >= count || gamepad->state.axes[axis] == value)
+    bool mapped = gamepad->info.mapped;
+    if (axis >= (mapped ? MWIN_GAMEPAD_AXES : gamepad->info.rawAxisCount))
     {
         return;
     }
-    gamepad->state.axes[axis] = value;
+    float* kept = mapped ? &gamepad->state.axes[axis] : &gamepad->rawAxes[axis];
+    if (*kept == value)
+    {
+        return;
+    }
+    *kept = value;
     mwinEvent event = {.kind = mwin_eventGamepadAxisMoved, .timeNs = timeNs};
-    event.data.gamepadAxis =
-        (mwinGamepadAxisEvent){mwinGamepadIdOf(context, slot), axis, !gamepad->info.mapped, value};
+    event.data.gamepadAxis = (mwinGamepadAxisEvent){mwinGamepadIdOf(context, slot),
+                                                    (mwinGamepadAxis)axis, !mapped, value};
     mwinPostGamepadRecord(context, &event);
 }
 

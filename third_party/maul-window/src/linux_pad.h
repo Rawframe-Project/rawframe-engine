@@ -21,10 +21,15 @@
 #include "pad_db.h"
 #include "pad_map.h"
 
-// The buttons, axes and hats of a device as SDL numbers them.
-#define MWIN_LINUX_PAD_BUTTONS MWIN_PAD_NUMBERED_BUTTONS
-#define MWIN_LINUX_PAD_AXES    MWIN_PAD_NUMBERED_AXES
-#define MWIN_LINUX_PAD_HATS    MWIN_PAD_NUMBERED_HATS
+#include <linux/input.h>
+
+// The most buttons, axes and hats a device can have, as SDL numbers
+// them: a key code each, an absolute axis code each but the hats', and
+// the kernel's four hats. The rooms hold all of them, so no device has
+// more than the library reads.
+#define MWIN_LINUX_PAD_BUTTONS KEY_CNT
+#define MWIN_LINUX_PAD_AXES    (ABS_CNT - (ABS_HAT3Y - ABS_HAT0X + 1))
+#define MWIN_LINUX_PAD_HATS    4
 
 typedef struct mwinLinuxPad
 {
@@ -40,12 +45,16 @@ typedef struct mwinLinuxPad
     // Key codes of the buttons in SDL's order; for each absolute axis
     // code, its axis number plus 1, or 0.
     uint16_t buttonCodes[MWIN_LINUX_PAD_BUTTONS];
-    uint8_t axisOf[64];
+    uint8_t axisOf[ABS_CNT];
     // The hats present (bit per hat) and SDL's number of each.
     uint8_t hatNumbers[MWIN_LINUX_PAD_HATS];
     // The ranges of the axes.
     int32_t minimum[MWIN_LINUX_PAD_AXES];
     int32_t maximum[MWIN_LINUX_PAD_AXES];
+    // The rooms of the controls' values.
+    bool buttons[MWIN_LINUX_PAD_BUTTONS];
+    float axes[MWIN_LINUX_PAD_AXES];
+    uint8_t hats[MWIN_LINUX_PAD_HATS];
     // The rumble effect uploaded, or -1.
     int16_t effect;
     // Skipping what is left of a report the kernel's drop cut.
@@ -72,7 +81,7 @@ typedef struct mwinLinuxPads
 
 // Finds the gamepads connected and starts watching for more; false only
 // when the memory for them could not be had.
-bool mwinLinuxPadsStart(mwinLinuxPads* pads, mwinContext* context);
+MWIN_NODISCARD bool mwinLinuxPadsStart(mwinLinuxPads* pads, mwinContext* context);
 void mwinLinuxPadsStop(mwinLinuxPads* pads);
 
 // Reads what the devices and /dev/input say, without waiting.

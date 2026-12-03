@@ -38,7 +38,8 @@ extern "C"
         bool textureCompressionAstc;
         // Filtering of 32-bit float textures.
         bool float32Filterable;
-        // Rendering to rg11b10ufloat.
+        // Rendering to rg11b10ufloat, blended or multisampled at 4 samples and
+        // resolved.
         bool rg11b10Renderable;
         // Blending with a second fragment output.
         bool dualSourceBlending;
@@ -65,6 +66,10 @@ extern "C"
         bool bindlessHeterogeneous;
         // Presentation timestamps and a target present time.
         bool presentTiming;
+        // Textures shared with a device in another process, the two taking
+        // turns on each (mrhi_textureShared, mrhiTexture_ExportShared,
+        // mrhiImportSharedTexture).
+        bool sharedTextures;
     } mrhiFeatures;
 
     // The limits: WebGPU's floor in the contract's terms. An adapter reports

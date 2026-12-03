@@ -111,8 +111,8 @@ static void FindFamily(const mrhiVulkan* vulkan, VkPhysicalDevice device, mrhiVu
 
 // Reads the device's properties, and its features when it is Vulkan
 // 1.3, whose structs a 1.2 device may not fill: false below 1.3.
-static bool ReadFacts(const mrhiVulkan* vulkan, const mrhiAllocator* allocator,
-                      VkPhysicalDevice device, mrhiVulkanFacts* facts)
+MRHI_NODISCARD static bool ReadFacts(const mrhiVulkan* vulkan, const mrhiAllocator* allocator,
+                                     VkPhysicalDevice device, mrhiVulkanFacts* facts)
 {
     *facts = (mrhiVulkanFacts){
         .properties = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2},
@@ -192,8 +192,9 @@ static mrhiAdapterInfo InfoOf(const VkPhysicalDeviceProperties* properties)
 }
 
 // Whether every format has all the wanted optimal tiling features.
-static bool AllHave(const mrhiVulkan* vulkan, VkPhysicalDevice device, const VkFormat* formats,
-                    size_t count, VkFormatFeatureFlags wanted)
+MRHI_NODISCARD static bool AllHave(const mrhiVulkan* vulkan, VkPhysicalDevice device,
+                                   const VkFormat* formats, size_t count,
+                                   VkFormatFeatureFlags wanted)
 {
     for (size_t i = 0; i < count; ++i)
     {
@@ -207,14 +208,14 @@ static bool AllHave(const mrhiVulkan* vulkan, VkPhysicalDevice device, const VkF
 
 // Whether every float32 format filters, and B10G11R11 renders and
 // blends: the format features the facts do not hold.
-static bool Float32Filterable(const mrhiVulkan* vulkan, VkPhysicalDevice device)
+MRHI_NODISCARD static bool Float32Filterable(const mrhiVulkan* vulkan, VkPhysicalDevice device)
 {
     static const VkFormat float32[] = {VK_FORMAT_R32_SFLOAT, VK_FORMAT_R32G32_SFLOAT,
                                        VK_FORMAT_R32G32B32A32_SFLOAT};
     return AllHave(vulkan, device, float32, 3, VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
 }
 
-static bool Rg11b10Renderable(const mrhiVulkan* vulkan, VkPhysicalDevice device)
+MRHI_NODISCARD static bool Rg11b10Renderable(const mrhiVulkan* vulkan, VkPhysicalDevice device)
 {
     static const VkFormat rg11b10[] = {VK_FORMAT_B10G11R11_UFLOAT_PACK32};
     return AllHave(vulkan, device, rg11b10, 1,
@@ -261,6 +262,46 @@ uint32_t mrhiVulkanQueueFamily(const mrhiVulkan* vulkan, VkPhysicalDevice device
     mrhiVulkanFacts facts;
     FindFamily(vulkan, device, &facts);
     return facts.family;
+}
+
+void mrhiVulkanQueueFamilies(const mrhiVulkan* vulkan, VkPhysicalDevice device,
+                             uint32_t familiesOut[MRHI_PASS_CLASSES])
+{
+    mrhiVulkanFacts facts;
+    FindFamily(vulkan, device, &facts);
+    familiesOut[mrhi_passGraphics] = facts.family;
+    familiesOut[mrhi_passAsyncCompute] = UINT32_MAX;
+    familiesOut[mrhi_passTransfer] = UINT32_MAX;
+    VkQueueFamilyProperties families[16];
+    uint32_t count = 16;
+    vulkan->vkGetPhysicalDeviceQueueFamilyProperties(device, &count, families);
+    const VkQueueFlags work = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
+    for (uint32_t i = 0; i < count && facts.family != UINT32_MAX; ++i)
+    {
+        const VkQueueFamilyProperties* family = &families[i];
+        // A pass's times keep the bits of the graphics family's, and a
+        // transfer pass copies any part of an image.
+        const VkExtent3D* granule = &family->minImageTransferGranularity;
+        bool timed = family->timestampValidBits >= facts.familyTimestampBits;
+        bool texels = granule->width == 1 && granule->height == 1 && granule->depth == 1;
+        VkQueueFlags flags = family->queueFlags & work;
+        if (flags == (VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT) && timed &&
+            familiesOut[mrhi_passAsyncCompute] == UINT32_MAX)
+        {
+            familiesOut[mrhi_passAsyncCompute] = i;
+        }
+        // A transfer family that also decodes or encodes video, or does
+        // other work, is the engine of that work: one that only
+        // transfers is the copy engine.
+        bool only = (family->queueFlags &
+                     ~(VkQueueFlags)(VK_QUEUE_TRANSFER_BIT | VK_QUEUE_SPARSE_BINDING_BIT |
+                                     VK_QUEUE_PROTECTED_BIT)) == 0;
+        if (flags == VK_QUEUE_TRANSFER_BIT && only && timed && texels &&
+            familiesOut[mrhi_passTransfer] == UINT32_MAX)
+        {
+            familiesOut[mrhi_passTransfer] = i;
+        }
+    }
 }
 
 // The sample counts an optimal 2D image of the format has for a usage,

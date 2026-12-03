@@ -18,9 +18,10 @@
 #include <stdint.h>
 
 // Has every crossing record of the context's clip players counted, the
-// sweep's shortcuts for records certainly missed or settled off, so a
-// test can check that leaving them out changes nothing. Off as made; the
-// update only branches on it.
+// sweep's shortcuts for records certainly missed or settled off, and a
+// timeline's times at a sweep's start worked out again rather than taken
+// from the player's sweep before, so a test can check that the shortcuts
+// change nothing. Off as made; the update only branches on it.
 void mtwnTestSetCountEvery(mtwnContext* context, bool on);
 
 // What the sharing of players in step held after the last update, over
@@ -57,7 +58,7 @@ void mtwnTestSweep(mtwnContext* context, mtwnPlayerId player, const mtwnTestSwee
 
 // Whether the context is inside a call, so host code called back from it
 // is refused.
-bool mtwnTestIsBusy(const mtwnContext* context);
+MTWN_NODISCARD bool mtwnTestIsBusy(const mtwnContext* context);
 
 // The clips of a context's clip players before an update, in creation
 // order: the order the groups stage them in.
@@ -113,7 +114,7 @@ void mtwnTestEmptyStaging(mtwnContext* context, unsigned kinds);
 
 // Whether a clip player's binding of a slot was its target's alone in the
 // last update with groups, and how many of a live player's were.
-bool mtwnTestIsAlone(const mtwnContext* context, mtwnPlayerId player, uint32_t slot);
+MTWN_NODISCARD bool mtwnTestIsAlone(const mtwnContext* context, mtwnPlayerId player, uint32_t slot);
 uint32_t mtwnTestAloneCount(const mtwnContext* context, mtwnPlayerId player);
 
 // Records staged into the first group's work, one more than it holds.

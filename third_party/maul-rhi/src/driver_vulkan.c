@@ -13,6 +13,7 @@
 #include "vulkan_adapter.h"
 #include "vulkan_device.h"
 #include "vulkan_recipe.h"
+#include "vulkan_shared.h"
 #include "vulkan_surface.h"
 
 #include "maul-rhi/vulkan.h"
@@ -94,6 +95,8 @@ static size_t GetAdapters(const void* self, mrhiDriverAdapter* adapters, size_t 
         if (mrhiDescribeVulkanAdapter(&driver->vulkan, &driver->allocator, driver->devices[i],
                                       &adapter))
         {
+            adapter.features.sharedTextures =
+                mrhiVulkanCanShare(&driver->vulkan, &driver->allocator, driver->devices[i]);
             if (found < capacity)
             {
                 adapters[found] = adapter;
@@ -165,7 +168,8 @@ static void GetSurfaceCaps(const void* self, uint64_t surface, uint64_t adapter,
 
 // Whether a def that adopts a device asks for the device the last
 // description made: the same adapter, features and own extensions.
-static bool IsDescribed(const VulkanDriver* driver, uint64_t adapter, const mrhiDeviceDef* def)
+MRHI_NODISCARD static bool IsDescribed(const VulkanDriver* driver, uint64_t adapter,
+                                       const mrhiDeviceDef* def)
 {
     bool adopts = false;
     for (const mrhiChain* node = def->next; node != nullptr; node = node->next)
@@ -325,7 +329,7 @@ static VkInstance CreateInstance(mrhiVulkan* vulkan, const mrhiAllocator* alloca
 }
 
 // Whether a NUL-ended list of names has a name.
-static bool Names(const char* names, size_t bytes, const char* name)
+MRHI_NODISCARD static bool Names(const char* names, size_t bytes, const char* name)
 {
     for (size_t at = 0; at < bytes; at += strlen(names + at) + 1)
     {
@@ -469,6 +473,10 @@ mrhiResult mrhiDescribeVulkanDriverDevice(const mrhiInstanceDriver* driver, uint
     {
         return status;
     }
+    // A described device is adopted, and an adopted device runs every pass
+    // on the graphics queue it was given: the description asks for that
+    // queue alone.
+    vulkan->recipe.info.queueCreateInfoCount = 1;
     vulkan->described = true;
     vulkan->describedAdapter = adapter;
     vulkan->describedFeatures = def->features;

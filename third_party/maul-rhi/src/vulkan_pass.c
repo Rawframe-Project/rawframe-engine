@@ -228,7 +228,7 @@ static void DepthOf(mrhiVulkanRecording* recording, VkRenderingAttachmentInfo* d
     *hasStencil = mrhiFormatHasStencil(format);
 }
 
-static bool HasTargets(const mrhiDriverPass* pass)
+MRHI_NODISCARD static bool HasTargets(const mrhiDriverPass* pass)
 {
     return pass->colorTargetCount > 0 || pass->depthTarget.resource.index1 != 0;
 }
@@ -237,6 +237,9 @@ void mrhiVulkanBeginPass(mrhiVulkanRecording* recording)
 {
     const mrhiDriverPass* pass = recording->pass;
     recording->pipeline = nullptr;
+    memset(recording->root, 0, sizeof(recording->root));
+    recording->tablesBound = 0;
+    recording->dispatched = false;
     if (!HasTargets(pass))
     {
         return;
@@ -449,4 +452,6 @@ void mrhiVulkanBindTable(mrhiVulkanRecording* recording, const mrhiCommand* comm
     api->vkUpdateDescriptorSets(recording->frames->device, count, writes, 0, nullptr);
     api->vkCmdBindDescriptorSets(recording->slot->commands, pipeline->bindPoint, pipeline->layout,
                                  command->a, 1, &set, 0, nullptr);
+    recording->tables[command->a] = set;
+    recording->tablesBound |= 1u << command->a;
 }

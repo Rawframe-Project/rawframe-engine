@@ -12,6 +12,7 @@
 #include "flatten.h"
 #include "fpenv.h"
 #include "glyph_outline.h"
+#include "invariant.h"
 #include "multi_field.h"
 #include "outputs.h"
 #include "text_service.h"
@@ -109,16 +110,18 @@ muiResult muiTextService_RenderGlyph(muiTextService* service, uint64_t font, uin
 // field's work memory, all in the service's memory.
 // Reserves a multi-channel field's work memory beside the one-channel
 // field's, for room edge segments.
-static bool PrepareMulti(muiTextService* service, const muiFieldGrid* grid, size_t room,
-                         muiFieldScratch* scratch, muiMultiScratch* multi)
+MUI_NODISCARD static bool PrepareMulti(muiTextService* service, const muiFieldGrid* grid,
+                                       size_t room, muiFieldScratch* scratch,
+                                       muiMultiScratch* multi)
 {
     const muiAllocator* allocator = &service->allocator;
     size_t pixels = (size_t)grid->width * grid->height;
-    if (!muiReserve(allocator, &service->fieldEdgeOrigins, room * sizeof(uint32_t)) ||
+    if (!muiReserveItems(allocator, &service->fieldEdgeOrigins, room, 0, sizeof(uint32_t)) ||
         !muiReserve(allocator, &service->fieldEdgeSides, room) ||
         !muiReserve(allocator, &service->fieldEdgeColors, room) ||
-        !muiReserve(allocator, &service->fieldLoops, (room * 3 + 1) * sizeof(uint32_t)) ||
-        !muiReserve(allocator, &service->fieldChannels, pixels * 9 * sizeof(float)) ||
+        !muiReserveItems(allocator, &service->fieldLoops, (uint64_t)room * 3u + 1u, 0,
+                         sizeof(uint32_t)) ||
+        !muiReserveItems(allocator, &service->fieldChannels, pixels, 0, 9 * sizeof(float)) ||
         !muiReserve(allocator, &service->fieldInside, pixels))
     {
         return false;
@@ -145,34 +148,47 @@ static muiResult Prepare(muiTextService* service, const FT_Outline* outline,
     {
         return mui_errorFormat;
     }
-    if (!muiReserve(allocator, &service->fieldSegments, ((size_t)count + 1) * sizeof(muiSegment)) ||
-        (multi != nullptr &&
-         !muiReserve(allocator, &service->fieldCurves, ((size_t)count + 1) * sizeof(uint32_t))))
+    if (!muiReserveItems(allocator, &service->fieldSegments, (uint64_t)count + 1u, 0,
+                         sizeof(muiSegment)) ||
+        (multi != nullptr && !muiReserveItems(allocator, &service->fieldCurves,
+                                              (uint64_t)count + 1u, 0, sizeof(uint32_t))))
     {
         return mui_errorCapacity;
     }
     muiSegment* segments = service->fieldSegments.data;
-    (void)muiFlattenOutline(outline, segments,
-                            multi != nullptr ? service->fieldCurves.data : nullptr, count, &count);
+    uint32_t flattened = 0;
+    // The walk that counted the segments, now with room for all of them.
+    muiAssertCall(muiFlattenOutline(outline, segments,
+                                    multi != nullptr ? service->fieldCurves.data : nullptr, count,
+                                    &flattened));
+    MUI_ASSERT(flattened == count);
     size_t pieces = muiCountPieces(segments, count);
     if (pieces > UINT32_MAX - 1 ||
-        !muiReserve(allocator, &service->fieldPieces, (pieces + 1) * sizeof(muiSegment)) ||
-        !muiReserve(allocator, &service->fieldOrigins, (pieces + 1) * sizeof(uint32_t)) ||
-        !muiReserve(allocator, &service->fieldCellPieces, (pieces + 1) * sizeof(uint32_t)) ||
-        !muiReserve(allocator, &service->fieldEdge,
-                    muiEdgeRoom((uint32_t)pieces) * sizeof(muiSegment)))
+        !muiReserveItems(allocator, &service->fieldPieces, (uint64_t)pieces + 1u, 0,
+                         sizeof(muiSegment)) ||
+        !muiReserveItems(allocator, &service->fieldOrigins, (uint64_t)pieces + 1u, 0,
+                         sizeof(uint32_t)) ||
+        !muiReserveItems(allocator, &service->fieldCellPieces, (uint64_t)pieces + 1u, 0,
+                         sizeof(uint32_t)) ||
+        !muiReserveItems(allocator, &service->fieldEdge, muiEdgeRoom((uint32_t)pieces), 0,
+                         sizeof(muiSegment)))
     {
         return mui_errorCapacity;
     }
     uint32_t cut =
         muiCutPieces(segments, count, service->fieldPieces.data, service->fieldOrigins.data);
+    // The pieces fill what muiCountPieces reserved, the edge's room
+    // included.
+    MUI_ASSERT(cut == pieces);
     size_t crossings = muiCountCrossings(service->fieldPieces.data, cut, grid);
     size_t pixels = (size_t)grid->width * grid->height;
-    if (!muiReserve(allocator, &service->fieldRows,
-                    ((size_t)grid->height + 1) * sizeof(uint32_t)) ||
-        !muiReserve(allocator, &service->fieldCrossings, (crossings + 1) * sizeof(muiCrossing)) ||
-        !muiReserve(allocator, &service->fieldCells, (pixels + 1) * sizeof(uint32_t)) ||
-        !muiReserve(allocator, &service->fieldDistances, pixels * sizeof(float)))
+    if (!muiReserveItems(allocator, &service->fieldRows, (uint64_t)grid->height + 1u, 0,
+                         sizeof(uint32_t)) ||
+        !muiReserveItems(allocator, &service->fieldCrossings, (uint64_t)crossings + 1u, 0,
+                         sizeof(muiCrossing)) ||
+        !muiReserveItems(allocator, &service->fieldCells, (uint64_t)pixels + 1u, 0,
+                         sizeof(uint32_t)) ||
+        !muiReserveItems(allocator, &service->fieldDistances, pixels, 0, sizeof(float)))
     {
         return mui_errorCapacity;
     }

@@ -18,16 +18,46 @@
 // A hat's eight steps from up, clockwise, as direction bits.
 static const uint8_t s_hatBits[8] = {1, 1 | 2, 2, 2 | 4, 4, 4 | 8, 8, 8 | 1};
 
+// The axes DirectInput numbers: the six from X, then two sliders.
+#define DIRECT_AXES (USAGE_RZ - USAGE_X + 3)
+
+// The distinct usages of a page.
+#define PAGE_USAGES 65536u
+
+mwinHidRooms mwinHidMeasure(const mwinHidCap* buttons, size_t buttonCount, const mwinHidCap* values,
+                            size_t valueCount)
+{
+    mwinHidRooms rooms = {0, DIRECT_AXES, 0};
+    uint64_t usages = 0;
+    for (size_t i = 0; i < buttonCount; i++)
+    {
+        bool button =
+            buttons[i].page == MWIN_HID_PAGE_BUTTON && buttons[i].first <= buttons[i].last;
+        usages += button ? (uint64_t)buttons[i].last - buttons[i].first + 1 : 0;
+    }
+    rooms.buttons = usages < PAGE_USAGES ? (uint32_t)usages : PAGE_USAGES;
+    for (size_t i = 0; i < valueCount; i++)
+    {
+        for (uint32_t usage = values[i].first;
+             values[i].page == MWIN_HID_PAGE_GENERIC && usage <= values[i].last; usage++)
+        {
+            rooms.axes += usage >= USAGE_SLIDER && usage <= USAGE_WHEEL;
+            rooms.hats += usage == USAGE_HAT;
+        }
+    }
+    return rooms;
+}
+
 // Adds a Button page usage in order, once.
 static void AddButton(mwinHidControls* hid, uint16_t usage)
 {
-    uint8_t* count = &hid->controls.buttonCount;
-    uint8_t at = 0;
+    uint32_t* count = &hid->controls.buttonCount;
+    uint32_t at = 0;
     while (at < *count && hid->buttons[at] < usage)
     {
         at++;
     }
-    if ((at < *count && hid->buttons[at] == usage) || *count == MWIN_PAD_NUMBERED_BUTTONS)
+    if ((at < *count && hid->buttons[at] == usage) || *count >= hid->rooms.buttons)
     {
         return;
     }
@@ -63,9 +93,13 @@ static mwinHidValue ValueOf(const mwinHidCap* caps, uint16_t usage)
 
 void mwinHidAddValues(mwinHidControls* hid, const mwinHidCap* caps, size_t count)
 {
-    mwinHidValue axes[USAGE_RZ - USAGE_X + 3] = {0};
-    uint8_t sliders = 0;
+    mwinHidValue axes[DIRECT_AXES] = {0};
+    uint32_t sliders = 0;
     mwinPadControls* controls = &hid->controls;
+    // DirectInput's eight first, then the sliders past its two: the
+    // extra ones wait at the room's end, in order, until those are in.
+    uint32_t extra = 0;
+    uint32_t extraRoom = hid->rooms.axes > DIRECT_AXES ? hid->rooms.axes - DIRECT_AXES : 0;
     for (size_t i = 0; i < count; i++)
     {
         for (uint32_t usage = caps[i].first;
@@ -80,30 +114,58 @@ void mwinHidAddValues(mwinHidControls* hid, const mwinHidCap* caps, size_t count
             {
                 axes[USAGE_RZ - USAGE_X + 1 + sliders++] = value;
             }
-            else if (usage == USAGE_HAT && controls->hatCount < MWIN_PAD_NUMBERED_HATS)
+            else if (usage >= USAGE_SLIDER && usage <= USAGE_WHEEL && extra < extraRoom)
+            {
+                hid->axes[hid->rooms.axes - extraRoom + extra++] = value;
+            }
+            else if (usage == USAGE_HAT && controls->hatCount < hid->rooms.hats)
             {
                 hid->hats[controls->hatCount++] = value;
             }
         }
     }
-    for (size_t i = 0; i < sizeof(axes) / sizeof(axes[0]); i++)
+    for (size_t i = 0; i < DIRECT_AXES && controls->axisCount < hid->rooms.axes; i++)
     {
         if (axes[i].usage != 0)
         {
             hid->axes[controls->axisCount++] = axes[i];
         }
     }
+    // The extra ones moved down after DirectInput's, the room's end
+    // having held them.
+    memmove(&hid->axes[controls->axisCount], &hid->axes[hid->rooms.axes - extraRoom],
+            extra * sizeof(mwinHidValue));
+    controls->axisCount += extra;
 }
 
 void mwinHidSetButtons(mwinHidControls* hid, const uint16_t* down, size_t count)
 {
     mwinPadControls* controls = &hid->controls;
-    memset(controls->buttons, 0, sizeof(controls->buttons));
+    if (controls->buttonCount > 0)
+    {
+        memset(controls->buttons, 0, controls->buttonCount * sizeof(bool));
+    }
     for (size_t i = 0; i < count; i++)
     {
-        for (uint8_t b = 0; b < controls->buttonCount; b++)
+        // The numbering keeps the usages in order: a report can list
+        // thousands down.
+        uint32_t low = 0;
+        uint32_t high = controls->buttonCount;
+        while (low < high)
         {
-            controls->buttons[b] = controls->buttons[b] || hid->buttons[b] == down[i];
+            uint32_t middle = low + (high - low) / 2;
+            if (hid->buttons[middle] < down[i])
+            {
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle;
+            }
+        }
+        if (low < controls->buttonCount && hid->buttons[low] == down[i])
+        {
+            controls->buttons[low] = true;
         }
     }
 }
@@ -139,7 +201,7 @@ void mwinHidSetValue(mwinHidControls* hid, uint32_t index, uint32_t bits)
         const mwinHidValue* axis = &hid->axes[index];
         controls->axes[index] = mwinPadNormalize(Extend(bits, axis), axis->minimum, axis->maximum);
     }
-    else if (index < (uint32_t)controls->axisCount + controls->hatCount)
+    else if (index - controls->axisCount < controls->hatCount)
     {
         const mwinHidValue* hat = &hid->hats[index - controls->axisCount];
         controls->hats[index - controls->axisCount] = HatBits(hat, Extend(bits, hat));

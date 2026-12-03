@@ -13,6 +13,7 @@
 #include "png.h"
 
 #include "inflate.h"
+#include "invariant.h"
 
 #include <stdbool.h>
 #include <string.h>
@@ -69,7 +70,8 @@ static uint32_t Crc32(const uint8_t* data, size_t size)
     return ~crc;
 }
 
-static bool ReadHeader(const uint8_t* p, uint32_t length, uint32_t maxExtent, Header* h)
+MUI_NODISCARD static bool ReadHeader(const uint8_t* p, uint32_t length, uint32_t maxExtent,
+                                     Header* h)
 {
     if (length != 13)
     {
@@ -88,7 +90,7 @@ static bool ReadHeader(const uint8_t* p, uint32_t length, uint32_t maxExtent, He
            p[12] <= 1;
 }
 
-static bool ReadPalette(const uint8_t* p, uint32_t length, Colors* c)
+MUI_NODISCARD static bool ReadPalette(const uint8_t* p, uint32_t length, Colors* c)
 {
     if (length == 0 || length % 3 != 0 || length / 3 > 256)
     {
@@ -105,7 +107,8 @@ static bool ReadPalette(const uint8_t* p, uint32_t length, Colors* c)
     return true;
 }
 
-static bool ReadTransparency(const uint8_t* p, uint32_t length, const Header* h, Colors* c)
+MUI_NODISCARD static bool ReadTransparency(const uint8_t* p, uint32_t length, const Header* h,
+                                           Colors* c)
 {
     if (h->type == PALETTE)
     {
@@ -242,7 +245,7 @@ static void UnfilterRow(uint8_t filter, uint8_t* row, const uint8_t* prior, size
 }
 
 // Unfilters a pass's rows in place; false for an unknown filter.
-static bool Unfilter(uint8_t* rows, size_t rowBytes, uint32_t height, size_t bpp)
+MUI_NODISCARD static bool Unfilter(uint8_t* rows, size_t rowBytes, uint32_t height, size_t bpp)
 {
     const uint8_t* prior = nullptr;
     for (uint32_t y = 0; y < height; y++)
@@ -261,6 +264,8 @@ static bool Unfilter(uint8_t* rows, size_t rowBytes, uint32_t height, size_t bpp
 // A sample of a row: depths below 8 packed from the high bits.
 static uint32_t Sample(const uint8_t* row, size_t index, uint32_t depth)
 {
+    // ReadHeader took only the specification's depths.
+    MUI_ASSERT(depth == 1 || depth == 2 || depth == 4 || depth == 8 || depth == 16);
     if (depth == 16)
     {
         return Big16(row + index * 2);
@@ -292,8 +297,11 @@ static uint8_t Scale(uint32_t sample, uint32_t depth)
 }
 
 // Expands one pixel; false for a palette index past the palette.
-static bool Expand(const Header* h, const Colors* c, const uint8_t* row, uint32_t x, uint8_t* out)
+MUI_NODISCARD static bool Expand(const Header* h, const Colors* c, const uint8_t* row, uint32_t x,
+                                 uint8_t* out)
 {
+    // ReadHeader took only the five colour types, of 1 to 4 samples.
+    MUI_ASSERT(h->channels >= 1 && h->channels <= 4);
     size_t first = (size_t)x * h->channels;
     uint32_t s[4] = {0, 0, 0, 0};
     for (uint32_t i = 0; i < h->channels; i++)
@@ -335,7 +343,7 @@ static bool Expand(const Header* h, const Colors* c, const uint8_t* row, uint32_
 }
 
 // Unfilters and expands the inflated rows into the image.
-static bool Develop(const Header* h, const Colors* c, uint8_t* raw, uint8_t* pixels)
+MUI_NODISCARD static bool Develop(const Header* h, const Colors* c, uint8_t* raw, uint8_t* pixels)
 {
     size_t bpp = (h->channels * h->depth + 7) / 8;
     for (uint32_t pass = 0; pass < (h->interlaced ? 7u : 1u); pass++)
@@ -355,6 +363,8 @@ static bool Develop(const Header* h, const Colors* c, uint8_t* raw, uint8_t* pix
             const uint8_t* row = raw + (size_t)y * (1 + rowBytes) + 1;
             for (uint32_t x = 0; x < p.width; x++)
             {
+                // PassOf counts a pass's pixels inside the image.
+                MUI_ASSERT(p.x + (size_t)x * p.dx < h->width && p.y + (size_t)y * p.dy < h->height);
                 size_t at =
                     (((size_t)p.y + (size_t)y * p.dy) * h->width + p.x + (size_t)x * p.dx) * 4;
                 if (!Expand(h, c, row, x, pixels + at))
@@ -383,7 +393,7 @@ static uint32_t Tag(const char name[4])
 }
 
 // The chunk at *at, its CRC checked, *at moved past it.
-static bool NextChunk(const uint8_t* data, size_t size, size_t* at, Chunk* chunk)
+MUI_NODISCARD static bool NextChunk(const uint8_t* data, size_t size, size_t* at, Chunk* chunk)
 {
     if (size - *at < 12)
     {
@@ -412,7 +422,7 @@ typedef struct Reading
 } Reading;
 
 // Takes one chunk in order; *ended set at IEND.
-static bool Take(Reading* r, const Chunk* chunk, uint32_t maxExtent, bool* ended)
+MUI_NODISCARD static bool Take(Reading* r, const Chunk* chunk, uint32_t maxExtent, bool* ended)
 {
     if (!r->seenHeader)
     {
@@ -454,7 +464,8 @@ static bool Take(Reading* r, const Chunk* chunk, uint32_t maxExtent, bool* ended
 static const uint8_t SIGNATURE[8] = {137, 80, 78, 71, 13, 10, 26, 10};
 
 // Reads every chunk, checking their order.
-static bool ReadChunks(const uint8_t* data, size_t size, uint32_t maxExtent, Reading* r)
+MUI_NODISCARD static bool ReadChunks(const uint8_t* data, size_t size, uint32_t maxExtent,
+                                     Reading* r)
 {
     size_t at = sizeof SIGNATURE;
     bool ended = false;
@@ -470,19 +481,21 @@ static bool ReadChunks(const uint8_t* data, size_t size, uint32_t maxExtent, Rea
     return true;
 }
 
-// Joins the image data chunks into one stream at dst.
-static void JoinData(const uint8_t* data, size_t size, uint8_t* dst)
+// Joins the image data chunks into one stream at dst; how many bytes.
+static size_t JoinData(const uint8_t* data, size_t size, uint8_t* dst)
 {
     size_t at = sizeof SIGNATURE;
+    size_t joined = 0;
     Chunk chunk;
     while (NextChunk(data, size, &at, &chunk) && chunk.type != Tag("IEND"))
     {
         if (chunk.type == Tag("IDAT"))
         {
-            memcpy(dst, chunk.data, chunk.length);
-            dst += chunk.length;
+            memcpy(dst + joined, chunk.data, chunk.length);
+            joined += chunk.length;
         }
     }
+    return joined;
 }
 
 muiResult muiDecodePng(const muiAllocator* allocator, muiBuffer* scratch, const uint8_t* data,
@@ -516,7 +529,9 @@ muiResult muiDecodePng(const muiAllocator* allocator, muiBuffer* scratch, const 
         return mui_errorCapacity;
     }
     uint8_t* joined = scratch->data;
-    JoinData(data, size, joined);
+    // ReadChunks counted the same chunks, each read whole and its CRC
+    // checked, so the stream fills what was reserved for it.
+    muiAssertCall(JoinData(data, size, joined) == r.dataSize);
     if (muiInflateZlib(joined, r.dataSize, joined + r.dataSize, raw) != mui_success ||
         !Develop(h, &r.colors, joined + r.dataSize, pixels))
     {

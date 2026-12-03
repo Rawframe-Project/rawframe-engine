@@ -100,11 +100,12 @@ extern "C"
         mrhiAddressMode addressU;
         mrhiAddressMode addressV;
         mrhiAddressMode addressW;
-        // The lowest level of detail sampled, at least 0.
+        // The lowest level of detail sampled, finite and at least 0.
         float lodMin;
-        // The highest level of detail sampled, at least lodMin.
+        // The highest level of detail sampled, finite and at least lodMin.
         float lodMax;
-        // 1 to 16; above 1, every filter must be linear.
+        // At least 1; above 1, every filter must be linear. A driver clamps it
+        // to what the device takes, as WebGPU does.
         uint16_t maxAnisotropy;
         // A comparison for shadow maps, or mrhi_compareNone.
         mrhiCompareFunction compare;
@@ -125,9 +126,9 @@ extern "C"
     /// @param samplerOut  Receives the sampler; the null id on any failure.
     /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def
     /// without its cookie, a label that is not UTF-8 without NUL, a value out
-    /// of range, anisotropy with a nearest filter, or levels of detail out of
-    /// order; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES;
-    /// `mrhi_errorState` for a device that is not ready;
+    /// of range, anisotropy with a nearest filter, or levels of detail infinite
+    /// or out of order; `mrhi_errorLimit` for a label past
+    /// MRHI_MAX_LABEL_BYTES; `mrhi_errorState` for a device that is not ready;
     /// `mrhi_errorUnsupported` for a critical extension the library does not
     /// know; `mrhi_errorCapacity` when the device's sampler limit is reached;
     /// `mrhi_errorBusy` for a call from inside the device's allocator.
@@ -193,7 +194,9 @@ extern "C"
         const char* label;
         // The label's bytes.
         size_t labelLength;
-        // Bytes, a multiple of 4, at most the device's bufferBytes limit.
+        // Bytes, any count to the device's bufferBytes limit, 0 included, as
+        // WebGPU's. A copy, clear or binding range of it still keeps to
+        // multiples of 4.
         uint64_t size;
         // Its uses, at least one.
         mrhiBufferUsage usage;
@@ -216,11 +219,11 @@ extern "C"
     /// @param def        The buffer to make.
     /// @param bufferOut  Receives the buffer; the null id on any failure.
     /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def
-    /// without its cookie, a label that is not UTF-8 without NUL, a size of 0
-    /// or not a multiple of 4, or no usage or an unknown one; `mrhi_errorLimit`
-    /// for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorUnsupported` for a
-    /// size past the adapter's bufferBytes limit or a critical extension the
-    /// library does not know; `mrhi_errorState` for a device that is not ready;
+    /// without its cookie, a label that is not UTF-8 without NUL, or no usage
+    /// or an unknown one; `mrhi_errorLimit` for a label past
+    /// MRHI_MAX_LABEL_BYTES; `mrhi_errorUnsupported` for a size past the
+    /// adapter's bufferBytes limit or a critical extension the library does not
+    /// know; `mrhi_errorState` for a device that is not ready;
     /// `mrhi_errorCapacity` for a size past the device's bufferBytes limit
     /// within the adapter's, or when the device's buffer limit is reached;
     /// `mrhi_errorPlatform` when the driver fails; `mrhi_errorBusy` for a call
@@ -254,9 +257,11 @@ extern "C"
         mrhi_texture2dArray = 1,
         // Six square 2D images, one per cube face.
         mrhi_textureCube = 2,
-        // An array of cubes, six layers each.
+        // An array of cubes, six layers each. A texture of this kind has six or
+        // more square layers, and its views take any six of them in a row as a
+        // cube.
         mrhi_textureCubeArray = 3,
-        // A volume.
+        // A volume, of a format neither compressed nor depth or stencil.
         mrhi_texture3d = 4,
     };
 
@@ -273,12 +278,18 @@ extern "C"
         // A color or depth target of render passes.
         mrhi_textureRenderTarget = 0x4u,
         // A render target whose contents live only inside a render pass; only
-        // with render target.
+        // with render target, on one 2D layer of one mip without view formats.
         mrhi_textureTransient = 0x8u,
         // The source of copies and readbacks.
         mrhi_textureCopySource = 0x10u,
         // The destination of copies and uploads.
         mrhi_textureCopyDestination = 0x20u,
+        // Shared with a device in another process (mrhiTexture_ExportShared).
+        // Needs the shared_textures feature, a 2D texture of one mip, layer and
+        // sample, in rgba8Unorm, rgba8UnormSrgb, bgra8Unorm, bgra8UnormSrgb or
+        // rgba16Float, and no transient usage. Between frames it rests sampled,
+        // and every frame that uses it leaves it so.
+        mrhi_textureShared = 0x40u,
     };
 
 // The other formats one texture may be viewed as.
@@ -315,8 +326,8 @@ extern "C"
         // Texels down; a multiple of the format's block height; equal to the
         // width for cubes.
         uint32_t height;
-        // The depth of a 3D texture, else its layers: 1 for 2D, 6 for a cube, a
-        // multiple of 6 for a cube array.
+        // The depth of a 3D texture, else its layers: 1 for 2D, 6 for a cube, 6
+        // or more for a cube array.
         uint32_t depthOrLayers;
         // At least 1, at most a full chain.
         uint32_t mipLevels;
@@ -326,7 +337,9 @@ extern "C"
         // Its uses, at least one.
         mrhiTextureUsage usage;
         // The formats its views may take besides its own: the format's sRGB or
-        // linear twin. Unused entries are mrhi_formatNone.
+        // linear twin. The format itself may be listed too, as WebGPU allows,
+        // but a transient texture lists none. Unused entries are
+        // mrhi_formatNone.
         mrhiFormat viewFormats[MRHI_VIEW_FORMATS];
     } mrhiTextureDef;
 
@@ -354,16 +367,18 @@ extern "C"
     /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def
     /// without its cookie, a label that is not UTF-8 without NUL, an unknown
     /// kind, format, usage or view format, a zero size, a size or layer count
-    /// that does not fit the kind or the format's block, too many mips, an
-    /// unusable sample count, or a transient texture that is not only a render
-    /// target; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES;
-    /// `mrhi_errorUnsupported` for a size past the adapter's limits, a usage or
-    /// sample count the format cannot take on the device, a compressed format
-    /// without its feature, or a critical extension the library does not know;
-    /// `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity`
-    /// for a size past the device's limits within the adapter's, or when the
-    /// device's texture limit is reached; `mrhi_errorPlatform` when the driver
-    /// fails; `mrhi_errorBusy` for a call from inside the device's allocator.
+    /// that does not fit the kind or the format's block, a 3D texture of a
+    /// compressed, depth or stencil format, too many mips, an unusable sample
+    /// count, or a transient texture that is not only a render target, or is
+    /// not one 2D layer of one mip without view formats; `mrhi_errorLimit` for
+    /// a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorUnsupported` for a size
+    /// past the adapter's limits, a usage or sample count the format cannot
+    /// take on the device, a compressed format without its feature, or a
+    /// critical extension the library does not know; `mrhi_errorState` for a
+    /// device that is not ready; `mrhi_errorCapacity` for a size past the
+    /// device's limits within the adapter's, or when the device's texture limit
+    /// is reached; `mrhi_errorPlatform` when the driver fails; `mrhi_errorBusy`
+    /// for a call from inside the device's allocator.
     /// @par Thread safety
     /// Safe from any thread; the device is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult mrhiCreateTexture(mrhiDevice* device,
@@ -382,6 +397,158 @@ extern "C"
     /// Safe from any thread; the device is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult mrhiDestroyTexture(mrhiDevice* device,
                                                           mrhiTextureId texture);
+
+// The bytes that name the adapter a shared texture lives on: D3D12's LUID in
+// the first 8; Vulkan's deviceUUID and then its driverUUID; Metal's registryID
+// in the first 8; zeros after.
+#define MRHI_SHARED_ADAPTER_BYTES 32
+
+    // A shared texture as mrhiTexture_ExportShared describes it: plain data the
+    // program moves to the process that imports it. Its handles are the
+    // program's own, made by each export: it moves them into one other process
+    // (DuplicateHandle, SCM_RIGHTS, a mach message), which opens the export
+    // once, and closes them after the import. Every field is hostile input to
+    // mrhiImportSharedTexture.
+    typedef struct mrhiSharedTexture
+    {
+        // The exporting device's driver; the importing device's must be the
+        // same.
+        mrhiDriverKind driver;
+        // The adapter it lives on (MRHI_SHARED_ADAPTER_BYTES); the importing
+        // device's must be the same.
+        uint8_t adapter[MRHI_SHARED_ADAPTER_BYTES];
+        // Its format.
+        mrhiFormat format;
+        // Its width in texels.
+        uint32_t width;
+        // Its height in texels.
+        uint32_t height;
+        // The usages it was made with, mrhi_textureShared among them.
+        mrhiTextureUsage usage;
+        // The bytes of its memory, which the importer checks against its own.
+        uint64_t bytes;
+        // Its memory's handle: an NT HANDLE on Windows, a file descriptor on
+        // Linux and Android, a mach port send right of an IOSurface on macOS.
+        uint64_t memory;
+        // Its timeline's handle, which orders the two sides' turns: an NT
+        // HANDLE of a shared fence or timeline semaphore on Windows, a file
+        // descriptor of a timeline semaphore on Linux and Android, a mach port
+        // send right of an IOSurface on macOS whose first 8 bytes hold the
+        // timeline as a 64-bit value.
+        uint64_t timeline;
+        // The turn the export was made in, from which the importer counts its
+        // own.
+        uint64_t turn;
+        // A number the export draws from the platform's random source, which no
+        // other export shares: a device opens an export once.
+        uint64_t id;
+    } mrhiSharedTexture;
+
+    // How a texture another process shares is opened. Build it with
+    // mrhiDefaultSharedTextureDef and set its shared description.
+    typedef struct mrhiSharedTextureDef
+    {
+        uint32_t cookie;
+        // Extensions, or NULL.
+        const mrhiChain* next;
+        // A name for debugging tools: UTF-8 without NUL, labelLength bytes, at
+        // most MRHI_MAX_LABEL_BYTES; NULL when labelLength is 0. Only read
+        // during the call.
+        const char* label;
+        // The label's bytes.
+        size_t labelLength;
+        // What the exporting process's mrhiTexture_ExportShared gave.
+        mrhiSharedTexture shared;
+    } mrhiSharedTextureDef;
+
+    /// Returns the default shared texture def: no label and an empty
+    /// description, which must be set.
+    ///
+    /// @return The def, with a valid cookie.
+    /// @par Thread safety
+    /// Safe from any thread.
+    MRHI_API mrhiSharedTextureDef mrhiDefaultSharedTextureDef(void);
+
+    /// Describes a texture made with mrhi_textureShared for another process,
+    /// with new handles to its memory and its timeline. It can be exported in
+    /// its maker's turn only, and the importer's turns follow: the maker's turn
+    /// ends with mrhiResource_HandOver.
+    ///
+    /// @param device     The device.
+    /// @param texture    The texture.
+    /// @param sharedOut  Receives the description; zeros on any failure.
+    /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL argument;
+    /// `mrhi_errorStale` for a texture the device no longer has;
+    /// `mrhi_errorState` for a texture made without mrhi_textureShared, one
+    /// opened with mrhiImportSharedTexture, or one handed over and not yet
+    /// back; `mrhi_errorDeviceLost` on a lost device; `mrhi_errorPlatform` when
+    /// the platform makes no handle; `mrhi_errorBusy` for a call from inside
+    /// the device's allocator.
+    /// @par Thread safety
+    /// Safe from any thread; the device is used by one thread at a time.
+    MRHI_NODISCARD MRHI_API mrhiResult mrhiTexture_ExportShared(mrhiDevice* device,
+                                                                mrhiTextureId texture,
+                                                                mrhiSharedTexture* sharedOut);
+
+    /// Opens a texture another device shares, usually in another process, from
+    /// what its mrhiTexture_ExportShared gave. The texture is sampled and a
+    /// copy source here, whatever usages it was made with, and rests sampled
+    /// between frames. The two sides take turns on it, the maker's first: in
+    /// this side's turn, once mrhiTexture_IsSharedReady says so, a frame may
+    /// import it and use it, and mrhiResource_HandOver gives the turn back.
+    /// Destroying either side's texture leaves the other's valid. A device
+    /// opens each export once: the texture of an export opened again would take
+    /// turns of its own beside the first. The program's handles stay its own:
+    /// close them after the call.
+    ///
+    /// @param device      The device.
+    /// @param def         The texture to open.
+    /// @param textureOut  Receives the texture; the null id on any failure.
+    /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def
+    /// without its cookie, a label that is not UTF-8 without NUL, or a
+    /// description with an unknown driver, format or usage, a zero size or
+    /// memory size, a texture the shared usage does not take, no handle, a turn
+    /// no export gives (an odd one, or one past 2^62), or a zero id;
+    /// `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES;
+    /// `mrhi_errorUnsupported` for a device without the shared_textures
+    /// feature, a description of another driver or adapter, a size past the
+    /// device's limits, or a format the device cannot sample; `mrhi_errorState`
+    /// for a device that is not ready, or an export it has open already;
+    /// `mrhi_errorCapacity` when the device's texture limit is reached;
+    /// `mrhi_errorPlatform` for handles the platform refuses, or memory that
+    /// does not match the description; `mrhi_errorBusy` for a call from inside
+    /// the device's allocator.
+    /// @par Thread safety
+    /// Safe from any thread; the device is used by one thread at a time.
+    MRHI_NODISCARD MRHI_API mrhiResult mrhiImportSharedTexture(mrhiDevice* device,
+                                                               const mrhiSharedTextureDef* def,
+                                                               mrhiTextureId* textureOut);
+
+    /// Reads, without waiting, whether a shared texture is this side's to use:
+    /// its turn is this side's and the other side's work on it has finished,
+    /// which the texture's timeline says by holding exactly the value this
+    /// side's turn began at. A texture opened from an export whose turn has
+    /// passed is therefore never ready, and a texture opened while frames of
+    /// the device were running is ready only once they have finished, as one of
+    /// them may still hand an earlier texture of the export over. A frame
+    /// imports a shared texture only then, so no frame waits on another
+    /// process. It is never ready again on this side when the other process
+    /// exits or loses its device in its turn; the program learns that by its
+    /// own means and destroys the texture.
+    ///
+    /// @param device    The device.
+    /// @param texture   The shared texture.
+    /// @param readyOut  Receives whether it is ready; false on any failure.
+    /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL argument;
+    /// `mrhi_errorStale` for a texture the device no longer has;
+    /// `mrhi_errorState` for a texture neither made with mrhi_textureShared nor
+    /// opened with mrhiImportSharedTexture; `mrhi_errorBusy` for a call from
+    /// inside the device's allocator.
+    /// @par Thread safety
+    /// Safe from any thread; the device is used by one thread at a time.
+    MRHI_NODISCARD MRHI_API mrhiResult mrhiTexture_IsSharedReady(mrhiDevice* device,
+                                                                 mrhiTextureId texture,
+                                                                 bool* readyOut);
 
     // The part of a texture's texels a view sees.
     typedef int32_t mrhiTextureAspect;
@@ -422,14 +589,16 @@ extern "C"
         size_t labelLength;
         // The texture it views.
         mrhiTextureId texture;
-        // Its shape: 2D or 2D array on any texture but a 3D one, a cube or cube
-        // array on a cube or cube array texture, 3D on a 3D texture.
+        // Its shape: 2D on any texture but a 3D one, 2D array on one neither 3D
+        // nor multisampled, a cube or cube array on a cube or cube array
+        // texture, 3D on a 3D texture.
         mrhiTextureKind kind;
         // The texture's format or one of its view formats; mrhi_formatNone for
         // the texture's.
         mrhiFormat format;
         // Some of the texture's uses, each one the view's format can take on
-        // the device; 0 for all of the texture's.
+        // the device, and all of them on a transient texture; 0 for all of the
+        // texture's.
         mrhiTextureUsage usage;
         // The aspect it sees; depth or stencil only on a format that has it.
         mrhiTextureAspect aspect;
@@ -460,12 +629,13 @@ extern "C"
     /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def
     /// without its cookie, a label that is not UTF-8 without NUL, an unknown
     /// kind, usage or aspect, a kind the texture cannot be seen as, a format
-    /// the texture was not given, uses the texture lacks, an aspect its format
-    /// lacks, or a mip or layer range that is empty, past the texture's end or
-    /// wrong for the kind; `mrhi_errorLimit` for a label past
-    /// MRHI_MAX_LABEL_BYTES; `mrhi_errorStale` for a texture the device no
-    /// longer has; `mrhi_errorUnsupported` for a use the view's format cannot
-    /// take on the device, or a critical extension the library does not know;
+    /// the texture was not given, uses the texture lacks or, on a transient
+    /// texture, not all of its uses, an aspect its format lacks, or a mip or
+    /// layer range that is empty, past the texture's end or wrong for the kind;
+    /// `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES;
+    /// `mrhi_errorStale` for a texture the device no longer has;
+    /// `mrhi_errorUnsupported` for a use the view's format cannot take on the
+    /// device, or a critical extension the library does not know;
     /// `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity`
     /// when the device's view limit is reached; `mrhi_errorPlatform` when the
     /// driver fails; `mrhi_errorBusy` for a call from inside the device's
@@ -537,7 +707,8 @@ extern "C"
         size_t labelLength;
         // What its queries measure.
         mrhiQueryKind kind;
-        // Its queries, 1 to MRHI_MAX_QUERY_SET_QUERIES.
+        // Its queries, any count to MRHI_MAX_QUERY_SET_QUERIES, 0 included, as
+        // WebGPU's.
         uint32_t count;
     } mrhiQuerySetDef;
 
@@ -554,13 +725,12 @@ extern "C"
     /// @param def     The query set to make.
     /// @param setOut  Receives the query set; the null id on any failure.
     /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def
-    /// without its cookie, a label that is not UTF-8 without NUL, an unknown
-    /// type, or a count of 0; `mrhi_errorLimit` for a count past
-    /// MRHI_MAX_QUERY_SET_QUERIES or a label past MRHI_MAX_LABEL_BYTES;
-    /// `mrhi_errorState` for a device that is not ready;
-    /// `mrhi_errorUnsupported` for a critical extension the library does not
-    /// know, timestamps without the timestamp_query feature, or pipeline
-    /// statistics without the pipeline_statistics_query feature;
+    /// without its cookie, a label that is not UTF-8 without NUL, or an unknown
+    /// type; `mrhi_errorLimit` for a count past MRHI_MAX_QUERY_SET_QUERIES or a
+    /// label past MRHI_MAX_LABEL_BYTES; `mrhi_errorState` for a device that is
+    /// not ready; `mrhi_errorUnsupported` for a critical extension the library
+    /// does not know, timestamps without the timestamp_query feature, or
+    /// pipeline statistics without the pipeline_statistics_query feature;
     /// `mrhi_errorCapacity` when the device's querySets budget is reached or
     /// its queries budget lacks a run of count queries; `mrhi_errorBusy` for a
     /// call from inside the device's allocator.

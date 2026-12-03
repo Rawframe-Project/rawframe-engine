@@ -218,14 +218,14 @@ extern "C"
     /// @param resourceOut  Receives the frame's id for it; the null id on any
     ///                     failure.
     /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def
-    /// without its cookie, a label that is not UTF-8 without NUL, a usage other
-    /// than 0, or a size that is zero or not a multiple of 4; `mrhi_errorLimit`
-    /// for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorUnsupported` for a
-    /// size past the adapter's bufferBytes, or a critical extension the library
-    /// does not know; `mrhi_errorState` for a device without an open frame;
-    /// `mrhi_errorCapacity` for a size past the device's bufferBytes within the
-    /// adapter's, or when the device's frameResources budget is reached;
-    /// `mrhi_errorBusy` for a call from inside the device's allocator.
+    /// without its cookie, a label that is not UTF-8 without NUL, or a usage
+    /// other than 0; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES;
+    /// `mrhi_errorUnsupported` for a size past the adapter's bufferBytes, or a
+    /// critical extension the library does not know; `mrhi_errorState` for a
+    /// device without an open frame; `mrhi_errorCapacity` for a size past the
+    /// device's bufferBytes within the adapter's, or when the device's
+    /// frameResources budget is reached; `mrhi_errorBusy` for a call from
+    /// inside the device's allocator.
     /// @par Thread safety
     /// Safe from any thread; the device is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult mrhiDeclareBuffer(mrhiDevice* device,
@@ -241,7 +241,8 @@ extern "C"
     ///                     failure.
     /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL argument;
     /// `mrhi_errorStale` for a texture the device no longer has;
-    /// `mrhi_errorState` for a device without an open frame;
+    /// `mrhi_errorState` for a device without an open frame, or a shared
+    /// texture that is not ready (mrhiTexture_IsSharedReady);
     /// `mrhi_errorCapacity` when the device's frameResources budget is reached;
     /// `mrhi_errorBusy` for a call from inside the device's allocator.
     /// @par Thread safety
@@ -334,6 +335,24 @@ extern "C"
     /// Safe from any thread; the device is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult mrhiResource_Unseal(mrhiDevice* device,
                                                            mrhiResourceId resource);
+
+    /// Gives a shared texture of the open frame to the other side when the
+    /// frame ends: after the frame's passes it rests sampled, and its turn
+    /// passes to the other device once the frame's work has finished. A frame
+    /// may hand over a texture none of its passes uses, as a consumer hands
+    /// back an image it skipped. Handing it over again does nothing.
+    ///
+    /// @param device    The device.
+    /// @param resource  The imported shared texture.
+    /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL device, or a
+    /// resource that is not a shared texture; `mrhi_errorState` for a device
+    /// without an open frame or with a compiled one; `mrhi_errorStale` for a
+    /// resource not of the open frame, or whose texture the device no longer
+    /// has; `mrhi_errorBusy` for a call from inside the device's allocator.
+    /// @par Thread safety
+    /// Safe from any thread; the device is used by one thread at a time.
+    MRHI_NODISCARD MRHI_API mrhiResult mrhiResource_HandOver(mrhiDevice* device,
+                                                             mrhiResourceId resource);
 
 // The native passes a frame holds at most (mrhiPassDef's native).
 #define MRHI_MAX_NATIVE_PASSES 8
@@ -447,7 +466,9 @@ extern "C"
     // A texture a pass renders colors to.
     typedef struct mrhiColorTarget
     {
-        // A texture of the open frame whose format renders.
+        // A texture of the open frame whose format renders, or null to leave
+        // this location without a target, as WebGPU's null color attachment
+        // does.
         mrhiResourceId resource;
         // The mip it renders to.
         uint32_t mip;
@@ -457,10 +478,12 @@ extern "C"
         mrhiLoadOp load;
         // What it keeps when the pass ends.
         mrhiStoreOp store;
-        // The clear value, for mrhi_loadClear.
+        // The clear value, for mrhi_loadClear: finite, and for an integer
+        // format each component's integer part within its 32-bit type, as
+        // WebGPU converts a clearValue.
         mrhiColor clear;
         // A single-sampled texture of the same format and size the samples
-        // resolve to, or a null id.
+        // resolve to, or a null id, which a target with a null resource needs.
         mrhiResourceId resolve;
         // The resolve texture's mip.
         uint32_t resolveMip;
@@ -486,11 +509,12 @@ extern "C"
         mrhiLoadOp depthLoad;
         // What its depth keeps when the pass ends.
         mrhiStoreOp depthStore;
-        // The depth clear value, from 0 to 1.
+        // The depth clear value, for mrhi_loadClear: from 0 to 1.
         float clearDepth;
-        // What its stencil holds, when the format has one.
+        // What its stencil holds; keep for a format without stencil, as WebGPU
+        // gives such a target no stencil operations.
         mrhiLoadOp stencilLoad;
-        // What its stencil keeps, when the format has one.
+        // What its stencil keeps; keep for a format without stencil.
         mrhiStoreOp stencilStore;
         // The stencil clear value.
         uint32_t clearStencil;
@@ -535,7 +559,8 @@ extern "C"
         const mrhiAccess* accesses;
         // How many.
         uint32_t accessCount;
-        // Its color targets, colorTargetCount of them.
+        // Its color targets, colorTargetCount of them. A pass with targets has
+        // at least one whose resource is not null, or a depth target.
         mrhiColorTarget colorTargets[MRHI_MAX_COLOR_TARGETS];
         // How many, at most MRHI_MAX_COLOR_TARGETS.
         uint32_t colorTargetCount;
@@ -580,13 +605,17 @@ extern "C"
     /// operation, an access or target its resource cannot take (a kind for the
     /// other resource type, a range outside the texture, a use an imported
     /// object was not made with, a target that does not render or depth-test, a
-    /// use of a sealed resource other than the reads its sealed state allows),
-    /// targets of different sizes or sample counts, views past one on a native
-    /// pass or one without targets, targets without a layer for each view or of
-    /// a 3D texture with views past one, a resolve that does not match, a
-    /// subresource written and used otherwise in the pass, an access the class
-    /// does not allow, a declared resource read before any pass wrote it, an
-    /// occlusion query set that is not one or is named by a pass without
+    /// target of a transient texture that is not cleared and discarded (stencil
+    /// too) or that resolves into one, a depth target whose format has no
+    /// stencil with stencil operations other than keep, a use of a sealed
+    /// resource other than the reads its sealed state allows), targets of
+    /// different sizes or sample counts, views past one on a native pass or one
+    /// without targets, targets without a layer for each view or of a 3D
+    /// texture with views past one, a resolve that does not match, of a format
+    /// WebGPU does not resolve (32-bit floats and integers) or into a 3D
+    /// texture, a subresource written and used otherwise in the pass, an access
+    /// the class does not allow, a declared resource read before any pass wrote
+    /// it, an occlusion query set that is not one or is named by a pass without
     /// targets, or timestamps of a set that is not a timestamp set, without a
     /// set, with neither query, with both the same, or with a query past the
     /// set's count or already written in this frame; `mrhi_errorLimit` for more
@@ -595,12 +624,15 @@ extern "C"
     /// MRHI_MAX_LABEL_BYTES; `mrhi_errorStale` for a resource of another frame,
     /// an imported object destroyed since, or a query set or heap the device no
     /// longer has; `mrhi_errorUnsupported` for a critical extension the library
-    /// does not know, or views past one without the multiview feature or past
-    /// the adapter's limit; `mrhi_errorState` for a device without an open
-    /// frame, or a frame already compiled; `mrhi_errorCapacity` for views past
-    /// the device's limit within the adapter's, or when the device's
-    /// framePasses or frameAccesses budget is reached; `mrhi_errorBusy` for a
-    /// call from inside the device's allocator.
+    /// does not know, views past one without the multiview feature or past the
+    /// adapter's limit, or color targets whose bytes per sample (WebGPU's sum
+    /// of each format's render target bytes, each from a multiple of its
+    /// component alignment) pass the adapter's limit; `mrhi_errorState` for a
+    /// device without an open frame, or a frame already compiled;
+    /// `mrhi_errorCapacity` for views or color target bytes per sample past the
+    /// device's limit within the adapter's, or when the device's framePasses or
+    /// frameAccesses budget is reached; `mrhi_errorBusy` for a call from inside
+    /// the device's allocator.
     /// @par Thread safety
     /// Safe from any thread; the device is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult mrhiAddPass(mrhiDevice* device, const mrhiPassDef* def,
@@ -775,7 +807,8 @@ extern "C"
         // Whether it runs; a culled pass is never recorded.
         bool kept;
         // What each color target keeps: its own store, made a discard when
-        // nothing later reads it and it is not imported.
+        // nothing later reads it and it is not imported; a discard for a
+        // location without a target.
         mrhiStoreOp colorStores[MRHI_MAX_COLOR_TARGETS];
         // What the depth target's depth keeps, likewise.
         mrhiStoreOp depthStore;

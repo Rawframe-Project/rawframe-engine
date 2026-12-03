@@ -10,6 +10,7 @@
 #include "allocator.h"
 #include "fpenv.h"
 #include "host_call.h"
+#include "invariant.h"
 #include "ns.h"
 
 #include <stdalign.h>
@@ -26,7 +27,7 @@ static void Post(id element, NSAccessibilityNotificationName name, NSDictionary*
     }
 }
 
-static bool IsValid(const muiNsAdapterDef* def)
+MUI_NODISCARD static bool IsValid(const muiNsAdapterDef* def)
 {
     return muiIsAllocatorValid(&def->allocator) && def->nodes != 0 && def->view != nullptr &&
            def->action != nullptr && def->scale > 0.0f;
@@ -175,7 +176,11 @@ MUIAccessibilityNode* muiNsObjectOf(muiNsAdapter* adapter, uint64_t id)
         object = [[MUIAccessibilityNode alloc] init];
         object->adapter = adapter;
         object->nodeId = id;
-        if (!muiIdMapInsert(&adapter->objectById, id, object))
+        bool inserted = muiIdMapInsert(&adapter->objectById, id, object);
+        // One object for each node the tree holds, a nonzero id, and room
+        // for twice the nodes (MapSizeOf).
+        MUI_ASSERT(inserted);
+        if (!inserted)
         {
             Forget(object);
             return nil;
@@ -407,7 +412,7 @@ void muiNsRootPointOf(const muiNsAdapter* adapter, NSPoint screen, float* xOut, 
     *yOut = (float)(top / scale);
 }
 
-static bool Holds(const muiNsAdapter* adapter, uint64_t id, NSPoint point)
+MUI_NODISCARD static bool Holds(const muiNsAdapter* adapter, uint64_t id, NSPoint point)
 {
     return NSPointInRect(point, muiNsScreenRectOf(adapter, id));
 }
@@ -423,8 +428,12 @@ uint64_t muiNsNodeAt(const muiNsAdapter* adapter, NSPoint screen)
     for (uint32_t depth = 0; depth < adapter->nodes; depth++)
     {
         uint32_t count = 0;
-        if (muiAccessTree_GetShownChildren(adapter->tree, at, adapter->scratch, adapter->nodes,
-                                           &count) != mui_success)
+        muiResult listed = muiAccessTree_GetShownChildren(adapter->tree, at, adapter->scratch,
+                                                          adapter->nodes, &count);
+        // The root or a shown child is held, and the scratch holds every
+        // node.
+        MUI_ASSERT(listed == mui_success);
+        if (listed != mui_success)
         {
             count = 0;
         }

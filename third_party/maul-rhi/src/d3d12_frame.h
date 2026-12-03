@@ -106,6 +106,11 @@ typedef struct mrhiD3d12Frames
     bool counted;
     ID3D12RootSignature* expandRoot;
     ID3D12PipelineState* expand;
+    // The kernel guarding indirect dispatches' counts, and the device's
+    // workgroupsPerDimension it holds them to.
+    ID3D12RootSignature* guardRoot;
+    ID3D12PipelineState* guard;
+    uint32_t workgroupsPerDimension;
     ID3D12Resource* zeros;
     // The frame being recorded's state, kept here for its size.
     mrhiD3d12Recorder recorder;
@@ -141,6 +146,12 @@ typedef struct mrhiD3d12FrameRoom
     size_t readbacks;
     size_t retirees;
     uint32_t retireCapacity;
+    // The batches and runs of a slot, and the views of the targets and of
+    // the clears a frame takes at most, which size its descriptor heaps.
+    uint32_t batchLimit;
+    uint32_t runLimit;
+    uint32_t targetLimit;
+    uint32_t clearLimit;
 } mrhiD3d12FrameRoom;
 
 // The descriptors of each kind a slot's rings keep at least beside the
@@ -149,7 +160,7 @@ typedef struct mrhiD3d12FrameRoom
 
 // Whether count heaps of entries and samplers each leave every slot's
 // rings their floor.
-bool mrhiD3d12HeapsFit(uint32_t count, uint32_t entries, uint32_t samplers);
+MRHI_NODISCARD bool mrhiD3d12HeapsFit(uint32_t count, uint32_t entries, uint32_t samplers);
 
 // Adds the tables a device's budgets need to its layout, and sets them
 // up in its block.
@@ -184,7 +195,7 @@ size_t mrhiD3d12PollFrames(mrhiD3d12Frames* frames, mrhiDriverEvent* events, siz
 void mrhiD3d12WaitIdle(mrhiD3d12Frames* frames);
 
 // Waits up to timeoutNs for a running frame: whether it finished.
-bool mrhiD3d12WaitFrame(mrhiD3d12Frames* frames, uint64_t tag, uint64_t timeoutNs);
+MRHI_NODISCARD bool mrhiD3d12WaitFrame(mrhiD3d12Frames* frames, uint64_t tag, uint64_t timeoutNs);
 
 // Releases an object or pipeline once the next frame submitted
 // finishes.

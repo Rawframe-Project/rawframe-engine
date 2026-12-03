@@ -203,19 +203,20 @@ extern "C"
         mwin_keyReachNever = 3,
     };
 
-    // A mouse button.
+    // A mouse button, which a button record names.
     typedef int32_t mwinMouseButton;
 
     enum
     {
-        mwin_buttonLeft = 1,
-        mwin_buttonRight = 2,
-        mwin_buttonMiddle = 3,
-        mwin_buttonBack = 4,
-        mwin_buttonForward = 5,
+        mwin_mouseButtonLeft = 1,
+        mwin_mouseButtonRight = 2,
+        mwin_mouseButtonMiddle = 3,
+        mwin_mouseButtonBack = 4,
+        mwin_mouseButtonForward = 5,
     };
 
-    // The mouse buttons held: bit b - 1 for button b.
+    // The mouse buttons held: bit b - 1 for button b, so mwin_mouseMiddle
+    // (4) is mwin_mouseButtonMiddle (3) held.
     typedef uint32_t mwinMouseButtons;
 
     enum
@@ -462,6 +463,12 @@ extern "C"
     /// @par Thread safety
     /// Main thread only.
     MWIN_API mwinKey mwinContext_MapKeyCode(const mwinContext* context, mwinKeyCode code);
+
+// The most bytes of a keymap the library takes from a platform that
+// hands one over as a file of a size it names (Wayland): a keymap past
+// it is left out and the layout stays as it was. A keymap's text, even
+// with several layouts, is a few hundred KiB at most.
+#define MWIN_MAX_KEYMAP_BYTES 0x400000u
 
     /// Reads the name of the current keyboard layout, as the platform
     /// gives it, for showing which layout key labels come from.

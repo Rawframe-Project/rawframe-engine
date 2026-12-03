@@ -195,8 +195,14 @@ typedef void (*muniBoundaryRule)(muniSegmenter* segmenter);
 
 // The class overrides give a code point, or value when they do not name
 // it: a binary search, so a long table costs a logarithm per code point.
+//
+// Setting the overrides checked their classes, but the table stays the
+// caller's, which must leave it unchanged and could still change it: a
+// class past last, the rule set's last class, or below 0 reads as 0,
+// Other in both rule sets that take overrides, so that no table indexed
+// by class is read outside it.
 static inline uint8_t muniOverrideClass(const muniBreakClassOverride* overrides, uint32_t count,
-                                        uint32_t codePoint, uint8_t value)
+                                        uint32_t codePoint, uint8_t value, uint8_t last)
 {
     // Set only with a table of at least one entry.
     MUNI_ASSERT(overrides != nullptr && count > 0);
@@ -214,7 +220,12 @@ static inline uint8_t muniOverrideClass(const muniBreakClassOverride* overrides,
             high = middle;
         }
     }
-    return low < count && overrides[low].codePoint == codePoint ? overrides[low].value : value;
+    if (low == count || overrides[low].codePoint != codePoint)
+    {
+        return value;
+    }
+    int32_t overridden = overrides[low].value;
+    return overridden >= 0 && overridden <= last ? (uint8_t)overridden : 0;
 }
 
 // Reports a boundary, after the rule set's boundary rule, if it has one

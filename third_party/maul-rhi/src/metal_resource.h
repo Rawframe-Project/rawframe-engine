@@ -34,6 +34,9 @@ mrhiResult mrhiMetalCreateSampler(id<MTLDevice> device, const mrhiSamplerDef* de
 mrhiResult mrhiMetalCreateQuerySet(id<MTLDevice> device, const mrhiQuerySetDef* def,
                                    uint64_t* handleOut);
 
+// The Metal usage a texture's def asks for.
+MTLTextureUsage mrhiMetalTextureUsage(const mrhiTextureDef* def);
+
 // The bytes and alignment a texture or buffer takes in a Metal heap; 0
 // bytes for a transient texture on a device that keeps it in tile memory.
 void mrhiMetalTextureMemory(id<MTLDevice> device, const mrhiTextureDef* def, uint64_t* bytesOut,

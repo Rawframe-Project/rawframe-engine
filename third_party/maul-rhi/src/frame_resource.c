@@ -133,6 +133,14 @@ mrhiResult mrhiImportTexture(mrhiDevice* device, mrhiTextureId texture, mrhiReso
         return mrhi_errorStale;
     }
     const mrhiTextureSlot* slot = &device->textureSlots[texture.index1 - 1];
+    // A shared texture comes into a frame in its side's turn only, once
+    // the other side's work on it has finished, so that no frame waits on
+    // another device.
+    if (slot->share != mrhiShareNone && !mrhiSharedTurnBegun(device, slot))
+    {
+        (void)mrhiDeviceMisuse(device, mrhi_diagnosticSharedTurn);
+        return mrhi_errorState;
+    }
     // The frame's first pass zeroes a fresh texture the first time the
     // frame imports it.
     bool zero = slot->fresh && !(device->frameOpen && slot->import.frame == device->frameSerial);
@@ -145,6 +153,8 @@ mrhiResult mrhiImportTexture(mrhiDevice* device, mrhiTextureId texture, mrhiReso
         .initialState = slot->state,
         .sealed = slot->state == mrhi_stateSealed,
         .resting = slot->resting,
+        .shared = slot->share != mrhiShareNone,
+        .turn = slot->turn,
     };
     mrhiResult status =
         Import(device, &device->textureSlots[texture.index1 - 1].import, resource, resourceOut);

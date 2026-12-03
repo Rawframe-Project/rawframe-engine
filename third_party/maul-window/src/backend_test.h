@@ -40,7 +40,9 @@ typedef struct mwinTestPending
     uint32_t requestGeneration;
 } mwinTestPending;
 
-// Reports and their text waiting for the next pump.
+// Reports and their text waiting for the next pump: the text's room is
+// this, or the textBytesPerWindow limit where that is more, so that any
+// commit a window can take can be reported.
 #define MWIN_TEST_REPORTS         1024
 #define MWIN_TEST_REPORT_TEXT     65536
 #define MWIN_TEST_REPORT_SEGMENTS 1024
@@ -51,7 +53,7 @@ typedef struct mwinTestRumble
     float low;
     float high;
     uint32_t durationMs;
-    uint32_t count;
+    size_t count;
 } mwinTestRumble;
 
 // What a gamepad was given: its motors' last rumble, its triggers'
@@ -95,7 +97,8 @@ typedef struct mwinTestPlatform
     uint32_t pendingCapacity;
     mwinEvent reports[MWIN_TEST_REPORTS];
     uint32_t reportCount;
-    char reportText[MWIN_TEST_REPORT_TEXT];
+    char* reportText;
+    uint32_t reportTextCapacity;
     uint32_t reportTextUsed;
     mwinPreeditSegment reportSegments[MWIN_TEST_REPORT_SEGMENTS];
     uint32_t reportSegmentsUsed;

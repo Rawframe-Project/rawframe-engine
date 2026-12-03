@@ -19,9 +19,27 @@ typedef struct mrhiVulkanRecording
     // occlusion query open in the pass.
     uint64_t recorded;
     uint32_t openQuery;
-    // The pass recording, and the pipeline it set last.
+    // The pass recording, the pipeline it set last, and its root block:
+    // zeros where the pass wrote none, pushed whole with each pipeline,
+    // since push constants hold nothing defined until pushed.
     const mrhiDriverPass* pass;
     const mrhiVulkanPipeline* pipeline;
+    uint8_t root[MRHI_MAX_CONTAINER_ROOT_BLOCK_BYTES];
+    // The descriptor set each table bound in the pass, with a bit for each
+    // bound, which the kernel guarding an indirect dispatch disturbs and
+    // the dispatch binds again, for the tables its pipeline reads. A set
+    // bound for an earlier pipeline stays here, and may not fit the
+    // empty layout the current one has for a table it lacks.
+    VkDescriptorSet tables[MRHI_VULKAN_TABLES];
+    uint32_t tablesBound;
+    // Whether the pass has dispatched, so that its next dispatch waits for
+    // what that one wrote.
+    bool dispatched;
+    // Whether the frame uses more than one lane, the lane recording, and
+    // by class the last pass entered.
+    bool several;
+    uint32_t lane;
+    uint32_t lastOf[MRHI_PASS_CLASSES];
     // By lane: whether the frame opened a batch on it, the value its last
     // closed batch signals, the batch it records into (an index plus one,
     // 0 for none), the command buffer it records into now, and the ones

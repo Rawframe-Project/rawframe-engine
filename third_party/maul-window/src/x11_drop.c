@@ -8,6 +8,7 @@
 #include "allocator.h"
 #include "monotonic.h"
 #include "uri_list.h"
+#include "x11_reply.h"
 
 #include <string.h>
 
@@ -56,17 +57,18 @@ static void Offer(mwinX11Platform* platform, xcb_atom_t type)
 static void ReadTypeList(mwinX11Platform* platform)
 {
     const mwinX11Api* api = &platform->api;
-    xcb_get_property_reply_t* reply = api->getPropertyReply(
-        platform->connection,
-        api->getProperty(platform->connection, 0, platform->drag.source,
-                         platform->atoms[mwin_atomXdndTypeList], XCB_ATOM_ATOM, 0, MAX_TYPES),
-        nullptr);
+    xcb_get_property_reply_t* reply = mwinX11CheckProperty(
+        api, api->getPropertyReply(platform->connection,
+                                   api->getProperty(platform->connection, 0, platform->drag.source,
+                                                    platform->atoms[mwin_atomXdndTypeList],
+                                                    XCB_ATOM_ATOM, 0, MAX_TYPES),
+                                   nullptr));
     if (reply != nullptr && reply->format == 32)
     {
         const xcb_atom_t* types = api->getPropertyValue(reply);
         // The length is in bytes.
-        int count = api->getPropertyValueLength(reply) / (int)sizeof(xcb_atom_t);
-        for (int i = 0; i < count; i++)
+        size_t count = mwinX11PropertyBytes(reply) / sizeof(xcb_atom_t);
+        for (size_t i = 0; i < count; i++)
         {
             Offer(platform, types[i]);
         }
@@ -174,7 +176,7 @@ static void OnLeave(mwinX11Platform* platform, const xcb_client_message_event_t*
 // Asks the source for the drop in a type, into the next read property
 // of the window not resting, deleted first: false with every one
 // resting, rather than share one with a late answer.
-static bool Convert(mwinX11Platform* platform, xcb_atom_t type)
+MWIN_NODISCARD static bool Convert(mwinX11Platform* platform, xcb_atom_t type)
 {
     mwinX11Drag* drag = &platform->drag;
     mwinX11DropProperties* properties = &platform->dropProperties;
@@ -260,17 +262,18 @@ static void OnDrop(mwinX11Platform* platform, const xcb_client_message_event_t* 
 // not all there. An answer in pieces is not taken, and its property
 // rests, since its source goes on writing to it; one too large is
 // deleted.
-static bool Take(mwinX11Platform* platform)
+MWIN_NODISCARD static bool Take(mwinX11Platform* platform)
 {
     const mwinX11Api* api = &platform->api;
     mwinX11Drag* drag = &platform->drag;
     mwinContext* context = platform->context;
-    xcb_get_property_reply_t* reply = api->getPropertyReply(
-        platform->connection,
-        api->getProperty(platform->connection, 1, platform->windows[drag->slot].window,
-                         drag->property, XCB_GET_PROPERTY_TYPE_ANY, 0,
-                         context->limits.dropBytes / 4 + 1),
-        nullptr);
+    xcb_get_property_reply_t* reply = mwinX11CheckProperty(
+        api, api->getPropertyReply(platform->connection,
+                                   api->getProperty(platform->connection, 1,
+                                                    platform->windows[drag->slot].window,
+                                                    drag->property, XCB_GET_PROPERTY_TYPE_ANY, 0,
+                                                    context->limits.dropBytes / 4 + 1),
+                                   nullptr));
     bool pieces = reply != nullptr && reply->type == platform->atoms[mwin_atomIncr];
     bool whole = reply != nullptr && reply->bytes_after == 0 && reply->format == 8 && !pieces;
     if (pieces)
@@ -286,7 +289,7 @@ static bool Take(mwinX11Platform* platform)
     {
         // The reply's bytes are the program's to decode in place.
         char* bytes = api->getPropertyValue(reply);
-        size_t length = (size_t)api->getPropertyValueLength(reply);
+        size_t length = mwinX11PropertyBytes(reply);
         if (drag->converting == platform->atoms[mwin_atomUriList])
         {
             mwinGatherUriList(context, bytes, length);

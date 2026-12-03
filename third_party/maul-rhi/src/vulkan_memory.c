@@ -12,12 +12,13 @@
 // The most bytes a block takes.
 #define BLOCK_BYTES (UINT64_C(64) << 20)
 
-void mrhiVulkanMemoryCounts(uint32_t objects, uint32_t* blocksOut, uint32_t* nodesOut)
+void mrhiVulkanMemoryCounts(mrhiLayout* layout, uint64_t objects, uint32_t* blocksOut,
+                            uint32_t* nodesOut)
 {
     // A block but a pool's last holds an allocation; a block's free range
     // and each allocation's used and split ranges take a node each.
-    *blocksOut = objects + 2 * VK_MAX_MEMORY_TYPES;
-    *nodesOut = 3 * objects + *blocksOut;
+    *blocksOut = mrhiLayoutPlus32(layout, objects, 2 * VK_MAX_MEMORY_TYPES);
+    *nodesOut = mrhiLayoutPlus32(layout, mrhiLayoutTimes32(layout, 3, objects), *blocksOut);
 }
 
 void mrhiVulkanMemoryInit(mrhiVulkanMemory* memory, const mrhiVulkanDevice* api, VkDevice device,
@@ -183,6 +184,12 @@ mrhiResult mrhiVulkanPlace(mrhiVulkanMemory* memory, VkBuffer buffer, VkImage im
         memory->api->vkGetImageMemoryRequirements2(memory->device, &info, &needs);
     }
     const VkMemoryRequirements* size = &needs.memoryRequirements;
+    // No bytes, or an alignment not a power of two, would place it over
+    // another: the implementation has failed.
+    if (size->size == 0 || size->alignment == 0 || (size->alignment & (size->alignment - 1)) != 0)
+    {
+        return mrhi_errorPlatform;
+    }
     uint32_t type = mrhiVulkanMemoryType(&memory->properties, size->memoryTypeBits,
                                          VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0,
                                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);

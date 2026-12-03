@@ -9,19 +9,18 @@
 #include "font_instance.h"
 #include "invariant.h"
 #include "text_blocks.h"
+#include "text_faces.h"
+#include "text_window.h"
 
 #include "maul-unicode/bidi.h"
 #include "maul-unicode/encoding.h"
 #include "maul-unicode/properties.h"
-#include "maul-unicode/segment.h"
 
 #include <hb.h>
 #include <string.h>
 
 enum
 {
-    // The characters of a cluster whose fonts are looked at.
-    MAX_CLUSTER_POINTS = 32,
     // The characters HarfBuzz reads as context on each side of an item,
     // its HB_BUFFER_CONTEXT_LENGTH, and the bytes they can take.
     CONTEXT_POINTS = 5,
@@ -30,8 +29,8 @@ enum
 
 // The bidi levels of a paragraph's bytes from start up to end, each of
 // Maul Unicode's paragraphs within them with the base direction.
-static bool ResolveLevels(muiTextService* service, muiTextBlock* block, uint32_t start,
-                          uint32_t end, bool rtl)
+MUI_NODISCARD static bool ResolveLevels(muiTextService* service, muiTextBlock* block,
+                                        uint32_t start, uint32_t end, bool rtl)
 {
     if (!muiReserve(&service->allocator, &service->workspace, end - start + 1u))
     {
@@ -116,128 +115,6 @@ static uint32_t SplitItems(const muiTextBlock* block, const muiFontChain* chain,
     return count;
 }
 
-// Whether a font has a glyph for every character of a cluster that
-// draws: default ignorables and controls are passed over.
-static bool Covers(const muiFont* font, const uint32_t* points, uint32_t count)
-{
-    for (uint32_t i = 0; i < count; i++)
-    {
-        hb_codepoint_t glyph = 0;
-        if (!hb_font_get_nominal_glyph(font->shapingFont, points[i], &glyph))
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
-// Whether a run style's order holds a face.
-static bool Holds(const uint8_t* order, uint32_t count, int64_t face)
-{
-    for (uint32_t i = 0; i < count; i++)
-    {
-        if (order[i] == face)
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
-// The place in the chain of the font a cluster of characters, those that
-// draw, is drawn in, tried in a run style's order, given the font before
-// it, or none (-1).
-static uint32_t ChooseFace(const muiFontChain* chain, const uint8_t* order, uint32_t faces,
-                           const uint32_t* points, uint32_t count, int64_t before)
-{
-    if (!Holds(order, faces, before))
-    {
-        before = -1;
-    }
-    if (count == 0)
-    {
-        return before >= 0 ? (uint32_t)before : order[0];
-    }
-    // Characters of no one script stay in the font before them.
-    muniScript script = muniGetScript(points[0]);
-    bool common = script == MUNI_SCRIPT_COMMON || script == MUNI_SCRIPT_INHERITED;
-    if (common && before >= 0 && Covers(chain->fonts[before], points, count))
-    {
-        return (uint32_t)before;
-    }
-    for (uint32_t i = 0; i < faces; i++)
-    {
-        if (Covers(chain->fonts[order[i]], points, count))
-        {
-            return order[i];
-        }
-    }
-    // None has them all: the first with the first character, else the
-    // font before, else the first font.
-    for (uint32_t i = 0; i < faces; i++)
-    {
-        if (Covers(chain->fonts[order[i]], points, 1))
-        {
-            return order[i];
-        }
-    }
-    return common && before >= 0 ? (uint32_t)before : order[0];
-}
-
-// Writes the place in the chain of the font of each byte of a paragraph
-// from first up to last, the font before its first cluster none; faces
-// are kept unless the chain has one font and the block one style.
-static bool ChooseFaces(const muiTextBlock* block, const muiRunChains* chains, uint32_t first,
-                        uint32_t last)
-{
-    const muiFontChain* chain = &chains->chain;
-    if (chain->count == 1 && block->runStyleCount == 0)
-    {
-        return true;
-    }
-    uint8_t* faces = (uint8_t*)block->faces.data + first;
-    memset(faces, 0, last - first);
-    const char* text = (const char*)block->text.data + first;
-    uint32_t length = last - first;
-    muniSegmentIterator graphemes;
-    if (muniInitGraphemeIterator(&graphemes, text, length, false) != muni_success)
-    {
-        return false;
-    }
-    int64_t before = -1;
-    size_t start = 0;
-    size_t end = 0;
-    while (muniSegmentIterator_NextBreak(&graphemes, &end) == muni_success)
-    {
-        if (end == 0)
-        {
-            continue;
-        }
-        // The cluster's characters that draw, as many as fit; a cluster
-        // longer than that is judged by its start.
-        uint32_t points[MAX_CLUSTER_POINTS];
-        uint32_t count = 0;
-        for (size_t at = start; at < end && count < MAX_CLUSTER_POINTS;)
-        {
-            uint32_t point = 0;
-            size_t size = 1;
-            (void)muniDecodeUtf8(text + at, end - at, &point, &size);
-            if (!muniIsDefaultIgnorable(point) && muniGetGeneralCategory(point) != muni_gcCc)
-            {
-                points[count++] = point;
-            }
-            at += size;
-        }
-        uint32_t style = muiRunOf(block, first + (uint32_t)start);
-        uint32_t face = ChooseFace(chain, chains->order[style], chains->orderCount[style], points,
-                                   count, before);
-        memset(faces + start, (int)face, end - start);
-        before = face;
-        start = end;
-    }
-    return true;
-}
-
 // Glyphs being appended to: the buffer, how many it holds, and the
 // per-byte unsafe-to-break marks to set, if any.
 typedef struct Output
@@ -272,9 +149,10 @@ static uint32_t Decode(const char* text, uint32_t at, uint32_t end, uint32_t mos
 // with clusters as offsets in the whole text, which starts offset bytes
 // before the piece; an item starting at begins or ending at ends starts
 // or ends the text for HarfBuzz.
-static bool ShapeWithin(muiTextService* service, hb_buffer_t* buffer, hb_font_t* font,
-                        const muiTextBlock* block, uint32_t offset, uint32_t length,
-                        uint32_t begins, uint32_t ends, const muiTextItem* range, Output* out)
+MUI_NODISCARD static bool ShapeWithin(muiTextService* service, hb_buffer_t* buffer, hb_font_t* font,
+                                      const muiTextBlock* block, uint32_t offset, uint32_t length,
+                                      uint32_t begins, uint32_t ends, const muiTextItem* range,
+                                      Output* out)
 {
     hb_buffer_clear_contents(buffer);
     hb_buffer_set_direction(buffer, (range->level & 1) != 0 ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
@@ -290,8 +168,9 @@ static bool ShapeWithin(muiTextService* service, hb_buffer_t* buffer, hb_font_t*
     // the code points the rest of the library reads, with the context
     // before and after it that the piece has.
     uint32_t itemBytes = range->end - range->start;
-    if (!muiReserve(&service->allocator, &service->shapePoints,
-                    ((size_t)itemBytes + CONTEXT_BYTES + CONTEXT_POINTS) * 2u * sizeof(uint32_t)))
+    if (!muiReserveItems(&service->allocator, &service->shapePoints,
+                         ((uint64_t)itemBytes + CONTEXT_BYTES + CONTEXT_POINTS) * 2u, 0,
+                         sizeof(uint32_t)))
     {
         return false;
     }
@@ -315,9 +194,8 @@ static bool ShapeWithin(muiTextService* service, hb_buffer_t* buffer, hb_font_t*
         return false;
     }
     unsigned int count = hb_buffer_get_length(buffer);
-    if (!muiReserveKeeping(&service->allocator, out->glyphs,
-                           ((size_t)*out->count + count) * sizeof(muiShapedGlyph),
-                           (size_t)*out->count * sizeof(muiShapedGlyph)))
+    if (!muiReserveItems(&service->allocator, out->glyphs, (uint64_t)*out->count + count,
+                         *out->count, sizeof(muiShapedGlyph)))
     {
         return false;
     }
@@ -347,9 +225,9 @@ static bool ShapeWithin(muiTextService* service, hb_buffer_t* buffer, hb_font_t*
 }
 
 // ShapeWithin for a line of the whole text.
-static bool ShapeRange(muiTextService* service, hb_buffer_t* buffer, hb_font_t* font,
-                       const muiTextBlock* block, uint32_t offset, uint32_t length,
-                       const muiTextItem* range, Output* out)
+MUI_NODISCARD static bool ShapeRange(muiTextService* service, hb_buffer_t* buffer, hb_font_t* font,
+                                     const muiTextBlock* block, uint32_t offset, uint32_t length,
+                                     const muiTextItem* range, Output* out)
 {
     return ShapeWithin(service, buffer, font, block, offset, length, 0, block->length, range, out);
 }
@@ -420,22 +298,21 @@ static void FreeRegion(const muiAllocator* allocator, Region* region)
 // Shapes a paragraph from first up to last on its own: its levels,
 // fonts, items and glyphs, HarfBuzz taking it as the whole text, and its
 // sums, appended to a region.
-static bool ShapeParagraph(muiTextService* service, muiTextBlock* block, const muiRunChains* chains,
-                           bool rtl, uint32_t first, uint32_t last, hb_buffer_t* buffer,
-                           Region* region)
+MUI_NODISCARD static bool ShapeParagraph(muiTextService* service, muiTextBlock* block,
+                                         const muiRunChains* chains, bool rtl, uint32_t first,
+                                         uint32_t last, hb_buffer_t* buffer, Region* region)
 {
     const muiFontChain* chain = &chains->chain;
     if (!ResolveLevels(service, block, first, last, rtl) ||
-        !ChooseFaces(block, chains, first, last))
+        !muiChooseFaces(block, chains, first, last))
     {
         return false;
     }
     memset((uint8_t*)block->unsafe.data + first, 0, last - first);
     uint32_t count = SplitItems(block, chain, first, last, nullptr);
     uint32_t kept = region->itemCount;
-    if (!muiReserveKeeping(&service->allocator, &region->items,
-                           ((size_t)kept + count + 1u) * sizeof(muiTextItem),
-                           (size_t)kept * sizeof(muiTextItem)))
+    if (!muiReserveItems(&service->allocator, &region->items, (uint64_t)kept + count + 1u, kept,
+                         sizeof(muiTextItem)))
     {
         return false;
     }
@@ -461,8 +338,9 @@ static bool ShapeParagraph(muiTextService* service, muiTextBlock* block, const m
 
 // Shapes the paragraphs from start up to end into a region; the block's
 // per-byte tables hold room for its whole text.
-static bool ShapeRegion(muiTextService* service, muiTextBlock* block, const muiRunChains* chains,
-                        bool rtl, uint32_t start, uint32_t end, Region* region)
+MUI_NODISCARD static bool ShapeRegion(muiTextService* service, muiTextBlock* block,
+                                      const muiRunChains* chains, bool rtl, uint32_t start,
+                                      uint32_t end, Region* region)
 {
     hb_buffer_t* buffer = MakeBuffer(service);
     bool shaped = buffer != nullptr;
@@ -487,8 +365,8 @@ static bool ShapeRegion(muiTextService* service, muiTextBlock* block, const muiR
 }
 
 // Room in the block's per-byte tables for its text, keeping kept entries.
-static bool ReserveTables(muiTextService* service, muiTextBlock* block, const muiFontChain* chain,
-                          size_t kept)
+MUI_NODISCARD static bool ReserveTables(muiTextService* service, muiTextBlock* block,
+                                        const muiFontChain* chain, size_t kept)
 {
     const muiAllocator* allocator = &service->allocator;
     size_t entries = (size_t)block->length + 1u;
@@ -496,15 +374,13 @@ static bool ReserveTables(muiTextService* service, muiTextBlock* block, const mu
     return muiReserveKeeping(allocator, &block->levels, entries, kept) &&
            (!faces || muiReserveKeeping(allocator, &block->faces, entries, kept)) &&
            muiReserveKeeping(allocator, &block->unsafe, entries, kept) &&
-           muiReserveKeeping(allocator, &block->advances, entries * sizeof(double),
-                             kept * sizeof(double)) &&
-           muiReserveKeeping(allocator, &block->clusters, entries * sizeof(uint32_t),
-                             kept * sizeof(uint32_t));
+           muiReserveItems(allocator, &block->advances, entries, kept, sizeof(double)) &&
+           muiReserveItems(allocator, &block->clusters, entries, kept, sizeof(uint32_t));
 }
 
 // Shapes the block's whole text.
-static bool Shape(muiTextService* service, muiTextBlock* block, const muiRunChains* chains,
-                  bool rtl)
+MUI_NODISCARD static bool Shape(muiTextService* service, muiTextBlock* block,
+                                const muiRunChains* chains, bool rtl)
 {
     block->shapings++;
     block->glyphCount = 0;
@@ -540,8 +416,8 @@ static void MoveEntries(muiBuffer* buffer, size_t size, uint32_t from, uint32_t 
 // The block's items and glyphs with the region's in place of those from
 // start up to oldEnd of the text it was shaped for, those after moved by
 // delta bytes.
-static bool SpliceItems(muiTextService* service, muiTextBlock* block, uint32_t start,
-                        uint32_t oldEnd, int64_t delta, const Region* region)
+MUI_NODISCARD static bool SpliceItems(muiTextService* service, muiTextBlock* block, uint32_t start,
+                                      uint32_t oldEnd, int64_t delta, const Region* region)
 {
     muiTextItem* items = block->items.data;
     uint32_t before = 0;
@@ -562,11 +438,10 @@ static bool SpliceItems(muiTextService* service, muiTextBlock* block, uint32_t s
     uint32_t itemCount = before + region->itemCount + tailItems;
     uint32_t glyphCount = glyphsBefore + region->glyphCount + tailGlyphs;
     const muiAllocator* allocator = &service->allocator;
-    if (!muiReserveKeeping(allocator, &block->items, ((size_t)itemCount + 1u) * sizeof(muiTextItem),
-                           (size_t)block->itemCount * sizeof(muiTextItem)) ||
-        !muiReserveKeeping(allocator, &block->glyphs,
-                           ((size_t)glyphCount + 1u) * sizeof(muiShapedGlyph),
-                           (size_t)block->glyphCount * sizeof(muiShapedGlyph)))
+    if (!muiReserveItems(allocator, &block->items, (uint64_t)itemCount + 1u, block->itemCount,
+                         sizeof(muiTextItem)) ||
+        !muiReserveItems(allocator, &block->glyphs, (uint64_t)glyphCount + 1u, block->glyphCount,
+                         sizeof(muiShapedGlyph)))
     {
         return false;
     }
@@ -601,34 +476,399 @@ static bool SpliceItems(muiTextService* service, muiTextBlock* block, uint32_t s
     return true;
 }
 
+// Whether the shaping a block's tables hold could be broken before an
+// offset of its paragraph: a cluster starts there and HarfBuzz did not
+// mark it unsafe to break.
+MUI_NODISCARD static bool SafeBefore(const muiTextBlock* block, uint32_t offset)
+{
+    const uint32_t* clusters = block->clusters.data;
+    const uint8_t* unsafe = block->unsafe.data;
+    return clusters[offset + 1] != clusters[offset] && unsafe[offset] == 0;
+}
+
+// The item of the shaped text, in its own offsets, that holds an offset.
+static uint32_t ItemAt(const muiTextBlock* block, uint32_t offset)
+{
+    const muiTextItem* items = block->items.data;
+    uint32_t low = 0;
+    uint32_t high = block->itemCount;
+    while (low < high)
+    {
+        uint32_t middle = low + (high - low) / 2;
+        low = items[middle].end <= offset ? middle + 1 : low;
+        high = items[middle].end <= offset ? high : middle;
+    }
+    return low;
+}
+
+// Whether two items are shaped alike: the same level, script, font and
+// run style.
+MUI_NODISCARD static bool SameKind(const muiTextItem* a, const muiTextItem* b)
+{
+    return a->level == b->level && a->script == b->script && a->face == b->face &&
+           a->units == b->units && a->style == b->style && a->scale == b->scale;
+}
+
+// Whether an item of the shaped text, at index in its own offsets, runs
+// from start up to end there and is shaped as another is.
+MUI_NODISCARD static bool Matches(const muiTextBlock* block, uint32_t index, int64_t start,
+                                  int64_t end, const muiTextItem* item)
+{
+    const muiTextItem* old = (const muiTextItem*)block->items.data + index;
+    return index < block->itemCount && old->start == start && old->end == end &&
+           SameKind(old, item);
+}
+
+// Appends the glyphs of an item of the shaped text whose clusters lie
+// from first up to last there, their clusters moved by delta.
+MUI_NODISCARD static bool KeepGlyphs(muiTextService* service, const muiTextBlock* block,
+                                     uint32_t index, uint32_t first, uint32_t last, int64_t delta,
+                                     Region* region)
+{
+    const muiTextItem* old = (const muiTextItem*)block->items.data + index;
+    if (!muiReserveItems(&service->allocator, &region->glyphs,
+                         (uint64_t)region->glyphCount + old->glyphCount, region->glyphCount,
+                         sizeof(muiShapedGlyph)))
+    {
+        return false;
+    }
+    const muiShapedGlyph* glyphs = (const muiShapedGlyph*)block->glyphs.data + old->firstGlyph;
+    muiShapedGlyph* out = region->glyphs.data;
+    for (uint32_t i = 0; i < old->glyphCount; i++)
+    {
+        if (glyphs[i].cluster >= first && glyphs[i].cluster < last)
+        {
+            muiShapedGlyph glyph = glyphs[i];
+            glyph.cluster = (uint32_t)((int64_t)glyph.cluster + delta);
+            out[region->glyphCount++] = glyph;
+        }
+    }
+    return true;
+}
+
+typedef uint8_t Windowed;
+
+enum
+{
+    // Shaped: the region holds the paragraph's items and glyphs.
+    windowShaped,
+    // Not kept: the paragraph is to be shaped whole.
+    windowWhole,
+    // Memory ran out.
+    windowFailed,
+};
+
+enum
+{
+    // The unchanged bytes kept between a window's ends and an edit, past
+    // the context HarfBuzz reads and the lookups of common fonts.
+    WINDOW_MARGIN = 32
+};
+
+typedef muiTextWindow Window;
+
+// Whether the context HarfBuzz is given beside a window's end at, before
+// it or after it, within the paragraph from start up to end, holds only
+// characters transparent to joining (marks and format characters) while
+// more text lies beyond: HarfBuzz reads CONTEXT_POINTS of context, so it
+// would join the letter at that end of the window as if the text stopped
+// there, and flag its clusters otherwise than shaping the whole item.
+MUI_NODISCARD static bool HidesJoining(const muiTextBlock* block, uint32_t start, uint32_t end,
+                                       uint32_t at, bool before)
+{
+    uint32_t points[CONTEXT_BYTES + 1];
+    uint32_t starts[CONTEXT_BYTES + 1];
+    uint32_t first = at;
+    if (before)
+    {
+        first = at - start < CONTEXT_BYTES ? start : at - CONTEXT_BYTES;
+        while (first < at && !muiIsCharacterStart(block, first))
+        {
+            first++;
+        }
+    }
+    uint32_t count = before ? Decode(block->text.data, first, at, CONTEXT_BYTES, points, starts)
+                            : Decode(block->text.data, at, end, CONTEXT_POINTS + 1, points, starts);
+    uint32_t seen = count < CONTEXT_POINTS ? count : CONTEXT_POINTS;
+    bool beyond = count > seen || (before && first > start);
+    for (uint32_t i = before ? count - seen : 0; beyond && i < (before ? count : seen); i++)
+    {
+        muniGeneralCategory category = muniGetGeneralCategory(points[i]);
+        beyond = category == muni_gcMn || category == muni_gcMe || category == muni_gcCf;
+    }
+    return beyond;
+}
+
+// Finds a window around the block's changed bytes in its stale paragraph:
+// from and up to places at least WINDOW_MARGIN unchanged bytes away where
+// the old shaping was safe to break and HarfBuzz sees what joins across
+// them (HidesJoining). False when it would be the whole paragraph.
+MUI_NODISCARD static bool FindWindow(const muiTextBlock* block, int64_t delta, Window* window)
+{
+    uint32_t start = block->stale.start;
+    uint32_t end = block->stale.end;
+    uint32_t from = block->changed.start;
+    uint32_t to = block->changed.end;
+    from = from >= start + WINDOW_MARGIN ? from - WINDOW_MARGIN : start;
+    while (from > start &&
+           (!SafeBefore(block, from) || HidesJoining(block, start, end, from, true)))
+    {
+        from--;
+    }
+    to = to + WINDOW_MARGIN <= end ? to + WINDOW_MARGIN : end;
+    // The paragraph's last byte is never a window's end: the sums at its
+    // end are the next paragraph's start, so they tell no cluster there.
+    while (to < end &&
+           (to + 1 == end || !SafeBefore(block, to) || HidesJoining(block, start, end, to, false)))
+    {
+        to++;
+    }
+    *window = (Window){start, end, from, to, delta};
+    return from > start || to < end;
+}
+
+// Whether every item of the paragraph now is the old one where it lies
+// outside the window, and where it reaches past the window's ends.
+MUI_NODISCARD static bool KeepsItems(const muiTextBlock* block, const Window* window,
+                                     const muiTextItem* items, uint32_t count)
+{
+    const muiTextItem* olds = block->items.data;
+    int64_t delta = window->delta;
+    for (uint32_t i = 0; i < count; i++)
+    {
+        const muiTextItem* item = &items[i];
+        bool kept = true;
+        if (item->end <= window->from)
+        {
+            kept = Matches(block, ItemAt(block, item->start), item->start, item->end, item);
+        }
+        else if (item->start >= window->to)
+        {
+            int64_t from = (int64_t)item->start - delta;
+            kept = Matches(block, ItemAt(block, (uint32_t)from), from, (int64_t)item->end - delta,
+                           item);
+        }
+        else
+        {
+            // HarfBuzz shapes an item against its script's own direction
+            // by reversing its graphemes, and a window of such an item
+            // came out unlike the whole item's, so it is shaped whole.
+            hb_direction_t native = hb_script_get_horizontal_direction((hb_script_t)item->script);
+            kept = native != (((item->level & 1) != 0) ? HB_DIRECTION_LTR : HB_DIRECTION_RTL);
+            // An item reaching past a window's end was one item across it
+            // before too, so that the end was safe within HarfBuzz's
+            // shaping of it, not only an item's end.
+            if (kept && item->start < window->from)
+            {
+                uint32_t left = ItemAt(block, window->from - 1);
+                kept = left < block->itemCount && olds[left].start == item->start &&
+                       olds[left].end > window->from && SameKind(&olds[left], item);
+            }
+            if (kept && item->end > window->to)
+            {
+                int64_t last = (int64_t)window->to - delta;
+                uint32_t right = ItemAt(block, (uint32_t)last);
+                kept = right < block->itemCount && olds[right].end == (int64_t)item->end - delta &&
+                       olds[right].start < last && SameKind(&olds[right], item);
+            }
+        }
+        if (!kept)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Appends an item's glyphs: the old ones outside the window, moved by
+// the change after it; for an item the window reaches, the old glyphs
+// before the window, the window shaped, and the old glyphs after it, in
+// visual order.
+MUI_NODISCARD static Windowed ShapeItem(muiTextService* service, muiTextBlock* block,
+                                        const muiFontChain* chain, const Window* window,
+                                        hb_buffer_t* buffer, Region* region,
+                                        const muiTextItem* item)
+{
+    int64_t delta = window->delta;
+    if (item->end <= window->from)
+    {
+        return KeepGlyphs(service, block, ItemAt(block, item->start), item->start, item->end, 0,
+                          region)
+                   ? windowShaped
+                   : windowFailed;
+    }
+    if (item->start >= window->to)
+    {
+        uint32_t from = (uint32_t)((int64_t)item->start - delta);
+        return KeepGlyphs(service, block, ItemAt(block, from), from,
+                          (uint32_t)((int64_t)item->end - delta), delta, region)
+                   ? windowShaped
+                   : windowFailed;
+    }
+    muiTextItem piece = *item;
+    piece.start = item->start > window->from ? item->start : window->from;
+    piece.end = item->end < window->to ? item->end : window->to;
+    uint32_t right = (uint32_t)((int64_t)window->to - delta);
+    bool reversed = (item->level & 1) != 0;
+    hb_font_t* shaper = ShaperOf(chain, item);
+    Output out = {&region->glyphs, &region->glyphCount, block->unsafe.data};
+    bool shaped = true;
+    for (int part = 0; shaped && part < 3; part++)
+    {
+        int which = reversed ? 2 - part : part;
+        if (which == 0 && item->start < window->from)
+        {
+            shaped = KeepGlyphs(service, block, ItemAt(block, window->from - 1), item->start,
+                                window->from, 0, region);
+        }
+        else if (which == 1)
+        {
+            shaped = shaper != nullptr && ShapeWithin(service, buffer, shaper, block, window->start,
+                                                      window->end - window->start, window->start,
+                                                      window->end, &piece, &out);
+        }
+        else if (which == 2 && item->end > window->to)
+        {
+            shaped = KeepGlyphs(service, block, ItemAt(block, right), right,
+                                (uint32_t)((int64_t)item->end - delta), delta, region);
+        }
+    }
+    if (!shaped)
+    {
+        return windowFailed;
+    }
+    // Shaped with what comes before it, the window's first cluster must be
+    // safe to break, as the old shaping there was.
+    bool safe = piece.start != window->from || window->from == item->start ||
+                ((const uint8_t*)block->unsafe.data)[window->from] == 0;
+    return safe ? windowShaped : windowWhole;
+}
+
+// Shapes again one paragraph in which edits changed only the block's
+// changed bytes: its levels, fonts and items are found again whole, but
+// only a window around the change is shaped (FindWindow), as browsers
+// keep shaping results across an edit. The glyphs outside it are the old
+// ones. The tables hold the old entries before the change, and after it
+// moved by delta. When an item outside the window changed, the window's
+// start is unsafe to break in the new shaping, or the window did not
+// settle (muiWindowSettled), the paragraph is to be shaped whole:
+// HarfBuzz's flag alone does not hold everywhere, as a space and an
+// Arabic mark in an Arabic item shaped from a place it marks safe came
+// out in another order.
+MUI_NODISCARD static Windowed ShapeWindow(muiTextService* service, muiTextBlock* block,
+                                          const muiRunChains* chains, bool rtl, int64_t delta,
+                                          Region* region)
+{
+    Window window;
+    if (!FindWindow(block, delta, &window))
+    {
+        return windowWhole;
+    }
+    const muiFontChain* chain = &chains->chain;
+    if (!ResolveLevels(service, block, window.start, window.end, rtl) ||
+        !muiChooseFaces(block, chains, window.start, window.end))
+    {
+        return windowFailed;
+    }
+    uint32_t count = SplitItems(block, chain, window.start, window.end, nullptr);
+    if (!muiReserveItems(&service->allocator, &region->items, (uint64_t)count + 1u, 0,
+                         sizeof(muiTextItem)))
+    {
+        return windowFailed;
+    }
+    muiTextItem* items = region->items.data;
+    (void)SplitItems(block, chain, window.start, window.end, items);
+    region->itemCount = count;
+    if (!KeepsItems(block, &window, items, count))
+    {
+        return windowWhole;
+    }
+    memset((uint8_t*)block->unsafe.data + window.from, 0, window.to - window.from);
+    hb_buffer_t* buffer = MakeBuffer(service);
+    if (buffer == nullptr)
+    {
+        return windowFailed;
+    }
+    Windowed result = windowShaped;
+    for (uint32_t i = 0; result == windowShaped && i < count; i++)
+    {
+        items[i].firstGlyph = region->glyphCount;
+        result = ShapeItem(service, block, chain, &window, buffer, region, &items[i]);
+        items[i].glyphCount = region->glyphCount - items[i].firstGlyph;
+    }
+    hb_buffer_destroy(buffer);
+    bool settled =
+        muiWindowSettled(block, &window, items, count, region->glyphs.data, region->glyphCount);
+    result = result == windowShaped && !settled ? windowWhole : result;
+    if (result == windowShaped)
+    {
+        SumAdvances(block, window.start, window.end, items, count, region->glyphs.data);
+        // The sums at the paragraph's end start the paragraph after it.
+        if (window.end < block->length)
+        {
+            ((double*)block->advances.data)[window.end] = 0.0;
+            ((uint32_t*)block->clusters.data)[window.end] = 0;
+        }
+    }
+    return result;
+}
+
+// Whether a block's stale text is one paragraph holding every byte edits
+// changed, whose shaping can be kept outside a window around them.
+MUI_NODISCARD static bool OneParagraphChanged(const muiTextBlock* block)
+{
+    const muiStale* stale = &block->stale;
+    const muiStale* changed = &block->changed;
+    return changed->on && changed->start >= stale->start && changed->end <= stale->end &&
+           stale->start < stale->end &&
+           muiParagraphEnd(block->text.data, stale->end, stale->start) == stale->end;
+}
+
 // Shapes again only the block's stale paragraphs: the per-byte tables'
 // entries after them move by the change in length, and the items and
 // glyphs of the paragraphs between are replaced, as shaping the whole
-// text would make them, paragraph by paragraph.
-static bool Reshape(muiTextService* service, muiTextBlock* block, const muiRunChains* chains,
-                    bool rtl)
+// text would make them, paragraph by paragraph. Within one paragraph,
+// only a window around the bytes edits changed is shaped when the rest
+// can be kept (ShapeWindow).
+MUI_NODISCARD static bool Reshape(muiTextService* service, muiTextBlock* block,
+                                  const muiRunChains* chains, bool rtl)
 {
     uint32_t start = block->stale.start;
     uint32_t end = block->stale.end;
     int64_t delta = (int64_t)block->length - (int64_t)block->shapedLength;
     uint32_t oldEnd = (uint32_t)((int64_t)end - delta);
-    size_t tail = (size_t)block->shapedLength - oldEnd + 1u;
+    bool windowed = OneParagraphChanged(block);
+    // The entries move from the change's end when a window may keep the
+    // paragraph's bytes after it, else from the paragraphs' end.
+    uint32_t from = windowed ? (uint32_t)((int64_t)block->changed.end - delta) : oldEnd;
+    uint32_t to = (uint32_t)((int64_t)from + delta);
+    MUI_ASSERT(from <= block->shapedLength);
+    size_t tail = (size_t)block->shapedLength - from + 1u;
     bool faces = chains->chain.count > 1 || block->runStyleCount != 0;
     if (!ReserveTables(service, block, &chains->chain, (size_t)block->shapedLength + 1u))
     {
         return false;
     }
-    MoveEntries(&block->levels, 1, oldEnd, end, tail);
+    MoveEntries(&block->levels, 1, from, to, tail);
     if (faces)
     {
-        MoveEntries(&block->faces, 1, oldEnd, end, tail);
+        MoveEntries(&block->faces, 1, from, to, tail);
     }
-    MoveEntries(&block->unsafe, 1, oldEnd, end, tail);
-    MoveEntries(&block->advances, sizeof(double), oldEnd, end, tail);
-    MoveEntries(&block->clusters, sizeof(uint32_t), oldEnd, end, tail);
+    MoveEntries(&block->unsafe, 1, from, to, tail);
+    MoveEntries(&block->advances, sizeof(double), from, to, tail);
+    MoveEntries(&block->clusters, sizeof(uint32_t), from, to, tail);
     Region region = {0};
-    bool shaped = ShapeRegion(service, block, chains, rtl, start, end, &region) &&
-                  SpliceItems(service, block, start, oldEnd, delta, &region);
+    Windowed result =
+        windowed ? ShapeWindow(service, block, chains, rtl, delta, &region) : windowWhole;
+    if (result == windowWhole)
+    {
+        FreeRegion(&service->allocator, &region);
+        region = (Region){0};
+        result = ShapeRegion(service, block, chains, rtl, start, end, &region) ? windowShaped
+                                                                               : windowFailed;
+    }
+    bool shaped =
+        result == windowShaped && SpliceItems(service, block, start, oldEnd, delta, &region);
     FreeRegion(&service->allocator, &region);
     return shaped;
 }
@@ -648,6 +888,7 @@ bool muiShapeTextBlock(muiTextService* service, muiTextBlock* block, const muiRu
     block->shapedRtl = rtl;
     block->shapedLength = block->length;
     block->stale.on = false;
+    block->changed.on = false;
     return block->shaped;
 }
 
@@ -673,7 +914,8 @@ bool muiShapeTextLine(muiTextService* service, const muiTextBlock* block, const 
     {
         pieces += items[i].end > start && items[i].start < end ? 1u : 0u;
     }
-    if (!muiReserve(&service->allocator, out->items, (pieces + 1u) * sizeof(muiTextItem)))
+    if (!muiReserveItems(&service->allocator, out->items, (uint64_t)pieces + 1u, 0,
+                         sizeof(muiTextItem)))
     {
         return false;
     }

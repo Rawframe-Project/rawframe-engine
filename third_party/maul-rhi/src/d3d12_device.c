@@ -19,6 +19,7 @@
 #include "d3d12_names.h"
 #include "d3d12_pipeline.h"
 #include "d3d12_resource.h"
+#include "d3d12_shared.h"
 #include "d3d12_swapchain.h"
 #include "invariant.h"
 
@@ -77,6 +78,25 @@ static mrhiResult CreateTexture(void* self, const mrhiTextureDef* def, uint64_t*
 {
     D3d12Device* device = self;
     return mrhiD3d12CreateTexture(&device->objects, def, handleOut);
+}
+
+static mrhiResult ExportTexture(void* self, uint64_t texture, mrhiSharedTexture* sharedOut)
+{
+    D3d12Device* device = self;
+    return mrhiD3d12ExportTexture(&device->objects, texture, sharedOut);
+}
+
+static mrhiResult ImportTexture(void* self, const mrhiSharedTexture* shared,
+                                const mrhiTextureDef* def, uint64_t* handleOut)
+{
+    D3d12Device* device = self;
+    return mrhiD3d12ImportTexture(&device->objects, shared, def, handleOut);
+}
+
+MRHI_NODISCARD static bool SharedReady(void* self, uint64_t texture, uint64_t value)
+{
+    D3d12Device* device = self;
+    return mrhiD3d12SharedReady(&device->objects, texture, value);
 }
 
 static mrhiResult CreateView(void* self, uint64_t texture, const mrhiViewDef* def,
@@ -204,7 +224,7 @@ static double TimestampPeriod(void* self)
 
 // No pipeline is made yet, so the driver's cache is empty: it takes an
 // empty one and declines any other.
-static bool ImportPipelineCache(void* self, const void* bytes, size_t size)
+MRHI_NODISCARD static bool ImportPipelineCache(void* self, const void* bytes, size_t size)
 {
     (void)self;
     (void)bytes;
@@ -247,7 +267,7 @@ static size_t Poll(void* self, mrhiDriverEvent* events, size_t capacity)
     return moved + mrhiD3d12PollFrames(&device->frames, events + moved, capacity - moved);
 }
 
-static bool WaitFrame(void* self, uint64_t tag, uint64_t timeoutNs)
+MRHI_NODISCARD static bool WaitFrame(void* self, uint64_t tag, uint64_t timeoutNs)
 {
     D3d12Device* device = self;
     return mrhiD3d12WaitFrame(&device->frames, tag, timeoutNs);
@@ -315,6 +335,9 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .destroyHeap = DestroyHeap,
     .writeHeapEntry = WriteHeapEntry,
     .writeHeapSampler = WriteHeapSampler,
+    .exportTexture = ExportTexture,
+    .importTexture = ImportTexture,
+    .sharedReady = SharedReady,
 };
 
 // The room a device takes: itself, and its object, pipeline and frame
@@ -364,6 +387,7 @@ static void Lay(D3d12Device* made, const Room* room, const mrhiDeviceDef* def)
         .heapEntries = heaps ? def->limits.heapSize : 0,
         .heapSamplers = heaps ? def->limits.samplerHeapSize : 0,
         .counted = def->features.multiDrawIndirectCount,
+        .workgroupsPerDimension = def->limits.workgroupsPerDimension,
     };
     mrhiD3d12LayFrames(&made->frames, block, &room->frames, limits, MRHI_D3D12_FRAMES);
 }

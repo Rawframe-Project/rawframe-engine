@@ -97,7 +97,7 @@ typedef struct mrhiHeapSlot
 
 // A query set as its device keeps it: its driver handle, its kind, and
 // the run of the device's query marks it holds; a count of 0 for a free
-// slot.
+// slot or a set of no queries.
 typedef struct mrhiQuerySetSlot
 {
     uint64_t handle;
@@ -129,6 +129,16 @@ typedef struct mrhiBufferSlot
     uint32_t heapRefs;
 } mrhiBufferSlot;
 
+// Whether a texture is shared with another device, and on which side.
+typedef enum mrhiShareRole
+{
+    mrhiShareNone,
+    // Made with mrhi_textureShared here: this side takes the first turn.
+    mrhiShareMade,
+    // Opened with mrhiImportSharedTexture.
+    mrhiShareOpened,
+} mrhiShareRole;
+
 // A texture as its device keeps it: its def (without its chain), its
 // driver handle, and the slot of its newest view, 0 for none.
 typedef struct mrhiTextureSlot
@@ -142,9 +152,23 @@ typedef struct mrhiTextureSlot
     bool fresh;
     mrhiImport import;
     // The state frames leave it in, and the one every frame ends an
-    // adopted image in (undefined for the others).
+    // adopted image or a shared texture in (undefined for the others).
     mrhiResourceState state;
     mrhiResourceState resting;
+    // For a shared texture, its side, and the value of its timeline this
+    // side's next turn begins at: the value the other side signals when it
+    // hands it over, 0 for the maker's first turn. The two sides' turns
+    // alternate, so each counts its own: a hand-over signals the value
+    // after this one, and the side's next turn begins two past it.
+    mrhiShareRole share;
+    uint64_t turn;
+    // For a texture opened from an export, the export's id, which the
+    // device opens once, and the token of the last frame submitted before
+    // it was opened (0 for none): an earlier texture of the export may
+    // hand it over in a frame up to that one, so the opened texture's
+    // turn begins only once those frames have finished.
+    uint64_t exportId;
+    uint32_t openedAfter;
 } mrhiTextureSlot;
 
 // A view as its device keeps it: its resolved def (without its chain),
@@ -190,9 +214,15 @@ typedef struct mrhiFrameResource
     // only the reads of the sealed state, and whether it ends sealed.
     bool sealed;
     bool seal;
-    // The state an adopted image ends every frame in, undefined for the
-    // others.
+    // The state an adopted image or a shared texture ends every frame in,
+    // undefined for the others.
     mrhiResourceState resting;
+    // For a shared texture, the value its turn began at, as it was when
+    // imported, and whether the frame hands it over at its end
+    // (mrhiResource_HandOver).
+    bool shared;
+    uint64_t turn;
+    bool handOver;
     // A surface image's driver image; its handle is its swapchain's.
     uint64_t image;
     // Whether a pass declared so far writes it; imports count as written.
@@ -319,7 +349,8 @@ typedef struct mrhiFramePass
     // none); the tables set, by bit,
     // with the digests of the containers they were set under; and the
     // index buffer's format (none when unset) and bytes. Its vertex
-    // buffers' bytes are in the device's frameVertexBytes.
+    // buffers' bytes are in the device's frameVertexBytes, and the
+    // highest slot set, plus one, is its vertexSlots.
     _Atomic uint32_t recording;
     uint32_t firstChunk;
     uint32_t lastChunk;
@@ -334,6 +365,7 @@ typedef struct mrhiFramePass
     uint8_t tableDigests[MRHI_TABLES][MRHI_DIGEST_BYTES];
     mrhiIndexFormat indexFormat;
     uint64_t indexBytes;
+    uint32_t vertexSlots;
     // Its occlusion query set (a slot plus one and its generation, 0 for
     // none), and whether one of its queries is open.
     uint32_t occlusionSet;
@@ -413,9 +445,11 @@ typedef struct mrhiPipelineSlot
     // passes naming one.
     mrhiShaderHeapUses heapUses;
     // A graphics pipeline's targets, its vertex buffers (their facts in
-    // the device's pipelineVertex), and its strip index format.
+    // the device's pipelineVertex), whether it draws strips, and its strip
+    // index format.
     mrhiRenderLayout layout;
     uint32_t vertexBufferCount;
+    bool strip;
     mrhiIndexFormat stripIndexFormat;
 } mrhiPipelineSlot;
 
@@ -603,6 +637,21 @@ const mrhiDriverAdapter* mrhiCheckDeviceDef(mrhiInstance* instance, const mrhiDe
 // returns mrhi_errorInvalid.
 mrhiResult mrhiDeviceMisuse(mrhiDevice* device, mrhiDiagnosticCode code);
 
+// Checks a shared texture def's shape (shared_texture.c): success for a
+// def without mrhi_textureShared, or one sharing takes; the refusal,
+// counted as misuse, for another; mrhi_errorUnsupported without the
+// shared_textures feature.
+mrhiResult mrhiCheckSharedShape(mrhiDevice* device, const mrhiTextureDef* def);
+
+// After a frame is submitted, moves each shared texture it handed over
+// to its side's next turn (shared_texture.c).
+void mrhiPassTurns(mrhiDevice* device);
+
+// Whether a shared texture's turn has begun on this side: the timeline
+// holds its value, and the frames submitted before it was opened have
+// finished (shared_texture.c).
+MRHI_NODISCARD bool mrhiSharedTurnBegun(const mrhiDevice* device, const mrhiTextureSlot* slot);
+
 // Counts one misuse for a call made from inside the device's allocator,
 // records it, and returns mrhi_errorBusy.
 mrhiResult mrhiDeviceBusy(mrhiDevice* device);
@@ -686,18 +735,30 @@ mrhiResult mrhiCheckTextureShape(mrhiDevice* device, const mrhiTextureDef* def, 
 // cookie, chain and label, and size): success, or the refusal.
 mrhiResult mrhiCheckBufferShape(mrhiDevice* device, const mrhiBufferDef* def);
 
+// The bytes a driver makes for a buffer of a size: at least 4, in whole
+// fours, as the APIs make no empty buffer and clear and copy in fours.
+// The program's size stays the one its ranges are checked against.
+static inline uint64_t mrhiBufferAllocation(uint64_t size)
+{
+    return size == 0 ? 4 : (size + 3) / 4 * 4;
+}
+
 // Checks a texture def's usages, and that its format takes them and its
 // sample count on the device: success, or the refusal.
 mrhiResult mrhiCheckTextureUsage(mrhiDevice* device, const mrhiTextureDef* def);
 
+// Whether a texture of the def's shape may be transient: one 2D layer of
+// one mip without view formats, as WebGPU's transient attachments are.
+MRHI_NODISCARD bool mrhiIsTransientShape(const mrhiTextureDef* def);
+
 // Whether a format has an aspect; every format has mrhi_aspectAll.
-bool mrhiFormatHasAspect(mrhiFormat format, mrhiTextureAspect aspect);
+MRHI_NODISCARD bool mrhiFormatHasAspect(mrhiFormat format, mrhiTextureAspect aspect);
 
 // A count, with MRHI_REMAINING resolved to what follows the base.
 uint32_t mrhiResolveCount(uint32_t count, uint32_t base, uint32_t total);
 
 // Whether a range of at least one fits in the total.
-bool mrhiIsRangeValid(uint32_t base, uint32_t count, uint32_t total);
+MRHI_NODISCARD bool mrhiIsRangeValid(uint32_t base, uint32_t count, uint32_t total);
 
 // The def of a texture resource: its declaration, or the imported
 // texture's.
@@ -715,8 +776,8 @@ uint32_t mrhiFindFrameResource(const mrhiDevice* device, mrhiResourceId id);
 
 // Resolves a view def against its texture into resolvedOut (its format,
 // usage and counts made explicit) and returns whether it is valid there.
-bool mrhiResolveView(const mrhiTextureDef* texture, const mrhiViewDef* def,
-                     mrhiViewDef* resolvedOut);
+MRHI_NODISCARD bool mrhiResolveView(const mrhiTextureDef* texture, const mrhiViewDef* def,
+                                    mrhiViewDef* resolvedOut);
 
 // The format a view of a texture takes: the one given, or the texture's
 // for mrhi_formatNone; mrhi_formatNone when the texture lists no such
@@ -724,11 +785,11 @@ bool mrhiResolveView(const mrhiTextureDef* texture, const mrhiViewDef* def,
 mrhiFormat mrhiViewFormatOf(const mrhiTextureDef* texture, mrhiFormat format);
 
 // Whether a frame resource is an imported device object.
-bool mrhiIsImported(const mrhiFrameResource* resource);
+MRHI_NODISCARD bool mrhiIsImported(const mrhiFrameResource* resource);
 
 // Whether what the frame writes to a resource is seen after it: an
 // imported object's or a surface image's.
-bool mrhiOutlivesFrame(const mrhiFrameResource* resource);
+MRHI_NODISCARD bool mrhiOutlivesFrame(const mrhiFrameResource* resource);
 
 // Gives the driver back the images the open frame acquired, for a frame
 // dropped or whose submission failed.
@@ -738,7 +799,7 @@ void mrhiReleaseImages(mrhiDevice* device);
 uint32_t mrhiUsageOf(const mrhiFrameResource* resource, uint8_t use);
 
 // Whether a state writes what is there.
-bool mrhiStateWrites(mrhiResourceState state);
+MRHI_NODISCARD bool mrhiStateWrites(mrhiResourceState state);
 
 // The planes of a format: 3 with stencil, else 1.
 uint8_t mrhiFormatPlanes(mrhiFormat format);
@@ -784,7 +845,8 @@ void mrhiZeroOnFirstUse(mrhiDevice* device, uint32_t resource);
 void mrhiMarkZeroed(mrhiDevice* device);
 
 // Whether a format can take the usages on the device.
-bool mrhiFormatTakes(const mrhiDevice* device, mrhiFormat format, mrhiTextureUsage usage);
+MRHI_NODISCARD bool mrhiFormatTakes(const mrhiDevice* device, mrhiFormat format,
+                                    mrhiTextureUsage usage);
 
 // Destroys a texture's views and ends their ids.
 void mrhiDestroyViewsOf(mrhiDevice* device, mrhiTextureSlot* texture);
@@ -808,7 +870,7 @@ void mrhiDestroyPipelines(mrhiDevice* device);
 
 // Whether the queue has room for one more answer beside those it holds
 // and those running frames, pending pipelines and readbacks will give.
-bool mrhiHasAnswerRoom(const mrhiDevice* device);
+MRHI_NODISCARD bool mrhiHasAnswerRoom(const mrhiDevice* device);
 
 // The answers the queue still has room for.
 uint32_t mrhiAnswerRoom(const mrhiDevice* device);

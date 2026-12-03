@@ -6,9 +6,10 @@
 // order into batches, a new one where a pass follows another lane's pass
 // and after a pass another lane's follows, and each batch waits for the
 // lanes' batches its first pass follows. With more than one lane, a
-// frame's first batch resets its query sets and every lane's first batch
-// waits for it, and its last batch waits for every lane before the
-// frame's end barriers. With one lane, a frame is one batch.
+// frame's first batch resets its query sets and acquires its shared
+// textures, and every lane's first batch waits for it, and its last
+// batch waits for every lane before the frame's end barriers and the
+// shared textures' releases. With one lane, a frame is one batch.
 
 #ifndef MAUL_RHI_SRC_VULKAN_LANES_H
 #define MAUL_RHI_SRC_VULKAN_LANES_H
@@ -16,7 +17,8 @@
 #include "vulkan_pass.h"
 
 // Begins a frame: marks the passes another lane follows, and opens its
-// first batch with the query sets' resets.
+// first batch with the query sets' resets and the shared textures'
+// acquires from VK_QUEUE_FAMILY_EXTERNAL (vulkan_shared.h).
 void mrhiVulkanBeginLanes(mrhiVulkanRecording* recording);
 
 // Before a pass records: makes its lane's batch the one recording, a new
@@ -32,12 +34,13 @@ void mrhiVulkanLeavePass(mrhiVulkanRecording* recording);
 // on the first lane after every lane's last.
 void mrhiVulkanEndLanes(mrhiVulkanRecording* recording);
 
-// Ends the frame's last batch.
+// Releases the shared textures to VK_QUEUE_FAMILY_EXTERNAL and ends the
+// frame's last batch.
 void mrhiVulkanCloseLanes(mrhiVulkanRecording* recording);
 
 // Places a native pass's command buffer (NULL for none) in its batch
 // after the part recorded so far, and begins the batch's next part:
 // false when the device cannot.
-bool mrhiVulkanNextPart(mrhiVulkanRecording* recording, void* native);
+MRHI_NODISCARD bool mrhiVulkanNextPart(mrhiVulkanRecording* recording, void* native);
 
 #endif // MAUL_RHI_SRC_VULKAN_LANES_H

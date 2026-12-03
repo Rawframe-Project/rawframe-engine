@@ -9,6 +9,7 @@
 
 #include "context.h"
 #include "fpenv.h"
+#include "invariant.h"
 #include "layout_node.h"
 #include "notify.h"
 #include "popup.h"
@@ -61,7 +62,7 @@ static muiPopupEntry* Find(const muiContext* context, muiNodeId nodeId, muiResul
     return entry;
 }
 
-static bool IsLength(float value)
+MUI_NODISCARD static bool IsLength(float value)
 {
     return isfinite(value) && value >= 0.0f;
 }
@@ -99,6 +100,8 @@ static muiResult NodeSetPopup(muiContext* context, muiNodeId nodeId, const muiPo
         return muiRefuse(context);
     }
     muiPopupStore* store = &context->popups;
+    // An entry is added only below the capacity.
+    MUI_ASSERT(store->count <= store->capacity);
     muiPopupEntry* entry = EntryOf(context, slot);
     if (entry == nullptr)
     {
@@ -114,6 +117,8 @@ static muiResult NodeSetPopup(muiContext* context, muiNodeId nodeId, const muiPo
     }
     *entry = (muiPopupEntry){
         .node = muiTreeIdOf(&context->tree, slot), .popup = *popup, .serial = ++store->serial};
+    // Placed by the next layout, which this makes pending.
+    muiTreeMarkLayout(&context->tree, slot);
     return mui_success;
 }
 
@@ -190,6 +195,9 @@ static muiResult NodeClearPopup(muiContext* context, muiNodeId nodeId)
     }
     if (entry != nullptr)
     {
+        // Its parent places it again where its own style puts it, as a
+        // layout from nothing would.
+        muiTreeMarkLayout(&context->tree, entry->node.index1);
         *entry = context->popups.entries[--context->popups.count];
     }
     return status == mui_empty ? mui_success : status;
@@ -315,6 +323,9 @@ static void Place(muiContext* context, uint32_t root, muiPopupEntry* entry, uint
     double px = 0.0;
     double py = 0.0;
     muiScrollOriginOf(context, root, popup, &px, &py);
+    entry->flowX = rect->x;
+    entry->flowY = rect->y;
+    entry->moved = true;
     rect->x = (float)((double)rect->x + x - px);
     rect->y = (float)((double)rect->y + y - py);
     entry->placedSide = side;
@@ -349,22 +360,33 @@ static uint32_t HolderOf(const muiContext* context, uint32_t slot)
     return store->count;
 }
 
+// Whether the entry at an index, or none, is placed or out of this run.
+MUI_NODISCARD static bool IsDone(const muiPopupStore* store, uint32_t index)
+{
+    return index == store->count || store->entries[index].mark == MARK_DONE;
+}
+
 // One pass over the entries waiting: places those whose holders are
 // done, or with any, every one; whether it placed one.
-static bool Pass(muiContext* context, uint32_t root, bool any)
+MUI_NODISCARD static bool Pass(muiContext* context, uint32_t root, bool any)
 {
     muiPopupStore* store = &context->popups;
     bool progress = false;
     for (uint32_t i = 0; i < store->count; i++)
     {
         muiPopupEntry* entry = &store->entries[i];
-        if (entry->mark == MARK_DONE || (!any && entry->holder != store->count &&
-                                         store->entries[entry->holder].mark != MARK_DONE))
+        if (entry->mark == MARK_DONE ||
+            (!any && (!IsDone(store, entry->holder) || !IsDone(store, entry->within))))
         {
             continue;
         }
-        Place(context, root, entry, muiTreeResolve(&context->tree, entry->node),
-              muiTreeResolve(&context->tree, entry->popup.anchor));
+        uint32_t popup = muiTreeResolve(&context->tree, entry->node);
+        uint32_t anchor = muiTreeResolve(&context->tree, entry->popup.anchor);
+        // An entry left waiting was placeable, popup and anchor live, and
+        // placing popups edits no tree; its holders are entries or none.
+        MUI_ASSERT(popup != 0 && anchor != 0 && entry->holder <= store->count &&
+                   entry->within <= store->count);
+        Place(context, root, entry, popup, anchor);
         entry->mark = MARK_DONE;
         progress = true;
     }
@@ -375,9 +397,11 @@ void muiPlacePopups(muiContext* context, uint32_t root)
 {
     muiPopupStore* store = &context->popups;
     const muiTree* tree = &context->tree;
-    // Each entry waits on the popup holding its anchor, placed first; ones
-    // that cannot be placed under this root are done at once. The root has
-    // no parent, so an anchor under it is under a popup that is the root.
+    // Each entry waits on the popup holding its anchor and on the one
+    // holding the popup itself, which moves it when placed: both placed
+    // first. Ones that cannot be placed under this root are done at once.
+    // The root has no parent, so an anchor under it is under a popup that
+    // is the root.
     for (uint32_t i = 0; i < store->count; i++)
     {
         muiPopupEntry* entry = &store->entries[i];
@@ -387,7 +411,16 @@ void muiPlacePopups(muiContext* context, uint32_t root)
                          muiTreeIsAncestor(tree, root, anchor) &&
                          !muiTreeIsAncestor(tree, popup, anchor);
         entry->mark = placeable ? MARK_WAITING : MARK_DONE;
+        // One left unplaced stands where layout put it: painted again
+        // there when its last placement had moved it.
+        if (!placeable && popup != 0 && muiTreeIsAncestor(tree, root, popup) &&
+            !muiIsSameRect(context->layout[popup - 1].rect, context->draw.states[popup - 1].rect))
+        {
+            muiTreeMark(&context->tree, popup, mui_stagePaint);
+        }
         entry->holder = placeable ? HolderOf(context, anchor) : store->count;
+        uint32_t parent = placeable ? muiTreeAt(tree, popup)->links.parent : 0;
+        entry->within = parent != 0 ? HolderOf(context, parent) : store->count;
     }
     while (Pass(context, root, false))
     {
@@ -396,8 +429,28 @@ void muiPlacePopups(muiContext* context, uint32_t root)
     (void)Pass(context, root, true);
 }
 
+void muiUnplacePopups(muiContext* context, uint32_t root)
+{
+    muiPopupStore* store = &context->popups;
+    const muiTree* tree = &context->tree;
+    for (uint32_t i = 0; i < store->count; i++)
+    {
+        muiPopupEntry* entry = &store->entries[i];
+        uint32_t popup = entry->moved ? muiTreeResolve(tree, entry->node) : 0;
+        if (popup != 0 && muiTreeIsAncestor(tree, root, popup))
+        {
+            // Only layout writes a rectangle, so the one there is the one
+            // the placement left.
+            muiRect* rect = &context->layout[popup - 1].rect;
+            rect->x = entry->flowX;
+            rect->y = entry->flowY;
+            entry->moved = false;
+        }
+    }
+}
+
 // Whether an entry can be dismissed: live, light, not yet dismissed.
-static bool IsOpen(const muiContext* context, const muiPopupEntry* entry)
+MUI_NODISCARD static bool IsOpen(const muiContext* context, const muiPopupEntry* entry)
 {
     return entry->popup.lightDismiss && !entry->dismissed &&
            muiTreeResolve(&context->tree, entry->node) != 0;

@@ -27,13 +27,13 @@ mwinEvdevStep mwinEvdevDropStep(bool* dropping, uint16_t type, uint16_t code)
 }
 
 bool mwinEvdevResyncButtons(const unsigned long keys[MWIN_EVDEV_KEY_LONGS], bool read,
-                            const uint16_t* codes, uint8_t count, bool* buttons)
+                            const uint16_t* codes, uint32_t count, bool* buttons)
 {
     if (!read)
     {
         return false;
     }
-    for (uint8_t i = 0; i < count; i++)
+    for (uint32_t i = 0; i < count; i++)
     {
         unsigned code = codes[i];
         buttons[i] = code < KEY_CNT && ((keys[code / LONG_BITS] >> (code % LONG_BITS)) & 1u) != 0;

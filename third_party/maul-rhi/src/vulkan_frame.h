@@ -13,6 +13,7 @@
 
 #include "vulkan_heap.h"
 #include "vulkan_pipeline.h"
+#include "vulkan_resource.h"
 #include "vulkan_swapchain.h"
 
 #include "maul-rhi/device.h"
@@ -27,25 +28,28 @@
 #define MRHI_VULKAN_POOL_SETS        256
 #define MRHI_VULKAN_POOL_DESCRIPTORS 1024
 
-// The lanes a frame's passes are recorded in. Every pass class has one
-// with MAUL_RHI_VULKAN_SPLIT_LANES, each lane's passes running on the one
-// queue as submissions of their own that wait on the passes they follow
-// through the lanes' timeline semaphores; otherwise every class is
-// recorded in one lane, a frame's one submission.
+// The lanes a frame's passes are recorded in, one per pass class, each
+// on a queue: the graphics lane on the graphics queue, and the async
+// compute and transfer lanes on the queues of a compute family and a
+// transfer family where the device has them (vulkan_lanes.h). A lane's
+// passes run as submissions of their own, which wait on the passes they
+// follow through the lanes' timeline semaphores. The test-only
+// MAUL_RHI_VULKAN_SPLIT_LANES gives every class its lane, on the one
+// queue where the device has no other.
+#define MRHI_VULKAN_LANES MRHI_PASS_CLASSES
 #ifdef MAUL_RHI_VULKAN_SPLIT_LANES
-#define MRHI_VULKAN_LANES 3
 #define MRHI_VULKAN_SPLIT true
 #else
-#define MRHI_VULKAN_LANES 1
 #define MRHI_VULKAN_SPLIT false
 #endif
 
-// The lane a pass class records in: its own with a lane per class, else
-// the one lane.
-static inline uint32_t mrhiVulkanLaneOf(mrhiPassClass passClass)
+// What a lane's queue records: copies, compute work too, or everything.
+typedef enum mrhiVulkanTakes
 {
-    return (uint32_t)passClass % MRHI_VULKAN_LANES;
-}
+    mrhiVulkanTakesTransfer,
+    mrhiVulkanTakesCompute,
+    mrhiVulkanTakesGraphics,
+} mrhiVulkanTakes;
 
 // The command buffers one batch submits at most: its parts with the
 // native passes' between them.
@@ -94,12 +98,14 @@ typedef struct mrhiVulkanRange
 
 typedef struct mrhiVulkanSlot
 {
-    VkCommandPool pool;
+    // A command pool on each family the lanes use (mrhiVulkanFrames'
+    // poolFamilies), with its command buffers and those the frame used.
+    VkCommandPool commandPools[MRHI_VULKAN_LANES];
+    VkCommandBuffer* parts[MRHI_VULKAN_LANES];
+    uint32_t partsUsed[MRHI_VULKAN_LANES];
     // The command buffer the frame records into now, one of its parts: a
     // batch's first, then after each native pass the next.
     VkCommandBuffer commands;
-    VkCommandBuffer* parts;
-    uint32_t partsUsed;
     // The command buffers the frame submits, each batch's together: its
     // parts with the native passes' between them.
     VkCommandBufferSubmitInfo* submits;
@@ -139,16 +145,34 @@ typedef struct mrhiVulkanSlot
     VkDescriptorPool pools[MRHI_VULKAN_POOLS];
     uint32_t poolCount;
     uint32_t poolInUse;
+    // The buffer each indirect dispatch's counts are copied into and
+    // guarded in, its memory and address, and the bytes the frame used.
+    VkBuffer guards;
+    VkDeviceMemory guardMemory;
+    VkDeviceAddress guardAddress;
+    VkDeviceSize guardUsed;
 } mrhiVulkanSlot;
 
 typedef struct mrhiVulkanFrames
 {
     const mrhiVulkanDevice* api;
     VkDevice device;
-    VkQueue queue;
     VkSemaphore timeline;
-    // Each lane's timeline semaphore, made only with more than one lane,
-    // and the last value given each.
+    // By lane: its queue, what the queue records, and the slots' command
+    // pool it takes; the lanes on one family share a pool. The pools'
+    // families, the lane each pass class runs on, and whether the frames
+    // may use more than one lane.
+    VkQueue queues[MRHI_VULKAN_LANES];
+    mrhiVulkanTakes takes[MRHI_VULKAN_LANES];
+    uint32_t lanePools[MRHI_VULKAN_LANES];
+    uint32_t poolFamilies[MRHI_VULKAN_LANES];
+    uint32_t poolCount;
+    uint32_t classLanes[MRHI_PASS_CLASSES];
+    bool laned;
+    // The families buffers and images are shared by.
+    const mrhiVulkanSharing* sharing;
+    // Each lane's timeline semaphore, made only when the frames may use
+    // more than one lane, and the last value given each.
     VkSemaphore lanes[MRHI_VULKAN_LANES];
     uint64_t laneValues[MRHI_VULKAN_LANES];
     VkFormat depthStencil;
@@ -159,13 +183,16 @@ typedef struct mrhiVulkanFrames
     mrhiVulkanSwapchains* swapchains;
     mrhiVulkanSlot* slots;
     uint32_t slotCount;
-    // The command buffers and batches each slot has.
+    // The command buffers each slot's pool has, and the batches a slot
+    // has.
     uint32_t partLimit;
     uint32_t batchLimit;
     // While a frame records, by frame pass index: whether a pass of
-    // another lane follows it, and the batch it is in (an index plus one).
+    // another lane follows it, the batch it is in (an index plus one), and
+    // its lane.
     bool* followed;
     uint32_t* passBatches;
+    uint32_t* passLanes;
     uint32_t readbackLimit;
     uint32_t viewLimit;
     // Frames submitted, and frames reported finished.
@@ -186,6 +213,16 @@ typedef struct mrhiVulkanFrames
     VkDeviceSize readbackSize;
     bool readbackCoherent;
     VkDeviceSize atom;
+    // The kernel guarding indirect dispatches' counts
+    // (src/vulkan_guard.comp), its layout and module; the device's
+    // workgroupsPerDimension it holds them to; and the bytes of each
+    // slot's guard buffer, 12 for each indirect dispatch a frame's
+    // commands can hold.
+    VkShaderModule guardModule;
+    VkPipelineLayout guardLayout;
+    VkPipeline guard;
+    uint32_t workgroupsPerDimension;
+    VkDeviceSize guardBytes;
     mrhiVulkanRetire* retire;
     uint32_t retireFirst;
     uint32_t retireCount;
@@ -193,12 +230,20 @@ typedef struct mrhiVulkanFrames
     bool lost;
 } mrhiVulkanFrames;
 
-// Makes each slot's command pool on the queue family, its buffer and
-// staging, the readback buffer, and the zeros, for a device with these
-// limits whose textures are at most `widest` texels across: mrhi_success,
-// or the error.
-mrhiResult mrhiVulkanFramesInit(mrhiVulkanFrames* frames, uint32_t family,
-                                const mrhiDeviceBudgets* limits, uint32_t widest);
+// Sets the lanes up on a device's queue families, by pass class: the
+// graphics family, then the family of the class's own queue, UINT32_MAX
+// for none (mrhiVulkanQueueFamilies). Lane l runs on the device's queue
+// of family l, or the graphics family's where there is none; the queues
+// are set apart.
+void mrhiVulkanFramesLanes(mrhiVulkanFrames* frames, const uint32_t families[MRHI_PASS_CLASSES]);
+
+// Makes each slot's command pools on the lanes' families, its buffer,
+// staging and guard buffer, the readback buffer, the zeros, and the
+// kernel guarding indirect dispatches, for a device with these limits
+// whose textures are at most `widest` texels across: mrhi_success, or
+// the error.
+mrhiResult mrhiVulkanFramesInit(mrhiVulkanFrames* frames, const mrhiDeviceBudgets* limits,
+                                uint32_t widest);
 
 // Destroys everything the frames hold, the retiring objects included,
 // on an idle device.
@@ -216,7 +261,7 @@ mrhiResult mrhiVulkanSubmit(mrhiVulkanFrames* frames, const mrhiDriverFrame* fra
 size_t mrhiVulkanPollFrames(mrhiVulkanFrames* frames, mrhiDriverEvent* events, size_t capacity);
 
 // Waits up to timeoutNs for a running frame: whether it finished.
-bool mrhiVulkanWaitFrame(mrhiVulkanFrames* frames, uint64_t tag, uint64_t timeoutNs);
+MRHI_NODISCARD bool mrhiVulkanWaitFrame(mrhiVulkanFrames* frames, uint64_t tag, uint64_t timeoutNs);
 
 // Destroys an object once the next frame submitted finishes.
 void mrhiVulkanRetireLater(mrhiVulkanFrames* frames, mrhiVulkanRetired kind, uint64_t handle);

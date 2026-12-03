@@ -5,9 +5,9 @@
 
 #include "pad_map.h"
 
-static bool IsPressed(const mwinPadControls* pad, mwinPadSource source)
+MWIN_NODISCARD static bool IsPressed(const mwinPadControls* pad, mwinPadSource source)
 {
-    uint8_t index = mwinPadSourceIndex(source);
+    uint32_t index = mwinPadSourceIndex(source);
     switch (mwinPadSourceKind(source))
     {
     case mwin_padSourceButton:
@@ -19,7 +19,7 @@ static bool IsPressed(const mwinPadControls* pad, mwinPadSource source)
         return mwinPadSourceHalf(source) == 2 ? value < -0.5f : value > 0.5f;
     }
     case mwin_padSourceHat:
-        return (pad->hats[index] & mwinPadSourceMask(source)) != 0;
+        return index < pad->hatCount && (pad->hats[index] & mwinPadSourceMask(source)) != 0;
     default:
         return false;
     }
@@ -33,7 +33,7 @@ static float AxisValue(const mwinPadControls* pad, mwinPadSource source, bool tr
     {
         return IsPressed(pad, source) ? 1.0f : 0.0f;
     }
-    uint8_t index = mwinPadSourceIndex(source);
+    uint32_t index = mwinPadSourceIndex(source);
     float value = index < pad->axisCount ? pad->axes[index] : 0.0f;
     value = mwinPadSourceInverted(source) ? -value : value;
     int half = mwinPadSourceHalf(source);
@@ -50,22 +50,22 @@ static float AxisValue(const mwinPadControls* pad, mwinPadSource source, bool tr
 static void PostRaw(mwinContext* context, uint32_t slot, const mwinPadControls* pad,
                     uint64_t timeNs)
 {
-    for (uint8_t i = 0; i < pad->buttonCount && i < MWIN_GAMEPAD_RAW_BUTTONS; i++)
+    for (uint32_t i = 0; i < pad->buttonCount; i++)
     {
         mwinPostGamepadButton(context, slot, i, pad->buttons[i], timeNs);
     }
-    for (uint8_t i = 0; i < pad->axisCount; i++)
+    for (uint32_t i = 0; i < pad->axisCount; i++)
     {
         mwinPostGamepadAxis(context, slot, i, pad->axes[i], timeNs);
     }
-    for (uint8_t i = 0; i < pad->hatCount; i++)
+    for (uint32_t i = 0; i < pad->hatCount; i++)
     {
         uint8_t hat = pad->hats[i];
         float x = (hat & 2) != 0 ? 1.0f : ((hat & 8) != 0 ? -1.0f : 0.0f);
         float y = (hat & 4) != 0 ? 1.0f : ((hat & 1) != 0 ? -1.0f : 0.0f);
-        uint8_t first = (uint8_t)(pad->axisCount + 2 * i);
+        uint32_t first = pad->axisCount + 2 * i;
         mwinPostGamepadAxis(context, slot, first, x, timeNs);
-        mwinPostGamepadAxis(context, slot, (uint8_t)(first + 1), y, timeNs);
+        mwinPostGamepadAxis(context, slot, first + 1, y, timeNs);
     }
 }
 

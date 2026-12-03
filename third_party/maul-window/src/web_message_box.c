@@ -11,7 +11,8 @@
 EM_JS_DEPS(mwin_web_message_box, "$UTF8ToString");
 
 // clang-format off
-// -1 without a page, else whether it was accepted.
+// -1 without a page, else 1 for OK or the confirm's OK, 0 for its
+// Cancel, which a closed confirm also answers.
 EM_JS(int, mwinWebShowMessage, (const char* title, uint32_t titleLength, const char* text,
                   uint32_t textLength, bool question), {
     if (typeof window === 'undefined' || !window.alert) {
@@ -28,14 +29,14 @@ EM_JS(int, mwinWebShowMessage, (const char* title, uint32_t titleLength, const c
 });
 // clang-format on
 
-mwinResult mwinPlatformMessageBox(const mwinMessageBoxDef* def, bool* acceptedOut)
+mwinResult mwinPlatformMessageBox(const mwinMessageBoxDef* def, mwinBoxButton* buttonOut)
 {
     int answer = mwinWebShowMessage(def->title, (uint32_t)def->titleLength, def->message,
-                                    (uint32_t)def->messageLength, def->buttons != mwin_buttonsOk);
+                                    (uint32_t)def->messageLength, def->choice != mwin_choiceOk);
     if (answer < 0)
     {
         return mwin_errorUnsupported;
     }
-    *acceptedOut = answer == 1;
+    *buttonOut = answer == 1 ? mwin_boxFirst : mwin_boxSecond;
     return mwin_success;
 }

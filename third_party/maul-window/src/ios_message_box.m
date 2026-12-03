@@ -55,7 +55,7 @@ static UIViewController* TopOf(UIWindowScene* scene)
     return nil;
 }
 
-mwinResult mwinPlatformMessageBox(const mwinMessageBoxDef* def, bool* acceptedOut)
+mwinResult mwinPlatformMessageBox(const mwinMessageBoxDef* def, mwinBoxButton* buttonOut)
 {
     static NSString* const buttons[][2] = {{@"OK", nil}, {@"OK", @"Cancel"}, {@"Yes", @"No"}};
     @autoreleasepool
@@ -81,22 +81,25 @@ mwinResult mwinPlatformMessageBox(const mwinMessageBoxDef* def, bool* acceptedOu
             [UIAlertController alertControllerWithTitle:title.length > 0 ? title : nil
                                                 message:message.length > 0 ? message : nil
                                          preferredStyle:UIAlertControllerStyleAlert];
-        __block int answer = -1;
-        for (int i = 0; i < 2 && buttons[def->buttons][i] != nil; i++)
+        // A button's index, mwin_boxClosed once taken away without one,
+        // or -2 while it waits.
+        __block int answer = -2;
+        for (int i = 0; i < 2 && buttons[def->choice][i] != nil; i++)
         {
             bool second = i == 1;
-            [alert addAction:[UIAlertAction actionWithTitle:buttons[def->buttons][i]
+            [alert addAction:[UIAlertAction actionWithTitle:buttons[def->choice][i]
                                                       style:second ? UIAlertActionStyleCancel
                                                                    : UIAlertActionStyleDefault
                                                     handler:^(UIAlertAction* action) {
                                                       (void)action;
-                                                      answer = second ? 0 : 1;
+                                                      answer =
+                                                          second ? mwin_boxSecond : mwin_boxFirst;
                                                     }]];
         }
         [top presentViewController:alert animated:YES completion:nil];
         bool presented = false;
         NSDate* deadline = [NSDate dateWithTimeIntervalSinceNow:5.0];
-        while (answer < 0)
+        while (answer == -2)
         {
             // Never shown (another alert in the way, say): it failed.
             if (!presented && alert.presentingViewController == nil &&
@@ -109,13 +112,13 @@ mwinResult mwinPlatformMessageBox(const mwinMessageBoxDef* def, bool* acceptedOu
                                   beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
             // Taken away without a button: closed.
             presented = presented || alert.presentingViewController != nil;
-            if (presented && alert.presentingViewController == nil)
+            if (answer == -2 && presented && alert.presentingViewController == nil)
             {
-                answer = 0;
+                answer = mwin_boxClosed;
             }
         }
         own.hidden = YES;
-        *acceptedOut = answer == 1;
+        *buttonOut = (mwinBoxButton)answer;
     }
     return mwin_success;
 }

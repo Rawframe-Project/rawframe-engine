@@ -51,28 +51,34 @@ typedef struct mwinAndroidCopy
 
 // Names a kind of job's folder under the activity's cache, removing what
 // earlier runs left there: false when the cache has no path.
-bool mwinAndroidCopyFolder(mwinAndroidCopy* copy, JNIEnv* env, ANativeActivity* activity,
-                           const char* name);
+MWIN_NODISCARD bool mwinAndroidCopyFolder(mwinAndroidCopy* copy, JNIEnv* env,
+                                          ANativeActivity* activity, const char* name);
 
-// Starts a job: takes the documents' descriptors (Java's, -1 for one
-// that could not be opened) and names, and makes the copies' folders and
-// files; a document that could not be opened, or whose copy could not
-// be made, is left out. False when there is no room for the job; the
-// descriptors are the job's either way, and mwinAndroidEndCopy closes
-// them.
-bool mwinAndroidStartCopy(mwinContext* context, mwinAndroidCopy* copy, JNIEnv* env,
-                          jintArray descriptors, jobjectArray names, uint64_t nowNs);
+// Starts a job: takes the first count of the documents' descriptors
+// (Java's, -1 for one that could not be opened), at least one and no
+// more than the array holds, and their names, and makes the copies'
+// folders and files; a document that could not be opened, or whose copy
+// could not be made, is left out. False when there is no room for the
+// job; those descriptors are the job's either way, and
+// mwinAndroidEndCopy closes them. The array's others are the caller's.
+MWIN_NODISCARD bool mwinAndroidStartCopy(mwinContext* context, mwinAndroidCopy* copy, JNIEnv* env,
+                                         jintArray descriptors, uint32_t count, jobjectArray names,
+                                         uint64_t nowNs);
 
 // Copies a job a step further at a time, taking from the budget the
 // bytes it copied; a document that cannot be read or written, or whose
 // provider sent nothing for MWIN_ANDROID_STALL_NS, is left out. True
 // once every document is copied or left out.
-bool mwinAndroidStepCopy(mwinAndroidCopy* copy, uint32_t* budget, uint64_t nowNs);
+MWIN_NODISCARD bool mwinAndroidStepCopy(mwinAndroidCopy* copy, uint32_t* budget, uint64_t nowNs);
+
+// Ends a job with what it has: every document not yet whole is left out.
+void mwinAndroidCutCopy(mwinAndroidCopy* copy);
 
 // Closes what the job still holds and frees its paths.
 void mwinAndroidEndCopy(const mwinAllocator* allocator, mwinAndroidCopy* copy);
 
-// Closes the descriptors Java opened that no job takes.
-void mwinAndroidCloseAll(JNIEnv* env, jintArray descriptors);
+// Closes the descriptors Java opened that no job takes: those from first
+// up to, not including, end, or to the array's end when it holds fewer.
+void mwinAndroidCloseRange(JNIEnv* env, jintArray descriptors, jsize first, jsize end);
 
 #endif // MAUL_WINDOW_SRC_ANDROID_COPY_H

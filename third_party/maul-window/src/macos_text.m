@@ -9,7 +9,10 @@
 // method's marked text comes as mwin_eventImePreedit,
 // its clauses from the marked clause attribute and the thick underline
 // that marks the one being converted, and the result as text. The
-// candidate window goes by the caret the program gave.
+// candidate window goes by the caret the program gave. A selection that
+// does not lie within the marked text, as an input method, another
+// program, can hand, is the caret at its end, kept so as the method
+// reads it back.
 
 #include "allocator.h"
 #include "apple_text.h"
@@ -45,7 +48,7 @@ static void EndComposition(mwinMacPlatform* platform, uint32_t slot)
 
 // Typed text without control characters or AppKit's function key
 // characters, which are keys; a lone surrogate as U+FFFD, and a reset in
-// its place when there is no memory for it.
+// its place when it does not fit the platform's room.
 static void PostText(mwinMacPlatform* platform, uint32_t slot, NSString* string)
 {
     NSMutableString* kept = [NSMutableString stringWithCapacity:string.length];
@@ -57,24 +60,18 @@ static void PostText(mwinMacPlatform* platform, uint32_t slot, NSString* string)
             CFStringAppendCharacters((CFMutableStringRef)kept, &unit, 1);
         }
     }
-    mwinContext* context = platform->context;
     size_t length = 0;
-    size_t size = 0;
-    char* bytes = mwinAppleUtf8Of(context, kept, &length, &size);
-    if (bytes != nullptr && length <= UINT32_MAX)
-    {
-        mwinEvent event = {.kind = mwin_eventTextInput};
-        event.data.text = (mwinTextEvent){bytes, (uint32_t)length};
-        Post(platform, slot, &event);
-    }
-    else if (kept.length > 0)
+    if (!mwinAppleImeText(kept, platform->imeUnits, platform->imeBytes,
+                          platform->context->limits.textBytesPerWindow, &length))
     {
         mwinEvent reset = {.kind = mwin_eventInputStateReset};
         Post(platform, slot, &reset);
     }
-    if (bytes != nullptr)
+    else if (length > 0)
     {
-        mwinRelease(&context->allocator, bytes, size, 1);
+        mwinEvent event = {.kind = mwin_eventTextInput};
+        event.data.text = (mwinTextEvent){platform->imeBytes, (uint32_t)length};
+        Post(platform, slot, &event);
     }
 }
 
@@ -148,6 +145,13 @@ void mwinMacSetMarkedText(mwinMacPlatform* platform, uint32_t slot, id string, N
         EndComposition(platform, slot);
         return;
     }
+    // Measured from its start, so that a location near the top of the
+    // range cannot wrap past the text.
+    if (selected.location == NSNotFound || selected.location > text.length ||
+        selected.length > text.length - selected.location)
+    {
+        selected = NSMakeRange(text.length, 0);
+    }
     [window->marked release];
     window->marked = [text copy];
     window->markedSelection = selected;
@@ -155,21 +159,16 @@ void mwinMacSetMarkedText(mwinMacPlatform* platform, uint32_t slot, id string, N
     {
         return;
     }
-    mwinContext* context = platform->context;
     size_t length = 0;
-    size_t size = 0;
-    char* bytes = mwinAppleUtf8Of(context, text, &length, &size);
-    if (bytes == nullptr || length > UINT32_MAX)
+    if (!mwinAppleImeText(text, platform->imeUnits, platform->imeBytes,
+                          platform->context->limits.textBytesPerWindow, &length))
     {
         // The program's composition cannot follow the input method's.
         mwinEvent reset = {.kind = mwin_eventInputStateReset};
         Post(platform, slot, &reset);
-        if (bytes != nullptr)
-        {
-            mwinRelease(&context->allocator, bytes, size, 1);
-        }
         return;
     }
+    const char* bytes = platform->imeBytes;
     mwinPreeditSegment segments[MWIN_MAX_PREEDIT_SEGMENTS];
     mwinEvent event = {.kind = mwin_eventImePreedit};
     mwinPreeditEvent* preedit = &event.data.preedit;
@@ -177,20 +176,14 @@ void mwinMacSetMarkedText(mwinMacPlatform* platform, uint32_t slot, id string, N
     preedit->length = (uint32_t)length;
     // The caret follows the method's selection, whose span is the
     // selection when no clause is marked as the target.
-    bool placed = selected.location != NSNotFound;
-    uint32_t start =
-        placed ? (uint32_t)mwinBytesBefore(bytes, length, muni_unitUtf16, selected.location)
-               : (uint32_t)length;
-    uint32_t end =
-        placed ? (uint32_t)mwinBytesBefore(bytes, length, muni_unitUtf16, NSMaxRange(selected))
-               : (uint32_t)length;
+    uint32_t start = (uint32_t)mwinBytesBefore(bytes, length, muni_unitUtf16, selected.location);
+    uint32_t end = (uint32_t)mwinBytesBefore(bytes, length, muni_unitUtf16, NSMaxRange(selected));
     preedit->caret = (int32_t)end;
     preedit->selectionStart = start;
     preedit->selectionEnd = end;
     preedit->segmentCount = Segment(string, text, segments, preedit);
     preedit->segments = segments;
     Post(platform, slot, &event);
-    mwinRelease(&context->allocator, bytes, size, 1);
 }
 
 void mwinMacInsertText(mwinMacPlatform* platform, uint32_t slot, id string)

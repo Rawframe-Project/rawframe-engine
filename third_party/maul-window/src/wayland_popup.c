@@ -145,7 +145,8 @@ mwinOutcome mwinWaylandPlacePopup(mwinWaylandWindow* window, mwinPosition positi
 
 void mwinWaylandSettlePopup(mwinWaylandWindow* window)
 {
-    mwinPosition place = {(float)window->proposedX, (float)(window->proposedY - CaptionOf(window))};
+    mwinPosition place = {(float)window->proposedX,
+                          (float)((int64_t)window->proposedY - CaptionOf(window))};
     if (place.x == window->placed.x && place.y == window->placed.y)
     {
         return;

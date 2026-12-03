@@ -17,6 +17,7 @@
 #include "colr_paint.h"
 #include "fpenv.h"
 #include "image_scale.h"
+#include "invariant.h"
 #include "outputs.h"
 #include "png.h"
 #include "text_service.h"
@@ -142,7 +143,7 @@ typedef struct ColorGlyph
 } ColorGlyph;
 
 // Whether the glyph has colour of either version, and which.
-static bool FindColor(ColorGlyph* color)
+MUI_NODISCARD static bool FindColor(ColorGlyph* color)
 {
     FT_Face face = color->source.font->face;
 #if MUI_COLR_PAINT
@@ -206,7 +207,7 @@ static muiResult Prepare(muiTextService* service, const muiPixelBox* box, muiGly
     {
         return mui_success;
     }
-    if (!muiReserve(&service->allocator, &service->colorPixels, count * 4 * sizeof(float)))
+    if (!muiReserveItems(&service->allocator, &service->colorPixels, count, 0, 4 * sizeof(float)))
     {
         return mui_errorCapacity;
     }
@@ -261,18 +262,22 @@ static muiResult DecodeBitmap(muiTextService* service, const muiBitmapGlyph* bit
         return mui_errorFormat;
     }
     size_t count = (size_t)width * height;
-    if (!muiReserve(&service->allocator, &service->bitmapRgba, count * 4) ||
-        !muiReserve(&service->allocator, &service->bitmapLinear, count * 4 * sizeof(float)))
+    if (!muiReserveItems(&service->allocator, &service->bitmapRgba, count, 0, 4) ||
+        !muiReserveItems(&service->allocator, &service->bitmapLinear, count, 0, 4 * sizeof(float)))
     {
         return mui_errorCapacity;
     }
     unsigned char* rgba = service->bitmapRgba.data;
+    uint32_t decodedWidth = 0;
+    uint32_t decodedHeight = 0;
     result = muiDecodePng(&service->allocator, &service->bitmapScratch, bitmap->png, bitmap->size,
-                          MUI_MAX_IMAGE_EXTENT, &width, &height, rgba, count * 4);
+                          MUI_MAX_IMAGE_EXTENT, &decodedWidth, &decodedHeight, rgba, count * 4);
     if (result != mui_success)
     {
         return result;
     }
+    // The same bytes read again: the pixels fill what was reserved.
+    MUI_ASSERT(decodedWidth == width && decodedHeight == height);
     // sRGB's 256 levels in linear light.
     float levels[256];
     for (int v = 0; v < 256; v++)
@@ -302,6 +307,8 @@ static muiResult RenderBitmap(muiTextService* service, const muiBitmapGlyph* bit
                               float pixelSize, float offsetX, muiGlyphImage* imageOut,
                               unsigned char* pixels, size_t capacity)
 {
+    // Strikes of no ppem are passed over where a bitmap is found.
+    MUI_ASSERT(bitmap->ppem > 0);
     muiScaleSource source = {nullptr, 0, 0};
     muiResult result = DecodeBitmap(service, bitmap, &source);
     if (result != mui_success)

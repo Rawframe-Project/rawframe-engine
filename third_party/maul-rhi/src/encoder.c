@@ -236,6 +236,7 @@ mrhiResult mrhiPass_Begin(mrhiDevice* device, mrhiPassId id)
     }
     uint32_t slots = device->limits.vertexBuffers;
     memset(&device->frameVertexBytes[(size_t)(id.index1 - 1) * slots], 0, slots * sizeof(uint64_t));
+    pass->vertexSlots = 0;
     return mrhi_success;
 }
 
@@ -261,7 +262,7 @@ mrhiResult mrhiPass_End(mrhiDevice* device, mrhiPassId id)
 
 // Whether two render layouts are the same targets: formats by location,
 // depth format and sample count.
-static bool AreTargetsEqual(const mrhiRenderLayout* a, const mrhiRenderLayout* b)
+MRHI_NODISCARD static bool AreTargetsEqual(const mrhiRenderLayout* a, const mrhiRenderLayout* b)
 {
     for (uint32_t i = 0; i < MRHI_MAX_COLOR_TARGETS; ++i)
     {
@@ -371,7 +372,7 @@ mrhiResult mrhiPass_SetRootBlock(mrhiDevice* device, mrhiPassId id, uint32_t off
     {
         return mrhi_errorInvalid;
     }
-    if (bytes == nullptr)
+    if (bytes == nullptr && size > 0)
     {
         return mrhiDeviceMisuse(device, mrhi_diagnosticNullArgument);
     }
@@ -381,7 +382,7 @@ mrhiResult mrhiPass_SetRootBlock(mrhiDevice* device, mrhiPassId id, uint32_t off
     {
         return status;
     }
-    if (mrhiWorkOf(pass) == mrhiWorkTransfer || offset % 4 != 0 || size % 4 != 0 || size == 0)
+    if (mrhiWorkOf(pass) == mrhiWorkTransfer || offset % 4 != 0 || size % 4 != 0)
     {
         return mrhiDeviceMisuse(device, mrhi_diagnosticRootBlock);
     }
@@ -395,6 +396,13 @@ mrhiResult mrhiPass_SetRootBlock(mrhiDevice* device, mrhiPassId id, uint32_t off
     if (status != mrhi_success)
     {
         return status;
+    }
+    // An empty write is valid, as WebGPU's setImmediates of no bytes, and
+    // records nothing; drivers never see it. A pass that found the
+    // frame's commands full refuses it too, as every write after.
+    if (size == 0)
+    {
+        return pass->overflow != 0 ? mrhiDeviceFull(device, pass->overflow) : mrhi_success;
     }
     // Within the root block, the size fits 32 bits.
     mrhiCommand command = {.type = mrhiCommandRootBlock, .a = offset, .b = (uint32_t)size};
@@ -416,7 +424,7 @@ static mrhiFramePass* RenderPass(mrhiDevice* device, mrhiPassId id, mrhiResult* 
 
 // Whether a viewport is well formed: finite edges, a size not negative,
 // and its depth range ordered within 0 to 1. The comparisons refuse NaN.
-static bool IsViewportValid(const mrhiViewport* viewport)
+MRHI_NODISCARD static bool IsViewportValid(const mrhiViewport* viewport)
 {
     return isfinite(viewport->x) && isfinite(viewport->y) && isfinite(viewport->width) &&
            isfinite(viewport->height) && viewport->width >= 0.0f && viewport->height >= 0.0f &&
@@ -424,16 +432,31 @@ static bool IsViewportValid(const mrhiViewport* viewport)
            viewport->minDepth <= viewport->maxDepth;
 }
 
+// Whether a + b is at most an edge, exactly. A double sum rounds when
+// the two lie far apart, so the error two-sum recovers decides a sum
+// that lands on the edge: past it, or below it, the rounding cannot
+// cross the edge.
+MRHI_NODISCARD static bool IsSumWithin(double a, double b, double edge)
+{
+    double sum = a + b;
+    double bPart = sum - a;
+    double error = (a - (sum - bPart)) + (b - bPart);
+    return sum < edge || (sum == edge && error <= 0.0);
+}
+
 // The limit a viewport passes, by WebGPU's ranges for a 2D texture limit
 // (its size within the limit, its edges within twice it): the 2D
 // texture dimension, or MRHI_WITHIN_LIMITS.
 static size_t ViewportPast(const mrhiViewport* viewport, uint32_t textureDimension2d)
 {
-    float limit = (float)textureDimension2d;
-    float range = 2.0f * limit;
-    bool fits = viewport->x >= -range && viewport->y >= -range && viewport->width <= limit &&
-                viewport->height <= limit && viewport->x + viewport->width <= range - 1.0f &&
-                viewport->y + viewport->height <= range - 1.0f;
+    double limit = (double)textureDimension2d;
+    double range = 2.0 * limit;
+    double x = (double)viewport->x;
+    double y = (double)viewport->y;
+    double width = (double)viewport->width;
+    double height = (double)viewport->height;
+    bool fits = x >= -range && y >= -range && width <= limit && height <= limit &&
+                IsSumWithin(x, width, range - 1.0) && IsSumWithin(y, height, range - 1.0);
     return fits ? MRHI_WITHIN_LIMITS : offsetof(mrhiLimits, textureDimension2d);
 }
 

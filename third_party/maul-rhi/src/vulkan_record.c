@@ -135,7 +135,32 @@ static void Flush(const mrhiVulkanRecording* recording, Batch* batch)
     batch->bufferCount = 0;
 }
 
-static bool IsTexture(const mrhiDriverFrame* frame, uint32_t index1)
+// Ends a frame that copied into the readback ring with its copies' writes
+// made visible to the host, which a wait for the frame's timeline value
+// alone does not do, and ordered before every later copy, which may reuse
+// the ring's bytes in a frame that waits for nothing of this one.
+static void ReleaseReadbacks(const mrhiVulkanRecording* recording)
+{
+    if (recording->slot->readbackCount == 0)
+    {
+        return;
+    }
+    const VkMemoryBarrier2 barrier = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+        .srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
+        .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+        .dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT | VK_PIPELINE_STAGE_2_COPY_BIT,
+        .dstAccessMask = VK_ACCESS_2_HOST_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT,
+    };
+    const VkDependencyInfo dependency = {
+        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+        .memoryBarrierCount = 1,
+        .pMemoryBarriers = &barrier,
+    };
+    recording->frames->api->vkCmdPipelineBarrier2(recording->slot->commands, &dependency);
+}
+
+MRHI_NODISCARD static bool IsTexture(const mrhiDriverFrame* frame, uint32_t index1)
 {
     MRHI_ASSERT(index1 != 0 && index1 <= frame->resourceCount);
     mrhiDriverResourceKind kind = frame->resources[index1 - 1].kind;
@@ -161,6 +186,45 @@ static Use NativeUse(const Use* use)
     return (Use){s_native.stages, s_native.access, use->layout};
 }
 
+// The stages a lane's queue runs (beside all commands, the top and
+// bottom of the pipe and the host's), and the accesses those make.
+#define TRANSFER_STAGES                                                                            \
+    (VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_CLEAR_BIT |                                \
+     VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT)
+#define COMPUTE_STAGES                                                                             \
+    (TRANSFER_STAGES | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |                                    \
+     VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT)
+#define TRANSFER_ACCESSES                                                                          \
+    (VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT |                              \
+     VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT)
+#define COMPUTE_ACCESSES                                                                           \
+    (TRANSFER_ACCESSES | VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_UNIFORM_READ_BIT |      \
+     VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT |                  \
+     VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT)
+
+// A scope of a barrier on the lane recording. A queue without graphics
+// runs only some stages, and what the stages it lacks did ran on another
+// queue, which the lane's semaphore wait at all commands orders before
+// the batch and makes visible. So the scope keeps the stages and the
+// accesses the queue has; a first scope left with none, which must still
+// chain with that wait for its layout transition, waits for all
+// commands, and a second scope left with none takes all commands too.
+static Use Fit(const mrhiVulkanRecording* recording, const Use* use)
+{
+    mrhiVulkanTakes takes = recording->frames->takes[recording->lane];
+    if (takes == mrhiVulkanTakesGraphics || use->stages == VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT)
+    {
+        return *use;
+    }
+    bool compute = takes == mrhiVulkanTakesCompute;
+    VkPipelineStageFlags2 stages = use->stages & (compute ? COMPUTE_STAGES : TRANSFER_STAGES);
+    return (Use){
+        .stages = stages != 0 || use->stages == 0 ? stages : VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+        .access = use->access & (compute ? COMPUTE_ACCESSES : TRANSFER_ACCESSES),
+        .layout = use->layout,
+    };
+}
+
 static void AddBarrier(const mrhiVulkanRecording* recording, const mrhiBarrier* barrier,
                        bool native, Batch* batch)
 {
@@ -173,12 +237,14 @@ static void AddBarrier(const mrhiVulkanRecording* recording, const mrhiBarrier* 
         before = barrier->aliasing ? &s_aliased : BufferUse(barrier->before);
         into = NativeUse(BufferUse(barrier->after));
         after = native ? &into : BufferUse(barrier->after);
+        Use from = Fit(recording, before);
+        Use to = Fit(recording, after);
         batch->buffers[batch->bufferCount++] = (VkBufferMemoryBarrier2){
             .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
-            .srcStageMask = before->stages,
-            .srcAccessMask = before->access,
-            .dstStageMask = after->stages,
-            .dstAccessMask = after->access,
+            .srcStageMask = from.stages,
+            .srcAccessMask = from.access,
+            .dstStageMask = to.stages,
+            .dstAccessMask = to.access,
             .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
             .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
             .buffer = mrhiVulkanFrameBuffer(recording, index1),
@@ -193,12 +259,14 @@ static void AddBarrier(const mrhiVulkanRecording* recording, const mrhiBarrier* 
         // semaphore the frame waits on at all commands.
         bool acquired = barrier->before == mrhi_stateUndefined &&
                         recording->frame->resources[index1 - 1].kind == mrhiDriverSurfaceImage;
+        Use from = Fit(recording, before);
+        Use to = Fit(recording, after);
         batch->images[batch->imageCount++] = (VkImageMemoryBarrier2){
             .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-            .srcStageMask = acquired ? VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT : before->stages,
-            .srcAccessMask = before->access,
-            .dstStageMask = after->stages,
-            .dstAccessMask = after->access,
+            .srcStageMask = acquired ? VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT : from.stages,
+            .srcAccessMask = from.access,
+            .dstStageMask = to.stages,
+            .dstAccessMask = to.access,
             .oldLayout = before->layout,
             .newLayout = after->layout,
             .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
@@ -461,12 +529,18 @@ static void ClearTexture(const mrhiVulkanRecording* recording, const mrhiCommand
     CopyZeros(recording, image);
 }
 
-static void SetPipeline(mrhiVulkanRecording* recording, const mrhiCommand* command)
+// Binds the pass's pipeline with its push constants and the pass's heap.
+static void BindPipeline(mrhiVulkanRecording* recording)
 {
-    const mrhiVulkanPipeline* pipeline = &recording->frames->pipelines->pipelines[command->b - 1];
-    recording->pipeline = pipeline;
+    const mrhiVulkanPipeline* pipeline = recording->pipeline;
     recording->frames->api->vkCmdBindPipeline(recording->slot->commands, pipeline->bindPoint,
                                               pipeline->pipeline);
+    if (pipeline->rootStages != 0)
+    {
+        recording->frames->api->vkCmdPushConstants(recording->slot->commands, pipeline->layout,
+                                                   pipeline->rootStages, 0, pipeline->rootBytes,
+                                                   recording->root);
+    }
     // The pass's heap, bound again with each pipeline reading heaps,
     // since pipelines of other table layouts disturb it.
     uint64_t heap = recording->pass->heap;
@@ -479,18 +553,149 @@ static void SetPipeline(mrhiVulkanRecording* recording, const mrhiCommand* comma
     }
 }
 
+static void SetPipeline(mrhiVulkanRecording* recording, const mrhiCommand* command)
+{
+    recording->pipeline = &recording->frames->pipelines->pipelines[command->b - 1];
+    BindPipeline(recording);
+}
+
+// Makes the dependency of one range of a buffer.
+static void Depend(mrhiVulkanRecording* recording, VkBuffer buffer, VkDeviceSize offset,
+                   VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess,
+                   VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess)
+{
+    const VkBufferMemoryBarrier2 barrier = {
+        .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
+        .srcStageMask = srcStage,
+        .srcAccessMask = srcAccess,
+        .dstStageMask = dstStage,
+        .dstAccessMask = dstAccess,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .buffer = buffer,
+        .offset = offset,
+        .size = 3 * sizeof(uint32_t),
+    };
+    const VkDependencyInfo dependency = {
+        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+        .bufferMemoryBarrierCount = 1,
+        .pBufferMemoryBarriers = &barrier,
+    };
+    recording->frames->api->vkCmdPipelineBarrier2(recording->slot->commands, &dependency);
+}
+
+// Orders a pass's dispatch after the one before it, as WebGPU's each
+// dispatch is a usage scope of its own: a memory dependency from the
+// compute shader's writes to its reads and writes, since Vulkan lets
+// dispatches of one command buffer overlap.
+static void OrderDispatch(mrhiVulkanRecording* recording)
+{
+    if (recording->dispatched)
+    {
+        const VkMemoryBarrier2 barrier = {
+            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+            .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            .srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT,
+            .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            .dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
+        };
+        const VkDependencyInfo dependency = {
+            .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+            .memoryBarrierCount = 1,
+            .pMemoryBarriers = &barrier,
+        };
+        recording->frames->api->vkCmdPipelineBarrier2(recording->slot->commands, &dependency);
+    }
+    recording->dispatched = true;
+}
+
+// An indirect dispatch, as WebGPU's: its counts copied into the slot's
+// guard buffer, where the library's kernel zeroes them when one passes
+// workgroupsPerDimension, since Vulkan leaves such a dispatch undefined,
+// or when they pass 2^32 - 1 workgroups, or invocations, for a pipeline
+// reading a flattened index;
+// the dispatch reads the copy. The kernel's pipeline and push constants
+// replace the pass's, which are set again, with the sets of the tables
+// the pipeline reads, before the dispatch: the core has the pass set
+// each of those for the pipeline's container first.
+static void GuardedDispatch(mrhiVulkanRecording* recording, const mrhiCommand* command)
+{
+    OrderDispatch(recording);
+    mrhiVulkanFrames* frames = recording->frames;
+    mrhiVulkanSlot* slot = recording->slot;
+    const mrhiVulkanDevice* api = frames->api;
+    VkCommandBuffer commands = slot->commands;
+    VkDeviceSize bytes = 3 * sizeof(uint32_t);
+    if (frames->guardBytes - slot->guardUsed < bytes)
+    {
+        recording->status = mrhi_errorCapacity;
+        recording->budget = mrhi_diagnosticSubmitScratch;
+        return;
+    }
+    VkDeviceSize at = slot->guardUsed;
+    slot->guardUsed += bytes;
+    VkBuffer arguments = mrhiVulkanFrameBuffer(recording, (uint32_t)command->a);
+    // The frame's barriers made the counts visible to indirect reads; the
+    // copy reads them after those.
+    Depend(recording, arguments, command->c, VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, 0,
+           VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+    const VkBufferCopy copy = {.srcOffset = command->c, .dstOffset = at, .size = bytes};
+    api->vkCmdCopyBuffer(commands, arguments, slot->guards, 1, &copy);
+    Depend(recording, slot->guards, at, VK_PIPELINE_STAGE_2_COPY_BIT,
+           VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+           VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    api->vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, frames->guard);
+    uint8_t shape[sizeof(VkDeviceAddress) + 3 * sizeof(uint32_t)];
+    VkDeviceAddress address = slot->guardAddress + at;
+    const mrhiVulkanPipeline* running = recording->pipeline;
+    const uint32_t words[3] = {frames->workgroupsPerDimension, running->flatIndices,
+                               running->invocations};
+    memcpy(shape, &address, sizeof(address));
+    memcpy(shape + sizeof(address), words, sizeof(words));
+    api->vkCmdPushConstants(commands, frames->guardLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                            sizeof(shape), shape);
+    api->vkCmdDispatch(commands, 1, 1, 1);
+    Depend(recording, slot->guards, at, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+           VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
+           VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
+    BindPipeline(recording);
+    const mrhiVulkanPipeline* pipeline = recording->pipeline;
+    for (uint32_t t = 0; t < MRHI_VULKAN_TABLES; ++t)
+    {
+        if ((pipeline->tablesRead & (1u << t)) != 0)
+        {
+            MRHI_ASSERT((recording->tablesBound & (1u << t)) != 0 && t < pipeline->setCount);
+            api->vkCmdBindDescriptorSets(commands, pipeline->bindPoint, pipeline->layout, t, 1,
+                                         &recording->tables[t], 0, nullptr);
+        }
+    }
+    api->vkCmdDispatchIndirect(commands, slot->guards, at);
+}
+
 // Sets dynamic state from a command and the payload that follows it.
-static void SetState(const mrhiVulkanRecording* recording, const mrhiCommand* command)
+static void SetState(mrhiVulkanRecording* recording, const mrhiCommand* command)
 {
     const mrhiVulkanDevice* api = recording->frames->api;
     VkCommandBuffer commands = recording->slot->commands;
     switch (command->type)
     {
     case mrhiCommandRootBlock:
-        api->vkCmdPushConstants(commands, recording->pipeline->layout,
-                                recording->pipeline->rootStages, command->a, (uint32_t)command->b,
-                                &command[1]);
+    {
+        // Kept whole; pushed as far as the pipeline set reads, the rest
+        // with the next pipeline that reads it.
+        MRHI_ASSERT(command->a + command->b <= MRHI_MAX_CONTAINER_ROOT_BLOCK_BYTES);
+        uint32_t offset = (uint32_t)command->a;
+        uint32_t end = offset + (uint32_t)command->b;
+        memcpy(recording->root + offset, &command[1], (size_t)command->b);
+        const mrhiVulkanPipeline* pipeline = recording->pipeline;
+        if (pipeline != nullptr && pipeline->rootStages != 0 && offset < pipeline->rootBytes)
+        {
+            end = end < pipeline->rootBytes ? end : pipeline->rootBytes;
+            api->vkCmdPushConstants(commands, pipeline->layout, pipeline->rootStages, offset,
+                                    end - offset, recording->root + offset);
+        }
         break;
+    }
     case mrhiCommandViewport:
     {
         mrhiViewport viewport;
@@ -538,7 +743,7 @@ static void BindBuffer(const mrhiVulkanRecording* recording, const mrhiCommand* 
                                                     &size, nullptr);
 }
 
-static void Draw(const mrhiVulkanRecording* recording, const mrhiCommand* command)
+static void Draw(mrhiVulkanRecording* recording, const mrhiCommand* command)
 {
     const mrhiVulkanDevice* api = recording->frames->api;
     VkCommandBuffer commands = recording->slot->commands;
@@ -553,6 +758,7 @@ static void Draw(const mrhiVulkanRecording* recording, const mrhiCommand* comman
                               (int32_t)(uint32_t)(command->c >> 32), (uint32_t)command->d);
         break;
     case mrhiCommandDispatch:
+        OrderDispatch(recording);
         api->vkCmdDispatch(commands, command->a, (uint32_t)command->b, (uint32_t)command->c);
         break;
     case mrhiCommandDrawIndirect:
@@ -577,8 +783,7 @@ static void Draw(const mrhiVulkanRecording* recording, const mrhiCommand* comman
         break;
     default:
         MRHI_ASSERT(command->type == mrhiCommandDispatchIndirect);
-        api->vkCmdDispatchIndirect(commands, mrhiVulkanFrameBuffer(recording, command->a),
-                                   command->c);
+        GuardedDispatch(recording, command);
         break;
     }
 }
@@ -765,6 +970,7 @@ mrhiResult mrhiVulkanRecord(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot,
     if (recording.status == mrhi_success && recording.result == VK_SUCCESS)
     {
         Barriers(&recording, &barrier, (mrhiPassId){0});
+        ReleaseReadbacks(&recording);
         mrhiVulkanCloseLanes(&recording);
         // The barriers run in pass order, so a recorded frame took them all.
         MRHI_ASSERT(barrier == frame->barrierCount);

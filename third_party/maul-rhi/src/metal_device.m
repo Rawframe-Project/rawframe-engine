@@ -19,6 +19,7 @@
 #include "metal_lanes.h"
 #include "metal_pipeline.h"
 #include "metal_resource.h"
+#include "metal_shared.h"
 #include "metal_surface.h"
 
 #include <stdalign.h>
@@ -95,7 +96,9 @@ static mrhiResult CreateBuffer(void* self, const mrhiBufferDef* def, uint64_t* h
 static mrhiResult CreateTexture(void* self, const mrhiTextureDef* def, uint64_t* handleOut)
 {
     const MetalDevice* device = self;
-    return mrhiMetalCreateTexture(device->device, def, handleOut);
+    return (def->usage & mrhi_textureShared) != 0
+               ? mrhiMetalMakeShared(device->device, def, handleOut)
+               : mrhiMetalCreateTexture(device->device, def, handleOut);
 }
 
 static mrhiResult CreateView(void* self, uint64_t texture, const mrhiViewDef* def,
@@ -197,6 +200,25 @@ static void ReleaseImage(void* self, uint64_t swapchain, uint64_t image)
 }
 
 // Timestamps are not granted yet, so the core never asks.
+static mrhiResult ExportTexture(void* self, uint64_t texture, mrhiSharedTexture* sharedOut)
+{
+    const MetalDevice* device = self;
+    return mrhiMetalExportShared(device->device, texture, sharedOut);
+}
+
+static mrhiResult ImportTexture(void* self, const mrhiSharedTexture* shared,
+                                const mrhiTextureDef* def, uint64_t* handleOut)
+{
+    const MetalDevice* device = self;
+    return mrhiMetalImportShared(device->device, shared, def, handleOut);
+}
+
+MRHI_NODISCARD static bool SharedReady(void* self, uint64_t texture, uint64_t value)
+{
+    (void)self;
+    return mrhiMetalSharedReady(texture, value);
+}
+
 static double TimestampPeriod(void* self)
 {
     (void)self;
@@ -328,6 +350,9 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .destroyHeap = Never,
     .writeHeapEntry = WriteHeapEntry,
     .writeHeapSampler = WriteHeapSampler,
+    .exportTexture = ExportTexture,
+    .importTexture = ImportTexture,
+    .sharedReady = SharedReady,
 };
 
 // The room a device takes: itself, the pipelines' answers, a frame's
@@ -345,14 +370,17 @@ typedef struct Room
     size_t passBatches;
     size_t followed;
     size_t commits;
+    size_t handOvers;
+    uint32_t handOverLimit;
     uint32_t batchLimit;
     uint32_t commitLimit;
     size_t retirees;
     uint32_t retireeLimit;
 } Room;
 
-static Room RoomOf(const mrhiDeviceBudgets* limits)
+static Room RoomOf(const mrhiDeviceDef* def)
 {
+    const mrhiDeviceBudgets* limits = &def->budgets;
     Room room = {.layout = {.size = sizeof(MetalDevice)}};
     mrhiLayout* layout = &room.layout;
     room.pending =
@@ -372,6 +400,10 @@ static Room RoomOf(const mrhiDeviceBudgets* limits)
     room.followed = mrhiLayoutAdd(layout, passes, sizeof(bool), alignof(bool));
     room.commits = mrhiLayoutAdd(layout, (size_t)MRHI_METAL_FRAMES * room.commitLimit, sizeof(id),
                                  alignof(id));
+    // A frame hands over its shared textures at most, each a resource.
+    room.handOverLimit = def->features.sharedTextures ? limits->frameResources : 0;
+    room.handOvers = mrhiLayoutAdd(layout, (size_t)MRHI_METAL_FRAMES * room.handOverLimit,
+                                   sizeof(mrhiMetalHandOver), alignof(mrhiMetalHandOver));
     uint64_t retirees = (uint64_t)limits->buffers + limits->textures + limits->views +
                         limits->samplers + limits->querySets + limits->pipelines;
     room.retireeLimit = retirees < UINT32_MAX ? (uint32_t)retirees : UINT32_MAX;
@@ -410,6 +442,8 @@ static void Lay(MetalDevice* made, const Room* room, const mrhiDeviceBudgets* li
     {
         made->frames.slots[i].commits.buffers =
             (id<MTLCommandBuffer>*)(void*)(block + room->commits) + (size_t)i * room->commitLimit;
+        made->frames.slots[i].commits.handOvers =
+            (mrhiMetalHandOver*)(void*)(block + room->handOvers) + (size_t)i * room->handOverLimit;
     }
     made->retirees = (Retiree*)(void*)(block + room->retirees);
     made->retireeLimit = room->retireeLimit;
@@ -418,7 +452,7 @@ static void Lay(MetalDevice* made, const Room* room, const mrhiDeviceBudgets* li
 mrhiResult mrhiCreateMetalDevice(const mrhiAllocator* allocator, id<MTLDevice> device,
                                  const mrhiDeviceDef* def, mrhiDeviceDriver* deviceOut)
 {
-    Room room = RoomOf(&def->budgets);
+    Room room = RoomOf(def);
     MetalDevice* made = room.layout.overflow
                             ? nullptr
                             : mrhiAllocate(allocator, room.layout.size, alignof(MetalDevice));
@@ -449,6 +483,7 @@ mrhiResult mrhiCreateMetalDevice(const mrhiAllocator* allocator, id<MTLDevice> d
     }
     Lay(made, &room, &def->budgets);
     made->frames.counted = def->features.multiDrawIndirectCount;
+    made->frames.workgroupsPerDimension = def->limits.workgroupsPerDimension;
     if (!mrhiMetalOpenLanes(&made->frames.lanes, made->device, made->queue, made->queue.label) ||
         mrhiMetalOpenFrames(&made->frames) != mrhi_success)
     {

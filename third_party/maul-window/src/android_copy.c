@@ -29,6 +29,12 @@ static int RemoveEntry(const char* path, const struct stat* status, int flag, st
     return 0;
 }
 
+// Removes a folder and what it holds.
+static void RemoveTree(const char* folder)
+{
+    (void)nftw(folder, RemoveEntry, 16, FTW_DEPTH | FTW_PHYS);
+}
+
 bool mwinAndroidCopyFolder(mwinAndroidCopy* copy, JNIEnv* env, ANativeActivity* activity,
                            const char* name)
 {
@@ -58,16 +64,17 @@ bool mwinAndroidCopyFolder(mwinAndroidCopy* copy, JNIEnv* env, ANativeActivity* 
     bool named = written > 0 && (size_t)written < sizeof(copy->folder);
     if (named)
     {
-        (void)nftw(copy->folder, RemoveEntry, 16, FTW_DEPTH | FTW_PHYS);
+        RemoveTree(copy->folder);
     }
     return named;
 }
 
-void mwinAndroidCloseAll(JNIEnv* env, jintArray descriptors)
+void mwinAndroidCloseRange(JNIEnv* env, jintArray descriptors, jsize first, jsize end)
 {
     jsize count = descriptors != nullptr ? (*env)->GetArrayLength(env, descriptors) : 0;
-    jint* values = count > 0 ? (*env)->GetIntArrayElements(env, descriptors, nullptr) : nullptr;
-    for (jsize i = 0; values != nullptr && i < count; i++)
+    end = end < count ? end : count;
+    jint* values = first < end ? (*env)->GetIntArrayElements(env, descriptors, nullptr) : nullptr;
+    for (jsize i = first; values != nullptr && i < end; i++)
     {
         if (values[i] >= 0)
         {
@@ -93,8 +100,8 @@ static void NameOf(JNIEnv* env, jstring given, char* name)
 }
 
 // Keeps a copy's path after the others: false when there is no room.
-static bool KeepPath(const mwinAllocator* allocator, mwinAndroidCopy* copy, const char* path,
-                     size_t length)
+MWIN_NODISCARD static bool KeepPath(const mwinAllocator* allocator, mwinAndroidCopy* copy,
+                                    const char* path, size_t length)
 {
     if (copy->pathsLength + length + 1 > copy->pathsCapacity)
     {
@@ -119,8 +126,8 @@ static bool KeepPath(const mwinAllocator* allocator, mwinAndroidCopy* copy, cons
 
 // Makes a document's copy: its folder, its file opened to write, its
 // path written to path. False when it could not be made.
-static bool MakeCopy(mwinAndroidCopy* copy, JNIEnv* env, jstring given, uint32_t index,
-                     char path[PATH_MAX])
+MWIN_NODISCARD static bool MakeCopy(mwinAndroidCopy* copy, JNIEnv* env, jstring given,
+                                    uint32_t index, char path[PATH_MAX])
 {
     char name[MWIN_ANDROID_NAME_BYTES + 1];
     NameOf(env, given, name);
@@ -159,7 +166,10 @@ static void LeaveOut(mwinAndroidCopy* copy, uint32_t index)
     copy->leftOut += 1;
 }
 
-// Leaves out a document whose path is kept, and empties its path.
+// Leaves out a document whose path is kept, and empties its path. Its
+// copy, made before its first byte came, is removed with its folder: the
+// program never gets it, and a provider that sends without end would
+// otherwise keep the storage it filled.
 static void LeaveOutKept(mwinAndroidCopy* copy, uint32_t index)
 {
     LeaveOut(copy, index);
@@ -169,15 +179,21 @@ static void LeaveOutKept(mwinAndroidCopy* copy, uint32_t index)
         at += strlen(copy->paths + at) + 1;
     }
     size_t length = strlen(copy->paths + at);
+    char* slash = length > 0 ? strrchr(copy->paths + at, '/') : nullptr;
+    if (slash != nullptr)
+    {
+        (void)remove(copy->paths + at);
+        *slash = '\0';
+        (void)rmdir(copy->paths + at);
+    }
     memmove(copy->paths + at, copy->paths + at + length, copy->pathsLength - at - length);
     copy->pathsLength -= length;
 }
 
 bool mwinAndroidStartCopy(mwinContext* context, mwinAndroidCopy* copy, JNIEnv* env,
-                          jintArray descriptors, jobjectArray names, uint64_t nowNs)
+                          jintArray descriptors, uint32_t count, jobjectArray names, uint64_t nowNs)
 {
     const mwinAllocator* allocator = &context->allocator;
-    uint32_t count = (uint32_t)(*env)->GetArrayLength(env, descriptors);
     int* from = count > 0 ? mwinAllocate(allocator, count * sizeof(int), alignof(int)) : nullptr;
     int* into = count > 0 ? mwinAllocate(allocator, count * sizeof(int), alignof(int)) : nullptr;
     if (from == nullptr || into == nullptr)
@@ -191,7 +207,7 @@ bool mwinAndroidStartCopy(mwinContext* context, mwinAndroidCopy* copy, JNIEnv* e
         {
             mwinRelease(allocator, into, count * sizeof(int), alignof(int));
         }
-        mwinAndroidCloseAll(env, descriptors);
+        mwinAndroidCloseRange(env, descriptors, 0, (jsize)count);
         return false;
     }
     (*env)->GetIntArrayRegion(env, descriptors, 0, (jsize)count, from);
@@ -277,6 +293,19 @@ bool mwinAndroidStepCopy(mwinAndroidCopy* copy, uint32_t* budget, uint64_t nowNs
     return copy->next == copy->count;
 }
 
+void mwinAndroidCutCopy(mwinAndroidCopy* copy)
+{
+    for (uint32_t i = copy->next; i < copy->count; i++)
+    {
+        // One left out at the start has its empty path already.
+        if (copy->from[i] >= 0)
+        {
+            LeaveOutKept(copy, i);
+        }
+    }
+    copy->next = copy->count;
+}
+
 void mwinAndroidEndCopy(const mwinAllocator* allocator, mwinAndroidCopy* copy)
 {
     for (uint32_t i = copy->next; i < copy->count; i++)
@@ -288,6 +317,18 @@ void mwinAndroidEndCopy(const mwinAllocator* allocator, mwinAndroidCopy* copy)
         if (copy->into != nullptr && copy->into[i] >= 0)
         {
             (void)close(copy->into[i]);
+        }
+    }
+    // A job ended before every document was copied or left out told
+    // nothing, as when its window is destroyed or it had no room to
+    // start: none of its copies reaches the program, so its folder goes.
+    if (copy->next < copy->count)
+    {
+        char folder[PATH_MAX];
+        int length = snprintf(folder, sizeof(folder), "%s/%u", copy->folder, copy->serial);
+        if (length > 0 && (size_t)length < sizeof(folder))
+        {
+            RemoveTree(folder);
         }
     }
     if (copy->from != nullptr)

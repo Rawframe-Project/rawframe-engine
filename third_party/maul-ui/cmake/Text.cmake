@@ -30,6 +30,7 @@ target_sources(maul-ui PRIVATE
     src/png.c
     src/skyline.c
     src/text_analysis.c
+    src/text_faces.c
     src/text_block.c
     src/text_blocks.c
     src/text_boxes.c
@@ -49,6 +50,7 @@ target_sources(maul-ui PRIVATE
     src/text_rules.c
     src/text_runs.c
     src/text_shape.c
+    src/text_window.c
     $<TARGET_OBJECTS:maul-unicode>
     $<TARGET_OBJECTS:maul-unicode-harfbuzz>)
 target_include_directories(maul-ui SYSTEM PRIVATE

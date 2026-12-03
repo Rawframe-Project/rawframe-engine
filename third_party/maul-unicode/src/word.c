@@ -295,7 +295,9 @@ static uint8_t Lookup(const muniSegmenter* segmenter, uint32_t codePoint)
 {
     uint8_t value = muniLookupWordBreak(codePoint);
     uint32_t count = segmenter->rules.word.overrideCount;
-    return count == 0 ? value : muniOverrideClass(segmenter->overrides, count, codePoint, value);
+    return count == 0
+               ? value
+               : muniOverrideClass(segmenter->overrides, count, codePoint, value, muni_wbWSegSpace);
 }
 
 muniResult muniNextWordSegment(muniSegmenter* segmenter, size_t* offsetOut)

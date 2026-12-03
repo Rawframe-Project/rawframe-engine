@@ -38,12 +38,14 @@ void mrhiFitStageLimits(mrhiLimits* limits, uint32_t total)
         return;
     }
     // The highest cap whose capped limits fit, by halving: the sum grows
-    // with the cap.
+    // with the cap. The midpoint is taken in 64 bits, since a limit of
+    // UINT32_MAX (an AMD driver gives every per-stage limit so) makes
+    // high - low + 1 wrap to 0, and the search never moves.
     uint32_t low = 0;
     uint32_t high = highest;
     while (low < high)
     {
-        uint32_t cap = low + (high - low + 1) / 2;
+        uint32_t cap = (uint32_t)(low + ((uint64_t)high - low + 1) / 2);
         uint64_t capped = 0;
         for (size_t i = 0; i < KINDS; ++i)
         {

@@ -11,6 +11,7 @@
 #include "maul-ui/text_editor.h"
 
 #include "fpenv.h"
+#include "invariant.h"
 #include "text_editing.h"
 #include "text_entry.h"
 #include "text_host.h"
@@ -142,27 +143,25 @@ muiResult muiNode_MoveEditCaret(const muiTextHost* host, muiNodeId nodeId, muiTe
 }
 
 // The word, or the white space between words, at an offset: a segment of
-// Unicode's word boundaries; at the text's end, the one before it.
+// Unicode's word boundaries; at the text's end, the one before it. Found
+// from the offset, so a selection by words in a long text does not read
+// it from its start on every move.
 static void WordAround(const muiTextBlock* block, uint32_t at, uint32_t* startOut, uint32_t* endOut)
 {
     muniSegmentIterator iterator;
-    uint32_t start = 0;
-    uint32_t end = block->length;
-    if (muniInitWordIterator(&iterator, block->text.data, block->length, false) == muni_success)
+    size_t start = 0;
+    size_t end = block->length;
+    // At the end, the segment that ends there: the one around its last
+    // byte, which stands for the last code point.
+    size_t offset = at < block->length || at == 0 ? at : (size_t)at - 1u;
+    if (muniInitWordIterator(&iterator, block->text.data, block->length, false) != muni_success ||
+        muniSegmentIterator_FindBreaksAround(&iterator, offset, &start, &end) != muni_success)
     {
-        size_t next = 0;
-        while (muniSegmentIterator_NextBreak(&iterator, &next) == muni_success)
-        {
-            if (next > at || next == block->length)
-            {
-                end = (uint32_t)next;
-                break;
-            }
-            start = (uint32_t)next;
-        }
+        start = 0;
+        end = block->length;
     }
-    *startOut = start;
-    *endOut = end;
+    *startOut = (uint32_t)start;
+    *endOut = (uint32_t)end;
 }
 
 // The length of the paragraph separator starting at a byte, or 0: UAX
@@ -172,6 +171,8 @@ static void WordAround(const muiTextBlock* block, uint32_t at, uint32_t* startOu
 // and VT and FF break a line inside a paragraph.
 static uint32_t SeparatorAt(const unsigned char* text, uint32_t length, uint32_t at)
 {
+    // Both scans of ParagraphAround stay before the text's end.
+    MUI_ASSERT(at < length);
     unsigned char byte = text[at];
     if (byte == '\n' || byte == '\r' || (byte >= 0x1C && byte <= 0x1E))
     {
@@ -194,12 +195,18 @@ static void ParagraphAround(const muiTextBlock* block, uint32_t at, uint32_t* st
     {
         end++;
     }
+    // Back from the offset to the last separator starting before it: no
+    // byte of a separator starts another, so the first found is the one a
+    // scan from the text's start would end on.
     uint32_t start = 0;
-    for (uint32_t i = 0; i < at;)
+    for (uint32_t i = at; i > 0; i--)
     {
-        uint32_t size = SeparatorAt(text, block->length, i);
-        i += size != 0 ? size : 1u;
-        start = size != 0 ? i : start;
+        uint32_t size = SeparatorAt(text, block->length, i - 1);
+        if (size != 0)
+        {
+            start = i - 1 + size;
+            break;
+        }
     }
     *startOut = start < at ? start : at;
     *endOut = end;
@@ -208,6 +215,9 @@ static void ParagraphAround(const muiTextBlock* block, uint32_t at, uint32_t* st
 static void UnitAround(const muiTextBlock* block, uint8_t grain, uint32_t at, uint32_t* startOut,
                        uint32_t* endOut)
 {
+    // A hit answers an offset of the text it laid out, the editing block's
+    // own (muiHitText).
+    MUI_ASSERT(at <= block->length);
     if (grain == MUI_GRAIN_WORD && (block->editing.rules.flags & mui_editPassword) != 0)
     {
         // A password is one word: its words stay unseen.
@@ -234,6 +244,9 @@ static void UnitAround(const muiTextBlock* block, uint8_t grain, uint32_t at, ui
 static void ExtendTo(muiTextBlock* block, muiTextPosition position)
 {
     muiTextEditing* editing = &block->editing;
+    // What a press selected is a unit around an offset, or the anchor; an
+    // edit, or a change of the text, ends the press (muiEndPress).
+    MUI_ASSERT(editing->pressStart <= editing->pressEnd && editing->pressEnd <= block->length);
     uint32_t start = 0;
     uint32_t end = 0;
     UnitAround(block, editing->grain, (uint32_t)position.offset, &start, &end);

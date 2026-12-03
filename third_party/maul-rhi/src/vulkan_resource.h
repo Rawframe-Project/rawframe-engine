@@ -8,9 +8,19 @@
 #ifndef MAUL_RHI_SRC_VULKAN_RESOURCE_H
 #define MAUL_RHI_SRC_VULKAN_RESOURCE_H
 
+#include "driver.h"
 #include "vulkan_api.h"
 
 #include "maul-rhi/resources.h"
+
+// The queue families a device's buffers and images are used on. With
+// more than one, each is made concurrent over them all, so that the
+// passes of each family's queue use it with no ownership transfer.
+typedef struct mrhiVulkanSharing
+{
+    uint32_t families[MRHI_PASS_CLASSES];
+    uint32_t count;
+} mrhiVulkanSharing;
 
 // An image's create info with the format list it points to.
 typedef struct mrhiVulkanImage
@@ -21,14 +31,21 @@ typedef struct mrhiVulkanImage
 } mrhiVulkanImage;
 
 // Fills an image's create info from a texture def, with the device's
-// depth and stencil format. The info points into the struct, which must
-// not move before it is used.
-void mrhiVulkanImageOf(const mrhiTextureDef* def, VkFormat depthStencil, mrhiVulkanImage* imageOut);
+// depth and stencil format and its families. The info points into the
+// struct and the sharing, which must not move before it is used.
+void mrhiVulkanImageOf(const mrhiTextureDef* def, VkFormat depthStencil,
+                       const mrhiVulkanSharing* sharing, mrhiVulkanImage* imageOut);
 
 // The image usage a texture usage is for a format.
 VkImageUsageFlags mrhiVulkanImageUsage(mrhiTextureUsage usage, mrhiFormat format);
 
-// A buffer's create info from a buffer def.
-VkBufferCreateInfo mrhiVulkanBufferOf(const mrhiBufferDef* def);
+// A buffer's create info from a buffer def, shared by the device's
+// families; it points into the sharing.
+VkBufferCreateInfo mrhiVulkanBufferOf(const mrhiBufferDef* def, const mrhiVulkanSharing* sharing);
+
+// A buffer's create info for a size and usage, shared by the device's
+// families; it points into the sharing.
+VkBufferCreateInfo mrhiVulkanBufferInfo(VkDeviceSize size, VkBufferUsageFlags usage,
+                                        const mrhiVulkanSharing* sharing);
 
 #endif // MAUL_RHI_SRC_VULKAN_RESOURCE_H

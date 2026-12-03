@@ -12,6 +12,7 @@
 #include "allocator.h"
 #include "fpenv.h"
 #include "host_call.h"
+#include "invariant.h"
 #include "outputs.h"
 
 #include "maul-ui/access_tree.h"
@@ -28,6 +29,16 @@ typedef enum Status
     Status_hidden,
     Status_flattened,
 } Status;
+
+// The slot of a child a held node lists: every child an update lists is
+// known and listed once (CheckLists), and a node leaves only when no node
+// lists it, so a listed child is held.
+static uint32_t ChildSlot(const muiAccessTree* tree, uint64_t id)
+{
+    uint32_t slot = muiHeldSlotOf(tree, id);
+    MUI_ASSERT(slot != 0);
+    return slot;
+}
 
 // The box around a rectangle carried through a transform.
 static muiRect BoxOf(const muiDrawTransform* t, muiRect rect)
@@ -51,9 +62,10 @@ static muiRect BoxOf(const muiDrawTransform* t, muiRect rect)
 }
 
 // Whether a parent's child, by place, lies wholly outside the parent.
-static bool IsOutside(const muiAccessTree* tree, const muiHeldNode* parent, uint32_t index)
+MUI_NODISCARD static bool IsOutside(const muiAccessTree* tree, const muiHeldNode* parent,
+                                    uint32_t index)
 {
-    uint32_t slot = muiHeldSlotOf(tree, parent->children[index]);
+    uint32_t slot = ChildSlot(tree, parent->children[index]);
     const muiAccessNode* child = &tree->held[slot - 1].node;
     const muiRect box = BoxOf(&child->transform, child->bounds);
     const muiRect clip = parent->node.bounds;
@@ -64,7 +76,8 @@ static bool IsOutside(const muiAccessTree* tree, const muiHeldNode* parent, uint
 // Whether a child is clipped out of view: outside a parent that clips,
 // and so are its neighbours, so the first child past each edge stays to
 // be scrolled to.
-static bool IsClippedOut(const muiAccessTree* tree, uint32_t parentSlot, uint32_t index)
+MUI_NODISCARD static bool IsClippedOut(const muiAccessTree* tree, uint32_t parentSlot,
+                                       uint32_t index)
 {
     const muiHeldNode* parent = &tree->held[parentSlot - 1];
     if ((parent->node.flags & mui_accessClipsChildren) == 0 || !IsOutside(tree, parent, index))
@@ -77,7 +90,7 @@ static bool IsClippedOut(const muiAccessTree* tree, uint32_t parentSlot, uint32_
 }
 
 // Whether a node is the focus or above it.
-static bool HoldsFocus(const muiAccessTree* tree, uint32_t slot)
+MUI_NODISCARD static bool HoldsFocus(const muiAccessTree* tree, uint32_t slot)
 {
     uint32_t steps = 0;
     for (uint32_t at = muiHeldSlotOf(tree, tree->focus); at != 0 && steps <= tree->count;
@@ -94,7 +107,7 @@ static bool HoldsFocus(const muiAccessTree* tree, uint32_t slot)
 // How filtering treats the child at index of the node at parentSlot.
 static Status StatusOf(const muiAccessTree* tree, uint32_t parentSlot, uint32_t index)
 {
-    uint32_t slot = muiHeldSlotOf(tree, tree->held[parentSlot - 1].children[index]);
+    uint32_t slot = ChildSlot(tree, tree->held[parentSlot - 1].children[index]);
     const muiAccessNode* node = &tree->held[slot - 1].node;
     bool focus = node->id == tree->focus;
     if ((!focus && (node->flags & mui_accessHidden) != 0) ||
@@ -109,7 +122,7 @@ static Status StatusOf(const muiAccessTree* tree, uint32_t parentSlot, uint32_t 
     return flattened ? Status_flattened : Status_shown;
 }
 
-static bool BoxDiffers(const muiAccessNode* old, const muiAccessNode* now)
+MUI_NODISCARD static bool BoxDiffers(const muiAccessNode* old, const muiAccessNode* now)
 {
     const muiRect* a = &old->bounds;
     const muiRect* b = &now->bounds;
@@ -186,7 +199,7 @@ bool muiShownForFocus(const muiAccessTree* tree, uint64_t id)
 
 // Walks from the root down to a node: whether it is shown, and its
 // nearest ancestor shown.
-static bool Trace(const muiAccessTree* tree, uint32_t slot, uint32_t* shownParentOut)
+MUI_NODISCARD static bool Trace(const muiAccessTree* tree, uint32_t slot, uint32_t* shownParentOut)
 {
     uint32_t depth = 0;
     for (uint32_t at = slot; at != 0 && depth < tree->capacity; at = tree->held[at - 1].parent)
@@ -212,7 +225,8 @@ static bool Trace(const muiAccessTree* tree, uint32_t slot, uint32_t* shownParen
     return true;
 }
 
-static MUI_NOINLINE bool AccessTreeIsShownWorker(const muiAccessTree* tree, uint64_t id)
+MUI_NODISCARD static MUI_NOINLINE bool AccessTreeIsShownWorker(const muiAccessTree* tree,
+                                                               uint64_t id)
 {
     uint32_t slot = tree != nullptr ? muiHeldSlotOf(tree, id) : 0;
     uint32_t parent = 0;
@@ -291,7 +305,7 @@ static muiResult AccessTreeGetShownChildren(const muiAccessTree* tree, uint64_t 
         }
         else if (status == Status_flattened && top < tree->capacity)
         {
-            tree->stack[top] = muiHeldSlotOf(tree, held->children[index]);
+            tree->stack[top] = ChildSlot(tree, held->children[index]);
             tree->walk[top] = 0;
             top++;
         }
@@ -611,7 +625,7 @@ static void JoinLabellers(Name* name, const muiAccessTree* tree, const muiAccess
 // Whether a role takes its name from what is inside it: ARIA 1.2's roles
 // supporting name from content (accname 1.2, step 2F). A list item's
 // name is its author's alone.
-static bool IsNamedByContents(muiRole role)
+MUI_NODISCARD static bool IsNamedByContents(muiRole role)
 {
     switch (role)
     {
@@ -649,7 +663,10 @@ static void JoinContents(Name* name, const muiAccessTree* tree, uint32_t slot)
     const muiHeldNode* top = &tree->held[slot - 1];
     for (uint32_t k = top->node.childCount; k > 0; k--)
     {
-        tree->stack[count++] = muiHeldSlotOf(tree, top->children[k - 1]);
+        // A node lists distinct held nodes, at most as many as the tree
+        // holds.
+        MUI_ASSERT(count < tree->capacity);
+        tree->stack[count++] = ChildSlot(tree, top->children[k - 1]);
     }
     while (count != 0)
     {
@@ -672,7 +689,7 @@ static void JoinContents(Name* name, const muiAccessTree* tree, uint32_t slot)
         }
         for (uint32_t k = node->childCount; k > 0 && count < tree->capacity; k--)
         {
-            tree->stack[count++] = muiHeldSlotOf(tree, held->children[k - 1]);
+            tree->stack[count++] = ChildSlot(tree, held->children[k - 1]);
         }
     }
 }

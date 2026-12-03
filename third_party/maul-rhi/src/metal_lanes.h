@@ -27,6 +27,7 @@
 
 #include "driver.h"
 
+#include <IOSurface/IOSurfaceRef.h>
 #import <Metal/Metal.h>
 #include <dispatch/dispatch.h>
 #include <stdatomic.h>
@@ -44,14 +45,28 @@ typedef enum mrhiMetalLane
 #define MRHI_METAL_NATIVE mrhiMetalLaneCount
 #define MRHI_METAL_EVENTS (mrhiMetalLaneCount + 1)
 
+// A shared texture a frame hands over: its timeline's surface, retained,
+// and the value there the frame moves on by one (metal_shared.h).
+typedef struct mrhiMetalHandOver
+{
+    IOSurfaceRef timeline;
+    uint64_t from;
+} mrhiMetalHandOver;
+
 // The command buffers a frame committed, retained, in the order they
-// were committed, the native passes' among them. The frame is done when
-// all have completed; the last completion handler to run signals done.
+// were committed, the native passes' among them, and the shared textures
+// it hands over. The frame is done when all have completed; the last
+// completion handler to run settles it: it hands the textures over,
+// signals done, and marks the frame settled last, after which it touches
+// nothing of the frame's.
 typedef struct mrhiMetalCommits
 {
     id<MTLCommandBuffer>* buffers;
     uint32_t count;
+    mrhiMetalHandOver* handOvers;
+    uint32_t handOverCount;
     _Atomic uint32_t running;
+    _Atomic bool settled;
     dispatch_semaphore_t done;
 } mrhiMetalCommits;
 
@@ -98,14 +113,18 @@ typedef struct mrhiMetalLanes
 // Makes the async compute and transfer queues beside the device's, each
 // labelled as the device is with its lane's name after, and the events:
 // false when Metal makes one not, with those made released.
-bool mrhiMetalOpenLanes(mrhiMetalLanes* lanes, id<MTLDevice> device, id<MTLCommandQueue> queue,
-                        NSString* label);
+MRHI_NODISCARD bool mrhiMetalOpenLanes(mrhiMetalLanes* lanes, id<MTLDevice> device,
+                                       id<MTLCommandQueue> queue, NSString* label);
 
 // Releases the queues and events the lanes made.
 void mrhiMetalCloseLanes(mrhiMetalLanes* lanes);
 
 // Commits a command buffer of a frame, retained, its completion counted.
 void mrhiMetalCommit(mrhiMetalCommits* commits, id<MTLCommandBuffer> commands);
+
+// Counts one of a frame's commits as completed, settling the frame when
+// it was the last.
+void mrhiMetalCompleted(mrhiMetalCommits* commits);
 
 // Begins a frame's recording: places each pass on its lane, marks the
 // passes another lane follows, and opens the graphics lane's first batch,

@@ -19,6 +19,7 @@
 #include "x11_drop.h"
 #include "x11_input.h"
 #include "x11_output.h"
+#include "x11_reply.h"
 #include "x11_resources.h"
 #include "x11_window.h"
 
@@ -121,7 +122,7 @@ static size_t PlatformBytes(const mwinContext* context)
 }
 
 // Interns every atom, the requests sent together before any reply.
-static bool InternAtoms(mwinX11Platform* platform)
+MWIN_NODISCARD static bool InternAtoms(mwinX11Platform* platform)
 {
     const mwinX11Api* api = &platform->api;
     xcb_intern_atom_cookie_t cookies[MWIN_X11_ATOMS];
@@ -148,9 +149,11 @@ static xcb_get_property_reply_t* WindowProperty(const mwinX11Platform* platform,
                                                 xcb_atom_t type, uint32_t longs)
 {
     const mwinX11Api* api = &platform->api;
-    return api->getPropertyReply(
-        platform->connection,
-        api->getProperty(platform->connection, 0, window, property, type, 0, longs), nullptr);
+    return mwinX11CheckProperty(
+        api,
+        api->getPropertyReply(
+            platform->connection,
+            api->getProperty(platform->connection, 0, window, property, type, 0, longs), nullptr));
 }
 
 // The scale desktops set through Xft.dpi, 1 where it is not set.
@@ -162,7 +165,7 @@ static float ReadScale(const mwinX11Platform* platform)
     if (reply != nullptr)
     {
         scale = mwinX11ScaleOfResources(platform->api.getPropertyValue(reply),
-                                        (size_t)platform->api.getPropertyValueLength(reply));
+                                        mwinX11PropertyBytes(reply));
         mwinReleaseSystemMemory(reply);
     }
     return scale;
@@ -174,7 +177,7 @@ static xcb_window_t CheckWindow(const mwinX11Platform* platform, xcb_window_t wi
     xcb_get_property_reply_t* reply = WindowProperty(
         platform, window, platform->atoms[mwin_atomNetSupportingWmCheck], XCB_ATOM_WINDOW, 1);
     xcb_window_t check = 0;
-    if (reply != nullptr && platform->api.getPropertyValueLength(reply) == sizeof(check))
+    if (reply != nullptr && mwinX11PropertyBytes(reply) == sizeof(check))
     {
         memcpy(&check, platform->api.getPropertyValue(reply), sizeof(check));
     }
@@ -185,7 +188,7 @@ static xcb_window_t CheckWindow(const mwinX11Platform* platform, xcb_window_t wi
 // Whether an EWMH window manager runs: the root names its check window,
 // which names itself. A window manager that quit leaves the root's
 // property behind, naming a window gone.
-static bool HasWindowManager(const mwinX11Platform* platform)
+MWIN_NODISCARD static bool HasWindowManager(const mwinX11Platform* platform)
 {
     xcb_window_t check = CheckWindow(platform, platform->screen->root);
     return check != 0 && CheckWindow(platform, check) == check;
@@ -241,12 +244,10 @@ static mwinResult Connect(mwinX11Platform* platform)
     {
         return mwin_errorPlatform;
     }
-    xcb_screen_iterator_t screens = api->setupRootsIterator(api->getSetup(platform->connection));
-    for (int i = 0; i < screenNumber && screens.rem > 0; i++)
-    {
-        api->screenNext(&screens);
-    }
-    platform->screen = screens.data;
+    // libxcb gives the setup const, and libxcb-cursor takes the screen
+    // without; neither writes it.
+    platform->screen =
+        (xcb_screen_t*)mwinX11ScreenOf(api, api->getSetup(platform->connection), screenNumber);
     if (platform->screen == nullptr || !InternAtoms(platform))
     {
         return mwin_errorPlatform;

@@ -28,7 +28,7 @@ The build needs CMake 3.28, Ninja and ccache, with GCC 14 and Clang 20 (`gcc-14`
 Optional, each turning a skipped test into a run one:
 
 - **Browser tests:** Puppeteer and its browser under `/opt/webtest` (or `RAWFRAME_NODE_MODULES` and `PUPPETEER_CACHE_DIR`).
-- **The shader toolchain:** the pinned Slang compiler at `~/.cache/rawframe/slang-2026.19/bin/slangc` (or `RAWFRAME_SLANGC`), DXC under `/opt/dxc/<version>/bin`, and `spirv-cross` and `spirv-val` on the path. With all of them present, a material that needs its own program is cooked through them and a test that finds no toolchain fails rather than skips.
+- **The shader toolchain:** the pinned Slang compiler at `~/.cache/rawframe/slang-2026.19/bin/slangc` (or `RAWFRAME_SLANGC`), DXC under `/opt/dxc/<version>/bin`, and `spirv-cross` and `spirv-val` on the path. DXC and `spirv-cross` must be the releases Maul RHI pins, or its tools refuse to cook: DXC v1.9.2607 (libdxcompiler 1.9.0.1, 0d3ee6b5) and Ubuntu's `spirv-cross` 2021.01.15+1.3.239.0 (`python3 third_party/maul-rhi/tools/mrhi_container.py --tools` prints the pins). The Vulkan SDK's builds on Windows are not those, so a Windows cook of a material that needs its own program is refused for now. With all of them present, a material that needs its own program is cooked through them and a test that finds no toolchain fails rather than skips.
 
 The first configure of each machine builds MsQuic and OpenSSL once into `~/.cache/rawframe` (or `$RAWFRAME_DEPENDENCY_CACHE`), in about twenty seconds; see [dependencies.md](dependencies.md).
 

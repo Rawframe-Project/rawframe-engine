@@ -143,6 +143,7 @@ add_library(maul-rhi ${MAUL_LIBRARY_KIND}
     src/sha256.c
     src/stage_limits.c
     src/shader.c
+    src/shared_texture.c
     src/surface.c
     src/swapchain.c
     src/texture.c
@@ -150,7 +151,7 @@ add_library(maul-rhi ${MAUL_LIBRARY_KIND}
     src/view.c)
 maul_configure_library(maul-rhi)
 if(MAUL_RHI_TEST_DRIVER)
-    target_sources(maul-rhi PRIVATE src/driver_test.c src/pipeline_walk.c)
+    target_sources(maul-rhi PRIVATE src/driver_test.c src/driver_test_platform.c src/pipeline_walk.c)
     target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_TEST_DRIVER)
 endif()
 if(MAUL_RHI_VALIDATION)
@@ -165,10 +166,10 @@ endif()
 if(MAUL_RHI_VULKAN_DRIVER)
     target_sources(maul-rhi PRIVATE src/driver_vulkan.c src/vulkan_adapter.c src/vulkan_api.c
                                    src/vulkan_device.c src/vulkan_facts.c src/vulkan_frame.c src/vulkan_graphics.c
-                                   src/vulkan_heap.c src/vulkan_label.c src/vulkan_lanes.c src/vulkan_memory.c
-                                   src/vulkan_object.c src/vulkan_pass.c src/vulkan_pipeline.c
+                                   src/vulkan_heap.c src/vulkan_label.c src/vulkan_lanes.c src/vulkan_layout.c
+                                   src/vulkan_memory.c src/vulkan_object.c src/vulkan_pass.c src/vulkan_pipeline.c
                                    src/vulkan_query.c src/vulkan_recipe.c src/vulkan_record.c
-                                   src/vulkan_resource.c
+                                   src/vulkan_resource.c src/vulkan_shared.c
                                    src/vulkan_surface.c src/vulkan_swapchain.c)
     target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_VULKAN_DRIVER)
     if(MAUL_RHI_VULKAN_SPLIT_LANES)
@@ -177,13 +178,19 @@ if(MAUL_RHI_VULKAN_DRIVER)
     # The Khronos headers, kept as published (khronos/README.md).
     target_include_directories(maul-rhi SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/khronos)
     target_link_libraries(maul-rhi PRIVATE ${CMAKE_DL_LIBS})
+    # Shared textures' file descriptors, which close on exec: POSIX 2008,
+    # which strict C hides.
+    if(NOT WIN32)
+        set_source_files_properties(src/vulkan_shared.c PROPERTIES COMPILE_DEFINITIONS
+                                                                   _POSIX_C_SOURCE=200809L)
+    endif()
 endif()
 if(MAUL_RHI_METAL_DRIVER)
     enable_language(OBJC)
     target_sources(maul-rhi PRIVATE src/driver_metal.m src/metal_device.m src/metal_names.m
                                    src/metal_copy.m src/metal_encode.m src/metal_frame.m
                                    src/metal_graphics.m src/metal_lanes.m src/metal_pipeline.m
-                                   src/metal_resource.m src/metal_surface.m)
+                                   src/metal_resource.m src/metal_shared.m src/metal_surface.m)
     target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_METAL_DRIVER)
     # The family's C23 for Objective-C, with manual retain and release so
     # that Metal objects sit in plain C structs.
@@ -195,11 +202,12 @@ if(MAUL_RHI_METAL_DRIVER)
     target_compile_options(maul-rhi PRIVATE
         $<$<COMPILE_LANGUAGE:OBJC>:-fno-objc-arc -Wmissing-prototypes>)
     target_link_libraries(maul-rhi PRIVATE "-framework CoreGraphics" "-framework Foundation"
-                                           "-framework Metal" "-framework QuartzCore")
+                                           "-framework IOSurface" "-framework Metal"
+                                           "-framework QuartzCore")
 endif()
 if(MAUL_RHI_D3D12_DRIVER)
     target_sources(maul-rhi PRIVATE src/driver_d3d12.c src/d3d12_api.c src/d3d12_device.c
-                                   src/d3d12_names.c src/d3d12_resource.c src/d3d12_slots.c
+                                   src/d3d12_names.c src/d3d12_resource.c src/d3d12_shared.c src/d3d12_slots.c
                                    src/d3d12_view.c src/d3d12_pipeline.c src/d3d12_root.c
                                    src/d3d12_graphics.c src/d3d12_frame.c src/d3d12_lanes.c
                                    src/d3d12_record.c src/d3d12_barrier.c src/d3d12_copy.c
@@ -232,12 +240,16 @@ if(MAUL_RHI_BUILD_TESTS)
         maul_add_test(vulkan_facts WHITEBOX)
         maul_add_test(vulkan_surface WHITEBOX)
         maul_add_test(vulkan_swapchain WHITEBOX)
+        maul_add_test(vulkan_memory WHITEBOX)
         maul_add_test(vulkan_external WHITEBOX)
         maul_add_test(vulkan_frame WHITEBOX)
+        maul_add_test(vulkan_memory_types WHITEBOX)
         maul_add_test(vulkan_zero)
+        maul_add_test(vulkan_dispatch)
         maul_add_test(vulkan_cache WHITEBOX)
         foreach(test vulkan_label vulkan_limits vulkan_facts vulkan_surface vulkan_swapchain
-                     vulkan_external vulkan_frame vulkan_zero vulkan_cache)
+                     vulkan_memory vulkan_external vulkan_frame vulkan_memory_types vulkan_zero
+                     vulkan_cache vulkan_dispatch)
             if(TARGET test_${test})
                 target_include_directories(test_${test} SYSTEM PRIVATE
                                            ${PROJECT_SOURCE_DIR}/khronos)
@@ -269,6 +281,12 @@ if(MAUL_RHI_BUILD_TESTS)
             target_include_directories(test_${test} SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/directx)
             target_link_libraries(test_${test} PRIVATE d3d12 dxgi)
         endforeach()
+        # Acquired images, from a fake DXGI swapchain.
+        maul_add_test(d3d12_swapchain WHITEBOX)
+        if(TARGET test_d3d12_swapchain)
+            target_include_directories(test_d3d12_swapchain SYSTEM PRIVATE
+                                       ${PROJECT_SOURCE_DIR}/directx)
+        endif()
         # The checks whose queues wait for a fence the suite signals from
         # the CPU, run apart without the debug layer's synchronized queue
         # validation, which may hold such a queue for good.
@@ -280,16 +298,24 @@ if(MAUL_RHI_BUILD_TESTS)
         # finishes is reported by the suite, with what it waited on, before
         # ctest stops it.
         set_tests_properties(d3d12_queues d3d12_queues_held PROPERTIES TIMEOUT 30)
-        # GPU-based validation's false state errors (#7) reproduced without
-        # library code: built with the tests so that it keeps compiling,
-        # run by hand as docs/operations/debugging.md says.
+        # The buffer transitions the D3D12 driver records, closed one chain
+        # at a time on a list under GPU-based validation without library
+        # code, to try an Agility SDK on: built with the tests so that it
+        # keeps compiling, run by hand as docs/operations/debugging.md says.
+        add_executable(d3d12_indirect_check test/d3d12_indirect_check.c test/d3d12_debug.c)
+        target_include_directories(d3d12_indirect_check SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/directx)
+        target_link_libraries(d3d12_indirect_check PRIVATE d3d12 dxgi)
+        maul_apply_flags(d3d12_indirect_check)
+        # GPU-based validation's false state errors of the 1.619 Agility SDK
+        # reproduced without library code: built with the tests so that it
+        # keeps compiling, and run by the nightly canary in ci.yml.
         add_executable(d3d12_uav_check test/d3d12_uav_check.c test/d3d12_debug.c)
         target_include_directories(d3d12_uav_check SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/directx)
         target_link_libraries(d3d12_uav_check PRIVATE d3d12 dxgi)
         maul_apply_flags(d3d12_uav_check)
         # The suites export the Agility SDK they run on from D3D12/ beside
         # them (test/d3d12_debug.c), where this copies the redistributable
-        # DLLs of its NuGet package, the version the directx/ headers are.
+        # DLLs of its NuGet package, the version tools/ci_agility.sh pins.
         set(MAUL_RHI_D3D12_AGILITY "" CACHE PATH
             "The Agility SDK's bin/x64 folder, copied into D3D12/ beside the tests")
         if(MAUL_RHI_D3D12_AGILITY)
@@ -345,6 +371,7 @@ if(MAUL_RHI_BUILD_TESTS)
         maul_add_test(query WHITEBOX)
         maul_add_test(heap WHITEBOX)
         maul_add_test(seal)
+        maul_add_test(shared_texture)
         maul_add_test(busy)
         maul_add_test(alloc_failure)
         maul_add_test(readback WHITEBOX)
@@ -371,6 +398,10 @@ if(MAUL_RHI_BUILD_TESTS)
         if(Python3_Interpreter_FOUND AND NOT CMAKE_CROSSCOMPILING)
             add_test(NAME dxil_order COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/test/test_dxil_order.py)
             set_tests_properties(dxil_order PROPERTIES LABELS dxil_order)
+            # The crossing tools' refusal of tools other than their pins.
+            add_test(NAME shader_tools
+                     COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/test/test_shader_tools.py)
+            set_tests_properties(shader_tools PROPERTIES LABELS shader_tools)
         endif()
     endif()
     # Every driver the build has, through the public API. Where the XCB
@@ -470,7 +501,9 @@ if(MAUL_RHI_BUILD_TESTS)
         add_test(NAME conformance_app COMMAND ${PROJECT_SOURCE_DIR}/tools/run_android_app.sh
                  ${PROJECT_BINARY_DIR}/test_conformance_app.apk ${package})
         # The application always has a window, so its surface is required.
-        set_tests_properties(conformance_app PROPERTIES TIMEOUT 300
+        # The runner waits a minute for the system's broadcasts and four
+        # for the result.
+        set_tests_properties(conformance_app PROPERTIES TIMEOUT 420
                              ENVIRONMENT MAUL_RHI_REQUIRE_SURFACE=1)
     endif()
     maul_add_header_tests()
@@ -518,8 +551,9 @@ if(MAUL_RHI_BUILD_TESTS)
     # The tests that drive a real GPU, window or browser: the changed-files
     # check leaves them out, every other check runs them.
     foreach(test conformance conformance_worker conformance_external conformance_app
-                 vulkan_external vulkan_frame vulkan_zero vulkan_cache metal_native metal_queues
-                 d3d12_native d3d12_queues d3d12_queues_held external_build)
+                 vulkan_external vulkan_frame vulkan_zero vulkan_cache vulkan_dispatch
+                 metal_native metal_queues d3d12_native d3d12_queues d3d12_queues_held
+                 external_build)
         if(TEST ${test})
             set_property(TEST ${test} APPEND PROPERTY LABELS integration)
         endif()

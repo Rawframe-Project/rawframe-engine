@@ -12,6 +12,7 @@
 #include "context.h"
 #include "focus.h"
 #include "fpenv.h"
+#include "invariant.h"
 #include "scroll.h"
 #include "tree.h"
 
@@ -19,7 +20,7 @@
 
 #include <math.h>
 
-static bool IsNull(muiNodeId nodeId)
+MUI_NODISCARD static bool IsNull(muiNodeId nodeId)
 {
     return nodeId.index1 == 0;
 }
@@ -44,7 +45,7 @@ static Box BoxOf(const muiContext* context, uint32_t slot)
 }
 
 // Whether dest lies in the direction from source.
-static bool IsCandidate(const Box* source, const Box* dest, muiDirection direction)
+MUI_NODISCARD static bool IsCandidate(const Box* source, const Box* dest, muiDirection direction)
 {
     switch (direction)
     {
@@ -63,13 +64,13 @@ static bool IsCandidate(const Box* source, const Box* dest, muiDirection directi
     }
 }
 
-static bool IsHorizontal(muiDirection direction)
+MUI_NODISCARD static bool IsHorizontal(muiDirection direction)
 {
     return direction == mui_directionLeft || direction == mui_directionRight;
 }
 
 // Whether two boxes overlap across the direction.
-static bool BeamsOverlap(muiDirection direction, const Box* a, const Box* b)
+MUI_NODISCARD static bool BeamsOverlap(muiDirection direction, const Box* a, const Box* b)
 {
     return IsHorizontal(direction) ? b->bottom > a->top && b->top < a->bottom
                                    : b->right > a->left && b->left < a->right;
@@ -77,7 +78,8 @@ static bool BeamsOverlap(muiDirection direction, const Box* a, const Box* b)
 
 // Whether dest lies wholly past source going up or down: only those
 // directions ask.
-static bool IsToDirectionOf(muiDirection direction, const Box* source, const Box* dest)
+MUI_NODISCARD static bool IsToDirectionOf(muiDirection direction, const Box* source,
+                                          const Box* dest)
 {
     return direction == mui_directionUp ? source->top >= dest->bottom : source->bottom <= dest->top;
 }
@@ -129,7 +131,8 @@ static double WeightedDistance(muiDirection direction, const Box* source, const 
 }
 
 // Whether a, in source's beam, beats b, outside it.
-static bool BeamBeats(muiDirection direction, const Box* source, const Box* a, const Box* b)
+MUI_NODISCARD static bool BeamBeats(muiDirection direction, const Box* source, const Box* a,
+                                    const Box* b)
 {
     if (BeamsOverlap(direction, source, b) || !BeamsOverlap(direction, source, a))
     {
@@ -143,7 +146,8 @@ static bool BeamBeats(muiDirection direction, const Box* source, const Box* a, c
 }
 
 // Whether a beats the best so far, b (a candidate, or none).
-static bool IsBetter(muiDirection direction, const Box* source, const Box* a, const Box* b)
+MUI_NODISCARD static bool IsBetter(muiDirection direction, const Box* source, const Box* a,
+                                   const Box* b)
 {
     if (!IsCandidate(source, a, direction))
     {
@@ -195,6 +199,8 @@ uint32_t muiNavigateFind(const muiContext* context, uint32_t scope, uint32_t foc
                          muiDirection direction)
 {
     const muiTree* tree = &context->tree;
+    // Both callers move from a player's focus, which they checked is set.
+    MUI_ASSERT(focus != 0 && scope != 0);
     uint32_t next = Linked(context, focus, direction);
     if (next == 0)
     {
@@ -307,6 +313,8 @@ static muiResult NodeSetNeighbor(muiContext* context, muiNodeId nodeId, muiDirec
         return mui_errorStale;
     }
     muiFocusStore* store = &context->focus;
+    // A link is added only below the capacity.
+    MUI_ASSERT(store->neighborCount <= store->neighborCapacity);
     muiNeighbor* link = (muiNeighbor*)LinkOf(context, slot, direction);
     if (IsNull(targetId))
     {

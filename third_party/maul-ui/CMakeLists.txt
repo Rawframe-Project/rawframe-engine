@@ -294,6 +294,10 @@ if(MAUL_UI_BUILD_TESTS)
         endif()
     endif()
     if(MAUL_UI_WINDOW)
+        # Which Maul Unicode a Maul Window may be built with (cmake/Window.cmake).
+        add_test(NAME window_unicode
+                 COMMAND ${CMAKE_COMMAND} -P ${PROJECT_SOURCE_DIR}/test/test_window_unicode.cmake)
+        set_tests_properties(window_unicode PROPERTIES LABELS window_unicode)
         # The glue on Maul Window's headless test backend.
         maul_add_test(window_glue)
         target_link_libraries(test_window_glue PRIVATE maul-ui-window)
@@ -380,6 +384,11 @@ if(MAUL_UI_BUILD_TESTS)
             MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
             MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
         target_compile_options(test_uiaccessibility PRIVATE -fno-objc-arc)
+        if(MAUL_UI_COVERAGE)
+            # The runner ends the application once it has read the result,
+            # before its counters would be written at exit.
+            target_compile_definitions(test_uiaccessibility PRIVATE MUI_TEST_COVERAGE_DUMP)
+        endif()
         add_test(NAME uiaccessibility COMMAND ${PROJECT_SOURCE_DIR}/tools/run_ios_app.sh
                  $<TARGET_BUNDLE_DIR:test_uiaccessibility>)
         # The first application launch on a booted simulator has taken from
@@ -499,6 +508,8 @@ if(MAUL_UI_BUILD_TESTS)
             ${PROJECT_BINARY_DIR}/test_fonts/italic.inc s_italic)
         mui_embed_file(${PROJECT_SOURCE_DIR}/test/fonts/MaulCoverage.ttf
             ${PROJECT_BINARY_DIR}/test_fonts/coverage.inc s_coverage)
+        mui_embed_file(${PROJECT_SOURCE_DIR}/test/fonts/MaulJoining.ttf
+            ${PROJECT_BINARY_DIR}/test_fonts/joining.inc s_joining)
         maul_add_test(text_block)
         target_include_directories(test_text_block PRIVATE ${PROJECT_BINARY_DIR}/test_fonts)
         maul_add_test(frame_memory)
@@ -549,6 +560,7 @@ if(MAUL_UI_BUILD_TESTS)
         target_include_directories(test_enum_range_text PRIVATE ${PROJECT_BINARY_DIR}/test_fonts)
         maul_add_test(text_limit)
         maul_add_test(text_history WHITEBOX)
+        maul_add_test(text_buffer WHITEBOX)
         target_include_directories(test_text_limit PRIVATE ${PROJECT_BINARY_DIR}/test_fonts)
         # The mask under small limits; the block's headers reach
         # FreeType's and HarfBuzz's.
@@ -673,6 +685,9 @@ if(MAUL_UI_FUZZ AND MAUL_UI_TEXT)
     mui_embed_file(${PROJECT_SOURCE_DIR}/test/fonts/LiberationSans-Regular.ttf
         ${PROJECT_BINARY_DIR}/test_fonts/liberation_sans.inc s_liberationSans)
     target_include_directories(fuzz_text PRIVATE ${PROJECT_BINARY_DIR}/test_fonts)
+    # It segments words itself, to check those the block keeps.
+    target_include_directories(fuzz_text SYSTEM PRIVATE
+        $<TARGET_PROPERTY:maul-unicode,INTERFACE_INCLUDE_DIRECTORIES>)
     # Updates a host builds by hand, applied to an access tree.
     if(MAUL_UI_ACCESS_TREE)
         add_executable(fuzz_access test/fuzz_access.c)

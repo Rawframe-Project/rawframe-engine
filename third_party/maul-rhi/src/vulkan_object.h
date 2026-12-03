@@ -9,6 +9,7 @@
 #define MAUL_RHI_SRC_VULKAN_OBJECT_H
 
 #include "vulkan_memory.h"
+#include "vulkan_resource.h"
 
 #include "maul-rhi/resources.h"
 
@@ -30,6 +31,9 @@ typedef struct mrhiVulkanTexture
 {
     VkImage image;
     mrhiVulkanAllocation allocation;
+    // A shared texture's timeline (vulkan_shared.h), VK_NULL_HANDLE for
+    // another texture.
+    VkSemaphore timeline;
     // Made elsewhere and adopted: neither it nor its memory is the
     // library's to destroy.
     bool adopted;
@@ -56,6 +60,8 @@ typedef struct mrhiVulkanObjects
     VkDevice device;
     mrhiVulkanMemory* memory;
     VkFormat depthStencil;
+    // The families buffers and images are shared by.
+    const mrhiVulkanSharing* sharing;
     float maxAnisotropy;
     mrhiVulkanBuffer* buffers;
     mrhiVulkanSlots bufferSlots;
@@ -90,7 +96,8 @@ mrhiResult mrhiVulkanCreateSampler(mrhiVulkanObjects* objects, const mrhiSampler
 mrhiResult mrhiVulkanCreateQuerySet(mrhiVulkanObjects* objects, const mrhiQuerySetDef* def,
                                     uint64_t* handleOut);
 
-// Destroys an object at once, with its memory.
+// Destroys an object at once, with its memory and a shared texture's
+// timeline.
 void mrhiVulkanDestroyBuffer(mrhiVulkanObjects* objects, uint64_t handle);
 void mrhiVulkanDestroyTexture(mrhiVulkanObjects* objects, uint64_t handle);
 void mrhiVulkanDestroyView(mrhiVulkanObjects* objects, uint64_t handle);

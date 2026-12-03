@@ -11,6 +11,8 @@
 
 // Pressure comes from 0 to 65535.
 #define PRESSURE_RANGE 65535.0f
+// The most a pen tilts from upright, in degrees.
+#define MOST_TILT 90.0
 
 static mwinWaylandTool* ToolOf(void* data)
 {
@@ -139,7 +141,9 @@ static void OnPressure(void* data, struct zwp_tablet_tool_v2* object, uint32_t p
 {
     (void)object;
     mwinWaylandTool* tool = ToolOf(data);
-    tool->pressure = (float)pressure / PRESSURE_RANGE;
+    // The protocol's range ends at 65535; a compositor past it is held
+    // to full pressure.
+    tool->pressure = pressure < (uint32_t)PRESSURE_RANGE ? (float)pressure / PRESSURE_RANGE : 1.0f;
     tool->moved = true;
 }
 
@@ -150,14 +154,22 @@ static void OnDistance(void* data, struct zwp_tablet_tool_v2* object, uint32_t d
     (void)distance;
 }
 
+// A tilt in degrees, held within a quarter turn of upright, which the
+// protocol's range ends at and a compositor might pass.
+static float TiltOf(wl_fixed_t degrees)
+{
+    double tilt = wl_fixed_to_double(degrees);
+    return (float)(tilt > MOST_TILT ? MOST_TILT : tilt < -MOST_TILT ? -MOST_TILT : tilt);
+}
+
 static void OnTilt(void* data, struct zwp_tablet_tool_v2* object, wl_fixed_t x, wl_fixed_t y)
 {
     (void)object;
     mwinWaylandTool* tool = ToolOf(data);
     if (tool->tilts && !tool->puck)
     {
-        tool->pen.tiltX = (float)wl_fixed_to_double(x);
-        tool->pen.tiltY = (float)wl_fixed_to_double(y);
+        tool->pen.tiltX = TiltOf(x);
+        tool->pen.tiltY = TiltOf(y);
         tool->moved = true;
     }
 }

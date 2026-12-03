@@ -184,8 +184,10 @@ static uint32_t BitsOf(mrhiConstantType type, double value)
 
 // Fills a pipeline's constant words from the shader's defaults and the
 // values given: false when a fixed constant is given other bits.
-static bool Specialize(const mrhiD3d12Shader* shader, const mrhiReflection* reflection,
-                       const mrhiConstantValue* values, uint32_t count, uint32_t* words)
+MRHI_NODISCARD static bool Specialize(const mrhiD3d12Shader* shader,
+                                      const mrhiReflection* reflection,
+                                      const mrhiConstantValue* values, uint32_t count,
+                                      uint32_t* words)
 {
     if (shader->layout.constantWords > 0)
     {
@@ -318,6 +320,11 @@ mrhiResult mrhiD3d12CreateCompute(mrhiD3d12Pipelines* pipelines,
     }
     mrhiD3d12Pipeline* made = &pipelines->pipelines[handle - 1];
     made->rootBytes = pipeline->reflection->rootBlockBytes;
+    const mrhiShaderEntry* entry = &pipeline->reflection->entries[pipeline->entry];
+    made->flatIndices = ((entry->builtins & mrhi_builtinWorkgroupIndex) != 0 ? 1u : 0u) |
+                        ((entry->builtins & mrhi_builtinGlobalInvocationIndex) != 0 ? 2u : 0u);
+    // The core held each size within the device's, so the product is small.
+    made->invocations = entry->workgroup[0] * entry->workgroup[1] * entry->workgroup[2];
     mrhiResult status = mrhi_errorUnsupported;
     if (Specialize(shader, pipeline->reflection, pipeline->constants, pipeline->constantCount,
                    made->constants))

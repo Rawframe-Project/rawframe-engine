@@ -17,7 +17,7 @@ static NSString* StringOf(const char* text, size_t length)
                                    encoding:NSUTF8StringEncoding] autorelease];
 }
 
-mwinResult mwinPlatformMessageBox(const mwinMessageBoxDef* def, bool* acceptedOut)
+mwinResult mwinPlatformMessageBox(const mwinMessageBoxDef* def, mwinBoxButton* buttonOut)
 {
     static const NSAlertStyle styles[] = {NSAlertStyleInformational, NSAlertStyleWarning,
                                           NSAlertStyleCritical};
@@ -37,9 +37,9 @@ mwinResult mwinPlatformMessageBox(const mwinMessageBoxDef* def, bool* acceptedOu
         NSString* message = StringOf(def->message, def->messageLength);
         alert.messageText = title.length > 0 ? title : message;
         alert.informativeText = title.length > 0 ? message : @"";
-        for (int i = 0; i < 2 && buttons[def->buttons][i] != nil; i++)
+        for (int i = 0; i < 2 && buttons[def->choice][i] != nil; i++)
         {
-            [alert addButtonWithTitle:buttons[def->buttons][i]];
+            [alert addButtonWithTitle:buttons[def->choice][i]];
         }
         // Escape answers the second button.
         if (alert.buttons.count > 1)
@@ -50,7 +50,12 @@ mwinResult mwinPlatformMessageBox(const mwinMessageBoxDef* def, bool* acceptedOu
         {
             [NSApp activate];
         }
-        *acceptedOut = [alert runModal] == NSAlertFirstButtonReturn;
+        // An alert ended without a button (its modal session stopped)
+        // reads as closed.
+        NSModalResponse response = [alert runModal];
+        *buttonOut = response == NSAlertFirstButtonReturn    ? mwin_boxFirst
+                     : response == NSAlertSecondButtonReturn ? mwin_boxSecond
+                                                             : mwin_boxClosed;
     }
     return mwin_success;
 }

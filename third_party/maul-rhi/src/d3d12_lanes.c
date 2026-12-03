@@ -12,6 +12,7 @@
 
 #include "d3d12_barrier.h"
 #include "d3d12_copy.h"
+#include "d3d12_shared.h"
 #include "invariant.h"
 
 // The states a compute list takes, and a copy list.
@@ -99,7 +100,7 @@ static mrhiD3d12Lane ClearLane(const mrhiD3d12Recorder* recorder, const mrhiDriv
     return lane;
 }
 
-static bool ComputeTakes(D3D12_RESOURCE_STATES state)
+MRHI_NODISCARD static bool ComputeTakes(D3D12_RESOURCE_STATES state)
 {
     return (state & ~COMPUTE_STATES) == 0;
 }
@@ -290,7 +291,7 @@ static void BeginPart(mrhiD3d12Lanes* lanes, mrhiD3d12Lane lane)
 // Ends a lane's part, if one is recording, and adds it, then a list of
 // the program's (none when NULL), to the lane's batch: whether D3D12
 // closed it.
-static bool EndPart(mrhiD3d12Lanes* lanes, mrhiD3d12Lane lane, void* native)
+MRHI_NODISCARD static bool EndPart(mrhiD3d12Lanes* lanes, mrhiD3d12Lane lane, void* native)
 {
     ID3D12GraphicsCommandList* list = lanes->lists[lane];
     if (list == nullptr)
@@ -337,7 +338,7 @@ static void Open(mrhiD3d12Lanes* lanes, mrhiD3d12Lane lane, const uint64_t* wait
 // and with work beyond the direct lane it signals the lane's next value.
 // After a failure its list is only closed, and nothing runs: false when
 // D3D12 fails to close it.
-static bool Close(mrhiD3d12Lanes* lanes, mrhiD3d12Lane lane)
+MRHI_NODISCARD static bool Close(mrhiD3d12Lanes* lanes, mrhiD3d12Lane lane)
 {
     if (lanes->open[lane] == 0)
     {
@@ -481,8 +482,8 @@ void mrhiD3d12NextPart(mrhiD3d12Lanes* lanes, void* native)
 
 // Whether a batch waits on a lane for a batch that runs before it, for
 // at least the value that one signals.
-static bool WaitsFor(const mrhiD3d12LaneSlot* slot, uint32_t held, uint32_t earlier,
-                     mrhiD3d12Lane lane)
+MRHI_NODISCARD static bool WaitsFor(const mrhiD3d12LaneSlot* slot, uint32_t held, uint32_t earlier,
+                                    mrhiD3d12Lane lane)
 {
     if (earlier == 0 || earlier >= held)
     {
@@ -500,9 +501,9 @@ static bool WaitsFor(const mrhiD3d12LaneSlot* slot, uint32_t held, uint32_t earl
 // The compute and copy lanes' first batches wait for the frame before,
 // and with work beyond the direct lane the frame's last batch is on it
 // and waits for every lane's last. Only an assertion calls it.
-[[maybe_unused]] static bool HoldsFollows(const mrhiD3d12Lanes* lanes,
-                                          const mrhiD3d12LaneSlot* slot,
-                                          const mrhiDriverFrame* frame)
+MRHI_NODISCARD [[maybe_unused]] static bool HoldsFollows(const mrhiD3d12Lanes* lanes,
+                                                         const mrhiD3d12LaneSlot* slot,
+                                                         const mrhiDriverFrame* frame)
 {
     uint32_t lastOf[MRHI_PASS_CLASSES] = {0};
     for (uint32_t p = 0; p < frame->passCount; ++p)
@@ -550,7 +551,7 @@ static bool WaitsFor(const mrhiD3d12LaneSlot* slot, uint32_t held, uint32_t earl
 }
 
 mrhiResult mrhiD3d12RunLanes(const mrhiD3d12Lanes* lanes, const mrhiD3d12LaneSlot* slot,
-                             ID3D12Fence* frameFence, [[maybe_unused]] const mrhiDriverFrame* frame)
+                             ID3D12Fence* frameFence, const mrhiDriverFrame* frame)
 {
     MRHI_ASSERT(HoldsFollows(lanes, slot, frame));
     // Stops at the first wait or signal that fails, on any lane: a batch
@@ -583,5 +584,10 @@ mrhiResult mrhiD3d12RunLanes(const mrhiD3d12Lanes* lanes, const mrhiD3d12LaneSlo
             return mrhi_errorDeviceLost;
         }
     }
-    return mrhi_success;
+    // The frame's last batch is on the direct queue, after every lane's
+    // work: the frame hands its shared textures over there.
+    return mrhiD3d12SignalShared(lanes->recorder->objects, lanes->queues[mrhiD3d12LaneDirect],
+                                 frame)
+               ? mrhi_success
+               : mrhi_errorDeviceLost;
 }

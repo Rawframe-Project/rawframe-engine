@@ -273,8 +273,8 @@ static void MarkStale(muiStale* stale, uint32_t start, uint32_t end, uint32_t le
 // alone: from past the last mandatory break before it up to the first
 // paragraph's end past it, whose separator the edit leaves as it was;
 // the rest moves by the change.
-static bool ReplaceRange(muiTextService* service, muiTextBlock* block, uint32_t start, uint32_t end,
-                         const char* text, uint32_t length)
+MUI_NODISCARD static bool ReplaceRange(muiTextService* service, muiTextBlock* block, uint32_t start,
+                                       uint32_t end, const char* text, uint32_t length)
 {
     const muiAllocator* allocator = &service->allocator;
     muiTextAnalysis analysis;
@@ -299,6 +299,9 @@ static bool ReplaceRange(muiTextService* service, muiTextBlock* block, uint32_t 
     {
         block->shaped = true;
         MarkStale(&block->stale, start, end, length, from, to);
+        // The bytes themselves, so that shaping again can keep what lies
+        // well clear of them within a paragraph (src/text_shape.c).
+        MarkStale(&block->changed, start, end, length, start, start + length);
         // Lines kept from the shaping follow it; those of an older one are
         // broken whole.
         for (int i = 0; i < MUI_LINE_CACHES; i++)
@@ -311,7 +314,8 @@ static bool ReplaceRange(muiTextService* service, muiTextBlock* block, uint32_t 
 
 // Whether replacing start up to end with length bytes keeps the text
 // within its limit.
-static bool Fits(const muiTextBlock* block, uint32_t start, uint32_t end, size_t length)
+MUI_NODISCARD static bool Fits(const muiTextBlock* block, uint32_t start, uint32_t end,
+                               size_t length)
 {
     return block->length - (end - start) <= MUI_MAX_TEXT_BYTES - length;
 }
@@ -434,10 +438,10 @@ muiResult muiComposeOver(muiTextService* service, muiTextBlock* block, uint32_t 
                          uint32_t segmentCount)
 {
     // The segments shown stay while memory for the new ones is found.
-    size_t kept = block->segmentCount * sizeof(muiCompositionSegment);
-    size_t needed = segmentCount * sizeof(muiCompositionSegment);
-    if (!muiReserveKeeping(&service->allocator, &block->segments, needed > kept ? needed : kept,
-                           kept) ||
+    uint32_t kept = block->segmentCount;
+    if (!muiReserveItems(&service->allocator, &block->segments,
+                         segmentCount > kept ? segmentCount : kept, kept,
+                         sizeof(muiCompositionSegment)) ||
         !ReplaceRange(service, block, start, end, text, length))
     {
         return mui_errorCapacity;
@@ -555,7 +559,7 @@ static muiResult TextBlockSetSpans(muiTextService* service, muiTextBlockId block
     {
         return muiCountText(service, spansStatus);
     }
-    if (!muiReserve(&service->allocator, &block->spans, count * sizeof(muiTextSpan)))
+    if (!muiReserveItems(&service->allocator, &block->spans, count, 0, sizeof(muiTextSpan)))
     {
         return mui_errorCapacity;
     }

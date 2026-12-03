@@ -13,7 +13,7 @@
 #include <stdbool.h>
 
 // Whether an allocator is usable: both functions set, or neither.
-bool mrhiIsAllocatorValid(const mrhiAllocator* allocator);
+MRHI_NODISCARD bool mrhiIsAllocatorValid(const mrhiAllocator* allocator);
 
 // A program's allocator behind a flag: while the program's functions
 // run, the object it serves is busy, and its functions that change it
@@ -45,5 +45,16 @@ typedef struct mrhiLayout
 // Adds count items of itemSize bytes aligned to alignment, a power of
 // two, and returns the part's offset (0 after an overflow).
 size_t mrhiLayoutAdd(mrhiLayout* layout, size_t count, size_t itemSize, size_t alignment);
+
+// A count a layout is sized by, the product or the sum of two counts: or
+// 0, with the layout marked as overflowing, where it passes size_t (32
+// bits on wasm32, armeabi-v7a or 32-bit Windows).
+size_t mrhiLayoutTimes(mrhiLayout* layout, uint64_t a, uint64_t b);
+size_t mrhiLayoutPlus(mrhiLayout* layout, uint64_t a, uint64_t b);
+
+// The same, for a count kept in 32 bits: or 0, with the layout marked as
+// overflowing, past them.
+uint32_t mrhiLayoutTimes32(mrhiLayout* layout, uint64_t a, uint64_t b);
+uint32_t mrhiLayoutPlus32(mrhiLayout* layout, uint64_t a, uint64_t b);
 
 #endif // MAUL_RHI_SRC_ALLOCATOR_H

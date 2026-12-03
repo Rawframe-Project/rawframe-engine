@@ -20,15 +20,18 @@
 //   are scaled from their range to -1..1, triggers to 0..1.
 // - A raw gamepad's buttons are the keys of mwinAndroidPadKeys it has,
 //   numbered in that order, and its axes its joystick axes in increasing
-//   order, with Android's values.
+//   order, with Android's values. Android keeps a pointer's axes in a set
+//   of 64 bits, so no axis id is 64 or more and a gamepad has at most 64
+//   axes: all of them are kept.
 
 #ifndef MAUL_WINDOW_SRC_ANDROID_PAD_MAP_H
 #define MAUL_WINDOW_SRC_ANDROID_PAD_MAP_H
 
 #include "core.h"
 
-// The joystick axes of a gamepad kept, and the keys of gamepads.
-#define MWIN_ANDROID_PAD_AXES 16
+// The joystick axes of a gamepad kept, all Android's axis ids can name,
+// and the keys of gamepads.
+#define MWIN_ANDROID_PAD_AXES 64
 #define MWIN_ANDROID_PAD_KEYS 37
 
 // The keys of gamepads (Android key codes), the first the south face
@@ -62,7 +65,7 @@ typedef struct mwinAndroidPadLayout
 void mwinAndroidPadLayoutOf(mwinAndroidPadLayout* layout, mwinGamepadInfo* info);
 
 // Whether a key is a gamepad's (one of mwinAndroidPadKeys).
-bool mwinAndroidIsPadKey(int32_t keyCode);
+MWIN_NODISCARD bool mwinAndroidIsPadKey(int32_t keyCode);
 
 // A key of the gamepad in a core slot pressed or let go.
 void mwinAndroidPadKey(mwinContext* context, uint32_t slot, const mwinAndroidPadLayout* layout,

@@ -38,24 +38,41 @@ typedef struct mwinHidValue
     int32_t maximum;
 } mwinHidValue;
 
+// How many buttons, axes and hats a device's capabilities can number:
+// the rooms its controls need.
+typedef struct mwinHidRooms
+{
+    uint32_t buttons;
+    uint32_t axes;
+    uint32_t hats;
+} mwinHidRooms;
+
 typedef struct mwinHidControls
 {
     // The Button page's usages in the numbering's order, and the axes and
-    // hats in theirs.
-    uint16_t buttons[MWIN_PAD_NUMBERED_BUTTONS];
-    mwinHidValue axes[MWIN_PAD_NUMBERED_AXES];
-    mwinHidValue hats[MWIN_PAD_NUMBERED_HATS];
+    // hats in theirs, in rooms the caller gives of the sizes in rooms, as
+    // are the controls' own.
+    uint16_t* buttons;
+    mwinHidValue* axes;
+    mwinHidValue* hats;
+    mwinHidRooms rooms;
     mwinPadControls controls;
 } mwinHidControls;
 
-// Numbers the buttons: the Button page's usages in order, each once, up to
-// MWIN_PAD_NUMBERED_BUTTONS.
+// The rooms the Button page's capabilities and the Generic Desktop page's
+// need, as mwinHidAddButtons and mwinHidAddValues number them.
+mwinHidRooms mwinHidMeasure(const mwinHidCap* buttons, size_t buttonCount, const mwinHidCap* values,
+                            size_t valueCount);
+
+// Numbers the buttons: the Button page's usages in order, each once, as
+// many as the room holds.
 void mwinHidAddButtons(mwinHidControls* hid, const mwinHidCap* caps, size_t count);
 
 // Numbers the axes and hats of the Generic Desktop page: the six axes
-// from X in usage order, then up to two sliders, dials or wheels; the
-// hats apart. A range whose maximum reads below its minimum is the
-// unsigned range of its bits.
+// from X in usage order, then two sliders, dials or wheels, as
+// DirectInput numbers them, then any more of those in order; the hats
+// apart. A range whose maximum reads below its minimum is the unsigned
+// range of its bits.
 void mwinHidAddValues(mwinHidControls* hid, const mwinHidCap* caps, size_t count);
 
 // A report's buttons: the usages down, of any number and order.

@@ -42,6 +42,8 @@ static double ErrorBound(const mtwnCubic* cubic)
 static void DecidedBounds(const mtwnCubic* cubic, double target, double guess, int64_t* belowOut,
                           int64_t* aboveOut)
 {
+    // Guess starts from a progress and keeps to [0, 1].
+    MTWN_ASSERT(guess >= 0.0 && guess <= 1.0);
     double error = ErrorBound(cubic);
     double slope = fabs(mtwnCubicSlope(cubic, guess));
     double width = slope > 0.0 ? 3.0 * error / slope * (double)s_gridEnd : (double)s_gridEnd;
@@ -73,15 +75,12 @@ static void DecidedBounds(const mtwnCubic* cubic, double target, double guess, i
 
 // The interval of the full bisection's first midpoint strictly between
 // below and above: the grid point there with the most trailing zeros, the
-// middle of the interval of its lowest bit. Neighbors are their own.
+// middle of the interval of its lowest bit. One lies there: below and
+// above are the grid's ends, or DecidedBounds' bounds, each at least 2
+// from its start (a guess from 0 to 1) or at the grid's end on that side.
 static void FirstOpen(int64_t below, int64_t above, int64_t* lowOut, int64_t* highOut)
 {
-    if (above - below <= 1)
-    {
-        *lowOut = below;
-        *highOut = above;
-        return;
-    }
+    MTWN_ASSERT(above - below >= 2);
     uint64_t first = (uint64_t)below + 1;
     uint64_t last = (uint64_t)above - 1;
     uint64_t differ = first ^ last;
@@ -179,7 +178,7 @@ static double BitsValue(uint64_t bits)
 // Whether y = v is reached at or before the grid's K: v at most 0, or the
 // bisection for y below v ending before K. That bisection's K never
 // decreases in v, so the v reached form a run from 0 up.
-static bool Reached(const mtwnCubic* ys, double v, int64_t k, bool skip)
+MTWN_NODISCARD static bool Reached(const mtwnCubic* ys, double v, int64_t k, bool skip)
 {
     if (v <= 0.0)
     {

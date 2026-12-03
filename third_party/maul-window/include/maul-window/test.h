@@ -80,8 +80,9 @@ extern "C"
     /// @param event    The report; its window must be live, but for the
     ///                 lifecycle.
     /// @return `mwin_success`; `mwin_errorStale` for a window that no
-    ///         longer exists; `mwin_errorCapacity` when 1,024 reports or
-    ///         64 KiB of their text already wait; `mwin_errorUnsupported`
+    ///         longer exists; `mwin_errorCapacity` when 1,024 reports
+    ///         wait, or their text would pass 64 KiB, or the
+    ///         textBytesPerWindow limit where that is more; `mwin_errorUnsupported`
     ///         for a context of another backend; `mwin_errorLimit` for a
     ///         composition of more than MWIN_MAX_PREEDIT_SEGMENTS
     ///         segments; `mwin_errorInvalid` for a NULL argument, a record
@@ -259,7 +260,7 @@ extern "C"
     /// @param button   An mwinGamepadButton, or a raw button's number.
     /// @param down     true to press it.
     /// @return As mwinRemoveTestGamepad; `mwin_errorInvalid` for a button
-    ///         below 0 or past 255.
+    ///         below 0. One past the gamepad's own posts nothing.
     /// @par Thread safety
     /// Main thread only.
     MWIN_NODISCARD MWIN_API mwinResult mwinGamepad_SetTestButton(mwinContext* context,
@@ -275,7 +276,7 @@ extern "C"
     /// @param axis     An mwinGamepadAxis, or a raw axis's number.
     /// @param value    Where it is.
     /// @return As mwinRemoveTestGamepad; `mwin_errorInvalid` for an axis
-    ///         below 0 or past 255.
+    ///         below 0. One past the gamepad's own posts nothing.
     /// @par Thread safety
     /// Main thread only.
     MWIN_NODISCARD MWIN_API mwinResult mwinGamepad_SetTestAxis(mwinContext* context,
@@ -300,7 +301,7 @@ extern "C"
                                                                  mwinGamepadId gamepad,
                                                                  float* lowOut, float* highOut,
                                                                  uint32_t* durationMsOut,
-                                                                 uint32_t* countOut);
+                                                                 size_t* countOut);
 
     /// Reads the last trigger rumble a gamepad of the test platform was
     /// given.
@@ -319,20 +320,21 @@ extern "C"
     /// Main thread only.
     MWIN_NODISCARD MWIN_API mwinResult mwinGamepad_GetTestTriggerRumble(
         const mwinContext* context, mwinGamepadId gamepad, float* leftOut, float* rightOut,
-        uint32_t* durationMsOut, uint32_t* countOut);
+        uint32_t* durationMsOut, size_t* countOut);
 
     /// Reads whether the test platform was told to turn a gamepad's motion
     /// sensors on.
     ///
-    /// @param context  A context of the test backend.
-    /// @param gamepad  The gamepad.
-    /// @param onOut    Receives true while they are on. False on failure.
+    /// @param context     A context of the test backend.
+    /// @param gamepad     The gamepad.
+    /// @param enabledOut  Receives true while they are on. False on
+    ///                    failure.
     /// @return As mwinGamepad_SetTestInfo.
     /// @par Thread safety
     /// Main thread only.
     MWIN_NODISCARD MWIN_API mwinResult mwinGamepad_IsTestMotionEnabled(const mwinContext* context,
                                                                        mwinGamepadId gamepad,
-                                                                       bool* onOut);
+                                                                       bool* enabledOut);
 
     /// Gives a gamepad's motion sensors a sample, at once, as the platform
     /// would; kept only while they are on.

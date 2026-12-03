@@ -37,6 +37,8 @@ typedef struct PlatformParts
     mwinLayout layout;
     size_t windows;
     size_t text;
+    size_t padButtons;
+    size_t padAxes;
 } PlatformParts;
 
 static PlatformParts PartsOf(const mwinLimits* limits)
@@ -47,6 +49,11 @@ static PlatformParts PartsOf(const mwinLimits* limits)
     parts.windows =
         mwinLayoutAdd(layout, limits->windows, sizeof(mwinWebWindow), alignof(mwinWebWindow));
     parts.text = mwinLayoutAdd(layout, (size_t)limits->textBytesPerWindow + 1, 1, 1);
+#ifdef MAUL_WINDOW_GAMEPAD
+    mwinWebPadRooms rooms = mwinWebPadRoomsOf(limits);
+    parts.padButtons = mwinLayoutAdd(layout, rooms.buttons, sizeof(bool), alignof(bool));
+    parts.padAxes = mwinLayoutAdd(layout, rooms.axes, sizeof(float), alignof(float));
+#endif
     return parts;
 }
 
@@ -166,7 +173,7 @@ static void StopLoop(mwinContext* context)
 // A frame the page's loop may not run for a while, or may never run
 // again, where the program can save what must survive. False when the
 // frame stopped the program, which is over and its context freed.
-static bool RunCriticalFrame(mwinContext* context)
+MWIN_NODISCARD static bool RunCriticalFrame(mwinContext* context)
 {
     mwinRunCriticalFrame(context);
     if (!context->stopping || !context->running)
@@ -232,7 +239,8 @@ static mwinResult Start(mwinContext* context)
     mwinWebAttach(context, Lifecycle);
     mwinWebAttachInput(context);
 #ifdef MAUL_WINDOW_GAMEPAD
-    mwinWebPadsStart(&platform->pads, context);
+    mwinWebPadsStart(&platform->pads, context, (bool*)(block + parts.padButtons),
+                     (float*)(block + parts.padAxes));
 #endif
     ReadScreen(platform);
     ReadFacts(platform);
@@ -361,7 +369,7 @@ static void Pump(mwinContext* context)
 
 // A frame of the browser's: the program's frame, or its end. False once
 // the program has ended and its context is freed.
-static bool Step(mwinContext* context)
+MWIN_NODISCARD static bool Step(mwinContext* context)
 {
     if (mwinStepProgram(context, Pump))
     {

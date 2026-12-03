@@ -116,9 +116,11 @@ extern "C"
         mrhi_vertexUnorm8x4Bgra = 41,
     };
 
-    // A value for a specialization constant, converted to the constant's type:
-    // a boolean 0 or 1, an integer within its type's range, or a finite float
-    // within 32-bit range.
+    // A value for a specialization constant, converted to the constant's type
+    // as WebGPU converts it: a boolean is true when not 0, an integer is
+    // truncated toward zero and must then be within its type's range, and a
+    // float is rounded to the nearest 32-bit float, which must be finite. NaN
+    // and infinities are refused.
     typedef struct mrhiConstantValue
     {
         // The constant's id in the container.
@@ -495,14 +497,15 @@ extern "C"
     /// `mrhi_errorUnsupported` for vertex buffers, attributes, strides, inter-
     /// stage variables or color bytes past the adapter's limits, target formats
     /// the device cannot render, blend or multisample as asked, unclipped depth
-    /// without its feature, views past one without multiview or past the
-    /// adapter's limit, a critical extension the library does not know;
-    /// `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity`
-    /// for vertex buffers, attributes, strides, inter-stage variables, color
-    /// bytes or views past the device's limits within the adapter's, or when
-    /// the device's pipeline limit is reached or its queue has no room for the
-    /// answer; `mrhi_errorPlatform` when the driver refuses at once;
-    /// `mrhi_errorBusy` for a call from inside the device's allocator.
+    /// or dual-source blending without its feature, views past one without
+    /// multiview or past the adapter's limit, a critical extension the library
+    /// does not know; `mrhi_errorState` for a device that is not ready;
+    /// `mrhi_errorCapacity` for vertex buffers, attributes, strides, inter-
+    /// stage variables, color bytes or views past the device's limits within
+    /// the adapter's, or when the device's pipeline limit is reached or its
+    /// queue has no room for the answer; `mrhi_errorPlatform` when the driver
+    /// refuses at once; `mrhi_errorBusy` for a call from inside the device's
+    /// allocator.
     /// @par Thread safety
     /// Safe from any thread; the device is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult

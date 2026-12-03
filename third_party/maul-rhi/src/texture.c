@@ -46,7 +46,7 @@ static uint32_t FullChain(const mrhiTextureDef* def)
 
 // Whether the size and layers fit the kind and the format's block, and
 // the mips a full chain.
-static bool IsShapeValid(const mrhiTextureDef* def)
+MRHI_NODISCARD static bool IsShapeValid(const mrhiTextureDef* def)
 {
     mrhiFormatBlock block = mrhiGetFormatBlock(def->format);
     bool compressed = block.width > 1 || block.height > 1;
@@ -66,10 +66,13 @@ static bool IsShapeValid(const mrhiTextureDef* def)
         layers = square && def->depthOrLayers == 6;
         break;
     case mrhi_textureCubeArray:
-        layers = square && def->depthOrLayers % 6 == 0;
+        // Any count of six or more, as WebGPU puts the sixes on the view.
+        layers = square && def->depthOrLayers >= 6;
         break;
     case mrhi_texture3d:
-        layers = !compressed;
+        // WebGPU makes no 3D texture of a depth or stencil format.
+        layers =
+            !compressed && !mrhiFormatHasDepth(def->format) && !mrhiFormatHasStencil(def->format);
         break;
     default:
         return false;
@@ -98,34 +101,45 @@ static size_t PastLimit(const mrhiTextureDef* def, const mrhiLimits* limits)
 
 // Whether the sample count is 1, 2 or 4, several only on a 2D texture of
 // one mip.
-static bool AreSamplesValid(const mrhiTextureDef* def)
+MRHI_NODISCARD static bool AreSamplesValid(const mrhiTextureDef* def)
 {
     bool samples = def->sampleCount == 1 || def->sampleCount == 2 || def->sampleCount == 4;
     return samples &&
            (def->sampleCount == 1 || (def->kind == mrhi_texture2d && def->mipLevels == 1));
 }
 
+bool mrhiIsTransientShape(const mrhiTextureDef* def)
+{
+    bool views = false;
+    for (uint32_t i = 0; i < MRHI_VIEW_FORMATS; ++i)
+    {
+        views = views || def->viewFormats[i] != mrhi_formatNone;
+    }
+    return def->kind != mrhi_texture3d && def->depthOrLayers == 1 && def->mipLevels == 1 && !views;
+}
+
 // Whether the usages are well formed: known bits, a transient texture
-// only a render target, several samples only on a render target without
-// storage.
-static bool IsUsageValid(const mrhiTextureDef* def)
+// only a render target of a transient shape, several samples only on a
+// render target without storage.
+MRHI_NODISCARD static bool IsUsageValid(const mrhiTextureDef* def)
 {
     mrhiTextureUsage usage = def->usage;
     mrhiTextureUsage transient = mrhi_textureTransient | mrhi_textureRenderTarget;
-    bool bits = usage != 0 && (usage & ~mrhiTextureUsageKnown) == 0 &&
-                ((usage & mrhi_textureTransient) == 0 || usage == transient);
+    bool bits =
+        usage != 0 && (usage & ~mrhiTextureUsageKnown) == 0 &&
+        ((usage & mrhi_textureTransient) == 0 || (usage == transient && mrhiIsTransientShape(def)));
     return bits && (def->sampleCount == 1 || ((usage & mrhi_textureRenderTarget) != 0 &&
                                               (usage & mrhi_textureStorage) == 0));
 }
 
-// Whether every view format is unused or the format's twin.
-static bool AreViewFormatsValid(const mrhiTextureDef* def)
+// Whether every view format is unused, the format itself or its twin.
+MRHI_NODISCARD static bool AreViewFormatsValid(const mrhiTextureDef* def)
 {
     mrhiFormat twin = mrhiFormatSrgbPair(def->format);
     for (uint32_t i = 0; i < MRHI_VIEW_FORMATS; ++i)
     {
         mrhiFormat format = def->viewFormats[i];
-        if (format != mrhi_formatNone && format != twin)
+        if (format != mrhi_formatNone && format != def->format && format != twin)
         {
             return false;
         }
@@ -144,7 +158,7 @@ bool mrhiFormatTakes(const mrhiDevice* device, mrhiFormat format, mrhiTextureUsa
 }
 
 // Whether the format can take the usages and sample count on the device.
-static bool IsGranted(const mrhiDevice* device, const mrhiTextureDef* def)
+MRHI_NODISCARD static bool IsGranted(const mrhiDevice* device, const mrhiTextureDef* def)
 {
     const mrhiFormatCaps* caps = &device->formatCaps[mrhiFormatIndex(def->format)];
     return mrhiFormatTakes(device, def->format, def->usage) &&
@@ -226,13 +240,23 @@ static mrhiResult CheckTexture(mrhiDevice* device, const mrhiTextureDef* def)
     {
         return mrhiDeviceMisuse(device, mrhi_diagnosticTextureAdopt);
     }
-    return mrhiDeviceUsable(device);
+    // An adopted image rests as a target, a shared texture sampled.
+    if (adopt != nullptr && (def->usage & mrhi_textureShared) != 0)
+    {
+        return mrhiDeviceMisuse(device, mrhi_diagnosticTextureShared);
+    }
+    status = mrhiCheckSharedShape(device, def);
+    return status != mrhi_success ? status : mrhiDeviceUsable(device);
 }
 
-// The state an adopted image rests in between frames: undefined for a
-// texture the library made.
+// The state an adopted image or a shared texture rests in between
+// frames: undefined for another texture the library made.
 static mrhiResourceState RestingOf(const mrhiTextureDef* def)
 {
+    if ((def->usage & mrhi_textureShared) != 0)
+    {
+        return mrhi_stateSampled;
+    }
     if (mrhiFindStruct(def->next, mrhi_structTextureVulkanAdopt) == nullptr)
     {
         return mrhi_stateUndefined;
@@ -282,12 +306,16 @@ mrhiResult mrhiCreateTexture(mrhiDevice* device, const mrhiTextureDef* def,
     }
     mrhiTextureSlot* slot = &device->textureSlots[index1 - 1];
     mrhiResourceState resting = RestingOf(def);
+    // A shared texture is zeroed by its first frame, as any texture the
+    // library makes, and then rests sampled.
+    bool shared = (def->usage & mrhi_textureShared) != 0;
     *slot = (mrhiTextureSlot){.handle = handle,
                               .def = *def,
-                              .fresh = resting == mrhi_stateUndefined &&
+                              .fresh = (resting == mrhi_stateUndefined || shared) &&
                                        (def->usage & mrhi_textureTransient) == 0,
-                              .state = resting,
-                              .resting = resting};
+                              .state = shared ? mrhi_stateUndefined : resting,
+                              .resting = resting,
+                              .share = shared ? mrhiShareMade : mrhiShareNone};
     slot->def.next = nullptr;
     slot->def.label = nullptr;
     slot->def.labelLength = 0;

@@ -13,9 +13,7 @@
 #include <wchar.h>
 
 // USB, as SDL names DirectInput devices in its database.
-#define BUS_USB 0x0003
-// The capabilities read of the Button page, and of Generic Desktop.
-#define CAPS       32
+#define BUS_USB    0x0003
 #define PATH_UNITS 512
 
 static void Load(HMODULE library, const char* name, void* function, size_t size)
@@ -26,7 +24,7 @@ static void Load(HMODULE library, const char* name, void* function, size_t size)
 
 #define LOAD(field, name) Load(library, name, (void*)&api->field, sizeof(api->field))
 
-static bool LoadParser(mwinHidApi* api)
+MWIN_NODISCARD static bool LoadParser(mwinHidApi* api)
 {
     HMODULE library = LoadLibraryW(L"hid.dll");
     *api = (mwinHidApi){.library = library,
@@ -80,9 +78,10 @@ static void UsagesOf(BOOLEAN isRange, USAGE usage, USAGE minimum, USAGE maximum,
 }
 
 // How many capabilities a read gave, of the room it had; none for a
-// failed one, or for a page the device has none of. For a device with
-// more than the room, the parser fills it and says it was too small
-// (Wine also sets the count to all of them).
+// failed one, or for a page the device has none of. The room holds all
+// the device has, but a device may say otherwise from one call to the
+// next, and the parser then fills it and says it was too small (Wine
+// also sets the count to all of them).
 static USHORT CapsRead(NTSTATUS status, USHORT count, USHORT room)
 {
     if (status != HIDP_STATUS_SUCCESS && status != HIDP_STATUS_BUFFER_TOO_SMALL)
@@ -92,61 +91,130 @@ static USHORT CapsRead(NTSTATUS status, USHORT count, USHORT room)
     return count < room ? count : room;
 }
 
-static void ReadButtons(const mwinWin32Hid* hid, mwinHidPad* pad, USHORT count)
+// The capabilities of a device's input report, all of them, in plain
+// form: its Button page's, then its Generic Desktop page's.
+typedef struct Caps
 {
-    HIDP_BUTTON_CAPS caps[CAPS];
-    USHORT room = count < CAPS ? count : CAPS;
-    USHORT read = room;
+    HIDP_BUTTON_CAPS* buttons;
+    HIDP_VALUE_CAPS* values;
+    mwinHidCap* plain;
+    USHORT buttonCount;
+    USHORT valueCount;
+} Caps;
+
+static void ReadButtons(const mwinWin32Hid* hid, const mwinHidPad* pad, Caps* caps)
+{
+    USHORT read = caps->buttonCount;
     // Of the Button page alone, so that no other page's take the room.
-    NTSTATUS status =
-        hid->api.buttonCaps(HidP_Input, HID_USAGE_PAGE_BUTTON, 0, 0, caps, &read, pad->preparsed);
-    count = CapsRead(status, read, room);
-    mwinHidCap plain[CAPS];
-    for (USHORT i = 0; i < count; i++)
+    NTSTATUS status = hid->api.buttonCaps(HidP_Input, HID_USAGE_PAGE_BUTTON, 0, 0, caps->buttons,
+                                          &read, pad->preparsed);
+    caps->buttonCount = CapsRead(status, read, caps->buttonCount);
+    for (USHORT i = 0; i < caps->buttonCount; i++)
     {
-        plain[i] = (mwinHidCap){.page = caps[i].UsagePage, .bits = 1};
-        UsagesOf(caps[i].IsRange, caps[i].NotRange.Usage, caps[i].Range.UsageMin,
-                 caps[i].Range.UsageMax, &plain[i]);
+        const HIDP_BUTTON_CAPS* cap = &caps->buttons[i];
+        caps->plain[i] = (mwinHidCap){.page = cap->UsagePage, .bits = 1};
+        UsagesOf(cap->IsRange, cap->NotRange.Usage, cap->Range.UsageMin, cap->Range.UsageMax,
+                 &caps->plain[i]);
     }
-    mwinHidAddButtons(&pad->hid, plain, count);
 }
 
-static void ReadValues(const mwinWin32Hid* hid, mwinHidPad* pad, USHORT count)
+static void ReadValues(const mwinWin32Hid* hid, const mwinHidPad* pad, Caps* caps)
 {
-    HIDP_VALUE_CAPS caps[CAPS];
-    USHORT room = count < CAPS ? count : CAPS;
-    USHORT read = room;
-    NTSTATUS status =
-        hid->api.valueCaps(HidP_Input, HID_USAGE_PAGE_GENERIC, 0, 0, caps, &read, pad->preparsed);
-    count = CapsRead(status, read, room);
-    mwinHidCap plain[CAPS];
-    for (USHORT i = 0; i < count; i++)
+    USHORT read = caps->valueCount;
+    NTSTATUS status = hid->api.valueCaps(HidP_Input, HID_USAGE_PAGE_GENERIC, 0, 0, caps->values,
+                                         &read, pad->preparsed);
+    caps->valueCount = CapsRead(status, read, caps->valueCount);
+    mwinHidCap* plain = caps->plain + caps->buttonCount;
+    for (USHORT i = 0; i < caps->valueCount; i++)
     {
-        plain[i] = (mwinHidCap){.page = caps[i].UsagePage,
-                                .bits = caps[i].BitSize,
-                                .minimum = caps[i].LogicalMin,
-                                .maximum = caps[i].LogicalMax};
-        UsagesOf(caps[i].IsRange, caps[i].NotRange.Usage, caps[i].Range.UsageMin,
-                 caps[i].Range.UsageMax, &plain[i]);
+        const HIDP_VALUE_CAPS* cap = &caps->values[i];
+        plain[i] = (mwinHidCap){.page = cap->UsagePage,
+                                .bits = cap->BitSize,
+                                .minimum = cap->LogicalMin,
+                                .maximum = cap->LogicalMax};
+        UsagesOf(cap->IsRange, cap->NotRange.Usage, cap->Range.UsageMin, cap->Range.UsageMax,
+                 &plain[i]);
     }
-    mwinHidAddValues(&pad->hid, plain, count);
+}
+
+// Lays out the rooms the controls need, in the context's memory: false
+// when it cannot be had.
+MWIN_NODISCARD static bool MakeRooms(const mwinWin32Hid* hid, mwinHidPad* pad, mwinHidRooms rooms)
+{
+    mwinLayout layout = {0};
+    size_t usages = mwinLayoutAdd(&layout, rooms.buttons, sizeof(uint16_t), alignof(max_align_t));
+    size_t axes = mwinLayoutAdd(&layout, rooms.axes, sizeof(mwinHidValue), alignof(max_align_t));
+    size_t hats = mwinLayoutAdd(&layout, rooms.hats, sizeof(mwinHidValue), alignof(max_align_t));
+    size_t buttons = mwinLayoutAdd(&layout, rooms.buttons, sizeof(bool), alignof(max_align_t));
+    size_t values = mwinLayoutAdd(&layout, rooms.axes, sizeof(float), alignof(max_align_t));
+    size_t hatBits = mwinLayoutAdd(&layout, rooms.hats, sizeof(uint8_t), alignof(max_align_t));
+    unsigned char* block =
+        layout.overflow || layout.size == 0
+            ? nullptr
+            : mwinAllocate(&hid->context->allocator, layout.size, alignof(max_align_t));
+    if (block == nullptr)
+    {
+        return false;
+    }
+    memset(block, 0, layout.size);
+    pad->rooms = block;
+    pad->roomBytes = layout.size;
+    pad->hid = (mwinHidControls){.buttons = (uint16_t*)(block + usages),
+                                 .axes = (mwinHidValue*)(block + axes),
+                                 .hats = (mwinHidValue*)(block + hats),
+                                 .rooms = rooms};
+    pad->hid.controls.buttons = (bool*)(block + buttons);
+    pad->hid.controls.axes = (float*)(block + values);
+    pad->hid.controls.hats = block + hatBits;
+    return true;
 }
 
 // The device's controls, in the numbering; false for a device with none,
-// or whose input report a raw input read cannot hold.
-static bool ReadControls(const mwinWin32Hid* hid, mwinHidPad* pad)
+// whose input report a raw input read cannot hold, or whose capabilities
+// or rooms the context's memory cannot hold. The capabilities are read
+// into memory of the context's for as long as the numbering takes.
+MWIN_NODISCARD static bool ReadControls(const mwinWin32Hid* hid, mwinHidPad* pad)
 {
-    HIDP_CAPS caps;
-    if (hid->api.getCaps(pad->preparsed, &caps) != HIDP_STATUS_SUCCESS ||
-        offsetof(RAWINPUT, data.hid.bRawData) + caps.InputReportByteLength >
+    HIDP_CAPS report;
+    if (hid->api.getCaps(pad->preparsed, &report) != HIDP_STATUS_SUCCESS ||
+        offsetof(RAWINPUT, data.hid.bRawData) + report.InputReportByteLength >
             MWIN_WIN32_HID_INPUT_BYTES)
     {
         return false;
     }
-    ReadButtons(hid, pad, caps.NumberInputButtonCaps);
-    ReadValues(hid, pad, caps.NumberInputValueCaps);
+    Caps caps = {.buttonCount = report.NumberInputButtonCaps,
+                 .valueCount = report.NumberInputValueCaps};
+    mwinLayout layout = {0};
+    size_t buttons =
+        mwinLayoutAdd(&layout, caps.buttonCount, sizeof(HIDP_BUTTON_CAPS), alignof(max_align_t));
+    size_t values =
+        mwinLayoutAdd(&layout, caps.valueCount, sizeof(HIDP_VALUE_CAPS), alignof(max_align_t));
+    size_t plain = mwinLayoutAdd(&layout, (size_t)caps.buttonCount + caps.valueCount,
+                                 sizeof(mwinHidCap), alignof(max_align_t));
+    unsigned char* block =
+        layout.overflow || layout.size == 0
+            ? nullptr
+            : mwinAllocate(&hid->context->allocator, layout.size, alignof(max_align_t));
+    if (block == nullptr)
+    {
+        return false;
+    }
+    caps.buttons = (HIDP_BUTTON_CAPS*)(block + buttons);
+    caps.values = (HIDP_VALUE_CAPS*)(block + values);
+    caps.plain = (mwinHidCap*)(block + plain);
+    ReadButtons(hid, pad, &caps);
+    ReadValues(hid, pad, &caps);
+    const mwinHidCap* valueCaps = caps.plain + caps.buttonCount;
+    bool roomy = MakeRooms(
+        hid, pad, mwinHidMeasure(caps.plain, caps.buttonCount, valueCaps, caps.valueCount));
+    if (roomy)
+    {
+        mwinHidAddButtons(&pad->hid, caps.plain, caps.buttonCount);
+        mwinHidAddValues(&pad->hid, valueCaps, caps.valueCount);
+    }
+    mwinRelease(&hid->context->allocator, block, layout.size, alignof(max_align_t));
     const mwinPadControls* controls = &pad->hid.controls;
-    return controls->buttonCount + controls->axisCount + controls->hatCount > 0;
+    return roomy && controls->buttonCount + controls->axisCount + controls->hatCount > 0;
 }
 
 // The product's name as UTF-8, cut to the whole characters that fit, or
@@ -177,8 +245,8 @@ static void NameOf(const mwinWin32Hid* hid, const wchar_t* path, mwinGamepadInfo
 
 // The device's path, and whether it is one the backend reads: a
 // joystick, gamepad or multi-axis controller that XInput does not.
-static bool IsPad(const mwinWin32Hid* hid, HANDLE device, RID_DEVICE_INFO* info,
-                  wchar_t path[PATH_UNITS])
+MWIN_NODISCARD static bool IsPad(const mwinWin32Hid* hid, HANDLE device, RID_DEVICE_INFO* info,
+                                 wchar_t path[PATH_UNITS])
 {
     UINT size = sizeof(*info);
     info->cbSize = sizeof(*info);
@@ -204,11 +272,15 @@ static void Release(mwinWin32Hid* hid, mwinHidPad* pad)
         mwinRelease(&hid->context->allocator, pad->preparsed, pad->preparsedBytes,
                     alignof(max_align_t));
     }
+    if (pad->rooms != nullptr)
+    {
+        mwinRelease(&hid->context->allocator, pad->rooms, pad->roomBytes, alignof(max_align_t));
+    }
     *pad = (mwinHidPad){0};
 }
 
 // Keeps the device's HID parser data: false where it gives none.
-static bool KeepParserData(mwinWin32Hid* hid, mwinHidPad* pad)
+MWIN_NODISCARD static bool KeepParserData(mwinWin32Hid* hid, mwinHidPad* pad)
 {
     UINT bytes = 0;
     if (hid->api.deviceInfo(pad->device, RIDI_PREPARSEDDATA, nullptr, &bytes) != 0 || bytes == 0)
@@ -253,16 +325,13 @@ void mwinWin32HidArrive(mwinWin32Hid* hid, HANDLE device, uint64_t timeNs)
     controls->halves = mapping != nullptr && mapping->halves != 0
                            ? database->halves[mapping->halves - 1]
                            : nullptr;
-    int raw = controls->axisCount + 2 * controls->hatCount;
-    mwinGamepadInfo info = {
-        .vendor = (uint16_t)facts->dwVendorId,
-        .product = (uint16_t)facts->dwProductId,
-        .mapped = mapping != nullptr,
-        .rawButtonCount = controls->buttonCount < MWIN_GAMEPAD_RAW_BUTTONS
-                              ? controls->buttonCount
-                              : MWIN_GAMEPAD_RAW_BUTTONS,
-        .rawAxisCount = (uint8_t)(raw < MWIN_GAMEPAD_RAW_AXES ? raw : MWIN_GAMEPAD_RAW_AXES),
-        .battery = -1};
+    uint32_t raw = controls->axisCount + 2 * controls->hatCount;
+    mwinGamepadInfo info = {.vendor = (uint16_t)facts->dwVendorId,
+                            .product = (uint16_t)facts->dwProductId,
+                            .mapped = mapping != nullptr,
+                            .rawButtonCount = controls->buttonCount,
+                            .rawAxisCount = (uint32_t)raw,
+                            .battery = -1};
     NameOf(hid, path, &info);
     int32_t slot = mwinAddGamepad(hid->context, &info, timeNs);
     if (slot < 0)
@@ -321,17 +390,16 @@ void mwinWin32HidRemove(mwinWin32Hid* hid, HANDLE device, uint64_t timeNs)
 }
 
 // One input report: the buttons down, and each axis's and hat's value.
-static void Parse(const mwinWin32Hid* hid, mwinHidPad* pad, BYTE* report, ULONG length)
+static void Parse(mwinWin32Hid* hid, mwinHidPad* pad, BYTE* report, ULONG length)
 {
     const mwinHidApi* api = &hid->api;
     const mwinPadControls* controls = &pad->hid.controls;
-    USAGE down[MWIN_PAD_NUMBERED_BUTTONS];
-    ULONG count = MWIN_PAD_NUMBERED_BUTTONS;
-    if (api->usages(HidP_Input, HID_USAGE_PAGE_BUTTON, 0, down, &count, pad->preparsed,
+    ULONG count = MWIN_WIN32_HID_DOWN;
+    if (api->usages(HidP_Input, HID_USAGE_PAGE_BUTTON, 0, hid->down, &count, pad->preparsed,
                     (PCHAR)report, length) == HIDP_STATUS_SUCCESS)
     {
-        mwinHidSetButtons(&pad->hid, down,
-                          count < MWIN_PAD_NUMBERED_BUTTONS ? count : MWIN_PAD_NUMBERED_BUTTONS);
+        mwinHidSetButtons(&pad->hid, hid->down,
+                          count < MWIN_WIN32_HID_DOWN ? count : MWIN_WIN32_HID_DOWN);
     }
     for (uint32_t i = 0; i < (uint32_t)controls->axisCount + controls->hatCount; i++)
     {

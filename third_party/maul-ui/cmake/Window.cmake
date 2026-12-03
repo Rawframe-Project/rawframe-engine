@@ -3,7 +3,7 @@
 # found installed or fetched at its release tag as Maul RHI is. The core
 # and the text component never depend on it.
 
-set(MAUL_UI_WINDOW_VERSION 0.12.0)
+set(MAUL_UI_WINDOW_VERSION 0.16.1)
 find_package(maul-window ${MAUL_UI_WINDOW_VERSION} QUIET)
 if(NOT maul-window_FOUND)
     set(MAUL_WINDOW_BUILD_TESTS OFF)
@@ -27,9 +27,10 @@ endif()
 
 # Maul Window names the Maul Unicode release it is built and tested with.
 # Fetched beside the text component, it is built against ours instead,
-# and without it, against its own: two pins that differ would build it
-# against a release it was never tested with, or give the cells without
-# text another Unicode than the rest.
+# and without it, against its own. Either way a program holds one Maul
+# Unicode, ours where the text component is built, so Window's must be of
+# our major release and no newer than ours, with our results version where
+# Window records one (cmake/WindowUnicode.cmake).
 if(DEFINED maul-window_UNICODE_VERSION)
     set(window_unicode ${maul-window_UNICODE_VERSION})
 elseif(DEFINED MAUL_WINDOW_UNICODE_VERSION)
@@ -39,10 +40,20 @@ else()
         "(MAUL_WINDOW_UNICODE_VERSION or maul-window_UNICODE_VERSION), so Maul UI cannot "
         "check it against its own pin, Maul Unicode ${MAUL_UI_UNICODE_VERSION}")
 endif()
-if(NOT window_unicode VERSION_EQUAL MAUL_UI_UNICODE_VERSION)
+set(window_unicode_results "")
+if(DEFINED maul-window_UNICODE_RESULTS_VERSION)
+    set(window_unicode_results ${maul-window_UNICODE_RESULTS_VERSION})
+elseif(DEFINED MAUL_WINDOW_UNICODE_RESULTS_VERSION)
+    set(window_unicode_results ${MAUL_WINDOW_UNICODE_RESULTS_VERSION})
+endif()
+include(${CMAKE_CURRENT_LIST_DIR}/WindowUnicode.cmake)
+maul_ui_window_unicode_problem(window_unicode_problem "${window_unicode}"
+    "${window_unicode_results}" ${MAUL_UI_UNICODE_VERSION} ${MAUL_UI_UNICODE_RESULTS_VERSION})
+if(window_unicode_problem)
     message(FATAL_ERROR "Maul Window ${MAUL_UI_WINDOW_VERSION} is built with Maul Unicode "
-        "${window_unicode}, and Maul UI pins Maul Unicode ${MAUL_UI_UNICODE_VERSION}: move "
-        "the pins in cmake/Window.cmake and cmake/Unicode.cmake to releases that agree")
+        "${window_unicode}, and Maul UI pins Maul Unicode ${MAUL_UI_UNICODE_VERSION}: "
+        "${window_unicode_problem}. Move the pins in cmake/Window.cmake and "
+        "cmake/Unicode.cmake to releases that agree")
 endif()
 
 add_library(maul-ui-window STATIC window/src/allocator.c window/src/gamepads.c window/src/glue.c)

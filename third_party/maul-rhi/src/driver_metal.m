@@ -20,6 +20,7 @@
 #include "invariant.h"
 #include "metal_device.h"
 #include "metal_frame.h"
+#include "metal_shared.h"
 #include "metal_surface.h"
 
 #import <QuartzCore/CAMetalLayer.h>
@@ -39,12 +40,23 @@ typedef struct MetalDriver
     uint32_t pendingLimit;
 } MetalDriver;
 
+// The Mac families stand for every GPU macOS runs on, the paravirtual
+// GPU of macOS virtual machines and hosted runners among them, which has
+// no Apple family. macOS 27's SDK deprecates them, naming Apple7, which
+// that GPU lacks; so what they promised is taken from the platform
+// instead: on macOS, every device has it.
+#if TARGET_OS_OSX
+#define ON_MAC true
+#else
+#define ON_MAC false
+#endif
+
 // Whether a device meets the contract's floor beyond what every Metal
 // device has: cube array textures, which Apple's GPUs have from the
 // Apple4 family on and every Mac's have; the iOS simulator's lacks them.
 static bool MeetsFloor(id<MTLDevice> device)
 {
-    return [device supportsFamily:MTLGPUFamilyApple4] || [device supportsFamily:MTLGPUFamilyMac2];
+    return ON_MAC || [device supportsFamily:MTLGPUFamilyApple4];
 }
 
 // The system's Metal devices that meet the floor, retained by the array
@@ -121,8 +133,8 @@ static uint32_t Clamp32(uint64_t value)
 // layers; 1 otherwise.
 static uint32_t ViewsOf(id<MTLDevice> device)
 {
-    bool layered =
-        [device supportsFamily:MTLGPUFamilyMac2] || [device supportsFamily:MTLGPUFamilyApple5];
+    // Layered rendering: every Mac's GPU, Apple's from Apple5 on.
+    bool layered = ON_MAC || [device supportsFamily:MTLGPUFamilyApple5];
     uint32_t views = 1;
     for (uint32_t count = 2; layered && count <= MRHI_METAL_VIEWS; ++count)
     {
@@ -136,8 +148,8 @@ static uint32_t ViewsOf(id<MTLDevice> device)
 static mrhiLimits LimitsOf(id<MTLDevice> device)
 {
     mrhiLimits limits = mrhiDefaultLimits();
-    bool large =
-        [device supportsFamily:MTLGPUFamilyApple3] || [device supportsFamily:MTLGPUFamilyMac2];
+    // 16384 texels: every Mac's GPU, Apple's from Apple3 on.
+    bool large = ON_MAC || [device supportsFamily:MTLGPUFamilyApple3];
     limits.textureDimension2d = large ? 16384 : 8192;
     limits.textureArrayLayers = 2048;
     limits.bufferBytes = device.maxBufferLength;
@@ -161,8 +173,16 @@ static bool HasBc(id<MTLDevice> device)
 
 static mrhiFeatures FeaturesOf(id<MTLDevice> device)
 {
-    bool apple7 = [device supportsFamily:MTLGPUFamilyApple7];
-    bool mac2 = [device supportsFamily:MTLGPUFamilyMac2];
+    // SIMD-group functions and 64-bit integers: Apple's GPUs from Apple7
+    // on, and every Mac's from macOS 13 on, which runs on no GPU outside
+    // the Mac2 family. Before it, a Mac's GPU is judged by Apple7 alone.
+    bool simd = [device supportsFamily:MTLGPUFamilyApple7];
+#if TARGET_OS_OSX
+    if (@available(macOS 13.0, *))
+    {
+        simd = true;
+    }
+#endif
     // The paravirtual device clips depth with the clamp mode set: the
     // unclipped depth case draws nothing on it.
     bool virtualDevice = KindOf(device) == mrhi_adapterVirtual;
@@ -175,11 +195,12 @@ static mrhiFeatures FeaturesOf(id<MTLDevice> device)
         .dualSourceBlending = true,
         .unclippedDepth = !virtualDevice,
         .shaderF16 = true,
-        .subgroups = apple7 || mac2,
-        .shaderInt64 = apple7 || mac2,
+        .subgroups = simd,
+        .shaderInt64 = simd,
         .indirectFirstInstance = true,
         .multiDrawIndirectCount = true,
         .multiview = ViewsOf(device) > 1,
+        .sharedTextures = MRHI_METAL_SHARES,
     };
 }
 

@@ -26,6 +26,7 @@
 #include "backend.h"
 #include "key_reach.h"
 
+#include <android/asset_manager_jni.h>
 #include <string.h>
 #include <time.h>
 
@@ -123,7 +124,8 @@ static void SetProgram(const mwinAndroidPlatform* platform, mwinAndroidPlatform*
 }
 
 // Whether the activity is finishing, not merely being made anew.
-static bool IsFinishing(const mwinAndroidPlatform* platform, ANativeActivity* activity)
+MWIN_NODISCARD static bool IsFinishing(const mwinAndroidPlatform* platform,
+                                       ANativeActivity* activity)
 {
     JNIEnv* env = platform->java.env;
     jclass type = (*env)->GetObjectClass(env, activity->clazz);
@@ -241,7 +243,7 @@ static void PostLifecycle(mwinContext* context, mwinEventKind type)
 
 // The application stopped or runs again: the program hears of it at
 // once, in a frame of its own, which may stop it. False once it stopped.
-static bool Lifecycle(mwinAndroidPlatform* platform, bool running)
+MWIN_NODISCARD static bool Lifecycle(mwinAndroidPlatform* platform, bool running)
 {
     mwinContext* context = platform->context;
     platform->suspended = !running;
@@ -411,12 +413,37 @@ static void OnInputQueueDestroyed(ANativeActivity* activity, AInputQueue* queue)
     }
 }
 
+// The activity's configuration as its resources hold it now. A change
+// the activity takes itself (a program's configChanges) can move them to
+// an asset manager of their own, which the one NativeActivity handed
+// over at the activity's creation, still at the old configuration, does
+// not follow; that one only while the activity's cannot be read.
+static void ReadConfiguration(mwinAndroidPlatform* platform, ANativeActivity* activity)
+{
+    JNIEnv* env = activity->env;
+    jclass type = (*env)->GetObjectClass(env, activity->clazz);
+    jmethodID getAssets =
+        (*env)->GetMethodID(env, type, "getAssets", "()Landroid/content/res/AssetManager;");
+    jobject assets =
+        getAssets != nullptr ? (*env)->CallObjectMethod(env, activity->clazz, getAssets) : nullptr;
+    AAssetManager* current = nullptr;
+    if (assets != nullptr && !(*env)->ExceptionCheck(env))
+    {
+        current = AAssetManager_fromJava(env, assets);
+    }
+    (*env)->ExceptionClear(env);
+    AConfiguration_fromAssetManager(platform->configuration,
+                                    current != nullptr ? current : activity->assetManager);
+    (*env)->DeleteLocalRef(env, assets);
+    (*env)->DeleteLocalRef(env, type);
+}
+
 static void OnConfigurationChanged(ANativeActivity* activity)
 {
     mwinAndroidPlatform* platform = activity->instance;
     if (platform != nullptr)
     {
-        AConfiguration_fromAssetManager(platform->configuration, activity->assetManager);
+        ReadConfiguration(platform, activity);
         mwinAndroidReadSize(platform);
         mwinAndroidReadSystem(platform);
         mwinAndroidReadScreen(platform);
@@ -428,7 +455,7 @@ static void OnConfigurationChanged(ANativeActivity* activity)
 // joins, as its own end would (its surface told gone first), so that its
 // later callbacks, its stop among them, find no program. False when the
 // program stopped meanwhile and has ended.
-static bool EndOld(mwinAndroidPlatform* platform)
+MWIN_NODISCARD static bool EndOld(mwinAndroidPlatform* platform)
 {
     MWIN_ASSERT(platform->activity != nullptr);
     mwinContext* context = platform->context;
@@ -516,6 +543,15 @@ ANativeActivity_onCreate(ANativeActivity* activity, void* savedState, size_t sav
     }
 }
 
+// The platform's block: the platform, then its input method's text.
+static size_t PlatformBytes(const mwinLimits* limits, size_t* textAt)
+{
+    mwinLayout layout = {0};
+    (void)mwinLayoutAdd(&layout, 1, sizeof(mwinAndroidPlatform), alignof(mwinAndroidPlatform));
+    *textAt = mwinLayoutAdd(&layout, limits->textBytesPerWindow, 1, 1);
+    return layout.overflow ? 0 : layout.size;
+}
+
 static void Stop(mwinContext* context)
 {
     mwinAndroidPlatform* platform = mwinAndroidPlatformOf(context);
@@ -533,7 +569,9 @@ static void Stop(mwinContext* context)
     AConfiguration_delete(platform->configuration);
     (*platform->java.env)->DeleteGlobalRef(platform->java.env, platform->java.activityClass);
     context->backendData = nullptr;
-    mwinRelease(&context->allocator, platform, sizeof(*platform), alignof(mwinAndroidPlatform));
+    size_t textAt = 0;
+    mwinRelease(&context->allocator, platform, PlatformBytes(&context->limits, &textAt),
+                alignof(mwinAndroidPlatform));
 }
 
 static mwinResult Start(mwinContext* context)
@@ -551,12 +589,18 @@ static mwinResult Start(mwinContext* context)
     {
         return mwin_errorPlatform;
     }
+    size_t textAt = 0;
+    size_t bytes = PlatformBytes(&context->limits, &textAt);
     mwinAndroidPlatform* platform =
-        mwinAllocate(&context->allocator, sizeof(*platform), alignof(mwinAndroidPlatform));
+        bytes > 0 ? mwinAllocate(&context->allocator, bytes, alignof(mwinAndroidPlatform))
+                  : nullptr;
     AConfiguration* configuration = platform != nullptr ? AConfiguration_new() : nullptr;
     if (configuration == nullptr)
     {
-        mwinRelease(&context->allocator, platform, sizeof(*platform), alignof(mwinAndroidPlatform));
+        if (platform != nullptr)
+        {
+            mwinRelease(&context->allocator, platform, bytes, alignof(mwinAndroidPlatform));
+        }
         (*env)->DeleteLocalRef(env, type);
         return mwin_errorCapacity;
     }
@@ -567,6 +611,7 @@ static mwinResult Start(mwinContext* context)
         .looper = ALooper_forThread(),
         .choreographer = AChoreographer_getInstance(),
         .slot = -1,
+        .imeText = (char*)platform + textAt,
     };
     (*env)->DeleteLocalRef(env, type);
     context->backendData = platform;

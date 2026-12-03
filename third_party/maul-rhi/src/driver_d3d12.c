@@ -140,6 +140,9 @@ static const mrhiFeatures s_floorFeatures = {
     .unclippedDepth = true,
     .indirectFirstInstance = true,
     .multiDrawIndirectCount = true,
+    // A committed resource in a shared heap and a shared fence, each
+    // shared through an NT handle.
+    .sharedTextures = true,
 };
 
 // The optional features a device grants.

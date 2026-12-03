@@ -349,6 +349,7 @@ mrhiResult mrhiDevice_SubmitFrame(mrhiDevice* device, mrhiRequestId* tokenOut)
     }
     mrhiApplyFinalStates(device);
     mrhiMarkZeroed(device);
+    mrhiPassTurns(device);
     device->lastRequest = token;
     device->lastSubmitted = token;
     device->runningRegions[device->runningCount] = device->stagingRegion;
