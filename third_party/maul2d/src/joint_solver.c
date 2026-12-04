@@ -5,7 +5,8 @@
 // hands the rest to its kind. Each pass then loads the two bodies,
 // works out where the substep has taken the joint, lets the kind solve
 // its rows against that pose, and stores the dynamic bodies back.
-// Joints run serially in slot order.
+// Joints run by graph color, beside the contacts of their color; a
+// color's joints share no dynamic body, so they run in any order.
 
 #include "joint_solver.h"
 
@@ -85,6 +86,10 @@ static void PrepareCommon(const m2World* world, m2JointConstraint* c, int32_t j,
                   ? m2MakeSoft(joints->jointHertz[j], joints->jointDamping[j], h)
                   : m2StiffJointSoftness(h);
     c->spring = c->soft;
+    c->softLimit = joints->jointLimitHertz[j] > 0.0f;
+    c->limitSoft = c->softLimit
+                       ? m2MakeSoft(joints->jointLimitHertz[j], joints->jointLimitDamping[j], h)
+                       : c->soft;
     c->linearSpring = false;
     c->angularSpring = false;
     c->motorSpeed = joints->jointMotorSpeed[j];
@@ -104,23 +109,32 @@ static void PrepareCommon(const m2World* world, m2JointConstraint* c, int32_t j,
     c->angle = m2UnwindAngleWork(m2RelativeJointAngle(qA, qB) - joints->jointRefAngle[j]);
 }
 
-int32_t m2PrepareJoints(m2World* world, m2JointConstraint* joints, float h)
+int32_t m2SelectJoints(m2World* world)
 {
     int32_t count = 0;
     for (int32_t j = 0; j < world->joints.maxJointIndex; ++j)
     {
-        if (!JointSolves(world, j))
+        if (JointSolves(world, j))
         {
-            continue;
+            world->solver.jointOrder[count] = j;
+            count += 1;
         }
-        m2JointConstraint* c = joints + count;
-        count += 1;
+    }
+    return count;
+}
+
+void m2PrepareJointSlots(m2World* world, m2JointConstraint* joints, int32_t begin, int32_t end,
+                         float h)
+{
+    for (int32_t s = begin; s < end; ++s)
+    {
+        m2JointConstraint* c = joints + s;
+        int32_t j = c->jointIndex;
         PrepareCommon(world, c, j, h);
         m2JointFrame frame = {j, h, world->bodies.transforms[c->bodyA].q,
                               world->bodies.transforms[c->bodyB].q};
         s_kinds[c->type]->prepare(world, c, &frame);
     }
-    return count;
 }
 
 static m2JointBodies LoadBodies(const m2World* world, const m2JointConstraint* c)
@@ -233,10 +247,14 @@ float m2PoseAngle(const m2JointConstraint* c, const m2JointPose* pose)
 void m2SolveLimits(m2JointConstraint* c, const m2JointRow* row, float value, m2Softness soft,
                    m2JointBodies* b, const m2JointPass* pass)
 {
-    m2RowDrive lower = m2LimitDrive(soft, value - c->lower, pass->invH, pass->biased);
+    m2RowDrive lower = c->softLimit
+                           ? m2SoftLimitDrive(c->limitSoft, value - c->lower)
+                           : m2LimitDrive(soft, value - c->lower, pass->invH, pass->biased);
     m2SolveRow(row, b, lower, &c->lowerImpulse, 0.0f, M2_ROW_FREE);
     m2JointRow back = m2ScaleRow(*row, -1.0f);
-    m2RowDrive upper = m2LimitDrive(soft, c->upper - value, pass->invH, pass->biased);
+    m2RowDrive upper = c->softLimit
+                           ? m2SoftLimitDrive(c->limitSoft, c->upper - value)
+                           : m2LimitDrive(soft, c->upper - value, pass->invH, pass->biased);
     m2SolveRow(&back, b, upper, &c->upperImpulse, 0.0f, M2_ROW_FREE);
 }
 

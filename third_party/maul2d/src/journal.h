@@ -43,7 +43,7 @@ enum
     m2_opSetTransform = 17,
     m2_opSetType = 18,
     m2_opRestore = 19,     // variable length: i32 size + snapshot bytes
-    m2_opCreateChain = 20, // variable length: m2OpChainHeader + points
+    m2_opCreateChain = 20, // variable length: m2OpChainHeader + points + material ids
     m2_opSetGravity = 21,
     m2_opShapeParam = 22,
     m2_opSetFilter = 23,
@@ -89,6 +89,7 @@ enum
     m2_opSetWaterSurface = 63,
     m2_opSetWind = 64,
     m2_opWaterUserData = 65,
+    m2_opShapeMaterialId = 66,
     m2_opCount
 };
 
@@ -112,6 +113,7 @@ enum
     m2_shapeParamFriction = 0,
     m2_shapeParamRestitution = 1,
     m2_shapeParamTangentSpeed = 2,
+    m2_shapeParamRollingResistance = 3,
     m2_shapeParamCount
 };
 
@@ -137,6 +139,8 @@ enum
     m2_jointParamEnableSpring = 17,       // distance and wheel; resets the spring's impulses
     m2_jointParamConnectedCollision = 18, // every kind but the filter joint
     m2_jointParamMotorMaxForce = 19,      // motor only
+    m2_jointParamLimitHertz = 20,         // revolute, prismatic, wheel
+    m2_jointParamLimitDamping = 21,
     m2_jointParamCount
 };
 
@@ -252,6 +256,12 @@ typedef struct m2OpShapeUserData
     M2_ALIGN8 uint64_t userData;
 } m2OpShapeUserData;
 
+typedef struct m2OpShapeMaterialId
+{
+    m2ShapeId shape;
+    M2_ALIGN8 uint64_t materialId;
+} m2OpShapeMaterialId;
+
 typedef struct m2OpChainHeader
 {
     m2BodyId body;
@@ -264,6 +274,9 @@ typedef struct m2OpChainHeader
     int32_t groupIndex;
     M2_ALIGN8 uint64_t userData;
     uint8_t isLoop;
+    float rollingResistance;
+    M2_ALIGN8 uint64_t materialId;
+    int32_t materialCount; // 0, or one m2SurfaceMaterial per link after the points
 } m2OpChainHeader;
 
 // Chain friction and restitution.
@@ -418,6 +431,7 @@ typedef union m2OpPayload
     m2OpSetFilter setFilter;
     m2OpSetGeometry setGeometry;
     m2OpShapeUserData shapeUserData;
+    m2OpShapeMaterialId shapeMaterialId;
     m2OpChainHeader chainHeader;
     m2OpChainFloat chainFloat;
     m2OpCreateDistanceJoint createDistanceJoint;

@@ -55,8 +55,11 @@ extern "C"
     } m2Capsule;
 
     /// A convex, counter-clockwise polygon of at most 8 vertices; a radius
-    /// above zero rounds it. Build one with m2MakePolygon, m2ComputeHull or
-    /// m2MakeBox, which compute the normals and check it. A world keeps
+    /// above zero rounds it. Every edge is at least 0.01 m long, and across
+    /// every edge the polygon is more than 0.005 m (the linear slop) thick,
+    /// so a box at least 0.01 m thick is valid at any length.
+    /// Build one with m2MakePolygon, m2ComputeHull or m2MakeBox, which
+    /// compute the normals and check it. A world keeps
     /// only the vertices, count and radius of a polygon it is given: it
     /// computes the normals itself and zeroes the unused slots.
     typedef struct m2Polygon
@@ -125,6 +128,19 @@ extern "C"
         bool isSensor;
         M2_ALIGN8 uint64_t userData;
         int32_t internalValue; // the cookie m2DefaultShapeDef sets
+        /// Resistance to rolling, 0 (the default, none) to
+        /// M2_COEFFICIENT_LIMIT. A pair takes the larger of its shapes'
+        /// values; times the larger of their radii and the contact's
+        /// normal impulse, it bounds a torque against the bodies' relative
+        /// spin, so a ball or a capsule rolling on the ground slows to a
+        /// stop. A circle, a capsule and a rounded polygon have a radius;
+        /// other shapes resist only through a round partner.
+        float rollingResistance;
+        /// The game's surface type, 0 by default: grass, rock, metal. The
+        /// engine never reads it; ray and shape casts and contact events
+        /// carry it, so a hit says what it struck. It is apart from
+        /// userData, which stays free for the game's link to its entity.
+        M2_ALIGN8 uint64_t materialId;
     } m2ShapeDef;
 
     /// A chain of one-sided segments: a 1-based slot and a generation.
@@ -133,6 +149,26 @@ extern "C"
         uint32_t index1; // 1-based slot, 0 = null
         uint32_t generation;
     } m2ChainId;
+
+    /// One link's surface: what m2ChainDef.materials gives each link.
+    /// Initialize it with m2DefaultSurfaceMaterial.
+    typedef struct m2SurfaceMaterial
+    {
+        float friction;          // 0 to M2_COEFFICIENT_LIMIT
+        float restitution;       // 0 to 1
+        float rollingResistance; // 0 to M2_COEFFICIENT_LIMIT; see m2ShapeDef
+        float tangentSpeed;      // within M2_SPEED_LIMIT; see m2Shape_SetTangentSpeed
+        /// The game's surface type; see m2ShapeDef.
+        M2_ALIGN8 uint64_t materialId;
+    } m2SurfaceMaterial;
+
+    /// Returns a surface material: friction 0.6, no bounce, no rolling
+    /// resistance, a still surface, material id 0, as m2DefaultShapeDef.
+    ///
+    /// @return The default material.
+    /// @par Thread safety
+    /// Safe from any thread.
+    M2_API m2SurfaceMaterial m2DefaultSurfaceMaterial(void);
 
     /// The def of a chain. Initialize it with m2DefaultChainDef. An open
     /// chain needs at least 4 points: the first and last are ghosts, and
@@ -150,7 +186,17 @@ extern "C"
         M2_ALIGN8 uint64_t maskBits;
         int32_t groupIndex;
         M2_ALIGN8 uint64_t userData;
-        int32_t internalValue; // the cookie m2DefaultChainDef sets
+        int32_t internalValue;   // the cookie m2DefaultChainDef sets
+        float rollingResistance; // every link's; see m2ShapeDef
+        /// Every link's surface type; see m2ShapeDef.
+        M2_ALIGN8 uint64_t materialId;
+        /// Either NULL with a materialCount of 0, so every link takes the
+        /// friction, restitution, rolling resistance and material id above
+        /// and a still surface, or one material per link, in link order:
+        /// count - 3 links for an open chain, count for a loop. The chain
+        /// copies them.
+        const m2SurfaceMaterial* materials;
+        int32_t materialCount;
     } m2ChainDef;
 
     /// Returns a chain def with the default material and filter.
@@ -277,9 +323,11 @@ extern "C"
 
     /// Splits a simple counter-clockwise outline, without holes, into
     /// convex pieces of at most 8 vertices: the way from a sprite outline to
-    /// the shapes of a destructible body. Pieces of near-zero area are
-    /// dropped by validation; a clean outline loses nothing, and one that
-    /// would lose every piece is refused.
+    /// the shapes of a destructible body. A piece thinner than the 0.005 m
+    /// slop is dropped, as no shape can be that thin: a spike or strip of
+    /// the outline that thin, or a cap of a densely traced curve that no
+    /// piece of at most 8 vertices can take in. A clean outline loses
+    /// nothing, and one that would lose every piece is refused.
     ///
     /// @param points     The outline, up to M2_MAX_OUTLINE_POINTS points.
     /// @param count      The number of points.
@@ -345,7 +393,9 @@ extern "C"
     /// @param halfWidth   Half the width, above 0.
     /// @param halfHeight  Half the height, above 0.
     /// @return The box; a polygon with count 0 when the extents are not
-    ///         positive and finite, which every create refuses.
+    ///         positive and finite or the box is under 0.01 m on a side,
+    ///         which every create refuses. No ratio of the sides is
+    ///         refused.
     /// @par Thread safety
     /// Safe from any thread.
     M2_API m2Polygon m2MakeBox(float halfWidth, float halfHeight);
@@ -457,6 +507,49 @@ extern "C"
     /// @par Thread safety
     /// Safe from any thread; a world is used by one thread at a time.
     M2_API void m2Shape_SetRestitution(m2World* world, m2ShapeId shapeId, float restitution);
+
+    /// Sets a shape's rolling resistance; see m2ShapeDef. It applies the
+    /// next time its contacts are prepared. A stale id or an invalid value
+    /// changes nothing and counts one misuse. Journaled.
+    ///
+    /// @param world       The world.
+    /// @param shapeId     The shape.
+    /// @param resistance  The rolling resistance, 0 to M2_COEFFICIENT_LIMIT.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time.
+    M2_API void m2Shape_SetRollingResistance(m2World* world, m2ShapeId shapeId, float resistance);
+
+    /// Reads a shape's rolling resistance.
+    ///
+    /// @param world    The world.
+    /// @param shapeId  The shape; a stale id counts one misuse.
+    /// @return The rolling resistance; 0 for a stale id.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
+    M2_API float m2Shape_GetRollingResistance(const m2World* world, m2ShapeId shapeId);
+
+    /// Sets a shape's surface type; see m2ShapeDef. Contacts that are
+    /// touching keep the type their begin events carried; casts and
+    /// m2World_GetContactData read the new one at once. A stale id changes
+    /// nothing and counts one misuse. Journaled.
+    ///
+    /// @param world       The world.
+    /// @param shapeId     The shape.
+    /// @param materialId  The surface type, any value.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time.
+    M2_API void m2Shape_SetMaterialId(m2World* world, m2ShapeId shapeId, uint64_t materialId);
+
+    /// Reads a shape's surface type.
+    ///
+    /// @param world    The world.
+    /// @param shapeId  The shape; a stale id counts one misuse.
+    /// @return The surface type; 0 for a stale id.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
+    M2_API uint64_t m2Shape_GetMaterialId(const m2World* world, m2ShapeId shapeId);
 
     /// Sets a shape's conveyor speed along the contact tangent. A pair
     /// slides at the sum of both shapes' speeds; positive drives a rider
@@ -862,9 +955,10 @@ extern "C"
     typedef struct m2CastHit
     {
         m2ShapeId shapeId;
-        m2Pos2 point;   // the world hit point; the origin on initial overlap
-        m2Vec2 normal;  // the world surface normal; (0, 0) on initial overlap
-        float fraction; // the hit is origin + fraction * translation
+        m2Pos2 point;                  // the world hit point; the origin on initial overlap
+        m2Vec2 normal;                 // the world surface normal; (0, 0) on initial overlap
+        float fraction;                // the hit is origin + fraction * translation
+        M2_ALIGN8 uint64_t materialId; // the struck shape's surface type
     } m2CastHit;
 
     /// Casts a ray and returns its closest hit. A chain link is hit only
