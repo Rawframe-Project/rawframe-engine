@@ -309,6 +309,8 @@ void ShellParticipant::stopPlaying() {
     // Kept until both have ended: dropping a process kills it, and a
     // stopping one ends as a Host does, its records written.
     playing_->stop();
+    // Its client's shared textures go with it: none is drawn once it stops.
+    inViewport_.shared.reset();
     const bool kWasHere = playing_->inProcess();
     stopping_ = std::move(playing_);
     playing_.reset();

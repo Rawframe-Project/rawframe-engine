@@ -61,8 +61,8 @@ void ShellParticipant::followPicture() {
         inViewport_.shared.reset();
     } else if (render::Device* device = deviceHolder_ != nullptr ? deviceHolder_->ready() : nullptr;
                device != nullptr && inViewport_.picturesShown >= kSharedAfter) {
-        if (!inViewport_.shared.has_value() || inViewport_.sharedLaunch != playing_->launches()) {
-            inViewport_.shared.reset();
+        inViewport_.keepSharedFor(played_, playing_->launches());
+        if (!inViewport_.shared.has_value()) {
             inViewport_.shared.emplace(*kShared, *device, [this](std::uint64_t theirs) {
                 return playing_.has_value() ? playing_->takeHandle(theirs)
                                             : result::fail(result::ErrorClass::FailedPrecondition,
@@ -70,7 +70,6 @@ void ShellParticipant::followPicture() {
                                                            process::code(process::ProcessError::TakeFailed),
                                                            "the game stopped");
             });
-            inViewport_.sharedLaunch = playing_->launches();
         }
         const std::uint64_t kBefore = inViewport_.shared->given();
         inViewport_.shared->follow();

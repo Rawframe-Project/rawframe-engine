@@ -65,7 +65,19 @@ struct PlayedViewport {
     /// followed for the launch they belong to; the picture is drawn from
     /// the one shown rather than from the stream.
     std::optional<render::SharedPicturesReader> shared;
+    std::uint64_t sharedPlay = 0;
     int sharedLaunch = 0;
+    /// Drops the reader unless it was made for play `play`'s launch
+    /// `launch`, and keeps those as the ones a reader made next is for: a
+    /// new Play counts its launches from one again, and its client's first
+    /// generation is opened anew, never taken for the last client's.
+    void keepSharedFor(std::uint64_t play, int launch) noexcept {
+        if (sharedPlay != play || sharedLaunch != launch) {
+            shared.reset();
+        }
+        sharedPlay = play;
+        sharedLaunch = launch;
+    }
     /// The shared pictures shown in all, and why the last generation was
     /// refused, empty for none.
     std::uint64_t sharedShown = 0;
