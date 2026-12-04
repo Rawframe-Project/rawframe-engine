@@ -33,8 +33,11 @@ constexpr std::array<std::string_view, 14> kDocumentFields = {"kind",
 constexpr std::array<std::string_view, 2> kVariantFields = {"resource", "weight"};
 constexpr std::array<std::string_view, 2> kRangeFields = {"minimum", "maximum"};
 constexpr std::array<std::string_view, 2> kLoopFields = {"start", "end"};
-constexpr std::array<std::string_view, 5> kAttenuationFields = {
-    "minimumDistance", "maximumDistance", "falloff", "noListener", "curve"};
+constexpr std::array<std::string_view, 7> kAttenuationFields = {
+    "minimumDistance", "maximumDistance", "falloff", "noListener", "curve", "cone", "doppler"};
+constexpr std::array<std::string_view, 3> kConeFields = {"innerDegrees", "outerDegrees", "outerGain"};
+/// Meters a second sound travels in air, for Doppler.
+constexpr float kSpeedOfSound = 343;
 constexpr std::array<std::string_view, 2> kCurvePointFields = {"distance", "gain"};
 
 constexpr std::array<std::pair<std::string_view, Selection>, 3> kSelections = {{
@@ -239,6 +242,33 @@ result::Result<SoundDeclaration> readSound(std::string_view text, const Layout& 
                     CurvePoint{.distance = static_cast<float>(kDistance), .gain = static_cast<float>(kGain)});
             }
         }
+        // An emission cone, its inner angle within its outer.
+        RAWFRAME_TRY_ASSIGN(const Value* cone, kBlock.optional("cone", Value::Kind::Object));
+        if (cone != nullptr) {
+            const std::string kConePath = kBlock.pathOf("cone");
+            RAWFRAME_TRY_ASSIGN(const Record kCone, Record::of(*cone, kConeFields, kConePath));
+            RAWFRAME_TRY_ASSIGN(const Value* inner, kCone.required("innerDegrees", Value::Kind::Number));
+            RAWFRAME_TRY_ASSIGN(const Value* outer, kCone.required("outerDegrees", Value::Kind::Number));
+            RAWFRAME_TRY_ASSIGN(const Value* outerGain, kCone.required("outerGain", Value::Kind::Number));
+            const double kInner = *inner->real();
+            const double kOuter = *outer->real();
+            const double kOuterGain = *outerGain->real();
+            if (!(kInner >= 0 && kInner <= kOuter && kOuter <= 360) || !(kOuterGain >= 0 && kOuterGain <= 1)) {
+                return invalid(kConePath,
+                               "a cone's inner angle is within its outer, both 0 to 360, its outer gain 0 to 1");
+            }
+            made.cone = Cone{.innerDegrees = static_cast<float>(kInner),
+                             .outerDegrees = static_cast<float>(kOuter),
+                             .outerGain = static_cast<float>(kOuterGain)};
+        }
+        RAWFRAME_TRY_ASSIGN(const Value* doppler, kBlock.optional("doppler", Value::Kind::Number));
+        if (doppler != nullptr) {
+            const double kDoppler = *doppler->real();
+            if (!(kDoppler >= 0 && kDoppler <= 4)) {
+                return invalid(kBlock.pathOf("doppler"), "doppler is nought to four");
+            }
+            made.doppler = static_cast<float>(kDoppler);
+        }
         sound.attenuation = made;
     }
     RAWFRAME_TRY_ASSIGN(sound.virtualization, closedWord(kRecord, "virtualization", kVirtualizations));
@@ -288,6 +318,31 @@ float attenuate(const Attenuation& attenuation, float distance) noexcept {
     }
     }
     return 0;
+}
+
+float coneGain(const Cone& cone, float degrees) noexcept {
+    // Each angle is the whole cone's: a listener is off its axis by half.
+    const float kInner = cone.innerDegrees / 2;
+    const float kOuter = cone.outerDegrees / 2;
+    if (std::isnan(degrees) || degrees <= kInner) {
+        return 1;
+    }
+    if (degrees >= kOuter) {
+        return cone.outerGain;
+    }
+    const float kAlong = (degrees - kInner) / (kOuter - kInner);
+    return 1.0F + ((cone.outerGain - 1.0F) * kAlong);
+}
+
+float dopplerPitch(float doppler, float listenerToward, float sourceToward) noexcept {
+    if (!(doppler > 0)) {
+        return 1;
+    }
+    // Neither may close at sound's speed or more: the pitch is held instead.
+    const float kListener = std::clamp(listenerToward * doppler, -kSpeedOfSound * 0.9F, kSpeedOfSound * 0.9F);
+    const float kSource = std::clamp(sourceToward * doppler, -kSpeedOfSound * 0.9F, kSpeedOfSound * 0.9F);
+    const float kPitch = (kSpeedOfSound + kListener) / (kSpeedOfSound - kSource);
+    return std::isfinite(kPitch) ? std::clamp(kPitch, 0.5F, 2.0F) : 1.0F;
 }
 
 } // namespace rawframe::audio

@@ -258,6 +258,33 @@ RAWFRAME_TEST(ACurveFalloffRunsFromPointToPoint) {
     }
 }
 
+RAWFRAME_TEST(AConeAndDopplerAreReadAndBounded) {
+    const auto kAttenuation = [](std::string_view more) {
+        return with("    \"noListener\": \"flat_fallback\"\n",
+                    "    \"noListener\": \"flat_fallback\"" + std::string{more} + "\n");
+    };
+    const auto kCone = [](std::string_view inner, std::string_view outer, std::string_view gain) {
+        return ",\n    \"cone\": {\n      \"innerDegrees\": " + std::string{inner} +
+               ",\n      \"outerDegrees\": " + std::string{outer} + ",\n      \"outerGain\": " + std::string{gain} +
+               "\n    }";
+    };
+    const auto kRead = readSound(kAttenuation(kCone("60", "120", "0.25") + ",\n    \"doppler\": 1"), layout());
+    RAWFRAME_EXPECT(kRead.has_value() && kRead->attenuation->cone.has_value() &&
+                    kRead->attenuation->cone->outerDegrees == 120 && kRead->attenuation->doppler == 1);
+    for (const std::string& kRefused : {kAttenuation(kCone("130", "120", "0.25")),
+                                        kAttenuation(kCone("60", "400", "0.25")),
+                                        kAttenuation(kCone("60", "120", "2")),
+                                        kAttenuation(",\n    \"doppler\": 5")}) {
+        RAWFRAME_EXPECT(!readSound(kRefused, layout()).has_value());
+    }
+    // The gains between: the whole cone's angle, a listener half of it off.
+    const Cone kCone90{.innerDegrees = 60, .outerDegrees = 120, .outerGain = 0.25F};
+    RAWFRAME_EXPECT(coneGain(kCone90, 0) == 1 && coneGain(kCone90, 30) == 1 && coneGain(kCone90, 60) == 0.25F &&
+                    coneGain(kCone90, 45) == 0.625F && coneGain(kCone90, 180) == 0.25F);
+    // Doppler held to a half and twice, nothing without it.
+    RAWFRAME_EXPECT(dopplerPitch(0, 100, 100) == 1 && dopplerPitch(1, 0, 300) == 2 && dopplerPitch(1, -300, 0) == 0.5F);
+}
+
 RAWFRAME_TEST(HostileSoundsReadOnlyInTheirCanonicalText) {
     // A sound declaration comes with content a client fetched.
     const Layout kLayout = layout();
