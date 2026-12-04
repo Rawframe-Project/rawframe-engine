@@ -397,6 +397,8 @@ RAWFRAME_TEST(EveryEffectRuleIsRefusedAtItsField) {
          "$.master.children[2].effects[0].preDelay"},
         {"\"damping\": 0.25", "\"damping\": 1.5", DocumentError::Invalid, "$.master.children[2].effects[0].damping"},
         {"\"mix\": 1", "\"mix\": 0.3", DocumentError::NotCanonical, "$.master.children[2].effects[0].mix"},
+        // A field with no name is no field of a reverb's.
+        {"\"mix\": 1", "\"mix\": 1,\n            \"\": 1", DocumentError::Invalid, "$.master.children[2].effects[0]."},
     };
     RAWFRAME_EXPECT(refusalOf(std::string{kEffects}) == std::pair(DocumentError{}, std::string{}));
     for (const Case& each : kCases) {

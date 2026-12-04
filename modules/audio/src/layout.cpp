@@ -32,7 +32,7 @@ constexpr std::array<std::string_view, 3> kEqFields = {"type", "bypass", "bands"
 constexpr std::array<std::string_view, 4> kBandFields = {"shape", "frequency", "gain", "q"};
 constexpr std::array<std::string_view, 10> kDynamicsFields = {
     "type", "bypass", "processor", "threshold", "ratio", "attack", "release", "makeup", "knee", "key"};
-constexpr std::array<std::string_view, 10> kReverbFields = {
+constexpr std::array<std::string_view, 8> kReverbFields = {
     "type", "bypass", "decay", "preDelay", "early", "late", "damping", "mix"};
 constexpr std::array<std::string_view, 3> kConcurrencyFields = {"name", "maximumInstances", "resolution"};
 
