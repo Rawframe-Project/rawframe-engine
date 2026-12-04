@@ -12,6 +12,7 @@
 #include "rawframe/document/json.h"
 #include "rawframe/result/result.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -72,10 +73,19 @@ public:
     };
 
     /// `sources` is canonical; `directory` is the source's, relative to it;
-    /// `subassets` is the source's sidecar's map.
+    /// `subassets` is the source's sidecar's map; `target` the cook's target
+    /// profile.
     Reads(std::filesystem::path sources,
           std::filesystem::path directory,
-          std::map<std::string, content::ResourceId, std::less<>> subassets = {});
+          std::map<std::string, content::ResourceId, std::less<>> subassets = {},
+          std::string target = "any");
+
+    /// The target profile the cook is for (`CookRequest::target`), which an
+    /// importer whose output differs by device chooses its form by: a
+    /// texture's block compression. It is in every cook key.
+    [[nodiscard]] std::string_view target() const noexcept {
+        return target_;
+    }
 
     /// The bytes of the file at `path`, relative to the source's directory.
     /// Refused (`BadRead`) when it is absolute, lies outside the sources, or
@@ -116,6 +126,7 @@ private:
     std::map<std::string, content::ResourceId, std::less<>> subassets_;
     std::function<content::ResourceId()> fresh_;
     std::map<std::string, content::ResourceId, std::less<>> assigned_;
+    std::string target_;
 };
 
 /// A setting an importer takes at the top of a sidecar's `settings`, as an
@@ -166,6 +177,9 @@ struct CookStep {
     std::string_view source;
 };
 
+/// The target profiles a cook may be for; another is refused.
+inline constexpr std::array<std::string_view, 6> kTargets = {"any", "desktop", "web", "android", "ios", "android-etc2"};
+
 struct CookRequest {
     /// The authored sources, and the sidecars beside them.
     std::filesystem::path sources;
@@ -178,7 +192,10 @@ struct CookRequest {
     /// The digest of the tool doing the cook: in every key, so a changed
     /// tool never reuses what another made.
     base::Sha256Digest toolchain{};
-    /// The target profile the artifacts are for.
+    /// The target profile the artifacts are for (`kTargets`): `any` and
+    /// `desktop` (and `web`, whose browsers are a desktop's for now) cook a
+    /// texture to BC7, `android` and `ios` to ASTC 4x4, and `android-etc2`,
+    /// for phones without ASTC, to ETC2 with EAC alpha.
     std::string target = "any";
     /// The `variants_per_package`: the most material variants the
     /// artifacts' reports may count together.

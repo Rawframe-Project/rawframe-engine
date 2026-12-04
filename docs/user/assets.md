@@ -21,7 +21,7 @@ The resource's identity stays the same when the file is renamed or moved, so not
 
 | Source | Importer | Becomes |
 |---|---|---|
-| PNG, JPEG, BMP, TGA, Radiance `.hdr` | `rawframe.texture` | A texture in linear light, compressed to BC7 or kept exact (`exact`), with its smaller levels |
+| PNG, JPEG, BMP, TGA, Radiance `.hdr` | `rawframe.texture` | A texture in linear light, kept exact (`exact`) or block-compressed for the cook's target (below), with its smaller levels |
 | glTF (`.gltf`, `.glb`) | `rawframe.mesh` | Meshes, with skins; `rawframe-animation from-gltf` writes its animations as documents |
 | WAVE, Ogg Vorbis, MP3 | `rawframe.audio` | A short-form clip or Opus, as the sidecar's `tier` says |
 | TrueType, OpenType | `rawframe.font` | The font, rebuilt by the OpenType Sanitizer; WOFF is refused |
@@ -38,8 +38,18 @@ A material that needs a shader of its own is compiled through the shader toolcha
 ## Cooking
 
 ```sh
-rawframe-cook <game directory> <output> [<cache>]
+rawframe-cook [--target <profile>] <game directory> <output> [<cache>]
 ```
+
+The target profile says what the artifacts run on, and a texture not kept exact is block-compressed for it:
+
+| Target | Texture block form |
+|---|---|
+| `any` (the default), `desktop`, `web` | BC7 |
+| `android`, `ios` | ASTC 4x4 |
+| `android-etc2`, for phones without ASTC | ETC2 with EAC alpha |
+
+`rawframe-export` cooks for its own target: `android` and `ios` for a phone, `web` for a browser, `desktop` otherwise. A device that cannot sample a texture's form draws it as nothing and says so (`scene_texture_refused`).
 
 The cook reads every sidecar under the directory, runs each source's importer, and writes the artifacts, a `content.manifest` and a `cook.receipt` into the output, only when nothing failed. Each source is cooked twice and the results compared, so a cook that is not reproducible is caught. The cache keeps what earlier cooks made: an unchanged source, with every file it read unchanged, is not cooked again. A stopped cook publishes nothing.
 

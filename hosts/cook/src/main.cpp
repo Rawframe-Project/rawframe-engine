@@ -5,8 +5,12 @@
 // Import tooling, run by an author or by CI; never part of a client or a
 // server.
 //
-//   rawframe-cook <sources> <output> [<cache>]
+//   rawframe-cook [--target <profile>] <sources> <output> [<cache>]
 //   rawframe-cook --map <sources> [<source>]
+//
+// The target profile is `any` unless named: `desktop`, `web`, `android`,
+// `ios` or `android-etc2`, which chooses a texture's block compression
+// (BC7, ASTC 4x4 on a phone, ETC2 on a phone without ASTC).
 //
 // Each source is told on standard output as it is begun
 // (`cooking <n>/<count> <source>`), so a caller shows how far it is; a stop
@@ -252,11 +256,18 @@ std::optional<rawframe::cook::ShaderTools> shaderTools(const std::optional<std::
 } // namespace
 
 int main(int argc, char** argv) {
-    const bool kMap = (argc == 3 || argc == 4) && std::string_view{argv[1]} == "--map";
+    // A target profile first, where one is named.
+    std::string target = "any";
+    if (argc >= 3 && std::string_view{argv[1]} == "--target") {
+        target = argv[2];
+        argv += 2;
+        argc -= 2;
+    }
+    const bool kMap = (argc == 3 || argc == 4) && std::string_view{argv[1]} == "--map" && target == "any";
     if (!kMap && argc != 3 && argc != 4) {
-        std::fputs(
-            "usage: rawframe-cook <sources> <output> [<cache>]\n       rawframe-cook --map <sources> [<source>]\n",
-            stderr);
+        std::fputs("usage: rawframe-cook [--target <profile>] <sources> <output> [<cache>]\n"
+                   "       rawframe-cook --map <sources> [<source>]\n",
+                   stderr);
         return 2;
     }
     // The tool's own bytes are its identity in every cook key.
@@ -291,7 +302,7 @@ int main(int argc, char** argv) {
                                         .cache = std::nullopt,
                                         .importers = kImporters,
                                         .toolchain = *kToolchain,
-                                        .target = "any"};
+                                        .target = target};
     if (argc == 4) {
         request.cache = argv[3];
     }

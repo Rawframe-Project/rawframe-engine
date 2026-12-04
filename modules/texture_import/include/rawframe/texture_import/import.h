@@ -37,13 +37,24 @@ struct DecodeLimits {
 /// past the limit, before its pixels are allocated.
 [[nodiscard]] result::Result<Image> decodeImage(std::span<const std::byte> source, const DecodeLimits& limits = {});
 
+/// The block-compressed form a texture not kept exact takes: BC7 for a
+/// desktop, ASTC 4x4 for a phone, ETC2 with EAC alpha for a phone without
+/// ASTC.
+enum class Compression : std::uint8_t {
+    Bc7,
+    Astc4x4,
+    Etc2Rgba8
+};
+
 /// How an image is cooked. Color is sRGB unless the image holds data
 /// (normals, masks); `exact` keeps texels uncompressed, for pixel art and
-/// interface images; `levels` makes the full chain down to one texel.
+/// interface images; `levels` makes the full chain down to one texel;
+/// `compression` is the block form of one not kept exact.
 struct CookSettings {
     bool srgb = true;
     bool exact = false;
     bool levels = true;
+    Compression compression = Compression::Bc7;
 };
 
 /// The texture of an image: level nought is the image, each next level the

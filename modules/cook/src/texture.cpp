@@ -104,7 +104,19 @@ result::Result<std::string> normalize(const Value* settings) {
            ";levels=" + (chosen.levels ? "1" : "0");
 }
 
-result::Result<Artifact> cookTexture(std::span<const std::byte> source, std::string_view settings, Reads& /*reads*/) {
+/// The block form a picture takes for `target`: ASTC 4x4 on a phone,
+/// ETC2 with EAC alpha on a phone without ASTC, BC7 elsewhere.
+texture_import::Compression compressionFor(std::string_view target) noexcept {
+    if (target == "android" || target == "ios") {
+        return texture_import::Compression::Astc4x4;
+    }
+    if (target == "android-etc2") {
+        return texture_import::Compression::Etc2Rgba8;
+    }
+    return texture_import::Compression::Bc7;
+}
+
+result::Result<Artifact> cookTexture(std::span<const std::byte> source, std::string_view settings, Reads& reads) {
     texture::Texture cooked;
     if (settings == "grading") {
         RAWFRAME_TRY_ASSIGN(cooked, texture_import::decodeGrading(source));
@@ -124,7 +136,8 @@ result::Result<Artifact> cookTexture(std::span<const std::byte> source, std::str
         }
         const texture_import::CookSettings kSettings{.srgb = settings.contains("color=srgb"),
                                                      .exact = settings.contains("exact=1"),
-                                                     .levels = settings.contains("levels=1")};
+                                                     .levels = settings.contains("levels=1"),
+                                                     .compression = compressionFor(reads.target())};
         RAWFRAME_TRY_ASSIGN(const texture_import::Image kImage, texture_import::decodeImage(source));
         RAWFRAME_TRY_ASSIGN(cooked, texture_import::cookTexture(kImage, kSettings));
     }
