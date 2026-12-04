@@ -102,10 +102,13 @@ struct Attenuation {
     float doppler = 0;
 };
 
-/// Meters a second sound travels in air, for Doppler. A source or a
-/// listener moving faster between two updates is taken as put there, a
-/// teleport, and not as moving.
+/// Meters a second sound travels in air, for Doppler.
 inline constexpr float kSpeedOfSound = 343;
+/// A source or a listener moving faster than this between two updates,
+/// ten times sound's speed, is taken as put there, a teleport, and not as
+/// moving; a supersonic mover below it keeps its Doppler, held at the
+/// clamp.
+inline constexpr float kTeleportSpeed = 10 * kSpeedOfSound;
 
 /// A cone's gain for a listener `degrees` off where the source faces.
 [[nodiscard]] float coneGain(const Cone& cone, float degrees) noexcept;
