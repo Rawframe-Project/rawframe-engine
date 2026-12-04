@@ -28,10 +28,20 @@ struct Position {
     float z = 0;
 };
 
-/// Who hears: where, and which way is their right.
+/// Who hears: where, which way is their right, and which way they face (a
+/// source's facing, too, for its cone).
 struct Listener {
     Position position;
     Position right{.x = 1, .y = 0, .z = 0};
+    Position forward{.x = 0, .y = 0, .z = -1};
+};
+
+/// How a playing instance was heard at the last update: its gain from
+/// distance and cone, its pan, and its pitch from Doppler.
+struct Heard {
+    float gain = 1;
+    float pan = 0;
+    float pitch = 1;
 };
 
 /// One play of a declared sound, by its slot and that slot's use.
@@ -125,9 +135,13 @@ public:
     /// full concurrency set turns away, one without a voice that may not go
     /// virtual, and one of an on-demand sound before its variants are all
     /// in (`NotLoaded`).
-    [[nodiscard]] result::Result<Instance> play(std::size_t sound, std::optional<Position> at = std::nullopt);
+    [[nodiscard]] result::Result<Instance>
+    play(std::size_t sound, std::optional<Position> at = std::nullopt, std::optional<Position> facing = std::nullopt);
     void stop(Instance instance, float fade = 0);
-    void move(Instance instance, Position at);
+    /// Moves a spatial instance, and turns it to face `facing` (a direction,
+    /// for its cone); its motion between updates is its velocity, for
+    /// Doppler.
+    void move(Instance instance, Position at, std::optional<Position> facing = std::nullopt);
     /// None: no one hears spatial sounds, which follow their declaration.
     void setListener(std::optional<Listener> listener);
     /// Once a frame: takes what the mixer finished, keeps virtual positions,
@@ -137,6 +151,9 @@ public:
     void update(float seconds);
 
     [[nodiscard]] InstanceState state(Instance instance) const noexcept;
+    /// How instance `instance` was heard at the last update; none for one
+    /// that has ended.
+    [[nodiscard]] std::optional<Heard> heardAs(Instance instance) const noexcept;
     /// Sound `sound`'s declaration, or null for one not added.
     [[nodiscard]] const SoundDeclaration* declaration(std::size_t sound) const noexcept;
     [[nodiscard]] const SoundsStatistics& statistics() const noexcept;

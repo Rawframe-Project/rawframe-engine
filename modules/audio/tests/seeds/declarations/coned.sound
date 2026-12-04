@@ -1,0 +1,22 @@
+{
+  "kind": "audio.sound",
+  "formatVersion": 1,
+  "variants": [
+    {
+      "resource": "1274499474142e189b67a3b499591324"
+    }
+  ],
+  "loop": {},
+  "bus": "691c5abeb88d55ee",
+  "attenuation": {
+    "minimumDistance": 2,
+    "maximumDistance": 40,
+    "falloff": "inverse",
+    "cone": {
+      "innerDegrees": 60,
+      "outerDegrees": 120,
+      "outerGain": 0.25
+    },
+    "doppler": 1
+  }
+}

@@ -78,6 +78,15 @@ struct Variant {
     std::uint32_t weight = 1;
 };
 
+/// An emission cone: full gain within `innerDegrees` of where the source
+/// faces (the whole cone's angle), `outerGain` beyond `outerDegrees`, and
+/// the gain running straight between by angle.
+struct Cone {
+    float innerDegrees = 360;
+    float outerDegrees = 360;
+    float outerGain = 1;
+};
+
 struct Attenuation {
     float minimumDistance = 1;
     float maximumDistance = 50;
@@ -86,7 +95,21 @@ struct Attenuation {
     /// A curve's points, for `Falloff::Curve`: their distances rising,
     /// within the minimum and maximum distances.
     std::vector<CurvePoint> curve;
+    /// The cone it is heard in, by where it faces; none for every way.
+    std::optional<Cone> cone;
+    /// How much its pitch follows its and the listener's motion toward
+    /// each other, nought (none) to four; one is as sound in air does.
+    float doppler = 0;
 };
+
+/// A cone's gain for a listener `degrees` off where the source faces.
+[[nodiscard]] float coneGain(const Cone& cone, float degrees) noexcept;
+
+/// The pitch a source and a listener closing on each other at `toward`
+/// meters a second (each its speed toward the other, along the line between
+/// them) hear, scaled by `doppler`: the speed of sound over it less the
+/// closing speed, held to a half to twice.
+[[nodiscard]] float dopplerPitch(float doppler, float listenerToward, float sourceToward) noexcept;
 
 struct SoundDeclaration {
     std::vector<Variant> variants;

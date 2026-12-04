@@ -132,6 +132,40 @@ RAWFRAME_TEST(AFullConcurrencySetFollowsItsRule) {
                     std::vector<bool>({false, true, true}));
 }
 
+RAWFRAME_TEST(AConeAndDopplerShapeHowASpatialSoundIsHeard) {
+    auto mixer = *Mixer::create(layout(), {});
+    auto sounds = *Sounds::create(*mixer, layout(), {});
+    SoundDeclaration declaration{.loop = true, .bus = kSfx, .virtualization = Virtualization::TrackPosition};
+    declaration.attenuation = Attenuation{.minimumDistance = 1,
+                                          .maximumDistance = 100,
+                                          .falloff = Falloff::Linear,
+                                          .cone = Cone{.innerDegrees = 60, .outerDegrees = 120, .outerGain = 0.25F},
+                                          .doppler = 1};
+    const std::size_t kSound = *sounds->add(declared({0.5F}, declaration));
+    sounds->setListener(Listener{});
+    // Ten meters to the listener's right, facing it, facing away, and 45
+    // degrees off: the inner cone's full gain, the outer gain, and halfway.
+    const auto kToward = *sounds->play(kSound, Position{.x = 10}, Position{.x = -1});
+    const auto kAway = *sounds->play(kSound, Position{.x = 10}, Position{.x = 1});
+    const auto kAside = *sounds->play(kSound, Position{.x = 10}, Position{.x = -1, .z = -1});
+    sounds->update(0.01F);
+    const float kDistance = 1.0F - (9.0F / 99.0F);
+    RAWFRAME_EXPECT(std::abs(sounds->heardAs(kToward)->gain - kDistance) < 1e-5F);
+    RAWFRAME_EXPECT(std::abs(sounds->heardAs(kAway)->gain - (kDistance * 0.25F)) < 1e-5F);
+    RAWFRAME_EXPECT(std::abs(sounds->heardAs(kAside)->gain - (kDistance * 0.625F)) < 1e-4F);
+    // Closing on the listener at 34.3 m/s, a tenth of sound's speed: a
+    // ninth higher; the others, still, unchanged.
+    sounds->move(kToward, Position{.x = 10.0F - 0.343F});
+    sounds->update(0.01F);
+    RAWFRAME_EXPECT(std::abs(sounds->heardAs(kToward)->pitch - (343.0F / (343.0F - 34.3F))) < 1e-3F);
+    RAWFRAME_EXPECT(sounds->heardAs(kAway)->pitch == 1 && sounds->heardAs(kAside)->pitch == 1);
+    // Held still again, the pitch comes back.
+    sounds->update(0.01F);
+    RAWFRAME_EXPECT(sounds->heardAs(kToward)->pitch == 1);
+    // An instance never played is heard as nothing.
+    RAWFRAME_EXPECT(!sounds->heardAs(Instance{.slot = 1000, .generation = 1}).has_value());
+}
+
 RAWFRAME_TEST(SpatialSoundsFadeWithDistanceAndPanToTheirSide) {
     auto mixer = *Mixer::create(layout(), {});
     auto sounds = *Sounds::create(*mixer, layout(), {});

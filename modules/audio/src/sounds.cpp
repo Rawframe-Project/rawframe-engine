@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <utility>
 
 namespace rawframe::audio {
@@ -30,7 +31,13 @@ struct Live {
     std::size_t sound = 0;
     std::size_t variant = 0;
     std::optional<Position> at;
-    /// Its drawn volume as a gain, and its drawn pitch.
+    /// Which way it faces, for its cone; where it was at the last update,
+    /// and its velocity since, for Doppler.
+    std::optional<Position> facing;
+    std::optional<Position> lastAt;
+    Position velocity;
+    /// Its pitch from Doppler at the last update.
+    float doppler = 1;
     float gain = 1;
     float pitch = 1;
     /// The order instances started in: lower is older.
@@ -69,6 +76,9 @@ struct Sounds::State {
     std::vector<Live> instances;
     std::uint64_t serial = 0;
     std::optional<Listener> listener;
+    /// Where the listener was at the last update, and its velocity since.
+    std::optional<Position> lastListener;
+    Position listenerVelocity;
 
     [[nodiscard]] Live* liveOf(Instance instance) noexcept {
         if (instance.slot >= instances.size()) {
@@ -140,7 +150,45 @@ struct Sounds::State {
         const float kRight = listener->right.x * (kAt.x - kFrom.x) + listener->right.y * (kAt.y - kFrom.y) +
                              listener->right.z * (kAt.z - kFrom.z);
         const float kPan = kDistance > 0 ? std::clamp(kRight / kDistance, -1.0F, 1.0F) : 0.0F;
-        return {attenuate(*attenuation, kDistance), kPan};
+        float gain = attenuate(*attenuation, kDistance);
+        // Its cone, by how far off where it faces the listener is.
+        if (attenuation->cone && live.facing && kDistance > 0) {
+            const Position kFacing = *live.facing;
+            const float kLength =
+                std::sqrt((kFacing.x * kFacing.x) + (kFacing.y * kFacing.y) + (kFacing.z * kFacing.z));
+            if (kLength > 0) {
+                const float kCosine = ((kFacing.x * (kFrom.x - kAt.x)) + (kFacing.y * (kFrom.y - kAt.y)) +
+                                       (kFacing.z * (kFrom.z - kAt.z))) /
+                                      (kLength * kDistance);
+                const float kDegrees =
+                    std::acos(std::clamp(kCosine, -1.0F, 1.0F)) * (180.0F / std::numbers::pi_v<float>);
+                gain *= coneGain(*attenuation->cone, kDegrees);
+            }
+        }
+        return {gain, kPan};
+    }
+
+    /// The pitch Doppler gives a spatial instance now: its and the
+    /// listener's speeds toward each other.
+    [[nodiscard]] float dopplerOf(const Live& live) const noexcept {
+        const std::optional<Attenuation>& attenuation = sounds[live.sound].declaration.attenuation;
+        if (!attenuation || !(attenuation->doppler > 0) || !listener || !live.at) {
+            return 1;
+        }
+        const Position kAt = *live.at;
+        const Position kFrom = listener->position;
+        const float kDistance = distanceBetween(kFrom, kAt);
+        if (!(kDistance > 0)) {
+            return 1;
+        }
+        // From the listener toward the source.
+        const Position kToward{
+            .x = (kAt.x - kFrom.x) / kDistance, .y = (kAt.y - kFrom.y) / kDistance, .z = (kAt.z - kFrom.z) / kDistance};
+        const float kListener =
+            (listenerVelocity.x * kToward.x) + (listenerVelocity.y * kToward.y) + (listenerVelocity.z * kToward.z);
+        const float kSource =
+            -((live.velocity.x * kToward.x) + (live.velocity.y * kToward.y) + (live.velocity.z * kToward.z));
+        return dopplerPitch(attenuation->doppler, kListener, kSource);
     }
 
     [[nodiscard]] float distanceOf(const Live& live) const noexcept {
@@ -153,7 +201,7 @@ struct Sounds::State {
         const SoundDeclaration& declaration = sound.declaration;
         PlayParameters parameters{.bus = declaration.bus,
                                   .volume = 20.0F * std::log10(std::max(live.gain * audible, 1e-6F)),
-                                  .pitch = live.pitch,
+                                  .pitch = live.pitch * live.doppler,
                                   .pan = pan};
         if (declaration.loading == Loading::Stream) {
             // A stream of its own for each play, begun where the instance is
@@ -390,7 +438,7 @@ std::vector<std::size_t> Sounds::takeIdle() {
     return std::exchange(state_->idled, {});
 }
 
-result::Result<Instance> Sounds::play(std::size_t sound, std::optional<Position> at) {
+result::Result<Instance> Sounds::play(std::size_t sound, std::optional<Position> at, std::optional<Position> facing) {
     State& state = *state_;
     if (sound >= state.sounds.size()) {
         return refuse(result::ErrorClass::NotFound, AudioError::BadPlay, "no such sound");
@@ -423,6 +471,8 @@ result::Result<Instance> Sounds::play(std::size_t sound, std::optional<Position>
                 .sound = sound,
                 .variant = state.pickVariant(sound),
                 .at = at,
+                .facing = facing,
+                .lastAt = at,
                 .gain = gainOf(state.draw(declaration.volumeMinimum, declaration.volumeMaximum)),
                 .pitch = state.draw(declaration.pitchMinimum, declaration.pitchMaximum),
                 .started = ++state.serial};
@@ -457,9 +507,12 @@ void Sounds::stop(Instance instance, float fade) {
     }
 }
 
-void Sounds::move(Instance instance, Position at) {
+void Sounds::move(Instance instance, Position at, std::optional<Position> facing) {
     if (Live* live = state_->liveOf(instance)) {
         live->at = at;
+        if (facing) {
+            live->facing = facing;
+        }
     }
 }
 
@@ -469,6 +522,25 @@ void Sounds::setListener(std::optional<Listener> listener) {
 
 void Sounds::update(float seconds) {
     State& state = *state_;
+    // Velocities since the last update, for Doppler: none over no time.
+    const auto kVelocity = [seconds](std::optional<Position>& last, const std::optional<Position>& now) {
+        Position made;
+        if (last && now && seconds > 0) {
+            made = Position{.x = (now->x - last->x) / seconds,
+                            .y = (now->y - last->y) / seconds,
+                            .z = (now->z - last->z) / seconds};
+        }
+        last = now;
+        return made;
+    };
+    state.listenerVelocity =
+        kVelocity(state.lastListener, state.listener ? std::optional{state.listener->position} : std::nullopt);
+    for (Live& live : state.instances) {
+        if (live.used) {
+            live.velocity = kVelocity(live.lastAt, live.at);
+            live.doppler = state.dopplerOf(live);
+        }
+    }
     state.mixer->collect();
     if (state.settings.streamer != nullptr) {
         state.settings.streamer->update();
@@ -504,6 +576,9 @@ void Sounds::update(float seconds) {
         } else if (live.state == InstanceState::Playing && live.playback) {
             state.mixer->setVolume(*live.playback, 20.0F * std::log10(std::max(live.gain * kAudible, 1e-6F)));
             state.mixer->setPan(*live.playback, kPan);
+            if (declaration.attenuation && declaration.attenuation->doppler > 0) {
+                state.mixer->setPitch(*live.playback, live.pitch * live.doppler);
+            }
         } else if (live.state == InstanceState::Virtual && kInRange && state.voice(live, kAudible, kPan)) {
             ++state.statistics.revived;
         }
@@ -531,6 +606,17 @@ void Sounds::update(float seconds) {
         state.idled.push_back(sound);
         ++state.statistics.idled;
     }
+}
+
+std::optional<Heard> Sounds::heardAs(Instance instance) const noexcept {
+    const State& state = *state_;
+    if (instance.slot >= state.instances.size() || state.instances[instance.slot].generation != instance.generation ||
+        !state.instances[instance.slot].used) {
+        return std::nullopt;
+    }
+    const Live& kLive = state.instances[instance.slot];
+    const auto [kGain, kPan] = state.placement(kLive);
+    return Heard{.gain = kGain, .pan = kPan, .pitch = kLive.doppler};
 }
 
 InstanceState Sounds::state(Instance instance) const noexcept {
