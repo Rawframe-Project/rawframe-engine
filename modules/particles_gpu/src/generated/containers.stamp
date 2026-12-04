@@ -1,11 +1,11 @@
 # Written by tools/gen_shaders.py and read by its --check: the Maul RHI
 # release whose tools cooked these containers, the flags its DXC
 # compiles passed, and each container's SHA-256.
-maul-rhi 0.31.0
+maul-rhi 0.32.0
 dxc-flags -Gis -Qstrip_reflect -Qstrip_debug
-container particle.d3d12.mrsc 8068fc3c15f1d41a9409a1dba93684c7c651222b7fd88f5a1715f96230f87252
+container particle.d3d12.mrsc 350cf08666cfc2b3e12a195b6a9f5d307849ef6ef4edbb155662a598b815f148
 container particle.metal.mrsc 8d95a41d6ff7691bfe6203f8b8fe9edbfd21bfd5649f8cbf36832d6ced9c6986
 container particle.mrsc ca2c95051ee52272fb822a73cdb22285b085b5db701e497fd0eee5e8ebb2b40d
-container spawn.d3d12.mrsc 0479e110bf429d308d8c5382121b047fa90dd1d0966fdf85d3e2505ff2bcb0d2
-container spawn.metal.mrsc cdd565c0face5ff8af421e1cdebb042253d244aa2b5c19af80d01e369c6a02b0
+container spawn.d3d12.mrsc ac2083c5d320de14cfcb50edfadbee32db0f7d9432c2d0faedc8eee5a0f787f1
+container spawn.metal.mrsc 09a3bc7dd209ac6a5d26c3b7661ae7f687cd5256221f12e201976dedeacc34c3
 container spawn.mrsc 2e961f069a0c678e83a68f2a58dcb3413cb669851bc6852c7f1dfefa2b293ecb

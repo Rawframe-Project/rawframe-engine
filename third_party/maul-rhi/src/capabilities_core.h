@@ -29,6 +29,17 @@ mrhiDiagnosticCode mrhiLimitDiagnostic(size_t field);
 // contract classes absent-rejected.
 void mrhiMaskFeatures(mrhiFeatures* features, mrhiDriverKind driver);
 
+// Whether the build answers present times: not one for the web, where the
+// browser paces presentation and reports nothing whatever the driver, so
+// that no adapter grants present_timing there and the core's present time
+// calls compile down to their refusals; unless the test driver, which
+// grants it as its adapter says, is built.
+#if defined(__wasm__) && !defined(MAUL_RHI_TEST_DRIVER)
+#define MRHI_PRESENT_TIMES false
+#else
+#define MRHI_PRESENT_TIMES true
+#endif
+
 // The formats the contract lists, in order.
 #define MRHI_KNOWN_FORMATS 70
 extern const mrhiFormat mrhiKnownFormats[MRHI_KNOWN_FORMATS];

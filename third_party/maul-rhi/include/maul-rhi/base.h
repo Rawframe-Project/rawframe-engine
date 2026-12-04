@@ -26,7 +26,7 @@ extern "C"
 #define MRHI_VERSION_MAJOR 0
 // x-release-please-end
 // x-release-please-start-minor
-#define MRHI_VERSION_MINOR 31
+#define MRHI_VERSION_MINOR 32
 // x-release-please-end
 // x-release-please-start-patch
 #define MRHI_VERSION_PATCH 0
@@ -735,6 +735,15 @@ extern "C"
         // A shared texture's export opened on a device that has it open
         // already.
         mrhi_diagnosticSharedOpen = 165,
+        // A present time requested past the device's presentTimings budget.
+        mrhi_diagnosticPresentTimings = 166,
+        // A present time requested for a resource that is not a surface image,
+        // or twice for an image.
+        mrhi_diagnosticPresentTimeRequest = 167,
+        // A target time set on a resource that is not a surface image.
+        mrhi_diagnosticPresentTarget = 168,
+        // A target time more than a second past the host's clock.
+        mrhi_diagnosticPresentTargetHorizon = 169,
     };
 
     // A record from an instance's or a device's diagnostic queue.

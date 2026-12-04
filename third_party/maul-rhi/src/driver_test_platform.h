@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
 //
-// What the test driver holds for an instance where a platform would:
-// the windows' surfaces, and shared textures, which stand for a
-// platform's shared memory and timelines. An instance holds a record of
+// What the test driver holds where a platform would: an instance's
+// windows' surfaces; a device's display, which reports when timed surface
+// images reached it; and shared textures, which stand for a platform's
+// shared memory and timelines. An instance holds a record of
 // each shared texture with the textures of its devices that hold it, and
 // a device links its textures to the records.
 
@@ -46,6 +47,71 @@ void mrhiTestDestroySurface(TestSurfaces* surfaces, uint64_t handle);
 // present to it.
 void mrhiTestSurfaceCaps(const TestSurfaces* surfaces, uint64_t surface, uint64_t adapter,
                          mrhiSurfaceCaps* capsOut);
+
+// A timed surface image the display will report: its frame's tag, its
+// slot in that frame plus one, its swapchain, the time it is shown no
+// earlier than (0 for none), whether its frame has finished, when, in
+// the host's nanoseconds, and the frames still to be submitted before
+// the report, and whether its swapchain ended first, which loses the
+// report.
+typedef struct TestTimed
+{
+    uint64_t tag;
+    uint32_t resource;
+    uint64_t swapchain;
+    uint64_t targetNs;
+    bool finished;
+    uint64_t finishedNs;
+    uint32_t wait;
+    bool ended;
+} TestTimed;
+
+// A device's display: the timed images it will report, at most limit, in
+// room its device allocated from the presentTimings budget; what it
+// reports them with (NULL for mrhi_presentUnknown), read at each report;
+// and how many frames after its frame finishes an image is reported.
+typedef struct TestDisplay
+{
+    TestTimed* timed;
+    uint32_t count;
+    uint32_t limit;
+    const mrhiPresentTime* time;
+    uint32_t delay;
+} TestDisplay;
+
+// Opens a device's display, with room for limit reports from the
+// allocator, as the adapter's test describes it: false when the
+// allocator fails. Closing it gives the room back.
+MRHI_NODISCARD bool mrhiTestOpenDisplay(TestDisplay* display, const mrhiAllocator* allocator,
+                                        uint32_t limit, const mrhiTestAdapter* adapter);
+void mrhiTestCloseDisplay(TestDisplay* display, const mrhiAllocator* allocator);
+
+// Takes a submitted frame's timed images, and counts the frame for the
+// images already waiting.
+void mrhiTestPresent(TestDisplay* display, const mrhiDriverFrame* frame, uint64_t tag);
+
+// A frame finished: its images wait delay frames, or, when it failed,
+// are forgotten, the core answering them.
+void mrhiTestFinished(TestDisplay* display, uint64_t tag, bool failed);
+
+// A swapchain was configured again or ended: its images' reports are
+// lost, and they are reported as unknown.
+void mrhiTestEndDisplay(TestDisplay* display, uint64_t swapchain);
+
+// Moves up to capacity reports due into times and returns how many it
+// moved. An image with a target is reported only once the target has
+// passed, shown no earlier than it. A report still waiting a second
+// after the later of its frame's end and its target, the bound
+// drivers.md sets, is given up on as unknown, as a native driver's is
+// when the display never reports it.
+size_t mrhiTestReport(TestDisplay* display, mrhiDriverPresentTime* times, size_t capacity);
+
+// A test pipeline cache: a magic, then the pipelines made by the devices
+// before, as a platform's cache holds what they compiled. Reading one
+// gives that count, and false for bytes that are not one; writing one
+// fills it when the capacity allows and returns its size either way.
+MRHI_NODISCARD bool mrhiTestReadCache(const void* bytes, size_t size, uint64_t* countOut);
+size_t mrhiTestWriteCache(uint64_t count, void* bytes, size_t capacity);
 
 // The shared textures an instance's devices hold at once, and the ones
 // a frame hands over at most.

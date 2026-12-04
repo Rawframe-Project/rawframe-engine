@@ -9,32 +9,43 @@
 # that release's spirv-cross and DXC; tools/gen_test_shaders.py and
 # tools/gen_kernels.py refuse every tool they run that is not its pin.
 # `tools/mrhi_container.py --tools` prints the lines below, which a cook
-# copies into the stamp it keeps beside its containers.
+# copies into the stamp it keeps beside its containers, and
+# tools/fetch_shader_tools.py fetches the pinned tools.
 #
-# Standard library only.
+# usage: shader_tools.py, which prints each installed tool's identity
+# beside its pin and exits 1 when any differs. Standard library only.
 
 import re
 import subprocess
 import sys
 
-# Each tool's identity as identities() reads it from the installed tool.
-# spirv-cross is the family's distribution package, which names no
-# revision of its own; DXC is the family's release of
-# microsoft/DirectXShaderCompiler, as `dxc --version` names it.
+# Each tool's identity as identities() reads it from the installed tool:
+# every tool is the one of the Vulkan SDK release SDK names, whose builds for
+# Windows, macOS and Linux name the same identities and make the same
+# bytes. An identity names the tool's source, never its build: a
+# spirv-cross its Git revision without the time it was built, a DXC its
+# version and commit.
+SDK = "1.4.341.1"
+# Each host's download of the SDK from LunarG, and the SHA-256 LunarG
+# publishes for it (https://sdk.lunarg.com/sdk/sha/SDK/HOST/FILE.txt).
+SDK_FILES = {
+    "linux": ("vulkansdk-linux-x86_64-1.4.341.1.tar.xz",
+              "3bf0f762afb6c79bc6a9d9fb5998745ccff928800a29619b501ed9de7fd9789b"),
+    "mac": ("vulkansdk-macos-1.4.341.1.zip",
+            "632cbe96c8ed6ed00c6ce25e3a7738c466134f76586e1c51f1419410d7f9042e"),
+    "windows": ("vulkansdk-windows-X64-1.4.341.1.exe",
+                "bcf2d75aa9556889ab974858666e20b3655b6055a0db704ccb47279ff33b5bfe"),
+}
 PINNED = {
-    "glslang": "glslang 15.1.0",
-    "SPIRV-Tools": "SPIRV-Tools v2025.1",
-    "spirv-cross": "spirv-cross 2021.01.15+1.3.239.0",
-    "dxc": "libdxcompiler 1.9.0.1, 0d3ee6b5",
+    "glslang": "glslang 16.2.0",
+    "SPIRV-Tools": "SPIRV-Tools v2026.1",
+    "spirv-cross": "spirv-cross vulkan-sdk-1.4.341.0",
+    "dxc": "libdxcompiler 1.9.0.5180, e3554182",
 }
 # The tools a cook runs through tools/mrhi_dxil.py and tools/mrhi_msl.py.
 CROSSING = ("spirv-cross", "dxc")
-# DXC's stamp lines: the release asset of microsoft/DirectXShaderCompiler
-# and its SHA-256.
-DXC_RELEASE = (
-    "dxc linux_dxc_2026_07_29 (v1.9.2607, libdxcompiler 1.9.0.1, 0d3ee6b5)",
-    "dxc sha256:55665c87824051ed4774ff3280a79ccbbb7d39243b9736ca5e98222134112d54",
-)
+# DXC's stamp line.
+DXC_RELEASE = (f"dxc Vulkan SDK {SDK} ({PINNED['dxc']})",)
 
 
 def output(*command):
@@ -55,11 +66,12 @@ def dxc_identity(dxc="dxc"):
 
 
 def spirv_cross_identity():
-    """The installed spirv-cross: its revision, or the version of the
-    distribution package that has none."""
+    """The installed spirv-cross: the Git revision its build names, without
+    the time it was built, or all it answers when it names none."""
     cross = output("spirv-cross", "--revision").strip()
-    if cross in ("", "(Debian package)"):
-        cross = output("dpkg-query", "-W", "-f=${Version}", "spirv-cross").rsplit("-", 1)[0]
+    found = re.fullmatch(r"Git commit: (\S+) Timestamp: \S+", cross)
+    if found is not None:
+        cross = found.group(1)
     return f"spirv-cross {cross}" if cross else "spirv-cross: not found"
 
 
@@ -97,3 +109,16 @@ def pin_lines(dxc_flags):
     stamps write them."""
     return [f"tool {PINNED['spirv-cross']}", *(f"tool {line}" for line in DXC_RELEASE),
             "tool dxc flags " + " ".join(dxc_flags)]
+
+
+def main():
+    """Prints each installed tool's identity beside its pin; exits 1 when
+    any is not its pin."""
+    found = identities(PINNED)
+    for name, pin in PINNED.items():
+        print(f"{name}: installed {found[name]}, pinned {pin}")
+    return 1 if unpinned(found) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

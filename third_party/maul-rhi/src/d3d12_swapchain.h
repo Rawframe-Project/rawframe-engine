@@ -80,6 +80,9 @@ void mrhiD3d12GiveBack(mrhiD3d12Swapchains* swapchains, uint64_t handle, uint64_
 ID3D12Resource* mrhiD3d12ImageOf(const mrhiD3d12Swapchains* swapchains, uint64_t handle,
                                  uint64_t image);
 
+// A swapchain's DXGI swapchain.
+IDXGISwapChain3* mrhiD3d12DxgiOf(const mrhiD3d12Swapchains* swapchains, uint64_t handle);
+
 // Presents a swapchain's acquired image after the work queued so far:
 // false when the device is lost.
 MRHI_NODISCARD bool mrhiD3d12Present(mrhiD3d12Swapchains* swapchains, uint64_t handle);

@@ -25,6 +25,11 @@ static mrhiVulkanSwapchain* Find(const mrhiVulkanSwapchains* swapchains, uint64_
                : nullptr;
 }
 
+mrhiVulkanSwapchain* mrhiVulkanSwapchainOf(const mrhiVulkanSwapchains* swapchains, uint64_t handle)
+{
+    return Find(swapchains, handle);
+}
+
 // Destroys a swapchain and its semaphores, on an idle queue.
 static void Free(const mrhiVulkanSwapchains* swapchains, mrhiVulkanSwapchain* slot)
 {
@@ -125,6 +130,88 @@ static VkResult Fill(const mrhiVulkanSwapchains* swapchains, mrhiVulkanSwapchain
     return result;
 }
 
+// The stage a swapchain of the surface is asked present times for, the
+// first pixel leaving for the display, or failing that becoming
+// visible: 0 where the device is not granted present timing or the
+// surface does not offer it with present ids.
+static VkPresentStageFlagsEXT TimingStage(const mrhiVulkanSwapchains* swapchains,
+                                          VkSurfaceKHR surface)
+{
+    PFN_vkGetPhysicalDeviceSurfaceCapabilities2KHR read =
+        swapchains->vulkan->vkGetPhysicalDeviceSurfaceCapabilities2KHR;
+    if (swapchains->timingQueue == 0 || read == nullptr)
+    {
+        return 0;
+    }
+    VkSurfaceCapabilitiesPresentId2KHR ids = {
+        .sType = VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_PRESENT_ID_2_KHR};
+    VkPresentTimingSurfaceCapabilitiesEXT timing = {
+        .sType = VK_STRUCTURE_TYPE_PRESENT_TIMING_SURFACE_CAPABILITIES_EXT,
+        .pNext = &ids,
+    };
+    VkSurfaceCapabilities2KHR caps = {
+        .sType = VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_2_KHR,
+        .pNext = &timing,
+    };
+    const VkPhysicalDeviceSurfaceInfo2KHR info = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SURFACE_INFO_2_KHR,
+        .surface = surface,
+    };
+    if (read(swapchains->physical, &info, &caps) != VK_SUCCESS || !timing.presentTimingSupported ||
+        !ids.presentId2Supported)
+    {
+        return 0;
+    }
+    VkPresentStageFlagsEXT stages = timing.presentStageQueries;
+    return (stages & VK_PRESENT_STAGE_IMAGE_FIRST_PIXEL_OUT_BIT_EXT) != 0
+               ? VK_PRESENT_STAGE_IMAGE_FIRST_PIXEL_OUT_BIT_EXT
+               : stages & VK_PRESENT_STAGE_IMAGE_FIRST_PIXEL_VISIBLE_BIT_EXT;
+}
+
+// The flags of a swapchain asked present times.
+#define MRHI_VULKAN_TIMED_SWAPCHAIN                                                                \
+    (VK_SWAPCHAIN_CREATE_PRESENT_TIMING_BIT_EXT | VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR)
+
+// Sets up a swapchain made for present timing: its queue of times, and
+// the time domain they are asked in, the host's clock where the
+// swapchain offers it, else its own clock for the stage, else its own;
+// left untimed when a call fails or no domain is offered.
+static void Time(const mrhiVulkanSwapchains* swapchains, mrhiVulkanSwapchain* slot,
+                 VkPresentStageFlagsEXT stage)
+{
+    const mrhiVulkanDevice* api = swapchains->api;
+    VkTimeDomainKHR domains[8];
+    uint64_t ids[8];
+    VkSwapchainTimeDomainPropertiesEXT offered = {
+        .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_TIME_DOMAIN_PROPERTIES_EXT,
+        .timeDomainCount = 8,
+        .pTimeDomains = domains,
+        .pTimeDomainIds = ids,
+    };
+    uint64_t counter = 0;
+    if (stage == 0 ||
+        api->vkSetSwapchainPresentTimingQueueSizeEXT(swapchains->device, slot->swapchain,
+                                                     swapchains->timingQueue) != VK_SUCCESS)
+    {
+        return;
+    }
+    VkResult read = api->vkGetSwapchainTimeDomainPropertiesEXT(swapchains->device, slot->swapchain,
+                                                               &offered, &counter);
+    const VkTimeDomainKHR preferred[3] = {mrhiVulkanHostDomain(),
+                                          VK_TIME_DOMAIN_PRESENT_STAGE_LOCAL_EXT,
+                                          VK_TIME_DOMAIN_SWAPCHAIN_LOCAL_EXT};
+    for (uint32_t p = 0; p < 3 && !slot->timed && (read == VK_SUCCESS || read == VK_INCOMPLETE);
+         ++p)
+    {
+        for (uint32_t i = 0; i < offered.timeDomainCount && !slot->timed; ++i)
+        {
+            slot->timed = domains[i] == preferred[p];
+            slot->domainId = slot->timed ? ids[i] : 0;
+        }
+    }
+    slot->stage = slot->timed ? stage : 0;
+}
+
 // Makes a swapchain in a free slot: the slot once vkCreateSwapchainKHR
 // was called, NULL for a refusal before it.
 static mrhiResult Make(mrhiVulkanSwapchains* swapchains, VkSurfaceKHR surface,
@@ -173,10 +260,12 @@ static mrhiResult Make(mrhiVulkanSwapchains* swapchains, VkSurfaceKHR surface,
         .viewFormatCount = 2,
         .pViewFormats = formats,
     };
+    VkPresentStageFlagsEXT stage = TimingStage(swapchains, surface);
     VkSwapchainCreateInfoKHR info = {
         .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
         .pNext = mutableFormat ? &list : nullptr,
-        .flags = mutableFormat ? VK_SWAPCHAIN_CREATE_MUTABLE_FORMAT_BIT_KHR : 0,
+        .flags = (mutableFormat ? VK_SWAPCHAIN_CREATE_MUTABLE_FORMAT_BIT_KHR : 0) |
+                 (stage != 0 ? MRHI_VULKAN_TIMED_SWAPCHAIN : 0),
         .surface = surface,
         .imageFormat = format.format,
         .imageColorSpace = format.colorSpace,
@@ -201,6 +290,10 @@ static mrhiResult Make(mrhiVulkanSwapchains* swapchains, VkSurfaceKHR surface,
         if (result != VK_SUCCESS)
         {
             Free(swapchains, slot);
+        }
+        else
+        {
+            Time(swapchains, slot, stage);
         }
     }
     *slotOut = slot;
@@ -343,6 +436,7 @@ uint32_t mrhiVulkanPresentSemaphores(mrhiVulkanSwapchains* swapchains, const mrh
                                      uint64_t serial)
 {
     uint32_t count = 0;
+    swapchains->presentTimed = false;
     for (uint32_t i = 0; i < frame->resourceCount; ++i)
     {
         const mrhiDriverResource* resource = &frame->resources[i];
@@ -369,6 +463,18 @@ uint32_t mrhiVulkanPresentSemaphores(mrhiVulkanSwapchains* swapchains, const mrh
         swapchains->presentImages[count] = image;
         swapchains->presentWaits[count] = slot->presentReady[image];
         swapchains->presentSlots[count] = (uint32_t)(slot - swapchains->slots);
+        // A timed swapchain's every present has an id; only a timed
+        // image's asks for its time, and only while the queue has room
+        // for its report: a full queue would fail the present.
+        slot->presentId += slot->timed ? 1 : 0;
+        slot->asked = slot->timed && resource->timed && slot->pending < swapchains->timingQueue;
+        swapchains->presentIds[count] = slot->timed ? slot->presentId : 0;
+        swapchains->presentTimings[count] = (VkPresentTimingInfoEXT){
+            .sType = VK_STRUCTURE_TYPE_PRESENT_TIMING_INFO_EXT,
+            .timeDomainId = slot->domainId,
+            .presentStageQueries = slot->asked ? slot->stage : 0,
+        };
+        swapchains->presentTimed = swapchains->presentTimed || slot->timed;
         ++count;
     }
     swapchains->presentCount = count;
@@ -382,8 +488,20 @@ bool mrhiVulkanPresent(mrhiVulkanSwapchains* swapchains)
     {
         return true;
     }
+    const VkPresentTimingsInfoEXT timings = {
+        .sType = VK_STRUCTURE_TYPE_PRESENT_TIMINGS_INFO_EXT,
+        .swapchainCount = count,
+        .pTimingInfos = swapchains->presentTimings,
+    };
+    const VkPresentId2KHR ids = {
+        .sType = VK_STRUCTURE_TYPE_PRESENT_ID_2_KHR,
+        .pNext = &timings,
+        .swapchainCount = count,
+        .pPresentIds = swapchains->presentIds,
+    };
     const VkPresentInfoKHR info = {
         .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+        .pNext = swapchains->presentTimed ? &ids : nullptr,
         .waitSemaphoreCount = count,
         .pWaitSemaphores = swapchains->presentWaits,
         .swapchainCount = count,
@@ -394,7 +512,13 @@ bool mrhiVulkanPresent(mrhiVulkanSwapchains* swapchains)
     VkResult result = swapchains->api->vkQueuePresentKHR(swapchains->queue, &info);
     for (uint32_t i = 0; i < count; ++i)
     {
-        swapchains->slots[swapchains->presentSlots[i]].presented = swapchains->presentResults[i];
+        mrhiVulkanSwapchain* slot = &swapchains->slots[swapchains->presentSlots[i]];
+        slot->presented = swapchains->presentResults[i];
+        // Only a present that went through queued a report: the count
+        // rises here alone, so a frame whose submission failed, never
+        // presented, takes no room.
+        slot->asked = slot->asked && slot->presented >= 0;
+        slot->pending += slot->asked ? 1 : 0;
     }
     swapchains->presentCount = 0;
     return result != VK_ERROR_DEVICE_LOST;

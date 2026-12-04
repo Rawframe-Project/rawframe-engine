@@ -45,6 +45,7 @@ mrhiDeviceDef mrhiDefaultDeviceDef(void)
     def.budgets.frameUploadBytes = 1u << 20;
     def.budgets.readbackBytes = 1u << 20;
     def.budgets.readbacks = 64;
+    def.budgets.presentTimings = 16;
     def.budgets.querySets = 16;
     def.budgets.queries = 4096;
     def.budgets.heaps = 4;
@@ -393,6 +394,8 @@ static mrhiDevice* Allocate(const mrhiDeviceDef* def)
     size_t readbacksAt =
         mrhiLayoutAdd(&layout, limits->readbacks, sizeof(mrhiReadback), alignof(mrhiReadback));
     size_t ringAt = mrhiLayoutAdd(&layout, limits->readbackBytes, 1, alignof(max_align_t));
+    size_t timesAt = mrhiLayoutAdd(&layout, limits->presentTimings, sizeof(mrhiPresentTimeRecord),
+                                   alignof(mrhiPresentTimeRecord));
     size_t firstsAt =
         mrhiLayoutAdd(&layout, def->limits.framesInFlight, sizeof(uint32_t), alignof(uint32_t));
     size_t countsInFlightAt =
@@ -425,6 +428,11 @@ static mrhiDevice* Allocate(const mrhiDeviceDef* def)
     for (uint32_t i = 0; i < limits->readbacks; ++i)
     {
         device->readbacks[i] = (mrhiReadback){0};
+    }
+    device->presentTimes = (mrhiPresentTimeRecord*)(block + timesAt);
+    for (uint32_t i = 0; i < limits->presentTimings; ++i)
+    {
+        device->presentTimes[i] = (mrhiPresentTimeRecord){0};
     }
     device->queue = (mrhiDeviceNotification*)(block + queueAt);
     mrhiInitDiagnostics(&device->diagnostics, (mrhiDiagnostic*)(block + diagnosticsAt),

@@ -20,10 +20,10 @@
 // The SPI version a driver's vtable must carry. Any change to the SPI
 // headers or to a public type they reach, or to what a driver must do or
 // may assume, raises it; 4 is the first installed.
-#define MRHI_SPI_VERSION 20
+#define MRHI_SPI_VERSION 21
 // What a driver sees at this version, as tools/check_spi_version.py
 // digests it; --write records it.
-// SPI digest: 3228f1e3c92a95197d349992fed75855dfc8df1637bc0c17567c1178eb19e591
+// SPI digest: 3f173ef12e268c80c317187f612138fedf6fdd2394367c5d002f67b910063329
 
 // The pass classes (mrhiPassClass): graphics, async compute and transfer.
 #define MRHI_PASS_CLASSES 3
@@ -56,6 +56,17 @@ typedef struct mrhiDriverEvent
     uint64_t tag;
     mrhiResult outcome;
 } mrhiDriverEvent;
+
+// The answer for a timed surface image: its frame's tag, its slot in
+// that frame's resources plus one, and when it reached the screen, in
+// the host's monotonic nanoseconds (mrhiPresentTime), shownNs and
+// refreshNs 0 unless it was shown.
+typedef struct mrhiDriverPresentTime
+{
+    uint64_t tag;
+    uint32_t resource;
+    mrhiPresentTime time;
+} mrhiDriverPresentTime;
 
 // A compute pipeline the core has checked, as its driver makes it: its
 // label, its shader's driver handle and reflection, the entry point
@@ -123,6 +134,13 @@ typedef enum mrhiDriverResourceKind
 // when the frame keeps the turn). A shared texture rests sampled: the
 // frame's barriers begin and end it so. The frame names it even when no
 // kept pass uses it (needed is false), and its signal is still owed.
+//
+// A surface image is timed when the program asked when it reaches the
+// screen: the driver answers it once through presentTimes. Its targetNs,
+// on a device granted present_timing_target, is the time in the host's
+// monotonic nanoseconds it is shown no earlier than (0 for none); a
+// timed image with a target is answered at most a second after the later
+// of its frame's end and the target.
 typedef struct mrhiDriverResource
 {
     mrhiDriverResourceKind kind;
@@ -137,6 +155,8 @@ typedef struct mrhiDriverResource
     uint64_t memoryBytes;
     uint64_t sharedWait;
     uint64_t sharedSignal;
+    bool timed;
+    uint64_t targetNs;
 } mrhiDriverResource;
 
 // A resource a kept pass declares, its targets among them: its frame
@@ -367,6 +387,14 @@ typedef struct mrhiDeviceDriverVtable
     // without waiting: the value a side's turn begins at, which the
     // timeline passes when that side hands the texture over.
     bool (*sharedReady)(void* self, uint64_t texture, uint64_t value);
+    // Moves up to capacity answers for timed surface images into times
+    // and returns how many it moved. Each timed image of a frame that
+    // finished without error is answered once, and only after poll
+    // reported its frame: with mrhi_presentUnknown when its swapchain was
+    // configured again or ended first. A frame that finished with an error
+    // has its images answered by the core. Called only by a device granted
+    // present_timing.
+    size_t (*presentTimes)(void* self, mrhiDriverPresentTime* times, size_t capacity);
 } mrhiDeviceDriverVtable;
 
 typedef struct mrhiDeviceDriver

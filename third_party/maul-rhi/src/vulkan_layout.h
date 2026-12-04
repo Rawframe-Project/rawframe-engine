@@ -67,6 +67,10 @@ typedef struct mrhiVulkanLayout
     size_t presentWaits;
     size_t presentResults;
     size_t presentSlots;
+    size_t presentIds;
+    size_t presentTimings;
+    // The timed presents, of a device granted present timing.
+    size_t timed;
     uint32_t blockCount;
     uint32_t nodeCount;
 } mrhiVulkanLayout;

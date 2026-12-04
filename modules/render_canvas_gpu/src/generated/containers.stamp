@@ -1,11 +1,11 @@
 # Written by tools/gen_shaders.py and read by its --check: the Maul RHI
 # release whose tools cooked these containers, the flags its DXC
 # compiles passed, and each container's SHA-256.
-maul-rhi 0.31.0
+maul-rhi 0.32.0
 dxc-flags -Gis -Qstrip_reflect -Qstrip_debug
-container sprite.d3d12.mrsc 122843d486119139db0c1ed6ed764040eb6e28db76a0f24d6c06f1b25e1b2e1d
-container sprite.metal.mrsc 551135726837f63d6cd7f1b6d5b305e9afb745d27f5d7c980377112a62b03c5f
+container sprite.d3d12.mrsc 1b359609dfe803a4db6b6730dcf97282f8d75ebd9aeec88c869abb02191e12ba
+container sprite.metal.mrsc b8fa5f677f0924be39de9976fadb2eff6433a5696c3b2dec74ceed6a4175c4dc
 container sprite.mrsc 59da12d4b46d582d74e9f70a0f57db2e88ea89080e8a5029a1ca6d11b3ae0395
-container ui.d3d12.mrsc 1b448dc310bb06d61fd617d3209b45d6b75a3160b20c35f512a1d8493ef8ef80
-container ui.metal.mrsc b845da5baece533c6ef9d13dd5ac9c78196aa910f69732ff47631f7cddabaf29
+container ui.d3d12.mrsc 534e9fab5d9772e292383388435e302a11dcb4ff7b817f3691a7550d398ee0fb
+container ui.metal.mrsc ade7388904045b9fcf331d00ad7bd0662d2761fadc962ef66e8c8cb3a1c43039
 container ui.mrsc c2af74f55d88856fd07ed3784fd1ed8ee0ec4917fb06da1a4d18e9e1801db1cb

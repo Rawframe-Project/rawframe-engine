@@ -1,16 +1,23 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
 //
-// What the test driver holds where a platform would: surfaces, and
-// shared textures' records, which outlive every texture but the last
+// What the test driver holds where a platform would: surfaces, a
+// device's display, and shared textures' records, which outlive every texture but the last
 // that holds them, and whose handles in a description are their index
 // plus one.
 
 #include "driver_test_platform.h"
 
+#include "allocator.h"
+#include "host_clock.h"
 #include "invariant.h"
 
+#include <stdalign.h>
 #include <string.h>
+
+// How long after its frame finished a report is given up on, in
+// nanoseconds.
+#define TEST_GIVE_UP_NS UINT64_C(1000000000)
 
 mrhiResult mrhiTestMakeSurface(TestSurfaces* surfaces, const mrhiChain* source, uint64_t* handleOut)
 {
@@ -216,4 +223,145 @@ void mrhiTestSignal(TestShareSide* side, const TestSignals* signals)
         TestShared* shared = &side->table->records[signals->shared[i] - 1];
         shared->value = signals->values[i] > shared->value ? signals->values[i] : shared->value;
     }
+}
+
+bool mrhiTestOpenDisplay(TestDisplay* display, const mrhiAllocator* allocator, uint32_t limit,
+                         const mrhiTestAdapter* adapter)
+{
+    *display = (TestDisplay){
+        .timed = limit > 0 ? mrhiAllocate(allocator, limit * sizeof(TestTimed), alignof(TestTimed))
+                           : nullptr,
+        .limit = limit,
+        .time = adapter->presentTime,
+        .delay = adapter->presentTimeDelay,
+    };
+    return limit == 0 || display->timed != nullptr;
+}
+
+void mrhiTestCloseDisplay(TestDisplay* display, const mrhiAllocator* allocator)
+{
+    if (display->timed != nullptr)
+    {
+        mrhiRelease(allocator, display->timed, display->limit * sizeof(TestTimed),
+                    alignof(TestTimed));
+    }
+}
+
+void mrhiTestPresent(TestDisplay* display, const mrhiDriverFrame* frame, uint64_t tag)
+{
+    for (uint32_t i = 0; i < display->count; ++i)
+    {
+        TestTimed* timed = &display->timed[i];
+        timed->wait -= timed->finished && timed->wait > 0 ? 1 : 0;
+    }
+    for (uint32_t i = 0; i < frame->resourceCount; ++i)
+    {
+        const mrhiDriverResource* resource = &frame->resources[i];
+        if (resource->timed)
+        {
+            // The core holds a record of each, within the budget the room
+            // was made from.
+            MRHI_ASSERT(display->count < display->limit);
+            display->timed[display->count++] = (TestTimed){
+                .tag = tag,
+                .resource = i + 1,
+                .swapchain = resource->handle,
+                .targetNs = resource->targetNs,
+            };
+        }
+    }
+}
+
+void mrhiTestFinished(TestDisplay* display, uint64_t tag, bool failed)
+{
+    uint32_t i = 0;
+    while (i < display->count)
+    {
+        TestTimed* timed = &display->timed[i];
+        if (timed->tag == tag && failed)
+        {
+            *timed = display->timed[--display->count];
+            continue;
+        }
+        if (timed->tag == tag)
+        {
+            timed->finished = true;
+            timed->finishedNs = mrhiHostNs();
+            timed->wait = display->delay;
+        }
+        ++i;
+    }
+}
+
+void mrhiTestEndDisplay(TestDisplay* display, uint64_t swapchain)
+{
+    for (uint32_t i = 0; i < display->count; ++i)
+    {
+        display->timed[i].ended =
+            display->timed[i].ended || display->timed[i].swapchain == swapchain;
+    }
+}
+
+size_t mrhiTestReport(TestDisplay* display, mrhiDriverPresentTime* times, size_t capacity)
+{
+    size_t moved = 0;
+    uint32_t i = 0;
+    uint64_t now = mrhiHostNs();
+    while (i < display->count && moved < capacity)
+    {
+        const TestTimed* timed = &display->timed[i];
+        // The bound counts from the later of the frame's end and the
+        // target.
+        uint64_t from = timed->finishedNs > timed->targetNs ? timed->finishedNs : timed->targetNs;
+        bool given = timed->finished && now >= from && now - from >= TEST_GIVE_UP_NS;
+        bool shown = timed->wait == 0 && now >= timed->targetNs;
+        if (!timed->finished || (!shown && !given))
+        {
+            ++i;
+            continue;
+        }
+        mrhiPresentTime time = {.outcome = mrhi_presentUnknown};
+        if (display->time != nullptr && !timed->ended && shown)
+        {
+            time = *display->time;
+            bool early = time.outcome == mrhi_presentShown && time.shownNs < timed->targetNs;
+            time.shownNs = early ? timed->targetNs : time.shownNs;
+        }
+        times[moved++] =
+            (mrhiDriverPresentTime){.tag = timed->tag, .resource = timed->resource, .time = time};
+        display->timed[i] = display->timed[--display->count];
+    }
+    return moved;
+}
+
+static const char TEST_CACHE_MAGIC[8] = {'M', 'R', 'H', 'I', 'T', 'E', 'S', 'T'};
+
+bool mrhiTestReadCache(const void* bytes, size_t size, uint64_t* countOut)
+{
+    const unsigned char* data = bytes;
+    if (size != 16 || memcmp(data, TEST_CACHE_MAGIC, sizeof(TEST_CACHE_MAGIC)) != 0)
+    {
+        return false;
+    }
+    uint64_t count = 0;
+    for (int i = 7; i >= 0; --i)
+    {
+        count = count << 8 | data[8 + i];
+    }
+    *countOut = count;
+    return true;
+}
+
+size_t mrhiTestWriteCache(uint64_t count, void* bytes, size_t capacity)
+{
+    if (capacity >= 16)
+    {
+        unsigned char* data = bytes;
+        memcpy(data, TEST_CACHE_MAGIC, sizeof(TEST_CACHE_MAGIC));
+        for (int i = 0; i < 8; ++i)
+        {
+            data[8 + i] = (unsigned char)(count >> (8 * i));
+        }
+    }
+    return 16;
 }

@@ -11,6 +11,7 @@
 #include "vulkan_object.h"
 #include "vulkan_pipeline.h"
 #include "vulkan_swapchain.h"
+#include "vulkan_timing.h"
 
 #include <stdalign.h>
 
@@ -122,5 +123,10 @@ mrhiVulkanLayout mrhiVulkanLayoutOf(const mrhiDeviceDef* def, const mrhiVulkanFr
     at.presentWaits = mrhiLayoutAdd(layout, surfaces, sizeof(VkSemaphore), alignof(VkSemaphore));
     at.presentResults = mrhiLayoutAdd(layout, surfaces, sizeof(VkResult), alignof(VkResult));
     at.presentSlots = mrhiLayoutAdd(layout, surfaces, sizeof(uint32_t), alignof(uint32_t));
+    at.presentIds = mrhiLayoutAdd(layout, surfaces, sizeof(uint64_t), alignof(uint64_t));
+    at.presentTimings = mrhiLayoutAdd(layout, surfaces, sizeof(VkPresentTimingInfoEXT),
+                                      alignof(VkPresentTimingInfoEXT));
+    uint32_t timed = def->features.presentTiming ? limits->presentTimings : 0;
+    at.timed = mrhiLayoutAdd(layout, timed, sizeof(mrhiVulkanTimed), alignof(mrhiVulkanTimed));
     return at;
 }

@@ -139,6 +139,7 @@ typedef struct TestDevice
 {
     mrhiAllocator allocator;
     TestShareSide share;
+    TestDisplay display;
     uint64_t nextHandle;
     // Objects made so far, and the count after which making fails; 0
     // for no failure.
@@ -492,41 +493,16 @@ static mrhiResult HoldPipeline(TestDevice* device, uint64_t tag, uint64_t* handl
     return status;
 }
 
-// A test pipeline cache: a magic, then the pipelines made by the devices
-// before, as a real cache holds what they compiled.
-static const char TEST_CACHE_MAGIC[8] = {'M', 'R', 'H', 'I', 'T', 'E', 'S', 'T'};
-
 MRHI_NODISCARD static bool ImportPipelineCache(void* self, const void* bytes, size_t size)
 {
     TestDevice* device = self;
-    const unsigned char* data = bytes;
-    if (size != 16 || memcmp(data, TEST_CACHE_MAGIC, sizeof(TEST_CACHE_MAGIC)) != 0)
-    {
-        return false;
-    }
-    uint64_t count = 0;
-    for (int i = 7; i >= 0; --i)
-    {
-        count = count << 8 | data[8 + i];
-    }
-    device->pipelinesCached = count;
-    return true;
+    return mrhiTestReadCache(bytes, size, &device->pipelinesCached);
 }
 
 static size_t ExportPipelineCache(void* self, void* bytes, size_t capacity)
 {
     TestDevice* device = self;
-    if (capacity >= 16)
-    {
-        unsigned char* data = bytes;
-        memcpy(data, TEST_CACHE_MAGIC, sizeof(TEST_CACHE_MAGIC));
-        uint64_t count = device->pipelinesCached + device->pipelinesMade;
-        for (int i = 0; i < 8; ++i)
-        {
-            data[8 + i] = (unsigned char)(count >> (8 * i));
-        }
-    }
-    return 16;
+    return mrhiTestWriteCache(device->pipelinesCached + device->pipelinesMade, bytes, capacity);
 }
 
 // Holds a pipeline's creation, trapping on a pipeline that breaks a rule
@@ -583,6 +559,7 @@ static void EndSwapchain(TestDevice* device, uint64_t handle)
         if (record->handle == handle)
         {
             MRHI_ASSERT(device->swapchains > 0);
+            mrhiTestEndDisplay(&device->display, handle);
             *link = record->next;
             --device->swapchains;
             mrhiRelease(&device->allocator, record, sizeof(TestSwapchain), alignof(TestSwapchain));
@@ -733,6 +710,7 @@ static mrhiResult SubmitFrame(void* self, const mrhiDriverFrame* frame, uint64_t
     if (status == mrhi_success)
     {
         device->frames[device->frameCount++] = run;
+        mrhiTestPresent(&device->display, frame, tag);
         if (!device->holdFrames)
         {
             mrhiTestSignal(&device->share, &run.signals);
@@ -768,6 +746,7 @@ static size_t PollDevice(void* self, mrhiDriverEvent* events, size_t capacity)
             events[moved++] = (mrhiDriverEvent){.tag = device->frames[--device->frameCount].tag,
                                                 .outcome = mrhi_success};
         }
+        device->display.count = 0;
         return moved;
     }
     while (device->pendingCount > 0 && moved < capacity)
@@ -786,9 +765,18 @@ static size_t PollDevice(void* self, mrhiDriverEvent* events, size_t capacity)
         events[moved++] =
             (mrhiDriverEvent){.tag = device->frames[i].tag, .outcome = device->frameOutcome};
         mrhiTestSignal(&device->share, &device->frames[i].signals);
+        mrhiTestFinished(&device->display, device->frames[i].tag,
+                         device->frameOutcome != mrhi_success);
         device->frames[i] = device->frames[--device->frameCount];
     }
     return moved;
+}
+
+// The display's reports of timed images, none once the device is lost.
+static size_t PresentTimes(void* self, mrhiDriverPresentTime* times, size_t capacity)
+{
+    TestDevice* device = self;
+    return IsLost(device) ? 0 : mrhiTestReport(&device->display, times, capacity);
 }
 
 // A frame that is not held has finished; a held one finishes when waited
@@ -837,6 +825,7 @@ static void DestroyDevice(void* self)
     MRHI_ASSERT(device->swapchains == 0 && device->shaders == 0 && device->pipelines == 0 &&
                 device->imagesOut == 0);
     mrhiAllocator allocator = device->allocator;
+    mrhiTestCloseDisplay(&device->display, &allocator);
     mrhiRelease(&allocator, device, sizeof(TestDevice), alignof(TestDevice));
 }
 
@@ -879,6 +868,7 @@ static const mrhiDeviceDriverVtable s_deviceVtable = {
     .exportTexture = ExportTexture,
     .importTexture = ImportTexture,
     .sharedReady = SharedReady,
+    .presentTimes = PresentTimes,
 };
 
 static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef* def, uint64_t tag,
@@ -913,6 +903,14 @@ static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef
                                ? driver->adapters[adapter - 1].timestampPeriod
                                : 1.0,
     };
+    // The display holds as many reports as the core may owe.
+    uint32_t timed = def->features.presentTiming ? def->budgets.presentTimings : 0;
+    if (!mrhiTestOpenDisplay(&device->display, &def->allocator, timed,
+                             &driver->adapters[adapter - 1]))
+    {
+        mrhiRelease(&def->allocator, device, sizeof(TestDevice), alignof(TestDevice));
+        return mrhi_errorCapacity;
+    }
     Name(device, def->label, def->labelLength);
     driver->pending[driver->pendingCount++] = (mrhiDriverEvent){
         .tag = tag,

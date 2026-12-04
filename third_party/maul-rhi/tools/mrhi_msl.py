@@ -127,16 +127,20 @@ def main():
                 print(f"mrhi_msl: spirv-cross failed on {entry['name']}:\n{result.stdout}"
                       f"{result.stderr}", file=sys.stderr)
                 return 1
-            if "view_index" in entry.get("builtins", []):
-                path = os.path.join(folder, entry["name"] + ".metal")
-                try:
-                    with open(path, encoding="utf-8") as f:
-                        text = read_view_index(writer, f.read(), entry)
-                except writer.ContainerError as error:
-                    print(f"mrhi_msl: {error}", file=sys.stderr)
-                    return 1
-                with open(path, "w", encoding="utf-8") as f:
-                    f.write(text)
+            # spirv-cross on Windows ends its lines with CRLF; every host's
+            # MSL ends them with LF, so that a container's bytes are the
+            # same wherever it is cooked.
+            path = os.path.join(folder, entry["name"] + ".metal")
+            try:
+                with open(path, encoding="utf-8") as f:
+                    text = f.read()
+                if "view_index" in entry.get("builtins", []):
+                    text = read_view_index(writer, text, entry)
+            except writer.ContainerError as error:
+                print(f"mrhi_msl: {error}", file=sys.stderr)
+                return 1
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
     return 0
 
 if __name__ == "__main__":

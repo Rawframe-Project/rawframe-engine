@@ -377,6 +377,17 @@ static uint32_t ReadExtensions(const mrhiVulkan* vulkan, const mrhiAllocator* al
     return count;
 }
 
+VkTimeDomainKHR mrhiVulkanHostDomain(void)
+{
+#if defined(_WIN32)
+    return VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_KHR;
+#elif defined(__APPLE__)
+    return VK_TIME_DOMAIN_MAX_ENUM_KHR;
+#else
+    return VK_TIME_DOMAIN_CLOCK_MONOTONIC_KHR;
+#endif
+}
+
 uint32_t mrhiVulkanExtensions(const mrhiVulkan* vulkan, const mrhiAllocator* allocator,
                               VkPhysicalDevice device, const char* const* names, uint32_t count)
 {

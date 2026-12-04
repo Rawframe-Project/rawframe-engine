@@ -506,6 +506,14 @@ static size_t PollDevice(void* self, mrhiDriverEvent* events, size_t capacity)
     return moved;
 }
 
+static size_t PresentTimes(void* self, mrhiDriverPresentTime* times, size_t capacity)
+{
+    DeviceLayer* device = self;
+    size_t moved = device->inner.vtable->presentTimes(device->inner.self, times, capacity);
+    Expect(&device->watch, moved <= capacity, mrhi_diagnosticDriverEventsOverrun);
+    return moved <= capacity ? moved : capacity;
+}
+
 MRHI_NODISCARD static bool WaitFrame(void* self, uint64_t tag, uint64_t timeoutNs)
 {
     DeviceLayer* device = self;
@@ -598,6 +606,7 @@ static const mrhiDeviceDriverVtable s_deviceVtable = {
     .exportTexture = ExportTexture,
     .importTexture = ImportTexture,
     .sharedReady = SharedReady,
+    .presentTimes = PresentTimes,
 };
 
 const mrhiInstanceDriver* mrhiInnerDriver(const mrhiInstanceDriver* driver)

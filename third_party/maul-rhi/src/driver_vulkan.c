@@ -15,6 +15,7 @@
 #include "vulkan_recipe.h"
 #include "vulkan_shared.h"
 #include "vulkan_surface.h"
+#include "vulkan_timing.h"
 
 #include "maul-rhi/vulkan.h"
 
@@ -97,6 +98,8 @@ static size_t GetAdapters(const void* self, mrhiDriverAdapter* adapters, size_t 
         {
             adapter.features.sharedTextures =
                 mrhiVulkanCanShare(&driver->vulkan, &driver->allocator, driver->devices[i]);
+            adapter.features.presentTiming =
+                mrhiVulkanCanTime(&driver->vulkan, &driver->allocator, driver->devices[i]);
             if (found < capacity)
             {
                 adapters[found] = adapter;
@@ -240,9 +243,44 @@ static const mrhiInstanceDriverVtable s_vtable = {
     .destroy = Destroy,
 };
 
+// The instance extensions enabled where the loader offers them, which an
+// instance works the same without: VK_EXT_debug_utils, whose labels only
+// help tools, and VK_KHR_get_surface_capabilities2, through which a
+// surface tells whether it offers present timing (with surfaces only).
+static const char* const s_optional[2] = {VK_EXT_DEBUG_UTILS_EXTENSION_NAME,
+                                          VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME};
+
+// Reads a new instance's functions, and those of the optional extensions
+// enabled, one bit each in s_optional's order: the instance, or
+// VK_NULL_HANDLE, with it destroyed, when one it needs is missing.
+static VkInstance LoadInstance(mrhiVulkan* vulkan, VkInstance instance, bool surfaces,
+                               uint32_t optional)
+{
+    vulkan->surfaces = surfaces;
+    if (!mrhiLoadVulkanInstance(vulkan, instance) ||
+        (surfaces && !mrhiLoadVulkanSurface(vulkan, instance)))
+    {
+        if (vulkan->vkDestroyInstance != nullptr)
+        {
+            vulkan->vkDestroyInstance(instance, nullptr);
+        }
+        return VK_NULL_HANDLE;
+    }
+    if ((optional & 1u) != 0)
+    {
+        (void)mrhiLoadVulkanDebug(vulkan, instance);
+    }
+    if ((optional & 2u) != 0)
+    {
+        (void)mrhiLoadVulkanSurface2(vulkan, instance);
+    }
+    return instance;
+}
+
 // Makes a Vulkan 1.3 instance with its functions read and the surface
-// extensions and VK_EXT_debug_utils the loader offers enabled (the
-// surface extensions' bits in enabledOut):
+// extensions, VK_KHR_get_surface_capabilities2 and VK_EXT_debug_utils
+// the loader offers enabled (the surface extensions' bits in
+// enabledOut):
 // VK_NULL_HANDLE where the loader is older or refuses. Vulkan's own
 // allocations stay the platform's: its callbacks free without a size,
 // which the program's allocator needs.
@@ -264,8 +302,8 @@ static VkInstance CreateInstance(mrhiVulkan* vulkan, const mrhiAllocator* alloca
     const char* const* wanted = nullptr;
     uint32_t wantedCount = (uint32_t)mrhiVulkanSurfaceExtensions(&wanted);
     uint32_t offered = mrhiVulkanExtensions(vulkan, allocator, VK_NULL_HANDLE, wanted, wantedCount);
-    const char* const debug = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
-    bool debugUtils = mrhiVulkanExtensions(vulkan, allocator, VK_NULL_HANDLE, &debug, 1) != 0;
+    uint32_t optional = mrhiVulkanExtensions(vulkan, allocator, VK_NULL_HANDLE, s_optional, 2) &
+                        ((offered & 1u) != 0 ? 3u : 1u);
     const char* extraNames = extra != nullptr ? extra->extensions : nullptr;
     size_t extraBytes = extra != nullptr ? extra->extensionsLength : 0;
     uint32_t extraCount = 0;
@@ -273,7 +311,7 @@ static VkInstance CreateInstance(mrhiVulkan* vulkan, const mrhiAllocator* alloca
     {
         extraCount += extraNames[at] == 0 ? 1u : 0u;
     }
-    uint32_t capacity = wantedCount + 1 + extraCount;
+    uint32_t capacity = wantedCount + 2 + extraCount;
     const char** names =
         (const char**)mrhiAllocate(allocator, capacity * sizeof(const char*), alignof(const char*));
     if (names == nullptr)
@@ -288,9 +326,10 @@ static VkInstance CreateInstance(mrhiVulkan* vulkan, const mrhiAllocator* alloca
             names[count++] = wanted[i];
         }
     }
-    if (debugUtils)
+    for (uint32_t i = 0; i < 2; ++i)
     {
-        names[count++] = debug;
+        names[count] = s_optional[i];
+        count += (optional >> i & 1u) != 0 ? 1u : 0u;
     }
     for (size_t at = 0; at < extraBytes; at += strlen(extraNames + at) + 1)
     {
@@ -309,23 +348,8 @@ static VkInstance CreateInstance(mrhiVulkan* vulkan, const mrhiAllocator* alloca
     {
         return VK_NULL_HANDLE;
     }
-    vulkan->surfaces = (offered & 1u) != 0;
-    if (!mrhiLoadVulkanInstance(vulkan, instance) ||
-        (vulkan->surfaces && !mrhiLoadVulkanSurface(vulkan, instance)))
-    {
-        if (vulkan->vkDestroyInstance != nullptr)
-        {
-            vulkan->vkDestroyInstance(instance, nullptr);
-        }
-        return VK_NULL_HANDLE;
-    }
-    // Labels only help tools: an instance without them works the same.
-    if (debugUtils)
-    {
-        (void)mrhiLoadVulkanDebug(vulkan, instance);
-    }
     *enabledOut = offered;
-    return instance;
+    return LoadInstance(vulkan, instance, (offered & 1u) != 0, optional);
 }
 
 // Whether a NUL-ended list of names has a name.
@@ -342,8 +366,8 @@ MRHI_NODISCARD static bool Names(const char* names, size_t bytes, const char* na
 }
 
 // Takes an instance made elsewhere: its functions read through the
-// program's vkGetInstanceProcAddr, surfaces and labels used where its
-// extensions name them; VK_NULL_HANDLE where it is older than 1.3 or a
+// program's vkGetInstanceProcAddr, surfaces, surface capabilities 2 and
+// labels used where its extensions name them; VK_NULL_HANDLE where it is older than 1.3 or a
 // function is missing.
 static VkInstance AdoptInstance(mrhiVulkan* vulkan, const mrhiInstanceVulkanAdopt* adopt,
                                 uint32_t* enabledOut)
@@ -372,6 +396,11 @@ static VkInstance AdoptInstance(mrhiVulkan* vulkan, const mrhiInstanceVulkanAdop
     if (Names(adopt->extensions, adopt->extensionsLength, VK_EXT_DEBUG_UTILS_EXTENSION_NAME))
     {
         (void)mrhiLoadVulkanDebug(vulkan, instance);
+    }
+    if (vulkan->surfaces && Names(adopt->extensions, adopt->extensionsLength,
+                                  VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME))
+    {
+        (void)mrhiLoadVulkanSurface2(vulkan, instance);
     }
     *enabledOut = named;
     return instance;
