@@ -21,7 +21,11 @@ using document::invalid;
 using document::Record;
 using document::Value;
 
-constexpr std::array<std::string_view, 4> kDocumentFields = {"kind", "formatVersion", "master", "concurrency"};
+constexpr std::array<std::string_view, 5> kDocumentFields = {
+    "kind", "formatVersion", "master", "concurrency", "snapshots"};
+constexpr std::array<std::string_view, 3> kSnapshotFields = {"name", "buses", "effects"};
+constexpr std::array<std::string_view, 2> kSnapshotBusFields = {"bus", "volume"};
+constexpr std::array<std::string_view, 5> kSnapshotEffectFields = {"bus", "effect", "band", "parameter", "value"};
 constexpr std::array<std::string_view, 8> kBusFields = {
     "busId", "name", "role", "volume", "muted", "effects", "sends", "children"};
 constexpr std::array<std::string_view, 3> kSendFields = {"target", "level", "position"};
@@ -47,6 +51,30 @@ constexpr std::array<std::pair<std::string_view, Role>, 7> kRoles = {{
     {"voice", Role::Voice},
     {"ui", Role::Ui},
     {"ambience", Role::Ambience},
+}};
+
+/// The parameters a snapshot may move, by the name its document gives
+/// them: every one that may change while it plays but the bypass.
+constexpr std::array<std::pair<std::string_view, EffectParameter>, 19> kSnapshotParameters = {{
+    {"level", EffectParameter::Level},
+    {"cutoff", EffectParameter::Cutoff},
+    {"resonance", EffectParameter::Resonance},
+    {"feedback", EffectParameter::Feedback},
+    {"mix", EffectParameter::Mix},
+    {"frequency", EffectParameter::BandFrequency},
+    {"gain", EffectParameter::BandGain},
+    {"q", EffectParameter::BandQ},
+    {"threshold", EffectParameter::Threshold},
+    {"ratio", EffectParameter::Ratio},
+    {"attack", EffectParameter::Attack},
+    {"release", EffectParameter::Release},
+    {"makeup", EffectParameter::Makeup},
+    {"knee", EffectParameter::Knee},
+    {"decay", EffectParameter::Decay},
+    {"early", EffectParameter::Early},
+    {"late", EffectParameter::Late},
+    {"damping", EffectParameter::Damping},
+    {"diffusion", EffectParameter::Diffusion},
 }};
 
 constexpr std::array<std::pair<std::string_view, Resolution>, 5> kResolutions = {{
@@ -492,6 +520,145 @@ public:
         return {};
     }
 
+    /// A bus by the identity a snapshot names it with.
+    result::Result<std::size_t> busNamed(const Record& record) const {
+        RAWFRAME_TRY_ASSIGN(const std::string_view kText, record.text("bus"));
+        const auto kId = base::parseHex64(kText);
+        if (!kId) {
+            return invalid(record.pathOf("bus"), "an identity is 16 lowercase hexadecimal digits");
+        }
+        const auto kBus = layout.busWithId(*kId);
+        if (!kBus) {
+            return invalid(record.pathOf("bus"), "no bus has that identity");
+        }
+        return *kBus;
+    }
+
+    /// One effect value of a snapshot: an effect the bus has, a parameter
+    /// it may change while it plays, and a value in its range.
+    result::Result<SnapshotEffect> snapshotEffect(const Record& record) const {
+        SnapshotEffect made;
+        RAWFRAME_TRY_ASSIGN(made.bus, busNamed(record));
+        RAWFRAME_TRY_ASSIGN(const std::int64_t kEffect, record.integer("effect", 0));
+        const Bus& kBus = layout.buses[made.bus];
+        if (kEffect < 0 || static_cast<std::uint64_t>(kEffect) >= kBus.effects.size()) {
+            return invalid(record.pathOf("effect"), "the bus has no effect at that place");
+        }
+        made.effect = static_cast<std::size_t>(kEffect);
+        const Effect& kWritten = kBus.effects[made.effect];
+        RAWFRAME_TRY_ASSIGN(const std::string_view kName, record.text("parameter"));
+        const auto kNamed =
+            std::ranges::find(kSnapshotParameters, kName, &std::pair<std::string_view, EffectParameter>::first);
+        if (kNamed == kSnapshotParameters.end() || !rangeOf(kWritten.type, kNamed->second).has_value()) {
+            return invalid(record.pathOf("parameter"), "the effect has no such parameter that moves while it plays");
+        }
+        made.parameter = kNamed->second;
+        if (made.parameter == EffectParameter::Ratio &&
+            (kWritten.dynamics.processor == Processor::Limiter || kWritten.dynamics.processor == Processor::Gate)) {
+            return invalid(record.pathOf("parameter"), "a limiter and a gate have no ratio");
+        }
+        const bool kBand = made.parameter == EffectParameter::BandFrequency ||
+                           made.parameter == EffectParameter::BandGain || made.parameter == EffectParameter::BandQ;
+        RAWFRAME_TRY_ASSIGN(const std::int64_t kBandAt, record.integer("band", 0));
+        if (kBandAt != 0 && !kBand) {
+            return invalid(record.pathOf("band"), "only an equalizer's band parameters have a band");
+        }
+        if (kBand) {
+            if (kBandAt < 0 || static_cast<std::uint64_t>(kBandAt) >= kWritten.bands.size()) {
+                return invalid(record.pathOf("band"), "the equalizer has no band at that place");
+            }
+            made.band = static_cast<std::size_t>(kBandAt);
+            if (made.parameter == EffectParameter::BandGain && kWritten.bands[made.band].shape == BandShape::Notch) {
+                return invalid(record.pathOf("parameter"), "a notch has no gain");
+            }
+        }
+        RAWFRAME_TRY_ASSIGN(made.value,
+                            within(record,
+                                   "value",
+                                   std::nullopt,
+                                   kWritten.type,
+                                   made.parameter,
+                                   "the value is outside the parameter's range"));
+        return made;
+    }
+
+    /// The document's snapshots, read after every bus.
+    result::Status snapshots(const Record& root) {
+        RAWFRAME_TRY_ASSIGN(const Value* list, root.optional("snapshots", Value::Kind::Array));
+        if (list == nullptr) {
+            return {};
+        }
+        if (list->items().empty()) {
+            return document::notCanonical(root.pathOf("snapshots"), "a field at its default is omitted");
+        }
+        if (list->items().size() > limits_.maximumSnapshots) {
+            return invalid(root.pathOf("snapshots"), "more snapshots than allowed");
+        }
+        for (std::size_t index = 0; index < list->items().size(); ++index) {
+            const std::string kPath = root.pathOf("snapshots") + "[" + std::to_string(index) + "]";
+            RAWFRAME_TRY_ASSIGN(const Record kRecord, Record::of(list->items()[index], kSnapshotFields, kPath));
+            Snapshot made;
+            RAWFRAME_TRY_ASSIGN(const std::string_view kName, kRecord.text("name"));
+            if (!machineName(kName, limits_.maximumNameLength)) {
+                return invalid(kRecord.pathOf("name"),
+                               "a name is a lowercase letter, then letters, digits, or underscores");
+            }
+            if (std::ranges::contains(layout.snapshots, kName, &Snapshot::name)) {
+                return invalid(kRecord.pathOf("name"), "a snapshot's name is used once");
+            }
+            made.name = std::string{kName};
+            RAWFRAME_TRY_ASSIGN(const Value* buses, kRecord.optional("buses", Value::Kind::Array));
+            if (buses != nullptr) {
+                if (buses->items().empty()) {
+                    return document::notCanonical(kRecord.pathOf("buses"), "a field at its default is omitted");
+                }
+                if (buses->items().size() > layout.buses.size()) {
+                    return invalid(kRecord.pathOf("buses"), "a snapshot moves each bus's fader once");
+                }
+                for (std::size_t at = 0; at < buses->items().size(); ++at) {
+                    const std::string kBusPath = kRecord.pathOf("buses") + "[" + std::to_string(at) + "]";
+                    RAWFRAME_TRY_ASSIGN(const Record kBus,
+                                        Record::of(buses->items()[at], kSnapshotBusFields, kBusPath));
+                    SnapshotBus bus;
+                    RAWFRAME_TRY_ASSIGN(bus.bus, busNamed(kBus));
+                    if (std::ranges::contains(made.buses, bus.bus, &SnapshotBus::bus)) {
+                        return invalid(kBus.pathOf("bus"), "a snapshot moves each bus's fader once");
+                    }
+                    RAWFRAME_TRY_ASSIGN(bus.volume, decibels(kBus, "volume"));
+                    made.buses.push_back(bus);
+                }
+            }
+            RAWFRAME_TRY_ASSIGN(const Value* effects, kRecord.optional("effects", Value::Kind::Array));
+            if (effects != nullptr) {
+                if (effects->items().empty()) {
+                    return document::notCanonical(kRecord.pathOf("effects"), "a field at its default is omitted");
+                }
+                if (effects->items().size() > limits_.maximumSnapshotEffects) {
+                    return invalid(kRecord.pathOf("effects"), "more effect values than allowed");
+                }
+                for (std::size_t at = 0; at < effects->items().size(); ++at) {
+                    const std::string kEffectPath = kRecord.pathOf("effects") + "[" + std::to_string(at) + "]";
+                    RAWFRAME_TRY_ASSIGN(const Record kEffect,
+                                        Record::of(effects->items()[at], kSnapshotEffectFields, kEffectPath));
+                    RAWFRAME_TRY_ASSIGN(const SnapshotEffect kMade, snapshotEffect(kEffect));
+                    const bool kTwice = std::ranges::any_of(made.effects, [&kMade](const SnapshotEffect& other) {
+                        return other.bus == kMade.bus && other.effect == kMade.effect && other.band == kMade.band &&
+                               other.parameter == kMade.parameter;
+                    });
+                    if (kTwice) {
+                        return invalid(kEffect.pathOf("parameter"), "a snapshot moves each value once");
+                    }
+                    made.effects.push_back(kMade);
+                }
+            }
+            if (made.buses.empty() && made.effects.empty()) {
+                return invalid(kPath, "a snapshot moves a fader or an effect's value");
+            }
+            layout.snapshots.push_back(std::move(made));
+        }
+        return {};
+    }
+
     Layout layout;
 
 private:
@@ -607,6 +774,7 @@ result::Result<Layout> readLayout(std::string_view text, const LayoutLimits& lim
             reader.layout.concurrency.push_back(std::move(set));
         }
     }
+    RAWFRAME_TRY(reader.snapshots(kRecord));
     return std::move(reader.layout);
 }
 

@@ -47,3 +47,22 @@ extern fn Sound.volume(role: u32, decibels: f32)
 fn volume(role: u32, decibels: f32) {
     Sound.volume(role, decibels)
 }
+
+extern fn Sound.snapshot(name: text, seconds: f32)
+extern fn Sound.release(name: text, seconds: f32)
+
+// Brings in the mixer document's snapshot `name` (a pause menu's mix, under
+// water) over `seconds`: the faders and effect values it names move to its
+// own, the one brought in last laid over the rest, under the player's
+// volumes. A name the document does not give changes nothing. A client's
+// present systems send it for the client's own hearing; in every
+// simulation it does nothing.
+fn snapshot(name: text, seconds: f32) {
+    Sound.snapshot(name, seconds)
+}
+
+// Takes snapshot `name` out over `seconds`, its faders and values moving
+// back to what the rest make them.
+fn release(name: text, seconds: f32) {
+    Sound.release(name, seconds)
+}

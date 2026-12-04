@@ -311,7 +311,8 @@ RAWFRAME_TEST(APresentationComponentStartsAsItsDocumentSays) {
 }
 
 RAWFRAME_TEST(APresentSystemSetsThePlayersVolume) {
-    // The effects at -12 decibels, each tick the same.
+    // The effects at -12 decibels, paused brought in and under water taken
+    // out, each tick the same.
     constexpr std::string_view kQuiet = R"(module quiet
 
 import rawframe.canvas
@@ -321,6 +322,9 @@ fn quiet(count: i32, views: [canvas.Camera]) {
     sound.volume(sound.EFFECTS, -12.0)
     sound.volume(u32(0), -12.0)
     sound.volume(u32(9), -12.0)
+    sound.snapshot("paused", 0.5)
+    sound.release("under_water", 1.0)
+    sound.snapshot("paused", -1.0)
 }
 )";
     const auto kFiles =
@@ -362,10 +366,19 @@ fn quiet(count: i32, views: [canvas.Camera]) {
     const world::EntityHandle kPlayer = *mirror.create();
     RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, *world::TickRate::of(60)).has_value());
     // The effects' role set once; none's and one past the roles changed
-    // nothing; the same again moves no revision.
-    RAWFRAME_EXPECT(volumes.decibels[3] == -12.0F && volumes.decibels[0] == 0 && volumes.revision == 1);
+    // nothing; each snapshot sent once, a negative time changing nothing;
+    // the same again moves no revision.
+    RAWFRAME_EXPECT(volumes.decibels[3] == -12.0F && volumes.decibels[0] == 0 && volumes.revision == 3);
+    RAWFRAME_EXPECT(volumes.snapshots.size() == 2);
+    if (volumes.snapshots.size() == 2) {
+        const PresentedSnapshot& kPaused = volumes.snapshots[0];
+        const PresentedSnapshot& kUnder = volumes.snapshots[1];
+        RAWFRAME_EXPECT(kPaused.name == "paused" && kPaused.active && kPaused.seconds == 0.5F && kPaused.revision == 2);
+        RAWFRAME_EXPECT(kUnder.name == "under_water" && !kUnder.active && kUnder.seconds == 1.0F &&
+                        kUnder.revision == 3);
+    }
     RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, *world::TickRate::of(60)).has_value());
-    RAWFRAME_EXPECT(volumes.revision == 1);
+    RAWFRAME_EXPECT(volumes.revision == 3);
 }
 
 RAWFRAME_TEST(APresentSystemDrawsToDebugTheGame) {

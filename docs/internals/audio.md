@@ -4,7 +4,7 @@ How a client hears its mirrored World. The modules are `audio` (decoding, the mi
 
 ## Documents
 
-- A game's **mixer** (`mixer` line) is an `audio.mixer` document: the one tree of buses with sends that routes all sound, and the concurrency sets sounds share voices in. Each bus carries a role from a closed set, so a player's volume settings bind to a role, never to a name.
+- A game's **mixer** (`mixer` line) is an `audio.mixer` document: the one tree of buses with sends that routes all sound, and the concurrency sets sounds share voices in. Each bus carries a role from a closed set, so a player's volume settings bind to a role, never to a name. Its snapshots are named mixes: `audio::Snapshots` keeps each one's weight, moving toward in or out over the seconds a present system sent it with, and each frame lays the active ones over the document's faders and effect values in the order they came in, writing what changed to the mixer as a fader or an effect parameter; the role volumes stay on top, as the mixer adds them to every fader.
 - A **sound** (`sound` lines) is an `audio.sound` document: its variants and how one is picked, the ranges a play draws its volume and pitch from, how it loops, the bus it routes to, the voices it shares, and how it fades with distance. A sound is declared once and played by identity.
 
 Both are parsed and checked, never executed.
