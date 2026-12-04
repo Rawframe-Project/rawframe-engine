@@ -69,8 +69,10 @@ fi
 # tools/fetch_shader_tools.py fetches into ~/.cache/rawframe), a material
 # that needs its own program is cooked through it, and a test that finds no
 # toolchain fails instead of skipping. On Linux the fetcher unpacks the tools
-# into bin and lib; on macOS it runs the SDK's installer into sdk/macOS and
-# says to name its lib in DYLD_LIBRARY_PATH.
+# into bin and lib; on macOS it runs the SDK's installer into sdk/macOS. Either
+# way DXC finds its library beside it on its own. The toolchain is required
+# only where every tool is its pin, since Maul RHI refuses to cook through
+# any other and the tests would then fail for the machine's sake.
 slangc="${RAWFRAME_SLANGC:-$HOME/.cache/rawframe/slang-2026.19/bin/slangc}"
 sdk_release=$(sed -n 's/^SDK = "\(.*\)"$/\1/p' third_party/maul-rhi/tools/shader_tools.py)
 sdk="$HOME/.cache/rawframe/vulkan-sdk-$sdk_release"
@@ -78,9 +80,11 @@ if [ "$(uname -s)" = Darwin ]; then
     sdk="$sdk/sdk/macOS"
 fi
 if [ -x "$slangc" ] && [ -x "$sdk/bin/dxc" ] && [ -x "$sdk/bin/spirv-cross" ]; then
-    export RAWFRAME_REQUIRE_SHADER_TOOLCHAIN=1 RAWFRAME_SLANGC="$slangc" PATH="$sdk/bin:$PATH"
-    if [ "$(uname -s)" = Darwin ]; then
-        export DYLD_LIBRARY_PATH="$sdk/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
+    export RAWFRAME_SLANGC="$slangc" PATH="$sdk/bin:$PATH"
+    if python3 -B tools/gen_shaders.py --tools >/dev/null; then
+        export RAWFRAME_REQUIRE_SHADER_TOOLCHAIN=1
+    else
+        echo "check.sh: the shader tools in $sdk are not all their pins (tools/gen_shaders.py --tools says which); program materials may skip" >&2
     fi
 fi
 
