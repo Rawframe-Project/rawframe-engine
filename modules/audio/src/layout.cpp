@@ -55,7 +55,7 @@ constexpr std::array<std::pair<std::string_view, Role>, 7> kRoles = {{
 
 /// The parameters a snapshot may move, by the name its document gives
 /// them: every one that may change while it plays but the bypass.
-constexpr std::array<std::pair<std::string_view, EffectParameter>, 19> kSnapshotParameters = {{
+constexpr std::array<std::pair<std::string_view, EffectParameter>, 18> kSnapshotParameters = {{
     {"level", EffectParameter::Level},
     {"cutoff", EffectParameter::Cutoff},
     {"resonance", EffectParameter::Resonance},
@@ -74,7 +74,6 @@ constexpr std::array<std::pair<std::string_view, EffectParameter>, 19> kSnapshot
     {"early", EffectParameter::Early},
     {"late", EffectParameter::Late},
     {"damping", EffectParameter::Damping},
-    {"diffusion", EffectParameter::Diffusion},
 }};
 
 constexpr std::array<std::pair<std::string_view, Resolution>, 5> kResolutions = {{

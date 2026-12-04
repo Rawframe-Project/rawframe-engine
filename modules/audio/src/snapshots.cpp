@@ -50,8 +50,6 @@ float documentValue(const Effect& effect, EffectParameter parameter, std::size_t
         return effect.reverb.late;
     case Damping:
         return effect.reverb.damping;
-    case Diffusion:
-        return effect.reverb.diffusion;
     }
     return 0;
 }
