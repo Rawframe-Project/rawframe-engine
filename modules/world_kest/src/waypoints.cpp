@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <span>
+#include <string>
 #include <utility>
 
 namespace rawframe::world_kest {
@@ -15,6 +16,7 @@ namespace {
 
 constexpr diagnostics::EventIdentity kWaypointRefused{"world_kest", "navigation_waypoint_refused"};
 constexpr diagnostics::EventIdentity kRoadRefused{"world_kest", "navigation_road_refused"};
+constexpr diagnostics::EventIdentity kGraphRefused{"world_kest", "navigation_graph_refused"};
 /// The refused waypoints and roads remembered, each told once.
 constexpr std::size_t kMostTold = 64;
 /// The longest road Maul Nav takes, in meters.
@@ -208,10 +210,19 @@ void GameWaypoints::gather(world::World& world, diagnostics::Emitter& emitter) {
     points_ = gatheredPoints_;
     edges_ = gatheredEdges_;
     ++statistics_.built;
-    if (!graph_->set(points_, edges_).has_value()) {
-        // Refused, the graph is none until what is gathered changes again.
+    if (const result::Status kSet = graph_->set(points_, edges_); !kSet.has_value()) {
+        // Refused whole, over capacity above all: the graph is none until
+        // what is gathered changes again, and says so each time it does.
         ++statistics_.refused;
         static_cast<void>(graph_->set({}, {}));
+        emitter.log(diagnostics::Severity::Error,
+                    kGraphRefused,
+                    "the waypoint graph is refused whole and is none: no way is found across it",
+                    {diagnostics::field("waypoints", static_cast<std::uint64_t>(points_.size())),
+                     diagnostics::field("roads", static_cast<std::uint64_t>(edges_.size())),
+                     diagnostics::field("mostWaypoints", static_cast<std::uint64_t>(kMostPoints)),
+                     diagnostics::field("mostRoads", static_cast<std::uint64_t>(kMostEdges)),
+                     diagnostics::field("reason", std::string{kSet.error().description()})});
     }
 }
 

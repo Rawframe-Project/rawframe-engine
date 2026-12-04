@@ -98,7 +98,9 @@ public:
     /// the graph when they changed. A waypoint not finite, or a road whose
     /// cost or length is out of bounds, is left out of it and told once as
     /// `navigation_waypoint_refused` or `navigation_road_refused` through
-    /// `emitter`; the rest of the graph stands.
+    /// `emitter`; the rest of the graph stands. A graph refused whole, past
+    /// 4,096 waypoints or 16,384 roads, is none and told as an error,
+    /// `navigation_graph_refused`, each time what is gathered changes.
     void gather(world::World& world, diagnostics::Emitter& emitter);
 
     /// The next waypoint of the cheapest way from waypoint `from` to

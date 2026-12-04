@@ -216,6 +216,35 @@ RAWFRAME_TEST(AWalkerAsksItsWayAcrossTheWaypoints) {
     RAWFRAME_EXPECT(refusals.told == 1);
 }
 
+RAWFRAME_TEST(AWaypointGraphOverCapacityIsRefusedAndSaysSo) {
+    // A sink keeping the whole-graph refusals told, and their counts.
+    class Refusals final : public diagnostics::Sink {
+    public:
+        void accept(const diagnostics::Record& record) noexcept override {
+            if (record.identity.code != "navigation_graph_refused") {
+                return;
+            }
+            ++told;
+            error = record.severity == diagnostics::Severity::Error;
+            for (const diagnostics::Field& field : record.fields) {
+                if (field.key.text == "roads") {
+                    roads = field.value.integer;
+                }
+            }
+        }
+        std::size_t told = 0;
+        bool error = false;
+        std::int64_t roads = 0;
+    };
+    Refusals refusals;
+    const std::array<diagnostics::Sink*, 1> kSinks = {&refusals};
+    diagnostics::Router router{diagnostics::RouterSettings{}, kSinks};
+    play("crowded.game", 3, [](world::World&) {}, router.emitter());
+    // Told once, as an error, with the roads gathered: what is gathered
+    // does not change over the three ticks.
+    RAWFRAME_EXPECT(refusals.told == 1 && refusals.error && refusals.roads == 16385);
+}
+
 RAWFRAME_TEST(StructuralDoorsTwiceOverAreSkippedAtTheBarrier) {
     play("churn.game", 3, [](world::World& world) {
         // The four marked entities are gone, their second destroy and the
