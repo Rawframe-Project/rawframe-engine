@@ -175,6 +175,41 @@ RAWFRAME_TEST(ACrateRestsOnATilemapsSolidTiles) {
     RAWFRAME_EXPECT(!scene.physics->castRay(5, 5, 0, -10, kEveryClass).hit);
 }
 
+RAWFRAME_TEST(ALongUnbrokenFloorOfTilesHoldsACrate) {
+    // Three hundred solid cells in one row are one run, a box 300 m long
+    // and 1 m thick. Maul2D refused a box about 248 times longer than its
+    // thickness before 1.5, and the whole tiles body with it, so a crate
+    // fell through such a floor.
+    std::string text = "tilemap 1\ntileset 00000000000000b2 1 1\ncell 1\nsolid 0\ngrid 300 1\ntiles\n";
+    for (int cell = 0; cell < 300; ++cell) {
+        text += cell == 0 ? "0" : " 0";
+    }
+    text += "\n";
+    auto map = tilemap::parseTilemap(text);
+    RAWFRAME_EXPECT(map.has_value());
+    auto shared = std::make_shared<const tilemap::Tilemap>(map.value_or(tilemap::Tilemap{}));
+    Scene scene{{.tilemaps = {BodyTilemap{.id = 7, .map = shared}}}};
+    scene.tiles(7, kTiles);
+    const world::EntityHandle kCrateEntity = scene.body(kCrate, {.x = 150, .y = 3});
+    scene.run(240);
+    RAWFRAME_EXPECT(scene.physics->statistics().bodiesMade == 2 && scene.physics->statistics().bodiesRefused == 0);
+    RAWFRAME_EXPECT(std::abs(scene.pose(kCrateEntity).y - 0.5) < 0.02);
+}
+
+RAWFRAME_TEST(ALongThinBoxIsMadeAndHoldsACrate) {
+    // A wall 60 m long and 0.2 m thick, 300 times longer than it is thick,
+    // which Maul2D refused before 1.5.
+    Body2D wall = kGround;
+    wall.width = 30;
+    wall.height = 0.1F;
+    Scene scene;
+    scene.body(wall, {});
+    const world::EntityHandle kCrateEntity = scene.body(kCrate, {.x = 20, .y = 3});
+    scene.run(240);
+    RAWFRAME_EXPECT(scene.physics->statistics().bodiesRefused == 0);
+    RAWFRAME_EXPECT(std::abs(scene.pose(kCrateEntity).y - 0.6) < 0.02);
+}
+
 RAWFRAME_TEST(ATilesBodyIsStaticSolidAndOfAKnownTilemap) {
     Scene scene{{.tilemaps = {BodyTilemap{.id = 7, .map = level()}}}};
     Body2D moving = kTiles;
