@@ -1,0 +1,20 @@
+# Waypoints at the corners of a square ten meters a side, a cheap road
+# round the east and a dear one round the north, and a walker asking its
+# way across them.
+program roads.kest
+waypoints
+
+component 6f2d8a41-9c7e-4b15-a3d0-58e1b2c7f904 roads.ask roads.Ask
+
+system roads.ask simulation ask write roads.ask after rawframe.navigation.waypoints
+
+spawn 1 rawframe.navigation.waypoint id=1
+spawn 1 rawframe.navigation.waypoint id=2 x=10
+spawn 1 rawframe.navigation.waypoint id=3 x=10 z=10
+spawn 1 rawframe.navigation.waypoint id=4 z=10
+spawn 1 rawframe.navigation.road from=1 to=2
+spawn 1 rawframe.navigation.road from=2 to=3
+spawn 1 rawframe.navigation.road from=1 to=4 cost=3
+spawn 1 rawframe.navigation.road from=4 to=3 cost=3
+spawn 1 rawframe.navigation.road from=1 to=3 cost=5000000
+spawn 1 roads.ask

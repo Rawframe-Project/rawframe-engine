@@ -1,0 +1,25 @@
+module roads
+
+// A walker asking its way from waypoint 1 to waypoint 3, and to a
+// waypoint no one placed.
+
+import rawframe.navigation
+
+struct Ask {
+    nextId: u32
+    nextX: f64
+    remaining: f32
+    found: bool
+    unknownFound: bool
+    unknownId: u32
+}
+
+fn ask(count: i32, asks: [Ask]) {
+    let i = 0
+    while i < count {
+        let way = navigation.graphNext(u32(1), u32(3))
+        let unplaced = navigation.graphNext(u32(1), u32(9))
+        asks[i] = Ask(way.id, way.x, way.remaining, way.found, unplaced.found, unplaced.id)
+        i = i + 1
+    }
+}

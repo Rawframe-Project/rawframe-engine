@@ -13,6 +13,7 @@
 #include "rawframe/world_kest/layouts.h"
 #include "rawframe/world_replication/client_worlds.h"
 #include "rawframe/world_replication/perception.h"
+#include "waypoints.h"
 
 #include <algorithm>
 #include <array>
@@ -743,6 +744,12 @@ result::Result<GameDescription> parseGame(std::string_view text) {
             }
             game.navigation = navigation;
             navigationLine = number;
+        } else if (kKeyword == "waypoints") {
+            if (game.waypoints || kWords.size() != 1) {
+                return badLine(
+                    number, WorldKestError::BadGameLine, "a game has at most one waypoints line, the word alone");
+            }
+            game.waypoints = true;
         } else if (kKeyword == "collision") {
             const auto kRule = [](std::string_view word) -> std::optional<physics::CollisionRule> {
                 if (word == "collide") {
@@ -935,6 +942,13 @@ result::Result<GameDescription> parseGame(std::string_view text) {
         game.components.push_back(GameComponent{.id = NavigationAgent::kComponentTypeId,
                                                 .name = std::string{NavigationAgent::kComponentName},
                                                 .kestType = "Agent"});
+    }
+    // A game with waypoints places them and the roads between them.
+    if (game.waypoints) {
+        for (const schema::ComponentLayout* kLayout : {&waypointLayout(), &roadLayout()}) {
+            game.components.push_back(GameComponent{
+                .id = kLayout->id, .name = std::string{kLayout->name}, .kestType = std::string{kLayout->scriptType}});
+        }
     }
     // Animators play on the engine's components: the Animator, named by
     // their identity, and root motion.

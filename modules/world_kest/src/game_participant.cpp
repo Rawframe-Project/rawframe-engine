@@ -47,6 +47,7 @@
 #include "splines.h"
 #include "timers.h"
 #include "ui_doors.h"
+#include "waypoints.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -331,8 +332,17 @@ public:
         if (game_.navigation.has_value()) {
             navmesh_ = std::make_unique<GameNavmesh>(*game_.navigation);
             navmesh_->attach(doorContext_.queries3d);
-            RAWFRAME_TRY(addNavigationDoors(doors, navmesh_.get()));
         }
+        // Without one, rawframe.navigation's programs are told there is no way.
+        RAWFRAME_TRY(addNavigationDoors(doors, navmesh_.get()));
+        // And its tilemaps as grids, each made on its first asking.
+        grids_ = std::make_unique<GameGrids>(files_->tilemaps());
+        RAWFRAME_TRY(addGridDoors(doors, grids_.get()));
+        // And the graph its waypoints make, where it places any.
+        if (game_.waypoints) {
+            waypoints_ = std::make_unique<GameWaypoints>();
+        }
+        RAWFRAME_TRY(addWaypointDoors(doors, waypoints_.get()));
         RAWFRAME_TRY_ASSIGN(const std::uint64_t kHeap, configuration.unsignedInteger("kest.heap_bytes", 64U << 20U));
         // Half a million steps: about 3.5 ms of a spinning loop here, so a
         // system that runs away is stopped within the 8 ms
@@ -381,6 +391,9 @@ public:
         }
         if (navmesh_ != nullptr) {
             RAWFRAME_TRY(simulation_->addSystems(*navmesh_));
+        }
+        if (waypoints_ != nullptr) {
+            RAWFRAME_TRY(simulation_->addSystems(*waypoints_));
         }
         if (splines_ != nullptr) {
             RAWFRAME_TRY(simulation_->addSystems(*splines_));
@@ -1126,6 +1139,8 @@ private:
     std::optional<physics3d::Physics3DSettings> physics3d_;
     PhysicsDoorContext doorContext_;
     std::unique_ptr<GameNavmesh> navmesh_;
+    std::unique_ptr<GameGrids> grids_;
+    std::unique_ptr<GameWaypoints> waypoints_;
     std::unique_ptr<GameSplines> splines_;
     std::unique_ptr<GameSequences> sequences_;
     std::unique_ptr<GameTimers> timers_;

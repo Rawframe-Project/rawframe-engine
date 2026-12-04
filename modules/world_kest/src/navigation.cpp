@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <optional>
+#include <utility>
 
 namespace rawframe::world_kest {
 
@@ -48,6 +49,42 @@ void nextDoor(kest::DoorCall& call, void* context) noexcept {
     }
     if (!call.answerValue(std::as_bytes(std::span{&step, 1}))) {
         call.fail("the program's Step is not the engine's");
+    }
+}
+
+/// The way's next turn across a grid, as `rawframe.navigation.GridStep`
+/// lays it out.
+constexpr std::array<kest::Parameter, 6> kGridTakes = {
+    kest::Parameter{kest::Slot::U64}, kReal, kReal, kReal, kReal, kest::Parameter{kest::Slot::Bool}};
+constexpr std::array<kest::Parameter, 1> kGridGives = {
+    kest::Parameter{kest::Slot::Value, "rawframe.navigation.GridStep"}};
+
+/// The cell a point of the map lies in, its meters from the map's top-left
+/// corner with +Y up; none outside the grid.
+std::optional<navigation::GridCell> cellAt(const navigation::Grid& grid, double cell, double x, double y) noexcept {
+    const double kColumn = std::floor(x / cell);
+    const double kRow = std::floor(-y / cell);
+    if (!std::isfinite(kColumn) || !std::isfinite(kRow) || kColumn < 0 || kRow < 0 || kColumn >= grid.columns() ||
+        kRow >= grid.rows()) {
+        return std::nullopt;
+    }
+    return navigation::GridCell{.column = static_cast<std::int32_t>(kColumn), .row = static_cast<std::int32_t>(kRow)};
+}
+
+/// `Navigation.gridNext(tilemap, fromX, fromY, toX, toY, diagonal)`.
+void gridNextDoor(kest::DoorCall& call, void* context) noexcept {
+    auto* const kGrids = static_cast<GameGrids*>(context);
+    const double kFromX = call.real(1);
+    const double kFromY = call.real(2);
+    const GridStep kStep = kGrids != nullptr ? kGrids->step(static_cast<std::uint64_t>(call.integer(0)),
+                                                            kFromX,
+                                                            kFromY,
+                                                            call.real(3),
+                                                            call.real(4),
+                                                            call.boolean(5))
+                                             : GridStep{.x = kFromX, .y = kFromY};
+    if (!call.answerValue(std::as_bytes(std::span{&kStep, 1}))) {
+        call.fail("the program's GridStep is not the engine's");
     }
 }
 
@@ -311,6 +348,90 @@ void GameNavmesh::report(diagnostics::Emitter& emitter) const {
                  diagnostics::field("searches", kNavigation.searches),
                  diagnostics::field("avoided", kNavigation.avoided),
                  diagnostics::field("fingerprint", std::string_view{fingerprint.data(), fingerprint.size()})});
+}
+
+GameGrids::GameGrids(std::vector<GameTilemapResource> tilemaps) noexcept : tilemaps_(std::move(tilemaps)) {
+}
+
+navigation::Grid* GameGrids::grid(std::uint64_t id) {
+    if (const auto kMade = grids_.find(id); kMade != grids_.end()) {
+        return kMade->second.get();
+    }
+    const auto kTilemap = std::ranges::find(tilemaps_, id, &GameTilemapResource::id);
+    if (kTilemap == tilemaps_.end() || kTilemap->map == nullptr) {
+        return nullptr;
+    }
+    const tilemap::Tilemap& kMap = *kTilemap->map;
+    navigation::GridSettings settings{.columns = static_cast<std::int32_t>(kMap.columns),
+                                      .rows = static_cast<std::int32_t>(kMap.rows),
+                                      .cellSize = kMap.cell,
+                                      .costs = {}};
+    settings.costs.reserve(kMap.tiles.size());
+    for (const std::uint16_t kTile : kMap.tiles) {
+        double cost = 1;
+        if (kTile != tilemap::kEmpty) {
+            if (std::ranges::binary_search(kMap.solid, kTile)) {
+                cost = 0;
+            } else if (const auto kCosted =
+                           std::ranges::lower_bound(kMap.costs, kTile, {}, &tilemap::Tilemap::Cost::tile);
+                       kCosted != kMap.costs.end() && kCosted->tile == kTile) {
+                cost = kCosted->perMeter;
+            }
+        }
+        settings.costs.push_back(cost);
+    }
+    auto made = navigation::Grid::create(settings);
+    // A tilemap that is no grid is asked again in vain, so it is kept as none.
+    std::unique_ptr<navigation::Grid>& kept = grids_[id];
+    if (made.has_value()) {
+        kept = std::move(*made);
+    }
+    return kept.get();
+}
+
+GridStep GameGrids::step(std::uint64_t id, double fromX, double fromY, double toX, double toY, bool diagonal) {
+    GridStep made{.x = fromX, .y = fromY};
+    navigation::Grid* const kGrid = grid(id);
+    if (kGrid == nullptr) {
+        return made;
+    }
+    const double kCell = cell(id);
+    const auto kFrom = cellAt(*kGrid, kCell, fromX, fromY);
+    const auto kTo = cellAt(*kGrid, kCell, toX, toY);
+    if (!kFrom.has_value() || !kTo.has_value()) {
+        return made;
+    }
+    const auto kPath = kGrid->path(*kFrom, *kTo, diagonal ? navigation::GridMoves::Eight : navigation::GridMoves::Four);
+    // From a closed cell, or a search that left the start, no way on.
+    if (!kPath.has_value() || kPath->end == navigation::PathEnd::OffMesh || kPath->cells.empty() ||
+        (kPath->end != navigation::PathEnd::Reached && kPath->cells.size() < 2)) {
+        return made;
+    }
+    const bool kReached = kPath->end == navigation::PathEnd::Reached;
+    // The end itself once nothing turns before it; else the middle of the
+    // cell the way turns at next.
+    if (kReached && kPath->cells.size() <= 2) {
+        return GridStep{.x = toX, .y = toY, .remaining = static_cast<float>(kPath->length), .found = true};
+    }
+    const navigation::GridCell kNext = kPath->cells[1];
+    return GridStep{.x = (kNext.column + 0.5) * kCell,
+                    .y = -(kNext.row + 0.5) * kCell,
+                    .remaining = static_cast<float>(kPath->length),
+                    .found = kReached};
+}
+
+double GameGrids::cell(std::uint64_t id) const noexcept {
+    const auto kTilemap = std::ranges::find(tilemaps_, id, &GameTilemapResource::id);
+    return kTilemap != tilemaps_.end() && kTilemap->map != nullptr ? kTilemap->map->cell : 0;
+}
+
+result::Status addGridDoors(kest::DoorTable& doors, GameGrids* grids) {
+    return doors.add(kest::Door{.name = "Navigation.gridNext",
+                                .function = &gridNextDoor,
+                                .context = grids,
+                                .takes = kGridTakes,
+                                .gives = kGridGives,
+                                .safeForUntrusted = true});
 }
 
 result::Status addNavigationDoors(kest::DoorTable& doors, GameNavmesh* navmesh) {

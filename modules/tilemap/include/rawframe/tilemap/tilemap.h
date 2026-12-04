@@ -10,6 +10,7 @@
 //     tileset a44ecb4a39ac5cc8 8 4
 //     cell 1
 //     solid 0 1 2
+//     cost 3 4
 //     grid 6 3
 //     tiles
 //     . . . . . .
@@ -19,7 +20,10 @@
 // `tileset` names the sheet's texture by the identity the game gives it,
 // then how many tiles its rows and columns hold, the sheet split evenly; a
 // tile's index counts along its rows from nought. `cell` is a tile's side
-// in meters. `solid` lists the tiles bodies collide with.
+// in meters. `solid` lists the tiles bodies collide with. `cost` gives
+// what a meter across the tiles after it costs a grid path, more than one
+// for the slow (mud, water) or less for the quick (a road); every other
+// tile and an empty cell cost one, and a solid tile closes its cell.
 // The rows run from the top down and each from the left, `.` an empty
 // cell. `#` begins a comment.
 
@@ -52,6 +56,14 @@ struct Tilemap {
     double cell = 1;
     /// The tiles bodies collide with, ascending.
     std::vector<std::uint16_t> solid;
+    /// What a meter across a tile costs a grid path, for each tile that
+    /// costs other than one: ascending by tile, none of them solid.
+    struct Cost {
+        std::uint16_t tile = 0;
+        double perMeter = 1;
+        friend bool operator==(const Cost&, const Cost&) = default;
+    };
+    std::vector<Cost> costs;
     std::uint32_t columns = 0;
     std::uint32_t rows = 0;
     /// Each cell's tile or kEmpty, row by row from the top, each from the
@@ -70,13 +82,20 @@ struct TilemapLimits {
     std::uint32_t mostCells = 1024;
     std::uint16_t mostTiles = 4096;
     double mostCell = 100;
+    /// The dearest a meter across a tile may cost, and how many costs may
+    /// differ: a grid path holds each cost as an area of its own.
+    double leastCost = 0.001;
+    double mostCost = 1000;
+    std::size_t mostCosts = 62;
 };
 
 /// Refuses (`InvalidArgument`, naming the line) what is not a tilemap of
 /// this form within `limits`: a tileset of a texture and a sheet of at most
 /// `mostTiles` tiles, a cell above nought and at most `mostCell` meters,
-/// tiles of the sheet, a grid of 1 to `mostCells` each way, and a row of
-/// tiles for each of its rows.
+/// tiles of the sheet, costs from `leastCost` to `mostCost` for tiles
+/// neither solid nor costed twice, at most `mostCosts` of them differing,
+/// a grid of 1 to `mostCells` each way, and a row of tiles for each of
+/// its rows.
 [[nodiscard]] result::Result<Tilemap> parseTilemap(std::string_view text, const TilemapLimits& limits = {});
 
 /// The document `map` is, in the form `parseTilemap` reads back to it.

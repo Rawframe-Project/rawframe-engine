@@ -23,6 +23,7 @@
 #include "sequences.h"
 #include "splines.h"
 #include "ui_doors.h"
+#include "waypoints.h"
 
 #include <algorithm>
 #include <array>
@@ -151,9 +152,9 @@ struct ClientPresentation::State {
             if (game.physics.has_value()) {
                 RAWFRAME_TRY(addPhysicsDoors(doors, game.physics->dimensions, &physicsDoors));
             }
-            if (game.navigation.has_value()) {
-                RAWFRAME_TRY(addNavigationDoors(doors, nullptr));
-            }
+            RAWFRAME_TRY(addNavigationDoors(doors, nullptr));
+            RAWFRAME_TRY(addGridDoors(doors, nullptr));
+            RAWFRAME_TRY(addWaypointDoors(doors, nullptr));
             RAWFRAME_TRY(addSplineDoors(doors, nullptr));
             RAWFRAME_TRY(addSequenceDoors(doors, nullptr));
             RAWFRAME_TRY_ASSIGN(systems,

@@ -8,6 +8,7 @@
 #include "rawframe/world_animation/components.h"
 #include "rawframe/world_kest/errors.h"
 #include "rawframe/world_replication/perception.h"
+#include "waypoints.h"
 
 #include <algorithm>
 #include <array>
@@ -166,6 +167,10 @@ componentLayout(const GameDescription& game, const kest::Program& program, const
         engine = engineLayout(*kAnimation);
     } else if (component.id == NavigationAgent::kComponentTypeId) {
         engine = engineLayout(navigationAgentLayout());
+    } else if (component.id == NavigationWaypoint::kComponentTypeId) {
+        engine = engineLayout(waypointLayout());
+    } else if (component.id == NavigationRoad::kComponentTypeId) {
+        engine = engineLayout(roadLayout());
     } else if (game.physics.has_value()) {
         for (const schema::ComponentLayout& owned : physicsFacts(game.physics->dimensions).components) {
             if (owned.id == component.id) {

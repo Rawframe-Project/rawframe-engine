@@ -82,6 +82,7 @@ See [multiplayer](multiplayer.md).
 | `collision rule <class> <class> collide\|trigger\|ignore` | The rule between two classes. |
 | `collision default collide\|trigger\|ignore` | The rule for every pair not listed. |
 | `navigation [radius <m>] [height <m>] [step <m>] [slope <degrees>] [cell <m>]` | A navmesh for one agent, baked on the server from the static bodies. Needs `physics3d`. |
+| `waypoints` | Waypoints and roads the game places (`rawframe.navigation.waypoint`, `rawframe.navigation.road`), a graph its programs ask the way across with `navigation.graphNext`. Needs no physics. |
 
 ## Input
 

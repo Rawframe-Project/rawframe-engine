@@ -7,6 +7,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 namespace rawframe::tilemap {
 
@@ -73,6 +74,8 @@ result::Result<Tilemap> parseTilemap(std::string_view text, const TilemapLimits&
     Part part = Part::Header;
     std::size_t line = 0;
     bool tiled = false;
+    /// Each costed tile with the line that costed it, for a refusal.
+    std::vector<std::pair<Tilemap::Cost, std::size_t>> costed;
     while (!text.empty()) {
         const std::size_t kEnd = text.find('\n');
         const std::string_view kLine = text.substr(0, kEnd);
@@ -141,6 +144,20 @@ result::Result<Tilemap> parseTilemap(std::string_view text, const TilemapLimits&
                 }
                 made.solid.push_back(*kTile);
             }
+        } else if (kWords[0] == "cost" && kWords.size() >= 3) {
+            const auto kCost = metersOf(kWords[1]);
+            if (!kCost.has_value() || !(*kCost >= limits.leastCost) || *kCost > limits.mostCost) {
+                return refused(line,
+                               "a cost is " + base::numberText(limits.leastCost) + " to " +
+                                   base::numberText(limits.mostCost));
+            }
+            for (std::size_t each = 2; each < kWords.size(); ++each) {
+                const auto kTile = numberOf<std::uint16_t>(kWords[each]);
+                if (!kTile.has_value() || !tiled || *kTile >= made.sheetColumns * made.sheetRows) {
+                    return refused(line, "a costed tile is the index of one of its tileset's tiles");
+                }
+                costed.emplace_back(Tilemap::Cost{.tile = *kTile, .perMeter = *kCost}, line);
+            }
         } else if (kWords[0] == "grid" && kWords.size() == 3 && made.columns == 0) {
             const auto kColumns = numberOf<std::uint32_t>(kWords[1]);
             const auto kRows = numberOf<std::uint32_t>(kWords[2]);
@@ -154,7 +171,7 @@ result::Result<Tilemap> parseTilemap(std::string_view text, const TilemapLimits&
             made.tiles.reserve(static_cast<std::size_t>(made.columns) * made.rows);
             part = Part::Tiles;
         } else {
-            return refused(line, "a tilemap's settings are tileset, cell, solid, and grid lines, then its tiles");
+            return refused(line, "a tilemap's settings are tileset, cell, solid, cost, and grid lines, then its tiles");
         }
     }
     if (part != Part::Done) {
@@ -163,6 +180,26 @@ result::Result<Tilemap> parseTilemap(std::string_view text, const TilemapLimits&
     std::ranges::sort(made.solid);
     const auto [kFirst, kLast] = std::ranges::unique(made.solid);
     made.solid.erase(kFirst, kLast);
+    std::ranges::stable_sort(costed, {}, [](const auto& each) {
+        return each.first.tile;
+    });
+    std::vector<double> differing;
+    for (std::size_t at = 0; at < costed.size(); ++at) {
+        const auto& [kCost, kLine] = costed[at];
+        if (at > 0 && costed[at - 1].first.tile == kCost.tile) {
+            return refused(kLine, "a tile is costed once");
+        }
+        if (std::ranges::binary_search(made.solid, kCost.tile)) {
+            return refused(kLine, "a solid tile closes its cell and has no cost");
+        }
+        if (!std::ranges::contains(differing, kCost.perMeter)) {
+            differing.push_back(kCost.perMeter);
+            if (differing.size() > limits.mostCosts) {
+                return refused(kLine, "at most " + std::to_string(limits.mostCosts) + " costs differ");
+            }
+        }
+        made.costs.push_back(kCost);
+    }
     return made;
 }
 
@@ -176,6 +213,23 @@ std::string writeTilemap(const Tilemap& map) {
         made += "solid";
         for (const std::uint16_t kTile : map.solid) {
             made += " " + std::to_string(kTile);
+        }
+        made += "\n";
+    }
+    // One line a cost, the cheapest first, its tiles ascending.
+    std::vector<double> perMeter;
+    for (const Tilemap::Cost& each : map.costs) {
+        if (!std::ranges::contains(perMeter, each.perMeter)) {
+            perMeter.push_back(each.perMeter);
+        }
+    }
+    std::ranges::sort(perMeter);
+    for (const double kCost : perMeter) {
+        made += "cost " + base::numberText(kCost);
+        for (const Tilemap::Cost& each : map.costs) {
+            if (each.perMeter == kCost) {
+                made += " " + std::to_string(each.tile);
+            }
         }
         made += "\n";
     }

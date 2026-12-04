@@ -45,6 +45,17 @@ RAWFRAME_TEST(ATilemapIsWrittenAsItReads) {
     RAWFRAME_EXPECT(kFine.cell == 0.2000000011 && read(writeTilemap(kFine)) == kFine);
 }
 
+RAWFRAME_TEST(ATilesCostIsReadAndWrittenTheCheapestFirst) {
+    // Mud (4 and 5) costs three a meter and a road (6) a half; written one
+    // line a cost, the cheapest first, whatever order they were read in.
+    const Tilemap kCosted = read("tilemap 1\ntileset 0000000000000001 8 1\nsolid 0\ncost 3 5 4\ncost 0.5 6\n"
+                                 "grid 1 1\ntiles\n.\n");
+    RAWFRAME_EXPECT(kCosted.costs == (std::vector<Tilemap::Cost>{{4, 3}, {5, 3}, {6, 0.5}}));
+    RAWFRAME_EXPECT(writeTilemap(kCosted) == "tilemap 1\ntileset 0000000000000001 8 1\ncell 1\nsolid 0\ncost 0.5 6\n"
+                                             "cost 3 4 5\ngrid 1 1\ntiles\n.\n");
+    RAWFRAME_EXPECT(read(writeTilemap(kCosted)) == kCosted);
+}
+
 RAWFRAME_TEST(PaintingReachesOnlyTheGrid) {
     Tilemap level = read(kLevel);
     RAWFRAME_EXPECT(paint(level, 4, 1, 5, 5, 7) == 4);
@@ -81,6 +92,15 @@ RAWFRAME_TEST(WhatIsNotATilemapIsRefusedByItsLine) {
              "tilemap 1\ngrid 1 1\ntiles\n.\n",
              "tilemap 1\ntileset 0000000000000001 2 2\ngrid 1 1\ntiles\n4\n",
              "tilemap 1\ntileset 0000000000000001 4096 2\n",
+             // A cost of nought, below a thousandth, past the dearest, for no tile of the sheet,
+             // on a tile costed twice, or on a solid one.
+             "tilemap 1\ntileset 0000000000000001 8 1\ncost 0 1\ngrid 1 1\ntiles\n.\n",
+             "tilemap 1\ntileset 0000000000000001 8 1\ncost 0.0005 1\ngrid 1 1\ntiles\n.\n",
+             "tilemap 1\ntileset 0000000000000001 8 1\ncost 1001 1\ngrid 1 1\ntiles\n.\n",
+             "tilemap 1\ntileset 0000000000000001 8 1\ncost 2 8\ngrid 1 1\ntiles\n.\n",
+             "tilemap 1\ntileset 0000000000000001 8 1\ncost 2 1\ncost 3 1\ngrid 1 1\ntiles\n.\n",
+             "tilemap 1\ntileset 0000000000000001 8 1\nsolid 1\ncost 2 1\ngrid 1 1\ntiles\n.\n",
+             "tilemap 1\ncost 2 1\ntileset 0000000000000001 8 1\ngrid 1 1\ntiles\n.\n",
          }) {
         const auto kRead = parseTilemap(kText);
         RAWFRAME_EXPECT(!kRead.has_value());
