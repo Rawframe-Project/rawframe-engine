@@ -1,6 +1,7 @@
 #include "rawframe/audio/decode.h"
 #include "rawframe/audio/mixer.h"
 #include "rawframe/audio/output.h"
+#include "rawframe/audio/snapshots.h"
 #include "rawframe/audio/sounds.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/composition/configuration.h"
@@ -21,6 +22,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -116,6 +118,8 @@ struct Hearing {
     /// presentation.
     const world_kest::PresentedVolumes* volumes = nullptr;
     std::uint64_t volumesSeen = 0;
+    /// The layout's snapshots over the mixer.
+    std::unique_ptr<audio::Snapshots> snapshots;
     std::uint64_t volumesSet = 0;
 
     /// Loads the game's audio for a mixer at `rate` and starts reading its
@@ -159,6 +163,7 @@ struct Hearing {
         const auto kMaster = std::ranges::find(game.layout.buses, audio::Role::Master, &audio::Bus::role);
         master = static_cast<std::size_t>(kMaster - game.layout.buses.begin());
         RAWFRAME_TRY_ASSIGN(mixer, audio::Mixer::create(game.layout, {.rate = rate}));
+        snapshots = std::make_unique<audio::Snapshots>(game.layout);
         execution::Executor* const kExecutor = live ? context.cpuExecutor() : nullptr;
         streamer = kExecutor != nullptr ? std::make_unique<audio::Streamer>(*kExecutor, context.owner())
                                         : std::make_unique<audio::Streamer>();
@@ -276,14 +281,22 @@ struct Hearing {
         }
         const double kSeconds = static_cast<double>((frame.now - *last).nanoseconds) / 1e9;
         last = frame.now;
-        // The player's volumes as they are now, each role's on its bus.
+        // The player's volumes as they are now, each role's on its bus, and
+        // each snapshot sent since.
         if (volumes != nullptr && volumes->revision != volumesSeen) {
-            volumesSeen = volumes->revision;
             for (std::size_t role = 1; role < volumes->decibels.size(); ++role) {
                 mixer->setRoleVolume(static_cast<audio::Role>(role), volumes->decibels[role]);
             }
+            // In the order they were sent, so the one brought in last lies
+            // on top.
+            for (const world_kest::PresentedSnapshot* sent : world_kest::snapshotsSentAfter(*volumes, volumesSeen)) {
+                static_cast<void>(sent->active ? snapshots->activate(sent->name, sent->seconds)
+                                               : snapshots->release(sent->name, sent->seconds));
+            }
+            volumesSeen = volumes->revision;
             ++volumesSet;
         }
+        snapshots->update(static_cast<float>(kSeconds), *mixer);
         heard->bindListener(kView.owned.isNull() ? std::nullopt : std::optional{kView.owned});
         // The client's predicted effects, where its player is.
         effectsSeen = clients->readEffects(client, effectsSeen, effects);

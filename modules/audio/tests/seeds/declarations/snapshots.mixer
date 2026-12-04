@@ -1,0 +1,62 @@
+{
+  "kind": "audio.mixer",
+  "formatVersion": 1,
+  "master": {
+    "busId": "0000000000000001",
+    "name": "master",
+    "role": "master",
+    "children": [
+      {
+        "busId": "0000000000000002",
+        "name": "music",
+        "role": "music",
+        "volume": -6
+      },
+      {
+        "busId": "0000000000000003",
+        "name": "effects",
+        "role": "sfx",
+        "effects": [
+          {
+            "type": "rawframe/filter@1",
+            "cutoff": 1000
+          }
+        ]
+      }
+    ]
+  },
+  "snapshots": [
+    {
+      "name": "paused",
+      "buses": [
+        {
+          "bus": "0000000000000002",
+          "volume": -20
+        }
+      ],
+      "effects": [
+        {
+          "bus": "0000000000000003",
+          "parameter": "cutoff",
+          "value": 500
+        }
+      ]
+    },
+    {
+      "name": "under_water",
+      "buses": [
+        {
+          "bus": "0000000000000003",
+          "volume": -10
+        }
+      ],
+      "effects": [
+        {
+          "bus": "0000000000000003",
+          "parameter": "cutoff",
+          "value": 300
+        }
+      ]
+    }
+  ]
+}

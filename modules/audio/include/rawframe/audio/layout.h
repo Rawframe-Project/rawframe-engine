@@ -205,10 +205,35 @@ struct ConcurrencySet {
     Resolution resolution = Resolution::StopFarthestThenOldest;
 };
 
+/// A bus's fader a snapshot moves, in decibels: the bus by index.
+struct SnapshotBus {
+    std::size_t bus = 0;
+    float volume = 0;
+};
+
+/// An effect's value a snapshot moves: effect `effect` of bus `bus` (of
+/// its band `band`, for an equalizer), its `parameter` to `value`.
+struct SnapshotEffect {
+    std::size_t bus = 0;
+    std::size_t effect = 0;
+    std::size_t band = 0;
+    EffectParameter parameter = EffectParameter::Level;
+    float value = 0;
+};
+
+/// A named mix (paused, under water): the faders and effect values it moves
+/// the mixer to while it is active.
+struct Snapshot {
+    std::string name;
+    std::vector<SnapshotBus> buses;
+    std::vector<SnapshotEffect> effects;
+};
+
 struct Layout {
     /// Every bus, the master first and each parent before its children.
     std::vector<Bus> buses;
     std::vector<ConcurrencySet> concurrency;
+    std::vector<Snapshot> snapshots;
 
     [[nodiscard]] std::optional<std::size_t> busWithId(std::uint64_t id) const noexcept;
     [[nodiscard]] std::optional<std::size_t> busWithRole(Role role) const noexcept;
@@ -228,6 +253,9 @@ struct LayoutLimits {
     std::size_t maximumSendsPerBus = 8;
     std::size_t maximumConcurrencySets = 64;
     std::size_t maximumNameLength = 64;
+    std::size_t maximumSnapshots = 32;
+    /// Effect values one snapshot moves; its faders are at most the buses.
+    std::size_t maximumSnapshotEffects = 64;
 };
 
 /// Reads an `audio.mixer` document of format version 1 in its declared

@@ -10,7 +10,7 @@ else()
     set(rawframe_audio_output src/output.cpp)
 endif()
 rawframe_module(NAME audio
-    SOURCES src/decode.cpp src/effects.cpp src/layout.cpp src/mixer.cpp src/opus.cpp ${rawframe_audio_output} src/sound.cpp src/sounds.cpp src/stream.cpp
+    SOURCES src/decode.cpp src/effects.cpp src/layout.cpp src/mixer.cpp src/opus.cpp ${rawframe_audio_output} src/snapshots.cpp src/sound.cpp src/sounds.cpp src/stream.cpp
     DEPS world document result base
 )
 target_link_libraries(rawframe_audio PRIVATE rawframe_opus_vendor)
@@ -24,7 +24,7 @@ set(rawframe_audio_output_tests "")
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "WASI")
     set(rawframe_audio_output_tests tests/output_test.cpp)
 endif()
-rawframe_module_tests(NAME audio SOURCES tests/decode_test.cpp tests/effects_test.cpp tests/layout_test.cpp tests/mixer_test.cpp
+rawframe_module_tests(NAME audio SOURCES tests/decode_test.cpp tests/effects_test.cpp tests/layout_test.cpp tests/mixer_test.cpp tests/snapshots_test.cpp
     ${rawframe_audio_output_tests} tests/sound_test.cpp tests/sounds_test.cpp tests/stream_test.cpp)
 if(TARGET rawframe_audio_tests)
     target_compile_definitions(rawframe_audio_tests PRIVATE RAWFRAME_AUDIO_DATA="${RAWFRAME_TEST_FILES}/modules/audio/tests/data/")

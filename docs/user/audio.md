@@ -23,6 +23,20 @@ A game's `mixer` line names an `audio.mixer` document: one tree of buses from th
 
 A bus's `role` is what a player's volume settings bind to, never its name.
 
+A mixer's `snapshots` name mixes a game moves between, a pause menu's or one under water, each after the master and the concurrency sets:
+
+```json
+"snapshots": [
+  {
+    "name": "paused",
+    "buses": [ { "bus": "72d352d73ed19e64", "volume": -24 } ],
+    "effects": [ { "bus": "691c5abeb88d55ee", "effect": 1, "parameter": "cutoff", "value": 800 } ]
+  }
+]
+```
+
+Each moves bus faders (by `busId`, a fader once) and effect values: an effect by its place in its bus's chain (`effect`, from nought), an equalizer's band by its place (`band`), and a `parameter` that may change while it plays, by the name its effect's own field has (`level`, `cutoff`, `resonance`, `feedback`, `mix`, `frequency`, `gain`, `q`, `threshold`, `ratio`, `attack`, `release`, `makeup`, `knee`, `decay`, `early`, `late`, `damping`), to a `value` in that field's range. At most 32 snapshots, each moving 64 effect values at most. A client's present systems bring one in with `sound.snapshot(name, seconds)` and take it out with `sound.release(name, seconds)`: its faders and values move to its own over those seconds, straight between, the one brought in last laid over the rest, and back when it is taken out. The player's volume settings stay on top of them.
+
 ## Sounds
 
 Each `sound <16 hex digits> <file>` line declares an `audio.sound` document: its variants (the clips, by resource), the ranges each play draws its volume and pitch from, whether it loops, the bus it routes to, its concurrency set, and how it fades with distance: full within `minimumDistance`, silent from `maximumDistance`, and between them by a `falloff` of `inverse`, `inverse_square`, `linear`, `logarithmic` or `curve`. A curve gives its own points, `"curve": [ { "distance": 5, "gain": 1 }, { "distance": 20, "gain": 0.25 } ]`, two to sixteen, their distances rising within the two, each gain nought to one; the gain runs straight from point to point, and holds the first point's before it and the last's after. An emission `cone` (`{ "innerDegrees": 60, "outerDegrees": 120, "outerGain": 0.25 }`, each angle the whole cone's) keeps a sound full in front of where its emitter faces (-Z of a 3D pose, +X of a 2D one), at `outerGain` behind, and between by angle. `doppler`, nought to four, makes its pitch follow its emitter's and the listener's motion toward each other: one is as sound in air does, nought (the default) none; the pitch is held to a half and twice. A move faster than ten times the speed of sound (3,430 m/s) between two of the client's updates counts as a teleport and shifts nothing; a supersonic mover slower than that keeps its shift, held at the clamp.

@@ -1,7 +1,8 @@
 #pragma once
 
-// The door rawframe.sound's Kest module asks for: the player's volume for
-// a bus role, which a client's present systems set. Every table a
+// The doors rawframe.sound's Kest module asks for: the player's volume for
+// a bus role, and the mixer's snapshots in and out, which a client's present
+// systems set. Every table a
 // program importing rawframe.sound may run against offers it, the
 // simulations' and the sample's doing nothing.
 
@@ -18,10 +19,14 @@ struct SoundDoorContext {
 
 /// Adds `Sound.volume`, which writes into `context`'s volumes a role's
 /// decibels (a role past `audio::Role`'s and a volume not finite change
-/// nothing), or does nothing for a null `context` or volumes: no
-/// simulation has a sound. It changes only the player's own hearing, so
-/// untrusted programs may call it. `context` outlives every machine
-/// started with the table.
+/// nothing); and `Sound.snapshot` and `Sound.release`, which send a mixer
+/// snapshot in or out over some seconds (a name empty or past
+/// kLongestSnapshotName, past kMostPresentedSnapshots others, or seconds
+/// negative or not finite change nothing, as does what a snapshot was last
+/// sent, sent again). Each does nothing for a null
+/// `context` or volumes: no simulation has a sound. They change only the
+/// player's own hearing, so untrusted programs may call them. `context`
+/// outlives every machine started with the table.
 [[nodiscard]] result::Status addSoundDoors(kest::DoorTable& doors, const SoundDoorContext* context);
 
 } // namespace rawframe::world_kest

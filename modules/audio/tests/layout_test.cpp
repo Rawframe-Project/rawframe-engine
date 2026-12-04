@@ -97,7 +97,8 @@ constexpr std::string_view kLayout = R"({
 )";
 
 /// The three effects with parameters: an equalizer and a limiter on the
-/// master, music ducked under the voice, and a room's reverb.
+/// master, music ducked under the voice, and a room's reverb; and two
+/// snapshots moving their faders and values.
 constexpr std::string_view kEffects = R"({
   "kind": "audio.mixer",
   "formatVersion": 1,
@@ -171,7 +172,41 @@ constexpr std::string_view kEffects = R"({
         ]
       }
     ]
-  }
+  },
+  "snapshots": [
+    {
+      "name": "paused",
+      "buses": [
+        {
+          "bus": "0000000000000002",
+          "volume": -20
+        }
+      ],
+      "effects": [
+        {
+          "bus": "0000000000000001",
+          "band": 1,
+          "parameter": "gain",
+          "value": -3
+        },
+        {
+          "bus": "0000000000000004",
+          "parameter": "mix",
+          "value": 0.5
+        }
+      ]
+    },
+    {
+      "name": "muffled",
+      "effects": [
+        {
+          "bus": "0000000000000002",
+          "parameter": "threshold",
+          "value": -40
+        }
+      ]
+    }
+  ]
 }
 )";
 
@@ -344,6 +379,71 @@ RAWFRAME_TEST(EqualizersDynamicsAndReverbsAreRead) {
     const std::vector<std::size_t> kOrder = layout.mixOrder();
     RAWFRAME_EXPECT(kOrder.size() == 4 && kOrder.back() == 0 &&
                     std::ranges::find(kOrder, 2U) < std::ranges::find(kOrder, 1U));
+    // The snapshots, their buses by index.
+    RAWFRAME_EXPECT(layout.snapshots.size() == 2 && layout.snapshots[0].name == "paused" &&
+                    layout.snapshots[1].name == "muffled");
+    if (layout.snapshots.size() == 2) {
+        const Snapshot& paused = layout.snapshots[0];
+        RAWFRAME_EXPECT(paused.buses.size() == 1 && paused.buses[0].bus == 1 && paused.buses[0].volume == -20);
+        RAWFRAME_EXPECT(paused.effects.size() == 2 && paused.effects[0].bus == 0 && paused.effects[0].effect == 0 &&
+                        paused.effects[0].band == 1 && paused.effects[0].parameter == EffectParameter::BandGain &&
+                        paused.effects[0].value == -3);
+        RAWFRAME_EXPECT(paused.effects[1].bus == 3 && paused.effects[1].parameter == EffectParameter::Mix &&
+                        paused.effects[1].value == 0.5F);
+        const Snapshot& muffled = layout.snapshots[1];
+        RAWFRAME_EXPECT(muffled.buses.empty() && muffled.effects.size() == 1 &&
+                        muffled.effects[0].parameter == EffectParameter::Threshold && muffled.effects[0].value == -40);
+    }
+}
+
+RAWFRAME_TEST(EverySnapshotRuleIsRefusedAtItsField) {
+    using document::DocumentError;
+    struct Case {
+        std::string_view from;
+        std::string_view to;
+        DocumentError error;
+        std::string_view where;
+    };
+    const std::vector<Case> kCases = {
+        {"\"name\": \"paused\"", "\"name\": \"Paused\"", DocumentError::Invalid, "$.snapshots[0].name"},
+        {"\"name\": \"muffled\"", "\"name\": \"paused\"", DocumentError::Invalid, "$.snapshots[1].name"},
+        {"\"bus\": \"0000000000000002\",\n          \"volume\"",
+         "\"bus\": \"0000000000000009\",\n          \"volume\"",
+         DocumentError::Invalid,
+         "$.snapshots[0].buses[0].bus"},
+        {"\"volume\": -20", "\"volume\": 30", DocumentError::Invalid, "$.snapshots[0].buses[0].volume"},
+        {"\"volume\": -20", "\"volume\": 0", DocumentError::NotCanonical, "$.snapshots[0].buses[0].volume"},
+        {"\"band\": 1", "\"band\": 2", DocumentError::Invalid, "$.snapshots[0].effects[0].parameter"},
+        {"\"band\": 1", "\"band\": 3", DocumentError::Invalid, "$.snapshots[0].effects[0].band"},
+        {"\"bus\": \"0000000000000001\",\n          \"band\"",
+         "\"bus\": \"0000000000000001\",\n          \"effect\": 5,\n          \"band\"",
+         DocumentError::Invalid,
+         "$.snapshots[0].effects[0].effect"},
+        {"\"bus\": \"0000000000000001\",\n          \"band\"",
+         "\"bus\": \"0000000000000001\",\n          \"effect\": 1,\n          \"band\"",
+         DocumentError::Invalid,
+         "$.snapshots[0].effects[0].parameter"},
+        {"\"parameter\": \"mix\"",
+         "\"parameter\": \"preDelay\"",
+         DocumentError::Invalid,
+         "$.snapshots[0].effects[1].parameter"},
+        {"\"value\": 0.5", "\"value\": 2", DocumentError::Invalid, "$.snapshots[0].effects[1].value"},
+        {"\"value\": -40", "\"value\": -90", DocumentError::Invalid, "$.snapshots[1].effects[0].value"},
+        {"\"parameter\": \"threshold\",\n          \"value\": -40",
+         "\"parameter\": \"mix\",\n          \"value\": 0.5",
+         DocumentError::Invalid,
+         "$.snapshots[1].effects[0].parameter"},
+    };
+    for (const Case& kCase : kCases) {
+        const auto [kError, kWhere] = refusalOf(with(kCase.from, kCase.to, kEffects));
+        RAWFRAME_EXPECT(kError == kCase.error && kWhere == kCase.where);
+        if (kError != kCase.error || kWhere != kCase.where) {
+            std::printf("  %.*s: got %s\n", static_cast<int>(kCase.to.size()), kCase.to.data(), kWhere.c_str());
+        }
+    }
+    // One snapshot past the limit is refused at the list.
+    const auto [kError, kWhere] = refusalOf(std::string{kEffects}, LayoutLimits{.maximumSnapshots = 1});
+    RAWFRAME_EXPECT(kError == DocumentError::Invalid && kWhere == "$.snapshots");
 }
 
 RAWFRAME_TEST(EveryEffectRuleIsRefusedAtItsField) {
