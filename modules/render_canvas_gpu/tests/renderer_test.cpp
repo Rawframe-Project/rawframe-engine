@@ -15,6 +15,7 @@
 #include "rawframe/render/device.h"
 #include "rawframe/render/errors.h"
 #include "rawframe/render/frame.h"
+#include "rawframe/render/textures.h"
 #include "rawframe/render_canvas_gpu/renderer.h"
 #include "rawframe/test/test.h"
 
@@ -539,5 +540,82 @@ RAWFRAME_TEST(SplitScreenCanvasesDrawInTheirRegions) {
     if (kPixels.has_value()) {
         RAWFRAME_EXPECT(near(*kPixels, 4, 4, {255, 0, 0, 255}) && near(*kPixels, kSide / 2 - 2, 60, {255, 0, 0, 255}) &&
                         near(*kPixels, kSide / 2 + 2, 4, {0, 255, 0, 255}) && near(*kPixels, 60, 60, {0, 255, 0, 255}));
+    }
+}
+
+// A phone's block forms where the device samples them: a texture of one
+// constant-color block, an ASTC void-extent block and an ETC2 block of one
+// color, is uploaded, sampled and read back as that color. Where the
+// device does not sample the form, as on lavapipe and a desktop GPU, the
+// draw is left out, never drawn as garbage. Metal on Apple GPUs grants
+// both, where this test draws them.
+RAWFRAME_TEST(APhoneBlockOfOneColorIsSampledWhereTheDeviceTakesIt) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr || !kDevice->adapter().has_value()) {
+        return;
+    }
+    // Red, opaque. ASTC's void-extent block: its marker, every extent bit
+    // set (the whole block one color), then four 16-bit channels.
+    const std::array<std::uint8_t, 16> kAstc = {
+        0xFC, 0xFD, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF};
+    // ETC2 RGBA8: EAC alpha at 255 with no spread, then a differential
+    // block of red 31 in five bits on both halves, table 0, every texel
+    // index 0, which adds 2 to each channel.
+    const std::array<std::uint8_t, 16> kEtc2 = {
+        0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xF8, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00};
+    struct Case {
+        texture::Format format;
+        std::span<const std::uint8_t> block;
+        std::array<int, 4> red;
+    };
+    for (const Case& kCase : {Case{texture::Format::Astc4x4Srgb, kAstc, {255, 0, 0, 255}},
+                              Case{texture::Format::Etc2Rgba8Srgb, kEtc2, {255, 2, 2, 255}}}) {
+        auto made = render_canvas_gpu::CanvasRenderer::create(*kDevice);
+        RAWFRAME_EXPECT(made.has_value());
+        if (!made.has_value()) {
+            return;
+        }
+        render_canvas_gpu::CanvasRenderer& renderer = **made;
+        auto block = std::make_shared<texture::Texture>();
+        block->format = kCase.format;
+        block->levels.push_back(texture::Level{.width = 4, .height = 4, .bytes = {}});
+        for (const std::uint8_t kByte : kCase.block) {
+            block->levels[0].bytes.push_back(static_cast<std::byte>(kByte));
+        }
+        const std::shared_ptr<const texture::Texture> kBlock = block;
+        const render_canvas_gpu::TextureSource kTextures = [&](std::uint64_t id) {
+            return id == kQuarters ? kBlock : nullptr;
+        };
+        CanvasFrame frame;
+        quad(frame, kQuarters, -1, 1, 1, -1, 0xFFFFFFFF);
+        auto framer = render::Framer::create(*kDevice);
+        RAWFRAME_EXPECT(framer.has_value());
+        if (!framer.has_value()) {
+            return;
+        }
+        const std::array<render::FrameRecorder*, 1> kRecorders = {&renderer};
+        const std::uint64_t kBefore = renderer.statistics().frames;
+        for (int attempt = 0; attempt < 1000 && renderer.statistics().frames == kBefore; ++attempt) {
+            renderer.prepare(&frame, kTextures);
+            RAWFRAME_EXPECT((*framer)->finish(10'000'000'000ULL).has_value());
+            const auto kMade = (*framer)->make(kRecorders, {.width = kSide, .height = kSide, .readBack = true});
+            RAWFRAME_EXPECT(kMade.has_value());
+            if (!kMade.has_value()) {
+                break;
+            }
+        }
+        RAWFRAME_EXPECT((*framer)->finish(10'000'000'000ULL).has_value());
+        const auto kPixels = (*framer)->pixels();
+        RAWFRAME_EXPECT(kPixels.has_value());
+        if (!kPixels.has_value()) {
+            continue;
+        }
+        if (render::samples(*kDevice->adapter(), kCase.format)) {
+            RAWFRAME_EXPECT(near(*kPixels, 32, 32, kCase.red) && near(*kPixels, 2, 61, kCase.red));
+            std::printf("%s sampled\n", std::string{texture::nameOf(kCase.format)}.c_str());
+        } else {
+            RAWFRAME_EXPECT(renderer.statistics().drawsLeftOut == 1 && near(*kPixels, 32, 32, {0, 0, 0, 255}));
+            std::printf("%s not sampled here: left out\n", std::string{texture::nameOf(kCase.format)}.c_str());
+        }
     }
 }
