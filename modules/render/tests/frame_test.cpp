@@ -4,10 +4,14 @@
 // refusal drops the frame, every recorder told, the next frame whole.
 // Skips where no adapter answers, unless RAWFRAME_REQUIRE_GPU is set.
 
+#include "rawframe/base/files.h"
+#include "rawframe/base/platform.h"
+#include "rawframe/render/capture.h"
 #include "rawframe/render/device.h"
 #include "rawframe/render/errors.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render/timing.h"
+#include "rawframe/test/scratch.h"
 #include "rawframe/test/test.h"
 
 #include <array>
@@ -19,6 +23,15 @@
 #include <span>
 #include <string>
 #include <vector>
+
+#if RAWFRAME_FILE_SYSTEM
+#include <filesystem>
+#endif
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
 
 using namespace rawframe;
 
@@ -117,10 +130,11 @@ private:
     mrhiPassId pass_{};
 };
 
-/// Copies a shared texture opened here into the picture, then hands it back.
+/// Copies a shared texture opened here into the picture, then hands it
+/// back unless told to keep it.
 class Taking final : public render::FrameRecorder {
 public:
-    explicit Taking(std::uint64_t texture) : texture_(texture) {
+    explicit Taking(std::uint64_t texture, bool handsBack = true) : texture_(texture), handsBack_(handsBack) {
     }
 
     result::Status declare(render::Frame& frame) override {
@@ -146,7 +160,8 @@ public:
         def.accesses = kAccesses.data();
         def.accessCount = static_cast<std::uint32_t>(kAccesses.size());
         def.neverCull = true;
-        if (mrhiAddPass(native, &def, &pass_) != mrhi_success || mrhiResource_HandOver(native, from_) != mrhi_success) {
+        if (mrhiAddPass(native, &def, &pass_) != mrhi_success ||
+            (handsBack_ && mrhiResource_HandOver(native, from_) != mrhi_success)) {
             return refused("no pass");
         }
         return {};
@@ -177,6 +192,7 @@ private:
     }
 
     std::uint64_t texture_;
+    bool handsBack_ = true;
     mrhiResourceId from_{};
     mrhiResourceId to_{};
     mrhiPassId pass_{};
@@ -411,3 +427,170 @@ RAWFRAME_TEST(ASharedTextureCarriesAFrameToAnotherDeviceInTurns) {
     kMaker->abandon(*kMade);
     RAWFRAME_EXPECT(!kMaker->shared(*kMade));
 }
+
+#if RAWFRAME_FILE_SYSTEM
+namespace {
+
+/// A handle of this process's own taken again as a new one, as Studio
+/// takes the client's.
+result::Result<std::uint64_t> takenHere(std::uint64_t handle) {
+#if defined(_WIN32)
+    HANDLE mine = nullptr;
+    if (::DuplicateHandle(::GetCurrentProcess(),
+                          reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(handle)),
+                          ::GetCurrentProcess(),
+                          &mine,
+                          0,
+                          FALSE,
+                          DUPLICATE_SAME_ACCESS) == FALSE) {
+        return std::unexpected<result::Error>{result::fail(result::ErrorClass::Unavailable,
+                                                           render::kRenderDomain,
+                                                           render::code(render::RenderError::Device),
+                                                           "not taken")
+                                                  .error()};
+    }
+    return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(mine));
+#else
+    const int kMine = ::dup(static_cast<int>(handle));
+    if (kMine < 0) {
+        return std::unexpected<result::Error>{result::fail(result::ErrorClass::Unavailable,
+                                                           render::kRenderDomain,
+                                                           render::code(render::RenderError::Device),
+                                                           "not taken")
+                                                  .error()};
+    }
+    return static_cast<std::uint64_t>(kMine);
+#endif
+}
+
+} // namespace
+
+// The editor's side of a client's shared pictures: a generation described
+// in its file opened from handles taken, noted as taken, the newest picture
+// given shown and the one before given back; and a generation whose
+// handles cannot be taken, or that open as something else, refused for
+// good, never opened from the numbers the client wrote.
+RAWFRAME_TEST(AnEditorShowsTheNewestSharedPictureAndGivesTheOtherBack) {
+    const auto kClient = opened();
+    const auto kEditor = opened();
+    if (kClient == nullptr || kEditor == nullptr) {
+        return;
+    }
+    if (!kClient->adapter()->sharedTextures) {
+        std::puts("skip: the adapter shares no textures");
+        return;
+    }
+    const std::filesystem::path kDirectory = test::scratchDirectory("shared_pictures");
+    std::filesystem::create_directories(kDirectory);
+    const std::filesystem::path kFile = kDirectory / "shared";
+    std::error_code ignored;
+    std::filesystem::remove(kDirectory / "shared.taken", ignored);
+    // The client's two textures, described in the file.
+    std::array<std::uint64_t, 2> ring{};
+    render::SharedPictures pictures{.generation = 1};
+    for (std::uint64_t& each : ring) {
+        each = kClient->share(kSide, kSide).value_or(0);
+        const auto kDescribed = kClient->describe(each);
+        RAWFRAME_EXPECT(kDescribed.has_value());
+        if (!kDescribed.has_value()) {
+            return;
+        }
+        pictures.textures.push_back(*kDescribed);
+    }
+    const std::vector<std::byte> kBytes = render::bytesOf(pictures);
+    RAWFRAME_EXPECT(base::replaceFile(kFile, kBytes));
+
+    // A take that refuses, as one of a handle the client does not hold: the
+    // generation is refused, nothing opened, nothing noted, and not tried
+    // again.
+    int takes = 0;
+    {
+        render::SharedPicturesReader refusing{
+            kFile, *kEditor, [&takes](std::uint64_t) -> result::Result<std::uint64_t> {
+                ++takes;
+                return std::unexpected<result::Error>{result::fail(result::ErrorClass::Unavailable,
+                                                                   render::kRenderDomain,
+                                                                   render::code(render::RenderError::Device),
+                                                                   "held by no one")
+                                                          .error()};
+            }};
+        refusing.follow();
+        RAWFRAME_EXPECT(refusing.generation() == 0 && !refusing.refused().empty() && takes == 1);
+        RAWFRAME_EXPECT(!std::filesystem::exists(kDirectory / "shared.taken"));
+        for (int again = 0; again < 120; ++again) {
+            refusing.follow();
+        }
+        RAWFRAME_EXPECT(takes == 1 && !refusing.shown().has_value());
+    }
+#if defined(_WIN32)
+    // A take that gives a handle of another kind, an event's: opened from
+    // what the take gave, it is refused there.
+    {
+        render::SharedPicturesReader other{kFile, *kEditor, [](std::uint64_t) -> result::Result<std::uint64_t> {
+                                               return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(
+                                                   ::CreateEventW(nullptr, TRUE, FALSE, nullptr)));
+                                           }};
+        other.follow();
+        RAWFRAME_EXPECT(other.generation() == 0 && !other.refused().empty());
+        RAWFRAME_EXPECT(!std::filesystem::exists(kDirectory / "shared.taken"));
+    }
+#endif
+
+    render::SharedPicturesReader reader{kFile, *kEditor, &takenHere};
+    reader.follow();
+    RAWFRAME_EXPECT(reader.generation() == 1 && reader.refused().empty() && !reader.shown().has_value());
+    const std::optional<std::string> kNote = base::readWholeFile(kDirectory / "shared.taken");
+    RAWFRAME_EXPECT(kNote.has_value() && render::takenOf(std::as_bytes(std::span{kNote->data(), kNote->size()})) == 1U);
+    for (const render::SharedTexture& kEach : pictures.textures) {
+        render::closeHandles(kEach);
+    }
+
+    auto client = render::Framer::create(*kClient);
+    auto editor = render::Framer::create(*kEditor);
+    RAWFRAME_EXPECT(client.has_value() && editor.has_value());
+    if (!client.has_value() || !editor.has_value()) {
+        return;
+    }
+    std::vector<std::string> log;
+    // The client places a picture into the texture in its turn, waiting
+    // for its pipeline the first frames.
+    const auto kPlace = [&](std::array<float, 4> color) {
+        Filling filling{color, log, "client"};
+        const std::array<render::FrameRecorder*, 1> kOne{&filling};
+        const std::uint64_t kBefore = (*client)->statistics().imagesPlaced;
+        for (int frame = 0; frame < 200 && (*client)->statistics().imagesPlaced == kBefore; ++frame) {
+            const std::uint64_t kInto = kClient->sharedReady(ring[0]) ? ring[0] : ring[1];
+            RAWFRAME_EXPECT(
+                (*client)->make(kOne, {.width = kSide, .height = kSide, .images = {kInto}}).value_or(false));
+            RAWFRAME_EXPECT((*client)->finish(5'000'000'000).has_value());
+        }
+    };
+    // What the editor's frame shows, copied from the texture shown.
+    const auto kShown = [&]() {
+        reader.follow();
+        const std::optional<render::SharedPicturesReader::Shown> kNow = reader.shown();
+        RAWFRAME_EXPECT(kNow.has_value() && kNow->width == kSide && kNow->height == kSide);
+        if (!kNow.has_value()) {
+            return std::array<int, 4>{};
+        }
+        Taking taking{kNow->texture, false};
+        const std::array<render::FrameRecorder*, 1> kOne{&taking};
+        RAWFRAME_EXPECT((*editor)->make(kOne, {.width = kSide, .height = kSide, .readBack = true}).value_or(false));
+        RAWFRAME_EXPECT((*editor)->finish(5'000'000'000).has_value());
+        const std::optional<std::vector<std::byte>> kPixels = (*editor)->pixels();
+        return kPixels.has_value() ? first(*kPixels) : std::array<int, 4>{};
+    };
+    kPlace({1, 0, 0, 1});
+    RAWFRAME_EXPECT(kShown() == (std::array<int, 4>{255, 0, 0, 255}));
+    // The editor holds the red one; the client draws green into the other.
+    RAWFRAME_EXPECT(kClient->sharedReady(ring[0]) != kClient->sharedReady(ring[1]));
+    kPlace({0, 1, 0, 1});
+    RAWFRAME_EXPECT(kShown() == (std::array<int, 4>{0, 255, 0, 255}) && reader.given() == 2);
+    // The red one was given back by that frame: the client may draw again.
+    RAWFRAME_EXPECT(kClient->sharedReady(ring[0]) != kClient->sharedReady(ring[1]));
+    kPlace({0, 0, 1, 1});
+    RAWFRAME_EXPECT(kShown() == (std::array<int, 4>{0, 0, 255, 255}) && reader.given() == 3);
+    // Nothing newer: the one shown stays, and nothing more is given.
+    RAWFRAME_EXPECT(kShown() == (std::array<int, 4>{0, 0, 255, 255}) && reader.given() == 3);
+}
+#endif

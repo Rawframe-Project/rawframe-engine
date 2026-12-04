@@ -299,6 +299,16 @@ public:
     [[nodiscard]] bool sharedReady(std::uint64_t texture) const noexcept;
     /// Whether a key names a shared texture, made here or opened.
     [[nodiscard]] bool shared(std::uint64_t texture) const noexcept;
+    /// A shared texture handed to the other side by the next frame made,
+    /// though nothing in it uses the texture: an editor gives back the
+    /// picture it showed once it shows a newer one. Asked once however
+    /// often; one not this side's when that frame is made is let go.
+    void handOver(std::uint64_t texture);
+    /// Those asked, in order, for the framer: it hands them over in the
+    /// frame it makes and, once that frame is submitted, says how many of
+    /// the first it took.
+    [[nodiscard]] std::span<const std::uint64_t> handingOver() const noexcept;
+    void handedOver(std::size_t count) noexcept;
 
     /// The samples a pixel the adapter renders `format`, a Maul RHI format,
     /// with, as Maul RHI's mask: the bit worth n set when n samples are;

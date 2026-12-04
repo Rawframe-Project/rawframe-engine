@@ -2,6 +2,7 @@
 
 #include "rawframe/authoring_session/attach.h"
 #include "rawframe/base/secure_random.h"
+#include "rawframe/process/errors.h"
 #include "rawframe/studio/errors.h"
 
 #include <algorithm>
@@ -164,6 +165,16 @@ result::Result<Play> Play::start(const PlaySettings& settings) {
     return play;
 }
 
+result::Result<std::uint64_t> Play::takeHandle(std::uint64_t theirs) noexcept {
+    if (!client_.has_value()) {
+        return result::fail(result::ErrorClass::FailedPrecondition,
+                            process::kProcessDomain,
+                            process::code(process::ProcessError::TakeFailed),
+                            "no client runs to take a handle from");
+    }
+    return client_->takeHandle(theirs);
+}
+
 result::Status Play::openInProcess() {
     ++launches_;
     // Reached in this process, with no socket: never the debugger, whose
@@ -205,7 +216,8 @@ result::Status Play::launch() {
     // What the last play left, the client's log among it: the Console reads
     // that file from its start before this play's client is launched, and
     // would show the last play's lines as this one's.
-    for (const char* kLeft : {"server.fingerprint", "client.fingerprint", "picture", "client.log"}) {
+    for (const char* kLeft :
+         {"server.fingerprint", "client.fingerprint", "picture", "shared", "shared.taken", "client.log"}) {
         std::error_code error;
         std::filesystem::remove(kAt / kLeft, error);
     }
@@ -269,6 +281,7 @@ result::Status Play::launch() {
                          "render.width",
                          "render.height",
                          "render.stream",
+                         "render.share",
                          "render.frame_rate",
                          "render.frame_transfer_mib",
                          "preview.flight",
@@ -278,6 +291,9 @@ result::Status Play::launch() {
         viewported = "window.visible = false\nwindow.width = " + kWidth + "\nwindow.height = " + kHeight +
                      "\nrender.offscreen = true\nrender.read_every = 1\nrender.width = " + kWidth +
                      "\nrender.height = " + kHeight + "\nrender.stream = " + (kAt / "picture").string() + "\n" +
+                     // Shared as textures Studio opens, where its adapter
+                     // shares them; streamed until Studio has taken them.
+                     (settings_.share ? "render.share = " + (kAt / "shared").string() + "\n" : std::string{}) +
                      // Edited, its camera flown as an editor's.
                      // and its picture still while time alone moves it.
                      (settings_.edited ? "preview.flight = true\npreview.edited = true\n" : "") +
@@ -325,10 +341,14 @@ result::Status Play::launch() {
     // The other players: clients as the first, each in a window of
     // its own set down and right of the last, with no tooling endpoint and
     // nothing of the viewport's.
-    const std::string kOthersGiven =
-        settings_.link +
-        without(contents(settings_.clientSettings),
-                {"window.visible", "window.x", "window.y", "render.offscreen", "render.read_every", "render.stream"});
+    const std::string kOthersGiven = settings_.link + without(contents(settings_.clientSettings),
+                                                              {"window.visible",
+                                                               "window.x",
+                                                               "window.y",
+                                                               "render.offscreen",
+                                                               "render.read_every",
+                                                               "render.stream",
+                                                               "render.share"});
     for (std::uint32_t player = 2; player <= std::min<std::uint32_t>(settings_.players, 4); ++player) {
         const std::string kName = "client-" + std::to_string(player);
         RAWFRAME_TRY(written(kAt / (kName + ".conf"),

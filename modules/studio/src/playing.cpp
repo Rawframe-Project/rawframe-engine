@@ -193,6 +193,9 @@ void ShellParticipant::startPlaying(bool edited) {
     if (const render::Device* kDevice = deviceHolder_ != nullptr ? deviceHolder_->ready() : nullptr;
         kDevice != nullptr) {
         play_->frameTransferMib = kDevice->frameTransferBytes() >> 20U;
+        // Shared as textures where Studio's adapter shares them: the
+        // picture is then neither read back nor copied.
+        play_->share = kDevice->adapter().has_value() && kDevice->adapter()->sharedTextures;
     }
     play_->players = edited ? 1 : players_;
     play_->edited = edited;
