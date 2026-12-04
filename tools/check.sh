@@ -68,12 +68,20 @@ fi
 # DXC and SPIRV-Cross of the Vulkan SDK release Maul RHI pins, which its
 # tools/fetch_shader_tools.py fetches into ~/.cache/rawframe), a material
 # that needs its own program is cooked through it, and a test that finds no
-# toolchain fails instead of skipping.
+# toolchain fails instead of skipping. On Linux the fetcher unpacks the tools
+# into bin and lib; on macOS it runs the SDK's installer into sdk/macOS and
+# says to name its lib in DYLD_LIBRARY_PATH.
 slangc="${RAWFRAME_SLANGC:-$HOME/.cache/rawframe/slang-2026.19/bin/slangc}"
 sdk_release=$(sed -n 's/^SDK = "\(.*\)"$/\1/p' third_party/maul-rhi/tools/shader_tools.py)
 sdk="$HOME/.cache/rawframe/vulkan-sdk-$sdk_release"
+if [ "$(uname -s)" = Darwin ]; then
+    sdk="$sdk/sdk/macOS"
+fi
 if [ -x "$slangc" ] && [ -x "$sdk/bin/dxc" ] && [ -x "$sdk/bin/spirv-cross" ]; then
     export RAWFRAME_REQUIRE_SHADER_TOOLCHAIN=1 RAWFRAME_SLANGC="$slangc" PATH="$sdk/bin:$PATH"
+    if [ "$(uname -s)" = Darwin ]; then
+        export DYLD_LIBRARY_PATH="$sdk/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
+    fi
 fi
 
 rules() {
