@@ -386,13 +386,14 @@ void GameNavmesh::bake(world::World& world) {
     }
     std::map<world::EntityHandle, PlacedVolume> volumes;
     if (volumeQuery_.has_value()) {
-        volumeQuery_->forEach(
-            world,
-            [this, &volumes](world::EntityHandle entity, const NavigationVolume& volume, const physics3d::Pose3D& pose) {
-                if (std::optional<PlacedVolume> placed = place(volume, pose); placed.has_value()) {
-                    volumes.emplace(entity, std::move(*placed));
-                }
-            });
+        volumeQuery_->forEach(world,
+                              [this, &volumes](world::EntityHandle entity,
+                                               const NavigationVolume& volume,
+                                               const physics3d::Pose3D& pose) {
+                                  if (std::optional<PlacedVolume> placed = place(volume, pose); placed.has_value()) {
+                                      volumes.emplace(entity, std::move(*placed));
+                                  }
+                              });
     }
     if (baked_ && kRevision == revision_ && surfaces == surfaces_ && volumes == volumes_) {
         return;

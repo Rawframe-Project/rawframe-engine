@@ -232,10 +232,8 @@ RAWFRAME_TEST(AVolumeMarksTheGroundItHoldsOrClosesIt) {
     const auto kUnder = navmesh.path({2, 0, 2}, {2, 0, 18}, 2, &dear);
     RAWFRAME_EXPECT(kUnder.has_value() && kUnder->end == PathEnd::Reached && kUnder->length < 16.5);
     // Closed the whole way across: the far side is out of reach.
-    const std::vector<Volume> kRiver = {Volume{.ring = {{-1, 8}, {21, 8}, {21, 12}, {-1, 12}},
-                                               .minY = -1,
-                                               .maxY = 1,
-                                               .kind = VolumeKind::Closed}};
+    const std::vector<Volume> kRiver = {
+        Volume{.ring = {{-1, 8}, {21, 8}, {21, 12}, {-1, 12}}, .minY = -1, .maxY = 1, .kind = VolumeKind::Closed}};
     RAWFRAME_EXPECT(navmesh.bake(kGround, {.minX = 0, .minZ = 0, .maxX = 20, .maxZ = 20}, kRiver).has_value());
     const auto kCut = navmesh.path({2, 0, 2}, {2, 0, 18});
     RAWFRAME_EXPECT(kCut.has_value() && kCut->end != PathEnd::Reached);
