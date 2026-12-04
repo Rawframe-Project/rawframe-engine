@@ -339,7 +339,7 @@ RAWFRAME_TEST(EqualizersDynamicsAndReverbsAreRead) {
     const Reverb& room = layout.buses[3].effects[0].reverb;
     RAWFRAME_EXPECT(layout.buses[3].effects[0].type == EffectType::Reverb && room.decay == 2.5F &&
                     room.preDelay == 0.03F && room.early == -6 && room.late == 0 && room.damping == 0.25F &&
-                    room.density == 1 && room.diffusion == 1 && room.mix == 1);
+                    room.mix == 1);
     // The voice keys the music, so it is mixed first.
     const std::vector<std::size_t> kOrder = layout.mixOrder();
     RAWFRAME_EXPECT(kOrder.size() == 4 && kOrder.back() == 0 &&

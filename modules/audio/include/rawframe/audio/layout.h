@@ -93,10 +93,6 @@ struct Reverb {
     float late = 0;
     /// How much faster high frequencies die, nought to one.
     float damping = 0.5F;
-    /// How close the tail's echoes lie, nought (sparse) to one.
-    float density = 1;
-    /// How much the echoes smear, nought to one.
-    float diffusion = 1;
     /// The wet share, nought dry to one wet.
     float mix = 0.3F;
 };
@@ -127,8 +123,8 @@ struct Effect {
 
 /// The parameters of an effect that may be written while it plays.
 /// What sizes an effect's
-/// buffers or chooses its kind (a delay's times, a reverb's pre-delay and
-/// density, a filter's shape and slope, a band's shape, a processor, a key)
+/// buffers or chooses its kind (a delay's times, a reverb's pre-delay, a
+/// filter's shape and slope, a band's shape, a processor, a key)
 /// is fixed when the mixer is made.
 enum class EffectParameter : std::uint8_t {
     /// Nought or one.
@@ -157,7 +153,6 @@ enum class EffectParameter : std::uint8_t {
     Early,
     Late,
     Damping,
-    Diffusion,
 };
 
 struct ParameterRange {

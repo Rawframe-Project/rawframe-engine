@@ -4,7 +4,7 @@ A game declares its mixer and its sounds as documents, and entities play them th
 
 ## The mixer
 
-A game's `mixer` line names an `audio.mixer` document: one tree of buses from the master, each with a volume, effects (dynamics, reverb and others) and sends to other buses, and the concurrency sets sounds share voices in.
+A game's `mixer` line names an `audio.mixer` document: one tree of buses from the master, each with a volume, effects (dynamics, reverb and others) and sends to other buses, and the concurrency sets sounds share voices in. A `rawframe/reverb@1` effect takes `decay` (seconds to fall 60 dB, 0.1 to 20), `preDelay` (nought to half a second), `early` and `late` (the early reflections' and the tail's levels in decibels), `damping` (how much faster the highs die, nought to one) and `mix`; its tail is Maul Audio's reverb, its early reflections the engine's.
 
 ```json
 {

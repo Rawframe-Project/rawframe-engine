@@ -33,7 +33,7 @@ constexpr std::array<std::string_view, 4> kBandFields = {"shape", "frequency", "
 constexpr std::array<std::string_view, 10> kDynamicsFields = {
     "type", "bypass", "processor", "threshold", "ratio", "attack", "release", "makeup", "knee", "key"};
 constexpr std::array<std::string_view, 10> kReverbFields = {
-    "type", "bypass", "decay", "preDelay", "early", "late", "damping", "density", "diffusion", "mix"};
+    "type", "bypass", "decay", "preDelay", "early", "late", "damping", "mix"};
 constexpr std::array<std::string_view, 3> kConcurrencyFields = {"name", "maximumInstances", "resolution"};
 
 /// The longest delay an effect may hold, in seconds.
@@ -245,10 +245,6 @@ result::Result<Effect> readReverb(const Record& record) {
     RAWFRAME_TRY_ASSIGN(
         reverb.damping,
         within(record, "damping", 0.5, EffectType::Reverb, EffectParameter::Damping, "damping is nought to one"));
-    RAWFRAME_TRY_ASSIGN(reverb.density, fixed(record, "density", 1.0, 0, 1, "density is nought to one"));
-    RAWFRAME_TRY_ASSIGN(
-        reverb.diffusion,
-        within(record, "diffusion", 1.0, EffectType::Reverb, EffectParameter::Diffusion, "diffusion is nought to one"));
     RAWFRAME_TRY_ASSIGN(reverb.mix,
                         within(record, "mix", 0.3, EffectType::Reverb, EffectParameter::Mix, "a mix is nought to one"));
     return effect;
@@ -664,7 +660,6 @@ std::optional<ParameterRange> rangeOf(EffectType type, EffectParameter parameter
         case Late:
             return ParameterRange{-96, 24};
         case Damping:
-        case Diffusion:
         case Mix:
             return ParameterRange{0, 1};
         default:
