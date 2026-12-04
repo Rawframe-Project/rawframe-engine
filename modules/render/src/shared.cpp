@@ -1,6 +1,7 @@
 // A shared texture's description as it crosses between processes, and the
 // handles it holds closed.
 
+#include "rawframe/render/capture.h"
 #include "rawframe/render/device.h"
 
 #include <algorithm>
@@ -19,6 +20,8 @@ namespace rawframe::render {
 namespace {
 
 constexpr std::array<char, 8> kMark{'r', 'f', 's', 'h', 'r', '1', '\0', '\0'};
+constexpr std::array<char, 8> kRingMark{'r', 'f', 'r', 'i', 'n', 'g', '1', '\0'};
+constexpr std::array<char, 8> kTakenMark{'r', 'f', 't', 'a', 'k', 'e', '1', '\0'};
 /// The mark, the driver, the adapter, format, width, height and usage, then
 /// the five 64-bit fields.
 constexpr std::size_t kSharedBytes = kMark.size() + 4 + 32 + 4 * 4 + 5 * 8;
@@ -37,7 +40,72 @@ std::uint64_t got(std::span<const std::byte> bytes, std::size_t& at, int count) 
     return value;
 }
 
+bool marked(std::span<const std::byte> bytes, const std::array<char, 8>& mark) noexcept {
+    return bytes.size() >= mark.size() &&
+           std::ranges::equal(bytes.first(mark.size()), mark, [](std::byte held, char wanted) {
+               return held == static_cast<std::byte>(wanted);
+           });
+}
+
+void putMark(std::vector<std::byte>& into, const std::array<char, 8>& mark) {
+    for (const char kEach : mark) {
+        into.push_back(static_cast<std::byte>(kEach));
+    }
+}
+
 } // namespace
+
+std::vector<std::byte> bytesOf(const SharedPictures& pictures) {
+    std::vector<std::byte> made;
+    putMark(made, kRingMark);
+    put(made, pictures.generation, 8);
+    put(made, pictures.textures.size(), 4);
+    put(made, 0, 4);
+    for (const SharedTexture& kEach : pictures.textures) {
+        const std::vector<std::byte> kTexture = bytesOf(kEach);
+        made.insert(made.end(), kTexture.begin(), kTexture.end());
+    }
+    return made;
+}
+
+std::optional<SharedPictures> sharedPicturesOf(std::span<const std::byte> bytes) noexcept {
+    constexpr std::size_t kHead = kRingMark.size() + 16;
+    if (!marked(bytes, kRingMark) || bytes.size() < kHead) {
+        return std::nullopt;
+    }
+    std::size_t at = kRingMark.size();
+    SharedPictures made;
+    made.generation = got(bytes, at, 8);
+    const std::uint64_t kCount = got(bytes, at, 4);
+    if (got(bytes, at, 4) != 0 || kCount == 0 || kCount > kSharedPicturesMost ||
+        bytes.size() != kHead + kCount * kSharedBytes) {
+        return std::nullopt;
+    }
+    for (std::uint64_t each = 0; each < kCount; ++each) {
+        const std::optional<SharedTexture> kTexture = sharedOf(bytes.subspan(at, kSharedBytes));
+        if (!kTexture.has_value()) {
+            return std::nullopt;
+        }
+        made.textures.push_back(*kTexture);
+        at += kSharedBytes;
+    }
+    return made;
+}
+
+std::vector<std::byte> takenBytesOf(std::uint64_t generation) {
+    std::vector<std::byte> made;
+    putMark(made, kTakenMark);
+    put(made, generation, 8);
+    return made;
+}
+
+std::optional<std::uint64_t> takenOf(std::span<const std::byte> bytes) noexcept {
+    if (!marked(bytes, kTakenMark) || bytes.size() != kTakenMark.size() + 8) {
+        return std::nullopt;
+    }
+    std::size_t at = kTakenMark.size();
+    return got(bytes, at, 8);
+}
 
 std::vector<std::byte> bytesOf(const SharedTexture& shared) {
     std::vector<std::byte> made;
@@ -62,10 +130,7 @@ std::vector<std::byte> bytesOf(const SharedTexture& shared) {
 }
 
 std::optional<SharedTexture> sharedOf(std::span<const std::byte> bytes) noexcept {
-    if (bytes.size() != kSharedBytes ||
-        !std::ranges::equal(bytes.first(kMark.size()), kMark, [](std::byte held, char wanted) {
-            return held == static_cast<std::byte>(wanted);
-        })) {
+    if (bytes.size() != kSharedBytes || !marked(bytes, kMark)) {
         return std::nullopt;
     }
     std::size_t at = kMark.size();

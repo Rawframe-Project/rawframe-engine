@@ -56,6 +56,12 @@ namespace rawframe::render {
 ///                      (capture.h's stream file), for an editor showing
 ///                      them; with render.offscreen, drawn
 ///                      offscreen though a window is lent
+///   render.share       with render.offscreen, a file the textures the
+///                      picture is shared through are described in
+///                      (capture.h's SharedPictures), where the adapter
+///                      shares textures; once the editor's note beside it
+///                      says it took them, the picture is no longer read
+///                      back for the stream
 ///   render.frame_rate  the most frames made a second, as a game's frame
 ///                      limit (0, as many as the Host's iterations)
 void registerParticipants(composition::ParticipantRegistrar& registrar) noexcept;
