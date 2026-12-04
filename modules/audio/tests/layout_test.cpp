@@ -339,7 +339,7 @@ RAWFRAME_TEST(EqualizersDynamicsAndReverbsAreRead) {
     const Reverb& room = layout.buses[3].effects[0].reverb;
     RAWFRAME_EXPECT(layout.buses[3].effects[0].type == EffectType::Reverb && room.decay == 2.5F &&
                     room.preDelay == 0.03F && room.early == -6 && room.late == 0 && room.damping == 0.25F &&
-                    room.density == 1 && room.diffusion == 1 && room.mix == 1);
+                    room.mix == 1);
     // The voice keys the music, so it is mixed first.
     const std::vector<std::size_t> kOrder = layout.mixOrder();
     RAWFRAME_EXPECT(kOrder.size() == 4 && kOrder.back() == 0 &&
@@ -397,6 +397,8 @@ RAWFRAME_TEST(EveryEffectRuleIsRefusedAtItsField) {
          "$.master.children[2].effects[0].preDelay"},
         {"\"damping\": 0.25", "\"damping\": 1.5", DocumentError::Invalid, "$.master.children[2].effects[0].damping"},
         {"\"mix\": 1", "\"mix\": 0.3", DocumentError::NotCanonical, "$.master.children[2].effects[0].mix"},
+        // A field with no name is no field of a reverb's.
+        {"\"mix\": 1", "\"mix\": 1,\n            \"\": 1", DocumentError::Invalid, "$.master.children[2].effects[0]."},
     };
     RAWFRAME_EXPECT(refusalOf(std::string{kEffects}) == std::pair(DocumentError{}, std::string{}));
     for (const Case& each : kCases) {

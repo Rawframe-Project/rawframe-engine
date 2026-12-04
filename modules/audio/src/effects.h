@@ -9,6 +9,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -32,18 +33,11 @@ struct Biquad {
     }
 };
 
-/// A feedback comb with a low pass in its loop, one channel's.
-struct Comb {
-    std::vector<float> line;
-    std::size_t at = 0;
-    float feedback = 0;
-    float held = 0;
-};
-
-/// A Schroeder all-pass, one channel's.
-struct AllPass {
-    std::vector<float> line;
-    std::size_t at = 0;
+/// A reverb's tail: Maul Audio's where the module links it, none on the
+/// web, where the page plays the sound.
+struct ReverbTail;
+struct ReverbTailRelease {
+    void operator()(ReverbTail* tail) const noexcept;
 };
 
 class EffectRuntime {
@@ -67,8 +61,8 @@ public:
 private:
     void runDynamics(float* buffer, const float* key, std::size_t frames) noexcept;
     void runReverb(float* buffer, std::size_t frames) noexcept;
-    /// A reverb's feedbacks, tap gains, damping, diffusion, and tail level
-    /// from its parameters.
+    /// A reverb's tap gains and its tail's times and level from its
+    /// parameters.
     void tune() noexcept;
 
     Effect effect_;
@@ -90,16 +84,14 @@ private:
     float attack_ = 0;
     float release_ = 0;
     float gateStep_ = 0;
-    /// Reverb: the pre-delay line (mono), its early taps, and the tail.
+    /// Reverb: the pre-delay line (mono) and its early taps; the tail, Maul
+    /// Audio's (none at a rate below what it takes), its params, and a
+    /// step's send and first-order bed.
     std::vector<float> preDelay_;
     std::size_t preDelayFrames_ = 0;
     std::array<std::array<std::size_t, 6>, 2> tapFrames_{};
     std::array<std::array<float, 6>, 2> tapGains_{};
-    std::array<std::array<Comb, 8>, 2> combs_;
-    std::array<std::array<AllPass, 4>, 2> allPasses_;
-    float damping_ = 0;
-    float diffusion_ = 0;
-    float lateGain_ = 1;
+    std::unique_ptr<ReverbTail, ReverbTailRelease> tail_;
 };
 
 } // namespace rawframe::audio

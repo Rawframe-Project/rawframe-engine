@@ -4,24 +4,23 @@
 #include <cmath>
 #include <numbers>
 
+#if defined(RAWFRAME_MAUL_AUDIO)
+#include <maul-audio/reverb.h>
+#endif
+
 namespace rawframe::audio {
 
 namespace {
 
-/// The reverb's tail after Freeverb (Jezar at Dreampoint, public domain):
-/// eight combs and four all-passes a channel, tuned at 44.1 kHz, the right
-/// channel's a little longer so the two differ.
-constexpr std::array<std::size_t, 8> kCombTuning = {1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617};
-constexpr std::array<std::size_t, 4> kAllPassTuning = {556, 441, 341, 225};
-constexpr std::size_t kStereoSpread = 23;
-constexpr float kTuningRate = 44'100;
-/// What goes into the combs, and what comes out of the tail, so an impulse's
-/// tail sits near the level of what made it.
-constexpr float kTailInput = 0.015F;
-constexpr float kTailOutput = 3.0F;
-/// Freeverb's widest damping and an all-pass's strongest feedback.
-constexpr float kMostDamping = 0.4F;
-constexpr float kMostDiffusion = 0.7F;
+#if defined(RAWFRAME_MAUL_AUDIO)
+/// The tail's high band falls this much faster at full damping.
+constexpr float kMostDamping = 0.75F;
+/// The longest pre-delay a layout gives, which the tail is made for.
+constexpr float kLongestPreDelay = 0.5F;
+#endif
+/// The frames the tail runs a step at a time.
+constexpr std::size_t kTailStep = 64;
+
 /// Early reflections: six taps a channel, in milliseconds after the
 /// pre-delay, falling away.
 constexpr std::array<std::array<float, 6>, 2> kTapTimes = {{
@@ -39,12 +38,6 @@ constexpr float kFloor = -100;
 /// nor by more than the loudest level a layout may set.
 constexpr float kQuietest = -96;
 constexpr float kMostBoost = 24;
-
-/// Nought for a value too small to hear, so a dying tail never runs on in
-/// denormal numbers, which cost many times a normal one's work.
-float flushed(float value) noexcept {
-    return std::abs(value) < 1e-15F ? 0.0F : value;
-}
 
 float decibelsOf(float gain) noexcept {
     return std::max(kFloor, 20.0F * std::log10(std::max(gain, 1e-5F)));
@@ -166,6 +159,26 @@ std::size_t framesOf(float seconds, std::uint32_t rate) noexcept {
 
 } // namespace
 
+#if defined(RAWFRAME_MAUL_AUDIO)
+/// Maul Audio's reverb, what it is told, and a step's send and its
+/// first-order bed (W, Y, Z then X, a step each).
+struct ReverbTail {
+    maudReverb* reverb = nullptr;
+    maudReverbParams params{};
+    std::array<float, kTailStep> send{};
+    std::array<float, 4 * kTailStep> bed{};
+
+    ReverbTail() = default;
+    ReverbTail(const ReverbTail&) = delete;
+    ReverbTail& operator=(const ReverbTail&) = delete;
+    ~ReverbTail() {
+        maudDestroyReverb(reverb);
+    }
+};
+#else
+struct ReverbTail {};
+#endif
+
 EffectRuntime::EffectRuntime(const Effect& effect, std::uint32_t rate, float shortestFade)
     : effect_(effect), rate_(rate), appliedGain_(gainOf(effect.level)) {
     switch (effect.type) {
@@ -192,33 +205,25 @@ EffectRuntime::EffectRuntime(const Effect& effect, std::uint32_t rate, float sho
         break;
     case EffectType::Reverb: {
         const Reverb& reverb = effect.reverb;
-        const float kScale = static_cast<float>(rate) / kTuningRate;
-        const float kSpacing = 2.0F - reverb.density;
         std::size_t longestTap = 0;
         for (std::size_t channel = 0; channel < 2; ++channel) {
-            for (std::size_t index = 0; index < kCombTuning.size(); ++index) {
-                Comb& comb = combs_[channel][index];
-                const auto kLength = std::max<std::size_t>(
-                    1,
-                    static_cast<std::size_t>(std::lround(
-                        static_cast<float>(kCombTuning[index] + (channel * kStereoSpread)) * kScale * kSpacing)));
-                comb.line.assign(kLength, 0.0F);
-                // Each comb falls 60 dB in the decay time, whatever its length.
-                comb.feedback =
-                    std::pow(10.0F, -3.0F * static_cast<float>(kLength) / (static_cast<float>(rate) * reverb.decay));
-            }
-            for (std::size_t index = 0; index < kAllPassTuning.size(); ++index) {
-                const auto kLength = std::max<std::size_t>(
-                    1,
-                    static_cast<std::size_t>(
-                        std::lround(static_cast<float>(kAllPassTuning[index] + (channel * kStereoSpread)) * kScale)));
-                allPasses_[channel][index].line.assign(kLength, 0.0F);
-            }
             for (std::size_t tap = 0; tap < kTapTimes[channel].size(); ++tap) {
                 tapFrames_[channel][tap] = framesOf(kTapTimes[channel][tap] / 1000.0F, rate);
                 longestTap = std::max(longestTap, tapFrames_[channel][tap]);
             }
         }
+        // The tail, Maul Audio's: a rate it does not take, or the web,
+        // leaves the reverb its early reflections alone.
+#if defined(RAWFRAME_MAUL_AUDIO)
+        maudReverbDef def = maudDefaultReverbDef();
+        def.sampleRate = rate;
+        def.maxDelay = kLongestPreDelay;
+        maudReverb* made = nullptr;
+        if (maudCreateReverb(&def, &made) == maud_success) {
+            tail_.reset(new ReverbTail);
+            tail_->reverb = made;
+        }
+#endif
         tune();
         preDelayFrames_ = framesOf(reverb.preDelay, rate);
         preDelay_.assign(preDelayFrames_ + longestTap + 1, 0.0F);
@@ -227,23 +232,30 @@ EffectRuntime::EffectRuntime(const Effect& effect, std::uint32_t rate, float sho
     }
 }
 
+void ReverbTailRelease::operator()(ReverbTail* tail) const noexcept {
+    delete tail;
+}
+
 void EffectRuntime::tune() noexcept {
     const Reverb& reverb = effect_.reverb;
-    for (std::array<Comb, 8>& channel : combs_) {
-        for (Comb& comb : channel) {
-            // Each comb falls 60 dB in the decay time, whatever its length.
-            comb.feedback = std::pow(
-                10.0F, -3.0F * static_cast<float>(comb.line.size()) / (static_cast<float>(rate_) * reverb.decay));
-        }
-    }
     for (std::size_t channel = 0; channel < 2; ++channel) {
         for (std::size_t tap = 0; tap < kTapGains[channel].size(); ++tap) {
             tapGains_[channel][tap] = kTapGains[channel][tap] * gainOf(reverb.early);
         }
     }
-    damping_ = kMostDamping * reverb.damping;
-    diffusion_ = kMostDiffusion * reverb.diffusion;
-    lateGain_ = kTailOutput * gainOf(reverb.late);
+    // The tail falls in the decay time below and through the middle; its
+    // highs faster as it is damped. Its level is the late level.
+#if defined(RAWFRAME_MAUL_AUDIO)
+    if (tail_ != nullptr) {
+        const float kHigh = std::max(0.1F, reverb.decay * (1.0F - (kMostDamping * reverb.damping)));
+        const float kLevel = std::clamp(reverb.late, -96.0F, 24.0F);
+        for (std::size_t band = 0; band < MAUD_BANDS; ++band) {
+            tail_->params.reverbTime[band] = band + 1 == MAUD_BANDS ? kHigh : reverb.decay;
+            tail_->params.level[band] = kLevel;
+        }
+        tail_->params.delay = std::clamp(reverb.preDelay, 0.0F, kLongestPreDelay);
+    }
+#endif
 }
 
 void EffectRuntime::set(EffectParameter parameter, std::size_t band, float value) noexcept {
@@ -321,9 +333,6 @@ void EffectRuntime::set(EffectParameter parameter, std::size_t band, float value
         break;
     case Damping:
         effect.reverb.damping = value;
-        break;
-    case Diffusion:
-        effect.reverb.diffusion = value;
         break;
     }
     tune();
@@ -430,35 +439,53 @@ void EffectRuntime::runDynamics(float* buffer, const float* key, std::size_t fra
 void EffectRuntime::runReverb(float* buffer, std::size_t frames) noexcept {
     const Reverb& reverb = effect_.reverb;
     const std::size_t kLength = preDelay_.size();
-    for (std::size_t frame = 0; frame < frames; ++frame) {
-        preDelay_[written_] = (buffer[frame * 2] + buffer[(frame * 2) + 1]) * 0.5F;
-        const auto kAgo = [this, kLength](std::size_t delay) {
-            return preDelay_[(written_ + kLength - delay) % kLength];
-        };
-        const float kInput = kAgo(preDelayFrames_) * kTailInput;
-        for (std::size_t channel = 0; channel < 2; ++channel) {
-            float early = 0;
-            for (std::size_t tap = 0; tap < tapFrames_[channel].size(); ++tap) {
-                early += tapGains_[channel][tap] * kAgo(preDelayFrames_ + tapFrames_[channel][tap]);
-            }
-            float late = 0;
-            for (Comb& comb : combs_[channel]) {
-                const float kOut = comb.line[comb.at];
-                comb.held = flushed((kOut * (1 - damping_)) + (comb.held * damping_));
-                comb.line[comb.at] = kInput + (comb.held * comb.feedback);
-                comb.at = (comb.at + 1) % comb.line.size();
-                late += kOut;
-            }
-            for (AllPass& pass : allPasses_[channel]) {
-                const float kHeld = pass.line[pass.at];
-                pass.line[pass.at] = flushed(late + (kHeld * diffusion_));
-                pass.at = (pass.at + 1) % pass.line.size();
-                late = kHeld - late;
-            }
-            float& sample = buffer[(frame * 2) + channel];
-            sample = (sample * (1 - reverb.mix)) + ((early + (late * lateGain_)) * reverb.mix);
+    for (std::size_t start = 0; start < frames; start += kTailStep) {
+        const std::size_t kStep = std::min(kTailStep, frames - start);
+        float* const kBlock = buffer + (start * 2);
+        // The tail's send, mono and undelayed: the tail delays it itself.
+        std::array<float, kTailStep> send{};
+        for (std::size_t frame = 0; frame < kStep; ++frame) {
+            send[frame] = (kBlock[frame * 2] + kBlock[(frame * 2) + 1]) * 0.5F;
         }
-        written_ = (written_ + 1) % kLength;
+        const float* bedW = nullptr;
+        const float* bedY = nullptr;
+#if defined(RAWFRAME_MAUL_AUDIO)
+        if (tail_ != nullptr) {
+            ReverbTail& tail = *tail_;
+            tail.send = send;
+            tail.bed.fill(0.0F);
+            const std::array<float*, 4> kBed = {tail.bed.data(),
+                                                tail.bed.data() + kTailStep,
+                                                tail.bed.data() + (2 * kTailStep),
+                                                tail.bed.data() + (3 * kTailStep)};
+            if (maudReverb_Process(
+                    tail.reverb, &tail.params, tail.send.data(), kBed.data(), static_cast<std::uint32_t>(kStep)) ==
+                maud_success) {
+                bedW = kBed[0];
+                bedY = kBed[1];
+            }
+        }
+#endif
+        for (std::size_t frame = 0; frame < kStep; ++frame) {
+            preDelay_[written_] = send[frame];
+            const auto kAgo = [this, kLength](std::size_t delay) {
+                return preDelay_[(written_ + kLength - delay) % kLength];
+            };
+            // The first-order bed heard by two cardioids facing left and
+            // right.
+            const float kW = bedW != nullptr ? bedW[frame] : 0.0F;
+            const float kY = bedY != nullptr ? bedY[frame] : 0.0F;
+            const std::array<float, 2> kLate = {0.5F * (kW + kY), 0.5F * (kW - kY)};
+            for (std::size_t channel = 0; channel < 2; ++channel) {
+                float early = 0;
+                for (std::size_t tap = 0; tap < tapFrames_[channel].size(); ++tap) {
+                    early += tapGains_[channel][tap] * kAgo(preDelayFrames_ + tapFrames_[channel][tap]);
+                }
+                float& sample = kBlock[(frame * 2) + channel];
+                sample = (sample * (1 - reverb.mix)) + ((early + kLate[channel]) * reverb.mix);
+            }
+            written_ = (written_ + 1) % kLength;
+        }
     }
 }
 

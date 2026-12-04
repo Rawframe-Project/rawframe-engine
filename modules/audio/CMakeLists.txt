@@ -16,6 +16,7 @@ rawframe_module(NAME audio
 target_link_libraries(rawframe_audio PRIVATE rawframe_opus_vendor)
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "WASI")
     target_link_libraries(rawframe_audio PRIVATE maul-audio)
+    target_compile_definitions(rawframe_audio PRIVATE RAWFRAME_MAUL_AUDIO=1)
 endif()
 
 # The device's tests need a device, which the web has none of yet.
