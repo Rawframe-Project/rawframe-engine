@@ -2,22 +2,17 @@
 
 #include <algorithm>
 #include <cmath>
-#include <numbers>
-
-#if defined(RAWFRAME_MAUL_AUDIO)
 #include <maul-audio/reverb.h>
-#endif
+#include <numbers>
 
 namespace rawframe::audio {
 
 namespace {
 
-#if defined(RAWFRAME_MAUL_AUDIO)
 /// The tail's high band falls this much faster at full damping.
 constexpr float kMostDamping = 0.75F;
 /// The longest pre-delay a layout gives, which the tail is made for.
 constexpr float kLongestPreDelay = 0.5F;
-#endif
 /// The frames the tail runs a step at a time.
 constexpr std::size_t kTailStep = 64;
 
@@ -159,7 +154,6 @@ std::size_t framesOf(float seconds, std::uint32_t rate) noexcept {
 
 } // namespace
 
-#if defined(RAWFRAME_MAUL_AUDIO)
 /// Maul Audio's reverb, what it is told, and a step's send and its
 /// first-order bed (W, Y, Z then X, a step each).
 struct ReverbTail {
@@ -175,9 +169,6 @@ struct ReverbTail {
         maudDestroyReverb(reverb);
     }
 };
-#else
-struct ReverbTail {};
-#endif
 
 EffectRuntime::EffectRuntime(const Effect& effect, std::uint32_t rate, float shortestFade)
     : effect_(effect), rate_(rate), appliedGain_(gainOf(effect.level)) {
@@ -212,9 +203,8 @@ EffectRuntime::EffectRuntime(const Effect& effect, std::uint32_t rate, float sho
                 longestTap = std::max(longestTap, tapFrames_[channel][tap]);
             }
         }
-        // The tail, Maul Audio's: a rate it does not take, or the web,
-        // leaves the reverb its early reflections alone.
-#if defined(RAWFRAME_MAUL_AUDIO)
+        // The tail, Maul Audio's: a rate it does not take leaves the reverb
+        // its early reflections alone.
         maudReverbDef def = maudDefaultReverbDef();
         def.sampleRate = rate;
         def.maxDelay = kLongestPreDelay;
@@ -223,7 +213,6 @@ EffectRuntime::EffectRuntime(const Effect& effect, std::uint32_t rate, float sho
             tail_.reset(new ReverbTail);
             tail_->reverb = made;
         }
-#endif
         tune();
         preDelayFrames_ = framesOf(reverb.preDelay, rate);
         preDelay_.assign(preDelayFrames_ + longestTap + 1, 0.0F);
@@ -245,7 +234,6 @@ void EffectRuntime::tune() noexcept {
     }
     // The tail falls in the decay time below and through the middle; its
     // highs faster as it is damped. Its level is the late level.
-#if defined(RAWFRAME_MAUL_AUDIO)
     if (tail_ != nullptr) {
         const float kHigh = std::max(0.1F, reverb.decay * (1.0F - (kMostDamping * reverb.damping)));
         const float kLevel = std::clamp(reverb.late, -96.0F, 24.0F);
@@ -255,7 +243,6 @@ void EffectRuntime::tune() noexcept {
         }
         tail_->params.delay = std::clamp(reverb.preDelay, 0.0F, kLongestPreDelay);
     }
-#endif
 }
 
 void EffectRuntime::set(EffectParameter parameter, std::size_t band, float value) noexcept {
@@ -449,7 +436,6 @@ void EffectRuntime::runReverb(float* buffer, std::size_t frames) noexcept {
         }
         const float* bedW = nullptr;
         const float* bedY = nullptr;
-#if defined(RAWFRAME_MAUL_AUDIO)
         if (tail_ != nullptr) {
             ReverbTail& tail = *tail_;
             tail.send = send;
@@ -465,7 +451,6 @@ void EffectRuntime::runReverb(float* buffer, std::size_t frames) noexcept {
                 bedY = kBed[1];
             }
         }
-#endif
         for (std::size_t frame = 0; frame < kStep; ++frame) {
             preDelay_[written_] = send[frame];
             const auto kAgo = [this, kLength](std::size_t delay) {
