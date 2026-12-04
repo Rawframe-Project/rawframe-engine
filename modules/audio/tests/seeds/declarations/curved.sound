@@ -1,0 +1,25 @@
+{
+  "kind": "audio.sound",
+  "formatVersion": 1,
+  "variants": [
+    {
+      "resource": "1274499474142e189b67a3b499591324"
+    }
+  ],
+  "bus": "691c5abeb88d55ee",
+  "attenuation": {
+    "minimumDistance": 2,
+    "maximumDistance": 30,
+    "falloff": "curve",
+    "curve": [
+      {
+        "distance": 5,
+        "gain": 1
+      },
+      {
+        "distance": 20,
+        "gain": 0.25
+      }
+    ]
+  }
+}

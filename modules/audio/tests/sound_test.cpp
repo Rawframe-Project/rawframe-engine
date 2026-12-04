@@ -211,6 +211,53 @@ RAWFRAME_TEST(FalloffsAreTheCurvesTheyName) {
     RAWFRAME_EXPECT(kAt(Falloff::Linear, 17) == 0.5F && std::abs(kAt(Falloff::Logarithmic, 8) - 0.5F) < 1e-6F);
 }
 
+RAWFRAME_TEST(ACurveFalloffRunsFromPointToPoint) {
+    // Full to five meters, a half at ten, a tenth at twenty, culled at thirty.
+    const Attenuation kCurved{
+        .minimumDistance = 2,
+        .maximumDistance = 30,
+        .falloff = Falloff::Curve,
+        .curve = {{.distance = 5, .gain = 1}, {.distance = 10, .gain = 0.5F}, {.distance = 20, .gain = 0.1F}}};
+    RAWFRAME_EXPECT(attenuate(kCurved, 1) == 1 && attenuate(kCurved, 4) == 1 && attenuate(kCurved, 10) == 0.5F);
+    RAWFRAME_EXPECT(attenuate(kCurved, 7.5F) == 0.75F && std::abs(attenuate(kCurved, 15) - 0.3F) < 1e-6F);
+    RAWFRAME_EXPECT(attenuate(kCurved, 25) == 0.1F && attenuate(kCurved, 30) == 0 &&
+                    attenuate(kCurved, std::nanf("")) == 0);
+
+    // Read from a sound: its points, a curve falloff's and only its.
+    const auto kPoint = [](std::string_view distance, std::string_view gain) {
+        return "      {\n        \"distance\": " + std::string{distance} + ",\n        \"gain\": " + std::string{gain} +
+               "\n      }";
+    };
+    const auto kPoints = [](std::initializer_list<std::string> points) {
+        std::string made = ",\n    \"curve\": [\n";
+        bool first = true;
+        for (const std::string& kPoint : points) {
+            made += (first ? "" : ",\n") + kPoint;
+            first = false;
+        }
+        return made + "\n    ]";
+    };
+    const auto kCurve = [](std::string_view falloff, std::string_view points) {
+        return with("    \"falloff\": \"linear\",\n    \"noListener\": \"flat_fallback\"\n",
+                    "    \"falloff\": \"" + std::string{falloff} + "\",\n    \"noListener\": \"flat_fallback\"" +
+                        std::string{points} + "\n");
+    };
+    const std::string kTwo = kPoints({kPoint("5", "1"), kPoint("20", "0.25")});
+    const auto kRead = readSound(kCurve("curve", kTwo), layout());
+    RAWFRAME_EXPECT(kRead.has_value() && kRead->attenuation->falloff == Falloff::Curve &&
+                    kRead->attenuation->curve.size() == 2 && kRead->attenuation->curve[1].gain == 0.25F);
+    // Points without a curve falloff, a curve falloff without points, one
+    // point, distances not rising or past the maximum, and a gain past one.
+    for (const std::string& kRefused : {kCurve("linear", kTwo),
+                                        kCurve("curve", ""),
+                                        kCurve("curve", kPoints({kPoint("5", "1")})),
+                                        kCurve("curve", kPoints({kPoint("20", "1"), kPoint("5", "0.5")})),
+                                        kCurve("curve", kPoints({kPoint("5", "1"), kPoint("50", "0.5")})),
+                                        kCurve("curve", kPoints({kPoint("5", "2"), kPoint("10", "0.5")}))}) {
+        RAWFRAME_EXPECT(!readSound(kRefused, layout()).has_value());
+    }
+}
+
 RAWFRAME_TEST(HostileSoundsReadOnlyInTheirCanonicalText) {
     // A sound declaration comes with content a client fetched.
     const Layout kLayout = layout();

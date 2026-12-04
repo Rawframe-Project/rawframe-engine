@@ -25,7 +25,7 @@ A bus's `role` is what a player's volume settings bind to, never its name.
 
 ## Sounds
 
-Each `sound <16 hex digits> <file>` line declares an `audio.sound` document: its variants (the clips, by resource), the ranges each play draws its volume and pitch from, whether it loops, the bus it routes to, its concurrency set, and how it fades with distance.
+Each `sound <16 hex digits> <file>` line declares an `audio.sound` document: its variants (the clips, by resource), the ranges each play draws its volume and pitch from, whether it loops, the bus it routes to, its concurrency set, and how it fades with distance: full within `minimumDistance`, silent from `maximumDistance`, and between them by a `falloff` of `inverse`, `inverse_square`, `linear`, `logarithmic` or `curve`. A curve gives its own points, `"curve": [ { "distance": 5, "gain": 1 }, { "distance": 20, "gain": 0.25 } ]`, two to sixteen, their distances rising within the two, each gain nought to one; the gain runs straight from point to point, and holds the first point's before it and the last's after.
 
 ```json
 {

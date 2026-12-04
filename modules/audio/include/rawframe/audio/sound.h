@@ -26,12 +26,21 @@ enum class Selection : std::uint8_t {
 };
 
 /// The distance falloff presets, gain over distance between the
-/// minimum distance (full) and the maximum (culled).
+/// minimum distance (full) and the maximum (culled); or a curve the sound
+/// gives point by point.
 enum class Falloff : std::uint8_t {
     Inverse,
     InverseSquare,
     Linear,
-    Logarithmic
+    Logarithmic,
+    Curve
+};
+
+/// A point of a falloff curve: the gain, nought to one, at a distance in
+/// meters.
+struct CurvePoint {
+    float distance = 0;
+    float gain = 1;
 };
 
 /// What a spatial sound does with no listener to hear it.
@@ -74,6 +83,9 @@ struct Attenuation {
     float maximumDistance = 50;
     Falloff falloff = Falloff::Inverse;
     NoListener noListener = NoListener::Silent;
+    /// A curve's points, for `Falloff::Curve`: their distances rising,
+    /// within the minimum and maximum distances.
+    std::vector<CurvePoint> curve;
 };
 
 struct SoundDeclaration {
@@ -102,6 +114,7 @@ struct SoundDeclaration {
 
 struct SoundLimits {
     std::size_t maximumVariants = 32;
+    std::size_t maximumCurvePoints = 16;
     std::int32_t maximumPriority = 1000;
 };
 
@@ -112,7 +125,9 @@ struct SoundLimits {
 readSound(std::string_view text, const Layout& layout, const SoundLimits& limits = {});
 
 /// A spatial sound's gain at `distance` meters: one within the minimum
-/// distance, nought beyond the maximum, and the falloff between.
+/// distance, nought beyond the maximum, and the falloff between; a curve
+/// runs straight from point to point, holding its first point's gain before
+/// it and its last point's after.
 [[nodiscard]] float attenuate(const Attenuation& attenuation, float distance) noexcept;
 
 } // namespace rawframe::audio
