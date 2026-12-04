@@ -44,8 +44,11 @@ mnavVec2 velocityOf(const Ground& velocity) noexcept {
 struct Avoidance::State {
     mnavAvoidance* set = nullptr;
     std::size_t maximumAgents = 0;
+    std::size_t maximumObstaclePoints = 0;
     std::vector<mnavAgent> agents;
     std::vector<mnavVec2> velocities;
+    std::vector<mnavPos2> points;
+    std::vector<mnavObstacle> obstacles;
 
     ~State() {
         mnavDestroyAvoidance(set);
@@ -54,19 +57,25 @@ struct Avoidance::State {
 
 result::Result<std::unique_ptr<Avoidance>> Avoidance::create(const AvoidanceSettings& settings) {
     if (settings.maximumAgents < 1 || settings.maximumAgents > MNAV_MAX_AVOIDANCE_AGENTS || settings.neighbours < 1 ||
-        settings.neighbours > MNAV_MAX_AVOIDANCE_NEIGHBORS) {
-        return refuse(NavigationError::Invalid, "avoidance holds 1 to 1,048,576 agents, each avoiding 1 to 256");
+        settings.neighbours > MNAV_MAX_AVOIDANCE_NEIGHBORS ||
+        settings.maximumObstaclePoints > MNAV_MAX_AVOIDANCE_VERTICES || settings.obstacleNeighbours < 1 ||
+        settings.obstacleNeighbours > MNAV_MAX_AVOIDANCE_NEIGHBORS) {
+        return refuse(NavigationError::Invalid,
+                      "avoidance holds 1 to 1,048,576 agents and up to 1,048,576 obstacle points, each agent "
+                      "avoiding 1 to 256 of each");
     }
     mnavAvoidanceDef def = mnavDefaultAvoidanceDef();
     def.limits.agents = static_cast<std::int32_t>(settings.maximumAgents);
     def.limits.neighbors = static_cast<std::int32_t>(settings.neighbours);
-    // Agents avoid each other only: the navmesh keeps them off what stands.
-    def.limits.obstacleVertices = 0;
+    def.limits.obstacleVertices = static_cast<std::int32_t>(settings.maximumObstaclePoints);
+    def.limits.obstacleNeighbors = static_cast<std::int32_t>(settings.obstacleNeighbours);
     def.neighborDistance = settings.neighbourDistance;
     def.timeHorizon = settings.timeHorizon;
+    def.obstacleTimeHorizon = settings.obstacleTimeHorizon;
     auto state = std::make_unique<State>();
     RAWFRAME_TRY(checked(mnavCreateAvoidance(&def, &state->set), "avoidance's settings were refused"));
     state->maximumAgents = settings.maximumAgents;
+    state->maximumObstaclePoints = settings.maximumObstaclePoints;
     return std::unique_ptr<Avoidance>{new Avoidance{std::move(state)}};
 }
 
@@ -75,7 +84,10 @@ Avoidance::Avoidance(std::unique_ptr<State> state) noexcept : state_(std::move(s
 
 Avoidance::~Avoidance() = default;
 
-result::Status Avoidance::avoid(std::span<const AvoidingAgent> agents, double seconds, std::span<Ground> velocities) {
+result::Status Avoidance::avoid(std::span<const AvoidingAgent> agents,
+                                double seconds,
+                                std::span<Ground> velocities,
+                                std::span<const AvoidingObstacle> obstacles) {
     State& state = *state_;
     if (velocities.size() != agents.size()) {
         return refuse(NavigationError::Invalid, "one velocity for each agent");
@@ -91,17 +103,49 @@ result::Status Avoidance::avoid(std::span<const AvoidingAgent> agents, double se
                                          .radius = agent.radius,
                                          .maxSpeed = agent.maxSpeed,
                                          .priority = agent.priority,
-                                         .id = agent.id});
+                                         .id = agent.id,
+                                         .layers = agent.layers,
+                                         .ignores = agent.ignores});
+    }
+    // Every point first, so that each obstacle's points stay where they
+    // are; counted before a point is held, so none is past the limit.
+    std::size_t pointCount = 0;
+    for (const AvoidingObstacle& obstacle : obstacles) {
+        if (obstacle.points.empty()) {
+            return refuse(NavigationError::Invalid, "an obstacle has a point at least");
+        }
+        pointCount += obstacle.points.size();
+        if (pointCount > state.maximumObstaclePoints) {
+            return refuse(NavigationError::Limit, "more obstacle points than avoidance holds");
+        }
+    }
+    state.points.clear();
+    state.points.reserve(pointCount);
+    for (const AvoidingObstacle& obstacle : obstacles) {
+        for (const Ground& point : obstacle.points) {
+            state.points.push_back(groundOf(point));
+        }
+    }
+    state.obstacles.clear();
+    std::size_t first = 0;
+    for (const AvoidingObstacle& obstacle : obstacles) {
+        state.obstacles.push_back(mnavObstacle{.points = state.points.data() + first,
+                                               .pointCount = static_cast<std::int32_t>(obstacle.points.size()),
+                                               .radius = obstacle.radius,
+                                               .velocity = velocityOf(obstacle.velocity),
+                                               .id = obstacle.id,
+                                               .layers = obstacle.layers});
+        first += obstacle.points.size();
     }
     state.velocities.resize(agents.size());
     RAWFRAME_TRY(checked(mnavAvoidance_Avoid(state.set,
                                              state.agents.data(),
                                              static_cast<std::int32_t>(state.agents.size()),
-                                             nullptr,
-                                             0,
+                                             state.obstacles.data(),
+                                             static_cast<std::int32_t>(state.obstacles.size()),
                                              seconds,
                                              state.velocities.data()),
-                         "an agent or the step was refused"));
+                         "an agent, an obstacle or the step was refused"));
     for (std::size_t at = 0; at < velocities.size(); ++at) {
         velocities[at] = Ground{.x = state.velocities[at].x, .y = state.velocities[at].y};
     }
