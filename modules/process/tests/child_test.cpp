@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -217,4 +218,46 @@ RAWFRAME_TEST(AProgramThatCannotRunIsRefusedOrEndsAsAShellWouldSay) {
     } else {
         RAWFRAME_EXPECT(missing.error().code() == process::code(process::ProcessError::StartFailed));
     }
+}
+
+// A handle the child holds, taken: a file it opened read from here through
+// the handle taken, as Studio takes a played game's shared picture; one it
+// does not hold, and any once it has ended, refused.
+RAWFRAME_TEST(AHandleTheChildHoldsIsTakenAsOneOfThisProcesss) {
+    const std::filesystem::path kFile = scratch("held.txt");
+    std::ofstream{kFile, std::ios::binary} << "kept";
+    const std::filesystem::path kHeard = scratch("held-heard.txt");
+    auto holding =
+        Child::start({.program = RAWFRAME_PROCESS_CHILD, .arguments = {"hold", kFile.string()}, .output = kHeard});
+    RAWFRAME_EXPECT(startedAll(holding));
+    if (!holding.has_value()) {
+        return;
+    }
+    std::string said;
+    for (int tick = 0; tick < 500 && !said.ends_with("waiting\n"); ++tick) {
+        said = std::filesystem::exists(kHeard) ? test::readFile(kHeard.string()) : "";
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+    }
+    RAWFRAME_EXPECT(said.starts_with("held ") && said.ends_with("waiting\n"));
+    const std::uint64_t kTheirs = std::strtoull(said.c_str() + 5, nullptr, 10);
+    const auto kMine = holding->takeHandle(kTheirs);
+    RAWFRAME_EXPECT(kMine.has_value());
+    if (kMine.has_value()) {
+        char read[8] = {};
+#if defined(_WIN32)
+        HANDLE mine = reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(*kMine));
+        DWORD count = 0;
+        RAWFRAME_EXPECT(::ReadFile(mine, read, sizeof read, &count, nullptr) != FALSE && count == 4);
+        ::CloseHandle(mine);
+#else
+        const int kFd = static_cast<int>(*kMine);
+        RAWFRAME_EXPECT(::pread(kFd, read, sizeof read, 0) == 4);
+        ::close(kFd);
+#endif
+        RAWFRAME_EXPECT(std::string_view{read} == "kept");
+    }
+    const auto kNone = holding->takeHandle(kTheirs + 4096);
+    RAWFRAME_EXPECT(!kNone.has_value() && kNone.error().code() == process::code(process::ProcessError::TakeFailed));
+    RAWFRAME_EXPECT(holding->requestStop().has_value() && waitFor(*holding) == 3);
+    RAWFRAME_EXPECT(!holding->takeHandle(kTheirs).has_value());
 }

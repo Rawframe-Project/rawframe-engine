@@ -81,6 +81,15 @@ public:
     /// Ends it at once and reaps it; nothing for one that has ended.
     void kill() noexcept;
 
+    /// A handle the child holds, `theirs` as it numbers it, taken into this
+    /// process as a new handle of its own that the caller closes: how a
+    /// child shares memory or a GPU texture with the process that started
+    /// it. DuplicateHandle on Windows, pidfd_getfd on Linux and Android
+    /// (where the system lets a process trace its children). Refuses
+    /// (`unavailable`, TakeFailed) a child that has ended, a handle it does
+    /// not hold, and macOS and iOS, which move rights by message instead.
+    [[nodiscard]] result::Result<std::uint64_t> takeHandle(std::uint64_t theirs) noexcept;
+
     /// The system's number for it, while it is known.
     [[nodiscard]] std::uint64_t id() const noexcept {
         return id_;

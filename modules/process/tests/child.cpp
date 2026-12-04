@@ -3,7 +3,9 @@
 // "said" to its standard error, and ends; `wait` says "waiting", waits for
 // a stop request (SIGTERM, or on Windows Ctrl+Break or its stop event
 // set), and ends with code 3, or with code 4 after ten seconds without one;
-// `parent` writes the parent it was told to stop with, or "none".
+// `parent` writes the parent it was told to stop with, or "none"; `hold
+// <path>` opens the file there, says "held <handle>" and then waits as
+// `wait` does, the file open until it ends.
 
 #include <atomic>
 #include <chrono>
@@ -18,6 +20,9 @@
 #include <fcntl.h>
 #include <io.h>
 #include <windows.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -50,7 +55,7 @@ int main(int argc, char** argv) {
     static_cast<void>(::_setmode(::_fileno(stdout), _O_BINARY));
     static_cast<void>(::_setmode(::_fileno(stderr), _O_BINARY));
 #endif
-    const std::string_view kMode = argc > 1 ? argv[1] : "";
+    std::string_view kMode = argc > 1 ? argv[1] : "";
     if (kMode == "exit" && argc > 2) {
         return std::atoi(argv[2]);
     }
@@ -72,6 +77,24 @@ int main(int argc, char** argv) {
         const char* value = std::getenv(argv[2]);
         std::fputs(value != nullptr ? value : "none", stdout);
         return 0;
+    }
+    if (kMode == "hold" && argc > 2) {
+#if defined(_WIN32)
+        HANDLE held = ::CreateFileA(
+            argv[2], GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (held == INVALID_HANDLE_VALUE) {
+            return 5;
+        }
+        std::printf("held %llu\n", static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(held)));
+#else
+        const int kHeld = ::open(argv[2], O_RDONLY | O_CLOEXEC);
+        if (kHeld < 0) {
+            return 5;
+        }
+        std::printf("held %d\n", kHeld);
+#endif
+        std::fflush(stdout);
+        kMode = "wait";
     }
     if (kMode == "wait") {
 #if defined(_WIN32)

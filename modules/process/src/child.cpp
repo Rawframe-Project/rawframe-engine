@@ -21,6 +21,9 @@
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#if defined(__linux__)
+#include <sys/syscall.h>
+#endif
 
 extern char** environ;
 #endif
@@ -263,6 +266,23 @@ void Child::kill() noexcept {
     code_ = static_cast<int>(exitCode);
 }
 
+result::Result<std::uint64_t> Child::takeHandle(std::uint64_t theirs) noexcept {
+    if (handle_ == nullptr || exited().has_value()) {
+        return refuse(ProcessError::TakeFailed, "the child has ended");
+    }
+    HANDLE mine = nullptr;
+    if (::DuplicateHandle(handle_,
+                          reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(theirs)),
+                          ::GetCurrentProcess(),
+                          &mine,
+                          0,
+                          FALSE,
+                          DUPLICATE_SAME_ACCESS) == FALSE) {
+        return refuse(ProcessError::TakeFailed, "the child holds no such handle");
+    }
+    return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(mine));
+}
+
 #else
 
 result::Result<Child> Child::start(const ChildSettings& settings) {
@@ -395,6 +415,33 @@ void Child::kill() noexcept {
     } else {
         code_ = -1;
     }
+}
+
+result::Result<std::uint64_t> Child::takeHandle(std::uint64_t theirs) noexcept {
+    // Asked after `exited`, which reaps a child that has ended: one not yet
+    // reaped keeps its number however it ends meanwhile, so the number
+    // never names another process.
+    if (id_ == 0 || exited().has_value()) {
+        return refuse(ProcessError::TakeFailed, "the child has ended");
+    }
+#if defined(__linux__) && defined(SYS_pidfd_open) && defined(SYS_pidfd_getfd)
+    if (theirs > static_cast<std::uint64_t>(INT32_MAX)) {
+        return refuse(ProcessError::TakeFailed, "the child holds no such handle");
+    }
+    const auto kChild = static_cast<int>(::syscall(SYS_pidfd_open, static_cast<pid_t>(id_), 0U));
+    if (kChild < 0) {
+        return refuse(ProcessError::TakeFailed, "the system gives no handle to the child");
+    }
+    const auto kMine = static_cast<int>(::syscall(SYS_pidfd_getfd, kChild, static_cast<int>(theirs), 0U));
+    ::close(kChild);
+    if (kMine < 0) {
+        return refuse(ProcessError::TakeFailed, "the child holds no such handle, or the system will not give it");
+    }
+    return static_cast<std::uint64_t>(kMine);
+#else
+    static_cast<void>(theirs);
+    return refuse(ProcessError::TakeFailed, "this system moves handles by message, not by taking them");
+#endif
 }
 
 #endif
