@@ -44,19 +44,35 @@
 # in a `bin` beside `tools`: they are taken first, its Slang compiler before
 # the one RAWFRAME_SLANGC names, as the cook takes them.
 #
+# `--tools` prints each tool a cook runs beside its pin and exits 1 when
+# any is not its pin: Slang's compiler, the SPIR-V tools this runs, and the
+# spirv-cross and DXC of the Vulkan SDK Maul RHI pins
+# (third_party/maul-rhi/tools/shader_tools.py). Studio's package bundles
+# those tools only (tools/package_studio.sh). `--fetch-slang` installs the
+# pinned Slang compiler for this host in the directory given, for one user,
+# from its release archive checked against the SHA-256 kept here, and
+# prints the RAWFRAME_SLANGC that names it.
+#
 # usage: tools/gen_shaders.py
 #        tools/gen_shaders.py --material <material.slang> <directory>
 #        tools/gen_shaders.py --check [root]
+#        tools/gen_shaders.py --tools
+#        tools/gen_shaders.py --fetch-slang <directory>
 
 import ast
 import glob
 import hashlib
 import json
 import os
+import platform
 import re
+import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
+import urllib.request
+import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "bin")
@@ -72,6 +88,20 @@ for packaged in (os.path.join(BIN, "slangc"), os.path.join(BIN, "slangc.exe")):
     if os.path.isfile(packaged):
         SLANGC = packaged
 SLANG_VERSION = "2026.19"
+# Its release archive for each host (platform.system(), platform.machine()),
+# and the SHA-256 the release publishes for it. A move of SLANG_VERSION
+# moves these with it.
+SLANG_FILES = {
+    ("Linux", "x86_64"): ("linux-x86_64.tar.gz", "bd6cfc47b7353b2cffa36a866b1584749f76f4b2dbebf6dda26bc3fb40dc3c0e"),
+    ("Linux", "aarch64"): ("linux-aarch64.tar.gz", "eeefa4e52ca322cf3c037ee0d273b0ee68f4161fa422eda1bb704126073b69b4"),
+    ("Darwin", "x86_64"): ("macos-x86_64.tar.gz", "490b6447e3ea6c8fa9dfc45b1dc227db7cf80a60981c4390ed0fdc8ddbedee11"),
+    ("Darwin", "arm64"): ("macos-aarch64.tar.gz", "fa46822c92d81404a7951de3746093985c1e6f520f4b533e2aa3bea576f0f2f0"),
+    ("Windows", "AMD64"): ("windows-x86_64.zip", "fc922f214b5d115f663932e59e80e0f6b6cc6fae140979cf307da6459b6f8f33"),
+    ("Windows", "ARM64"): ("windows-aarch64.zip", "6ddc5a56d22690d2077f91edea884f88f8ea35cba4d2f717fc84bf1c2ded766f"),
+}
+# The SPIR-V tools this runs itself, which the Vulkan SDK Maul RHI pins
+# ships as its SPIRV-Tools release.
+SPIRV_TOOLS = ("spirv-val", "spirv-dis", "spirv-as")
 # The containers whose vertex position must be invariant.
 INVARIANT = ("scene",)
 # Containers whose shading reads its surface through a material:
@@ -333,15 +363,15 @@ def invariantPosition(spirv, wgsl):
         if position:
             lines.append(f"OpDecorate {position.group(1)} Invariant")
     assembly = spirv + ".spvasm"
-    with open(assembly, "w") as file:
+    with open(assembly, "w", encoding="utf-8", newline="\n") as file:
         file.write("\n".join(lines))
     run("spirv-as", "--preserve-numeric-ids", "--target-env", "vulkan1.3", assembly, "-o", spirv)
-    with open(wgsl) as file:
+    with open(wgsl, encoding="utf-8") as file:
         source = file.read()
     source, marked = re.subn(r"^(\s*)@builtin\(position\)", r"\1@invariant @builtin(position)", source, flags=re.M)
     if marked == 0:
         sys.exit(f"{wgsl}: no vertex position to mark invariant")
-    with open(wgsl, "w") as file:
+    with open(wgsl, "w", encoding="utf-8", newline="\n") as file:
         file.write(source)
 
 
@@ -368,11 +398,75 @@ def withoutSource(spirv):
         file.write(b"".join(word.to_bytes(4, "little") for word in kept))
 
 
+def slangVersion():
+    """The version SLANGC names, or nothing when it is missing or fails."""
+    try:
+        result = subprocess.run([SLANGC, "-version"], capture_output=True, text=True)
+    except OSError:
+        return ""
+    return (result.stdout + result.stderr).strip() if result.returncode == 0 else ""
+
+
 def checkSlang():
-    result = subprocess.run([SLANGC, "-version"], capture_output=True, text=True)
-    version = (result.stdout + result.stderr).strip()
-    if result.returncode != 0 or version != SLANG_VERSION:
+    version = slangVersion()
+    if version != SLANG_VERSION:
         sys.exit(f"{SLANGC} is {version or 'missing'}; the containers are built with Slang {SLANG_VERSION}")
+
+
+def tools():
+    """Each tool a cook runs, installed beside pinned, and whether all are
+    their pins."""
+    sys.path.insert(0, os.path.dirname(WRITER))
+    import shader_tools
+
+    found = shader_tools.identities(shader_tools.CROSSING)
+    lines = [(name, found[name], shader_tools.PINNED[name]) for name in shader_tools.CROSSING]
+    pinned = shader_tools.PINNED["SPIRV-Tools"]
+    for tool in SPIRV_TOOLS:
+        identity = " ".join(shader_tools.output(tool, "--version").split()[:2])
+        lines.append((tool, identity or "not found", pinned))
+    lines.append(("slangc", slangVersion() or "not found", SLANG_VERSION))
+    for name, identity, pin in lines:
+        print(f"{name}: installed {identity}, pinned {pin}")
+    return 0 if all(identity == pin for _, identity, pin in lines) else 1
+
+
+def fetchSlang(folder):
+    """Installs the pinned Slang compiler for this host in the folder and
+    nothing outside it, its archive checked before anything in it is
+    unpacked; prints the RAWFRAME_SLANGC that names it."""
+    global SLANGC
+    host = (platform.system(), platform.machine())
+    if host not in SLANG_FILES:
+        sys.exit(f"Slang {SLANG_VERSION} has no release for {host[0]} {host[1]}")
+    suffix, digest = SLANG_FILES[host]
+    name = f"slang-{SLANG_VERSION}-{suffix}"
+    url = f"https://github.com/shader-slang/slang/releases/download/v{SLANG_VERSION}/{name}"
+    os.makedirs(folder, exist_ok=True)
+    archive = os.path.join(folder, name)
+    print(f"fetching {url}")
+    with urllib.request.urlopen(url) as response, open(archive, "wb") as out:
+        shutil.copyfileobj(response, out, 1 << 20)
+    hasher = hashlib.sha256()
+    with open(archive, "rb") as file:
+        for block in iter(lambda: file.read(1 << 20), b""):
+            hasher.update(block)
+    if hasher.hexdigest() != digest:
+        os.remove(archive)
+        sys.exit(f"{name} has SHA-256 {hasher.hexdigest()}, not {digest}; removed")
+    if name.endswith(".zip"):
+        with zipfile.ZipFile(archive) as bundle:
+            bundle.extractall(folder)
+    else:
+        with tarfile.open(archive, "r:gz") as bundle:
+            if hasattr(tarfile, "data_filter"):
+                bundle.extractall(folder, filter="data")
+            else:
+                bundle.extractall(folder)
+    os.remove(archive)
+    SLANGC = os.path.join(folder, "bin", "slangc.exe" if host[0] == "Windows" else "slangc")
+    checkSlang()
+    print(f"RAWFRAME_SLANGC={SLANGC}")
 
 
 def build(work, shaders, name, material=None):
@@ -408,6 +502,12 @@ def build(work, shaders, name, material=None):
         cwd=work)
     wgsl = os.path.join(work, f"{name}.wgsl")
     run(SLANGC, *inputs, *quiet, "-target", "wgsl", "-o", wgsl, cwd=work)
+    # Slang ends the WGSL's lines as its host does: written again with
+    # LF alone, a cook on Windows makes the bytes a cook elsewhere makes.
+    with open(wgsl, encoding="utf-8") as file:
+        source = file.read()
+    with open(wgsl, "w", encoding="utf-8", newline="\n") as file:
+        file.write(source)
     if name in INVARIANT:
         invariantPosition(linked, wgsl)
     withoutSource(linked)
@@ -435,6 +535,11 @@ def build(work, shaders, name, material=None):
 def main():
     if len(sys.argv) in (2, 3) and sys.argv[1] == "--check":
         sys.exit(check(os.path.abspath(sys.argv[2]) if len(sys.argv) == 3 else ROOT))
+    if sys.argv[1:] == ["--tools"]:
+        sys.exit(tools())
+    if len(sys.argv) == 3 and sys.argv[1] == "--fetch-slang":
+        fetchSlang(os.path.abspath(sys.argv[2]))
+        return
     flags = strictFlags()
     checkSlang()
     # `--material <source> <directory>`: each linked container built with
