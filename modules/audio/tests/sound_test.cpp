@@ -231,8 +231,8 @@ RAWFRAME_TEST(ACurveFalloffRunsFromPointToPoint) {
     const auto kPoints = [](std::initializer_list<std::string> points) {
         std::string made = ",\n    \"curve\": [\n";
         bool first = true;
-        for (const std::string& kPoint : points) {
-            made += (first ? "" : ",\n") + kPoint;
+        for (const std::string& kEach : points) {
+            made += (first ? "" : ",\n") + kEach;
             first = false;
         }
         return made + "\n    ]";
