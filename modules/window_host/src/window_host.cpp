@@ -243,6 +243,23 @@ std::optional<world_tooling::WindowInput> previewInputOf(const window::Event& ev
     }
 }
 
+/// The layout an on-screen keyboard takes for a field of `kind`.
+window::InputPurpose purposeOf(view::KeyboardKind kind) noexcept {
+    switch (kind) {
+    case view::KeyboardKind::Text:
+        return window::InputPurpose::Text;
+    case view::KeyboardKind::Number:
+        return window::InputPurpose::Number;
+    case view::KeyboardKind::Email:
+        return window::InputPurpose::Email;
+    case view::KeyboardKind::Password:
+        return window::InputPurpose::Password;
+    case view::KeyboardKind::Url:
+        return window::InputPurpose::Url;
+    }
+    return window::InputPurpose::Text;
+}
+
 /// An editor's input as the window's own record, for `window`.
 std::optional<window::Event> windowEventOf(const world_tooling::WindowInput& given, window::WindowId window) {
     window::Event made{.window = window};
@@ -897,6 +914,24 @@ void WindowHost::followAccess(window::Windows& windows) {
 }
 
 void WindowHost::followTextInput(window::Windows& windows) {
+    // A phone's on-screen keyboard while a field edits, laid out for what it
+    // takes, and let go when editing stops; what it covers, each frame, so
+    // the field is kept clear of it. A platform without one answers
+    // Unsupported, and covers nothing.
+    const std::optional<view::KeyboardKind> kKeyboard =
+        typing_.editing() ? std::optional{typing_.keyboard()} : std::nullopt;
+    if (kKeyboard != keyboard_) {
+        static_cast<void>(windows.requestVirtualKeyboard(
+            window_, kKeyboard.has_value(), purposeOf(kKeyboard.value_or(view::KeyboardKind::Text))));
+        keyboard_ = kKeyboard;
+    }
+    if (const auto kState = windows.state(window_); kState.has_value()) {
+        const window::Rect& kCovered = kState->virtualKeyboard;
+        typing_.cover(
+            kCovered.width > 0 && kCovered.height > 0
+                ? std::optional{view::UiTyping::Caret{kCovered.x, kCovered.y, kCovered.width, kCovered.height}}
+                : std::nullopt);
+    }
     const std::optional<view::UiTyping::Caret> kCaret = typing_.editing() ? typing_.caret() : std::nullopt;
     if (kCaret == textInput_) {
         return;

@@ -233,6 +233,10 @@ result::Result<WindowState> Windows::state(WindowId window) const {
                     .right = state.safeArea.right,
                     .bottom = state.safeArea.bottom,
                     .left = state.safeArea.left};
+    out.virtualKeyboard = {.x = state.virtualKeyboard.x,
+                           .y = state.virtualKeyboard.y,
+                           .width = state.virtualKeyboard.width,
+                           .height = state.virtualKeyboard.height};
     out.scale = state.scale;
     out.position = {.x = state.position.x, .y = state.position.y};
     switch (state.mode) {
@@ -353,6 +357,31 @@ result::Result<RequestId> Windows::requestTextInput(WindowId window, bool enable
     mwinRequestId request{};
     const mwinResult kStatus = mwinWindow_RequestTextInput(platform_->context, toMaul(window), enabled, &request);
     return requested(kStatus, request, "a text input request");
+}
+
+result::Result<RequestId> Windows::requestVirtualKeyboard(WindowId window, bool visible, InputPurpose purpose) {
+    mwinInputPurpose maul = mwin_purposeText;
+    switch (purpose) {
+    case InputPurpose::Text:
+        maul = mwin_purposeText;
+        break;
+    case InputPurpose::Number:
+        maul = mwin_purposeNumber;
+        break;
+    case InputPurpose::Email:
+        maul = mwin_purposeEmail;
+        break;
+    case InputPurpose::Password:
+        maul = mwin_purposePassword;
+        break;
+    case InputPurpose::Url:
+        maul = mwin_purposeUrl;
+        break;
+    }
+    mwinRequestId request{};
+    const mwinResult kStatus =
+        mwinWindow_RequestVirtualKeyboard(platform_->context, toMaul(window), visible, maul, &request);
+    return requested(kStatus, request, "an on-screen keyboard request");
 }
 
 result::Result<RequestId> Windows::requestTextInputCaret(WindowId window, Rect caret) {

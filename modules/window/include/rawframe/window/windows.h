@@ -91,6 +91,18 @@ struct WindowState {
     /// window, a phone's notch and home indicator: nought where nothing
     /// does.
     Insets safeArea;
+    /// The part of the window an on-screen keyboard covers, in logical
+    /// pixels; empty while none shows.
+    Rect virtualKeyboard;
+};
+
+/// What a text field takes, which picks an on-screen keyboard's layout.
+enum class InputPurpose : std::uint8_t {
+    Text,
+    Number,
+    Email,
+    Password,
+    Url
 };
 
 /// What the platform tells now of the monitor showing a window, for its
@@ -217,6 +229,12 @@ public:
     /// candidate list; the window keeps it while text input is off and on
     /// again. Ask again to move it.
     [[nodiscard]] result::Result<RequestId> requestTextInputCaret(WindowId window, Rect caret);
+    /// Shows or hides the on-screen keyboard over a window, laid out for
+    /// what the field takes, where the platform has one; others answer
+    /// Unsupported. The window state's `virtualKeyboard` says what it
+    /// covers.
+    [[nodiscard]] result::Result<RequestId>
+    requestVirtualKeyboard(WindowId window, bool visible, InputPurpose purpose = InputPurpose::Text);
     /// Hands the platform's accessibility clients the root of the window's
     /// tree, which the program's adapter implements, or none: on
     /// Android an `AccessibilityNodeProvider`'s global reference, kept by

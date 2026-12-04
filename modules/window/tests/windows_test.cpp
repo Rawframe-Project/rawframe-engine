@@ -498,3 +498,37 @@ RAWFRAME_TEST(ACursorTakesAShapeOrAnImageWithItsHotspot) {
     };
     RAWFRAME_EXPECT(done(image, RequestKind::CursorImage) && done(shape, RequestKind::CursorShape));
 }
+
+RAWFRAME_TEST(AnOnScreenKeyboardIsAskedForByWhatTheFieldTakes) {
+    RequestId shown;
+    RequestId hidden;
+    std::optional<Rect> covered;
+    std::optional<Rect> uncovered;
+    std::optional<LogicalSize> size;
+    Script script{{
+        [&](Windows& windows, Script& self) {
+            shown = *windows.requestVirtualKeyboard(self.window, true, InputPurpose::Email);
+        },
+        [&](Windows& windows, Script& self) {
+            covered = windows.state(self.window)->virtualKeyboard;
+            size = windows.state(self.window)->size;
+            hidden = *windows.requestVirtualKeyboard(self.window, false);
+        },
+        [&](Windows& windows, Script& self) {
+            uncovered = windows.state(self.window)->virtualKeyboard;
+        },
+    }};
+    RAWFRAME_EXPECT(testing::run(script, RunSettings{}).has_value());
+    const auto kAnswered = [&](RequestId request) {
+        return std::ranges::any_of(script.events, [&](const Event& event) {
+            return event.kind == EventKind::RequestCompleted && event.completion.request == request &&
+                   event.completion.kind == RequestKind::VirtualKeyboard;
+        });
+    };
+    RAWFRAME_EXPECT(kAnswered(shown) && kAnswered(hidden));
+    // Shown, the test platform's keyboard covers the window's lower two
+    // fifths; hidden, nothing.
+    RAWFRAME_EXPECT(covered.has_value() && size.has_value() && covered->x == 0 && covered->width == size->width &&
+                    covered->height == size->height * 0.4F && covered->y == size->height * 0.6F);
+    RAWFRAME_EXPECT(uncovered.has_value() && uncovered->width == 0 && uncovered->height == 0);
+}

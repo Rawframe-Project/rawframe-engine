@@ -101,6 +101,7 @@ constexpr auto kRequests = std::to_array<std::pair<RequestKind, mwinRequestKind>
     {RequestKind::TextInputCaret, mwin_requestTextInputCaret},
     {RequestKind::CursorShape, mwin_requestCursorShape},
     {RequestKind::CursorImage, mwin_requestCursorImage},
+    {RequestKind::VirtualKeyboard, mwin_requestVirtualKeyboard},
 });
 
 Mode modeOf(mwinWindowMode mode) noexcept {
