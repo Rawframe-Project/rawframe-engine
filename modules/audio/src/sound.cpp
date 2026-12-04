@@ -36,8 +36,6 @@ constexpr std::array<std::string_view, 2> kLoopFields = {"start", "end"};
 constexpr std::array<std::string_view, 7> kAttenuationFields = {
     "minimumDistance", "maximumDistance", "falloff", "noListener", "curve", "cone", "doppler"};
 constexpr std::array<std::string_view, 3> kConeFields = {"innerDegrees", "outerDegrees", "outerGain"};
-/// Meters a second sound travels in air, for Doppler.
-constexpr float kSpeedOfSound = 343;
 constexpr std::array<std::string_view, 2> kCurvePointFields = {"distance", "gain"};
 
 constexpr std::array<std::pair<std::string_view, Selection>, 3> kSelections = {{

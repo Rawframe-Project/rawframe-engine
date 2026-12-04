@@ -523,12 +523,18 @@ void Sounds::setListener(std::optional<Listener> listener) {
 void Sounds::update(float seconds) {
     State& state = *state_;
     // Velocities since the last update, for Doppler: none over no time.
+    // A move faster than sound between two updates is a teleport, not a
+    // velocity: it would bend the pitch for one update.
     const auto kVelocity = [seconds](std::optional<Position>& last, const std::optional<Position>& now) {
         Position made;
         if (last && now && seconds > 0) {
             made = Position{.x = (now->x - last->x) / seconds,
                             .y = (now->y - last->y) / seconds,
                             .z = (now->z - last->z) / seconds};
+            const float kSpeed = std::sqrt((made.x * made.x) + (made.y * made.y) + (made.z * made.z));
+            if (!(kSpeed <= kSpeedOfSound)) {
+                made = Position{};
+            }
         }
         last = now;
         return made;

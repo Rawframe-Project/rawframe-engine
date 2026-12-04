@@ -162,6 +162,14 @@ RAWFRAME_TEST(AConeAndDopplerShapeHowASpatialSoundIsHeard) {
     // Held still again, the pitch comes back.
     sounds->update(0.01F);
     RAWFRAME_EXPECT(sounds->heardAs(kToward)->pitch == 1);
+    // Put a kilometer off in one update, a teleport, not a motion: no blip,
+    // and none when the listener is put elsewhere either.
+    sounds->move(kToward, Position{.x = 1000});
+    sounds->update(0.01F);
+    RAWFRAME_EXPECT(sounds->heardAs(kToward)->pitch == 1);
+    sounds->setListener(Listener{.position = {.x = 500}});
+    sounds->update(0.01F);
+    RAWFRAME_EXPECT(sounds->heardAs(kToward)->pitch == 1);
     // An instance never played is heard as nothing.
     RAWFRAME_EXPECT(!sounds->heardAs(Instance{.slot = 1000, .generation = 1}).has_value());
 }
