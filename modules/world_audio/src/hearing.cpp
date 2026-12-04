@@ -287,11 +287,11 @@ struct Hearing {
             for (std::size_t role = 1; role < volumes->decibels.size(); ++role) {
                 mixer->setRoleVolume(static_cast<audio::Role>(role), volumes->decibels[role]);
             }
-            for (const world_kest::PresentedSnapshot& kSent : volumes->snapshots) {
-                if (kSent.revision > volumesSeen) {
-                    static_cast<void>(kSent.active ? snapshots->activate(kSent.name, kSent.seconds)
-                                                   : snapshots->release(kSent.name, kSent.seconds));
-                }
+            // In the order they were sent, so the one brought in last lies
+            // on top.
+            for (const world_kest::PresentedSnapshot* sent : world_kest::snapshotsSentAfter(*volumes, volumesSeen)) {
+                static_cast<void>(sent->active ? snapshots->activate(sent->name, sent->seconds)
+                                               : snapshots->release(sent->name, sent->seconds));
             }
             volumesSeen = volumes->revision;
             ++volumesSet;

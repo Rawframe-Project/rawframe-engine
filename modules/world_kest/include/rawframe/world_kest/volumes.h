@@ -10,6 +10,7 @@
 
 #include "rawframe/composition/participant.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -39,6 +40,23 @@ struct PresentedVolumes {
     /// Moved on by each change, so a reader applies only what changed.
     std::uint64_t revision = 0;
 };
+
+/// The snapshots sent after `revision`, in the order they were sent: the
+/// list keeps the order each was first sent, so one sent again comes
+/// after one sent once since.
+[[nodiscard]] inline std::vector<const PresentedSnapshot*> snapshotsSentAfter(const PresentedVolumes& volumes,
+                                                                              std::uint64_t revision) {
+    std::vector<const PresentedSnapshot*> sent;
+    for (const PresentedSnapshot& snapshot : volumes.snapshots) {
+        if (snapshot.revision > revision) {
+            sent.push_back(&snapshot);
+        }
+    }
+    std::ranges::sort(sent, {}, [](const PresentedSnapshot* snapshot) {
+        return snapshot->revision;
+    });
+    return sent;
+}
 
 inline constexpr composition::Capability<PresentedVolumes> kPresentedVolumes{"rawframe.world_kest.presented_volumes"};
 

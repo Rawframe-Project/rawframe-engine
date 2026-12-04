@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace rawframe::audio {
 
@@ -168,8 +169,13 @@ void Snapshots::update(float seconds, Mixer& mixer) {
             continue;
         }
         if (slot.fader) {
+            // A full queue drops a fader write and counts it: held as not
+            // written, it goes again at the next update.
+            const std::uint64_t kDropped = mixer.statistics().queueFull;
             mixer.setBusVolume(slot.place.bus, slot.now);
-            slot.written = slot.now;
+            if (mixer.statistics().queueFull == kDropped) {
+                slot.written = slot.now;
+            }
         } else if (mixer
                        .setEffectParameter(
                            slot.place.bus, slot.place.effect, slot.place.parameter, slot.now, slot.place.band)

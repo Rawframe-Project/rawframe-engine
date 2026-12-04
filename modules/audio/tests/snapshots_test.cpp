@@ -8,8 +8,12 @@
 #include "rawframe/test/test.h"
 
 #include <cmath>
+#include <cstdint>
 #include <limits>
+#include <memory>
+#include <numbers>
 #include <string_view>
+#include <vector>
 
 using namespace rawframe;
 using namespace rawframe::audio;
@@ -88,6 +92,18 @@ bool near(float value, float expected) {
     return std::abs(value - expected) < 1e-4F;
 }
 
+std::shared_ptr<const Clip> constant(float value, std::size_t frames) {
+    auto clip = std::make_shared<Clip>();
+    clip->channels = 1;
+    clip->samples.assign(frames, value);
+    return clip;
+}
+
+void render(Mixer& mixer, std::size_t frames) {
+    std::vector<float> out(frames * 2);
+    mixer.render(out);
+}
+
 } // namespace
 
 RAWFRAME_TEST(SnapshotsMoveTheMixOverTheirTimeTheLastOnTop) {
@@ -150,4 +166,39 @@ RAWFRAME_TEST(SnapshotsMoveTheMixOverTheirTimeTheLastOnTop) {
                     !snapshots.release("paused", std::numeric_limits<float>::infinity()));
     snapshots.update(1, **mixer);
     RAWFRAME_EXPECT(snapshots.weight("paused") == 0.0F && near(snapshots.busVolume(1), -6));
+}
+
+RAWFRAME_TEST(AWriteTheFullQueueDroppedGoesAgain) {
+    const auto kLayoutRead = readLayout(kLayout);
+    RAWFRAME_EXPECT(kLayoutRead.has_value());
+    if (!kLayoutRead.has_value()) {
+        return;
+    }
+    // A queue of two, filled by a play on the music bus and one fader
+    // write before any render takes them.
+    auto mixer = Mixer::create(*kLayoutRead, {.commandQueue = 2});
+    RAWFRAME_EXPECT(mixer.has_value());
+    if (!mixer.has_value()) {
+        return;
+    }
+    Snapshots snapshots{*kLayoutRead};
+    RAWFRAME_EXPECT((*mixer)->play(constant(0.5F, 48'000), {.bus = 1}).has_value());
+    (*mixer)->setBusVolume(2, 0);
+    // Paused at once: its music fader and filter both dropped.
+    RAWFRAME_EXPECT(snapshots.activate("paused", 0));
+    snapshots.update(0.01F, **mixer);
+    const std::uint64_t kDropped = (*mixer)->statistics().queueFull;
+    RAWFRAME_EXPECT(kDropped == 2);
+    // Once a render took the queue, the next update writes both again,
+    // and the music plays at paused's -20 dB.
+    render(**mixer, 256);
+    snapshots.update(0.01F, **mixer);
+    RAWFRAME_EXPECT((*mixer)->statistics().queueFull == kDropped);
+    render(**mixer, 256);
+    render(**mixer, 256);
+    const float kCentre = 0.5F / std::numbers::sqrt2_v<float>;
+    RAWFRAME_EXPECT(near((*mixer)->meter(1).peakLeft, gainOf(-20) * kCentre));
+    // Written, they are not sent again.
+    snapshots.update(0.01F, **mixer);
+    RAWFRAME_EXPECT((*mixer)->statistics().queueFull == kDropped);
 }

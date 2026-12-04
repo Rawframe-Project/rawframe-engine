@@ -635,3 +635,19 @@ RAWFRAME_TEST(APresentationRunsAReloadedProgram) {
     RAWFRAME_EXPECT((*unbound)->present(again, {}, {}, *world::TickRate::of(60)).has_value());
     RAWFRAME_EXPECT(static_cast<const Sprite*>(again.getErased(kAgain, *kRegistry->find(kLookId)))->texture == 9);
 }
+
+RAWFRAME_TEST(SnapshotsSentInAFrameAreReadInTheOrderSent) {
+    // Under water first sent before paused; then, after revision 4, paused
+    // sent and under water after it.
+    PresentedVolumes volumes;
+    volumes.snapshots = {PresentedSnapshot{.name = "under_water", .active = true, .revision = 6},
+                         PresentedSnapshot{.name = "paused", .active = true, .revision = 5},
+                         PresentedSnapshot{.name = "storm", .active = true, .revision = 2}};
+    volumes.revision = 6;
+    const auto kSent = snapshotsSentAfter(volumes, 4);
+    RAWFRAME_EXPECT(kSent.size() == 2);
+    if (kSent.size() == 2) {
+        RAWFRAME_EXPECT(kSent[0]->name == "paused" && kSent[1]->name == "under_water");
+    }
+    RAWFRAME_EXPECT(snapshotsSentAfter(volumes, 6).empty());
+}
