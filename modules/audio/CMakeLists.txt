@@ -3,7 +3,7 @@
 # Client only: the dedicated server links none of it. Maul Audio and
 # libopus are linked privately, so no header above this module can include
 # them. On the web the page plays a client's sound: its output
-# refuses to open.
+# refuses to open, and Maul Audio is linked without its device part.
 if(CMAKE_SYSTEM_NAME STREQUAL "WASI")
     set(rawframe_audio_output src/output_none.cpp)
 else()
@@ -13,11 +13,7 @@ rawframe_module(NAME audio
     SOURCES src/decode.cpp src/effects.cpp src/layout.cpp src/mixer.cpp src/opus.cpp ${rawframe_audio_output} src/snapshots.cpp src/sound.cpp src/sounds.cpp src/stream.cpp
     DEPS world document result base
 )
-target_link_libraries(rawframe_audio PRIVATE rawframe_opus_vendor)
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "WASI")
-    target_link_libraries(rawframe_audio PRIVATE maul-audio)
-    target_compile_definitions(rawframe_audio PRIVATE RAWFRAME_MAUL_AUDIO=1)
-endif()
+target_link_libraries(rawframe_audio PRIVATE rawframe_opus_vendor maul-audio)
 
 # The device's tests need a device, which the web has none of yet.
 set(rawframe_audio_output_tests "")
