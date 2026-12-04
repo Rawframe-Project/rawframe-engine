@@ -420,15 +420,19 @@ def tools():
     import shader_tools
 
     found = shader_tools.identities(shader_tools.CROSSING)
-    lines = [(name, found[name], shader_tools.PINNED[name]) for name in shader_tools.CROSSING]
-    pinned = shader_tools.PINNED["SPIRV-Tools"]
+    for name in shader_tools.CROSSING:
+        print(f"{name}: installed {found[name]}, pinned {shader_tools.PINNED[name]}")
+    # Maul RHI decides whether its own tools match their pins, as its
+    # cooks will.
+    pinned = not shader_tools.unpinned(found, shader_tools.CROSSING)
+    lines = []
     for tool in SPIRV_TOOLS:
         identity = " ".join(shader_tools.output(tool, "--version").split()[:2])
-        lines.append((tool, identity or "not found", pinned))
+        lines.append((tool, identity or "not found", shader_tools.PINNED["SPIRV-Tools"]))
     lines.append(("slangc", slangVersion() or "not found", SLANG_VERSION))
     for name, identity, pin in lines:
         print(f"{name}: installed {identity}, pinned {pin}")
-    return 0 if all(identity == pin for _, identity, pin in lines) else 1
+    return 0 if pinned and all(identity == pin for _, identity, pin in lines) else 1
 
 
 def fetchSlang(folder):
