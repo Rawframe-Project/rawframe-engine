@@ -2,6 +2,100 @@
 
 All notable changes to this project are recorded here, grouped as Added, Changed, Fixed, Removed and Security. The project uses [Semantic Versioning](https://semver.org/). Before 1.0.0, any release may change the API, the file formats and the wire protocol.
 
+## [0.10.0](https://github.com/Rawframe-Project/rawframe-engine/compare/v0.9.0...v0.10.0) (2026-12-04)
+
+
+### ⚠ BREAKING CHANGES
+
+* **ui:** rawframe.ui.Node's spare is now editInput, so Kest code naming spare no longer compiles and checkpoints of games with UI nodes taken before this are refused.
+* **deps:** shader containers are format 3; navmesh tile fingerprints and paths change, so a client and a server must be on the same build; and a Windows-packaged Studio refuses to cook a game's own material until Maul RHI's tool pins move.
+* **physics:** a body row is one field wider, so the schema fingerprint of a game with bodies changes: a checkpoint of such a game taken before this is refused on restore, a scene authored against the old body layout is refused until migrated with `rawframe-author migrate`, and a client and a server must be on the same build.
+
+### Added
+
+* **audio:** a distance curve a sound draws point by point ([#595](https://github.com/Rawframe-Project/rawframe-engine/issues/595)) ([562dd01](https://github.com/Rawframe-Project/rawframe-engine/commit/562dd01b39fe942d326c3dda1d60ad1d707d8246))
+* **audio:** an emission cone and Doppler for spatial sounds ([#605](https://github.com/Rawframe-Project/rawframe-engine/issues/605)) ([ff707de](https://github.com/Rawframe-Project/rawframe-engine/commit/ff707de1dbaaa7e73d8117bad89b36aa48be37ea))
+* **audio:** follow the default output device and play on a chosen one ([#535](https://github.com/Rawframe-Project/rawframe-engine/issues/535)) ([a6fcbd2](https://github.com/Rawframe-Project/rawframe-engine/commit/a6fcbd2f505fb4811a7fafe4a2af54f26b8c6d17))
+* **authoring:** answer a preview in the same process without a socket ([#577](https://github.com/Rawframe-Project/rawframe-engine/issues/577)) ([c5b269c](https://github.com/Rawframe-Project/rawframe-engine/commit/c5b269cfabd07f8f355715c48403ee6159e7b0d6))
+* **cook:** cook textures to ASTC 4x4 or ETC2 for a phone's target ([#597](https://github.com/Rawframe-Project/rawframe-engine/issues/597)) ([9d8a5a5](https://github.com/Rawframe-Project/rawframe-engine/commit/9d8a5a58fbf9a3062790e4da9e6727ae408c4a4d))
+* **input:** ask a phone's on-screen keyboard for the field that edits ([#619](https://github.com/Rawframe-Project/rawframe-engine/issues/619)) ([0ae19fc](https://github.com/Rawframe-Project/rawframe-engine/commit/0ae19fc8e310b6efb14291a0d6aa656de13d6814))
+* **input:** cursor modes, shapes and images from present systems ([#552](https://github.com/Rawframe-Project/rawframe-engine/issues/552)) ([35cf051](https://github.com/Rawframe-Project/rawframe-engine/commit/35cf05159835cc393e1ada1a07be742f99d220ea))
+* **kest:** lifespans and timers the engine counts ([#323](https://github.com/Rawframe-Project/rawframe-engine/issues/323)) ([d749843](https://github.com/Rawframe-Project/rawframe-engine/commit/d7498439ba0a796418780cf65c5d37530290ee5f))
+* **kest:** log records from a game's systems ([#402](https://github.com/Rawframe-Project/rawframe-engine/issues/402)) ([f6ebffc](https://github.com/Rawframe-Project/rawframe-engine/commit/f6ebffcf678cbe3855c82a8cf980b2bbb7dd4ef6))
+* **kest:** weighted choice, shuffle and shape sampling in random ([#322](https://github.com/Rawframe-Project/rawframe-engine/issues/322)) ([63c9a3e](https://github.com/Rawframe-Project/rawframe-engine/commit/63c9a3ed80a609ef4e027b5dbc93349f7be51d57))
+* **navigation:** grid and waypoint paths for tile and graph games ([#610](https://github.com/Rawframe-Project/rawframe-engine/issues/610)) ([2f8a7e7](https://github.com/Rawframe-Project/rawframe-engine/commit/2f8a7e7ab8286082ee9ecf48e62978044c9ad454))
+* **physics:** a contact dominance on 2D and 3D bodies ([c3339bc](https://github.com/Rawframe-Project/rawframe-engine/commit/c3339bcd3b7c7d2bacdb007aa41ce1636c325fde))
+* **physics:** a spring on the 2D slider ([#567](https://github.com/Rawframe-Project/rawframe-engine/issues/567)) ([511071e](https://github.com/Rawframe-Project/rawframe-engine/commit/511071e2fb509f5890f54eb29586fb0f9c90b57d))
+* **physics:** characters climb steps, ride platforms, push and crouch ([#399](https://github.com/Rawframe-Project/rawframe-engine/issues/399)) ([bed8a86](https://github.com/Rawframe-Project/rawframe-engine/commit/bed8a86eb59e1a2e1236b3ceedd8714565e95de3))
+* **physics:** constant forces and align drives ([#407](https://github.com/Rawframe-Project/rawframe-engine/issues/407)) ([e8029da](https://github.com/Rawframe-Project/rawframe-engine/commit/e8029da895a15781b49d6c7288712a14ab162106))
+* **physics:** distance, wheel, pulley and gear joints, with springs ([#410](https://github.com/Rawframe-Project/rawframe-engine/issues/410)) ([8b8aa47](https://github.com/Rawframe-Project/rawframe-engine/commit/8b8aa4788b88130746e299fbb6e8d6da385d2f0f))
+* **physics:** springs on the generic 3D joint ([#585](https://github.com/Rawframe-Project/rawframe-engine/issues/585)) ([2037359](https://github.com/Rawframe-Project/rawframe-engine/commit/2037359a39660a6e256beac93298417a57d0798f))
+* **render:** ask for last run's effect pipelines while a game loads ([#549](https://github.com/Rawframe-Project/rawframe-engine/issues/549)) ([dee1774](https://github.com/Rawframe-Project/rawframe-engine/commit/dee177454dbd44b298a86ceed2563d7f3b233865))
+* **render:** draw an editor's preview placed in a part of the frame ([#570](https://github.com/Rawframe-Project/rawframe-engine/issues/570)) ([a4781f8](https://github.com/Rawframe-Project/rawframe-engine/commit/a4781f853f76703039bbc23742f6a672ef68e50e))
+* **render:** draw debug layers over a running game ([#532](https://github.com/Rawframe-Project/rawframe-engine/issues/532)) ([d87525f](https://github.com/Rawframe-Project/rawframe-engine/commit/d87525ffcc338df7987d6f7f8f0632122db83cb9))
+* **render:** draw shapes from present systems to debug a game ([#409](https://github.com/Rawframe-Project/rawframe-engine/issues/409)) ([fe808b2](https://github.com/Rawframe-Project/rawframe-engine/commit/fe808b2eaaf601bcf9375b963ab97af093acf314))
+* **render:** keep the driver's pipeline cache between runs ([#544](https://github.com/Rawframe-Project/rawframe-engine/issues/544)) ([b9ab44f](https://github.com/Rawframe-Project/rawframe-engine/commit/b9ab44f165195ca5ebd2a0be45df8945624bde2e))
+* **render:** share a frame's picture with another device in turns ([#607](https://github.com/Rawframe-Project/rawframe-engine/issues/607)) ([f4b5d66](https://github.com/Rawframe-Project/rawframe-engine/commit/f4b5d66b7109ef0ef95204ba445355d057a2896d))
+* **render:** share an offscreen client's picture through a ring ([#614](https://github.com/Rawframe-Project/rawframe-engine/issues/614)) ([78a153f](https://github.com/Rawframe-Project/rawframe-engine/commit/78a153f9802c966b8eacd8f522e4e2217e72f3be))
+* **render:** take ASTC and ETC2 textures where the device samples them ([#591](https://github.com/Rawframe-Project/rawframe-engine/issues/591)) ([b9b2a99](https://github.com/Rawframe-Project/rawframe-engine/commit/b9b2a99b48569a72fcf0cc9e48441007b48f3336))
+* **replication:** draw the player's pose between its last two ticks ([#571](https://github.com/Rawframe-Project/rawframe-engine/issues/571)) ([cc5291e](https://github.com/Rawframe-Project/rawframe-engine/commit/cc5291eadcbf77b1e91ee66981d6251048b0c319))
+* **replication:** lend an editor's World as a client's where it is kept ([#568](https://github.com/Rawframe-Project/rawframe-engine/issues/568)) ([0565ce5](https://github.com/Rawframe-Project/rawframe-engine/commit/0565ce5e53ad27ea0d9034e11c48db7b0463114a))
+* **replication:** let what nothing wrote sleep between publishes ([#554](https://github.com/Rawframe-Project/rawframe-engine/issues/554)) ([4a9dd69](https://github.com/Rawframe-Project/rawframe-engine/commit/4a9dd696bdb0ac192ac99aa6c5cd3e89bfb07c18))
+* **replication:** send game messages to all, to watchers or to holders ([#543](https://github.com/Rawframe-Project/rawframe-engine/issues/543)) ([7ebc46f](https://github.com/Rawframe-Project/rawframe-engine/commit/7ebc46fb9da9d3ea43b6a48e1743747160beeb28))
+* **replication:** send messages and commands unreliably, or ordered ([#551](https://github.com/Rawframe-Project/rawframe-engine/issues/551)) ([43a1dcc](https://github.com/Rawframe-Project/rawframe-engine/commit/43a1dcc898b30e5bce7912dabe6e5ea91eccf88c))
+* **studio:** draw the edited scene in Studio's own frame ([#574](https://github.com/Rawframe-Project/rawframe-engine/issues/574)) ([1b69fad](https://github.com/Rawframe-Project/rawframe-engine/commit/1b69fad2261b47dfa65ab6df5b03dce6af510548))
+* **studio:** edit a scene in Studio with no programs to play it ([#582](https://github.com/Rawframe-Project/rawframe-engine/issues/582)) ([72aada4](https://github.com/Rawframe-Project/rawframe-engine/commit/72aada48a2cd520f19c02a7af118b43018f6e90a))
+* **studio:** measure the edit viewport's pace on lavapipe ([#584](https://github.com/Rawframe-Project/rawframe-engine/issues/584)) ([5d07db0](https://github.com/Rawframe-Project/rawframe-engine/commit/5d07db0c959472904792962be0a2eda47c6c0c19))
+* **tooling:** take a handle a child process holds ([#609](https://github.com/Rawframe-Project/rawframe-engine/issues/609)) ([73ca23b](https://github.com/Rawframe-Project/rawframe-engine/commit/73ca23b3e6a408ef06aeac3847c61ea2cbd2bc13))
+* **ui:** a field takes what its editInput says, clear of the keyboard ([#603](https://github.com/Rawframe-Project/rawframe-engine/issues/603)) ([e3135a5](https://github.com/Rawframe-Project/rawframe-engine/commit/e3135a5123241850ea303b4526681eb654de17f1))
+* **ui:** fade a node and its subtree by its transparency ([#412](https://github.com/Rawframe-Project/rawframe-engine/issues/412)) ([d698791](https://github.com/Rawframe-Project/rawframe-engine/commit/d698791d6f473eb1c534ecc35dbea363eeefad66))
+* **ui:** let a root reach past the safe area; present systems read it ([#401](https://github.com/Rawframe-Project/rawframe-engine/issues/401)) ([9f65151](https://github.com/Rawframe-Project/rawframe-engine/commit/9f651515d9f3a2d20b4b3bbe186770a5122865b9))
+* **ui:** node size bounds, aspect ratio, and wrapped lines ([#398](https://github.com/Rawframe-Project/rawframe-engine/issues/398)) ([b866460](https://github.com/Rawframe-Project/rawframe-engine/commit/b866460e380e83f722ac08fd090a000eb13ff013))
+* **world:** systems learn which components came and went ([#413](https://github.com/Rawframe-Project/rawframe-engine/issues/413)) ([deab566](https://github.com/Rawframe-Project/rawframe-engine/commit/deab56619275fd5ed6ef1f27d04f139c160b3947))
+* **world:** typed message queues between a server's systems ([#400](https://github.com/Rawframe-Project/rawframe-engine/issues/400)) ([65dfe8a](https://github.com/Rawframe-Project/rawframe-engine/commit/65dfe8a64a93ebf3e8bbe00ae8c81d778e402509))
+
+
+### Fixed
+
+* **audio:** a teleport is not a Doppler shift ([#616](https://github.com/Rawframe-Project/rawframe-engine/issues/616)) ([fc0392b](https://github.com/Rawframe-Project/rawframe-engine/commit/fc0392b65aecc9f941fa93d8eaa8d5ec864911fb))
+* **audio:** keep the sound when the default refuses beside it ([#589](https://github.com/Rawframe-Project/rawframe-engine/issues/589)) ([cd7dd8f](https://github.com/Rawframe-Project/rawframe-engine/commit/cd7dd8f364ca03b1ca2ced388e218d743ecf40f9))
+* **audio:** name the curve test's loop apart from its point builder ([#613](https://github.com/Rawframe-Project/rawframe-engine/issues/613)) ([d03b661](https://github.com/Rawframe-Project/rawframe-engine/commit/d03b6616746d672eca21eb971a9515e053bdb790))
+* **audio:** pass over a chosen output device that refuses ([#546](https://github.com/Rawframe-Project/rawframe-engine/issues/546)) ([7b1dc4c](https://github.com/Rawframe-Project/rawframe-engine/commit/7b1dc4c95d7796aacc299e5ae0a7fa3211021329))
+* **audio:** try a refusing output device beside the stream that plays ([#580](https://github.com/Rawframe-Project/rawframe-engine/issues/580)) ([8ff07ef](https://github.com/Rawframe-Project/rawframe-engine/commit/8ff07ef5c33e9b2b563af5e4fa84af7f8f1aee77))
+* **authoring:** wait on a precise timer between looks on Windows ([#576](https://github.com/Rawframe-Project/rawframe-engine/issues/576)) ([157fb35](https://github.com/Rawframe-Project/rawframe-engine/commit/157fb35a933a827c525862ee36b74579e3727ef6))
+* **base:** compute simulation math with the engine's own functions ([#583](https://github.com/Rawframe-Project/rawframe-engine/issues/583)) ([3d9f039](https://github.com/Rawframe-Project/rawframe-engine/commit/3d9f039799afefbcd76920a97efb448cc81867f8))
+* **build:** check the Windows Perl before building OpenSSL ([#547](https://github.com/Rawframe-Project/rawframe-engine/issues/547)) ([7c2183a](https://github.com/Rawframe-Project/rawframe-engine/commit/7c2183adaef7698c3e806bdc4e3145b4fe00585f))
+* **build:** embed the Kest library again when a module is removed ([#404](https://github.com/Rawframe-Project/rawframe-engine/issues/404)) ([8e0e318](https://github.com/Rawframe-Project/rawframe-engine/commit/8e0e3182d1fcae330ae4dfdc1edacb716ce58e67))
+* **check:** allow the v0.9.0 release squash's footer ([#243](https://github.com/Rawframe-Project/rawframe-engine/issues/243)) ([75e2327](https://github.com/Rawframe-Project/rawframe-engine/commit/75e23279eef638016a907e9c567edef2f8b34087))
+* **check:** build the web closure in the pr tier ([#560](https://github.com/Rawframe-Project/rawframe-engine/issues/560)) ([fc25c90](https://github.com/Rawframe-Project/rawframe-engine/commit/fc25c906c9eadefbed9d8d9ed3d194759d2ca8bf))
+* **check:** find the SDK's shader tools where macOS installs them ([#611](https://github.com/Rawframe-Project/rawframe-engine/issues/611)) ([376370d](https://github.com/Rawframe-Project/rawframe-engine/commit/376370d02af5867113f40bae3a7a05b76f48b9bc))
+* **check:** require shader tools only where they are their pins ([#622](https://github.com/Rawframe-Project/rawframe-engine/issues/622)) ([c5fa339](https://github.com/Rawframe-Project/rawframe-engine/commit/c5fa339a1e6546e25ddf770e195d86f184c91599))
+* **host:** wait between iterations on a precise timer on Windows ([#565](https://github.com/Rawframe-Project/rawframe-engine/issues/565)) ([129334b](https://github.com/Rawframe-Project/rawframe-engine/commit/129334bc0069f345212f7bffdb242734d4279588))
+* **input:** say a cursor image needs an exact texture ([#569](https://github.com/Rawframe-Project/rawframe-engine/issues/569)) ([33a8e8f](https://github.com/Rawframe-Project/rawframe-engine/commit/33a8e8f3edf0b60c291ced28f98b79dcb321efe3))
+* **kest:** count a player's timers while predicting ([#405](https://github.com/Rawframe-Project/rawframe-engine/issues/405)) ([c9b9456](https://github.com/Rawframe-Project/rawframe-engine/commit/c9b945603547bd82079dc7efc64f91c9fbe0feb0))
+* **navigation:** say so when a waypoint graph is refused whole ([#618](https://github.com/Rawframe-Project/rawframe-engine/issues/618)) ([60cd013](https://github.com/Rawframe-Project/rawframe-engine/commit/60cd01311b3989d64862b5a360e1d4faeb56209f))
+* **render:** expect a driver's own pipeline cache only from Vulkan ([#588](https://github.com/Rawframe-Project/rawframe-engine/issues/588)) ([edb5047](https://github.com/Rawframe-Project/rawframe-engine/commit/edb50472d9ae9248638451c168e005f715cc774a))
+* **render:** keep the pipeline cache's records to builds with files ([#557](https://github.com/Rawframe-Project/rawframe-engine/issues/557)) ([774433e](https://github.com/Rawframe-Project/rawframe-engine/commit/774433e8df3ca7e56a76382b3c0037bd9a1cceff))
+* **render:** let a test ask for the software rasterizer by render.device ([#599](https://github.com/Rawframe-Project/rawframe-engine/issues/599)) ([35098cc](https://github.com/Rawframe-Project/rawframe-engine/commit/35098cc2367cbce9ce539072229f71850695c6fb))
+* **render:** show Studio's viewport at its own pixels, evenly paced ([#559](https://github.com/Rawframe-Project/rawframe-engine/issues/559)) ([c30bc90](https://github.com/Rawframe-Project/rawframe-engine/commit/c30bc902b97f2b58817bd9453022e5e9e2ae77b4))
+* **studio:** give the viewport client Studio's own transfer room ([#562](https://github.com/Rawframe-Project/rawframe-engine/issues/562)) ([d97638b](https://github.com/Rawframe-Project/rawframe-engine/commit/d97638ba10ec2a53cd5f7aaae4072f2fb2ae96ca))
+* **studio:** write turns and sizes with the engine's own functions ([#590](https://github.com/Rawframe-Project/rawframe-engine/issues/590)) ([e82c9ca](https://github.com/Rawframe-Project/rawframe-engine/commit/e82c9ca20801ccf611b6f5ae98409ed97a1d8451))
+* **tooling:** play a game's own description and draw for local players ([#406](https://github.com/Rawframe-Project/rawframe-engine/issues/406)) ([c8fa2bd](https://github.com/Rawframe-Project/rawframe-engine/commit/c8fa2bdd8554a78c315475918cbdca84d444bfae))
+* **tooling:** refuse a push while tracked files differ from HEAD ([#241](https://github.com/Rawframe-Project/rawframe-engine/issues/241)) ([618e200](https://github.com/Rawframe-Project/rawframe-engine/commit/618e200653421ea2f81e18728fdf728b66d2bc69))
+* **world:** choose nothing when weights total past 64 bits ([#397](https://github.com/Rawframe-Project/rawframe-engine/issues/397)) ([69faabb](https://github.com/Rawframe-Project/rawframe-engine/commit/69faabb09632788a1a13bed45efd64f635ac7546))
+
+
+### Changed
+
+* **check:** share the pr tier's jobs by each tree's measured work ([#598](https://github.com/Rawframe-Project/rawframe-engine/issues/598)) ([9f6cca5](https://github.com/Rawframe-Project/rawframe-engine/commit/9f6cca588a1377276407e9e07aa8e238222fa322))
+* **physics:** read attachment parents through a const World ([#581](https://github.com/Rawframe-Project/rawframe-engine/issues/581)) ([6ce4b97](https://github.com/Rawframe-Project/rawframe-engine/commit/6ce4b97a2cf6ca15e86611f73568ce9a6d11b45a))
+* **render:** count a read-back picture's colors in one pass ([#564](https://github.com/Rawframe-Project/rawframe-engine/issues/564)) ([50a7f17](https://github.com/Rawframe-Project/rawframe-engine/commit/50a7f176611fbef02206578c5970c59538dac774))
+
+
+### Build
+
+* **deps:** move Maul UI to 1.3.9 with Window, Unicode, RHI and Tween ([#592](https://github.com/Rawframe-Project/rawframe-engine/issues/592)) ([0f288ad](https://github.com/Rawframe-Project/rawframe-engine/commit/0f288ad34a92bebe78c12168885f446a5e45158d))
+
 ## [0.9.0](https://github.com/Rawframe-Project/rawframe-engine/compare/v0.8.1...v0.9.0) (2026-11-27)
 
 This release fixes identities the tools could mint twice on some processors. No wire, save, checkpoint or cooked format changes.
