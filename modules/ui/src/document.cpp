@@ -63,6 +63,7 @@ constexpr std::array<std::string_view, 2> kWraps = {"wrap", "no_wrap"};
 constexpr std::array<std::string_view, 3> kHits = {"children", "self", "none"};
 constexpr std::array<std::string_view, 4> kLayers = {"none", "activation", "modal", "overlay"};
 constexpr std::array<std::string_view, 4> kEdits = {"none", "line", "message", "lines"};
+constexpr std::array<std::string_view, 7> kInputs = {"text", "digits", "number", "letters", "email", "password", "url"};
 constexpr std::array<std::string_view, 4> kScrolls = {"none", "horizontal", "vertical", "both"};
 constexpr std::array<std::string_view, 3> kRanges = {"none", "horizontal", "vertical"};
 constexpr std::array<std::string_view, 4> kChecks = {"none", "checkbox", "switch", "radio"};
@@ -71,14 +72,13 @@ constexpr std::array<std::string_view, 3> kFlexWraps = {"one_line", "lines", "li
 constexpr std::array<std::string_view, 7> kLines = {
     "start", "end", "center", "space_between", "space_around", "space_evenly", "stretch"};
 
-// The node's values lie whole: `spare` fills what would be a gap before
+// The node's values lie whole: `editInput` fills what would be a gap before
 // `text`, so no byte of a node component is padding.
-static_assert(offsetof(NodeFields, text) == offsetof(NodeFields, spare) + sizeof(std::uint32_t) &&
+static_assert(offsetof(NodeFields, text) == offsetof(NodeFields, editInput) + sizeof(std::uint32_t) &&
               sizeof(NodeFields) == offsetof(NodeFields, lineGap) + sizeof(float));
 
-// rawframe.ui.Node's fields in its order; not `spare`, which a document
-// never writes.
-constexpr std::array<FieldForm, 76> kFieldForms = {{
+// rawframe.ui.Node's fields in its order.
+constexpr std::array<FieldForm, 77> kFieldForms = {{
     {"widthScale", offsetof(NodeFields, widthScale), Form::Real, {}},
     {"widthOffset", offsetof(NodeFields, widthOffset), Form::Real, {}},
     {"heightScale", offsetof(NodeFields, heightScale), Form::Real, {}},
@@ -117,6 +117,7 @@ constexpr std::array<FieldForm, 76> kFieldForms = {{
     {"gradientFrom", offsetof(NodeFields, gradientFrom), Form::Color, {}},
     {"gradientTo", offsetof(NodeFields, gradientTo), Form::Color, {}},
     {"transparency", offsetof(NodeFields, transparency), Form::Fraction, {}},
+    {"editInput", offsetof(NodeFields, editInput), Form::Case, kInputs},
     {"text", offsetof(NodeFields, text), Form::Identity, {}},
     {"textValue", offsetof(NodeFields, textValue), Form::Whole64, {}},
     {"textSecond", offsetof(NodeFields, textSecond), Form::Whole64, {}},

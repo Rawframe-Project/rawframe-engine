@@ -643,6 +643,8 @@ enum class Role : std::uint8_t {
     /// A field of one line, and of many.
     TextInput,
     MultilineTextInput,
+    /// A field of one line whose words are not read aloud.
+    PasswordInput,
     ScrollView,
     /// A layer that holds the input while it is up, as a modal one does.
     Dialog,

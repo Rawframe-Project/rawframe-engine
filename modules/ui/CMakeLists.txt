@@ -5,7 +5,8 @@
 # ui.document says. Client and tools only: the dedicated server
 # links none of it.
 rawframe_module(NAME ui SOURCES src/access.cpp src/text_edit.cpp src/tree.cpp src/tree_edit.cpp src/tree_style.cpp src/tree_range.cpp src/styles.cpp src/document.cpp src/node_look.cpp DEPS texture composition document result base)
-target_link_libraries(rawframe_ui PRIVATE maul-ui)
+# Maul Unicode's character properties, for a field that takes letters.
+target_link_libraries(rawframe_ui PRIVATE maul-ui maul-unicode)
 # AT-SPI's adapter where Maul UI builds it, Linux's.
 target_compile_definitions(rawframe_ui PRIVATE RAWFRAME_UI_ATSPI=$<BOOL:${MAUL_UI_ATSPI}>
                                                RAWFRAME_UI_ANDROID=$<BOOL:${MAUL_UI_ANDROID_ACCESSIBILITY}>

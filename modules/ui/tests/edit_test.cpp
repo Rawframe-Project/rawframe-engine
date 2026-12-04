@@ -116,6 +116,32 @@ RAWFRAME_TEST(WhatIsTypedIsKeptToTheFieldAndItsRoom) {
     RAWFRAME_EXPECT(multiline.type("a\nb\tc\x7F").has_value() && lines.text() == "a\nb\tc");
 }
 
+RAWFRAME_TEST(WhatIsTypedIsKeptToWhatTheFieldTakes) {
+    // Digits alone, whatever else is typed among them.
+    Field digits{""};
+    TextEdit pin{*digits.tree, digits.node, {.filter = CharacterFilter::Digits}};
+    RAWFRAME_EXPECT(pin.type("1a2-3.4 \xD9\xA5").has_value() && digits.text() == "1234");
+    // Letters, in any script, and the marks that join them, but no digits,
+    // punctuation or spaces: e-acute, Greek alpha, a combining acute.
+    Field letters{""};
+    TextEdit name{*letters.tree, letters.node, {.filter = CharacterFilter::Letters}};
+    RAWFRAME_EXPECT(name.type("A\xC3\xA9 b1-\xCE\xB1"
+                              "e\xCC\x81!")
+                        .has_value() &&
+                    letters.text() == "A\xC3\xA9"
+                                      "b\xCE\xB1"
+                                      "e\xCC\x81");
+    // A number: a minus first and alone, one decimal point.
+    Field number{""};
+    TextEdit amount{*number.tree, number.node, {.filter = CharacterFilter::Number}};
+    RAWFRAME_EXPECT(amount.type("--1.5.2-").has_value() && number.text() == "-1.52");
+    // A minus typed later, not first, and a second point, are left out.
+    RAWFRAME_EXPECT(amount.type("-.3").has_value() && number.text() == "-1.523");
+    // With the text selected whole, a minus first is taken again.
+    RAWFRAME_EXPECT(amount.press(EditKey::SelectAll, {}).has_value() && amount.type("-7.5").has_value() &&
+                    number.text() == "-7.5");
+}
+
 RAWFRAME_TEST(APointFindsAPlaceInTheContentBox) {
     Field field{"ABCDE", 200, 5};
     TextEdit edit{*field.tree, field.node, {}};

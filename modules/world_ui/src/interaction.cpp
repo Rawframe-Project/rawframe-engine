@@ -138,10 +138,46 @@ void WorldUi::State::placeCaret() {
     if (!focus.has_value() || focus->edit == nullptr) {
         return;
     }
-    const auto kPlace = tree->placeOf(window, focus->edit->node());
+    keepClear();
+    // Where the field is in the window, every node around it scrolled as
+    // it is, so a candidate window lands by the caret in a scrolled panel.
+    const ui::Rect kPlace = tree->placedRectOf(focus->edit->node());
     const auto kCaret = focus->edit->caretRect();
-    if (kPlace.has_value() && kCaret.has_value()) {
-        caret = view::UiTyping::Caret{kPlace->x + kCaret->x, kPlace->y + kCaret->y, kCaret->width, kCaret->height};
+    if (kCaret.has_value()) {
+        caret = view::UiTyping::Caret{kPlace.x + kCaret->x, kPlace.y + kCaret->y, kCaret->width, kCaret->height};
+    }
+}
+
+void WorldUi::State::keepClear() {
+    if (!covered.has_value() || !focus.has_value() || focus->edit == nullptr) {
+        return;
+    }
+    // Clear of the keyboard by a margin, where the field, scrolled as it
+    // is, lies below its top.
+    const ui::Rect kPlace = tree->placedRectOf(focus->edit->node());
+    constexpr float kMargin = 8;
+    const float kBelow = kPlace.y + kPlace.height + kMargin - (*covered)[1];
+    if (kBelow <= 0) {
+        return;
+    }
+    // The nearest node around it that scrolls vertically takes it up; a
+    // node's parent is told by its node's key.
+    const ViewState& kView = views[focus->entry->player];
+    std::uint64_t parent = focus->entry->parent;
+    for (std::size_t depth = 0; parent != 0 && depth < kView.entries.size(); ++depth) {
+        const auto kFound = std::ranges::find_if(kView.entries, [parent](const auto& each) {
+            return each.second.node.has_value() && keyOf(*each.second.node) == parent;
+        });
+        if (kFound == kView.entries.end()) {
+            return;
+        }
+        const Entry& kAround = kFound->second;
+        if (kAround.value.scroll == 2 || kAround.value.scroll == 3) {
+            const std::array<float, 2> kAt = tree->scrollOf(*kAround.node);
+            static_cast<void>(tree->scrollTo(*kAround.node, kAt[0], kAt[1] + kBelow));
+            return;
+        }
+        parent = kAround.parent;
     }
 }
 
@@ -541,6 +577,30 @@ bool WorldUi::navigating() const noexcept {
 
 std::optional<view::UiTyping::Caret> WorldUi::caret() const noexcept {
     return state_->caret;
+}
+
+view::KeyboardKind WorldUi::keyboard() const noexcept {
+    const State& state = *state_;
+    if (!state.focus.has_value() || state.focus->edit == nullptr) {
+        return view::KeyboardKind::Text;
+    }
+    switch (state.focus->entry->value.editInput) {
+    case 1:
+    case 2:
+        return view::KeyboardKind::Number;
+    case 4:
+        return view::KeyboardKind::Email;
+    case 5:
+        return view::KeyboardKind::Password;
+    case 6:
+        return view::KeyboardKind::Url;
+    default:
+        return view::KeyboardKind::Text;
+    }
+}
+
+void WorldUi::keepClearOf(std::optional<view::UiTyping::Caret> covered) noexcept {
+    state_->covered = covered;
 }
 
 std::vector<view::Submitted> WorldUi::takeSubmitted() {

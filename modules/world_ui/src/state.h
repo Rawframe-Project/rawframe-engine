@@ -125,6 +125,8 @@ struct WorldUi::State {
     /// The fonts read, by their game identities.
     std::unordered_map<std::uint64_t, ui::Font> fonts;
     ui::Node window;
+    /// What of the window the on-screen keyboard covers.
+    std::optional<view::UiTyping::Caret> covered;
     std::vector<ViewState> views;
     /// Each parent's children as last attached, by the parent's node.
     std::unordered_map<std::uint64_t, std::vector<ui::Node>> attached;
@@ -198,6 +200,9 @@ struct WorldUi::State {
     /// Where the caret of the field holding the keyboard is, in the window,
     /// as the tree was last laid out; none while none does.
     void placeCaret();
+    /// The field holding the keyboard scrolled clear of what the on-screen
+    /// keyboard covers, by the nearest node around it that scrolls vertically.
+    void keepClear();
 
     /// Focus given to `entry`, from any node holding it, and with
     /// `keyboard` a field's keyboard too: its placeholder goes before its

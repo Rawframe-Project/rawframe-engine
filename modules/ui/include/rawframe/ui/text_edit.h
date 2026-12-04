@@ -17,6 +17,17 @@
 
 namespace rawframe::ui {
 
+/// What a field takes, a code point at a time; the rest of what is typed
+/// is left out. Digits are 0 to 9; letters are Unicode's letters and the
+/// marks that join them; a number is digits with one minus sign first and
+/// one decimal point.
+enum class CharacterFilter : std::uint8_t {
+    Any,
+    Digits,
+    Letters,
+    Number
+};
+
 struct EditSettings {
     /// Whether line breaks may be typed; a single line drops them, with
     /// every other control character.
@@ -24,6 +35,8 @@ struct EditSettings {
     /// The most bytes the text holds; what is typed past it is left out,
     /// whole code points at a time.
     std::uint32_t maximumBytes = 1024;
+    /// What it takes of what is typed.
+    CharacterFilter filter = CharacterFilter::Any;
     /// The caret's and the selection's colors, 0xRRGGBBAA in sRGB.
     std::uint32_t caretColor = 0x000000FF;
     std::uint32_t selectionColor = 0x3390FF66;
