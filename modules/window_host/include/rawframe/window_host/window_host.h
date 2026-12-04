@@ -168,6 +168,9 @@ private:
     /// The caret the platform was last asked for text input at, none while
     /// it was not asked.
     std::optional<view::UiTyping::Caret> textInput_;
+    /// The on-screen keyboard last asked for, by the kind the field took;
+    /// none while it was let go.
+    std::optional<view::KeyboardKind> keyboard_;
     /// The cursor the game asks for, and what of it the window was last
     /// asked: its revision, whether the UI's focus freed it, the mode,
     /// whether the mode's request was refused, and that request.

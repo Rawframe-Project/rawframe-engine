@@ -100,7 +100,9 @@ enum class RequestKind : std::uint8_t {
     /// Where a window's caret is, for the input method's candidates.
     TextInputCaret,
     CursorShape,
-    CursorImage
+    CursorImage,
+    /// An on-screen keyboard shown or hidden.
+    VirtualKeyboard
 };
 
 /// How a request ended.
