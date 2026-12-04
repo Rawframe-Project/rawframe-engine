@@ -163,10 +163,10 @@ result::Status Navmesh::bake(std::span<const Mesh> meshes, const Area& area) {
         if (kMesh.indices.size() % 3 != 0) {
             return refuse(NavigationError::Invalid, "a mesh's indices are not whole triangles");
         }
-        if (!kMesh.areas.empty() &&
-            (kMesh.areas.size() * 3 != kMesh.indices.size() || std::ranges::any_of(kMesh.areas, [](std::uint8_t area) {
-                 return area == mnav_areaNone || area >= kAreaTypes;
-             }))) {
+        if (!kMesh.areas.empty() && (kMesh.areas.size() * 3 != kMesh.indices.size() ||
+                                     std::ranges::any_of(kMesh.areas, [](std::uint8_t triangle) {
+                                         return triangle == mnav_areaNone || triangle >= kAreaTypes;
+                                     }))) {
             return refuse(NavigationError::Invalid, "a mesh has an area, 1 to 63, for each of its triangles or none");
         }
         std::vector<mnavVec3>& relative = vertices.emplace_back();
