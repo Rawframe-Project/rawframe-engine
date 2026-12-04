@@ -306,6 +306,11 @@ static float HypotheticalCross(const muiFlexFrame* frame, uint32_t first, uint32
     float line = 0.0f;
     float ascent = -INFINITY;
     float descent = -INFINITY;
+    // A single line of an exact cross size is that size (step 8), which a
+    // stretched item takes (step 11, in Stretch) unread; one with a ratio
+    // is measured: a resize by stretching holds its percentages.
+    bool exactLine =
+        frame->crossIn.mode == mui_measureExact && !frame->multiLine && !frame->ratioHeight;
     for (uint32_t c = first, i = 0; i < count;
          c = muiNextFlowChild(frame->solver->tree, frame->solver->nodes, c), i++)
     {
@@ -319,6 +324,11 @@ static float HypotheticalCross(const muiFlexFrame* frame, uint32_t first, uint32
             const muiEdges padding = muiFlexChildPadding(frame, style);
             item->cross = fmaxf(item->minCross, muiBoxSum(&padding, style, !frame->row));
             line = fmaxf(line, item->cross + item->marginCross);
+            continue;
+        }
+        if (exactLine && style->sizing.aspectRatio <= 0.0f && muiFlexIsStretched(frame, style))
+        {
+            item->cross = frame->innerCross - item->marginCross;
             continue;
         }
         muiAxisSizing cross = muiResolveAxis(&style->sizing, !frame->row, frame->extentCross);

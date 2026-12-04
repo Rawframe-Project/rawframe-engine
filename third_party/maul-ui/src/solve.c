@@ -97,6 +97,14 @@ static const muiCacheEntry* FindCached(const muiSolver* solver, uint32_t node,
     bool keyLoose = (direction == mui_flexRow || direction == mui_flexRowReverse) &&
                     muiTreeAt(solver->tree, node)->links.firstChild != 0;
     unsigned loose = LooseOf(solver, node);
+    // The content-height flag keeps an exact height indefinite (Flexbox
+    // 9.8), as a height not exact is, so an entry asked an open height
+    // answers a query of an exact one held so, its height its content's
+    // (loose): what the flag changes below, percentages, ratios and the
+    // node's own limits, keep the height from being loose. A column's
+    // item is asked so for its hypothetical cross size (section 9.4 step
+    // 7) after its base asked its max-content height.
+    bool openAnswers = input->contentHeight && (loose & 2u) != 0;
     for (int i = 0; i < MUI_CACHE_ENTRIES; i++)
     {
         const muiCacheEntry* entry = &layout->cache.entries[i];
@@ -106,7 +114,8 @@ static const muiCacheEntry* FindCached(const muiSolver* solver, uint32_t node,
         // below can change a size with it, though most direction moves
         // children alone; so is whether a height is the content's own.
         if (entry->valid && sameExtents && entry->input.rtl == input->rtl &&
-            entry->input.contentHeight == input->contentHeight &&
+            (entry->input.contentHeight == input->contentHeight ||
+             (openAnswers && entry->input.height.mode != mui_measureExact)) &&
             entry->input.contentOnly == input->contentOnly &&
             entry->input.contentOnlyHeight == input->contentOnlyHeight &&
             entry->input.ratioPercent == input->ratioPercent &&

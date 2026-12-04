@@ -531,6 +531,11 @@ static void Resolve(muiContext* context, uint32_t slot, uint64_t nowNs)
 void muiRestyle(muiContext* context, uint32_t root, uint64_t nowNs)
 {
     muiTree* tree = &context->tree;
+    // A static frame styles nothing.
+    if ((muiTreeAt(tree, root)->dirty.subtree & mui_stageStyle) == 0)
+    {
+        return;
+    }
     for (uint32_t at = muiTreeNextOwing(tree, root, 0, mui_stageStyle); at != 0;
          at = muiTreeNextOwing(tree, root, at, mui_stageStyle))
     {
