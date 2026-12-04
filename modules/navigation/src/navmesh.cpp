@@ -2,6 +2,7 @@
 
 #include "rawframe/navigation/errors.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -162,6 +163,12 @@ result::Status Navmesh::bake(std::span<const Mesh> meshes, const Area& area) {
         if (kMesh.indices.size() % 3 != 0) {
             return refuse(NavigationError::Invalid, "a mesh's indices are not whole triangles");
         }
+        if (!kMesh.areas.empty() && (kMesh.areas.size() * 3 != kMesh.indices.size() ||
+                                     std::ranges::any_of(kMesh.areas, [](std::uint8_t triangle) {
+                                         return triangle == mnav_areaNone || triangle >= kAreaTypes;
+                                     }))) {
+            return refuse(NavigationError::Invalid, "a mesh has an area, 1 to 63, for each of its triangles or none");
+        }
         std::vector<mnavVec3>& relative = vertices.emplace_back();
         relative.reserve(kMesh.vertices.size());
         for (const Point& kVertex : kMesh.vertices) {
@@ -173,7 +180,7 @@ result::Status Navmesh::bake(std::span<const Mesh> meshes, const Area& area) {
                                          .vertexCount = static_cast<std::int32_t>(relative.size()),
                                          .indices = kMesh.indices.data(),
                                          .triangleCount = static_cast<std::int32_t>(kMesh.indices.size() / 3),
-                                         .areas = nullptr});
+                                         .areas = kMesh.areas.empty() ? nullptr : kMesh.areas.data()});
     }
     // Each corner's tile place, checked as a number before it is one: an
     // area far from the grid's origin has places no tile index holds. The
@@ -252,10 +259,25 @@ result::Status Navmesh::bake(std::span<const Mesh> meshes, const Area& area) {
     return {};
 }
 
-result::Result<Path> Navmesh::path(const Point& from, const Point& to, double reach) {
+result::Result<Path> Navmesh::path(const Point& from, const Point& to, double reach, const PathCosts* costs) {
     State& state = *state_;
     if (!finite(from) || !finite(to) || !(std::isfinite(reach) && reach >= 0)) {
         return refuse(NavigationError::Invalid, "a path's ends or reach are not finite");
+    }
+    mnavQueryFilter filter = mnavDefaultQueryFilter();
+    if (costs != nullptr) {
+        for (std::size_t area = 0; area < kAreaTypes; ++area) {
+            const double kMeter = costs->perMeter[area];
+            const double kEntering = costs->entering[area];
+            if (!(kMeter >= MNAV_MIN_AREA_COST && kMeter <= MNAV_MAX_AREA_COST) ||
+                !(kEntering >= 0 && kEntering <= MNAV_MAX_ENTER_COST)) {
+                return refuse(NavigationError::Invalid,
+                              "an area costs a thousandth to a million a meter, and nought to a million to enter");
+            }
+            filter.costs[area] = static_cast<float>(kMeter);
+            filter.enterCosts[area] = static_cast<float>(kEntering);
+        }
+        filter.areas = costs->usable;
     }
     ++state.statistics.searches;
     const mnavNearest kStart = state.nearestOf(from, reach);
@@ -266,7 +288,7 @@ result::Result<Path> Navmesh::path(const Point& from, const Point& to, double re
     mnavPath found{};
     RAWFRAME_TRY(checked(
         mnavQuery_FindPath(
-            state.query, state.navmesh, kStart.polygon, kStart.point, kEnd.polygon, kEnd.point, nullptr, &found),
+            state.query, state.navmesh, kStart.polygon, kStart.point, kEnd.polygon, kEnd.point, &filter, &found),
         "a path could not be searched for"));
     Path path{.end = found.end == mnav_pathFound ? PathEnd::Reached : PathEnd::Partial, .length = 0};
     path.points.reserve(static_cast<std::size_t>(found.pointCount));

@@ -342,12 +342,26 @@ struct GamePhysics {
 /// [cell <m>]` line, which needs a `physics3d` line: one navmesh for
 /// one agent, baked on the server from the static bodies, each value the
 /// agent's or a cell's side on the ground.
+/// A kind of ground an `area <name> <per meter> [enter <cost>]` line
+/// names: what a meter of it costs a path, and what stepping into it from
+/// another costs. Its number is its place among the area lines from 2;
+/// 1 is plain ground.
+struct GameArea {
+    std::string name;
+    double perMeter = 1;
+    double entering = 0;
+};
+
+/// The most area lines a game has: Maul Nav's areas 2 to 63.
+inline constexpr std::size_t kMaximumGameAreas = 62;
+
 struct GameNavigation {
     double radius = 0.4;
     double height = 1.8;
     double step = 0.4;
     double slope = 45;
     double cell = 0.2;
+    std::vector<GameArea> areas;
 };
 
 /// The collision document, by line.

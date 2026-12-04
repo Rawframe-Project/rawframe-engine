@@ -1,0 +1,16 @@
+# A field twenty meters square with a strip of mud across its middle but
+# for a road at its east end, and a walker asking its way across it.
+program mudfield.kest
+physics3d gravity 0 -10 0
+navigation radius 0.3 cell 0.25
+area mud 10 enter 1
+
+component 2a9d4c71-5e38-4f0b-b6a2-91c7e3d8f540 mudfield.ask mudfield.Ask
+
+system mudfield.ask simulation ask write mudfield.ask after rawframe.navigation.bake
+
+spawn 1 rawframe.physics3d.body motion=0 shape=1 width=10 height=0.5 depth=4 rawframe.physics3d.pose x=10 y=-0.5 z=4 rawframe.physics3d.velocity
+spawn 1 rawframe.physics3d.body motion=0 shape=1 width=8 height=0.5 depth=2 rawframe.physics3d.pose x=8 y=-0.5 z=10 rawframe.physics3d.velocity rawframe.navigation.surface area=mud
+spawn 1 rawframe.physics3d.body motion=0 shape=1 width=2 height=0.5 depth=2 rawframe.physics3d.pose x=18 y=-0.5 z=10 rawframe.physics3d.velocity
+spawn 1 rawframe.physics3d.body motion=0 shape=1 width=10 height=0.5 depth=4 rawframe.physics3d.pose x=10 y=-0.5 z=16 rawframe.physics3d.velocity
+spawn 1 mudfield.ask

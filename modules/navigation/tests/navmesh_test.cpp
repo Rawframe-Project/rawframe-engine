@@ -160,3 +160,47 @@ RAWFRAME_TEST(SettingsAndAreasMaulNavRefusesAreRefused) {
     RAWFRAME_EXPECT(!kFull.has_value() && kFull.error().code() == code(NavigationError::Limit));
     RAWFRAME_EXPECT((*made)->statistics().tiles == 2);
 }
+
+RAWFRAME_TEST(APathWeighsItsAreasCostsAndKeepsToTheUsableOnes) {
+    // A floor twenty meters square with a strip of mud (area 2) across its
+    // middle but for a road (plain ground) at its east end.
+    Mesh west = floor(0, 0, 20, 8);
+    Mesh mud = floor(0, 8, 16, 12);
+    mud.areas = {2, 2};
+    Mesh road = floor(16, 8, 20, 12);
+    Mesh east = floor(0, 12, 20, 20);
+    const std::vector<Mesh> kGround = {west, mud, road, east};
+    auto made = Navmesh::create({});
+    RAWFRAME_EXPECT(made.has_value() &&
+                    (*made)->bake(kGround, {.minX = 0, .minZ = 0, .maxX = 20, .maxZ = 20}).has_value());
+    if (!made.has_value()) {
+        return;
+    }
+    Navmesh& navmesh = **made;
+    // Straight across the mud while it costs one.
+    const auto kStraight = navmesh.path({2, 0, 2}, {2, 0, 18});
+    RAWFRAME_EXPECT(kStraight.has_value() && kStraight->end == PathEnd::Reached && kStraight->length < 16.5);
+    // At ten a meter, round by the road, longer.
+    PathCosts dear;
+    dear.perMeter[2] = 10;
+    const auto kRound = navmesh.path({2, 0, 2}, {2, 0, 18}, 2, &dear);
+    RAWFRAME_EXPECT(kRound.has_value() && kRound->end == PathEnd::Reached && kRound->length > 30);
+    // Not usable at all: round by the road too.
+    PathCosts dry;
+    dry.usable &= ~(std::uint64_t{1} << 2U);
+    const auto kDry = navmesh.path({2, 0, 2}, {2, 0, 18}, 2, &dry);
+    RAWFRAME_EXPECT(kDry.has_value() && kDry->end == PathEnd::Reached && kDry->length > 30);
+    // A cost out of its bounds is refused, and so are areas not one a
+    // triangle or out of range.
+    PathCosts free;
+    free.perMeter[2] = 0;
+    const auto kFree = navmesh.path({2, 0, 2}, {2, 0, 18}, 2, &free);
+    RAWFRAME_EXPECT(!kFree.has_value() && kFree.error().code() == code(NavigationError::Invalid));
+    Mesh torn = floor(0, 0, 4, 4);
+    torn.areas = {2};
+    const std::vector<Mesh> kTorn = {torn};
+    RAWFRAME_EXPECT(!navmesh.bake(kTorn, {.minX = 0, .minZ = 0, .maxX = 4, .maxZ = 4}).has_value());
+    torn.areas = {2, 64};
+    const std::vector<Mesh> kOutOfRange = {torn};
+    RAWFRAME_EXPECT(!navmesh.bake(kOutOfRange, {.minX = 0, .minZ = 0, .maxX = 4, .maxZ = 4}).has_value());
+}

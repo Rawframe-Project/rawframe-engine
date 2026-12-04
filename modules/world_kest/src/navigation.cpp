@@ -29,15 +29,19 @@ constexpr kest::Parameter kReal{kest::Slot::F64};
 constexpr std::array<kest::Parameter, 6> kNextTakes = {kReal, kReal, kReal, kReal, kReal, kReal};
 constexpr std::array<kest::Parameter, 1> kNextGives = {kest::Parameter{kest::Slot::Value, "rawframe.navigation.Step"}};
 
-/// `Navigation.next(fromX, fromY, fromZ, toX, toY, toZ)`.
-void nextDoor(kest::DoorCall& call, void* context) noexcept {
-    auto* const kOwner = static_cast<GameNavmesh*>(context);
+constexpr std::array<kest::Parameter, 7> kWithinTakes = {
+    kReal, kReal, kReal, kReal, kReal, kReal, kest::Parameter{kest::Slot::U64}};
+constexpr std::array<kest::Parameter, 1> kAreaTakes = {kest::Parameter{kest::Slot::Text}};
+constexpr std::array<kest::Parameter, 1> kAreaGives = {kest::Parameter{kest::Slot::U32}};
+
+/// The next step from the call's first six arguments, under `costs`.
+void answerNext(kest::DoorCall& call, GameNavmesh* owner, const navigation::PathCosts* costs) noexcept {
     const navigation::Point kFrom{call.real(0), call.real(1), call.real(2)};
     const navigation::Point kTo{call.real(3), call.real(4), call.real(5)};
     Step step{.x = kFrom[0], .y = kFrom[1], .z = kFrom[2]};
-    navigation::Navmesh* const kNavmesh = kOwner != nullptr ? kOwner->navmesh() : nullptr;
+    navigation::Navmesh* const kNavmesh = owner != nullptr ? owner->navmesh() : nullptr;
     if (kNavmesh != nullptr) {
-        const auto kPath = kNavmesh->path(kFrom, kTo);
+        const auto kPath = kNavmesh->path(kFrom, kTo, 2, costs);
         if (kPath.has_value() && !kPath->points.empty()) {
             const navigation::Point& kNext = kPath->points.size() > 1 ? kPath->points[1] : kPath->points[0];
             step = Step{.x = kNext[0],
@@ -50,6 +54,31 @@ void nextDoor(kest::DoorCall& call, void* context) noexcept {
     if (!call.answerValue(std::as_bytes(std::span{&step, 1}))) {
         call.fail("the program's Step is not the engine's");
     }
+}
+
+/// `Navigation.next(fromX, fromY, fromZ, toX, toY, toZ)`.
+void nextDoor(kest::DoorCall& call, void* context) noexcept {
+    auto* const kOwner = static_cast<GameNavmesh*>(context);
+    answerNext(call, kOwner, kOwner != nullptr ? &kOwner->costs() : nullptr);
+}
+
+/// `Navigation.nextWithin(fromX, fromY, fromZ, toX, toY, toZ, usable)`.
+void nextWithinDoor(kest::DoorCall& call, void* context) noexcept {
+    auto* const kOwner = static_cast<GameNavmesh*>(context);
+    navigation::PathCosts costs = kOwner != nullptr ? kOwner->costs() : navigation::PathCosts{};
+    costs.usable = static_cast<std::uint64_t>(call.integer(6));
+    answerNext(call, kOwner, &costs);
+}
+
+/// `Navigation.area(name)`.
+void areaDoor(kest::DoorCall& call, void* context) noexcept {
+    const auto* const kAreas = static_cast<const std::vector<GameArea>*>(context);
+    std::int64_t number = 0;
+    if (kAreas != nullptr) {
+        const auto kFound = std::ranges::find(*kAreas, call.text(0), &GameArea::name);
+        number = kFound != kAreas->end() ? 2 + (kFound - kAreas->begin()) : 0;
+    }
+    call.answerInteger(number);
 }
 
 /// The way's next turn across a grid, as `rawframe.navigation.GridStep`
@@ -93,8 +122,8 @@ class BakeSystem final : public world::System {
 public:
     explicit BakeSystem(GameNavmesh& owner) noexcept : owner_(&owner) {
     }
-    result::Status run(world::SystemContext& /*context*/) noexcept override {
-        owner_->bake();
+    result::Status run(world::SystemContext& context) noexcept override {
+        owner_->bake(context.world);
         return {};
     }
 
@@ -135,7 +164,22 @@ constexpr schema::ComponentLayout kAgentLayout{.id = NavigationAgent::kComponent
                                                .alignment = alignof(NavigationAgent),
                                                .fields = kAgentFields};
 
+constexpr std::array<schema::ComponentField, 1> kSurfaceFields = {{
+    {"area", offsetof(NavigationSurface, area), schema::FieldType::U8},
+}};
+
+constexpr schema::ComponentLayout kSurfaceLayout{.id = NavigationSurface::kComponentTypeId,
+                                                 .name = NavigationSurface::kComponentName,
+                                                 .scriptType = "Surface",
+                                                 .size = sizeof(NavigationSurface),
+                                                 .alignment = alignof(NavigationSurface),
+                                                 .fields = kSurfaceFields};
+
 } // namespace
+
+const schema::ComponentLayout& navigationSurfaceLayout() noexcept {
+    return kSurfaceLayout;
+}
 
 const schema::ComponentLayout& navigationAgentLayout() noexcept {
     return kAgentLayout;
@@ -167,6 +211,14 @@ bool readNavigationLine(std::span<const std::string_view> words, GameNavigation&
 
 GameNavmesh::GameNavmesh(const GameNavigation& navigation) noexcept
     : navigation_(navigation), system_(std::make_unique<BakeSystem>(*this)) {
+    for (std::size_t at = 0; at < navigation_.areas.size(); ++at) {
+        costs_.perMeter[2 + at] = navigation_.areas[at].perMeter;
+        costs_.entering[2 + at] = navigation_.areas[at].entering;
+    }
+}
+
+const navigation::PathCosts& GameNavmesh::costs() const noexcept {
+    return costs_;
 }
 
 GameNavmesh::~GameNavmesh() = default;
@@ -177,8 +229,14 @@ void GameNavmesh::attach(const physics3d::Physics3DQueries* queries) noexcept {
 
 result::Status GameNavmesh::declareSystems(const schema::SchemaRegistry& registry,
                                            std::vector<world::SystemDeclaration>& systems) noexcept {
+    // The surfaces, where the game names areas.
+    if (registry.find(NavigationSurface::kComponentTypeId).has_value()) {
+        RAWFRAME_TRY_ASSIGN(surfaceQuery_, world::Query<world::Read<NavigationSurface>>::resolve(registry));
+        bakeReads_ = surfaceQuery_->reads();
+    }
     systems.push_back(world::SystemDeclaration{.identity = kNavigationBakeSystem,
                                                .phase = world::Phase::Simulation,
+                                               .reads = bakeReads_,
                                                .after = kAfter,
                                                .system = system_.get()});
     // Agents, where the game has them.
@@ -236,12 +294,18 @@ result::Status GameNavmesh::avoid(world::World& world, double seconds) {
     return {};
 }
 
-void GameNavmesh::bake() {
+void GameNavmesh::bake(world::World& world) {
     if (queries_ == nullptr) {
         return;
     }
     const std::uint64_t kRevision = queries_->staticRevision();
-    if (baked_ && kRevision == revision_) {
+    std::map<world::EntityHandle, std::uint8_t> surfaces;
+    if (surfaceQuery_.has_value()) {
+        surfaceQuery_->forEach(world, [&surfaces](world::EntityHandle entity, const NavigationSurface& surface) {
+            surfaces.emplace(entity, surface.area);
+        });
+    }
+    if (baked_ && kRevision == revision_ && surfaces == surfaces_) {
         return;
     }
     revision_ = kRevision;
@@ -263,9 +327,14 @@ void GameNavmesh::bake() {
             (*changed)[1][axis] = std::max((*changed)[1][axis], box[1][axis]);
         }
     };
+    const auto kAreaOf = [](const std::map<world::EntityHandle, std::uint8_t>& from, world::EntityHandle entity) {
+        const auto kFound = from.find(entity);
+        return kFound != from.end() ? kFound->second : std::uint8_t{0};
+    };
     for (const auto& [kEntity, kBox] : boxes) {
         const auto kBefore = boxes_.find(kEntity);
-        if (kBefore == boxes_.end() || kBefore->second != kBox) {
+        if (kBefore == boxes_.end() || kBefore->second != kBox ||
+            kAreaOf(surfaces, kEntity) != kAreaOf(surfaces_, kEntity)) {
             kGrow(kBox);
             if (kBefore != boxes_.end()) {
                 kGrow(kBefore->second);
@@ -278,6 +347,7 @@ void GameNavmesh::bake() {
         }
     }
     boxes_ = std::move(boxes);
+    surfaces_ = std::move(surfaces);
     if (!changed.has_value()) {
         return;
     }
@@ -300,8 +370,22 @@ void GameNavmesh::bake() {
         }
         navmesh_ = std::move(*made);
     }
+    // Each triangle's area, its body's surface's: plain ground for none,
+    // and for an area the game does not name.
+    std::vector<std::uint8_t> areas(geometry_.indices.size() / 3, std::uint8_t{1});
+    for (const physics3d::StaticShape& kShape : geometry_.shapes) {
+        const std::uint8_t kArea = kAreaOf(surfaces_, kShape.entity);
+        if (kArea < 2 || kArea >= 2 + navigation_.areas.size()) {
+            continue;
+        }
+        const std::size_t kFirst = kShape.firstIndex / 3;
+        for (std::size_t triangle = 0; triangle < kShape.indexCount / 3 && kFirst + triangle < areas.size();
+             ++triangle) {
+            areas[kFirst + triangle] = kArea;
+        }
+    }
     const std::array<navigation::Mesh, 1> kInput = {
-        navigation::Mesh{.vertices = geometry_.vertices, .indices = geometry_.indices}};
+        navigation::Mesh{.vertices = geometry_.vertices, .indices = geometry_.indices, .areas = std::move(areas)}};
     if (!navmesh_
              ->bake(kInput,
                     navigation::Area{.minX = (*changed)[0][0],
@@ -434,12 +518,25 @@ result::Status addGridDoors(kest::DoorTable& doors, GameGrids* grids) {
                                 .safeForUntrusted = true});
 }
 
-result::Status addNavigationDoors(kest::DoorTable& doors, GameNavmesh* navmesh) {
-    return doors.add(kest::Door{.name = "Navigation.next",
-                                .function = &nextDoor,
-                                .context = navmesh,
-                                .takes = kNextTakes,
-                                .gives = kNextGives,
+result::Status addNavigationDoors(kest::DoorTable& doors, GameNavmesh* navmesh, const std::vector<GameArea>* areas) {
+    RAWFRAME_TRY(doors.add(kest::Door{.name = "Navigation.next",
+                                      .function = &nextDoor,
+                                      .context = navmesh,
+                                      .takes = kNextTakes,
+                                      .gives = kNextGives,
+                                      .safeForUntrusted = true}));
+    RAWFRAME_TRY(doors.add(kest::Door{.name = "Navigation.nextWithin",
+                                      .function = &nextWithinDoor,
+                                      .context = navmesh,
+                                      .takes = kWithinTakes,
+                                      .gives = kNextGives,
+                                      .safeForUntrusted = true}));
+    // The names are the game's, known to a client too.
+    return doors.add(kest::Door{.name = "Navigation.area",
+                                .function = &areaDoor,
+                                .context = const_cast<std::vector<GameArea>*>(areas),
+                                .takes = kAreaTakes,
+                                .gives = kAreaGives,
                                 .safeForUntrusted = true});
 }
 

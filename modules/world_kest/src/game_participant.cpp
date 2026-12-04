@@ -334,7 +334,8 @@ public:
             navmesh_->attach(doorContext_.queries3d);
         }
         // Without one, rawframe.navigation's programs are told there is no way.
-        RAWFRAME_TRY(addNavigationDoors(doors, navmesh_.get()));
+        RAWFRAME_TRY(addNavigationDoors(
+            doors, navmesh_.get(), game_.navigation.has_value() ? &game_.navigation->areas : nullptr));
         // And its tilemaps as grids, each made on its first asking.
         grids_ = std::make_unique<GameGrids>(files_->tilemaps());
         RAWFRAME_TRY(addGridDoors(doors, grids_.get()));

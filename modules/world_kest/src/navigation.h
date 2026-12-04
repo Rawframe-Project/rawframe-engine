@@ -63,6 +63,20 @@ struct NavigationAgent {
 /// The agent's layout, as a program declares it.
 [[nodiscard]] const schema::ComponentLayout& navigationAgentLayout() noexcept;
 
+/// A static body's ground, `rawframe.navigation.Surface` in Kest, in a game
+/// with area lines: the area its triangles are baked as, by its number
+/// (a spawn line or a scene may give its name); nought or one is plain
+/// ground.
+struct NavigationSurface {
+    static constexpr schema::ComponentTypeId kComponentTypeId =
+        schema::ComponentTypeId::fromText("b5e19c7a-2d84-4f63-9a01-7c3e8f2d6b45");
+    static constexpr std::string_view kComponentName = "rawframe.navigation.surface";
+
+    std::uint8_t area = 0;
+};
+
+[[nodiscard]] const schema::ComponentLayout& navigationSurfaceLayout() noexcept;
+
 /// Reads a navigation line's words after its keyword into `into`; false for
 /// words out of its form or a value not above nought.
 [[nodiscard]] bool readNavigationLine(std::span<const std::string_view> words, GameNavigation& into);
@@ -93,10 +107,13 @@ public:
     [[nodiscard]] result::Status declareSystems(const schema::SchemaRegistry& registry,
                                                 std::vector<world::SystemDeclaration>& systems) noexcept override;
 
-    /// Bakes what changed of the static geometry since the last bake: the
-    /// whole of it the first time, then the ground every body made, moved,
-    /// or removed covered before and after.
-    void bake();
+    /// Bakes what changed of the static geometry and its surfaces since the
+    /// last bake: the whole of it the first time, then the ground every body
+    /// made, moved, removed, or given another area covered before and after.
+    void bake(world::World& world);
+
+    /// What the game's areas cost a path, each usable.
+    [[nodiscard]] const navigation::PathCosts& costs() const noexcept;
 
     /// The navmesh, once a bake made it; null before.
     [[nodiscard]] navigation::Navmesh* navmesh() noexcept;
@@ -119,6 +136,11 @@ private:
     std::unique_ptr<world::System> system_;
     physics3d::StaticGeometry geometry_;
     std::map<world::EntityHandle, Box> boxes_;
+    /// Each static body's area, where it has a surface.
+    std::map<world::EntityHandle, std::uint8_t> surfaces_;
+    std::optional<world::Query<world::Read<NavigationSurface>>> surfaceQuery_;
+    std::vector<schema::ComponentRuntimeId> bakeReads_;
+    navigation::PathCosts costs_;
     std::uint64_t revision_ = 0;
     bool baked_ = false;
     std::uint64_t refused_ = 0;
@@ -144,9 +166,14 @@ private:
 
 /// Adds `Navigation.next(fromX, fromY, fromZ, toX, toY, toZ)`, the next
 /// corner of the way from one point to another and how far the way is,
-/// answered from `navmesh`'s navmesh (none while it has none, and for a null
-/// `navmesh`). Safe for untrusted code: it reads, and its search is bounded.
-[[nodiscard]] result::Status addNavigationDoors(kest::DoorTable& doors, GameNavmesh* navmesh);
+/// answered from `navmesh`'s navmesh under the game's area costs (none
+/// while it has none, and for a null `navmesh`);
+/// `Navigation.nextWithin(..., usable)`, the same keeping to the areas
+/// `usable` names, bit n for area n; and `Navigation.area(name)`, an area's
+/// number among `areas`, nought for none. Safe for untrusted code: they read,
+/// and their searches are bounded.
+[[nodiscard]] result::Status
+addNavigationDoors(kest::DoorTable& doors, GameNavmesh* navmesh, const std::vector<GameArea>* areas);
 
 /// The way's next turn across a grid, as `rawframe.navigation.GridStep`
 /// lays it out: where to walk to, how far the whole way is, and whether it

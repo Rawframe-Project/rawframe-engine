@@ -11,6 +11,7 @@
 #include "rawframe/result/result.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -48,11 +49,31 @@ struct Settings {
     std::uint64_t maximumMemoryBytes = 0;
 };
 
+/// The area types a navmesh's ground may be of, Maul Nav's: 0 is none,
+/// 1 plain ground, and 2 to 63 a game's own (mud, water, a road).
+inline constexpr std::size_t kAreaTypes = 64;
+
 /// Triangles the agent may walk on or be blocked by: World points and three
-/// indices a triangle, wound either way.
+/// indices a triangle, wound either way; and each triangle's area, 1 to
+/// kAreaTypes - 1, or none for plain ground everywhere.
 struct Mesh {
     std::vector<Point> vertices;
     std::vector<std::int32_t> indices;
+    std::vector<std::uint8_t> areas;
+};
+
+/// What a path may cross and what that costs, by area: a meter of it, from
+/// a thousandth to a million; stepping into it from another, nought to a
+/// million; and the areas it may use, bit n for area n. By default every
+/// area costs one a meter, nothing to enter, and may be used.
+struct PathCosts {
+    std::array<double, kAreaTypes> perMeter{};
+    std::array<double, kAreaTypes> entering{};
+    std::uint64_t usable = ~std::uint64_t{0};
+
+    PathCosts() noexcept {
+        perMeter.fill(1);
+    }
 };
 
 /// The ground an area covers, from its smallest X and Z to its largest.
@@ -102,13 +123,17 @@ public:
 
     /// Bakes every tile `area` touches from `meshes` and commits them in
     /// place of what those tiles held: a tile with no walkable ground left
-    /// is removed. Either every tile is replaced or, refused, none is.
+    /// is removed. Either every tile is replaced or, refused (a mesh's
+    /// areas not one a triangle, or out of 1 to kAreaTypes - 1), none is.
     [[nodiscard]] result::Status bake(std::span<const Mesh> meshes, const Area& area);
 
-    /// The path from `from` to `to`, each first moved to the navmesh's
+    /// The cheapest path from `from` to `to` under `costs` (every area
+    /// costing one a meter without), each end first moved to the navmesh's
     /// nearest point within `reach` meters along the ground and twice that
-    /// up and down; refused only for a point that is not finite.
-    [[nodiscard]] result::Result<Path> path(const Point& from, const Point& to, double reach = 2);
+    /// up and down; refused for a point that is not finite or a cost out of
+    /// its bounds.
+    [[nodiscard]] result::Result<Path>
+    path(const Point& from, const Point& to, double reach = 2, const PathCosts* costs = nullptr);
 
     /// The navmesh's nearest point to `point` within `reach`, none off it.
     [[nodiscard]] std::optional<Point> nearest(const Point& point, double reach = 2) const;

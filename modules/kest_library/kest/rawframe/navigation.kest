@@ -40,6 +40,28 @@ fn next(fromX: f64, fromY: f64, fromZ: f64, toX: f64, toY: f64, toZ: f64) -> Ste
     return Navigation.next(fromX, fromY, fromZ, toX, toY, toZ)
 }
 
+// A static body's ground, `rawframe.navigation.surface`, in a game with
+// `area` lines: the area its triangles are baked as, by its number (a spawn
+// line may give its name); nought or one is plain ground.
+struct Surface {
+    area: u8
+}
+
+extern fn Navigation.nextWithin(fromX: f64, fromY: f64, fromZ: f64, toX: f64, toY: f64, toZ: f64, usable: u64) -> Step
+extern fn Navigation.area(name: text) -> u32
+
+// As `next`, keeping to the areas `usable` names: bit n for area n, plain
+// ground bit 1. A walker that keeps out of water leaves its bit out.
+fn nextWithin(fromX: f64, fromY: f64, fromZ: f64, toX: f64, toY: f64, toZ: f64, usable: u64) -> Step {
+    return Navigation.nextWithin(fromX, fromY, fromZ, toX, toY, toZ, usable)
+}
+
+// An area's number, by the name its `area` line gives it: its place among
+// the area lines from 2; nought for a name no area line gives.
+fn area(name: text) -> u32 {
+    return Navigation.area(name)
+}
+
 // A grid's next turn: the middle of the cell the cheapest way across a
 // tilemap's cells turns at next (the end itself when nothing turns before
 // it), how far the whole way is, and whether it reaches the end. Short of

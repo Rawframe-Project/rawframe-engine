@@ -1,0 +1,27 @@
+module mudfield
+
+// A walker asking its way from the field's south-west to its north-west,
+// across the mud or round it by the road, and kept off the mud.
+
+import rawframe.navigation
+
+struct Ask {
+    remaining: f32
+    found: bool
+    keptOffRemaining: f32
+    keptOffFound: bool
+    mud: u32
+    unnamed: u32
+}
+
+fn ask(count: i32, asks: [Ask]) {
+    let i = 0
+    while i < count {
+        let way = navigation.next(2.0, 0.0, 2.0, 2.0, 0.0, 18.0)
+        let mud = navigation.area("mud")
+        // Plain ground alone: bit 1.
+        let keptOff = navigation.nextWithin(2.0, 0.0, 2.0, 2.0, 0.0, 18.0, u64(2))
+        asks[i] = Ask(way.remaining, way.found, keptOff.remaining, keptOff.found, mud, navigation.area("sand"))
+        i = i + 1
+    }
+}
