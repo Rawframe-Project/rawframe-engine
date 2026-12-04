@@ -200,24 +200,43 @@ build_and_test() {
     fi
 }
 
-# Runs build_and_test for each "preset select labels" triple at once, the
-# jobs shared between them, and prints each tree's report in order. What
-# does not divide evenly goes to the first triples, one job each, so the
+# Runs build_and_test for each "preset select labels [weight]" spec at
+# once, the jobs shared between them as their weights (1 where none is
+# given), and prints each tree's report in order. A tree's weight is its
+# share of the step's work, so the trees finish together: one that only
+# builds would otherwise hold jobs idle while the slowest still has work.
+# What does not divide goes to the first specs, one job each, so the
 # slowest trees are named first; each tree has at least one job.
 in_parallel() {
-    local base=$((jobs / $#)) extra=$((jobs % $#))
-    local pids=() names=() spec share
+    local total=0 given=0 spec words share
+    local shares=() pids=() names=()
     for spec in "$@"; do
-        local name=${spec// /.}
-        share=$((base + (extra > 0 ? 1 : 0)))
-        [ "$share" -ge 1 ] || share=1
-        extra=$((extra > 0 ? extra - 1 : 0))
-        # shellcheck disable=SC2086
-        (build_and_test $spec "$share") >"out/$name.check.log" 2>&1 &
+        read -r -a words <<<"$spec"
+        total=$((total + ${words[3]:-1}))
+    done
+    for spec in "$@"; do
+        read -r -a words <<<"$spec"
+        share=$((jobs * ${words[3]:-1} / total))
+        shares+=("$share")
+        given=$((given + share))
+    done
+    local i extra=$((jobs - given))
+    for i in "${!shares[@]}"; do
+        if [ "$extra" -gt 0 ]; then
+            shares[i]=$((shares[i] + 1))
+            extra=$((extra - 1))
+        fi
+        [ "${shares[i]}" -ge 1 ] || shares[i]=1
+    done
+    i=0
+    for spec in "$@"; do
+        read -r -a words <<<"$spec"
+        local name="${words[0]}.${words[1]}.${words[2]}"
+        (build_and_test "${words[0]}" "${words[1]}" "${words[2]}" "${shares[i]}") >"out/$name.check.log" 2>&1 &
         pids+=($!)
         names+=("$name")
+        i=$((i + 1))
     done
-    local i
     for i in "${!pids[@]}"; do
         wait "${pids[$i]}" || true
         cat "out/${names[$i]}.check.log"
@@ -296,8 +315,10 @@ changed)
 pr)
     # The web closure is built too, its tests left to full: what the web
     # build alone refuses (a header another library brings in natively, a
-    # constant only the native trees use) then never reaches main.
-    in_parallel "clang-development reached unit" "clang-sanitize reached unit" "wasm-development none every"
+    # constant only the native trees use) then never reaches main. The
+    # weights are the trees' measured work: the sanitize tree's build and
+    # tests the longest, the web tree's build alone the shortest (#561).
+    in_parallel "clang-development reached unit 2" "clang-sanitize reached unit 3" "wasm-development none every 1"
     [ "$failures" -eq 0 ] && build_and_test clang-development reached integration "$jobs"
     ;;
 full | nightly)
