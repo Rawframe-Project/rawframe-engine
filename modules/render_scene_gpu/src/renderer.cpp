@@ -1004,6 +1004,10 @@ const RendererStatistics& SceneRenderer::statistics() const noexcept {
     return state_->statistics;
 }
 
+std::vector<render::RefusedTexture> SceneRenderer::refusedTextures() {
+    return state_->textures != nullptr ? state_->textures->refused() : std::vector<render::RefusedTexture>{};
+}
+
 void SceneRenderer::capture() noexcept {
     state_->capturing->ask();
 }

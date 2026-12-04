@@ -425,10 +425,14 @@ struct Device::State {
         adapter = AdapterDescription{.name = std::string{info.name, info.nameLength},
                                      .software = info.kind == mrhi_adapterSoftware,
                                      .blockCompression = features.textureCompressionBc,
+                                     .astc = features.textureCompressionAstc,
+                                     .etc2 = features.textureCompressionEtc2,
                                      .timestamps = features.timestampQuery};
         mrhiDeviceDef def = mrhiDefaultDeviceDef();
         def.adapter = chosen;
         def.features.textureCompressionBc = features.textureCompressionBc;
+        def.features.textureCompressionAstc = features.textureCompressionAstc;
+        def.features.textureCompressionEtc2 = features.textureCompressionEtc2;
         def.features.timestampQuery = features.timestampQuery;
         def.budgets.frameUploadBytes =
             std::clamp(settings.frameTransferBytes, kFrameUploadBytes, kMostFrameTransferBytes);

@@ -143,6 +143,11 @@ struct AdapterDescription {
     /// Whether it takes BC-compressed textures (BC7 is the desktop form a
     /// cooked texture may have); asked for whenever it does.
     bool blockCompression = false;
+    /// Whether it takes ASTC LDR textures (ASTC 4x4 is the phone's form),
+    /// and ETC2 and EAC ones (ETC2 RGBA8, a phone's without ASTC); each
+    /// asked for whenever it does.
+    bool astc = false;
+    bool etc2 = false;
     /// Whether it writes the GPU's time at a pass's start and end, which a
     /// frame that times its passes reads; asked for whenever it does.
     bool timestamps = false;
