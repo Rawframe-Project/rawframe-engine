@@ -469,6 +469,9 @@ static int CarryOut(mwinContext* context, uint32_t slot, const mwinRequest* requ
     case mwin_requestKeepAwake:
         // The pump keeps the display awake from the windows' state.
         return mwin_outcomeDone;
+    case mwin_requestDeviceMotion:
+        // The pump starts and stops the sensors from the windows' state.
+        return mwinIOSSetDeviceMotion(platform, request->value.deviceMotion);
     case mwin_requestAccessibilityRoot:
         return mwinIOSSetAccessibilityRoot(platform, slot, (id)request->value.root);
     case mwin_requestFileDialog:

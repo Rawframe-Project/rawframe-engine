@@ -284,6 +284,7 @@ static void Disconnect(mwinWaylandPlatform* platform)
         DestroyGlobal(api, platform->clipboard.primaryManager,
                       ZWP_PRIMARY_SELECTION_DEVICE_MANAGER_V1_DESTROY);
         mwinWaylandReleaseCursorTheme(platform);
+        mwinWaylandFreeFrameStock(platform);
         mwinWaylandReleaseOutputs(platform);
         DestroyGlobal(api, platform->colorManager, WP_COLOR_MANAGER_V1_DESTROY);
         DestroyGlobal(api, platform->shm, -1);

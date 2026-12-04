@@ -5,8 +5,8 @@
 // style of the first window (or of the scenes before one), reduced
 // motion, the text scale Dynamic Type gives the body text, whether the
 // battery provides the power (with the device's battery watched from the
-// backend's start to its stop) and Low Power Mode, and the preferred
-// languages. iOS has no accent color of the user's, only each
+// backend's start to its stop) and Low Power Mode, the preferred
+// languages and the time zone. iOS has no accent color of the user's, only each
 // application's tint, so there is none. Each change is announced on the
 // main thread (the style by a window's view, the rest by notifications)
 // and reads everything again; the core posts what changed. A device that
@@ -90,6 +90,7 @@ void mwinIOSReadSystem(mwinIOSPlatform* platform)
             .lowPower = NSProcessInfo.processInfo.lowPowerModeEnabled ? mwin_yes : mwin_no};
         mwinSetSystemFacts(platform->context, &facts, nowNs);
         mwinAppleReadLocales(platform->context, nowNs);
+        mwinAppleReadTimeZone(platform->context, nowNs);
     }
 }
 
@@ -97,8 +98,11 @@ void mwinIOSWatchSystem(mwinIOSPlatform* platform)
 {
     static NSString* const* const names[] = {
         &UIAccessibilityReduceMotionStatusDidChangeNotification,
-        &UIContentSizeCategoryDidChangeNotification, &UIDeviceBatteryStateDidChangeNotification,
-        &NSProcessInfoPowerStateDidChangeNotification, &NSCurrentLocaleDidChangeNotification};
+        &UIContentSizeCategoryDidChangeNotification,
+        &UIDeviceBatteryStateDidChangeNotification,
+        &NSProcessInfoPowerStateDidChangeNotification,
+        &NSCurrentLocaleDidChangeNotification,
+        &NSSystemTimeZoneDidChangeNotification};
     _Static_assert(sizeof(names) / sizeof(names[0]) == MWIN_IOS_SYSTEM_OBSERVERS,
                    "an observer per notification");
     UIDevice* device = UIDevice.currentDevice;

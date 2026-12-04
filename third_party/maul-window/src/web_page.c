@@ -384,6 +384,24 @@ EM_JS(uint32_t, mwinWebLocales, (char* out, uint32_t capacity), {
     stringToUTF8(list, out, capacity);
     return bytes;
 });
+
+// What a page's script can change of Intl throws or gives anything:
+// none for all but a string.
+EM_JS(uint32_t, mwinWebTimeZone, (char* out, uint32_t capacity), {
+    let zone = "";
+    try {
+        const given = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+        zone = typeof given === 'string' ? Module.mwinWellFormed(given) : "";
+    } catch (e) {
+        zone = "";
+    }
+    const bytes = lengthBytesUTF8(zone);
+    if (bytes >= capacity) {
+        return capacity;
+    }
+    stringToUTF8(zone, out, capacity);
+    return bytes;
+});
 // clang-format on
 
 bool mwinWebHasPage(void)

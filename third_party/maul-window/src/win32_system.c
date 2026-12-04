@@ -130,6 +130,86 @@ MWIN_NODISCARD static bool HasSnapLayouts(void)
            version.dwBuildNumber >= 22000;
 }
 
+uint32_t mwinWin32ZoneOf(mwinWin32ZoneMap map, const WCHAR* key, const char* region, char* out)
+{
+    if (map == nullptr || key[0] == 0)
+    {
+        return 0;
+    }
+    WCHAR id[MWIN_TIME_ZONE_BYTES + 1] = {0};
+    int status = 0;
+    int32_t length = map(key, -1, region, id, MWIN_TIME_ZONE_BYTES + 1, &status);
+    if (status > 0 || length <= 0 || length > MWIN_TIME_ZONE_BYTES)
+    {
+        return 0;
+    }
+    for (int32_t i = 0; i < length; i++)
+    {
+        if (id[i] == 0 || id[i] > 0x7F)
+        {
+            return 0;
+        }
+        out[i] = (char)id[i];
+    }
+    return (uint32_t)length;
+}
+
+// The user's region as two letters, from Windows 10 1709 on; null for
+// none, which maps a zone to its own city.
+static const char* RegionOf(char region[3])
+{
+    int(WINAPI * name)(LPWSTR, int) = nullptr;
+    HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
+    FARPROC found = kernel != nullptr ? GetProcAddress(kernel, "GetUserDefaultGeoName") : nullptr;
+    memcpy((void*)&name, (const void*)&found, sizeof(name));
+    WCHAR units[16] = {0};
+    // The count includes the null.
+    if (name == nullptr || name(units, 16) != 3 || units[0] < L'A' || units[0] > L'Z' ||
+        units[1] < L'A' || units[1] > L'Z')
+    {
+        return nullptr;
+    }
+    region[0] = (char)units[0];
+    region[1] = (char)units[1];
+    region[2] = '\0';
+    return region;
+}
+
+// The time zone: icu.dll from the system folder alone, so that no file
+// beside the program stands in for it.
+static void ReadTimeZone(mwinWin32Platform* platform)
+{
+    if (!platform->icuTried)
+    {
+        platform->icuTried = true;
+        platform->icu = LoadLibraryExW(L"icu.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        FARPROC found = platform->icu != nullptr
+                            ? GetProcAddress(platform->icu, "ucal_getTimeZoneIDForWindowsID")
+                            : nullptr;
+        memcpy((void*)&platform->zoneMap, (const void*)&found, sizeof(platform->zoneMap));
+    }
+    DYNAMIC_TIME_ZONE_INFORMATION zone = {0};
+    char region[3] = {0};
+    char id[MWIN_TIME_ZONE_BYTES];
+    uint32_t length = 0;
+    if (GetDynamicTimeZoneInformation(&zone) != TIME_ZONE_ID_INVALID)
+    {
+        length = mwinWin32ZoneOf(platform->zoneMap, zone.TimeZoneKeyName, RegionOf(region), id);
+    }
+    mwinSetTimeZone(platform->context, id, length, mwinWin32Now());
+}
+
+void mwinWin32StopSystem(mwinWin32Platform* platform)
+{
+    if (platform->icu != nullptr)
+    {
+        FreeLibrary(platform->icu);
+    }
+    platform->icu = nullptr;
+    platform->zoneMap = nullptr;
+    platform->icuTried = false;
+}
+
 void mwinWin32ApplyTheme(const mwinWin32Window* window)
 {
     BOOL dark = window->platform->context->facts.theme == mwin_themeDark;
@@ -147,6 +227,7 @@ void mwinWin32ReadSystem(mwinWin32Platform* platform)
     facts.snapLayouts = HasSnapLayouts();
     mwinSetSystemFacts(context, &facts, mwinWin32Now());
     ReadLocales(platform);
+    ReadTimeZone(platform);
     for (uint32_t i = 0; i < context->limits.windows && facts.theme != theme; i++)
     {
         if (platform->windows[i].hwnd != nullptr)
@@ -163,6 +244,7 @@ bool mwinWin32IsSystemChange(UINT message, WPARAM wParam)
     case WM_SETTINGCHANGE:
     case WM_SYSCOLORCHANGE:
     case WM_DWMCOLORIZATIONCOLORCHANGED:
+    case WM_TIMECHANGE:
         return true;
     case WM_POWERBROADCAST:
         return wParam == PBT_APMPOWERSTATUSCHANGE;

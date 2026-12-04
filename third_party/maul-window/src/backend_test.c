@@ -224,6 +224,20 @@ static int32_t PrimaryMonitor(const mwinContext* context)
     return count > 0 ? (int32_t)(primary.index1 - 1) : -1;
 }
 
+// A window asked to be fullscreen on a monitor moves to it, as a
+// platform's would; -1 leaves it where it is.
+static void MoveToMonitor(mwinContext* context, uint32_t slot, int32_t monitor)
+{
+    if (monitor >= 0)
+    {
+        mwinEvent display = {0};
+        display.kind = mwin_eventDisplayChanged;
+        display.timeNs = Now(context);
+        display.data.monitor = mwinMonitorIdOf(context, (uint32_t)monitor);
+        mwinPost(context, slot, &display);
+    }
+}
+
 static void Create(mwinContext* context, uint32_t slot)
 {
     mwinWindow* window = &context->windows[slot];
@@ -299,7 +313,8 @@ static mwinOutcome CarryOut(mwinContext* context, uint32_t slot, const mwinReque
         break;
     }
     case mwin_requestMode:
-        PostMode(context, slot, request->value.mode);
+        MoveToMonitor(context, slot, mwinFullscreenMonitor(context, request));
+        PostMode(context, slot, request->value.mode.kind);
         break;
     case mwin_requestVisible:
         PostType(context, slot, request->value.visible ? mwin_eventShown : mwin_eventHidden);
@@ -363,7 +378,8 @@ static void Deliver(mwinContext* context, const mwinEvent* report)
     }
 }
 
-static void Pump(mwinContext* context)
+// Delivers the reports, then answers the requests.
+static void Answer(mwinContext* context)
 {
     mwinTestPlatform* platform = mwinTestPlatformOf(context);
     for (uint32_t i = 0; i < platform->reportCount; i++)
@@ -419,6 +435,13 @@ static void Pump(mwinContext* context)
         }
         mwinComplete(context, pending.slot, pending.request, outcome);
     }
+}
+
+static void Pump(mwinContext* context)
+{
+    Answer(context);
+    // After the answers, so that the sensors follow a request done now.
+    mwinTestPlatformOf(context)->deviceMotion = mwinFollowDeviceMotion(context);
 }
 
 static mwinResult Run(mwinContext* context)
@@ -563,6 +586,47 @@ mwinResult mwinContext_IsTestHoldEnabled(const mwinContext* context, bool* enabl
         return mwin_errorUnsupported;
     }
     *enabledOut = platform->hold;
+    return mwin_success;
+}
+
+mwinResult mwinContext_PostTestDeviceMotion(mwinContext* context, const mwinDeviceMotion* reading,
+                                            uint32_t quarterTurns)
+{
+    if (mwinIsBusy(context))
+    {
+        return mwinBusy(context);
+    }
+    if (context == nullptr || reading == nullptr || quarterTurns > 3)
+    {
+        return mwinMisuse(context);
+    }
+    if (mwinTestPlatformOf(context) == nullptr)
+    {
+        return mwin_errorUnsupported;
+    }
+    mwinMotionSample sample = {
+        .sensors = reading->sensors, .quarterTurns = quarterTurns, .timeNs = reading->timeNs};
+    memcpy(sample.acceleration, reading->acceleration, sizeof sample.acceleration);
+    memcpy(sample.rotationRate, reading->rotationRate, sizeof sample.rotationRate);
+    memcpy(sample.gravity, reading->gravity, sizeof sample.gravity);
+    memcpy(sample.attitude, reading->attitude, sizeof sample.attitude);
+    mwinPostDeviceMotion(context, &sample);
+    return mwin_success;
+}
+
+mwinResult mwinContext_IsTestDeviceMotionOn(const mwinContext* context, bool* onOut)
+{
+    mwinClearOut(onOut, sizeof *onOut);
+    if (context == nullptr || onOut == nullptr)
+    {
+        return mwinMisuse(context);
+    }
+    const mwinTestPlatform* platform = mwinTestPlatformOf(context);
+    if (platform == nullptr)
+    {
+        return mwin_errorUnsupported;
+    }
+    *onOut = platform->deviceMotion;
     return mwin_success;
 }
 
@@ -838,6 +902,24 @@ mwinResult mwinContext_SetTestLocales(mwinContext* context, const char* locales,
     }
     return mwinSetLocales(context, locales, length, Now(context)) ? mwin_success
                                                                   : mwinMisuse(context);
+}
+
+mwinResult mwinContext_SetTestTimeZone(mwinContext* context, const char* id, size_t length)
+{
+    if (mwinIsBusy(context))
+    {
+        return mwinBusy(context);
+    }
+    if (context == nullptr || (id == nullptr && length != 0))
+    {
+        return mwinMisuse(context);
+    }
+    if (mwinTestPlatformOf(context) == nullptr)
+    {
+        return mwin_errorUnsupported;
+    }
+    mwinSetTimeZone(context, id, length, Now(context));
+    return mwin_success;
 }
 
 mwinResult mwinWindow_GetTestCursor(const mwinContext* context, mwinWindowId window,

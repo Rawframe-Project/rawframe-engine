@@ -37,6 +37,7 @@ enum
 {
     mwin_dbusSession = 0,
     mwin_dbusDataRemains = 0,
+    mwin_dbusComplete = 1,
     mwin_dbusMessageError = 3,
     mwin_dbusNotHandled = 1,
     mwin_dbusTypeArray = 'a',
@@ -64,6 +65,8 @@ typedef struct mwinDBusApi
     void (*close)(DBusConnection* connection);
     void (*unrefConnection)(DBusConnection* connection);
     mwinDBusBool (*readWrite)(DBusConnection* connection, int timeoutMs);
+    mwinDBusBool (*getUnixFd)(DBusConnection* connection, int* fd);
+    mwinDBusBool (*hasMessagesToSend)(DBusConnection* connection);
     void (*flush)(DBusConnection* connection);
     int (*dispatch)(DBusConnection* connection);
     DBusMessage* (*newMethodCall)(const char* destination, const char* path, const char* interface,

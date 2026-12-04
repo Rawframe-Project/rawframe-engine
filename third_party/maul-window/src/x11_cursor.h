@@ -22,6 +22,11 @@ void mwinX11StopCursors(mwinX11Platform* platform);
 
 // Carries out a cursor mode or shape request of the window in a slot.
 mwinOutcome mwinX11SetCursorMode(mwinX11Platform* platform, uint32_t slot, mwinCursorMode mode);
+
+// Selects XInput 2's raw motion on the root while a window holds the
+// cursor captured, and drops it once none does; after a cursor mode
+// changes or a window goes.
+void mwinX11FollowRawMotion(mwinX11Platform* platform);
 mwinOutcome mwinX11SetCursorShape(mwinX11Platform* platform, uint32_t slot, mwinCursorShape shape);
 
 // Carries out a request for a cursor made from images:

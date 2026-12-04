@@ -5,6 +5,7 @@
 
 #include "linux_bus.h"
 
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -74,6 +75,7 @@ bool mwinBusConnect(mwinLinuxBus* bus)
         }
         // The library ends the process when the bus goes, unless told.
         bus->api.setExitOnDisconnect(bus->connection, 0);
+        bus->watched = bus->api.getUnixFd(bus->connection, &bus->fd) != 0 && bus->fd >= 0;
     }
     return bus->connection != nullptr;
 }
@@ -93,6 +95,7 @@ bool mwinBusQueue(mwinLinuxBus* bus, DBusMessage* message, mwinBusCall* call, ui
     bool sent = bus->api.sendWithReply(bus->connection, message, &call->pending, -1) &&
                 call->pending != nullptr;
     bus->api.unrefMessage(message);
+    bus->stirred = true;
     call->deadlineNs = nowNs + MWIN_BUS_DEADLINE_NS;
     return sent;
 }
@@ -111,6 +114,7 @@ void mwinBusQueueTell(mwinLinuxBus* bus, DBusMessage* message)
 {
     (void)bus->api.send(bus->connection, message, nullptr);
     bus->api.unrefMessage(message);
+    bus->stirred = true;
 }
 
 void mwinBusTell(mwinLinuxBus* bus, DBusMessage* message)
@@ -119,18 +123,31 @@ void mwinBusTell(mwinLinuxBus* bus, DBusMessage* message)
     mwinBusPump(bus, 0);
 }
 
+// Whether the socket has something to read, or has closed or failed,
+// which a pump also reads.
+MWIN_NODISCARD static bool Readable(int fd)
+{
+    struct pollfd watch = {.fd = fd, .events = POLLIN};
+    return poll(&watch, 1, 0) != 0;
+}
+
 void mwinBusPump(mwinLinuxBus* bus, int waitMs)
 {
-    if (bus->connection == nullptr)
+    if (bus->connection == nullptr ||
+        (waitMs == 0 && bus->watched && !bus->stirred && !Readable(bus->fd)))
     {
         return;
     }
     (void)bus->api.readWrite(bus->connection, waitMs);
     // Answers complete their calls as they are dispatched; nothing
     // handles what comes unasked, and dispatching lets it go.
-    while (bus->api.dispatch(bus->connection) == mwin_dbusDataRemains)
+    int status;
+    while ((status = bus->api.dispatch(bus->connection)) == mwin_dbusDataRemains)
     {
     }
+    // Without the socket, every pump reads and writes anyway.
+    bus->stirred = bus->watched && (status != mwin_dbusComplete ||
+                                    bus->api.hasMessagesToSend(bus->connection) != 0);
 }
 
 DBusMessage* mwinBusAnswer(mwinLinuxBus* bus, mwinBusCall* call, uint64_t nowNs, bool* failed)

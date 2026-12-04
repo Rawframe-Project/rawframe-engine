@@ -333,6 +333,7 @@ void mwinX11DestroyWindow(mwinContext* context, uint32_t slot)
         platform->api.destroyWindow(platform->connection, window->window);
     }
     *window = (mwinX11Window){.monitor = -1, .modeRequest = -1};
+    mwinX11FollowRawMotion(platform);
     if (platform->keyboard.focus == (int32_t)slot)
     {
         platform->keyboard.focus = -1;
@@ -340,14 +341,44 @@ void mwinX11DestroyWindow(mwinContext* context, uint32_t slot)
     }
 }
 
-// Asks the window manager for a mode, which _NET_WM_STATE answers.
+// Moves a window onto a monitor, by its slot, for the window manager to
+// make it fullscreen there: one fullscreen on another monitor leaves
+// that state first, as a window manager keeps a fullscreen window where
+// it is.
+static void MoveToMonitor(mwinX11Platform* platform, mwinX11Window* window, int32_t monitor)
+{
+    if (monitor < 0 || window->monitor == monitor)
+    {
+        return;
+    }
+    if (platform->context->windows[window->slot].state.mode == mwin_modeBorderlessFullscreen)
+    {
+        ChangeState(platform, window->window, stateRemove,
+                    platform->atoms[mwin_atomNetWmStateFullscreen], 0);
+    }
+    // Centered, so that the window manager finds it on that monitor.
+    mwinPixelRect area = platform->context->monitors[monitor].info.bounds;
+    int64_t x = (int64_t)area.x + ((int64_t)area.width - (int64_t)window->width) / 2;
+    int64_t y = (int64_t)area.y + ((int64_t)area.height - (int64_t)window->height) / 2;
+    const uint32_t place[2] = {(uint32_t)(int32_t)(x > area.x ? x : area.x),
+                               (uint32_t)(int32_t)(y > area.y ? y : area.y)};
+    platform->api.configureWindow(platform->connection, window->window,
+                                  XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, place);
+}
+
+// Asks the window manager for a mode, and for borderless fullscreen on
+// a monitor moves the window there first; _NET_WM_STATE answers.
 static int RequestMode(mwinX11Platform* platform, mwinX11Window* window, uint32_t index,
-                       mwinWindowMode mode)
+                       mwinWindowMode mode, int32_t monitor)
 {
     const xcb_atom_t* atoms = platform->atoms;
     if (!platform->windowManager)
     {
         return mwin_outcomeUnsupported;
+    }
+    if (mode == mwin_modeBorderlessFullscreen)
+    {
+        MoveToMonitor(platform, window, monitor);
     }
     if (mode == mwin_modeMinimized)
     {
@@ -480,7 +511,8 @@ static int CarryOut(mwinX11Platform* platform, mwinX11Window* window, mwinWindow
     case mwin_requestAspectRatio:
         return CarryOutGeometry(platform, window, request);
     case mwin_requestMode:
-        return RequestMode(platform, window, index, request->value.mode);
+        return RequestMode(platform, window, index, request->value.mode.kind,
+                           mwinFullscreenMonitor(platform->context, request));
     case mwin_requestVisible:
         (request->value.visible ? api->mapWindow : api->unmapWindow)(platform->connection,
                                                                      window->window);
@@ -693,7 +725,7 @@ static void OnState(mwinX11Platform* platform, uint32_t slot)
         event.data.mode = mode;
         Post(platform, slot, event);
     }
-    if (window->modeRequest >= 0 && core->requests[window->modeRequest].value.mode == mode)
+    if (window->modeRequest >= 0 && core->requests[window->modeRequest].value.mode.kind == mode)
     {
         mwinComplete(platform->context, slot, (uint32_t)window->modeRequest, mwin_outcomeDone);
         window->modeRequest = -1;
@@ -827,9 +859,8 @@ bool mwinX11HandleWindowEvent(mwinX11Platform* platform, const xcb_generic_event
     }
 }
 
-void mwinX11CheckDeadlines(mwinX11Platform* platform)
+void mwinX11CheckDeadlines(mwinX11Platform* platform, uint64_t now)
 {
-    uint64_t now = mwinMonotonicNow();
     for (uint32_t i = 0; i < platform->context->limits.windows; i++)
     {
         mwinX11Window* window = &platform->windows[i];

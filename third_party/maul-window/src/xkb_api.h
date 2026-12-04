@@ -31,6 +31,7 @@ typedef struct mwinXkbApi
     typeof(xkb_state_mod_name_is_active)* stateModNameIsActive;
     typeof(xkb_state_serialize_layout)* stateSerializeLayout;
     typeof(xkb_keysym_to_utf32)* keysymToUtf32;
+    typeof(xkb_keysym_to_utf8)* keysymToUtf8;
     typeof(xkb_compose_table_new_from_locale)* composeTableNewFromLocale;
     typeof(xkb_compose_table_unref)* composeTableUnref;
     typeof(xkb_compose_state_new)* composeStateNew;

@@ -189,6 +189,7 @@ static void Stop(mwinContext* context)
 #endif
     mwinWin32KeepAwake(platform, false);
     mwinWin32StopTouchKeyboard(platform);
+    mwinWin32StopSystem(platform);
     mwinWin32StopOcclusion(platform);
     mwinWin32StopOle(platform);
     context->backendData = nullptr;

@@ -21,8 +21,19 @@ static const uint8_t s_hatBits[8] = {1, 1 | 2, 2, 2 | 4, 4, 4 | 8, 8, 8 | 1};
 // The axes DirectInput numbers: the six from X, then two sliders.
 #define DIRECT_AXES (USAGE_RZ - USAGE_X + 3)
 
-// The distinct usages of a page.
+// The distinct usages of a page, and the 64-bit words a set of them
+// takes.
 #define PAGE_USAGES 65536u
+#define SET_WORDS   (PAGE_USAGES / 64u)
+
+// How many usages of first to last lie in low to high: a device's range
+// may span its whole page, so it is never walked usage by usage.
+static uint32_t Overlap(uint32_t first, uint32_t last, uint32_t low, uint32_t high)
+{
+    uint32_t from = first > low ? first : low;
+    uint32_t to = last < high ? last : high;
+    return from <= to ? to - from + 1 : 0;
+}
 
 mwinHidRooms mwinHidMeasure(const mwinHidCap* buttons, size_t buttonCount, const mwinHidCap* values,
                             size_t valueCount)
@@ -38,42 +49,55 @@ mwinHidRooms mwinHidMeasure(const mwinHidCap* buttons, size_t buttonCount, const
     rooms.buttons = usages < PAGE_USAGES ? (uint32_t)usages : PAGE_USAGES;
     for (size_t i = 0; i < valueCount; i++)
     {
-        for (uint32_t usage = values[i].first;
-             values[i].page == MWIN_HID_PAGE_GENERIC && usage <= values[i].last; usage++)
+        if (values[i].page == MWIN_HID_PAGE_GENERIC)
         {
-            rooms.axes += usage >= USAGE_SLIDER && usage <= USAGE_WHEEL;
-            rooms.hats += usage == USAGE_HAT;
+            rooms.axes += Overlap(values[i].first, values[i].last, USAGE_SLIDER, USAGE_WHEEL);
+            rooms.hats += Overlap(values[i].first, values[i].last, USAGE_HAT, USAGE_HAT);
         }
     }
     return rooms;
 }
 
-// Adds a Button page usage in order, once.
-static void AddButton(mwinHidControls* hid, uint16_t usage)
+// Puts the usages first to last in a set, a word at a time.
+static void Mark(uint64_t* set, uint32_t first, uint32_t last)
 {
-    uint32_t* count = &hid->controls.buttonCount;
-    uint32_t at = 0;
-    while (at < *count && hid->buttons[at] < usage)
+    for (uint32_t usage = first; usage <= last;)
     {
-        at++;
+        uint32_t bit = usage % 64u;
+        uint32_t end = last - usage < 63u - bit ? last - usage + bit : 63u;
+        uint64_t span = end - bit == 63u ? ~0ull : ((1ull << (end - bit + 1u)) - 1u) << bit;
+        set[usage / 64u] |= span;
+        usage += end - bit + 1u;
     }
-    if ((at < *count && hid->buttons[at] == usage) || *count >= hid->rooms.buttons)
-    {
-        return;
-    }
-    memmove(&hid->buttons[at + 1], &hid->buttons[at], (*count - at) * sizeof(uint16_t));
-    hid->buttons[at] = usage;
-    *count += 1;
 }
 
 void mwinHidAddButtons(mwinHidControls* hid, const mwinHidCap* caps, size_t count)
 {
+    // The usages as a set, those numbered already among them; a device
+    // may give thousands of capabilities, each over the whole page.
+    uint64_t set[SET_WORDS] = {0};
+    uint32_t* numbered = &hid->controls.buttonCount;
+    for (uint32_t i = 0; i < *numbered; i++)
+    {
+        Mark(set, hid->buttons[i], hid->buttons[i]);
+    }
     for (size_t i = 0; i < count; i++)
     {
-        for (uint32_t usage = caps[i].first;
-             caps[i].page == MWIN_HID_PAGE_BUTTON && usage <= caps[i].last; usage++)
+        if (caps[i].page == MWIN_HID_PAGE_BUTTON && caps[i].first <= caps[i].last)
         {
-            AddButton(hid, (uint16_t)usage);
+            Mark(set, caps[i].first, caps[i].last);
+        }
+    }
+    // In order, each once, as many as the room holds.
+    *numbered = 0;
+    for (uint32_t word = 0; word < SET_WORDS && *numbered < hid->rooms.buttons; word++)
+    {
+        for (uint32_t bit = 0; set[word] != 0 && bit < 64u && *numbered < hid->rooms.buttons; bit++)
+        {
+            if ((set[word] >> bit & 1u) != 0)
+            {
+                hid->buttons[(*numbered)++] = (uint16_t)(word * 64u + bit);
+            }
         }
     }
 }
@@ -102,8 +126,11 @@ void mwinHidAddValues(mwinHidControls* hid, const mwinHidCap* caps, size_t count
     uint32_t extraRoom = hid->rooms.axes > DIRECT_AXES ? hid->rooms.axes - DIRECT_AXES : 0;
     for (size_t i = 0; i < count; i++)
     {
-        for (uint32_t usage = caps[i].first;
-             caps[i].page == MWIN_HID_PAGE_GENERIC && usage <= caps[i].last; usage++)
+        // Only X to the hat switch count: the range's overlap with them.
+        uint32_t first = caps[i].first > USAGE_X ? caps[i].first : USAGE_X;
+        uint32_t last = caps[i].last < USAGE_HAT ? caps[i].last : USAGE_HAT;
+        for (uint32_t usage = first; caps[i].page == MWIN_HID_PAGE_GENERIC && usage <= last;
+             usage++)
         {
             mwinHidValue value = ValueOf(&caps[i], (uint16_t)usage);
             if (usage >= USAGE_X && usage <= USAGE_RZ)

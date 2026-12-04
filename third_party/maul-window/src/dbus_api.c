@@ -39,6 +39,8 @@ mwinResult mwinLoadDBus(mwinDBusApi* api)
         FIND(setExitOnDisconnect, dbus_connection_set_exit_on_disconnect) &&
         FIND(close, dbus_connection_close) && FIND(unrefConnection, dbus_connection_unref) &&
         FIND(readWrite, dbus_connection_read_write) && FIND(flush, dbus_connection_flush) &&
+        FIND(getUnixFd, dbus_connection_get_unix_fd) &&
+        FIND(hasMessagesToSend, dbus_connection_has_messages_to_send) &&
         FIND(dispatch, dbus_connection_dispatch) &&
         FIND(newMethodCall, dbus_message_new_method_call) &&
         FIND(unrefMessage, dbus_message_unref) &&

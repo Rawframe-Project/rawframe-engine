@@ -23,6 +23,7 @@
 #include <android/looper.h>
 #include <android/native_activity.h>
 #include <android/native_window.h>
+#include <android/sensor.h>
 #include <jni.h>
 #include <limits.h>
 
@@ -100,9 +101,27 @@ typedef struct mwinAndroidScreen
     jclass screen;
     jmethodID readFacts;
     jmethodID readName;
+    jmethodID readRotation;
     int32_t monitor;
     uint64_t readNs;
 } mwinAndroidScreen;
+
+// The device's motion sensors read: the accelerometer, the gyroscope,
+// the gravity sensor and the rotation vector.
+#define MWIN_ANDROID_SENSORS 4
+
+// The device's motion sensors: the manager and the device's default
+// sensor of each type, null where it has none, looked for at the first
+// request; the event queue while they run; how far the device was
+// turned at the last pump.
+typedef struct mwinAndroidSensors
+{
+    ASensorManager* manager;
+    const ASensor* sensors[MWIN_ANDROID_SENSORS];
+    bool looked;
+    ASensorEventQueue* queue;
+    uint32_t quarterTurns;
+} mwinAndroidSensors;
 
 // The key codes the backend keeps a state of: the keyboard's usages up
 // to the right Meta key.
@@ -238,6 +257,7 @@ struct mwinAndroidPlatform
     mwinAndroidDrops drops;
     mwinAndroidAccessibility accessibility;
     mwinAndroidScreen screen;
+    mwinAndroidSensors sensors;
     // When the facts were last read.
     uint64_t factsReadNs;
     // An input method's commit or composition as UTF-8, limits'
@@ -404,6 +424,17 @@ MWIN_NODISCARD bool mwinAndroidFindScreen(mwinAndroidPlatform* platform, ANative
 void mwinAndroidStopScreen(mwinAndroidPlatform* platform);
 void mwinAndroidReadScreen(mwinAndroidPlatform* platform);
 void mwinAndroidPumpScreen(mwinAndroidPlatform* platform, uint64_t nowNs);
+// How far the device is turned counter-clockwise, in quarter turns, as
+// the display follows it; 0 when Android does not say.
+uint32_t mwinAndroidReadRotation(mwinAndroidPlatform* platform);
+
+// The device's motion (android_sensors.c): a request's answer, done
+// where the device has any of the sensors; the sensors started or
+// stopped as the windows ask, at every pump while the activity is
+// started; stopped when it stops and at the backend's stop.
+mwinOutcome mwinAndroidSetDeviceMotion(mwinAndroidPlatform* platform, bool enabled);
+void mwinAndroidPumpSensors(mwinAndroidPlatform* platform);
+void mwinAndroidStopSensors(mwinAndroidPlatform* platform);
 void mwinAndroidPostDisplay(mwinAndroidPlatform* platform);
 
 // The backend's window operations (android_window.c).

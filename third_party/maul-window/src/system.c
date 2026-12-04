@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
 //
-// The system's preferences and facts, and the preferred locales, as the
-// backend reports them.
+// The system's preferences and facts, the preferred locales and the
+// time zone, as the backend reports them.
 
 #include "maul-window/system.h"
 
@@ -72,6 +72,53 @@ bool mwinSetLocales(mwinContext* context, const char* locales, size_t length, ui
     return true;
 }
 
+// A part of an id begins with a letter, as every name of the time zone
+// database does: "Etc/GMT+3", never "+3" or "..".
+bool mwinIsTimeZoneId(const char* id, size_t length)
+{
+    if (id == nullptr || length == 0 || length > MWIN_TIME_ZONE_BYTES)
+    {
+        return false;
+    }
+    bool partBegins = true;
+    for (size_t i = 0; i < length; i++)
+    {
+        char c = id[i];
+        bool letter = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+        bool other = (c >= '0' && c <= '9') || c == '_' || c == '+' || c == '-';
+        if (c == '/' && !partBegins)
+        {
+            partBegins = true;
+            continue;
+        }
+        if (!(letter || (other && !partBegins)))
+        {
+            return false;
+        }
+        partBegins = false;
+    }
+    return !partBegins;
+}
+
+void mwinSetTimeZone(mwinContext* context, const char* id, size_t length, uint64_t timeNs)
+{
+    if (!mwinIsTimeZoneId(id, length))
+    {
+        length = 0;
+    }
+    if (length == context->timeZoneLength &&
+        (length == 0 || memcmp(context->timeZone, id, length) == 0))
+    {
+        return;
+    }
+    if (length > 0)
+    {
+        memcpy(context->timeZone, id, length);
+    }
+    context->timeZoneLength = (uint8_t)length;
+    PostGlobalType(context, mwin_eventTimeZoneChanged, timeNs);
+}
+
 mwinResult mwinContext_GetSystemFacts(const mwinContext* context, mwinSystemFacts* factsOut)
 {
     mwinClearOut(factsOut, sizeof *factsOut);
@@ -95,4 +142,17 @@ mwinResult mwinContext_GetPreferredLocales(const mwinContext* context, char* buf
     return mwinClearOnFailure(
         mwinGiveBytes(context->locales, length, bufferOut, capacity, lengthOut), bufferOut,
         capacity);
+}
+
+mwinResult mwinContext_GetTimeZone(const mwinContext* context, char* bufferOut, size_t capacity,
+                                   size_t* lengthOut)
+{
+    mwinClearOut(lengthOut, sizeof *lengthOut);
+    if (context == nullptr || lengthOut == nullptr || (bufferOut == nullptr && capacity != 0))
+    {
+        return mwinClearOnFailure(mwinMisuse(context), bufferOut, capacity);
+    }
+    return mwinClearOnFailure(
+        mwinGiveBytes(context->timeZone, context->timeZoneLength, bufferOut, capacity, lengthOut),
+        bufferOut, capacity);
 }

@@ -163,7 +163,7 @@ static void PostKey(mwinWaylandPlatform* platform, mwinEventKind type, uint32_t 
     mwinPost(platform->context, (uint32_t)keyboard->focus, &event);
     int32_t length = type == mwin_eventKeyDown
                          ? mwinXkbType(&keyboard->xkb, evdev, !repeat, platform->keyText,
-                                       platform->context->limits.textBytesPerWindow + 1u)
+                                       platform->context->limits.textBytesPerWindow + 1u, nullptr)
                          : 0;
     // Text past the room is lost, and a reset says so.
     mwinEvent typed = {.kind = length < 0 ? mwin_eventInputStateReset : mwin_eventTextInput,

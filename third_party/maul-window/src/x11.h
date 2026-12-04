@@ -280,6 +280,9 @@ struct mwinX11Platform
     // opcode, 0 without XInput 2 raw motion.
     uint8_t randrEvent;
     uint8_t xinputOpcode;
+    // Raw motion is selected on the root: while a window holds the
+    // cursor captured (mwinX11FollowRawMotion).
+    bool rawMotion;
     // XI 2.1: windows read the pointer through XI2, with the scroll
     // valuators of its devices (x11_scroll.h).
     bool smoothScroll;
@@ -308,6 +311,9 @@ struct mwinX11Platform
     // The time of the latest key or button event, which taking the
     // selection quotes.
     xcb_timestamp_t inputTime;
+    // The clock as read once in this pump, 0 before it is; read again
+    // only for an event stamped later (x11_input.c's NowOf and TimeOf).
+    uint64_t clockNs;
     // The connection failed; the loop stops.
     bool failed;
     // One per window slot, and one per monitor slot.

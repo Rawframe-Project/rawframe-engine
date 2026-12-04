@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
 //
-// The preferred languages on Apple's systems (apple_locale.h).
+// The preferred languages and the time zone on Apple's systems
+// (apple_locale.h).
 
 #include "apple_locale.h"
 
@@ -23,4 +24,11 @@ void mwinAppleReadLocales(mwinContext* context, uint64_t nowNs)
     }
     (void)mwinSetLocales(context, list != nullptr ? list : "", list != nullptr ? strlen(list) : 0,
                          nowNs);
+}
+
+void mwinAppleReadTimeZone(mwinContext* context, uint64_t nowNs)
+{
+    [NSTimeZone resetSystemTimeZone];
+    const char* name = NSTimeZone.systemTimeZone.name.UTF8String;
+    mwinSetTimeZone(context, name, name != nullptr ? strlen(name) : 0, nowNs);
 }

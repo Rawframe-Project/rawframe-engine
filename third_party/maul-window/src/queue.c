@@ -79,6 +79,8 @@ static int CoalesceClass(mwinEventKind type)
         return 21;
     case mwin_eventGamepadChanged:
         return 22;
+    case mwin_eventTimeZoneChanged:
+        return 23;
     default:
         return 0;
     }

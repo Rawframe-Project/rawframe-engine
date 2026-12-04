@@ -54,9 +54,11 @@ mwinKey mwinXkbMapKeyCode(const mwinXkbKeyboard* keyboard, mwinKeyCode code);
 // The text a key typed as it went down, into text of capacity bytes
 // with a NUL after it: through a compose sequence when compose is true
 // and one runs or starts, none for control characters. Returns its
-// length in bytes, or -1 when it needs capacity bytes or more.
+// length in bytes, or -1 when it needs capacity bytes or more. The
+// key's symbol, as xkb_state_key_get_one_sym gives it, goes to keysym
+// where it is not null.
 int32_t mwinXkbType(mwinXkbKeyboard* keyboard, uint32_t evdev, bool compose, char* text,
-                    uint32_t capacity);
+                    uint32_t capacity, uint32_t* keysym);
 
 // Whether a key repeats while held, and ends a compose sequence.
 MWIN_NODISCARD bool mwinXkbRepeats(const mwinXkbKeyboard* keyboard, uint32_t evdev);

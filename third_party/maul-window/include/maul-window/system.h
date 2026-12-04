@@ -3,8 +3,8 @@
 //
 // What the system says about the user's preferences and the machine:
 // the theme and accent color, reduced motion and text scale, the power
-// source, and the preferred locales. Each has a notification when it
-// changes; the values are read at any time.
+// source, the preferred locales and the time zone. Each has a
+// notification when it changes; the values are read at any time.
 
 #ifndef MAUL_WINDOW_SYSTEM_H
 #define MAUL_WINDOW_SYSTEM_H
@@ -17,6 +17,10 @@
 extern "C"
 {
 #endif
+
+// The longest time zone id kept, in bytes; the time zone database's
+// longest is 32.
+#define MWIN_TIME_ZONE_BYTES 64
 
     // The system's light or dark look.
     typedef int32_t mwinTheme;
@@ -83,6 +87,34 @@ extern "C"
                                                                        char* bufferOut,
                                                                        size_t capacity,
                                                                        size_t* lengthOut);
+
+    /// Reads the system's time zone as its id in the IANA time zone
+    /// database ("Europe/Istanbul"); empty where the platform does not
+    /// say. Only the id: the zone's rules, its offsets and their changes,
+    /// are the time zone database's, which the program brings. An id the
+    /// platform gives that cannot be one, with a byte other than ASCII
+    /// letters, digits and `/_+-`, a part that is empty or does not
+    /// begin with a letter, or longer than MWIN_TIME_ZONE_BYTES, is
+    /// taken as none. mwin_eventTimeZoneChanged says it changed.
+    ///
+    /// @param context    The context.
+    /// @param bufferOut  Receives the id, not NUL-terminated. May be NULL
+    ///                   when capacity is 0. Zeroed over capacity on failure,
+    ///                   so a buffer too short holds none of it. On success,
+    ///                   the bytes past those it reports are left as they
+    ///                   were.
+    /// @param capacity   The bytes bufferOut holds; MWIN_TIME_ZONE_BYTES
+    ///                   holds every id.
+    /// @param lengthOut  Receives the id's length in bytes. On
+    ///                   `mwin_errorCapacity`, the bytes needed; 0 on any
+    ///                   other failure.
+    /// @return `mwin_success`; `mwin_errorCapacity` when the id does not
+    ///         fit; `mwin_errorInvalid` for a NULL argument.
+    /// @par Thread safety
+    /// Main thread only.
+    MWIN_NODISCARD MWIN_API mwinResult mwinContext_GetTimeZone(const mwinContext* context,
+                                                               char* bufferOut, size_t capacity,
+                                                               size_t* lengthOut);
 
 #ifdef __cplusplus
 }

@@ -23,7 +23,7 @@ MWIN_NODISCARD bool mwinX11HandleWindowEvent(mwinX11Platform* platform,
                                              const xcb_generic_event_t* event);
 
 // Answers the mode requests the window manager left unanswered past
-// their deadline.
-void mwinX11CheckDeadlines(mwinX11Platform* platform);
+// their deadline, at the time now.
+void mwinX11CheckDeadlines(mwinX11Platform* platform, uint64_t now);
 
 #endif // MAUL_WINDOW_SRC_X11_WINDOW_H

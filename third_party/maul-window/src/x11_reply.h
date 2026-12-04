@@ -84,9 +84,23 @@ void mwinX11NextClass(mwinX11Classes* classes);
 // An info's name, of its name_len bytes.
 const char* mwinX11DeviceName(const xcb_input_xi_device_info_t* info);
 
+// The valuators an XI2 device event carries (a pointer's, a pen's or a
+// touch's, which share a button event's layout): a mask of words 32-bit
+// words, and one value for each bit set, in the bits' order.
+typedef struct mwinX11Valuators
+{
+    const uint32_t* mask;
+    const xcb_input_fp3232_t* values;
+    int words;
+    int count;
+} mwinX11Valuators;
+
 // Whether an XInput event holds the fields of its type the backend
 // reads, and its valuators: the mask and the values the mask names.
-MWIN_NODISCARD bool mwinX11XiEventWhole(const mwinX11Api* api, const xcb_ge_generic_event_t* event);
+// For a device event, the valuators too, found once here; none for
+// another event.
+MWIN_NODISCARD bool mwinX11XiEventWhole(const mwinX11Api* api, const xcb_ge_generic_event_t* event,
+                                        mwinX11Valuators* valuators);
 
 // The screen of a number in the setup, NULL where the setup does not
 // hold it whole, nor every screen before it.

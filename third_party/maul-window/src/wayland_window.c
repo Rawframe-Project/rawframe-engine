@@ -294,8 +294,8 @@ static void Reconfigure(mwinWaylandWindow* window, bool resized)
         // replaced or forgot it when it was superseded.
         MWIN_ASSERT(request->status == mwin_requestActive && request->kind == mwin_requestMode);
         mwinComplete(context, window->slot, (uint32_t)window->modeRequest,
-                     request->value.mode == window->proposedMode ? mwin_outcomeDone
-                                                                 : mwin_outcomeDenied);
+                     request->value.mode.kind == window->proposedMode ? mwin_outcomeDone
+                                                                      : mwin_outcomeDenied);
         window->modeRequest = -1;
     }
 }
@@ -376,15 +376,33 @@ static void SetTitle(mwinWaylandWindow* window, const char* title, size_t length
     SetString(&platform->api, window->toplevel, XDG_TOPLEVEL_SET_TITLE, platform->title);
 }
 
-// Asks the compositor for a mode; the next configure answers.
-static void RequestMode(mwinWaylandWindow* window, mwinWindowMode mode)
+// The output of a monitor, by its slot, or null for -1 or a monitor no
+// output stands for.
+static struct wl_output* OutputOf(const mwinWaylandPlatform* platform, int32_t monitor)
+{
+    for (uint32_t i = 0; monitor >= 0 && i < platform->context->limits.monitors; i++)
+    {
+        if (platform->outputs[i].output != nullptr && platform->outputs[i].monitor == monitor)
+        {
+            return platform->outputs[i].output;
+        }
+    }
+    return nullptr;
+}
+
+// Asks the compositor for a mode, and for borderless fullscreen the
+// monitor's output, null to let it choose; the next configure answers.
+static void RequestMode(mwinWaylandWindow* window, mwinWindowMode mode, int32_t monitor)
 {
     const mwinWaylandApi* api = &window->platform->api;
     void* toplevel = window->toplevel;
     switch (mode)
     {
     case mwin_modeBorderlessFullscreen:
-        (void)mwinWlCreateFor(api, toplevel, XDG_TOPLEVEL_SET_FULLSCREEN, nullptr, nullptr);
+        // set_fullscreen's one argument, a nullable output.
+        (void)api->proxyMarshalFlags((struct wl_proxy*)toplevel, XDG_TOPLEVEL_SET_FULLSCREEN,
+                                     nullptr, mwinWlVersion(api, toplevel), 0,
+                                     OutputOf(window->platform, monitor));
         break;
     case mwin_modeMaximized:
         (void)mwinWlRequest(api, toplevel, XDG_TOPLEVEL_UNSET_FULLSCREEN, nullptr, 0);
@@ -457,7 +475,7 @@ static void MakeToplevel(mwinWaylandWindow* window, const mwinWindow* core)
     AddExtensions(window, core->def.style);
     if (core->def.mode != mwin_modeWindowed && core->def.mode != mwin_modeMinimized)
     {
-        RequestMode(window, core->def.mode);
+        RequestMode(window, core->def.mode, -1);
     }
 }
 
@@ -646,8 +664,9 @@ static int CarryOut(mwinWaylandWindow* window, mwinWindow* core, uint32_t index)
         mwinWaylandUpdateFrame(window->platform, window->slot);
         return mwin_outcomeDone;
     case mwin_requestMode:
-        RequestMode(window, request->value.mode);
-        if (request->value.mode == mwin_modeMinimized)
+        RequestMode(window, request->value.mode.kind,
+                    mwinFullscreenMonitor(window->platform->context, request));
+        if (request->value.mode.kind == mwin_modeMinimized)
         {
             return Minimize(window);
         }

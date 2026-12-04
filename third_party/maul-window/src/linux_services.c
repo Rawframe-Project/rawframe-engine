@@ -37,6 +37,7 @@ void mwinLinuxServicesStart(mwinLinuxServices* services, mwinContext* context, c
                    mwinMonotonicNow());
     mwinLanguagesStart(&services->languages, context, &services->system, room, locales, length,
                        mwinMonotonicNow());
+    mwinTimeZoneStart(&services->zone, context, "/etc", mwinMonotonicNow());
 }
 
 // Runs xdg-open on a target, followed until it ends: -1, or the outcome
@@ -241,6 +242,7 @@ void mwinLinuxServicesPump(mwinLinuxServices* services, uint64_t nowNs, bool awa
     }
     mwinPowerPump(&services->power, nowNs);
     mwinLanguagesPump(&services->languages, nowNs);
+    mwinTimeZonePump(&services->zone, nowNs);
     PumpReveals(services, nowNs);
     PumpOpeners(services, nowNs);
     mwinDialogsPump(&services->dialogs, nowNs);
@@ -261,6 +263,7 @@ void mwinLinuxServicesStop(mwinLinuxServices* services)
     mwinSettingsStop(&services->settings);
     mwinPowerStop(&services->power);
     mwinLanguagesStop(&services->languages);
+    mwinTimeZoneStop(&services->zone);
     mwinBusClose(&services->system);
     if (services->bus.connection != nullptr)
     {

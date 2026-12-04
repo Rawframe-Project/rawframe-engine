@@ -251,6 +251,28 @@ MWIN_NODISCARD static bool IsConfined(mwinCursorMode mode)
            mode == mwin_cursorCaptured;
 }
 
+void mwinX11FollowRawMotion(mwinX11Platform* platform)
+{
+    bool wanted = false;
+    for (uint32_t i = 0; i < platform->context->limits.windows; i++)
+    {
+        const mwinX11Window* window = &platform->windows[i];
+        wanted = wanted ||
+                 (window->window != XCB_WINDOW_NONE && window->cursorMode == mwin_cursorCaptured);
+    }
+    if (platform->xinputOpcode == 0 || wanted == platform->rawMotion)
+    {
+        return;
+    }
+    platform->rawMotion = wanted;
+    const struct
+    {
+        xcb_input_event_mask_t head;
+        uint32_t mask;
+    } select = {{XCB_INPUT_DEVICE_ALL_MASTER, 1}, wanted ? XCB_INPUT_XI_EVENT_MASK_RAW_MOTION : 0u};
+    platform->api.xiSelectEvents(platform->connection, platform->screen->root, 1, &select.head);
+}
+
 mwinOutcome mwinX11SetCursorMode(mwinX11Platform* platform, uint32_t slot, mwinCursorMode mode)
 {
     if (mode == mwin_cursorCaptured && platform->xinputOpcode == 0)
@@ -259,6 +281,7 @@ mwinOutcome mwinX11SetCursorMode(mwinX11Platform* platform, uint32_t slot, mwinC
     }
     mwinX11Window* window = &platform->windows[slot];
     window->cursorMode = mode;
+    mwinX11FollowRawMotion(platform);
     Apply(platform, window);
     bool focused = platform->context->windows[slot].state.focused;
     Confine(platform, window, IsConfined(mode) && focused);

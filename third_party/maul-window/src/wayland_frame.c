@@ -5,6 +5,7 @@
 
 #include "wayland_frame.h"
 
+#include "caption.h"
 #include "chrome.h"
 #include "wayland_cursor.h"
 
@@ -14,20 +15,10 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-// The invisible resize margin around the frame, the reach of a corner
-// along each edge, and the size of a button's glyph, in logical units.
+// The invisible resize margin around the frame and the reach of a
+// corner along each edge, in logical units.
 #define MARGIN 6
 #define CORNER 16
-#define GLYPH  10
-
-// The caption buttons, from the right.
-enum
-{
-    buttonClose = 0,
-    buttonMaximize = 1,
-    buttonMinimize = 2,
-    BUTTONS = 3,
-};
 
 // A part's place and size in the content surface's logical units.
 typedef struct Rect
@@ -38,18 +29,10 @@ typedef struct Rect
     int32_t height;
 } Rect;
 
-// The caption's colors, premultiplied ARGB.
-typedef struct Palette
-{
-    uint32_t background;
-    uint32_t glyph;
-    uint32_t hover;
-    uint32_t closeHover;
-    uint32_t closeGlyph;
-} Palette;
-
-static const Palette s_light = {0xFFEBEBEBu, 0xFF2E2E2Eu, 0xFFD4D4D4u, 0xFFC42B1Cu, 0xFFFFFFFFu};
-static const Palette s_dark = {0xFF2B2B2Bu, 0xFFE6E6E6u, 0xFF454545u, 0xFFC42B1Cu, 0xFFFFFFFFu};
+static const mwinCaptionPalette s_light = {0xFFEBEBEBu, 0xFF2E2E2Eu, 0xFFD4D4D4u, 0xFFC42B1Cu,
+                                           0xFFFFFFFFu};
+static const mwinCaptionPalette s_dark = {0xFF2B2B2Bu, 0xFFE6E6E6u, 0xFF454545u, 0xFFC42B1Cu,
+                                          0xFFFFFFFFu};
 
 static const mwinWaylandWindow* WindowOf(const mwinWaylandPlatform* platform, uint32_t slot)
 {
@@ -74,10 +57,16 @@ int32_t mwinWaylandCaptionOf(const mwinWaylandPlatform* platform, const mwinWayl
 static Rect PartRect(int part, int32_t width, int32_t height)
 {
     int32_t tall = height + MWIN_FRAME_CAPTION + 2 * MARGIN;
+    // The buttons are as tall as the caption each, from its right end,
+    // cut at its left end on a narrower window.
+    int32_t buttons = MWIN_FRAME_CAPTION * mwin_captionButtons;
+    buttons = width < buttons ? width : buttons;
     switch (part)
     {
     case mwin_framePartCaption:
         return (Rect){0, -MWIN_FRAME_CAPTION, width, MWIN_FRAME_CAPTION};
+    case mwin_framePartButtons:
+        return (Rect){width - buttons, -MWIN_FRAME_CAPTION, buttons, MWIN_FRAME_CAPTION};
     case mwin_framePartTop:
         return (Rect){0, -MWIN_FRAME_CAPTION - MARGIN, width, MARGIN};
     case mwin_framePartLeft:
@@ -89,98 +78,21 @@ static Rect PartRect(int part, int32_t width, int32_t height)
     }
 }
 
-// The distance from a point to a segment.
-static float SegmentDistance(float x, float y, float ax, float ay, float bx, float by)
-{
-    float dx = bx - ax;
-    float dy = by - ay;
-    float t = ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy);
-    t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
-    float ex = x - (ax + t * dx);
-    float ey = y - (ay + t * dy);
-    return sqrtf(ex * ex + ey * ey);
-}
-
-// The distance from a point to the outline of a square centered at the
-// origin.
-static float SquareDistance(float x, float y, float half)
-{
-    return fabsf(fmaxf(fabsf(x) - half, fabsf(y) - half));
-}
-
-// How much of a pixel a button's glyph covers, from its center in the
-// glyph's units, for a line half a unit thick.
-static float Coverage(int button, bool maximized, float x, float y, float pixel)
-{
-    float half = GLYPH / 2.0f;
-    float distance = 0.0f;
-    switch (button)
-    {
-    case buttonClose:
-        distance = fminf(SegmentDistance(x, y, -half, -half, half, half),
-                         SegmentDistance(x, y, -half, half, half, -half));
-        break;
-    case buttonMaximize:
-        // Restoring shows two squares, one behind the other.
-        distance = maximized ? fminf(SquareDistance(x + 1.5f, y - 1.5f, half - 1.5f),
-                                     SquareDistance(x - 1.5f, y + 1.5f, half - 1.5f))
-                             : SquareDistance(x, y, half);
-        break;
-    default:
-        distance = SegmentDistance(x, y, -half, 0.0f, half, 0.0f);
-        break;
-    }
-    float coverage = (0.5f + pixel / 2.0f - distance) / pixel;
-    return coverage < 0.0f ? 0.0f : (coverage > 1.0f ? 1.0f : coverage);
-}
-
-static uint32_t Blend(uint32_t under, uint32_t over, float amount)
-{
-    uint32_t result = 0xFF000000u;
-    for (int shift = 0; shift < 24; shift += 8)
-    {
-        float a = (float)((under >> shift) & 0xFFu);
-        float b = (float)((over >> shift) & 0xFFu);
-        result |= (uint32_t)lroundf(a + (b - a) * amount) << shift;
-    }
-    return result;
-}
-
-// Draws the caption: its background and, from the right, the close,
-// maximize and minimize buttons.
-static void DrawCaption(uint32_t* pixels, int32_t width, int32_t height, int32_t scale,
-                        const Palette* palette, int hover, bool maximized)
-{
-    int32_t size = MWIN_FRAME_CAPTION * scale;
-    for (int32_t y = 0; y < height; y++)
-    {
-        for (int32_t x = 0; x < width; x++)
-        {
-            int32_t button = (width - 1 - x) / size;
-            uint32_t color = palette->background;
-            if (button >= BUTTONS)
-            {
-                pixels[y * width + x] = color;
-                continue;
-            }
-            bool closeHover = button == buttonClose && hover == buttonClose;
-            color = button == hover ? (closeHover ? palette->closeHover : palette->hover) : color;
-            float cx = (float)(width - button * size) - (float)size / 2.0f;
-            float gx = ((float)x + 0.5f - cx) / (float)scale;
-            float gy = ((float)y + 0.5f - (float)height / 2.0f) / (float)scale;
-            float cover = Coverage(button, maximized, gx, gy, 1.0f / (float)scale);
-            uint32_t glyph = closeHover ? palette->closeGlyph : palette->glyph;
-            pixels[y * width + x] = Blend(color, glyph, cover);
-        }
-    }
-}
-
 static void Destroy(const mwinWaylandApi* api, void* proxy, uint32_t opcode)
 {
     if (proxy != nullptr)
     {
         (void)mwinWlRequest(api, proxy, opcode, nullptr, WL_MARSHAL_FLAG_DESTROY);
     }
+}
+
+// A part's buffer in pixels: a pixel for a part its viewport stretches,
+// else the part at the scale.
+static Rect BufferOf(const mwinWaylandFrame* frame, int part, Rect rect, int32_t scale)
+{
+    return frame->viewports[part] != nullptr
+               ? (Rect){.width = 1, .height = 1}
+               : (Rect){.width = rect.width * scale, .height = rect.height * scale};
 }
 
 // Frees the buffers and pool of the last drawing.
@@ -196,7 +108,9 @@ static void DropBuffers(const mwinWaylandApi* api, mwinWaylandFrame* frame)
 }
 
 // Makes the parts' surfaces, above the content and committing on their
-// own, so the frame shows without the renderer.
+// own, so the frame shows without the renderer, each above the ones
+// made before it. With the viewporter, every part of one color gets a
+// viewport.
 static void MakeParts(mwinWaylandPlatform* platform, mwinWaylandWindow* window)
 {
     const mwinWaylandApi* api = &platform->api;
@@ -214,6 +128,12 @@ static void MakeParts(mwinWaylandPlatform* platform, mwinWaylandWindow* window)
             &wl_subsurface_interface, mwinWlVersion(api, platform->subcompositor), 0, nullptr,
             frame->parts[part], window->surface);
         (void)mwinWlRequest(api, frame->subsurfaces[part], WL_SUBSURFACE_SET_DESYNC, nullptr, 0);
+        if (platform->viewporter != nullptr && part != mwin_framePartButtons)
+        {
+            frame->viewports[part] =
+                mwinWlCreateFor(api, platform->viewporter, WP_VIEWPORTER_GET_VIEWPORT,
+                                &wp_viewport_interface, frame->parts[part]);
+        }
     }
 }
 
@@ -237,10 +157,11 @@ int mwinWaylandMapMemory(size_t bytes, void** memory)
     return fd;
 }
 
-// The parts a frame shows: all, or the caption alone when maximized.
+// The parts a frame shows: all, or the caption and its buttons alone
+// when maximized.
 static int PartsShown(const mwinWaylandFrame* frame)
 {
-    return frame->captionOnly ? 1 : MWIN_FRAME_PARTS;
+    return frame->captionOnly ? mwin_framePartButtons + 1 : MWIN_FRAME_PARTS;
 }
 
 // Draws every part shown into a new pool and gives each its buffer.
@@ -258,8 +179,8 @@ static void Draw(mwinWaylandPlatform* platform, mwinWaylandWindow* window)
     for (int part = 0; part < PartsShown(frame); part++)
     {
         Rect rect = PartRect(part, width, height);
-        int64_t stride = (int64_t)rect.width * scale * 4;
-        int64_t high = (int64_t)rect.height * scale;
+        int64_t stride = frame->viewports[part] != nullptr ? 4 : (int64_t)rect.width * scale * 4;
+        int64_t high = frame->viewports[part] != nullptr ? 1 : (int64_t)rect.height * scale;
         if (stride > INT32_MAX || high > INT32_MAX || stride * high > INT32_MAX - bytes)
         {
             return;
@@ -276,29 +197,33 @@ static void Draw(mwinWaylandPlatform* platform, mwinWaylandWindow* window)
         (struct wl_proxy*)platform->shm, WL_SHM_CREATE_POOL, &wl_shm_pool_interface,
         mwinWlVersion(api, platform->shm), 0, nullptr, fd, (int32_t)bytes);
     close(fd);
-    const Palette* palette = platform->context->facts.theme == mwin_themeDark ? &s_dark : &s_light;
+    const mwinCaptionPalette* palette =
+        platform->context->facts.theme == mwin_themeDark ? &s_dark : &s_light;
     bool maximized = platform->context->windows[window->slot].state.mode == mwin_modeMaximized;
     size_t offset = 0;
     for (int part = 0; part < PartsShown(frame); part++)
     {
-        Rect rect = PartRect(part, width, height);
-        int32_t pixelsWide = rect.width * scale;
-        int32_t pixelsHigh = rect.height * scale;
+        Rect buffer = BufferOf(frame, part, PartRect(part, width, height), scale);
+        int32_t pixelsWide = buffer.width;
+        int32_t pixelsHigh = buffer.height;
         uint32_t* pixels = (uint32_t*)((unsigned char*)memory + offset);
-        if (part == mwin_framePartCaption)
+        size_t count = (size_t)pixelsWide * (size_t)pixelsHigh;
+        if (part == mwin_framePartButtons)
         {
-            DrawCaption(pixels, pixelsWide, pixelsHigh, scale, palette, frame->hover, maximized);
+            mwinDrawCaption(pixels, pixelsWide, pixelsHigh, scale, MWIN_FRAME_CAPTION * scale,
+                            palette, frame->hover, maximized);
         }
-        else
+        for (size_t i = 0; part == mwin_framePartCaption && i < count; i++)
         {
-            // The margins take the pointer and show nothing.
-            memset(pixels, 0, (size_t)pixelsWide * (size_t)pixelsHigh * 4u);
+            pixels[i] = palette->background;
         }
+        // The margins take the pointer and show nothing: their pixels are
+        // left as the new memory file gives them, all zero, untouched.
         frame->buffers[part] = (struct wl_buffer*)api->proxyMarshalFlags(
             (struct wl_proxy*)frame->pool, WL_SHM_POOL_CREATE_BUFFER, &wl_buffer_interface,
             mwinWlVersion(api, frame->pool), 0, nullptr, (int32_t)offset, pixelsWide, pixelsHigh,
             pixelsWide * 4, WL_SHM_FORMAT_ARGB8888);
-        offset += (size_t)pixelsWide * (size_t)pixelsHigh * 4u;
+        offset += count * 4u;
     }
     munmap(memory, (size_t)bytes);
 }
@@ -317,10 +242,22 @@ static void Present(mwinWaylandPlatform* platform, mwinWaylandWindow* window)
         uint32_t version = mwinWlVersion(api, surface);
         bool shown = frame->shown && part < PartsShown(frame);
         Rect rect = PartRect(part, width, height);
+        struct wl_proxy* viewport = (struct wl_proxy*)frame->viewports[part];
         api->proxyMarshalFlags((struct wl_proxy*)frame->subsurfaces[part],
                                WL_SUBSURFACE_SET_POSITION, nullptr,
                                mwinWlVersion(api, frame->subsurfaces[part]), 0, rect.x, rect.y);
-        api->proxyMarshalFlags(surface, WL_SURFACE_SET_BUFFER_SCALE, nullptr, version, 0, scale);
+        // A stretched pixel keeps the buffer scale of 1 its surface was
+        // made with.
+        if (viewport != nullptr)
+        {
+            api->proxyMarshalFlags(viewport, WP_VIEWPORT_SET_DESTINATION, nullptr,
+                                   mwinWlVersion(api, viewport), 0, rect.width, rect.height);
+        }
+        else
+        {
+            api->proxyMarshalFlags(surface, WL_SURFACE_SET_BUFFER_SCALE, nullptr, version, 0,
+                                   scale);
+        }
         api->proxyMarshalFlags(surface, WL_SURFACE_ATTACH, nullptr, version, 0,
                                shown ? frame->buffers[part] : nullptr, 0, 0);
         api->proxyMarshalFlags(surface, WL_SURFACE_DAMAGE, nullptr, version, 0, 0, 0, rect.width,
@@ -329,8 +266,136 @@ static void Present(mwinWaylandPlatform* platform, mwinWaylandWindow* window)
     }
 }
 
-// Draws the frame anew and shows it, then frees the last drawing, which
-// the compositor no longer shows.
+// Makes the stock for a scale and theme: false when wl_shm could not
+// describe its buttons or no memory was had.
+MWIN_NODISCARD static bool MakeStock(mwinWaylandPlatform* platform, int32_t scale, bool dark)
+{
+    const mwinWaylandApi* api = &platform->api;
+    mwinWaylandFrameStock* stock = &platform->frameStock;
+    int64_t wide = (int64_t)MWIN_FRAME_CAPTION * mwin_captionButtons * scale;
+    int64_t high = (int64_t)MWIN_FRAME_CAPTION * scale;
+    int64_t buttonBytes = wide * high * 4;
+    if (wide * 4 > INT32_MAX || buttonBytes > (INT32_MAX - 8) / 2)
+    {
+        return false;
+    }
+    int64_t bytes = 8 + 2 * buttonBytes;
+    void* memory = nullptr;
+    int fd = mwinWaylandMapMemory((size_t)bytes, &memory);
+    if (fd < 0)
+    {
+        return false;
+    }
+    stock->pool = (struct wl_shm_pool*)api->proxyMarshalFlags(
+        (struct wl_proxy*)platform->shm, WL_SHM_CREATE_POOL, &wl_shm_pool_interface,
+        mwinWlVersion(api, platform->shm), 0, nullptr, fd, (int32_t)bytes);
+    close(fd);
+    const mwinCaptionPalette* palette = dark ? &s_dark : &s_light;
+    uint32_t* pixels = memory;
+    // The clear pixel is the new memory file's zero.
+    pixels[1] = palette->background;
+    uint32_t version = mwinWlVersion(api, stock->pool);
+    struct wl_buffer** onePixel[] = {&stock->clear, &stock->caption};
+    for (int i = 0; i < 2; i++)
+    {
+        *onePixel[i] = (struct wl_buffer*)api->proxyMarshalFlags(
+            (struct wl_proxy*)stock->pool, WL_SHM_POOL_CREATE_BUFFER, &wl_buffer_interface, version,
+            0, nullptr, 4 * i, 1, 1, 4, WL_SHM_FORMAT_ARGB8888);
+    }
+    for (int maximized = 0; maximized < 2; maximized++)
+    {
+        int64_t offset = 8 + maximized * buttonBytes;
+        mwinDrawCaption((uint32_t*)((unsigned char*)memory + offset), (int32_t)wide, (int32_t)high,
+                        scale, MWIN_FRAME_CAPTION * scale, palette, -1, maximized != 0);
+        stock->buttons[maximized] = (struct wl_buffer*)api->proxyMarshalFlags(
+            (struct wl_proxy*)stock->pool, WL_SHM_POOL_CREATE_BUFFER, &wl_buffer_interface, version,
+            0, nullptr, (int32_t)offset, (int32_t)wide, (int32_t)high, (int32_t)wide * 4,
+            WL_SHM_FORMAT_ARGB8888);
+    }
+    munmap(memory, (size_t)bytes);
+    stock->scale = scale;
+    stock->dark = dark;
+    return true;
+}
+
+// Frees the stock's buffers and pool.
+static void FreeStock(const mwinWaylandApi* api, mwinWaylandFrameStock* stock)
+{
+    Destroy(api, stock->clear, WL_BUFFER_DESTROY);
+    Destroy(api, stock->caption, WL_BUFFER_DESTROY);
+    Destroy(api, stock->buttons[0], WL_BUFFER_DESTROY);
+    Destroy(api, stock->buttons[1], WL_BUFFER_DESTROY);
+    Destroy(api, stock->pool, WL_SHM_POOL_DESTROY);
+    *stock = (mwinWaylandFrameStock){0};
+}
+
+void mwinWaylandFreeFrameStock(mwinWaylandPlatform* platform)
+{
+    FreeStock(&platform->api, &platform->frameStock);
+}
+
+// Gives the window's parts the stock's buffers, making the stock first
+// when no window shows it: false when the window draws its own.
+MWIN_NODISCARD static bool TakeStock(mwinWaylandPlatform* platform, mwinWaylandWindow* window)
+{
+    mwinWaylandFrameStock* stock = &platform->frameStock;
+    mwinWaylandFrame* frame = &window->frame;
+    int32_t scale = mwinWaylandImageScale(window);
+    bool dark = platform->context->facts.theme == mwin_themeDark;
+    int32_t width = (int32_t)lroundf(window->size.width);
+    bool stretched = true;
+    for (int part = 0; part < MWIN_FRAME_PARTS; part++)
+    {
+        stretched =
+            stretched && (part == mwin_framePartButtons || frame->viewports[part] != nullptr);
+    }
+    bool other = stock->pool != nullptr && (stock->scale != scale || stock->dark != dark);
+    if (!stretched || frame->hover >= 0 || width < MWIN_FRAME_CAPTION * mwin_captionButtons ||
+        (other && stock->users > 0))
+    {
+        return false;
+    }
+    // A stock of another scale or theme that no window shows is made
+    // anew for this one.
+    if (other)
+    {
+        FreeStock(&platform->api, stock);
+    }
+    if (stock->pool == nullptr && !MakeStock(platform, scale, dark))
+    {
+        return false;
+    }
+    bool maximized = platform->context->windows[window->slot].state.mode == mwin_modeMaximized;
+    for (int part = 0; part < MWIN_FRAME_PARTS; part++)
+    {
+        frame->buffers[part] = part == mwin_framePartCaption   ? stock->caption
+                               : part == mwin_framePartButtons ? stock->buttons[maximized]
+                                                               : stock->clear;
+    }
+    frame->stocked = true;
+    stock->users += 1;
+    return true;
+}
+
+// Frees what a frame's last drawing held: its own buffers and pool, or
+// its share of the stock.
+static void Release(mwinWaylandPlatform* platform, mwinWaylandFrame* frame)
+{
+    if (frame->stocked)
+    {
+        for (int part = 0; part < MWIN_FRAME_PARTS; part++)
+        {
+            frame->buffers[part] = nullptr;
+        }
+        frame->stocked = false;
+        platform->frameStock.users -= 1;
+        return;
+    }
+    DropBuffers(&platform->api, frame);
+}
+
+// Draws the frame anew, or takes the stock, and shows it, then frees
+// the last drawing, which the compositor no longer shows.
 static void Redraw(mwinWaylandPlatform* platform, mwinWaylandWindow* window)
 {
     mwinWaylandFrame old = window->frame;
@@ -340,12 +405,13 @@ static void Redraw(mwinWaylandPlatform* platform, mwinWaylandWindow* window)
         frame->buffers[part] = nullptr;
     }
     frame->pool = nullptr;
-    if (frame->shown)
+    frame->stocked = false;
+    if (frame->shown && !TakeStock(platform, window))
     {
         Draw(platform, window);
     }
     Present(platform, window);
-    DropBuffers(&platform->api, &old);
+    Release(platform, &old);
 }
 
 // Tells the compositor what of the surfaces is the window: the content
@@ -385,13 +451,14 @@ void mwinWaylandDestroyFrame(mwinWaylandPlatform* platform, uint32_t slot)
 {
     const mwinWaylandApi* api = &platform->api;
     mwinWaylandFrame* frame = &platform->windows[slot].frame;
-    DropBuffers(api, frame);
+    Release(platform, frame);
     for (int part = 0; part < MWIN_FRAME_PARTS; part++)
     {
         if (platform->pointer.framePart == frame->parts[part] && frame->parts[part] != nullptr)
         {
             platform->pointer.framePart = nullptr;
         }
+        Destroy(api, frame->viewports[part], WP_VIEWPORT_DESTROY);
         Destroy(api, frame->subsurfaces[part], WL_SUBSURFACE_DESTROY);
         Destroy(api, frame->parts[part], WL_SURFACE_DESTROY);
     }
@@ -473,8 +540,9 @@ static mwinCursorShape ShapeOf(uint32_t edge)
 static int ButtonAt(const mwinWaylandWindow* window, mwinPosition at)
 {
     float fromRight = window->size.width - at.x;
-    int button = fromRight >= 0.0f ? (int)(fromRight / (float)MWIN_FRAME_CAPTION) : BUTTONS;
-    return button < BUTTONS ? button : -1;
+    int button =
+        fromRight >= 0.0f ? (int)(fromRight / (float)MWIN_FRAME_CAPTION) : mwin_captionButtons;
+    return button < mwin_captionButtons ? button : -1;
 }
 
 // What the pointer is over: the window's slot, the part and the place.
@@ -485,10 +553,19 @@ typedef struct Target
     mwinPosition at;
 } Target;
 
+// The buttons are taken as the caption, at the place on it they cover.
 static Target TargetOf(const mwinWaylandPlatform* platform, mwinPosition at)
 {
     Target target = {.at = at};
     target.slot = FindPart(platform, platform->pointer.framePart, &target.part);
+    if (target.slot >= 0 && target.part == mwin_framePartButtons)
+    {
+        const mwinWaylandWindow* window = WindowOf(platform, (uint32_t)target.slot);
+        Rect rect = PartRect(mwin_framePartButtons, (int32_t)lroundf(window->size.width),
+                             (int32_t)lroundf(window->size.height));
+        target.part = mwin_framePartCaption;
+        target.at.x += (float)rect.x;
+    }
     return target;
 }
 
@@ -565,11 +642,11 @@ static void Click(mwinWaylandPlatform* platform, mwinWaylandWindow* window, int 
     event.timeNs = mwinMonotonicNow();
     switch (button)
     {
-    case buttonClose:
+    case mwin_captionClose:
         event.kind = mwin_eventCloseRequested;
         mwinPost(platform->context, window->slot, &event);
         break;
-    case buttonMaximize:
+    case mwin_captionMaximize:
         ToggleMaximized(platform, window);
         break;
     default:

@@ -117,7 +117,13 @@ static void Gather(mwinWebPlatform* platform)
     mwinContext* context = platform->context;
     uint32_t capacity = context->limits.textBytesPerWindow + 1u;
     mwinBeginDrop(context);
+    // Names past the files the program takes are left out unread.
     uint32_t count = mwinPageDropNameCount(context);
+    if (count > context->limits.droppedFiles)
+    {
+        context->dropping.truncated = true;
+        count = context->limits.droppedFiles;
+    }
     for (uint32_t i = 0; i < count; i++)
     {
         int length = mwinPageDropName(context, i, platform->text, capacity);

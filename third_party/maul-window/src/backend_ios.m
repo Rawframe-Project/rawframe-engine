@@ -107,12 +107,14 @@ static mwinIOSPlatform* CurrentPlatform(void)
     return context != nullptr ? mwinIOSPlatformOf(context) : nullptr;
 }
 
-// Between frames the display is kept awake as the windows ask, pickers
-// whose requests went are taken away, and the pads are read.
+// Between frames the display is kept awake and the device's motion read
+// as the windows ask, pickers whose requests went are taken away, and
+// the pads are read.
 static void Pump(mwinContext* context)
 {
     mwinIOSPlatform* platform = mwinIOSPlatformOf(context);
     mwinIOSKeepAwake(platform, mwinWantsAwake(context));
+    mwinIOSPumpMotion(platform);
     mwinIOSPumpDialogs(platform);
     mwinIOSPumpScenes(platform);
 #ifdef MAUL_WINDOW_GAMEPAD
@@ -317,6 +319,7 @@ static void Stop(mwinContext* context)
         mwinIOSUnwatchKeyboard(platform);
         mwinIOSUnwatchSystem(platform);
         mwinIOSKeepAwake(platform, false);
+        mwinIOSStopMotion(platform);
 #ifdef MAUL_WINDOW_GAMEPAD
         mwinAppleStopPads(&platform->pads);
 #endif

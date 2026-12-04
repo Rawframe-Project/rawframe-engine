@@ -14,6 +14,7 @@ target_sources(maul-window PRIVATE
     src/android_motion.c
     src/android_name.c
     src/android_output.c
+    src/android_sensors.c
     src/android_services.c
     src/android_system.c
     src/android_text.c

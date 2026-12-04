@@ -41,6 +41,19 @@ static mwinX11ScrollAxis* Find(mwinX11Scroll* scroll, uint16_t device, int numbe
     return nullptr;
 }
 
+// Whether a device has a scroll valuator.
+MWIN_NODISCARD static bool Scrolls(const mwinX11Scroll* scroll, uint16_t device)
+{
+    for (uint32_t i = 0; i < scroll->count; i++)
+    {
+        if (scroll->axes[i].device == device)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool mwinX11Scrolled(mwinX11Scroll* scroll, uint16_t device, const uint32_t* mask, int words,
                      const xcb_input_fp3232_t* values, int count, float* x, float* y)
 {
@@ -48,24 +61,30 @@ bool mwinX11Scrolled(mwinX11Scroll* scroll, uint16_t device, const uint32_t* mas
     double across = 0.0;
     double down = 0.0;
     int index = 0;
-    for (int bit = 0; bit < words * 32 && index < count; bit++)
+    // The mask of a device with no scroll valuator is not walked, nor a
+    // word's bits past its last one set.
+    for (int word = 0; word < words && index < count && Scrolls(scroll, device); word++)
     {
-        if ((mask[bit / 32] & (1u << (bit % 32))) == 0)
+        int bit = word * 32;
+        for (uint32_t bits = mask[word]; bits != 0 && index < count; bits >>= 1, bit++)
         {
-            continue;
+            if ((bits & 1u) == 0)
+            {
+                continue;
+            }
+            mwinX11ScrollAxis* axis = Find(scroll, device, bit);
+            double value = Value(values[index++]);
+            if (axis == nullptr)
+            {
+                continue;
+            }
+            scrolled = true;
+            double clicks = axis->counting ? (value - axis->value) / axis->increment : 0.0;
+            across += axis->horizontal ? clicks : 0.0;
+            down += axis->horizontal ? 0.0 : clicks;
+            axis->value = value;
+            axis->counting = true;
         }
-        mwinX11ScrollAxis* axis = Find(scroll, device, bit);
-        double value = Value(values[index++]);
-        if (axis == nullptr)
-        {
-            continue;
-        }
-        scrolled = true;
-        double clicks = axis->counting ? (value - axis->value) / axis->increment : 0.0;
-        across += axis->horizontal ? clicks : 0.0;
-        down += axis->horizontal ? 0.0 : clicks;
-        axis->value = value;
-        axis->counting = true;
     }
     *x = (float)across;
     *y = (float)-down;

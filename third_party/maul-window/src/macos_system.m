@@ -3,7 +3,8 @@
 //
 // The system's preferences and facts on macOS (macos.h): the light or
 // dark appearance of the application, the accent color, reduced motion,
-// the power source and Low Power Mode, and the preferred languages.
+// the power source and Low Power Mode, the preferred languages and the
+// time zone.
 // macOS has no text scale for every program, so it is 1. Each change is
 // announced on the main thread (the appearance by key-value observing,
 // the power source by a run loop source, the rest by notifications)
@@ -105,6 +106,7 @@ void mwinMacReadSystem(mwinMacPlatform* platform)
         facts.hasAccent = AccentOf(&facts.accent);
         mwinSetSystemFacts(platform->context, &facts, nowNs);
         mwinAppleReadLocales(platform->context, nowNs);
+        mwinAppleReadTimeZone(platform->context, nowNs);
     }
 }
 
@@ -138,6 +140,7 @@ void mwinMacWatchSystem(mwinMacPlatform* platform)
         platform->systemObservers[3] =
             Watch(platform, center, NSProcessInfoPowerStateDidChangeNotification);
     }
+    platform->systemObservers[4] = Watch(platform, center, NSSystemTimeZoneDidChangeNotification);
     MwinMacAppearanceWatcher* watcher = [[MwinMacAppearanceWatcher alloc] init];
     watcher->platform = platform;
     [NSApp addObserver:watcher forKeyPath:@"effectiveAppearance" options:0 context:nullptr];
@@ -153,10 +156,11 @@ void mwinMacWatchSystem(mwinMacPlatform* platform)
 
 void mwinMacUnwatchSystem(mwinMacPlatform* platform)
 {
-    NSNotificationCenter* centers[4] = {
+    NSNotificationCenter* centers[5] = {
         NSNotificationCenter.defaultCenter, NSNotificationCenter.defaultCenter,
-        NSWorkspace.sharedWorkspace.notificationCenter, NSNotificationCenter.defaultCenter};
-    for (int i = 0; i < 4; i++)
+        NSWorkspace.sharedWorkspace.notificationCenter, NSNotificationCenter.defaultCenter,
+        NSNotificationCenter.defaultCenter};
+    for (int i = 0; i < 5; i++)
     {
         if (platform->systemObservers[i] != nil)
         {
