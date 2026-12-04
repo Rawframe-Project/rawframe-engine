@@ -1,0 +1,8 @@
+# More roads between two waypoints than a graph holds (16,384): the graph
+# is refused whole, and says so.
+program crowded.kest
+waypoints
+
+spawn 1 rawframe.navigation.waypoint id=1
+spawn 1 rawframe.navigation.waypoint id=2 x=10
+spawn 16385 rawframe.navigation.road from=1 to=2
