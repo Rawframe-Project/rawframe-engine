@@ -19,11 +19,13 @@ typedef struct mrhiD3d12Buffer
     uint64_t size;
 } mrhiD3d12Buffer;
 
-// A texture and its def, without its label.
+// A texture and its def, without its label, and a shared texture's
+// timeline, a shared fence (nullptr for another texture).
 typedef struct mrhiD3d12Texture
 {
     ID3D12Resource* resource;
     mrhiTextureDef def;
+    ID3D12Fence* fence;
 } mrhiD3d12Texture;
 
 // A view: its texture's handle, its resolved def without its label,
@@ -135,6 +137,11 @@ ID3D12Resource* mrhiD3d12PlaceBuffer(const mrhiD3d12Objects* objects, ID3D12Heap
 ID3D12Resource* mrhiD3d12PlaceTexture(const mrhiD3d12Objects* objects, ID3D12Heap* heap,
                                       uint64_t offset, const mrhiTextureDef* def);
 void mrhiD3d12ReleaseObject(mrhiD3d12Objects* objects, mrhiD3d12Kind kind, uint64_t handle);
+
+// Fills a texture's slot with a resource and its def, and a shared
+// texture's fence: its handle.
+uint32_t mrhiD3d12HoldTexture(mrhiD3d12Objects* objects, uint32_t handle, ID3D12Resource* resource,
+                              const mrhiTextureDef* def, ID3D12Fence* fence);
 
 // The CPU descriptors of a view (its shader resource view, or its
 // unordered access view) and of a sampler.

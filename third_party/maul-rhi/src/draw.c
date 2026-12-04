@@ -10,6 +10,7 @@
 
 #include "encoder_core.h"
 
+#include <stdckdint.h>
 #include <string.h>
 
 // A buffer of the open frame a pass declares with an access kind,
@@ -88,6 +89,7 @@ mrhiResult mrhiPass_SetVertexBuffer(mrhiDevice* device, mrhiPassId id, uint32_t 
     };
     device->frameVertexBytes[(size_t)(id.index1 - 1) * device->limits.vertexBuffers + slot] =
         size + 1;
+    pass->vertexSlots = slot + 1 > pass->vertexSlots ? slot + 1 : pass->vertexSlots;
     return mrhi_success;
 }
 
@@ -144,6 +146,15 @@ mrhiResult mrhiPass_SetIndexBuffer(mrhiDevice* device, mrhiPassId id, mrhiResour
     return mrhi_success;
 }
 
+// Whether the pass's index buffer suits the pipeline, as WebGPU's
+// indexed draws: one of any width for a list, and one of its strip index
+// format for a strip, which a strip without one has not.
+MRHI_NODISCARD static bool IndicesFit(const mrhiFramePass* pass, const mrhiPipelineSlot* slot)
+{
+    return pass->indexFormat != mrhi_indexNone &&
+           (!slot->strip || slot->stripIndexFormat == pass->indexFormat);
+}
+
 // The pass's pipeline, of a kind, with every table its reflection reads
 // set under a container of the same digest: or NULL with the refusal.
 static const mrhiPipelineSlot* ReadyToRun(const mrhiDevice* device, const mrhiFramePass* pass,
@@ -176,11 +187,16 @@ static const mrhiPipelineSlot* ReadyToRun(const mrhiDevice* device, const mrhiFr
 
 // Whether a vertex buffer of bytes holds count elements from first:
 // every element's stride but the last's, which needs only the bytes its
-// attributes reach.
-static bool Holds(const mrhiVertexFacts* facts, uint64_t bytes, uint32_t first, uint32_t count)
+// attributes reach. Up to 2^33 elements at a stride of up to 2^32 bytes
+// can reach past 64 bits, and so past any buffer.
+MRHI_NODISCARD static bool Holds(const mrhiVertexFacts* facts, uint64_t bytes, uint32_t first,
+                                 uint32_t count)
 {
     uint64_t elements = (uint64_t)first + count;
-    return elements == 0 || (elements - 1) * facts->stride + facts->lastStride <= bytes;
+    uint64_t reach = 0;
+    return elements == 0 ||
+           (!ckd_mul(&reach, elements - 1, (uint64_t)facts->stride) &&
+            !ckd_add(&reach, reach, (uint64_t)facts->lastStride) && reach <= bytes);
 }
 
 // Checks the pipeline's vertex buffers for a draw of vertices and
@@ -218,8 +234,9 @@ static mrhiResult CheckVertexBuffers(const mrhiDevice* device, mrhiPassId id,
     return status;
 }
 
-// The render pass a draw records in, with its pipeline ready to run:
-// or NULL with the refusal.
+// The render pass a draw records in, with its pipeline ready to run
+// and its tables and vertex buffers within tablesPlusVertexBuffers: or
+// NULL with the refusal.
 static mrhiFramePass* DrawPass(mrhiDevice* device, mrhiPassId id, const mrhiPipelineSlot** slotOut,
                                mrhiResult* statusOut)
 {
@@ -234,7 +251,21 @@ static mrhiFramePass* DrawPass(mrhiDevice* device, mrhiPassId id, const mrhiPipe
         return nullptr;
     }
     *slotOut = ReadyToRun(device, pass, statusOut);
-    return *slotOut == nullptr ? nullptr : pass;
+    if (*slotOut == nullptr)
+    {
+        return nullptr;
+    }
+    // As WebGPU's draw: the highest table and vertex buffer set, each
+    // counted from 0, stay within tablesPlusVertexBuffers together,
+    // whatever the pipeline reads.
+    uint32_t tables = 0;
+    for (uint32_t table = 0; table < MRHI_TABLES; ++table)
+    {
+        tables = (pass->tablesSet & (1u << table)) != 0 ? table + 1 : tables;
+    }
+    *statusOut =
+        MRHI_DEVICE_LIMIT(device, tablesPlusVertexBuffers, (uint64_t)tables + pass->vertexSlots);
+    return *statusOut == mrhi_success ? pass : nullptr;
 }
 
 mrhiResult mrhiPass_Draw(mrhiDevice* device, mrhiPassId id, uint32_t vertexCount,
@@ -289,8 +320,7 @@ mrhiResult mrhiPass_DrawIndexed(mrhiDevice* device, mrhiPassId id, uint32_t inde
     {
         return status;
     }
-    if (pass->indexFormat == mrhi_indexNone ||
-        (slot->stripIndexFormat != mrhi_indexNone && slot->stripIndexFormat != pass->indexFormat))
+    if (!IndicesFit(pass, slot))
     {
         return mrhi_errorState;
     }
@@ -321,6 +351,28 @@ mrhiResult mrhiPass_DrawIndexed(mrhiDevice* device, mrhiPassId id, uint32_t inde
     return mrhi_success;
 }
 
+// Whether a dispatch of x by y by z workgroups keeps the flattened
+// indices its entry point reads within 32 bits, as WebGPU's
+// dispatchWorkgroups: its workgroups for workgroup_index, its
+// invocations for global_invocation_index.
+MRHI_NODISCARD static bool FlatIndicesFit(const mrhiShaderEntry* entry, uint32_t x, uint32_t y,
+                                          uint32_t z)
+{
+    uint64_t workgroups = 0;
+    bool past = ckd_mul(&workgroups, (uint64_t)x * y, (uint64_t)z) || workgroups > UINT32_MAX;
+    if ((entry->builtins & mrhi_builtinWorkgroupIndex) != 0 && past)
+    {
+        return false;
+    }
+    uint64_t invocations = workgroups;
+    for (size_t i = 0; i < 3; ++i)
+    {
+        past = past || ckd_mul(&invocations, invocations, (uint64_t)entry->workgroup[i]) ||
+               invocations > UINT32_MAX;
+    }
+    return (entry->builtins & mrhi_builtinGlobalInvocationIndex) == 0 || !past;
+}
+
 mrhiResult mrhiPass_Dispatch(mrhiDevice* device, mrhiPassId id, uint32_t x, uint32_t y, uint32_t z)
 {
     if (device == nullptr)
@@ -343,9 +395,14 @@ mrhiResult mrhiPass_Dispatch(mrhiDevice* device, mrhiPassId id, uint32_t x, uint
     {
         return status;
     }
-    if (ReadyToRun(device, pass, &status) == nullptr)
+    const mrhiPipelineSlot* slot = ReadyToRun(device, pass, &status);
+    if (slot == nullptr)
     {
         return status;
+    }
+    if (!FlatIndicesFit(&slot->reflection->entries[slot->entries[0]], x, y, z))
+    {
+        return mrhiDeviceMisuse(device, mrhi_diagnosticDispatchIndexRange);
     }
     mrhiCommand* record = mrhiTakeCommands(device, pass, 1);
     if (record == nullptr)
@@ -394,9 +451,7 @@ static mrhiFramePass* IndirectPass(mrhiDevice* device, mrhiPassId id, bool index
     {
         return nullptr;
     }
-    if (indexed &&
-        (pass->indexFormat == mrhi_indexNone ||
-         (slot->stripIndexFormat != mrhi_indexNone && slot->stripIndexFormat != pass->indexFormat)))
+    if (indexed && !IndicesFit(pass, slot))
     {
         *statusOut = mrhi_errorState;
         return nullptr;

@@ -9,6 +9,7 @@
 #include "allocator.h"
 #include "fpenv.h"
 #include "host_call.h"
+#include "invariant.h"
 #include "uia.h"
 
 #include <stddef.h>
@@ -219,6 +220,8 @@ static HRESULT Read(muiUiaRangeValue* self, Number number, double* out)
     double large = span / 10.0 > step ? span / 10.0 : step;
     const double numbers[] = {(double)held->value, (double)held->minimum, (double)held->maximum,
                               step, large};
+    // Each getter passes one of the Number constants.
+    MUI_ASSERT((size_t)number < sizeof(numbers) / sizeof(numbers[0]));
     *out = numbers[number];
     return S_OK;
 }
@@ -343,9 +346,15 @@ static ULONG STDMETHODCALLTYPE ScrollRelease(muiUiaScroll* self)
     return left;
 }
 
+// Whether a client's amount is one UI Automation names, none among them.
+MUI_NODISCARD static bool IsAmount(int amount)
+{
+    return amount >= AMOUNT_LARGE_BACK && amount <= AMOUNT_SMALL_FORWARD;
+}
+
 // The page action an amount asks for on an axis, or none. A small step
 // scrolls a page too: the tree knows no line height.
-static bool PageAction(int amount, bool horizontal, muiAccessAction* actionOut)
+MUI_NODISCARD static bool PageAction(int amount, bool horizontal, muiAccessAction* actionOut)
 {
     bool back = amount == AMOUNT_LARGE_BACK || amount == AMOUNT_SMALL_BACK;
     bool forward = amount == AMOUNT_LARGE_FORWARD || amount == AMOUNT_SMALL_FORWARD;
@@ -362,6 +371,10 @@ static HRESULT STDMETHODCALLTYPE ScrollBy(muiUiaScroll* self, int horizontal, in
     {
         return ELEMENT_GONE;
     }
+    if (!IsAmount(horizontal) || !IsAmount(vertical))
+    {
+        return E_INVALIDARG;
+    }
     HRESULT result = S_OK;
     muiAccessAction action = mui_actionScrollRight;
     if (PageAction(horizontal, true, &action))
@@ -376,7 +389,7 @@ static HRESULT STDMETHODCALLTYPE ScrollBy(muiUiaScroll* self, int horizontal, in
 }
 
 // An offset from a percent, or the offset as it is for SCROLL_NONE.
-static bool OffsetOf(double percent, float offset, float limit, double* out)
+MUI_NODISCARD static bool OffsetOf(double percent, float offset, float limit, double* out)
 {
     if (percent == SCROLL_NONE)
     {

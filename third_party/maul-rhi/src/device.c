@@ -62,7 +62,7 @@ static const mrhiStructType s_deviceStructs[] = {
 };
 
 // Whether the def's Vulkan structs are well formed.
-static bool AreVulkanStructsValid(const mrhiDeviceDef* def)
+MRHI_NODISCARD static bool AreVulkanStructsValid(const mrhiDeviceDef* def)
 {
     const mrhiDeviceVulkanAdopt* adopt =
         (const mrhiDeviceVulkanAdopt*)mrhiFindStruct(def->next, mrhi_structDeviceVulkanAdopt);
@@ -73,13 +73,15 @@ static bool AreVulkanStructsValid(const mrhiDeviceDef* def)
 }
 
 // Whether the def's budgets for the device's bookkeeping are usable.
-static bool AreBudgetsValid(const mrhiDeviceBudgets* budgets)
+MRHI_NODISCARD static bool AreBudgetsValid(const mrhiDeviceBudgets* budgets)
 {
     return budgets->notifications >= 2 && budgets->samplers != 0 && budgets->buffers != 0 &&
            budgets->textures != 0 && budgets->views != 0 && budgets->surfaces != 0 &&
            budgets->frameResources != 0 && budgets->framePasses != 0 &&
            budgets->framePasses <= UINT32_MAX - MRHI_LIBRARY_PASSES &&
-           budgets->frameAccesses != 0 && budgets->frameBarriers != 0 &&
+           budgets->frameAccesses != 0 &&
+           budgets->frameAccesses <= UINT32_MAX - budgets->frameResources &&
+           budgets->frameBarriers != 0 &&
            budgets->frameBarriers <= UINT32_MAX - budgets->frameResources &&
            budgets->shaders != 0 && budgets->pipelines != 0 &&
            budgets->frameCommandBytes >= MRHI_CHUNK_BYTES && budgets->readbackBytes % 512 == 0;
@@ -228,8 +230,9 @@ static ObjectParts AddObjectParts(mrhiLayout* layout, const mrhiDeviceDef* def)
         AddTable(layout, limits->shaders, sizeof(mrhiShaderSlot), alignof(mrhiShaderSlot));
     parts.pipelines =
         AddTable(layout, limits->pipelines, sizeof(mrhiPipelineSlot), alignof(mrhiPipelineSlot));
-    parts.vertex = mrhiLayoutAdd(layout, (size_t)limits->pipelines * def->limits.vertexBuffers,
-                                 sizeof(mrhiVertexFacts), alignof(mrhiVertexFacts));
+    parts.vertex =
+        mrhiLayoutAdd(layout, mrhiLayoutTimes(layout, limits->pipelines, def->limits.vertexBuffers),
+                      sizeof(mrhiVertexFacts), alignof(mrhiVertexFacts));
     return parts;
 }
 
@@ -281,7 +284,7 @@ typedef struct FrameParts
     size_t barrierLimit;
     size_t counts;
     size_t boxes;
-    size_t boxLimit;
+    uint32_t boxLimit;
     size_t order;
     size_t vertexBytes;
     size_t chunks;
@@ -292,6 +295,21 @@ typedef struct FrameParts
     size_t driverAccesses;
     uint32_t programChunks;
 } FrameParts;
+
+// The most boxes the planner cuts one resource into: its uses (the
+// frame's accesses and the library's clear) bound at most 2 c + 1 runs
+// of its mips and of its layers, within the most mips and layers a
+// texture of the device has, each of up to two planes.
+static uint64_t BoxesOfOne(const mrhiDeviceDef* def)
+{
+    uint64_t runs = 2 * ((uint64_t)def->budgets.frameAccesses + 1) + 1;
+    uint32_t widest = def->limits.textureDimension2d > def->limits.textureDimension3d
+                          ? def->limits.textureDimension2d
+                          : def->limits.textureDimension3d;
+    uint64_t mips = 32 - (uint64_t)__builtin_clz(widest | 1u);
+    uint64_t layers = def->limits.textureArrayLayers;
+    return (runs < mips ? runs : mips) * (runs < layers ? runs : layers) * 2;
+}
 
 // Lays out the tables of the open frame, sized by the device's budgets.
 static FrameParts AddFrameParts(mrhiLayout* layout, const mrhiDeviceDef* def)
@@ -304,7 +322,9 @@ static FrameParts AddFrameParts(mrhiLayout* layout, const mrhiDeviceDef* def)
     // And a barrier each, for the first use after the clear.
     size_t barriers = (size_t)limits->frameBarriers + limits->frameResources;
     FrameParts parts = {
-        .boxLimit = (size_t)limits->frameAccesses * 4 + 16,
+        // The map of a resource, and the next one built beside it, which
+        // the device counts in 32 bits.
+        .boxLimit = mrhiLayoutTimes32(layout, 2, BoxesOfOne(def)),
         .programChunks = limits->frameCommandBytes / MRHI_CHUNK_BYTES,
         .barrierLimit = barriers,
     };
@@ -321,11 +341,13 @@ static FrameParts AddFrameParts(mrhiLayout* layout, const mrhiDeviceDef* def)
     parts.boxes = mrhiLayoutAdd(layout, parts.boxLimit, sizeof(mrhiBox), alignof(mrhiBox));
     parts.order =
         mrhiLayoutAdd(layout, limits->frameResources, sizeof(uint32_t), alignof(uint32_t));
-    parts.vertexBytes = mrhiLayoutAdd(layout, passes * def->limits.vertexBuffers, sizeof(uint64_t),
-                                      alignof(uint64_t));
+    parts.vertexBytes =
+        mrhiLayoutAdd(layout, mrhiLayoutTimes(layout, passes, def->limits.vertexBuffers),
+                      sizeof(uint64_t), alignof(uint64_t));
     parts.chunks = mrhiLayoutAdd(layout, parts.chunkCount, sizeof(mrhiCommandChunk),
                                  alignof(mrhiCommandChunk));
-    parts.labels = mrhiLayoutAdd(layout, MAUL_RHI_LABELS ? passes * MRHI_MAX_LABEL_BYTES : 0, 1, 1);
+    parts.labels = mrhiLayoutAdd(
+        layout, MAUL_RHI_LABELS ? mrhiLayoutTimes(layout, passes, MRHI_MAX_LABEL_BYTES) : 0, 1, 1);
     parts.driverPasses =
         mrhiLayoutAdd(layout, passes, sizeof(mrhiDriverPass), alignof(mrhiDriverPass));
     parts.driverResources = mrhiLayoutAdd(layout, limits->frameResources,
@@ -346,7 +368,7 @@ static void PlaceFrameParts(mrhiDevice* device, unsigned char* block, const Fram
     device->frameBarrierLimit = (uint32_t)parts->barrierLimit;
     device->frameCounts = (uint32_t*)(block + parts->counts);
     device->frameBoxes = (mrhiBox*)(block + parts->boxes);
-    device->frameBoxLimit = (uint32_t)parts->boxLimit;
+    device->frameBoxLimit = parts->boxLimit;
     device->frameOrder = (uint32_t*)(block + parts->order);
     device->frameVertexBytes = (uint64_t*)(block + parts->vertexBytes);
     device->frameChunks = (mrhiCommandChunk*)(block + parts->chunks);
@@ -375,9 +397,9 @@ static mrhiDevice* Allocate(const mrhiDeviceDef* def)
         mrhiLayoutAdd(&layout, def->limits.framesInFlight, sizeof(uint32_t), alignof(uint32_t));
     size_t countsInFlightAt =
         mrhiLayoutAdd(&layout, def->limits.framesInFlight, sizeof(uint32_t), alignof(uint32_t));
-    size_t stagingAt =
-        mrhiLayoutAdd(&layout, (size_t)def->limits.framesInFlight * limits->frameUploadBytes, 1,
-                      alignof(max_align_t));
+    size_t stagingAt = mrhiLayoutAdd(
+        &layout, mrhiLayoutTimes(&layout, def->limits.framesInFlight, limits->frameUploadBytes), 1,
+        alignof(max_align_t));
     FrameParts frame = AddFrameParts(&layout, def);
     size_t queueAt = mrhiLayoutAdd(&layout, limits->notifications, sizeof(mrhiDeviceNotification),
                                    alignof(mrhiDeviceNotification));

@@ -8,6 +8,7 @@
 
 #include "context.h"
 #include "fpenv.h"
+#include "invariant.h"
 #include "notify.h"
 #include "range.h"
 #include "range_store.h"
@@ -16,7 +17,7 @@
 #include <math.h>
 #include <string.h>
 
-static bool IsNull(muiNodeId nodeId)
+MUI_NODISCARD static bool IsNull(muiNodeId nodeId)
 {
     return nodeId.index1 == 0;
 }
@@ -51,13 +52,42 @@ static void Purge(muiContext* context)
 
 // A value within a range and on a step: the minimum plus whole steps,
 // the last at or below the maximum, as HTML's range input.
+// Snap where the count of steps from the minimum is past a float's
+// range, from a span wider than a float holds or a step too small for the
+// value's distance from the minimum: counted in doubles, rounding half up
+// as roundf does above 0. More steps than a double counts exactly (2^53)
+// leave the value as it is, as no step near it can be told apart.
+static float SnapWide(const muiValueRange* range, float value)
+{
+    double count = ((double)value - (double)range->minimum) / (double)range->step;
+    if (!(count <= 9007199254740992.0))
+    {
+        return value;
+    }
+    double whole = floor(count);
+    whole += count - whole >= 0.5 ? 1.0 : 0.0;
+    double snapped = (double)range->minimum + whole * (double)range->step;
+    if (snapped > (double)range->maximum)
+    {
+        snapped -= (double)range->step;
+    }
+    return (float)snapped;
+}
+
 static float Snap(const muiValueRange* range, float value)
 {
     value = fminf(fmaxf(value, range->minimum), range->maximum);
     if (range->step > 0.0f)
     {
+        // Past a float where the count of steps is, or where the nearest
+        // step is, as a step above half a float's largest can put it.
         float steps = roundf((value - range->minimum) / range->step);
-        value = range->minimum + steps * range->step;
+        float snapped = range->minimum + steps * range->step;
+        if (!isfinite(snapped))
+        {
+            return SnapWide(range, value);
+        }
+        value = snapped;
         if (value > range->maximum)
         {
             value -= range->step;
@@ -66,7 +96,20 @@ static float Snap(const muiValueRange* range, float value)
     return value;
 }
 
-static bool IsValid(const muiValueRange* range)
+// A range's minimum plus a share of its span, or of a span too wide for a
+// float (beyond FLT_MAX), worked in doubles.
+static float AtShare(const muiValueRange* range, float share)
+{
+    float span = range->maximum - range->minimum;
+    if (isfinite(span))
+    {
+        return range->minimum + share * span;
+    }
+    return (float)((double)range->minimum +
+                   (double)share * ((double)range->maximum - (double)range->minimum));
+}
+
+MUI_NODISCARD static bool IsValid(const muiValueRange* range)
 {
     return isfinite(range->minimum) && isfinite(range->maximum) && isfinite(range->value) &&
            range->maximum >= range->minimum && isfinite(range->step) && range->step >= 0.0f &&
@@ -252,9 +295,15 @@ muiResult muiNode_ClearValueRange(muiContext* context, muiNodeId nodeId)
 
 // Moves a range's value for input, on a step, reporting a change;
 // whether it moved.
-static bool Change(muiContext* context, muiRangeEntry* entry, float value)
+MUI_NODISCARD static bool Change(muiContext* context, muiRangeEntry* entry, float value)
 {
+    // muiNode_SetValueRange stores only a valid range, and values come
+    // only from Snap.
+    MUI_ASSERT(IsValid(&entry->range));
     value = Snap(&entry->range, value);
+    // Snap holds the value within the range's finite limits, a NaN at the
+    // minimum, and counts steps past a float's span in doubles.
+    MUI_ASSERT(isfinite(value));
     if (value == entry->range.value)
     {
         return false;
@@ -269,7 +318,13 @@ static bool Change(muiContext* context, muiRangeEntry* entry, float value)
 // The step keys move a range by: its step, or a hundredth of it.
 static float SmallStep(const muiValueRange* range)
 {
-    return range->step > 0.0f ? range->step : (range->maximum - range->minimum) / 100.0f;
+    if (range->step > 0.0f)
+    {
+        return range->step;
+    }
+    float span = range->maximum - range->minimum;
+    return isfinite(span) ? span / 100.0f
+                          : (float)(((double)range->maximum - (double)range->minimum) / 100.0);
 }
 
 const muiValueRange* muiRangeOf(const muiContext* context, uint32_t slot)
@@ -281,13 +336,20 @@ const muiValueRange* muiRangeOf(const muiContext* context, uint32_t slot)
 bool muiRangeStep(muiContext* context, uint32_t slot, bool up)
 {
     muiRangeEntry* entry = EntryOf(context, slot);
+    // An access request's actions are derived when it comes, and only a
+    // range's node is numeric and takes increment, decrement or a value:
+    // the flag is the library's, outside MUI_ACCESS_HOST_FLAGS.
+    MUI_ASSERT(entry != nullptr);
     float step = SmallStep(&entry->range);
     return Change(context, entry, entry->range.value + (up ? step : -step));
 }
 
 bool muiRangeSet(muiContext* context, uint32_t slot, float value)
 {
-    return Change(context, EntryOf(context, slot), value);
+    muiRangeEntry* entry = EntryOf(context, slot);
+    // As in muiRangeStep.
+    MUI_ASSERT(entry != nullptr);
+    return Change(context, entry, value);
 }
 
 bool muiRangeKey(muiContext* context, uint32_t slot, muiKeyCode code)
@@ -336,7 +398,7 @@ bool muiRangeKey(muiContext* context, uint32_t slot, muiKeyCode code)
     default:
         return false;
     }
-    Change(context, entry, value);
+    (void)Change(context, entry, value);
     return true;
 }
 
@@ -344,6 +406,8 @@ bool muiRangeDirection(muiContext* context, uint32_t slot, muiDirection directio
 {
     static const muiKeyCode arrows[] = {mui_codeArrowUp, mui_codeArrowDown, mui_codeArrowLeft,
                                         mui_codeArrowRight};
+    // The event router passes only the four directions.
+    MUI_ASSERT((uint32_t)direction < sizeof arrows / sizeof arrows[0]);
     return muiRangeKey(context, slot, arrows[direction]);
 }
 
@@ -378,6 +442,11 @@ static float Share(const muiContext* context, uint32_t slot, const muiValueRange
 {
     float span = range->maximum - range->minimum;
     float share = span > 0.0f ? (range->value - range->minimum) / span : 0.0f;
+    if (!isfinite(span))
+    {
+        share = (float)(((double)range->value - (double)range->minimum) /
+                        ((double)range->maximum - (double)range->minimum));
+    }
     bool forward = range->axis == mui_axisHorizontal && !context->layout[slot - 1].rtl;
     return forward ? share : 1.0f - share;
 }
@@ -437,7 +506,7 @@ static void Press(muiContext* context, muiRangeEntry* entry, uint32_t slot, uint
     {
         larger = !larger;
     }
-    Change(context, entry, range->value + (larger ? range->page : -range->page));
+    (void)Change(context, entry, range->value + (larger ? range->page : -range->page));
 }
 
 // A drag of a range moves its value with the pointer, keeping where it
@@ -468,7 +537,7 @@ static void Follow(muiContext* context, muiRangeEntry* entry, uint32_t slot, flo
     {
         share = 1.0f - share;
     }
-    Change(context, entry, range->minimum + share * (range->maximum - range->minimum));
+    (void)Change(context, entry, AtShare(range, share));
 }
 
 bool muiRangePointer(muiContext* context, const muiPointerRecord* record)
@@ -505,7 +574,7 @@ bool muiRangePointer(muiContext* context, const muiPointerRecord* record)
     }
     else if (record->cancelled)
     {
-        Change(context, entry, entry->startValue);
+        (void)Change(context, entry, entry->startValue);
     }
     return true;
 }

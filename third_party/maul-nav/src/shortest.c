@@ -624,9 +624,14 @@ static void Expand(Shortest* s, int32_t n)
     SpreadEdges(s, n, seen, full);
 }
 
-// The one cost of every area the filter includes, or -1 when they differ.
+// The one cost of every area the filter includes, or -1 when they differ
+// or entering one costs anything.
 static double OneCost(const mnavQueryFilter* filter)
 {
+    if (mnavEntersDear(filter))
+    {
+        return -1.0;
+    }
     double cost = 1.0;
     bool any = false;
     for (int32_t area = 0; area < MNAV_AREA_TYPES; ++area)

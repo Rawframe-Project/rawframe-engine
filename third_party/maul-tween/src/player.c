@@ -254,7 +254,8 @@ void mtwnSetClipRate(mtwnClipPlay* play, double now, double end, double rate)
 
 // Whether a player runs under reduced motion though not essential: one
 // that could not finish.
-static bool PlaysOn(const mtwnContext* context, const mtwnClipPlay* play, mtwnPlayState state)
+MTWN_NODISCARD static bool PlaysOn(const mtwnContext* context, const mtwnClipPlay* play,
+                                   mtwnPlayState state)
 {
     return context->reducedMotion && !play->essential && state == mtwn_playRunning;
 }
@@ -317,7 +318,7 @@ bool mtwnAdvanceClipPlayer(mtwnContext* context, mtwnWork* work, uint32_t player
         // first update does, so its starts are crossed.
         if (isnan(play->swept))
         {
-            mtwnSweepEvents(context, work, player, reached, 0.0, now, now);
+            (void)mtwnSweepEvents(context, work, player, reached, 0.0, now, now);
         }
         ranAt = 0.0;
         before = now;
@@ -335,13 +336,14 @@ bool mtwnAdvanceClipPlayer(mtwnContext* context, mtwnWork* work, uint32_t player
         sharing->nearClip == play->clip.index1 && mtwnSameBits(sharing->nearCurrent, current);
     sharing->nearClip = play->clip.index1;
     sharing->nearCurrent = current;
+    bool swept = false;
     if (near)
     {
         mtwnSweepEventsNear(context, work, player, current, ranAt, before, now);
     }
     else
     {
-        mtwnSweepEvents(context, work, player, current, ranAt, before, now);
+        swept = mtwnSweepEvents(context, work, player, current, ranAt, before, now);
     }
     // Only a running player moves; one not kept commits its end and goes.
     bool done = state == mtwn_playFinished && !play->keep;
@@ -352,15 +354,16 @@ bool mtwnAdvanceClipPlayer(mtwnContext* context, mtwnWork* work, uint32_t player
     }
     else
     {
-        mtwnSampleClip(context, work, play, current, rate, play->rate < 0.0, done);
+        mtwnSampleClip(context, work, play, current, rate, play->rate < 0.0, done, swept);
     }
     return done;
 }
 
-// Whether the bindings name slots the clip's tracks use, each once, and
-// live targets of their kinds.
-static bool AreBindings(const mtwnContext* context, const mtwnClipPlayerDef* def,
-                        const mtwnClipSlot* clip)
+// Whether the bindings name slots the clip's tracks use and live targets
+// of their kinds. That no slot is named twice is checked in the player's
+// binding run (MarkBindings), in time linear in their count.
+MTWN_NODISCARD static bool AreBindings(const mtwnContext* context, const mtwnClipPlayerDef* def,
+                                       const mtwnClipSlot* clip)
 {
     if (def->bindingCount > 0 && def->bindings == NULL)
     {
@@ -378,13 +381,29 @@ static bool AreBindings(const mtwnContext* context, const mtwnClipPlayerDef* def
         {
             return false;
         }
-        for (uint32_t j = 0; j < i; ++j)
+    }
+    return true;
+}
+
+// Writes the bindings into the player's run, one entry per slot, the
+// slots left out unbound: false at the first slot named twice, which a
+// live target already marks, the run then the caller's to give back.
+MTWN_NODISCARD static bool MarkBindings(mtwnBound* bound, uint32_t slots,
+                                        const mtwnClipPlayerDef* def)
+{
+    for (uint32_t s = 0; s < slots; ++s)
+    {
+        bound[s] = (mtwnBound){.composite = mtwn_compositeReplace};
+    }
+    for (uint32_t i = 0; i < def->bindingCount; ++i)
+    {
+        const mtwnBinding* binding = &def->bindings[i];
+        if (bound[binding->slot].target.index1 != 0)
         {
-            if (def->bindings[j].slot == def->bindings[i].slot)
-            {
-                return false;
-            }
+            return false;
         }
+        bound[binding->slot] = (mtwnBound){
+            .target = binding->target, .weight = binding->weight, .composite = binding->composite};
     }
     return true;
 }
@@ -495,32 +514,27 @@ static mtwnResult CreateWorker(mtwnContext* context, const mtwnClipPlayerDef* de
     {
         return Misuse(context, mtwn_errorLimit);
     }
+    // The capacities before a slot named twice, which needs the run: such
+    // a def without room is refused for the room.
     uint32_t start = 0;
-    if (clip->slotCount > 0 && !mtwnTakeRun(&context->bindings, clip->slotCount, &start))
+    if (!mtwnPoolHasRoom(&context->players) ||
+        (clip->slotCount > 0 && !mtwnTakeRun(&context->bindings, clip->slotCount, &start)))
     {
-        return mtwn_errorCapacity;
-    }
-    uint32_t index1 = mtwnTakePlayer(context, MTWN_PLAYER_CLIP);
-    if (index1 == 0)
-    {
-        if (clip->slotCount > 0)
-        {
-            mtwnGiveRun(&context->bindings, start, clip->slotCount);
-        }
         return mtwn_errorCapacity;
     }
     mtwnBound* bound = &context->bindings.entries[start];
-    for (uint32_t s = 0; s < clip->slotCount; ++s)
+    if (!MarkBindings(bound, clip->slotCount, def))
     {
-        bound[s] = (mtwnBound){.composite = mtwn_compositeReplace};
+        // A run given back leaves the free runs as they were.
+        mtwnGiveRun(&context->bindings, start, clip->slotCount);
+        return Misuse(context, mtwn_errorInvalid);
     }
+    uint32_t index1 = mtwnTakePlayer(context, MTWN_PLAYER_CLIP);
+    MTWN_ASSERT(index1 != 0);
     for (uint32_t i = 0; i < def->bindingCount; ++i)
     {
-        const mtwnBinding* binding = &def->bindings[i];
-        bound[binding->slot] = (mtwnBound){
-            .target = binding->target, .weight = binding->weight, .composite = binding->composite};
         // A bound target is alive (AreBindings): one more writer.
-        mtwnAddWriter(context, mtwnTargetAt(context, binding->target.index1), true);
+        mtwnAddWriter(context, mtwnTargetAt(context, def->bindings[i].target.index1), true);
     }
     mtwnClipPlay* play = &mtwnPlayerAt(context, index1)->play;
     *play = (mtwnClipPlay){.clip = def->clip,

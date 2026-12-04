@@ -79,7 +79,7 @@ option(MAUL_WINDOW_GAMEPAD "Build the gamepad component" ON)
 # whose copies then serve this project. The version is also in the cache,
 # so a project that builds Maul Window from source (add_subdirectory or
 # FetchContent) can read the one it is built and tested with.
-set(MAUL_WINDOW_UNICODE_VERSION 1.0.0)
+set(MAUL_WINDOW_UNICODE_VERSION 1.3.1)
 set(MAUL_WINDOW_UNICODE_VERSION ${MAUL_WINDOW_UNICODE_VERSION}
     CACHE INTERNAL "the Maul Unicode version Maul Window is built and tested with")
 find_package(maul-unicode ${MAUL_WINDOW_UNICODE_VERSION} CONFIG QUIET)
@@ -272,6 +272,8 @@ if(MAUL_WINDOW_BUILD_TESTS)
         set_property(TEST ${ARGN} APPEND PROPERTY LABELS integration)
     endfunction()
     maul_add_test(base)
+    # The touches ios_touch takes from its taps, checked on every platform.
+    maul_add_test(tap_touches)
     # A program reads the Maul Unicode version from an installed package
     # and from a Maul Window it builds from source. Run where the build can
     # run CMake itself: not when cross-compiling.
@@ -490,6 +492,15 @@ if(MAUL_WINDOW_BUILD_TESTS)
         maul_add_test(x11_touch WHITEBOX)
         # The scale of Xft.dpi.
         maul_add_test(x11_resources WHITEBOX)
+        # The X server's replies and events read within their bytes, on
+        # replies built by hand and libxcb's accessors, with no server.
+        # A shared build makes no white-box test.
+        maul_add_test(x11_reply WHITEBOX)
+        if(TARGET test_x11_reply)
+            target_include_directories(test_x11_reply SYSTEM PRIVATE ${MWIN_XCB_INCLUDE_DIRS})
+            # hygiene: exit 77 is a machine without the XCB libraries, which CI's image has
+            set_tests_properties(x11_reply PROPERTIES SKIP_RETURN_CODE 77)
+        endif()
         # The tests that move the X server's focus or pointer, own its
         # selections or cover others' windows take turns.
         set_tests_properties(x11 x11_input x11_clipboard x11_clipboard_data
@@ -673,9 +684,14 @@ if(MAUL_WINDOW_BUILD_TESTS)
     if(MAUL_WINDOW_ANDROID AND DEFINED ENV{ANDROID_HOME})
         # Applications in the emulator, built by tools/build_android_app.sh
         # without Gradle and run by tools/run_android_app.sh.
-        set(MWIN_ANDROID_TESTS android android_input android_cursor android_ime android_pad
-            android_services android_clipboard android_dialog android_drop android_system
-            android_access android_pad_ds4 android_touch)
+        set(MWIN_ANDROID_TESTS android android_input android_cursor android_ime android_ime_purpose
+            android_pad android_services android_clipboard android_dialog android_drop
+            android_system android_access android_pad_ds4 android_touch android_config)
+        # The one application that declares configChanges, as a program
+        # may: a turn, the night mode and the font scale come to the
+        # library's onConfigurationChanged instead of a new activity.
+        set(MWIN_ANDROID_CHANGES_android_config
+            "orientation|screenSize|screenLayout|smallestScreenSize|uiMode|fontScale")
         foreach(name ${MWIN_ANDROID_TESTS})
             set(package maul.window.tests.${name})
             add_library(test_${name} SHARED test/test_${name}.c)
@@ -689,7 +705,7 @@ if(MAUL_WINDOW_BUILD_TESTS)
                 COMMAND ${CMAKE_COMMAND} -E env ANDROID_HOME=$ENV{ANDROID_HOME}
                         ${PROJECT_SOURCE_DIR}/tools/build_android_app.sh
                         ${PROJECT_BINARY_DIR}/test_${name}.apk $<TARGET_FILE:test_${name}>
-                        ${package} ${ANDROID_ABI}
+                        ${package} ${ANDROID_ABI} ${MWIN_ANDROID_CHANGES_${name}}
                 DEPENDS test_${name} ${MWIN_JAVA_SOURCES}
                         ${PROJECT_SOURCE_DIR}/test/android/AndroidManifest.xml
                         ${PROJECT_SOURCE_DIR}/java/proguard-rules.pro
@@ -697,15 +713,17 @@ if(MAUL_WINDOW_BUILD_TESTS)
                         ${PROJECT_SOURCE_DIR}/tools/build_android_app.sh
                 VERBATIM)
             add_custom_target(test_${name}_apk ALL DEPENDS ${PROJECT_BINARY_DIR}/test_${name}.apk)
+            # A failed run's whole log goes beside ctest's own, which CI
+            # keeps when the job fails.
             add_test(NAME ${name} COMMAND ${PROJECT_SOURCE_DIR}/tools/run_android_app.sh
-                     ${PROJECT_BINARY_DIR}/test_${name}.apk ${package})
+                     ${PROJECT_BINARY_DIR}/test_${name}.apk ${package}
+                     ${PROJECT_BINARY_DIR}/Testing/Temporary/logcat-${name}.txt)
             set_tests_properties(${name} PROPERTIES TIMEOUT 240 RESOURCE_LOCK emulator
                                  LABELS "${name};integration")
         endforeach()
-        # Intermittent in the Android 15 emulator: battery saver not
-        # reported after a fresh boot (issue #229), and an explored finger
-        # not heard (issue #230).
-        maul_quarantine(android_system android_access)
+        # Intermittent in the Android 15 emulator: an explored finger not
+        # heard (issue #230).
+        maul_quarantine(android_access)
         # Intermittent in the Android 15 emulator: every clipboard write and
         # read failing for a whole run (issue #256).
         maul_quarantine(android_clipboard)
@@ -738,6 +756,10 @@ if(MAUL_WINDOW_BUILD_TESTS)
             set_tests_properties(${name} PROPERTIES TIMEOUT 240 RESOURCE_LOCK simulator
                                  FIXTURES_REQUIRED ios_simulator LABELS "${name};integration")
         endforeach()
+        # Intermittent in the simulator: a tap through idb coming after the
+        # test's deadline, or not at all, until it passes 14 nights (issue
+        # #500).
+        maul_quarantine(ios_touch)
         # A device's first install and launch of a test application, paid
         # before the tests so that their time is their own.
         add_test(NAME ios_warm_up COMMAND ${PROJECT_SOURCE_DIR}/tools/warm_ios_simulator.sh
@@ -877,6 +899,9 @@ if(MAUL_WINDOW_FUZZ)
         target_compile_options(fuzz_${area} PRIVATE -fsanitize=fuzzer,address,undefined
                                                     -fno-sanitize-recover=all)
         target_link_options(fuzz_${area} PRIVATE -fsanitize=fuzzer,address,undefined)
+        # A broken promise's line names its file by the repository's path
+        # (test/fuzz_expect.h), not the machine's.
+        target_compile_options(fuzz_${area} PRIVATE -fmacro-prefix-map=${PROJECT_SOURCE_DIR}/=)
     endforeach()
     if(MAUL_WINDOW_WAYLAND OR MAUL_WINDOW_X11)
         target_compile_definitions(fuzz_payload PRIVATE MAUL_WINDOW_ZENITY)

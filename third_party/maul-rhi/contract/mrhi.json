@@ -372,7 +372,7 @@
             {
               "name": "diagnostic_surface_config",
               "value": 7,
-              "doc": "A surface config names an unknown format, primaries, transfer or range, or a view format that is not its format's twin."
+              "doc": "A surface config names an unknown format, primaries, transfer or range, or a view format that is neither its format nor its format's twin."
             },
             {
               "name": "diagnostic_native_commands",
@@ -442,7 +442,7 @@
             {
               "name": "diagnostic_root_block",
               "value": 23,
-              "doc": "A root block set in a transfer pass, empty, or at an offset or size not a multiple of 4."
+              "doc": "A root block set in a transfer pass, or at an offset or size not a multiple of 4."
             },
             {
               "name": "diagnostic_vertex_buffer_too_small",
@@ -557,7 +557,7 @@
             {
               "name": "diagnostic_query_set_def",
               "value": 58,
-              "doc": "A query set def of an unknown type, or of zero or too many queries."
+              "doc": "A query set def of an unknown type or of too many queries."
             },
             {
               "name": "diagnostic_occlusion_query",
@@ -572,12 +572,7 @@
             {
               "name": "diagnostic_sampler_def",
               "value": 62,
-              "doc": "A sampler def with an unknown filter, address mode or compare function, a negative or reversed level of detail range, or anisotropy outside 1 to 16 or above 1 without linear filtering."
-            },
-            {
-              "name": "diagnostic_buffer_size",
-              "value": 63,
-              "doc": "A buffer size of zero or not a multiple of 4."
+              "doc": "A sampler def with an unknown filter, address mode or compare function, a negative, infinite or reversed level of detail range, or anisotropy of 0 or above 1 without linear filtering."
             },
             {
               "name": "diagnostic_buffer_usage",
@@ -597,7 +592,7 @@
             {
               "name": "diagnostic_texture_usage",
               "value": 68,
-              "doc": "A texture def with a usage that is unknown or that its format, kind or sample count cannot take."
+              "doc": "A texture def with a usage that is unknown or that its format, kind, mips, view formats or sample count cannot take."
             },
             {
               "name": "diagnostic_texture_adopt",
@@ -612,7 +607,7 @@
             {
               "name": "diagnostic_view_range",
               "value": 71,
-              "doc": "A view whose mips, layers, format, aspect or kind its texture cannot give."
+              "doc": "A view whose mips, layers, format, aspect, kind or uses its texture cannot give."
             },
             {
               "name": "diagnostic_driver_request_tags",
@@ -742,7 +737,7 @@
             {
               "name": "diagnostic_texture_size",
               "value": 97,
-              "doc": "A texture def's size or layers do not fit its kind and its format's block, or its mips are more than a full chain."
+              "doc": "A texture def's size or layers do not fit its kind and its format's block, its format cannot be 3D, or its mips are more than a full chain."
             },
             {
               "name": "diagnostic_texture_samples",
@@ -752,7 +747,7 @@
             {
               "name": "diagnostic_texture_view_formats",
               "value": 99,
-              "doc": "A texture def's view format is neither unused nor its format's twin."
+              "doc": "A texture def's view format is neither unused, its format nor its format's twin."
             },
             {
               "name": "diagnostic_transfer_alignment",
@@ -1053,6 +1048,36 @@
               "name": "diagnostic_driver_surface_floors",
               "value": 159,
               "doc": "A driver reported surface caps as presentable without 8-bit sRGB in Rec. 709 among its colors, FIFO, opaque alpha, render target usage, or twin views or images; the core reported the adapter as not presenting to the surface."
+            },
+            {
+              "name": "diagnostic_dispatch_index_range",
+              "value": 160,
+              "doc": "A dispatch of more than 2^32 - 1 workgroups, or invocations, by an entry point that reads the flattened workgroup_index, or global_invocation_index, builtin."
+            },
+            {
+              "name": "diagnostic_texture_shared",
+              "value": 161,
+              "doc": "A shared texture def that is not 2D, of one mip, layer and sample, in a format sharing takes, or that is transient."
+            },
+            {
+              "name": "diagnostic_shared_texture_def",
+              "value": 162,
+              "doc": "A shared texture's description with an unknown driver, format or usage, a zero size or memory size, a texture the shared usage does not take, no handle, a turn no export gives (an odd one, or one past 2^62), or a zero id."
+            },
+            {
+              "name": "diagnostic_shared_turn",
+              "value": 163,
+              "doc": "A shared texture used while it is not ready: in the other side's turn, or before the other side's work on it finished (mrhiTexture_IsSharedReady)."
+            },
+            {
+              "name": "diagnostic_hand_over",
+              "value": 164,
+              "doc": "A frame resource handed over that is not an imported shared texture."
+            },
+            {
+              "name": "diagnostic_shared_open",
+              "value": 165,
+              "doc": "A shared texture's export opened on a device that has it open already."
             }
           ],
           "library": "names the library's own checks"
@@ -1690,7 +1715,7 @@
           "doc": "Asks the instance's drivers for adapters. The request is answered by one mrhi_instanceAdaptersFound record; until then, mrhiInstance_GetAdapters lists the adapters found before.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success` with the request accepted; `mrhi_errorInvalid` for a NULL argument or a def without its cookie; `mrhi_errorStale` for a compatible surface the instance no longer has; `mrhi_errorUnsupported` for a critical extension the library does not know; `mrhi_errorCapacity` when the notification queue has no room for the answer; `mrhi_errorBusy` for a call from inside the instance's allocator."
+            "doc": "`mrhi_success` with the request accepted; `mrhi_errorInvalid` for a NULL argument or a def without its cookie; `mrhi_errorStale` for a compatible surface the instance no longer has; `mrhi_errorUnsupported` for a critical extension the library does not know; `mrhi_errorCapacity` when the notification queue has no room for the answer; `mrhi_errorBusy` for a call from inside the instance's allocator; or the status a driver refuses the search with, in which case no answer follows."
           },
           "args": [
             {
@@ -1994,7 +2019,7 @@
             {
               "name": "rg11b10_renderable",
               "type": "bool",
-              "doc": "Rendering to rg11b10ufloat.",
+              "doc": "Rendering to rg11b10ufloat, blended or multisampled at 4 samples and resolved.",
               "mapping": {
                 "vulkan": {
                   "class": "restricted",
@@ -2266,6 +2291,29 @@
                 "web_gpu": {
                   "class": "absent_rejected",
                   "note": "the browser paces presentation"
+                }
+              }
+            },
+            {
+              "name": "shared_textures",
+              "type": "bool",
+              "doc": "Textures shared with a device in another process, the two taking turns on each (mrhi_textureShared, mrhiTexture_ExportShared, mrhiImportSharedTexture).",
+              "mapping": {
+                "vulkan": {
+                  "class": "restricted",
+                  "note": "VK_KHR_external_memory_win32 or _fd and VK_KHR_external_semaphore_win32 or _fd, granted where each shareable format's image and a timeline semaphore are exportable and importable as opaque handles"
+                },
+                "d3d12": {
+                  "class": "direct",
+                  "note": "a shared heap and a shared fence, opened from NT handles; every device grants it"
+                },
+                "metal": {
+                  "class": "restricted",
+                  "note": "on macOS: an IOSurface-backed texture, and a second IOSurface holding its timeline, both shared as mach ports; MTLSharedEvent crosses processes only through XPC"
+                },
+                "web_gpu": {
+                  "class": "absent_rejected",
+                  "note": "no memory leaves the page"
                 }
               }
             }
@@ -2960,7 +3008,7 @@
               "mapping": {
                 "vulkan": {
                   "class": "direct",
-                  "note": "push constants (at least 128)"
+                  "note": "push constants (at least 128), at most 256 as no container's root block passes it"
                 },
                 "d3d12": {
                   "class": "direct",
@@ -3134,7 +3182,8 @@
                 "channels": 4,
                 "scalar": "float",
                 "bytes": 8,
-                "alignment": 1
+                "alignment": 1,
+                "resolves": true
               }
             },
             {
@@ -3183,7 +3232,8 @@
                 "channels": 4,
                 "scalar": "float",
                 "bytes": 8,
-                "alignment": 1
+                "alignment": 1,
+                "resolves": true
               }
             },
             {
@@ -3232,7 +3282,8 @@
                 "channels": 4,
                 "scalar": "float",
                 "bytes": 8,
-                "alignment": 1
+                "alignment": 1,
+                "resolves": true
               }
             },
             {
@@ -3281,7 +3332,8 @@
                 "channels": 4,
                 "scalar": "float",
                 "bytes": 8,
-                "alignment": 1
+                "alignment": 1,
+                "resolves": true
               }
             },
             {
@@ -3329,7 +3381,8 @@
                 "channels": 1,
                 "scalar": "float",
                 "bytes": 1,
-                "alignment": 1
+                "alignment": 1,
+                "resolves": true
               }
             },
             {
@@ -3377,7 +3430,8 @@
                 "channels": 2,
                 "scalar": "float",
                 "bytes": 2,
-                "alignment": 1
+                "alignment": 1,
+                "resolves": true
               }
             },
             {
@@ -3425,7 +3479,8 @@
                 "channels": 1,
                 "scalar": "float",
                 "bytes": 2,
-                "alignment": 2
+                "alignment": 2,
+                "resolves": true
               }
             },
             {
@@ -3473,7 +3528,8 @@
                 "channels": 2,
                 "scalar": "float",
                 "bytes": 4,
-                "alignment": 2
+                "alignment": 2,
+                "resolves": true
               }
             },
             {
@@ -3521,7 +3577,8 @@
                 "channels": 4,
                 "scalar": "float",
                 "bytes": 8,
-                "alignment": 2
+                "alignment": 2,
+                "resolves": true
               }
             },
             {
@@ -3569,7 +3626,8 @@
                 "channels": 1,
                 "scalar": "float",
                 "bytes": 4,
-                "alignment": 4
+                "alignment": 4,
+                "resolves": false
               }
             },
             {
@@ -3617,7 +3675,8 @@
                 "channels": 2,
                 "scalar": "float",
                 "bytes": 8,
-                "alignment": 4
+                "alignment": 4,
+                "resolves": false
               }
             },
             {
@@ -3665,7 +3724,8 @@
                 "channels": 4,
                 "scalar": "float",
                 "bytes": 16,
-                "alignment": 4
+                "alignment": 4,
+                "resolves": false
               }
             },
             {
@@ -3713,7 +3773,8 @@
                 "channels": 1,
                 "scalar": "uint",
                 "bytes": 4,
-                "alignment": 4
+                "alignment": 4,
+                "resolves": false
               }
             },
             {
@@ -3761,7 +3822,8 @@
                 "channels": 1,
                 "scalar": "sint",
                 "bytes": 4,
-                "alignment": 4
+                "alignment": 4,
+                "resolves": false
               }
             },
             {
@@ -3809,7 +3871,8 @@
                 "channels": 4,
                 "scalar": "float",
                 "bytes": 8,
-                "alignment": 4
+                "alignment": 4,
+                "resolves": true
               }
             },
             {
@@ -3857,7 +3920,8 @@
                 "channels": 3,
                 "scalar": "float",
                 "bytes": 8,
-                "alignment": 4
+                "alignment": 4,
+                "resolves": true
               }
             },
             {
@@ -6711,17 +6775,17 @@
             {
               "name": "frame_passes",
               "type": "uint32",
-              "doc": "Passes one frame declares; 256 by default. The library's own pass, which zeroes new buffers, comes beside them."
+              "doc": "Passes one frame declares; 256 by default, at most UINT32_MAX - 1. The library's own pass, which zeroes new buffers, comes beside them."
             },
             {
               "name": "frame_accesses",
               "type": "uint32",
-              "doc": "Accesses and targets one frame's passes declare in all; 4096 by default."
+              "doc": "Accesses and targets one frame's passes declare in all; 4096 by default, at most UINT32_MAX less frameResources. The library's use of each fresh resource it zeroes comes beside them."
             },
             {
               "name": "frame_barriers",
               "type": "uint32",
-              "doc": "Barriers one frame's compile plans; 4096 by default. The barriers that follow the library's zeroing of new buffers come beside them."
+              "doc": "Barriers one frame's compile plans; 4096 by default, at most UINT32_MAX less frameResources. The barriers that follow the library's zeroing of new buffers come beside them."
             },
             {
               "name": "shaders",
@@ -6872,7 +6936,7 @@
           "doc": "Makes a device on an adapter. It returns at once with the device opening, and the instance's queue answers the request with mrhi_instanceDeviceReady.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success` with the device opening; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, a zero budget, limits below the floor, an alignment that is not a power of two or an allocator with one function; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorStale` for an adapter the instance no longer has; `mrhi_errorUnsupported` for features or limits beyond the adapter's, or a critical extension the library does not know; `mrhi_errorCapacity` when the instance's queue has no room for the answer or an allocator fails; `mrhi_errorBusy` for a call from inside the instance's allocator."
+            "doc": "`mrhi_success` with the device opening; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, a zero budget, a framePasses budget past UINT32_MAX - 1, a frameAccesses or frameBarriers budget past UINT32_MAX less frameResources, limits below the floor, an alignment that is not a power of two or an allocator with one function; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorStale` for an adapter the instance no longer has; `mrhi_errorUnsupported` for features or limits beyond the adapter's, or a critical extension the library does not know; `mrhi_errorCapacity` when the instance's queue has no room for the answer, when budgets and limits size the device's tables past what size_t counts or the most parts the planner may cut one resource into (from frameAccesses and the texture limits) past UINT32_MAX, or when an allocator fails; `mrhi_errorBusy` for a call from inside the instance's allocator."
           },
           "args": [
             {
@@ -7972,7 +8036,7 @@
             {
               "name": "lod_min",
               "type": "float32",
-              "doc": "The lowest level of detail sampled, at least 0.",
+              "doc": "The lowest level of detail sampled, finite and at least 0.",
               "mapping": {
                 "vulkan": {
                   "class": "direct",
@@ -7995,7 +8059,7 @@
             {
               "name": "lod_max",
               "type": "float32",
-              "doc": "The highest level of detail sampled, at least lodMin.",
+              "doc": "The highest level of detail sampled, finite and at least lodMin.",
               "mapping": {
                 "vulkan": {
                   "class": "direct",
@@ -8018,7 +8082,7 @@
             {
               "name": "max_anisotropy",
               "type": "uint16",
-              "doc": "1 to 16; above 1, every filter must be linear.",
+              "doc": "At least 1; above 1, every filter must be linear. A driver clamps it to what the device takes, as WebGPU does.",
               "mapping": {
                 "vulkan": {
                   "class": "restricted",
@@ -8026,11 +8090,11 @@
                 },
                 "d3d12": {
                   "class": "direct",
-                  "note": "MaxAnisotropy with an anisotropic filter"
+                  "note": "MaxAnisotropy with an anisotropic filter, clamped to 16"
                 },
                 "metal": {
                   "class": "direct",
-                  "note": "maxAnisotropy"
+                  "note": "maxAnisotropy, clamped to 16"
                 },
                 "web_gpu": {
                   "class": "direct",
@@ -8083,7 +8147,7 @@
           "doc": "Makes a sampler on a ready device.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, a value out of range, anisotropy with a nearest filter, or levels of detail out of order; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorState` for a device that is not ready; `mrhi_errorUnsupported` for a critical extension the library does not know; `mrhi_errorCapacity` when the device's sampler limit is reached; `mrhi_errorBusy` for a call from inside the device's allocator."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, a value out of range, anisotropy with a nearest filter, or levels of detail infinite or out of order; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorState` for a device that is not ready; `mrhi_errorUnsupported` for a critical extension the library does not know; `mrhi_errorCapacity` when the device's sampler limit is reached; `mrhi_errorBusy` for a call from inside the device's allocator."
           },
           "args": [
             {
@@ -8426,7 +8490,7 @@
             {
               "name": "size",
               "type": "uint64",
-              "doc": "Bytes, a multiple of 4, at most the device's bufferBytes limit.",
+              "doc": "Bytes, any count to the device's bufferBytes limit, 0 included, as WebGPU's. A copy, clear or binding range of it still keeps to multiples of 4.",
               "mapping": {
                 "vulkan": {
                   "class": "direct",
@@ -8491,7 +8555,7 @@
           "doc": "Makes a buffer on a ready device. It reads as zeros until the frame graph writes it: the first frame that imports it clears it whole, in a pass of the library's own that takes nothing from the frame's budgets, so the program's first use of it sees zeros. Passes that do not use it may run beside that clear.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, a size of 0 or not a multiple of 4, or no usage or an unknown one; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorUnsupported` for a size past the adapter's bufferBytes limit or a critical extension the library does not know; `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity` for a size past the device's bufferBytes limit within the adapter's, or when the device's buffer limit is reached; `mrhi_errorPlatform` when the driver fails; `mrhi_errorBusy` for a call from inside the device's allocator."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, or no usage or an unknown one; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorUnsupported` for a size past the adapter's bufferBytes limit or a critical extension the library does not know; `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity` for a size past the device's bufferBytes limit within the adapter's, or when the device's buffer limit is reached; `mrhi_errorPlatform` when the driver fails; `mrhi_errorBusy` for a call from inside the device's allocator."
           },
           "args": [
             {
@@ -8658,30 +8722,30 @@
             {
               "name": "texture_cube_array",
               "value": 3,
-              "doc": "An array of cubes, six layers each.",
+              "doc": "An array of cubes, six layers each. A texture of this kind has six or more square layers, and its views take any six of them in a row as a cube.",
               "mapping": {
                 "vulkan": {
                   "class": "direct",
-                  "note": "CUBE_COMPATIBLE with 6n layers, a cube array view"
+                  "note": "CUBE_COMPATIBLE with 6 or more layers, a cube array view"
                 },
                 "d3d12": {
                   "class": "direct",
-                  "note": "TEXTURE2D with 6n array slices, a TextureCubeArray view"
+                  "note": "TEXTURE2D with 6 or more array slices, a TextureCubeArray view"
                 },
                 "metal": {
                   "class": "direct",
-                  "note": "MTLTextureTypeCubeArray"
+                  "note": "MTLTextureTypeCubeArray, or MTLTextureType2DArray viewed as cubes when its layers are not a multiple of 6"
                 },
                 "web_gpu": {
                   "class": "direct",
-                  "note": "2d with 6n layers, a cube-array view"
+                  "note": "2d with 6 or more layers, a cube-array view"
                 }
               }
             },
             {
               "name": "texture_3d",
               "value": 4,
-              "doc": "A volume.",
+              "doc": "A volume, of a format neither compressed nor depth or stencil.",
               "mapping": {
                 "vulkan": {
                   "class": "direct",
@@ -8781,7 +8845,7 @@
             {
               "name": "texture_transient",
               "value": 8,
-              "doc": "A render target whose contents live only inside a render pass; only with render target.",
+              "doc": "A render target whose contents live only inside a render pass; only with render target, on one 2D layer of one mip without view formats.",
               "mapping": {
                 "vulkan": {
                   "class": "direct",
@@ -8845,6 +8909,29 @@
                 "web_gpu": {
                   "class": "direct",
                   "note": "COPY_DST"
+                }
+              }
+            },
+            {
+              "name": "texture_shared",
+              "value": 64,
+              "doc": "Shared with a device in another process (mrhiTexture_ExportShared). Needs the shared_textures feature, a 2D texture of one mip, layer and sample, in rgba8Unorm, rgba8UnormSrgb, bgra8Unorm, bgra8UnormSrgb or rgba16Float, and no transient usage. Between frames it rests sampled, and every frame that uses it leaves it so.",
+              "mapping": {
+                "vulkan": {
+                  "class": "restricted",
+                  "note": "VkExternalMemoryImageCreateInfo, of every usage its format takes when shared, in dedicated memory it exports, with an exportable timeline semaphore; acquired from VK_QUEUE_FAMILY_EXTERNAL at each frame's start"
+                },
+                "d3d12": {
+                  "class": "direct",
+                  "note": "a committed resource on a shared heap (D3D12_HEAP_FLAG_SHARED), with a fence made D3D12_FENCE_FLAG_SHARED"
+                },
+                "metal": {
+                  "class": "restricted",
+                  "note": "a texture in shared storage over an IOSurface, with an IOSurface of 8 bytes holding its timeline"
+                },
+                "web_gpu": {
+                  "class": "absent_rejected",
+                  "note": "no memory leaves the page"
                 }
               }
             }
@@ -9010,7 +9097,7 @@
             {
               "name": "depth_or_layers",
               "type": "uint32",
-              "doc": "The depth of a 3D texture, else its layers: 1 for 2D, 6 for a cube, a multiple of 6 for a cube array.",
+              "doc": "The depth of a 3D texture, else its layers: 1 for 2D, 6 for a cube, 6 or more for a cube array.",
               "mapping": {
                 "vulkan": {
                   "class": "direct",
@@ -9103,7 +9190,7 @@
               "name": "view_formats",
               "type": "enum.format",
               "array": "view_formats",
-              "doc": "The formats its views may take besides its own: the format's sRGB or linear twin. Unused entries are mrhi_formatNone.",
+              "doc": "The formats its views may take besides its own: the format's sRGB or linear twin. The format itself may be listed too, as WebGPU allows, but a transient texture lists none. Unused entries are mrhi_formatNone.",
               "mapping": {
                 "vulkan": {
                   "class": "direct",
@@ -9145,7 +9232,7 @@
           "doc": "Makes a texture on a ready device. It reads as zeros until the frame graph writes it, in every mip, layer and aspect: the first frame that imports it clears it whole, in a pass of the library's own that takes nothing from the frame's budgets, so the program's first use of it sees zeros. Passes that do not use it may run beside that clear. A texture of one mip and layer whose first use is a target that clears it and keeps the result is not cleared before, as that use writes all of it. A transient texture is never cleared, as its contents live only inside a render pass.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, an unknown kind, format, usage or view format, a zero size, a size or layer count that does not fit the kind or the format's block, too many mips, an unusable sample count, or a transient texture that is not only a render target; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorUnsupported` for a size past the adapter's limits, a usage or sample count the format cannot take on the device, a compressed format without its feature, or a critical extension the library does not know; `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity` for a size past the device's limits within the adapter's, or when the device's texture limit is reached; `mrhi_errorPlatform` when the driver fails; `mrhi_errorBusy` for a call from inside the device's allocator."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, an unknown kind, format, usage or view format, a zero size, a size or layer count that does not fit the kind or the format's block, a 3D texture of a compressed, depth or stencil format, too many mips, an unusable sample count, or a transient texture that is not only a render target, or is not one 2D layer of one mip without view formats; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorUnsupported` for a size past the adapter's limits, a usage or sample count the format cannot take on the device, a compressed format without its feature, or a critical extension the library does not know; `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity` for a size past the device's limits within the adapter's, or when the device's texture limit is reached; `mrhi_errorPlatform` when the driver fails; `mrhi_errorBusy` for a call from inside the device's allocator."
           },
           "args": [
             {
@@ -9231,6 +9318,339 @@
             "web_gpu": {
               "class": "direct",
               "note": "GPUTexture.destroy"
+            }
+          }
+        },
+        {
+          "kind": "constant",
+          "name": "shared_adapter_bytes",
+          "value": 32,
+          "doc": "The bytes that name the adapter a shared texture lives on: D3D12's LUID in the first 8; Vulkan's deviceUUID and then its driverUUID; Metal's registryID in the first 8; zeros after."
+        },
+        {
+          "kind": "struct",
+          "name": "shared_texture",
+          "doc": "A shared texture as mrhiTexture_ExportShared describes it: plain data the program moves to the process that imports it. Its handles are the program's own, made by each export: it moves them into one other process (DuplicateHandle, SCM_RIGHTS, a mach message), which opens the export once, and closes them after the import. Every field is hostile input to mrhiImportSharedTexture.",
+          "members": [
+            {
+              "name": "driver",
+              "type": "enum.driver_kind",
+              "doc": "The exporting device's driver; the importing device's must be the same."
+            },
+            {
+              "name": "adapter",
+              "type": "uint8",
+              "array": "shared_adapter_bytes",
+              "doc": "The adapter it lives on (MRHI_SHARED_ADAPTER_BYTES); the importing device's must be the same."
+            },
+            {
+              "name": "format",
+              "type": "enum.format",
+              "doc": "Its format."
+            },
+            {
+              "name": "width",
+              "type": "uint32",
+              "doc": "Its width in texels."
+            },
+            {
+              "name": "height",
+              "type": "uint32",
+              "doc": "Its height in texels."
+            },
+            {
+              "name": "usage",
+              "type": "bitflags.texture_usage",
+              "doc": "The usages it was made with, mrhi_textureShared among them."
+            },
+            {
+              "name": "bytes",
+              "type": "uint64",
+              "doc": "The bytes of its memory, which the importer checks against its own."
+            },
+            {
+              "name": "memory",
+              "type": "uint64",
+              "doc": "Its memory's handle: an NT HANDLE on Windows, a file descriptor on Linux and Android, a mach port send right of an IOSurface on macOS."
+            },
+            {
+              "name": "timeline",
+              "type": "uint64",
+              "doc": "Its timeline's handle, which orders the two sides' turns: an NT HANDLE of a shared fence or timeline semaphore on Windows, a file descriptor of a timeline semaphore on Linux and Android, a mach port send right of an IOSurface on macOS whose first 8 bytes hold the timeline as a 64-bit value."
+            },
+            {
+              "name": "turn",
+              "type": "uint64",
+              "doc": "The turn the export was made in, from which the importer counts its own."
+            },
+            {
+              "name": "id",
+              "type": "uint64",
+              "doc": "A number the export draws from the platform's random source, which no other export shares: a device opens an export once."
+            }
+          ],
+          "mapping": {
+            "vulkan": {
+              "class": "restricted",
+              "note": "vkGetMemoryWin32HandleKHR or vkGetMemoryFdKHR, and vkGetSemaphoreWin32HandleKHR or vkGetSemaphoreFdKHR; the deviceUUID and driverUUID; an id from BCryptGenRandom or /dev/urandom"
+            },
+            "d3d12": {
+              "class": "direct",
+              "note": "ID3D12Device::CreateSharedHandle of the resource and of the fence; the adapter's LUID; an id from BCryptGenRandom"
+            },
+            "metal": {
+              "class": "restricted",
+              "note": "IOSurfaceCreateMachPort of the two surfaces; the device's registryID; an id from arc4random_buf"
+            },
+            "web_gpu": {
+              "class": "absent_rejected",
+              "note": "no memory leaves the page"
+            }
+          }
+        },
+        {
+          "kind": "struct",
+          "name": "shared_texture_def",
+          "def": true,
+          "mapped": true,
+          "doc": "How a texture another process shares is opened. Build it with mrhiDefaultSharedTextureDef and set its shared description.",
+          "members": [
+            {
+              "name": "label",
+              "type": "char",
+              "pointer": "const",
+              "doc": "A name for debugging tools: UTF-8 without NUL, labelLength bytes, at most MRHI_MAX_LABEL_BYTES; NULL when labelLength is 0. Only read during the call.",
+              "mapping": {
+                "vulkan": {
+                  "class": "restricted",
+                  "note": "vkSetDebugUtilsObjectNameEXT, with VK_EXT_debug_utils"
+                },
+                "d3d12": {
+                  "class": "direct",
+                  "note": "SetName, as UTF-16"
+                },
+                "metal": {
+                  "class": "direct",
+                  "note": "label"
+                },
+                "web_gpu": {
+                  "class": "direct",
+                  "note": "label"
+                }
+              }
+            },
+            {
+              "name": "label_length",
+              "type": "size",
+              "doc": "The label's bytes.",
+              "mapping": {
+                "vulkan": {
+                  "class": "restricted",
+                  "note": "vkSetDebugUtilsObjectNameEXT's length, with VK_EXT_debug_utils"
+                },
+                "d3d12": {
+                  "class": "direct",
+                  "note": "SetName's length, as UTF-16"
+                },
+                "metal": {
+                  "class": "direct",
+                  "note": "label's length"
+                },
+                "web_gpu": {
+                  "class": "direct",
+                  "note": "label's length"
+                }
+              }
+            },
+            {
+              "name": "shared",
+              "type": "struct.shared_texture",
+              "doc": "What the exporting process's mrhiTexture_ExportShared gave.",
+              "mapping": {
+                "vulkan": {
+                  "class": "restricted",
+                  "note": "VkImportMemoryWin32HandleInfoKHR or VkImportMemoryFdInfoKHR, and vkImportSemaphoreWin32HandleKHR or vkImportSemaphoreFdKHR"
+                },
+                "d3d12": {
+                  "class": "restricted",
+                  "note": "ID3D12Device::OpenSharedHandle of the resource and of the fence"
+                },
+                "metal": {
+                  "class": "restricted",
+                  "note": "IOSurfaceLookupFromMachPort of the two surfaces"
+                },
+                "web_gpu": {
+                  "class": "absent_rejected",
+                  "note": "no memory leaves the page"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "kind": "function",
+          "name": "default_shared_texture_def",
+          "doc": "Returns the default shared texture def: no label and an empty description, which must be set.",
+          "returns": {
+            "type": "struct.shared_texture_def",
+            "doc": "The def, with a valid cookie."
+          },
+          "args": [],
+          "thread_safety": {
+            "class": "any"
+          },
+          "library": "fills a def with the library's defaults"
+        },
+        {
+          "kind": "function",
+          "name": "texture_export_shared",
+          "object": "texture",
+          "doc": "Describes a texture made with mrhi_textureShared for another process, with new handles to its memory and its timeline. It can be exported in its maker's turn only, and the importer's turns follow: the maker's turn ends with mrhiResource_HandOver.",
+          "returns": {
+            "type": "result",
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument; `mrhi_errorStale` for a texture the device no longer has; `mrhi_errorState` for a texture made without mrhi_textureShared, one opened with mrhiImportSharedTexture, or one handed over and not yet back; `mrhi_errorDeviceLost` on a lost device; `mrhi_errorPlatform` when the platform makes no handle; `mrhi_errorBusy` for a call from inside the device's allocator."
+          },
+          "args": [
+            {
+              "name": "device",
+              "type": "opaque.device",
+              "pointer": "mutable",
+              "doc": "The device."
+            },
+            {
+              "name": "texture",
+              "type": "id.texture_id",
+              "doc": "The texture."
+            },
+            {
+              "name": "shared_out",
+              "type": "struct.shared_texture",
+              "pointer": "mutable",
+              "doc": "Receives the description; zeros on any failure."
+            }
+          ],
+          "thread_safety": {
+            "class": "any_exclusive",
+            "object": "the device"
+          },
+          "mapping": {
+            "vulkan": {
+              "class": "restricted",
+              "note": "vkGetMemoryWin32HandleKHR or vkGetMemoryFdKHR, and vkGetSemaphoreWin32HandleKHR or vkGetSemaphoreFdKHR"
+            },
+            "d3d12": {
+              "class": "direct",
+              "note": "ID3D12Device::CreateSharedHandle, twice"
+            },
+            "metal": {
+              "class": "restricted",
+              "note": "IOSurfaceCreateMachPort, twice"
+            },
+            "web_gpu": {
+              "class": "absent_rejected",
+              "note": "no memory leaves the page: unsupported"
+            }
+          }
+        },
+        {
+          "kind": "function",
+          "name": "import_shared_texture",
+          "doc": "Opens a texture another device shares, usually in another process, from what its mrhiTexture_ExportShared gave. The texture is sampled and a copy source here, whatever usages it was made with, and rests sampled between frames. The two sides take turns on it, the maker's first: in this side's turn, once mrhiTexture_IsSharedReady says so, a frame may import it and use it, and mrhiResource_HandOver gives the turn back. Destroying either side's texture leaves the other's valid. A device opens each export once: the texture of an export opened again would take turns of its own beside the first. The program's handles stay its own: close them after the call.",
+          "returns": {
+            "type": "result",
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, or a description with an unknown driver, format or usage, a zero size or memory size, a texture the shared usage does not take, no handle, a turn no export gives (an odd one, or one past 2^62), or a zero id; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorUnsupported` for a device without the shared_textures feature, a description of another driver or adapter, a size past the device's limits, or a format the device cannot sample; `mrhi_errorState` for a device that is not ready, or an export it has open already; `mrhi_errorCapacity` when the device's texture limit is reached; `mrhi_errorPlatform` for handles the platform refuses, or memory that does not match the description; `mrhi_errorBusy` for a call from inside the device's allocator."
+          },
+          "args": [
+            {
+              "name": "device",
+              "type": "opaque.device",
+              "pointer": "mutable",
+              "doc": "The device."
+            },
+            {
+              "name": "def",
+              "type": "struct.shared_texture_def",
+              "pointer": "const",
+              "doc": "The texture to open."
+            },
+            {
+              "name": "texture_out",
+              "type": "id.texture_id",
+              "pointer": "mutable",
+              "doc": "Receives the texture; the null id on any failure."
+            }
+          ],
+          "thread_safety": {
+            "class": "any_exclusive",
+            "object": "the device"
+          },
+          "mapping": {
+            "vulkan": {
+              "class": "restricted",
+              "note": "vkCreateImage as the maker made it, its memory imported (VkImportMemoryWin32HandleInfoKHR or VkImportMemoryFdInfoKHR, a duplicated descriptor) and its size checked, and a timeline semaphore imported; another deviceUUID or driverUUID refused"
+            },
+            "d3d12": {
+              "class": "direct",
+              "note": "ID3D12Device::OpenSharedHandle of the resource and the fence, the resource's desc and allocation size checked"
+            },
+            "metal": {
+              "class": "restricted",
+              "note": "IOSurfaceLookupFromMachPort of both surfaces, the texture surface's size and bytes checked, then newTextureWithDescriptor:iosurface:plane:"
+            },
+            "web_gpu": {
+              "class": "absent_rejected",
+              "note": "no memory leaves the page: unsupported"
+            }
+          }
+        },
+        {
+          "kind": "function",
+          "name": "texture_is_shared_ready",
+          "object": "texture",
+          "doc": "Reads, without waiting, whether a shared texture is this side's to use: its turn is this side's and the other side's work on it has finished, which the texture's timeline says by holding exactly the value this side's turn began at. A texture opened from an export whose turn has passed is therefore never ready, and a texture opened while frames of the device were running is ready only once they have finished, as one of them may still hand an earlier texture of the export over. A frame imports a shared texture only then, so no frame waits on another process. It is never ready again on this side when the other process exits or loses its device in its turn; the program learns that by its own means and destroys the texture.",
+          "returns": {
+            "type": "result",
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument; `mrhi_errorStale` for a texture the device no longer has; `mrhi_errorState` for a texture neither made with mrhi_textureShared nor opened with mrhiImportSharedTexture; `mrhi_errorBusy` for a call from inside the device's allocator."
+          },
+          "args": [
+            {
+              "name": "device",
+              "type": "opaque.device",
+              "pointer": "mutable",
+              "doc": "The device."
+            },
+            {
+              "name": "texture",
+              "type": "id.texture_id",
+              "doc": "The shared texture."
+            },
+            {
+              "name": "ready_out",
+              "type": "bool",
+              "pointer": "mutable",
+              "doc": "Receives whether it is ready; false on any failure."
+            }
+          ],
+          "thread_safety": {
+            "class": "any_exclusive",
+            "object": "the device"
+          },
+          "mapping": {
+            "vulkan": {
+              "class": "restricted",
+              "note": "vkGetSemaphoreCounterValue of the texture's timeline"
+            },
+            "d3d12": {
+              "class": "direct",
+              "note": "ID3D12Fence::GetCompletedValue of the shared fence"
+            },
+            "metal": {
+              "class": "restricted",
+              "note": "an atomic load of the timeline surface's 64-bit value"
+            },
+            "web_gpu": {
+              "class": "absent_rejected",
+              "note": "no memory leaves the page: unsupported"
             }
           }
         },
@@ -9402,7 +9822,7 @@
             {
               "name": "kind",
               "type": "enum.texture_kind",
-              "doc": "Its shape: 2D or 2D array on any texture but a 3D one, a cube or cube array on a cube or cube array texture, 3D on a 3D texture.",
+              "doc": "Its shape: 2D on any texture but a 3D one, 2D array on one neither 3D nor multisampled, a cube or cube array on a cube or cube array texture, 3D on a 3D texture.",
               "mapping": {
                 "vulkan": {
                   "class": "direct",
@@ -9448,7 +9868,7 @@
             {
               "name": "usage",
               "type": "bitflags.texture_usage",
-              "doc": "Some of the texture's uses, each one the view's format can take on the device; 0 for all of the texture's.",
+              "doc": "Some of the texture's uses, each one the view's format can take on the device, and all of them on a transient texture; 0 for all of the texture's.",
               "mapping": {
                 "vulkan": {
                   "class": "direct",
@@ -9605,7 +10025,7 @@
           "doc": "Makes a view of a texture on a ready device.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, an unknown kind, usage or aspect, a kind the texture cannot be seen as, a format the texture was not given, uses the texture lacks, an aspect its format lacks, or a mip or layer range that is empty, past the texture's end or wrong for the kind; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorStale` for a texture the device no longer has; `mrhi_errorUnsupported` for a use the view's format cannot take on the device, or a critical extension the library does not know; `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity` when the device's view limit is reached; `mrhi_errorPlatform` when the driver fails; `mrhi_errorBusy` for a call from inside the device's allocator."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, an unknown kind, usage or aspect, a kind the texture cannot be seen as, a format the texture was not given, uses the texture lacks or, on a transient texture, not all of its uses, an aspect its format lacks, or a mip or layer range that is empty, past the texture's end or wrong for the kind; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorStale` for a texture the device no longer has; `mrhi_errorUnsupported` for a use the view's format cannot take on the device, or a critical extension the library does not know; `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity` when the device's view limit is reached; `mrhi_errorPlatform` when the driver fails; `mrhi_errorBusy` for a call from inside the device's allocator."
           },
           "args": [
             {
@@ -9868,7 +10288,7 @@
             {
               "name": "count",
               "type": "uint32",
-              "doc": "Its queries, 1 to MRHI_MAX_QUERY_SET_QUERIES.",
+              "doc": "Its queries, any count to MRHI_MAX_QUERY_SET_QUERIES, 0 included, as WebGPU's.",
               "mapping": {
                 "vulkan": {
                   "class": "direct",
@@ -9910,7 +10330,7 @@
           "doc": "Makes a query set on a ready device.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, an unknown type, or a count of 0; `mrhi_errorLimit` for a count past MRHI_MAX_QUERY_SET_QUERIES or a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorState` for a device that is not ready; `mrhi_errorUnsupported` for a critical extension the library does not know, timestamps without the timestamp_query feature, or pipeline statistics without the pipeline_statistics_query feature; `mrhi_errorCapacity` when the device's querySets budget is reached or its queries budget lacks a run of count queries; `mrhi_errorBusy` for a call from inside the device's allocator."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, or an unknown type; `mrhi_errorLimit` for a count past MRHI_MAX_QUERY_SET_QUERIES or a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorState` for a device that is not ready; `mrhi_errorUnsupported` for a critical extension the library does not know, timestamps without the timestamp_query feature, or pipeline statistics without the pipeline_statistics_query feature; `mrhi_errorCapacity` when the device's querySets budget is reached or its queries budget lacks a run of count queries; `mrhi_errorBusy` for a call from inside the device's allocator."
           },
           "args": [
             {
@@ -10358,7 +10778,7 @@
           "doc": "Makes a bindless heap on a ready device, every entry empty.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, or 0 entries; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorState` for a device that is not ready; `mrhi_errorUnsupported` for a critical extension the library does not know, a device without the bindless_sampling feature, or entries or samplers past the adapter's heapSize or samplerHeapSize; `mrhi_errorCapacity` for entries or samplers past the device's heapSize or samplerHeapSize within the adapter's, or when the device's heaps budget is reached or the allocator fails; `mrhi_errorBusy` for a call from inside the device's allocator."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, or 0 entries; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorState` for a device still opening or that failed to open; `mrhi_errorDeviceLost` for a lost device; `mrhi_errorUnsupported` for a critical extension the library does not know, a device without the bindless_sampling feature, or entries or samplers past the adapter's heapSize or samplerHeapSize; `mrhi_errorCapacity` for entries or samplers past the device's heapSize or samplerHeapSize within the adapter's, or when the device's heaps budget is reached or the allocator fails; `mrhi_errorBusy` for a call from inside the device's allocator."
           },
           "args": [
             {
@@ -11692,7 +12112,7 @@
               "name": "view_formats",
               "type": "enum.format",
               "array": "view_formats",
-              "doc": "The formats its images' views may take besides its own: the format's sRGB twin. Unused entries are mrhi_formatNone.",
+              "doc": "The formats its images' views may take besides its own: the format's sRGB twin. The format itself may be listed too, as WebGPU allows. Unused entries are mrhi_formatNone.",
               "mapping": {
                 "vulkan": {
                   "class": "direct",
@@ -11715,7 +12135,7 @@
             {
               "name": "usage",
               "type": "bitflags.texture_usage",
-              "doc": "Its images' uses, among the surface's usages and those the format takes on the device; never transient.",
+              "doc": "Its images' uses, among the surface's usages and those the format takes on the device; never transient or shared.",
               "mapping": {
                 "vulkan": {
                   "class": "direct",
@@ -11850,7 +12270,7 @@
           "doc": "Configures a surface on a ready device, or reconfigures one the device holds. A refused reconfiguration keeps the surface configured as it was, unless the platform's call failed after retiring the old swapchain, which leaves the surface unconfigured.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a config without its cookie, an unknown color field or usage, a transient usage, a view format that is not the color format's twin, a zero size, or other than one present mode and one alpha mode; `mrhi_errorStale` for a surface the instance no longer has; `mrhi_errorUnsupported` for a surface the device's adapter cannot present to, a color, usage, present mode or alpha mode it does not report, a usage the format cannot take on the device, a size past the adapter's limits, view formats the device cannot give the surface's images, or a critical extension the library does not know; `mrhi_errorOutOfDate` for a size the window does not take now, where the window fixes its images' size (Vulkan on Win32, X11 and Android), to be configured again with the window's size; `mrhi_errorState` for a device that is not ready, or a surface configured on another device; `mrhi_errorCapacity` for a size past the device's limits within the adapter's, or when the device's surface limit is reached; `mrhi_errorPlatform` when the driver fails; `mrhi_errorBusy` for a call from inside the device's allocator, or while its instance is busy."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a config without its cookie, an unknown color field or usage, a transient or shared usage, a view format that is neither the color format nor its twin, a zero size, or other than one present mode and one alpha mode; `mrhi_errorStale` for a surface the instance no longer has; `mrhi_errorUnsupported` for a surface the device's adapter cannot present to, a color, usage, present mode or alpha mode it does not report, a usage the format cannot take on the device, a size past the adapter's limits, view formats the device cannot give the surface's images, or a critical extension the library does not know; `mrhi_errorOutOfDate` for a size the window does not take now, where the window fixes its images' size (Vulkan on Win32, X11 and Android), to be configured again with the window's size; `mrhi_errorState` for a device that is not ready, or a surface configured on another device; `mrhi_errorCapacity` for a size past the device's limits within the adapter's, or when the device's surface limit is reached; `mrhi_errorPlatform` when the driver fails; `mrhi_errorBusy` for a call from inside the device's allocator, or while its instance is busy."
           },
           "args": [
             {
@@ -12339,7 +12759,7 @@
           "doc": "Declares a buffer the open frame's graph makes, aliases and ends with the frame. Its usages are derived from the passes that use it. A pass may read it only after an earlier pass wrote it; bytes no pass wrote, beside a write to part of it, are undefined and differ by backend.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, a usage other than 0, or a size that is zero or not a multiple of 4; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorUnsupported` for a size past the adapter's bufferBytes, or a critical extension the library does not know; `mrhi_errorState` for a device without an open frame; `mrhi_errorCapacity` for a size past the device's bufferBytes within the adapter's, or when the device's frameResources budget is reached; `mrhi_errorBusy` for a call from inside the device's allocator."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, or a usage other than 0; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorUnsupported` for a size past the adapter's bufferBytes, or a critical extension the library does not know; `mrhi_errorState` for a device without an open frame; `mrhi_errorCapacity` for a size past the device's bufferBytes within the adapter's, or when the device's frameResources budget is reached; `mrhi_errorBusy` for a call from inside the device's allocator."
           },
           "args": [
             {
@@ -12391,7 +12811,7 @@
           "doc": "Brings a device texture into the open frame, whose graph tracks it and never aliases it. Importing it again returns the same id.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument; `mrhi_errorStale` for a texture the device no longer has; `mrhi_errorState` for a device without an open frame; `mrhi_errorCapacity` when the device's frameResources budget is reached; `mrhi_errorBusy` for a call from inside the device's allocator."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument; `mrhi_errorStale` for a texture the device no longer has; `mrhi_errorState` for a device without an open frame, or a shared texture that is not ready (mrhiTexture_IsSharedReady); `mrhi_errorCapacity` when the device's frameResources budget is reached; `mrhi_errorBusy` for a call from inside the device's allocator."
           },
           "args": [
             {
@@ -12558,6 +12978,51 @@
           "library": "marks the resource; nothing reaches the driver"
         },
         {
+          "kind": "function",
+          "name": "resource_hand_over",
+          "object": "resource",
+          "doc": "Gives a shared texture of the open frame to the other side when the frame ends: after the frame's passes it rests sampled, and its turn passes to the other device once the frame's work has finished. A frame may hand over a texture none of its passes uses, as a consumer hands back an image it skipped. Handing it over again does nothing.",
+          "returns": {
+            "type": "result",
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device, or a resource that is not a shared texture; `mrhi_errorState` for a device without an open frame or with a compiled one; `mrhi_errorStale` for a resource not of the open frame, or whose texture the device no longer has; `mrhi_errorBusy` for a call from inside the device's allocator."
+          },
+          "args": [
+            {
+              "name": "device",
+              "type": "opaque.device",
+              "pointer": "mutable",
+              "doc": "The device."
+            },
+            {
+              "name": "resource",
+              "type": "id.resource_id",
+              "doc": "The imported shared texture."
+            }
+          ],
+          "thread_safety": {
+            "class": "any_exclusive",
+            "object": "the device"
+          },
+          "mapping": {
+            "vulkan": {
+              "class": "restricted",
+              "note": "after the frame's barriers, a release to VK_QUEUE_FAMILY_EXTERNAL, and a signal of the texture's timeline semaphore in the frame's last submission"
+            },
+            "d3d12": {
+              "class": "direct",
+              "note": "a transition to the common state at the frame's end, then ID3D12CommandQueue::Signal of the shared fence after the frame's work"
+            },
+            "metal": {
+              "class": "restricted",
+              "note": "the completion of the frame's last command buffer moves the timeline surface's value on by an atomic compare and exchange, before the frame is reported finished"
+            },
+            "web_gpu": {
+              "class": "absent_rejected",
+              "note": "no memory leaves the page: unsupported"
+            }
+          }
+        },
+        {
           "kind": "constant",
           "name": "max_native_passes",
           "value": 8,
@@ -12598,9 +13063,8 @@
               "doc": "Compute beside the graphics work; no targets, vertices or indices.",
               "mapping": {
                 "vulkan": {
-                  "class": "emulated",
-                  "note": "the graphics queue, in frame order",
-                  "cost": "no overlap: the pass runs in order with the graphics work"
+                  "class": "restricted",
+                  "note": "a queue of a compute family without graphics, after the passes it follows through timeline semaphores; the graphics queue where the adapter has no such family, on an adopted device, and for a pass using a depth or stencil texture, a surface image or an adopted texture"
                 },
                 "d3d12": {
                   "class": "restricted",
@@ -12623,9 +13087,8 @@
               "doc": "Copies only.",
               "mapping": {
                 "vulkan": {
-                  "class": "emulated",
-                  "note": "the graphics queue, in frame order",
-                  "cost": "no overlap: the pass runs in order with the graphics work"
+                  "class": "restricted",
+                  "note": "a queue of a family that only transfers, copying images texel by texel, after the passes it follows through timeline semaphores; the compute queue where there is no such family, or for a pass clearing a texture or copying with a buffer offset off 4 bytes; the graphics queue where neither queue is, on an adopted device, and for a pass using a depth or stencil texture, a surface image or an adopted texture"
                 },
                 "d3d12": {
                   "class": "restricted",
@@ -13164,7 +13627,7 @@
             {
               "name": "resource",
               "type": "id.resource_id",
-              "doc": "A texture of the open frame whose format renders."
+              "doc": "A texture of the open frame whose format renders, or null to leave this location without a target, as WebGPU's null color attachment does."
             },
             {
               "name": "mip",
@@ -13189,12 +13652,12 @@
             {
               "name": "clear",
               "type": "struct.color",
-              "doc": "The clear value, for mrhi_loadClear."
+              "doc": "The clear value, for mrhi_loadClear: finite, and for an integer format each component's integer part within its 32-bit type, as WebGPU converts a clearValue."
             },
             {
               "name": "resolve",
               "type": "id.resource_id",
-              "doc": "A single-sampled texture of the same format and size the samples resolve to, or a null id."
+              "doc": "A single-sampled texture of the same format and size the samples resolve to, or a null id, which a target with a null resource needs."
             },
             {
               "name": "resolve_mip",
@@ -13264,17 +13727,17 @@
             {
               "name": "clear_depth",
               "type": "float32",
-              "doc": "The depth clear value, from 0 to 1."
+              "doc": "The depth clear value, for mrhi_loadClear: from 0 to 1."
             },
             {
               "name": "stencil_load",
               "type": "enum.load_op",
-              "doc": "What its stencil holds, when the format has one."
+              "doc": "What its stencil holds; keep for a format without stencil, as WebGPU gives such a target no stencil operations."
             },
             {
               "name": "stencil_store",
               "type": "enum.store_op",
-              "doc": "What its stencil keeps, when the format has one."
+              "doc": "What its stencil keeps; keep for a format without stencil."
             },
             {
               "name": "clear_stencil",
@@ -13358,7 +13821,7 @@
               "name": "color_targets",
               "type": "struct.color_target",
               "array": "max_color_targets",
-              "doc": "Its color targets, colorTargetCount of them."
+              "doc": "Its color targets, colorTargetCount of them. A pass with targets has at least one whose resource is not null, or a depth target."
             },
             {
               "name": "color_target_count",
@@ -13440,7 +13903,7 @@
           "doc": "Declares a pass of the open frame, after the passes declared before it in its class.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a bad label, an unknown class, kind, aspect or operation, an access or target its resource cannot take (a kind for the other resource type, a range outside the texture, a use an imported object was not made with, a target that does not render or depth-test, a use of a sealed resource other than the reads its sealed state allows), targets of different sizes or sample counts, views past one on a native pass or one without targets, targets without a layer for each view or of a 3D texture with views past one, a resolve that does not match, a subresource written and used otherwise in the pass, an access the class does not allow, a declared resource read before any pass wrote it, an occlusion query set that is not one or is named by a pass without targets, or timestamps of a set that is not a timestamp set, without a set, with neither query, with both the same, or with a query past the set's count or already written in this frame; `mrhi_errorLimit` for more than MRHI_MAX_COLOR_TARGETS color targets, a native pass past MRHI_MAX_NATIVE_PASSES in the frame or a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorStale` for a resource of another frame, an imported object destroyed since, or a query set or heap the device no longer has; `mrhi_errorUnsupported` for a critical extension the library does not know, or views past one without the multiview feature or past the adapter's limit; `mrhi_errorState` for a device without an open frame, or a frame already compiled; `mrhi_errorCapacity` for views past the device's limit within the adapter's, or when the device's framePasses or frameAccesses budget is reached; `mrhi_errorBusy` for a call from inside the device's allocator."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a bad label, an unknown class, kind, aspect or operation, an access or target its resource cannot take (a kind for the other resource type, a range outside the texture, a use an imported object was not made with, a target that does not render or depth-test, a target of a transient texture that is not cleared and discarded (stencil too) or that resolves into one, a depth target whose format has no stencil with stencil operations other than keep, a use of a sealed resource other than the reads its sealed state allows), targets of different sizes or sample counts, views past one on a native pass or one without targets, targets without a layer for each view or of a 3D texture with views past one, a resolve that does not match, of a format WebGPU does not resolve (32-bit floats and integers) or into a 3D texture, a subresource written and used otherwise in the pass, an access the class does not allow, a declared resource read before any pass wrote it, an occlusion query set that is not one or is named by a pass without targets, or timestamps of a set that is not a timestamp set, without a set, with neither query, with both the same, or with a query past the set's count or already written in this frame; `mrhi_errorLimit` for more than MRHI_MAX_COLOR_TARGETS color targets, a native pass past MRHI_MAX_NATIVE_PASSES in the frame or a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorStale` for a resource of another frame, an imported object destroyed since, or a query set or heap the device no longer has; `mrhi_errorUnsupported` for a critical extension the library does not know, views past one without the multiview feature or past the adapter's limit, or color targets whose bytes per sample (WebGPU's sum of each format's render target bytes, each from a multiple of its component alignment) pass the adapter's limit; `mrhi_errorState` for a device without an open frame, or a frame already compiled; `mrhi_errorCapacity` for views or color target bytes per sample past the device's limit within the adapter's, or when the device's framePasses or frameAccesses budget is reached; `mrhi_errorBusy` for a call from inside the device's allocator."
           },
           "args": [
             {
@@ -14133,7 +14596,7 @@
               "name": "color_stores",
               "type": "enum.store_op",
               "array": "max_color_targets",
-              "doc": "What each color target keeps: its own store, made a discard when nothing later reads it and it is not imported."
+              "doc": "What each color target keeps: its own store, made a discard when nothing later reads it and it is not imported; a discard for a location without a target."
             },
             {
               "name": "depth_store",
@@ -15144,7 +15607,7 @@
           "kind": "bitflags",
           "name": "shader_builtins",
           "mapped": true,
-          "doc": "The builtins an entry point uses that constrain its pipelines: the fragment builtins, and the view index.",
+          "doc": "The builtins an entry point uses that constrain its pipelines or dispatches: the fragment builtins, the view index and the flattened compute indices.",
           "values": [
             {
               "name": "builtin_frag_depth",
@@ -15304,6 +15767,104 @@
                 "web_gpu": {
                   "class": "absent_rejected",
                   "note": "WGSL has no view index"
+                }
+              }
+            },
+            {
+              "name": "builtin_subgroup_invocation_id",
+              "value": 128,
+              "doc": "Reads the invocation's index in its subgroup, in a fragment entry; counts as an inter-stage variable.",
+              "mapping": {
+                "vulkan": {
+                  "class": "direct",
+                  "note": "SubgroupLocalInvocationId"
+                },
+                "d3d12": {
+                  "class": "direct",
+                  "note": "WaveGetLaneIndex()"
+                },
+                "metal": {
+                  "class": "direct",
+                  "note": "[[thread_index_in_simdgroup]]"
+                },
+                "web_gpu": {
+                  "class": "direct",
+                  "note": "subgroup_invocation_id"
+                }
+              }
+            },
+            {
+              "name": "builtin_subgroup_size",
+              "value": 256,
+              "doc": "Reads the subgroup size, in a fragment entry; counts as an inter-stage variable.",
+              "mapping": {
+                "vulkan": {
+                  "class": "direct",
+                  "note": "SubgroupSize"
+                },
+                "d3d12": {
+                  "class": "direct",
+                  "note": "WaveGetLaneCount()"
+                },
+                "metal": {
+                  "class": "direct",
+                  "note": "[[threads_per_simdgroup]]"
+                },
+                "web_gpu": {
+                  "class": "direct",
+                  "note": "subgroup_size"
+                }
+              }
+            },
+            {
+              "name": "builtin_workgroup_index",
+              "value": 512,
+              "doc": "Reads the workgroup's index in its dispatch, flattened, in a compute entry; a dispatch of it makes at most 2^32 - 1 workgroups.",
+              "mapping": {
+                "vulkan": {
+                  "class": "emulated",
+                  "note": "WorkgroupId and NumWorkgroups, flattened in the shader",
+                  "cost": "a multiply-add in the shader"
+                },
+                "d3d12": {
+                  "class": "emulated",
+                  "note": "SV_GroupID and the dispatch's size, flattened in the shader",
+                  "cost": "a multiply-add in the shader"
+                },
+                "metal": {
+                  "class": "emulated",
+                  "note": "[[threadgroup_position_in_grid]] and [[threadgroups_per_grid]], flattened in the shader",
+                  "cost": "a multiply-add in the shader"
+                },
+                "web_gpu": {
+                  "class": "direct",
+                  "note": "workgroup_index"
+                }
+              }
+            },
+            {
+              "name": "builtin_global_invocation_index",
+              "value": 1024,
+              "doc": "Reads the invocation's index in its dispatch, flattened, in a compute entry; a dispatch of it makes at most 2^32 - 1 invocations.",
+              "mapping": {
+                "vulkan": {
+                  "class": "emulated",
+                  "note": "GlobalInvocationId, NumWorkgroups and the workgroup size, flattened in the shader",
+                  "cost": "a multiply-add in the shader"
+                },
+                "d3d12": {
+                  "class": "emulated",
+                  "note": "SV_DispatchThreadID, the dispatch's size and the workgroup size, flattened in the shader",
+                  "cost": "a multiply-add in the shader"
+                },
+                "metal": {
+                  "class": "emulated",
+                  "note": "[[thread_position_in_grid]] and [[threads_per_grid]], flattened in the shader",
+                  "cost": "a multiply-add in the shader"
+                },
+                "web_gpu": {
+                  "class": "direct",
+                  "note": "global_invocation_index"
                 }
               }
             }
@@ -15655,7 +16216,7 @@
           "doc": "Loads a shader container on a ready device, checking every byte of it as hostile input.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a bad label, or bytes that are not 8-byte aligned; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorFormat` for a container that is malformed, damaged or contradicts itself, or holds a table of more than MRHI_MAX_TABLE_BINDINGS bindings; `mrhi_errorVersion` for a container of another version or holding a section type the library does not know; `mrhi_errorUnsupported` for a root block, bindings, a workgroup or interface variables past the adapter's limits, 16-bit floats on a device without shaderF16, the primitive index builtin, heap uses on a device without bindless_sampling, or storage ones without bindless_heterogeneous, or a critical extension the library does not know; `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity` for a root block, bindings, a workgroup or interface variables past the device's limits within the adapter's, or when the device's shader limit is reached or its allocator fails; `mrhi_errorPlatform` when the driver refuses the code; `mrhi_errorBusy` for a call from inside the device's allocator."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a bad label, or bytes that are not 8-byte aligned; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorFormat` for a container that is malformed, damaged or contradicts itself, or holds a table of more than MRHI_MAX_TABLE_BINDINGS bindings; `mrhi_errorVersion` for a container of another version or holding a section type the library does not know; `mrhi_errorUnsupported` for a root block, bindings, a workgroup or interface variables past the adapter's limits, 16-bit floats on a device without shaderF16, the primitive index builtin, heap uses on a device without bindless_sampling, or storage ones without bindless_heterogeneous, a storage texture of a format the device does not store, or a critical extension the library does not know; `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity` for a root block, bindings, a workgroup or interface variables past the device's limits within the adapter's, or when the device's shader limit is reached or its allocator fails; `mrhi_errorPlatform` when the driver refuses the code; `mrhi_errorBusy` for a call from inside the device's allocator."
           },
           "args": [
             {
@@ -16952,7 +17513,7 @@
         {
           "kind": "struct",
           "name": "constant_value",
-          "doc": "A value for a specialization constant, converted to the constant's type: a boolean 0 or 1, an integer within its type's range, or a finite float within 32-bit range.",
+          "doc": "A value for a specialization constant, converted to the constant's type as WebGPU converts it: a boolean is true when not 0, an integer is truncated toward zero and must then be within its type's range, and a float is rounded to the nearest 32-bit float, which must be finite. NaN and infinities are refused.",
           "members": [
             {
               "name": "id",
@@ -18610,7 +19171,7 @@
           "doc": "Makes a graphics pipeline on a ready device, checked against its shader's reflection and the device as WebGPU checks it. It returns at once with the pipeline pending, and the device's queue answers the request with mrhi_devicePipelineReady; a pipeline is usable once that answer is mrhi_success.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success` with the pipeline pending; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a bad label, a NULL vertex entry, a NULL fragment entry with a length, constants as for compute pipelines, or state that contradicts itself or WebGPU's rules; `mrhi_errorLimit` for more than MRHI_MAX_COLOR_TARGETS color targets or a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorFormat` for entries the shader has not as vertex and fragment entries, constants as for compute pipelines, or state the reflection refuses: a vertex input without an attribute of its scalar class, a fragment depth without a depth format, a target its fragment output does not fit, blending by an alpha or a second source the output lacks, alpha to coverage with a written sample mask, or a fragment input no vertex output matches; more color targets than the bound are refused first, unread; invalid input outranks format, format outranks unsupported, and unsupported outranks capacity; `mrhi_errorStale` for a shader the device no longer has; `mrhi_errorUnsupported` for vertex buffers, attributes, strides, inter-stage variables or color bytes past the adapter's limits, target formats the device cannot render, blend or multisample as asked, unclipped depth without its feature, views past one without multiview or past the adapter's limit, a critical extension the library does not know; `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity` for vertex buffers, attributes, strides, inter-stage variables, color bytes or views past the device's limits within the adapter's, or when the device's pipeline limit is reached or its queue has no room for the answer; `mrhi_errorPlatform` when the driver refuses at once; `mrhi_errorBusy` for a call from inside the device's allocator."
+            "doc": "`mrhi_success` with the pipeline pending; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a bad label, a NULL vertex entry, a NULL fragment entry with a length, constants as for compute pipelines, or state that contradicts itself or WebGPU's rules; `mrhi_errorLimit` for more than MRHI_MAX_COLOR_TARGETS color targets or a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorFormat` for entries the shader has not as vertex and fragment entries, constants as for compute pipelines, or state the reflection refuses: a vertex input without an attribute of its scalar class, a fragment depth without a depth format, a target its fragment output does not fit, blending by an alpha or a second source the output lacks, alpha to coverage with a written sample mask, or a fragment input no vertex output matches; more color targets than the bound are refused first, unread; invalid input outranks format, format outranks unsupported, and unsupported outranks capacity; `mrhi_errorStale` for a shader the device no longer has; `mrhi_errorUnsupported` for vertex buffers, attributes, strides, inter-stage variables or color bytes past the adapter's limits, target formats the device cannot render, blend or multisample as asked, unclipped depth or dual-source blending without its feature, views past one without multiview or past the adapter's limit, a critical extension the library does not know; `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity` for vertex buffers, attributes, strides, inter-stage variables, color bytes or views past the device's limits within the adapter's, or when the device's pipeline limit is reached or its queue has no room for the answer; `mrhi_errorPlatform` when the driver refuses at once; `mrhi_errorBusy` for a call from inside the device's allocator."
           },
           "args": [
             {
@@ -19112,7 +19673,7 @@
             {
               "name": "view_kind",
               "type": "enum.texture_kind",
-              "doc": "A texture's shape as the shader sees it, as a view's kind: 2D or 2D array on any texture but a 3D one, a cube or cube array on a cube or cube array texture, 3D on a 3D texture."
+              "doc": "A texture's shape as the shader sees it, as a view's kind: 2D on any texture but a 3D one, 2D array on one neither 3D nor multisampled, a cube or cube array on a cube or cube array texture, 3D on a 3D texture."
             },
             {
               "name": "view_format",
@@ -19700,7 +20261,7 @@
           "doc": "Draws vertices with the pass's pipeline, tables and vertex buffers.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device, a pass without targets, or vertex buffers too small for the vertices or instances; `mrhi_errorStale` for a pass of another frame or a destroyed pipeline; `mrhi_errorState` for a pass that is not recording, has no pipeline set, or lacks a table or vertex buffer the pipeline reads; `mrhi_errorCapacity` when the frame's commands are full."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device, a pass without targets, or vertex buffers too small for the vertices or instances; `mrhi_errorStale` for a pass of another frame or a destroyed pipeline; `mrhi_errorState` for a pass that is not recording, has no pipeline set, or lacks a table or vertex buffer the pipeline reads; `mrhi_errorUnsupported` for the tables and vertex buffers set, counted to the highest of each, past the adapter's tablesPlusVertexBuffers; `mrhi_errorCapacity` for the tables and vertex buffers set, counted to the highest of each, past the device's tablesPlusVertexBuffers within the adapter's, or when the frame's commands are full."
           },
           "args": [
             {
@@ -19765,7 +20326,7 @@
           "doc": "Draws indexed vertices with the pass's pipeline, tables, vertex buffers and index buffer.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device, a pass without targets, an index buffer too small for the indices or instance-step vertex buffers too small for the instances; `mrhi_errorStale` for a pass of another frame or a destroyed pipeline; `mrhi_errorState` for a pass that is not recording, has no pipeline set, lacks a table or vertex buffer the pipeline reads, or lacks an index buffer of the pipeline's strip index format; `mrhi_errorCapacity` when the frame's commands are full."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device, a pass without targets, an index buffer too small for the indices or instance-step vertex buffers too small for the instances; `mrhi_errorStale` for a pass of another frame or a destroyed pipeline; `mrhi_errorState` for a pass that is not recording, has no pipeline set, lacks a table or vertex buffer the pipeline reads, or lacks an index buffer of the pipeline's strip index format; `mrhi_errorUnsupported` for the tables and vertex buffers set, counted to the highest of each, past the adapter's tablesPlusVertexBuffers; `mrhi_errorCapacity` for the tables and vertex buffers set, counted to the highest of each, past the device's tablesPlusVertexBuffers within the adapter's, or when the frame's commands are full."
           },
           "args": [
             {
@@ -19895,7 +20456,7 @@
           "doc": "Draws with the pass's pipeline, tables and vertex buffers, the arguments read on the GPU: the vertices, the instances, the first vertex and the first instance, 32-bit each. A first instance other than zero without the indirect_first_instance feature makes the draw do nothing.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device, a pass without targets, or a resource that is not a buffer the pass declares with the indirect access, or an offset not a multiple of 4 or without the arguments' bytes after it; `mrhi_errorStale` for a pass of another frame, a destroyed pipeline, or a resource that is not live; `mrhi_errorState` for a pass that is not recording, has no pipeline set, or lacks a table or vertex buffer the pipeline reads; `mrhi_errorCapacity` when the frame's commands are full."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device, a pass without targets, or a resource that is not a buffer the pass declares with the indirect access, or an offset not a multiple of 4 or without the arguments' bytes after it; `mrhi_errorStale` for a pass of another frame, a destroyed pipeline, or a resource that is not live; `mrhi_errorState` for a pass that is not recording, has no pipeline set, or lacks a table or vertex buffer the pipeline reads; `mrhi_errorUnsupported` for the tables and vertex buffers set, counted to the highest of each, past the adapter's tablesPlusVertexBuffers; `mrhi_errorCapacity` for the tables and vertex buffers set, counted to the highest of each, past the device's tablesPlusVertexBuffers within the adapter's, or when the frame's commands are full."
           },
           "args": [
             {
@@ -19951,7 +20512,7 @@
           "doc": "Draws indexed vertices with the pass's pipeline, tables, vertex and index buffers, the arguments read on the GPU: the indices, the instances, the first index, the base vertex (signed) and the first instance, 32-bit each. A first instance other than zero without the indirect_first_instance feature makes the draw do nothing.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device, a pass without targets, or a resource that is not a buffer the pass declares with the indirect access, or an offset not a multiple of 4 or without the arguments' bytes after it; `mrhi_errorStale` for a pass of another frame, a destroyed pipeline, or a resource that is not live; `mrhi_errorState` for a pass that is not recording, has no pipeline set, lacks a table or vertex buffer the pipeline reads, or has no index buffer of the pipeline's strip index format; `mrhi_errorCapacity` when the frame's commands are full."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device, a pass without targets, or a resource that is not a buffer the pass declares with the indirect access, or an offset not a multiple of 4 or without the arguments' bytes after it; `mrhi_errorStale` for a pass of another frame, a destroyed pipeline, or a resource that is not live; `mrhi_errorState` for a pass that is not recording, has no pipeline set, lacks a table or vertex buffer the pipeline reads, or has no index buffer of the pipeline's strip index format; `mrhi_errorUnsupported` for the tables and vertex buffers set, counted to the highest of each, past the adapter's tablesPlusVertexBuffers; `mrhi_errorCapacity` for the tables and vertex buffers set, counted to the highest of each, past the device's tablesPlusVertexBuffers within the adapter's, or when the frame's commands are full."
           },
           "args": [
             {
@@ -20013,7 +20574,7 @@
           "doc": "Draws up to maxCount non-indexed draws with the pass's pipeline, tables and buffers, each from its own record of the single indirect draw's layout (16 bytes, packed one after another), the number drawn read on the GPU from a 32-bit count and clamped to maxCount. Each record follows the single draw's rules. Needs the multi_draw_indirect_count feature.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorUnsupported` for a device without the multi_draw_indirect_count feature; `mrhi_errorInvalid` for a NULL device, a maxCount of 0, a pass without targets, or an arguments or count resource that is not a buffer the pass declares with the indirect access, or an offset not a multiple of 4 or without maxCount records, or the count's 4 bytes, after it; `mrhi_errorLimit` for a maxCount past MRHI_MAX_INDIRECT_DRAWS; `mrhi_errorStale` for a pass of another frame, a destroyed pipeline, or a resource that is not live; `mrhi_errorState` for a pass that is not recording, has no pipeline set, or lacks a table or vertex buffer the pipeline reads; `mrhi_errorCapacity` when the frame's commands are full, or its counted draws would pass the device's frameIndirectDraws."
+            "doc": "`mrhi_success`; `mrhi_errorUnsupported` for a device without the multi_draw_indirect_count feature, or the tables and vertex buffers set, counted to the highest of each, past the adapter's tablesPlusVertexBuffers; `mrhi_errorInvalid` for a NULL device, a maxCount of 0, a pass without targets, or an arguments or count resource that is not a buffer the pass declares with the indirect access, or an offset not a multiple of 4 or without maxCount records, or the count's 4 bytes, after it; `mrhi_errorLimit` for a maxCount past MRHI_MAX_INDIRECT_DRAWS; `mrhi_errorStale` for a pass of another frame, a destroyed pipeline, or a resource that is not live; `mrhi_errorState` for a pass that is not recording, has no pipeline set, or lacks a table or vertex buffer the pipeline reads; `mrhi_errorCapacity` for the tables and vertex buffers set, counted to the highest of each, past the device's tablesPlusVertexBuffers within the adapter's, or when the frame's commands are full, or its counted draws would pass the device's frameIndirectDraws."
           },
           "args": [
             {
@@ -20085,7 +20646,7 @@
           "doc": "Draws up to maxCount indexed draws with the pass's pipeline, tables and buffers, each from its own record of the single indirect draw's layout (20 bytes, packed one after another), the number drawn read on the GPU from a 32-bit count and clamped to maxCount. Each record follows the single draw's rules. Needs the multi_draw_indirect_count feature.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorUnsupported` for a device without the multi_draw_indirect_count feature; `mrhi_errorInvalid` for a NULL device, a maxCount of 0, a pass without targets, or an arguments or count resource that is not a buffer the pass declares with the indirect access, or an offset not a multiple of 4 or without maxCount records, or the count's 4 bytes, after it; `mrhi_errorLimit` for a maxCount past MRHI_MAX_INDIRECT_DRAWS; `mrhi_errorStale` for a pass of another frame, a destroyed pipeline, or a resource that is not live; `mrhi_errorState` for a pass that is not recording, has no pipeline set, lacks a table or vertex buffer the pipeline reads, or has no index buffer of the pipeline's strip index format; `mrhi_errorCapacity` when the frame's commands are full, or its counted draws would pass the device's frameIndirectDraws."
+            "doc": "`mrhi_success`; `mrhi_errorUnsupported` for a device without the multi_draw_indirect_count feature, or the tables and vertex buffers set, counted to the highest of each, past the adapter's tablesPlusVertexBuffers; `mrhi_errorInvalid` for a NULL device, a maxCount of 0, a pass without targets, or an arguments or count resource that is not a buffer the pass declares with the indirect access, or an offset not a multiple of 4 or without maxCount records, or the count's 4 bytes, after it; `mrhi_errorLimit` for a maxCount past MRHI_MAX_INDIRECT_DRAWS; `mrhi_errorStale` for a pass of another frame, a destroyed pipeline, or a resource that is not live; `mrhi_errorState` for a pass that is not recording, has no pipeline set, lacks a table or vertex buffer the pipeline reads, or has no index buffer of the pipeline's strip index format; `mrhi_errorCapacity` for the tables and vertex buffers set, counted to the highest of each, past the device's tablesPlusVertexBuffers within the adapter's, or when the frame's commands are full, or its counted draws would pass the device's frameIndirectDraws."
           },
           "args": [
             {
@@ -20212,7 +20773,7 @@
           "doc": "Begins an occlusion query of the pass's occlusion query set: the draws until its end write whether any sample passed. A query is written at most once in a frame.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device, a pass without an occlusion query set, a query past the set's count or already written in this frame, or a query already open in the pass; `mrhi_errorStale` for a pass of another frame or a destroyed query set; `mrhi_errorState` for a pass that is not recording; `mrhi_errorCapacity` when the frame's commands are full."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device, a pass without an occlusion query set, a query past the set's count or already written in this frame, or a query already open in the pass; `mrhi_errorStale` for a pass of another frame or a destroyed query set; `mrhi_errorState` for a pass that is not recording; `mrhi_errorCapacity` when the frame's commands are full, which still opens the query, so that the pass ends only after its end."
           },
           "args": [
             {
@@ -20307,7 +20868,7 @@
           "doc": "Begins a pipeline statistics query: the pass's work until its end is counted. A query is written at most once in a frame.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device, a pass not of the graphics class or rendering several views, a set that is not of statistics queries, a query past the set's count or already written in this frame, or a statistics query already open in the pass; `mrhi_errorStale` for a pass of another frame or a destroyed query set; `mrhi_errorState` for a pass that is not recording; `mrhi_errorCapacity` when the frame's commands are full."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device, a pass not of the graphics class or rendering several views, a set that is not of statistics queries, a query past the set's count or already written in this frame, or a statistics query already open in the pass; `mrhi_errorStale` for a pass of another frame or a destroyed query set; `mrhi_errorState` for a pass that is not recording; `mrhi_errorCapacity` when the frame's commands are full, which still opens the query, so that the pass ends only after its end."
           },
           "args": [
             {
@@ -21109,10 +21670,10 @@
           "kind": "function",
           "name": "pass_set_root_block",
           "object": "pass",
-          "doc": "Writes bytes of the root block later draws or dispatches read.",
+          "doc": "Writes bytes of the root block later draws or dispatches read. An empty write records nothing.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device or bytes, a pass that copies, or an unaligned or empty write; `mrhi_errorUnsupported` for a write past the adapter's root block; `mrhi_errorStale` for a pass of another frame or none; `mrhi_errorState` for a pass that is not recording; `mrhi_errorCapacity` for a write past the device's root block within the adapter's, or when the frame's commands are full."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device or bytes with a size, a pass that copies, or an unaligned write; `mrhi_errorUnsupported` for a write past the adapter's root block; `mrhi_errorStale` for a pass of another frame or none; `mrhi_errorState` for a pass that is not recording; `mrhi_errorCapacity` for a write past the device's root block within the adapter's, or when the frame's commands are full."
           },
           "args": [
             {
@@ -21135,12 +21696,12 @@
               "name": "bytes",
               "type": "void",
               "pointer": "const",
-              "doc": "The bytes. Only read during the call."
+              "doc": "The bytes; NULL when size is 0. Only read during the call."
             },
             {
               "name": "size",
               "type": "size",
-              "doc": "How many, a multiple of 4 and at least 4, ending within the device's root block."
+              "doc": "How many, a multiple of 4, ending within the device's root block."
             }
           ],
           "thread_safety": {
@@ -22716,5 +23277,5 @@
       ]
     }
   ],
-  "contract_version": 26
+  "contract_version": 42
 }

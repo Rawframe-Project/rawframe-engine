@@ -23,7 +23,7 @@ const char* mrhiGetDiagnosticText(mrhiDiagnosticCode code)
     case mrhi_diagnosticSurfaceSource:
         return "A surface def names no surface source, or more than one.";
     case mrhi_diagnosticSurfaceConfig:
-        return "A surface config names an unknown format, primaries, transfer or range, or a view format that is not its format's twin.";
+        return "A surface config names an unknown format, primaries, transfer or range, or a view format that is neither its format nor its format's twin.";
     case mrhi_diagnosticNativeCommands:
         return "Native commands set without a command buffer, or on a pass not added as native.";
     case mrhi_diagnosticRecordedInNativePass:
@@ -51,7 +51,7 @@ const char* mrhiGetDiagnosticText(mrhiDiagnosticCode code)
     case mrhi_diagnosticBindingResource:
         return "A binding whose resource does not fit its slot: its kind, usage, range, format or the access the pass declares.";
     case mrhi_diagnosticRootBlock:
-        return "A root block set in a transfer pass, empty, or at an offset or size not a multiple of 4.";
+        return "A root block set in a transfer pass, or at an offset or size not a multiple of 4.";
     case mrhi_diagnosticVertexBufferTooSmall:
         return "A draw reading vertices or instances past the end of a vertex buffer it uses.";
     case mrhi_diagnosticIndexBufferFormat:
@@ -97,15 +97,13 @@ const char* mrhiGetDiagnosticText(mrhiDiagnosticCode code)
     case mrhi_diagnosticHeapBuffer:
         return "A heap entry's buffer without storage usage, or a range empty, not a multiple of 4 or past the buffer.";
     case mrhi_diagnosticQuerySetDef:
-        return "A query set def of an unknown type, or of zero or too many queries.";
+        return "A query set def of an unknown type or of too many queries.";
     case mrhi_diagnosticOcclusionQuery:
         return "An occlusion query begun in a pass without an occlusion set, while one is open, past the set or written twice in a frame; or ended with none open.";
     case mrhi_diagnosticStatisticsQuery:
         return "A statistics query begun outside a graphics-class pass of one view, while one is open, on a set of another type, past the set or written twice in a frame; or ended with none open.";
     case mrhi_diagnosticSamplerDef:
-        return "A sampler def with an unknown filter, address mode or compare function, a negative or reversed level of detail range, or anisotropy outside 1 to 16 or above 1 without linear filtering.";
-    case mrhi_diagnosticBufferSize:
-        return "A buffer size of zero or not a multiple of 4.";
+        return "A sampler def with an unknown filter, address mode or compare function, a negative, infinite or reversed level of detail range, or anisotropy of 0 or above 1 without linear filtering.";
     case mrhi_diagnosticBufferUsage:
         return "A buffer def with no usage, or an unknown one.";
     case mrhi_diagnosticShaderBytes:
@@ -113,13 +111,13 @@ const char* mrhiGetDiagnosticText(mrhiDiagnosticCode code)
     case mrhi_diagnosticShaderContainer:
         return "Shader bytes that are not a well-formed container: its bounds, version, digest or reflection.";
     case mrhi_diagnosticTextureUsage:
-        return "A texture def with a usage that is unknown or that its format, kind or sample count cannot take.";
+        return "A texture def with a usage that is unknown or that its format, kind, mips, view formats or sample count cannot take.";
     case mrhi_diagnosticTextureAdopt:
         return "A texture adopting a Vulkan image without an image, or without render target usage.";
     case mrhi_diagnosticViewDef:
         return "A view def with an unknown kind or aspect.";
     case mrhi_diagnosticViewRange:
-        return "A view whose mips, layers, format, aspect or kind its texture cannot give.";
+        return "A view whose mips, layers, format, aspect, kind or uses its texture cannot give.";
     case mrhi_diagnosticDriverRequestTags:
         return "A request reached the driver past the notifications limit, so its answer could not be matched.";
     case mrhi_diagnosticDriverUnaskedAnswer:
@@ -171,11 +169,11 @@ const char* mrhiGetDiagnosticText(mrhiDiagnosticCode code)
     case mrhi_diagnosticTextureFormat:
         return "A texture def names an unknown format.";
     case mrhi_diagnosticTextureSize:
-        return "A texture def's size or layers do not fit its kind and its format's block, or its mips are more than a full chain.";
+        return "A texture def's size or layers do not fit its kind and its format's block, its format cannot be 3D, or its mips are more than a full chain.";
     case mrhi_diagnosticTextureSamples:
         return "A texture def's sample count is not 1, 2 or 4, or several samples are asked for a texture that is not 2D with one mip.";
     case mrhi_diagnosticTextureViewFormats:
-        return "A texture def's view format is neither unused nor its format's twin.";
+        return "A texture def's view format is neither unused, its format nor its format's twin.";
     case mrhi_diagnosticTransferAlignment:
         return "An offset or size not a multiple of what the command needs: 4 for buffer copies, clears, uploads, readbacks, vertex buffers and indirect arguments, the index size for index buffers, 256 for query resolves.";
     case mrhi_diagnosticTransferRange:
@@ -296,6 +294,18 @@ const char* mrhiGetDiagnosticText(mrhiDiagnosticCode code)
         return "A driver reported surface caps with more than MRHI_SURFACE_COLORS colors, or a color whose format, primaries, transfer or range is unknown; the core kept the first MRHI_SURFACE_COLORS, dropped each unknown one, and reported a surface left without a color as not presentable.";
     case mrhi_diagnosticDriverSurfaceFloors:
         return "A driver reported surface caps as presentable without 8-bit sRGB in Rec. 709 among its colors, FIFO, opaque alpha, render target usage, or twin views or images; the core reported the adapter as not presenting to the surface.";
+    case mrhi_diagnosticDispatchIndexRange:
+        return "A dispatch of more than 2^32 - 1 workgroups, or invocations, by an entry point that reads the flattened workgroup_index, or global_invocation_index, builtin.";
+    case mrhi_diagnosticTextureShared:
+        return "A shared texture def that is not 2D, of one mip, layer and sample, in a format sharing takes, or that is transient.";
+    case mrhi_diagnosticSharedTextureDef:
+        return "A shared texture's description with an unknown driver, format or usage, a zero size or memory size, a texture the shared usage does not take, no handle, a turn no export gives (an odd one, or one past 2^62), or a zero id.";
+    case mrhi_diagnosticSharedTurn:
+        return "A shared texture used while it is not ready: in the other side's turn, or before the other side's work on it finished (mrhiTexture_IsSharedReady).";
+    case mrhi_diagnosticHandOver:
+        return "A frame resource handed over that is not an imported shared texture.";
+    case mrhi_diagnosticSharedOpen:
+        return "A shared texture's export opened on a device that has it open already.";
     default:
         return "An unknown diagnostic code.";
     }

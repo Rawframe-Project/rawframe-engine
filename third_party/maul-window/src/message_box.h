@@ -11,7 +11,17 @@
 
 #include "maul-window/services.h"
 
-// Shows a checked def and waits: as mwinShowMessageBox.
-mwinResult mwinPlatformMessageBox(const mwinMessageBoxDef* def, bool* acceptedOut);
+// The button a platform's box was answered with: its first (OK, Yes),
+// its second (Cancel, No), or neither, the box closed.
+typedef enum mwinBoxButton
+{
+    mwin_boxClosed = -1,
+    mwin_boxFirst = 0,
+    mwin_boxSecond = 1,
+} mwinBoxButton;
+
+// Shows a checked def and waits: the button it was answered with in
+// *buttonOut, written only on success. As mwinShowMessageBox otherwise.
+mwinResult mwinPlatformMessageBox(const mwinMessageBoxDef* def, mwinBoxButton* buttonOut);
 
 #endif // MAUL_WINDOW_SRC_MESSAGE_BOX_H

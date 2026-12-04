@@ -19,8 +19,15 @@ D3D12_RESOURCE_STATES mrhiD3d12TextureState(mrhiResourceState state);
 D3D12_RESOURCE_STATES mrhiD3d12BufferState(mrhiResourceState state);
 
 // Moves the buffers a pass declares to the states it declares them in,
-// since a heap may reach them unbound, and records the moves.
+// since a heap may reach them unbound, and the shared textures, which
+// rest in the common state, and records the moves.
 void mrhiD3d12UseDeclared(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass);
+
+// Moves only the shared textures a pass declares to the states it
+// declares them in, for a native pass, which finds its textures in their
+// accesses' states and its buffers where the plan left them, and records
+// the moves.
+void mrhiD3d12UseShared(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass);
 
 // Records the frame's barriers that come before a pass, or with a null
 // id those at the frame's end.
@@ -35,5 +42,11 @@ void mrhiD3d12Use(mrhiD3d12Recorder* recorder, uint32_t object, D3D12_RESOURCE_S
 void mrhiD3d12Transition(mrhiD3d12Recorder* recorder, ID3D12Resource* resource, UINT subresource,
                          D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after);
 void mrhiD3d12FlushBarriers(mrhiD3d12Recorder* recorder);
+
+// Orders a pass's dispatch after the one before it, as WebGPU's each
+// dispatch is a usage scope of its own: a UAV barrier on every resource
+// when the pass has dispatched, since D3D12 lets dispatches on a
+// resource that stays in the unordered access state overlap.
+void mrhiD3d12OrderDispatch(mrhiD3d12Recorder* recorder);
 
 #endif // MAUL_RHI_SRC_D3D12_BARRIER_H

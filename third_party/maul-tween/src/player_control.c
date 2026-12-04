@@ -35,31 +35,31 @@ typedef enum Control
     s_setWeight,
 } Control;
 
-// A seek jumped: nothing between is crossed, and a record says so.
+// A seek jumped: nothing between is crossed, and a record says so. A
+// seek leaves the player's time resolved (mtwnSetClipTime).
 static void Jumped(mtwnContext* context, uint32_t player, double now)
 {
     mtwnClipPlay* play = &mtwnPlayerAt(context, player)->play;
     play->swept = mtwnCurrentTime(play, now);
     play->sweptWay = 0;
-    if (!isnan(play->swept))
-    {
-        mtwnPlayerEvent(context, player, mtwn_eventSeek, now, play->swept);
-    }
+    MTWN_ASSERT(!isnan(play->swept));
+    mtwnPlayerEvent(context, player, mtwn_eventSeek, now, play->swept);
 }
 
 // A seek that sweeps: what lies between the time it leaves and the time it
-// reaches is crossed now, at the last update's time.
+// reaches is crossed now, at the last update's time; from no time (an idle
+// player), what lies at the time it reaches, as a first update does. A
+// seek or a finish leaves the player's time resolved (mtwnSetClipTime,
+// mtwnFinishClip).
 static void Swept(mtwnContext* context, uint32_t player, double before, double now)
 {
     mtwnClipPlay* play = &mtwnPlayerAt(context, player)->play;
     play->swept = before;
     double after = mtwnCurrentTime(play, now);
-    if (!isnan(after))
-    {
-        uint32_t queued = context->eventCount;
-        mtwnSweepEvents(context, context->serial, player, after, 0.0, now, now);
-        mtwnSortEvents(context, queued);
-    }
+    MTWN_ASSERT(!isnan(after));
+    uint32_t queued = context->eventCount;
+    (void)mtwnSweepEvents(context, context->serial, player, after, 0.0, now, now);
+    mtwnSortEvents(context, queued);
 }
 
 static mtwnResult Seeking(mtwnContext* context, uint32_t player, Control control, double argument,
@@ -68,8 +68,8 @@ static mtwnResult Seeking(mtwnContext* context, uint32_t player, Control control
 // Whether a player's clip is the sealed clip it was made with, alive while
 // it plays: player.c's mtwnCreateClipPlayer counts it a user, and clip.c's
 // mtwnDestroyClip refuses a clip with users. Only an assertion calls it.
-[[maybe_unused]] static inline bool PlaysItsClip(const mtwnContext* context,
-                                                 const mtwnClipPlay* play)
+MTWN_NODISCARD [[maybe_unused]] static inline bool PlaysItsClip(const mtwnContext* context,
+                                                                const mtwnClipPlay* play)
 {
     const mtwnClipSlot* clip = mtwnClipAt(context, play->clip.index1);
     return clip->header.generation == play->clip.generation && clip->sealed && clip->users >= 1;
@@ -78,7 +78,7 @@ static mtwnResult Seeking(mtwnContext* context, uint32_t player, Control control
 // Whether a clip's end is one its player can hold: its root's children end,
 // never negative or NaN, and a finite one within MTWN_SEEK_LIMIT (clip.c's
 // Raise). Only an assertion calls it.
-[[maybe_unused]] static inline bool IsClipEnd(double end)
+MTWN_NODISCARD [[maybe_unused]] static inline bool IsClipEnd(double end)
 {
     return end >= 0.0 && (end <= MTWN_SEEK_LIMIT || isinf(end));
 }
@@ -193,7 +193,7 @@ static mtwnResult Seeking(mtwnContext* context, uint32_t player, Control control
     }
     double before = mtwnCurrentTime(play, now);
     mtwnSetClipTime(play, now, end, target);
-    if (control == s_sweep && !isnan(before))
+    if (control == s_sweep)
     {
         Swept(context, player, before, now);
     }

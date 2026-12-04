@@ -57,7 +57,7 @@ static bool IsMemoryless(id<MTLDevice> device, const mrhiTextureDef* def)
     return (def->usage & mrhi_textureTransient) != 0 && [device supportsFamily:MTLGPUFamilyApple1];
 }
 
-static MTLTextureUsage UsageOf(const mrhiTextureDef* def)
+MTLTextureUsage mrhiMetalTextureUsage(const mrhiTextureDef* def)
 {
     MTLTextureUsage usage = MTLTextureUsageUnknown;
     usage |= (def->usage & mrhi_textureSampled) != 0 ? MTLTextureUsageShaderRead : 0;
@@ -83,8 +83,13 @@ static MTLTextureDescriptor* Describe(const mrhiTextureDef* def)
 {
     MTLTextureDescriptor* descriptor = [[[MTLTextureDescriptor alloc] init] autorelease];
     bool volume = def->kind == mrhi_texture3d;
-    bool cube = def->kind == mrhi_textureCube || def->kind == mrhi_textureCubeArray;
-    descriptor.textureType = mrhiMetalTextureType(def->kind, def->sampleCount);
+    // A cube array of layers out of sixes is a 2D array, which Metal
+    // views as cubes and cube arrays too.
+    bool cube = def->kind == mrhi_textureCube ||
+                (def->kind == mrhi_textureCubeArray && def->depthOrLayers % 6 == 0);
+    mrhiTextureKind kind =
+        def->kind == mrhi_textureCubeArray && !cube ? mrhi_texture2dArray : def->kind;
+    descriptor.textureType = mrhiMetalTextureType(kind, def->sampleCount);
     descriptor.pixelFormat = mrhiMetalFormat(def->format);
     descriptor.width = def->width;
     descriptor.height = def->height;
@@ -92,7 +97,7 @@ static MTLTextureDescriptor* Describe(const mrhiTextureDef* def)
     descriptor.arrayLength = volume ? 1 : cube ? def->depthOrLayers / 6 : def->depthOrLayers;
     descriptor.mipmapLevelCount = def->mipLevels;
     descriptor.sampleCount = def->sampleCount;
-    descriptor.usage = UsageOf(def);
+    descriptor.usage = mrhiMetalTextureUsage(def);
     descriptor.storageMode = MTLStorageModePrivate;
     return descriptor;
 }
@@ -163,7 +168,8 @@ mrhiResult mrhiMetalCreateSampler(id<MTLDevice> device, const mrhiSamplerDef* de
         descriptor.rAddressMode = mrhiMetalAddress(def->addressW);
         descriptor.lodMinClamp = def->lodMin;
         descriptor.lodMaxClamp = def->lodMax;
-        descriptor.maxAnisotropy = def->maxAnisotropy;
+        // Metal takes 1 to 16.
+        descriptor.maxAnisotropy = def->maxAnisotropy < 16 ? def->maxAnisotropy : 16;
         if (def->compare != mrhi_compareNone)
         {
             descriptor.compareFunction = mrhiMetalCompare(def->compare);

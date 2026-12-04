@@ -34,7 +34,7 @@
 // addition, a change, a reset and its removal.
 #define GAMEPAD_RECORDS 4
 
-static bool IsDefValid(const mwinAppDef* def)
+MWIN_NODISCARD static bool IsDefValid(const mwinAppDef* def)
 {
     const mwinContextDef* context = &def->context;
     const mwinLimits* limits = &context->limits;
@@ -123,6 +123,18 @@ static void Plan(mwinLayout* layout, const mwinLimits* limits, unsigned char* bl
     size_t locales = mwinLayoutAdd(layout, limits->localeBytes, 1, PART);
     size_t monitors = mwinLayoutAdd(layout, limits->monitors, sizeof(mwinMonitor), PART);
     size_t gamepads = mwinLayoutAdd(layout, limits->gamepads, sizeof(mwinGamepad), PART);
+    size_t rawButtons = 0;
+    size_t rawAxes = 0;
+    if (!ckd_mul(&rawButtons, (size_t)limits->gamepads, (size_t)limits->rawButtonsPerGamepad) &&
+        !ckd_mul(&rawAxes, (size_t)limits->gamepads, (size_t)limits->rawAxesPerGamepad))
+    {
+        rawButtons = mwinLayoutAdd(layout, rawButtons, sizeof(bool), PART);
+        rawAxes = mwinLayoutAdd(layout, rawAxes, sizeof(float), PART);
+    }
+    else
+    {
+        layout->overflow = true;
+    }
     size_t windows = mwinLayoutAdd(layout, limits->windows, sizeof(mwinWindow), PART);
     size_t cursors = mwinLayoutAdd(layout, limits->cursors, sizeof(mwinCursor), PART);
     if (block != nullptr)
@@ -131,6 +143,13 @@ static void Plan(mwinLayout* layout, const mwinLimits* limits, unsigned char* bl
         context->locales = (char*)(block + locales);
         context->monitors = (mwinMonitor*)(block + monitors);
         context->gamepads = (mwinGamepad*)(block + gamepads);
+        for (uint32_t i = 0; i < limits->gamepads; i++)
+        {
+            context->gamepads[i].rawButtons =
+                (bool*)(block + rawButtons) + (size_t)i * limits->rawButtonsPerGamepad;
+            context->gamepads[i].rawAxes =
+                (float*)(block + rawAxes) + (size_t)i * limits->rawAxesPerGamepad;
+        }
         context->windows = (mwinWindow*)(block + windows);
     }
     for (uint32_t i = 0; i < limits->windows && !layout->overflow; i++)
@@ -141,7 +160,7 @@ static void Plan(mwinLayout* layout, const mwinLimits* limits, unsigned char* bl
 
 #if defined(MAUL_WINDOW_WAYLAND) || defined(MAUL_WINDOW_X11)
 // Whether an environment variable names something.
-static bool IsSet(const char* name)
+MWIN_NODISCARD static bool IsSet(const char* name)
 {
     const char* value = getenv(name);
     return value != nullptr && value[0] != '\0';
@@ -292,6 +311,10 @@ mwinResult mwinRunLaunched(const mwinAppDef* def, void* launch)
     if (def == nullptr || !IsDefValid(def))
     {
         return mwin_errorInvalid;
+    }
+    if (def->context.limits.textBytesPerWindow > MWIN_MAX_TEXT_BYTES_PER_WINDOW)
+    {
+        return mwin_errorLimit;
     }
     const mwinBackendOps* backends[2] = {nullptr, nullptr};
     int count = FindBackends(def->context.backend, backends);

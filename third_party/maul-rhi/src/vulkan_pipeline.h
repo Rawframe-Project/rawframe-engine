@@ -29,10 +29,22 @@ typedef struct mrhiVulkanPipeline
     // layout after them when it reads heaps.
     VkDescriptorSetLayout sets[MRHI_VULKAN_TABLES + 1];
     uint32_t setCount;
+    // A bit for each table its container binds, which the core has the
+    // pass set before each dispatch; the other sets below setCount are
+    // empty layouts standing for tables it lacks.
+    uint32_t tablesRead;
     bool heap;
-    // The stages its push constants reach; 0 without a root block.
+    // The stages its push constants reach and the root block's bytes; 0
+    // without a root block.
     VkShaderStageFlags rootStages;
+    uint32_t rootBytes;
     VkPipelineBindPoint bindPoint;
+    // Which flattened index its compute entry reads (1 for WGSL's
+    // workgroup_index, 2 for global_invocation_index) and its workgroup's
+    // invocations, which the guard of an indirect dispatch takes: such a
+    // dispatch does nothing past 2^32 - 1 workgroups, or invocations.
+    uint32_t flatIndices;
+    uint32_t invocations;
 } mrhiVulkanPipeline;
 
 // Room to translate one pipeline's constants.
@@ -95,7 +107,8 @@ size_t mrhiVulkanPollPipelines(mrhiVulkanPipelines* pipelines, mrhiDriverEvent* 
                                size_t capacity);
 
 // Takes a cache blob whose header names this device: false otherwise.
-bool mrhiVulkanImportCache(mrhiVulkanPipelines* pipelines, const void* bytes, size_t size);
+MRHI_NODISCARD bool mrhiVulkanImportCache(mrhiVulkanPipelines* pipelines, const void* bytes,
+                                          size_t size);
 
 // Writes the cache's blob when capacity allows; its size either way.
 size_t mrhiVulkanExportCache(mrhiVulkanPipelines* pipelines, void* bytes, size_t capacity);

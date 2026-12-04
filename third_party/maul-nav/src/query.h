@@ -73,6 +73,22 @@ typedef struct mnavGridNode
     double remaining;
 } mnavGridNode;
 
+// A graph search's node: a point reached, its parent node, its cost and
+// length so far and the heuristic, and its place in the open list,
+// MNAV_NO_NODE before it enters it, or MNAV_CLOSED.
+typedef struct mnavGraphNode
+{
+    int32_t point;
+    // The area of the edge the node was reached by when entering areas
+    // costs something, else 0: the node of a point and an area.
+    mnavAreaType area;
+    int32_t parent;
+    int32_t heap;
+    double cost;
+    double length;
+    double remaining;
+} mnavGraphNode;
+
 // A flight search's node: an open block of the flight volume,
 // its lowest voxel and side; the point the path passes in it, in voxels
 // of the volume's frame; its length so far and the distance left, in
@@ -104,6 +120,9 @@ typedef struct mnavPortal
     // At a takeoff point, the off-mesh link crossed next, as the search
     // node's low; -1 otherwise.
     int32_t link;
+    // The cost per meter of the polygon it leads into, 0 when the pull is
+    // by length.
+    float cost;
 } mnavPortal;
 
 // A search in progress: the end it heads for, what stopped ways on, and
@@ -141,6 +160,13 @@ typedef struct mnavSearch
     // The nodes whose closing ends the search, its tag -1 for none: a
     // slot, a tag and a range of lows, as nodes'.
     int32_t goal[4];
+    // Whether nodes stand on portals at their point toward the end; a
+    // search with no end stands them at the portals' midpoints.
+    bool toward;
+    // Whether its straight path weighs the filter's costs: not when the
+    // caller gave none, so every area costs 1 and the pull by length is
+    // the same path, nor when the filter pulls by length.
+    bool weighs;
 } mnavSearch;
 
 // A flight search in progress, in plain data so that the
@@ -192,12 +218,13 @@ struct mnavQuery
     // runs.
     mnavHostCode host;
     mnavQueryLimits limits;
-    // One block of nodes serves a navmesh, grid or flight search,
-    // whichever ran last; grid and flight nodes are the smaller.
+    // One block of nodes serves a navmesh, grid, graph or flight search,
+    // whichever ran last; grid, graph and flight nodes are the smaller.
     union
     {
         mnavSearchNode* nodes;
         mnavGridNode* gridNodes;
+        mnavGraphNode* graphNodes;
         mnavFlightSearchNode* flightNodes;
     };
     int32_t nodeCount;
@@ -222,17 +249,19 @@ struct mnavQuery
     // nodes plus one bound both. Then the links crossed. The exact search,
     // which pulls no corridor, keeps a table of the nodes it made there:
     // the node table's size of int32_t, at most four per node, where the
-    // portals hold 56 bytes per node.
+    // portals hold two of 56 bytes per node.
     union
     {
         mnavPortal* portals;
         int32_t* madeTable;
     };
-    // The straight path's points, or a grid path's cells.
+    // The straight path's points, a grid path's cells or a graph path's
+    // points.
     union
     {
         mnavPos3* points;
         mnavCell* cells;
+        int32_t* graphPoints;
     };
     mnavPathLink* links;
     // The search, and its own copy of the filter it began with.

@@ -11,6 +11,7 @@
 #include "fpenv.h"
 #include "invariant.h"
 #include "outputs.h"
+#include "polygon_tree.h"
 #include "polymesh.h"
 #include "tile.h"
 
@@ -155,6 +156,7 @@ static void FreeTile(mnavMemory* memory, mnavTile* tile)
         return;
     }
     ReleaseLinks(memory, tile);
+    mnavReleasePolygonTree(memory, &tile->tree);
     mnavReleaseDetailMesh(memory, &tile->detail);
     mnavReleasePolyMesh(memory, &tile->mesh);
     mnavRelease(memory, tile, 1, sizeof(mnavTile), alignof(mnavTile));
@@ -371,6 +373,11 @@ static MNAV_NOINLINE mnavTileResult StageTileWork(mnavNavmesh* navmesh, const ui
         mnavTileAt(navmesh, tile->info.x, tile->info.z, &held) != nullptr)
     {
         result = (mnavTileResult){mnav_errorUnsupported, mnav_tileHeader, -1};
+    }
+    if (result.result == mnav_success)
+    {
+        mnavResult built = mnavBuildPolygonTree(memory, &tile->mesh, &tile->detail, &tile->tree);
+        result = (mnavTileResult){built, mnav_tileHeader, -1};
     }
     if (result.result == mnav_success)
     {

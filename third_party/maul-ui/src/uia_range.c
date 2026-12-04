@@ -9,6 +9,7 @@
 
 #include "access_text.h"
 #include "fpenv.h"
+#include "invariant.h"
 #include "uia.h"
 
 #include <string.h>
@@ -44,6 +45,18 @@ muiUiaRange* muiUiaMakeRange(muiUiaNode* node, uint32_t start, uint32_t end)
     return range;
 }
 
+// Whether a client's unit is one UI Automation names.
+MUI_NODISCARD static bool IsUnit(int unit)
+{
+    return unit >= UNIT_CHARACTER && unit <= UNIT_DOCUMENT;
+}
+
+// Whether a client's endpoint is one UI Automation names.
+MUI_NODISCARD static bool IsEndpoint(int endpoint)
+{
+    return endpoint == ENDPOINT_START || endpoint == ENDPOINT_END;
+}
+
 // The unit of the shared boundaries a UI Automation unit is: format is
 // words (runs carry no attributes yet), a page the document.
 static muiAccessUnit UnitOf(int unit)
@@ -66,7 +79,7 @@ static muiAccessUnit UnitOf(int unit)
 
 // The text a range reads, its offsets kept within it at the starts of
 // characters; false for a node gone.
-static bool TextOf(muiUiaRange* range, muiAccessText* textOut)
+MUI_NODISCARD static bool TextOf(muiUiaRange* range, muiAccessText* textOut)
 {
     const muiAccessNode* held = muiUiaNodeFor(range->node);
     if (held == nullptr)
@@ -79,10 +92,12 @@ static bool TextOf(muiUiaRange* range, muiAccessText* textOut)
     range->start = muiAccessByteOfPoints(textOut, muiAccessPointsBefore(textOut->bytes, start));
     range->end = muiAccessByteOfPoints(textOut, muiAccessPointsBefore(textOut->bytes, end));
     range->end = range->end > range->start ? range->end : range->start;
+    // Both offsets were held to the text, and a character's start is in it.
+    MUI_ASSERT(range->start <= range->end && range->end <= textOut->length);
     return true;
 }
 
-static bool IsBoundary(const muiAccessText* text, muiAccessUnit unit, uint32_t at)
+MUI_NODISCARD static bool IsBoundary(const muiAccessText* text, muiAccessUnit unit, uint32_t at)
 {
     return at == 0 || at == text->length ||
            muiAccessBoundaryAfter(text, unit, muiAccessBoundaryBefore(text, unit, at)) == at;
@@ -104,6 +119,8 @@ static uint32_t UnitStart(const muiAccessText* text, muiAccessUnit unit, uint32_
 // where no unit starts; how many it moved.
 static int Step(const muiAccessText* text, muiAccessUnit unit, uint32_t* at, int count, bool units)
 {
+    // An endpoint TextOf has just held to the text.
+    MUI_ASSERT(*at <= text->length);
     int moved = 0;
     while (moved < count)
     {
@@ -175,7 +192,7 @@ static HRESULT STDMETHODCALLTYPE Clone(muiUiaRange* self, muiUiaRange** out)
 }
 
 // Whether another range is one of the same node's text.
-static bool IsSameText(const muiUiaRange* range, const muiUiaRange* other)
+MUI_NODISCARD static bool IsSameText(const muiUiaRange* range, const muiUiaRange* other)
 {
     return other != nullptr && other->lpVtbl == &s_rangeTable && other->node == range->node;
 }
@@ -224,7 +241,7 @@ static HRESULT STDMETHODCALLTYPE CompareEndpoints(muiUiaRange* self, int endpoin
     {
         return E_POINTER;
     }
-    if (!IsSameText(self, target))
+    if (!IsSameText(self, target) || !IsEndpoint(endpoint) || !IsEndpoint(targetEndpoint))
     {
         return E_INVALIDARG;
     }
@@ -241,6 +258,10 @@ static HRESULT STDMETHODCALLTYPE CompareEndpoints(muiUiaRange* self, int endpoin
 static HRESULT STDMETHODCALLTYPE Expand(muiUiaRange* self, int unit)
 {
     muiAccessText text;
+    if (!IsUnit(unit))
+    {
+        return E_INVALIDARG;
+    }
     if (!TextOf(self, &text))
     {
         return ELEMENT_GONE;
@@ -270,6 +291,8 @@ static HRESULT STDMETHODCALLTYPE FindAttribute(muiUiaRange* self, int attribute,
 // for none or no memory.
 static WCHAR* WideOf(const muiAccessText* text, uint32_t start, uint32_t end, int* lengthOut)
 {
+    // A range's offsets, which TextOf has just held to the text.
+    MUI_ASSERT(start <= end && end <= text->length);
     int wide = end > start ? MultiByteToWideChar(CP_UTF8, 0, text->bytes + start,
                                                  (int)(end - start), nullptr, 0)
                            : 0;
@@ -372,7 +395,15 @@ static HRESULT Empty(VARTYPE type, SAFEARRAY** out)
 static HRESULT PutRects(const muiUiaAdapter* adapter, const muiRect* rects, uint32_t count,
                         SAFEARRAY** out)
 {
-    *out = SafeArrayCreateVector(VT_R8, 0, count * 4);
+    // Four doubles a rectangle, counted in 32 bits: past 2^30 lines the
+    // count would wrap to a shorter array than the loop below fills, so
+    // it is taken as memory run out.
+    if (count > UINT32_MAX / 4)
+    {
+        *out = nullptr;
+        return E_OUTOFMEMORY;
+    }
+    *out = SafeArrayCreateVector(VT_R8, 0, (ULONG)count * 4);
     double* values = nullptr;
     HRESULT result = *out == nullptr ? E_OUTOFMEMORY
                      : count == 0    ? S_OK
@@ -466,6 +497,10 @@ static HRESULT STDMETHODCALLTYPE GetText(muiUiaRange* self, int maxLength, BSTR*
         return E_POINTER;
     }
     *out = nullptr;
+    if (maxLength < -1)
+    {
+        return E_INVALIDARG;
+    }
     if (!TextOf(self, &text))
     {
         return ELEMENT_GONE;
@@ -494,6 +529,10 @@ static HRESULT STDMETHODCALLTYPE Move(muiUiaRange* self, int unit, int count, in
         return E_POINTER;
     }
     *out = 0;
+    if (!IsUnit(unit))
+    {
+        return E_INVALIDARG;
+    }
     if (!TextOf(self, &text))
     {
         return ELEMENT_GONE;
@@ -524,6 +563,10 @@ static HRESULT STDMETHODCALLTYPE MoveEndpointByUnit(muiUiaRange* self, int endpo
         return E_POINTER;
     }
     *out = 0;
+    if (!IsEndpoint(endpoint) || !IsUnit(unit))
+    {
+        return E_INVALIDARG;
+    }
     if (!TextOf(self, &text))
     {
         return ELEMENT_GONE;
@@ -538,7 +581,7 @@ static HRESULT STDMETHODCALLTYPE MoveEndpointByRange(muiUiaRange* self, int endp
                                                      muiUiaRange* target, int targetEndpoint)
 {
     muiAccessText text;
-    if (!IsSameText(self, target))
+    if (!IsSameText(self, target) || !IsEndpoint(endpoint) || !IsEndpoint(targetEndpoint))
     {
         return E_INVALIDARG;
     }

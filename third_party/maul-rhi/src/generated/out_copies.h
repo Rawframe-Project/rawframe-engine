@@ -17,6 +17,7 @@
 #include "maul-rhi/device.h"
 #include "maul-rhi/frame.h"
 #include "maul-rhi/instance.h"
+#include "maul-rhi/resources.h"
 #include "maul-rhi/shader.h"
 #include "maul-rhi/surface.h"
 #include "maul-rhi/vulkan.h"
@@ -81,6 +82,7 @@ static inline void mrhiOutFeatures(
     out->bindlessSampling = value.bindlessSampling;
     out->bindlessHeterogeneous = value.bindlessHeterogeneous;
     out->presentTiming = value.presentTiming;
+    out->sharedTextures = value.sharedTextures;
 }
 
 static inline void mrhiOutLimits(
@@ -179,6 +181,27 @@ static inline void mrhiOutDeviceLossReport(
         out->message[i] = value.message[i];
     }
     out->messageLength = value.messageLength;
+}
+
+static inline void mrhiOutSharedTexture(
+    mrhiSharedTexture* out, const mrhiSharedTexture* from)
+{
+    const mrhiSharedTexture value = *from;
+    memset(out, 0, sizeof(*out));
+    out->driver = value.driver;
+    for (size_t i = 0; i < MRHI_SHARED_ADAPTER_BYTES; ++i)
+    {
+        out->adapter[i] = value.adapter[i];
+    }
+    out->format = value.format;
+    out->width = value.width;
+    out->height = value.height;
+    out->usage = value.usage;
+    out->bytes = value.bytes;
+    out->memory = value.memory;
+    out->timeline = value.timeline;
+    out->turn = value.turn;
+    out->id = value.id;
 }
 
 static inline void mrhiOutSurfaceColor(

@@ -60,7 +60,7 @@ void mrhiAnswerReadbacks(mrhiDevice* device, uint32_t first, uint32_t count, mrh
 // than splitting them: their position, or false when the ring lacks
 // room. No bytes take no room, and the bytes an empty ring skips to wrap
 // are free at once, so an empty ring holds a readback of its whole size.
-static bool TakeRing(mrhiDevice* device, uint64_t bytes, uint64_t* positionOut)
+MRHI_NODISCARD static bool TakeRing(mrhiDevice* device, uint64_t bytes, uint64_t* positionOut)
 {
     uint64_t ring = device->budgets.readbackBytes;
     uint64_t at = device->ringHead;
@@ -94,6 +94,12 @@ static bool TakeRing(mrhiDevice* device, uint64_t bytes, uint64_t* positionOut)
     *positionOut = at;
     return true;
 }
+
+// The ring holds fewer than 2^32 bytes, so a texture read's pitch or row
+// past 32 bits never fits it: Reserve refuses those before it keeps them
+// cut to 32 bits.
+static_assert(sizeof((mrhiDeviceBudgets){0}.readbackBytes) == sizeof(uint32_t),
+              "a ring smaller than 2^32 bytes");
 
 // Records a readback of ring bytes that the program takes as size bytes
 // of rows: its record, or NULL when the device lacks a record, the
@@ -246,14 +252,16 @@ mrhiResult mrhiPass_ReadTexture(mrhiDevice* device, mrhiPassId id, const mrhiTex
     uint64_t rows = size->height / block.height;
     uint64_t rowBytes = (uint64_t)(size->width / block.width) * facts.bytes;
     uint64_t pitch = (rowBytes + PITCH - 1) / PITCH * PITCH;
-    // Bytes past 64 bits are past any ring.
+    // Bytes past 64 bits are past any ring. A row's bytes can pass 32
+    // bits (2^32 texels of 16 bytes), so its pitch times the rows can
+    // pass 64 bits too. The tight bytes are no more than the ring's.
     uint64_t ringBytes = 0;
-    uint64_t tight = 0;
-    if (ckd_mul(&ringBytes, pitch * rows, (uint64_t)size->depthOrLayers) ||
-        ckd_mul(&tight, rowBytes * rows, (uint64_t)size->depthOrLayers))
+    if (ckd_mul(&ringBytes, pitch, rows) ||
+        ckd_mul(&ringBytes, ringBytes, (uint64_t)size->depthOrLayers))
     {
         ringBytes = UINT64_MAX;
     }
+    uint64_t tight = rowBytes * rows * size->depthOrLayers;
     mrhiReadback* readback =
         Reserve(device, ringBytes, tight, (uint32_t)pitch, (uint32_t)rowBytes, (uint32_t)rows);
     // An empty read is answered with no bytes, and copies nothing.

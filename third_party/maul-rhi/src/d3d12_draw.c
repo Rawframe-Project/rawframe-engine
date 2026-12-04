@@ -6,8 +6,10 @@
 // vertex entry reads them gets them as root constants: set before a
 // direct draw, and for an indirect one copied from its arguments into
 // the slot's scratch buffer ahead of them, where the pipeline's command
-// signature sets them. Other indirect draws and dispatches read their
-// arguments in place. A resolve copies the queries the frame wrote,
+// signature sets them. Other indirect draws read their arguments in
+// place; an indirect dispatch reads a copy of its counts in the scratch
+// buffer, which the library's guard kernel zeroed when one passes the
+// workgroup limit. A resolve copies the queries the frame wrote,
 // occlusion as D3D12's binary occlusion (0 or 1) and timestamps in the
 // queue's ticks, and zeros for the others, which D3D12 would leave
 // undefined.
@@ -22,6 +24,7 @@
 
 #include "maul-rhi/encoder.h"
 
+#include <stddef.h>
 #include <string.h>
 
 void mrhiD3d12SetState(const mrhiD3d12Recorder* recorder, const mrhiCommand* command)
@@ -76,14 +79,16 @@ static void SetVertexInfo(const mrhiD3d12Recorder* recorder, int32_t baseVertex,
 
 // Takes bytes of the slot's scratch buffer, making it at its first use:
 // false, failing the frame, when it cannot.
-static bool TakeScratch(mrhiD3d12Recorder* recorder, uint64_t bytes, uint64_t* offsetOut)
+MRHI_NODISCARD static bool TakeScratch(mrhiD3d12Recorder* recorder, uint64_t bytes,
+                                       uint64_t* offsetOut)
 {
     if (*recorder->scratch == nullptr)
     {
-        // The kernel expanding counted draws writes it as a UAV.
+        // The kernels guarding dispatches and expanding counted draws
+        // write it as a UAV.
         const mrhiBufferDef def = {
             .size = recorder->scratchBytes,
-            .usage = recorder->expand != nullptr ? mrhi_bufferStorage : 0,
+            .usage = mrhi_bufferStorage,
         };
         *recorder->scratch = mrhiD3d12CommitBuffer(recorder->objects, &def);
     }
@@ -149,6 +154,43 @@ static void Indirect(mrhiD3d12Recorder* recorder, uint32_t object, uint64_t offs
                                               0);
 }
 
+// An indirect dispatch, as WebGPU's: its counts first copied into the
+// scratch buffer by the library's kernel, or zeros there when one passes
+// workgroupsPerDimension, since D3D12 leaves such a dispatch undefined,
+// or when they pass 2^32 - 1 workgroups, or invocations, for a pipeline
+// reading a flattened index. The kernel replaces the compute root
+// signature and pipeline, which are set again before the dispatch.
+static void GuardedDispatch(mrhiD3d12Recorder* recorder, uint32_t object, uint64_t offset)
+{
+    ID3D12GraphicsCommandList* list = recorder->list;
+    uint64_t at = 0;
+    if (!TakeScratch(recorder, 3 * sizeof(uint32_t), &at))
+    {
+        return;
+    }
+    mrhiD3d12OrderDispatch(recorder);
+    mrhiD3d12Use(recorder, object, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    MoveScratch(recorder, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    mrhiD3d12FlushBarriers(recorder);
+    ID3D12GraphicsCommandList_SetComputeRootSignature(list, recorder->guardRoot);
+    recorder->computeRoot = recorder->guardRoot;
+    ID3D12GraphicsCommandList_SetPipelineState(list, recorder->guard);
+    const uint32_t shape[3] = {recorder->workgroupsPerDimension, recorder->pipeline->flatIndices,
+                               recorder->pipeline->invocations};
+    ID3D12GraphicsCommandList_SetComputeRoot32BitConstants(list, 0, 3, shape, 0);
+    ID3D12GraphicsCommandList_SetComputeRootShaderResourceView(
+        list, 1,
+        ID3D12Resource_GetGPUVirtualAddress(recorder->table[object - 1].resource) + offset);
+    ID3D12GraphicsCommandList_SetComputeRootUnorderedAccessView(
+        list, 2, ID3D12Resource_GetGPUVirtualAddress(*recorder->scratch) + at);
+    ID3D12GraphicsCommandList_Dispatch(list, 1, 1, 1);
+    mrhiD3d12RestoreCompute(recorder);
+    MoveScratch(recorder, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+    mrhiD3d12Ready(recorder);
+    ID3D12GraphicsCommandList_ExecuteIndirect(list, recorder->signatures[mrhiD3d12IndirectDispatch],
+                                              1, *recorder->scratch, at, nullptr, 0);
+}
+
 // A counted multi-draw, reading its records in place; or, for a
 // pipeline reading the vertex information, its records first expanded
 // into the scratch buffer by the library's kernel, each after a copy
@@ -192,6 +234,7 @@ static void Counted(mrhiD3d12Recorder* recorder, const mrhiCommand* command, boo
     ID3D12GraphicsCommandList_SetComputeRootSignature(list, recorder->expandRoot);
     recorder->computeRoot = recorder->expandRoot;
     memset(recorder->boundCounts[1], 0, sizeof(recorder->boundCounts[1]));
+    recorder->computeTablesSet = 0;
     ID3D12GraphicsCommandList_SetPipelineState(list, recorder->expand);
     const uint32_t shape[3] = {most, words, first};
     ID3D12GraphicsCommandList_SetComputeRoot32BitConstants(list, 0, 3, shape, 0);
@@ -232,6 +275,7 @@ void mrhiD3d12Draw(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
         break;
     }
     case mrhiCommandDispatch:
+        mrhiD3d12OrderDispatch(recorder);
         mrhiD3d12Ready(recorder);
         ID3D12GraphicsCommandList_Dispatch(list, command->a, (UINT)command->b, (UINT)command->c);
         break;
@@ -256,7 +300,7 @@ void mrhiD3d12Draw(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
         break;
     default:
         MRHI_ASSERT(command->type == mrhiCommandDispatchIndirect);
-        Indirect(recorder, command->a, command->c, mrhiD3d12IndirectDispatch);
+        GuardedDispatch(recorder, command->a, command->c);
         break;
     }
 }
@@ -279,10 +323,51 @@ static void Mark(const mrhiD3d12Recorder* recorder, mrhiD3d12QuerySet* set, uint
     set->written[query / 64] |= UINT64_C(1) << (query % 64);
 }
 
-static bool IsWritten(const mrhiD3d12Recorder* recorder, const mrhiD3d12QuerySet* set,
-                      uint32_t query)
+MRHI_NODISCARD static bool IsWritten(const mrhiD3d12Recorder* recorder,
+                                     const mrhiD3d12QuerySet* set, uint32_t query)
 {
     return set->serial == recorder->serial && (set->written[query / 64] >> (query % 64) & 1u) != 0;
+}
+
+// Zeros the geometry and tessellation counters of a run of resolved
+// pipeline statistics, after the resolve: the library's pipelines run no
+// such stage and the contract gives 0, but a driver may count one (an
+// AMD Radeon integrated GPU counts a geometry invocation per draw).
+static void ZeroUnranStages(const mrhiD3d12Recorder* recorder, ID3D12Resource* buffer,
+                            uint64_t offset, uint32_t run, uint64_t stride)
+{
+    ID3D12GraphicsCommandList2* list = nullptr;
+    if (FAILED(ID3D12GraphicsCommandList_QueryInterface(
+            recorder->list, &IID_ID3D12GraphicsCommandList2, (void**)&list)))
+    {
+        return;
+    }
+    static const size_t kCounters[] = {
+        offsetof(D3D12_QUERY_DATA_PIPELINE_STATISTICS, GSInvocations),
+        offsetof(D3D12_QUERY_DATA_PIPELINE_STATISTICS, GSPrimitives),
+        offsetof(D3D12_QUERY_DATA_PIPELINE_STATISTICS, HSInvocations),
+        offsetof(D3D12_QUERY_DATA_PIPELINE_STATISTICS, DSInvocations),
+    };
+    enum
+    {
+        WORDS = 2 * (sizeof(kCounters) / sizeof(kCounters[0])),
+    };
+    D3D12_WRITEBUFFERIMMEDIATE_PARAMETER words[WORDS];
+    D3D12_WRITEBUFFERIMMEDIATE_MODE modes[WORDS];
+    D3D12_GPU_VIRTUAL_ADDRESS base = ID3D12Resource_GetGPUVirtualAddress(buffer) + offset;
+    for (uint32_t query = 0; query < run; ++query)
+    {
+        for (uint32_t w = 0; w < WORDS; ++w)
+        {
+            // After the resolve has written the counters.
+            words[w] = (D3D12_WRITEBUFFERIMMEDIATE_PARAMETER){
+                .Dest = base + query * stride + kCounters[w / 2] + (w % 2) * sizeof(uint32_t),
+                .Value = 0};
+            modes[w] = D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_OUT;
+        }
+        ID3D12GraphicsCommandList2_WriteBufferImmediate(list, WORDS, words, modes);
+    }
+    ID3D12GraphicsCommandList2_Release(list);
 }
 
 // Resolves the queries the frame wrote and copies zeros for the others,
@@ -311,6 +396,10 @@ static void Resolve(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
         {
             ID3D12GraphicsCommandList_ResolveQueryData(recorder->list, set->heap, set->type,
                                                        first + i, run, buffer, offset);
+            if (set->type == D3D12_QUERY_TYPE_PIPELINE_STATISTICS)
+            {
+                ZeroUnranStages(recorder, buffer, offset, run, stride);
+            }
         }
         else
         {

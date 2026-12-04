@@ -10,6 +10,7 @@
 #include "allocator.h"
 #include "detail.h"
 #include "host_code.h"
+#include "polygon_tree.h"
 #include "polymesh.h"
 #include "tile.h"
 
@@ -30,13 +31,15 @@ typedef struct mnavLink
     mnavPolygonId target;
 } mnavLink;
 
-// A tile as loaded, and its links, polygon by polygon: polygon p's are
-// links[firstLink[p]] up to links[firstLink[p + 1]].
+// A tile as loaded, the tree of its polygons' bounds, and its links,
+// polygon by polygon: polygon p's are links[firstLink[p]] up to
+// links[firstLink[p + 1]].
 typedef struct mnavTile
 {
     mnavTileInfo info;
     mnavPolyMesh mesh;
     mnavDetailMesh detail;
+    mnavPolygonTree tree;
     mnavLink* links;
     int32_t linkCount;
     int32_t* firstLink;
@@ -154,6 +157,9 @@ struct mnavNavmesh
     // spans, INFINITY when it has none: what scales the search's
     // heuristic.
     double costPerMeter[MNAV_LINK_KINDS];
+    // Bit k set when link kind k has an attached link, its cost per meter
+    // finite.
+    uint64_t linkKinds;
     // The commits that changed something, so a search can tell the
     // navmesh it began on from a later one.
     uint64_t commits;

@@ -309,11 +309,12 @@ static void OnSurfaceConfigure(void* data, struct xdg_surface* surface, uint32_t
                            mwinWlVersion(api, surface), 0, serial);
     // The compositor sizes the window geometry, which holds a frame's
     // caption above the content.
-    int32_t height = window->proposedHeight -
+    int64_t height = (int64_t)window->proposedHeight -
                      mwinWaylandCaptionOf(window->platform, window, window->proposedMode);
-    bool resized = window->proposedWidth > 0 && height > 0 &&
-                   ((float)window->proposedWidth != window->size.width ||
-                    (float)height != window->size.height);
+    bool fits = window->proposedWidth > 0 && window->proposedWidth <= MWIN_WAYLAND_MAX_SIZE &&
+                height > 0 && height <= MWIN_WAYLAND_MAX_SIZE;
+    bool resized = fits && ((float)window->proposedWidth != window->size.width ||
+                            (float)height != window->size.height);
     if (resized)
     {
         window->size = (mwinSize){(float)window->proposedWidth, (float)height};

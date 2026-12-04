@@ -46,6 +46,10 @@ typedef struct mrhiMetalFrames
     // clamps their records, made when it does.
     bool counted;
     id<MTLComputePipelineState> clamp;
+    // The kernel guarding indirect dispatches' counts, and the device's
+    // workgroupsPerDimension it holds them to.
+    id<MTLComputePipelineState> guard;
+    uint32_t workgroupsPerDimension;
     mrhiMetalSlot slots[MRHI_METAL_FRAMES];
     uint64_t submitted;
     uint64_t reported;
@@ -75,6 +79,6 @@ mrhiResult mrhiMetalSubmitFrame(mrhiMetalFrames* frames, const mrhiDriverFrame* 
 size_t mrhiMetalPollFrames(mrhiMetalFrames* frames, mrhiDriverEvent* events, size_t capacity);
 
 // Waits up to timeoutNs for a frame; true when it has finished.
-bool mrhiMetalWaitFrame(mrhiMetalFrames* frames, uint64_t tag, uint64_t timeoutNs);
+MRHI_NODISCARD bool mrhiMetalWaitFrame(mrhiMetalFrames* frames, uint64_t tag, uint64_t timeoutNs);
 
 #endif // MAUL_RHI_SRC_METAL_FRAME_H

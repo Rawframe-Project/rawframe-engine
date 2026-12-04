@@ -15,6 +15,7 @@
 
 #include "allocator.h"
 #include "capabilities_core.h"
+#include "driver_unshared.h"
 #include "invariant.h"
 #include "web_js.h"
 #include "webgpu_frame.h"
@@ -403,7 +404,7 @@ static double TimestampPeriod(void* self)
 
 // The browser keeps its own pipeline cache: the driver's is empty, so it
 // takes an empty one, its own, and declines any other.
-static bool ImportPipelineCache(void* self, const void* bytes, size_t size)
+MRHI_NODISCARD static bool ImportPipelineCache(void* self, const void* bytes, size_t size)
 {
     (void)self;
     (void)bytes;
@@ -508,7 +509,7 @@ static size_t Poll(void* self, mrhiDriverEvent* events, size_t capacity)
 }
 
 // A browser never blocks: a frame not yet finished is not waited for.
-static bool WaitFrame(void* self, uint64_t tag, uint64_t timeoutNs)
+MRHI_NODISCARD static bool WaitFrame(void* self, uint64_t tag, uint64_t timeoutNs)
 {
     (void)timeoutNs;
     const WebGpuDevice* device = self;
@@ -700,6 +701,9 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .destroyHeap = Never,
     .writeHeapEntry = WriteHeapEntry,
     .writeHeapSampler = WriteHeapSampler,
+    .exportTexture = ExportTexture,
+    .importTexture = ImportTexture,
+    .sharedReady = SharedReady,
 };
 
 mrhiResult mrhiCreateWebGpuDevice(const mrhiAllocator* allocator, int instanceState, uint32_t slot,

@@ -99,13 +99,13 @@ mwinResult mwinGamepad_SetTestButton(mwinContext* context, mwinGamepadId gamepad
     }
     int32_t slot = -1;
     mwinResult status = FindTestGamepad(context, gamepad, &slot);
-    if (status == mwin_success && (uint32_t)button > UINT8_MAX)
+    if (status == mwin_success && button < 0)
     {
         return mwinMisuse(context);
     }
     if (status == mwin_success)
     {
-        mwinPostGamepadButton(context, (uint32_t)slot, (uint8_t)button, down, Now(context));
+        mwinPostGamepadButton(context, (uint32_t)slot, (uint32_t)button, down, Now(context));
     }
     return status;
 }
@@ -119,13 +119,13 @@ mwinResult mwinGamepad_SetTestAxis(mwinContext* context, mwinGamepadId gamepad,
     }
     int32_t slot = -1;
     mwinResult status = FindTestGamepad(context, gamepad, &slot);
-    if (status == mwin_success && (uint32_t)axis > UINT8_MAX)
+    if (status == mwin_success && axis < 0)
     {
         return mwinMisuse(context);
     }
     if (status == mwin_success)
     {
-        mwinPostGamepadAxis(context, (uint32_t)slot, (uint8_t)axis, value, Now(context));
+        mwinPostGamepadAxis(context, (uint32_t)slot, (uint32_t)axis, value, Now(context));
     }
     return status;
 }
@@ -133,7 +133,7 @@ mwinResult mwinGamepad_SetTestAxis(mwinContext* context, mwinGamepadId gamepad,
 // Reads one of a test gamepad's rumbles: its motors' or its triggers'.
 static mwinResult GetRumble(const mwinContext* context, mwinGamepadId gamepad, bool triggers,
                             float* lowOut, float* highOut, uint32_t* durationMsOut,
-                            uint32_t* countOut)
+                            size_t* countOut)
 {
     mwinClearOut(lowOut, sizeof *lowOut);
     mwinClearOut(highOut, sizeof *highOut);
@@ -159,23 +159,23 @@ static mwinResult GetRumble(const mwinContext* context, mwinGamepadId gamepad, b
 
 mwinResult mwinGamepad_GetTestRumble(const mwinContext* context, mwinGamepadId gamepad,
                                      float* lowOut, float* highOut, uint32_t* durationMsOut,
-                                     uint32_t* countOut)
+                                     size_t* countOut)
 {
     return GetRumble(context, gamepad, false, lowOut, highOut, durationMsOut, countOut);
 }
 
 mwinResult mwinGamepad_GetTestTriggerRumble(const mwinContext* context, mwinGamepadId gamepad,
                                             float* leftOut, float* rightOut,
-                                            uint32_t* durationMsOut, uint32_t* countOut)
+                                            uint32_t* durationMsOut, size_t* countOut)
 {
     return GetRumble(context, gamepad, true, leftOut, rightOut, durationMsOut, countOut);
 }
 
 mwinResult mwinGamepad_IsTestMotionEnabled(const mwinContext* context, mwinGamepadId gamepad,
-                                           bool* onOut)
+                                           bool* enabledOut)
 {
-    mwinClearOut(onOut, sizeof *onOut);
-    if (onOut == nullptr)
+    mwinClearOut(enabledOut, sizeof *enabledOut);
+    if (enabledOut == nullptr)
     {
         return mwinMisuse(context);
     }
@@ -183,7 +183,7 @@ mwinResult mwinGamepad_IsTestMotionEnabled(const mwinContext* context, mwinGamep
     mwinResult status = FindTestGamepad(context, gamepad, &slot);
     if (status == mwin_success)
     {
-        *onOut = mwinTestPlatformOf(context)->pads[slot].motion;
+        *enabledOut = mwinTestPlatformOf(context)->pads[slot].motion;
     }
     return status;
 }

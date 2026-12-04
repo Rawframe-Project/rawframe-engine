@@ -183,7 +183,11 @@ extern "C"
     ///         MTWN_MIN_RATE; mtwn_errorStale for a clip that is not
     ///         alive; mtwn_errorState for one not sealed;
     ///         mtwn_errorCapacity when the context holds its capacity of
-    ///         players or of bindings.
+    ///         players or of bindings. Whether a slot is bound twice is
+    ///         checked last, after the rate's limit and the capacities: a
+    ///         def that binds a slot twice gets mtwn_errorLimit or
+    ///         mtwn_errorCapacity where either applies. The checks take
+    ///         time linear in the bindings and the clip's slots.
     /// @par Thread safety
     /// Safe from any thread; the context is used by one thread at a time.
     MTWN_NODISCARD MTWN_API mtwnResult mtwnCreateClipPlayer(mtwnContext* context,
@@ -271,7 +275,10 @@ extern "C"
 
     /// Seeks a clip's player to a time crossing everything between, as an
     /// update sweeping there would: its records come at once, at the last
-    /// update's time. A seek otherwise jumps, leaving a seek record.
+    /// update's time. An idle player, with no time to sweep from, crosses
+    /// what lies at the time it reaches, as a first update does and as
+    /// mtwnClipPlayer_Finish does. A seek otherwise jumps, leaving a seek
+    /// record.
     ///
     /// @param context  The context.
     /// @param player   A clip's player.

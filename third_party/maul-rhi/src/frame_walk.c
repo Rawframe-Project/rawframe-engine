@@ -26,27 +26,29 @@ typedef struct Walk
 
 // A check: whether it held, counting a fault when it did not. Where a
 // failed check leaves later reads unsafe, the walk stops there.
-static bool Holds(Walk* walk, bool condition)
+MRHI_NODISCARD static bool Holds(Walk* walk, bool condition)
 {
     walk->faults += condition ? 0 : 1;
     return condition;
 }
 
-#define WALK_CHECK(cond) Holds(walk, (cond))
+// A check whose failure leaves later reads safe: the walk counts the
+// fault and goes on.
+#define WALK_CHECK(cond) (void)Holds(walk, (cond))
 
-static bool IsHandle(const Walk* walk, uint64_t handle)
+MRHI_NODISCARD static bool IsHandle(const Walk* walk, uint64_t handle)
 {
     return walk->isHandle(walk->handles, handle);
 }
 
-static bool IsBuffer(mrhiDriverResourceKind kind)
+MRHI_NODISCARD static bool IsBuffer(mrhiDriverResourceKind kind)
 {
     return kind == mrhiDriverTransientBuffer || kind == mrhiDriverDeviceBuffer;
 }
 
 // Whether a frame resource's slot plus one names a buffer, or a texture,
 // of the frame.
-static bool Names(const Walk* walk, uint64_t object, bool buffer)
+MRHI_NODISCARD static bool Names(const Walk* walk, uint64_t object, bool buffer)
 {
     return object != 0 && object <= walk->frame->resourceCount &&
            IsBuffer(walk->frame->resources[object - 1].kind) == buffer;
@@ -69,11 +71,17 @@ static void CheckBindings(Walk* walk, const mrhiCommand* command)
 }
 
 // The bytes a buffer side of a copy covers: a buffer's bytes, or a
-// texture's rows at the side's pitch.
+// texture's rows at the side's pitch over its layers, UINT64_MAX, past
+// any range, when that count passes 64 bits.
 static uint64_t SideBytes(const mrhiCommand* command, const mrhiCommandBufferSide* side,
                           bool texture)
 {
-    return texture ? (uint64_t)side->bytesPerRow * side->rowsPerImage * command->d : command->b;
+    if (!texture)
+    {
+        return command->b;
+    }
+    uint64_t layer = (uint64_t)side->bytesPerRow * side->rowsPerImage;
+    return layer != 0 && command->d > UINT64_MAX / layer ? UINT64_MAX : layer * command->d;
 }
 
 // Checks a copy's two sides: each a frame resource of its type, or, for
@@ -81,7 +89,7 @@ static uint64_t SideBytes(const mrhiCommand* command, const mrhiCommandBufferSid
 // frame's staging or readback ring.
 static void CheckCopy(Walk* walk, const mrhiCommand* command, bool fromBuffer, bool toBuffer)
 {
-    if (!WALK_CHECK(command->payload == 2))
+    if (!Holds(walk, command->payload == 2))
     {
         return;
     }
@@ -97,8 +105,12 @@ static void CheckCopy(Walk* walk, const mrhiCommand* command, bool fromBuffer, b
     if (upload)
     {
         uint64_t bytes = SideBytes(command, &from, !toBuffer);
-        WALK_CHECK(from.object == 0 && from.offset <= frame->stagingBytes &&
-                   bytes <= frame->stagingBytes - from.offset);
+        // The sum below reads the staging bytes the source names.
+        if (!Holds(walk, from.object == 0 && from.offset <= frame->stagingBytes &&
+                             bytes <= frame->stagingBytes - from.offset))
+        {
+            return;
+        }
         for (uint64_t i = 0; i < bytes; ++i)
         {
             walk->counts.uploadSum += frame->staging[from.offset + i];
@@ -189,12 +201,12 @@ static void WalkCommands(Walk* walk, const mrhiDriverPass* pass)
     uint32_t visited = 0;
     for (uint32_t chunk = pass->firstChunk; chunk != 0; chunk = frame->chunks[chunk - 1].next)
     {
-        if (!WALK_CHECK(chunk <= frame->chunkCount && ++visited <= frame->chunkCount))
+        if (!Holds(walk, chunk <= frame->chunkCount && ++visited <= frame->chunkCount))
         {
             return;
         }
         const mrhiCommandChunk* at = &frame->chunks[chunk - 1];
-        if (!WALK_CHECK(at->count <= MRHI_CHUNK_COMMANDS))
+        if (!Holds(walk, at->count <= MRHI_CHUNK_COMMANDS))
         {
             return;
         }
@@ -202,7 +214,7 @@ static void WalkCommands(Walk* walk, const mrhiDriverPass* pass)
         while (i < at->count)
         {
             const mrhiCommand* command = &at->commands[i];
-            if (!WALK_CHECK(command->payload < at->count - i))
+            if (!Holds(walk, command->payload < at->count - i))
             {
                 return;
             }
@@ -225,11 +237,19 @@ static void WalkCommands(Walk* walk, const mrhiDriverPass* pass)
 static void WalkPass(Walk* walk, const mrhiDriverPass* pass)
 {
     const mrhiDriverFrame* frame = walk->frame;
+    // The targets below are read up to the count, inside their array.
+    if (!Holds(walk, pass->colorTargetCount <= MRHI_MAX_COLOR_TARGETS))
+    {
+        return;
+    }
     WALK_CHECK(pass->id.index1 != 0 && mrhiIsLabelValid(pass->label, pass->labelLength) &&
-               pass->colorTargetCount <= MRHI_MAX_COLOR_TARGETS);
+               (pass->colorTargetCount == 0 ||
+                pass->colorTargets[pass->colorTargetCount - 1].resource.index1 != 0));
     for (uint32_t i = 0; i < pass->colorTargetCount; ++i)
     {
-        WALK_CHECK(Names(walk, pass->colorTargets[i].resource.index1, false));
+        uint32_t target = pass->colorTargets[i].resource.index1;
+        WALK_CHECK(target == 0 ? pass->colorTargets[i].resolve.index1 == 0
+                               : Names(walk, target, false));
     }
     WALK_CHECK(pass->depthTarget.resource.index1 <= frame->resourceCount);
     WALK_CHECK(pass->occlusionSet == 0 || IsHandle(walk, pass->occlusionSet));

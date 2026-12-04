@@ -155,7 +155,9 @@ static uint8_t Lookup(const muniSegmenter* segmenter, uint32_t codePoint)
 {
     uint8_t value = muniLookupSentenceBreak(codePoint);
     uint32_t count = segmenter->rules.sentence.overrideCount;
-    return count == 0 ? value : muniOverrideClass(segmenter->overrides, count, codePoint, value);
+    return count == 0
+               ? value
+               : muniOverrideClass(segmenter->overrides, count, codePoint, value, muni_sbClose);
 }
 
 muniResult muniNextSentenceSegment(muniSegmenter* segmenter, size_t* offsetOut)

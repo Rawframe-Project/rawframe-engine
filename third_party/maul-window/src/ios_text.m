@@ -7,10 +7,13 @@
 // ios_keys.m), as on the other platforms. While the window accepts text
 // the marked text comes as mwin_eventImePreedit, one clause underlined,
 // the method's selection as the selection and its end as the caret, and
-// the candidate window goes by the caret the program gave. While it does
-// not, a method still composes, as the user expects of their keyboard,
-// but only the text it accepts is posted, as on macOS. The program
-// turning text input off drops a composition, telling UIKit so.
+// the candidate window goes by the caret the program gave. A selection
+// that does not lie within the marked text, as another program's
+// keyboard can hand, is the caret at its end, kept so as UIKit reads it
+// back. While it does not, a method still composes, as the user expects
+// of their keyboard, but only the text it accepts is posted, as on
+// macOS. The program turning text input off drops a composition, telling
+// UIKit so.
 
 #include "allocator.h"
 #include "apple_text.h"
@@ -102,6 +105,13 @@ void mwinIOSSetMarkedText(mwinIOSPlatform* platform, uint32_t slot, NSString* te
                           NSRange selected)
 {
     MwinIOSView* view = ViewOf(platform, slot);
+    // Measured from its start, so that a location near the top of the
+    // range cannot wrap past the text.
+    if (selected.location == NSNotFound || selected.location > text.length ||
+        selected.length > text.length - selected.location)
+    {
+        selected = NSMakeRange(text.length, 0);
+    }
     [view->marked release];
     view->marked = text.length > 0 ? [text copy] : nil;
     view->markedSelection = selected;
@@ -114,40 +124,29 @@ void mwinIOSSetMarkedText(mwinIOSPlatform* platform, uint32_t slot, NSString* te
     {
         return;
     }
-    mwinContext* context = platform->context;
     size_t length = 0;
-    size_t size = 0;
-    char* bytes = mwinAppleUtf8Of(context, text, &length, &size);
-    if (bytes == nullptr || length > UINT32_MAX)
+    if (!mwinAppleImeText(text, platform->imeUnits, platform->imeBytes,
+                          platform->context->limits.textBytesPerWindow, &length))
     {
         // The program's composition cannot follow the input method's.
         mwinEvent reset = {.kind = mwin_eventInputStateReset};
         Post(platform, slot, &reset);
-        if (bytes != nullptr)
-        {
-            mwinRelease(&context->allocator, bytes, size, 1);
-        }
         return;
     }
+    const char* bytes = platform->imeBytes;
     mwinPreeditSegment segment = {0, (uint32_t)length, mwin_preeditUnderline};
     mwinEvent event = {.kind = mwin_eventImePreedit};
     mwinPreeditEvent* preedit = &event.data.preedit;
     preedit->text = bytes;
     preedit->length = (uint32_t)length;
-    bool placed = selected.location != NSNotFound && NSMaxRange(selected) <= text.length;
-    uint32_t start =
-        placed ? (uint32_t)mwinBytesBefore(bytes, length, muni_unitUtf16, selected.location)
-               : (uint32_t)length;
-    uint32_t end =
-        placed ? (uint32_t)mwinBytesBefore(bytes, length, muni_unitUtf16, NSMaxRange(selected))
-               : (uint32_t)length;
+    uint32_t start = (uint32_t)mwinBytesBefore(bytes, length, muni_unitUtf16, selected.location);
+    uint32_t end = (uint32_t)mwinBytesBefore(bytes, length, muni_unitUtf16, NSMaxRange(selected));
     preedit->caret = (int32_t)end;
     preedit->selectionStart = start;
     preedit->selectionEnd = end;
     preedit->segments = &segment;
     preedit->segmentCount = 1;
     Post(platform, slot, &event);
-    mwinRelease(&context->allocator, bytes, size, 1);
 }
 
 void mwinIOSEndComposition(mwinIOSPlatform* platform, uint32_t slot, bool accept)

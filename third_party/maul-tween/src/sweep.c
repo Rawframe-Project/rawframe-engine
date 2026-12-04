@@ -98,6 +98,50 @@ static double IterationOf(const mtwnLevel* levels, uint32_t count, double known,
     return isnan(known) ? mtwnIterationAt(levels, count, t) : known;
 }
 
+// The time an iteration record's iteration is looked up at. A first
+// crossing's time is the double past it toward the sweep's end, where the
+// timing reports the iteration entered; a last crossing's the double
+// before it, toward the sweep's start, where it reports the one before.
+// Forwards a record names the iteration entered, backwards the one left:
+// where the crossing falls between two doubles, a forward record's last
+// and a backward record's first are looked up a double on, past the
+// crossing. Where the crossing is that double itself (a boundary that is
+// a double, or one a parent turns back at), the timing reports there what
+// either names.
+MTWN_NOINLINE static double IterationTimeOf(const Sweep* sweep, const mtwnLevel* levels,
+                                            uint32_t count, const mtwnLeaf* leaf, Kinds kinds,
+                                            int way, double t, bool last)
+{
+    if (kinds.forwards != mtwn_eventIteration || (way == 0) != last)
+    {
+        return t;
+    }
+    mtwnCrossings at = mtwnCountCrossings(levels, count, leaf, t, t, true);
+    if (at.same + at.opposite >= 1.0)
+    {
+        return t;
+    }
+    return nextafter(t, way == 0 ? sweep->to : sweep->from);
+}
+
+// A record's iterations at its first and last crossing: one crossing's
+// is looked up once, its last being its first, found from the first's
+// side.
+static void NameIterations(const Sweep* sweep, const mtwnLevel* counted, uint32_t below,
+                           const mtwnLeaf* leaf, Kinds kinds, int way, double first, double last,
+                           uint32_t iterationLevels, double iteration, mtwnEvent* event)
+{
+    const mtwnLevel* levels = sweep->work->levels;
+    double firstAt = IterationTimeOf(sweep, counted, below, leaf, kinds, way, first, false);
+    double lastAt = last == first
+                        ? firstAt
+                        : IterationTimeOf(sweep, counted, below, leaf, kinds, way, last, true);
+    event->firstIteration = IterationOf(levels, iterationLevels, iteration, firstAt);
+    event->lastIteration = lastAt == firstAt
+                               ? event->firstIteration
+                               : IterationOf(levels, iterationLevels, iteration, lastAt);
+}
+
 // A record's crossings one way, which are never NaN: what a later time
 // reaches includes what an earlier one does (src/crossing.c). Were they
 // NaN, they would make no record, as converting them to the record's
@@ -111,7 +155,7 @@ static double Crossed(double n)
 // Whether the records kept for a track have room for one more: a track
 // makes at most six, its start, iterations and end, each either way.
 // Only an assertion calls it.
-[[maybe_unused]] static inline bool RoomToReplay(const Sweep* sweep, mtwnNode node)
+MTWN_NODISCARD [[maybe_unused]] static inline bool RoomToReplay(const Sweep* sweep, mtwnNode node)
 {
     return sweep->replayNode != node || sweep->replayCount < 6;
 }
@@ -158,10 +202,8 @@ static void Record(Sweep* sweep, uint32_t count, uint32_t iterationLevels, const
         mtwnEvent event = {0};
         event.hostTime = HostAt(sweep, first);
         event.clipTime = first;
-        // One crossing's iteration is looked up once.
-        event.firstIteration = IterationOf(levels, iterationLevels, iteration, first);
-        event.lastIteration = last == first ? event.firstIteration
-                                            : IterationOf(levels, iterationLevels, iteration, last);
+        NameIterations(sweep, counted, below, leaf, kinds, way, first, last, iterationLevels,
+                       iteration, &event);
         // Exact below 2^64, where a count converts; past it the most there is.
         event.count = n >= 0x1p64 ? UINT64_MAX : (uint64_t)n;
         event.player = mtwnPlayerIdAt(sweep->context, sweep->player);
@@ -222,13 +264,12 @@ static mtwnLeaf InstantAt(double at)
     return leaf;
 }
 
-// The margin Missed leaves. The child times it compares are worked out by
-// the operations the exact count uses on the same operands (the parent's
-// time less the node's start, scaled / d + s and its integer part, the
-// easing times the duration), so they are its values bit for bit, and the
-// rounding of large operands is common to both (the
-// differential agrees at times to 10^15 s). The margin, relative, keeps
-// Missed off the exact count's special cases at an iteration's ends.
+// The margin Missed leaves. The child times it compares are the exact
+// count's own in an active interval (mtwnCountPosition, from the parent's
+// time less the node's start), so they are its values bit for bit, and
+// the rounding of large operands is common to both (the differential
+// agrees at times to 10^15 s). The margin, relative, keeps Missed off the
+// exact count's special cases at an iteration's ends.
 static const double s_missedMargin = 1e-6;
 
 // Whether the sweep certainly left the parent's child time short of the
@@ -239,7 +280,7 @@ static const double s_missedMargin = 1e-6;
 // And a point the parent's time stood on at an open start of
 // the sweep, moving from there: the sweep before crossed it. False when
 // unsure, NaN included.
-static bool Missed(const mtwnNodeTime* parent, double from, double to)
+MTWN_NODISCARD static bool Missed(const mtwnNodeTime* parent, double from, double to)
 {
     if (!parent->sure)
     {
@@ -256,17 +297,10 @@ static bool Missed(const mtwnNodeTime* parent, double from, double to)
     return to < below || from > above;
 }
 
-// Whether a timing has iteration starts after its first: an integer
-// strictly inside (iterationStart, iterationStart + iterations).
-static bool Iterates(const mtwnTiming* timing)
-{
-    return floor(timing->iterationStart) + 1.0 < timing->iterationStart + timing->iterations;
-}
-
 // Whether a child time lies clearly inside an iteration of a duration:
 // off 0 and the duration by more than the margin Missed leaves. False for
 // NaN.
-static bool Inside(double child, double duration)
+MTWN_NODISCARD static bool Inside(double child, double duration)
 {
     double margin = s_missedMargin * (1.0 + fabs(child));
     bool offStart = fabs(child) > margin;
@@ -275,47 +309,124 @@ static bool Inside(double child, double duration)
 }
 
 // Whether a lies within the margin Missed leaves of b.
-static bool Near(double a, double b)
+MTWN_NODISCARD static bool Near(double a, double b)
 {
     return fabs(a - b) <= s_missedMargin * (1.0 + fabs(b));
 }
 
-// A timeline's child times at the sweep's ends, whether it stayed in one
-// iteration, and whether it moved at the sweep's start.
-static void Times(const mtwnClipNode* n, const mtwnNodeTime* parent, mtwnNodeTime* out)
+// Whether the count's own position at a local time is an iteration and a
+// child time, bit for bit. Only an assertion calls it.
+MTWN_NODISCARD [[maybe_unused]] static bool CountAgrees(const mtwnClipNode* n,
+                                                        const mtwnTiming* timing, double local,
+                                                        double iteration, double child)
 {
-    bool movingAtStart = false;
-    bool atEdge = parent->atEdge;
+    double offset = 0.0;
+    double exact = 0.0;
+    return mtwnCountPosition(timing, n->activeDuration, local, &offset, &exact) &&
+           mtwnSameBits(offset, iteration) && mtwnSameBits(exact, child);
+}
+
+// In its active interval, the count's own iteration (an offset from the
+// first) and child time at a local time, which round at the time's
+// magnitude, not the iteration start's as the timing model's do: the
+// model's where they are the same (mtwnModelPositions). The offset is kept
+// below 0, so it never matches an end outside, where the model's iteration
+// (0 or more) stays, as it does where the count has none: such a node is
+// not taken as steady.
+static void CountTimes(const mtwnClipNode* n, const mtwnTiming* timing, double local,
+                       const mtwnTimingResult* result, double* iteration, double* child)
+{
+    if (result->phase != mtwn_phaseActive)
+    {
+        return;
+    }
+    double offset = 0.0;
+    double exact = 0.0;
+    if (n->modelPositions && result->activeTime < n->activeDuration)
+    {
+        MTWN_ASSERT(CountAgrees(n, timing, local, result->iteration, *child));
+        *iteration = -1.0 - result->iteration;
+    }
+    else if (!n->hasPositions)
+    {
+        MTWN_ASSERT(!mtwnCountPosition(timing, n->activeDuration, local, &offset, &exact));
+    }
+    else if (mtwnCountPosition(timing, n->activeDuration, local, &offset, &exact))
+    {
+        *iteration = -1.0 - offset;
+        *child = exact;
+    }
+}
+
+// A timeline's times at one end of a sweep, its parent's time there,
+// from its timing filled both ways; model, for the sweep's end, keeps the
+// timing model's child time for the sample after the sweep, before the
+// count's own replaces it. Only the timing and the end decide them.
+static void EndTimes(const mtwnClipNode* n, const mtwnTiming* timing, double end,
+                     mtwnNodeTime* model, mtwnEndTimes* out)
+{
+    double local = end - n->start;
+    mtwnTimingResult result;
+    mtwnComputeTimelineTimingWork(timing, local, false, &result);
+    out->iteration = result.iteration;
+    out->child = isinf(timing->duration)
+                     ? (result.forwards ? result.activeTime * timing->playbackRate : HUGE_VAL)
+                     : result.transformedProgress * timing->duration;
+    if (model != NULL)
+    {
+        model->modelKnown = result.phase == mtwn_phaseActive && !isnan(result.transformedProgress);
+        model->modelLocal = local;
+        model->modelChild = out->child;
+        model->modelForwards = result.forwards;
+    }
+    CountTimes(n, timing, local, &result, &out->iteration, &out->child);
+    // Near where a hold meets its time's motion: its active start or end,
+    // an iteration's start (also the end of the one before, and of a
+    // repeat delay), within the margin Missed leaves, as the count's own
+    // times may fall a double either side.
+    double activeStart = n->start + n->timing.delay;
+    out->edge = Near(end, activeStart) || Near(end, activeStart + n->activeDuration) ||
+                (result.phase == mtwn_phaseActive && !Inside(out->child, timing->duration));
+    // Inside its active interval, off its ends and a repeat delay: not
+    // held. At the active start itself the count may reach the start a
+    // double later (rounding through the levels above).
+    out->moving = result.phase == mtwn_phaseActive && result.activeTime > 0.0 &&
+                  result.activeTime < result.activeDuration && !result.inRepeatDelay;
+}
+
+// A timeline's child times at the sweep's ends, whether it stayed in one
+// iteration, and whether it moved at the sweep's start. kept, when not
+// null, holds node's times at the player's last sweep's end, taken for
+// this one's start where its parent's time there is the same double, and
+// takes this one's end.
+static void Times(const mtwnClipNode* n, uint32_t node, const mtwnNodeTime* parent,
+                  mtwnSweptEnd* kept, mtwnNodeTime* out)
+{
+    MTWN_ASSERT(n->modelPositions == mtwnModelPositions(&n->timing) &&
+                n->hasPositions == mtwnHasPositions(&n->timing));
     mtwnTiming timing = n->timing;
     timing.fill = mtwn_fillBoth;
     double activeStart = n->start + n->timing.delay;
     double ends[2] = {parent->now, parent->before};
-    double iterations[2] = {0.0, 0.0};
-    double children[2] = {0.0, 0.0};
-    for (int k = 0; k < 2; ++k)
+    mtwnEndTimes at[2];
+    EndTimes(n, &timing, ends[0], out, &at[0]);
+    if (kept != NULL && kept->node == node && mtwnSameBits(kept->end, ends[1]))
     {
-        mtwnTimingResult result;
-        mtwnComputeTimelineTimingWork(&timing, ends[k] - n->start, false, &result);
-        iterations[k] = result.iteration;
-        children[k] = isinf(timing.duration)
-                          ? (result.forwards ? result.activeTime * timing.playbackRate : HUGE_VAL)
-                          : result.transformedProgress * timing.duration;
-        // Near where a hold meets its time's motion: its active start or
-        // end, an iteration's start (also the end of the one before, and
-        // of a repeat delay), within the margin Missed leaves, as the
-        // count's own times may fall a double either side.
-        atEdge = atEdge || Near(ends[k], activeStart) ||
-                 Near(ends[k], activeStart + n->activeDuration) ||
-                 (result.phase == mtwn_phaseActive && !Inside(children[k], timing.duration));
-        if (k == 1)
-        {
-            // Inside its active interval, off its ends and a repeat delay:
-            // not held. At the active start itself the count may reach the
-            // start a double later (rounding through the levels above).
-            movingAtStart = result.phase == mtwn_phaseActive && result.activeTime > 0.0 &&
-                            result.activeTime < result.activeDuration && !result.inRepeatDelay;
-        }
+        at[1] = (mtwnEndTimes){kept->child, kept->iteration, kept->edge, kept->moving};
     }
+    else
+    {
+        EndTimes(n, &timing, ends[1], NULL, &at[1]);
+    }
+    if (kept != NULL)
+    {
+        *kept =
+            (mtwnSweptEnd){ends[0], at[0].child, at[0].iteration, node, at[0].edge, at[0].moving};
+    }
+    double iterations[2] = {at[0].iteration, at[1].iteration};
+    double children[2] = {at[0].child, at[1].child};
+    bool atEdge = parent->atEdge || at[0].edge || at[1].edge;
+    bool movingAtStart = at[1].moving;
     // A point interval passed within the sweep holds its time either side
     // but is crossed: its boundary lies between the ends, not near them.
     double low = ends[0] < ends[1] ? ends[0] : ends[1];
@@ -342,8 +453,8 @@ static void Times(const mtwnClipNode* n, const mtwnNodeTime* parent, mtwnNodeTim
 // one way between two points of that iteration (the shortcut's own
 // argument, one level down). A timeline's times are worked out already; a
 // track's are worked out here.
-static bool Settled(const mtwnClipSlot* clip, const mtwnNodeTime* times, uint32_t node,
-                    const mtwnNodeTime* parent)
+MTWN_NODISCARD static bool Settled(const mtwnClipSlot* clip, const mtwnNodeTime* times,
+                                   uint32_t node, const mtwnNodeTime* parent)
 {
     if (!parent->sure)
     {
@@ -355,7 +466,7 @@ static bool Settled(const mtwnClipSlot* clip, const mtwnNodeTime* times, uint32_
         return times[node - 1].sure;
     }
     mtwnNodeTime own;
-    Times(n, parent, &own);
+    Times(n, node, parent, NULL, &own);
     return own.sure;
 }
 
@@ -449,7 +560,8 @@ static void NodeEvents(Sweep* sweep, const mtwnClipSlot* clip, uint32_t node,
         Record(sweep, count, count + 1, &start, (Kinds){mtwn_eventStart, mtwn_eventEnd}, node, 0,
                n->startIteration);
     }
-    if (Iterates(&n->timing) && !Missed(parent, activeStart, activeEnd) &&
+    MTWN_ASSERT(n->startsAfterFirst == mtwnStartsAfterFirst(&n->timing));
+    if (n->startsAfterFirst && !Missed(parent, activeStart, activeEnd) &&
         !Settled(clip, sweep->times, node, parent))
     {
         mtwnLeaf iterations = {0};
@@ -479,7 +591,8 @@ static void NodeEvents(Sweep* sweep, const mtwnClipSlot* clip, uint32_t node,
 // its parent, a timeline, so the sweep has its parent's times when it
 // comes to it. A player's clip is sealed before it plays and kept while
 // it does: destroying it is refused as busy. Only an assertion calls it.
-[[maybe_unused]] static inline bool Playable(const mtwnClipSlot* clip, const mtwnClipPlay* play)
+MTWN_NODISCARD [[maybe_unused]] static inline bool Playable(const mtwnClipSlot* clip,
+                                                            const mtwnClipPlay* play)
 {
     if (clip->header.generation != play->clip.generation || !clip->sealed ||
         clip->nodes[0].parent != 0)
@@ -511,7 +624,7 @@ typedef struct SweepKey
     bool negative;
 } SweepKey;
 
-static bool SameSweep(const mtwnSharing* sharing, const SweepKey* key)
+MTWN_NODISCARD static bool SameSweep(const mtwnSharing* sharing, const SweepKey* key)
 {
     return sharing->sweepValid && sharing->sweepClip.index1 == key->clip.index1 &&
            sharing->sweepClip.generation == key->clip.generation &&
@@ -539,7 +652,15 @@ static void KeepSweep(mtwnSharing* sharing, const SweepKey* key)
     sharing->sweepKept = false;
 }
 
-void mtwnSweepEvents(mtwnContext* context, mtwnWork* work, uint32_t player, double to, double rate,
+// Where a player keeps the times of the timeline that is the kept-th met
+// in its sweep: null past the first, or when a test has every time worked
+// out again.
+static mtwnSweptEnd* KeptEnd(const mtwnContext* context, mtwnClipPlay* play, uint32_t kept)
+{
+    return kept < MTWN_SWEPT_ENDS && !context->countEvery ? &play->sweptEnds[kept] : NULL;
+}
+
+bool mtwnSweepEvents(mtwnContext* context, mtwnWork* work, uint32_t player, double to, double rate,
                      double hostFrom, double hostTo)
 {
     mtwnClipPlay* play = &mtwnPlayerAt(context, player)->play;
@@ -551,11 +672,11 @@ void mtwnSweepEvents(mtwnContext* context, mtwnWork* work, uint32_t player, doub
         // No records to make: nothing to sweep, the time kept so that a
         // context grown to hold records sweeps on from here.
         play->sweptWay = 0;
-        return;
+        return false;
     }
     if (!fromNone && from == to)
     {
-        return;
+        return false;
     }
     int8_t way = fromNone ? (int8_t)(play->rate < 0.0 ? -1 : 1) : (int8_t)(to > from ? 1 : -1);
     bool turning = !fromNone && play->sweptWay != 0 && play->sweptWay != way;
@@ -582,8 +703,13 @@ void mtwnSweepEvents(mtwnContext* context, mtwnWork* work, uint32_t player, doub
     sweep.replayCount = 0;
     // The player's time is the root's parent's, and moves one way; unsure
     // when a test asks every record counted, so nothing is left out.
-    mtwnNodeTime top = {to,   sweep.from, false, true, !context->countEvery, !sweep.fromClosed,
-                        false};
+    mtwnNodeTime top = {.now = to,
+                        .before = sweep.from,
+                        .steady = true,
+                        .sure = !context->countEvery,
+                        .openStart = !sweep.fromClosed};
+    // The timelines met so far, whose first the player keeps the ends of.
+    uint32_t kept = 0;
     for (uint32_t i = 0; i < clip->nodeCount; ++i)
     {
         const mtwnClipNode* n = &clip->nodes[i];
@@ -596,24 +722,26 @@ void mtwnSweepEvents(mtwnContext* context, mtwnWork* work, uint32_t player, doub
         {
             if (still)
             {
-                times[i] = (mtwnNodeTime){0.0, 0.0, false, true, true, false, false};
+                times[i] = (mtwnNodeTime){.steady = true, .sure = true};
             }
             else
             {
-                Times(n, parent, &times[i]);
+                Times(n, i + 1, parent, KeptEnd(context, play, kept), &times[i]);
             }
+            ++kept;
         }
         if (!still)
         {
             NodeEvents(&sweep, clip, i + 1, parent);
         }
     }
+    return true;
 }
 
 // A sweep's key, the player's swept time and way left as they are: false
 // when its time did not move.
-static bool KeyOf(const mtwnClipPlay* play, double to, double rate, double hostFrom, double hostTo,
-                  SweepKey* key, int8_t* way)
+MTWN_NODISCARD static bool KeyOf(const mtwnClipPlay* play, double to, double rate, double hostFrom,
+                                 double hostTo, SweepKey* key, int8_t* way)
 {
     double from = play->swept;
     bool fromNone = isnan(from);
@@ -633,7 +761,7 @@ void mtwnSweepEventsNear(mtwnContext* context, mtwnWork* work, uint32_t player, 
 {
     if (context->def.eventCapacity == 0)
     {
-        mtwnSweepEvents(context, work, player, to, rate, hostFrom, hostTo);
+        (void)mtwnSweepEvents(context, work, player, to, rate, hostFrom, hostTo);
         return;
     }
     mtwnClipPlay* play = &mtwnPlayerAt(context, player)->play;
@@ -658,13 +786,13 @@ void mtwnSweepEventsNear(mtwnContext* context, mtwnWork* work, uint32_t player, 
     }
     if (!moves)
     {
-        mtwnSweepEvents(context, work, player, to, rate, hostFrom, hostTo);
+        (void)mtwnSweepEvents(context, work, player, to, rate, hostFrom, hostTo);
         return;
     }
     KeepSweep(sharing, &key);
     // The second in step keeps its records for the rest.
     sharing->capture = same && sharing->recordCapacity > 0;
-    mtwnSweepEvents(context, work, player, to, rate, hostFrom, hostTo);
+    (void)mtwnSweepEvents(context, work, player, to, rate, hostFrom, hostTo);
     sharing->sweepKept = sharing->capture;
     sharing->capture = false;
 }

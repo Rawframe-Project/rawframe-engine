@@ -77,7 +77,8 @@ static int8_t IndexOf(const mwinAndroidPadLayout* layout, int32_t axis)
 }
 
 // Two axes as a pair when the layout has both.
-static bool Pair(const mwinAndroidPadLayout* layout, int32_t first, int32_t second, int8_t* out)
+MWIN_NODISCARD static bool Pair(const mwinAndroidPadLayout* layout, int32_t first, int32_t second,
+                                int8_t* out)
 {
     int8_t a = IndexOf(layout, first);
     int8_t b = IndexOf(layout, second);
@@ -126,11 +127,8 @@ void mwinAndroidPadLayoutOf(mwinAndroidPadLayout* layout, mwinGamepadInfo* info)
                           !(rightOnR && Pair(layout, AXIS_Z, AXIS_RZ, triggers));
     (void)Pair(layout, AXIS_HAT_X, AXIS_HAT_Y, layout->hat);
     info->mapped = layout->mapped;
-    uint8_t buttons = CountBits(layout->keys);
-    info->rawButtonCount = buttons < MWIN_GAMEPAD_RAW_BUTTONS ? buttons : MWIN_GAMEPAD_RAW_BUTTONS;
-    info->rawAxisCount =
-        (uint8_t)(layout->axisCount < MWIN_GAMEPAD_RAW_AXES ? layout->axisCount
-                                                            : MWIN_GAMEPAD_RAW_AXES);
+    info->rawButtonCount = CountBits(layout->keys);
+    info->rawAxisCount = layout->axisCount;
 }
 
 // The mapped button of a key, or -1.
@@ -188,7 +186,7 @@ static int32_t RawButtonOf(const mwinAndroidPadLayout* layout, int32_t keyCode)
         }
         if (mwinAndroidPadKeys[i] == keyCode)
         {
-            return button < MWIN_GAMEPAD_RAW_BUTTONS ? button : -1;
+            return button;
         }
         button += 1;
     }
@@ -203,7 +201,7 @@ void mwinAndroidPadKey(mwinContext* context, uint32_t slot, const mwinAndroidPad
         int32_t button = RawButtonOf(layout, keyCode);
         if (button >= 0)
         {
-            mwinPostGamepadButton(context, slot, (uint8_t)button, down, timeNs);
+            mwinPostGamepadButton(context, slot, (uint32_t)button, down, timeNs);
         }
         return;
     }
@@ -245,9 +243,9 @@ void mwinAndroidPadAxes(mwinContext* context, uint32_t slot, mwinAndroidPadLayou
 {
     if (!layout->mapped)
     {
-        for (uint32_t i = 0; i < layout->axisCount && i < MWIN_GAMEPAD_RAW_AXES; i++)
+        for (uint32_t i = 0; i < layout->axisCount; i++)
         {
-            mwinPostGamepadAxis(context, slot, (uint8_t)i, values[i], timeNs);
+            mwinPostGamepadAxis(context, slot, i, values[i], timeNs);
         }
         return;
     }

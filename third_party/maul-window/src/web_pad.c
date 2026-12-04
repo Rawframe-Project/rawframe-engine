@@ -12,27 +12,22 @@
 #include <string.h>
 
 // A pad as the page read it: its timestamp, the disconnections counted
-// at its index, its buttons held as bits and how many buttons and axes
-// it has (at most 32 and 16), whether its mapping is the standard one,
-// its triggers' values (the standard mapping's buttons 6 and 7) and its
-// axes.
+// at its index, how many of its buttons and axes were read (as many as
+// it has, within the rooms), whether its mapping is the standard one and
+// its triggers' values (the standard mapping's buttons 6 and 7). Its
+// buttons and axes are in the rooms.
 typedef struct PadState
 {
     double timestamp;
     uint32_t losses;
-    uint32_t pressed;
     uint32_t buttons;
     uint32_t axes;
     uint32_t standard;
     float triggers[2];
-    float values[MWIN_GAMEPAD_RAW_AXES];
 } PadState;
 
-static_assert(offsetof(PadState, losses) == 8 && offsetof(PadState, triggers) == 28 &&
-                  offsetof(PadState, values) == 36,
+static_assert(offsetof(PadState, losses) == 8 && offsetof(PadState, triggers) == 24,
               "the page writes these offsets");
-static_assert(MWIN_GAMEPAD_RAW_BUTTONS == 32 && MWIN_GAMEPAD_RAW_AXES == 16,
-              "the page reads as many");
 
 // The standard mapping's button for each mwinGamepadButton.
 static const uint8_t s_standard[MWIN_GAMEPAD_BUTTONS] = {
@@ -53,25 +48,26 @@ EM_JS(void, mwinPageAttachPads, (const mwinContext* context), {
     state.listeners.push(() => window.removeEventListener('gamepaddisconnected', lost));
 });
 
-EM_JS(bool, mwinPageReadPad, (const mwinContext* context, uint32_t index, PadState* out), {
+EM_JS(bool, mwinPageReadPad, (const mwinContext* context, uint32_t index, PadState* out,
+                               bool* pressed, uint32_t buttonRoom, float* values,
+                               uint32_t axisRoom), {
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     const pad = pads[index];
     if (!pad || !pad.connected) {
         return false;
     }
-    const buttons = Math.min(pad.buttons.length, 32);
-    let pressed = 0;
+    const buttons = Math.min(pad.buttons.length, buttonRoom);
     for (let i = 0; i < buttons; i++) {
-        pressed |= pad.buttons[i].pressed ? 1 << i : 0;
+        HEAPU8[pressed + i] = pad.buttons[i].pressed ? 1 : 0;
     }
-    const axes = Math.min(pad.axes.length, 16);
+    const axes = Math.min(pad.axes.length, axisRoom);
+    HEAPF32.set(pad.axes.slice(0, axes), values >> 2);
     const value = i => (pad.buttons[i] ? pad.buttons[i].value : 0);
     const at = out >> 2;
     HEAPF64[out >> 3] = pad.timestamp;
-    HEAPU32.set([Module.mwinWeb.get(context).padLosses[index] || 0, pressed >>> 0, buttons, axes,
+    HEAPU32.set([Module.mwinWeb.get(context).padLosses[index] || 0, buttons, axes,
                  pad.mapping === 'standard' ? 1 : 0], at + 2);
-    HEAPF32.set([value(6), value(7)], at + 7);
-    HEAPF32.set(pad.axes.slice(0, axes), at + 9);
+    HEAPF32.set([value(6), value(7)], at + 6);
     return true;
 });
 
@@ -133,9 +129,12 @@ EM_JS(bool, mwinWebPadRumble, (uint32_t index, const float* motors, bool trigger
 });
 // clang-format on
 
-void mwinWebPadsStart(mwinWebPads* pads, mwinContext* context)
+void mwinWebPadsStart(mwinWebPads* pads, mwinContext* context, bool* buttons, float* axes)
 {
-    *pads = (mwinWebPads){.context = context};
+    *pads = (mwinWebPads){.context = context,
+                          .buttons = buttons,
+                          .axes = axes,
+                          .rooms = mwinWebPadRoomsOf(&context->limits)};
     mwinPageAttachPads(context);
 }
 
@@ -150,25 +149,25 @@ static void Post(mwinWebPads* pads, const mwinWebPad* pad, const PadState* state
     mwinContext* context = pads->context;
     if (state->standard == 0)
     {
-        for (uint8_t i = 0; i < state->buttons; i++)
+        for (uint32_t i = 0; i < state->buttons; i++)
         {
-            mwinPostGamepadButton(context, pad->slot, i, (state->pressed >> i & 1u) != 0, timeNs);
+            mwinPostGamepadButton(context, pad->slot, i, pads->buttons[i], timeNs);
         }
-        for (uint8_t i = 0; i < state->axes; i++)
+        for (uint32_t i = 0; i < state->axes; i++)
         {
-            mwinPostGamepadAxis(context, pad->slot, i, Clamp(state->values[i], -1.0f), timeNs);
+            mwinPostGamepadAxis(context, pad->slot, i, Clamp(pads->axes[i], -1.0f), timeNs);
         }
         return;
     }
-    for (uint8_t i = 0; i < MWIN_GAMEPAD_BUTTONS; i++)
+    for (uint32_t i = 0; i < MWIN_GAMEPAD_BUTTONS; i++)
     {
-        bool down = s_standard[i] < state->buttons && (state->pressed >> s_standard[i] & 1u) != 0;
+        bool down = s_standard[i] < state->buttons && pads->buttons[s_standard[i]];
         mwinPostGamepadButton(context, pad->slot, i, down, timeNs);
     }
     // The standard mapping's sticks already have y down positive.
-    for (uint8_t i = 0; i < 4; i++)
+    for (uint32_t i = 0; i < MWIN_WEB_STANDARD_AXES; i++)
     {
-        float value = i < state->axes ? state->values[i] : 0.0f;
+        float value = i < state->axes ? pads->axes[i] : 0.0f;
         mwinPostGamepadAxis(context, pad->slot, i, Clamp(value, -1.0f), timeNs);
     }
     mwinPostGamepadAxis(context, pad->slot, mwin_padTriggerLeft, Clamp(state->triggers[0], 0.0f),
@@ -178,7 +177,8 @@ static void Post(mwinWebPads* pads, const mwinWebPad* pad, const PadState* state
 }
 
 // Tells the core of a pad found at an index; false when it has no room.
-static bool Found(mwinWebPads* pads, uint32_t index, const PadState* state, uint64_t nowNs)
+MWIN_NODISCARD static bool Found(mwinWebPads* pads, uint32_t index, const PadState* state,
+                                 uint64_t nowNs)
 {
     char name[MWIN_GAMEPAD_NAME_BYTES + 1];
     uint32_t ids[2] = {0, 0};
@@ -187,8 +187,8 @@ static bool Found(mwinWebPads* pads, uint32_t index, const PadState* state, uint
         .vendor = (uint16_t)(ids[0] >> 16),
         .product = (uint16_t)ids[0],
         .mapped = state->standard != 0,
-        .rawButtonCount = state->standard != 0 ? 0 : (uint8_t)state->buttons,
-        .rawAxisCount = state->standard != 0 ? 0 : (uint8_t)state->axes,
+        .rawButtonCount = state->standard != 0 ? 0 : state->buttons,
+        .rawAxisCount = state->standard != 0 ? 0 : state->axes,
         .capabilities = (mwinGamepadCapabilities)(((ids[1] & 1u) != 0 ? mwin_padRumble : 0) |
                                                   ((ids[1] & 2u) != 0 ? mwin_padTriggerRumble : 0)),
         .battery = -1,
@@ -240,7 +240,8 @@ void mwinWebPadsPump(mwinWebPads* pads, uint64_t nowNs)
     for (uint32_t index = 0; index < MWIN_WEB_PADS; index++)
     {
         PadState state;
-        bool present = mwinPageReadPad(pads->context, index, &state);
+        bool present = mwinPageReadPad(pads->context, index, &state, pads->buttons,
+                                       pads->rooms.buttons, pads->axes, pads->rooms.axes);
         mwinWebPad* pad = &pads->pads[index];
         // Gone, or disconnected since and another there.
         if (pad->connected && (!present || state.losses != pad->losses))

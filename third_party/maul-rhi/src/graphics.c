@@ -240,20 +240,20 @@ static mrhiResult CheckPrimitive(mrhiDevice* device, const mrhiGraphicsPipelineD
 }
 
 // Whether a comparison is a test: never through always.
-static bool IsCompare(mrhiCompareFunction compare)
+MRHI_NODISCARD static bool IsCompare(mrhiCompareFunction compare)
 {
     return compare >= mrhi_compareNever && compare <= mrhi_compareAlways;
 }
 
 // Whether a stencil face holds known values.
-static bool IsStencilValid(const mrhiStencilFace* face)
+MRHI_NODISCARD static bool IsStencilValid(const mrhiStencilFace* face)
 {
     return IsCompare(face->compare) && (uint32_t)face->failOp <= mrhi_stencilDecrementWrap &&
            (uint32_t)face->depthFailOp <= mrhi_stencilDecrementWrap &&
            (uint32_t)face->passOp <= mrhi_stencilDecrementWrap;
 }
 
-static bool IsStencilDefault(const mrhiStencilFace* face)
+MRHI_NODISCARD static bool IsStencilDefault(const mrhiStencilFace* face)
 {
     return face->compare == DEFAULT_STENCIL.compare && face->failOp == DEFAULT_STENCIL.failOp &&
            face->depthFailOp == DEFAULT_STENCIL.depthFailOp &&
@@ -292,7 +292,7 @@ static mrhiResult CheckDepthStencil(const mrhiDevice* device, const mrhiGraphics
 }
 
 // Whether a blend component is known, and min and max weigh by one.
-static bool IsBlendValid(const mrhiBlendComponent* component)
+MRHI_NODISCARD static bool IsBlendValid(const mrhiBlendComponent* component)
 {
     bool ones = component->srcFactor == mrhi_blendOne && component->dstFactor == mrhi_blendOne;
     return (uint32_t)component->srcFactor <= mrhi_blendOneMinusSrc1Alpha &&
@@ -303,7 +303,7 @@ static bool IsBlendValid(const mrhiBlendComponent* component)
 
 // Whether a blend factor reads a source's alpha; the second source has
 // the first's components.
-static bool ReadsSourceAlpha(mrhiBlendFactor factor)
+MRHI_NODISCARD static bool ReadsSourceAlpha(mrhiBlendFactor factor)
 {
     return factor == mrhi_blendSrcAlpha || factor == mrhi_blendOneMinusSrcAlpha ||
            factor == mrhi_blendSrcAlphaSaturated || factor == mrhi_blendSrc1Alpha ||
@@ -311,7 +311,7 @@ static bool ReadsSourceAlpha(mrhiBlendFactor factor)
 }
 
 // Whether a blend component reads the second source.
-static bool ReadsSecondSource(const mrhiBlendComponent* component)
+MRHI_NODISCARD static bool ReadsSecondSource(const mrhiBlendComponent* component)
 {
     return component->srcFactor >= mrhi_blendSrc1 || component->dstFactor >= mrhi_blendSrc1;
 }
@@ -332,7 +332,7 @@ static const mrhiShaderVariable* OutputAt(Stages stages, uint32_t location)
 }
 
 // Whether the fragment entry has a second blend source.
-static bool HasSecondSource(Stages stages)
+MRHI_NODISCARD static bool HasSecondSource(Stages stages)
 {
     for (uint32_t i = 0; stages.fragment != nullptr && i < stages.fragment->outputCount; ++i)
     {
@@ -345,7 +345,7 @@ static bool HasSecondSource(Stages stages)
 }
 
 // Whether an output's scalar type writes a target's.
-static bool Writes(mrhiScalarType output, mrhiScalarType target)
+MRHI_NODISCARD static bool Writes(mrhiScalarType output, mrhiScalarType target)
 {
     return output == target || (output == mrhi_scalarFloat16 && target == mrhi_scalarFloat32);
 }
@@ -404,8 +404,8 @@ static mrhiResult CheckTargets(mrhiDevice* device, const mrhiGraphicsPipelineDef
         }
     }
     status = Worse(status, Need(attached));
-    // Dual-source blending: the feature, one color target, and a second
-    // source at location 0.
+    // Dual-source blending: the feature, a capability; one color target,
+    // WebGPU's rule on every device; and a second source at location 0.
     bool second = false;
     for (uint32_t i = 0; i < def->colorTargetCount; ++i)
     {
@@ -413,8 +413,8 @@ static mrhiResult CheckTargets(mrhiDevice* device, const mrhiGraphicsPipelineDef
         second = second || (target->blend && (ReadsSecondSource(&target->color) ||
                                               ReadsSecondSource(&target->alpha)));
     }
-    status = Worse(status, Within(!second || (device->features.dualSourceBlending &&
-                                              def->colorTargetCount == 1)));
+    status = Worse(status, Need(!second || def->colorTargetCount == 1));
+    status = Worse(status, Within(!second || device->features.dualSourceBlending));
     status = Worse(status, Match(!second || HasSecondSource(stages)));
     return Worse(status, MRHI_DEVICE_LIMIT(device, colorBytesPerSample, bytes));
 }
@@ -477,7 +477,7 @@ static mrhiResult CheckInterface(mrhiDevice* device, const mrhiGraphicsPipelineD
 }
 
 // Whether a stencil face changes the stencil.
-static bool ChangesStencil(const mrhiStencilFace* face)
+MRHI_NODISCARD static bool ChangesStencil(const mrhiStencilFace* face)
 {
     return face->failOp != mrhi_stencilKeep || face->depthFailOp != mrhi_stencilKeep ||
            face->passOp != mrhi_stencilKeep;
@@ -662,6 +662,8 @@ mrhiResult mrhiCreateGraphicsPipeline(mrhiDevice* device, const mrhiGraphicsPipe
     mrhiPipelineSlot* slot = &device->pipelineSlots[index1 - 1];
     slot->layout = LayoutOf(def);
     slot->vertexBufferCount = def->vertexBufferCount;
+    slot->strip =
+        def->topology == mrhi_topologyLineStrip || def->topology == mrhi_topologyTriangleStrip;
     slot->stripIndexFormat = def->stripIndexFormat;
     KeepVertexFacts(device, index1, def);
     slot->entries[0] = (uint32_t)(stages.vertex - reflection->entries);
@@ -672,6 +674,13 @@ mrhiResult mrhiCreateGraphicsPipeline(mrhiDevice* device, const mrhiGraphicsPipe
         stages.vertex->heapUses | (stages.fragment == nullptr ? 0 : stages.fragment->heapUses);
     mrhiGraphicsPipelineDef driverDef = *def;
     mrhiDropLabel(&driverDef.label, &driverDef.labelLength);
+    // Trailing targets without a format count for nothing, as a pass's
+    // trailing null ones, so that the driver's counts agree.
+    while (driverDef.colorTargetCount > 0 &&
+           driverDef.colorTargets[driverDef.colorTargetCount - 1].format == mrhi_formatNone)
+    {
+        --driverDef.colorTargetCount;
+    }
     mrhiDriverGraphicsPipeline pipeline = {
         .shader = shader->handle,
         .reflection = reflection,

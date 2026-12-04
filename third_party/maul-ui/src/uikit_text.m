@@ -14,6 +14,7 @@
 #include "access_text.h"
 #include "fpenv.h"
 #include "host_call.h"
+#include "invariant.h"
 #include "uikit.h"
 
 #include <string.h>
@@ -140,7 +141,8 @@ static uint32_t ByteAt(const muiAccessText* text, NSUInteger units)
 }
 
 // A position's byte; false for one not the adapter's.
-static bool ByteOf(const muiAccessText* text, UITextPosition* position, uint32_t* byteOut)
+MUI_NODISCARD static bool ByteOf(const muiAccessText* text, UITextPosition* position,
+                                 uint32_t* byteOut)
 {
     if (![position isKindOfClass:[MUITextPosition class]])
     {
@@ -150,8 +152,8 @@ static bool ByteOf(const muiAccessText* text, UITextPosition* position, uint32_t
     return true;
 }
 
-static bool BytesOf(const muiAccessText* text, UITextRange* range, uint32_t* startOut,
-                    uint32_t* endOut)
+MUI_NODISCARD static bool BytesOf(const muiAccessText* text, UITextRange* range, uint32_t* startOut,
+                                  uint32_t* endOut)
 {
     if (![range isKindOfClass:[MUITextRange class]])
     {
@@ -159,6 +161,9 @@ static bool BytesOf(const muiAccessText* text, UITextRange* range, uint32_t* sta
     }
     *startOut = ByteAt(text, ((MUITextRange*)range)->from);
     *endOut = ByteAt(text, ((MUITextRange*)range)->to);
+    // RangeFrom orders a range's ends, and ByteAt keeps the order and
+    // clamps to the text.
+    MUI_ASSERT(*startOut <= *endOut && *endOut <= text->length);
     return true;
 }
 
@@ -189,7 +194,7 @@ static muiAccessUnit UnitOf(UITextGranularity granularity)
 
 // Forward, right and down go after a position; backward, left and up
 // before it.
-static bool Onward(UITextDirection direction)
+MUI_NODISCARD static bool Onward(UITextDirection direction)
 {
     return direction == (UITextDirection)UITextStorageDirectionForward ||
            direction == (UITextDirection)UITextLayoutDirectionRight ||
@@ -198,7 +203,7 @@ static bool Onward(UITextDirection direction)
 
 // Whether a byte is a boundary of a unit: a unit runs to the next one's
 // start, so one either way.
-static bool IsBoundary(const muiAccessText* text, muiAccessUnit unit, uint32_t at)
+MUI_NODISCARD static bool IsBoundary(const muiAccessText* text, muiAccessUnit unit, uint32_t at)
 {
     return at == 0 || at == text->length ||
            muiAccessBoundaryAfter(text, unit, muiAccessBoundaryBefore(text, unit, at)) == at;
@@ -206,8 +211,8 @@ static bool IsBoundary(const muiAccessText* text, muiAccessUnit unit, uint32_t a
 
 // The character on a side of a byte, by its start; false for none, or
 // for one in no unit: before the first word, or any word when none are.
-static bool CharacterBeside(const muiAccessText* text, muiAccessUnit unit, uint32_t at, bool onward,
-                            uint32_t* startOut)
+MUI_NODISCARD static bool CharacterBeside(const muiAccessText* text, muiAccessUnit unit,
+                                          uint32_t at, bool onward, uint32_t* startOut)
 {
     if (onward ? at >= text->length : at == 0)
     {
@@ -299,14 +304,14 @@ static bool CharacterBeside(const muiAccessText* text, muiAccessUnit unit, uint3
 
 @end
 
-static bool Has(const muiAccessNode* node, muiAccessAction action)
+MUI_NODISCARD static bool Has(const muiAccessNode* node, muiAccessAction action)
 {
     return (node->actions & (1u << action)) != 0;
 }
 
 // Asks the host to put text in place of a byte range; whether it did.
-static bool Replace(const MUIAccessibilityElement* element, const muiAccessNode* node,
-                    uint32_t start, uint32_t end, NSString* value)
+MUI_NODISCARD static bool Replace(const MUIAccessibilityElement* element, const muiAccessNode* node,
+                                  uint32_t start, uint32_t end, NSString* value)
 {
     const char* bytes = [value UTF8String];
     if (bytes == nullptr || !Has(node, mui_actionReplaceText))
@@ -349,6 +354,8 @@ static void LineBytes(const muiAccessText* text, uint32_t line, uint32_t* startO
                       uint32_t* lastOut)
 {
     const muiAccessTextMarks* marks = text->marks;
+    // The caller refused a line past the text's.
+    MUI_ASSERT(line < (marks->lineCount != 0 ? marks->lineCount : 1));
     *startOut = marks->lineCount != 0 ? (uint32_t)marks->lineStarts[line] : 0;
     *lastOut = line + 1 < marks->lineCount
                    ? muiAccessBoundaryBefore(text, mui_unitCharacter,
@@ -534,11 +541,17 @@ static uint32_t ByteAtPoint(const MUIAccessibilityElement* element, CGPoint poin
 }
 
 // Left and right by UTF-16 units; up and down by lines, at the same
-// count of units into the line, or its end.
+// count of units into the line, or its end. An offset past what a text
+// can hold is outside it, as a direction UIKit does not name is.
 - (UITextPosition*)positionFromPosition:(UITextPosition*)position
                             inDirection:(UITextLayoutDirection)direction
                                  offset:(NSInteger)offset
 {
+    if (direction < UITextLayoutDirectionRight || direction > UITextLayoutDirectionDown ||
+        offset < -(NSInteger)UINT32_MAX || offset > (NSInteger)UINT32_MAX)
+    {
+        return nil;
+    }
     bool back = direction == UITextLayoutDirectionLeft || direction == UITextLayoutDirectionUp;
     NSInteger step = back ? -offset : offset;
     if (direction == UITextLayoutDirectionLeft || direction == UITextLayoutDirectionRight)
@@ -566,6 +579,9 @@ static uint32_t ByteAtPoint(const MUIAccessibilityElement* element, CGPoint poin
     uint32_t start = 0;
     uint32_t last = 0;
     LineBytes(&text, line, &start, &last);
+    // LineOf takes the last line starting at or before the byte, and the
+    // first starts at 0.
+    MUI_ASSERT(start <= at);
     NSUInteger column = UnitsBefore(&text, at) - UnitsBefore(&text, start);
     LineBytes(&text, (uint32_t)target, &start, &last);
     NSUInteger first = UnitsBefore(&text, start);

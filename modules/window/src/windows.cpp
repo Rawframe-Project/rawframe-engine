@@ -174,7 +174,7 @@ result::Status showMessage(const Message& message) {
     def.kind = message.kind == Message::Kind::Information ? mwin_messageInfo
                : message.kind == Message::Kind::Warning   ? mwin_messageWarning
                                                           : mwin_messageError;
-    def.buttons = mwin_buttonsOk;
+    def.choice = mwin_choiceOk;
     if (const mwinResult kStatus = mwinShowMessageBox(&def, nullptr); kStatus != mwin_success) {
         return failure(kStatus, "a message box");
     }

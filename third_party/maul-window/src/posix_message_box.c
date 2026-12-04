@@ -4,8 +4,9 @@
 // The message box on Linux, where no library of the desktop's is
 // assumed: zenity (GNOME and most others), else kdialog (KDE), run with
 // the text as arguments, never through a shell. Exit status 0 is OK or
-// Yes; closing the box counts as Cancel or No. Where neither is there,
-// the library draws one itself on an X server (x11_message_box.c).
+// Yes, and 1 Cancel or No, which closing a question also gives; 1 for OK
+// alone, and kdialog's 2, is the box closed. Where neither is there, the
+// library draws one itself on an X server (x11_message_box.c).
 
 #include "message_box.h"
 
@@ -58,15 +59,15 @@ static int Zenity(const mwinMessageBoxDef* def)
                                     "--cancel-label=No"};
     char title[MWIN_MAX_MESSAGE_TITLE_BYTES + 16];
     char text[MWIN_MAX_MESSAGE_BYTES + 16];
-    bool question = def->buttons != mwin_buttonsOk;
+    bool question = def->choice != mwin_choiceOk;
     char* arguments[] = {
         "zenity",
         question ? "--question" : kinds[def->kind],
         Argument(title, sizeof(title), "--title=", def->title, def->titleLength),
         Argument(text, sizeof(text), "--text=", def->message, def->messageLength),
         "--no-markup",
-        question ? accepts[def->buttons] : nullptr,
-        question ? refuses[def->buttons] : nullptr,
+        question ? accepts[def->choice] : nullptr,
+        question ? refuses[def->choice] : nullptr,
         nullptr,
     };
     return Run(arguments);
@@ -79,7 +80,7 @@ static int Kdialog(const mwinMessageBoxDef* def)
     static char* const refuses[] = {"Cancel", "Cancel", "No"};
     char title[MWIN_MAX_MESSAGE_TITLE_BYTES + 1];
     char text[MWIN_MAX_MESSAGE_BYTES + 1];
-    bool question = def->buttons != mwin_buttonsOk;
+    bool question = def->choice != mwin_choiceOk;
     char* arguments[] = {
         "kdialog",
         "--title",
@@ -87,21 +88,28 @@ static int Kdialog(const mwinMessageBoxDef* def)
         question ? "--yesno" : kinds[def->kind],
         Argument(text, sizeof(text), "", def->message, def->messageLength),
         question ? "--yes-label" : nullptr,
-        accepts[def->buttons],
+        accepts[def->choice],
         "--no-label",
-        refuses[def->buttons],
+        refuses[def->choice],
         nullptr,
     };
     return Run(arguments);
 }
 
-mwinResult mwinPlatformMessageBox(const mwinMessageBoxDef* def, bool* acceptedOut)
+// The button an exit status of zenity or kdialog answers.
+static mwinBoxButton ButtonOf(const mwinMessageBoxDef* def, int status)
+{
+    bool question = def->choice != mwin_choiceOk;
+    return status == 0 ? mwin_boxFirst : status == 1 && question ? mwin_boxSecond : mwin_boxClosed;
+}
+
+mwinResult mwinPlatformMessageBox(const mwinMessageBoxDef* def, mwinBoxButton* buttonOut)
 {
     int status = Zenity(def);
     // zenity answers 0 or 1; anything else was an error of its own.
     if (status == 0 || status == 1)
     {
-        *acceptedOut = status == 0;
+        *buttonOut = ButtonOf(def, status);
         return mwin_success;
     }
     if (status == -1)
@@ -109,14 +117,14 @@ mwinResult mwinPlatformMessageBox(const mwinMessageBoxDef* def, bool* acceptedOu
         status = Kdialog(def);
         if (status >= 0 && status <= 2)
         {
-            *acceptedOut = status == 0;
+            *buttonOut = ButtonOf(def, status);
             return mwin_success;
         }
     }
 #ifdef MAUL_WINDOW_X11
     if (status == -1)
     {
-        return mwinX11MessageBox(def, acceptedOut);
+        return mwinX11MessageBox(def, buttonOut);
     }
 #endif
     return status == -1 ? mwin_errorUnsupported : mwin_errorPlatform;

@@ -58,7 +58,7 @@ mrhiResult mrhiVulkanCreateBuffer(mrhiVulkanObjects* objects, const mrhiBufferDe
         return mrhi_errorCapacity;
     }
     mrhiVulkanBuffer* made = &objects->buffers[handle - 1];
-    const VkBufferCreateInfo info = mrhiVulkanBufferOf(def);
+    const VkBufferCreateInfo info = mrhiVulkanBufferOf(def, objects->sharing);
     VkResult result = objects->api->vkCreateBuffer(objects->device, &info, nullptr, &made->buffer);
     mrhiResult status = result == VK_SUCCESS ? mrhiVulkanPlace(objects->memory, made->buffer,
                                                                VK_NULL_HANDLE, &made->allocation)
@@ -107,7 +107,7 @@ mrhiResult mrhiVulkanCreateTexture(mrhiVulkanObjects* objects, const mrhiTexture
         return mrhi_success;
     }
     mrhiVulkanImage image;
-    mrhiVulkanImageOf(def, objects->depthStencil, &image);
+    mrhiVulkanImageOf(def, objects->depthStencil, objects->sharing, &image);
     // Every texture but a transient one, whose contents live only inside
     // a render pass, so that the first frame that imports it can clear
     // it.
@@ -141,6 +141,7 @@ void mrhiVulkanDestroyTexture(mrhiVulkanObjects* objects, uint64_t handle)
         objects->api->vkDestroyImage(objects->device, texture->image, nullptr);
         mrhiVulkanRelease(objects->memory, &texture->allocation);
     }
+    objects->api->vkDestroySemaphore(objects->device, texture->timeline, nullptr);
     *texture = (mrhiVulkanTexture){0};
     mrhiVulkanGiveSlot(&objects->textureSlots, handle);
 }

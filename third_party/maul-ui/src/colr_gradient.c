@@ -16,6 +16,7 @@
 
 #include "colr_gradient.h"
 
+#include "invariant.h"
 #include "motion_math.h"
 #include "text_block.h"
 #include "text_service.h"
@@ -62,7 +63,7 @@ static muiResult ReadLine(const muiPaintSource* source, FT_ColorLine colorline, 
     muiTextService* service = source->service;
     FT_ColorStopIterator iterator = colorline.color_stop_iterator;
     uint32_t count = iterator.num_color_stops;
-    if (!muiReserve(&service->allocator, &service->paintStops, (size_t)count * sizeof(Stop)))
+    if (!muiReserveItems(&service->allocator, &service->paintStops, count, 0, sizeof(Stop)))
     {
         return mui_errorCapacity;
     }
@@ -85,6 +86,8 @@ static muiResult ReadLine(const muiPaintSource* source, FT_ColorLine colorline, 
 // Where t falls on the line's interval once extended past its ends.
 static double Extend(const Line* line, double t)
 {
+    // muiPaintGradient paints nothing from a line without stops.
+    MUI_ASSERT(line->count > 0);
     double low = line->stops[0].offset;
     double span = line->stops[line->count - 1].offset - low;
     if (!(span > 0.0) || line->extend == FT_COLR_PAINT_EXTEND_PAD)
@@ -136,6 +139,9 @@ static muiLinearColor ColorAt(const Line* line, double t)
     }
     const Stop* before = &line->stops[low - 1];
     const Stop* after = &line->stops[low];
+    // The search over stops sorted by offset brackets t, so the stops'
+    // offsets differ.
+    MUI_ASSERT(before->offset <= t && t < after->offset);
     float k = (float)((t - before->offset) / (after->offset - before->offset));
     return Mix(before->color, after->color, k);
 }
@@ -157,7 +163,7 @@ typedef struct Geometry
     double a;
 } Geometry;
 
-static bool LinearOf(const FT_PaintLinearGradient* g, Geometry* out)
+MUI_NODISCARD static bool LinearOf(const FT_PaintLinearGradient* g, Geometry* out)
 {
     double x0 = Fixed(g->p0.x);
     double y0 = Fixed(g->p0.y);
@@ -177,7 +183,7 @@ static bool LinearOf(const FT_PaintLinearGradient* g, Geometry* out)
     return out->a > 0.0;
 }
 
-static bool RadialOf(const FT_PaintRadialGradient* g, Geometry* out)
+MUI_NODISCARD static bool RadialOf(const FT_PaintRadialGradient* g, Geometry* out)
 {
     double x0 = Fixed(g->c0.x);
     double y0 = Fixed(g->c0.y);
@@ -191,7 +197,7 @@ static bool RadialOf(const FT_PaintRadialGradient* g, Geometry* out)
     return dx != 0.0 || dy != 0.0 || dr != 0.0;
 }
 
-static bool SweepOf(const FT_PaintSweepGradient* g, Geometry* out)
+MUI_NODISCARD static bool SweepOf(const FT_PaintSweepGradient* g, Geometry* out)
 {
     double start = (Fixed(g->start_angle) + 1.0) * 180.0;
     double span = (Fixed(g->end_angle) + 1.0) * 180.0 - start;
@@ -208,7 +214,7 @@ static bool SweepOf(const FT_PaintSweepGradient* g, Geometry* out)
 
 // The largest t whose circle, its radius not below 0, passes through a
 // point.
-static bool RadialAt(const Geometry* g, double x, double y, double* tOut)
+MUI_NODISCARD static bool RadialAt(const Geometry* g, double x, double y, double* tOut)
 {
     double px = x - g->x;
     double py = y - g->y;
@@ -233,7 +239,7 @@ static bool RadialAt(const Geometry* g, double x, double y, double* tOut)
     return g->r + *tOut * g->dr >= 0.0;
 }
 
-static bool At(const Geometry* g, double x, double y, double* tOut)
+MUI_NODISCARD static bool At(const Geometry* g, double x, double y, double* tOut)
 {
     switch (g->format)
     {
@@ -253,7 +259,7 @@ static bool At(const Geometry* g, double x, double y, double* tOut)
     }
 }
 
-static bool GeometryOf(const FT_COLR_Paint* paint, Geometry* out)
+MUI_NODISCARD static bool GeometryOf(const FT_COLR_Paint* paint, Geometry* out)
 {
     switch (paint->format)
     {
@@ -293,7 +299,7 @@ typedef struct Inverse
     double offset;
 } Inverse;
 
-static bool InverseOf(const muiPaintSource* source, muiPaintMatrix m, Inverse* out)
+MUI_NODISCARD static bool InverseOf(const muiPaintSource* source, muiPaintMatrix m, Inverse* out)
 {
     double det = m.xx * m.yy - m.xy * m.yx;
     if (!(fabs(det) > 0.0) || !isfinite(det))

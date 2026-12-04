@@ -11,6 +11,7 @@
 #include "heap_core.h"
 #include "label.h"
 
+#include <math.h>
 #include <string.h>
 
 #define PASS_DEF_COOKIE 0x6D727061u
@@ -35,7 +36,7 @@ bool mrhiOutlivesFrame(const mrhiFrameResource* resource)
     return mrhiIsImported(resource) || resource->kind == mrhiSurfaceImage;
 }
 
-static bool IsBuffer(const mrhiFrameResource* resource)
+MRHI_NODISCARD static bool IsBuffer(const mrhiFrameResource* resource)
 {
     return resource->kind == mrhiFrameBuffer || resource->kind == mrhiImportedBuffer;
 }
@@ -119,7 +120,8 @@ uint32_t mrhiUsageOf(const mrhiFrameResource* resource, uint8_t use)
 
 // Whether an imported object or a surface's image was made with the
 // usage a use needs; a declared resource takes any.
-static bool IsUsageMade(const mrhiDevice* device, const mrhiFrameResource* resource, uint8_t use)
+MRHI_NODISCARD static bool IsUsageMade(const mrhiDevice* device, const mrhiFrameResource* resource,
+                                       uint8_t use)
 {
     uint32_t usage = UsageOf(use, IsBuffer(resource));
     if (resource->kind == mrhiImportedTexture || resource->kind == mrhiSurfaceImage)
@@ -134,7 +136,7 @@ static bool IsUsageMade(const mrhiDevice* device, const mrhiFrameResource* resou
 }
 
 // Whether an access kind suits the resource type and the pass's class.
-static bool IsKindAllowed(mrhiAccessKind kind, bool buffer, mrhiPassClass passClass)
+MRHI_NODISCARD static bool IsKindAllowed(mrhiAccessKind kind, bool buffer, mrhiPassClass passClass)
 {
     bool textureOnly = kind == mrhi_accessSampled;
     bool bufferOnly = kind == mrhi_accessUniform || kind == mrhi_accessVertex ||
@@ -163,7 +165,7 @@ static uint32_t LayersAt(const mrhiTextureDef* def, uint32_t mip)
 
 // Whether an access kind is a read the sealed state allows: sampling a
 // texture, or a buffer's reads other than copies.
-static bool IsSealedRead(mrhiAccessKind kind, bool buffer)
+MRHI_NODISCARD static bool IsSealedRead(mrhiAccessKind kind, bool buffer)
 {
     if (!buffer)
     {
@@ -245,7 +247,7 @@ typedef struct TargetShape
 
 // Whether a target's size at its mip and samples match the pass's other
 // targets; the first sets them.
-static bool Agrees(TargetShape* shape, const mrhiTextureDef* def, uint32_t mip)
+MRHI_NODISCARD static bool Agrees(TargetShape* shape, const mrhiTextureDef* def, uint32_t mip)
 {
     uint32_t width = def->width >> mip > 0 ? def->width >> mip : 1;
     uint32_t height = def->height >> mip > 0 ? def->height >> mip : 1;
@@ -293,6 +295,26 @@ static uint32_t FindTarget(const mrhiDevice* device, mrhiResourceId id, uint32_t
 
 // Makes the uses of a color target and its resolve: how many, or 0 with
 // the refusal in statusOut.
+// Whether a clear color converts to a format's texels, as WebGPU's
+// clearValue must: finite components, each of whose integer parts an
+// integer format's 32-bit type holds (the driver converts all four).
+MRHI_NODISCARD static bool Converts(const mrhiColor* clear, mrhiFormat format)
+{
+    mrhiScalarType scalar = mrhiGetFormatTarget(format).scalar;
+    bool sint = scalar == mrhi_scalarSint32;
+    bool uint = scalar == mrhi_scalarUint32;
+    double low = sint ? -2147483649.0 : uint ? -1.0 : -(double)INFINITY;
+    double high = sint ? 2147483648.0 : uint ? 4294967296.0 : (double)INFINITY;
+    const double components[4] = {(double)clear->red, (double)clear->green, (double)clear->blue,
+                                  (double)clear->alpha};
+    bool converts = true;
+    for (uint32_t i = 0; i < 4; ++i)
+    {
+        converts = converts && components[i] > low && components[i] < high;
+    }
+    return converts;
+}
+
 static uint32_t UsesOfColor(const mrhiDevice* device, const mrhiColorTarget* target, uint32_t views,
                             TargetShape* shape, mrhiFrameUse* usesOut, mrhiResult* statusOut)
 {
@@ -305,8 +327,12 @@ static uint32_t UsesOfColor(const mrhiDevice* device, const mrhiColorTarget* tar
     const mrhiTextureDef* def = mrhiFrameTextureOf(&device->frameResources[slot - 1]);
     *statusOut = mrhi_errorInvalid;
     mrhiFormat format = mrhiViewFormatOf(def, target->viewFormat);
+    // A transient texture lives only in the pass: cleared, then discarded.
+    bool transient = (def->usage & mrhi_textureTransient) != 0;
     if ((uint32_t)target->load > mrhi_loadDiscard || (uint32_t)target->store > mrhi_storeDiscard ||
         mrhiFormatHasDepth(def->format) || format == mrhi_formatNone ||
+        (transient && (target->load != mrhi_loadClear || target->store != mrhi_storeDiscard)) ||
+        (target->load == mrhi_loadClear && !Converts(&target->clear, format)) ||
         !Agrees(shape, def, target->mip))
     {
         return 0;
@@ -336,10 +362,15 @@ static uint32_t UsesOfColor(const mrhiDevice* device, const mrhiColorTarget* tar
     }
     const mrhiTextureDef* into = mrhiFrameTextureOf(&device->frameResources[resolve - 1]);
     TargetShape resolveShape = {0};
-    Agrees(&resolveShape, into, target->resolveMip);
+    // A fresh shape takes the resolve's size and always agrees.
+    (void)Agrees(&resolveShape, into, target->resolveMip);
     // The resolve takes the target's own format, viewed in its view
     // format too.
+    // As WebGPU's resolveTarget: a format that resolves, into a texture
+    // that is not 3D.
     if (def->sampleCount == 1 || into->sampleCount != 1 || into->format != def->format ||
+        !mrhiGetFormatTarget(format).resolves || into->kind == mrhi_texture3d ||
+        (into->usage & mrhi_textureTransient) != 0 ||
         mrhiViewFormatOf(into, format) == mrhi_formatNone || resolveShape.width != shape->width ||
         resolveShape.height != shape->height)
     {
@@ -380,7 +411,20 @@ static mrhiResult UseOfDepth(const mrhiDevice* device, const mrhiDepthTarget* ta
     bool keeps = target->depthLoad == mrhi_loadKeep && target->depthStore == mrhi_storeKeep &&
                  (!stencil ||
                   (target->stencilLoad == mrhi_loadKeep && target->stencilStore == mrhi_storeKeep));
-    if (!known || !mrhiFormatHasDepth(def->format) || (target->readOnly && !keeps) ||
+    // A transient texture lives only in the pass: cleared, then discarded.
+    bool transient = (def->usage & mrhi_textureTransient) != 0;
+    bool passes = target->depthLoad == mrhi_loadClear && target->depthStore == mrhi_storeDiscard &&
+                  (!stencil || (target->stencilLoad == mrhi_loadClear &&
+                                target->stencilStore == mrhi_storeDiscard));
+    // A format without stencil takes no stencil operations, as WebGPU's:
+    // keep and keep, the defaults, stand for none given.
+    bool stencilFits =
+        stencil || (target->stencilLoad == mrhi_loadKeep && target->stencilStore == mrhi_storeKeep);
+    // A depth cleared takes a value from 0 to 1, never NaN.
+    bool clears = target->depthLoad == mrhi_loadClear;
+    bool cleared = !clears || (target->clearDepth >= 0.0f && target->clearDepth <= 1.0f);
+    if (!known || !stencilFits || !mrhiFormatHasDepth(def->format) ||
+        (target->readOnly && !keeps) || !cleared || (transient && !passes) ||
         !Agrees(shape, def, target->mip))
     {
         return mrhi_errorInvalid;
@@ -402,13 +446,14 @@ static mrhiResult UseOfDepth(const mrhiDevice* device, const mrhiDepthTarget* ta
 }
 
 // Whether two ranges of one start and count overlap.
-static bool Overlaps(uint32_t baseA, uint32_t countA, uint32_t baseB, uint32_t countB)
+MRHI_NODISCARD static bool Overlaps(uint32_t baseA, uint32_t countA, uint32_t baseB,
+                                    uint32_t countB)
 {
     return baseA < baseB + countB && baseB < baseA + countA;
 }
 
 // Whether two uses of a pass meet on a subresource.
-static bool Meet(const mrhiFrameUse* a, const mrhiFrameUse* b)
+MRHI_NODISCARD static bool Meet(const mrhiFrameUse* a, const mrhiFrameUse* b)
 {
     return a->resource == b->resource && (a->planes & b->planes) != 0 &&
            Overlaps(a->baseMip, a->mipCount, b->baseMip, b->mipCount) &&
@@ -417,7 +462,8 @@ static bool Meet(const mrhiFrameUse* a, const mrhiFrameUse* b)
 
 // Whether two uses of a pass conflict: where they meet, one writes, or a
 // texture would need two states at once.
-static bool Conflicts(const mrhiDevice* device, const mrhiFrameUse* a, const mrhiFrameUse* b)
+MRHI_NODISCARD static bool Conflicts(const mrhiDevice* device, const mrhiFrameUse* a,
+                                     const mrhiFrameUse* b)
 {
     bool texture = !IsBuffer(&device->frameResources[a->resource - 1]);
     return Meet(a, b) && (a->writes || b->writes || (texture && a->state != b->state));
@@ -425,7 +471,8 @@ static bool Conflicts(const mrhiDevice* device, const mrhiFrameUse* a, const mrh
 
 // Whether the pass's uses keep WebGPU's usage scopes, and read declared
 // resources only after a pass wrote them.
-static bool AreUsesValid(const mrhiDevice* device, const mrhiFrameUse* uses, uint32_t count)
+MRHI_NODISCARD static bool AreUsesValid(const mrhiDevice* device, const mrhiFrameUse* uses,
+                                        uint32_t count)
 {
     for (uint32_t i = 0; i < count; ++i)
     {
@@ -445,6 +492,34 @@ static bool AreUsesValid(const mrhiDevice* device, const mrhiFrameUse* uses, uin
     return true;
 }
 
+// Makes the uses of a pass's color targets: how many, with the refusal in
+// statusOut. A null target leaves its location without one, as WebGPU's
+// null color attachment does, so it resolves into nothing; a pass with
+// targets has at least one, color or depth.
+static uint32_t UsesOfColors(const mrhiDevice* device, const mrhiPassDef* def, TargetShape* shape,
+                             mrhiFrameUse* uses, mrhiResult* statusOut)
+{
+    uint32_t count = 0;
+    uint32_t colors = 0;
+    for (uint32_t i = 0; i < def->colorTargetCount && *statusOut == mrhi_success; ++i)
+    {
+        if (def->colorTargets[i].resource.index1 == 0)
+        {
+            *statusOut = def->colorTargets[i].resolve.index1 == 0 ? *statusOut : mrhi_errorInvalid;
+            continue;
+        }
+        ++colors;
+        count += UsesOfColor(device, &def->colorTargets[i], ViewsOf(def), shape, &uses[count],
+                             statusOut);
+    }
+    if (*statusOut == mrhi_success && def->colorTargetCount > 0 && colors == 0 &&
+        def->depthTarget.resource.index1 == 0)
+    {
+        *statusOut = mrhi_errorInvalid;
+    }
+    return count;
+}
+
 // Makes the uses of a pass at the end of the frame's use table: how many,
 // or 0 with the refusal in statusOut.
 static uint32_t MakeUses(const mrhiDevice* device, const mrhiPassDef* def, mrhiResult* statusOut)
@@ -462,10 +537,9 @@ static uint32_t MakeUses(const mrhiDevice* device, const mrhiPassDef* def, mrhiR
         *statusOut = mrhi_errorInvalid;
     }
     TargetShape shape = {0};
-    for (uint32_t i = 0; i < def->colorTargetCount && *statusOut == mrhi_success; ++i)
+    if (*statusOut == mrhi_success)
     {
-        count += UsesOfColor(device, &def->colorTargets[i], ViewsOf(def), &shape, &uses[count],
-                             statusOut);
+        count += UsesOfColors(device, def, &shape, &uses[count], statusOut);
     }
     if (*statusOut == mrhi_success && def->depthTarget.resource.index1 != 0)
     {
@@ -584,6 +658,10 @@ static void MeasureTargets(const mrhiDevice* device, mrhiFramePass* pass)
     for (uint32_t i = 0; i < pass->colorTargetCount; ++i)
     {
         const mrhiColorTarget* target = &pass->colorTargets[i];
+        if (target->resource.index1 == 0)
+        {
+            continue;
+        }
         const mrhiTextureDef* texture =
             mrhiFrameTextureOf(&device->frameResources[target->resource.index1 - 1]);
         pass->layout.colors[i] = target->viewFormat;
@@ -603,6 +681,18 @@ static void MeasureTargets(const mrhiDevice* device, mrhiFramePass* pass)
     }
 }
 
+// The color targets up to the last one not null: those after it count
+// for nothing, as in WebGPU's render layouts.
+static uint32_t CountTargets(const mrhiPassDef* def)
+{
+    uint32_t count = def->colorTargetCount;
+    while (count > 0 && def->colorTargets[count - 1].resource.index1 == 0)
+    {
+        --count;
+    }
+    return count;
+}
+
 // Copies a def's color targets into its pass, each with the format it
 // renders in: drivers never see none.
 static void CopyTargets(const mrhiDevice* device, const mrhiPassDef* def, mrhiFramePass* pass)
@@ -618,6 +708,30 @@ static void CopyTargets(const mrhiDevice* device, const mrhiPassDef* def, mrhiFr
                 mrhiViewFormatOf(texture, def->colorTargets[i].viewFormat);
         }
     }
+}
+
+// The bytes a sample of a pass's color targets takes, as WebGPU counts
+// them: each format's render target bytes, from a multiple of its
+// component alignment, in the targets' order.
+static uint64_t ColorBytes(const mrhiDevice* device, const mrhiPassDef* def)
+{
+    uint64_t bytes = 0;
+    for (uint32_t i = 0; i < def->colorTargetCount; ++i)
+    {
+        const mrhiColorTarget* target = &def->colorTargets[i];
+        if (target->resource.index1 == 0)
+        {
+            continue;
+        }
+        uint32_t slot = mrhiFindFrameResource(device, target->resource);
+        const mrhiTextureDef* texture = mrhiFrameTextureOf(&device->frameResources[slot - 1]);
+        mrhiFormatTarget facts = mrhiGetFormatTarget(mrhiViewFormatOf(texture, target->viewFormat));
+        if (facts.alignment > 0)
+        {
+            bytes = (bytes + facts.alignment - 1) / facts.alignment * facts.alignment + facts.bytes;
+        }
+    }
+    return bytes;
 }
 
 mrhiResult mrhiAddPass(mrhiDevice* device, const mrhiPassDef* def, mrhiPassId* passOut)
@@ -654,6 +768,10 @@ mrhiResult mrhiAddPass(mrhiDevice* device, const mrhiPassDef* def, mrhiPassId* p
         }
     }
     uint32_t count = status == mrhi_success ? MakeUses(device, def, &status) : 0;
+    if (status == mrhi_success)
+    {
+        status = MRHI_DEVICE_LIMIT(device, colorBytesPerSample, ColorBytes(device, def));
+    }
     if (status != mrhi_success)
     {
         return status == mrhi_errorInvalid ? mrhiDeviceMisuse(device, mrhi_diagnosticPassUses)
@@ -671,7 +789,7 @@ mrhiResult mrhiAddPass(mrhiDevice* device, const mrhiPassDef* def, mrhiPassId* p
         .native = def->native,
         .firstUse = device->frameUseCount,
         .useCount = count,
-        .colorTargetCount = def->colorTargetCount,
+        .colorTargetCount = CountTargets(def),
         .depthTarget = def->depthTarget,
         .viewCount = ViewsOf(def),
         .occlusionSet = def->occlusionQuerySet.index1,

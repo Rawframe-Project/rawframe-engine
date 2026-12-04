@@ -66,17 +66,34 @@ void mrhiMetalCloseLanes(mrhiMetalLanes* lanes)
     }
 }
 
+void mrhiMetalCompleted(mrhiMetalCommits* commits)
+{
+    if (atomic_fetch_sub_explicit(&commits->running, 1, memory_order_acq_rel) != 1)
+    {
+        return;
+    }
+    // Each timeline moves on from the value the frame's turn began at;
+    // the other side moves it only once it has, so the exchange fails
+    // only where the timeline has already moved.
+    for (uint32_t i = 0; i < commits->handOverCount; ++i)
+    {
+        const mrhiMetalHandOver* handOver = &commits->handOvers[i];
+        _Atomic uint64_t* value = IOSurfaceGetBaseAddress(handOver->timeline);
+        uint64_t from = handOver->from;
+        (void)atomic_compare_exchange_strong_explicit(value, &from, handOver->from + 1,
+                                                      memory_order_release, memory_order_relaxed);
+    }
+    // Settled last: the frame's slot may be reused once it is.
+    dispatch_semaphore_signal(commits->done);
+    atomic_store_explicit(&commits->settled, true, memory_order_release);
+}
+
 void mrhiMetalCommit(mrhiMetalCommits* commits, id<MTLCommandBuffer> commands)
 {
-    dispatch_semaphore_t done = commits->done;
-    _Atomic uint32_t* running = &commits->running;
-    atomic_fetch_add_explicit(running, 1, memory_order_relaxed);
+    atomic_fetch_add_explicit(&commits->running, 1, memory_order_relaxed);
     [commands addCompletedHandler:^(id<MTLCommandBuffer> finished) {
       (void)finished;
-      if (atomic_fetch_sub_explicit(running, 1, memory_order_acq_rel) == 1)
-      {
-          dispatch_semaphore_signal(done);
-      }
+      mrhiMetalCompleted(commits);
     }];
     commits->buffers[commits->count++] = [commands retain];
     [commands commit];

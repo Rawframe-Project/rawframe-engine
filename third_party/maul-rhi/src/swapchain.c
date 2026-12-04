@@ -23,7 +23,7 @@ mrhiSurfaceConfig mrhiDefaultSurfaceConfig(void)
 }
 
 // Whether the config's own values are well formed.
-static bool IsWellFormed(const mrhiSurfaceConfig* config)
+MRHI_NODISCARD static bool IsWellFormed(const mrhiSurfaceConfig* config)
 {
     const mrhiSurfaceColor* color = &config->color;
     bool known = mrhiIsFormatKnown(color->format) &&
@@ -34,20 +34,20 @@ static bool IsWellFormed(const mrhiSurfaceConfig* config)
     for (uint32_t i = 0; i < MRHI_VIEW_FORMATS; ++i)
     {
         mrhiFormat format = config->viewFormats[i];
-        if (format != mrhi_formatNone && format != twin)
+        if (format != mrhi_formatNone && format != color->format && format != twin)
         {
             return false;
         }
     }
     mrhiTextureUsage usage = config->usage;
     return known && usage != 0 && (usage & ~mrhiTextureUsageKnown) == 0 &&
-           (usage & mrhi_textureTransient) == 0 && config->width > 0 && config->height > 0 &&
-           (uint32_t)config->presentMode <= mrhi_presentImmediate &&
+           (usage & (mrhi_textureTransient | mrhi_textureShared)) == 0 && config->width > 0 &&
+           config->height > 0 && (uint32_t)config->presentMode <= mrhi_presentImmediate &&
            (uint32_t)config->alphaMode <= mrhi_alphaPremultiplied;
 }
 
 // Whether the surface reports the color.
-static bool IsColorReported(const mrhiSurfaceCaps* caps, mrhiSurfaceColor color)
+MRHI_NODISCARD static bool IsColorReported(const mrhiSurfaceCaps* caps, mrhiSurfaceColor color)
 {
     for (uint32_t i = 0; i < caps->colorCount; ++i)
     {
@@ -63,13 +63,16 @@ static bool IsColorReported(const mrhiSurfaceCaps* caps, mrhiSurfaceColor color)
 
 // Whether the surface takes the config's color: one it reports, or the
 // sRGB twin of one's format where its images may be sRGB, and the twin
-// as a view only where views may be.
-static bool IsColorTaken(const mrhiSurfaceCaps* caps, const mrhiSurfaceConfig* config)
+// as a view only where views may be. The color format itself is a view
+// every surface gives.
+MRHI_NODISCARD static bool IsColorTaken(const mrhiSurfaceCaps* caps,
+                                        const mrhiSurfaceConfig* config)
 {
     bool views = false;
     for (uint32_t i = 0; i < MRHI_VIEW_FORMATS; ++i)
     {
-        views = views || config->viewFormats[i] != mrhi_formatNone;
+        mrhiFormat format = config->viewFormats[i];
+        views = views || (format != mrhi_formatNone && format != config->color.format);
     }
     if (views && !caps->twinViews)
     {
@@ -86,8 +89,8 @@ static bool IsColorTaken(const mrhiSurfaceCaps* caps, const mrhiSurfaceConfig* c
 }
 
 // Whether the surface and the device can take the config.
-static bool IsSupported(const mrhiDevice* device, const mrhiSurfaceCaps* caps,
-                        const mrhiSurfaceConfig* config)
+MRHI_NODISCARD static bool IsSupported(const mrhiDevice* device, const mrhiSurfaceCaps* caps,
+                                       const mrhiSurfaceConfig* config)
 {
     return caps->presentable && IsColorTaken(caps, config) &&
            (config->usage & ~caps->usages) == 0 &&
@@ -121,7 +124,7 @@ static mrhiResult CheckNames(mrhiDevice* device, const mrhiSurfaceConfig* config
 }
 
 // Whether the open frame holds an image of a swapchain.
-static bool HoldsImage(const mrhiDevice* device, uint32_t swapchain)
+MRHI_NODISCARD static bool HoldsImage(const mrhiDevice* device, uint32_t swapchain)
 {
     const mrhiImport* acquired = &device->swapchainSlots[swapchain - 1].acquired;
     return device->frameOpen && acquired->frame == device->frameSerial && acquired->resource != 0;

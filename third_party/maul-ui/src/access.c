@@ -8,9 +8,11 @@
 
 #include "access.h"
 #include "access_store.h"
+#include "access_text.h"
 #include "allocator.h"
 #include "context.h"
 #include "fpenv.h"
+#include "invariant.h"
 #include "outputs.h"
 #include "tree.h"
 
@@ -63,6 +65,9 @@ static void Purge(muiContext* context)
         *entry = store->entries[--store->count];
         if (i - 1 < store->count)
         {
+            // The walk runs down from the last entry, so the one moved
+            // here was kept: its node is live.
+            MUI_ASSERT(muiTreeResolve(&context->tree, entry->node) != 0);
             store->entryOf[entry->node.index1 - 1] = i;
         }
     }
@@ -98,58 +103,6 @@ static void Edited(muiContext* context, uint32_t slot, muiAccessEntry* entry)
 {
     entry->version = entry->version == UINT32_MAX ? 1 : entry->version + 1;
     muiNoteAccess(context, slot);
-}
-
-// How many bytes follow a UTF-8 lead byte; 4 for a byte that leads
-// nothing well-formed.
-static size_t Trailing(unsigned char lead)
-{
-    if (lead < 0x80)
-    {
-        return 0;
-    }
-    if (lead >= 0xC2 && lead <= 0xDF)
-    {
-        return 1;
-    }
-    if ((lead & 0xF0) == 0xE0)
-    {
-        return 2;
-    }
-    return lead >= 0xF0 && lead <= 0xF4 ? 3 : 4;
-}
-
-// Whether the bytes after a lead byte are in range: 0x80 to 0xBF, the
-// first narrower after E0, ED, F0 and F4, which would otherwise start
-// overlong forms, surrogates, or code points past U+10FFFF.
-static bool AreTrailing(const unsigned char* bytes, unsigned char lead, size_t count)
-{
-    unsigned char low = lead == 0xE0 ? 0xA0 : lead == 0xF0 ? 0x90 : 0x80;
-    unsigned char high = lead == 0xED ? 0x9F : lead == 0xF4 ? 0x8F : 0xBF;
-    bool valid = count == 0 || (bytes[0] >= low && bytes[0] <= high);
-    for (size_t k = 1; k < count && valid; k++)
-    {
-        valid = bytes[k] >= 0x80 && bytes[k] <= 0xBF;
-    }
-    return valid;
-}
-
-// Whether text is well-formed UTF-8, by Unicode's table of well-formed
-// byte sequences, without a NUL.
-bool muiAccessIsUtf8(const unsigned char* text, size_t length)
-{
-    size_t i = 0;
-    while (i < length)
-    {
-        unsigned char lead = text[i];
-        size_t more = Trailing(lead);
-        if (lead == 0 || more == 4 || length - i <= more || !AreTrailing(text + i + 1, lead, more))
-        {
-            return false;
-        }
-        i += more + 1;
-    }
-    return true;
 }
 
 static muiResult NodeSetAccessRole(muiContext* context, muiNodeId nodeId, muiRole role)
@@ -411,7 +364,7 @@ static void PurgeRoots(muiAccessStore* store, const muiTree* tree)
 // Allocates the buffers for every slot: copies, the update's node
 // pointers and children (8-aligned), then the places and the scratch
 // order (4-aligned); false when memory runs out.
-static bool AllocateBuffers(muiContext* context)
+MUI_NODISCARD static bool AllocateBuffers(muiContext* context)
 {
     muiAccessStore* store = &context->access;
     uint32_t slots = context->tree.capacity;
@@ -538,8 +491,8 @@ static uint32_t LinksOf(const muiAccessEntry* entry, muiAccessRelation kind, uin
 }
 
 // Whether a relation's targets are those an entry names by it.
-static bool HasLinks(const muiAccessEntry* entry, muiAccessRelation kind, const muiNodeId* targets,
-                     uint32_t count)
+MUI_NODISCARD static bool HasLinks(const muiAccessEntry* entry, muiAccessRelation kind,
+                                   const muiNodeId* targets, uint32_t count)
 {
     uint32_t first = 0;
     if (LinksOf(entry, kind, &first) != count)
@@ -704,7 +657,7 @@ muiAccessValues muiDefaultAccessValues(void)
     return (muiAccessValues){0};
 }
 
-static bool AreValuesValid(const muiAccessValues* values)
+MUI_NODISCARD static bool AreValuesValid(const muiAccessValues* values)
 {
     return (uint32_t)values->live <= mui_liveAssertive &&
            (uint32_t)values->popup <= mui_hasPopupDialog &&

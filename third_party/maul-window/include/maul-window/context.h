@@ -40,6 +40,10 @@ extern "C"
         mwin_backendTest = 1,
     };
 
+// The most textBytesPerWindow may be, so that every length of text fits
+// the signed 32-bit counts the platforms hand over.
+#define MWIN_MAX_TEXT_BYTES_PER_WINDOW 0x7FFFFFFEu
+
     // The named limits of a context. A request past one is refused with
     // mwin_errorCapacity.
     typedef struct mwinLimits
@@ -56,8 +60,9 @@ extern "C"
         // Input records waiting per window and class (discrete, motion,
         // raw deltas, wheel).
         uint16_t inputPerWindow;
-        // Bytes of text waiting per window.
-        uint16_t textBytesPerWindow;
+        // Bytes of text waiting per window, which bound a single commit
+        // or composition too; at most MWIN_MAX_TEXT_BYTES_PER_WINDOW.
+        uint32_t textBytesPerWindow;
         // Monitors connected at once.
         uint16_t monitors;
         // Bytes of the preferred locales list.
@@ -75,6 +80,11 @@ extern "C"
         uint32_t dialogBytes;
         // Cursors made from images that exist at once.
         uint16_t cursors;
+        // Buttons and axes kept for each raw gamepad (one the platform
+        // knows no layout of); a raw gamepad's controls past them are
+        // left out.
+        uint16_t rawButtonsPerGamepad;
+        uint16_t rawAxesPerGamepad;
     } mwinLimits;
 
     // How a context is made. Build it with mwinDefaultContextDef.
@@ -136,7 +146,8 @@ extern "C"
     /// and 4,096 bytes of text; 1,024 title bytes; 16 monitors; 256 bytes
     /// of locales; 8 gamepads; 1 MiB of clipboard text; 256 files and
     /// 1 MiB of paths or text per drop; 256 files and 1 MiB of paths per
-    /// dialog; 16 cursors), the C library's allocator and the native
+    /// dialog; 16 cursors; 64 buttons and 16 axes per raw gamepad), the C
+    /// library's allocator and the native
     /// backend. Built in the program from the headers it includes, so that
     /// the library never writes a def of its own layout into the program's.
     ///
@@ -166,6 +177,8 @@ extern "C"
         def.limits.dialogFiles = 256;
         def.limits.dialogBytes = 1u << 20;
         def.limits.cursors = 16;
+        def.limits.rawButtonsPerGamepad = 64;
+        def.limits.rawAxesPerGamepad = 16;
         def.backend = mwin_backendNative;
         return def;
     }
@@ -210,8 +223,10 @@ extern "C"
     ///         `mwin_errorCapacity` when the allocator cannot give the
     ///         context its memory; `mwin_errorUnsupported` for a backend
     ///         this build lacks; `mwin_errorPlatform` when the window
-    ///         system cannot be reached; `mwin_errorInvalid` for a missing
-    ///         function, a bad cookie or a zero limit.
+    ///         system cannot be reached; `mwin_errorLimit` for a
+    ///         textBytesPerWindow past MWIN_MAX_TEXT_BYTES_PER_WINDOW;
+    ///         `mwin_errorInvalid` for a missing function, a bad cookie or
+    ///         a zero limit.
     /// @par Thread safety
     /// Main thread only.
     MWIN_NODISCARD MWIN_API mwinResult mwinRun(const mwinAppDef* def);

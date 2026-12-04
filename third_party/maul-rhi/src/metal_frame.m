@@ -10,8 +10,10 @@
 // command buffers are committed, since they hold them until they finish.
 // The query sets a frame resolves are cleared to 0 before its passes, so
 // a query it never writes resolves to 0. The last command buffer's
-// completion only signals a semaphore, which waits take with their
-// deadline; polls read the command buffers' status.
+// completion hands the frame's shared textures over and signals a
+// semaphore, which waits take with their deadline; polls read the
+// command buffers' status, and report a frame only once that completion
+// has settled it, so that the core sees a hand-over by then.
 
 #include "metal_frame.h"
 
@@ -20,8 +22,10 @@
 #include "metal_lanes.h"
 #include "metal_pipeline.h"
 #include "metal_resource.h"
+#include "metal_shared.h"
 #include "metal_surface.h"
 
+#include <sched.h>
 #include <string.h>
 
 // Clamps counted multi-draws' records: each thread copies a record of
@@ -45,16 +49,49 @@ static const char s_clampSource[] =
     "    if (record >= min(count[0], shape.most)) { clamped[at + 1] = 0; }\n"
     "}\n";
 
-// Makes the kernel clamping counted draws' records: nil when Metal does
-// not.
-static id<MTLComputePipelineState> MakeClamp(id<MTLDevice> device)
+// Guards an indirect dispatch's counts as WebGPU's
+// dispatchWorkgroupsIndirect does: one thread copies the three counts,
+// or zeros when one passes `most`, the device's workgroupsPerDimension,
+// or when the entry reads a flattened index (`indices`: 1 for
+// workgroup_index, 2 for global_invocation_index) that the workgroups,
+// or the workgroups times `invocations`, pass 32 bits for. The twin of
+// src/d3d12_guard.hlsl and src/vulkan_guard.comp.
+static const char s_guardSource[] =
+    "#include <metal_stdlib>\n"
+    "using namespace metal;\n"
+    "struct Guard { uint most; uint indices; uint invocations; };\n"
+    "static bool times(uint a, uint b, thread uint& product)\n"
+    "{\n"
+    "    product = a * b;\n"
+    "    return a == 0 || b <= 0xFFFFFFFFu / a;\n"
+    "}\n"
+    "kernel void guardDispatch(device const uint* counts [[buffer(0)]],\n"
+    "                          device uint* guarded [[buffer(1)]],\n"
+    "                          constant Guard& shape [[buffer(2)]])\n"
+    "{\n"
+    "    uint x = counts[0], y = counts[1], z = counts[2];\n"
+    "    bool fits = x <= shape.most && y <= shape.most && z <= shape.most;\n"
+    "    uint workgroups = 0, total = 0, threads = 0;\n"
+    "    bool grouped = times(x, y, workgroups) && times(workgroups, z, total);\n"
+    "    bool spread = grouped && times(total, shape.invocations, threads);\n"
+    "    fits = fits && ((shape.indices & 1u) == 0 || grouped) &&\n"
+    "           ((shape.indices & 2u) == 0 || spread);\n"
+    "    guarded[0] = fits ? x : 0;\n"
+    "    guarded[1] = fits ? y : 0;\n"
+    "    guarded[2] = fits ? z : 0;\n"
+    "}\n";
+
+// Makes one of the library's kernels from its source and function name:
+// nil when Metal does not.
+static id<MTLComputePipelineState> MakeKernel(id<MTLDevice> device, const char* text,
+                                              NSString* name)
 {
     NSError* error = nil;
-    NSString* source = [NSString stringWithUTF8String:s_clampSource];
+    NSString* source = [NSString stringWithUTF8String:text];
     id<MTLLibrary> library = [device newLibraryWithSource:source
                                                   options:mrhiMetalCompileOptions()
                                                     error:&error];
-    id<MTLFunction> function = [library newFunctionWithName:@"clampRecords"];
+    id<MTLFunction> function = [library newFunctionWithName:name];
     id<MTLComputePipelineState> state =
         function == nil ? nil : [device newComputePipelineStateWithFunction:function error:&error];
     [function release];
@@ -69,7 +106,9 @@ mrhiResult mrhiMetalOpenFrames(mrhiMetalFrames* frames)
         MTLDepthStencilDescriptor* descriptor =
             [[[MTLDepthStencilDescriptor alloc] init] autorelease];
         frames->noDepth = [frames->device newDepthStencilStateWithDescriptor:descriptor];
-        frames->clamp = frames->counted ? MakeClamp(frames->device) : nil;
+        frames->clamp =
+            frames->counted ? MakeKernel(frames->device, s_clampSource, @"clampRecords") : nil;
+        frames->guard = MakeKernel(frames->device, s_guardSource, @"guardDispatch");
         frames->zeros = [frames->device newBufferWithLength:MRHI_METAL_ZERO_BYTES
                                                     options:MTLResourceStorageModeShared];
         if (frames->zeros != nil)
@@ -77,13 +116,14 @@ mrhiResult mrhiMetalOpenFrames(mrhiMetalFrames* frames)
             memset(frames->zeros.contents, 0, MRHI_METAL_ZERO_BYTES);
         }
     }
-    return frames->noDepth != nil && frames->zeros != nil &&
+    return frames->noDepth != nil && frames->zeros != nil && frames->guard != nil &&
                    (frames->clamp != nil || !frames->counted)
                ? mrhi_success
                : mrhi_errorPlatform;
 }
 
-// Releases the command buffers a slot's frame committed.
+// Releases the command buffers a slot's frame committed and the
+// timelines it handed over.
 static void Release(mrhiMetalSlot* slot)
 {
     mrhiMetalCommits* commits = &slot->commits;
@@ -93,6 +133,21 @@ static void Release(mrhiMetalSlot* slot)
         commits->buffers[i] = nil;
     }
     commits->count = 0;
+    for (uint32_t i = 0; i < commits->handOverCount; ++i)
+    {
+        CFRelease(commits->handOvers[i].timeline);
+    }
+    commits->handOverCount = 0;
+}
+
+// Waits until the last completion has settled a frame whose command
+// buffers have all completed: it runs just after.
+static void Settle(const mrhiMetalCommits* commits)
+{
+    while (!atomic_load_explicit(&commits->settled, memory_order_acquire))
+    {
+        sched_yield();
+    }
 }
 
 // The slot's state: the first command buffer that failed, else whether
@@ -135,6 +190,7 @@ void mrhiMetalCloseFrames(mrhiMetalFrames* frames)
         {
             [slot->commits.buffers[i] waitUntilCompleted];
         }
+        Settle(&slot->commits);
         Release(slot);
         dispatch_release(slot->commits.done);
     }
@@ -145,6 +201,7 @@ void mrhiMetalCloseFrames(mrhiMetalFrames* frames)
         [frames->slots[i].clamped release];
     }
     [frames->clamp release];
+    [frames->guard release];
     [frames->noDepth release];
     [frames->zeros release];
 }
@@ -282,6 +339,20 @@ static void Record(mrhiMetalFrames* frames, mrhiMetalSlot* slot, const mrhiDrive
     // One more than the buffers committed, so that the frame is not done
     // before its last buffer is committed.
     atomic_store_explicit(&commits->running, 1, memory_order_relaxed);
+    atomic_store_explicit(&commits->settled, false, memory_order_relaxed);
+    commits->handOverCount = 0;
+    for (uint32_t i = 0; i < frame->resourceCount; ++i)
+    {
+        const mrhiDriverResource* resource = &frame->resources[i];
+        if (resource->sharedSignal != 0)
+        {
+            IOSurfaceRef timeline = mrhiMetalTimelineOf(resource->handle);
+            MRHI_ASSERT(resource->kind == mrhiDriverDeviceTexture && timeline != nullptr);
+            CFRetain(timeline);
+            commits->handOvers[commits->handOverCount++] =
+                (mrhiMetalHandOver){.timeline = timeline, .from = resource->sharedSignal - 1};
+        }
+    }
     id<MTLCommandBuffer> commands = mrhiMetalBeginLanes(&frames->lanes, frame, commits);
     mrhiMetalEncoder* encoder = frames->encoder;
     *encoder = (mrhiMetalEncoder){
@@ -292,6 +363,8 @@ static void Record(mrhiMetalFrames* frames, mrhiMetalSlot* slot, const mrhiDrive
         .zeros = frames->zeros,
         .clamp = frames->clamp,
         .clamped = slot->clamped,
+        .guard = frames->guard,
+        .workgroupsPerDimension = frames->workgroupsPerDimension,
         .commands = commands,
         .noDepth = frames->noDepth,
         .low = UINT64_MAX,
@@ -326,10 +399,7 @@ static void Record(mrhiMetalFrames* frames, mrhiMetalSlot* slot, const mrhiDrive
         }
     }
     mrhiMetalFinishLanes(&frames->lanes);
-    if (atomic_fetch_sub_explicit(&commits->running, 1, memory_order_acq_rel) == 1)
-    {
-        dispatch_semaphore_signal(commits->done);
-    }
+    mrhiMetalCompleted(commits);
     slot->ring = frame->readbackRing;
     slot->low = encoder->low;
     slot->high = encoder->high;
@@ -401,7 +471,8 @@ size_t mrhiMetalPollFrames(mrhiMetalFrames* frames, mrhiDriverEvent* events, siz
             events[moved++] = (mrhiDriverEvent){.tag = 0, .outcome = mrhi_errorDeviceLost};
             break;
         }
-        if (status != MTLCommandBufferStatusCompleted)
+        if (status != MTLCommandBufferStatusCompleted ||
+            !atomic_load_explicit(&slot->commits.settled, memory_order_acquire))
         {
             break;
         }
@@ -428,8 +499,11 @@ bool mrhiMetalWaitFrame(mrhiMetalFrames* frames, uint64_t tag, uint64_t timeoutN
         {
             return false;
         }
-        // Signalled again, so that later waits for the frame pass.
+        // Signalled again, so that later waits for the frame pass; and
+        // settled, which the completion marks just after the signal, so
+        // that the poll that follows reports the frame.
         dispatch_semaphore_signal(slot->commits.done);
+        Settle(&slot->commits);
         return true;
     }
     return true;

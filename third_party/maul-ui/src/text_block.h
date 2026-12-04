@@ -28,10 +28,18 @@ typedef struct muiBuffer
 // Whether buffer holds at least bytes; false, keeping it, when memory
 // runs out. Its first kept bytes stay as they were; the rest are
 // undefined.
-bool muiReserveKeeping(const muiAllocator* allocator, muiBuffer* buffer, size_t bytes, size_t kept);
+MUI_NODISCARD bool muiReserveKeeping(const muiAllocator* allocator, muiBuffer* buffer, size_t bytes,
+                                     size_t kept);
 
 // As muiReserveKeeping, keeping nothing.
-bool muiReserve(const muiAllocator* allocator, muiBuffer* buffer, size_t bytes);
+MUI_NODISCARD bool muiReserve(const muiAllocator* allocator, muiBuffer* buffer, size_t bytes);
+
+// As muiReserveKeeping, for count items of size bytes each, the first
+// kept of them kept; false, asking the allocator for nothing, when the
+// bytes do not fit a size_t, as when memory runs out. The count is 64
+// bits so that a sum of 32-bit counts reaches here whole.
+MUI_NODISCARD bool muiReserveItems(const muiAllocator* allocator, muiBuffer* buffer, uint64_t count,
+                                   size_t kept, size_t size);
 
 void muiFreeBuffer(const muiAllocator* allocator, muiBuffer* buffer);
 
@@ -207,13 +215,15 @@ struct muiTextBlock
     uint32_t scriptCount;
     // The shaping, valid when shaped, for the font chain of identity
     // shapedChain and shapedRtl, of a text shapedLength bytes long, with
-    // the paragraphs edits changed since; shapings counts the times the
-    // whole text was shaped, which the line caches follow.
+    // the paragraphs edits changed since, and within them the bytes they
+    // changed, in changed when on; shapings counts the times the whole
+    // text was shaped, which the line caches follow.
     bool shaped;
     bool shapedRtl;
     uint64_t shapedChain;
     uint32_t shapedLength;
     muiStale stale;
+    muiStale changed;
     uint64_t shapings;
     muiLineCache lineCaches[MUI_LINE_CACHES];
     // A byte per byte: the place in the chain of the font it is drawn in.

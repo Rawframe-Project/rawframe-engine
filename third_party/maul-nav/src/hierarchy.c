@@ -663,8 +663,9 @@ MNAV_NODISCARD static bool SameShape(const mnavHierarchy* h, const mnavNavmesh* 
 // lands in one, which may change the transitions. A transition's
 // crossing lies in the tile it enters, and the searches of the cluster it
 // leaves end there, opening the polygon entered but never walking it: its
-// area costs them nothing, so that cluster is marked only when the
-// filter has come to include or exclude it.
+// area costs them nothing per meter, so that cluster is marked only when
+// the filter has come to include or exclude it, or when the filter makes
+// entering an area cost something, which entering it pays.
 MNAV_NODISCARD static bool MarkDirty(mnavHierarchy* h, const mnavNavmesh* navmesh)
 {
     memset(h->dirty, 0, (size_t)h->clusterCount);
@@ -690,11 +691,13 @@ MNAV_NODISCARD static bool MarkDirty(mnavHierarchy* h, const mnavNavmesh* navmes
             return true;
         }
     }
+    bool entering = mnavEntersDear(&h->filter);
     for (int32_t u = 0; u < h->transitionCount; ++u)
     {
         mnavTransition* tr = &h->transitions[u];
-        bool now = h->changed[tr->slot] != 0 ? Included(h, navmesh, u) : tr->included;
-        h->dirty[tr->from] = now != tr->included ? 1 : h->dirty[tr->from];
+        bool changed = h->changed[tr->slot] != 0;
+        bool now = changed ? Included(h, navmesh, u) : tr->included;
+        h->dirty[tr->from] = now != tr->included || (changed && entering) ? 1 : h->dirty[tr->from];
         tr->included = now;
     }
     return false;

@@ -18,6 +18,7 @@
 
 #include <math.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <string.h>
 
 mtwnTiming mtwnDefaultTiming(void)
@@ -254,6 +255,22 @@ static double OverallProgress(const mtwnTiming* timing, mtwnTimingResult* result
     return overall;
 }
 
+// floor, inline: every sample takes it two or three times, and a call
+// to the C library's makes the caller keep its registers across it. The
+// same double as floor's: from 2^52 on, at infinity, NaN and either zero
+// x is whole already and is its own floor; below, the conversion to an
+// integer truncates toward 0, exactly, and a negative x with a fraction
+// steps down one, exactly too.
+static inline double Floor(double x)
+{
+    if (!(fabs(x) < 0x1p52) || x == 0.0)
+    {
+        return x;
+    }
+    double t = (double)(int64_t)x;
+    return t > x ? t - 1.0 : t;
+}
+
 // Whether a current iteration runs forwards.
 bool mtwnIterationForwards(mtwnDirection direction, double iteration)
 {
@@ -273,7 +290,7 @@ bool mtwnIterationForwards(mtwnDirection direction, double iteration)
         // without the division (halving is exact). The parity of the
         // iteration itself, not of it plus one, which from 2^53 on rounds
         // back to it.
-        bool even = floor(iteration * 0.5) * 2.0 == iteration;
+        bool even = Floor(iteration * 0.5) * 2.0 == iteration;
         return direction == mtwn_directionAlternateReverse ? !even : even;
     }
     }
@@ -288,14 +305,22 @@ static double SimpleProgress(const mtwnTiming* timing, mtwnTimingResult* result)
     double start = timing->iterationStart;
     double ends = start + timing->iterations;
     double overall = result->overallProgress;
-    overall = overall > ends ? ends : (overall < start ? start : overall);
+    bool forwardRate = timing->playbackRate > 0.0;
+    // Not in the before phase with the active time past the active
+    // duration, where the end time cuts a negative delay short: Level 1
+    // takes the local time less the delay there, so its iterations run past
+    // the last, as browsers show them. Nothing rounds there to keep; in the
+    // active phase the local time less the delay can round past the active
+    // duration, which this keeps from the next iteration.
+    bool past = forwardRate && result->phase == mtwn_phaseBefore &&
+                result->activeTime > result->activeDuration;
+    overall = overall > ends && !past ? ends : (overall < start ? start : overall);
     // The iterations' end: the active end, or for a negative rate (which
     // begins there, Level 2) the active start; or, in the phases the end
     // lies in, an overall progress rounded to the end from a time beside
     // it, where an iteration past the last showed its start for that one
     // time (Blink holds the end within a microsecond of it). Not where the iterations add nothing
     // to a start too large to keep them.
-    bool forwardRate = timing->playbackRate > 0.0;
     bool endPhase =
         forwardRate ? result->phase != mtwn_phaseBefore : result->phase != mtwn_phaseAfter;
     bool atEnd =
@@ -307,9 +332,10 @@ static double SimpleProgress(const mtwnTiming* timing, mtwnTimingResult* result)
     // the largest), or an active time a repeat delay's cycle swallowed.
     overall = atEnd && overall == start ? ends : overall;
     result->overallProgress = overall;
-    // fmod(x, 1) for the x >= +0 these are: a double's fraction is a
-    // double, so x - floor(x) is exact.
-    double simple = isinf(overall) ? start - floor(start) : overall - floor(overall);
+    // fmod(x, 1) for the x >= +0 these are, the start's at an infinite
+    // progress: a double's fraction is a double, so x - floor(x) is exact.
+    double x = isinf(overall) ? start : overall;
+    double simple = x - Floor(x);
     atEnd = atEnd || (endPhase && overall == ends && ends > start);
     if (result->inRepeatDelay || (simple == 0.0 && atEnd && timing->iterations != 0.0))
     {
@@ -321,7 +347,8 @@ static double SimpleProgress(const mtwnTiming* timing, mtwnTimingResult* result)
 // Whether a phase holds no effect for the timing's fill: before or after
 // the active interval, without a fill reaching it. Only an assertion calls
 // it.
-[[maybe_unused]] static inline bool Unfilled(const mtwnTiming* timing, mtwnPhase phase)
+MTWN_NODISCARD [[maybe_unused]] static inline bool Unfilled(const mtwnTiming* timing,
+                                                            mtwnPhase phase)
 {
     bool backwardsFill = timing->fill == mtwn_fillBackwards || timing->fill == mtwn_fillBoth;
     bool forwardsFill = timing->fill == mtwn_fillForwards || timing->fill == mtwn_fillBoth;
@@ -333,14 +360,19 @@ static double SimpleProgress(const mtwnTiming* timing, mtwnTimingResult* result)
 // overall progress kept to the iterations, the simple and directed
 // progress from 0 to 1 and an iteration from the start's, infinity
 // included. Only an assertion calls it.
-[[maybe_unused]] static inline bool Resolved(const mtwnTiming* timing,
-                                             const mtwnTimingResult* result)
+MTWN_NODISCARD [[maybe_unused]] static inline bool Resolved(const mtwnTiming* timing,
+                                                            const mtwnTimingResult* result)
 {
     double start = timing->iterationStart;
+    // Past the iterations only where the active time passes the active
+    // duration (SimpleProgress).
+    bool past = timing->playbackRate > 0.0 && result->phase == mtwn_phaseBefore &&
+                result->activeTime > result->activeDuration;
     return result->activeTime >= 0.0 && result->overallProgress >= start &&
-           result->overallProgress <= start + timing->iterations && result->simpleProgress >= 0.0 &&
-           result->simpleProgress <= 1.0 && result->iteration >= floor(start) &&
-           result->directedProgress >= 0.0 && result->directedProgress <= 1.0;
+           (past || result->overallProgress <= start + timing->iterations) &&
+           result->simpleProgress >= 0.0 && result->simpleProgress <= 1.0 &&
+           result->iteration >= floor(start) && result->directedProgress >= 0.0 &&
+           result->directedProgress <= 1.0;
 }
 
 // Fills a result without an effect: NaN from the overall progress on.
@@ -407,8 +439,8 @@ MTWN_NOINLINE void mtwnComputeTimingWith(const mtwnTiming* timing, double localT
         // a whole number then, but never one before the start's: at the
         // start itself, where the iterations' end rounds to it (a start too
         // large to keep them), the end is the start's own iteration.
-        result->iteration = simple == 1.0 && overall > timing->iterationStart ? floor(overall) - 1.0
-                                                                              : floor(overall);
+        double whole = Floor(overall);
+        result->iteration = simple == 1.0 && overall > timing->iterationStart ? whole - 1.0 : whole;
     }
     // The directed and transformed progress.
     bool forwards = mtwnIterationForwards(timing->direction, result->iteration);

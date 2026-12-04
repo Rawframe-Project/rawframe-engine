@@ -54,13 +54,13 @@ bool mtwnValidCubicBezier(double x1, double y1, double x2, double y2)
 }
 
 // Whether x is strictly between 0 and 1. Only an assertion calls it.
-[[maybe_unused]] static inline bool StrictlyInside(double x)
+MTWN_NODISCARD [[maybe_unused]] static inline bool StrictlyInside(double x)
 {
     return x > 0.0 && x < 1.0;
 }
 
 // Whether t lies in a bracket within [0, 1]. Only an assertion calls it.
-[[maybe_unused]] static inline bool WithinBracket(double low, double t, double high)
+MTWN_NODISCARD [[maybe_unused]] static inline bool WithinBracket(double low, double t, double high)
 {
     return 0.0 <= low && low <= t && t <= high && high <= 1.0;
 }
@@ -237,6 +237,68 @@ double mtwnSampleSteps(uint32_t count, mtwnStepPosition position, double x, bool
     return step / jumps;
 }
 
+// a + b rounded, and the exact error of that sum (Knuth's TwoSum).
+static double TwoSum(double a, double b, double* error)
+{
+    double sum = a + b;
+    double part = sum - a;
+    *error = (a - (sum - part)) + (b - part);
+    return sum;
+}
+
+// a b rounded, and the exact error of that product (Dekker's, by
+// Veltkamp's split into halves of 26 bits), for factors far inside the
+// doubles' range.
+MTWN_NOINLINE static double TwoProduct(double a, double b, double* error)
+{
+    double product = a * b;
+    double scaledA = 134217729.0 * a;
+    double highA = scaledA - (scaledA - a);
+    double lowA = a - highA;
+    double scaledB = 134217729.0 * b;
+    double highB = scaledB - (scaledB - b);
+    double lowB = b - highB;
+    *error = ((highA * highB - product) + highA * lowB + lowA * highB) + lowA * lowB;
+    return product;
+}
+
+// Whether a segment's sample can be worked out by Interpolated: every
+// number it splits or multiplies at most 2^500 in magnitude.
+MTWN_NODISCARD static bool Moderate(const mtwnLinearPoint* a, const mtwnLinearPoint* b, double x,
+                                    double between)
+{
+    const double limit = 0x1p500;
+    return fabs(x) <= limit && fabs(a->input) <= limit && fabs(b->input) <= limit &&
+           fabs(a->output) <= limit && fabs(b->output) <= limit && fabs(between) <= limit;
+}
+
+// a's output + ((x - a's input) / (b's input - a's input)) (b's output -
+// a's output): each difference and the product carried with its exact
+// error, the share with its remainder, so only the last sum rounds. The
+// terms still rounded or dropped are a few u^2 of the product (u = 2^-53),
+// so the sample is within half an ulp of the exact value plus those:
+// correctly rounded unless the line nearly cancels there, where the
+// product is some 2^50 times the result or more.
+static double Interpolated(const mtwnLinearPoint* a, const mtwnLinearPoint* b, double x)
+{
+    double offsetError = 0.0;
+    double widthError = 0.0;
+    double spanError = 0.0;
+    double offset = TwoSum(x, -a->input, &offsetError);
+    double width = TwoSum(b->input, -a->input, &widthError);
+    double span = TwoSum(b->output, -a->output, &spanError);
+    double share = offset / width;
+    double backError = 0.0;
+    double back = TwoProduct(share, width, &backError);
+    double shareError = ((offset - back) - backError + offsetError - share * widthError) / width;
+    double productError = 0.0;
+    double product = TwoProduct(share, span, &productError);
+    productError += share * spanError + shareError * span;
+    double sumError = 0.0;
+    double sum = TwoSum(a->output, product, &sumError);
+    return sum + (sumError + productError);
+}
+
 // The share of the way from input a to input b that x lies at, for
 // distinct finite inputs: with each distance halved when one overflows, so
 // it is still their ratio.
@@ -288,8 +350,9 @@ double mtwnSampleLinearPoints(const mtwnLinearPoint* points, uint32_t count, dou
     // Outputs of opposite signs near the double range overflow their
     // difference; the weighted sum stays between them, and is each at its
     // own input.
-    double value = isinf(span) ? (1.0 - between) * a->output + between * b->output
-                               : a->output + between * span;
+    double value = isinf(span)                  ? (1.0 - between) * a->output + between * b->output
+                   : Moderate(a, b, x, between) ? Interpolated(a, b, x)
+                                                : a->output + between * span;
     // The difference is rounded, so a share of 1, or one that rounds to it,
     // can carry the sum an ulp past b's output; inside the segment the
     // value is kept from passing it, so the curve meets each point at its
@@ -313,7 +376,7 @@ double mtwnSampleLinearPoints(const mtwnLinearPoint* points, uint32_t count, dou
 }
 
 // Whether every output is finite and every input finite or not given.
-static bool ArePointsValid(const mtwnLinearPoint* points, uint32_t count)
+MTWN_NODISCARD static bool ArePointsValid(const mtwnLinearPoint* points, uint32_t count)
 {
     for (uint32_t i = 0; i < count; ++i)
     {

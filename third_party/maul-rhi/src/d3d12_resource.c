@@ -104,20 +104,26 @@ void mrhiD3d12CloseObjects(mrhiD3d12Objects* objects)
     objects->samplerHeap = nullptr;
 }
 
-// A committed resource in the default heap: nullptr when D3D12 makes
-// none.
-static ID3D12Resource* Commit(const mrhiD3d12Objects* objects, const D3D12_RESOURCE_DESC* desc,
-                              const char* label, size_t labelLength)
+// A committed resource in the default heap, shared with other devices
+// or not: nullptr when D3D12 makes none.
+static ID3D12Resource* CommitIn(const mrhiD3d12Objects* objects, const D3D12_RESOURCE_DESC* desc,
+                                D3D12_HEAP_FLAGS flags, const char* label, size_t labelLength)
 {
     ID3D12Resource* resource = nullptr;
-    if (FAILED(ID3D12Device_CreateCommittedResource(
-            objects->device, &s_defaultHeap, D3D12_HEAP_FLAG_NONE, desc,
-            D3D12_RESOURCE_STATE_COMMON, nullptr, &IID_ID3D12Resource, (void**)&resource)))
+    if (FAILED(ID3D12Device_CreateCommittedResource(objects->device, &s_defaultHeap, flags, desc,
+                                                    D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                                    &IID_ID3D12Resource, (void**)&resource)))
     {
         return nullptr;
     }
     mrhiD3d12Label((ID3D12Object*)resource, label, labelLength);
     return resource;
+}
+
+static ID3D12Resource* Commit(const mrhiD3d12Objects* objects, const D3D12_RESOURCE_DESC* desc,
+                              const char* label, size_t labelLength)
+{
+    return CommitIn(objects, desc, D3D12_HEAP_FLAG_NONE, label, labelLength);
 }
 
 static D3D12_RESOURCE_DESC DescribeBuffer(const mrhiBufferDef* def)
@@ -157,7 +163,7 @@ mrhiResult mrhiD3d12CreateBuffer(mrhiD3d12Objects* objects, const mrhiBufferDef*
     return mrhi_success;
 }
 
-static bool IsDepth(mrhiFormat format)
+MRHI_NODISCARD static bool IsDepth(mrhiFormat format)
 {
     return format == mrhi_formatDepth32Float || format == mrhi_formatDepthStencil;
 }
@@ -206,19 +212,38 @@ mrhiResult mrhiD3d12CreateTexture(mrhiD3d12Objects* objects, const mrhiTextureDe
     {
         return mrhi_errorCapacity;
     }
+    // A shared texture is made in a shared heap, with a shared fence for
+    // its timeline, which starts at 0, the maker's first turn.
+    bool shared = (def->usage & mrhi_textureShared) != 0;
     D3D12_RESOURCE_DESC desc = DescribeTexture(def);
-    ID3D12Resource* resource = Commit(objects, &desc, def->label, def->labelLength);
+    ID3D12Resource* resource =
+        CommitIn(objects, &desc, shared ? D3D12_HEAP_FLAG_SHARED : D3D12_HEAP_FLAG_NONE, def->label,
+                 def->labelLength);
+    ID3D12Fence* fence = nullptr;
+    if (resource != nullptr && shared &&
+        FAILED(ID3D12Device_CreateFence(objects->device, 0, D3D12_FENCE_FLAG_SHARED,
+                                        &IID_ID3D12Fence, (void**)&fence)))
+    {
+        ID3D12Resource_Release(resource);
+        resource = nullptr;
+    }
     if (resource == nullptr)
     {
         mrhiD3d12GiveSlot(&objects->textureSlots, handle);
         return mrhi_errorCapacity;
     }
+    *handleOut = mrhiD3d12HoldTexture(objects, handle, resource, def, fence);
+    return mrhi_success;
+}
+
+uint32_t mrhiD3d12HoldTexture(mrhiD3d12Objects* objects, uint32_t handle, ID3D12Resource* resource,
+                              const mrhiTextureDef* def, ID3D12Fence* fence)
+{
     mrhiD3d12Texture* texture = &objects->textures[handle - 1];
-    *texture = (mrhiD3d12Texture){.resource = resource, .def = *def};
+    *texture = (mrhiD3d12Texture){.resource = resource, .def = *def, .fence = fence};
     texture->def.label = nullptr;
     texture->def.labelLength = 0;
-    *handleOut = handle;
-    return mrhi_success;
+    return handle;
 }
 
 // A resource placed in a heap at an offset: nullptr when D3D12 makes
@@ -320,6 +345,10 @@ void mrhiD3d12ReleaseObject(mrhiD3d12Objects* objects, mrhiD3d12Kind kind, uint6
         break;
     case mrhiD3d12KindTexture:
         ID3D12Resource_Release(objects->textures[handle - 1].resource);
+        if (objects->textures[handle - 1].fence != nullptr)
+        {
+            ID3D12Fence_Release(objects->textures[handle - 1].fence);
+        }
         mrhiD3d12GiveSlot(&objects->textureSlots, handle);
         break;
     case mrhiD3d12KindQuerySet:

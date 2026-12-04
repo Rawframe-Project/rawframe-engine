@@ -31,11 +31,19 @@ typedef struct PlatformParts
     size_t pads;
     size_t cursors;
     size_t texts;
+    size_t reportText;
 } PlatformParts;
 
 static uint32_t PendingCapacity(const mwinLimits* limits)
 {
     return (uint32_t)limits->windows * limits->requestsPerWindow;
+}
+
+// The room of the reports' text.
+static uint32_t ReportTextCapacity(const mwinLimits* limits)
+{
+    return limits->textBytesPerWindow > MWIN_TEST_REPORT_TEXT ? limits->textBytesPerWindow
+                                                              : MWIN_TEST_REPORT_TEXT;
 }
 
 static PlatformParts PartsOf(const mwinLimits* limits)
@@ -50,6 +58,7 @@ static PlatformParts PartsOf(const mwinLimits* limits)
                                   alignof(mwinTestCursor));
     parts.texts =
         mwinLayoutAdd(&parts.layout, limits->windows, sizeof(mwinTestText), alignof(mwinTestText));
+    parts.reportText = mwinLayoutAdd(&parts.layout, ReportTextCapacity(limits), 1, 1);
     return parts;
 }
 
@@ -76,6 +85,8 @@ static mwinResult Start(mwinContext* context)
     platform->pads = (mwinTestPad*)(block + parts.pads);
     platform->cursors = (mwinTestCursor*)(block + parts.cursors);
     platform->texts = (mwinTestText*)(block + parts.texts);
+    platform->reportText = (char*)(block + parts.reportText);
+    platform->reportTextCapacity = ReportTextCapacity(&context->limits);
     platform->scale = 1.0f;
     context->backendData = platform;
     return mwin_success;
@@ -95,7 +106,7 @@ static uint64_t Now(const mwinContext* context)
 }
 
 // Whether a waiting request is still the one it was queued as.
-static bool IsCurrent(const mwinContext* context, const mwinTestPending* pending)
+MWIN_NODISCARD static bool IsCurrent(const mwinContext* context, const mwinTestPending* pending)
 {
     const mwinWindow* window = &context->windows[pending->slot];
     const mwinRequest* request = &window->requests[pending->request];
@@ -326,13 +337,13 @@ static mwinOutcome CarryOut(mwinContext* context, uint32_t slot, const mwinReque
     return mwin_outcomeDone;
 }
 
-static bool IsLifecycle(mwinEventKind type)
+MWIN_NODISCARD static bool IsLifecycle(mwinEventKind type)
 {
     return type >= mwin_eventSuspending && type <= mwin_eventResumed;
 }
 
 // Reports about the application rather than a window.
-static bool IsGlobal(mwinEventKind type)
+MWIN_NODISCARD static bool IsGlobal(mwinEventKind type)
 {
     return IsLifecycle(type) || type == mwin_eventKeyboardLayoutChanged;
 }
@@ -557,7 +568,7 @@ mwinResult mwinContext_IsTestHoldEnabled(const mwinContext* context, bool* enabl
 
 // Whether a record type is one a test may report: not the core's own,
 // and not what the test platform's setters report.
-static bool IsReportable(mwinEventKind type)
+MWIN_NODISCARD static bool IsReportable(mwinEventKind type)
 {
     return type != mwin_eventNone && type != mwin_eventWindowCreated &&
            type != mwin_eventWindowDestroyed && type != mwin_eventRequestCompleted &&
@@ -568,7 +579,7 @@ static bool IsReportable(mwinEventKind type)
            !(type >= mwin_eventThemeChanged && type <= mwin_eventLocaleChanged);
 }
 
-static bool HasText(mwinEventKind type)
+MWIN_NODISCARD static bool HasText(mwinEventKind type)
 {
     return type == mwin_eventTextInput || type == mwin_eventImePreedit;
 }
@@ -602,7 +613,7 @@ mwinResult mwinTestQueueReport(mwinTestPlatform* platform, const mwinEvent* even
     size_t length = HasText(event->kind) ? event->data.text.length : 0;
     uint32_t segments = event->kind == mwin_eventImePreedit ? event->data.preedit.segmentCount : 0;
     if (platform->reportCount == MWIN_TEST_REPORTS ||
-        MWIN_TEST_REPORT_TEXT - platform->reportTextUsed < length ||
+        platform->reportTextCapacity - platform->reportTextUsed < length ||
         MWIN_TEST_REPORT_SEGMENTS - platform->reportSegmentsUsed < segments)
     {
         return mwin_errorCapacity;

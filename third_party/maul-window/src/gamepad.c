@@ -9,6 +9,7 @@
 #include "core.h"
 
 #include <math.h>
+#include <string.h>
 
 mwinResult mwinContext_GetGamepads(const mwinContext* context, mwinGamepadId* gamepadsOut,
                                    size_t capacity, size_t* countOut)
@@ -86,7 +87,46 @@ mwinResult mwinGamepad_GetState(const mwinContext* context, mwinGamepadId gamepa
     return mwin_success;
 }
 
-static bool IsStrength(float value)
+// Copies a raw gamepad's controls by number, as mwinGamepad_GetRawButtons
+// says.
+static mwinResult GetRaw(const mwinContext* context, mwinGamepadId gamepad, void* out,
+                         size_t capacity, size_t size, size_t* countOut, bool axes)
+{
+    mwinClearOut(countOut, sizeof *countOut);
+    if (context == nullptr || countOut == nullptr || (out == nullptr && capacity != 0))
+    {
+        return mwinClearItemsOnFailure(mwinMisuse(context), out, capacity, size);
+    }
+    int32_t slot = mwinFindGamepad(context, gamepad);
+    if (slot < 0)
+    {
+        return mwinClearItemsOnFailure(mwin_errorStale, out, capacity, size);
+    }
+    const mwinGamepad* found = &context->gamepads[slot];
+    size_t count = axes ? found->info.rawAxisCount : found->info.rawButtonCount;
+    size_t copied = count < capacity ? count : capacity;
+    if (copied > 0)
+    {
+        memcpy(out, axes ? (const void*)found->rawAxes : (const void*)found->rawButtons,
+               copied * size);
+    }
+    *countOut = count;
+    return mwin_success;
+}
+
+mwinResult mwinGamepad_GetRawButtons(const mwinContext* context, mwinGamepadId gamepad,
+                                     bool* buttonsOut, size_t capacity, size_t* countOut)
+{
+    return GetRaw(context, gamepad, buttonsOut, capacity, sizeof(bool), countOut, false);
+}
+
+mwinResult mwinGamepad_GetRawAxes(const mwinContext* context, mwinGamepadId gamepad, float* axesOut,
+                                  size_t capacity, size_t* countOut)
+{
+    return GetRaw(context, gamepad, axesOut, capacity, sizeof(float), countOut, true);
+}
+
+MWIN_NODISCARD static bool IsStrength(float value)
 {
     return isfinite(value) && value >= 0.0f && value <= 1.0f;
 }

@@ -11,7 +11,9 @@
 // runs the triggers' motors: a new effect cuts the one playing, so the
 // four motors play as one effect, played again with a pair stilled when
 // that pair's time runs out first. The browser gives no battery. Browsers show no pad before the
-// page has had a press of one.
+// page has had a press of one. A pad's buttons and axes are read into
+// rooms of the context's memory, as many as the context keeps of a raw
+// pad and at least those the standard mapping names.
 
 #ifndef MAUL_WINDOW_SRC_WEB_PAD_H
 #define MAUL_WINDOW_SRC_WEB_PAD_H
@@ -20,6 +22,29 @@
 
 // The most of navigator.getGamepads() read.
 #define MWIN_WEB_PADS 8
+
+// The standard mapping's buttons (to the guide, 16) and axes (the two
+// sticks').
+#define MWIN_WEB_STANDARD_BUTTONS 17
+#define MWIN_WEB_STANDARD_AXES    4
+
+// The rooms a pad's controls are read into: the context's raw limits, or
+// the standard mapping's controls where those are more.
+typedef struct mwinWebPadRooms
+{
+    uint32_t buttons;
+    uint32_t axes;
+} mwinWebPadRooms;
+
+static inline mwinWebPadRooms mwinWebPadRoomsOf(const mwinLimits* limits)
+{
+    uint32_t buttons = limits->rawButtonsPerGamepad;
+    uint32_t axes = limits->rawAxesPerGamepad;
+    return (mwinWebPadRooms){
+        .buttons = buttons > MWIN_WEB_STANDARD_BUTTONS ? buttons : MWIN_WEB_STANDARD_BUTTONS,
+        .axes = axes > MWIN_WEB_STANDARD_AXES ? axes : MWIN_WEB_STANDARD_AXES,
+    };
+}
 
 typedef struct mwinWebPad
 {
@@ -39,10 +64,16 @@ typedef struct mwinWebPads
 {
     mwinContext* context;
     mwinWebPad pads[MWIN_WEB_PADS];
+    // The rooms one pad's controls are read into, the platform's memory
+    // (mwinWebPadRoomsOf).
+    bool* buttons;
+    float* axes;
+    mwinWebPadRooms rooms;
 } mwinWebPads;
 
-// Listens for connections; without the Gamepad API there are no pads.
-void mwinWebPadsStart(mwinWebPads* pads, mwinContext* context);
+// Listens for connections, reading pads into the rooms given, as large as
+// mwinWebPadRoomsOf says; without the Gamepad API there are no pads.
+void mwinWebPadsStart(mwinWebPads* pads, mwinContext* context, bool* buttons, float* axes);
 
 // Reads the pads, finds new ones and stills a pair of motors whose time
 // ran out before the other's, at a time.

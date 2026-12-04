@@ -8,6 +8,7 @@
 #include "allocator.h"
 #include "chain.h"
 #include "vulkan_adapter.h"
+#include "vulkan_shared.h"
 
 #include <stdalign.h>
 #include <stddef.h>
@@ -90,7 +91,7 @@ static void Merge(void* into, const void* from, size_t offset, size_t size)
 // Merges the def's features chain into the recipe's: the core
 // feature structs' true members; false for a struct of another type,
 // which the library cannot place without knowing its size.
-static bool MergeFeatures(const VkBaseInStructure* chain, mrhiVulkanEnabled* enabled)
+MRHI_NODISCARD static bool MergeFeatures(const VkBaseInStructure* chain, mrhiVulkanEnabled* enabled)
 {
     for (const VkBaseInStructure* node = chain; node != nullptr; node = node->pNext)
     {
@@ -170,8 +171,9 @@ static uint32_t CountNames(const char* names, size_t bytes)
 }
 
 // Names the recipe's extensions: the swapchain's where the instance
-// presents, mutable descriptors for heterogeneous heaps, and the def's
-// own, copied and each named once. Their count.
+// presents, mutable descriptors for heterogeneous heaps, external memory
+// and semaphores for shared textures, and the def's own, copied and each
+// named once. Their count.
 static uint32_t NameExtensions(const mrhiVulkan* vulkan, const mrhiAllocator* allocator,
                                VkPhysicalDevice physical, const mrhiDeviceDef* def, const char* own,
                                mrhiVulkanRecipe* recipe)
@@ -197,6 +199,11 @@ static uint32_t NameExtensions(const mrhiVulkan* vulkan, const mrhiAllocator* al
     if (def->features.bindlessHeterogeneous)
     {
         recipe->names[count++] = VK_EXT_MUTABLE_DESCRIPTOR_TYPE_EXTENSION_NAME;
+    }
+    // Shared textures are granted only where both are offered.
+    for (uint32_t i = 0; def->features.sharedTextures && i < MRHI_VULKAN_SHARING_EXTENSIONS; ++i)
+    {
+        recipe->names[count++] = mrhiVulkanSharingExtensions[i];
     }
     size_t ownBytes = recipe->ownBytes;
     if (ownBytes > 0 && own != nullptr)
@@ -233,9 +240,9 @@ mrhiResult mrhiVulkanComposeDevice(const mrhiVulkan* vulkan, const mrhiAllocator
         return mrhi_errorInvalid;
     }
     uint32_t ownCount = CountNames(own, ownBytes);
-    // The swapchain, its mutable format, mutable descriptors, and the
-    // def's own.
-    uint32_t most = 3 + ownCount;
+    // The swapchain, its mutable format, mutable descriptors, sharing,
+    // and the def's own.
+    uint32_t most = 3 + MRHI_VULKAN_SHARING_EXTENSIONS + ownCount;
     recipe->names =
         (const char**)mrhiAllocate(allocator, most * sizeof(const char*), alignof(const char*));
     recipe->nameCount = most;
@@ -246,13 +253,20 @@ mrhiResult mrhiVulkanComposeDevice(const mrhiVulkan* vulkan, const mrhiAllocator
         mrhiVulkanEndRecipe(allocator, recipe);
         return mrhi_errorCapacity;
     }
-    uint32_t family = mrhiVulkanQueueFamily(vulkan, physical);
-    recipe->queue = (VkDeviceQueueCreateInfo){
-        .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
-        .queueFamilyIndex = family,
-        .queueCount = 1,
-        .pQueuePriorities = &recipe->priority,
-    };
+    mrhiVulkanQueueFamilies(vulkan, physical, recipe->families);
+    uint32_t queueCount = 0;
+    for (uint32_t c = 0; c < MRHI_PASS_CLASSES; ++c)
+    {
+        if (c == 0 || recipe->families[c] != UINT32_MAX)
+        {
+            recipe->queues[queueCount++] = (VkDeviceQueueCreateInfo){
+                .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+                .queueFamilyIndex = recipe->families[c],
+                .queueCount = 1,
+                .pQueuePriorities = &recipe->priority,
+            };
+        }
+    }
     Enable(&def->features, &recipe->enabled);
     const mrhiDeviceVulkanExtensions* extra = (const mrhiDeviceVulkanExtensions*)mrhiFindStruct(
         def->next, mrhi_structDeviceVulkanExtensions);
@@ -265,8 +279,8 @@ mrhiResult mrhiVulkanComposeDevice(const mrhiVulkan* vulkan, const mrhiAllocator
     recipe->info = (VkDeviceCreateInfo){
         .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
         .pNext = &recipe->enabled.features,
-        .queueCreateInfoCount = 1,
-        .pQueueCreateInfos = &recipe->queue,
+        .queueCreateInfoCount = queueCount,
+        .pQueueCreateInfos = recipe->queues,
         .enabledExtensionCount = count,
         .ppEnabledExtensionNames = recipe->names,
     };

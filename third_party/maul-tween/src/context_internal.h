@@ -53,6 +53,36 @@ typedef struct mtwnTargetSlot
 // velocity field holds an mtwnClipVelocity instead (src/clip_sample.c).
 #define MTWN_TARGET_CLIP_LAZY 16u
 
+// A timeline's times at one end of a sweep: its child time and
+// iteration (the count's own where it has them), whether the end lay near
+// where a hold meets its time's motion, and whether the node moved there.
+typedef struct mtwnEndTimes
+{
+    double child;
+    double iteration;
+    bool edge;
+    bool moving;
+} mtwnEndTimes;
+
+// A timeline's times at the end of a player's last sweep, which are its
+// times at the start of the next unless the player jumped: end is its
+// parent's time there, node the timeline's index plus 1, 0 for none, and
+// the rest its mtwnEndTimes there, laid out in 32 bytes.
+typedef struct mtwnSweptEnd
+{
+    double end;
+    double child;
+    double iteration;
+    uint32_t node;
+    bool edge;
+    bool moving;
+} mtwnSweptEnd;
+
+static_assert(sizeof(mtwnSweptEnd) == 32, "a player's kept end stays 32 bytes");
+
+// The timelines a player keeps the ends of, its clip's first.
+#define MTWN_SWEPT_ENDS 2
+
 // What a player is.
 #define MTWN_PLAYER_TRANSITION 1u
 #define MTWN_PLAYER_CLIP       2u
@@ -90,6 +120,8 @@ typedef struct mtwnClipPlay
     bool essential;
     // Its place in this update's staging plus 1, 0 for none.
     uint32_t stagedAt;
+    // Its first timelines' times at its last sweep's end (src/sweep.c).
+    mtwnSweptEnd sweptEnds[MTWN_SWEPT_ENDS];
 } mtwnClipPlay;
 
 // A player: a transition or a clip's player. A transition's header link
@@ -178,7 +210,7 @@ typedef struct mtwnPlayerSlot
 
 // Whether a kind moves along a path by its progress: colors, rotations and
 // scales.
-static inline bool mtwnIsPathKind(mtwnValueKind kind)
+MTWN_NODISCARD static inline bool mtwnIsPathKind(mtwnValueKind kind)
 {
     return kind == mtwn_valueColor || kind == mtwn_valueRotation || kind == mtwn_valueScale;
 }
@@ -221,6 +253,13 @@ typedef struct mtwnClipNode
     // For a track: the node before it is a track of the same parent,
     // start and timing, so its timing results are that track's.
     bool sharesTiming;
+    // From its timing as finished, for the sweep's shortcuts
+    // (src/crossing.h): whether its iterations start after its first,
+    // whether the count has positions in them, and whether the timing
+    // model's are the count's before its active end.
+    bool startsAfterFirst;
+    bool hasPositions;
+    bool modelPositions;
     mtwnVec4 step;
 } mtwnClipNode;
 
@@ -249,6 +288,15 @@ typedef struct mtwnNodeTime
     // iteration's start): held at both ends, it may still have crossed what
     // lies at the held time.
     bool atEdge;
+    // From a sweep for the sample after it: the timing model's child time
+    // and direction at the local time modelLocal, known only where the
+    // sweep found the node in its active phase with an effect. There the
+    // sweep's timing, filled both ways and taken forwards, gives what the
+    // sample's does at the same local time going forwards, bit for bit.
+    double modelLocal;
+    double modelChild;
+    bool modelForwards;
+    bool modelKnown;
 } mtwnNodeTime;
 
 typedef struct mtwnClipSlot
@@ -364,14 +412,16 @@ struct mtwnContext
     uint64_t aloneEpoch;
     bool aloneFresh;
     // For tests: every record counted, none left out as certainly missed
-    // or settled, to check that leaving them out changes nothing.
+    // or settled, and every timeline's times at a sweep's start worked out
+    // again, none taken from the sweep before, to check that the shortcuts
+    // change nothing.
     bool countEvery;
     uint32_t playingOn;
 };
 
 // Whether two doubles are the same bits: a key's inputs, where -0 and +0
 // (and a rate's sign) differ and NaN is one value.
-static inline bool mtwnSameBits(double a, double b)
+MTWN_NODISCARD static inline bool mtwnSameBits(double a, double b)
 {
     uint64_t x = 0;
     uint64_t y = 0;
@@ -392,7 +442,7 @@ static inline void mtwnCountMisuse(const mtwnContext* context)
 // Marks a context busy for one of its functions: false, with one misuse
 // counted, when one is running already, the host's code it runs calling
 // back in. A NULL context passes, for the call to refuse.
-static inline bool mtwnEnter(mtwnContext* context)
+MTWN_NODISCARD static inline bool mtwnEnter(mtwnContext* context)
 {
     if (context == NULL)
     {
@@ -422,7 +472,7 @@ static inline void mtwnLeave(mtwnContext* context)
 // which could run the same code again, into itself. It takes the context
 // const, as the misuse count does: the flag too is a part every call may
 // write, and a context is never an object defined const.
-static inline bool mtwnEnterReading(const mtwnContext* context)
+MTWN_NODISCARD static inline bool mtwnEnterReading(const mtwnContext* context)
 {
     return mtwnEnter((mtwnContext*)context);
 }
@@ -437,7 +487,7 @@ static inline bool mtwnEnterReading(const mtwnContext* context)
 // reads before the clear. A group the host runs inline on the calling
 // thread, within enqueueTask, finds it set too. True when refused, with
 // one misuse counted.
-static inline bool mtwnRefuseInGroups(const mtwnContext* context)
+MTWN_NODISCARD static inline bool mtwnRefuseInGroups(const mtwnContext* context)
 {
     if (context == NULL || !context->grouping)
     {
@@ -503,7 +553,7 @@ static inline void mtwnMarkChanged(mtwnContext* context, uint32_t index1)
 
 // The value with the kind's channels kept and the others 0, or false when
 // the kind refuses it: a channel not finite, or a rotation all zero.
-bool mtwnAcceptValue(mtwnValueKind kind, mtwnVec4 value, mtwnVec4* out);
+MTWN_NODISCARD bool mtwnAcceptValue(mtwnValueKind kind, mtwnVec4 value, mtwnVec4* out);
 
 // Takes a player slot, put last in creation order; 0 when the pool is
 // full.
@@ -572,9 +622,10 @@ void mtwnSortEvents(mtwnContext* context, uint32_t count);
 
 // Records what a clip's player's time crossed sweeping from its swept
 // time to 'to' at a rate, the host's time running from hostFrom to hostTo;
-// a sweep from no time takes 'to' itself.
-void mtwnSweepEvents(mtwnContext* context, mtwnWork* work, uint32_t player, double to, double rate,
-                     double hostFrom, double hostTo);
+// a sweep from no time takes 'to' itself. True when it worked out the
+// clip's node times, whose model times the player's sample may then take.
+MTWN_NODISCARD bool mtwnSweepEvents(mtwnContext* context, mtwnWork* work, uint32_t player,
+                                    double to, double rate, double hostFrom, double hostTo);
 // The same for a player near the last the work advanced: one in step with
 // the last noted takes its records, the second in step keeps its own.
 void mtwnSweepEventsNear(mtwnContext* context, mtwnWork* work, uint32_t player, double to,
@@ -587,10 +638,10 @@ void mtwnPlayerEvent(mtwnContext* context, uint32_t player, mtwnEventKind kind, 
 
 // Samples a clip's player's tree at its current time into its targets:
 // rate is how fast its time moves (0 when held), backwards its playback
-// direction; committing writes the values as the bases too
-// (src/clip_sample.c).
+// direction; committing writes the values as the bases too; swept when
+// the player's sweep just worked out the node times (src/clip_sample.c).
 void mtwnSampleClip(mtwnContext* context, mtwnWork* work, const mtwnClipPlay* play, double current,
-                    double rate, bool backwards, bool commit);
+                    double rate, bool backwards, bool commit, bool swept);
 // The same for a player near the last the work advanced, as
 // mtwnSweepEventsNear: its track results taken or kept.
 void mtwnSampleClipNear(mtwnContext* context, mtwnWork* work, const mtwnClipPlay* play,
@@ -757,8 +808,8 @@ void mtwnApplyTrack(mtwnContext* context, const mtwnTrackOut* out, mtwnWork* gro
 // Advances a clip's player from the last update's host time to this one's
 // in a work, what it crossed recorded and it sampled: true when it has
 // finished and is not kept, to be freed (src/player.c).
-bool mtwnAdvanceClipPlayer(mtwnContext* context, mtwnWork* work, uint32_t player, double before,
-                           double now);
+MTWN_NODISCARD bool mtwnAdvanceClipPlayer(mtwnContext* context, mtwnWork* work, uint32_t player,
+                                          double before, double now);
 
 // The node times a work samples and sweeps a clip in: a group's own, but
 // a clip's own when the clip has one player, which no other group can
@@ -773,7 +824,7 @@ static inline mtwnNodeTime* mtwnTimesFor(const mtwnWork* work, mtwnClipSlot* cli
 // Whether a target's writers need an order among them: two clips'
 // players' bindings or more, or one beside a transition. One binding alone
 // is composed in its player's group.
-static inline bool mtwnLayered(const mtwnTargetSlot* slot)
+MTWN_NODISCARD static inline bool mtwnLayered(const mtwnTargetSlot* slot)
 {
     return slot->clipWriters >= 2u || (slot->clipWriters == 1u && slot->header.link != 0);
 }
@@ -817,7 +868,8 @@ void mtwnRunClipGroups(mtwnContext* context, double before, double now);
 // The serial pass's part for the next clip's player the phase staged: its
 // records queued and its results applied, or, left to this pass, advanced
 // here; true when it has finished and is not kept.
-bool mtwnApplyStaged(mtwnContext* context, uint32_t player, double before, double now);
+MTWN_NODISCARD bool mtwnApplyStaged(mtwnContext* context, uint32_t player, double before,
+                                    double now);
 
 // After the serial pass: the records the groups dropped counted.
 void mtwnEndClipGroups(mtwnContext* context);

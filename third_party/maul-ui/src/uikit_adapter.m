@@ -11,6 +11,7 @@
 #include "allocator.h"
 #include "fpenv.h"
 #include "host_call.h"
+#include "invariant.h"
 #include "uikit.h"
 
 #include <stdalign.h>
@@ -20,7 +21,7 @@ static void Post(UIAccessibilityNotifications notification, id argument)
     UIAccessibilityPostNotification(notification, argument);
 }
 
-static bool IsValid(const muiUikitAdapterDef* def)
+MUI_NODISCARD static bool IsValid(const muiUikitAdapterDef* def)
 {
     return muiIsAllocatorValid(&def->allocator) && def->nodes != 0 && def->view != nullptr &&
            def->action != nullptr && def->scale > 0.0f;
@@ -192,7 +193,11 @@ MUIAccessibilityElement* muiUikitElementOf(muiUikitAdapter* adapter, uint64_t id
         element = [[kind alloc] initWithAccessibilityContainer:adapter->view];
         element->adapter = adapter;
         element->nodeId = id;
-        if (!muiIdMapInsert(&adapter->elementById, id, element))
+        bool inserted = muiIdMapInsert(&adapter->elementById, id, element);
+        // One element for each node the tree holds, a nonzero id, and
+        // room for twice the nodes (MapSizeOf).
+        MUI_ASSERT(inserted);
+        if (!inserted)
         {
             ForgetElement(element);
             return nil;
@@ -214,7 +219,10 @@ MUIAccessibilityContainer* muiUikitContainerOf(muiUikitAdapter* adapter, uint64_
             [[MUIAccessibilityContainer alloc] initWithAccessibilityContainer:adapter->view];
         container->adapter = adapter;
         container->nodeId = id;
-        if (!muiIdMapInsert(&adapter->containerById, id, container))
+        bool inserted = muiIdMapInsert(&adapter->containerById, id, container);
+        // As for elements: one container for each node the tree holds.
+        MUI_ASSERT(inserted);
+        if (!inserted)
         {
             ForgetContainer(container);
             return nil;
@@ -226,15 +234,19 @@ MUIAccessibilityContainer* muiUikitContainerOf(muiUikitAdapter* adapter, uint64_
 uint32_t muiUikitChildrenOf(const muiUikitAdapter* adapter, uint64_t id)
 {
     uint32_t count = 0;
-    if (muiAccessTree_GetShownChildren(adapter->tree, id, adapter->scratch, adapter->nodes,
-                                       &count) != mui_success)
+    muiResult listed =
+        muiAccessTree_GetShownChildren(adapter->tree, id, adapter->scratch, adapter->nodes, &count);
+    // Callers ask for a held node's children, and the scratch holds every
+    // node.
+    MUI_ASSERT(listed == mui_success);
+    if (listed != mui_success)
     {
         count = 0;
     }
     return count;
 }
 
-static bool HasChildren(const muiUikitAdapter* adapter, uint64_t id)
+MUI_NODISCARD static bool HasChildren(const muiUikitAdapter* adapter, uint64_t id)
 {
     uint32_t count = 0;
     muiResult status = muiAccessTree_GetShownChildren(adapter->tree, id, nullptr, 0, &count);
@@ -502,8 +514,12 @@ NSString* muiUikitNameOf(const muiUikitAdapter* adapter, uint64_t id)
     }
     char* name = muiAllocateMarked(&adapter->busy, &adapter->allocator, length + 1, 1);
     NSString* string = nil;
-    if (name != nullptr &&
-        muiAccessTree_GetName(adapter->tree, id, name, length + 1, &length) == mui_success)
+    muiResult named = name != nullptr
+                          ? muiAccessTree_GetName(adapter->tree, id, name, length + 1, &length)
+                          : mui_errorCapacity;
+    // The tree is the one that gave the length: the name fits.
+    MUI_ASSERT(name == nullptr || named == mui_success);
+    if (named == mui_success)
     {
         string = [NSString stringWithUTF8String:name];
     }

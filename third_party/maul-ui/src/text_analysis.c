@@ -41,26 +41,43 @@ static void FreeScratch(const muiAllocator* allocator, Scratch* scratch)
 }
 
 // Appends a paragraph's line break opportunities, its offsets from at.
-static bool FindBreaks(const muiAllocator* allocator, Scratch* scratch, const char* text,
-                       uint32_t at, uint32_t length, muiTextAnalysis* analysis)
+// Maul Unicode is asked once, into room for an opportunity every other
+// byte, which only text broken after nearly every character passes; then
+// it says how many there are, and is asked again into that room.
+MUI_NODISCARD static bool FindBreaks(const muiAllocator* allocator, Scratch* scratch,
+                                     const char* text, uint32_t at, uint32_t length,
+                                     muiTextAnalysis* analysis)
 {
+    size_t capacity = (size_t)length / 2 + 16;
     size_t count = 0;
-    if (muniFindLineBreaks(text + at, length, nullptr, nullptr, 0, &count) != muni_errorCapacity ||
-        count == 0)
+    for (int pass = 0; pass < 2; pass++)
+    {
+        if (!muiReserveItems(allocator, &scratch->offsets, capacity, 0, sizeof(size_t)) ||
+            !muiReserveItems(allocator, &scratch->mandatory, capacity, 0, sizeof(bool)))
+        {
+            return false;
+        }
+        muniResult result = muniFindLineBreaks(text + at, length, scratch->offsets.data,
+                                               scratch->mandatory.data, capacity, &count);
+        if (result != muni_errorCapacity)
+        {
+            break;
+        }
+        capacity = count;
+    }
+    // The same text gives the same count, so the second pass fits.
+    MUI_ASSERT(count <= capacity);
+    count = count < capacity ? count : capacity;
+    if (count == 0)
     {
         return true;
     }
     size_t kept = analysis->breakCount;
-    if (!muiReserve(allocator, &scratch->offsets, count * sizeof(size_t)) ||
-        !muiReserve(allocator, &scratch->mandatory, count * sizeof(bool)) ||
-        !muiReserveKeeping(allocator, &analysis->breaks, (kept + count) * sizeof(muiTextBreak),
-                           kept * sizeof(muiTextBreak)))
+    if (!muiReserveItems(allocator, &analysis->breaks, (uint64_t)kept + count, kept,
+                         sizeof(muiTextBreak)))
     {
         return false;
     }
-    size_t found = 0;
-    (void)muniFindLineBreaks(text + at, length, scratch->offsets.data, scratch->mandatory.data,
-                             count, &found);
     const size_t* offsets = scratch->offsets.data;
     const bool* must = scratch->mandatory.data;
     muiTextBreak* breaks = (muiTextBreak*)analysis->breaks.data + kept;
@@ -72,25 +89,42 @@ static bool FindBreaks(const muiAllocator* allocator, Scratch* scratch, const ch
     return true;
 }
 
-// Appends a paragraph's script runs, their ends from at.
-static bool FindScripts(const muiAllocator* allocator, Scratch* scratch, const char* text,
-                        uint32_t at, uint32_t length, muiTextAnalysis* analysis)
+// Appends a paragraph's script runs, their ends from at: asked once into
+// room for a few runs, and again into room for as many as there are when
+// they do not fit.
+MUI_NODISCARD static bool FindScripts(const muiAllocator* allocator, Scratch* scratch,
+                                      const char* text, uint32_t at, uint32_t length,
+                                      muiTextAnalysis* analysis)
 {
+    size_t capacity = 16;
     size_t count = 0;
-    if (muniFindScriptRuns(text + at, length, nullptr, 0, &count) != muni_errorCapacity ||
-        count == 0)
+    for (int pass = 0; pass < 2; pass++)
+    {
+        if (!muiReserveItems(allocator, &scratch->runs, capacity, 0, sizeof(muniScriptRun)))
+        {
+            return false;
+        }
+        muniResult result =
+            muniFindScriptRuns(text + at, length, scratch->runs.data, capacity, &count);
+        if (result != muni_errorCapacity)
+        {
+            break;
+        }
+        capacity = count;
+    }
+    // The same text gives the same count, so the second pass fits.
+    MUI_ASSERT(count <= capacity);
+    count = count < capacity ? count : capacity;
+    if (count == 0)
     {
         return true;
     }
     size_t kept = analysis->scriptCount;
-    if (!muiReserve(allocator, &scratch->runs, count * sizeof(muniScriptRun)) ||
-        !muiReserveKeeping(allocator, &analysis->scripts, (kept + count) * sizeof(muiTextScript),
-                           kept * sizeof(muiTextScript)))
+    if (!muiReserveItems(allocator, &analysis->scripts, (uint64_t)kept + count, kept,
+                         sizeof(muiTextScript)))
     {
         return false;
     }
-    size_t found = 0;
-    (void)muniFindScriptRuns(text + at, length, scratch->runs.data, count, &found);
     const muniScriptRun* runs = scratch->runs.data;
     muiTextScript* scripts = (muiTextScript*)analysis->scripts.data + kept;
     for (size_t i = 0; i < count; i++)
@@ -105,8 +139,8 @@ static bool FindScripts(const muiAllocator* allocator, Scratch* scratch, const c
 // up to end, each paragraph found alone (UAX #14 breaks and UAX #24
 // runs never reach across a mandatory break), so that an edit finds a
 // paragraph's again as a whole text's analysis does.
-static bool AnalyzeParagraphs(const muiAllocator* allocator, const char* text, uint32_t start,
-                              uint32_t end, muiTextAnalysis* analysis)
+MUI_NODISCARD static bool AnalyzeParagraphs(const muiAllocator* allocator, const char* text,
+                                            uint32_t start, uint32_t end, muiTextAnalysis* analysis)
 {
     Scratch scratch = {0};
     bool fits = true;
@@ -130,8 +164,8 @@ typedef struct Piece
 
 // Copies the text the pieces make in turn into an analysis, so a piece
 // may be the block's own old text.
-static bool Join(const muiAllocator* allocator, const Piece* pieces, uint32_t count,
-                 muiTextAnalysis* analysis)
+MUI_NODISCARD static bool Join(const muiAllocator* allocator, const Piece* pieces, uint32_t count,
+                               muiTextAnalysis* analysis)
 {
     uint32_t length = 0;
     for (uint32_t i = 0; i < count; i++)
@@ -215,8 +249,9 @@ static void Copy(void* to, const void* from, size_t bytes)
 
 // The block's tables with its old paragraphs from 0 up to from and from
 // oldTo on, moved by delta, around a region's: in analysis, made whole.
-static bool Splice(const muiAllocator* allocator, const muiTextBlock* block, uint32_t from,
-                   uint32_t oldTo, int64_t delta, muiTextAnalysis* analysis)
+MUI_NODISCARD static bool Splice(const muiAllocator* allocator, const muiTextBlock* block,
+                                 uint32_t from, uint32_t oldTo, int64_t delta,
+                                 muiTextAnalysis* analysis)
 {
     // The region lies within the old text, from its start, so the
     // tables' entries up to from and past oldTo are apart.
@@ -234,10 +269,10 @@ static bool Splice(const muiAllocator* allocator, const muiTextBlock* block, uin
                scriptsBefore + scriptsAfter <= block->scriptCount);
     analysis->breakCount = breaksBefore + region.breakCount + breaksAfter;
     analysis->scriptCount = scriptsBefore + region.scriptCount + scriptsAfter;
-    bool fits =
-        muiReserve(allocator, &analysis->breaks, analysis->breakCount * sizeof(muiTextBreak) + 1) &&
-        muiReserve(allocator, &analysis->scripts,
-                   analysis->scriptCount * sizeof(muiTextScript) + 1);
+    bool fits = muiReserveItems(allocator, &analysis->breaks, (uint64_t)analysis->breakCount + 1u,
+                                0, sizeof(muiTextBreak)) &&
+                muiReserveItems(allocator, &analysis->scripts, (uint64_t)analysis->scriptCount + 1u,
+                                0, sizeof(muiTextScript));
     if (fits)
     {
         muiTextBreak* outBreaks = analysis->breaks.data;

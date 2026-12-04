@@ -195,7 +195,8 @@ extern "C"
     /// a polygon stands at the midpoint of the portal it is
     /// left by toward the goals, and its cost is the next polygon's plus
     /// the walk between them times the next polygon's area cost, with an
-    /// off-mesh link's cost where the way crosses one. Ties go to the lower
+    /// off-mesh link's cost where the way crosses one and the next
+    /// polygon's entering cost where its area is another. Ties go to the lower
     /// cost, then the polygon of the lower slot and index; the same navmesh
     /// and goals give the same field on every platform. A polygon with two
     /// ways on of equal cost keeps one of them, the same on every platform,

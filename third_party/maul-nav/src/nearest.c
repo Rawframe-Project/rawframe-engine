@@ -9,6 +9,7 @@
 #include "fpenv.h"
 #include "navmesh.h"
 #include "outputs.h"
+#include "polygon_tree.h"
 #include "polymesh.h"
 #include "query_filter.h"
 #include "raster.h"
@@ -194,7 +195,8 @@ mnavPos3 mnavDetailWorld(const mnavNavmesh* navmesh, int32_t slot, const mnavDet
                       f.z0 + (double)v->z / SUBCELLS * f.cell};
 }
 
-// The search: the query, the box in world meters, and the best so far.
+// The search: the query, the box in world meters, and the best so far,
+// with its polygon index when it lies on the tile being searched, else -1.
 typedef struct Search
 {
     const mnavNavmesh* navmesh;
@@ -203,6 +205,7 @@ typedef struct Search
     double step;
     double bestScore;
     double bestDistance;
+    int32_t tileBest;
     mnavNearest* result;
 } Search;
 
@@ -244,9 +247,27 @@ MNAV_NODISCARD static bool InBox(const Search* s, const mnavFrame* f, const mnav
            y1 >= s->point.y - s->half.y && y0 <= s->point.y + s->half.y;
 }
 
+// Whether a node of a tile's polygon tree meets the box: for a leaf, the
+// same test as InBox on its polygon, and true for a node whenever it is
+// for a leaf under it, since a frame's mapping from cells to meters never
+// decreases.
+MNAV_NODISCARD static bool NodeInBox(const Search* s, const mnavFrame* f, const mnavTreeNode* n)
+{
+    double x0 = f->x0 + (double)n->low[0] * f->cell;
+    double x1 = f->x0 + (double)n->high[0] * f->cell;
+    double z0 = f->z0 + (double)n->low[2] * f->cell;
+    double z1 = f->z0 + (double)n->high[2] * f->cell;
+    double y0 = f->y0 + ((double)n->low[1] - MNAV_HEIGHT_OFFSET) * f->height;
+    double y1 = f->y0 + ((double)n->high[1] - MNAV_HEIGHT_OFFSET) * f->height;
+    return x1 >= s->point.x - s->half.x && x0 <= s->point.x + s->half.x &&
+           z1 >= s->point.z - s->half.z && z0 <= s->point.z + s->half.z &&
+           y1 >= s->point.y - s->half.y && y0 <= s->point.y + s->half.y;
+}
+
 // Scores polygon p of the tile in slot when its nearest point lies in the
-// box, and keeps it when it beats the best: by score, then distance; the
-// first visited keeps ties.
+// box, and keeps it when it beats the best: by score, then distance, then
+// the lower polygon index of the same tile; a best of a tile searched
+// before keeps ties.
 static void Consider(Search* s, const mnavFrame* f, int32_t slot, const mnavTile* tile, int32_t p)
 {
     const mnavPolygon* polygon = &tile->mesh.polygons[p];
@@ -278,13 +299,16 @@ static void Consider(Search* s, const mnavFrame* f, int32_t slot, const mnavTile
     double distance = dx * dx + dy * dy + dz * dz;
     double beyond = fabs(dy) - s->step;
     double score = over ? (beyond > 0.0 ? beyond * beyond : 0.0) : distance;
-    bool better = score < s->bestScore || (score == s->bestScore && distance < s->bestDistance);
+    bool better = score < s->bestScore ||
+                  (score == s->bestScore && (distance < s->bestDistance ||
+                                             (distance == s->bestDistance && p < s->tileBest)));
     if (!better)
     {
         return;
     }
     s->bestScore = score;
     s->bestDistance = distance;
+    s->tileBest = p;
     s->result->polygon =
         (mnavPolygonId){(uint32_t)slot + 1, s->navmesh->slots[slot].generation, (uint32_t)p};
     s->result->point = point;
@@ -372,7 +396,7 @@ mnavResult mnavFindPolygonsWork(const mnavNavmesh* navmesh, const mnavQueryFilte
         return checked;
     }
     mnavPos3 half = {(double)halfExtents.x, (double)halfExtents.y, (double)halfExtents.z};
-    Search s = {navmesh, center, half, 0.0, 0.0, 0.0, nullptr};
+    Search s = {navmesh, center, half, 0.0, 0.0, 0.0, -1, nullptr};
     mnavCover c = mnavCoverOf(navmesh, center, half);
     int64_t loaded = 0;
     // int32_t is enough: 2^31 polygons would take over 64 GB of tiles.
@@ -459,6 +483,7 @@ mnavResult mnavFindNearestWork(const mnavNavmesh* navmesh, const mnavQueryFilter
                 (double)navmesh->cells.agentStep * (double)def->cellHeight,
                 (double)INFINITY,
                 (double)INFINITY,
+                -1,
                 nearestOut};
     mnavCover c = mnavCoverOf(navmesh, point, half);
     int64_t loaded = 0;
@@ -473,12 +498,21 @@ mnavResult mnavFindNearestWork(const mnavNavmesh* navmesh, const mnavQueryFilter
         loaded += 1;
         const mnavTile* tile = navmesh->slots[place->slot].tile;
         mnavFrame f = mnavFrameOf(navmesh, place->x, place->z);
-        for (int32_t p = 0; p < tile->mesh.polygonCount; ++p)
+        s.tileBest = -1;
+        // The polygons meeting the box, through the tree: a node missing
+        // it is skipped with its subtree.
+        const mnavPolygonTree* tree = &tile->tree;
+        int32_t n = 0;
+        while (n < tree->nodeCount)
         {
-            if (mnavIncludes(usable, tile->mesh.polygons[p].area) && InBox(&s, &f, tile, p))
+            const mnavTreeNode* node = &tree->nodes[n];
+            bool meets = NodeInBox(&s, &f, node);
+            int32_t p = node->index;
+            if (p >= 0 && meets && mnavIncludes(usable, tile->mesh.polygons[p].area))
             {
                 Consider(&s, &f, place->slot, tile, p);
             }
+            n += p >= 0 || meets ? 1 : -p;
         }
     }
     nearestOut->incomplete = loaded < (c.x1 - c.x0 + 1) * (c.z1 - c.z0 + 1);

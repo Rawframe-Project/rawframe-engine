@@ -7,6 +7,7 @@
 
 #include "allocator.h"
 #include "fpenv.h"
+#include "invariant.h"
 #include "text_block.h"
 #include "text_blocks.h"
 #include "text_boxes.h"
@@ -26,16 +27,15 @@
 
 // A line's clusters, after those kept, in the node's own space: the
 // content box's place added; false when memory runs out.
-static bool ReadClusters(const muiLaidText* laid, uint32_t index, muiRect content,
-                         muiTextBlock* block, uint32_t* countInOut)
+MUI_NODISCARD static bool ReadClusters(const muiLaidText* laid, uint32_t index, muiRect content,
+                                       muiTextBlock* block, uint32_t* countInOut)
 {
     muiTextBoxes boxes;
     muiTextService* service = laid->paragraph.service;
     uint32_t kept = *countInOut;
     if (!muiGetLineBoxes(laid, index, &boxes) ||
-        !muiReserveKeeping(&service->allocator, &block->accessClusters,
-                           (kept + boxes.count) * sizeof(muiAccessCluster),
-                           kept * sizeof(muiAccessCluster)))
+        !muiReserveItems(&service->allocator, &block->accessClusters, (uint64_t)kept + boxes.count,
+                         kept, sizeof(muiAccessCluster)))
     {
         return false;
     }
@@ -89,15 +89,16 @@ static void OmitFar(const muiLaidText* laid, muiRect content, muiRect shown,
 // Where the lines of a node's text start and where the clusters of those
 // near what is shown are, as painting lays them out in its content box,
 // kept in the block; false when they cannot be laid out.
-static bool ReadLines(const muiTextHost* host, muiNodeId nodeId, muiRect shown, muiTextBlock* block,
-                      muiAccessTextMarks* marks)
+MUI_NODISCARD static bool ReadLines(const muiTextHost* host, muiNodeId nodeId, muiRect shown,
+                                    muiTextBlock* block, muiAccessTextMarks* marks)
 {
     muiRect content = muiNode_GetContentRect(host->context, nodeId);
     muiLaidText laid;
     muiAllocator* allocator = &host->service->allocator;
     if (muiLayText(host, nodeId, content.width, &laid) != mui_success || laid.lineCount == 0 ||
-        !muiReserve(allocator, &block->accessLines, laid.lineCount * sizeof(size_t)) ||
-        !muiReserve(allocator, &block->accessLineBoxes, laid.lineCount * sizeof(muiAccessLineBox)))
+        !muiReserveItems(allocator, &block->accessLines, laid.lineCount, 0, sizeof(size_t)) ||
+        !muiReserveItems(allocator, &block->accessLineBoxes, laid.lineCount, 0,
+                         sizeof(muiAccessLineBox)))
     {
         return false;
     }
@@ -130,8 +131,9 @@ static bool ReadLines(const muiTextHost* host, muiNodeId nodeId, muiRect shown, 
 // count words, the count moved past them; false when memory runs out. A
 // paragraph's start and end are word breaks, so whole paragraphs are
 // segmented alone.
-static bool SegmentWords(const muiAllocator* allocator, const char* text, uint32_t from,
-                         uint32_t to, muiBuffer* buffer, uint32_t* countInOut)
+MUI_NODISCARD static bool SegmentWords(const muiAllocator* allocator, const char* text,
+                                       uint32_t from, uint32_t to, muiBuffer* buffer,
+                                       uint32_t* countInOut)
 {
     muniSegmentIterator iterator;
     if (to == from ||
@@ -148,8 +150,8 @@ static bool SegmentWords(const muiAllocator* allocator, const char* text, uint32
         if (end > start && muniSegmentIterator_GetWordKind(&iterator, &kind) == muni_success &&
             kind != muni_wordNone)
         {
-            if (!muiReserveKeeping(allocator, buffer, (count + 1) * sizeof(muiAccessWord),
-                                   count * sizeof(muiAccessWord)))
+            if (!muiReserveItems(allocator, buffer, (uint64_t)count + 1u, count,
+                                 sizeof(muiAccessWord)))
             {
                 return false;
             }
@@ -180,26 +182,40 @@ static uint32_t WordFrom(const muiAccessWord* words, uint32_t count, uint32_t of
 
 // The words of the paragraphs edits changed in place of those they had,
 // segmented apart; those after moved by the change in length.
-static bool SpliceWords(const muiAllocator* allocator, const char* text, uint32_t length,
-                        muiWordCache* cache)
+MUI_NODISCARD static bool SpliceWords(const muiAllocator* allocator, const char* text,
+                                      uint32_t length, muiWordCache* cache)
 {
     uint32_t from = cache->stale.start;
     uint32_t to = cache->stale.end;
     int64_t delta = (int64_t)length - (int64_t)cache->length;
+    // The stale region covers every edit since the words were read
+    // (MarkStale in text_blocks.c): the text before it and after it is
+    // the old text's, so the region lies in the text and, ended where it
+    // ended before the edits, in the old one.
+    MUI_ASSERT(from <= to && to <= length && (int64_t)from <= (int64_t)to - delta &&
+               (int64_t)to - delta <= (int64_t)cache->length);
     uint32_t first = WordFrom(cache->words.data, cache->count, from, false);
     uint32_t after =
         WordFrom(cache->words.data, cache->count, (uint32_t)((int64_t)to - delta), true);
+    // A word that starts at the old region's end or past it ends past its
+    // start.
+    MUI_ASSERT(first <= after);
     muiBuffer region = {0};
     uint32_t added = 0;
     uint32_t tail = cache->count - after;
     size_t size = sizeof(muiAccessWord);
     bool fits = SegmentWords(allocator, text, from, to, &region, &added) &&
-                muiReserveKeeping(allocator, &cache->words, (first + added + tail) * size,
-                                  cache->count * size);
+                muiReserveItems(allocator, &cache->words, (uint64_t)first + added + tail,
+                                cache->count, size);
     if (fits)
     {
         muiAccessWord* words = cache->words.data;
-        memmove(words + first + added, words + after, tail * size);
+        // With no words kept and none added there may be no buffer, which
+        // memmove may not be given, even for no bytes.
+        if (tail != 0)
+        {
+            memmove(words + first + added, words + after, tail * size);
+        }
         if (added != 0)
         {
             memcpy(words + first, region.data, added * size);
@@ -219,7 +235,8 @@ static bool SpliceWords(const muiAllocator* allocator, const char* text, uint32_
 // first time and after a change they did not follow, else only in the
 // paragraphs edits changed since. False when memory runs out, the words
 // then segmented whole the next time.
-static bool ReadWords(muiTextService* service, muiTextBlock* block, muiAccessTextMarks* marks)
+MUI_NODISCARD static bool ReadWords(muiTextService* service, muiTextBlock* block,
+                                    muiAccessTextMarks* marks)
 {
     muiWordCache* cache = &block->accessWords;
     const char* text = block->text.data;
@@ -248,8 +265,8 @@ static bool ReadWords(muiTextService* service, muiTextBlock* block, muiAccessTex
     return true;
 }
 
-static bool AccessTextOf(void* user, muiNodeId nodeId, uint64_t hostKey, const muiRect* shown,
-                         muiAccessContent* contentOut)
+MUI_NODISCARD static bool AccessTextOf(void* user, muiNodeId nodeId, uint64_t hostKey,
+                                       const muiRect* shown, muiAccessContent* contentOut)
 {
     const muiTextHost* host = user;
     const muiTextBlockId blockId = {(uint32_t)hostKey, (uint32_t)(hostKey >> 32)};
@@ -288,8 +305,9 @@ static bool AccessTextOf(void* user, muiNodeId nodeId, uint64_t hostKey, const m
     return true;
 }
 
-static MUI_NOINLINE bool AccessTextOfWorker(void* user, muiNodeId nodeId, uint64_t hostKey,
-                                            const muiRect* shown, muiAccessContent* contentOut)
+MUI_NODISCARD static MUI_NOINLINE bool AccessTextOfWorker(void* user, muiNodeId nodeId,
+                                                          uint64_t hostKey, const muiRect* shown,
+                                                          muiAccessContent* contentOut)
 {
     const muiTextHost* host = user;
     bool held = false;
@@ -312,7 +330,7 @@ bool muiReadAccessText(void* user, muiNodeId nodeId, uint64_t hostKey, const mui
 }
 
 // Whether an offset of the text as shown lies at a character's start.
-static bool IsShownStart(const muiTextBlock* shown, size_t offset)
+MUI_NODISCARD static bool IsShownStart(const muiTextBlock* shown, size_t offset)
 {
     const unsigned char* text = shown->text.data;
     return offset == shown->length || (offset < shown->length && (text[offset] & 0xC0u) != 0x80u);

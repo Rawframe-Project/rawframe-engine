@@ -10,6 +10,7 @@
 #include "rawframe/window/events.h"
 #include "rawframe/window/windows.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -62,7 +63,7 @@ struct Rumble {
     float low = 0;
     float high = 0;
     std::uint32_t milliseconds = 0;
-    std::uint32_t count = 0;
+    std::size_t count = 0;
 };
 [[nodiscard]] result::Result<Rumble> rumbleOf(Windows& windows, GamepadId gamepad);
 

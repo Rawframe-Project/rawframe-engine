@@ -8,8 +8,12 @@
 #include "evdev.h"
 #include "xkb_keyboard.h"
 
+#include <errno.h>
+#include <fcntl.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/sendfile.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 // The most repeats one pump posts after a stall; the rest are dropped.
@@ -23,6 +27,42 @@ static void PostLayoutChange(mwinWaylandPlatform* platform)
     mwinPostGlobal(platform->context, &event);
 }
 
+// A keymap file the compositor cannot shrink while the library reads it,
+// which would fault the read (SIGBUS): the compositor's own when sealed
+// against shrinking, as current compositors send it, else a copy the
+// kernel makes into a memory file of the library's. -1 when the copy
+// cannot be made or comes out shorter than the size.
+static int SteadyKeymap(int fd, uint32_t size)
+{
+    int seals = fcntl(fd, F_GET_SEALS);
+    if (seals >= 0 && (seals & F_SEAL_SHRINK) != 0)
+    {
+        return fd;
+    }
+    int copy = memfd_create("maul-window-keymap", MFD_CLOEXEC);
+    off_t from = 0;
+    size_t left = size;
+    while (copy >= 0 && left > 0)
+    {
+        ssize_t sent = sendfile(copy, fd, &from, left);
+        if (sent < 0 && errno == EINTR)
+        {
+            continue;
+        }
+        if (sent <= 0)
+        {
+            break;
+        }
+        left -= (size_t)sent;
+    }
+    if (copy >= 0 && left > 0)
+    {
+        close(copy);
+        copy = -1;
+    }
+    return copy;
+}
+
 static void OnKeymap(void* data, struct wl_keyboard* object, uint32_t format, int32_t fd,
                      uint32_t size)
 {
@@ -30,13 +70,27 @@ static void OnKeymap(void* data, struct wl_keyboard* object, uint32_t format, in
     mwinWaylandPlatform* platform = data;
     const mwinXkbApi* xkb = &platform->xkb;
     mwinWaylandKeyboard* keyboard = &platform->keyboard;
-    if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 || keyboard->xkb.context == nullptr || size == 0)
+    // The file must hold all the size claims: the map's pages past the
+    // file's end fault when read (SIGBUS) rather than read as nothing.
+    struct stat file;
+    if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 || keyboard->xkb.context == nullptr ||
+        size == 0 || size > MWIN_MAX_KEYMAP_BYTES || fstat(fd, &file) != 0 ||
+        !S_ISREG(file.st_mode) || file.st_size < (off_t)size)
     {
         close(fd);
         return;
     }
-    void* text = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
-    close(fd);
+    int steady = SteadyKeymap(fd, size);
+    if (steady != fd)
+    {
+        close(fd);
+    }
+    if (steady < 0)
+    {
+        return;
+    }
+    void* text = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, steady, 0);
+    close(steady);
     if (text == MAP_FAILED)
     {
         return;

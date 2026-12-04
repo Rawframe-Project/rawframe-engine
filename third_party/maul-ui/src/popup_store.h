@@ -22,10 +22,19 @@ typedef struct muiPopupEntry
     bool placed;
     // Whether it was dismissed since it was set.
     bool dismissed;
-    // While placing: whether it is done, and the index of the entry
-    // holding its anchor, placed first, or the count for none.
+    // While placing: whether it is done, and the indexes of the entries
+    // holding its anchor and holding the popup itself, each placed first,
+    // or the count for none.
     uint8_t mark;
     uint32_t holder;
+    uint32_t within;
+    // Where layout put the popup before its last placement moved it, and
+    // whether that move still stands: undone before the next layout, so
+    // that layout and placement start from layout's place, as they do
+    // from nothing.
+    float flowX;
+    float flowY;
+    bool moved;
     // While dismissing: how many popups it nests under.
     uint32_t depth;
 } muiPopupEntry;

@@ -26,7 +26,7 @@ extern "C"
 #define MRHI_VERSION_MAJOR 0
 // x-release-please-end
 // x-release-please-start-minor
-#define MRHI_VERSION_MINOR 15
+#define MRHI_VERSION_MINOR 31
 // x-release-please-end
 // x-release-please-start-patch
 #define MRHI_VERSION_PATCH 0
@@ -66,12 +66,19 @@ extern "C"
 // MRHI_NODISCARD marks a function whose result must be read: every
 // function that returns a status. The attribute is standard in C23 and
 // C++17 and left out for older dialects. MSVC keeps __cplusplus at
-// 199711L unless /Zc:__cplusplus is given, so _MSVC_LANG is read too.
+// 199711L unless /Zc:__cplusplus is given, so _MSVC_LANG is read too. In
+// C, any dialect after C17 whose compiler has the attribute takes it:
+// GCC 14 reports 202000L in its C23 mode.
 #if (defined(__cplusplus) && __cplusplus >= 201703L) ||                                            \
     (defined(_MSVC_LANG) && _MSVC_LANG >= 201703L)
 #define MRHI_NODISCARD [[nodiscard]]
-#elif !defined(__cplusplus) && defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L
+#elif !defined(__cplusplus) && defined(__STDC_VERSION__) && __STDC_VERSION__ > 201710L &&          \
+    defined(__has_c_attribute)
+#if __has_c_attribute(nodiscard)
 #define MRHI_NODISCARD [[nodiscard]]
+#else
+#define MRHI_NODISCARD
+#endif
 #else
 #define MRHI_NODISCARD
 #endif
@@ -266,7 +273,8 @@ extern "C"
         // A surface def names no surface source, or more than one.
         mrhi_diagnosticSurfaceSource = 6,
         // A surface config names an unknown format, primaries, transfer or
-        // range, or a view format that is not its format's twin.
+        // range, or a view format that is neither its format nor its format's
+        // twin.
         mrhi_diagnosticSurfaceConfig = 7,
         // Native commands set without a command buffer, or on a pass not added
         // as native.
@@ -305,8 +313,8 @@ extern "C"
         // A binding whose resource does not fit its slot: its kind, usage,
         // range, format or the access the pass declares.
         mrhi_diagnosticBindingResource = 22,
-        // A root block set in a transfer pass, empty, or at an offset or size
-        // not a multiple of 4.
+        // A root block set in a transfer pass, or at an offset or size not a
+        // multiple of 4.
         mrhi_diagnosticRootBlock = 23,
         // A draw reading vertices or instances past the end of a vertex buffer
         // it uses.
@@ -369,7 +377,7 @@ extern "C"
         // A heap entry's buffer without storage usage, or a range empty, not a
         // multiple of 4 or past the buffer.
         mrhi_diagnosticHeapBuffer = 57,
-        // A query set def of an unknown type, or of zero or too many queries.
+        // A query set def of an unknown type or of too many queries.
         mrhi_diagnosticQuerySetDef = 58,
         // An occlusion query begun in a pass without an occlusion set, while
         // one is open, past the set or written twice in a frame; or ended with
@@ -380,11 +388,9 @@ extern "C"
         // twice in a frame; or ended with none open.
         mrhi_diagnosticStatisticsQuery = 60,
         // A sampler def with an unknown filter, address mode or compare
-        // function, a negative or reversed level of detail range, or anisotropy
-        // outside 1 to 16 or above 1 without linear filtering.
+        // function, a negative, infinite or reversed level of detail range, or
+        // anisotropy of 0 or above 1 without linear filtering.
         mrhi_diagnosticSamplerDef = 62,
-        // A buffer size of zero or not a multiple of 4.
-        mrhi_diagnosticBufferSize = 63,
         // A buffer def with no usage, or an unknown one.
         mrhi_diagnosticBufferUsage = 64,
         // Shader bytes that are NULL or not 8-byte aligned.
@@ -392,16 +398,16 @@ extern "C"
         // Shader bytes that are not a well-formed container: its bounds,
         // version, digest or reflection.
         mrhi_diagnosticShaderContainer = 66,
-        // A texture def with a usage that is unknown or that its format, kind
-        // or sample count cannot take.
+        // A texture def with a usage that is unknown or that its format, kind,
+        // mips, view formats or sample count cannot take.
         mrhi_diagnosticTextureUsage = 68,
         // A texture adopting a Vulkan image without an image, or without render
         // target usage.
         mrhi_diagnosticTextureAdopt = 69,
         // A view def with an unknown kind or aspect.
         mrhi_diagnosticViewDef = 70,
-        // A view whose mips, layers, format, aspect or kind its texture cannot
-        // give.
+        // A view whose mips, layers, format, aspect, kind or uses its texture
+        // cannot give.
         mrhi_diagnosticViewRange = 71,
         // A request reached the driver past the notifications limit, so its
         // answer could not be matched.
@@ -488,12 +494,14 @@ extern "C"
         // A texture def names an unknown format.
         mrhi_diagnosticTextureFormat = 96,
         // A texture def's size or layers do not fit its kind and its format's
-        // block, or its mips are more than a full chain.
+        // block, its format cannot be 3D, or its mips are more than a full
+        // chain.
         mrhi_diagnosticTextureSize = 97,
         // A texture def's sample count is not 1, 2 or 4, or several samples are
         // asked for a texture that is not 2D with one mip.
         mrhi_diagnosticTextureSamples = 98,
-        // A texture def's view format is neither unused nor its format's twin.
+        // A texture def's view format is neither unused, its format nor its
+        // format's twin.
         mrhi_diagnosticTextureViewFormats = 99,
         // An offset or size not a multiple of what the command needs: 4 for
         // buffer copies, clears, uploads, readbacks, vertex buffers and
@@ -706,6 +714,27 @@ extern "C"
         // or twin views or images; the core reported the adapter as not
         // presenting to the surface.
         mrhi_diagnosticDriverSurfaceFloors = 159,
+        // A dispatch of more than 2^32 - 1 workgroups, or invocations, by an
+        // entry point that reads the flattened workgroup_index, or
+        // global_invocation_index, builtin.
+        mrhi_diagnosticDispatchIndexRange = 160,
+        // A shared texture def that is not 2D, of one mip, layer and sample, in
+        // a format sharing takes, or that is transient.
+        mrhi_diagnosticTextureShared = 161,
+        // A shared texture's description with an unknown driver, format or
+        // usage, a zero size or memory size, a texture the shared usage does
+        // not take, no handle, a turn no export gives (an odd one, or one past
+        // 2^62), or a zero id.
+        mrhi_diagnosticSharedTextureDef = 162,
+        // A shared texture used while it is not ready: in the other side's
+        // turn, or before the other side's work on it finished
+        // (mrhiTexture_IsSharedReady).
+        mrhi_diagnosticSharedTurn = 163,
+        // A frame resource handed over that is not an imported shared texture.
+        mrhi_diagnosticHandOver = 164,
+        // A shared texture's export opened on a device that has it open
+        // already.
+        mrhi_diagnosticSharedOpen = 165,
     };
 
     // A record from an instance's or a device's diagnostic queue.

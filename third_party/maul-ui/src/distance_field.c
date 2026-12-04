@@ -7,6 +7,8 @@
 
 #include "distance_field.h"
 
+#include "invariant.h"
+
 #include <math.h>
 #include <string.h>
 
@@ -71,8 +73,8 @@ uint32_t muiCutPieces(const muiSegment* segments, uint32_t count, muiSegment* pi
 // The rows whose center lines cross a piece, its lower end included and
 // its upper end not, so a shared end is counted once; false for none.
 // Row r's center line is at top - r - 0.5.
-static bool Crossed(const muiSegment* s, const muiFieldGrid* grid, int64_t* firstOut,
-                    int64_t* lastOut)
+MUI_NODISCARD static bool Crossed(const muiSegment* s, const muiFieldGrid* grid, int64_t* firstOut,
+                                  int64_t* lastOut)
 {
     float low = s->y0 < s->y1 ? s->y0 : s->y1;
     float high = s->y0 < s->y1 ? s->y1 : s->y0;
@@ -174,6 +176,9 @@ static void Cross(const muiSegment* pieces, uint32_t count, const muiFieldGrid* 
     {
         Place(&pieces[i], grid, starts, crossings);
     }
+    // Place takes the rows Count counted, by the same Crossed, so the
+    // last row filled up to the end.
+    MUI_ASSERT(grid->height == 0 || starts[grid->height - 1] == starts[grid->height]);
     for (uint32_t row = grid->height; row > 0; row--)
     {
         starts[row] = starts[row - 1];
@@ -182,7 +187,7 @@ static void Cross(const muiSegment* pieces, uint32_t count, const muiFieldGrid* 
     Sort(starts, grid->height, crossings);
 }
 
-static bool IsInside(const muiFieldGrid* grid, int32_t winding)
+MUI_NODISCARD static bool IsInside(const muiFieldGrid* grid, int32_t winding)
 {
     return grid->evenOdd ? (winding & 1) != 0 : winding != 0;
 }
@@ -213,11 +218,22 @@ static void Fill(const muiFieldGrid* grid, const uint32_t* starts, const muiCros
 // is flooring once held at zero.
 static size_t CellOf(const muiFieldGrid* grid, float x, float y)
 {
+    // A grid reaches its spread, at least MUI_MIN_FIELD_SPREAD, past the
+    // outline on every side.
+    MUI_ASSERT(grid->width > 0 && grid->height > 0);
     float c = x - (float)grid->left;
     float r = (float)grid->top - y;
     uint32_t column = !(c >= 1.0f) ? 0 : (c >= (float)grid->width ? grid->width - 1 : (uint32_t)c);
     uint32_t row = !(r >= 1.0f) ? 0 : (r >= (float)grid->height ? grid->height - 1 : (uint32_t)r);
     return (size_t)row * grid->width + column;
+}
+
+// Whether cells first and last are the top left and bottom right corners
+// of a rectangle of cells.
+MUI_NODISCARD [[maybe_unused]] static bool IsRectangle(const muiFieldGrid* grid, size_t first,
+                                                       size_t last)
+{
+    return first <= last && first % grid->width <= last % grid->width;
 }
 
 // The cell of the top left corner of a piece's box.
@@ -245,6 +261,9 @@ static void Bucket(const muiSegment* pieces, uint32_t count, const muiFieldGrid*
     {
         order[starts[CornerCell(grid, &pieces[i])]++] = i;
     }
+    // Each piece's cell counted once and taken once: the last cell
+    // filled up to the end.
+    MUI_ASSERT(starts[cells - 1] == starts[cells]);
     for (size_t k = cells; k > 0; k--)
     {
         starts[k] = starts[k - 1];
@@ -312,7 +331,7 @@ static void Meet(const muiSegment* p, const muiSegment* q, int joined, Hits* hit
     }
 }
 
-static bool IsJoined(const muiSegment* a, const muiSegment* b)
+MUI_NODISCARD static bool IsJoined(const muiSegment* a, const muiSegment* b)
 {
     return a->x1 == b->x0 && a->y1 == b->y0;
 }
@@ -326,7 +345,7 @@ typedef struct Box
     float maxY;
 } Box;
 
-static bool IsApart(const muiSegment* s, const Box* box)
+MUI_NODISCARD static bool IsApart(const muiSegment* s, const Box* box)
 {
     return (s->x0 < box->minX && s->x1 < box->minX) || (s->x0 > box->maxX && s->x1 > box->maxX) ||
            (s->y0 < box->minY && s->y1 < box->minY) || (s->y0 > box->maxY && s->y1 > box->maxY);
@@ -363,6 +382,9 @@ static void FindHits(const muiSegment* pieces, uint32_t count, const muiFieldGri
                (p->y0 < p->y1 ? p->y0 : p->y1) - margin, (p->y0 < p->y1 ? p->y1 : p->y0) + margin};
     size_t first = CellOf(grid, box.minX - 1.0f, box.maxY + 1.0f);
     size_t last = CellOf(grid, box.maxX, box.minY);
+    // CellOf never decreases along x or down y, and the corners are of
+    // one box of finite outline coordinates: the cells span a rectangle.
+    MUI_ASSERT(IsRectangle(grid, first, last));
     size_t columns = last % grid->width - first % grid->width + 1;
     for (size_t row = first; row <= last; row += grid->width)
     {
@@ -381,8 +403,8 @@ static void FindHits(const muiSegment* pieces, uint32_t count, const muiFieldGri
 
 // Whether a point is inside, by the winding of the pieces a ray from it
 // to the left crosses.
-static bool IsPointInside(const muiSegment* pieces, uint32_t count, const muiFieldGrid* grid,
-                          float x, float y)
+MUI_NODISCARD static bool IsPointInside(const muiSegment* pieces, uint32_t count,
+                                        const muiFieldGrid* grid, float x, float y)
 {
     int32_t winding = 0;
     for (uint32_t i = 0; i < count; i++)
@@ -487,6 +509,9 @@ static uint32_t FindEdge(const muiSegment* pieces, const uint32_t* origins, uint
     int side = 0;
     for (uint32_t i = 0; i < count; i++)
     {
+        // Each piece before adds at most one segment, or its parts only
+        // when they leave one for each piece after: room for the rest.
+        MUI_ASSERT((size_t)found + (count - i) <= room);
         const muiSegment* p = &pieces[i];
         if (p->x0 == p->x1 && p->y0 == p->y1)
         {
@@ -534,7 +559,7 @@ typedef struct Reach
     int64_t r1;
 } Reach;
 
-static bool ReachOf(const muiSegment* s, const muiFieldGrid* grid, Reach* out)
+MUI_NODISCARD static bool ReachOf(const muiSegment* s, const muiFieldGrid* grid, Reach* out)
 {
     float reach = (float)grid->spread;
     float left = (float)grid->left + 0.5f;

@@ -160,7 +160,7 @@ MNAV_NODISCARD static bool SidePortal(const mnavTile* tile, mnavPolygonId p, int
         double bu = alongZ ? vb->z : vb->x;
         bool rising = bu > au;
         *out = (mnavPortal){AlongSide(a, b, au, bu, rising ? link->low : link->high),
-                            AlongSide(a, b, au, bu, rising ? link->high : link->low), -1};
+                            AlongSide(a, b, au, bu, rising ? link->high : link->low), -1, 0.0f};
         return true;
     }
     return false;
@@ -184,7 +184,7 @@ MNAV_NODISCARD static bool EdgePortal(const mnavNavmesh* navmesh, mnavPolygonId 
         mnavPos3 b = mnavVertexWorld(&f, vb);
         if (p.slot == q.slot && polygon->neighbors[j] == q.polygon)
         {
-            *out = (mnavPortal){a, b, -1};
+            *out = (mnavPortal){a, b, -1, 0.0f};
             return true;
         }
         if (polygon->sides[j] != 0 && SidePortal(tile, p, j, q, va, vb, a, b, out))
@@ -212,9 +212,9 @@ MNAV_NODISCARD static bool LinkPortals(const mnavNavmesh* navmesh, const mnavQue
         {
             mnavPos3 takeoff = attachment.reverse ? state->end : state->start;
             mnavPos3 land = attachment.reverse ? state->start : state->end;
-            out[0] =
-                (mnavPortal){takeoff, takeoff, attachment.link * 2 + (attachment.reverse ? 1 : 0)};
-            out[1] = (mnavPortal){land, land, -1};
+            out[0] = (mnavPortal){takeoff, takeoff,
+                                  attachment.link * 2 + (attachment.reverse ? 1 : 0), 0.0f};
+            out[1] = (mnavPortal){land, land, -1, 0.0f};
             return true;
         }
     }
@@ -307,6 +307,7 @@ mnavResult mnavNavmesh_CheckCorridor(const mnavNavmesh* navmesh, const mnavCorri
 
 static MNAV_NOINLINE mnavResult CorridorCornersWork(mnavQuery* query, const mnavNavmesh* navmesh,
                                                     const mnavCorridor* corridor,
+                                                    const mnavQueryFilter* filter,
                                                     mnavCorners* cornersOut)
 {
     if (query != nullptr && mnavHostCalledBack(&query->host))
@@ -320,6 +321,17 @@ static MNAV_NOINLINE mnavResult CorridorCornersWork(mnavQuery* query, const mnav
     if (!InReach(navmesh, corridor))
     {
         return mnav_errorLimit;
+    }
+    // The costs to weigh, none for a NULL filter: the pull is by length.
+    const mnavQueryFilter* weigh = nullptr;
+    if (filter != nullptr)
+    {
+        mnavResult checked = mnavCheckFilter(filter, &weigh);
+        if (checked != mnav_success)
+        {
+            return checked;
+        }
+        weigh = mnavWeighing(weigh);
     }
     if (corridor->polygonCount > query->limits.nodes)
     {
@@ -336,27 +348,38 @@ static MNAV_NOINLINE mnavResult CorridorCornersWork(mnavQuery* query, const mnav
     // A portal per join, two per off-mesh link, and the two points: at
     // most twice the node limit and one, the context's room.
     int32_t count = 0;
-    query->portals[count++] = (mnavPortal){corridor->position, corridor->position, -1};
+    float seen = mnavPortalCost(navmesh, weigh, corridor->polygons[0]);
+    bool varied = false;
+    query->portals[count++] = (mnavPortal){corridor->position, corridor->position, -1, seen};
     for (int32_t i = 1; i < corridor->polygonCount; ++i)
     {
-        count += Join(navmesh, all, corridor->polygons[i - 1], corridor->polygons[i],
-                      &query->portals[count]);
+        int32_t joined = Join(navmesh, all, corridor->polygons[i - 1], corridor->polygons[i],
+                              &query->portals[count]);
+        float cost = mnavPortalCost(navmesh, weigh, corridor->polygons[i]);
+        varied = varied || cost != seen;
+        seen = cost;
+        for (int32_t k = 0; k < joined; ++k)
+        {
+            query->portals[count + k].cost = cost;
+        }
+        count += joined;
     }
-    query->portals[count++] = (mnavPortal){corridor->target, corridor->target, -1};
+    query->portals[count++] = (mnavPortal){corridor->target, corridor->target, -1, 0.0f};
     int32_t links = 0;
-    int32_t points = mnavPullPortals(query, navmesh, count, &links);
+    int32_t points = mnavPullPortals(query, navmesh, count, varied, &links);
     *cornersOut = (mnavCorners){query->points, points, query->links, links};
     return mnav_success;
 }
 
 static MNAV_NOINLINE mnavResult CorridorCornersCounted(mnavQuery* query, const mnavNavmesh* navmesh,
                                                        const mnavCorridor* corridor,
+                                                       const mnavQueryFilter* filter,
                                                        mnavCorners* cornersOut)
 {
     mnavCorners cornersMade = {0};
     mnavResult result =
         mnavHostCountInvalid(mnavHostFirst(MNAV_HOST(query), MNAV_HOST(navmesh)),
-                             CorridorCornersWork(query, navmesh, corridor,
+                             CorridorCornersWork(query, navmesh, corridor, filter,
                                                  cornersOut != nullptr ? &cornersMade : nullptr));
     mnavGiveOutput(result, false, cornersOut, &cornersMade, sizeof(cornersMade));
     return result;
@@ -366,7 +389,18 @@ mnavResult mnavQuery_FindCorridorCorners(mnavQuery* query, const mnavCorridor* c
                                          const mnavNavmesh* navmesh, mnavCorners* cornersOut)
 {
     uint64_t env = mnavFloatEnvEnter();
-    mnavResult result = CorridorCornersCounted(query, navmesh, corridor, cornersOut);
+    mnavResult result = CorridorCornersCounted(query, navmesh, corridor, nullptr, cornersOut);
+    mnavFloatEnvLeave(env);
+    return result;
+}
+
+mnavResult mnavQuery_FindCorridorCornersFiltered(mnavQuery* query, const mnavCorridor* corridor,
+                                                 const mnavNavmesh* navmesh,
+                                                 const mnavQueryFilter* filter,
+                                                 mnavCorners* cornersOut)
+{
+    uint64_t env = mnavFloatEnvEnter();
+    mnavResult result = CorridorCornersCounted(query, navmesh, corridor, filter, cornersOut);
     mnavFloatEnvLeave(env);
     return result;
 }
@@ -375,51 +409,6 @@ static mnavAreaType AreaOf(const mnavNavmesh* navmesh, mnavPolygonId id)
 {
     const mnavTile* tile = nullptr;
     return mnavPolygonOf(navmesh, id, &tile)->area;
-}
-
-// Where the straight path crosses an edge portal, from point *corner on:
-// the first of its segments to meet the portal, or one that runs along
-// it from a point on it; *corner moves to that segment. The funnel
-// passes the path through every portal, so one does, but for rounding,
-// when the current corner stands for the crossing.
-static mnavPos3 Crossing(const mnavCorners* corners, const mnavPortal* portal, int32_t* corner)
-{
-    const double eps = 1e-9;
-    double rx = portal->right.x - portal->left.x;
-    double rz = portal->right.z - portal->left.z;
-    for (int32_t c = *corner; c + 1 < corners->pointCount; ++c)
-    {
-        mnavPos3 a = corners->points[c];
-        mnavPos3 b = corners->points[c + 1];
-        double sx = b.x - a.x;
-        double sz = b.z - a.z;
-        double qx = portal->left.x - a.x;
-        double qz = portal->left.z - a.z;
-        double denominator = sx * rz - sz * rx;
-        double reach = rx * rx + rz * rz;
-        if (fabs(denominator) <= eps * (sx * sx + sz * sz + reach))
-        {
-            // Along the portal's line: crossed where the segment starts,
-            // when that is on the portal, within its ends.
-            double side = qx * rz - qz * rx;
-            double w = reach > 0.0 ? -(qx * rx + qz * rz) / reach : 0.0;
-            if (side * side <= 1e-6 * reach && w >= -eps && w <= 1.0 + eps)
-            {
-                *corner = c;
-                return a;
-            }
-            continue;
-        }
-        double t = (qx * rz - qz * rx) / denominator;
-        double u = (qx * sz - qz * sx) / denominator;
-        if (t >= -eps && t <= 1.0 + eps && u >= -eps && u <= 1.0 + eps)
-        {
-            t = t < 0.0 ? 0.0 : (t > 1.0 ? 1.0 : t);
-            *corner = c;
-            return (mnavPos3){a.x + t * sx, a.y + t * (b.y - a.y), a.z + t * sz};
-        }
-    }
-    return corners->points[*corner];
 }
 
 // Writes a run when it fits; counts it either way.
@@ -447,6 +436,7 @@ static int32_t PointAt(const mnavCorners* corners, int32_t first, mnavPos3 p)
 
 static MNAV_NOINLINE mnavResult CorridorAreasWork(mnavQuery* query, const mnavNavmesh* navmesh,
                                                   const mnavCorridor* corridor,
+                                                  const mnavQueryFilter* filter,
                                                   mnavCorners* cornersOut, mnavAreaRun* runsOut,
                                                   int32_t capacity, int32_t* countOut)
 {
@@ -459,7 +449,7 @@ static MNAV_NOINLINE mnavResult CorridorAreasWork(mnavQuery* query, const mnavNa
         return mnav_errorInvalid;
     }
     mnavCorners corners;
-    mnavResult result = CorridorCornersWork(query, navmesh, corridor, &corners);
+    mnavResult result = CorridorCornersWork(query, navmesh, corridor, filter, &corners);
     if (result != mnav_success)
     {
         return result;
@@ -489,7 +479,7 @@ static MNAV_NOINLINE mnavResult CorridorAreasWork(mnavQuery* query, const mnavNa
             area = next;
             continue;
         }
-        mnavPos3 at = Crossing(&corners, &portals[0], &corner);
+        mnavPos3 at = mnavCrossing(corners.points, corners.pointCount, &portals[0], &corner);
         if (next != area)
         {
             Run(runsOut, capacity, &count, (mnavAreaRun){at, corner, next});
@@ -502,6 +492,7 @@ static MNAV_NOINLINE mnavResult CorridorAreasWork(mnavQuery* query, const mnavNa
 
 static MNAV_NOINLINE mnavResult CorridorAreasCounted(mnavQuery* query, const mnavNavmesh* navmesh,
                                                      const mnavCorridor* corridor,
+                                                     const mnavQueryFilter* filter,
                                                      mnavCorners* cornersOut, mnavAreaRun* runsOut,
                                                      int32_t capacity, int32_t* countOut)
 {
@@ -509,8 +500,9 @@ static MNAV_NOINLINE mnavResult CorridorAreasCounted(mnavQuery* query, const mna
     int32_t countMade = 0;
     mnavResult result = mnavHostCountInvalid(
         mnavHostFirst(MNAV_HOST(query), MNAV_HOST(navmesh)),
-        CorridorAreasWork(query, navmesh, corridor, cornersOut != nullptr ? &cornersMade : nullptr,
-                          runsOut, capacity, countOut != nullptr ? &countMade : nullptr));
+        CorridorAreasWork(query, navmesh, corridor, filter,
+                          cornersOut != nullptr ? &cornersMade : nullptr, runsOut, capacity,
+                          countOut != nullptr ? &countMade : nullptr));
     mnavGiveOutput(result, false, cornersOut, &cornersMade, sizeof(cornersMade));
     mnavClearArray(result, result == mnav_errorCapacity, runsOut, capacity, sizeof(*runsOut));
     mnavGiveOutput(result, result == mnav_errorCapacity, countOut, &countMade, sizeof(countMade));
@@ -522,8 +514,21 @@ mnavResult mnavQuery_FindCorridorAreas(mnavQuery* query, const mnavCorridor* cor
                                        mnavAreaRun* runsOut, int32_t capacity, int32_t* countOut)
 {
     uint64_t env = mnavFloatEnvEnter();
-    mnavResult result =
-        CorridorAreasCounted(query, navmesh, corridor, cornersOut, runsOut, capacity, countOut);
+    mnavResult result = CorridorAreasCounted(query, navmesh, corridor, nullptr, cornersOut, runsOut,
+                                             capacity, countOut);
+    mnavFloatEnvLeave(env);
+    return result;
+}
+
+mnavResult mnavQuery_FindCorridorAreasFiltered(mnavQuery* query, const mnavCorridor* corridor,
+                                               const mnavNavmesh* navmesh,
+                                               const mnavQueryFilter* filter,
+                                               mnavCorners* cornersOut, mnavAreaRun* runsOut,
+                                               int32_t capacity, int32_t* countOut)
+{
+    uint64_t env = mnavFloatEnvEnter();
+    mnavResult result = CorridorAreasCounted(query, navmesh, corridor, filter, cornersOut, runsOut,
+                                             capacity, countOut);
     mnavFloatEnvLeave(env);
     return result;
 }

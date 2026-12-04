@@ -2,7 +2,9 @@
 // Copyright (c) 2026 Sirac Ozmen
 //
 // The message box on Win32: MessageBoxW, task modal and brought to the
-// foreground, since it may come before any window.
+// foreground, since it may come before any window. It has no way out but
+// a button: Escape and its close button answer Cancel, or OK alone, and
+// a Yes and No box offers neither.
 
 #include "message_box.h"
 
@@ -22,7 +24,7 @@ static void Wide(const char* text, size_t length, WCHAR* out, size_t capacity)
     out[units < capacity ? units : capacity - 1] = L'\0';
 }
 
-mwinResult mwinPlatformMessageBox(const mwinMessageBoxDef* def, bool* acceptedOut)
+mwinResult mwinPlatformMessageBox(const mwinMessageBoxDef* def, mwinBoxButton* buttonOut)
 {
     static const UINT icons[] = {MB_ICONINFORMATION, MB_ICONWARNING, MB_ICONERROR};
     static const UINT buttons[] = {MB_OK, MB_OKCANCEL, MB_YESNO};
@@ -33,11 +35,11 @@ mwinResult mwinPlatformMessageBox(const mwinMessageBoxDef* def, bool* acceptedOu
     Wide(def->message, def->messageLength, text, MWIN_MAX_MESSAGE_BYTES + 1);
     int answer =
         MessageBoxW(nullptr, text, title,
-                    icons[def->kind] | buttons[def->buttons] | MB_TASKMODAL | MB_SETFOREGROUND);
+                    icons[def->kind] | buttons[def->choice] | MB_TASKMODAL | MB_SETFOREGROUND);
     if (answer == 0)
     {
         return mwin_errorPlatform;
     }
-    *acceptedOut = answer == IDOK || answer == IDYES;
+    *buttonOut = answer == IDOK || answer == IDYES ? mwin_boxFirst : mwin_boxSecond;
     return mwin_success;
 }

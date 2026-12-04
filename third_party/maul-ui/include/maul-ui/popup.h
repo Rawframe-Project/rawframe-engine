@@ -143,8 +143,8 @@ extern "C"
     MUI_NODISCARD MUI_API muiResult muiNode_GetPopupSide(const muiContext* context,
                                                          muiNodeId nodeId, muiPopupSide* sideOut);
 
-    /// Makes a node no longer a popup; it keeps its last place until
-    /// layout places it again.
+    /// Makes a node no longer a popup; the next layout places it where its
+    /// own style puts it.
     ///
     /// @param context  The context.
     /// @param nodeId   The node.

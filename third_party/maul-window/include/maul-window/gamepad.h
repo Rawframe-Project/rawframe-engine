@@ -9,8 +9,10 @@
 // come by where they are on a standard pad (the south face button, the
 // left stick), never by the letters printed on them. One it does not
 // know comes raw, as numbered buttons and axes, its hats as pairs of
-// axes. Each connection has its own id; mwin_eventGamepadAdded and
-// mwin_eventGamepadRemoved report hotplug, mwin_eventGamepadChanged a
+// axes, as many as the device has up to the context's
+// rawButtonsPerGamepad and rawAxesPerGamepad limits, read by number
+// (mwinGamepad_GetRawButtons, mwinGamepad_GetRawAxes). Each connection has its own id;
+// mwin_eventGamepadAdded and mwin_eventGamepadRemoved report hotplug, mwin_eventGamepadChanged a
 // change of its facts (its battery, or a capability Android finds a
 // moment after the pad is added). Its buttons and axes come as
 // records in the stream, whatever window has the focus, and its state
@@ -32,9 +34,6 @@ extern "C"
 
     // The most bytes of a gamepad's name.
 #define MWIN_GAMEPAD_NAME_BYTES 64
-    // The most buttons and axes a raw gamepad reports.
-#define MWIN_GAMEPAD_RAW_BUTTONS 32
-#define MWIN_GAMEPAD_RAW_AXES    16
 
     // A gamepad connection. Ids are never reused within a context.
     typedef struct mwinGamepadId
@@ -106,27 +105,29 @@ extern "C"
         // The USB vendor and product ids, 0 where unknown.
         uint16_t vendor;
         uint16_t product;
-        // Its controls come mapped; otherwise raw, as many as these.
+        // Its controls come mapped; otherwise raw, as many as these, at
+        // most the context's rawButtonsPerGamepad and rawAxesPerGamepad
+        // (0 for a mapped gamepad).
         bool mapped;
-        uint8_t rawButtonCount;
-        uint8_t rawAxisCount;
+        uint32_t rawButtonCount;
+        uint32_t rawAxisCount;
         mwinGamepadCapabilities capabilities;
         // The battery's charge in percent, -1 where unknown or wired.
         int8_t battery;
     } mwinGamepadInfo;
 
-    // The buttons of a gamepad held: bit b for button b, an
-    // mwinGamepadButton of a mapped gamepad, the raw button's number of a
-    // raw one.
+    // The buttons of a mapped gamepad held: bit b for the mwinGamepadButton
+    // b.
     typedef uint32_t mwinGamepadButtons;
 
-    // A gamepad's controls as the platform last reported them.
+    // A mapped gamepad's controls as the platform last reported them; a
+    // raw gamepad's are read by number (mwinGamepad_GetRawButtons,
+    // mwinGamepad_GetRawAxes), and this is all 0 for one.
     typedef struct mwinGamepadState
     {
         mwinGamepadButtons buttons;
-        // mwinGamepadAxis of a mapped gamepad (the rest 0), the raw axes of
-        // a raw one.
-        float axes[MWIN_GAMEPAD_RAW_AXES];
+        // By mwinGamepadAxis.
+        float axes[MWIN_GAMEPAD_AXES];
     } mwinGamepadState;
 
     // A gamepad's motion as its sensors report it, for a gamepad held in
@@ -212,6 +213,50 @@ extern "C"
     MWIN_NODISCARD MWIN_API mwinResult mwinGamepad_GetState(const mwinContext* context,
                                                             mwinGamepadId gamepad,
                                                             mwinGamepadState* stateOut);
+
+    /// Reads a raw gamepad's buttons as the platform last reported them,
+    /// by number: true for one held.
+    ///
+    /// @param context     The context.
+    /// @param gamepad     The gamepad.
+    /// @param buttonsOut  Receives up to capacity buttons, from number 0.
+    ///                    May be NULL when capacity is 0. Zeroed over
+    ///                    capacity on failure. On success, the entries past
+    ///                    those it reports are left as they were.
+    /// @param capacity    The entries buttonsOut holds.
+    /// @param countOut    Receives the gamepad's rawButtonCount, which may
+    ///                    exceed capacity: 0 for a mapped gamepad. 0 on
+    ///                    failure.
+    /// @return `mwin_success`, also when they do not all fit, with the
+    ///         first capacity written and the count in countOut;
+    ///         `mwin_errorStale` for a gamepad no longer connected;
+    ///         `mwin_errorInvalid` for a NULL argument.
+    /// @par Thread safety
+    /// Main thread only.
+    MWIN_NODISCARD MWIN_API mwinResult mwinGamepad_GetRawButtons(const mwinContext* context,
+                                                                 mwinGamepadId gamepad,
+                                                                 bool* buttonsOut, size_t capacity,
+                                                                 size_t* countOut);
+
+    /// Reads a raw gamepad's axes as the platform last reported them, by
+    /// number, each from -1 to 1, its hats as pairs after the others.
+    ///
+    /// @param context   The context.
+    /// @param gamepad   The gamepad.
+    /// @param axesOut   Receives up to capacity axes, from number 0. May be
+    ///                  NULL when capacity is 0. Zeroed over capacity on
+    ///                  failure. On success, the entries past those it
+    ///                  reports are left as they were.
+    /// @param capacity  The entries axesOut holds.
+    /// @param countOut  Receives the gamepad's rawAxisCount, which may
+    ///                  exceed capacity: 0 for a mapped gamepad. 0 on
+    ///                  failure.
+    /// @return As mwinGamepad_GetRawButtons.
+    /// @par Thread safety
+    /// Main thread only.
+    MWIN_NODISCARD MWIN_API mwinResult mwinGamepad_GetRawAxes(const mwinContext* context,
+                                                              mwinGamepadId gamepad, float* axesOut,
+                                                              size_t capacity, size_t* countOut);
 
     /// Runs a gamepad's motors, the low frequency (heavy) one and the high
     /// frequency (light) one, each from 0 (still) to 1, for a time or

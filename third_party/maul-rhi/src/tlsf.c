@@ -167,7 +167,7 @@ static uint32_t FindFitting(const mrhiTlsf* pool, uint64_t size)
 
 // Whether a range meets its neighbours end to end, in its block, linked
 // both ways. Only assertions call it.
-[[maybe_unused]] static bool IsJoined(const mrhiTlsfNodes* store, uint32_t id)
+MRHI_NODISCARD [[maybe_unused]] static bool IsJoined(const mrhiTlsfNodes* store, uint32_t id)
 {
     const mrhiTlsfNode* node = NODE(store, id);
     const mrhiTlsfNode* before = node->previous != 0 ? NODE(store, node->previous) : nullptr;
@@ -181,7 +181,7 @@ static uint32_t FindFitting(const mrhiTlsf* pool, uint64_t size)
 // Whether a range meets its neighbours, none of them free: free ranges
 // never meet, as each free merges with its free neighbours. Only
 // assertions call it.
-[[maybe_unused]] static bool IsMerged(const mrhiTlsfNodes* store, uint32_t id)
+MRHI_NODISCARD [[maybe_unused]] static bool IsMerged(const mrhiTlsfNodes* store, uint32_t id)
 {
     const mrhiTlsfNode* node = NODE(store, id);
     return IsJoined(store, id) && (node->previous == 0 || !NODE(store, node->previous)->free) &&
@@ -205,7 +205,8 @@ static void LinkAfter(mrhiTlsfNodes* store, uint32_t id, uint32_t added)
 
 // Moves a free range's first bytes, which alignment skips, into a free
 // node of their own; or, with no node left, onto the range before,
-// which a block's start never lacks since offset 0 is always aligned.
+// which a block's start never lacks since offset 0 is always aligned,
+// and which is in use since free neighbours always merge.
 static uint32_t SplitFront(mrhiTlsf* pool, mrhiTlsfNodes* store, uint32_t id, uint64_t skip)
 {
     mrhiTlsfNode* node = NODE(store, id);
@@ -220,18 +221,8 @@ static uint32_t SplitFront(mrhiTlsf* pool, mrhiTlsfNodes* store, uint32_t id, ui
         Insert(pool, store, id);
         return used;
     }
-    MRHI_ASSERT(node->previous != 0);
-    mrhiTlsfNode* before = NODE(store, node->previous);
-    bool wasFree = before->free;
-    if (wasFree)
-    {
-        Remove(pool, store, node->previous);
-    }
-    before->size += skip;
-    if (wasFree)
-    {
-        Insert(pool, store, node->previous);
-    }
+    MRHI_ASSERT(node->previous != 0 && IsMerged(store, id));
+    NODE(store, node->previous)->size += skip;
     node->offset += skip;
     node->size -= skip;
     return id;
@@ -243,7 +234,7 @@ static uint64_t SkipOf(const mrhiTlsfNode* node, uint64_t alignment)
     return ((node->offset + alignment - 1) & ~(alignment - 1)) - node->offset;
 }
 
-static bool Fits(const mrhiTlsfNode* node, uint64_t size, uint64_t alignment)
+MRHI_NODISCARD static bool Fits(const mrhiTlsfNode* node, uint64_t size, uint64_t alignment)
 {
     uint64_t skip = SkipOf(node, alignment);
     return skip <= node->size && size <= node->size - skip;

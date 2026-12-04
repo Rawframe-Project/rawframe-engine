@@ -69,7 +69,7 @@ static void Mark(mrhiVulkanQuerySet* set, uint32_t query)
     set->written[query / 64] |= UINT64_C(1) << (query % 64);
 }
 
-static bool IsWritten(const mrhiVulkanQuerySet* set, uint32_t query)
+MRHI_NODISCARD static bool IsWritten(const mrhiVulkanQuerySet* set, uint32_t query)
 {
     return (set->written[query / 64] >> (query % 64) & 1u) != 0;
 }
@@ -88,6 +88,47 @@ void mrhiVulkanPassTimestamp(const mrhiVulkanRecording* recording, bool end)
         end ? VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT : VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
     recording->frames->api->vkCmdWriteTimestamp2(recording->slot->commands, stage, set->pool,
                                                  query);
+}
+
+// Zeros the geometry and tessellation counters of a run of copied
+// pipeline statistics, after the copy: the library's pipelines run no
+// such stage and the contract gives 0, but a driver may count one (an
+// AMD Radeon integrated GPU counts a geometry invocation per draw). The
+// counters are Vulkan's, in the order of their flag bits.
+static void ZeroUnranStages(const mrhiVulkanRecording* recording, VkBuffer buffer,
+                            VkDeviceSize offset, uint32_t run, VkDeviceSize stride)
+{
+    const mrhiVulkanDevice* api = recording->frames->api;
+    VkCommandBuffer commands = recording->slot->commands;
+    const VkBufferMemoryBarrier2 barrier = {
+        .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
+        .srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
+        .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+        .dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+        .dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .buffer = buffer,
+        .offset = offset,
+        .size = run * stride,
+    };
+    const VkDependencyInfo dependency = {
+        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+        .bufferMemoryBarrierCount = 1,
+        .pBufferMemoryBarriers = &barrier,
+    };
+    api->vkCmdPipelineBarrier2(commands, &dependency);
+    // Geometry invocations and primitives, then tessellation control
+    // patches and evaluation invocations: two pairs of 64-bit counters.
+    static const VkDeviceSize kPairs[2] = {3 * sizeof(uint64_t), 8 * sizeof(uint64_t)};
+    for (uint32_t query = 0; query < run; ++query)
+    {
+        for (uint32_t pair = 0; pair < 2; ++pair)
+        {
+            api->vkCmdFillBuffer(commands, buffer, offset + query * stride + kPairs[pair],
+                                 2 * sizeof(uint64_t), 0);
+        }
+    }
 }
 
 // Copies the queries the frame wrote and fills the others with 0, in
@@ -116,6 +157,10 @@ static void Resolve(const mrhiVulkanRecording* recording, const mrhiCommand* com
             api->vkCmdCopyQueryPoolResults(commands, set->pool, first + i, run, buffer, offset,
                                            stride,
                                            VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
+            if (set->kind == mrhi_queryPipelineStatistics)
+            {
+                ZeroUnranStages(recording, buffer, offset, run, stride);
+            }
         }
         else
         {

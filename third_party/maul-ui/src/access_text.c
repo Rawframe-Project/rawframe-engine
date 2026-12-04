@@ -12,7 +12,7 @@
 
 // Whether offset is within the text at a character's start: the end, or
 // a byte that does not continue a UTF-8 sequence.
-static bool IsStart(const char* text, size_t length, size_t offset)
+MUI_NODISCARD static bool IsStart(const char* text, size_t length, size_t offset)
 {
     return offset == length || (offset < length && ((unsigned char)text[offset] & 0xC0u) != 0x80u);
 }
@@ -65,12 +65,12 @@ bool muiAccessWordsFit(const muiAccessTextMarks* marks, const char* text, uint32
 }
 
 // Two edges, finite and in order.
-static bool IsSpan(float low, float high)
+MUI_NODISCARD static bool IsSpan(float low, float high)
 {
     return isfinite(low) && isfinite(high) && low <= high;
 }
 
-static bool LineBoxesFit(const muiAccessTextMarks* marks)
+MUI_NODISCARD static bool LineBoxesFit(const muiAccessTextMarks* marks)
 {
     uint32_t first = 0;
     for (uint32_t i = 0; i < marks->lineCount; i++)
@@ -120,7 +120,8 @@ static uint32_t EndOfLine(const muiAccessTextMarks* marks, uint32_t line)
 }
 
 // Whether a range has bytes of a line.
-static bool Touches(const muiAccessTextMarks* marks, uint32_t line, size_t start, size_t end)
+MUI_NODISCARD static bool Touches(const muiAccessTextMarks* marks, uint32_t line, size_t start,
+                                  size_t end)
 {
     size_t from = marks->lineStarts != nullptr ? marks->lineStarts[line] : 0;
     size_t to = line + 1 < marks->lineCount && marks->lineStarts != nullptr
@@ -290,7 +291,7 @@ bool muiAccessIsEdited(const muiAccessNode* node)
     return muiAccessIsTextInput(node) || node->marks.selected;
 }
 
-static bool IsLead(char byte)
+MUI_NODISCARD static bool IsLead(char byte)
 {
     return ((unsigned char)byte & 0xC0u) != 0x80u;
 }
@@ -349,7 +350,8 @@ static uint32_t BreakAt(const muiAccessText* text, uint32_t at)
 
 // A boundary of a unit given by starts (words' or lines'), from the
 // marks: the nth start; whether there is one.
-static bool StartOf(const muiAccessText* text, muiAccessUnit unit, uint32_t n, uint32_t* startOut)
+MUI_NODISCARD static bool StartOf(const muiAccessText* text, muiAccessUnit unit, uint32_t n,
+                                  uint32_t* startOut)
 {
     const muiAccessTextMarks* marks = text->marks;
     if (unit == mui_unitWord && n < marks->wordCount)
@@ -465,4 +467,56 @@ uint32_t muiAccessByteOfPoints(const muiAccessText* text, uint32_t points)
 uint32_t muiAccessByteOfUtf16(const muiAccessText* text, uint32_t units)
 {
     return ByteOfCount(text, units, true);
+}
+
+// How many bytes follow a UTF-8 lead byte; 4 for a byte that leads
+// nothing well-formed.
+static size_t Trailing(unsigned char lead)
+{
+    if (lead < 0x80)
+    {
+        return 0;
+    }
+    if (lead >= 0xC2 && lead <= 0xDF)
+    {
+        return 1;
+    }
+    if ((lead & 0xF0) == 0xE0)
+    {
+        return 2;
+    }
+    return lead >= 0xF0 && lead <= 0xF4 ? 3 : 4;
+}
+
+// Whether the bytes after a lead byte are in range: 0x80 to 0xBF, the
+// first narrower after E0, ED, F0 and F4, which would otherwise start
+// overlong forms, surrogates, or code points past U+10FFFF.
+MUI_NODISCARD static bool AreTrailing(const unsigned char* bytes, unsigned char lead, size_t count)
+{
+    unsigned char low = lead == 0xE0 ? 0xA0 : lead == 0xF0 ? 0x90 : 0x80;
+    unsigned char high = lead == 0xED ? 0x9F : lead == 0xF4 ? 0x8F : 0xBF;
+    bool valid = count == 0 || (bytes[0] >= low && bytes[0] <= high);
+    for (size_t k = 1; k < count && valid; k++)
+    {
+        valid = bytes[k] >= 0x80 && bytes[k] <= 0xBF;
+    }
+    return valid;
+}
+
+// Whether text is well-formed UTF-8, by Unicode's table of well-formed
+// byte sequences, without a NUL.
+bool muiAccessIsUtf8(const unsigned char* text, size_t length)
+{
+    size_t i = 0;
+    while (i < length)
+    {
+        unsigned char lead = text[i];
+        size_t more = Trailing(lead);
+        if (lead == 0 || more == 4 || length - i <= more || !AreTrailing(text + i + 1, lead, more))
+        {
+            return false;
+        }
+        i += more + 1;
+    }
+    return true;
 }

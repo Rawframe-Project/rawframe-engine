@@ -137,15 +137,15 @@ Outcome outcomeOf(mwinOutcome outcome) noexcept {
 
 MouseButton buttonOf(mwinMouseButton button) noexcept {
     switch (button) {
-    case mwin_buttonLeft:
+    case mwin_mouseButtonLeft:
         return MouseButton::Left;
-    case mwin_buttonRight:
+    case mwin_mouseButtonRight:
         return MouseButton::Right;
-    case mwin_buttonMiddle:
+    case mwin_mouseButtonMiddle:
         return MouseButton::Middle;
-    case mwin_buttonBack:
+    case mwin_mouseButtonBack:
         return MouseButton::Back;
-    case mwin_buttonForward:
+    case mwin_mouseButtonForward:
         return MouseButton::Forward;
     default:
         return MouseButton::None;

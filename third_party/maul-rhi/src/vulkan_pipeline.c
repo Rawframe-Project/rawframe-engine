@@ -163,6 +163,7 @@ mrhiResult mrhiVulkanMakeLayout(mrhiVulkanPipelines* pipelines, const mrhiReflec
     {
         uint32_t table = reflection->bindings[i].table + 1u;
         tables = table > tables ? table : tables;
+        pipelineOut->tablesRead |= 1u << (table - 1u);
     }
     VkResult result = VK_SUCCESS;
     for (uint32_t t = 0; t < tables && result == VK_SUCCESS; ++t)
@@ -173,6 +174,7 @@ mrhiResult mrhiVulkanMakeLayout(mrhiVulkanPipelines* pipelines, const mrhiReflec
     pipelineOut->heap = heap;
     pipelineOut->sets[MRHI_VULKAN_TABLES] = pipelines->heapLayout;
     pipelineOut->rootStages = reflection->rootBlockBytes > 0 ? rootStages : 0;
+    pipelineOut->rootBytes = reflection->rootBlockBytes;
     const VkPushConstantRange root = {
         .stageFlags = rootStages,
         .size = reflection->rootBlockBytes,
@@ -304,6 +306,11 @@ mrhiResult mrhiVulkanCreateCompute(mrhiVulkanPipelines* pipelines,
         mrhiVulkanGivePipeline(pipelines, handle);
         return status;
     }
+    const mrhiShaderEntry* entry = &pipeline->reflection->entries[pipeline->entry];
+    made->flatIndices = ((entry->builtins & mrhi_builtinWorkgroupIndex) != 0 ? 1u : 0u) |
+                        ((entry->builtins & mrhi_builtinGlobalInvocationIndex) != 0 ? 2u : 0u);
+    // The core held each size within the device's, so the product is small.
+    made->invocations = entry->workgroup[0] * entry->workgroup[1] * entry->workgroup[2];
     char name[MRHI_VULKAN_NAME];
     mrhiVulkanEntryName(pipeline->reflection, pipeline->entry, name);
     VkSpecializationInfo constants;

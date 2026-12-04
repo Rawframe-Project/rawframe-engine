@@ -10,7 +10,7 @@
 
 // A symbol of a library by name. A function comes back as data from
 // dlsym and is copied, not cast, into its pointer.
-static bool Find(void* library, const char* name, void* target, size_t size)
+MWIN_NODISCARD static bool Find(void* library, const char* name, void* target, size_t size)
 {
     void* symbol = dlsym(library, name);
     if (symbol == nullptr)
@@ -23,13 +23,12 @@ static bool Find(void* library, const char* name, void* target, size_t size)
 
 #define FIND(library, field, name) Find(api->library, #name, (void*)&api->field, sizeof(api->field))
 
-static bool FindCore(mwinX11Api* api)
+MWIN_NODISCARD static bool FindCore(mwinX11Api* api)
 {
     return FIND(library, connect, xcb_connect) && FIND(library, disconnect, xcb_disconnect) &&
            FIND(library, connectionHasError, xcb_connection_has_error) &&
            FIND(library, getSetup, xcb_get_setup) &&
            FIND(library, setupRootsIterator, xcb_setup_roots_iterator) &&
-           FIND(library, screenNext, xcb_screen_next) &&
            FIND(library, generateId, xcb_generate_id) && FIND(library, flush, xcb_flush) &&
            FIND(library, pollForEvent, xcb_poll_for_event) &&
            FIND(library, getExtensionData, xcb_get_extension_data) &&
@@ -47,7 +46,6 @@ static bool FindCore(mwinX11Api* api)
            FIND(library, getProperty, xcb_get_property) &&
            FIND(library, getPropertyReply, xcb_get_property_reply) &&
            FIND(library, getPropertyValue, xcb_get_property_value) &&
-           FIND(library, getPropertyValueLength, xcb_get_property_value_length) &&
            FIND(library, getAtomName, xcb_get_atom_name) &&
            FIND(library, getAtomNameReply, xcb_get_atom_name_reply) &&
            FIND(library, getAtomNameName, xcb_get_atom_name_name) &&
@@ -78,7 +76,7 @@ static bool FindCore(mwinX11Api* api)
            FIND(library, polyRectangle, xcb_poly_rectangle);
 }
 
-static bool FindRandr(mwinX11Api* api)
+MWIN_NODISCARD static bool FindRandr(mwinX11Api* api)
 {
     // The extension's id is data, not a function.
     api->randrId = dlsym(api->randrLibrary, "xcb_randr_id");
@@ -95,8 +93,6 @@ static bool FindRandr(mwinX11Api* api)
            FIND(randrLibrary, randrGetOutputProperty, xcb_randr_get_output_property) &&
            FIND(randrLibrary, randrGetOutputPropertyReply, xcb_randr_get_output_property_reply) &&
            FIND(randrLibrary, randrOutputPropertyData, xcb_randr_get_output_property_data) &&
-           FIND(randrLibrary, randrOutputPropertyDataLength,
-                xcb_randr_get_output_property_data_length) &&
            FIND(randrLibrary, randrGetResources, xcb_randr_get_screen_resources_current) &&
            FIND(randrLibrary, randrGetResourcesReply,
                 xcb_randr_get_screen_resources_current_reply) &&
@@ -109,7 +105,7 @@ static bool FindRandr(mwinX11Api* api)
            FIND(randrLibrary, randrGetCrtcInfoReply, xcb_randr_get_crtc_info_reply);
 }
 
-static bool FindKeyboard(mwinX11Api* api)
+MWIN_NODISCARD static bool FindKeyboard(mwinX11Api* api)
 {
     return FIND(xkbX11Library, xkbSetupExtension, xkb_x11_setup_xkb_extension) &&
            FIND(xkbX11Library, xkbCoreDevice, xkb_x11_get_core_keyboard_device_id) &&
@@ -120,14 +116,14 @@ static bool FindKeyboard(mwinX11Api* api)
            FIND(xcbXkbLibrary, xkbPerClientFlagsReply, xcb_xkb_per_client_flags_reply);
 }
 
-static bool FindCursors(mwinX11Api* api)
+MWIN_NODISCARD static bool FindCursors(mwinX11Api* api)
 {
     return FIND(cursorLibrary, cursorContextNew, xcb_cursor_context_new) &&
            FIND(cursorLibrary, cursorLoad, xcb_cursor_load_cursor) &&
            FIND(cursorLibrary, cursorContextFree, xcb_cursor_context_free);
 }
 
-static bool FindRender(mwinX11Api* api)
+MWIN_NODISCARD static bool FindRender(mwinX11Api* api)
 {
     // The extension's id is data, not a function.
     api->renderId = dlsym(api->renderLibrary, "xcb_render_id");
@@ -141,7 +137,7 @@ static bool FindRender(mwinX11Api* api)
            FIND(renderLibrary, renderCreateCursor, xcb_render_create_cursor);
 }
 
-static bool FindXinput(mwinX11Api* api)
+MWIN_NODISCARD static bool FindXinput(mwinX11Api* api)
 {
     // The extension's id is data, not a function.
     api->xinputId = dlsym(api->xinputLibrary, "xcb_input_id");
@@ -161,13 +157,7 @@ static bool FindXinput(mwinX11Api* api)
            FIND(xinputLibrary, axisValuesLength, xcb_input_button_press_axisvalues_length) &&
            FIND(xinputLibrary, xiQueryDevice, xcb_input_xi_query_device) &&
            FIND(xinputLibrary, xiQueryDeviceReply, xcb_input_xi_query_device_reply) &&
-           FIND(xinputLibrary, deviceInfos, xcb_input_xi_query_device_infos_iterator) &&
-           FIND(xinputLibrary, deviceInfoNext, xcb_input_xi_device_info_next) &&
-           FIND(xinputLibrary, deviceClasses, xcb_input_xi_device_info_classes_iterator) &&
-           FIND(xinputLibrary, deviceClassNext, xcb_input_device_class_next) &&
            FIND(xinputLibrary, xiUngrabDevice, xcb_input_xi_ungrab_device) &&
-           FIND(xinputLibrary, deviceName, xcb_input_xi_device_info_name) &&
-           FIND(xinputLibrary, deviceNameLength, xcb_input_xi_device_info_name_length) &&
            FIND(xinputLibrary, listInputDevices, xcb_input_list_input_devices) &&
            FIND(xinputLibrary, listInputDevicesReply, xcb_input_list_input_devices_reply) &&
            FIND(xinputLibrary, inputDevices, xcb_input_list_input_devices_devices) &&

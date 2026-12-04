@@ -251,14 +251,23 @@ static void Draw(mwinWaylandPlatform* platform, mwinWaylandWindow* window)
     int32_t scale = mwinWaylandImageScale(window);
     int32_t width = (int32_t)lroundf(window->size.width);
     int32_t height = (int32_t)lroundf(window->size.height);
-    size_t bytes = 0;
+    // wl_shm takes a buffer's sides, stride and offset and the pool's
+    // size as 32-bit signed integers: a frame they cannot describe, at a
+    // scale or size a compositor gave, is not drawn.
+    int64_t bytes = 0;
     for (int part = 0; part < PartsShown(frame); part++)
     {
         Rect rect = PartRect(part, width, height);
-        bytes += (size_t)rect.width * (size_t)rect.height * (size_t)(scale * scale) * 4u;
+        int64_t stride = (int64_t)rect.width * scale * 4;
+        int64_t high = (int64_t)rect.height * scale;
+        if (stride > INT32_MAX || high > INT32_MAX || stride * high > INT32_MAX - bytes)
+        {
+            return;
+        }
+        bytes += stride * high;
     }
     void* memory = nullptr;
-    int fd = mwinWaylandMapMemory(bytes, &memory);
+    int fd = mwinWaylandMapMemory((size_t)bytes, &memory);
     if (fd < 0)
     {
         return;
@@ -291,7 +300,7 @@ static void Draw(mwinWaylandPlatform* platform, mwinWaylandWindow* window)
             pixelsWide * 4, WL_SHM_FORMAT_ARGB8888);
         offset += (size_t)pixelsWide * (size_t)pixelsHigh * 4u;
     }
-    munmap(memory, bytes);
+    munmap(memory, (size_t)bytes);
 }
 
 // Puts each part in place with its buffer, or empties the parts hidden.

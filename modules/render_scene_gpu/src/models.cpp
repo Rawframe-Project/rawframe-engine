@@ -78,8 +78,9 @@ mrhiDepthTarget ModelPasses::depthTarget() const noexcept {
                            .depthLoad = mrhi_loadClear,
                            .depthStore = mrhi_storeKeep,
                            .clearDepth = 0,
-                           .stencilLoad = mrhi_loadDiscard,
-                           .stencilStore = mrhi_storeDiscard,
+                           // Depth32Float has no stencil: keep and keep stand for none.
+                           .stencilLoad = mrhi_loadKeep,
+                           .stencilStore = mrhi_storeKeep,
                            .clearStencil = 0,
                            .readOnly = false};
 }

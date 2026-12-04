@@ -642,6 +642,7 @@ void mnavApplyAttachments(mnavNavmesh* navmesh, mnavAttachmentPlan* plan)
     {
         navmesh->costPerMeter[k] = (double)INFINITY;
     }
+    navmesh->linkKinds = 0;
     for (int32_t s = 0; s < navmesh->linkSlots; ++s)
     {
         const mnavOffLink* link = &navmesh->links[s];
@@ -654,6 +655,7 @@ void mnavApplyAttachments(mnavNavmesh* navmesh, mnavAttachmentPlan* plan)
             double perMeter = (double)link->def.cost / span;
             double* lowest = &navmesh->costPerMeter[link->def.kind];
             *lowest = perMeter < *lowest ? perMeter : *lowest;
+            navmesh->linkKinds |= (uint64_t)1 << link->def.kind;
         }
     }
     // The second half of the memory is the sort's scratch.

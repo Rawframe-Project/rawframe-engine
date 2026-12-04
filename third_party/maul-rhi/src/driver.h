@@ -20,10 +20,10 @@
 // The SPI version a driver's vtable must carry. Any change to the SPI
 // headers or to a public type they reach, or to what a driver must do or
 // may assume, raises it; 4 is the first installed.
-#define MRHI_SPI_VERSION 13
+#define MRHI_SPI_VERSION 20
 // What a driver sees at this version, as tools/check_spi_version.py
 // digests it; --write records it.
-// SPI digest: d539bc7b52b048c6403274eee7b065f9fe223c8e0c46bf54859f253ac7239243
+// SPI digest: 3228f1e3c92a95197d349992fed75855dfc8df1637bc0c17567c1178eb19e591
 
 // The pass classes (mrhiPassClass): graphics, async compute and transfer.
 #define MRHI_PASS_CLASSES 3
@@ -60,7 +60,10 @@ typedef struct mrhiDriverEvent
 // A compute pipeline the core has checked, as its driver makes it: its
 // label, its shader's driver handle and reflection, the entry point
 // there, and the program's constant values, each id known and at most
-// once, with every required one given.
+// once, with every required one given. A value converts to its
+// constant's type as WebGPU converts it, which the driver does too: a
+// boolean is true when not 0, an integer's fraction is truncated, and a
+// float rounds to the nearest 32-bit one, all within the type.
 typedef struct mrhiDriverComputePipeline
 {
     const char* label;
@@ -74,7 +77,11 @@ typedef struct mrhiDriverComputePipeline
 
 // A graphics pipeline the core has checked, as its driver makes it: its
 // shader's driver handle and reflection, its entry points there (the
-// fragment entry entryCount for none), and its def.
+// fragment entry entryCount for none), and its def, whose last color
+// target, if any, has a format: the core leaves out trailing ones without,
+// as it does a pass's trailing null targets, so that the counts of a
+// pipeline and a pass it may draw in agree. Its constant values are as a
+// compute pipeline's.
 typedef struct mrhiDriverGraphicsPipeline
 {
     uint64_t shader;
@@ -106,6 +113,16 @@ typedef enum mrhiDriverResourceKind
 // where a transient lives in the frame's memory; and whether a device
 // object began the frame sealed, which a heap may read it in without the
 // frame declaring it.
+//
+// A shared texture (made with mrhi_textureShared, or opened with
+// importTexture) also names its turn: the value of its timeline the
+// frame waits for before its first use, which the timeline has already
+// reached when the core imports it (0 for none), and the value it signals
+// once the frame's work has finished, reached by the time the core sees
+// the frame finish, after which the other side may use it (0 for none,
+// when the frame keeps the turn). A shared texture rests sampled: the
+// frame's barriers begin and end it so. The frame names it even when no
+// kept pass uses it (needed is false), and its signal is still owed.
 typedef struct mrhiDriverResource
 {
     mrhiDriverResourceKind kind;
@@ -118,6 +135,8 @@ typedef struct mrhiDriverResource
     uint32_t usage;
     uint64_t memoryOffset;
     uint64_t memoryBytes;
+    uint64_t sharedWait;
+    uint64_t sharedSignal;
 } mrhiDriverResource;
 
 // A resource a kept pass declares, its targets among them: its frame
@@ -130,8 +149,9 @@ typedef struct mrhiDriverAccess
 
 // A kept pass of a submitted frame: its id, which its barriers name; its
 // class and label (labelLength bytes of UTF-8 without NUL); its targets,
-// naming frame resources by slot plus one, with the stores the compile
-// derived; its render area; its occlusion query set's handle (0 for
+// naming frame resources by slot plus one, a color target 0 for a
+// location without one (WebGPU's null attachment) but never the last,
+// with the stores the compile derived; its render area; its occlusion query set's handle (0 for
 // none); its timestamp query set's handle and the queries written at
 // its start and end (MRHI_NO_QUERY for none); its heap's handle (0 for
 // none); the resources it declares, which a heap may reach unbound; its
@@ -325,6 +345,28 @@ typedef struct mrhiDeviceDriverVtable
     void (*writeHeapEntry)(void* self, uint64_t heap, uint32_t index,
                            const mrhiDriverHeapEntry* entry);
     void (*writeHeapSampler)(void* self, uint64_t heap, uint32_t index, uint64_t sampler);
+    // Describes a texture made with mrhi_textureShared for another
+    // device: fills the adapter's identity, the memory's bytes, new
+    // handles to the memory and the texture's timeline, which the program
+    // owns, and an id drawn from the platform's random source, never
+    // zero, which no other export shares; the core fills the rest.
+    // mrhi_errorPlatform when the platform makes no handle. Called only
+    // by a device granted shared_textures.
+    mrhiResult (*exportTexture)(void* self, uint64_t texture, mrhiSharedTexture* sharedOut);
+    // Opens a texture another device shares as a texture of the def,
+    // from a description whose driver, format, size, usage and bytes the
+    // core checked; its handle, never zero. The handles stay the
+    // program's. mrhi_errorUnsupported for another adapter,
+    // mrhi_errorInvalid for a handle that names nothing, and
+    // mrhi_errorPlatform for handles the platform refuses or memory
+    // other than described. Called only by a device granted
+    // shared_textures.
+    mrhiResult (*importTexture)(void* self, const mrhiSharedTexture* shared,
+                                const mrhiTextureDef* def, uint64_t* handleOut);
+    // Whether a shared texture's timeline holds exactly a value, read
+    // without waiting: the value a side's turn begins at, which the
+    // timeline passes when that side hands the texture over.
+    bool (*sharedReady)(void* self, uint64_t texture, uint64_t value);
 } mrhiDeviceDriverVtable;
 
 typedef struct mrhiDeviceDriver

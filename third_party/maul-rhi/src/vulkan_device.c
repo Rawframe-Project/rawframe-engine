@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Sirac Ozmen
 //
 // A Vulkan device: opened with the floor's features and the granted
-// ones, one queue, and a timeline semaphore for the frames. The memory
+// ones, a queue per family its passes run on (vulkan_frame.h's lanes),
+// and a timeline semaphore for the frames. The memory
 // a declared resource takes is read from the create info alone (Vulkan
 // 1.3's device memory requirements). Buffers, textures, views and
 // samplers are made in device-local memory, query sets as query pools;
@@ -18,10 +19,12 @@
 #include "vulkan_frame.h"
 #include "vulkan_heap.h"
 #include "vulkan_label.h"
+#include "vulkan_layout.h"
 #include "vulkan_object.h"
 #include "vulkan_pipeline.h"
 #include "vulkan_recipe.h"
 #include "vulkan_resource.h"
+#include "vulkan_shared.h"
 #include "vulkan_swapchain.h"
 
 #include "maul-rhi/vulkan.h"
@@ -37,8 +40,15 @@ typedef struct VulkanDevice
     mrhiVulkanDevice api;
     VkPhysicalDevice physical;
     VkDevice device;
+    // The graphics queue and family, which present and take native
+    // passes; by pass class, the family of the class's own queue
+    // (UINT32_MAX for none) and the queue its lane runs on; and the
+    // families buffers and images are shared by.
     VkQueue queue;
     uint32_t family;
+    uint32_t families[MRHI_PASS_CLASSES];
+    VkQueue queues[MRHI_PASS_CLASSES];
+    mrhiVulkanSharing sharing;
     // Its value is the last frame finished.
     VkSemaphore timeline;
     VkFormat depthStencil;
@@ -60,6 +70,8 @@ typedef struct VulkanDevice
     mrhiVulkanHeaps heaps;
     mrhiVulkanFrames frames;
     mrhiVulkanSwapchains swapchains;
+    // Its sharing, read when it is granted shared_textures.
+    mrhiVulkanShares shares;
 } VulkanDevice;
 
 static mrhiResult StatusOf(VkResult result)
@@ -78,7 +90,10 @@ static mrhiResult StatusOf(VkResult result)
     }
 }
 
-// Destroys the objects the core leaves to the device's end.
+// Destroys the objects the core leaves to the device's end: buffers and
+// textures with their memory, dedicated memory too, and shared
+// textures' timelines, but never an adopted image, which stays the
+// program's.
 static void DestroyObjects(mrhiVulkanObjects* objects)
 {
     for (uint32_t i = 0; i < objects->viewSlots.capacity; ++i)
@@ -95,11 +110,17 @@ static void DestroyObjects(mrhiVulkanObjects* objects)
     }
     for (uint32_t i = 0; i < objects->bufferSlots.capacity; ++i)
     {
-        objects->api->vkDestroyBuffer(objects->device, objects->buffers[i].buffer, nullptr);
+        if (objects->buffers[i].buffer != VK_NULL_HANDLE)
+        {
+            mrhiVulkanDestroyBuffer(objects, i + 1);
+        }
     }
     for (uint32_t i = 0; i < objects->textureSlots.capacity; ++i)
     {
-        objects->api->vkDestroyImage(objects->device, objects->textures[i].image, nullptr);
+        if (objects->textures[i].image != VK_NULL_HANDLE)
+        {
+            mrhiVulkanDestroyTexture(objects, i + 1);
+        }
     }
 }
 
@@ -195,7 +216,9 @@ static void DestroyBuffer(void* self, uint64_t handle)
 static mrhiResult CreateTexture(void* self, const mrhiTextureDef* def, uint64_t* handleOut)
 {
     VulkanDevice* device = self;
-    return mrhiVulkanCreateTexture(&device->objects, def, handleOut);
+    return (def->usage & mrhi_textureShared) != 0
+               ? mrhiVulkanMakeShared(&device->objects, &device->shares, def, handleOut)
+               : mrhiVulkanCreateTexture(&device->objects, def, handleOut);
 }
 
 static void DestroyTexture(void* self, uint64_t handle)
@@ -222,7 +245,7 @@ static void TextureMemory(const void* self, const mrhiTextureDef* def, uint64_t*
 {
     const VulkanDevice* device = self;
     mrhiVulkanImage image;
-    mrhiVulkanImageOf(def, device->depthStencil, &image);
+    mrhiVulkanImageOf(def, device->depthStencil, &device->sharing, &image);
     const VkDeviceImageMemoryRequirements query = {
         .sType = VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS,
         .pCreateInfo = &image.info,
@@ -240,7 +263,7 @@ static void BufferMemory(const void* self, const mrhiBufferDef* def, uint64_t* b
                          uint64_t* alignmentOut)
 {
     const VulkanDevice* device = self;
-    const VkBufferCreateInfo info = mrhiVulkanBufferOf(def);
+    const VkBufferCreateInfo info = mrhiVulkanBufferOf(def, &device->sharing);
     const VkDeviceBufferMemoryRequirements query = {
         .sType = VK_STRUCTURE_TYPE_DEVICE_BUFFER_MEMORY_REQUIREMENTS,
         .pCreateInfo = &info,
@@ -250,6 +273,25 @@ static void BufferMemory(const void* self, const mrhiBufferDef* def, uint64_t* b
     VkDeviceSize alignment = needs.memoryRequirements.alignment;
     *bytesOut = needs.memoryRequirements.size;
     *alignmentOut = alignment > device->granularity ? alignment : device->granularity;
+}
+
+static mrhiResult ExportTexture(void* self, uint64_t texture, mrhiSharedTexture* sharedOut)
+{
+    const VulkanDevice* device = self;
+    return mrhiVulkanExportShared(&device->objects, &device->shares, texture, sharedOut);
+}
+
+static mrhiResult ImportTexture(void* self, const mrhiSharedTexture* shared,
+                                const mrhiTextureDef* def, uint64_t* handleOut)
+{
+    VulkanDevice* device = self;
+    return mrhiVulkanImportShared(&device->objects, &device->shares, shared, def, handleOut);
+}
+
+MRHI_NODISCARD static bool SharedReady(void* self, uint64_t texture, uint64_t value)
+{
+    const VulkanDevice* device = self;
+    return mrhiVulkanSharedReady(&device->objects, texture, value);
 }
 
 static double TimestampPeriod(void* self)
@@ -331,7 +373,7 @@ static void DestroyPipeline(void* self, uint64_t handle)
     mrhiVulkanRetireLater(&device->frames, mrhiVulkanRetiredPipeline, handle);
 }
 
-static bool ImportPipelineCache(void* self, const void* bytes, size_t size)
+MRHI_NODISCARD static bool ImportPipelineCache(void* self, const void* bytes, size_t size)
 {
     VulkanDevice* device = self;
     return mrhiVulkanImportCache(&device->pipelines, bytes, size);
@@ -358,7 +400,7 @@ static mrhiResult SubmitFrame(void* self, const mrhiDriverFrame* frame, uint64_t
     return mrhiVulkanSubmit(&device->frames, frame, tag, budgetOut);
 }
 
-static bool WaitFrame(void* self, uint64_t tag, uint64_t timeoutNs)
+MRHI_NODISCARD static bool WaitFrame(void* self, uint64_t tag, uint64_t timeoutNs)
 {
     VulkanDevice* device = self;
     return mrhiVulkanWaitFrame(&device->frames, tag, timeoutNs);
@@ -392,6 +434,9 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .destroyHeap = DestroyHeap,
     .writeHeapEntry = WriteHeapEntry,
     .writeHeapSampler = WriteHeapSampler,
+    .exportTexture = ExportTexture,
+    .importTexture = ImportTexture,
+    .sharedReady = SharedReady,
     .timestampPeriod = TimestampPeriod,
     .importPipelineCache = ImportPipelineCache,
     .exportPipelineCache = ExportPipelineCache,
@@ -451,7 +496,7 @@ static VkResult Open(VulkanDevice* device, const mrhiDeviceDef* def)
         return composed == mrhi_errorCapacity ? VK_ERROR_OUT_OF_HOST_MEMORY
                                               : VK_ERROR_INITIALIZATION_FAILED;
     }
-    uint32_t family = recipe.queue.queueFamilyIndex;
+    uint32_t family = device->families[mrhi_passGraphics];
     device->family = family;
     device->swapchains.mutableFormat = recipe.mutableFormat;
     bool swapchain = recipe.swapchain;
@@ -473,7 +518,10 @@ static VkResult Open(VulkanDevice* device, const mrhiDeviceDef* def)
     {
         return result;
     }
-    if (!mrhiLoadVulkanDevice(device->vulkan, device->device, swapchain, &device->api))
+    bool shares = def->features.sharedTextures;
+    if (!mrhiLoadVulkanDevice(device->vulkan, device->device, swapchain, &device->api) ||
+        (shares &&
+         !mrhiVulkanLoadSharing(device->vulkan, device->physical, device->device, &device->shares)))
     {
         PFN_vkDestroyDevice destroy = device->api.vkDestroyDevice;
         if (destroy != nullptr && !device->adopted)
@@ -483,6 +531,15 @@ static VkResult Open(VulkanDevice* device, const mrhiDeviceDef* def)
         return VK_ERROR_INITIALIZATION_FAILED;
     }
     device->api.vkGetDeviceQueue(device->device, family, 0, &device->queue);
+    for (uint32_t c = 0; c < MRHI_PASS_CLASSES; ++c)
+    {
+        device->queues[c] = device->queue;
+        if (device->families[c] != UINT32_MAX)
+        {
+            device->api.vkGetDeviceQueue(device->device, device->families[c], 0,
+                                         &device->queues[c]);
+        }
+    }
     mrhiVulkanName(&device->api, device->device, VK_OBJECT_TYPE_DEVICE,
                    MRHI_VULKAN_DISPATCHABLE(device->device), def->label, def->labelLength);
     const VkSemaphoreTypeCreateInfo timeline = {
@@ -501,160 +558,10 @@ static VkResult Open(VulkanDevice* device, const mrhiDeviceDef* def)
     return result;
 }
 
-// Where the device's tables lie in its one block.
-typedef struct Layout
-{
-    mrhiLayout layout;
-    size_t pools;
-    size_t blocks;
-    size_t nodes;
-    size_t buffers;
-    size_t textures;
-    size_t views;
-    size_t samplers;
-    size_t querySets;
-    size_t shaders;
-    size_t pipelines;
-    size_t heaps;
-    size_t pending;
-    size_t pendingHandles;
-    size_t constants;
-    // The tables' free slot links, one after another.
-    size_t slots;
-    // The frame slots, their transients and readback ranges, and the
-    // retiring objects.
-    size_t frames;
-    size_t images;
-    size_t buffers2;
-    size_t own;
-    size_t readbacks;
-    size_t frameViews;
-    uint32_t viewLimit;
-    // Each slot's command buffers, submits, batches and their submissions
-    // and semaphores, and the frames' marks by pass.
-    uint32_t partLimit;
-    uint32_t batchLimit;
-    size_t parts;
-    size_t submits;
-    size_t batches;
-    size_t infos;
-    size_t semaphores;
-    size_t followed;
-    size_t passBatches;
-    size_t retire;
-    uint32_t retireCount;
-    // The swapchains, and room for one frame's surface images.
-    size_t swapchains;
-    size_t waits;
-    size_t signals;
-    size_t presentChains;
-    size_t presentImages;
-    size_t presentWaits;
-    size_t presentResults;
-    size_t presentSlots;
-    uint32_t blockCount;
-    uint32_t nodeCount;
-} Layout;
-
-// Adds each slot's command buffers, submits, batches and their
-// submissions and semaphores, and the frames' marks by pass.
-static void LayoutBatches(Layout* at, const mrhiDeviceBudgets* limits, uint32_t slots)
-{
-    mrhiLayout* layout = &at->layout;
-    // With one lane a frame is one batch; with more, a pass opens one at
-    // most, beside the frame's first and last. A batch takes a command
-    // buffer, and each native pass one more and the program's.
-    at->batchLimit = MRHI_VULKAN_SPLIT ? limits->framePasses + 2 : 1;
-    at->partLimit = at->batchLimit + MRHI_MAX_NATIVE_PASSES;
-    at->parts = mrhiLayoutAdd(layout, (size_t)slots * at->partLimit, sizeof(VkCommandBuffer),
-                              alignof(VkCommandBuffer));
-    at->submits =
-        mrhiLayoutAdd(layout, (size_t)slots * (at->partLimit + MRHI_MAX_NATIVE_PASSES),
-                      sizeof(VkCommandBufferSubmitInfo), alignof(VkCommandBufferSubmitInfo));
-    at->batches = mrhiLayoutAdd(layout, (size_t)slots * at->batchLimit, sizeof(mrhiVulkanBatch),
-                                alignof(mrhiVulkanBatch));
-    at->infos = mrhiLayoutAdd(layout, (size_t)slots * at->batchLimit, sizeof(VkSubmitInfo2),
-                              alignof(VkSubmitInfo2));
-    at->semaphores = mrhiLayoutAdd(layout, (size_t)slots * at->batchLimit * (MRHI_VULKAN_LANES + 1),
-                                   sizeof(VkSemaphoreSubmitInfo), alignof(VkSemaphoreSubmitInfo));
-    at->followed =
-        mrhiLayoutAdd(layout, (size_t)limits->framePasses + 1, sizeof(bool), alignof(bool));
-    at->passBatches =
-        mrhiLayoutAdd(layout, (size_t)limits->framePasses + 1, sizeof(uint32_t), alignof(uint32_t));
-}
-
-static Layout LayoutOf(const mrhiDeviceDef* def)
-{
-    const mrhiDeviceBudgets* limits = &def->budgets;
-    uint32_t slots = def->limits.framesInFlight;
-    Layout at = {.layout = {.size = sizeof(VulkanDevice)}};
-    mrhiVulkanMemoryCounts(limits->buffers + limits->textures, &at.blockCount, &at.nodeCount);
-    mrhiLayout* layout = &at.layout;
-    at.pools = mrhiLayoutAdd(layout, 2 * VK_MAX_MEMORY_TYPES, sizeof(mrhiVulkanPool),
-                             alignof(mrhiVulkanPool));
-    at.blocks =
-        mrhiLayoutAdd(layout, at.blockCount, sizeof(mrhiVulkanBlock), alignof(mrhiVulkanBlock));
-    at.nodes = mrhiLayoutAdd(layout, at.nodeCount, sizeof(mrhiTlsfNode), alignof(mrhiTlsfNode));
-    at.buffers =
-        mrhiLayoutAdd(layout, limits->buffers, sizeof(mrhiVulkanBuffer), alignof(mrhiVulkanBuffer));
-    at.textures = mrhiLayoutAdd(layout, limits->textures, sizeof(mrhiVulkanTexture),
-                                alignof(mrhiVulkanTexture));
-    at.views = mrhiLayoutAdd(layout, limits->views, sizeof(VkImageView), alignof(VkImageView));
-    at.samplers = mrhiLayoutAdd(layout, limits->samplers, sizeof(VkSampler), alignof(VkSampler));
-    at.querySets = mrhiLayoutAdd(layout, limits->querySets, sizeof(mrhiVulkanQuerySet),
-                                 alignof(mrhiVulkanQuerySet));
-    at.shaders =
-        mrhiLayoutAdd(layout, limits->shaders, sizeof(VkShaderModule), alignof(VkShaderModule));
-    at.pipelines = mrhiLayoutAdd(layout, limits->pipelines, sizeof(mrhiVulkanPipeline),
-                                 alignof(mrhiVulkanPipeline));
-    at.heaps =
-        mrhiLayoutAdd(layout, limits->heaps, sizeof(mrhiVulkanHeap), alignof(mrhiVulkanHeap));
-    at.pending =
-        mrhiLayoutAdd(layout, limits->pipelines, sizeof(mrhiDriverEvent), alignof(mrhiDriverEvent));
-    at.pendingHandles =
-        mrhiLayoutAdd(layout, limits->pipelines, sizeof(uint64_t), alignof(uint64_t));
-    at.constants =
-        mrhiLayoutAdd(layout, 1, sizeof(mrhiVulkanConstants), alignof(mrhiVulkanConstants));
-    size_t links = (size_t)limits->buffers + limits->textures + limits->views + limits->samplers +
-                   limits->querySets + limits->shaders + limits->pipelines + limits->heaps;
-    at.slots = mrhiLayoutAdd(layout, links, sizeof(uint32_t), alignof(uint32_t));
-    at.frames = mrhiLayoutAdd(layout, slots, sizeof(mrhiVulkanSlot), alignof(mrhiVulkanSlot));
-    size_t transients = (size_t)slots * limits->frameResources;
-    at.images = mrhiLayoutAdd(layout, transients, sizeof(VkImage), alignof(VkImage));
-    at.buffers2 = mrhiLayoutAdd(layout, transients, sizeof(VkBuffer), alignof(VkBuffer));
-    at.own = mrhiLayoutAdd(layout, transients, sizeof(VkDeviceMemory), alignof(VkDeviceMemory));
-    // A texture binding takes a record at least, and a pass's targets
-    // and resolves a view each.
-    at.viewLimit = limits->frameCommandBytes / (uint32_t)sizeof(mrhiCommand) +
-                   limits->framePasses * (2u * MRHI_MAX_COLOR_TARGETS + 1u);
-    at.frameViews = mrhiLayoutAdd(layout, (size_t)slots * at.viewLimit, sizeof(VkImageView),
-                                  alignof(VkImageView));
-    at.readbacks = mrhiLayoutAdd(layout, (size_t)slots * limits->readbacks, sizeof(mrhiVulkanRange),
-                                 alignof(mrhiVulkanRange));
-    LayoutBatches(&at, limits, slots);
-    at.retireCount = limits->buffers + limits->textures + limits->views + limits->samplers +
-                     limits->querySets + limits->pipelines + limits->heaps;
-    at.retire =
-        mrhiLayoutAdd(layout, at.retireCount, sizeof(mrhiVulkanRetire), alignof(mrhiVulkanRetire));
-    uint32_t surfaces = limits->surfaces;
-    at.swapchains =
-        mrhiLayoutAdd(layout, surfaces, sizeof(mrhiVulkanSwapchain), alignof(mrhiVulkanSwapchain));
-    at.waits = mrhiLayoutAdd(layout, (size_t)surfaces + 1, sizeof(VkSemaphoreSubmitInfo),
-                             alignof(VkSemaphoreSubmitInfo));
-    at.signals = mrhiLayoutAdd(layout, (size_t)surfaces + 1, sizeof(VkSemaphoreSubmitInfo),
-                               alignof(VkSemaphoreSubmitInfo));
-    at.presentChains =
-        mrhiLayoutAdd(layout, surfaces, sizeof(VkSwapchainKHR), alignof(VkSwapchainKHR));
-    at.presentImages = mrhiLayoutAdd(layout, surfaces, sizeof(uint32_t), alignof(uint32_t));
-    at.presentWaits = mrhiLayoutAdd(layout, surfaces, sizeof(VkSemaphore), alignof(VkSemaphore));
-    at.presentResults = mrhiLayoutAdd(layout, surfaces, sizeof(VkResult), alignof(VkResult));
-    at.presentSlots = mrhiLayoutAdd(layout, surfaces, sizeof(uint32_t), alignof(uint32_t));
-    return at;
-}
-
 // Sets up the memory and the object tables in the device's block, all
 // entries empty.
-static void PlaceTables(VulkanDevice* device, const Layout* at, const mrhiDeviceBudgets* limits,
+static void PlaceTables(VulkanDevice* device, const mrhiVulkanLayout* at,
+                        const mrhiDeviceBudgets* limits,
                         const VkPhysicalDeviceMemoryProperties* properties)
 {
     unsigned char* block = (unsigned char*)device;
@@ -668,6 +575,7 @@ static void PlaceTables(VulkanDevice* device, const Layout* at, const mrhiDevice
     objects->device = device->device;
     objects->memory = &device->memory;
     objects->depthStencil = device->depthStencil;
+    objects->sharing = &device->sharing;
     objects->buffers = (mrhiVulkanBuffer*)(block + at->buffers);
     objects->textures = (mrhiVulkanTexture*)(block + at->textures);
     objects->views = (VkImageView*)(block + at->views);
@@ -706,7 +614,7 @@ static void PlaceTables(VulkanDevice* device, const Layout* at, const mrhiDevice
 }
 
 // Sets up the swapchains over their tables in the device's block.
-static void PlaceSwapchains(VulkanDevice* device, const Layout* at, uint32_t surfaces)
+static void PlaceSwapchains(VulkanDevice* device, const mrhiVulkanLayout* at, uint32_t surfaces)
 {
     unsigned char* block = (unsigned char*)device;
     bool mutableFormat = device->swapchains.mutableFormat;
@@ -732,7 +640,7 @@ static void PlaceSwapchains(VulkanDevice* device, const Layout* at, uint32_t sur
 }
 
 // Sets up the frames over their tables in the device's block.
-static void PlaceFrames(VulkanDevice* device, const Layout* at, const mrhiDeviceDef* def)
+static void PlaceFrames(VulkanDevice* device, const mrhiVulkanLayout* at, const mrhiDeviceDef* def)
 {
     unsigned char* block = (unsigned char*)device;
     const mrhiDeviceBudgets* limits = &def->budgets;
@@ -740,8 +648,8 @@ static void PlaceFrames(VulkanDevice* device, const Layout* at, const mrhiDevice
     *frames = (mrhiVulkanFrames){
         .api = &device->api,
         .device = device->device,
-        .queue = device->queue,
         .timeline = device->timeline,
+        .sharing = &device->sharing,
         .depthStencil = device->depthStencil,
         .memory = &device->memory.properties,
         .objects = &device->objects,
@@ -754,12 +662,19 @@ static void PlaceFrames(VulkanDevice* device, const Layout* at, const mrhiDevice
         .batchLimit = at->batchLimit,
         .followed = (bool*)(block + at->followed),
         .passBatches = (uint32_t*)(block + at->passBatches),
+        .passLanes = (uint32_t*)(block + at->passLanes),
         .readbackLimit = limits->readbacks,
         .viewLimit = at->viewLimit,
         .atom = device->atom,
         .retire = (mrhiVulkanRetire*)(block + at->retire),
         .retireCapacity = at->retireCount,
     };
+    mrhiVulkanFramesLanes(frames, device->families);
+    for (uint32_t l = 0; l < MRHI_VULKAN_LANES; ++l)
+    {
+        frames->queues[l] = device->queues[l];
+    }
+    MRHI_ASSERT(frames->poolCount == at->poolCount);
     for (uint32_t i = 0; i < frames->slotCount; ++i)
     {
         size_t first = (size_t)i * limits->frameResources;
@@ -769,7 +684,6 @@ static void PlaceFrames(VulkanDevice* device, const Layout* at, const mrhiDevice
             .own = (VkDeviceMemory*)(block + at->own) + first,
             .readbacks = (mrhiVulkanRange*)(block + at->readbacks) + (size_t)i * limits->readbacks,
             .views = (VkImageView*)(block + at->frameViews) + (size_t)i * at->viewLimit,
-            .parts = (VkCommandBuffer*)(block + at->parts) + (size_t)i * at->partLimit,
             .submits = (VkCommandBufferSubmitInfo*)(block + at->submits) +
                        (size_t)i * (at->partLimit + MRHI_MAX_NATIVE_PASSES),
             .batches = (mrhiVulkanBatch*)(block + at->batches) + (size_t)i * at->batchLimit,
@@ -777,6 +691,25 @@ static void PlaceFrames(VulkanDevice* device, const Layout* at, const mrhiDevice
             .semaphores = (VkSemaphoreSubmitInfo*)(block + at->semaphores) +
                           (size_t)i * at->batchLimit * (MRHI_VULKAN_LANES + 1),
         };
+        for (uint32_t p = 0; p < at->poolCount; ++p)
+        {
+            frames->slots[i].parts[p] = (VkCommandBuffer*)(block + at->parts) +
+                                        ((size_t)p * frames->slotCount + i) * at->partLimit;
+        }
+    }
+}
+
+// The queue family each pass class runs on (mrhiVulkanQueueFamilies): an
+// adopted device has the graphics family's queue only, the one the
+// program gave.
+static void FamiliesOf(const mrhiVulkan* vulkan, VkPhysicalDevice physical,
+                       const mrhiDeviceDef* def, uint32_t familiesOut[MRHI_PASS_CLASSES])
+{
+    mrhiVulkanQueueFamilies(vulkan, physical, familiesOut);
+    if (AdoptedOf(def) != VK_NULL_HANDLE)
+    {
+        familiesOut[mrhi_passAsyncCompute] = UINT32_MAX;
+        familiesOut[mrhi_passTransfer] = UINT32_MAX;
     }
 }
 
@@ -784,7 +717,7 @@ static void PlaceFrames(VulkanDevice* device, const Layout* at, const mrhiDevice
 // object keeps its slot until the next frame submitted finishes, so a
 // program may replace every object once between submissions. False
 // when the counts overflow.
-static bool WithRetiring(const mrhiDeviceDef* def, mrhiDeviceDef* heldOut)
+MRHI_NODISCARD static bool WithRetiring(const mrhiDeviceDef* def, mrhiDeviceDef* heldOut)
 {
     *heldOut = *def;
     mrhiDeviceBudgets* limits = &heldOut->budgets;
@@ -806,7 +739,11 @@ mrhiResult mrhiCreateVulkanDevice(const mrhiAllocator* allocator, const mrhiVulk
         return mrhi_errorCapacity;
     }
     const mrhiDeviceDef* def = &held;
-    Layout at = LayoutOf(def);
+    uint32_t families[MRHI_PASS_CLASSES];
+    FamiliesOf(vulkan, physical, def, families);
+    mrhiVulkanFrames lanes = {0};
+    mrhiVulkanFramesLanes(&lanes, families);
+    mrhiVulkanLayout at = mrhiVulkanLayoutOf(def, &lanes, sizeof(VulkanDevice));
     VulkanDevice* device = at.layout.overflow
                                ? nullptr
                                : mrhiAllocate(allocator, at.layout.size, alignof(VulkanDevice));
@@ -819,7 +756,13 @@ mrhiResult mrhiCreateVulkanDevice(const mrhiAllocator* allocator, const mrhiVulk
         .vulkan = vulkan,
         .physical = physical,
         .bytes = at.layout.size,
+        .families = {families[0], families[1], families[2]},
+        .sharing = {.count = lanes.poolCount},
     };
+    for (uint32_t p = 0; p < lanes.poolCount; ++p)
+    {
+        device->sharing.families[p] = lanes.poolFamilies[p];
+    }
     VkPhysicalDeviceMemoryProperties properties;
     ReadPhysical(device, &properties);
     VkResult result = Open(device, def);
@@ -843,10 +786,11 @@ mrhiResult mrhiCreateVulkanDevice(const mrhiAllocator* allocator, const mrhiVulk
     {
         status = mrhiVulkanPipelinesInit(&device->pipelines);
     }
+    device->frames.workgroupsPerDimension = def->limits.workgroupsPerDimension;
     if (status == mrhi_success)
     {
-        status = mrhiVulkanFramesInit(&device->frames, device->family, &def->budgets,
-                                      def->limits.textureDimension2d);
+        status =
+            mrhiVulkanFramesInit(&device->frames, &def->budgets, def->limits.textureDimension2d);
     }
     if (status != mrhi_success)
     {
@@ -896,7 +840,7 @@ bool mrhiVulkanDeviceTexture(const mrhiDeviceDriver* driver, uint64_t handle,
     const VulkanDevice* device = driver->self;
     const mrhiVulkanTexture* texture = &device->objects.textures[handle - 1];
     mrhiVulkanImage image;
-    mrhiVulkanImageOf(def, device->objects.depthStencil, &image);
+    mrhiVulkanImageOf(def, device->objects.depthStencil, &device->sharing, &image);
     *textureOut = (mrhiVulkanTextureInfo){
         .image = (void*)texture->image,
         .memory = (void*)texture->allocation.memory,
