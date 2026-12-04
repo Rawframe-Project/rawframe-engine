@@ -11,6 +11,7 @@
 #include "rawframe/ui/tree.h"
 
 #include <array>
+#include <cstdio>
 #include <memory>
 #include <span>
 #include <string>
@@ -200,6 +201,35 @@ RAWFRAME_TEST(TheCaretAndTheSelectionAreDrawnWhereTheyAre) {
     const Box& kSelection = list.boxes[list.boxes.size() - 2];
     RAWFRAME_EXPECT(kSelection.rect.x == 27 && kSelection.rect.width == 20 && kSelection.fill[2] == 1);
     RAWFRAME_EXPECT(list.boxes.back().rect.x == 27);
+}
+
+// A password's field holds and gives what is typed, but draws a bullet
+// for each character: the same glyph however its letters differ.
+RAWFRAME_TEST(AMaskedFieldDrawsBulletsAndKeepsItsText) {
+    Field field{""};
+    TextEdit secret{*field.tree, field.node, {}};
+    RAWFRAME_EXPECT(secret.type("ab").has_value());
+    const auto kGlyphs = [&field] {
+        field.layOut();
+        DrawList list;
+        RAWFRAME_EXPECT(field.tree->draw(field.root, 1, list).has_value());
+        std::vector<std::uint32_t> ids;
+        for (const Glyph& kGlyph : list.glyphs) {
+            ids.push_back(kGlyph.id);
+        }
+        return ids;
+    };
+    const std::vector<std::uint32_t> kPlain = kGlyphs();
+    RAWFRAME_EXPECT(kPlain.size() == 2 && kPlain[0] != kPlain[1]);
+    RAWFRAME_EXPECT(field.tree->setMasked(field.node, true).has_value());
+    const std::vector<std::uint32_t> kMasked = kGlyphs();
+    RAWFRAME_EXPECT(kMasked.size() == 2 && kMasked[0] == kMasked[1] && kMasked[0] != kPlain[0]);
+    RAWFRAME_EXPECT(field.text() == "ab");
+    // Still edited as typed, and shown plain again once unmasked.
+    RAWFRAME_EXPECT(secret.type("c").has_value() && field.text() == "abc" && kGlyphs().size() == 3);
+    RAWFRAME_EXPECT(field.tree->setMasked(field.node, false).has_value());
+    const std::vector<std::uint32_t> kAgain = kGlyphs();
+    RAWFRAME_EXPECT(kAgain.size() == 3 && kAgain[0] == kPlain[0] && kAgain[1] == kPlain[1]);
 }
 
 RAWFRAME_TEST(OnlyANodeAddedEditableIsEditedAndItKeepsItsKey) {

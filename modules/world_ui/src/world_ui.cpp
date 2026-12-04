@@ -366,8 +366,11 @@ bool WorldUi::State::giveFieldLook(Entry& entry) {
     }
     // A screen reader reads the placeholder as no text and the label's
     // words as the field's name, saying what it is for.
+    // A password's text is masked; its placeholder, the label's words, is
+    // not.
     return tree->setText(*entry.node, text, look).has_value() &&
            tree->setPlaceholder(*entry.node, entry.placeholder).has_value() &&
+           tree->setMasked(*entry.node, kValue.editInput == 5 && !entry.placeholder).has_value() &&
            tree->setName(*entry.node, words.value_or(std::string{})).has_value();
 }
 

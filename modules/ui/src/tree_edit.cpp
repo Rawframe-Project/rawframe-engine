@@ -8,6 +8,8 @@
 #include <cmath>
 #include <maul-ui/access.h>
 #include <maul-ui/text_edit.h>
+#include <maul-ui/text_editor.h>
+#include <string>
 
 namespace rawframe::ui {
 
@@ -179,6 +181,29 @@ result::Status Tree::setPlaceholder(Node node, bool placeholder) {
     }
     kText->placeholder = placeholder;
     return checked(muiNode_MarkAccessChanged(state_->context, idOf(node)), "a node's placeholder could not be told");
+}
+
+result::Status Tree::setMasked(Node node, bool masked) {
+    RAWFRAME_TRY_ASSIGN(Text* const kText, readable(*state_, node));
+    if (!kText->editable || kText->masked == masked) {
+        return {};
+    }
+    // Maul UI masks a block it edits under a password's rules; the engine's
+    // editor keeps editing it through the block's own text.
+    if (masked) {
+        muiTextEditRules rules = muiDefaultTextEditRules();
+        rules.flags |= mui_editPassword;
+        RAWFRAME_TRY(
+            checked(muiTextBlock_SetEditing(state_->text, kText->block, &rules), "a field could not be masked"));
+    } else {
+        RAWFRAME_TRY(checked(muiTextBlock_ClearEditing(state_->text, kText->block), "a field could not be unmasked"));
+    }
+    kText->masked = masked;
+    // The context follows no block: its node's content is told changed, so
+    // it is measured and painted again, now masked or not.
+    RAWFRAME_TRY(
+        checked(muiNode_MarkContentChanged(state_->context, idOf(node)), "a masked field could not be laid out again"));
+    return checked(muiNode_MarkAccessChanged(state_->context, idOf(node)), "a masked field could not be told");
 }
 
 result::Status

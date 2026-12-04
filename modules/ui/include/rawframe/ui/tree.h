@@ -905,6 +905,11 @@ public:
     /// Whether an editable node's text is a placeholder shown in place of
     /// none, which assistive technology reads as no text.
     [[nodiscard]] result::Status setPlaceholder(Node node, bool placeholder);
+    /// Whether an editable node's text is shown masked, as a password's: a
+    /// bullet for each grapheme cluster, laid out, drawn, hit and read by
+    /// assistive technology so, while the text it holds and gives stays as
+    /// typed, and input methods' compositions are refused.
+    [[nodiscard]] result::Status setMasked(Node node, bool masked);
     /// The input method's composition: `text` replaces the one there is, or
     /// goes in at `offset` when there is none, drawn underlined by `parts`
     /// (all of it thinly when there are none); empty text removes it.

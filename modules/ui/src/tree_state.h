@@ -80,6 +80,8 @@ struct Text {
     /// read as none.
     std::optional<std::array<std::uint32_t, 2>> selection;
     bool placeholder = false;
+    /// Shown masked, as a password's (`Tree::setMasked`).
+    bool masked = false;
 };
 
 /// The key an editable node's owner chose, which its host key, its block's,
