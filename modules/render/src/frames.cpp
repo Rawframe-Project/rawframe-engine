@@ -7,6 +7,7 @@
 #include "rawframe/render/frame.h"
 #include "rawframe/render/headset.h"
 #include "rawframe/render/registrar.h"
+#include "shared_ring.h"
 
 #include <algorithm>
 #include <array>
@@ -31,6 +32,7 @@ namespace {
 
 constexpr diagnostics::EventIdentity kFrameSummary{"render", "frame_summary"};
 constexpr diagnostics::EventIdentity kFailed{"render", "frame_failed"};
+constexpr diagnostics::EventIdentity kFrameShare{"render", "frame_share"};
 constexpr std::string_view kProvided[] = {kFrames.name};
 /// Whether a picture of `width` by `height` fits what the device keeps for
 /// readbacks, `most`: 8-bit RGBA rows at a 256-byte pitch, the whole at a
@@ -140,14 +142,21 @@ public:
         }
         capture_ = configuration.path("render.capture");
         stream_ = configuration.path("render.stream");
-#if !RAWFRAME_FILE_SYSTEM
-        if (capture_.has_value() || stream_.has_value()) {
+        const std::optional<std::string> kShare = configuration.path("render.share");
+#if RAWFRAME_FILE_SYSTEM
+        // Shared only offscreen, as an editor shows the picture: a window
+        // or a headset shows its own.
+        if (kShare.has_value() && kOffscreen == "true") {
+            ring_.emplace(*kShare);
+        }
+#else
+        if (capture_.has_value() || stream_.has_value() || kShare.has_value()) {
             // A capture is a file, and there are none here.
             return std::unexpected<result::Error>{
                 result::fail(result::ErrorClass::FailedPrecondition,
                              composition::kCompositionDomain,
                              code(composition::CompositionError::BadConfiguration),
-                             "render.capture and render.stream name files, and there are none here")
+                             "render.capture, render.stream and render.share name files, and there are none here")
                     .error()};
         }
 #endif
@@ -294,6 +303,9 @@ public:
             target_.readBack = false;
             ++readBacksTooLarge_;
         }
+        if (!shareFrame(*device)) {
+            return;
+        }
         planned_ = std::pair{target_.width, target_.height};
     }
 
@@ -310,6 +322,19 @@ public:
             // Before the device, which the Runtime holds past the World.
             framer_.reset();
         }
+        std::string shareRefused;
+        std::uint64_t shareGenerations = 0;
+        bool shareTaken = false;
+#if RAWFRAME_FILE_SYSTEM
+        if (ring_.has_value()) {
+            shareRefused = ring_->refused();
+            shareGenerations = ring_->generation();
+            shareTaken = ring_->wasTaken();
+            if (Device* device = devices_->ready(); device != nullptr) {
+                ring_->close(*device);
+            }
+        }
+#endif
         endHeadset(false);
         if (headset_ != nullptr) {
             headset_->close();
@@ -358,6 +383,20 @@ public:
                       diagnostics::field("fullestShare", kFullestShare),
                       diagnostics::field("streamed", streamed_),
                       diagnostics::field("streamFailures", streamFailures_)});
+#if RAWFRAME_FILE_SYSTEM
+        // Apart from the summary, which holds as many fields as a record
+        // may.
+        if (ring_.has_value()) {
+            emitter_.log(diagnostics::Severity::Info,
+                         kFrameShare,
+                         "the picture shared with an editor",
+                         {diagnostics::field("shared", shared_),
+                          diagnostics::field("waits", shareWaits_),
+                          diagnostics::field("generations", shareGenerations),
+                          diagnostics::field("taken", shareTaken),
+                          diagnostics::field("refused", shareRefused)});
+        }
+#endif
     }
 
     composition::CapabilityObject provide(std::string_view capability) noexcept override {
@@ -425,10 +464,12 @@ public:
         // of its own shows it to be drawn again: a device too slow
         // to draw four frames a second never skipped one.
         const bool kReadForStream = stream_.has_value() && !capture_.has_value();
+        // Nor for a picture shared: the editor holds the last one made.
         if (madeAt_.has_value() &&
-            (now_ - *madeAt_ < kLongestUnchanged || kReadForStream || kWindowsKeepTheirPictures) &&
-            (!target_.readBack || kReadForStream) && target_.images.empty() && target_.width == lastWidth_ &&
-            target_.height == lastHeight_ && sameAsides() && std::ranges::all_of(joined_, [&](const Joined& joined) {
+            (now_ - *madeAt_ < kLongestUnchanged || kReadForStream || sharing_ || kWindowsKeepTheirPictures) &&
+            (!target_.readBack || kReadForStream) && (target_.images.empty() || sharing_) &&
+            target_.width == lastWidth_ && target_.height == lastHeight_ && sameAsides() &&
+            std::ranges::all_of(joined_, [&](const Joined& joined) {
                 return unchanged_.contains(joined.recorder);
             })) {
             ++framesUnchanged_;
@@ -446,6 +487,7 @@ public:
         }
         if (*kMade) {
             ++submitted_;
+            shared_ += sharing_ ? 1U : 0U;
             madeAt_ = now_;
             if (framePeriod_.has_value()) {
                 dueAt_ = dueAt_.has_value() && now_ - *dueAt_ < *framePeriod_ ? *dueAt_ + *framePeriod_
@@ -575,6 +617,37 @@ private:
 #endif
     }
 
+    /// The frame planned placed into a texture of the ring in this side's
+    /// turn, where the picture is shared; whether a frame is to be made.
+    /// Until the editor has taken the ring's handles the picture is still
+    /// streamed, and placed only into a texture in this side's turn, so an
+    /// editor that cannot open them is shown the stream; once it has, it is
+    /// no longer read back, and no frame is made while the editor holds
+    /// both: it gives one back as it shows a newer picture.
+    bool shareFrame(Device& device) {
+        sharing_ = false;
+#if RAWFRAME_FILE_SYSTEM
+        if (!ring_.has_value() || headset_ != nullptr || target_.surface.has_value() ||
+            !ring_->ensure(device, target_.width, target_.height)) {
+            return true;
+        }
+        const bool kTaken = ring_->taken();
+        if (const std::optional<std::uint64_t> kNext = ring_->next(device); kNext.has_value()) {
+            target_.images = {*kNext};
+            sharing_ = true;
+        } else if (kTaken) {
+            ++shareWaits_;
+            return false;
+        }
+        if (kTaken && !capture_.has_value()) {
+            target_.readBack = false;
+        }
+#else
+        static_cast<void>(device);
+#endif
+        return true;
+    }
+
     /// Reported once; no more frames are made.
     void fail(const result::Error& error) noexcept {
         failed_ = true;
@@ -644,6 +717,15 @@ private:
 #endif
     std::uint64_t streamed_ = 0;
     std::uint64_t streamFailures_ = 0;
+#if RAWFRAME_FILE_SYSTEM
+    /// Where the picture is shared with an editor (`render.share`).
+    std::optional<SharedRing> ring_;
+#endif
+    /// Whether the frame planned places into a shared texture; frames that
+    /// did, and plans left while the editor held both.
+    bool sharing_ = false;
+    std::uint64_t shared_ = 0;
+    std::uint64_t shareWaits_ = 0;
     /// The last frame read back, kept for the capture.
     std::optional<std::vector<std::byte>> last_;
     std::uint32_t lastWidth_ = 0;

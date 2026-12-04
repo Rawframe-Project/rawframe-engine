@@ -5,6 +5,7 @@
 // tools, never on a frame's path.
 
 #include "rawframe/base/platform.h"
+#include "rawframe/render/device.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -46,6 +47,32 @@ struct StreamedPicture {
 /// (a header that does not read, a size past 8192 pixels a side, or pixels
 /// of another count), as a reader that came while it was written may find.
 [[nodiscard]] std::optional<StreamedPicture> streamedFrom(std::span<const std::byte> bytes);
+
+/// The textures a client shares its pictures through (`render.share`), as
+/// it describes them to the editor that shows them: a generation, new each
+/// time the textures are made anew (at another size), and each texture,
+/// which the client places a picture into in its turn and hands over.
+struct SharedPictures {
+    std::uint64_t generation = 0;
+    std::vector<SharedTexture> textures;
+    friend bool operator==(const SharedPictures&, const SharedPictures&) noexcept = default;
+};
+/// The most textures one generation holds.
+inline constexpr std::size_t kSharedPicturesMost = 4;
+/// `pictures` as their file: `rfring1`, a byte of nought, the generation,
+/// the count of textures and four bytes of nought, little-endian, then each
+/// texture as `bytesOf` writes it.
+[[nodiscard]] std::vector<std::byte> bytesOf(const SharedPictures& pictures);
+/// The pictures a file describes; none for bytes that are not one whole,
+/// or a count of none or past `kSharedPicturesMost`.
+[[nodiscard]] std::optional<SharedPictures> sharedPicturesOf(std::span<const std::byte> bytes) noexcept;
+/// What the editor writes beside them (`render.share` with `.taken`
+/// after it) once it has taken a generation's handles: `rftake1`, a byte
+/// of nought, and the generation; the client then closes its handles and
+/// streams no more.
+[[nodiscard]] std::vector<std::byte> takenBytesOf(std::uint64_t generation);
+/// The generation such bytes name; none for bytes that are not one whole.
+[[nodiscard]] std::optional<std::uint64_t> takenOf(std::span<const std::byte> bytes) noexcept;
 
 #if RAWFRAME_FILE_SYSTEM
 

@@ -1,6 +1,6 @@
 // A picture streamed to an editor: written and read back whole, and
 // bytes that are not one whole picture, as a reader that came while it was
-// written may find, read as none.
+// written may find, read as none; and the shared pictures' descriptions.
 
 #include "rawframe/render/capture.h"
 #include "rawframe/test/scratch.h"
@@ -32,6 +32,27 @@ RAWFRAME_TEST(PartOfAStreamedPictureIsNone) {
     std::vector<std::byte> marked = kBytes;
     marked[0] = std::byte{'x'};
     RAWFRAME_EXPECT(!render::streamedFrom(marked).has_value());
+}
+
+// The textures a client shares its pictures through, described for the
+// editor, and the editor's note that it took them: read back whole, and
+// bytes that are not one whole read as none.
+RAWFRAME_TEST(SharedPicturesAndTheirNoteReadBackWhole) {
+    render::SharedTexture texture{.driver = 1, .format = 9, .width = 64, .height = 32, .usage = 0x47, .id = 5};
+    render::SharedPictures pictures{.generation = 3, .textures = {texture, texture}};
+    pictures.textures[1].id = 6;
+    const std::vector<std::byte> kBytes = render::bytesOf(pictures);
+    RAWFRAME_EXPECT(kBytes.size() == 24 + 2 * 100 && render::sharedPicturesOf(kBytes) == pictures);
+    RAWFRAME_EXPECT(!render::sharedPicturesOf(std::span{kBytes}.first(kBytes.size() - 100)).has_value());
+    RAWFRAME_EXPECT(!render::sharedPicturesOf(render::bytesOf(render::SharedPictures{.generation = 1})).has_value());
+    render::SharedPictures many{.generation = 1, .textures = std::vector<render::SharedTexture>(5, texture)};
+    RAWFRAME_EXPECT(!render::sharedPicturesOf(render::bytesOf(many)).has_value());
+    std::vector<std::byte> broken = kBytes;
+    broken[24] = std::byte{'x'};
+    RAWFRAME_EXPECT(!render::sharedPicturesOf(broken).has_value());
+    const std::vector<std::byte> kTaken = render::takenBytesOf(3);
+    RAWFRAME_EXPECT(render::takenOf(kTaken) == 3U && !render::takenOf(std::span{kTaken}.first(15)).has_value());
+    RAWFRAME_EXPECT(!render::takenOf(kBytes).has_value());
 }
 
 #if RAWFRAME_FILE_SYSTEM
