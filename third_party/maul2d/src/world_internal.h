@@ -92,9 +92,11 @@ typedef struct m2Shapes
     uint64_t* shapeCategory; // collision filter (snapshot state)
     uint64_t* shapeMask;
     int32_t* shapeGroup;
-    uint8_t* shapeSensor;     // overlap-only shapes (snapshot state)
-    float* shapeTangentSpeed; // conveyor surface speed (snapshot state)
-    int32_t* shapeChain;      // owning chain slot, -1 = free-standing (snapshot state)
+    uint8_t* shapeSensor;          // overlap-only shapes (snapshot state)
+    float* shapeTangentSpeed;      // conveyor surface speed (snapshot state)
+    float* shapeRollingResistance; // (snapshot state)
+    uint64_t* shapeMaterialId;     // the game's surface type, never read (snapshot state)
+    int32_t* shapeChain;           // owning chain slot, -1 = free-standing (snapshot state)
     uint32_t* shapeGenerations;
     int32_t* shapeFreeQueue;
     int32_t shapeFreeHead;
@@ -122,6 +124,8 @@ typedef struct m2Joints
     float* jointDamping;
     float* jointHertz2; // weld: angular row (linear rides jointHertz)
     float* jointDamping2;
+    float* jointLimitHertz; // revolute, prismatic, wheel: 0 = rigid limits
+    float* jointLimitDamping;
     m2Vec2* jointImpulse; // distance uses .x only
     uint8_t* jointFlags;  // bit0 enableMotor, bit1 enableLimit, bit2 enableSpring
     float* jointMotorSpeed;
@@ -301,12 +305,24 @@ typedef struct m2Contacts
     m2Manifold* manifoldScratch; // step-transient
 } m2Contacts;
 
+// A dynamic body's velocity change for each substep, the same in every
+// substep of a step: forces and gravity, and the damping factors.
+typedef struct m2BodyKick
+{
+    m2Vec2 linear;        // h (F / m + s g)
+    float angular;        // h T / I
+    float linearDamping;  // 1 / (1 + h d)
+    float angularDamping; // 1 / (1 + h d)
+} m2BodyKick;
+
 // Solver scratch: step-transient, zeroed at prepare, plus the last
 // step's coloring diagnostics.
 typedef struct m2SolverScratch
 {
     m2Vec2* deltaPositions; // f32 position deltas within the step
     m2Rot* deltaRotations;
+    int32_t* movingBodies;     // the bodies the integrator moves, ascending (step-transient)
+    m2BodyKick* bodyKicks;     // per moving body, by its place in movingBodies (step-transient)
     void* constraintScratch;   // m2ContactConstraint[pairCapacity]
     void* contactBlocks;       // wide SoA blocks (step-transient)
     int32_t* islandParent;     // union-find scratch (step-transient)
@@ -316,6 +332,8 @@ typedef struct m2SolverScratch
     uint32_t* colorMasks;      // per body: colors already used (step-transient)
     uint8_t* constraintColors; // per constraint (step-transient)
     int32_t* colorOrder;       // constraints sorted by color (step-transient)
+    int32_t* jointOrder;       // per joint: the joints solved, in slot order (step-transient)
+    uint8_t* jointColors;      // per joint solved: its color (step-transient)
     int32_t lastConstraintCount;
     int32_t lastGraphColors;
     int32_t lastOverflow;
