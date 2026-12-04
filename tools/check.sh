@@ -64,13 +64,16 @@ lavapipe=$(compgen -G "/usr/share/vulkan/icd.d/lvp_icd*.json" | head -1 || true)
 if [ -n "$lavapipe" ]; then
     export RAWFRAME_REQUIRE_GPU=1 VK_DRIVER_FILES="$lavapipe"
 fi
-# Where the shader toolchain is installed (the pinned Slang compiler, DXC and
-# SPIRV-Cross), a material that needs its own program is cooked through it,
-# and a test that finds no toolchain fails instead of skipping.
+# Where the shader toolchain is installed (the pinned Slang compiler, and the
+# DXC and SPIRV-Cross of the Vulkan SDK release Maul RHI pins, which its
+# tools/fetch_shader_tools.py fetches into ~/.cache/rawframe), a material
+# that needs its own program is cooked through it, and a test that finds no
+# toolchain fails instead of skipping.
 slangc="${RAWFRAME_SLANGC:-$HOME/.cache/rawframe/slang-2026.19/bin/slangc}"
-dxc_bin=$(compgen -G "/opt/dxc/*/bin" | head -1 || true)
-if [ -x "$slangc" ] && [ -n "$dxc_bin" ] && command -v spirv-cross >/dev/null; then
-    export RAWFRAME_REQUIRE_SHADER_TOOLCHAIN=1 RAWFRAME_SLANGC="$slangc" PATH="$dxc_bin:$PATH"
+sdk_release=$(sed -n 's/^SDK = "\(.*\)"$/\1/p' third_party/maul-rhi/tools/shader_tools.py)
+sdk="$HOME/.cache/rawframe/vulkan-sdk-$sdk_release"
+if [ -x "$slangc" ] && [ -x "$sdk/bin/dxc" ] && [ -x "$sdk/bin/spirv-cross" ]; then
+    export RAWFRAME_REQUIRE_SHADER_TOOLCHAIN=1 RAWFRAME_SLANGC="$slangc" PATH="$sdk/bin:$PATH"
 fi
 
 rules() {

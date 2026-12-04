@@ -31,6 +31,7 @@ bool mrhiFeaturesWithin(const mrhiFeatures* asked, const mrhiFeatures* granted)
         && (!asked->bindlessSampling || granted->bindlessSampling)
         && (!asked->bindlessHeterogeneous || granted->bindlessHeterogeneous)
         && (!asked->presentTiming || granted->presentTiming)
+        && (!asked->presentTimingTarget || granted->presentTimingTarget)
         && (!asked->sharedTextures || granted->sharedTextures);
 }
 
@@ -159,6 +160,7 @@ void mrhiMaskFeatures(mrhiFeatures* features, mrhiDriverKind driver)
     case mrhi_driverD3d12:
         features->textureCompressionEtc2 = false;
         features->textureCompressionAstc = false;
+        features->presentTimingTarget = false;
         break;
     case mrhi_driverMetal:
         features->pipelineStatisticsQuery = false;
@@ -171,6 +173,7 @@ void mrhiMaskFeatures(mrhiFeatures* features, mrhiDriverKind driver)
         features->bindlessSampling = false;
         features->bindlessHeterogeneous = false;
         features->presentTiming = false;
+        features->presentTimingTarget = false;
         features->sharedTextures = false;
         break;
     default:

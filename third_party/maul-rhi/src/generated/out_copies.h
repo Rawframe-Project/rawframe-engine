@@ -82,6 +82,7 @@ static inline void mrhiOutFeatures(
     out->bindlessSampling = value.bindlessSampling;
     out->bindlessHeterogeneous = value.bindlessHeterogeneous;
     out->presentTiming = value.presentTiming;
+    out->presentTimingTarget = value.presentTimingTarget;
     out->sharedTextures = value.sharedTextures;
 }
 
@@ -159,6 +160,7 @@ static inline void mrhiOutDeviceBudgets(
     out->frameUploadBytes = value.frameUploadBytes;
     out->readbackBytes = value.readbackBytes;
     out->readbacks = value.readbacks;
+    out->presentTimings = value.presentTimings;
     out->querySets = value.querySets;
     out->queries = value.queries;
     out->heaps = value.heaps;
@@ -241,6 +243,16 @@ static inline void mrhiOutDeviceNotification(
     out->kind = value.kind;
     out->request = value.request;
     out->outcome = value.outcome;
+}
+
+static inline void mrhiOutPresentTime(
+    mrhiPresentTime* out, const mrhiPresentTime* from)
+{
+    const mrhiPresentTime value = *from;
+    memset(out, 0, sizeof(*out));
+    out->outcome = value.outcome;
+    out->shownNs = value.shownNs;
+    out->refreshNs = value.refreshNs;
 }
 
 static inline void mrhiOutTextureRange(

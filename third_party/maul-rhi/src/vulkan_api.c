@@ -71,9 +71,11 @@ typedef struct Function
 static const Function s_global[] = {MRHI_VULKAN_GLOBAL(MRHI_VULKAN_LOADER_ENTRY)};
 static const Function s_instance[] = {MRHI_VULKAN_INSTANCE(MRHI_VULKAN_LOADER_ENTRY)};
 static const Function s_surface[] = {MRHI_VULKAN_SURFACE(MRHI_VULKAN_LOADER_ENTRY)};
+static const Function s_surface2[] = {MRHI_VULKAN_SURFACE2(MRHI_VULKAN_LOADER_ENTRY)};
 static const Function s_debug[] = {MRHI_VULKAN_DEBUG(MRHI_VULKAN_LOADER_ENTRY)};
 static const Function s_device[] = {MRHI_VULKAN_DEVICE(MRHI_VULKAN_DEVICE_ENTRY)};
 static const Function s_swapchain[] = {MRHI_VULKAN_SWAPCHAIN(MRHI_VULKAN_DEVICE_ENTRY)};
+static const Function s_timing[] = {MRHI_VULKAN_TIMING(MRHI_VULKAN_DEVICE_ENTRY)};
 
 // Stores a function in its table's typed field: every Vulkan function
 // pointer has the one representation.
@@ -143,6 +145,16 @@ bool mrhiLoadVulkanSurface(mrhiVulkan* vulkan, VkInstance instance)
     return ReadInstance(vulkan, instance, s_surface, sizeof(s_surface) / sizeof(s_surface[0]));
 }
 
+bool mrhiLoadVulkanSurface2(mrhiVulkan* vulkan, VkInstance instance)
+{
+    if (ReadInstance(vulkan, instance, s_surface2, sizeof(s_surface2) / sizeof(s_surface2[0])))
+    {
+        return true;
+    }
+    vulkan->vkGetPhysicalDeviceSurfaceCapabilities2KHR = nullptr;
+    return false;
+}
+
 bool mrhiLoadVulkanDebug(mrhiVulkan* vulkan, VkInstance instance)
 {
     if (ReadInstance(vulkan, instance, s_debug, sizeof(s_debug) / sizeof(s_debug[0])))
@@ -172,7 +184,7 @@ MRHI_NODISCARD static bool ReadDevice(const mrhiVulkan* vulkan, VkDevice device,
     return found;
 }
 
-bool mrhiLoadVulkanDevice(const mrhiVulkan* vulkan, VkDevice device, bool swapchain,
+bool mrhiLoadVulkanDevice(const mrhiVulkan* vulkan, VkDevice device, bool swapchain, bool timing,
                           mrhiVulkanDevice* functions)
 {
     *functions = (mrhiVulkanDevice){
@@ -183,7 +195,9 @@ bool mrhiLoadVulkanDevice(const mrhiVulkan* vulkan, VkDevice device, bool swapch
     return ReadDevice(vulkan, device, s_device, sizeof(s_device) / sizeof(s_device[0]),
                       functions) &&
            (!swapchain || ReadDevice(vulkan, device, s_swapchain,
-                                     sizeof(s_swapchain) / sizeof(s_swapchain[0]), functions));
+                                     sizeof(s_swapchain) / sizeof(s_swapchain[0]), functions)) &&
+           (!timing || ReadDevice(vulkan, device, s_timing, sizeof(s_timing) / sizeof(s_timing[0]),
+                                  functions));
 }
 
 void mrhiCloseVulkan(mrhiVulkan* vulkan)

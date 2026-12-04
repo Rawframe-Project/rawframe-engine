@@ -44,7 +44,9 @@ cp "$tree/hosts/export/rawframe-export$exe" "$tree/hosts/build/rawframe-build$ex
 # the generator and the sources it reads laid out as the engine's
 # tree lays them, the programs in its bin, their libraries beside them on
 # Windows and in its lib elsewhere, dxc's without their debugging symbols.
-# Python is the machine's own.
+# Python is the machine's own. Each tool must be its pin, so the packaged
+# cook makes the bytes the engine's own cook makes: it stops, naming each,
+# when one is not (tools/gen_shaders.py --tools).
 slangc="${RAWFRAME_SLANGC:-$(command -v slangc || true)}"
 dxc="$(command -v dxc || true)"
 cross="$(command -v spirv-cross || true)"
@@ -53,6 +55,10 @@ disassembler="$(command -v spirv-dis || true)"
 assembler="$(command -v spirv-as || true)"
 if [ -n "$slangc" ] && [ -n "$dxc" ] && [ -n "$cross" ] && [ -n "$validator" ] && [ -n "$disassembler" ] &&
     [ -n "$assembler" ]; then
+    if ! RAWFRAME_SLANGC="$slangc" python3 -B tools/gen_shaders.py --tools >&2; then
+        echo "package_studio.sh: the shader tools here are not the pinned ones; the package takes those only" >&2
+        exit 1
+    fi
     shaders="$into/shader-tools"
     mkdir -p "$shaders/tools" "$shaders/third_party/maul-rhi/tools" "$shaders/third_party/maul-rhi/contract" \
         "$shaders/modules/render_scene_gpu/shaders" "$shaders/bin" "$shaders/lib"
@@ -61,14 +67,15 @@ if [ -n "$slangc" ] && [ -n "$dxc" ] && [ -n "$cross" ] && [ -n "$validator" ] &
     cp third_party/maul-rhi/contract/mrhi.json "$shaders/third_party/maul-rhi/contract/"
     cp modules/render_scene_gpu/shaders/* "$shaders/modules/render_scene_gpu/shaders/"
     cp "$slangc" "$dxc" "$cross" "$validator" "$disassembler" "$assembler" "$shaders/bin/"
+    # Slang's libraries, and the compiler DXC loads by name; spirv-cross and
+    # the SPIR-V tools load none. The Vulkan SDK's folder holds its own Slang
+    # and layers beside them, which the package leaves out.
     if [ -n "$exe" ]; then
-        cp "$(dirname "$slangc")"/*.dll "$(dirname "$dxc")"/*.dll "$shaders/bin/"
+        cp "$(dirname "$slangc")"/*.dll "$(dirname "$dxc")/dxcompiler.dll" "$shaders/bin/"
     else
         cp -R "$(dirname "$slangc")/../lib/." "$shaders/lib/"
         rm -rf "$shaders/lib/pkgconfig"
-        for library in libdxcompiler.so libdxil.so; do
-            strip --strip-unneeded -o "$shaders/lib/$library" "$(dirname "$dxc")/../lib/$library"
-        done
+        strip --strip-unneeded -o "$shaders/lib/libdxcompiler.so" "$(dirname "$dxc")/../lib/libdxcompiler.so"
     fi
 else
     echo "package_studio.sh: no shader toolchain here; the packaged cook refuses a material graph the blob cannot fold" >&2

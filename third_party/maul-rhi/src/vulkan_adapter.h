@@ -40,6 +40,12 @@ uint32_t mrhiVulkanQueueFamily(const mrhiVulkan* vulkan, VkPhysicalDevice device
 void mrhiVulkanQueueFamilies(const mrhiVulkan* vulkan, VkPhysicalDevice device,
                              uint32_t familiesOut[MRHI_PASS_CLASSES]);
 
+// The time domain of the host's monotonic clock, which present times are
+// given in: QueryPerformanceCounter's on Windows, CLOCK_MONOTONIC's
+// elsewhere; VK_TIME_DOMAIN_MAX_ENUM_KHR on Apple systems, where Vulkan
+// names neither mach_absolute_time nor a clock that matches it.
+VkTimeDomainKHR mrhiVulkanHostDomain(void);
+
 // Which of the named extensions the instance (device VK_NULL_HANDLE) or
 // a physical device offers, one bit each in the names' order, at most
 // 32; 0 when the list cannot be read.

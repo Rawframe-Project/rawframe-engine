@@ -16,6 +16,7 @@
 #include "allocator.h"
 #include "capabilities_core.h"
 #include "driver_unshared.h"
+#include "driver_untimed.h"
 #include "invariant.h"
 #include "web_js.h"
 #include "webgpu_frame.h"
@@ -704,6 +705,7 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .exportTexture = ExportTexture,
     .importTexture = ImportTexture,
     .sharedReady = SharedReady,
+    .presentTimes = PresentTimes,
 };
 
 mrhiResult mrhiCreateWebGpuDevice(const mrhiAllocator* allocator, int instanceState, uint32_t slot,

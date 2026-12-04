@@ -9,6 +9,7 @@
 #include "chain.h"
 #include "vulkan_adapter.h"
 #include "vulkan_shared.h"
+#include "vulkan_timing.h"
 
 #include <stdalign.h>
 #include <stddef.h>
@@ -25,6 +26,8 @@ static void Enable(const mrhiFeatures* granted, mrhiVulkanEnabled* enabled)
         .features13 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES},
         .mutableType = {.sType =
                             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MUTABLE_DESCRIPTOR_TYPE_FEATURES_EXT},
+        .presentTiming = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_TIMING_FEATURES_EXT},
+        .presentId2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_2_FEATURES_KHR},
     };
     enabled->features.pNext = &enabled->features11;
     enabled->features11.pNext = &enabled->features12;
@@ -74,7 +77,20 @@ static void Enable(const mrhiFeatures* granted, mrhiVulkanEnabled* enabled)
     core->shaderStorageImageReadWithoutFormat = heterogeneous;
     core->shaderStorageImageWriteWithoutFormat = heterogeneous;
     enabled->mutableType.mutableDescriptorType = heterogeneous;
-    enabled->features13.pNext = heterogeneous ? &enabled->mutableType : nullptr;
+    void** tail = &enabled->features13.pNext;
+    if (heterogeneous)
+    {
+        *tail = &enabled->mutableType;
+        tail = &enabled->mutableType.pNext;
+    }
+    // Present timing: its times, and the present ids that name them.
+    if (granted->presentTiming)
+    {
+        enabled->presentTiming.presentTiming = VK_TRUE;
+        enabled->presentId2.presentId2 = VK_TRUE;
+        enabled->presentTiming.pNext = &enabled->presentId2;
+        *tail = &enabled->presentTiming;
+    }
 }
 
 // ORs the VkBool32 members of a feature struct from an offset on.
@@ -172,8 +188,8 @@ static uint32_t CountNames(const char* names, size_t bytes)
 
 // Names the recipe's extensions: the swapchain's where the instance
 // presents, mutable descriptors for heterogeneous heaps, external memory
-// and semaphores for shared textures, and the def's own, copied and each
-// named once. Their count.
+// and semaphores for shared textures, present timing's, and the def's
+// own, copied and each named once. Their count.
 static uint32_t NameExtensions(const mrhiVulkan* vulkan, const mrhiAllocator* allocator,
                                VkPhysicalDevice physical, const mrhiDeviceDef* def, const char* own,
                                mrhiVulkanRecipe* recipe)
@@ -204,6 +220,12 @@ static uint32_t NameExtensions(const mrhiVulkan* vulkan, const mrhiAllocator* al
     for (uint32_t i = 0; def->features.sharedTextures && i < MRHI_VULKAN_SHARING_EXTENSIONS; ++i)
     {
         recipe->names[count++] = mrhiVulkanSharingExtensions[i];
+    }
+    // Present timing is granted only where the swapchain and its three
+    // are offered.
+    for (uint32_t i = 0; def->features.presentTiming && i < MRHI_VULKAN_TIMING_EXTENSIONS; ++i)
+    {
+        recipe->names[count++] = mrhiVulkanTimingExtensions[i];
     }
     size_t ownBytes = recipe->ownBytes;
     if (ownBytes > 0 && own != nullptr)
@@ -241,8 +263,8 @@ mrhiResult mrhiVulkanComposeDevice(const mrhiVulkan* vulkan, const mrhiAllocator
     }
     uint32_t ownCount = CountNames(own, ownBytes);
     // The swapchain, its mutable format, mutable descriptors, sharing,
-    // and the def's own.
-    uint32_t most = 3 + MRHI_VULKAN_SHARING_EXTENSIONS + ownCount;
+    // present timing, and the def's own.
+    uint32_t most = 3 + MRHI_VULKAN_SHARING_EXTENSIONS + MRHI_VULKAN_TIMING_EXTENSIONS + ownCount;
     recipe->names =
         (const char**)mrhiAllocate(allocator, most * sizeof(const char*), alignof(const char*));
     recipe->nameCount = most;

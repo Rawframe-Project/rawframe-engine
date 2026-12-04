@@ -291,7 +291,8 @@ static void CheckWaits(Walk* walk, uint32_t index)
 }
 
 // Checks a resource: a device object's or swapchain's handle, a surface
-// image's image, or a transient's place in the frame's memory.
+// image's image, or a transient's place in the frame's memory; only a
+// surface image is timed or has a target.
 static void CheckResource(Walk* walk, const mrhiDriverResource* resource)
 {
     bool transient =
@@ -300,7 +301,8 @@ static void CheckResource(Walk* walk, const mrhiDriverResource* resource)
     WALK_CHECK(resource->kind <= mrhiDriverSurfaceImage &&
                (image ? IsHandle(walk, resource->image) : resource->image == 0) &&
                (resource->texture != nullptr) == !IsBuffer(resource->kind) &&
-               (resource->size > 0) == IsBuffer(resource->kind));
+               (resource->size > 0) == IsBuffer(resource->kind) &&
+               (image || (!resource->timed && resource->targetNs == 0)));
     if (transient)
     {
         WALK_CHECK(resource->handle == 0 && resource->memoryOffset <= walk->frame->memoryBytes &&
@@ -314,6 +316,7 @@ static void CheckResource(Walk* walk, const mrhiDriverResource* resource)
     walk->counts.sealed += resource->sealed ? 1 : 0;
     walk->counts.transients += transient ? 1 : 0;
     walk->counts.presented += image ? 1 : 0;
+    walk->counts.timed += resource->timed ? 1 : 0;
 }
 
 uint64_t mrhiWalkFrame(const mrhiDriverFrame* frame, mrhiHandleCheck isHandle, const void* handles,

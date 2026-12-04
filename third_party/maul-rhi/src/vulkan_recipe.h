@@ -26,6 +26,8 @@ typedef struct mrhiVulkanEnabled
     VkPhysicalDeviceVulkan12Features features12;
     VkPhysicalDeviceVulkan13Features features13;
     VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT mutableType;
+    VkPhysicalDevicePresentTimingFeaturesEXT presentTiming;
+    VkPhysicalDevicePresentId2FeaturesKHR presentId2;
 } mrhiVulkanEnabled;
 
 // A device's create info and what it holds. It points into itself, so it

@@ -208,6 +208,11 @@ ID3D12Resource* mrhiD3d12ImageOf(const mrhiD3d12Swapchains* swapchains, uint64_t
     return At(swapchains, handle)->images[image - 1];
 }
 
+IDXGISwapChain3* mrhiD3d12DxgiOf(const mrhiD3d12Swapchains* swapchains, uint64_t handle)
+{
+    return At(swapchains, handle)->swapchain;
+}
+
 bool mrhiD3d12Present(mrhiD3d12Swapchains* swapchains, uint64_t handle)
 {
     mrhiD3d12Swapchain* swapchain = At(swapchains, handle);

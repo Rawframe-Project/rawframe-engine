@@ -80,12 +80,19 @@ static ID3D12Device* OpenDevice(const D3d12Driver* driver, IDXGIAdapter1* adapte
     return device;
 }
 
-// An adapter's kind. WARP is software by its identity too: on GitHub's
-// hosted Windows runner it is listed without DXGI's software flag.
+// Whether an adapter is software. WARP is by its identity too: on
+// GitHub's hosted Windows runner it is listed without DXGI's software
+// flag.
+MRHI_NODISCARD static bool IsSoftware(const DXGI_ADAPTER_DESC1* desc)
+{
+    return (desc->Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0 ||
+           (desc->VendorId == D3D12_WARP_VENDOR_ID && desc->DeviceId == D3D12_WARP_DEVICE_ID);
+}
+
+// An adapter's kind.
 static mrhiAdapterKind KindOf(const DXGI_ADAPTER_DESC1* desc, ID3D12Device* device)
 {
-    if ((desc->Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0 ||
-        (desc->VendorId == D3D12_WARP_VENDOR_ID && desc->DeviceId == D3D12_WARP_DEVICE_ID))
+    if (IsSoftware(desc))
     {
         return mrhi_adapterSoftware;
     }
@@ -185,6 +192,27 @@ static mrhiFeatures FeaturesOf(ID3D12Device* device)
     return features;
 }
 
+// Whether an adapter drives a display, where DXGI's frame statistics
+// tell when a present reached it: a GPU without a screen has no output.
+// A software adapter, WARP, does not either, though on a machine whose
+// only display has a display-only driver, as a virtual machine, DXGI
+// gives it that display's outputs, of which no present is ever reported
+// shown.
+MRHI_NODISCARD static bool DrivesDisplay(IDXGIAdapter1* adapter, const DXGI_ADAPTER_DESC1* desc)
+{
+    if (IsSoftware(desc))
+    {
+        return false;
+    }
+    IDXGIOutput* output = nullptr;
+    if (IDXGIAdapter1_EnumOutputs(adapter, 0, &output) != S_OK)
+    {
+        return false;
+    }
+    IDXGIOutput_Release(output);
+    return true;
+}
+
 // WebGPU's floor, raised to what every feature level 12_0 device takes,
 // with heaps where the features grant them.
 static mrhiLimits LimitsOf(const mrhiFeatures* features)
@@ -243,6 +271,7 @@ static size_t GetAdapters(const void* self, mrhiDriverAdapter* adapters, size_t 
             if (found < capacity)
             {
                 mrhiFeatures features = FeaturesOf(device);
+                features.presentTiming = DrivesDisplay(adapter, &desc);
                 adapters[found] = (mrhiDriverAdapter){
                     .handle = HandleOf(&desc, i),
                     .info = InfoOf(&desc, device),

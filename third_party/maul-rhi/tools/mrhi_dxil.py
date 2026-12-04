@@ -234,7 +234,8 @@ def main():
                     line, variable = stale[0]
                     raise RuntimeError(f"spirv-cross on {entry['name']} reads {variable} at line {line} "
                                        "after its loop stepped it; read it inside the loop's body")
-                with open(hlsl, "w", encoding="utf-8") as f:
+                # LF on every host, as spirv-cross writes it but on Windows.
+                with open(hlsl, "w", encoding="utf-8", newline="\n") as f:
                     f.write(declaration + source)
                 run(["dxc", "-T", f"{profile}_{model}", "-E", "main", *DXC_FLAGS,
                      *(["-enable-16bit-types"] if float16 else []), *defines,

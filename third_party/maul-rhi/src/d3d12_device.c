@@ -3,8 +3,9 @@
 //
 // The D3D12 driver's devices: a D3D12 device, its direct command
 // queue, its objects (d3d12_resource.c), its shaders and pipelines
-// (d3d12_pipeline.c), its swapchains (d3d12_swapchain.c) and its
-// frames (d3d12_frame.c) and its heaps (d3d12_heap.c). A destroyed
+// (d3d12_pipeline.c), its swapchains (d3d12_swapchain.c), its frames
+// (d3d12_frame.c), its heaps (d3d12_heap.c) and its present times
+// (d3d12_timing.c). A destroyed
 // object, pipeline or heap waits until no frame can name it. A device
 // whose heaps would leave the frames' descriptor rings too little is
 // refused. A window holds one swapchain at a time, so configuring a
@@ -21,6 +22,7 @@
 #include "d3d12_resource.h"
 #include "d3d12_shared.h"
 #include "d3d12_swapchain.h"
+#include "d3d12_timing.h"
 #include "invariant.h"
 
 #include <stdalign.h>
@@ -36,6 +38,7 @@ typedef struct D3d12Device
     mrhiD3d12Pipelines pipelines;
     mrhiD3d12Swapchains swapchains;
     mrhiD3d12Frames frames;
+    mrhiD3d12Timing timing;
 } D3d12Device;
 
 static void Retire(D3d12Device* device, uint64_t handle, mrhiD3d12Kind kind)
@@ -141,6 +144,7 @@ static mrhiResult ConfigureSurface(void* self, uint64_t surface, const mrhiSurfa
     if (oldSwapchain != 0)
     {
         mrhiD3d12WaitIdle(&device->frames);
+        mrhiD3d12EndTiming(&device->timing, oldSwapchain);
         mrhiD3d12ReleaseSwapchain(&device->swapchains, oldSwapchain);
     }
     return mrhiD3d12Configure(&device->swapchains, surface, config, swapchainOut);
@@ -150,6 +154,7 @@ static void UnconfigureSurface(void* self, uint64_t swapchain)
 {
     D3d12Device* device = self;
     mrhiD3d12WaitIdle(&device->frames);
+    mrhiD3d12EndTiming(&device->timing, swapchain);
     mrhiD3d12ReleaseSwapchain(&device->swapchains, swapchain);
 }
 
@@ -257,7 +262,22 @@ static mrhiResult SubmitFrame(void* self, const mrhiDriverFrame* frame, uint64_t
                               mrhiDiagnosticCode* budgetOut)
 {
     D3d12Device* device = self;
-    return mrhiD3d12Submit(&device->frames, frame, tag, budgetOut);
+    mrhiResult status = mrhiD3d12Submit(&device->frames, frame, tag, budgetOut);
+    if (status == mrhi_success)
+    {
+        mrhiD3d12KeepTimed(&device->timing, frame, tag, device->frames.submitted);
+    }
+    return status;
+}
+
+// The present times of frames poll reported, none once the device is
+// lost.
+static size_t PresentTimes(void* self, mrhiDriverPresentTime* times, size_t capacity)
+{
+    D3d12Device* device = self;
+    return device->frames.lost
+               ? 0
+               : mrhiD3d12AnswerTimed(&device->timing, device->frames.finished, times, capacity);
 }
 
 static size_t Poll(void* self, mrhiDriverEvent* events, size_t capacity)
@@ -338,6 +358,7 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .exportTexture = ExportTexture,
     .importTexture = ImportTexture,
     .sharedReady = SharedReady,
+    .presentTimes = PresentTimes,
 };
 
 // The room a device takes: itself, and its object, pipeline and frame
@@ -349,15 +370,17 @@ typedef struct Room
     mrhiD3d12PipelineRoom pipelines;
     mrhiD3d12SwapchainRoom swapchains;
     mrhiD3d12FrameRoom frames;
+    mrhiD3d12TimingRoom timing;
 } Room;
 
-static Room RoomOf(const mrhiDeviceBudgets* limits)
+static Room RoomOf(const mrhiDeviceBudgets* limits, bool timed)
 {
     Room room = {.layout = {.size = sizeof(D3d12Device)}};
     room.objects = mrhiD3d12PlanObjects(&room.layout, limits);
     room.pipelines = mrhiD3d12PlanPipelines(&room.layout, limits);
     room.swapchains = mrhiD3d12PlanSwapchains(&room.layout, limits);
     room.frames = mrhiD3d12PlanFrames(&room.layout, limits, MRHI_D3D12_FRAMES);
+    room.timing = mrhiD3d12PlanTiming(&room.layout, limits, timed);
     return room;
 }
 
@@ -390,6 +413,8 @@ static void Lay(D3d12Device* made, const Room* room, const mrhiDeviceDef* def)
         .workgroupsPerDimension = def->limits.workgroupsPerDimension,
     };
     mrhiD3d12LayFrames(&made->frames, block, &room->frames, limits, MRHI_D3D12_FRAMES);
+    made->timing = (mrhiD3d12Timing){.swapchains = &made->swapchains};
+    mrhiD3d12LayTiming(&made->timing, block, &room->timing, limits, def->features.presentTiming);
 }
 
 mrhiResult mrhiCreateD3d12Device(const mrhiAllocator* allocator, const mrhiD3d12Api* api,
@@ -402,7 +427,7 @@ mrhiResult mrhiCreateD3d12Device(const mrhiAllocator* allocator, const mrhiD3d12
         ID3D12Device_Release(device);
         return mrhi_errorUnsupported;
     }
-    Room room = RoomOf(&def->budgets);
+    Room room = RoomOf(&def->budgets, def->features.presentTiming);
     D3d12Device* made = room.layout.overflow
                             ? nullptr
                             : mrhiAllocate(allocator, room.layout.size, alignof(D3d12Device));

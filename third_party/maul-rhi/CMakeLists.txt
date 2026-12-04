@@ -116,6 +116,7 @@ add_library(maul-rhi ${MAUL_LIBRARY_KIND}
     src/copy.c
     src/upload.c
     src/heap.c
+    src/host_clock.c
     src/query.c
     src/readback.c
     src/submit.c
@@ -138,6 +139,7 @@ add_library(maul-rhi ${MAUL_LIBRARY_KIND}
     src/pipeline.c
     src/plan.c
     src/pool.c
+    src/present_time.c
     src/reflection.c
     src/resources.c
     src/sha256.c
@@ -150,6 +152,12 @@ add_library(maul-rhi ${MAUL_LIBRARY_KIND}
     src/tlsf.c
     src/view.c)
 maul_configure_library(maul-rhi)
+# The host's clock, CLOCK_MONOTONIC off Windows and Apple systems: POSIX,
+# which strict C hides.
+if(NOT WIN32 AND NOT APPLE)
+    set_source_files_properties(src/host_clock.c PROPERTIES COMPILE_DEFINITIONS
+                                                            _POSIX_C_SOURCE=200809L)
+endif()
 if(MAUL_RHI_TEST_DRIVER)
     target_sources(maul-rhi PRIVATE src/driver_test.c src/driver_test_platform.c src/pipeline_walk.c)
     target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_TEST_DRIVER)
@@ -170,7 +178,7 @@ if(MAUL_RHI_VULKAN_DRIVER)
                                    src/vulkan_memory.c src/vulkan_object.c src/vulkan_pass.c src/vulkan_pipeline.c
                                    src/vulkan_query.c src/vulkan_recipe.c src/vulkan_record.c
                                    src/vulkan_resource.c src/vulkan_shared.c
-                                   src/vulkan_surface.c src/vulkan_swapchain.c)
+                                   src/vulkan_surface.c src/vulkan_swapchain.c src/vulkan_timing.c)
     target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_VULKAN_DRIVER)
     if(MAUL_RHI_VULKAN_SPLIT_LANES)
         target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_VULKAN_SPLIT_LANES)
@@ -182,6 +190,9 @@ if(MAUL_RHI_VULKAN_DRIVER)
     # which strict C hides.
     if(NOT WIN32)
         set_source_files_properties(src/vulkan_shared.c PROPERTIES COMPILE_DEFINITIONS
+                                                                   _POSIX_C_SOURCE=200809L)
+        # Present times' host clock, CLOCK_MONOTONIC: POSIX too.
+        set_source_files_properties(src/vulkan_timing.c PROPERTIES COMPILE_DEFINITIONS
                                                                    _POSIX_C_SOURCE=200809L)
     endif()
 endif()
@@ -212,7 +223,7 @@ if(MAUL_RHI_D3D12_DRIVER)
                                    src/d3d12_graphics.c src/d3d12_frame.c src/d3d12_lanes.c
                                    src/d3d12_record.c src/d3d12_barrier.c src/d3d12_copy.c
                                    src/d3d12_bind.c src/d3d12_draw.c src/d3d12_heap.c
-                                   src/d3d12_surface.c src/d3d12_swapchain.c)
+                                   src/d3d12_surface.c src/d3d12_swapchain.c src/d3d12_timing.c)
     target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_D3D12_DRIVER)
     # The DirectX headers, kept as published (directx/README.md).
     target_include_directories(maul-rhi SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/directx)
@@ -240,6 +251,7 @@ if(MAUL_RHI_BUILD_TESTS)
         maul_add_test(vulkan_facts WHITEBOX)
         maul_add_test(vulkan_surface WHITEBOX)
         maul_add_test(vulkan_swapchain WHITEBOX)
+        maul_add_test(vulkan_timing WHITEBOX)
         maul_add_test(vulkan_memory WHITEBOX)
         maul_add_test(vulkan_external WHITEBOX)
         maul_add_test(vulkan_frame WHITEBOX)
@@ -248,8 +260,8 @@ if(MAUL_RHI_BUILD_TESTS)
         maul_add_test(vulkan_dispatch)
         maul_add_test(vulkan_cache WHITEBOX)
         foreach(test vulkan_label vulkan_limits vulkan_facts vulkan_surface vulkan_swapchain
-                     vulkan_memory vulkan_external vulkan_frame vulkan_memory_types vulkan_zero
-                     vulkan_cache vulkan_dispatch)
+                     vulkan_timing vulkan_memory vulkan_external vulkan_frame vulkan_memory_types
+                     vulkan_zero vulkan_cache vulkan_dispatch)
             if(TARGET test_${test})
                 target_include_directories(test_${test} SYSTEM PRIVATE
                                            ${PROJECT_SOURCE_DIR}/khronos)
@@ -281,12 +293,13 @@ if(MAUL_RHI_BUILD_TESTS)
             target_include_directories(test_${test} SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/directx)
             target_link_libraries(test_${test} PRIVATE d3d12 dxgi)
         endforeach()
-        # Acquired images, from a fake DXGI swapchain.
-        maul_add_test(d3d12_swapchain WHITEBOX)
-        if(TARGET test_d3d12_swapchain)
-            target_include_directories(test_d3d12_swapchain SYSTEM PRIVATE
-                                       ${PROJECT_SOURCE_DIR}/directx)
-        endif()
+        # Acquired images and present times, from a fake DXGI swapchain.
+        foreach(test d3d12_swapchain d3d12_timing)
+            maul_add_test(${test} WHITEBOX)
+            if(TARGET test_${test})
+                target_include_directories(test_${test} SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/directx)
+            endif()
+        endforeach()
         # The checks whose queues wait for a fence the suite signals from
         # the CPU, run apart without the debug layer's synchronized queue
         # validation, which may hold such a queue for good.
@@ -375,6 +388,14 @@ if(MAUL_RHI_BUILD_TESTS)
         maul_add_test(busy)
         maul_add_test(alloc_failure)
         maul_add_test(readback WHITEBOX)
+        maul_add_test(present_timing)
+        # The host's monotonic clock an answer's bound is measured in,
+        # CLOCK_MONOTONIC off Windows and Apple systems: POSIX, which
+        # strict C hides.
+        if(NOT WIN32 AND NOT APPLE)
+            set_source_files_properties(test/test_present_timing.c PROPERTIES
+                                        COMPILE_DEFINITIONS _POSIX_C_SOURCE=200809L)
+        endif()
         maul_add_test(submit WHITEBOX)
         maul_add_test(acquire WHITEBOX)
         maul_add_test(loss WHITEBOX)
@@ -450,6 +471,13 @@ if(MAUL_RHI_BUILD_TESTS)
             target_compile_definitions(test_conformance PRIVATE MAUL_RHI_D3D12_DRIVER)
             target_link_libraries(test_conformance PRIVATE d3d12 dxgi)
         endif()
+    endif()
+    # The host's monotonic clock that present times are checked against,
+    # CLOCK_MONOTONIC off Windows and Apple systems: POSIX, which strict C
+    # hides.
+    if(NOT WIN32 AND NOT APPLE)
+        set_source_files_properties(test/test_conformance.c PROPERTIES COMPILE_DEFINITIONS
+                                                                      _POSIX_C_SOURCE=200809L)
     endif()
     # The suite's cases are the mustpass list of the SPI version,
     # conformance/mustpass/spi-<N>.txt, which must match what the

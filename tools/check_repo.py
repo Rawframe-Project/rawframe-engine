@@ -85,6 +85,11 @@ ATTRIBUTION_ALLOWED = {
     # v0.9.0's squash, made the same way from release-please's body.
     "b1a43404296f1f455c07d9259c9fe679f8eaf0fc",
 }
+# Commits on main merged with an em dash in their message, which history
+# keeps: #597's squash, whose body's table marks an unchanged cell so.
+EM_DASH_ALLOWED = {
+    "9d8a5a58fbf9a3062790e4da9e6727ae408c4a4d",
+}
 VALUE_CALL = re.compile(r"\.value\(\s*\)")
 RANDOM_DEVICE = re.compile(r"\bstd::random_device\b")
 # The modules whose results reach a World, physics, navigation, replication,
@@ -404,7 +409,7 @@ def check_owner_rules(files, findings):
         if full not in ATTRIBUTION_ALLOWED:
             for line in attribution_in(message):
                 findings.append(f"commit {commit}: AI attribution in message: {line.strip()}")
-        if EM_DASH in message:
+        if EM_DASH in message and full not in EM_DASH_ALLOWED:
             findings.append(f"commit {commit}: em dash in message")
 
 

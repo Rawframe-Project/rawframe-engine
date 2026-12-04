@@ -3,8 +3,9 @@
 stamps and what --check compares them with, the current tree passes, and
 each way a container can stop being the cook the stamp names fails, as do a
 container no source gives, a name a module embeds that no source gives,
-and a cook with a Maul RHI whose mrhi_dxil.py passes no -Gis. None needs a
-shader tool."""
+and a cook with a Maul RHI whose mrhi_dxil.py passes no -Gis. And --tools,
+on stand-ins of the tools laid out as Studio's package lays them, passes
+the pins and refuses any other. None needs a shader tool."""
 
 import os
 import re
@@ -20,6 +21,7 @@ DXIL = Path("third_party/maul-rhi/tools/mrhi_dxil.py")
 BASE = Path("third_party/maul-rhi/include/maul-rhi/base.h")
 STAMP = Path("modules/render/src/generated/containers.stamp")
 CONTAINER = Path("modules/render/src/generated/display.d3d12.mrsc")
+PINS = Path("third_party/maul-rhi/tools/shader_tools.py")
 
 
 class Stamp(unittest.TestCase):
@@ -150,6 +152,71 @@ class Stamp(unittest.TestCase):
             target.write_bytes(kept)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("without -Gis", result.stderr)
+
+
+@unittest.skipIf(os.name == "nt", "the stand-ins are shell scripts")
+class Tools(unittest.TestCase):
+
+    def setUp(self):
+        self.work = tempfile.TemporaryDirectory()
+        self.copy = Path(self.work.name)
+        for path in (Path("tools/gen_shaders.py"), PINS):
+            (self.copy / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / path, self.copy / path)
+        sys.path.insert(0, str(ROOT / PINS.parent))
+        try:
+            import shader_tools
+        finally:
+            sys.path.pop(0)
+        version, commit = re.fullmatch(r"libdxcompiler ([\d.]+), (\w+)", shader_tools.PINNED["dxc"]).groups()
+        slang = re.search(r'^SLANG_VERSION = "(.*)"$', (ROOT / "tools/gen_shaders.py").read_text(), re.M).group(1)
+        self.said = {
+            "slangc": slang,
+            "dxc": f"libdxcompiler.so: 1.10(0-{commit})({version})",
+            "spirv-cross": f"Git commit: {shader_tools.PINNED['spirv-cross'].split()[1]} Timestamp: 2026-01-01T00:00:00",
+            **{tool: shader_tools.PINNED["SPIRV-Tools"] + " v0-0-g0" for tool in ("spirv-val", "spirv-dis", "spirv-as")},
+        }
+        (self.copy / "bin").mkdir()
+        for tool, words in self.said.items():
+            self.standIn(tool, words)
+
+    def tearDown(self):
+        self.work.cleanup()
+
+    def standIn(self, tool, words):
+        program = self.copy / "bin" / tool
+        program.write_text(f"#!/bin/sh\necho '{words}'\n")
+        program.chmod(0o755)
+
+    def tools(self):
+        return subprocess.run([sys.executable, "-B", str(self.copy / "tools/gen_shaders.py"), "--tools"],
+                              capture_output=True, text=True)
+
+    def test_the_pinned_tools_pass(self):
+        result = self.tools()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_another_release_of_each_tool_is_refused(self):
+        others = {"slangc": "2026.1", "dxc": "libdxcompiler.so: 1.9(0-0d3ee6b5)(1.9.0.1)",
+                  "spirv-cross": "Git commit: 2021.01.15 Timestamp: 2021-01-15T00:00:00",
+                  "spirv-as": "SPIRV-Tools v2025.1 unknown hash"}
+        for tool, words in others.items():
+            with self.subTest(tool=tool):
+                self.standIn(tool, words)
+                try:
+                    result = self.tools()
+                finally:
+                    self.standIn(tool, self.said[tool])
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                installed, pinned = re.search(rf"(?m)^{tool}: installed (.*), pinned (.*)$", result.stdout).groups()
+                self.assertNotEqual(installed, pinned)
+
+    def test_a_missing_tool_is_refused(self):
+        (self.copy / "bin" / "spirv-dis").unlink()
+        result = subprocess.run([sys.executable, "-B", str(self.copy / "tools/gen_shaders.py"), "--tools"],
+                                capture_output=True, text=True, env={**os.environ, "PATH": str(self.copy / "bin")})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("spirv-dis: installed not found", result.stdout)
 
 
 if __name__ == "__main__":

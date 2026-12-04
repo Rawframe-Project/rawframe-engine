@@ -55,6 +55,8 @@ extern "C"
         uint32_t transients;
         // Its surface images, presented after its work.
         uint32_t presented;
+        // Its surface images whose present time was requested.
+        uint32_t timed;
         // Its command chunks walked.
         uint32_t chunks;
         // Its commands, a clear for each new buffer among them.
@@ -117,6 +119,15 @@ extern "C"
         // at each acquire: mrhi_success, mrhi_suboptimal, mrhi_occluded,
         // mrhi_errorOutOfDate or mrhi_errorDeviceLost; NULL for mrhi_success.
         const mrhiResult* acquireOutcome;
+        // What its devices answer a surface image whose present time was
+        // requested with, read as each is answered; NULL for
+        // mrhi_presentUnknown. A device grants present_timing when the
+        // adapter's features have it.
+        const mrhiPresentTime* presentTime;
+        // The frames its devices are submitted after a frame finishes before
+        // that frame's present times are answered, as a display's reports come
+        // late; 0 to answer them as the frame finishes.
+        uint32_t presentTimeDelay;
         // Set to lose the adapter's devices at their next poll, submission or
         // acquire, read each time; NULL for never.
         const bool* loseDevice;

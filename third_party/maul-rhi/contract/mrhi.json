@@ -1078,6 +1078,26 @@
               "name": "diagnostic_shared_open",
               "value": 165,
               "doc": "A shared texture's export opened on a device that has it open already."
+            },
+            {
+              "name": "diagnostic_present_timings",
+              "value": 166,
+              "doc": "A present time requested past the device's presentTimings budget."
+            },
+            {
+              "name": "diagnostic_present_time_request",
+              "value": 167,
+              "doc": "A present time requested for a resource that is not a surface image, or twice for an image."
+            },
+            {
+              "name": "diagnostic_present_target",
+              "value": 168,
+              "doc": "A target time set on a resource that is not a surface image."
+            },
+            {
+              "name": "diagnostic_present_target_horizon",
+              "value": 169,
+              "doc": "A target time more than a second past the host's clock."
             }
           ],
           "library": "names the library's own checks"
@@ -2274,19 +2294,42 @@
             {
               "name": "present_timing",
               "type": "bool",
-              "doc": "Presentation timestamps and a target present time.",
+              "doc": "When surface images reach the screen (mrhiResource_RequestPresentTime).",
               "mapping": {
                 "vulkan": {
                   "class": "restricted",
-                  "note": "VK_EXT_present_timing"
+                  "note": "VK_EXT_present_timing with VK_KHR_present_id2 and calibrated timestamps"
                 },
                 "d3d12": {
-                  "class": "direct",
-                  "note": "DXGI frame statistics"
+                  "class": "restricted",
+                  "note": "DXGI frame statistics, which describe only the latest present shown"
                 },
                 "metal": {
                   "class": "direct",
-                  "note": "a drawable's presented time"
+                  "note": "a drawable's presented handler and presentedTime"
+                },
+                "web_gpu": {
+                  "class": "absent_rejected",
+                  "note": "the browser paces presentation"
+                }
+              }
+            },
+            {
+              "name": "present_timing_target",
+              "type": "bool",
+              "doc": "Surface images shown no earlier than a time the program sets (mrhiResource_SetTargetTime).",
+              "mapping": {
+                "vulkan": {
+                  "class": "restricted",
+                  "note": "VK_EXT_present_timing's absolute targetTime, where the device has presentAtAbsoluteTime; granted only once a surface offering it is proven"
+                },
+                "d3d12": {
+                  "class": "absent_rejected",
+                  "note": "DXGI presents at a sync interval, never at a time; not emulated, since the library starts no thread and never sleeps for the program"
+                },
+                "metal": {
+                  "class": "direct",
+                  "note": "MTLCommandBuffer presentDrawable:atTime:"
                 },
                 "web_gpu": {
                   "class": "absent_rejected",
@@ -6816,6 +6859,11 @@
               "name": "readbacks",
               "type": "uint32",
               "doc": "The readbacks recorded and not yet taken at once; 64 by default, 0 for none."
+            },
+            {
+              "name": "present_timings",
+              "type": "uint32",
+              "doc": "Present times requested and not yet taken at once; 16 by default, 0 for none."
             },
             {
               "name": "query_sets",
@@ -12415,6 +12463,11 @@
               "name": "device_lost_notice",
               "value": 3,
               "doc": "The device was lost; its request id is null and its outcome mrhi_errorDeviceLost. Every answer still owed follows with that outcome."
+            },
+            {
+              "name": "device_present_timed",
+              "value": 4,
+              "doc": "A surface image's present time is known, after its frame finished: its outcome is mrhi_success, and mrhiRequest_TakePresentTime reads the time, or the error that ended the frame."
             }
           ],
           "library": "kinds of the library's own notification queue"
@@ -12431,7 +12484,7 @@
             {
               "name": "request",
               "type": "id.request_id",
-              "doc": "The request the record answers: a frame's token, a pipeline's request or a readback's, unique on the device."
+              "doc": "The request the record answers: a frame's token, a pipeline's request, a readback's or a present time's, unique on the device."
             },
             {
               "name": "outcome",
@@ -13021,6 +13074,186 @@
               "note": "no memory leaves the page: unsupported"
             }
           }
+        },
+        {
+          "kind": "enum",
+          "name": "present_outcome",
+          "doc": "What became of a surface image whose present time was requested.",
+          "values": [
+            {
+              "name": "present_unknown",
+              "value": 0,
+              "doc": "The platform did not say: it kept no report of the image, or its surface was configured again or ended first."
+            },
+            {
+              "name": "present_shown",
+              "value": 1,
+              "doc": "The image reached the screen, at shownNs."
+            },
+            {
+              "name": "present_skipped",
+              "value": 2,
+              "doc": "The image was never shown: a later image replaced it first."
+            }
+          ],
+          "library": "the library's reading of each API's presentation report"
+        },
+        {
+          "kind": "struct",
+          "name": "present_time",
+          "doc": "When a surface image reached the screen.",
+          "members": [
+            {
+              "name": "outcome",
+              "type": "enum.present_outcome"
+            },
+            {
+              "name": "shown_ns",
+              "type": "uint64",
+              "doc": "When the image began to reach the screen, its first pixel leaving for the display, in nanoseconds of the host's monotonic clock: QueryPerformanceCounter's on Windows, CLOCK_MONOTONIC's on Linux and Android, mach_absolute_time's on Apple systems. 0 unless the image was shown."
+            },
+            {
+              "name": "refresh_ns",
+              "type": "uint64",
+              "doc": "The display's refresh period then, in nanoseconds; 0 where it varies or is not known, and unless the image was shown."
+            }
+          ],
+          "library": "the library's own record of an API's presentation report, in one clock on every API"
+        },
+        {
+          "kind": "function",
+          "name": "resource_request_present_time",
+          "object": "resource",
+          "doc": "Asks when a surface image of the open frame reaches the screen. The answer comes once, as a mrhi_devicePresentTimed record after the frame's mrhi_deviceFrameDone, often a few frames later and at most a second after it (or after the image's target time, when that is later), unknown when the display has not reported the image by then, whether the program presents again or not; mrhiRequest_TakePresentTime reads it. A request of a frame dropped, or refused at its submission, is never answered. Needs the present_timing feature.",
+          "returns": {
+            "type": "result",
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device or request out, a resource that is not a surface image, or an image whose time the frame already requested; `mrhi_errorUnsupported` without the present_timing feature; `mrhi_errorState` for a device without an open frame or with a compiled one; `mrhi_errorStale` for a resource not of the open frame; `mrhi_errorCapacity` when the device's presentTimings budget of times wait to be taken, or its notification queue has no room for the answer and the frame's; `mrhi_errorBusy` for a call from inside the device's allocator."
+          },
+          "args": [
+            {
+              "name": "device",
+              "type": "opaque.device",
+              "pointer": "mutable",
+              "doc": "The device."
+            },
+            {
+              "name": "resource",
+              "type": "id.resource_id",
+              "doc": "The surface image."
+            },
+            {
+              "name": "request_out",
+              "type": "id.request_id",
+              "pointer": "mutable",
+              "doc": "The present time's request, answered by mrhi_devicePresentTimed; the null id on any failure."
+            }
+          ],
+          "thread_safety": {
+            "class": "any_exclusive",
+            "object": "the device"
+          },
+          "mapping": {
+            "vulkan": {
+              "class": "restricted",
+              "note": "VkPresentTimingsInfoEXT and VkPresentId2KHR chained to vkQueuePresentKHR, answered from vkGetPastPresentationTimingEXT and calibrated to the host clock with vkGetCalibratedTimestampsKHR"
+            },
+            "d3d12": {
+              "class": "restricted",
+              "note": "the present's IDXGISwapChain::GetLastPresentCount, answered from GetFrameStatistics' SyncQPCTime when its count is reported; a count passed between two reads is unknown, as is every present while the statistics read all zero, which a windowed flip-model swapchain gives on some runs"
+            },
+            "metal": {
+              "class": "direct",
+              "note": "MTLDrawable addPresentedHandler: and its presentedTime"
+            },
+            "web_gpu": {
+              "class": "absent_rejected",
+              "note": "the browser paces presentation and reports nothing: unsupported"
+            }
+          }
+        },
+        {
+          "kind": "function",
+          "name": "resource_set_target_time",
+          "object": "resource",
+          "doc": "Asks that a surface image of the open frame be shown no earlier than a time, in nanoseconds of the host's monotonic clock present times are given in. The image is shown at the first refresh the display can give at or after the time, and at once for a time already past; a program paces its frames by setting their times a refresh or more apart. A time more than a second past the host's clock at the call is refused, as one from another clock or far ahead by mistake would hold the swapchain. 0 clears the target, and a later call for the image replaces it. A present time requested for the image is answered at most a second after the later of its frame's end and its target, unknown when the display has not reported it by then. Needs the present_timing_target feature.",
+          "returns": {
+            "type": "result",
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device, a resource that is not a surface image, or a time more than a second past the host's clock; `mrhi_errorUnsupported` without the present_timing_target feature; `mrhi_errorState` for a device without an open frame or with a compiled one; `mrhi_errorStale` for a resource not of the open frame; `mrhi_errorBusy` for a call from inside the device's allocator."
+          },
+          "args": [
+            {
+              "name": "device",
+              "type": "opaque.device",
+              "pointer": "mutable",
+              "doc": "The device."
+            },
+            {
+              "name": "resource",
+              "type": "id.resource_id",
+              "doc": "The surface image."
+            },
+            {
+              "name": "target_ns",
+              "type": "uint64",
+              "doc": "The earliest time to show the image, in the host's monotonic nanoseconds, at most a second ahead; 0 for none."
+            }
+          ],
+          "thread_safety": {
+            "class": "any_exclusive",
+            "object": "the device"
+          },
+          "mapping": {
+            "vulkan": {
+              "class": "restricted",
+              "note": "VkPresentTimingInfoEXT's targetTime without PRESENT_AT_RELATIVE_TIME, moved into the swapchain's time domain, where the surface offers presentAtAbsoluteTime; the core keeps it within a second of now"
+            },
+            "d3d12": {
+              "class": "absent_rejected",
+              "note": "DXGI presents at a sync interval, never at a time: unsupported"
+            },
+            "metal": {
+              "class": "direct",
+              "note": "MTLCommandBuffer presentDrawable:atTime:, the time moved from mach_absolute_time into CFTimeInterval seconds; the core keeps it within a second of now, so the drawable is never held longer"
+            },
+            "web_gpu": {
+              "class": "absent_rejected",
+              "note": "the browser paces presentation: unsupported"
+            }
+          }
+        },
+        {
+          "kind": "function",
+          "name": "request_take_present_time",
+          "object": "request",
+          "doc": "Reads an answered present time and frees it.",
+          "returns": {
+            "type": "result",
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device or time out; `mrhi_errorStale` for a request that is not a present time waiting to be taken; `mrhi_errorState` for a present time not yet answered; the error that ended its frame, which frees it; `mrhi_errorBusy` for a call from inside the device's allocator."
+          },
+          "args": [
+            {
+              "name": "device",
+              "type": "opaque.device",
+              "pointer": "mutable",
+              "doc": "The device."
+            },
+            {
+              "name": "request",
+              "type": "id.request_id",
+              "doc": "The present time's request."
+            },
+            {
+              "name": "time_out",
+              "type": "struct.present_time",
+              "pointer": "mutable",
+              "doc": "Receives the time; zeros on any failure but `mrhi_errorBusy`, which leaves it."
+            }
+          ],
+          "thread_safety": {
+            "class": "any_exclusive",
+            "object": "the device"
+          },
+          "library": "copies the answer the library kept when it took in the driver's report"
         },
         {
           "kind": "constant",
@@ -23091,6 +23324,11 @@
               "doc": "Its surface images, presented after its work."
             },
             {
+              "name": "timed",
+              "type": "uint32",
+              "doc": "Its surface images whose present time was requested."
+            },
+            {
               "name": "chunks",
               "type": "uint32",
               "doc": "Its command chunks walked."
@@ -23212,6 +23450,17 @@
               "doc": "What acquiring a surface image on the adapter's devices answers, read at each acquire: mrhi_success, mrhi_suboptimal, mrhi_occluded, mrhi_errorOutOfDate or mrhi_errorDeviceLost; NULL for mrhi_success."
             },
             {
+              "name": "present_time",
+              "type": "struct.present_time",
+              "pointer": "const",
+              "doc": "What its devices answer a surface image whose present time was requested with, read as each is answered; NULL for mrhi_presentUnknown. A device grants present_timing when the adapter's features have it."
+            },
+            {
+              "name": "present_time_delay",
+              "type": "uint32",
+              "doc": "The frames its devices are submitted after a frame finishes before that frame's present times are answered, as a display's reports come late; 0 to answer them as the frame finishes."
+            },
+            {
               "name": "lose_device",
               "type": "bool",
               "pointer": "const",
@@ -23277,5 +23526,5 @@
       ]
     }
   ],
-  "contract_version": 42
+  "contract_version": 45
 }

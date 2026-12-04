@@ -7,7 +7,13 @@
 // present, and one more acquire semaphore than images, each tagged with
 // the frame that waited on it, reused once that frame finishes. An image
 // a frame gives back stays acquired and is handed out at the next
-// acquire.
+// acquire. On a device granted present timing, a swapchain whose surface
+// offers it is made with present ids and timing: every present of it
+// carries an id, and a timed image's present asks for the stage its
+// first pixel leaves for the display (vulkan_timing.h answers it). A
+// present asks only while the swapchain's queue has room for the
+// report, so that timing never fails a present; one that cannot ask is
+// presented untimed, and its time is unknown.
 
 #ifndef MAUL_RHI_SRC_VULKAN_SWAPCHAIN_H
 #define MAUL_RHI_SRC_VULKAN_SWAPCHAIN_H
@@ -35,6 +41,18 @@ typedef struct mrhiVulkanSwapchain
     uint32_t kept;
     // The last present's result, reported at the next acquire.
     VkResult presented;
+    // Whether it reports present times, the stage they are asked for, the
+    // time domain they are asked in, and the last present's id; the
+    // presents that asked their time and whose reports are not read yet,
+    // at least the entries its queue holds, raised by mrhiVulkanPresent
+    // alone and lowered by the reports read; and whether the last present
+    // asked its time.
+    bool timed;
+    VkPresentStageFlagsEXT stage;
+    uint64_t domainId;
+    uint64_t presentId;
+    uint32_t pending;
+    bool asked;
     // Bumped each time the slot is freed, so that a handle of a
     // swapchain gone never names the next one.
     uint32_t generation;
@@ -50,6 +68,9 @@ typedef struct mrhiVulkanSwapchains
     VkSemaphore timeline;
     // Whether the device has VK_KHR_swapchain_mutable_format.
     bool mutableFormat;
+    // The size of a timed swapchain's queue of present times: 0 on a
+    // device not granted present timing, whose swapchains are not timed.
+    uint32_t timingQueue;
     VkFormat depthStencil;
     mrhiVulkanSwapchain* slots;
     uint32_t capacity;
@@ -64,6 +85,11 @@ typedef struct mrhiVulkanSwapchains
     VkSemaphore* presentWaits;
     VkResult* presentResults;
     uint32_t* presentSlots;
+    // Each present's id and timing, given when a timed swapchain is among
+    // them.
+    uint64_t* presentIds;
+    VkPresentTimingInfoEXT* presentTimings;
+    bool presentTimed;
     uint32_t presentCount;
 } mrhiVulkanSwapchains;
 
@@ -88,6 +114,9 @@ mrhiResult mrhiVulkanAcquire(mrhiVulkanSwapchains* swapchains, uint64_t handle, 
 // Keeps an image a frame acquired and gave back for the next acquire;
 // nothing when its swapchain is gone.
 void mrhiVulkanGiveBack(mrhiVulkanSwapchains* swapchains, uint64_t handle, uint64_t image);
+
+// The swapchain a handle names, or NULL for one gone.
+mrhiVulkanSwapchain* mrhiVulkanSwapchainOf(const mrhiVulkanSwapchains* swapchains, uint64_t handle);
 
 // The image of a swapchain a frame acquired.
 VkImage mrhiVulkanSwapchainImage(const mrhiVulkanSwapchains* swapchains, uint64_t handle,

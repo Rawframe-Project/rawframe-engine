@@ -132,6 +132,20 @@
     X(vkGetPhysicalDeviceSurfaceFormatsKHR)                                                        \
     X(vkGetPhysicalDeviceSurfacePresentModesKHR)
 
+// The function of VK_KHR_get_surface_capabilities2, read when the
+// instance has it, for what a surface offers present timing; NULL
+// without it.
+#define MRHI_VULKAN_SURFACE2(X) X(vkGetPhysicalDeviceSurfaceCapabilities2KHR)
+
+// The functions of VK_EXT_present_timing and VK_KHR_calibrated_timestamps,
+// read when the device is granted present timing; NULL otherwise.
+#define MRHI_VULKAN_TIMING(X)                                                                      \
+    X(vkSetSwapchainPresentTimingQueueSizeEXT)                                                     \
+    X(vkGetSwapchainTimingPropertiesEXT)                                                           \
+    X(vkGetSwapchainTimeDomainPropertiesEXT)                                                       \
+    X(vkGetPastPresentationTimingEXT)                                                              \
+    X(vkGetCalibratedTimestampsKHR)
+
 // The functions of VK_KHR_swapchain, read when the device has it.
 #define MRHI_VULKAN_SWAPCHAIN(X)                                                                   \
     X(vkCreateSwapchainKHR)                                                                        \
@@ -163,6 +177,7 @@ typedef struct mrhiVulkan
     // Whether the instance has VK_KHR_surface, and its functions.
     bool surfaces;
     MRHI_VULKAN_SURFACE(MRHI_VULKAN_FIELD)
+    MRHI_VULKAN_SURFACE2(MRHI_VULKAN_FIELD)
     MRHI_VULKAN_DEBUG(MRHI_VULKAN_FIELD)
 } mrhiVulkan;
 
@@ -171,6 +186,7 @@ typedef struct mrhiVulkanDevice
 {
     MRHI_VULKAN_DEVICE(MRHI_VULKAN_FIELD)
     MRHI_VULKAN_SWAPCHAIN(MRHI_VULKAN_FIELD)
+    MRHI_VULKAN_TIMING(MRHI_VULKAN_FIELD)
     MRHI_VULKAN_DEBUG(MRHI_VULKAN_FIELD)
 } mrhiVulkanDevice;
 
@@ -190,15 +206,19 @@ MRHI_NODISCARD bool mrhiLoadVulkanInstance(mrhiVulkan* vulkan, VkInstance instan
 // when one is missing.
 MRHI_NODISCARD bool mrhiLoadVulkanSurface(mrhiVulkan* vulkan, VkInstance instance);
 
+// Reads the function of VK_KHR_get_surface_capabilities2, which the
+// instance has: false, with none kept, when it is missing.
+MRHI_NODISCARD bool mrhiLoadVulkanSurface2(mrhiVulkan* vulkan, VkInstance instance);
+
 // Reads the functions of VK_EXT_debug_utils, which the instance has:
 // false, with none kept, when one is missing.
 MRHI_NODISCARD bool mrhiLoadVulkanDebug(mrhiVulkan* vulkan, VkInstance instance);
 
-// Reads a device's functions, and those of VK_KHR_swapchain when it has
-// it, and copies the instance's debug functions: false when one is
-// missing.
+// Reads a device's functions, those of VK_KHR_swapchain when it has it,
+// and those of present timing when it is granted, and copies the
+// instance's debug functions: false when one is missing.
 MRHI_NODISCARD bool mrhiLoadVulkanDevice(const mrhiVulkan* vulkan, VkDevice device, bool swapchain,
-                                         mrhiVulkanDevice* functions);
+                                         bool timing, mrhiVulkanDevice* functions);
 
 // Closes the loader, if one was opened.
 void mrhiCloseVulkan(mrhiVulkan* vulkan);
