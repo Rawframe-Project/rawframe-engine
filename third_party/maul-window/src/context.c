@@ -28,7 +28,7 @@
 
 // The classes of the context's own notifications that coalesce, beyond
 // three records per monitor (its addition, a change, its removal).
-#define GLOBAL_CLASSES 4
+#define GLOBAL_CLASSES 5
 
 // The context's own notifications a gamepad can have waiting: its
 // addition, a change, a reset and its removal.

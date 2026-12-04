@@ -151,10 +151,6 @@ MWIN_NODISCARD static bool FindXinput(mwinX11Api* api)
            FIND(xinputLibrary, rawAxisValues, xcb_input_raw_button_press_axisvalues_raw) &&
            FIND(xinputLibrary, rawAxisValuesLength,
                 xcb_input_raw_button_press_axisvalues_raw_length) &&
-           FIND(xinputLibrary, valuatorMask, xcb_input_button_press_valuator_mask) &&
-           FIND(xinputLibrary, valuatorMaskLength, xcb_input_button_press_valuator_mask_length) &&
-           FIND(xinputLibrary, axisValues, xcb_input_button_press_axisvalues) &&
-           FIND(xinputLibrary, axisValuesLength, xcb_input_button_press_axisvalues_length) &&
            FIND(xinputLibrary, xiQueryDevice, xcb_input_xi_query_device) &&
            FIND(xinputLibrary, xiQueryDeviceReply, xcb_input_xi_query_device_reply) &&
            FIND(xinputLibrary, xiUngrabDevice, xcb_input_xi_ungrab_device) &&

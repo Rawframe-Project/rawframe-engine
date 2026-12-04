@@ -119,11 +119,13 @@ add_library(maul-window ${MAUL_LIBRARY_KIND}
     src/clipboard.c
     src/clipboard_data.c
     src/context.c
+    src/device_motion.c
     src/dialog.c
     src/drop.c
     src/edid.c
     src/file_list.c
     src/accessibility.c
+    src/caption.c
     src/chrome.c
     src/icon.c
     src/cursor.c
@@ -148,7 +150,7 @@ add_library(maul-window ${MAUL_LIBRARY_KIND}
 if(MAUL_WINDOW_WAYLAND OR MAUL_WINDOW_X11)
     set(MWIN_POSIX_SOURCES src/dbus_api.c src/linux_bus.c src/linux_dialog.c src/linux_inhibit.c
         src/linux_languages.c src/linux_locale.c src/linux_power.c src/linux_services.c
-        src/linux_settings.c src/linux_zenity.c src/posix_message_box.c)
+        src/linux_settings.c src/linux_time_zone.c src/linux_zenity.c src/posix_message_box.c)
     target_sources(maul-window PRIVATE ${MWIN_POSIX_SOURCES})
     set_source_files_properties(${MWIN_POSIX_SOURCES} PROPERTIES
         COMPILE_DEFINITIONS _POSIX_C_SOURCE=200809L)
@@ -317,6 +319,7 @@ if(MAUL_WINDOW_BUILD_TESTS)
         endif()
         maul_add_test(monitor)
         maul_add_test(system)
+        maul_add_test(device_motion)
         maul_add_test(ime)
         maul_add_test(properties)
         maul_add_test(clipboard)
@@ -324,6 +327,8 @@ if(MAUL_WINDOW_BUILD_TESTS)
         maul_add_test(drop)
         maul_add_test(services)
         maul_add_test(dialog)
+        # The Wayland frame's caption, as plain pixels.
+        maul_add_test(caption WHITEBOX)
         maul_add_test(icon WHITEBOX)
         maul_add_test(cursor WHITEBOX)
         # Destroys read back from the free hook; the cursor through its
@@ -402,6 +407,7 @@ if(MAUL_WINDOW_BUILD_TESTS)
         mwin_add_wayland_server_test(wayland_text)
         mwin_add_wayland_server_test(wayland_seat)
         mwin_add_wayland_server_test(wayland_theme)
+        mwin_add_wayland_server_test(wayland_frame)
         # The pipes other clients write into, read against their limits.
         maul_add_test(wayland_pipe WHITEBOX POSIX)
         if(TARGET test_wayland_pipe)
@@ -415,7 +421,8 @@ if(MAUL_WINDOW_BUILD_TESTS)
         # hygiene: exit 77 is a missing platform, and CI fails any skipped test
         set_tests_properties(x11 PROPERTIES SKIP_RETURN_CODE 77)
         # Drives the X server through XTEST, which the test links.
-        pkg_check_modules(MWIN_TEST_XCB REQUIRED IMPORTED_TARGET xcb xcb-xtest xcb-xfixes)
+        pkg_check_modules(MWIN_TEST_XCB REQUIRED IMPORTED_TARGET xcb xcb-xtest xcb-xfixes
+                          xcb-xinput)
         maul_add_test(x11_input POSIX)
         target_compile_definitions(test_x11_input PRIVATE _POSIX_C_SOURCE=200809L)
         target_link_libraries(test_x11_input PRIVATE PkgConfig::MWIN_TEST_XCB)
@@ -483,6 +490,10 @@ if(MAUL_WINDOW_BUILD_TESTS)
         maul_add_test(x11_monitor_facts POSIX)
         target_compile_definitions(test_x11_monitor_facts PRIVATE _POSIX_C_SOURCE=200809L)
         target_link_libraries(test_x11_monitor_facts PRIVATE PkgConfig::MWIN_TEST_RANDR m)
+        # Fullscreen on a RandR monitor, against a stand-in window manager.
+        maul_add_test(x11_fullscreen POSIX)
+        target_compile_definitions(test_x11_fullscreen PRIVATE _POSIX_C_SOURCE=200809L)
+        target_link_libraries(test_x11_fullscreen PRIVATE PkgConfig::MWIN_TEST_RANDR)
         # The wheel movement of scroll valuators.
         maul_add_test(x11_scroll WHITEBOX)
         # Which devices are pens, and the records their events make.
@@ -506,13 +517,14 @@ if(MAUL_WINDOW_BUILD_TESTS)
         set_tests_properties(x11 x11_input x11_clipboard x11_clipboard_data
                              x11_clipboard_limits x11_clipboard_readers x11_hints x11_icon
                              x11_drop x11_owned x11_chrome x11_monitor x11_monitor_facts
-                             x11_visibility PROPERTIES
+                             x11_fullscreen x11_visibility PROPERTIES
                              # hygiene: exit 77 is a missing platform, and CI fails any skipped test
                              SKIP_RETURN_CODE 77
                              RESOURCE_LOCK x11-focus)
         mwin_display_tests(x11 x11_input x11_message_box x11_clipboard x11_clipboard_data
                            x11_clipboard_limits x11_clipboard_readers x11_hints x11_icon x11_drop
-                           x11_owned x11_chrome x11_monitor x11_monitor_facts x11_visibility)
+                           x11_owned x11_chrome x11_monitor x11_monitor_facts x11_fullscreen
+                           x11_visibility)
     endif()
     if(MAUL_WINDOW_WAYLAND OR MAUL_WINDOW_X11)
         # Stand-ins for zenity and kdialog on PATH.
@@ -520,6 +532,15 @@ if(MAUL_WINDOW_BUILD_TESTS)
         target_compile_definitions(test_message_box PRIVATE _POSIX_C_SOURCE=200809L)
         # Linux input event codes as key codes.
         maul_add_test(evdev WHITEBOX)
+        # The text a key types, against libxkbcommon's own answer, which
+        # the test links.
+        pkg_check_modules(MWIN_TEST_XKB REQUIRED IMPORTED_TARGET xkbcommon)
+        maul_add_test(xkb_keyboard WHITEBOX)
+        if(TARGET test_xkb_keyboard)
+            target_link_libraries(test_xkb_keyboard PRIVATE PkgConfig::MWIN_TEST_XKB)
+            # hygiene: exit 77 is a missing platform, and CI fails any skipped test
+            set_tests_properties(xkb_keyboard PROPERTIES SKIP_RETURN_CODE 77)
+        endif()
         # A gamepad's battery from a sysfs tree of the test's own.
         if(MAUL_WINDOW_GAMEPAD)
             maul_add_test(linux_battery WHITEBOX)
@@ -531,6 +552,12 @@ if(MAUL_WINDOW_BUILD_TESTS)
         maul_add_test(linux_locale WHITEBOX)
         if(TARGET test_linux_locale)
             target_compile_definitions(test_linux_locale PRIVATE _POSIX_C_SOURCE=200809L)
+        endif()
+        # The time zone from TZ and a folder of the test's own in place of
+        # /etc, watched.
+        maul_add_test(linux_time_zone WHITEBOX POSIX)
+        if(TARGET test_linux_time_zone)
+            target_compile_definitions(test_linux_time_zone PRIVATE _POSIX_C_SOURCE=200809L)
         endif()
     endif()
     if(MAUL_WINDOW_X11)
@@ -547,6 +574,18 @@ if(MAUL_WINDOW_BUILD_TESTS)
         maul_add_test(linux_dialog POSIX)
         target_compile_definitions(test_linux_dialog PRIVATE _POSIX_C_SOURCE=200809L)
         target_link_libraries(test_linux_dialog PRIVATE ${CMAKE_DL_LIBS})
+        # The bus's pump over a session bus of the test's own, no display.
+        maul_add_test(linux_bus WHITEBOX POSIX)
+        if(TARGET test_linux_bus)
+            target_compile_definitions(test_linux_bus PRIVATE _POSIX_C_SOURCE=200809L)
+            target_link_libraries(test_linux_bus PRIVATE ${CMAKE_DL_LIBS})
+            # hygiene: exit 77 is a missing platform, and CI fails any skipped test
+            set_tests_properties(linux_bus PROPERTIES SKIP_RETURN_CODE 77)
+            if(MAUL_WINDOW_TSAN)
+                set_property(TEST linux_bus APPEND PROPERTY
+                    ENVIRONMENT "TSAN_OPTIONS=suppressions=${PROJECT_SOURCE_DIR}/test/tsan.supp")
+            endif()
+        endif()
         # The desktop's look and motion through a portal of the test's own.
         maul_add_test(linux_settings POSIX)
         target_compile_definitions(test_linux_settings PRIVATE _POSIX_C_SOURCE=200809L)
@@ -646,8 +685,10 @@ if(MAUL_WINDOW_BUILD_TESTS)
         mwin_add_web_test(web_services)
         mwin_add_web_test(web_drop)
         mwin_add_web_test(web_locales)
+        mwin_add_web_test(web_time_zone)
         mwin_add_web_test(web_power)
         mwin_add_web_test(web_records)
+        mwin_add_web_test(web_device_motion)
     endif()
     if(MAUL_WINDOW_MACOS)
         # Needs the session's window server, which CI's macOS runners have.
@@ -769,6 +810,7 @@ if(MAUL_WINDOW_BUILD_TESTS)
         if(MAUL_WINDOW_GAMEPAD)
             target_link_libraries(test_ios_gamepad PRIVATE "-framework GameController")
         endif()
+        target_link_libraries(test_ios_services PRIVATE "-framework CoreMotion")
     endif()
     if(MAUL_WINDOW_WIN32)
         maul_add_test(win32)
@@ -910,8 +952,8 @@ if(MAUL_WINDOW_FUZZ)
     # functions declared weak (web_js.h); the message box is left out, as
     # the host's own is in the library.
     target_sources(fuzz_web_records PRIVATE src/backend_web.c src/web_clipboard.c
-                   src/web_cursor.c src/web_drop.c src/web_input.c src/web_page.c
-                   src/web_services.c src/web_text.c src/web_window.c)
+                   src/web_cursor.c src/web_drop.c src/web_input.c src/web_motion.c
+                   src/web_page.c src/web_services.c src/web_text.c src/web_window.c)
     # Windows' HID gamepads' numbering and reports, built for the host.
     if(TARGET fuzz_hid)
         target_sources(fuzz_hid PRIVATE src/hid_controls.c)

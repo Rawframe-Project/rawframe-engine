@@ -19,14 +19,20 @@ static inline uint64_t mwinMonotonicNow(void)
     return (uint64_t)now.tv_sec * 1000000000u + (uint64_t)now.tv_nsec;
 }
 
-// A 32-bit millisecond timestamp in nanoseconds: the time of the latest
-// wrap of the millisecond count before now. A time that seems far off
-// is on another clock and taken as now.
-static inline uint64_t mwinMonotonicFromMilliseconds(uint32_t milliseconds)
+// A 32-bit millisecond timestamp in nanoseconds, against the clock read
+// at now, no earlier than the stamp: the time of the latest wrap of the
+// millisecond count before now. A time that seems far off is on another
+// clock and taken as now.
+static inline uint64_t mwinMonotonicAt(uint32_t milliseconds, uint64_t now)
 {
-    uint64_t now = mwinMonotonicNow();
     uint32_t age = (uint32_t)(now / 1000000u) - milliseconds;
     return age < 60000u && (uint64_t)age * 1000000u <= now ? now - (uint64_t)age * 1000000u : now;
+}
+
+// A 32-bit millisecond timestamp in nanoseconds, against the clock now.
+static inline uint64_t mwinMonotonicFromMilliseconds(uint32_t milliseconds)
+{
+    return mwinMonotonicAt(milliseconds, mwinMonotonicNow());
 }
 
 #endif // MAUL_WINDOW_SRC_MONOTONIC_H

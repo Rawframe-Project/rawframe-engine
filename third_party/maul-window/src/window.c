@@ -86,6 +86,9 @@ static void Carried(mwinWindow* window, const mwinRequest* request)
     case mwin_requestKeepAwake:
         window->state.awake = request->value.awake;
         break;
+    case mwin_requestDeviceMotion:
+        window->state.deviceMotion = request->value.deviceMotion;
+        break;
     default:
         break;
     }
@@ -472,10 +475,50 @@ mwinResult mwinWindow_RequestMode(mwinContext* context, mwinWindowId window, mwi
     mwinResult status = mwinBeginRequest(context, window, mwin_requestMode, &slot, &request);
     if (status == mwin_success)
     {
-        context->windows[slot].requests[request].value.mode = mode;
+        context->windows[slot].requests[request].value.mode.kind = mode;
+        context->windows[slot].requests[request].value.mode.monitor = (mwinMonitorId){0};
         mwinSubmitRequest(context, slot, request, requestOut);
     }
     return status;
+}
+
+mwinResult mwinWindow_RequestFullscreen(mwinContext* context, mwinWindowId window,
+                                        mwinMonitorId monitor, mwinRequestId* requestOut)
+{
+    mwinClearOut(requestOut, sizeof *requestOut);
+    if (mwinIsBusy(context))
+    {
+        return mwinBusy(context);
+    }
+    // The context and the window are checked before the monitor, as a
+    // request's are first.
+    if (context == nullptr)
+    {
+        return mwinMisuse(context);
+    }
+    if (mwinFindWindow(context, window) == nullptr ||
+        (monitor.index1 != 0 && mwinFindMonitor(context, monitor) < 0))
+    {
+        return mwin_errorStale;
+    }
+    uint32_t slot = 0;
+    int32_t request = 0;
+    mwinResult status = mwinBeginRequest(context, window, mwin_requestMode, &slot, &request);
+    if (status == mwin_success)
+    {
+        context->windows[slot].requests[request].value.mode.kind = mwin_modeBorderlessFullscreen;
+        context->windows[slot].requests[request].value.mode.monitor = monitor;
+        mwinSubmitRequest(context, slot, request, requestOut);
+    }
+    return status;
+}
+
+int32_t mwinFullscreenMonitor(const mwinContext* context, const mwinRequest* request)
+{
+    MWIN_ASSERT(request->kind == mwin_requestMode);
+    return request->value.mode.kind == mwin_modeBorderlessFullscreen
+               ? mwinFindMonitor(context, request->value.mode.monitor)
+               : -1;
 }
 
 mwinResult mwinWindow_RequestVisible(mwinContext* context, mwinWindowId window, bool visible,

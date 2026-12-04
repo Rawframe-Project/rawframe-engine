@@ -15,7 +15,8 @@
 // The preferred locales come from the environment (linux_locale.h) and
 // follow the desktop's languages (linux_languages.h), the look and
 // motion from the desktop portal (linux_settings.h), the power from the
-// portal and UPower (linux_power.h).
+// portal and UPower (linux_power.h), the time zone from TZ and /etc
+// (linux_time_zone.h).
 
 #ifndef MAUL_WINDOW_SRC_LINUX_SERVICES_H
 #define MAUL_WINDOW_SRC_LINUX_SERVICES_H
@@ -28,6 +29,7 @@
 #include "linux_languages.h"
 #include "linux_power.h"
 #include "linux_settings.h"
+#include "linux_time_zone.h"
 
 #include <sys/types.h>
 
@@ -64,6 +66,7 @@ typedef struct mwinLinuxServices
     mwinLinuxSettings settings;
     mwinLinuxPower power;
     mwinLinuxLanguages languages;
+    mwinLinuxTimeZone zone;
 } mwinLinuxServices;
 
 // Starts them; the room holds MWIN_LINUX_LANGUAGE_PARTS times the

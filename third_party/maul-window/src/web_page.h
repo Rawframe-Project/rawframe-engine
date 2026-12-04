@@ -72,5 +72,8 @@ MWIN_WEB_IMPORT(mwinWebOnBattery) int mwinWebOnBattery(const mwinContext* contex
 // navigator.languages with commas, in UTF-8: the leading languages that
 // fit with a NUL in capacity. Returns their bytes.
 MWIN_WEB_IMPORT(mwinWebLocales) uint32_t mwinWebLocales(char* out, uint32_t capacity);
+// The time zone Intl resolves, in UTF-8 with a NUL, where it fits in
+// capacity. Returns its bytes, capacity where it does not fit, 0 for none.
+MWIN_WEB_IMPORT(mwinWebTimeZone) uint32_t mwinWebTimeZone(char* out, uint32_t capacity);
 
 #endif // MAUL_WINDOW_SRC_WEB_PAGE_H

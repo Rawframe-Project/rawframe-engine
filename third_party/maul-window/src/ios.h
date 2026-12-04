@@ -25,7 +25,7 @@ typedef struct mwinIOSPlatform mwinIOSPlatform;
 #define MWIN_IOS_KEY_CODES 256
 
 // The notifications that announce changes of the system's facts.
-#define MWIN_IOS_SYSTEM_OBSERVERS 5
+#define MWIN_IOS_SYSTEM_OBSERVERS 6
 
 // A window: nil objects in a free slot. Its size in pixels, its scale,
 // its place in logical units on its screen, its safe area, its monitor
@@ -119,6 +119,11 @@ struct mwinIOSPlatform
     // battery was watched before the backend watched it.
     id systemObservers[MWIN_IOS_SYSTEM_OBSERVERS];
     bool batteryWatched;
+    // Core Motion's manager (a CMMotionManager), nil before the first
+    // request for the device's motion; the time of the last reading
+    // handed on, in seconds from boot.
+    id motion;
+    double motionTime;
 };
 
 // A window's view: its platform and slot, null once its window is
@@ -220,6 +225,14 @@ mwinOutcome mwinIOSReadClipboard(mwinIOSPlatform* platform);
 mwinOutcome mwinIOSReadClipboardData(mwinIOSPlatform* platform, const mwinRequest* request);
 int mwinIOSOpenUrl(mwinIOSPlatform* platform, uint32_t slot, uint32_t request);
 void mwinIOSKeepAwake(mwinIOSPlatform* platform, bool wanted);
+
+// The device's motion (ios_motion.m): a request's answer, done where
+// the device has Core Motion's device motion; its updates started or
+// stopped as the windows ask and the latest reading handed on, at every
+// pump; the manager let go at the stop.
+mwinOutcome mwinIOSSetDeviceMotion(mwinIOSPlatform* platform, bool enabled);
+void mwinIOSPumpMotion(mwinIOSPlatform* platform);
+void mwinIOSStopMotion(mwinIOSPlatform* platform);
 
 // The system's facts and locales (ios_system.m): read again, and
 // watched from the first scene to the backend's stop.

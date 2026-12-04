@@ -516,6 +516,88 @@ extern "C"
                                                                mwinModifiers modifiers,
                                                                mwinKeyReach* reachOut);
 
+    // The sensors a device's motion reading holds (mwinDeviceMotion's
+    // sensors).
+    typedef uint32_t mwinDeviceSensors;
+
+    enum
+    {
+        mwin_sensorAcceleration = 1u << 0,
+        mwin_sensorRotationRate = 1u << 1,
+        mwin_sensorGravity = 1u << 2,
+        mwin_sensorAttitude = 1u << 3,
+    };
+
+    // The motion of the device the program runs on, a phone or a tablet,
+    // in the axes of its display as shown: x to the right, y up, z out of
+    // the screen toward the player. They turn with the display, so a
+    // phone shown in landscape has x along its long side. The units and
+    // signs are a gamepad's (mwinGamepadMotion), so one path takes both.
+    typedef struct mwinDeviceMotion
+    {
+        // The sensors whose fields hold a reading: the device has them,
+        // and they reported since the motion last started. A field of a
+        // sensor not in it is 0, as the device may lack the sensor.
+        mwinDeviceSensors sensors;
+        // The latest acceleration in m/s^2, gravity included: a device
+        // lying still face up reads about 9.8 along z.
+        float acceleration[3];
+        // The latest rotation rate in radians per second about each axis,
+        // counter-clockwise positive.
+        float rotationRate[3];
+        // The angle turned about each axis since it was last taken, in
+        // radians: every rotation rate's reading over its time, summed.
+        float rotation[3];
+        // The part of the acceleration that is gravity's, in m/s^2: about
+        // 9.8 long, pointing up, away from the ground.
+        float gravity[3];
+        // The attitude as a unit quaternion (x, y, z, w): the rotation
+        // that takes a vector in the display's axes to the world's, where
+        // z points up. The world's x points east where the platform knows
+        // north, and else along a direction fixed when the motion starts.
+        float attitude[4];
+        // When the latest reading was taken, on the records' clock; 0
+        // before the first.
+        uint64_t timeNs;
+    } mwinDeviceMotion;
+
+    /// Asks for the motion sensors of the device the program runs on, or
+    /// no longer: they run while a live window that asked shows and is not
+    /// minimized, and mwinContext_TakeDeviceMotion reads them. They are
+    /// off until asked for, as they cost the battery. A platform whose
+    /// devices have none (the desktops) answers mwin_outcomeUnsupported,
+    /// as does a device without any; mwin_outcomeDenied means the user or
+    /// the browser refused them. The window's state says whether it asks
+    /// (mwinWindowState's deviceMotion). It asks the platform for a state,
+    /// and switches no part of the library.
+    ///
+    /// @param context     The context.
+    /// @param window      The window.
+    /// @param enabled     true to ask for the sensors.
+    /// @param requestOut  Receives the request's id. May be NULL. The null
+    ///                    request on failure.
+    /// @return As mwinWindow_RequestTitle.
+    /// @par Thread safety
+    /// Main thread only.
+    MWIN_NODISCARD MWIN_API mwinResult mwinWindow_RequestDeviceMotion(mwinContext* context,
+                                                                      mwinWindowId window,
+                                                                      bool enabled,
+                                                                      mwinRequestId* requestOut);
+
+    /// Takes the device's motion, starting the angle turned anew: the
+    /// latest reading of each sensor, and the angle turned since it was
+    /// last taken. All 0, with no sensors, while the sensors are off;
+    /// each time they start or stop, the motion starts anew.
+    ///
+    /// @param context    The context.
+    /// @param motionOut  Receives the motion. Zeroed on failure.
+    ///                   `mwin_errorBusy` leaves it as it was.
+    /// @return `mwin_success`; `mwin_errorInvalid` for a NULL argument.
+    /// @par Thread safety
+    /// Main thread only.
+    MWIN_NODISCARD MWIN_API mwinResult mwinContext_TakeDeviceMotion(mwinContext* context,
+                                                                    mwinDeviceMotion* motionOut);
+
 #ifdef __cplusplus
 }
 #endif

@@ -184,8 +184,9 @@ static void Finish(mwinAndroidPlatform* platform)
 }
 
 // Between frames the dialog's and the drop's documents are copied a step
-// further, at most MWIN_ANDROID_COPY_BYTES a frame, the power read and
-// the gamepads looked for when due.
+// further, at most MWIN_ANDROID_COPY_BYTES a frame, the power read, the
+// device's motion sensors started or stopped as the windows ask, and the
+// gamepads looked for when due.
 static void Pump(mwinContext* context)
 {
     mwinAndroidPlatform* platform = mwinAndroidPlatformOf(context);
@@ -194,6 +195,7 @@ static void Pump(mwinContext* context)
     mwinAndroidPumpDrops(platform, &budget);
     mwinAndroidPumpFacts(platform, mwinAndroidNow());
     mwinAndroidPumpScreen(platform, mwinAndroidNow());
+    mwinAndroidPumpSensors(platform);
 #ifdef MAUL_WINDOW_GAMEPAD
     mwinAndroidPumpPads(platform, mwinAndroidNow());
 #endif
@@ -291,6 +293,9 @@ static void OnStop(ANativeActivity* activity)
         return;
     }
     platform->started = false;
+    // No frame comes while the activity is stopped: the sensors stop now,
+    // and the first pump after its start starts them again.
+    mwinAndroidStopSensors(platform);
     // Told in the frame that tells of the stop.
     mwinAndroidPostOcclusion(platform);
     (void)Lifecycle(platform, false);
@@ -561,6 +566,7 @@ static void Stop(mwinContext* context)
     mwinAndroidStopDialogs(platform);
     mwinAndroidStopDrops(platform);
     mwinAndroidStopFacts(platform);
+    mwinAndroidStopSensors(platform);
     mwinAndroidStopScreen(platform);
     mwinAndroidStopAccessibility(platform);
 #ifdef MAUL_WINDOW_GAMEPAD

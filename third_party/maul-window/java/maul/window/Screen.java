@@ -83,6 +83,16 @@ final class Screen {
         }
     }
 
+    /**
+     * How far the display's image is turned from its natural orientation,
+     * in quarter turns (Display.getRotation), which is how far the device
+     * is turned counter-clockwise; 0 without a display.
+     */
+    static int rotation(Activity activity) {
+        Display display = activity.getDisplay();
+        return display != null ? display.getRotation() : 0;
+    }
+
     /** The display's name, or null without one. */
     static String name(Activity activity) {
         Display display = activity.getDisplay();

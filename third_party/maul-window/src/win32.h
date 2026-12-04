@@ -33,6 +33,13 @@
 typedef struct mwinWin32Platform mwinWin32Platform;
 typedef struct mwinWin32Window mwinWin32Window;
 
+// ICU's ucal_getTimeZoneIDForWindowsID: a Windows zone's key, its length
+// or -1 for one ended by a null, a region or null for the zone's own
+// city, the room for the IANA id, and ICU's status, an error above 0.
+// Returns the id's length.
+typedef int32_t(__cdecl* mwinWin32ZoneMap)(const WCHAR* key, int32_t length, const char* region,
+                                           WCHAR* id, int32_t capacity, int* status);
+
 // The class name every window of the library shares.
 #define MWIN_WIN32_CLASS L"MaulWindow"
 
@@ -163,6 +170,11 @@ struct mwinWin32Platform
     // UTF-8, localeBytes + 1.
     WCHAR* localeUnits;
     char* localeText;
+    // icu.dll and its zone map, loaded at the first read of the time
+    // zone; null where Windows has none.
+    HMODULE icu;
+    mwinWin32ZoneMap zoneMap;
+    bool icuTried;
     // One per window slot, and one per monitor slot.
     mwinWin32Window* windows;
     mwinWin32Output* outputs;

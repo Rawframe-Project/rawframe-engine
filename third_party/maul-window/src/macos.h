@@ -103,7 +103,7 @@ struct mwinMacPlatform
     // What announces changes of the system's facts: notifications, the
     // appearance's observer, and the power source's run loop source (a
     // CFRunLoopSourceRef, held).
-    id systemObservers[4];
+    id systemObservers[5];
     id appearanceWatcher;
     const void* powerSource;
 };

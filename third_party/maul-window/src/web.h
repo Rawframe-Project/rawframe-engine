@@ -63,6 +63,8 @@ typedef struct mwinWebPlatform
     bool suspended;
     // The page keeps the screen awake (web_services.c).
     bool awake;
+    // The page listens to the device's motion (web_motion.c).
+    bool motion;
     // The gamepads, with the gamepad component.
     mwinWebPads pads;
     // The browser's family and the system under it, for the chords they
@@ -129,6 +131,18 @@ typedef enum mwinWebRecordKind
     mwin_webDrag = 26,
     // A drop: x, y where; its names and text wait in the page.
     mwin_webDropped = 27,
+    // The user answered the browser's question for the device's motion:
+    // code its mwinOutcome, extra the window's generation.
+    mwin_webMotionAnswered = 28,
+    // The device's motion (web_motion.c), each with extra the screen's
+    // orientation angle in degrees: x, y, z the acceleration with
+    // gravity (code bit 1) and w, v, u the rotation rate about z, x and
+    // y in degrees a second (code bit 2); x, y, z the acceleration
+    // without gravity and w, v, u with it; x, y, z the orientation's
+    // alpha, beta and gamma in degrees.
+    mwin_webDeviceMotion = 29,
+    mwin_webDeviceGravity = 30,
+    mwin_webDeviceOrientation = 31,
 } mwinWebRecordKind;
 
 typedef enum mwinWebMouse

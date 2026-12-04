@@ -7,10 +7,15 @@
 // window and holds close, maximize and minimize buttons drawn as
 // shapes, with no title text; invisible margins around it resize the
 // window. The parts are subsurfaces from shared memory, drawn in the
-// system's theme. The window geometry takes in the caption, so the
-// compositor's sizes are the frame's and the content is smaller by the
-// caption. A maximized window keeps the caption alone; a full-screen
-// one has no frame.
+// system's theme; the buttons are a part of their own over the
+// caption's right end. With the viewporter, the caption and the margins
+// are a pixel each that a viewport stretches, and only the buttons are
+// drawn whole, so a new window does not draw its caption's width; the
+// buffers windows of one scale and theme show alike are kept and shared
+// (mwinWaylandFrameStock), so a new window usually draws nothing. The
+// window geometry takes in the caption, so the compositor's sizes are
+// the frame's and the content is smaller by the caption. A maximized
+// window keeps the caption alone; a full-screen one has no frame.
 
 #ifndef MAUL_WINDOW_SRC_WAYLAND_FRAME_H
 #define MAUL_WINDOW_SRC_WAYLAND_FRAME_H

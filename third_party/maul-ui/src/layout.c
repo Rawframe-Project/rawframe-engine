@@ -23,7 +23,7 @@
 
 #include "maul-ui/style.h"
 
-#include <math.h>
+#include <float.h>
 #include <string.h>
 
 muiLayoutStyle muiDefaultLayoutStyle(void)
@@ -31,9 +31,10 @@ muiLayoutStyle muiDefaultLayoutStyle(void)
     return *muiLayoutDefaults();
 }
 
+// Finite and 0 or more: a NaN fails both comparisons.
 MUI_NODISCARD static bool IsLength(float value)
 {
-    return isfinite(value) && value >= 0.0f;
+    return value >= 0.0f && value <= FLT_MAX;
 }
 
 muiResult muiNode_GetLayoutStyle(const muiContext* context, muiNodeId nodeId,
@@ -183,6 +184,44 @@ static muiSize SolveRoot(muiContext* context, const muiSolver* solver, uint32_t 
     return size;
 }
 
+// Solves a root's subtree unless its last solve still holds, and keeps
+// the root, its space and the size it took.
+static void SolveChanged(muiContext* context, uint32_t root, const muiLayoutInput* input,
+                         uint32_t* unmeasured)
+{
+    // A root laid out again in the space it last took, nothing below it
+    // owing layout, keeps its answers: every change, the safe area's too,
+    // marks a node.
+    if (context->solvedRoot == root &&
+        (muiTreeAt(&context->tree, root)->dirty.subtree & mui_stageLayout) == 0 &&
+        context->solvedWidth == input->availableWidth &&
+        context->solvedHeight == input->availableHeight)
+    {
+        return;
+    }
+    muiSolver solver = {
+        .tree = &context->tree,
+        .nodes = context->layout,
+        .measure = input->measure,
+        .user = input->user,
+        .measureBaseline = input->baseline,
+        .solve = muiSolveNode,
+        .baseline = muiSolveBaseline,
+        .extentAbove = muiMeasureExtentAbove,
+        .restyle = &context->tree,
+        .painted = context->draw.states,
+        .scrolls = context->scrolls,
+        .work = &context->work,
+        .paddings = context->paddings,
+        .safeArea = input->safeArea,
+        .unmeasured = unmeasured,
+    };
+    context->solvedSize = SolveRoot(context, &solver, root, input);
+    context->solvedRoot = root;
+    context->solvedWidth = input->availableWidth;
+    context->solvedHeight = input->availableHeight;
+}
+
 static muiResult ComputeLayout(muiContext* context, muiNodeId rootId, const muiLayoutInput* input)
 {
     if (context == nullptr)
@@ -225,24 +264,8 @@ static muiResult ComputeLayout(muiContext* context, muiNodeId rootId, const muiL
     // the place a layout from nothing gives it.
     muiUnplacePopups(context, root);
     uint32_t unmeasured = 0;
-    muiSolver solver = {
-        .tree = &context->tree,
-        .nodes = context->layout,
-        .measure = input->measure,
-        .user = input->user,
-        .measureBaseline = input->baseline,
-        .solve = muiSolveNode,
-        .baseline = muiSolveBaseline,
-        .extentAbove = muiMeasureExtentAbove,
-        .restyle = &context->tree,
-        .painted = context->draw.states,
-        .scrolls = context->scrolls,
-        .work = &context->work,
-        .paddings = context->paddings,
-        .safeArea = input->safeArea,
-        .unmeasured = &unmeasured,
-    };
-    muiSize size = SolveRoot(context, &solver, root, input);
+    SolveChanged(context, root, input, &unmeasured);
+    muiSize size = context->solvedSize;
     const muiRect rect = {0.0f, 0.0f, size.width, size.height};
     context->layout[root - 1].rect = rect;
     if (!muiIsSameRect(rect, context->draw.states[root - 1].rect))

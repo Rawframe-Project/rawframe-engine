@@ -186,6 +186,9 @@ static int CarryOut(mwinAndroidPlatform* platform, uint32_t slot, uint32_t index
     case mwin_requestKeepAwake:
         mwinAndroidApplyAwake(platform, request->value.awake);
         return mwin_outcomeDone;
+    case mwin_requestDeviceMotion:
+        // The pump starts and stops the sensors from the windows' state.
+        return mwinAndroidSetDeviceMotion(platform, request->value.deviceMotion);
     case mwin_requestVirtualKeyboard:
         // The purpose in the low bits, the high bit set to show.
         return mwinAndroidSetKeyboard(platform, (request->value.code & 0x80u) != 0,

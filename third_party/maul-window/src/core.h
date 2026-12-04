@@ -93,7 +93,14 @@ typedef struct mwinRequest
     {
         mwinSize size;
         mwinPosition position;
-        mwinWindowMode mode;
+        // A mode, and for borderless fullscreen the monitor asked for, the
+        // null monitor for the one showing most of the window
+        // (mwinFullscreenMonitor).
+        struct
+        {
+            mwinWindowMode kind;
+            mwinMonitorId monitor;
+        } mode;
         bool visible;
         // A cursor mode or shape.
         uint8_t code;
@@ -119,6 +126,7 @@ typedef struct mwinRequest
             uint32_t length;
         } text;
         bool awake;
+        bool deviceMotion;
         // A file dialog's def, given back when the request is answered
         // (dialog.h).
         struct mwinDialogCopy* dialog;
@@ -270,9 +278,16 @@ struct mwinContext
     struct mwinCursor* cursors;
     mwinRing gamepadRings[2];
     uint64_t arrivals;
+    // The device's motion sensors: whether they run, their motion since
+    // it was last taken, and when the rotation rate last came.
+    bool deviceMotionOn;
+    mwinDeviceMotion deviceMotion;
+    uint64_t rotationRateNs;
     mwinSystemFacts facts;
     char* locales;
     uint16_t localeLength;
+    char timeZone[MWIN_TIME_ZONE_BYTES];
+    uint8_t timeZoneLength;
     // The text last written to the clipboard and the text the last read
     // found, each in a block of its own length from the allocator; the
     // data last written and the data the last data read found; the
@@ -370,6 +385,14 @@ void mwinSetSystemFacts(mwinContext* context, const mwinSystemFacts* facts, uint
 // that is not UTF-8.
 MWIN_NODISCARD bool mwinSetLocales(mwinContext* context, const char* locales, size_t length,
                                    uint64_t timeNs);
+
+// Whether bytes can be a time zone id (mwinContext_GetTimeZone).
+MWIN_NODISCARD bool mwinIsTimeZoneId(const char* id, size_t length);
+
+// The time zone as the platform reports it, its id or none; an id that
+// cannot be one is taken as none. mwin_eventTimeZoneChanged comes only
+// for a change.
+void mwinSetTimeZone(mwinContext* context, const char* id, size_t length, uint64_t timeNs);
 
 // Gamepads as the backend reports them: a new one's slot (-1 when every
 // slot is taken), a change of its facts, its removal; its buttons and
@@ -583,6 +606,36 @@ mwinRequestId mwinRequestIdOf(const mwinContext* context, uint32_t slot, uint32_
 // holds.
 MWIN_NODISCARD bool mwinWantsAwake(const mwinContext* context);
 
+// A reading of the device's motion sensors, in the contract's units and
+// signs but the device's own axes, those of its display in its natural
+// orientation; sensors says which fields hold one. quarterTurns is how
+// far the device is turned from that orientation, counter-clockwise, as
+// the display follows it (Android's display rotation: 1 for a phone
+// turned to landscape with its top to the left). timeNs is on the
+// records' clock.
+typedef struct mwinMotionSample
+{
+    mwinDeviceSensors sensors;
+    float acceleration[3];
+    float rotationRate[3];
+    float gravity[3];
+    float attitude[4];
+    uint32_t quarterTurns;
+    uint64_t timeNs;
+} mwinMotionSample;
+
+// Whether the device's motion sensors should run: some window asked for
+// them and shows, live, visible and not minimized. A change starts the
+// motion anew, all zero. Backends with sensors call it at every pump and
+// start or stop them as it says.
+MWIN_NODISCARD bool mwinFollowDeviceMotion(mwinContext* context);
+
+// A reading of the device's motion sensors, kept while they run (the
+// last mwinFollowDeviceMotion said so): turned into the display's axes,
+// a value that is not finite or an attitude that is not a rotation
+// dropped with its sensor.
+void mwinPostDeviceMotion(mwinContext* context, const mwinMotionSample* sample);
+
 // Frees the drops' files and text; the context's end calls it.
 void mwinReleaseDrops(mwinContext* context);
 
@@ -601,6 +654,11 @@ mwinResult mwinBeginRequest(mwinContext* context, mwinWindowId window, mwinReque
 // Hands a started request to the backend and reports its id.
 void mwinSubmitRequest(mwinContext* context, uint32_t slot, int32_t request,
                        mwinRequestId* requestOut);
+
+// The slot of the monitor a mode request asks borderless fullscreen on,
+// or -1 for the one showing most of the window: another mode, the null
+// monitor, or a monitor gone since it was asked.
+int32_t mwinFullscreenMonitor(const mwinContext* context, const mwinRequest* request);
 
 // The request slot of an active request of a kind, or -1.
 int32_t mwinFindActiveRequest(const mwinWindow* window, uint16_t count, mwinRequestKind kind);

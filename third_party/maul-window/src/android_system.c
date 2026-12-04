@@ -7,16 +7,20 @@
 // configuration's font scale), reduced motion (Android's "remove
 // animations" sets the animator scale to 0), the accent (Android 12's
 // system palette; none before), battery saver, whether the battery
-// provides the power, and the preferred locales.
+// provides the power, and the preferred locales; the time zone from the
+// persist.sys.timezone property, which the C library reads too.
 //
 // They are read when an activity starts (one joining the program
 // starts too, and settings changed in the system's settings application
 // come back with it) and when the configuration changes, and the power
-// every two seconds, Android announcing it only to receivers; the core
-// posts what changed.
+// and the time zone every two seconds, Android announcing them only to
+// receivers; the core posts what changed.
 
 #include "allocator.h"
 #include "android.h"
+
+#include <string.h>
+#include <sys/system_properties.h>
 
 #define POWER_NS 2000000000ull
 
@@ -104,6 +108,15 @@ static void ReadLocales(mwinAndroidPlatform* platform, uint64_t nowNs)
     (*env)->DeleteLocalRef(env, tags);
 }
 
+// An unset property is no zone: the C library takes GMT then, which no
+// user chose.
+static void ReadTimeZone(mwinAndroidPlatform* platform, uint64_t nowNs)
+{
+    char zone[PROP_VALUE_MAX] = {0};
+    int length = __system_property_get("persist.sys.timezone", zone);
+    mwinSetTimeZone(platform->context, zone, length > 0 ? strnlen(zone, sizeof(zone)) : 0, nowNs);
+}
+
 void mwinAndroidReadSystem(mwinAndroidPlatform* platform)
 {
     if (platform->activity != nullptr)
@@ -112,6 +125,7 @@ void mwinAndroidReadSystem(mwinAndroidPlatform* platform)
         platform->factsReadNs = nowNs;
         ReadFacts(platform, nowNs);
         ReadLocales(platform, nowNs);
+        ReadTimeZone(platform, nowNs);
     }
 }
 
@@ -121,5 +135,6 @@ void mwinAndroidPumpFacts(mwinAndroidPlatform* platform, uint64_t nowNs)
     {
         platform->factsReadNs = nowNs;
         ReadFacts(platform, nowNs);
+        ReadTimeZone(platform, nowNs);
     }
 }

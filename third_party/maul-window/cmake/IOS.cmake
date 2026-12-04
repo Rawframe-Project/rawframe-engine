@@ -2,8 +2,8 @@
 # release, as the macOS backend: UIKit for scenes, windows and input,
 # CoreGraphics for its geometry, QuartzCore for the views' CAMetalLayers
 # and the display link, UniformTypeIdentifiers for what drags carry and
-# dialogs allow, GameController and CoreHaptics for the gamepads
-# (shared with macOS).
+# dialogs allow, CoreMotion for the device's motion, GameController and
+# CoreHaptics for the gamepads (shared with macOS).
 
 enable_language(OBJC)
 target_sources(maul-window PRIVATE
@@ -15,6 +15,7 @@ target_sources(maul-window PRIVATE
     src/ios_drop.m
     src/ios_keys.m
     src/ios_message_box.m
+    src/ios_motion.m
     src/ios_output.m
     src/ios_pointer.m
     src/ios_services.m
@@ -35,5 +36,6 @@ set_target_properties(maul-window PROPERTIES
     OBJC_VISIBILITY_PRESET hidden)
 target_compile_options(maul-window PRIVATE
     $<$<COMPILE_LANGUAGE:OBJC>:-fno-objc-arc -Wmissing-prototypes>)
-target_link_libraries(maul-window PRIVATE "-framework CoreGraphics" "-framework Foundation"
-    "-framework QuartzCore" "-framework UIKit" "-framework UniformTypeIdentifiers")
+target_link_libraries(maul-window PRIVATE "-framework CoreGraphics" "-framework CoreMotion"
+    "-framework Foundation" "-framework QuartzCore" "-framework UIKit"
+    "-framework UniformTypeIdentifiers")

@@ -397,6 +397,10 @@ void muiPlacePopups(muiContext* context, uint32_t root)
 {
     muiPopupStore* store = &context->popups;
     const muiTree* tree = &context->tree;
+    if (store->count == 0)
+    {
+        return;
+    }
     // Each entry waits on the popup holding its anchor and on the one
     // holding the popup itself, which moves it when placed: both placed
     // first. Ones that cannot be placed under this root are done at once.

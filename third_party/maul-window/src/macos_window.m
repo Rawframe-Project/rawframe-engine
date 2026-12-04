@@ -155,6 +155,31 @@ static bool IsFullscreen(const mwinMacWindow* window)
     return (window->window.styleMask & NSWindowStyleMaskFullScreen) != 0;
 }
 
+// Moves a window into the middle of a monitor's visible frame, by its
+// slot, for AppKit to make its fullscreen space there; -1, or the
+// monitor it is on, leaves it.
+static void MoveToScreen(mwinMacPlatform* platform, uint32_t slot, int32_t monitor)
+{
+    mwinMacWindow* window = &platform->windows[slot];
+    if (monitor < 0 || window->monitor == monitor)
+    {
+        return;
+    }
+    for (NSScreen* screen in [NSScreen screens])
+    {
+        if (mwinMacMonitorOf(platform, screen) == monitor)
+        {
+            NSRect area = screen.visibleFrame;
+            NSRect frame = window->window.frame;
+            CGFloat x = NSMinX(area) + (NSWidth(area) - NSWidth(frame)) / 2;
+            CGFloat y = NSMinY(area) + (NSHeight(area) - NSHeight(frame)) / 2;
+            [window->window setFrameOrigin:NSMakePoint(x > NSMinX(area) ? x : NSMinX(area),
+                                                       y > NSMinY(area) ? y : NSMinY(area))];
+            return;
+        }
+    }
+}
+
 @implementation MwinMacDelegate
 - (BOOL)windowShouldClose:(NSWindow*)sender
 {
@@ -240,6 +265,18 @@ static bool IsFullscreen(const mwinMacWindow* window)
     (void)notification;
     mwinMacWindow* window = &platform->windows[slot];
     PostMode(platform, slot, window->window.zoomed ? mwin_modeMaximized : mwin_modeWindowed);
+    mwinContext* context = platform->context;
+    mwinWindow* core = &context->windows[slot];
+    int32_t request =
+        mwinFindActiveRequest(core, context->limits.requestsPerWindow, mwin_requestMode);
+    if (request >= 0 && core->requests[request].value.mode.kind == mwin_modeBorderlessFullscreen)
+    {
+        // The space on another monitor was left to make one on the
+        // monitor asked for; entering it answers.
+        MoveToScreen(platform, slot, mwinFullscreenMonitor(context, &core->requests[request]));
+        [window->window toggleFullScreen:nil];
+        return;
+    }
     AnswerMode(platform, slot, mwin_outcomeDone);
 }
 
@@ -366,17 +403,24 @@ void mwinMacDestroyWindow(mwinContext* context, uint32_t slot)
     *window = (mwinMacWindow){.monitor = -1};
 }
 
-// A mode request's outcome, or -1 when AppKit answers later.
-static int SetMode(mwinMacPlatform* platform, uint32_t slot, mwinWindowMode mode)
+// A mode request's outcome, or -1 when AppKit answers later; for
+// borderless fullscreen, the monitor's slot, -1 for the window's own.
+static int SetMode(mwinMacPlatform* platform, uint32_t slot, mwinWindowMode mode, int32_t monitor)
 {
     mwinMacWindow* window = &platform->windows[slot];
     NSWindow* made = window->window;
     bool fullscreen = IsFullscreen(window);
     if (mode == mwin_modeBorderlessFullscreen)
     {
-        if (fullscreen)
+        if (fullscreen && (monitor < 0 || window->monitor == monitor))
         {
             return mwin_outcomeDone;
+        }
+        // A space on another monitor is left first; its end enters one
+        // on this monitor.
+        if (!fullscreen)
+        {
+            MoveToScreen(platform, slot, monitor);
         }
         [made toggleFullScreen:nil];
         return -1;
@@ -452,7 +496,8 @@ static int CarryOut(mwinContext* context, uint32_t slot, const mwinRequest* requ
         mwinMacPlace(platform, slot, request->value.position);
         return mwin_outcomeDone;
     case mwin_requestMode:
-        return SetMode(platform, slot, request->value.mode);
+        return SetMode(platform, slot, request->value.mode.kind,
+                       mwinFullscreenMonitor(platform->context, request));
     case mwin_requestVisible:
         mwinMacShow(platform, slot, request->value.visible);
         PostType(platform, slot, request->value.visible ? mwin_eventShown : mwin_eventHidden);

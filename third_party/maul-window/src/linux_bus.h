@@ -30,6 +30,16 @@ typedef struct mwinLinuxBus
     bool system;
     // A connection was tried, whether or not there is one.
     bool tried;
+    // The connection's socket, where libdbus gives it: a pump that waits
+    // for nothing first asks it whether anything came, so that a frame
+    // with nothing to read or write leaves libdbus alone. Without it,
+    // every pump reads and writes.
+    int fd;
+    bool watched;
+    // The connection may hold something for the next pump to do: a
+    // message queued, one left unwritten, or one read and not yet
+    // dispatched.
+    bool stirred;
 } mwinLinuxBus;
 
 // A call on its way: its answer, when it came, and its deadline.
@@ -64,7 +74,9 @@ MWIN_NODISCARD bool mwinBusQueue(mwinLinuxBus* bus, DBusMessage* message, mwinBu
 void mwinBusQueueTell(mwinLinuxBus* bus, DBusMessage* message);
 
 // Reads and writes what the connection can, waiting up to waitMs for
-// something to come, and completes the calls answered.
+// something to come, and completes the calls answered. A pump that waits
+// for nothing does nothing when the socket has nothing to read and
+// nothing waits to be written or dispatched.
 void mwinBusPump(mwinLinuxBus* bus, int waitMs);
 
 // The answer to a call: NULL while it waits, else the reply, which the

@@ -283,8 +283,45 @@ MWIN_NODISCARD static bool InEvent(const xcb_ge_generic_event_t* event, const vo
     return mwinX11Holds(event, mwinX11EventBytes(event), part, count, size);
 }
 
-bool mwinX11XiEventWhole(const mwinX11Api* api, const xcb_ge_generic_event_t* event)
+// A device event's valuators: its button mask, then the valuator mask,
+// then a value for each bit set in it, where libxcb's accessors find
+// them.
+MWIN_NODISCARD static bool DeviceValuators(const xcb_ge_generic_event_t* event,
+                                           mwinX11Valuators* valuators)
 {
+    const xcb_input_button_press_event_t* device = (const xcb_input_button_press_event_t*)event;
+    if (!InEvent(event, device, 1, sizeof(*device)))
+    {
+        return false;
+    }
+    const uint32_t* buttons = (const uint32_t*)(device + 1);
+    const uint32_t* mask = buttons + device->buttons_len;
+    if (!InEvent(event, buttons, (uint64_t)device->buttons_len + device->valuators_len,
+                 sizeof(uint32_t)))
+    {
+        return false;
+    }
+    int count = 0;
+    for (uint16_t i = 0; i < device->valuators_len; i++)
+    {
+        for (uint32_t bits = mask[i]; bits != 0; bits &= bits - 1u)
+        {
+            count += 1;
+        }
+    }
+    const xcb_input_fp3232_t* values = (const xcb_input_fp3232_t*)(mask + device->valuators_len);
+    if (!InEvent(event, values, (uint64_t)count, sizeof(xcb_input_fp3232_t)))
+    {
+        return false;
+    }
+    *valuators = (mwinX11Valuators){mask, values, device->valuators_len, count};
+    return true;
+}
+
+bool mwinX11XiEventWhole(const mwinX11Api* api, const xcb_ge_generic_event_t* event,
+                         mwinX11Valuators* valuators)
+{
+    *valuators = (mwinX11Valuators){0};
     switch (event->event_type)
     {
     case XCB_INPUT_RAW_MOTION:
@@ -304,14 +341,8 @@ bool mwinX11XiEventWhole(const mwinX11Api* api, const xcb_ge_generic_event_t* ev
     case XCB_INPUT_TOUCH_BEGIN:
     case XCB_INPUT_TOUCH_UPDATE:
     case XCB_INPUT_TOUCH_END:
-    {
         // Touch events have the layout of a button event.
-        const xcb_input_button_press_event_t* device = (const xcb_input_button_press_event_t*)event;
-        return InEvent(event, device, 1, sizeof(*device)) &&
-               InEvent(event, api->valuatorMask(device), device->valuators_len, sizeof(uint32_t)) &&
-               InEvent(event, api->axisValues(device), (uint64_t)api->axisValuesLength(device),
-                       sizeof(xcb_input_fp3232_t));
-    }
+        return DeviceValuators(event, valuators);
     case XCB_INPUT_DEVICE_CHANGED:
         return InEvent(event, event, 1, sizeof(xcb_input_device_changed_event_t));
     default:

@@ -41,6 +41,13 @@ struct muiContext
     // given (muiLayoutInput).
     muiEdges* paddings;
     muiSides safeArea;
+    // The root last laid out, the space it was given and the size it took
+    // (0 for none): laid out again in that space with nothing below it
+    // owing layout, it keeps that size without being solved.
+    uint32_t solvedRoot;
+    float solvedWidth;
+    float solvedHeight;
+    muiSize solvedSize;
     // Resolved visual values per node, parallel to the tree's slots: paint
     // reads them, layout never.
     muiVisualStyle* visual;

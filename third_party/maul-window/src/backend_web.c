@@ -16,6 +16,7 @@
 #include "web_drop.h"
 #include "web_input.h"
 #include "web_js.h"
+#include "web_motion.h"
 #include "web_pad.h"
 #include "web_page.h"
 #include "web_services.h"
@@ -96,6 +97,15 @@ static void ReadScreen(mwinWebPlatform* platform)
     }
 }
 
+// The browser has no event for a new time zone: it is read with the
+// facts, and when the page shows again.
+static void ReadTimeZone(mwinWebPlatform* platform)
+{
+    char zone[MWIN_TIME_ZONE_BYTES + 1];
+    uint32_t length = mwinWebTimeZone(zone, sizeof(zone));
+    mwinSetTimeZone(platform->context, zone, length < sizeof(zone) ? length : 0, NowNs());
+}
+
 static void ReadFacts(mwinWebPlatform* platform)
 {
     mwinContext* context = platform->context;
@@ -117,6 +127,7 @@ static void ReadFacts(mwinWebPlatform* platform)
     {
         (void)mwinSetLocales(context, locales, length, NowNs());
     }
+    ReadTimeZone(platform);
 }
 
 static void PostLifecycle(mwinContext* context, mwinEventKind type)
@@ -282,6 +293,13 @@ static void Rescale(mwinWebPlatform* platform, float scale, uint64_t timeNs)
 
 void mwinWebHandleRecord(mwinWebPlatform* platform, const mwinWebRecord* reported)
 {
+    // The motion's readings keep the numbers that are not finite, which
+    // the core drops with their sensors rather than read as 0.
+    if (reported->kind >= mwin_webMotionAnswered && reported->kind <= mwin_webDeviceOrientation)
+    {
+        mwinWebHandleMotionRecord(platform, reported);
+        return;
+    }
     mwinContext* context = platform->context;
     mwinWebRecord repaired = *reported;
     const mwinWebRecord* record = &repaired;
@@ -309,6 +327,10 @@ void mwinWebHandleRecord(mwinWebPlatform* platform, const mwinWebRecord* reporte
     case mwin_webVisibility:
         PostToWindows(platform, record->code != 0 ? mwin_eventRevealed : mwin_eventOccluded,
                       timeNs);
+        if (record->code != 0)
+        {
+            ReadTimeZone(platform);
+        }
         break;
     case mwin_webFacts:
         ReadFacts(platform);
@@ -357,6 +379,7 @@ static void Pump(mwinContext* context)
     mwinWebPlatform* platform = PlatformOf(context);
     mwinWebCheckScale(context);
     mwinWebKeepAwake(platform, mwinWantsAwake(context));
+    mwinWebPumpMotion(platform);
     mwinWebRecord record;
     while (mwinWebNext(context, &record))
     {

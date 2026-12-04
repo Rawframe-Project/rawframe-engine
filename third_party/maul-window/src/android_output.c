@@ -52,9 +52,12 @@ bool mwinAndroidFindScreen(mwinAndroidPlatform* platform, ANativeActivity* activ
     screen->readFacts = (*env)->GetStaticMethodID(env, type, "facts", "(Landroid/app/Activity;)[F");
     screen->readName =
         (*env)->GetStaticMethodID(env, type, "name", "(Landroid/app/Activity;)Ljava/lang/String;");
+    screen->readRotation =
+        (*env)->GetStaticMethodID(env, type, "rotation", "(Landroid/app/Activity;)I");
     (*env)->ExceptionClear(env);
     (*env)->DeleteLocalRef(env, type);
-    return screen->screen != nullptr && screen->readFacts != nullptr && screen->readName != nullptr;
+    return screen->screen != nullptr && screen->readFacts != nullptr &&
+           screen->readName != nullptr && screen->readRotation != nullptr;
 }
 
 void mwinAndroidStopScreen(mwinAndroidPlatform* platform)
@@ -197,6 +200,23 @@ void mwinAndroidPumpScreen(mwinAndroidPlatform* platform, uint64_t nowNs)
     {
         mwinAndroidReadScreen(platform);
     }
+}
+
+uint32_t mwinAndroidReadRotation(mwinAndroidPlatform* platform)
+{
+    if (platform->activity == nullptr)
+    {
+        return 0;
+    }
+    JNIEnv* env = platform->java.env;
+    jint rotation = (*env)->CallStaticIntMethod(
+        env, platform->screen.screen, platform->screen.readRotation, platform->activity->clazz);
+    if ((*env)->ExceptionCheck(env))
+    {
+        (*env)->ExceptionClear(env);
+        return 0;
+    }
+    return rotation >= 0 && rotation <= 3 ? (uint32_t)rotation : 0;
 }
 
 void mwinAndroidPostDisplay(mwinAndroidPlatform* platform)

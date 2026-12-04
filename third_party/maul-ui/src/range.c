@@ -85,13 +85,22 @@ static float Snap(const muiValueRange* range, float value)
         float snapped = range->minimum + steps * range->step;
         if (!isfinite(snapped))
         {
-            return SnapWide(range, value);
+            value = SnapWide(range, value);
         }
-        value = snapped;
-        if (value > range->maximum)
+        else
         {
-            value -= range->step;
+            value = snapped;
+            if (value > range->maximum)
+            {
+                value -= range->step;
+            }
         }
+        // A step below a float's spacing near the maximum leaves the value
+        // past it after the step back, and one far above the minimum's
+        // magnitude loses the minimum in the sum and lands below it on the
+        // way back. No step can be told apart from the limit there, so the
+        // value goes to the limit.
+        value = fminf(fmaxf(value, range->minimum), range->maximum);
     }
     return value;
 }

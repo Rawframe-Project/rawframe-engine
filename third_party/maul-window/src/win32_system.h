@@ -4,18 +4,30 @@
 // The system's preferences and facts on Win32: the apps' light or dark
 // theme, the accent color and the text scale from the user's registry,
 // reduced motion from the client area animation setting, the power
-// source and battery saver, and the preferred UI languages. Windows
-// announces changes to top-level windows; any of those messages reads
-// everything again, and the core posts what changed. Window frames
-// follow the theme, as Windows' own apps do.
+// source and battery saver, the preferred UI languages, and the time
+// zone: the dynamic zone's key, as Windows names its zones, mapped to
+// the IANA id by the ICU that Windows carries from 10 1903 (icu.dll, its
+// CLDR windowsZones table) for the user's region. Windows announces
+// changes to top-level windows (a new time zone with WM_TIMECHANGE); any
+// of those messages reads everything again, and the core posts what
+// changed. Window frames follow the theme, as Windows' own apps do.
 
 #ifndef MAUL_WINDOW_SRC_WIN32_SYSTEM_H
 #define MAUL_WINDOW_SRC_WIN32_SYSTEM_H
 
 #include "win32.h"
 
-// Reads the facts and the locales into the context.
+// Reads the facts, the locales and the time zone into the context.
 void mwinWin32ReadSystem(mwinWin32Platform* platform);
+
+// Lets go of what reading them loaded.
+void mwinWin32StopSystem(mwinWin32Platform* platform);
+
+// The IANA id that a map gives a Windows zone's key in a region (two
+// letters, else null), in out of MWIN_TIME_ZONE_BYTES: its length, 0 for
+// none, where the map fails, has none, or gives more than the room or
+// anything but ASCII.
+uint32_t mwinWin32ZoneOf(mwinWin32ZoneMap map, const WCHAR* key, const char* region, char* out);
 
 // Gives a window's frame the theme's look: a dark title bar in a dark
 // theme.

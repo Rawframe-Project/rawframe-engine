@@ -145,7 +145,11 @@ extern "C"
     /// block's rules anew. Either way the history empties and the caret
     /// goes to the text's end. Changing the text otherwise
     /// (muiTextBlock_SetText, muiTextBlock_Replace, a composition) empties
-    /// the history too, the selection kept within the text.
+    /// the history too, the selection kept within the text. Rules that
+    /// turn mui_editPassword on or off change what the block shows: mark
+    /// the content of the nodes showing it changed
+    /// (muiNode_MarkContentChanged), as after a change of its text, and
+    /// the next layout and draw list show the bullets or the text.
     ///
     /// @param service  The service.
     /// @param blockId  The block.
@@ -161,7 +165,9 @@ extern "C"
                                                             const muiTextEditRules* rules);
 
     /// Opts a block out of editing: its selection and history go, and
-    /// the memory its history held is freed.
+    /// the memory its history held is freed. A password then shows its
+    /// text: mark the content of the nodes showing it changed
+    /// (muiNode_MarkContentChanged).
     ///
     /// @param service  The service.
     /// @param blockId  The block.

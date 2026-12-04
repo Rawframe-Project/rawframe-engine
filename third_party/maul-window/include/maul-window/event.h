@@ -181,6 +181,8 @@ extern "C"
         // first time: the program's adapter may start its updates. Once
         // a window.
         mwin_eventAccessibilityRequested = 63,
+        // The system's time zone changed (mwinContext_GetTimeZone).
+        mwin_eventTimeZoneChanged = 64,
     };
 
     // The kind of a request.
@@ -218,6 +220,7 @@ extern "C"
         mwin_requestPrimaryWrite = 27,
         mwin_requestPrimaryRead = 28,
         mwin_requestTextInputCaret = 29,
+        mwin_requestDeviceMotion = 30,
     };
 
     // How a request ended.

@@ -13,7 +13,7 @@
 
 #include "maul-window/services.h"
 
-#define MWIN_TEST_KINDS (mwin_requestTextInputCaret + 1)
+#define MWIN_TEST_KINDS (mwin_requestDeviceMotion + 1)
 
 // The chords whose reach a test sets.
 #define MWIN_TEST_KEY_REACHES 32
@@ -125,6 +125,8 @@ typedef struct mwinTestPlatform
     uint32_t iconCount;
     uint64_t iconChecksum;
     bool hold;
+    // The device's motion sensors run, as the windows ask.
+    bool deviceMotion;
     uint64_t timeNs;
     float scale;
     mwinTestKeyReach keyReaches[MWIN_TEST_KEY_REACHES];
