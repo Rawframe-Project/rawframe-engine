@@ -55,6 +55,43 @@ uint64_t mnavQuery_GetMisuse(const mnavQuery* query)
 {
     return query != nullptr ? mnavHostMisuse(&query->host) : 0;
 }
+
+static MNAV_NOINLINE mnavResult SetSearchLimitsWork(mnavQuery* query, mnavSearchLimits limits)
+{
+    if (query != nullptr && mnavHostCalledBack(&query->host))
+    {
+        return mnav_errorBusy;
+    }
+    if (query == nullptr || isnan(limits.pathLength))
+    {
+        return mnav_errorInvalid;
+    }
+    if (limits.nodes < 1 || limits.nodes > query->limits.nodes || !(limits.pathLength > 0.0f) ||
+        limits.pathLength > query->limits.pathLength)
+    {
+        return mnav_errorLimit;
+    }
+    query->bounds = limits;
+    return mnav_success;
+}
+
+static MNAV_NOINLINE mnavResult SetSearchLimitsCounted(mnavQuery* query, mnavSearchLimits limits)
+{
+    return mnavHostCountInvalid(MNAV_HOST(query), SetSearchLimitsWork(query, limits));
+}
+
+mnavResult mnavQuery_SetSearchLimits(mnavQuery* query, mnavSearchLimits limits)
+{
+    uint64_t env = mnavFloatEnvEnter();
+    mnavResult result = SetSearchLimitsCounted(query, limits);
+    mnavFloatEnvLeave(env);
+    return result;
+}
+
+mnavSearchLimits mnavQuery_GetSearchLimits(const mnavQuery* query)
+{
+    return query != nullptr ? query->bounds : (mnavSearchLimits){0, 0.0f};
+}
 // The kept path's own arrays, as large as the ones a search writes.
 static mnavResult AllocatePath(mnavQuery* query)
 {
@@ -160,6 +197,7 @@ static MNAV_NOINLINE mnavResult CreateQueryWork(const mnavQueryDef* def, mnavQue
     *query = (mnavQuery){.memory = memory};
     query->memory.host = &query->host;
     query->limits = *limits;
+    query->bounds = (mnavSearchLimits){limits->nodes, limits->pathLength};
     // A table at least twice the nodes keeps probes short.
     uint32_t table = 2;
     while (table < 2u * (uint32_t)limits->nodes)

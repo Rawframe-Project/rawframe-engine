@@ -226,7 +226,7 @@ static void Open(Shortest* s, int32_t parent, mnavSearchNode made, double ahead)
     {
         return;
     }
-    if (query->nodeCount == query->limits.nodes)
+    if (query->nodeCount == query->bounds.nodes)
     {
         s->outOfNodes = true;
         return;
@@ -323,7 +323,9 @@ static void ReachTakeoffs(Shortest* s, int32_t n, Seen seen, bool full)
         }
         double walk = mnavFlat(way.root, takeoff);
         double after = mnavFlat(land, s->end);
-        double remaining = walk * s->cost + (double)link->def.cost + after * s->scale;
+        double remaining = walk * s->cost +
+                           mnavLinkCost(s->filter, link->def.kind, link->def.cost) +
+                           after * s->scale;
         mnavSearchNode made = {takeoff,      takeoff,
                                way.root,     way.cost,
                                way.length,   remaining,
@@ -350,7 +352,8 @@ static void Land(Shortest* s, int32_t n)
     mnavSearchNode made = {land,
                            land,
                            land,
-                           node->cost + walk * s->cost + (double)link->def.cost,
+                           node->cost + walk * s->cost +
+                               mnavLinkCost(s->filter, link->def.kind, link->def.cost),
                            node->length + walk + span,
                            after * s->scale,
                            (int32_t)landing.slot - 1,
@@ -768,7 +771,8 @@ static int32_t Points(Shortest* s, int32_t last, int32_t* linkCount, double* lin
         {
             Push(query, &count, node->a);
             MNAV_ASSERT(*linkCount < query->limits.nodes);
-            *linkCost += (double)s->navmesh->links[node->low / 2].def.cost;
+            const mnavOffLink* crossed = &s->navmesh->links[node->low / 2];
+            *linkCost += mnavLinkCost(s->filter, crossed->def.kind, crossed->def.cost);
             const mnavOffLink* link = &s->navmesh->links[s->navmesh->links[node->low / 2].parent];
             query->links[(*linkCount)++] = (mnavPathLink){
                 {(uint32_t)s->navmesh->links[node->low / 2].parent + 1, link->generation},
@@ -846,7 +850,7 @@ static mnavResult Begin(Shortest* s, const mnavQueryFilter* filter, mnavPolygonI
     s->scale = mnavHeuristicScale(s->navmesh, s->filter);
     s->endSlot = (int32_t)endPolygon.slot - 1;
     s->endPolygon = (int32_t)endPolygon.polygon;
-    s->limit = (double)query->limits.pathLength;
+    s->limit = (double)query->bounds.pathLength;
     mnavClearTable(query);
     s->made = query->madeTable;
     memset(s->made, 0xFF, ((size_t)query->tableMask + 1) * sizeof(int32_t));
@@ -920,7 +924,7 @@ static MNAV_NOINLINE mnavResult FindShortestPathWork(mnavQuery* query, const mna
     // uses the nodes, never the path written.
     mnavPathEnd reach = mnav_pathOutOfNodes;
     if (ending == mnav_pathOutOfNodes &&
-        mnavCheckReachableWork(query, navmesh, filter, startPolygon, start, endPolygon, end,
+        mnavCheckReachableWork(query, navmesh, filter, startPolygon, start, endPolygon, end, true,
                                &reach) == mnav_success &&
         reach != mnav_pathFound && reach != mnav_pathOutOfNodes)
     {

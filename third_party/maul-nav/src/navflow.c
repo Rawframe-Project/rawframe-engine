@@ -435,7 +435,8 @@ static void ExpandLinks(mnavNavFlow* f, int32_t q, mnavAreaType area)
         mnavPos3 landing = a.reverse ? link->state.start : link->state.end;
         mnavAreaType from = navmesh->slots[a.slot].tile->mesh.polygons[a.polygon].area;
         double cost = f->ways[q].cost + Distance(landing, f->ways[q].place) * areaCost +
-                      (double)link->def.cost + mnavEnterCost(&f->filter, from, area);
+                      mnavLinkCost(&f->filter, link->def.kind, link->def.cost) +
+                      mnavEnterCost(&f->filter, from, area);
         if (cost < f->ways[p].cost)
         {
             Way way = {cost, takeoff, takeoff, takeoff, q, a.link};

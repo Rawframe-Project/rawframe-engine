@@ -538,7 +538,8 @@ extern "C"
     /// the point of its face nearest the point the path comes from. A
     /// point is in sight of another when the segment between them crosses
     /// no blocked voxel, nor an edge or corner of one. The search keeps to
-    /// the query context's node budget and path length limit; short of the
+    /// the query context's search limits (mnavQuery_SetSearchLimits), nodes
+    /// and path length, a sliced search those it began with; short of the
     /// end, the path runs to the point searched nearest it.
     ///
     /// @param query    The query context; its last path is dropped.
@@ -551,7 +552,7 @@ extern "C"
     ///                 start alone as its path. So does an end in a closed space
     ///                 without the start, such as the inside of a closed mesh,
     ///                 when the space is found closed within 512 blocks and the
-    ///                 node budget: the search looks over the end's space that
+    ///                 context's node limit: the search looks over the end's space that
     ///                 far first. `mnav_pathNone`, with the start alone. Zeroed
     ///                 on any failure but mnav_errorBusy, which leaves it as it
     ///                 was.

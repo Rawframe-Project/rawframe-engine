@@ -73,12 +73,16 @@ static uint32_t BorderSide(int32_t x, int32_t z, int32_t width, int32_t border)
 static void PaintBorder(const mnavCompactField* field, int32_t border, uint32_t* ids)
 {
     int32_t width = field->frame.width;
-    for (int32_t c = 0; c < width * width; ++c)
+    for (int32_t z = 0; z < width; ++z)
     {
-        uint32_t side = BorderSide(c % width, c / width, width, border);
-        for (uint32_t i = field->columns[c]; side != 0 && i < field->columns[c + 1]; ++i)
+        for (int32_t x = 0; x < width; ++x)
         {
-            ids[i] = field->areas[i] != mnav_areaNone ? (MNAV_BORDER_REGION | side) : 0;
+            int32_t c = x + z * width;
+            uint32_t side = BorderSide(x, z, width, border);
+            for (uint32_t i = field->columns[c]; side != 0 && i < field->columns[c + 1]; ++i)
+            {
+                ids[i] = field->areas[i] != mnav_areaNone ? (MNAV_BORDER_REGION | side) : 0;
+            }
         }
     }
 }
@@ -219,24 +223,30 @@ static size_t LinkPairs(const mnavCompactField* field, const uint32_t* ids, Grap
 {
     int32_t width = field->frame.width;
     size_t count = 0;
-    for (int32_t c = 0; c < width * width; ++c)
+    // By row and column rather than by column index, which would take a
+    // division for each link.
+    for (int32_t z = 0; z < width; ++z)
     {
-        for (uint32_t i = field->columns[c]; i < field->columns[c + 1]; ++i)
+        for (int32_t x = 0; x < width; ++x)
         {
-            for (int32_t direction = 0; IsRegion(ids[i]) && direction < 4; ++direction)
+            int32_t c = x + z * width;
+            for (uint32_t i = field->columns[c]; i < field->columns[c + 1]; ++i)
             {
-                if (field->spans[i].links[direction] == MNAV_NO_LINK)
+                for (int32_t direction = 0; IsRegion(ids[i]) && direction < 4; ++direction)
                 {
-                    continue;
-                }
-                uint32_t b = ids[mnavLinkedSpan(field, c % width, c / width, i, direction)];
-                if ((b & MNAV_BORDER_REGION) != 0)
-                {
-                    graph->border[ids[i]] = 1;
-                }
-                else if (b != 0 && b != ids[i])
-                {
-                    Emit(keys, &count, ids[i], b);
+                    if (field->spans[i].links[direction] == MNAV_NO_LINK)
+                    {
+                        continue;
+                    }
+                    uint32_t b = ids[mnavLinkedSpan(field, x, z, i, direction)];
+                    if ((b & MNAV_BORDER_REGION) != 0)
+                    {
+                        graph->border[ids[i]] = 1;
+                    }
+                    else if (b != 0 && b != ids[i])
+                    {
+                        Emit(keys, &count, ids[i], b);
+                    }
                 }
             }
         }

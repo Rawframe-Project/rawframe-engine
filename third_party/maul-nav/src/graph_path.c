@@ -166,7 +166,7 @@ static void Reach(Search* s, int32_t from, const mnavGraphArc* arc)
     int32_t node = q->table[at];
     if (node == MNAV_NO_NODE)
     {
-        if (q->nodeCount == q->limits.nodes)
+        if (q->nodeCount == q->bounds.nodes)
         {
             s->outOfNodes = true;
             return;
@@ -274,7 +274,7 @@ static MNAV_NOINLINE mnavResult FindGraphPathWork(mnavQuery* query, const mnavGr
                 end,
                 mnavCheapest(&query->filter),
                 graph->shortcut,
-                (double)query->limits.pathLength,
+                (double)query->bounds.pathLength,
                 mnavEntersDear(&query->filter),
                 false,
                 false,

@@ -34,6 +34,8 @@ typedef struct Search
     int32_t endBlock[4];
     // The longest way allowed, in voxels.
     double limit;
+    // The most nodes it may make.
+    int32_t nodeLimit;
     // The node being expanded, and the node its children are reached
     // from: its parent, or itself at the start.
     int32_t current;
@@ -188,7 +190,7 @@ static int32_t NodeOf(Search* s, const int32_t block[4])
     {
         return q->table[at];
     }
-    if (q->nodeCount == q->limits.nodes)
+    if (q->nodeCount == s->nodeLimit)
     {
         s->outOfNodes = true;
         return MNAV_NO_NODE;
@@ -505,6 +507,7 @@ static Search Load(mnavQuery* query)
                 .nodes = query->flightNodes,
                 .cursor = mnavMakeFlightCursor(f->volume),
                 .limit = f->limit,
+                .nodeLimit = f->nodeLimit,
                 .current = f->current,
                 .from = f->from,
                 .outOfNodes = f->outOfNodes,
@@ -567,6 +570,7 @@ static MNAV_NOINLINE mnavResult BeginFlightPathWork(mnavQuery* query,
     Search s = {.query = query,
                 .nodes = query->flightNodes,
                 .cursor = mnavMakeFlightCursor(volume),
+                .nodeLimit = query->bounds.nodes,
                 .found = MNAV_NO_NODE,
                 .best = MNAV_NO_NODE};
     double a[3];
@@ -619,10 +623,11 @@ static MNAV_NOINLINE mnavResult BeginFlightPathWork(mnavQuery* query,
         f->ready = mnav_pathNone;
         return mnav_success;
     }
-    s.limit = (double)query->limits.pathLength / frame.voxel;
+    s.limit = (double)query->bounds.pathLength / frame.voxel;
     memcpy(f->end, s.end, sizeof(f->end));
     memcpy(f->endBlock, s.endBlock, sizeof(f->endBlock));
     f->limit = s.limit;
+    f->nodeLimit = s.nodeLimit;
     Begin(&s, &first, a);
     Store(&s);
     return mnav_success;

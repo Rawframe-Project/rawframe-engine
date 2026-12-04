@@ -30,7 +30,9 @@ typedef struct mnavHeightPatch
     int32_t width;
     int32_t depth;
     int32_t capacity;
-    // The flood's queue: a span and its column per entry.
+    // The flood's queue: a span and its column per entry, the column's x
+    // in the low 16 bits and z in the high ones, so that no division
+    // takes them apart.
     uint32_t* queue;
     int32_t queueCapacity;
 } mnavHeightPatch;
