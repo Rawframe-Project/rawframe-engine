@@ -140,7 +140,8 @@ public:
             RAWFRAME_TRY(addPhysicsDoors(doors, dimensions_, &doorContext_));
         }
         // A client bakes no navmesh: its prediction is told there is no way.
-        RAWFRAME_TRY(addNavigationDoors(doors, nullptr));
+        RAWFRAME_TRY(
+            addNavigationDoors(doors, nullptr, game.navigation.has_value() ? &game.navigation->areas : nullptr));
         RAWFRAME_TRY(addGridDoors(doors, nullptr));
         RAWFRAME_TRY(addWaypointDoors(doors, nullptr));
         // Nor does it measure splines: a predicted follower finds none.

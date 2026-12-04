@@ -154,6 +154,8 @@ result::Result<GameDescription> parseGame(std::string_view text) {
     std::size_t actionsLine = 0;
     std::size_t admissionLine = 0;
     std::size_t navigationLine = 0;
+    std::vector<GameArea> areas;
+    std::size_t areaLine = 0;
     std::size_t mixerLine = 0;
     std::size_t firstSoundLine = 0;
     GameAudio audio;
@@ -744,6 +746,23 @@ result::Result<GameDescription> parseGame(std::string_view text) {
             }
             game.navigation = navigation;
             navigationLine = number;
+        } else if (kKeyword == "area") {
+            // area <name> <per meter> [enter <cost>]
+            const auto kMeter = kWords.size() >= 3 ? parseReal(kWords[2], 0.001, 1'000'000) : std::nullopt;
+            const auto kEnter = kWords.size() == 3                           ? std::optional<double>{0.0}
+                                : kWords.size() == 5 && kWords[3] == "enter" ? parseReal(kWords[4], 0, 1'000'000)
+                                                                             : std::nullopt;
+            const bool kNamed = kWords.size() >= 2 && lowerSnake(kWords[1]) &&
+                                !std::ranges::contains(areas, kWords[1], &GameArea::name);
+            if (!kNamed || !kMeter.has_value() || !kEnter.has_value() || areas.size() == kMaximumGameAreas) {
+                return badLine(number,
+                               WorldKestError::BadGameLine,
+                               "an area line is `area <name> <per meter> [enter <cost>]`, a name used once, a cost a "
+                               "meter from a thousandth to a million, an entering cost nought to a million, at most " +
+                                   std::to_string(kMaximumGameAreas) + " of them");
+            }
+            areas.push_back(GameArea{.name = std::string{kWords[1]}, .perMeter = *kMeter, .entering = *kEnter});
+            areaLine = areaLine == 0 ? number : areaLine;
         } else if (kKeyword == "waypoints") {
             if (game.waypoints || kWords.size() != 1) {
                 return badLine(
@@ -937,11 +956,23 @@ result::Result<GameDescription> parseGame(std::string_view text) {
     // And be put on a layer, which an editor groups it by.
     game.components.push_back(GameComponent{
         .id = world::Layer::kComponentTypeId, .name = std::string{world::Layer::kComponentName}, .kestType = "Layer"});
-    // A game that navigates has agents to steer round each other.
+    if (areaLine != 0 && !game.navigation.has_value()) {
+        return badLine(areaLine, WorldKestError::BadGameLine, "an area line needs a navigation line");
+    }
+    if (game.navigation.has_value()) {
+        game.navigation->areas = std::move(areas);
+    }
+    // A game that navigates has agents to steer round each other, and its
+    // static bodies' surfaces where it names kinds of ground.
     if (game.navigation.has_value()) {
         game.components.push_back(GameComponent{.id = NavigationAgent::kComponentTypeId,
                                                 .name = std::string{NavigationAgent::kComponentName},
                                                 .kestType = "Agent"});
+        if (!game.navigation->areas.empty()) {
+            game.components.push_back(GameComponent{.id = NavigationSurface::kComponentTypeId,
+                                                    .name = std::string{NavigationSurface::kComponentName},
+                                                    .kestType = "Surface"});
+        }
     }
     // A game with waypoints places them and the roads between them.
     if (game.waypoints) {
@@ -1133,6 +1164,13 @@ std::string spawnValue(const GameDescription& game, std::string_view component, 
         const auto kMesh = std::ranges::find(game.meshes, value.value, &GameMesh::path);
         if (kMesh != game.meshes.end()) {
             return std::to_string(kMesh->id);
+        }
+    }
+    // A surface's area by its name.
+    if (value.field == "area" && component == NavigationSurface::kComponentName && game.navigation.has_value()) {
+        const auto kArea = std::ranges::find(game.navigation->areas, value.value, &GameArea::name);
+        if (kArea != game.navigation->areas.end()) {
+            return std::to_string(2 + (kArea - game.navigation->areas.begin()));
         }
     }
     // A tilemap by its file, for a tiles body and for a canvas's tiles.

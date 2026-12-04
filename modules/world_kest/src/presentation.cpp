@@ -152,7 +152,8 @@ struct ClientPresentation::State {
             if (game.physics.has_value()) {
                 RAWFRAME_TRY(addPhysicsDoors(doors, game.physics->dimensions, &physicsDoors));
             }
-            RAWFRAME_TRY(addNavigationDoors(doors, nullptr));
+            RAWFRAME_TRY(
+                addNavigationDoors(doors, nullptr, game.navigation.has_value() ? &game.navigation->areas : nullptr));
             RAWFRAME_TRY(addGridDoors(doors, nullptr));
             RAWFRAME_TRY(addWaypointDoors(doors, nullptr));
             RAWFRAME_TRY(addSplineDoors(doors, nullptr));

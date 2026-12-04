@@ -245,6 +245,40 @@ RAWFRAME_TEST(AWaypointGraphOverCapacityIsRefusedAndSaysSo) {
     RAWFRAME_EXPECT(refusals.told == 1 && refusals.error && refusals.roads == 16385);
 }
 
+RAWFRAME_TEST(AWalkerGoesRoundTheMudItsAreaMakesDear) {
+    // mudfield.kest's Ask, as the program lays it out.
+    struct Ask {
+        float remaining = 0;
+        bool found = false;
+        float keptOffRemaining = 0;
+        bool keptOffFound = false;
+        std::uint32_t mud = 0;
+        std::uint32_t unnamed = 0;
+    };
+    play("mudfield.game", 3, [](world::World& world) {
+        const auto kAsk =
+            world.registry().find(schema::ComponentTypeId::fromText("2a9d4c71-5e38-4f0b-b6a2-91c7e3d8f540"));
+        RAWFRAME_EXPECT(kAsk.has_value());
+        if (!kAsk.has_value()) {
+            return;
+        }
+        const std::array<world::ColumnTerm, 1> kTerms = {world::ColumnTerm{*kAsk, world::Access::Read}};
+        auto query = world::ColumnQuery::resolve(kTerms, world.registry());
+        Ask asked;
+        query->forEachChunk(world, [&asked](const world::ColumnChunk& chunk) {
+            if (!chunk.entities.empty()) {
+                std::memcpy(&asked, chunk.columns[0], sizeof asked);
+            }
+        });
+        // The mud is area 2, at ten a meter: straight across would be about
+        // sixteen meters, round by the road is past thirty.
+        RAWFRAME_EXPECT(asked.mud == 2 && asked.unnamed == 0);
+        RAWFRAME_EXPECT(asked.found && asked.remaining > 30);
+        // Kept to plain ground, round by the road too.
+        RAWFRAME_EXPECT(asked.keptOffFound && asked.keptOffRemaining > 30);
+    });
+}
+
 RAWFRAME_TEST(StructuralDoorsTwiceOverAreSkippedAtTheBarrier) {
     play("churn.game", 3, [](world::World& world) {
         // The four marked entities are gone, their second destroy and the
