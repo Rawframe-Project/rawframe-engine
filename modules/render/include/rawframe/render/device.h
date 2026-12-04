@@ -18,6 +18,7 @@
 #include "rawframe/window/handles.h"
 #include "rawframe/window/surfaces.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -157,10 +158,43 @@ struct AdapterDescription {
     /// asked for whenever it does.
     bool astc = false;
     bool etc2 = false;
+    /// Whether it shares textures with a device in another process, the
+    /// two taking turns on each; asked for whenever it does.
+    bool sharedTextures = false;
     /// Whether it writes the GPU's time at a pass's start and end, which a
     /// frame that times its passes reads; asked for whenever it does.
     bool timestamps = false;
 };
+
+/// A texture another process shares, as its maker described it: plain
+/// data, every field hostile to the importer. Its handles are the maker's
+/// own (an NT handle on Windows, a file descriptor on Linux and Android, a
+/// mach send right on macOS), moved into the importing process before it
+/// opens the texture; `adapter` names the adapter it lives on.
+struct SharedTexture {
+    std::uint32_t driver = 0;
+    std::array<std::uint8_t, 32> adapter{};
+    std::uint32_t format = 0;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::uint32_t usage = 0;
+    std::uint64_t bytes = 0;
+    std::uint64_t memory = 0;
+    std::uint64_t timeline = 0;
+    std::uint64_t turn = 0;
+    std::uint64_t id = 0;
+    friend bool operator==(const SharedTexture&, const SharedTexture&) noexcept = default;
+};
+
+/// The bytes `shared` crosses between processes as: `rfshr1`, two bytes of
+/// nought, then every field little-endian in its order.
+[[nodiscard]] std::vector<std::byte> bytesOf(const SharedTexture& shared);
+/// The description those bytes hold; none for bytes that are not one
+/// whole, of the length and mark bytesOf writes.
+[[nodiscard]] std::optional<SharedTexture> sharedOf(std::span<const std::byte> bytes) noexcept;
+/// Closes the handles a description holds in this process: the maker's
+/// once the importer has its own, the importer's once it opened them.
+void closeHandles(const SharedTexture& shared) noexcept;
 
 /// The present policies. Each falls back along its chain to what
 /// the surface offers: adaptive and low-latency vsync to vsync, immediate
@@ -243,6 +277,28 @@ public:
     void abandon(std::uint64_t texture) noexcept;
     /// An adopted texture's size, in pixels; none for a key not adopted.
     [[nodiscard]] std::optional<window::PixelSize> adoptedSize(std::uint64_t texture) const noexcept;
+
+    /// A texture `width` by `height` (RGBA8 sRGB) another process may share,
+    /// made on a ready device with the shared textures feature: the frames
+    /// place their picture into it (`FrameTarget::images`), each in its
+    /// turn, and hand it to the other side. The key names it until
+    /// `abandon`.
+    [[nodiscard]] result::Result<std::uint64_t> share(std::uint32_t width, std::uint32_t height);
+    /// A shared texture described for another process, with new handles
+    /// that the other process opens once and this one closes after
+    /// (`closeHandles`); in its maker's turn only.
+    [[nodiscard]] result::Result<SharedTexture> describe(std::uint64_t texture);
+    /// A texture another process shares opened here, sampled and a copy
+    /// source, its handles still the caller's to close; refused for a
+    /// description another driver or adapter made, or one this device has
+    /// opened already. The key names it until `abandon`.
+    [[nodiscard]] result::Result<std::uint64_t> openShared(const SharedTexture& shared);
+    /// Whether a shared texture is this side's turn, the other side's work
+    /// on it done: a frame uses it only then, so it never waits on the
+    /// other process.
+    [[nodiscard]] bool sharedReady(std::uint64_t texture) const noexcept;
+    /// Whether a key names a shared texture, made here or opened.
+    [[nodiscard]] bool shared(std::uint64_t texture) const noexcept;
 
     /// The samples a pixel the adapter renders `format`, a Maul RHI format,
     /// with, as Maul RHI's mask: the bit worth n set when n samples are;

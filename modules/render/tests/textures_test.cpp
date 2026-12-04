@@ -142,9 +142,10 @@ RAWFRAME_TEST(ATextureInAFormatTheDeviceCannotSampleIsRefusedOnce) {
         ++id;
     }
     RAWFRAME_EXPECT(held.statistics().formatsRefused == refused && held.refused().empty());
-    std::printf("adapter %s: bc %d, astc %d, etc2 %d\n",
+    std::printf("adapter %s: bc %d, astc %d, etc2 %d, shared %d\n",
                 kDevice->adapter()->name.c_str(),
                 static_cast<int>(kDevice->adapter()->blockCompression),
                 static_cast<int>(kDevice->adapter()->astc),
-                static_cast<int>(kDevice->adapter()->etc2));
+                static_cast<int>(kDevice->adapter()->etc2),
+                static_cast<int>(kDevice->adapter()->sharedTextures));
 }

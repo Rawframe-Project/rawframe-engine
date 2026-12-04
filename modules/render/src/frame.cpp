@@ -392,6 +392,12 @@ struct Framer::State {
         for (std::size_t at = 0; at < target.images.size(); ++at) {
             const std::uint64_t kImage = target.images[at];
             const std::optional<window::PixelSize> kSize = device->adoptedSize(kImage);
+            // A shared texture in the other side's turn is left this frame:
+            // the frame never waits on another process.
+            const bool kShared = device->shared(kImage);
+            if (kShared && !device->sharedReady(kImage)) {
+                continue;
+            }
             mrhiResourceId into{};
             if (!kSize.has_value() ||
                 mrhiImportTexture(native,
@@ -416,6 +422,15 @@ struct Framer::State {
             }
             if (placed->has_value()) {
                 placing.push_back(**placed);
+            }
+            // Placed, it goes to the other side as the frame ends; one not
+            // placed (its pipeline being made) stays this side's.
+            if (kShared && placed->has_value() && mrhiResource_HandOver(native, into) != mrhi_success) {
+                return drop(recorders,
+                            refuse(result::ErrorClass::FailedPrecondition,
+                                   RenderError::State,
+                                   "a shared texture could not be handed over")
+                                .error());
             }
         }
         // The timed passes' times resolved into a buffer, then read back.

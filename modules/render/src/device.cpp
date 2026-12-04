@@ -14,6 +14,7 @@
 #include <maul-rhi/resources.h>
 #include <maul-rhi/surface.h>
 #include <maul-rhi/vulkan.h>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -310,6 +311,8 @@ struct Device::State {
     std::unique_ptr<Adopted> adopted;
     /// Images adopted as textures, by key, with their sizes.
     std::map<std::uint64_t, std::pair<mrhiTextureId, window::PixelSize>> images;
+    /// Of them, the shared textures, made here or opened.
+    std::set<std::uint64_t> sharing;
 
     ~State() {
         // Surfaces, then the device, then the instance that made both, then
@@ -462,12 +465,14 @@ struct Device::State {
                                      .blockCompression = features.textureCompressionBc,
                                      .astc = features.textureCompressionAstc,
                                      .etc2 = features.textureCompressionEtc2,
+                                     .sharedTextures = features.sharedTextures,
                                      .timestamps = features.timestampQuery};
         mrhiDeviceDef def = mrhiDefaultDeviceDef();
         def.adapter = chosen;
         def.features.textureCompressionBc = features.textureCompressionBc;
         def.features.textureCompressionAstc = features.textureCompressionAstc;
         def.features.textureCompressionEtc2 = features.textureCompressionEtc2;
+        def.features.sharedTextures = features.sharedTextures;
         def.features.timestampQuery = features.timestampQuery;
         def.budgets.frameUploadBytes =
             std::clamp(settings.frameTransferBytes, kFrameUploadBytes, kMostFrameTransferBytes);
@@ -640,6 +645,92 @@ void Device::abandon(std::uint64_t texture) noexcept {
     }
     static_cast<void>(mrhiDestroyTexture(state_->device, kFound->second.first));
     state_->images.erase(kFound);
+    state_->sharing.erase(texture);
+}
+
+result::Result<std::uint64_t> Device::share(std::uint32_t width, std::uint32_t height) {
+    State& state = *state_;
+    if (state.phase != Phase::Ready || !state.adapter.has_value() || !state.adapter->sharedTextures) {
+        return refuse(result::ErrorClass::FailedPrecondition,
+                      RenderError::State,
+                      "a texture is shared on a ready device with the shared textures feature");
+    }
+    mrhiTextureDef def = mrhiDefaultTextureDef();
+    def.format = mrhi_formatRgba8UnormSrgb;
+    def.width = width;
+    def.height = height;
+    def.usage = mrhi_textureRenderTarget | mrhi_textureSampled | mrhi_textureCopySource | mrhi_textureShared;
+    mrhiTextureId texture{};
+    if (const mrhiResult kMade = mrhiCreateTexture(state.device, &def, &texture); kMade != mrhi_success) {
+        return failed("a shared texture could not be made", kMade);
+    }
+    const std::uint64_t kKey = requestKey(texture.index1, texture.generation);
+    state.images[kKey] = {texture, window::PixelSize{.width = width, .height = height}};
+    state.sharing.insert(kKey);
+    return kKey;
+}
+
+result::Result<SharedTexture> Device::describe(std::uint64_t texture) {
+    State& state = *state_;
+    const auto kFound = state.images.find(texture);
+    if (kFound == state.images.end() || !state.sharing.contains(texture)) {
+        return refuse(result::ErrorClass::NotFound, RenderError::State, "no such shared texture");
+    }
+    mrhiSharedTexture made{};
+    if (const mrhiResult kMade = mrhiTexture_ExportShared(state.device, kFound->second.first, &made);
+        kMade != mrhi_success) {
+        return failed("a shared texture could not be described", kMade);
+    }
+    SharedTexture described{.driver = static_cast<std::uint32_t>(made.driver),
+                            .format = static_cast<std::uint32_t>(made.format),
+                            .width = made.width,
+                            .height = made.height,
+                            .usage = static_cast<std::uint32_t>(made.usage),
+                            .bytes = made.bytes,
+                            .memory = made.memory,
+                            .timeline = made.timeline,
+                            .turn = made.turn,
+                            .id = made.id};
+    std::copy(std::begin(made.adapter), std::end(made.adapter), described.adapter.begin());
+    return described;
+}
+
+result::Result<std::uint64_t> Device::openShared(const SharedTexture& shared) {
+    State& state = *state_;
+    if (state.phase != Phase::Ready) {
+        return refuse(result::ErrorClass::FailedPrecondition, RenderError::State, "a texture opens on a ready device");
+    }
+    mrhiSharedTextureDef def = mrhiDefaultSharedTextureDef();
+    def.shared.driver = static_cast<mrhiDriverKind>(shared.driver);
+    std::copy(shared.adapter.begin(), shared.adapter.end(), std::begin(def.shared.adapter));
+    def.shared.format = static_cast<mrhiFormat>(shared.format);
+    def.shared.width = shared.width;
+    def.shared.height = shared.height;
+    def.shared.usage = static_cast<mrhiTextureUsage>(shared.usage);
+    def.shared.bytes = shared.bytes;
+    def.shared.memory = shared.memory;
+    def.shared.timeline = shared.timeline;
+    def.shared.turn = shared.turn;
+    def.shared.id = shared.id;
+    mrhiTextureId texture{};
+    if (const mrhiResult kOpened = mrhiImportSharedTexture(state.device, &def, &texture); kOpened != mrhi_success) {
+        return failed("a shared texture could not be opened", kOpened);
+    }
+    const std::uint64_t kKey = requestKey(texture.index1, texture.generation);
+    state.images[kKey] = {texture, window::PixelSize{.width = shared.width, .height = shared.height}};
+    state.sharing.insert(kKey);
+    return kKey;
+}
+
+bool Device::sharedReady(std::uint64_t texture) const noexcept {
+    const auto kFound = state_->images.find(texture);
+    bool ready = false;
+    return kFound != state_->images.end() && state_->sharing.contains(texture) &&
+           mrhiTexture_IsSharedReady(state_->device, kFound->second.first, &ready) == mrhi_success && ready;
+}
+
+bool Device::shared(std::uint64_t texture) const noexcept {
+    return state_->sharing.contains(texture);
 }
 
 std::optional<window::PixelSize> Device::adoptedSize(std::uint64_t texture) const noexcept {
