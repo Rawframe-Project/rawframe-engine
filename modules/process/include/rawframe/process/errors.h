@@ -17,6 +17,9 @@ enum class ProcessError : std::uint32_t {
     /// The child could not be told to stop: it has ended, or the system
     /// refused.
     StopFailed = 2,
+    /// A handle the child holds could not be taken: it has ended, holds no
+    /// such handle, or the system gives no way.
+    TakeFailed = 3,
 };
 
 [[nodiscard]] constexpr result::ErrorCode code(ProcessError error) noexcept {
