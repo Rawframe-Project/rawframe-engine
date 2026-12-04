@@ -79,6 +79,15 @@ struct Submitted {
     std::string text;
 };
 
+/// The on-screen keyboard a field asks a phone for, as what it takes says.
+enum class KeyboardKind : std::uint8_t {
+    Text,
+    Number,
+    Email,
+    Password,
+    Url
+};
+
 class UiTyping {
 public:
     /// Submissions held for the input to take at most; past them the
@@ -102,9 +111,11 @@ public:
             caret_.reset();
         }
     }
-    /// A field holds focus with its caret there, or none does.
-    void focus(std::optional<Caret> caret) noexcept {
+    /// A field holds focus with its caret there, asking for `keyboard`, or
+    /// none does.
+    void focus(std::optional<Caret> caret, KeyboardKind keyboard = KeyboardKind::Text) noexcept {
         caret_ = caret;
+        keyboard_ = keyboard;
     }
 
     /// The host's and the input's side: whether a field holds focus, and
@@ -114,6 +125,19 @@ public:
     }
     [[nodiscard]] const std::optional<Caret>& caret() const noexcept {
         return caret_;
+    }
+    /// The keyboard the field holding focus asks for.
+    [[nodiscard]] KeyboardKind keyboard() const noexcept {
+        return keyboard_;
+    }
+    /// The host's side: what of the window the on-screen keyboard covers,
+    /// logical pixels x, y, width, height, or none while none shows. The
+    /// UI keeps the field holding focus clear of it.
+    void cover(std::optional<Caret> covered) noexcept {
+        covered_ = covered;
+    }
+    [[nodiscard]] const std::optional<Caret>& covered() const noexcept {
+        return covered_;
     }
     /// The host's side: `typing` to the field that holds focus; nothing
     /// while none does, but a chord, which the UI takes whether or not a
@@ -145,6 +169,8 @@ private:
     Take take_;
     std::vector<Submitted> submitted_;
     std::optional<Caret> caret_;
+    KeyboardKind keyboard_ = KeyboardKind::Text;
+    std::optional<Caret> covered_;
 };
 
 inline constexpr composition::Capability<UiTyping> kUiTyping{"rawframe.view.ui_typing"};

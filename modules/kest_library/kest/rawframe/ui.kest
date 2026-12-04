@@ -47,9 +47,6 @@ module rawframe.ui
 // draws nothing, though the node still takes its room and its presses.
 // A style class gives it as its `opacity`, one less it, and its
 // transitions move it, so a menu fades in as its class's state changes.
-// `spare` is reserved, not a setting: the engine ignores it, a UI
-// document may not write it, and it reads as nought. It keeps the node's
-// values whole, with no gap, until a field of four bytes takes its place.
 //
 // It may show words: `text` names a label by the identity the game's
 // `label` line gives it, a key of one of its string tables in the player's
@@ -82,8 +79,13 @@ module rawframe.ui
 // field gives its text to the sample function (`input.uiSubmitted()`,
 // `input.uiTyped()`) and lets the keyboard go; in an EDIT_MESSAGE field it
 // gives the text, empties the field, and keeps the keyboard; in EDIT_LINES
-// it types a line break. While a field holds the keyboard, the keys type
-// and reach no action of a context gated by text editing.
+// it types a line break. Its `editInput` says what it takes, which also
+// chooses the on-screen keyboard a phone shows for it: INPUT_TEXT anything;
+// INPUT_DIGITS 0 to 9 alone, INPUT_NUMBER digits with one minus first and
+// one decimal point, each on a number keyboard; INPUT_LETTERS letters and
+// the marks that join them; INPUT_EMAIL, INPUT_PASSWORD and INPUT_URL
+// anything, on the keyboard for each. While a field holds the keyboard,
+// the keys type and reach no action of a context gated by text editing.
 //
 // A node's `style` names a class of the game's styles document (the
 // `styles` line) by its identity, nought for none: the class gives
@@ -183,7 +185,7 @@ struct Node {
     gradientFrom: u32
     gradientTo: u32
     transparency: f32
-    spare: u32
+    editInput: u32
     text: u64
     textValue: i64
     textSecond: i64
@@ -310,6 +312,15 @@ const NO_EDIT: u32 = 0
 const EDIT_LINE: u32 = 1
 const EDIT_MESSAGE: u32 = 2
 const EDIT_LINES: u32 = 3
+
+// What a text field takes, and the keyboard a phone shows for it.
+const INPUT_TEXT: u32 = 0
+const INPUT_DIGITS: u32 = 1
+const INPUT_NUMBER: u32 = 2
+const INPUT_LETTERS: u32 = 3
+const INPUT_EMAIL: u32 = 4
+const INPUT_PASSWORD: u32 = 5
+const INPUT_URL: u32 = 6
 
 // What a player typed into a field: `length` bytes of UTF-8 in `bytes`.
 // As a component on a node's entity that the UI document has the node

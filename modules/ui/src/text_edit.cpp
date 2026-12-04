@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <array>
+#include <maul-unicode/properties.h>
 #include <string>
+#include <utility>
 
 namespace rawframe::ui {
 
@@ -31,6 +33,77 @@ std::string typeable(std::string_view text, bool multiline) {
             continue;
         }
         kept.push_back(kCharacter);
+    }
+    return kept;
+}
+
+/// The code point starting `text` and its length in bytes, or a length of
+/// nought where it is not UTF-8.
+std::pair<std::uint32_t, std::size_t> codePointOf(std::string_view text) noexcept {
+    const auto kLead = static_cast<unsigned char>(text[0]);
+    const std::size_t kLength = kLead < 0x80U            ? 1
+                                : (kLead >> 5U) == 0x6U  ? 2
+                                : (kLead >> 4U) == 0xEU  ? 3
+                                : (kLead >> 3U) == 0x1EU ? 4
+                                                         : 0;
+    if (kLength == 0 || kLength > text.size()) {
+        return {0, 0};
+    }
+    std::uint32_t point = kLength == 1 ? kLead : kLead & (0x7FU >> kLength);
+    for (std::size_t at = 1; at < kLength; ++at) {
+        const auto kNext = static_cast<unsigned char>(text[at]);
+        if ((kNext & 0xC0U) != 0x80U) {
+            return {0, 0};
+        }
+        point = (point << 6U) | (kNext & 0x3FU);
+    }
+    return {point, kLength};
+}
+
+/// What of `typed` a field taking `filter` keeps, typed at `at` into
+/// `held`, the text with the selection already gone.
+std::string filtered(std::string_view typed, CharacterFilter filter, std::string_view held, std::size_t at) {
+    if (filter == CharacterFilter::Any) {
+        return std::string{typed};
+    }
+    std::string kept;
+    bool point = held.find('.') != std::string_view::npos;
+    const bool kSigned = held.starts_with('-');
+    while (!typed.empty()) {
+        const auto [kPoint, kLength] = codePointOf(typed);
+        if (kLength == 0) {
+            break;
+        }
+        const bool kDigit = kPoint >= '0' && kPoint <= '9';
+        bool take = false;
+        switch (filter) {
+        case CharacterFilter::Digits:
+            take = kDigit;
+            break;
+        case CharacterFilter::Letters: {
+            const muniGeneralCategory kCategory = muniGetGeneralCategory(kPoint);
+            take = kCategory >= muni_gcLu && kCategory <= muni_gcMe;
+            break;
+        }
+        case CharacterFilter::Number:
+            // A minus first and alone, and one decimal point.
+            if (kDigit) {
+                take = true;
+            } else if (kPoint == '-') {
+                take = at == 0 && kept.empty() && !kSigned;
+            } else if (kPoint == '.') {
+                take = !point;
+                point = true;
+            }
+            break;
+        case CharacterFilter::Any:
+            take = true;
+            break;
+        }
+        if (take) {
+            kept.append(typed.substr(0, kLength));
+        }
+        typed.remove_prefix(kLength);
     }
     return kept;
 }
@@ -74,7 +147,9 @@ result::Status TextEdit::replaceSelection(std::string_view text) {
         RAWFRAME_TRY(tree_->setComposition(node_, 0, {}, {}));
     }
     const TextRange kSelected = selection();
-    const std::string kTyped = typeable(text, settings_.multiline);
+    std::string held{tree_->textOf(node_)};
+    held.erase(kSelected.start, kSelected.end - kSelected.start);
+    const std::string kTyped = filtered(typeable(text, settings_.multiline), settings_.filter, held, kSelected.start);
     const std::size_t kHeld = tree_->textOf(node_).size() - (kSelected.end - kSelected.start);
     const std::string_view kFits =
         fitted(kTyped, settings_.maximumBytes > kHeld ? settings_.maximumBytes - kHeld : std::size_t{0});

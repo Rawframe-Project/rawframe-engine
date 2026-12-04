@@ -239,6 +239,12 @@ public:
     /// Where the caret of the field holding the keyboard was last drawn,
     /// logical pixels of the window; none while none does.
     [[nodiscard]] std::optional<view::UiTyping::Caret> caret() const noexcept;
+    /// The keyboard the field holding it asks for, as its `editInput` says.
+    [[nodiscard]] view::KeyboardKind keyboard() const noexcept;
+    /// What of the window the on-screen keyboard covers, none while none
+    /// shows: the field holding the keyboard is scrolled clear of it by the
+    /// nearest node around it that scrolls vertically.
+    void keepClearOf(std::optional<view::UiTyping::Caret> covered) noexcept;
     /// The fields' texts given by Enter since last asked, oldest first.
     [[nodiscard]] std::vector<view::Submitted> takeSubmitted();
 

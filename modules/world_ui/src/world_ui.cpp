@@ -26,8 +26,8 @@ std::unexpected<result::Error> refuse(std::string_view why) {
 /// `node`'s part in what presses hit; none for a number past its
 /// constants. Nought passes presses through to its children and past them.
 std::optional<ui::Interaction> interactionOf(const ui::NodeFields& node) noexcept {
-    if (node.hit > 2 || node.layer > 3 || node.edit > 3 || node.range > 2 || node.thumb > 1 || node.check > 3 ||
-        node.checked > 1 || node.popup > 5 || node.disabled > 1 || node.kept > 1) {
+    if (node.hit > 2 || node.layer > 3 || node.edit > 3 || node.editInput > 6 || node.range > 2 || node.thumb > 1 ||
+        node.check > 3 || node.checked > 1 || node.popup > 5 || node.disabled > 1 || node.kept > 1) {
         return std::nullopt;
     }
     constexpr std::array<ui::Interaction::Hits, 3> kHits = {
@@ -54,6 +54,9 @@ std::optional<ui::Interaction> interactionOf(const ui::NodeFields& node) noexcep
 /// its words; one with neither only lays out others.
 ui::Role roleOf(const ui::NodeFields& node) noexcept {
     if (node.edit != 0) {
+        if (node.editInput == 5) {
+            return ui::Role::PasswordInput;
+        }
         return node.edit == 3 ? ui::Role::MultilineTextInput : ui::Role::TextInput;
     }
     if (node.range != 0) {
@@ -119,6 +122,10 @@ ui::EditSettings editSettingsOf(const ui::NodeFields& node) noexcept {
     return ui::EditSettings{.multiline = node.edit == 3,
                             .maximumBytes =
                                 node.editLimit == 0 ? kMostTypedBytes : std::min(node.editLimit, kMostTypedBytes),
+                            .filter = node.editInput == 1   ? ui::CharacterFilter::Digits
+                                      : node.editInput == 2 ? ui::CharacterFilter::Number
+                                      : node.editInput == 3 ? ui::CharacterFilter::Letters
+                                                            : ui::CharacterFilter::Any,
                             .caretColor = kColor,
                             .selectionColor = (kColor & 0xFFFFFF00U) | 0x55U};
 }
@@ -359,8 +366,11 @@ bool WorldUi::State::giveFieldLook(Entry& entry) {
     }
     // A screen reader reads the placeholder as no text and the label's
     // words as the field's name, saying what it is for.
+    // A password's text is masked; its placeholder, the label's words, is
+    // not.
     return tree->setText(*entry.node, text, look).has_value() &&
            tree->setPlaceholder(*entry.node, entry.placeholder).has_value() &&
+           tree->setMasked(*entry.node, kValue.editInput == 5 && !entry.placeholder).has_value() &&
            tree->setName(*entry.node, words.value_or(std::string{})).has_value();
 }
 

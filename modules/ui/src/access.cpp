@@ -49,6 +49,8 @@ muiRole roleOf(Role role) noexcept {
         return mui_roleTextInput;
     case Role::MultilineTextInput:
         return mui_roleMultilineTextInput;
+    case Role::PasswordInput:
+        return mui_rolePasswordInput;
     case Role::ScrollView:
         return mui_roleScrollView;
     case Role::Dialog:

@@ -517,7 +517,8 @@ public:
         // Where the field holding the keyboard has its caret, for the
         // platform's input method, and what fields gave, for the sample.
         if (typing_ != nullptr) {
-            typing_->focus(ui_->caret());
+            ui_->keepClearOf(typing_->covered());
+            typing_->focus(ui_->caret(), ui_->keyboard());
             for (view::Submitted& given : ui_->takeSubmitted()) {
                 typing_->submit(std::move(given));
                 // Told each time, as a player submits rarely, so what waits
@@ -634,7 +635,8 @@ public:
     /// now, none while none holds it.
     void followCaret() {
         if (typing_ != nullptr) {
-            typing_->focus(ui_->caret());
+            ui_->keepClearOf(typing_->covered());
+            typing_->focus(ui_->caret(), ui_->keyboard());
         }
     }
 

@@ -11,6 +11,7 @@
 #include "rawframe/ui/tree.h"
 
 #include <array>
+#include <cstdio>
 #include <memory>
 #include <span>
 #include <string>
@@ -116,6 +117,32 @@ RAWFRAME_TEST(WhatIsTypedIsKeptToTheFieldAndItsRoom) {
     RAWFRAME_EXPECT(multiline.type("a\nb\tc\x7F").has_value() && lines.text() == "a\nb\tc");
 }
 
+RAWFRAME_TEST(WhatIsTypedIsKeptToWhatTheFieldTakes) {
+    // Digits alone, whatever else is typed among them.
+    Field digits{""};
+    TextEdit pin{*digits.tree, digits.node, {.filter = CharacterFilter::Digits}};
+    RAWFRAME_EXPECT(pin.type("1a2-3.4 \xD9\xA5").has_value() && digits.text() == "1234");
+    // Letters, in any script, and the marks that join them, but no digits,
+    // punctuation or spaces: e-acute, Greek alpha, a combining acute.
+    Field letters{""};
+    TextEdit name{*letters.tree, letters.node, {.filter = CharacterFilter::Letters}};
+    RAWFRAME_EXPECT(name.type("A\xC3\xA9 b1-\xCE\xB1"
+                              "e\xCC\x81!")
+                        .has_value() &&
+                    letters.text() == "A\xC3\xA9"
+                                      "b\xCE\xB1"
+                                      "e\xCC\x81");
+    // A number: a minus first and alone, one decimal point.
+    Field number{""};
+    TextEdit amount{*number.tree, number.node, {.filter = CharacterFilter::Number}};
+    RAWFRAME_EXPECT(amount.type("--1.5.2-").has_value() && number.text() == "-1.52");
+    // A minus typed later, not first, and a second point, are left out.
+    RAWFRAME_EXPECT(amount.type("-.3").has_value() && number.text() == "-1.523");
+    // With the text selected whole, a minus first is taken again.
+    RAWFRAME_EXPECT(amount.press(EditKey::SelectAll, {}).has_value() && amount.type("-7.5").has_value() &&
+                    number.text() == "-7.5");
+}
+
 RAWFRAME_TEST(APointFindsAPlaceInTheContentBox) {
     Field field{"ABCDE", 200, 5};
     TextEdit edit{*field.tree, field.node, {}};
@@ -174,6 +201,35 @@ RAWFRAME_TEST(TheCaretAndTheSelectionAreDrawnWhereTheyAre) {
     const Box& kSelection = list.boxes[list.boxes.size() - 2];
     RAWFRAME_EXPECT(kSelection.rect.x == 27 && kSelection.rect.width == 20 && kSelection.fill[2] == 1);
     RAWFRAME_EXPECT(list.boxes.back().rect.x == 27);
+}
+
+// A password's field holds and gives what is typed, but draws a bullet
+// for each character: the same glyph however its letters differ.
+RAWFRAME_TEST(AMaskedFieldDrawsBulletsAndKeepsItsText) {
+    Field field{""};
+    TextEdit secret{*field.tree, field.node, {}};
+    RAWFRAME_EXPECT(secret.type("ab").has_value());
+    const auto kGlyphs = [&field] {
+        field.layOut();
+        DrawList list;
+        RAWFRAME_EXPECT(field.tree->draw(field.root, 1, list).has_value());
+        std::vector<std::uint32_t> ids;
+        for (const Glyph& kGlyph : list.glyphs) {
+            ids.push_back(kGlyph.id);
+        }
+        return ids;
+    };
+    const std::vector<std::uint32_t> kPlain = kGlyphs();
+    RAWFRAME_EXPECT(kPlain.size() == 2 && kPlain[0] != kPlain[1]);
+    RAWFRAME_EXPECT(field.tree->setMasked(field.node, true).has_value());
+    const std::vector<std::uint32_t> kMasked = kGlyphs();
+    RAWFRAME_EXPECT(kMasked.size() == 2 && kMasked[0] == kMasked[1] && kMasked[0] != kPlain[0]);
+    RAWFRAME_EXPECT(field.text() == "ab");
+    // Still edited as typed, and shown plain again once unmasked.
+    RAWFRAME_EXPECT(secret.type("c").has_value() && field.text() == "abc" && kGlyphs().size() == 3);
+    RAWFRAME_EXPECT(field.tree->setMasked(field.node, false).has_value());
+    const std::vector<std::uint32_t> kAgain = kGlyphs();
+    RAWFRAME_EXPECT(kAgain.size() == 3 && kAgain[0] == kPlain[0] && kAgain[1] == kPlain[1]);
 }
 
 RAWFRAME_TEST(OnlyANodeAddedEditableIsEditedAndItKeepsItsKey) {

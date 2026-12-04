@@ -44,6 +44,7 @@ constexpr std::string_view kDocument = R"({
             "top",
             "left"
           ],
+          "editInput": "digits",
           "press": 7,
           "hit": "self",
           "edit": "line",
@@ -117,7 +118,7 @@ RAWFRAME_TEST(AUiDocumentIsReadAsATreeOfComponents) {
                     kPoints.textSize == 14 && kPoints.textWrap == 1);
     const NodeFields& kSign = kNodes[2].fields;
     RAWFRAME_EXPECT(kSign.press == 7 && kSign.hit == 1 && kSign.edit == 1 && kSign.editLimit == 32 &&
-                    kSign.style == 0x139F1A51051D860E);
+                    kSign.editInput == 1 && kSign.style == 0x139F1A51051D860E);
     const NodeFields& kBanner = kNodes[3].fields;
     RAWFRAME_EXPECT(kBanner.layer == 3 && kBanner.range == 2 && kBanner.rangeMinimum == -5 &&
                     kBanner.rangeMaximum == 500000 && kBanner.rangeStep == 0 && kBanner.rangeValue == 2.5F &&
@@ -160,8 +161,8 @@ RAWFRAME_TEST(AUiDocumentIsRefusedWhereItIsWrong) {
     RAWFRAME_EXPECT(refused(with("\"absolute\": true", "\"absolute\": false"), "absolute"));
     RAWFRAME_EXPECT(refused(with("\"rangeMaximum\": 500000", "\"rangeMaximum\": 5000000"), "rangeMaximum"));
     RAWFRAME_EXPECT(refused(with("\"vertical\"", "\"both\""), "range"));
-    // `spare`, which a document never writes.
-    RAWFRAME_EXPECT(refused(with("\"padding\": 6", "\"spare\": 1"), "nodes[0]"));
+    // What a field takes, by its name; another name is refused.
+    RAWFRAME_EXPECT(refused(with("\"editInput\": \"digits\"", "\"editInput\": \"phone\""), "editInput"));
     // Safe-area edges: out of order, twice, unknown, or none.
     RAWFRAME_EXPECT(refused(with("\"top\",\n            \"left\"", "\"left\",\n            \"top\""), "safeArea[1]"));
     RAWFRAME_EXPECT(refused(with("\"top\",\n            \"left\"", "\"top\",\n            \"top\""), "safeArea[1]"));

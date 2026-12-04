@@ -315,3 +315,55 @@ RAWFRAME_TEST(TabMovesTheKeyboardBetweenAViewsFields) {
     kTab(false);
     RAWFRAME_EXPECT(rig.ui->statistics().focused == kFocused && rig.ui->caret().has_value());
 }
+
+// What a field takes: one of digits keeps the digits typed and asks for a
+// number keyboard; and with the on-screen keyboard over it, the field
+// holding the keyboard is scrolled clear of it by the panel around it.
+RAWFRAME_TEST(AFieldTakesWhatItsInputSaysAndKeepsClearOfTheKeyboard) {
+    Rig rig;
+    rig.ui = *WorldUi::create({.nodes = {kHudId, kMeterId, kRowId}, .parents = {std::nullopt, 0, 0}, .fonts = {0xF1}});
+    const std::string kAhem = test::readFile(RAWFRAME_UI_FONTS "Ahem.ttf");
+    RAWFRAME_EXPECT(rig.ui->addFont(0xF1, std::as_bytes(std::span{kAhem.data(), kAhem.size()})).has_value());
+    // A column that scrolls, 30 pixels inside its padding: the field first,
+    // at (105, 55), then three rows of 20, 10 apart, reaching 120.
+    ui::NodeFields scrolling = panel();
+    scrolling.direction = 2;
+    scrolling.scroll = 2;
+    rig.put(rig.player, kHudId, scrolling);
+    rig.put(*rig.world.create(),
+            kMeterId,
+            ui::NodeFields{.widthOffset = 200,
+                           .heightOffset = 20,
+                           .shrink = 0,
+                           .editInput = 1,
+                           .font = 0xF1,
+                           .textSize = 10,
+                           .textColor = 0xFFFFFFFF,
+                           .press = 7,
+                           .edit = 1});
+    for (int each = 0; each < 3; ++each) {
+        rig.put(*rig.world.create(),
+                kRowId,
+                ui::NodeFields{.heightOffset = 20, .shrink = 0, .fill = 0xC04040FF, .order = each + 1});
+    }
+    RAWFRAME_EXPECT(rig.frame());
+    RAWFRAME_EXPECT(rig.ui->keyboard() == view::KeyboardKind::Text);
+    rig.ui->pressAt(110, 60);
+    RAWFRAME_EXPECT(rig.ui->press(110, 60) == std::optional<std::int64_t>{7});
+    RAWFRAME_EXPECT(rig.frame() && rig.ui->keyboard() == view::KeyboardKind::Number);
+    RAWFRAME_EXPECT(rig.ui->caret().has_value() && (*rig.ui->caret())[1] == 55);
+    // Only the digits of what is typed.
+    rig.ui->type(view::Typing{.kind = view::Typing::Kind::Text, .text = "a1b-2"});
+    // The keyboard covering from 60 down: the field's bottom, 75, and a
+    // margin of 8 below it come clear by scrolling the column up 23.
+    rig.ui->keepClearOf(view::UiTyping::Caret{0, 60, 800, 600});
+    RAWFRAME_EXPECT(rig.frame() && rig.ui->caret().has_value() && (*rig.ui->caret())[1] == 32);
+    // Clear now, it stays where it is.
+    RAWFRAME_EXPECT(rig.frame() && rig.ui->caret().has_value() && (*rig.ui->caret())[1] == 32);
+    rig.ui->type(view::Typing{.kind = view::Typing::Kind::Key, .key = view::TypingKey::Submit});
+    const auto kGiven = rig.ui->takeSubmitted();
+    RAWFRAME_EXPECT(kGiven.size() == 1 && kGiven[0].text == "12");
+    // With the keyboard gone, nothing more scrolls.
+    rig.ui->keepClearOf(std::nullopt);
+    RAWFRAME_EXPECT(rig.frame() && rig.ui->keyboard() == view::KeyboardKind::Text);
+}
