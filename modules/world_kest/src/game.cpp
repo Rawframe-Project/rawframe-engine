@@ -962,12 +962,16 @@ result::Result<GameDescription> parseGame(std::string_view text) {
     if (game.navigation.has_value()) {
         game.navigation->areas = std::move(areas);
     }
-    // A game that navigates has agents to steer round each other, and its
-    // static bodies' surfaces where it names kinds of ground.
+    // A game that navigates has agents to steer round each other, volumes
+    // that mark or close ground, and its static bodies' surfaces where it
+    // names kinds of ground.
     if (game.navigation.has_value()) {
         game.components.push_back(GameComponent{.id = NavigationAgent::kComponentTypeId,
                                                 .name = std::string{NavigationAgent::kComponentName},
                                                 .kestType = "Agent"});
+        game.components.push_back(GameComponent{.id = NavigationVolume::kComponentTypeId,
+                                                .name = std::string{NavigationVolume::kComponentName},
+                                                .kestType = "Volume"});
         if (!game.navigation->areas.empty()) {
             game.components.push_back(GameComponent{.id = NavigationSurface::kComponentTypeId,
                                                     .name = std::string{NavigationSurface::kComponentName},
@@ -1166,8 +1170,10 @@ std::string spawnValue(const GameDescription& game, std::string_view component, 
             return std::to_string(kMesh->id);
         }
     }
-    // A surface's area by its name.
-    if (value.field == "area" && component == NavigationSurface::kComponentName && game.navigation.has_value()) {
+    // A surface's or a volume's area by its name.
+    if (value.field == "area" &&
+        (component == NavigationSurface::kComponentName || component == NavigationVolume::kComponentName) &&
+        game.navigation.has_value()) {
         const auto kArea = std::ranges::find(game.navigation->areas, value.value, &GameArea::name);
         if (kArea != game.navigation->areas.end()) {
             return std::to_string(2 + (kArea - game.navigation->areas.begin()));

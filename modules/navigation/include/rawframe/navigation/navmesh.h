@@ -62,6 +62,27 @@ struct Mesh {
     std::vector<std::uint8_t> areas;
 };
 
+/// What a volume does to the walkable ground inside it: gives it the
+/// volume's area, or closes it, so that an agent keeps its radius from it
+/// as from a wall.
+enum class VolumeKind : std::uint8_t {
+    Area,
+    Closed
+};
+
+/// A prism standing on a ring of ground points, each (x, z) in the World,
+/// the last joined back to the first, from minY to maxY: the ground whose
+/// cells' centers the ring holds, by the even-odd rule. An area volume's
+/// area is 1 to kAreaTypes - 1; of the area volumes holding a cell, the
+/// last wins.
+struct Volume {
+    std::vector<std::array<double, 2>> ring;
+    double minY = 0;
+    double maxY = 0;
+    VolumeKind kind = VolumeKind::Area;
+    std::uint8_t area = 1;
+};
+
 /// What a path may cross and what that costs, by area: a meter of it, from
 /// a thousandth to a million; stepping into it from another, nought to a
 /// million; and the areas it may use, bit n for area n. By default every
@@ -121,11 +142,14 @@ public:
     Navmesh& operator=(const Navmesh&) = delete;
     ~Navmesh();
 
-    /// Bakes every tile `area` touches from `meshes` and commits them in
-    /// place of what those tiles held: a tile with no walkable ground left
-    /// is removed. Either every tile is replaced or, refused (a mesh's
-    /// areas not one a triangle, or out of 1 to kAreaTypes - 1), none is.
-    [[nodiscard]] result::Status bake(std::span<const Mesh> meshes, const Area& area);
+    /// Bakes every tile `area` touches from `meshes`, with `volumes` marking
+    /// or closing ground, and commits them in place of what those tiles
+    /// held: a tile with no walkable ground left is removed. Either every
+    /// tile is replaced or, refused (a mesh's areas not one a triangle, or
+    /// out of 1 to kAreaTypes - 1; a volume's ring under three points or
+    /// not finite, its heights backward, or its area out of range), none is.
+    [[nodiscard]] result::Status
+    bake(std::span<const Mesh> meshes, const Area& area, std::span<const Volume> volumes = {});
 
     /// The cheapest path from `from` to `to` under `costs` (every area
     /// costing one a meter without), each end first moved to the navmesh's

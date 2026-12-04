@@ -175,7 +175,25 @@ constexpr schema::ComponentLayout kSurfaceLayout{.id = NavigationSurface::kCompo
                                                  .alignment = alignof(NavigationSurface),
                                                  .fields = kSurfaceFields};
 
+constexpr std::array<schema::ComponentField, 4> kVolumeFields = {{
+    {"area", offsetof(NavigationVolume, area), schema::FieldType::U8},
+    {"halfX", offsetof(NavigationVolume, halfX), schema::FieldType::F32},
+    {"halfY", offsetof(NavigationVolume, halfY), schema::FieldType::F32},
+    {"halfZ", offsetof(NavigationVolume, halfZ), schema::FieldType::F32},
+}};
+
+constexpr schema::ComponentLayout kVolumeLayout{.id = NavigationVolume::kComponentTypeId,
+                                                .name = NavigationVolume::kComponentName,
+                                                .scriptType = "Volume",
+                                                .size = sizeof(NavigationVolume),
+                                                .alignment = alignof(NavigationVolume),
+                                                .fields = kVolumeFields};
+
 } // namespace
+
+const schema::ComponentLayout& navigationVolumeLayout() noexcept {
+    return kVolumeLayout;
+}
 
 const schema::ComponentLayout& navigationSurfaceLayout() noexcept {
     return kSurfaceLayout;
@@ -233,6 +251,18 @@ result::Status GameNavmesh::declareSystems(const schema::SchemaRegistry& registr
     if (registry.find(NavigationSurface::kComponentTypeId).has_value()) {
         RAWFRAME_TRY_ASSIGN(surfaceQuery_, world::Query<world::Read<NavigationSurface>>::resolve(registry));
         bakeReads_ = surfaceQuery_->reads();
+    }
+    // The volumes, where the World has poses.
+    if (registry.find(NavigationVolume::kComponentTypeId).has_value() &&
+        registry.find(physics3d::Pose3D::kComponentTypeId).has_value()) {
+        RAWFRAME_TRY_ASSIGN(
+            volumeQuery_,
+            (world::Query<world::Read<NavigationVolume>, world::Read<physics3d::Pose3D>>::resolve(registry)));
+        for (const schema::ComponentRuntimeId kRead : volumeQuery_->reads()) {
+            if (std::ranges::find(bakeReads_, kRead) == bakeReads_.end()) {
+                bakeReads_.push_back(kRead);
+            }
+        }
     }
     systems.push_back(world::SystemDeclaration{.identity = kNavigationBakeSystem,
                                                .phase = world::Phase::Simulation,
@@ -294,6 +324,55 @@ result::Status GameNavmesh::avoid(world::World& world, double seconds) {
     return {};
 }
 
+std::optional<GameNavmesh::PlacedVolume> GameNavmesh::place(const NavigationVolume& volume,
+                                                            const physics3d::Pose3D& pose) const {
+    const double kHalfX = volume.halfX;
+    const double kHalfY = volume.halfY;
+    const double kHalfZ = volume.halfZ;
+    if (!(kHalfX > 0) || !(kHalfY > 0) || !(kHalfZ > 0) || !std::isfinite(kHalfX) || !std::isfinite(kHalfY) ||
+        !std::isfinite(kHalfZ) || !std::isfinite(pose.x) || !std::isfinite(pose.y) || !std::isfinite(pose.z) ||
+        !std::isfinite(pose.qx) || !std::isfinite(pose.qy) || !std::isfinite(pose.qz) || !std::isfinite(pose.qw)) {
+        return std::nullopt;
+    }
+    // The box's X axis turned by the pose, on the ground: its turn about +Y
+    // alone. Straight up or a pose with no turn leaves it unturned.
+    const double kQx = pose.qx;
+    const double kQy = pose.qy;
+    const double kQz = pose.qz;
+    const double kQw = pose.qw;
+    double alongX = 1 - (2 * ((kQy * kQy) + (kQz * kQz)));
+    double alongZ = 2 * ((kQx * kQz) - (kQw * kQy));
+    const double kLength = std::sqrt((alongX * alongX) + (alongZ * alongZ));
+    if (!(kLength > 1e-6)) {
+        alongX = 1;
+        alongZ = 0;
+    } else {
+        alongX /= kLength;
+        alongZ /= kLength;
+    }
+    PlacedVolume placed;
+    placed.volume.minY = pose.y - kHalfY;
+    placed.volume.maxY = pose.y + kHalfY;
+    if (volume.area == 0) {
+        placed.volume.kind = navigation::VolumeKind::Closed;
+    } else if (volume.area >= 2 && volume.area < 2 + navigation_.areas.size()) {
+        placed.volume.area = volume.area;
+    }
+    placed.box = {{{pose.x, placed.volume.minY, pose.z}, {pose.x, placed.volume.maxY, pose.z}}};
+    constexpr std::array<std::pair<double, double>, 4> kCorners = {{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}};
+    for (const auto& [kSideX, kSideZ] : kCorners) {
+        // The box's Z axis on the ground is its X axis a quarter turn on.
+        const double kX = pose.x + (kSideX * kHalfX * alongX) - (kSideZ * kHalfZ * alongZ);
+        const double kZ = pose.z + (kSideX * kHalfX * alongZ) + (kSideZ * kHalfZ * alongX);
+        placed.volume.ring.push_back({kX, kZ});
+        placed.box[0][0] = std::min(placed.box[0][0], kX);
+        placed.box[0][2] = std::min(placed.box[0][2], kZ);
+        placed.box[1][0] = std::max(placed.box[1][0], kX);
+        placed.box[1][2] = std::max(placed.box[1][2], kZ);
+    }
+    return placed;
+}
+
 void GameNavmesh::bake(world::World& world) {
     if (queries_ == nullptr) {
         return;
@@ -305,7 +384,18 @@ void GameNavmesh::bake(world::World& world) {
             surfaces.emplace(entity, surface.area);
         });
     }
-    if (baked_ && kRevision == revision_ && surfaces == surfaces_) {
+    std::map<world::EntityHandle, PlacedVolume> volumes;
+    if (volumeQuery_.has_value()) {
+        volumeQuery_->forEach(world,
+                              [this, &volumes](world::EntityHandle entity,
+                                               const NavigationVolume& volume,
+                                               const physics3d::Pose3D& pose) {
+                                  if (std::optional<PlacedVolume> placed = place(volume, pose); placed.has_value()) {
+                                      volumes.emplace(entity, std::move(*placed));
+                                  }
+                              });
+    }
+    if (baked_ && kRevision == revision_ && surfaces == surfaces_ && volumes == volumes_) {
         return;
     }
     revision_ = kRevision;
@@ -346,8 +436,23 @@ void GameNavmesh::bake(world::World& world) {
             kGrow(kBox);
         }
     }
+    for (const auto& [kEntity, kVolume] : volumes) {
+        const auto kBefore = volumes_.find(kEntity);
+        if (kBefore == volumes_.end() || !(kBefore->second == kVolume)) {
+            kGrow(kVolume.box);
+            if (kBefore != volumes_.end()) {
+                kGrow(kBefore->second.box);
+            }
+        }
+    }
+    for (const auto& [kEntity, kVolume] : volumes_) {
+        if (!volumes.contains(kEntity)) {
+            kGrow(kVolume.box);
+        }
+    }
     boxes_ = std::move(boxes);
     surfaces_ = std::move(surfaces);
+    volumes_ = std::move(volumes);
     if (!changed.has_value()) {
         return;
     }
@@ -386,12 +491,19 @@ void GameNavmesh::bake(world::World& world) {
     }
     const std::array<navigation::Mesh, 1> kInput = {
         navigation::Mesh{.vertices = geometry_.vertices, .indices = geometry_.indices, .areas = std::move(areas)}};
+    // Every volume, in entity order, the last holding a cell winning.
+    std::vector<navigation::Volume> volumeInput;
+    volumeInput.reserve(volumes_.size());
+    for (const auto& [kEntity, kVolume] : volumes_) {
+        volumeInput.push_back(kVolume.volume);
+    }
     if (!navmesh_
              ->bake(kInput,
                     navigation::Area{.minX = (*changed)[0][0],
                                      .minZ = (*changed)[0][2],
                                      .maxX = (*changed)[1][0],
-                                     .maxZ = (*changed)[1][2]})
+                                     .maxZ = (*changed)[1][2]},
+                    volumeInput)
              .has_value()) {
         ++refused_;
     }

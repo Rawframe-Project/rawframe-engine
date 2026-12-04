@@ -1,8 +1,8 @@
 // Navmeshes: a floor with a wall baked for an agent, a path around
 // the wall's end, the same bytes from the same geometry, the wall removed
 // by baking its tiles again and the path then straight, an island the
-// path cannot reach, a point off the navmesh, and settings Maul Nav
-// refuses.
+// path cannot reach, a point off the navmesh, settings Maul Nav refuses,
+// and volumes marking ground as an area or closing it.
 
 #include "rawframe/navigation/errors.h"
 #include "rawframe/navigation/navmesh.h"
@@ -203,4 +203,53 @@ RAWFRAME_TEST(APathWeighsItsAreasCostsAndKeepsToTheUsableOnes) {
     torn.areas = {2, 64};
     const std::vector<Mesh> kOutOfRange = {torn};
     RAWFRAME_EXPECT(!navmesh.bake(kOutOfRange, {.minX = 0, .minZ = 0, .maxX = 4, .maxZ = 4}).has_value());
+}
+
+RAWFRAME_TEST(AVolumeMarksTheGroundItHoldsOrClosesIt) {
+    // One plain floor twenty meters square; a volume across its middle but
+    // for its east end makes that strip mud (area 2).
+    const std::vector<Mesh> kGround = {floor(0, 0, 20, 20)};
+    const std::vector<Volume> kMud = {
+        Volume{.ring = {{0, 8}, {16, 8}, {16, 12}, {0, 12}}, .minY = -1, .maxY = 1, .area = 2}};
+    auto made = Navmesh::create({});
+    RAWFRAME_EXPECT(made.has_value() &&
+                    (*made)->bake(kGround, {.minX = 0, .minZ = 0, .maxX = 20, .maxZ = 20}, kMud).has_value());
+    if (!made.has_value()) {
+        return;
+    }
+    Navmesh& navmesh = **made;
+    // Straight across while mud costs one, round by the east end at ten.
+    const auto kStraight = navmesh.path({2, 0, 2}, {2, 0, 18});
+    RAWFRAME_EXPECT(kStraight.has_value() && kStraight->end == PathEnd::Reached && kStraight->length < 16.5);
+    PathCosts dear;
+    dear.perMeter[2] = 10;
+    const auto kRound = navmesh.path({2, 0, 2}, {2, 0, 18}, 2, &dear);
+    RAWFRAME_EXPECT(kRound.has_value() && kRound->end == PathEnd::Reached && kRound->length > 30);
+    // A volume above the ground holds none of it: straight across at ten.
+    const std::vector<Volume> kHigh = {
+        Volume{.ring = {{0, 8}, {16, 8}, {16, 12}, {0, 12}}, .minY = 3, .maxY = 4, .area = 2}};
+    RAWFRAME_EXPECT(navmesh.bake(kGround, {.minX = 0, .minZ = 0, .maxX = 20, .maxZ = 20}, kHigh).has_value());
+    const auto kUnder = navmesh.path({2, 0, 2}, {2, 0, 18}, 2, &dear);
+    RAWFRAME_EXPECT(kUnder.has_value() && kUnder->end == PathEnd::Reached && kUnder->length < 16.5);
+    // Closed the whole way across: the far side is out of reach.
+    const std::vector<Volume> kRiver = {
+        Volume{.ring = {{-1, 8}, {21, 8}, {21, 12}, {-1, 12}}, .minY = -1, .maxY = 1, .kind = VolumeKind::Closed}};
+    RAWFRAME_EXPECT(navmesh.bake(kGround, {.minX = 0, .minZ = 0, .maxX = 20, .maxZ = 20}, kRiver).has_value());
+    const auto kCut = navmesh.path({2, 0, 2}, {2, 0, 18});
+    RAWFRAME_EXPECT(kCut.has_value() && kCut->end != PathEnd::Reached);
+    // A ring of two points, heights backward, a point not finite, and an
+    // area out of range are refused, the navmesh left as it was.
+    const std::vector<std::vector<Volume>> kWrong = {
+        {Volume{.ring = {{0, 0}, {4, 4}}, .minY = -1, .maxY = 1}},
+        {Volume{.ring = {{0, 0}, {4, 0}, {4, 4}}, .minY = 1, .maxY = -1}},
+        {Volume{.ring = {{0, 0}, {4, 0}, {4, std::nan("")}}, .minY = -1, .maxY = 1}},
+        {Volume{.ring = {{0, 0}, {4, 0}, {4, 4}}, .minY = -1, .maxY = 1, .area = 0}},
+        {Volume{.ring = {{0, 0}, {4, 0}, {4, 4}}, .minY = -1, .maxY = 1, .area = 64}},
+    };
+    for (const std::vector<Volume>& kVolumes : kWrong) {
+        const result::Status kBaked = navmesh.bake(kGround, {.minX = 0, .minZ = 0, .maxX = 20, .maxZ = 20}, kVolumes);
+        RAWFRAME_EXPECT(!kBaked.has_value() && kBaked.error().code() == code(NavigationError::Invalid));
+    }
+    const auto kStill = navmesh.path({2, 0, 2}, {2, 0, 18});
+    RAWFRAME_EXPECT(kStill.has_value() && kStill->end != PathEnd::Reached);
 }

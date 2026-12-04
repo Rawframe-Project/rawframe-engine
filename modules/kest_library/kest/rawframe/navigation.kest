@@ -47,6 +47,19 @@ struct Surface {
     area: u8
 }
 
+// Ground marked or closed at run time, `rawframe.navigation.volume`, on an
+// entity with a 3D pose, in a game that navigates: a box `halfX`, `halfY`
+// and `halfZ` about the pose, turned only about +Y, whose ground is baked
+// as `area` by its number (a spawn line may give its name), one being
+// plain ground, or closed for nought. Spawned, moved or removed, the ground
+// it covered and covers is baked again.
+struct Volume {
+    area: u8
+    halfX: f32
+    halfY: f32
+    halfZ: f32
+}
+
 extern fn Navigation.nextWithin(fromX: f64, fromY: f64, fromZ: f64, toX: f64, toY: f64, toZ: f64, usable: u64) -> Step
 extern fn Navigation.area(name: text) -> u32
 
