@@ -19,7 +19,7 @@ using namespace rawframe;
 namespace {
 
 std::unique_ptr<render::Device> opened() {
-    auto device = render::Device::request({.allowSoftware = true});
+    auto device = render::Device::request({.adapters = render::Adapters::Any});
     RAWFRAME_EXPECT(device.has_value());
     if (!device.has_value()) {
         return nullptr;

@@ -28,7 +28,7 @@ bool required() {
     return value != nullptr && value[0] != '\0';
 }
 
-std::unique_ptr<render::Device> opened(const render::DeviceSettings& settings = {.allowSoftware = true}) {
+std::unique_ptr<render::Device> opened(const render::DeviceSettings& settings = {.adapters = render::Adapters::Any}) {
     auto device = render::Device::request(settings);
     if (!device.has_value()) {
         return nullptr;
@@ -177,7 +177,7 @@ RAWFRAME_TEST(AFrameSaysWhatItTookOfItsLimitsAndWhichOneRefusedIt) {
     // as the most taken beside the limits. Five recorders are one past:
     // the frame is refused naming the limit, though the recorder refused
     // gave no reason of the device's, and the refused frame's four count.
-    const auto kDevice = opened({.allowSoftware = true, .framePasses = 4});
+    const auto kDevice = opened({.adapters = render::Adapters::Any, .framePasses = 4});
     if (kDevice == nullptr) {
         return;
     }

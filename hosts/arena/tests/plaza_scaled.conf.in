@@ -1,8 +1,9 @@
 # Two bots play the sample 3D game while the first one's scene is drawn
 # offscreen into a picture as large as a 1080p screen, its render scale
-# allowed down to a quarter: a software rasterizer cannot draw it in
+# allowed down to a quarter, on a software rasterizer: it cannot draw it in
 # a sixtieth of a second, the frames see each still running past it, and
-# the scale falls. Twenty seconds: under the full check's load the
+# the scale falls. A GPU draws it in under a millisecond, which no frame
+# budget falls behind, so the device is software on every machine. Twenty seconds: under the full check's load the
 # rasterizer compiled its pipelines for most of ten, and drew eight frames,
 # fewer than a judgement takes.
 host.maximum_iterations = 2400
@@ -14,7 +15,7 @@ network.loopback.latency_ms = 10
 replication.endpoint = arena
 bots.count = 2
 bots.endpoint = arena
-render.device = any
+render.device = software
 render.offscreen = true
 # 1080p: frames of about 65 ms on the rasterizer, three times what shrinks
 # the scale, where 1440p's 220 ms made the address-sanitized tree's run

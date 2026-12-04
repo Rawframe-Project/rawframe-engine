@@ -76,7 +76,7 @@ std::unique_ptr<xr::Runtime> opened() {
 
 /// The device the runtime makes, ready.
 std::unique_ptr<render::Device> deviceOf(xr::Runtime& runtime) {
-    auto device = render::Device::request({.allowSoftware = true, .vulkan = &runtime});
+    auto device = render::Device::request({.adapters = render::Adapters::Any, .vulkan = &runtime});
     RAWFRAME_EXPECT(device.has_value());
     if (!device.has_value()) {
         return nullptr;
