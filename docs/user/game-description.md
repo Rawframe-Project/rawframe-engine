@@ -81,8 +81,8 @@ See [multiplayer](multiplayer.md).
 | `collision class <name> <16 hex digits>` | A collision class. |
 | `collision rule <class> <class> collide\|trigger\|ignore` | The rule between two classes. |
 | `collision default collide\|trigger\|ignore` | The rule for every pair not listed. |
-| `navigation [radius <m>] [height <m>] [step <m>] [slope <degrees>] [cell <m>]` | A navmesh for one agent, baked on the server from the static bodies. Needs `physics3d`. |
-| `area <name> <per meter> [enter <cost>]` | A kind of ground the navmesh is baked with (mud, water, a road): what a meter of it costs a path, a thousandth to a million, and what stepping into it costs, nought to a million. Its number is its place among the area lines from 2; plain ground is 1. A static body takes it with `rawframe.navigation.surface area=<name>`. At most 62; needs `navigation`. |
+| `navigation [radius <m>] [height <m>] [step <m>] [slope <degrees>] [cell <m>]` | A navmesh for one agent, baked on the server from the static bodies. An entity with a 3D pose and `rawframe.navigation.volume area=<name> halfX=<m> halfY=<m> halfZ=<m>` marks the ground in that box, turned only about +Y, as an area, or closes it with `area=0`; spawned, moved or removed, the ground is baked again. Needs `physics3d`. |
+| `area <name> <per meter> [enter <cost>]` | A kind of ground the navmesh is baked with (mud, water, a road): what a meter of it costs a path, a thousandth to a million, and what stepping into it costs, nought to a million. Its number is its place among the area lines from 2; plain ground is 1. A static body takes it with `rawframe.navigation.surface area=<name>`, a volume with `rawframe.navigation.volume area=<name>`. At most 62; needs `navigation`. |
 | `waypoints` | Waypoints and roads the game places (`rawframe.navigation.waypoint`, `rawframe.navigation.road`), a graph its programs ask the way across with `navigation.graphNext`. Needs no physics. |
 
 ## Input

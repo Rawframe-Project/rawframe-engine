@@ -152,7 +152,7 @@ result::Result<std::unique_ptr<Navmesh>> Navmesh::create(const Settings& setting
     return std::unique_ptr<Navmesh>{new Navmesh{std::move(state)}};
 }
 
-result::Status Navmesh::bake(std::span<const Mesh> meshes, const Area& area) {
+result::Status Navmesh::bake(std::span<const Mesh> meshes, const Area& area, std::span<const Volume> volumes) {
     State& state = *state_;
     const Point kOrigin = pointOf(state.def.bake.origin);
     // The meshes in the grid's frame, as Maul Nav reads them.
@@ -182,6 +182,34 @@ result::Status Navmesh::bake(std::span<const Mesh> meshes, const Area& area) {
                                          .triangleCount = static_cast<std::int32_t>(kMesh.indices.size() / 3),
                                          .areas = kMesh.areas.empty() ? nullptr : kMesh.areas.data()});
     }
+    // The volumes in the grid's frame too.
+    std::vector<std::vector<mnavVec2>> rings;
+    std::vector<mnavBakeVolume> volumeInput;
+    rings.reserve(volumes.size());
+    for (const Volume& kVolume : volumes) {
+        const bool kFinite = std::ranges::all_of(kVolume.ring, [](const std::array<double, 2>& point) {
+            return std::isfinite(point[0]) && std::isfinite(point[1]);
+        });
+        if (kVolume.ring.size() < 3 || !kFinite || !std::isfinite(kVolume.minY) || !std::isfinite(kVolume.maxY) ||
+            kVolume.maxY < kVolume.minY ||
+            (kVolume.kind == VolumeKind::Area && (kVolume.area == mnav_areaNone || kVolume.area >= kAreaTypes))) {
+            return refuse(NavigationError::Invalid,
+                          "a volume has three finite points or more, its heights in order, and an area 1 to 63");
+        }
+        std::vector<mnavVec2>& ring = rings.emplace_back();
+        ring.reserve(kVolume.ring.size());
+        for (const std::array<double, 2>& kPoint : kVolume.ring) {
+            ring.push_back(mnavVec2{.x = static_cast<float>(kPoint[0] - kOrigin[0]),
+                                    .y = static_cast<float>(kPoint[1] - kOrigin[2])});
+        }
+        volumeInput.push_back(
+            mnavBakeVolume{.points = ring.data(),
+                           .pointCount = static_cast<std::int32_t>(ring.size()),
+                           .minY = static_cast<float>(kVolume.minY - kOrigin[1]),
+                           .maxY = static_cast<float>(kVolume.maxY - kOrigin[1]),
+                           .kind = kVolume.kind == VolumeKind::Area ? mnav_volumeArea : mnav_volumeExclude,
+                           .area = kVolume.kind == VolumeKind::Area ? kVolume.area : mnavAreaType{mnav_areaNone}});
+    }
     // Each corner's tile place, checked as a number before it is one: an
     // area far from the grid's origin has places no tile index holds. The
     // largest index is left out, so the loops below never step past it.
@@ -206,7 +234,10 @@ result::Status Navmesh::bake(std::span<const Mesh> meshes, const Area& area) {
          ++column) {
         for (auto row = static_cast<std::int32_t>(kFirstRow); row <= static_cast<std::int32_t>(kLastRow); ++row) {
             mnavBakeReport report{};
-            const mnavBakeInput kInput{.meshes = input.data(), .meshCount = static_cast<std::int32_t>(input.size())};
+            const mnavBakeInput kInput{.meshes = input.data(),
+                                       .meshCount = static_cast<std::int32_t>(input.size()),
+                                       .volumes = volumeInput.data(),
+                                       .volumeCount = static_cast<std::int32_t>(volumeInput.size())};
             const result::Status kBaked = checked(mnavBaker_BakeTile(state.baker, &kInput, column, row, &report),
                                                   "a navmesh tile could not be baked");
             if (!kBaked.has_value()) {

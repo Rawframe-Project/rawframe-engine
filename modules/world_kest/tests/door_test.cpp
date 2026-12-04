@@ -245,7 +245,11 @@ RAWFRAME_TEST(AWaypointGraphOverCapacityIsRefusedAndSaysSo) {
     RAWFRAME_EXPECT(refusals.told == 1 && refusals.error && refusals.roads == 16385);
 }
 
-RAWFRAME_TEST(AWalkerGoesRoundTheMudItsAreaMakesDear) {
+namespace {
+
+/// Plays a game with mudfield.kest's walker and checks it goes round the
+/// mud, whether a surface or a volume makes it.
+void expectRoundTheMud(std::string_view game) {
     // mudfield.kest's Ask, as the program lays it out.
     struct Ask {
         float remaining = 0;
@@ -255,7 +259,7 @@ RAWFRAME_TEST(AWalkerGoesRoundTheMudItsAreaMakesDear) {
         std::uint32_t mud = 0;
         std::uint32_t unnamed = 0;
     };
-    play("mudfield.game", 3, [](world::World& world) {
+    play(game, 3, [](world::World& world) {
         const auto kAsk =
             world.registry().find(schema::ComponentTypeId::fromText("2a9d4c71-5e38-4f0b-b6a2-91c7e3d8f540"));
         RAWFRAME_EXPECT(kAsk.has_value());
@@ -277,6 +281,17 @@ RAWFRAME_TEST(AWalkerGoesRoundTheMudItsAreaMakesDear) {
         // Kept to plain ground, round by the road too.
         RAWFRAME_EXPECT(asked.keptOffFound && asked.keptOffRemaining > 30);
     });
+}
+
+} // namespace
+
+RAWFRAME_TEST(AWalkerGoesRoundTheMudItsAreaMakesDear) {
+    expectRoundTheMud("mudfield.game");
+}
+
+RAWFRAME_TEST(AVolumeMakesTheGroundItHoldsMud) {
+    // One plain floor, the mud a navigation volume named by its area.
+    expectRoundTheMud("mudpool.game");
 }
 
 RAWFRAME_TEST(StructuralDoorsTwiceOverAreSkippedAtTheBarrier) {

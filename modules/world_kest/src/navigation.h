@@ -77,6 +77,25 @@ struct NavigationSurface {
 
 [[nodiscard]] const schema::ComponentLayout& navigationSurfaceLayout() noexcept;
 
+/// Ground marked or closed at run time, `rawframe.navigation.Volume` in
+/// Kest, on an entity with a 3D pose: a box `halfX`, `halfY` and `halfZ`
+/// about the pose, turned only about +Y, whose ground is baked as `area`
+/// by its number (a spawn line or a scene may give its name), one or an
+/// area the game does not name being plain ground, or closed for nought.
+/// One not finite, or with a half not above nought, marks nothing.
+struct NavigationVolume {
+    static constexpr schema::ComponentTypeId kComponentTypeId =
+        schema::ComponentTypeId::fromText("ccc7b7f5-9cd6-4a69-a5fd-cfd8d1092e9a");
+    static constexpr std::string_view kComponentName = "rawframe.navigation.volume";
+
+    std::uint8_t area = 0;
+    float halfX = 0.5F;
+    float halfY = 0.5F;
+    float halfZ = 0.5F;
+};
+
+[[nodiscard]] const schema::ComponentLayout& navigationVolumeLayout() noexcept;
+
 /// Reads a navigation line's words after its keyword into `into`; false for
 /// words out of its form or a value not above nought.
 [[nodiscard]] bool readNavigationLine(std::span<const std::string_view> words, GameNavigation& into);
@@ -107,9 +126,10 @@ public:
     [[nodiscard]] result::Status declareSystems(const schema::SchemaRegistry& registry,
                                                 std::vector<world::SystemDeclaration>& systems) noexcept override;
 
-    /// Bakes what changed of the static geometry and its surfaces since the
-    /// last bake: the whole of it the first time, then the ground every body
-    /// made, moved, removed, or given another area covered before and after.
+    /// Bakes what changed of the static geometry, its surfaces and the
+    /// volumes since the last bake: the whole of it the first time, then the
+    /// ground every body or volume made, moved, removed, or given another
+    /// area covered before and after.
     void bake(world::World& world);
 
     /// What the game's areas cost a path, each usable.
@@ -139,6 +159,23 @@ private:
     /// Each static body's area, where it has a surface.
     std::map<world::EntityHandle, std::uint8_t> surfaces_;
     std::optional<world::Query<world::Read<NavigationSurface>>> surfaceQuery_;
+    /// A volume as it was baked: its ring, heights and area, and its box.
+    struct PlacedVolume {
+        navigation::Volume volume;
+        Box box{};
+
+        [[nodiscard]] bool operator==(const PlacedVolume& other) const noexcept {
+            return volume.ring == other.volume.ring && volume.minY == other.volume.minY &&
+                   volume.maxY == other.volume.maxY && volume.kind == other.volume.kind &&
+                   volume.area == other.volume.area;
+        }
+    };
+    std::map<world::EntityHandle, PlacedVolume> volumes_;
+    std::optional<world::Query<world::Read<NavigationVolume>, world::Read<physics3d::Pose3D>>> volumeQuery_;
+    /// A volume as its pose places it; none for one not finite or with a
+    /// half not above nought.
+    [[nodiscard]] std::optional<PlacedVolume> place(const NavigationVolume& volume,
+                                                    const physics3d::Pose3D& pose) const;
     std::vector<schema::ComponentRuntimeId> bakeReads_;
     navigation::PathCosts costs_;
     std::uint64_t revision_ = 0;
