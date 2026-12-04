@@ -231,7 +231,10 @@ public:
         const auto kImages = [ui = ui_](std::uint64_t id) {
             return ui->image(id);
         };
-        renderer_->prepare(drawn != nullptr && !drawn->commands.empty() ? drawn : nullptr, kImages);
+        const auto kDeviceImages = [ui = ui_](std::uint64_t id) {
+            return ui->deviceImage(id);
+        };
+        renderer_->prepare(drawn != nullptr && !drawn->commands.empty() ? drawn : nullptr, kImages, kDeviceImages);
         prepareAsides(kImages);
         if (same(seen_, drawn)) {
             frames_->unchanged(*renderer_);
@@ -278,6 +281,9 @@ private:
         bool drewNone = false;
         std::uint64_t revision = 0;
         std::vector<std::shared_ptr<const texture::Texture>> images;
+        /// The textures on the device its images were drawn from: a
+        /// shared picture newly given is another.
+        std::vector<std::uint64_t> deviceImages;
     };
     /// A window beside the one shown, its renderer and what it last drew.
     struct Aside {
@@ -323,20 +329,25 @@ private:
 
     /// Whether `drawn` draws what the last list prepared did: the
     /// same commands, glyphs from the same atlas revision, and the same
-    /// images held for its keys. Kept as the last, whichever.
+    /// images held for its keys, on the device or not. Kept as the last,
+    /// whichever.
     bool same(Seen& seen, const ui::DrawList* drawn) {
         std::vector<std::shared_ptr<const texture::Texture>> images;
+        std::vector<std::uint64_t> deviceImages;
         if (drawn != nullptr) {
             for (const ui::Image& each : drawn->images) {
                 images.push_back(ui_->image(each.image));
+                const std::optional<ui::UiFrames::DeviceImage> kOnDevice = ui_->deviceImage(each.image);
+                deviceImages.push_back(kOnDevice.has_value() ? kOnDevice->texture : 0);
             }
         }
         const std::uint64_t kRevision = drawn != nullptr && drawn->atlas != nullptr ? drawn->atlas->revision : 0;
         // No UI drawn after none is the same frame too, as an editor's
         // view leaving the UI out draws one.
-        const bool kSame = drawn == nullptr ? seen.drewNone
-                                            : seen.last.has_value() && *drawn == *seen.last &&
-                                                  kRevision == seen.revision && images == seen.images;
+        const bool kSame = drawn == nullptr
+                               ? seen.drewNone
+                               : seen.last.has_value() && *drawn == *seen.last && kRevision == seen.revision &&
+                                     images == seen.images && deviceImages == seen.deviceImages;
         seen.drewNone = drawn == nullptr;
         if (drawn == nullptr) {
             seen.last.reset();
@@ -345,6 +356,7 @@ private:
         }
         seen.revision = kRevision;
         seen.images = std::move(images);
+        seen.deviceImages = std::move(deviceImages);
         return kSame;
     }
 

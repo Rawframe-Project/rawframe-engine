@@ -18,6 +18,7 @@
 #include "rawframe/render/frame.h"
 #include "rawframe/result/result.h"
 #include "rawframe/texture/texture.h"
+#include "rawframe/ui/frames.h"
 #include "rawframe/ui/tree.h"
 
 #include <cstdint>
@@ -28,6 +29,9 @@ namespace rawframe::render_canvas_gpu {
 
 /// The image a list names, decoded; none while it is not ready.
 using ImageSource = std::function<std::shared_ptr<const texture::Texture>(std::uint64_t id)>;
+/// An image the list names drawn from a texture already on the device
+/// (`ui::UiFrames::deviceImage`); none for one drawn from the ImageSource.
+using DeviceImageSource = std::function<std::optional<ui::UiFrames::DeviceImage>(std::uint64_t id)>;
 
 struct UiStatistics {
     /// Frames the list was drawn in, those on a headset's panel,
@@ -63,9 +67,11 @@ public:
 
     /// What the next frame draws: `list`, from the picture's top left, its
     /// logical pixels `list.scale` of the picture's each, its images from
-    /// `images`, uploaded once and held; nothing for none. It is read until
-    /// the frame is made.
-    void prepare(const ui::DrawList* list, ImageSource images = {}) noexcept;
+    /// `images`, uploaded once and held, or from textures already on the
+    /// device (`deviceImages`), sampled where they are, a shared one only
+    /// in this side's turn; nothing for none. It is read until the frame is
+    /// made.
+    void prepare(const ui::DrawList* list, ImageSource images = {}, DeviceImageSource deviceImages = {}) noexcept;
     /// Draws in the frame's aside of `window` (`render::Frame::asides`),
     /// and nothing where the frame has none of it, rather than over
     /// the picture; none draws over the picture again.

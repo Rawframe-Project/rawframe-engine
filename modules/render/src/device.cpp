@@ -311,8 +311,10 @@ struct Device::State {
     std::unique_ptr<Adopted> adopted;
     /// Images adopted as textures, by key, with their sizes.
     std::map<std::uint64_t, std::pair<mrhiTextureId, window::PixelSize>> images;
-    /// Of them, the shared textures, made here or opened.
+    /// Of them, the shared textures, made here or opened, and those to be
+    /// handed over by the next frame.
     std::set<std::uint64_t> sharing;
+    std::vector<std::uint64_t> handing;
 
     ~State() {
         // Surfaces, then the device, then the instance that made both, then
@@ -646,6 +648,7 @@ void Device::abandon(std::uint64_t texture) noexcept {
     static_cast<void>(mrhiDestroyTexture(state_->device, kFound->second.first));
     state_->images.erase(kFound);
     state_->sharing.erase(texture);
+    std::erase(state_->handing, texture);
 }
 
 result::Result<std::uint64_t> Device::share(std::uint32_t width, std::uint32_t height) {
@@ -731,6 +734,22 @@ bool Device::sharedReady(std::uint64_t texture) const noexcept {
 
 bool Device::shared(std::uint64_t texture) const noexcept {
     return state_->sharing.contains(texture);
+}
+
+void Device::handOver(std::uint64_t texture) {
+    if (state_->sharing.contains(texture) && !std::ranges::contains(state_->handing, texture)) {
+        state_->handing.push_back(texture);
+    }
+}
+
+std::span<const std::uint64_t> Device::handingOver() const noexcept {
+    return state_->handing;
+}
+
+void Device::handedOver(std::size_t count) noexcept {
+    state_->handing.erase(state_->handing.begin(),
+                          state_->handing.begin() +
+                              static_cast<std::ptrdiff_t>(std::min(count, state_->handing.size())));
 }
 
 std::optional<window::PixelSize> Device::adoptedSize(std::uint64_t texture) const noexcept {

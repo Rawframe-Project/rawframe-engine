@@ -269,6 +269,7 @@ struct UiRenderer::State {
     UiStatistics statistics;
     const ui::DrawList* list = nullptr;
     ImageSource images;
+    DeviceImageSource deviceImages;
     /// What the open frame declared, until it is recorded and ends.
     bool declared = false;
     /// Whether the frame declared draws on the target's panel.
@@ -444,6 +445,29 @@ struct UiRenderer::State {
         imageBlocks.clear();
         imageTextures.clear();
         for (const ui::Image& kImage : list->images) {
+            // One already on the device, sampled where it is: brought into
+            // the frame and lent, never uploaded.
+            if (const std::optional<ui::UiFrames::DeviceImage> kOnDevice =
+                    kImage.image != 0 && deviceImages ? deviceImages(kImage.image) : std::nullopt;
+                kOnDevice.has_value()) {
+                mrhiResourceId resource{};
+                const bool kLent =
+                    kOnDevice->width > 0 && kOnDevice->height > 0 &&
+                    (!device->shared(kOnDevice->texture) || device->sharedReady(kOnDevice->texture)) &&
+                    mrhiImportTexture(native,
+                                      mrhiTextureId{.index1 = static_cast<std::uint32_t>(kOnDevice->texture >> 32U),
+                                                    .generation = static_cast<std::uint32_t>(kOnDevice->texture)},
+                                      &resource) == mrhi_success;
+                if (kLent) {
+                    held->lend(kImage.image, render::requestKey(resource.index1, resource.generation));
+                }
+                imageTextures.push_back(kLent ? kImage.image : 0);
+                const std::array<float, kImageFloats> kBlock =
+                    imageBlockOf(kImage, list->scale, kLent ? kOnDevice->width : 1, kLent ? kOnDevice->height : 1);
+                imageBlocks.insert(imageBlocks.end(), kBlock.begin(), kBlock.end());
+                ++(kLent ? statistics.images : statistics.imagesWaiting);
+                continue;
+            }
             const std::shared_ptr<const texture::Texture> kTexture =
                 kImage.image != 0 && images ? images(kImage.image) : nullptr;
             const bool kHeld = kTexture != nullptr && !kTexture->levels.empty() && held->choose(kImage.image, kTexture);
@@ -771,9 +795,10 @@ result::Result<std::unique_ptr<UiRenderer>> UiRenderer::create(render::Device& d
     return std::unique_ptr<UiRenderer>{new UiRenderer{std::move(state)}};
 }
 
-void UiRenderer::prepare(const ui::DrawList* list, ImageSource images) noexcept {
+void UiRenderer::prepare(const ui::DrawList* list, ImageSource images, DeviceImageSource deviceImages) noexcept {
     state_->list = list;
     state_->images = std::move(images);
+    state_->deviceImages = std::move(deviceImages);
 }
 
 void UiRenderer::aim(std::optional<std::uint64_t> window) noexcept {

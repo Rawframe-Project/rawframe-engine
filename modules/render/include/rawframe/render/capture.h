@@ -15,9 +15,12 @@
 
 #if RAWFRAME_FILE_SYSTEM
 #include "rawframe/base/mapped.h"
+#include "rawframe/result/result.h"
 
 #include <chrono>
 #include <filesystem>
+#include <functional>
+#include <string>
 #include <utility>
 #endif
 
@@ -67,9 +70,10 @@ inline constexpr std::size_t kSharedPicturesMost = 4;
 /// or a count of none or past `kSharedPicturesMost`.
 [[nodiscard]] std::optional<SharedPictures> sharedPicturesOf(std::span<const std::byte> bytes) noexcept;
 /// What the editor writes beside them (`render.share` with `.taken`
-/// after it) once it has taken a generation's handles: `rftake1`, a byte
-/// of nought, and the generation; the client then closes its handles and
-/// streams no more.
+/// after it) once it has opened every texture of a generation, and only
+/// then: `rftake1`, a byte of nought, and the generation; the client then
+/// closes its handles and streams no more, so a generation the editor
+/// could not open keeps the stream.
 [[nodiscard]] std::vector<std::byte> takenBytesOf(std::uint64_t generation);
 /// The generation such bytes name; none for bytes that are not one whole.
 [[nodiscard]] std::optional<std::uint64_t> takenOf(std::span<const std::byte> bytes) noexcept;
@@ -122,6 +126,74 @@ private:
     std::optional<base::MappedFile> file_;
     std::uint64_t taken_ = 0;
     std::chrono::steady_clock::time_point changed_{};
+};
+
+/// The editor's side of a client's shared pictures (`render.share`): the
+/// file followed, each new generation opened on the editor's device, and
+/// the newest picture given shown, the one shown before given back.
+/// Everything the file says is the client's word: each handle it names is
+/// taken into this process through `take` and the texture opened only from
+/// what that returns, never from the numbers written, as Maul RHI checks a
+/// handle's kind and not whose it is. A generation refused anywhere is left
+/// for good, its pictures shown through the stream instead.
+class SharedPicturesReader {
+public:
+    /// Takes a handle the client holds, numbered as it numbers it, into this
+    /// process as a new one of its own: `process::Child::takeHandle` on the
+    /// client the editor started.
+    using Take = std::function<result::Result<std::uint64_t>(std::uint64_t)>;
+
+    /// Follows the file at `path` on `device`, which must outlive it; the
+    /// note that a generation was taken is written beside it, `.taken`
+    /// after it, and means this side opened both its textures: it is
+    /// written only once every texture of the generation has opened.
+    SharedPicturesReader(std::filesystem::path path, Device& device, Take take) noexcept;
+    SharedPicturesReader(const SharedPicturesReader&) = delete;
+    SharedPicturesReader& operator=(const SharedPicturesReader&) = delete;
+    /// Abandons the textures opened.
+    ~SharedPicturesReader();
+
+    /// Once an iteration, never waiting: the file read every 60th time, a
+    /// new generation opened and noted, and a texture newly given made the
+    /// one shown, the one shown before handed back by the next frame.
+    void follow();
+
+    /// The texture shown, by its key on the device and its size; none
+    /// before one is given.
+    struct Shown {
+        std::uint64_t texture = 0;
+        std::uint32_t width = 0;
+        std::uint32_t height = 0;
+    };
+    [[nodiscard]] std::optional<Shown> shown() const noexcept;
+    /// The generation open, 0 for none; the pictures shown; and why the
+    /// last generation refused was, empty for none.
+    [[nodiscard]] std::uint64_t generation() const noexcept {
+        return generation_;
+    }
+    [[nodiscard]] std::uint64_t given() const noexcept {
+        return given_;
+    }
+    [[nodiscard]] const std::string& refused() const noexcept {
+        return refused_;
+    }
+
+private:
+    void open(const SharedPictures& pictures);
+    void close() noexcept;
+
+    std::filesystem::path path_;
+    Device* device_ = nullptr;
+    Take take_;
+    std::vector<std::uint64_t> keys_;
+    std::optional<std::uint64_t> shown_;
+    std::uint32_t width_ = 0;
+    std::uint32_t height_ = 0;
+    std::uint64_t generation_ = 0;
+    std::uint64_t refusedGeneration_ = 0;
+    std::uint64_t given_ = 0;
+    std::uint64_t asked_ = 0;
+    std::string refused_;
 };
 
 #endif

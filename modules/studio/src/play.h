@@ -49,6 +49,10 @@ struct PlaySettings {
     /// and read back: Studio's own device's, so a picture as large as
     /// Studio shows is read back whole.
     std::uint32_t frameTransferMib = 48;
+    /// Whether the viewport's client also shares its picture as textures
+    /// Studio opens (`render.share`, `shared()`): where Studio's adapter
+    /// shares textures with other processes.
+    bool share = false;
     /// The players, each a client of its own: the first as above,
     /// each other in a window of its own beside it, its log
     /// `client-<n>.log`; one to four.
@@ -132,6 +136,16 @@ public:
     [[nodiscard]] std::filesystem::path picture() const {
         return directory_ / "picture";
     }
+    /// Where it describes the textures it shares its pictures through, when
+    /// it plays in the viewport and shares them; none otherwise.
+    [[nodiscard]] std::optional<std::filesystem::path> shared() const {
+        return settings_.viewport.has_value() && settings_.share
+                   ? std::optional<std::filesystem::path>{directory_ / "shared"}
+                   : std::nullopt;
+    }
+    /// A handle the viewport's client holds, taken into Studio's process
+    /// (`process::Child::takeHandle`); refused while no client runs.
+    [[nodiscard]] result::Result<std::uint64_t> takeHandle(std::uint64_t theirs) noexcept;
     /// Where its server and client write their logs, server.log and
     /// client.log, which Studio's Console reads.
     [[nodiscard]] const std::filesystem::path& directory() const noexcept {

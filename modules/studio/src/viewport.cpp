@@ -1,4 +1,5 @@
 #include "rawframe/authoring_session/game.h"
+#include "rawframe/process/errors.h"
 #include "rawframe/render/capture.h"
 #include "rawframe/scene/scene.h"
 #include "rawframe/world_tooling/window_input.h"
@@ -51,6 +52,31 @@ void ShellParticipant::followPicture() {
     if (!inViewport_.stream.has_value() || inViewport_.streamed != kPath) {
         inViewport_.stream.emplace(kPath);
         inViewport_.streamed = kPath;
+    }
+    // The textures the client shares its picture through, where it does:
+    // opened once the stream has given the start screen's tile, each from
+    // handles taken from the client Studio started, and the newest drawn;
+    // the stream goes on until then, and for good where they cannot be.
+    if (const std::optional<std::filesystem::path> kShared = playing_->shared(); !kShared.has_value()) {
+        inViewport_.shared.reset();
+    } else if (render::Device* device = deviceHolder_ != nullptr ? deviceHolder_->ready() : nullptr;
+               device != nullptr && inViewport_.picturesShown >= kSharedAfter) {
+        inViewport_.keepSharedFor(played_, playing_->launches());
+        if (!inViewport_.shared.has_value()) {
+            inViewport_.shared.emplace(*kShared, *device, [this](std::uint64_t theirs) {
+                return playing_.has_value() ? playing_->takeHandle(theirs)
+                                            : result::fail(result::ErrorClass::FailedPrecondition,
+                                                           process::kProcessDomain,
+                                                           process::code(process::ProcessError::TakeFailed),
+                                                           "the game stopped");
+            });
+        }
+        const std::uint64_t kBefore = inViewport_.shared->given();
+        inViewport_.shared->follow();
+        inViewport_.sharedShown += inViewport_.shared->given() - kBefore;
+        if (!inViewport_.shared->refused().empty()) {
+            inViewport_.sharedRefused = inViewport_.shared->refused();
+        }
     }
     const auto kStarted = std::chrono::steady_clock::now();
     std::optional<render::StreamedPicture> read = inViewport_.stream->next();
@@ -689,8 +715,9 @@ void ShellParticipant::forwardInput() {
     // At the picture's pixels, fewer than the viewport's where it would
     // pass the UI's uploads or the viewport grew since it started.
     if (kAt.width > 0 && kAt.height > 0) {
-        const float kAcross = static_cast<float>(inViewport_.picture->levels[0].width) * kPer / kAt.width;
-        const float kDown = static_cast<float>(inViewport_.picture->levels[0].height) * kPer / kAt.height;
+        const std::array<std::uint32_t, 2> kPictured = inViewport_.shownSize().value_or(std::array<std::uint32_t, 2>{});
+        const float kAcross = static_cast<float>(kPictured[0]) * kPer / kAt.width;
+        const float kDown = static_cast<float>(kPictured[1]) * kPer / kAt.height;
         for (world_tooling::WindowInput& event : events) {
             event.x *= kAcross;
             event.y *= kDown;

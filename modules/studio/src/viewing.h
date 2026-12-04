@@ -46,6 +46,12 @@ struct PreviewShown {
     std::uint64_t overlaysShown = 0;
 };
 
+/// The image key the viewport's picture is drawn under.
+inline constexpr std::uint64_t kViewportImage = 0x5649455750ULL;
+/// The pictures streamed before the textures the client shares are opened:
+/// the start screen's tile is kept from the twelfth.
+inline constexpr std::uint64_t kSharedAfter = 12;
+
 /// The game played in the viewport: whether it plays there,
 /// the picture shown, the stream it comes through, and how many were shown; and what lands on the viewport handed to
 /// it, how many events, and how many records the preview took.
@@ -55,6 +61,37 @@ struct PlayedViewport {
     /// The stream its pictures come through, and the file it reads.
     std::optional<render::PictureStreamReader> stream;
     std::filesystem::path streamed;
+    /// The textures its client shares its pictures through, where it does,
+    /// followed for the launch they belong to; the picture is drawn from
+    /// the one shown rather than from the stream.
+    std::optional<render::SharedPicturesReader> shared;
+    std::uint64_t sharedPlay = 0;
+    int sharedLaunch = 0;
+    /// Drops the reader unless it was made for play `play`'s launch
+    /// `launch`, and keeps those as the ones a reader made next is for: a
+    /// new Play counts its launches from one again, and its client's first
+    /// generation is opened anew, never taken for the last client's.
+    void keepSharedFor(std::uint64_t play, int launch) noexcept {
+        if (sharedPlay != play || sharedLaunch != launch) {
+            shared.reset();
+        }
+        sharedPlay = play;
+        sharedLaunch = launch;
+    }
+    /// The shared pictures shown in all, and why the last generation was
+    /// refused, empty for none.
+    std::uint64_t sharedShown = 0;
+    std::string sharedRefused;
+    /// The size of the picture shown, the shared one's where there is one.
+    [[nodiscard]] std::optional<std::array<std::uint32_t, 2>> shownSize() const {
+        if (const auto kShared = shared.has_value() ? shared->shown() : std::nullopt; kShared.has_value()) {
+            return std::array<std::uint32_t, 2>{kShared->width, kShared->height};
+        }
+        if (picture != nullptr && !picture->levels.empty()) {
+            return std::array<std::uint32_t, 2>{picture->levels[0].width, picture->levels[0].height};
+        }
+        return std::nullopt;
+    }
     std::uint64_t picturesShown = 0;
     /// The time its pictures took to read, in all and at the most, in
     /// microseconds: what holds a moving view back.

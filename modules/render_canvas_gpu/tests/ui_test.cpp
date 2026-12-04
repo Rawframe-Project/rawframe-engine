@@ -6,7 +6,8 @@
 // image is drawn stretched, or in nine slices, over its node's fill;
 // a run of glyphs with no atlas is counted and left out between boxes it
 // does not join, and with one, each glyph's coverage is drawn texel
-// for pixel in its run's color, inside its clip.
+// for pixel in its run's color, inside its clip; and an image on the
+// device, a texture another device shares, drawn where it is.
 // Skips where no adapter answers, unless RAWFRAME_REQUIRE_GPU is set.
 
 #include "rawframe/render/device.h"
@@ -84,7 +85,8 @@ bool near(const std::array<int, 4>& color, std::array<int, 3> expected, int with
 std::optional<std::vector<std::byte>> drawn(render::Device& device,
                                             const ui::DrawList& list,
                                             render_canvas_gpu::ImageSource images = {},
-                                            render_canvas_gpu::UiStatistics* statistics = nullptr) {
+                                            render_canvas_gpu::UiStatistics* statistics = nullptr,
+                                            render_canvas_gpu::DeviceImageSource deviceImages = {}) {
     auto framer = render::Framer::create(device);
     auto boxes = render_canvas_gpu::UiRenderer::create(device);
     RAWFRAME_EXPECT(framer.has_value() && boxes.has_value());
@@ -93,7 +95,7 @@ std::optional<std::vector<std::byte>> drawn(render::Device& device,
     }
     const std::array<render::FrameRecorder*, 1> kRecorders = {boxes->get()};
     for (int attempt = 0; attempt < 1000 && (**boxes).statistics().frames == 0; ++attempt) {
-        (**boxes).prepare(&list, images);
+        (**boxes).prepare(&list, images, deviceImages);
         RAWFRAME_EXPECT(
             (*framer)->make(kRecorders, {.width = kSide, .height = kSide, .readBack = true}).value_or(false));
         RAWFRAME_EXPECT((*framer)->finish(5'000'000'000).has_value());
@@ -593,4 +595,94 @@ RAWFRAME_TEST(AColorGlyphIsDrawnInItsOwnColorsBesideCoverage) {
     RAWFRAME_EXPECT(near(at(*kPixels, 9, 9), {188, 0, 0}, 4) && near(at(*kPixels, 11, 9), {137, 0, 137}, 4));
     RAWFRAME_EXPECT(near(at(*kPixels, 17, 9), {0, 188, 0}, 4) && near(at(*kPixels, 13, 9), {0, 0, 0}));
     RAWFRAME_EXPECT(statistics.glyphRuns == 1 && statistics.colorRuns == 1 && statistics.glyphRunsWaiting == 0);
+}
+
+// An image on the device: a texture another device shares, its picture a
+// red box placed there by that device's frame, opened here and drawn
+// stretched where the image is, never uploaded. Runs where the adapter
+// shares textures.
+RAWFRAME_TEST(AnImageOnTheDeviceIsDrawnWhereItIs) {
+    const auto kMaker = opened();
+    const auto kDevice = opened();
+    if (kMaker == nullptr || kDevice == nullptr) {
+        return;
+    }
+    if (!kMaker->adapter()->sharedTextures) {
+        std::puts("skip: the adapter shares no textures");
+        return;
+    }
+    const auto kMade = kMaker->share(8, 8);
+    RAWFRAME_EXPECT(kMade.has_value());
+    if (!kMade.has_value()) {
+        return;
+    }
+    const auto kDescribed = kMaker->describe(*kMade);
+    RAWFRAME_EXPECT(kDescribed.has_value());
+    if (!kDescribed.has_value()) {
+        return;
+    }
+    const auto kOpened = kDevice->openShared(*kDescribed);
+    render::closeHandles(*kDescribed);
+    RAWFRAME_EXPECT(kOpened.has_value());
+    if (!kOpened.has_value()) {
+        return;
+    }
+    // The maker's picture: a red box over all of it, placed into the
+    // texture and handed over.
+    auto redTree = ui::Tree::create(1);
+    if (!redTree.has_value()) {
+        return;
+    }
+    const ui::Node kRed = *(**redTree).add(1);
+    RAWFRAME_EXPECT((**redTree).setLayout(kRed, {.width = ui::pixels(64), .height = ui::pixels(64)}).has_value());
+    RAWFRAME_EXPECT((**redTree).setLook(kRed, {.fill = 0xFF0000FF}).has_value());
+    RAWFRAME_EXPECT((**redTree).layOut(kRed, kSide, kSide).has_value());
+    ui::DrawList redList;
+    RAWFRAME_EXPECT((**redTree).draw(kRed, 1, redList).has_value());
+    auto framer = render::Framer::create(*kMaker);
+    auto boxes = render_canvas_gpu::UiRenderer::create(*kMaker);
+    RAWFRAME_EXPECT(framer.has_value() && boxes.has_value());
+    if (!framer.has_value() || !boxes.has_value()) {
+        return;
+    }
+    const std::array<render::FrameRecorder*, 1> kRecorders = {boxes->get()};
+    for (int frame = 0; frame < 1000 && (*framer)->statistics().imagesPlaced == 0; ++frame) {
+        (**boxes).prepare(&redList);
+        RAWFRAME_EXPECT(
+            (*framer)->make(kRecorders, {.width = kSide, .height = kSide, .images = {*kMade}}).value_or(false));
+        RAWFRAME_EXPECT((*framer)->finish(5'000'000'000).has_value());
+    }
+    RAWFRAME_EXPECT((*framer)->statistics().imagesPlaced == 1 && kDevice->sharedReady(*kOpened));
+    // Here, a 24 pixel node showing it, the rest of the picture cleared.
+    auto tree = ui::Tree::create(2);
+    if (!tree.has_value()) {
+        return;
+    }
+    const ui::Node kRow = *(**tree).add(1);
+    const ui::Node kShown = *(**tree).add(2);
+    RAWFRAME_EXPECT((**tree).attach(kRow, kShown).has_value());
+    RAWFRAME_EXPECT(
+        (**tree)
+            .setLayout(kRow, {.width = ui::pixels(64), .height = ui::pixels(64), .alignItems = ui::Align::Start})
+            .has_value());
+    RAWFRAME_EXPECT((**tree).setLayout(kShown, {.width = ui::pixels(24), .height = ui::pixels(24)}).has_value());
+    RAWFRAME_EXPECT((**tree).setLook(kShown, {.image = 7}).has_value());
+    RAWFRAME_EXPECT((**tree).layOut(kRow, kSide, kSide).has_value());
+    ui::DrawList list;
+    RAWFRAME_EXPECT((**tree).draw(kRow, 1, list).has_value() && list.images.size() == 1);
+    render_canvas_gpu::UiStatistics statistics;
+    const auto kPixels =
+        drawn(*kDevice, list, {}, &statistics, [&](std::uint64_t id) -> std::optional<ui::UiFrames::DeviceImage> {
+            if (id != 7) {
+                return std::nullopt;
+            }
+            return ui::UiFrames::DeviceImage{.texture = *kOpened, .width = 8, .height = 8};
+        });
+    RAWFRAME_EXPECT(kPixels.has_value());
+    if (!kPixels.has_value()) {
+        return;
+    }
+    RAWFRAME_EXPECT(near(at(*kPixels, 4, 4), {255, 0, 0}) && near(at(*kPixels, 20, 20), {255, 0, 0}));
+    RAWFRAME_EXPECT(near(at(*kPixels, 40, 40), {0, 0, 0}));
+    RAWFRAME_EXPECT(statistics.images == 1 && statistics.imagesWaiting == 0);
 }

@@ -797,7 +797,9 @@ void ShellParticipant::stop() noexcept {
          diagnostics::field("overlays", static_cast<std::uint64_t>(shown_.overlays.size())),
          diagnostics::field("overlaysShown", shown_.overlaysShown),
          diagnostics::field("readMs", inViewport_.readMicroseconds / 1000),
-         diagnostics::field("slowestReadMs", inViewport_.slowestReadMicroseconds / 1000)});
+         diagnostics::field("slowestReadMs", inViewport_.slowestReadMicroseconds / 1000),
+         diagnostics::field("sharedShown", inViewport_.sharedShown),
+         diagnostics::field("sharedRefused", inViewport_.sharedRefused)});
     // How the game was played: its players.
     emitter_.log(diagnostics::Severity::Info,
                  kPlayedRecord,
@@ -902,13 +904,27 @@ std::shared_ptr<const texture::Texture> ShellParticipant::image(std::uint64_t id
     if (id >= look::kIconImageBase && id < look::kIconImageBase + icons_.size()) {
         return icons_[id - look::kIconImageBase];
     }
-    // The played game's picture, in the viewport.
+    // The played game's picture, in the viewport: streamed, while no
+    // texture the client shares is shown (`deviceImage`).
     if (id == kViewportImage) {
         return inViewport_.picture;
     }
     // A source's thumbnail in the browser.
     const auto kPicture = browser_.pictures.find(id);
     return kPicture != browser_.pictures.end() ? kPicture->second : nullptr;
+}
+
+std::optional<ui::UiFrames::DeviceImage> ShellParticipant::deviceImage(std::uint64_t id) const noexcept {
+    // The played game's picture from the texture its client shares, where
+    // one is shown.
+    if (id != kViewportImage || !inViewport_.shared.has_value()) {
+        return std::nullopt;
+    }
+    const std::optional<render::SharedPicturesReader::Shown> kGiven = inViewport_.shared->shown();
+    if (!kGiven.has_value()) {
+        return std::nullopt;
+    }
+    return ui::UiFrames::DeviceImage{.texture = kGiven->texture, .width = kGiven->width, .height = kGiven->height};
 }
 
 namespace {

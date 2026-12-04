@@ -193,6 +193,9 @@ void ShellParticipant::startPlaying(bool edited) {
     if (const render::Device* kDevice = deviceHolder_ != nullptr ? deviceHolder_->ready() : nullptr;
         kDevice != nullptr) {
         play_->frameTransferMib = kDevice->frameTransferBytes() >> 20U;
+        // Shared as textures where Studio's adapter shares them: the
+        // picture is then neither read back nor copied.
+        play_->share = kDevice->adapter().has_value() && kDevice->adapter()->sharedTextures;
     }
     play_->players = edited ? 1 : players_;
     play_->edited = edited;
@@ -306,6 +309,8 @@ void ShellParticipant::stopPlaying() {
     // Kept until both have ended: dropping a process kills it, and a
     // stopping one ends as a Host does, its records written.
     playing_->stop();
+    // Its client's shared textures go with it: none is drawn once it stops.
+    inViewport_.shared.reset();
     const bool kWasHere = playing_->inProcess();
     stopping_ = std::move(playing_);
     playing_.reset();

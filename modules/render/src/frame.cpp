@@ -433,6 +433,25 @@ struct Framer::State {
                                 .error());
             }
         }
+        // Shared textures given back though the frame does not use them:
+        // each imported and handed over, one no longer this side's let go.
+        const std::size_t kHanding = device->handingOver().size();
+        for (std::size_t at = 0; at < kHanding; ++at) {
+            const std::uint64_t kTexture = device->handingOver()[at];
+            mrhiResourceId given{};
+            if (device->sharedReady(kTexture) &&
+                (mrhiImportTexture(native,
+                                   mrhiTextureId{.index1 = static_cast<std::uint32_t>(kTexture >> 32U),
+                                                 .generation = static_cast<std::uint32_t>(kTexture)},
+                                   &given) != mrhi_success ||
+                 mrhiResource_HandOver(native, given) != mrhi_success)) {
+                return drop(recorders,
+                            refuse(result::ErrorClass::FailedPrecondition,
+                                   RenderError::State,
+                                   "a shared texture could not be given back")
+                                .error());
+            }
+        }
         // The timed passes' times resolved into a buffer, then read back.
         std::optional<mrhiResourceId> times;
         std::optional<mrhiPassId> resolving;
@@ -557,6 +576,7 @@ struct Framer::State {
                 named(failed("the frame could not be submitted", kSubmitted).error())};
         }
         measure();
+        device->handedOver(kHanding);
         for (FrameRecorder* recorder : recorders) {
             recorder->ended(true);
         }

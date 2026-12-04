@@ -84,8 +84,6 @@ inline constexpr diagnostics::EventIdentity kViewported{"studio", "studio_viewpo
 inline constexpr diagnostics::EventIdentity kBrowsed{"studio", "studio_assets"};
 inline constexpr diagnostics::EventIdentity kFilesChanged{"studio", "studio_files"};
 inline constexpr diagnostics::EventIdentity kPlayedRecord{"studio", "studio_played"};
-/// The image key the viewport's picture is drawn under.
-inline constexpr std::uint64_t kViewportImage = 0x5649455750ULL;
 /// The palette's found rows by their codes, past every command's place: an
 /// entity's place from the first, an asset's from the second.
 inline constexpr std::size_t kFoundEntity = std::size_t{1} << 20U;
@@ -162,6 +160,7 @@ public:
     const ui::DrawList* drawn() const noexcept override;
     void resize(std::uint32_t width, std::uint32_t height, bool panel) noexcept override;
     std::shared_ptr<const texture::Texture> image(std::uint64_t) const override;
+    std::optional<ui::UiFrames::DeviceImage> deviceImage(std::uint64_t id) const noexcept override;
     std::span<const Aside> asides() const noexcept override;
     void resizeAside(std::uint64_t window, std::uint32_t width, std::uint32_t height) noexcept override;
 
