@@ -32,7 +32,9 @@ namespace {
 
 constexpr diagnostics::EventIdentity kFrameSummary{"render", "frame_summary"};
 constexpr diagnostics::EventIdentity kFailed{"render", "frame_failed"};
+#if RAWFRAME_FILE_SYSTEM
 constexpr diagnostics::EventIdentity kFrameShare{"render", "frame_share"};
+#endif
 constexpr std::string_view kProvided[] = {kFrames.name};
 /// Whether a picture of `width` by `height` fits what the device keeps for
 /// readbacks, `most`: 8-bit RGBA rows at a 256-byte pitch, the whole at a
@@ -322,10 +324,10 @@ public:
             // Before the device, which the Runtime holds past the World.
             framer_.reset();
         }
+#if RAWFRAME_FILE_SYSTEM
         std::string shareRefused;
         std::uint64_t shareGenerations = 0;
         bool shareTaken = false;
-#if RAWFRAME_FILE_SYSTEM
         if (ring_.has_value()) {
             shareRefused = ring_->refused();
             shareGenerations = ring_->generation();
@@ -724,16 +726,17 @@ private:
     std::uint64_t streamed_ = 0;
     std::uint64_t streamFailures_ = 0;
 #if RAWFRAME_FILE_SYSTEM
-    /// Where the picture is shared with an editor (`render.share`).
+    /// Where the picture is shared with an editor (`render.share`), and the
+    /// plans left while the editor held both its textures.
     std::optional<SharedRing> ring_;
+    std::uint64_t shareWaits_ = 0;
 #endif
-    /// Whether the frame planned places into a shared texture; frames that
-    /// did, and plans left while the editor held both.
+    /// Whether the frame planned places into a shared texture, and frames
+    /// that did.
     bool sharing_ = false;
     /// Whether the last frame made was placed into the ring.
     bool lastShared_ = false;
     std::uint64_t shared_ = 0;
-    std::uint64_t shareWaits_ = 0;
     /// The last frame read back, kept for the capture.
     std::optional<std::vector<std::byte>> last_;
     std::uint32_t lastWidth_ = 0;
