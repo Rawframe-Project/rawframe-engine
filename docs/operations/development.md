@@ -20,7 +20,7 @@ The build needs CMake 3.28, Ninja and ccache, with GCC 14 and Clang 20 (`gcc-14`
 | The window module (Wayland and X11) | `libwayland-dev`, `wayland-protocols`, `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libxcb1-dev`, `libxcb-randr0-dev`, `libxcb-xkb-dev`, `libxcb-cursor-dev`, `libxcb-xinput-dev` |
 | Maul Audio's devices (opened at run time; only the headers build) | `libpipewire-0.3-dev`, `libpulse-dev`, `libasound2-dev` |
 | The web build | `libc++-20-dev-wasm32`, `libclang-rt-20-dev-wasm32`, `wasi-libc`, `lld-20`, Node.js 18 or later |
-| The QUIC tests, which play a browser with an independent HTTP/3 implementation | `python3-aioquic` |
+| The QUIC tests, which play a browser with an independent HTTP/3 implementation | `python3-aioquic` (on Windows, `tools/setup_windows.sh` installs it for the user) |
 | The web download budget | `brotli` |
 | Window tests, which find, click and capture windows by name | `xvfb`, `libxtst6`, `x11-utils` (`xwininfo`), `x11-apps` (`xwd`) |
 | Pixel tests on the CPU | `mesa-vulkan-drivers` (lavapipe) |
