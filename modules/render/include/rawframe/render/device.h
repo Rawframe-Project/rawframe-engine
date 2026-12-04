@@ -73,10 +73,19 @@ inline constexpr std::uint32_t kUiImageUploadBytes = kFrameUploadBytes / 4;
 inline constexpr std::uint32_t kMostFrameTransferBytes = std::uint32_t{256} << 20U;
 inline constexpr std::uint32_t kReadbackBytes = std::uint32_t{16} << 20U;
 
+/// Which adapters may serve a device.
+enum class Adapters : std::uint8_t {
+    /// A GPU only: a product's choice.
+    Hardware,
+    /// A GPU first, else a rasterizer running on the CPU: CI and tests.
+    Any,
+    /// A rasterizer running on the CPU only, where one is listed: a test
+    /// that needs a device slower than any GPU, the same on every machine.
+    Software,
+};
+
 struct DeviceSettings {
-    /// Whether a rasterizer running on the CPU may serve: CI and tests,
-    /// never a product's first choice.
-    bool allowSoftware = false;
+    Adapters adapters = Adapters::Hardware;
     /// The passes one frame may declare, and the bytes its commands may
     /// take. Every view a frame draws (a preview split four ways, a
     /// headset's eyes, the render textures) records its whole scene's

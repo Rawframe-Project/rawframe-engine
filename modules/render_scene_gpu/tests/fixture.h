@@ -33,7 +33,7 @@ inline bool required() {
 
 /// The one device, opened on any adapter, software too, with `settings`;
 /// none where no adapter answers.
-inline std::unique_ptr<render::Device> opened(render::DeviceSettings settings = {.allowSoftware = true}) {
+inline std::unique_ptr<render::Device> opened(render::DeviceSettings settings = {.adapters = render::Adapters::Any}) {
     auto device = render::Device::request(settings);
     if (!device.has_value()) {
         return nullptr;

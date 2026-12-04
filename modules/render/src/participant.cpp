@@ -76,14 +76,16 @@ public:
         if (!kWanted.has_value()) {
             return {};
         }
-        if (*kWanted != "hardware" && *kWanted != "any") {
+        if (*kWanted != "hardware" && *kWanted != "any" && *kWanted != "software") {
             return std::unexpected<result::Error>{result::fail(result::ErrorClass::InvalidArgument,
                                                                composition::kCompositionDomain,
                                                                code(composition::CompositionError::BadConfiguration),
-                                                               "render.device is hardware or any")
+                                                               "render.device is hardware, any or software")
                                                       .error()};
         }
-        settings_ = DeviceSettings{.allowSoftware = *kWanted == "any"};
+        settings_ = DeviceSettings{.adapters = *kWanted == "hardware" ? Adapters::Hardware
+                                               : *kWanted == "any"    ? Adapters::Any
+                                                                      : Adapters::Software};
         // An editor showing a large picture each frame asks for more.
         RAWFRAME_TRY_ASSIGN(
             const std::uint64_t kUploadMib,

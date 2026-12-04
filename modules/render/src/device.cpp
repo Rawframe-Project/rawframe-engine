@@ -357,12 +357,9 @@ struct Device::State {
         return {};
     }
 
-    /// The adapter the runtime presents from, among those found.
-    result::Status chooseTheRuntimes() {
-        RAWFRAME_TRY_ASSIGN(void* wanted, settings.vulkan->physicalDevice(adopted->instance));
-        // As many as Maul RHI lists, which is its instance's limit and not
-        // a length of ours; the count it reports is the total, so the
-        // loop stays within what was copied.
+    /// The adapters found, best first by Maul RHI's order: as many as it
+    /// lists, which is its instance's limit and not a length of ours.
+    std::vector<mrhiAdapterId> listed() const {
         std::size_t count = 0;
         if (mrhiInstance_GetAdapters(instance, nullptr, 0, &count) != mrhi_success) {
             count = 0;
@@ -371,18 +368,51 @@ struct Device::State {
         if (!found.empty() && mrhiInstance_GetAdapters(instance, found.data(), found.size(), &count) != mrhi_success) {
             count = 0;
         }
-        for (std::size_t at = 0; at < std::min(count, found.size()); ++at) {
+        // The count it reports is the total, so only what was copied is kept.
+        found.resize(std::min(count, found.size()));
+        return found;
+    }
+
+    /// The adapter the runtime presents from, among those found.
+    result::Status chooseTheRuntimes() {
+        RAWFRAME_TRY_ASSIGN(void* wanted, settings.vulkan->physicalDevice(adopted->instance));
+        for (const mrhiAdapterId kEach : listed()) {
             void* physical = nullptr;
-            if (mrhiAdapter_GetVulkanPhysicalDevice(instance, found[at], &physical) == mrhi_success &&
-                physical == wanted) {
-                chosen = found[at];
+            if (mrhiAdapter_GetVulkanPhysicalDevice(instance, kEach, &physical) == mrhi_success && physical == wanted) {
+                chosen = kEach;
                 return {};
             }
         }
         return refuse(result::ErrorClass::NotFound,
                       RenderError::NoAdapter,
-                      settings.allowSoftware ? "the runtime's adapter did not answer"
-                                             : "the runtime's adapter did not answer, or is a software rasterizer");
+                      settings.adapters == Adapters::Hardware
+                          ? "the runtime's adapter did not answer, or is a software rasterizer"
+                          : "the runtime's adapter did not answer");
+    }
+
+    /// The first software rasterizer among those found.
+    bool chooseSoftware() {
+        for (const mrhiAdapterId kEach : listed()) {
+            mrhiAdapterInfo info{};
+            if (mrhiAdapter_GetInfo(instance, kEach, &info) == mrhi_success && info.kind == mrhi_adapterSoftware) {
+                chosen = kEach;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// Why no adapter served, as the settings asked for one.
+    std::string_view noneWhy() const noexcept {
+        switch (settings.adapters) {
+        case Adapters::Hardware:
+            return "no adapter answered that is not a software rasterizer";
+        case Adapters::Any:
+            return "no adapter answered";
+        case Adapters::Software:
+            return "no software rasterizer answered";
+        }
+        return "no adapter answered";
     }
 
     result::Status fail(result::Error error) {
@@ -397,18 +427,16 @@ struct Device::State {
         if (record.outcome != mrhi_success) {
             return fail(failed("the adapters could not be listed", record.outcome).error());
         }
-        std::size_t count = 0;
+        const auto kChooseFirst = [this] {
+            std::size_t count = 0;
+            return mrhiInstance_GetAdapters(instance, &chosen, 1, &count) == mrhi_success && count > 0;
+        };
         if (settings.vulkan != nullptr) {
             if (const result::Status kChosen = chooseTheRuntimes(); !kChosen.has_value()) {
                 return fail(kChosen.error().clone());
             }
-        } else if (mrhiInstance_GetAdapters(instance, &chosen, 1, &count) != mrhi_success || count == 0) {
-            result::Error none =
-                refuse(result::ErrorClass::NotFound,
-                       RenderError::NoAdapter,
-                       settings.allowSoftware ? "no adapter answered"
-                                              : "no adapter answered that is not a software rasterizer")
-                    .error();
+        } else if (!(settings.adapters == Adapters::Software ? chooseSoftware() : kChooseFirst())) {
+            result::Error none = refuse(result::ErrorClass::NotFound, RenderError::NoAdapter, noneWhy()).error();
             if (const std::string kSeen = vulkanDevicesSeen(); !kSeen.empty()) {
                 none = std::move(none).withContext("vulkan", kSeen);
             }
@@ -417,6 +445,13 @@ struct Device::State {
         mrhiAdapterInfo info{};
         if (const mrhiResult kRead = mrhiAdapter_GetInfo(instance, chosen, &info); kRead != mrhi_success) {
             return fail(failed("the adapter could not be read", kRead).error());
+        }
+        // A runtime presents from its own adapter, which may be a GPU.
+        if (settings.adapters == Adapters::Software && info.kind != mrhi_adapterSoftware) {
+            return fail(refuse(result::ErrorClass::NotFound,
+                               RenderError::NoAdapter,
+                               "the runtime's adapter is not a software rasterizer")
+                            .error());
         }
         mrhiFeatures features{};
         if (const mrhiResult kRead = mrhiAdapter_GetFeatures(instance, chosen, &features); kRead != mrhi_success) {
@@ -514,7 +549,7 @@ result::Result<bool> Device::open() {
     }
     if (state.phase == Phase::Asking) {
         mrhiAdapterRequestDef def = mrhiDefaultAdapterRequestDef();
-        def.allowSoftware = state.settings.allowSoftware;
+        def.allowSoftware = state.settings.adapters != Adapters::Hardware;
         if (state.compatible.has_value()) {
             def.compatibleSurface = *state.compatible;
         }

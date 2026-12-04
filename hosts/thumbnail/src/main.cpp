@@ -80,7 +80,7 @@ std::optional<std::vector<std::byte>> readBytes(const std::filesystem::path& pat
 }
 
 std::unique_ptr<render::Device> opened() {
-    auto device = render::Device::request({.allowSoftware = true});
+    auto device = render::Device::request({.adapters = render::Adapters::Any});
     if (!device.has_value()) {
         return nullptr;
     }

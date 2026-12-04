@@ -41,7 +41,7 @@ bool required() {
     return value != nullptr && value[0] != '\0';
 }
 
-std::unique_ptr<render::Device> opened(render::DeviceSettings settings = {.allowSoftware = true}) {
+std::unique_ptr<render::Device> opened(render::DeviceSettings settings = {.adapters = render::Adapters::Any}) {
     auto device = render::Device::request(settings);
     if (!device.has_value()) {
         return nullptr;
@@ -187,7 +187,7 @@ RAWFRAME_TEST(AFrameOutOfCommandSpaceIsRefusedWithMaulRhisOwnOutcome) {
     // switch texture each time, which takes more: the frame is refused with
     // the capacity error Maul RHI answered, never a state error the canvas
     // chose, and with the limit the device named.
-    const auto kDevice = opened({.allowSoftware = true, .frameCommandBytes = 4096});
+    const auto kDevice = opened({.adapters = render::Adapters::Any, .frameCommandBytes = 4096});
     if (kDevice == nullptr) {
         return;
     }

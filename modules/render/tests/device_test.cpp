@@ -46,7 +46,7 @@ bool vulkanRequired() {
 }
 
 /// A device opened, or none where no adapter answers and none is required.
-std::unique_ptr<render::Device> opened(const render::DeviceSettings& settings = {.allowSoftware = true}) {
+std::unique_ptr<render::Device> opened(const render::DeviceSettings& settings = {.adapters = render::Adapters::Any}) {
     auto device = render::Device::request(settings);
     RAWFRAME_EXPECT(device.has_value());
     if (!device.has_value()) {
@@ -232,7 +232,7 @@ RAWFRAME_TEST(ADeviceClearsATargetAndReadsItBack) {
 // damaged is refused and the device opens all the same; none is owed
 // before the device is ready.
 RAWFRAME_TEST(ADriversPipelineCacheIsKeptForTheNextDevice) {
-    auto asked = render::Device::request({.allowSoftware = true});
+    auto asked = render::Device::request({.adapters = render::Adapters::Any});
     RAWFRAME_EXPECT(asked.has_value() && !(*asked)->pipelineCache().has_value() &&
                     (*asked)->pipelineCacheOutcome() == render::PipelineCacheOutcome::None);
     std::vector<std::byte> cache;
@@ -256,11 +256,11 @@ RAWFRAME_TEST(ADriversPipelineCacheIsKeptForTheNextDevice) {
     // cache is the envelope alone, still taken and still checked.
     RAWFRAME_EXPECT(cache.size() >= 64);
     RAWFRAME_EXPECT(!vulkan || cache.size() > 64);
-    auto second = opened({.allowSoftware = true, .pipelineCache = cache});
+    auto second = opened({.adapters = render::Adapters::Any, .pipelineCache = cache});
     RAWFRAME_EXPECT(second != nullptr && second->pipelineCacheOutcome() == render::PipelineCacheOutcome::Taken);
     second.reset();
     cache.back() ^= std::byte{1};
-    auto damaged = opened({.allowSoftware = true, .pipelineCache = cache});
+    auto damaged = opened({.adapters = render::Adapters::Any, .pipelineCache = cache});
     RAWFRAME_EXPECT(damaged != nullptr && damaged->pipelineCacheOutcome() == render::PipelineCacheOutcome::Damaged);
     RAWFRAME_EXPECT(render::nameOf(render::PipelineCacheOutcome::OtherDriver) == "other_driver");
 }
@@ -268,7 +268,7 @@ RAWFRAME_TEST(ADriversPipelineCacheIsKeptForTheNextDevice) {
 RAWFRAME_TEST(NoHardwareAdapterIsNotASoftwareOne) {
     // Asked without software, a machine whose only adapter is lavapipe
     // finds none; one with a GPU opens it. Neither is a crash or a hang.
-    auto device = render::Device::request({.allowSoftware = false});
+    auto device = render::Device::request({.adapters = render::Adapters::Hardware});
     RAWFRAME_EXPECT(device.has_value());
     if (!device.has_value()) {
         return;
@@ -277,6 +277,25 @@ RAWFRAME_TEST(NoHardwareAdapterIsNotASoftwareOne) {
         const auto kOpen = (*device)->open();
         if (!kOpen.has_value() || *kOpen) {
             RAWFRAME_EXPECT(!kOpen.has_value() || !(*device)->adapter()->software);
+            return;
+        }
+    }
+    RAWFRAME_EXPECT(false);
+}
+
+RAWFRAME_TEST(ASoftwareDeviceIsARasterizerOnTheCpuThoughAGpuIsListedFirst) {
+    // Asked for software only, a machine with a GPU listed first still
+    // opens its software rasterizer (lavapipe, WARP); one without any finds
+    // none. Neither is a crash or a hang.
+    auto device = render::Device::request({.adapters = render::Adapters::Software});
+    RAWFRAME_EXPECT(device.has_value());
+    if (!device.has_value()) {
+        return;
+    }
+    for (int poll = 0; poll < 1000; ++poll) {
+        const auto kOpen = (*device)->open();
+        if (!kOpen.has_value() || *kOpen) {
+            RAWFRAME_EXPECT(!kOpen.has_value() || (*device)->adapter()->software);
             return;
         }
     }
@@ -317,7 +336,7 @@ RAWFRAME_TEST(ARuntimesDeviceOpensOnItsOwnAdapterAmongThoseListed) {
     // Vulkan loader or no adapter answers, it skips unless a Vulkan adapter
     // is required.
     Runtime runtime(true);
-    auto device = render::Device::request({.allowSoftware = true, .vulkan = &runtime});
+    auto device = render::Device::request({.adapters = render::Adapters::Any, .vulkan = &runtime});
     const std::optional<bool> kOpened = device.has_value() ? openToTheEnd(**device) : std::optional<bool>{false};
     if (kOpened != true) {
         RAWFRAME_EXPECT(!vulkanRequired());
@@ -328,7 +347,7 @@ RAWFRAME_TEST(ARuntimesDeviceOpensOnItsOwnAdapterAmongThoseListed) {
     RAWFRAME_EXPECT(kObjects.has_value() && kObjects->physicalDevice == static_cast<void*>(runtime.chosen));
 
     Runtime elsewhere(false);
-    auto unlisted = render::Device::request({.allowSoftware = true, .vulkan = &elsewhere});
+    auto unlisted = render::Device::request({.adapters = render::Adapters::Any, .vulkan = &elsewhere});
     RAWFRAME_EXPECT(unlisted.has_value());
     if (unlisted.has_value()) {
         RAWFRAME_EXPECT(openToTheEnd(**unlisted) == false);

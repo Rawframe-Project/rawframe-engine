@@ -162,7 +162,7 @@ RAWFRAME_TEST(AFrameOutOfCommandSpaceIsRefusedWithMaulRhisOwnOutcome) {
     // and the frame is refused with the capacity error Maul RHI answered,
     // which says what ran out, never a state error the renderer chose, and
     // with the limit the device named.
-    const auto kDevice = opened({.allowSoftware = true, .frameCommandBytes = 4096});
+    const auto kDevice = opened({.adapters = render::Adapters::Any, .frameCommandBytes = 4096});
     if (kDevice == nullptr) {
         return;
     }
