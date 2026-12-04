@@ -464,10 +464,14 @@ public:
         // of its own shows it to be drawn again: a device too slow
         // to draw four frames a second never skipped one.
         const bool kReadForStream = stream_.has_value() && !capture_.has_value();
-        // Nor for a picture shared: the editor holds the last one made.
+        // Nor for a picture shared once the last frame made was placed into
+        // the ring: the editor holds it, or has it on its way. One streamed
+        // while the editor held both, or whose placing waited on its
+        // pipeline, is drawn into the ring again.
+        const bool kSharedLast = sharing_ && lastShared_;
         if (madeAt_.has_value() &&
-            (now_ - *madeAt_ < kLongestUnchanged || kReadForStream || sharing_ || kWindowsKeepTheirPictures) &&
-            (!target_.readBack || kReadForStream) && (target_.images.empty() || sharing_) &&
+            (now_ - *madeAt_ < kLongestUnchanged || kReadForStream || kSharedLast || kWindowsKeepTheirPictures) &&
+            (!target_.readBack || kReadForStream) && (target_.images.empty() || kSharedLast) &&
             target_.width == lastWidth_ && target_.height == lastHeight_ && sameAsides() &&
             std::ranges::all_of(joined_, [&](const Joined& joined) {
                 return unchanged_.contains(joined.recorder);
@@ -479,6 +483,7 @@ public:
         for (const Joined& joined : joined_) {
             recorders.push_back(joined.recorder);
         }
+        const std::uint64_t kPlacedBefore = framer_->statistics().imagesPlaced;
         const auto kMade = framer_->make(recorders, target_);
         endHeadset(kMade.has_value() && *kMade);
         if (!kMade.has_value()) {
@@ -487,7 +492,8 @@ public:
         }
         if (*kMade) {
             ++submitted_;
-            shared_ += sharing_ ? 1U : 0U;
+            lastShared_ = sharing_ && framer_->statistics().imagesPlaced > kPlacedBefore;
+            shared_ += lastShared_ ? 1U : 0U;
             madeAt_ = now_;
             if (framePeriod_.has_value()) {
                 dueAt_ = dueAt_.has_value() && now_ - *dueAt_ < *framePeriod_ ? *dueAt_ + *framePeriod_
@@ -724,6 +730,8 @@ private:
     /// Whether the frame planned places into a shared texture; frames that
     /// did, and plans left while the editor held both.
     bool sharing_ = false;
+    /// Whether the last frame made was placed into the ring.
+    bool lastShared_ = false;
     std::uint64_t shared_ = 0;
     std::uint64_t shareWaits_ = 0;
     /// The last frame read back, kept for the capture.
