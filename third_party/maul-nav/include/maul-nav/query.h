@@ -50,6 +50,12 @@ extern "C"
         // cost per meter: NaN with mnav_errorInvalid, below 0 or past the
         // bound, an infinity included, with mnav_errorLimit.
         float enterCosts[MNAV_AREA_TYPES];
+        // What crossing an off-mesh link of each kind costs, as a factor on
+        // the cost the link declares, MNAV_MIN_AREA_COST to
+        // MNAV_MAX_AREA_COST; 1 by default. A slow climber pays more for a
+        // ladder than a light one, from the same link. Every call that takes
+        // a filter refuses a factor as it does a cost per meter.
+        float kindCosts[MNAV_LINK_KINDS];
         // Whether straight paths are pulled tight by length alone, as
         // Detour pulls them; false by default. Otherwise a straight path
         // weighs each area's cost per meter: where the cost changes along
@@ -86,6 +92,10 @@ extern "C"
         // Every walkable area type: all but area 0.
         filter.areas = ~(uint64_t)1;
         filter.kinds = ~(uint64_t)0;
+        for (int kind = 0; kind < MNAV_LINK_KINDS; ++kind)
+        {
+            filter.kindCosts[kind] = 1.0f;
+        }
         return filter;
     }
 
@@ -210,6 +220,17 @@ extern "C"
         // none. The context holds the search over them, 28 bytes each.
         int32_t transitions;
     } mnavQueryLimits;
+
+    // Tighter bounds a context's path searches keep, within the limits it
+    // was made with (mnavQuery_SetSearchLimits).
+    typedef struct mnavSearchLimits
+    {
+        // Nodes one search may open, 1 to the context's limits.nodes.
+        int32_t nodes;
+        // The longest path searched, in meters, more than 0 and at most
+        // the context's limits.pathLength.
+        float pathLength;
+    } mnavSearchLimits;
 
     // How a query context is made. Build it with mnavDefaultQueryDef.
     typedef struct mnavQueryDef
@@ -356,6 +377,43 @@ extern "C"
     /// code the object runs calls back in.
     MNAV_API uint64_t mnavQuery_GetMisuse(const mnavQuery* query);
 
+    /// Sets the bounds the context's path searches keep from this call on:
+    /// mnavQuery_FindPath, mnavQuery_FindShortestPath, a sliced search
+    /// begun after it (one begun before keeps the bounds it began with),
+    /// mnavQuery_CheckReachable, mnavQuery_ReplanCorridor,
+    /// mnavQuery_FindGridPath, mnavQuery_FindGraphPath and the flight path
+    /// searches. A search held by them ends as one held by the context's
+    /// limits does, mnav_pathOutOfNodes or mnav_pathTooLong, with the way
+    /// to the place nearest the end. A guard that looks only 20 m for the
+    /// player, or a search cut to a frame's budget, shares one context with
+    /// the full searches. The searches the library makes for itself keep
+    /// the context's full limits: a hierarchy's build, update and paths
+    /// (mnavQuery_FindHierarchicalPath), and link generation. A new context
+    /// searches with its full limits. Nothing is allocated.
+    ///
+    /// @param query  The context.
+    /// @param limits The bounds: nodes from 1 to the context's
+    ///               limits.nodes, pathLength more than 0 and at most its
+    ///               limits.pathLength.
+    /// @return `mnav_success`; `mnav_errorInvalid` for a NULL context or a
+    /// NaN path length; `mnav_errorLimit` for a bound out of its range, an
+    /// infinity included, which leaves the bounds as they were. Also
+    /// `mnav_errorBusy` when called back in from host code a call using the
+    /// context runs, one misuse counted.
+    /// @par Thread safety
+    /// Safe from any thread; the context is used by one thread at a time.
+    MNAV_NODISCARD MNAV_API mnavResult mnavQuery_SetSearchLimits(mnavQuery* query,
+                                                                 mnavSearchLimits limits);
+
+    /// Returns the bounds the context's path searches keep.
+    ///
+    /// @param query The context.
+    /// @return The bounds; the context's limits until
+    /// mnavQuery_SetSearchLimits sets others; zeroed for NULL.
+    /// @par Thread safety
+    /// Safe from any thread; the context is used by one thread at a time.
+    MNAV_API mnavSearchLimits mnavQuery_GetSearchLimits(const mnavQuery* query);
+
     /// Searches for a short way from a point on one polygon to a point
     /// on another: A* over the edges between polygons, its
     /// heuristic the straight distance to the end point; ties go to the
@@ -368,7 +426,8 @@ extern "C"
     /// another, and the heuristic is scaled by the cheapest included area's
     /// cost; polygons of
     /// excluded areas other than the start polygon are not entered. Attached
-    /// off-mesh links of included kinds are crossed at their declared cost,
+    /// off-mesh links of included kinds are crossed at their declared cost
+    /// times their kind's factor in the filter,
     /// the heuristic scaled down to the lowest cost per meter among them.
     /// The corridor found is pulled tight into a straight path with the
     /// funnel algorithm, stretch by stretch between links.
@@ -412,7 +471,8 @@ extern "C"
     /// by portal.
     /// Polygons of excluded areas other than the start polygon are not
     /// entered. Attached off-mesh links of included kinds are crossed at
-    /// their declared cost, from the takeoff point to the landing point.
+    /// their declared cost times their kind's factor in the filter, from
+    /// the takeoff point to the landing point.
     /// Ties go to the node made first. When the nodes run out, the
     /// A* search tells whether the end can be reached at all, and an end it
     /// cannot reach ends the search as no path. The result is that of mnavQuery_FindPath:
@@ -1089,8 +1149,9 @@ extern "C"
     /// area the filter includes costs the same and none costs anything to
     /// enter, the search is jump point search, else A*
     /// with the octile distance; on 4 it is A* with the Manhattan
-    /// distance. Each keeps the context's node limit and path length, and
-    /// ends as mnavQuery_FindPath does, with the path to the cell nearest
+    /// distance. Each keeps the context's search limits
+    /// (mnavQuery_SetSearchLimits), nodes and path length, and ends as
+    /// mnavQuery_FindPath does, with the path to the cell nearest
     /// the end when the end is not reached. A grid search ends any sliced
     /// search.
     ///

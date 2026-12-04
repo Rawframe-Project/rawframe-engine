@@ -140,6 +140,8 @@ typedef struct mnavSearch
     int32_t endSlot;
     int32_t endPolygon;
     double limit;
+    // The most nodes it may make, kept from its beginning.
+    int32_t nodeLimit;
     bool outOfNodes;
     bool tooLong;
     bool notLoaded;
@@ -183,6 +185,7 @@ typedef struct mnavFlightSliced
     double end[3];
     int32_t endBlock[4];
     double limit;
+    int32_t nodeLimit;
     int32_t current;
     int32_t from;
     int32_t found;
@@ -218,6 +221,8 @@ struct mnavQuery
     // runs.
     mnavHostCode host;
     mnavQueryLimits limits;
+    // The bounds the path searches the host calls keep, within the limits.
+    mnavSearchLimits bounds;
     // One block of nodes serves a navmesh, grid, graph or flight search,
     // whichever ran last; grid, graph and flight nodes are the smaller.
     union
@@ -334,21 +339,24 @@ int32_t mnavPopNode(mnavQuery* query);
 double mnavHeuristicScale(const mnavNavmesh* navmesh, const mnavQueryFilter* filter);
 
 // The search calls without the misuse count, for calls inside the
-// library, which run in its floating-point environment already.
+// library, which run in its floating-point environment already. A bounded
+// search keeps the context's search limits (mnavQuery_SetSearchLimits),
+// as the searches a host calls do; one the library makes for itself (a
+// hierarchy's, a link generation's) keeps the context's full limits.
 mnavResult mnavBeginPathWork(mnavQuery* query, const mnavNavmesh* navmesh,
                              const mnavQueryFilter* filter, mnavPolygonId startPolygon,
-                             mnavPos3 start, mnavPolygonId endPolygon, mnavPos3 end);
+                             mnavPos3 start, mnavPolygonId endPolygon, mnavPos3 end, bool bounded);
 mnavResult mnavContinuePathWork(mnavQuery* query, const mnavNavmesh* navmesh, int32_t nodes,
                                 bool* endedOut);
 mnavResult mnavFindPathWork(mnavQuery* query, const mnavNavmesh* navmesh,
                             const mnavQueryFilter* filter, mnavPolygonId startPolygon,
-                            mnavPos3 start, mnavPolygonId endPolygon, mnavPos3 end,
+                            mnavPos3 start, mnavPolygonId endPolygon, mnavPos3 end, bool bounded,
                             mnavPath* pathOut);
 mnavResult mnavFinishPathWork(mnavQuery* query, const mnavNavmesh* navmesh, mnavPath* pathOut);
 mnavResult mnavCheckReachableWork(mnavQuery* query, const mnavNavmesh* navmesh,
                                   const mnavQueryFilter* filter, mnavPolygonId startPolygon,
                                   mnavPos3 start, mnavPolygonId endPolygon, mnavPos3 end,
-                                  mnavPathEnd* endOut);
+                                  bool bounded, mnavPathEnd* endOut);
 mnavResult mnavMoveAlongSurfaceWork(mnavQuery* query, const mnavNavmesh* navmesh,
                                     const mnavQueryFilter* filter, mnavPolygonId startPolygon,
                                     mnavPos3 start, mnavPos3 end, mnavMove* moveOut);

@@ -151,7 +151,7 @@ MNAV_NODISCARD static bool Walks(const Gen* g, Spot from, Spot to)
     }
     mnavPath path;
     if (mnavFindPathWork(g->query, g->navmesh, g->filter, from.polygon, from.point, to.polygon,
-                         to.point, &path) != mnav_success ||
+                         to.point, false, &path) != mnav_success ||
         path.end != mnav_pathFound)
     {
         return false;

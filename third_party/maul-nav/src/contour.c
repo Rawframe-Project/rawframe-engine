@@ -88,20 +88,26 @@ static void MarkEdges(const Tracer* tracer)
 {
     const mnavCompactField* field = tracer->field;
     int32_t width = field->frame.width;
-    for (int32_t c = 0; c < width * width; ++c)
+    // By row and column rather than by column index, which would take a
+    // division for each link.
+    for (int32_t z = 0; z < width; ++z)
     {
-        for (uint32_t i = field->columns[c]; i < field->columns[c + 1]; ++i)
+        for (int32_t x = 0; x < width; ++x)
         {
-            uint8_t edges = 0;
-            for (int32_t direction = 0; IsRegion(tracer->ids[i]) && direction < 4; ++direction)
+            int32_t c = x + z * width;
+            for (uint32_t i = field->columns[c]; i < field->columns[c + 1]; ++i)
             {
-                int64_t n = Linked(field, c % width, c / width, i, direction);
-                if (n < 0 || tracer->ids[n] != tracer->ids[i])
+                uint8_t edges = 0;
+                for (int32_t direction = 0; IsRegion(tracer->ids[i]) && direction < 4; ++direction)
                 {
-                    edges |= (uint8_t)(1u << direction);
+                    int64_t n = Linked(field, x, z, i, direction);
+                    if (n < 0 || tracer->ids[n] != tracer->ids[i])
+                    {
+                        edges |= (uint8_t)(1u << direction);
+                    }
                 }
+                tracer->edges[i] = edges;
             }
-            tracer->edges[i] = edges;
         }
     }
 }

@@ -25,7 +25,7 @@ mnavResult mnavSearchCluster(const mnavHierarchy* h, mnavQuery* query, const mna
                              bool backward, int32_t cluster, mnavPolygonId polygon, mnavPos3 point)
 {
     mnavResult result =
-        mnavBeginPathWork(query, navmesh, &h->filter, polygon, point, polygon, point);
+        mnavBeginPathWork(query, navmesh, &h->filter, polygon, point, polygon, point, false);
     if (result != mnav_success)
     {
         return result;
@@ -313,7 +313,7 @@ static mnavResult Refine(const mnavHierarchy* h, mnavQuery* query, const mnavNav
         g->heap[count++] = u;
     }
     mnavResult result =
-        mnavBeginPathWork(query, navmesh, &h->filter, startPolygon, start, endPolygon, end);
+        mnavBeginPathWork(query, navmesh, &h->filter, startPolygon, start, endPolygon, end, false);
     int32_t cluster = h->clusterOf[startPolygon.slot - 1];
     *foundOut = true;
     for (int32_t i = count - 1; i >= 0 && result == mnav_success && *foundOut; --i)
@@ -407,14 +407,14 @@ static MNAV_NOINLINE mnavResult FindHierarchicalPathWork(mnavQuery* query,
     if (first == h->clusterOf[endPolygon.slot - 1])
     {
         return mnavFindPathWork(query, navmesh, &h->filter, startPolygon, start, endPolygon, end,
-                                pathOut);
+                                false, pathOut);
     }
     // Ends within a cluster's side of each other try the plain search
     // first, which finds the cheapest way where it has the nodes.
     if (Near(h, navmesh, start, end))
     {
         result = mnavFindPathWork(query, navmesh, &h->filter, startPolygon, start, endPolygon, end,
-                                  pathOut);
+                                  false, pathOut);
         if (result != mnav_success || pathOut->end != mnav_pathOutOfNodes)
         {
             return result;
@@ -428,7 +428,7 @@ static MNAV_NOINLINE mnavResult FindHierarchicalPathWork(mnavQuery* query,
     if (!SearchGraph(h, &query->graph, end))
     {
         return mnavFindPathWork(query, navmesh, &h->filter, startPolygon, start, endPolygon, end,
-                                pathOut);
+                                false, pathOut);
     }
     bool found = false;
     result = Refine(h, query, navmesh, startPolygon, start, endPolygon, end, &found);
@@ -439,7 +439,7 @@ static MNAV_NOINLINE mnavResult FindHierarchicalPathWork(mnavQuery* query,
     if (!found)
     {
         return mnavFindPathWork(query, navmesh, &h->filter, startPolygon, start, endPolygon, end,
-                                pathOut);
+                                false, pathOut);
     }
     return mnavFinishPathWork(query, navmesh, pathOut);
 }

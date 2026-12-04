@@ -68,24 +68,29 @@ static void RelaxPair(const mnavCompactField* field, uint16_t* distance, int32_t
 static void Sweep(const mnavCompactField* field, uint16_t* distance, bool forward)
 {
     int32_t width = field->frame.width;
-    for (int32_t step = 0; step < width * width; ++step)
+    // Every column in index order, or backward: rows, then columns, so
+    // that x and z need no division of the column index.
+    for (int32_t row = 0; row < width; ++row)
     {
-        int32_t c = forward ? step : width * width - 1 - step;
-        int32_t x = c % width;
-        int32_t z = c / width;
-        for (uint32_t i = field->columns[c]; i < field->columns[c + 1]; ++i)
+        int32_t z = forward ? row : width - 1 - row;
+        for (int32_t column = 0; column < width; ++column)
         {
-            if (forward)
+            int32_t x = forward ? column : width - 1 - column;
+            int32_t c = x + z * width;
+            for (uint32_t i = field->columns[c]; i < field->columns[c + 1]; ++i)
             {
-                // From -X and from -Z, with the diagonals -X-Z and +X-Z.
-                RelaxPair(field, distance, x, z, i, 0, 3);
-                RelaxPair(field, distance, x, z, i, 3, 2);
-            }
-            else
-            {
-                // From +X and from +Z, with the diagonals +X+Z and -X+Z.
-                RelaxPair(field, distance, x, z, i, 2, 1);
-                RelaxPair(field, distance, x, z, i, 1, 0);
+                if (forward)
+                {
+                    // From -X and from -Z, with the diagonals -X-Z and +X-Z.
+                    RelaxPair(field, distance, x, z, i, 0, 3);
+                    RelaxPair(field, distance, x, z, i, 3, 2);
+                }
+                else
+                {
+                    // From +X and from +Z, with the diagonals +X+Z and -X+Z.
+                    RelaxPair(field, distance, x, z, i, 2, 1);
+                    RelaxPair(field, distance, x, z, i, 1, 0);
+                }
             }
         }
     }
@@ -101,11 +106,15 @@ mnavResult mnavErode(mnavMemory* memory, mnavCompactField* field, int32_t radius
         return result;
     }
     int32_t width = field->frame.width;
-    for (int32_t c = 0; c < width * width; ++c)
+    for (int32_t z = 0; z < width; ++z)
     {
-        for (uint32_t i = field->columns[c]; i < field->columns[c + 1]; ++i)
+        for (int32_t x = 0; x < width; ++x)
         {
-            distance[i] = IsBoundary(field, c % width, c / width, i) ? 0 : FAR;
+            int32_t c = x + z * width;
+            for (uint32_t i = field->columns[c]; i < field->columns[c + 1]; ++i)
+            {
+                distance[i] = IsBoundary(field, x, z, i) ? 0 : FAR;
+            }
         }
     }
     Sweep(field, distance, true);

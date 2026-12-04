@@ -865,8 +865,8 @@ static MNAV_NOINLINE mnavResult ReplanCorridorWork(mnavQuery* query, const mnavN
         mnavKeepPath(query, pathOut);
         return mnav_success;
     }
-    result =
-        mnavFindPathWork(query, navmesh, filter, from.polygon, start, to.polygon, end, pathOut);
+    result = mnavFindPathWork(query, navmesh, filter, from.polygon, start, to.polygon, end, true,
+                              pathOut);
     return result == mnav_success ? mnavSetCorridor(corridor, pathOut) : result;
 }
 

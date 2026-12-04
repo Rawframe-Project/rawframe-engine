@@ -267,7 +267,7 @@ static void Open(mnavSearch* s, int32_t from, const Key* key, mnavPos3 a, mnavPo
         }
         return;
     }
-    if (query->nodeCount == query->limits.nodes)
+    if (query->nodeCount == s->nodeLimit)
     {
         s->outOfNodes = true;
         return;
@@ -390,7 +390,7 @@ static void ExpandArrivals(mnavSearch* s, int32_t n)
                    .low = arrival.link * 2 + (arrival.reverse ? 1 : 0)};
         mnavPos3 landing = arrival.reverse ? state->start : state->end;
         mnavPos3 from = arrival.reverse ? state->end : state->start;
-        Open(s, n, &key, landing, from, (double)link->def.cost);
+        Open(s, n, &key, landing, from, mnavLinkCost(s->filter, link->def.kind, link->def.cost));
     }
 }
 
@@ -425,7 +425,8 @@ static void ExpandOffMesh(mnavSearch* s, int32_t n)
                    .tag = MNAV_TAG_OFFMESH,
                    .low = attachment.link * 2 + (attachment.reverse ? 1 : 0)};
         Open(s, n, &key, attachment.reverse ? state->end : state->start,
-             attachment.reverse ? state->start : state->end, (double)link->def.cost);
+             attachment.reverse ? state->start : state->end,
+             mnavLinkCost(s->filter, link->def.kind, link->def.cost));
     }
 }
 
@@ -477,7 +478,8 @@ MNAV_NODISCARD static bool Nearer(const mnavQuery* query, int32_t a, int32_t b)
 }
 
 // The heuristic's scale: the cheapest included area's cost, or less for
-// a kind of link the filter crosses that costs less per meter.
+// a kind of link the filter crosses that costs less per meter, its
+// cheapest link's cost per meter times the kind's factor.
 double mnavHeuristicScale(const mnavNavmesh* navmesh, const mnavQueryFilter* filter)
 {
     double scale = mnavCheapest(filter);
@@ -485,7 +487,7 @@ double mnavHeuristicScale(const mnavNavmesh* navmesh, const mnavQueryFilter* fil
     uint64_t kinds = navmesh->linkKinds & filter->kinds;
     for (int32_t k = 0; kinds != 0 && k < MNAV_LINK_KINDS; ++k)
     {
-        double perMeter = navmesh->costPerMeter[k];
+        double perMeter = navmesh->costPerMeter[k] * (double)filter->kindCosts[k];
         scale = ((kinds >> k) & 1u) != 0 && perMeter < scale ? perMeter : scale;
     }
     return scale;
@@ -506,7 +508,7 @@ static mnavPathEnd EndOf(const mnavSearch* s)
 
 mnavResult mnavBeginPathWork(mnavQuery* query, const mnavNavmesh* navmesh,
                              const mnavQueryFilter* filter, mnavPolygonId startPolygon,
-                             mnavPos3 start, mnavPolygonId endPolygon, mnavPos3 end)
+                             mnavPos3 start, mnavPolygonId endPolygon, mnavPos3 end, bool bounded)
 {
     if (query != nullptr && mnavHostCalledBack(&query->host))
     {
@@ -541,7 +543,8 @@ mnavResult mnavBeginPathWork(mnavQuery* query, const mnavNavmesh* navmesh,
                       end,
                       (int32_t)endPolygon.slot - 1,
                       (int32_t)endPolygon.polygon,
-                      (double)query->limits.pathLength,
+                      (double)(bounded ? query->bounds.pathLength : query->limits.pathLength),
+                      bounded ? query->bounds.nodes : query->limits.nodes,
                       false,
                       false,
                       false,
@@ -582,7 +585,7 @@ static MNAV_NOINLINE mnavResult BeginPathCounted(mnavQuery* query, const mnavNav
 {
     return mnavHostCountInvalid(
         mnavHostFirst(MNAV_HOST(query), MNAV_HOST(navmesh)),
-        mnavBeginPathWork(query, navmesh, filter, startPolygon, start, endPolygon, end));
+        mnavBeginPathWork(query, navmesh, filter, startPolygon, start, endPolygon, end, true));
 }
 
 mnavResult mnavQuery_BeginPath(mnavQuery* query, const mnavNavmesh* navmesh,
@@ -858,7 +861,7 @@ mnavResult mnavQuery_FinishPath(mnavQuery* query, const mnavNavmesh* navmesh, mn
 
 mnavResult mnavFindPathWork(mnavQuery* query, const mnavNavmesh* navmesh,
                             const mnavQueryFilter* filter, mnavPolygonId startPolygon,
-                            mnavPos3 start, mnavPolygonId endPolygon, mnavPos3 end,
+                            mnavPos3 start, mnavPolygonId endPolygon, mnavPos3 end, bool bounded,
                             mnavPath* pathOut)
 {
     if (query != nullptr && mnavHostCalledBack(&query->host))
@@ -870,7 +873,7 @@ mnavResult mnavFindPathWork(mnavQuery* query, const mnavNavmesh* navmesh,
         return mnav_errorInvalid;
     }
     mnavResult result =
-        mnavBeginPathWork(query, navmesh, filter, startPolygon, start, endPolygon, end);
+        mnavBeginPathWork(query, navmesh, filter, startPolygon, start, endPolygon, end, bounded);
     bool ended = false;
     while (result == mnav_success && !ended)
     {
@@ -888,7 +891,7 @@ static MNAV_NOINLINE mnavResult FindPathCounted(mnavQuery* query, const mnavNavm
     mnavPath pathMade = {0};
     mnavResult result = mnavHostCountInvalid(
         mnavHostFirst(MNAV_HOST(query), MNAV_HOST(navmesh)),
-        mnavFindPathWork(query, navmesh, filter, startPolygon, start, endPolygon, end,
+        mnavFindPathWork(query, navmesh, filter, startPolygon, start, endPolygon, end, true,
                          pathOut != nullptr ? &pathMade : nullptr));
     mnavGiveOutput(result, false, pathOut, &pathMade, sizeof(pathMade));
     return result;
@@ -908,7 +911,7 @@ mnavResult mnavQuery_FindPath(mnavQuery* query, const mnavNavmesh* navmesh,
 mnavResult mnavCheckReachableWork(mnavQuery* query, const mnavNavmesh* navmesh,
                                   const mnavQueryFilter* filter, mnavPolygonId startPolygon,
                                   mnavPos3 start, mnavPolygonId endPolygon, mnavPos3 end,
-                                  mnavPathEnd* endOut)
+                                  bool bounded, mnavPathEnd* endOut)
 {
     if (query != nullptr && mnavHostCalledBack(&query->host))
     {
@@ -919,7 +922,7 @@ mnavResult mnavCheckReachableWork(mnavQuery* query, const mnavNavmesh* navmesh,
         return mnav_errorInvalid;
     }
     mnavResult result =
-        mnavBeginPathWork(query, navmesh, filter, startPolygon, start, endPolygon, end);
+        mnavBeginPathWork(query, navmesh, filter, startPolygon, start, endPolygon, end, bounded);
     bool ended = false;
     while (result == mnav_success && !ended)
     {
@@ -945,7 +948,7 @@ static MNAV_NOINLINE mnavResult CheckReachableCounted(mnavQuery* query, const mn
     mnavPathEnd endMade = 0;
     mnavResult result = mnavHostCountInvalid(
         mnavHostFirst(MNAV_HOST(query), MNAV_HOST(navmesh)),
-        mnavCheckReachableWork(query, navmesh, filter, startPolygon, start, endPolygon, end,
+        mnavCheckReachableWork(query, navmesh, filter, startPolygon, start, endPolygon, end, true,
                                endOut != nullptr ? &endMade : nullptr));
     mnavGiveOutput(result, false, endOut, &endMade, sizeof(endMade));
     return result;

@@ -25,13 +25,15 @@ static const mnavQueryFilter s_default = {MNAV_QUERY_FILTER_COOKIE,
                                           WALKABLE_AREAS,
                                           ~(uint64_t)0,
                                           {0},
+                                          {ONES16, ONES16, ONES16, ONES16},
                                           false};
 
 static_assert(sizeof(s_default.costs) == 64 * sizeof(float), "the default lists 64 costs");
+static_assert(sizeof(s_default.kindCosts) == 64 * sizeof(float), "the default lists 64 factors");
 
-// Whether every cost and entering cost lies within its bounds: one pass
-// with no branch per area, which a NaN fails, as it fails every ordered
-// comparison.
+// Whether every cost, entering cost and link factor lies within its
+// bounds: one pass with no branch per area or kind, which a NaN fails, as
+// it fails every ordered comparison.
 MNAV_NODISCARD static bool AllWithin(const mnavQueryFilter* filter)
 {
     int within = 1;
@@ -41,6 +43,11 @@ MNAV_NODISCARD static bool AllWithin(const mnavQueryFilter* filter)
         float enter = filter->enterCosts[a];
         within &= (cost >= MNAV_MIN_AREA_COST) & (cost <= MNAV_MAX_AREA_COST) & (enter >= 0.0f) &
                   (enter <= MNAV_MAX_ENTER_COST);
+    }
+    for (int32_t k = 0; k < MNAV_LINK_KINDS; ++k)
+    {
+        float factor = filter->kindCosts[k];
+        within &= (factor >= MNAV_MIN_AREA_COST) & (factor <= MNAV_MAX_AREA_COST);
     }
     return within != 0;
 }
@@ -82,6 +89,18 @@ mnavResult mnavCheckFilter(const mnavQueryFilter* filter, const mnavQueryFilter*
             return mnav_errorInvalid;
         }
         if (cost < 0.0f || cost > MNAV_MAX_ENTER_COST)
+        {
+            return mnav_errorLimit;
+        }
+    }
+    for (int32_t k = 0; k < MNAV_LINK_KINDS; ++k)
+    {
+        float factor = filter->kindCosts[k];
+        if (isnan(factor))
+        {
+            return mnav_errorInvalid;
+        }
+        if (factor < MNAV_MIN_AREA_COST || factor > MNAV_MAX_AREA_COST)
         {
             return mnav_errorLimit;
         }

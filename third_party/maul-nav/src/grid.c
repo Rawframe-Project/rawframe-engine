@@ -59,6 +59,20 @@ typedef struct Grid
     int32_t best;
 } Grid;
 
+// A cell a jump passed over without making it a node: the node it was
+// reached from, the cell the way turned at when it went diagonally and then
+// straight, and its cost, length and heuristic as a node's.
+typedef struct Passed
+{
+    int32_t from;
+    bool turns;
+    mnavCell turn;
+    mnavCell cell;
+    double cost;
+    double length;
+    double remaining;
+} Passed;
+
 MNAV_NODISCARD static bool Open(const Grid* g, int32_t x, int32_t y)
 {
     if (x < 0 || y < 0 || x >= g->grid->width || y >= g->grid->height)
@@ -188,7 +202,7 @@ static void Reach(Grid* g, int32_t from, int32_t x, int32_t y, double length, do
     int32_t node = q->table[at];
     if (node == MNAV_NO_NODE)
     {
-        if (q->nodeCount == q->limits.nodes)
+        if (q->nodeCount == q->bounds.nodes)
         {
             g->outOfNodes = true;
             return;
@@ -395,6 +409,93 @@ static void ExpandJump(Grid* g, int32_t node)
     }
 }
 
+// Takes cell (x, y), reached from node from by a way of the length given,
+// as the cell passed nearest the end when it is nearer than the one held,
+// or as near and cheaper, and within the path length.
+static void Pass(const Grid* g, Passed* passed, int32_t from, const mnavCell* turn, int32_t x,
+                 int32_t y, double length)
+{
+    const GridNode* parent = &g->nodes[from];
+    double distance = Distance(g, x, y, g->end.x, g->end.y);
+    if (parent->length + length + distance > g->limit)
+    {
+        return;
+    }
+    double remaining = distance * g->cheapest;
+    double cost = parent->cost + length * g->uniform;
+    if (remaining < passed->remaining || (remaining == passed->remaining && cost < passed->cost))
+    {
+        *passed = (Passed){from,
+                           turn != nullptr,
+                           turn != nullptr ? *turn : (mnavCell){0, 0},
+                           (mnavCell){x, y},
+                           cost,
+                           parent->length + length,
+                           remaining};
+    }
+}
+
+// Walks again the straight jump StraightFinds makes from a cell a diagonal
+// jump from node from reached, the given length from it, passing each cell;
+// returns what StraightFinds does.
+MNAV_NODISCARD static bool PassStraight(const Grid* g, Passed* passed, int32_t from, mnavCell turn,
+                                        double length, int32_t dx, int32_t dy)
+{
+    int32_t x = turn.x;
+    int32_t y = turn.y;
+    for (int32_t steps = 1;; ++steps)
+    {
+        x += dx;
+        y += dy;
+        if (!Open(g, x, y))
+        {
+            return false;
+        }
+        Pass(g, passed, from, &turn, x, y, length + (double)steps * (double)g->grid->cellSize);
+        if (IsEnd(g, x, y) || Forced(g, x, y, dx, dy))
+        {
+            return true;
+        }
+    }
+}
+
+// Walks again the jumps ExpandJump made from a node, as Jump makes them,
+// passing every cell they crossed.
+static void PassJumps(const Grid* g, int32_t node, Passed* passed)
+{
+    Step directions[8];
+    int32_t count = Directions(g, node, directions);
+    for (int32_t d = 0; d < count; ++d)
+    {
+        int32_t dx = directions[d].dx;
+        int32_t dy = directions[d].dy;
+        bool diagonal = dx != 0 && dy != 0;
+        double step = (diagonal ? DIAGONAL : 1.0) * (double)g->grid->cellSize;
+        int32_t x = g->nodes[node].x;
+        int32_t y = g->nodes[node].y;
+        for (int32_t steps = 1;; ++steps)
+        {
+            x += dx;
+            y += dy;
+            if (!Open(g, x, y))
+            {
+                break;
+            }
+            double length = (double)steps * step;
+            Pass(g, passed, node, nullptr, x, y, length);
+            mnavCell here = {x, y};
+            // Both straight jumps run, as both cells they pass are reached.
+            bool across = diagonal && PassStraight(g, passed, node, here, length, dx, 0);
+            bool along = diagonal && PassStraight(g, passed, node, here, length, 0, dy);
+            if (IsEnd(g, x, y) || (diagonal ? across || along : Forced(g, x, y, dx, dy)) ||
+                (diagonal && !(Open(g, x + dx, y) && Open(g, x, y + dy))))
+            {
+                break;
+            }
+        }
+    }
+}
+
 // Whether node a lies nearer the end than node b: by the heuristic, then
 // the cost, then the index.
 MNAV_NODISCARD static bool Nearer(const GridNode* nodes, int32_t a, int32_t b)
@@ -431,8 +532,9 @@ static double Uniform(const mnavQueryFilter* filter)
     return cost;
 }
 
-// Writes the path to a node: its turning cells, from the start.
-static mnavGridPath PathTo(const Grid* g, int32_t last, mnavPathEnd end)
+// Writes the path to a node, and on to a cell passed beyond it when
+// passed is not NULL: its turning cells, from the start.
+static mnavGridPath PathTo(const Grid* g, int32_t last, mnavPathEnd end, const Passed* passed)
 {
     mnavCell* cells = g->query->cells;
     int32_t count = 0;
@@ -448,6 +550,19 @@ static mnavGridPath PathTo(const Grid* g, int32_t last, mnavPathEnd end)
         cells[i] = cells[count - 1 - i];
         cells[count - 1 - i] = swap;
     }
+    double cost = g->nodes[last].cost;
+    double length = g->nodes[last].length;
+    if (passed != nullptr)
+    {
+        // The cells hold twice the nodes and one more: room for two.
+        if (passed->turns)
+        {
+            cells[count++] = passed->turn;
+        }
+        cells[count++] = passed->cell;
+        cost = passed->cost;
+        length = passed->length;
+    }
     // Keep the ends and the cells where the direction changes.
     int32_t kept = count > 0 ? 1 : 0;
     for (int32_t i = 1; i < count; ++i)
@@ -460,7 +575,26 @@ static mnavGridPath PathTo(const Grid* g, int32_t last, mnavPathEnd end)
             cells[kept++] = cells[i];
         }
     }
-    return (mnavGridPath){end, g->nodes[last].cost, g->nodes[last].length, cells, kept};
+    return (mnavGridPath){end, cost, length, cells, kept};
+}
+
+// Writes the path of a search that ended short of the end, to the cell
+// nearest it. Jump point search makes nodes only where the way may turn,
+// so that cell may be one it passed over: the jumps are walked again to
+// find it.
+static mnavGridPath PathToNearest(const Grid* g, mnavPathEnd end)
+{
+    const GridNode* best = &g->nodes[g->best];
+    Passed passed = {MNAV_NO_NODE, false, {0, 0}, {0, 0}, best->cost, 0.0, best->remaining};
+    if (g->uniform > 0.0 && g->directions == 8)
+    {
+        for (int32_t node = 0; node < g->query->nodeCount; ++node)
+        {
+            PassJumps(g, node, &passed);
+        }
+    }
+    return passed.from != MNAV_NO_NODE ? PathTo(g, passed.from, end, &passed)
+                                       : PathTo(g, g->best, end, nullptr);
 }
 
 MNAV_NODISCARD static bool GoodGrid(const mnavGrid* grid, mnavCell a, mnavCell b)
@@ -506,7 +640,7 @@ static MNAV_NOINLINE mnavResult FindGridPathWork(mnavQuery* query, const mnavGri
               grid->moves == mnav_gridMovesFour ? 4 : 8,
               Uniform(&query->filter),
               mnavCheapest(&query->filter),
-              (double)query->limits.pathLength,
+              (double)query->bounds.pathLength,
               false,
               false,
               MNAV_NO_NODE,
@@ -524,7 +658,7 @@ static MNAV_NOINLINE mnavResult FindGridPathWork(mnavQuery* query, const mnavGri
     query->table[Slot(&g, start.x, start.y)] = 0;
     if (!Open(&g, start.x, start.y))
     {
-        *pathOut = PathTo(&g, 0, mnav_pathNone);
+        *pathOut = PathTo(&g, 0, mnav_pathNone, nullptr);
         return mnav_success;
     }
     Place(&g, query->heapCount++, 0);
@@ -550,7 +684,8 @@ static MNAV_NOINLINE mnavResult FindGridPathWork(mnavQuery* query, const mnavGri
                          : g.outOfNodes          ? mnav_pathOutOfNodes
                          : g.tooLong             ? mnav_pathTooLong
                                                  : mnav_pathNone;
-    *pathOut = PathTo(&g, g.found != MNAV_NO_NODE ? g.found : g.best, ending);
+    *pathOut =
+        g.found != MNAV_NO_NODE ? PathTo(&g, g.found, ending, nullptr) : PathToNearest(&g, ending);
     return mnav_success;
 }
 

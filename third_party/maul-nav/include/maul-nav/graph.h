@@ -172,8 +172,9 @@ extern "C"
     /// the path found is a cheapest one. The open list takes the least
     /// total, then the node made first; each point's edges are tried in the
     /// order the graph was given them, so the same graph and ends give the
-    /// same path on every platform. It keeps the context's node limit, a node
-    /// a point reached, and path length, and ends as mnavQuery_FindPath does,
+    /// same path on every platform. It keeps the context's search limits
+    /// (mnavQuery_SetSearchLimits), nodes (a node a point reached) and path
+    /// length, and ends as mnavQuery_FindPath does,
     /// with the path to the point nearest the end by the heuristic when the
     /// end is not reached. A graph search ends any sliced search.
     ///

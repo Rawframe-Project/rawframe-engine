@@ -100,8 +100,9 @@ RAWFRAME_TEST(AGridPathFromAClosedCellIsNoneAndOneWalledOffFallsShort) {
     const auto kFromWall = kPen->path({3, 0}, {0, 0}, GridMoves::Eight);
     RAWFRAME_EXPECT(kFromWall.has_value() && kFromWall->end == PathEnd::OffMesh);
     const auto kPenned = kPen->path({0, 1}, {4, 1}, GridMoves::Eight);
+    // Short of the end, at the cell nearest it the way reaches.
     RAWFRAME_EXPECT(kPenned.has_value() && kPenned->end == PathEnd::Partial && !kPenned->cells.empty() &&
-                    kPenned->cells.front() == (GridCell{0, 1}));
+                    kPenned->cells.front() == (GridCell{0, 1}) && kPenned->cells.back() == (GridCell{2, 1}));
     // A cell outside the grid is refused.
     const auto kOutside = kPen->path({0, 0}, {5, 0}, GridMoves::Eight);
     RAWFRAME_EXPECT(!kOutside.has_value() && kOutside.error().code() == code(NavigationError::Invalid));

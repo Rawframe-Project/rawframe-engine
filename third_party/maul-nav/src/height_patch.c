@@ -7,6 +7,7 @@
 
 #include "allocator.h"
 #include "compact.h"
+#include "invariant.h"
 #include "polymesh.h"
 #include "region.h"
 
@@ -43,7 +44,8 @@ static void Take(Flood* flood, int32_t fx, int32_t fz, uint32_t i, int32_t index
 {
     flood->patch->heights[index] = flood->field->spans[i].floor;
     flood->patch->queue[flood->tail * 2 + 0] = i;
-    flood->patch->queue[flood->tail * 2 + 1] = (uint32_t)(fx + fz * flood->field->frame.width);
+    MNAV_ASSERT(fx >= 0 && fx <= 0xFFFF && fz >= 0 && fz <= 0xFFFF);
+    flood->patch->queue[flood->tail * 2 + 1] = (uint32_t)fx | (uint32_t)fz << 16;
     flood->tail += 1;
 }
 
@@ -139,14 +141,13 @@ static void TakeVertices(Flood* flood, const mnavPolyMesh* mesh, const mnavPolyg
 static void Spread(Flood* flood)
 {
     const mnavCompactField* field = flood->field;
-    int32_t width = field->frame.width;
     while (flood->head < flood->tail)
     {
         uint32_t i = flood->patch->queue[flood->head * 2 + 0];
-        int32_t column = (int32_t)flood->patch->queue[flood->head * 2 + 1];
+        uint32_t place = flood->patch->queue[flood->head * 2 + 1];
         flood->head += 1;
-        int32_t fx = column % width;
-        int32_t fz = column / width;
+        int32_t fx = (int32_t)(place & 0xFFFFu);
+        int32_t fz = (int32_t)(place >> 16);
         for (int32_t d = 0; d < 4; ++d)
         {
             if (field->spans[i].links[d] == MNAV_NO_LINK)
