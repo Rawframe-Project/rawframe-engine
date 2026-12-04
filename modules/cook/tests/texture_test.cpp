@@ -10,6 +10,8 @@
 
 #include <algorithm>
 #include <span>
+#include <string>
+#include <utility>
 #include <vector>
 
 using namespace rawframe;
@@ -162,4 +164,59 @@ RAWFRAME_TEST(AGradingTableCooksIntoAVolume) {
     fs::copy_file(fs::path{RAWFRAME_TEXTURE_DATA} / "pattern.png", kGrades / "swap.cube");
     kSidecar("\"grading\": true");
     RAWFRAME_EXPECT(kCook().failures.size() == 1);
+}
+
+namespace {
+
+/// The formats of the textures a cook of `project`'s sources for `target`
+/// wrote.
+std::vector<texture::Format>
+formatsCookedFor(const Project& project, std::span<const Importer> importers, std::string target) {
+    std::vector<texture::Format> formats;
+    const auto kReport = cookSources(
+        CookRequest{.sources = project.sources, .output = project.output, .importers = importers, .target = target});
+    RAWFRAME_EXPECT(kReport.has_value() && kReport->failures.empty());
+    const auto kManifest = content::readManifest(readText(project.output / "content.manifest"));
+    for (const content::ManifestEntry& each : kManifest.value_or(std::vector<content::ManifestEntry>{})) {
+        if (each.type.value == texture::kTextureType) {
+            const std::string kBytes = readText(project.output / each.locator);
+            const auto kRead = texture::decode(std::as_bytes(std::span{kBytes.data(), kBytes.size()}));
+            if (kRead.has_value()) {
+                formats.push_back(kRead->format);
+            }
+        }
+    }
+    std::ranges::sort(formats);
+    return formats;
+}
+
+} // namespace
+
+// A texture's block form is its target's: BC7 on a desktop and in a
+// browser, ASTC 4x4 on a phone, ETC2 on a phone without ASTC; one kept
+// exact stays exact on every target, and a target there is not is refused.
+RAWFRAME_TEST(ATexturesBlockFormIsItsTargets) {
+    const Project kProject;
+    const fs::path kImages = kProject.sources / "images";
+    fs::create_directories(kImages);
+    fs::copy_file(fs::path{RAWFRAME_TEXTURE_DATA} / "pattern.png", kImages / "sprite.png");
+    fs::copy_file(fs::path{RAWFRAME_TEXTURE_DATA} / "pattern.tga", kImages / "pixels.tga");
+    writeText(kImages / "sprite.png.rfmeta", sidecar("000000000000000000000000000000c1", "", "rawframe.texture"));
+    writeText(kImages / "pixels.tga.rfmeta",
+              sidecar("000000000000000000000000000000c2", "\"exact\": true", "rawframe.texture"));
+    static const std::array<Importer, 2> kImporters = {audioImporter(), textureImporter()};
+    using texture::Format;
+    for (const auto& [kTarget, kBlocks] : {std::pair<std::string, Format>{"any", Format::Bc7Srgb},
+                                           {"desktop", Format::Bc7Srgb},
+                                           {"web", Format::Bc7Srgb},
+                                           {"android", Format::Astc4x4Srgb},
+                                           {"ios", Format::Astc4x4Srgb},
+                                           {"android-etc2", Format::Etc2Rgba8Srgb}}) {
+        std::vector<Format> expected{Format::Rgba8Srgb, kBlocks};
+        std::ranges::sort(expected);
+        RAWFRAME_EXPECT(formatsCookedFor(kProject, kImporters, kTarget) == expected);
+    }
+    const auto kRefused = cookSources(CookRequest{
+        .sources = kProject.sources, .output = kProject.output, .importers = kImporters, .target = "phone"});
+    RAWFRAME_EXPECT(!kRefused.has_value());
 }

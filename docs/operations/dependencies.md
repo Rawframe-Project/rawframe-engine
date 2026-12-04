@@ -33,6 +33,8 @@ Every third-party library is vendored under `third_party/` at an exact revision 
 | Zstandard 1.5.7 | `facebook/zstd` | `f8745da6ff1ad1e7bab384bd1f9d742439278e99` | BSD-3-Clause | `lib/common`, `lib/compress`, `lib/decompress`, the two headers, `LICENSE` |
 | Wuffs 0.4.0-alpha.10 | `google/wuffs-mirror-release-c` | `7411f488fe2e2c205c3d3b3d28638b7356522930` | Apache-2.0 | `release/c/wuffs-v0.4.c` with one [engine change](#engine-changes-to-vendored-code), the licenses; `wuffs.cpp` is the engine's |
 | bc7enc_rdo | `richgel999/bc7enc_rdo` | `b9438627eef73a1157e84201b6fa6eb2ffd6d9f0` | MIT | the encoder and decoder, `LICENSE` |
+| astc-encoder 5.7.1 | `ARM-software/astc-encoder` | `0affb51aaf0e0de3a8b038fa32487d59754a1eed` (`5.7.1`) | Apache-2.0 | the library's `Source/astcenc*.cpp` and `.h`, `LICENSE.txt` |
+| etcpak 2.1 | `wolfpld/etcpak` | `7f15da4739cc5f8562311bdbb800436986d268ca` (`2.1`) | BSD-3-Clause; `bcdec.h` MIT or Unlicense | ETC2 and EAC compression (`ProcessRGB`, `Tables`, `Dither` and the headers they include), the decoder (`Decode`, `bcdec`), `LICENSE.txt` |
 | cgltf 1.15 | `jkuhlmann/cgltf` | `360db1a95480fe102ae9c69b27c5d101167ff5ba` | MIT | `cgltf.h`, `LICENSE`; `cgltf.c` and `rawframe_gltf_checks.c` and `.h` are the engine's |
 | CLDR 48.1.0 (JSON) | `unicode-org/cldr-json` | `d2988851207ba643d9ccc4c2e895e5ca1f4fbaf3` | Unicode-3.0 | the core supplements the localization tables are made from, every modern-coverage locale's `numbers.json`, `LICENSE` |
 | OpenXR SDK 1.1.63 | `KhronosGroup/OpenXR-SDK` | `f2448a8797c85814aa892efc1ab8707900fbcc78` | Apache-2.0 | the loader, its headers and jsoncpp, the licenses |
@@ -46,7 +48,7 @@ Each library has an update script that replaces its folder from a checkout or ar
 | Kest | `tools/update_kest.sh <checkout> <revision>` |
 | A Maul library | `tools/update_maul.sh <library> <release archive>`, with its `SHA256SUMS` beside it, or `tools/update_maul.sh <library> <checkout> <revision>` for one without a release; `<library>` is `maul2d`, `maul3d`, `maul-unicode`, `maul-window`, `maul-rhi`, `maul-ui`, `maul-tween`, `maul-nav` or `maul-audio` |
 | MsQuic and OpenSSL | `tools/update_quic.sh <msquic revision> <openssl revision>`, then the two revisions in `third_party/quic.cmake` |
-| cgltf, miniaudio, Opus, Wuffs, Zstandard | `tools/update_cgltf.sh`, `update_miniaudio.sh`, `update_opus.sh`, `update_wuffs.sh`, `update_zstd.sh` with `<checkout> <revision>` |
+| astc-encoder, cgltf, etcpak, miniaudio, Opus, Wuffs, Zstandard | `tools/update_astcenc.sh`, `update_cgltf.sh`, `update_etcpak.sh`, `update_miniaudio.sh`, `update_opus.sh`, `update_wuffs.sh`, `update_zstd.sh` with `<checkout> <revision>` |
 | FreeType and HarfBuzz | `tools/update_text_deps.sh`, checked against the SHA-256 Maul UI's `cmake/TextDependencies.cmake` pins |
 | OpenType Sanitizer | `tools/update_ots.sh`, from its release archive checked by SHA-256 |
 | CLDR | `tools/update_cldr.sh <cldr-json commit>`, then `tools/generate_cldr.py` |

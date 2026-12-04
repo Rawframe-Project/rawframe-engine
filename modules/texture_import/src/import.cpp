@@ -1,5 +1,6 @@
 #include "rawframe/texture_import/import.h"
 
+#include "phone_blocks.h"
 #include "rawframe/base/elementary.h"
 #include "rawframe/texture/errors.h"
 
@@ -103,12 +104,20 @@ Image halve(const Image& image, bool srgb) {
     return half;
 }
 
-/// A level of the image, as it is or in BC7 blocks; a partial block at an
-/// edge repeats the edge's texels.
-texture::Level levelOf(const Image& image, Format format) {
+/// A level of the image, as it is or in blocks; a partial block at an edge
+/// repeats the edge's texels.
+result::Result<texture::Level> levelOf(const Image& image, Format format) {
     texture::Level level{.width = image.width, .height = image.height};
     if (format == Format::Rgba8 || format == Format::Rgba8Srgb) {
         level.bytes = image.rgba;
+        return level;
+    }
+    if (format == Format::Astc4x4 || format == Format::Astc4x4Srgb) {
+        RAWFRAME_TRY_ASSIGN(level.bytes, astcBlocks(image, format == Format::Astc4x4Srgb));
+        return level;
+    }
+    if (format == Format::Etc2Rgba8 || format == Format::Etc2Rgba8Srgb) {
+        level.bytes = etc2Blocks(image);
         return level;
     }
     static std::once_flag initialized;
@@ -187,15 +196,23 @@ result::Result<texture::Texture> cookTexture(const Image& image, const CookSetti
     if (image.width == 0 || image.height == 0 || image.rgba.size() != std::size_t{image.width} * image.height * 4) {
         return bad("an image's bytes do not fill its sides");
     }
-    const Format kFormat = settings.exact ? (settings.srgb ? Format::Rgba8Srgb : Format::Rgba8)
-                                          : (settings.srgb ? Format::Bc7Srgb : Format::Bc7);
-    texture::Texture cooked{.format = kFormat};
-    cooked.levels.push_back(levelOf(image, kFormat));
+    Format format = settings.srgb ? Format::Bc7Srgb : Format::Bc7;
+    if (settings.exact) {
+        format = settings.srgb ? Format::Rgba8Srgb : Format::Rgba8;
+    } else if (settings.compression == Compression::Astc4x4) {
+        format = settings.srgb ? Format::Astc4x4Srgb : Format::Astc4x4;
+    } else if (settings.compression == Compression::Etc2Rgba8) {
+        format = settings.srgb ? Format::Etc2Rgba8Srgb : Format::Etc2Rgba8;
+    }
+    texture::Texture cooked{.format = format};
+    RAWFRAME_TRY_ASSIGN(texture::Level first, levelOf(image, format));
+    cooked.levels.push_back(std::move(first));
     Image current;
     const Image* above = &image;
     while (settings.levels && (above->width > 1 || above->height > 1)) {
         current = halve(*above, settings.srgb);
-        cooked.levels.push_back(levelOf(current, kFormat));
+        RAWFRAME_TRY_ASSIGN(texture::Level next, levelOf(current, format));
+        cooked.levels.push_back(std::move(next));
         above = &current;
     }
     RAWFRAME_TRY(texture::validate(cooked));
@@ -214,6 +231,12 @@ result::Result<Image> texelsOf(const texture::Texture& cooked, std::size_t level
     if (cooked.format == Format::Rgba8 || cooked.format == Format::Rgba8Srgb) {
         image.rgba = kLevel.bytes;
         return image;
+    }
+    if (cooked.format == Format::Astc4x4 || cooked.format == Format::Astc4x4Srgb) {
+        return astcTexels(kLevel.bytes, kLevel.width, kLevel.height, cooked.format == Format::Astc4x4Srgb);
+    }
+    if (cooked.format == Format::Etc2Rgba8 || cooked.format == Format::Etc2Rgba8Srgb) {
+        return etc2Texels(kLevel.bytes, kLevel.width, kLevel.height);
     }
     image.rgba.resize(std::size_t{image.width} * image.height * 4);
     const std::uint32_t kBlocksWide = (image.width + 3) / 4;

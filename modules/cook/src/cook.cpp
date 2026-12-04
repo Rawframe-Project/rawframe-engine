@@ -338,8 +338,10 @@ result::Result<base::Sha256Digest> digestOfFile(const std::filesystem::path& pat
 
 Reads::Reads(std::filesystem::path sources,
              std::filesystem::path directory,
-             std::map<std::string, content::ResourceId, std::less<>> subassets)
-    : sources_(std::move(sources)), directory_(std::move(directory)), subassets_(std::move(subassets)) {
+             std::map<std::string, content::ResourceId, std::less<>> subassets,
+             std::string target)
+    : sources_(std::move(sources)), directory_(std::move(directory)), subassets_(std::move(subassets)),
+      target_(std::move(target)) {
 }
 
 result::Result<content::ResourceId> Reads::subasset(std::string_view key) {
@@ -444,6 +446,9 @@ base::Sha256Digest Reads::digestOfListing(std::span<const std::string> names) {
 }
 
 result::Result<CookReport> cookSources(const CookRequest& request) {
+    if (std::ranges::find(kTargets, request.target) == kTargets.end()) {
+        return std::unexpected<result::Error>{failure(CookError::BadRequest, "no such target profile", request.target)};
+    }
     std::error_code error;
     const std::filesystem::path kSources = std::filesystem::canonical(request.sources, error);
     if (error || !std::filesystem::is_directory(kSources)) {
@@ -526,7 +531,8 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
         } else {
             // Twice, and the same both times, or it is not published. One
             // Reads for both, so both see one input.
-            Reads reads{kSources, std::filesystem::path{planned.source}.parent_path(), planned.subassets};
+            Reads reads{
+                kSources, std::filesystem::path{planned.source}.parent_path(), planned.subassets, request.target};
             auto first = planned.importer->cook(planned.bytes, planned.settings, reads);
             if (!first.has_value()) {
                 report.failures.push_back(std::move(first).error().withContext("path", planned.source));

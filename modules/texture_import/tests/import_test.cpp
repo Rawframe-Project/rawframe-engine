@@ -4,6 +4,7 @@
 // linear light weighted by alpha; BC7 keeps the image close and cooks to
 // the same bytes every time.
 
+#include "rawframe/base/sha256.h"
 #include "rawframe/test/files.h"
 #include "rawframe/test/test.h"
 #include "rawframe/texture/errors.h"
@@ -11,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -240,4 +242,139 @@ RAWFRAME_TEST(BlockCompressionStaysCloseAndCooksTheSameEveryTime) {
     const auto kPattern = cookTexture(*decodeImage(source("pattern.png")));
     RAWFRAME_EXPECT(kPattern.has_value() && kPattern->levels.size() == 4 && kPattern->levels[3].bytes.size() == 16 &&
                     texelsOf(*kPattern, 3).has_value());
+}
+
+namespace {
+
+/// The peak signal to noise ratio of `back` against `image`, over every
+/// channel, in decibels; 99 where they are the same.
+double psnrOf(const Image& image, const Image& back) {
+    double squared = 0;
+    for (std::size_t at = 0; at < image.rgba.size(); ++at) {
+        const double kDifference = std::to_integer<int>(back.rgba[at]) - std::to_integer<int>(image.rgba[at]);
+        squared += kDifference * kDifference;
+    }
+    if (squared == 0) {
+        return 99;
+    }
+    return 10 * std::log10((255.0 * 255.0) / (squared / static_cast<double>(image.rgba.size())));
+}
+
+} // namespace
+
+// A phone's forms: ASTC 4x4 and ETC2 with EAC alpha cook the same bytes
+// every time, keep each channel where it was, and stay close to the
+// picture.
+RAWFRAME_TEST(PhoneFormsCookTheSameEveryTimeAndStayClose) {
+    Image ramp{.width = 32, .height = 8};
+    for (std::uint32_t y = 0; y < ramp.height; ++y) {
+        for (std::uint32_t x = 0; x < ramp.width; ++x) {
+            for (const std::uint32_t kValue : {x * 8, 255 - (x * 8), 96U, std::min(x * 16, 255U)}) {
+                ramp.rgba.push_back(static_cast<std::byte>(kValue));
+            }
+        }
+    }
+    // Pure red, half opaque, over five by three: a partial block at each
+    // edge, and every channel told apart.
+    Image red{.width = 5, .height = 3};
+    for (std::size_t texel = 0; texel < 15; ++texel) {
+        for (const std::uint8_t kValue : {255, 0, 0, 128}) {
+            red.rgba.push_back(static_cast<std::byte>(kValue));
+        }
+    }
+    const auto kJpeg = decodeImage(source("quadrants.jpg"));
+    RAWFRAME_EXPECT(kJpeg.has_value());
+    if (!kJpeg.has_value()) {
+        return;
+    }
+    for (const Compression kCompression : {Compression::Astc4x4, Compression::Etc2Rgba8}) {
+        const char* kName = kCompression == Compression::Astc4x4 ? "astc" : "etc2";
+        const std::array<const Image*, 3> kImages = {&*kJpeg, &ramp, &red};
+        for (const Image* kEach : kImages) {
+            const Image& kImage = *kEach;
+            const CookSettings kSettings{.compression = kCompression};
+            const auto kFirst = cookTexture(kImage, kSettings);
+            const auto kSecond = cookTexture(kImage, kSettings);
+            RAWFRAME_EXPECT(kFirst.has_value() && kSecond.has_value() && *kFirst == *kSecond);
+            if (!kFirst.has_value()) {
+                continue;
+            }
+            RAWFRAME_EXPECT(kFirst->format == (kCompression == Compression::Astc4x4 ? texture::Format::Astc4x4Srgb
+                                                                                    : texture::Format::Etc2Rgba8Srgb));
+            const auto kBack = texelsOf(*kFirst, 0);
+            RAWFRAME_EXPECT(kBack.has_value());
+            if (!kBack.has_value()) {
+                continue;
+            }
+            const double kPsnr = psnrOf(kImage, *kBack);
+            std::printf("%s %ux%u: %.2f dB\n", kName, kImage.width, kImage.height, kPsnr);
+            if (kEach == &red) {
+                const std::array<std::uint8_t, 4> kTexel = texel(*kBack, 4, 2);
+                RAWFRAME_EXPECT(kTexel[0] >= 250 && kTexel[1] <= 5 && kTexel[2] <= 5 && kTexel[3] >= 120 &&
+                                kTexel[3] <= 136);
+            }
+        }
+    }
+}
+
+namespace {
+
+std::string hexOf(const base::Sha256Digest& digest) {
+    std::string text;
+    for (const std::byte kByte : digest) {
+        constexpr std::string_view kDigits = "0123456789abcdef";
+        text += kDigits[std::to_integer<unsigned>(kByte) >> 4U];
+        text += kDigits[std::to_integer<unsigned>(kByte) & 0xFU];
+    }
+    return text;
+}
+
+} // namespace
+
+// The golden values of a phone's forms: the JPEG's quadrants and a busy
+// picture with every level, cooked to ASTC 4x4 and to ETC2, are these bytes
+// on every machine
+// and compiler, whatever its SIMD; a change to an encoder, its settings or
+// its pin is a new cooked generation, with these written again.
+RAWFRAME_TEST(PhoneFormsAreTheSameBytesEverywhere) {
+    const auto kJpeg = decodeImage(source("quadrants.jpg"));
+    RAWFRAME_EXPECT(kJpeg.has_value());
+    if (!kJpeg.has_value()) {
+        return;
+    }
+    // And 64 by 64 texels of a fixed pseudo-random walk over smooth
+    // gradients: blocks that take the encoders' partitioned and
+    // two-plane searches, where SIMD paths would part first.
+    Image busy{.width = 64, .height = 64};
+    std::uint32_t state = 12345;
+    for (std::uint32_t y = 0; y < busy.height; ++y) {
+        for (std::uint32_t x = 0; x < busy.width; ++x) {
+            state = (state * 1664525U) + 1013904223U;
+            for (const std::uint32_t kValue : {(x * 4) ^ (state >> 28U),
+                                               (y * 4) + ((state >> 24U) & 15U),
+                                               ((x + y) * 2) + ((state >> 20U) & 31U),
+                                               255U - ((state >> 16U) & 63U)}) {
+                busy.rgba.push_back(static_cast<std::byte>(kValue & 255U));
+            }
+        }
+    }
+    for (const auto& [kCompression, kGolden] :
+         {std::pair<Compression, std::string_view>{Compression::Astc4x4,
+                                                   "fc73b8b03fe8c78497c0497a2425b6634dea93788561ca222d2ab43884b87592"},
+          std::pair<Compression, std::string_view>{
+              Compression::Etc2Rgba8, "5436205cd6dc2839239835c5a53e2e02bdf7d1d093fadcfdf683389c395eb590"}}) {
+        base::Sha256 digest;
+        for (const Image* kImage : std::array<const Image*, 2>{&*kJpeg, &busy}) {
+            const auto kCooked = cookTexture(*kImage, CookSettings{.compression = kCompression});
+            RAWFRAME_EXPECT(kCooked.has_value());
+            for (const texture::Level& kLevel : kCooked.has_value() ? kCooked->levels : std::vector<texture::Level>{}) {
+                digest.update(kLevel.bytes);
+            }
+        }
+        const std::string kSeen = hexOf(digest.finish());
+        RAWFRAME_EXPECT(kSeen == kGolden);
+        if (kSeen != kGolden) {
+            std::fprintf(stderr, "  %s: %s\n", kCompression == Compression::Astc4x4 ? "astc" : "etc2", kSeen.c_str());
+        }
+    }
 }

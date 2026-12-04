@@ -758,8 +758,11 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "rawframe-export: %s cannot be written\n", kOutput.string().c_str());
         return 1;
     }
+    // Cooked for the devices it runs on: a phone's textures in ASTC 4x4, a
+    // desktop's and a browser's in BC7.
+    const std::string kCookTarget = kAndroid ? "android" : kIos ? "ios" : kWeb ? "web" : "desktop";
     if (!runTool(kTool("cook"),
-                 {kGame.string(), (kWork / "cooked").string(), (kWork / "cache").string()},
+                 {"--target", kCookTarget, kGame.string(), (kWork / "cooked").string(), (kWork / "cache").string()},
                  kWork / "cook.log")) {
         return 1;
     }
