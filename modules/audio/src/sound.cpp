@@ -33,19 +33,21 @@ constexpr std::array<std::string_view, 14> kDocumentFields = {"kind",
 constexpr std::array<std::string_view, 2> kVariantFields = {"resource", "weight"};
 constexpr std::array<std::string_view, 2> kRangeFields = {"minimum", "maximum"};
 constexpr std::array<std::string_view, 2> kLoopFields = {"start", "end"};
-constexpr std::array<std::string_view, 4> kAttenuationFields = {
-    "minimumDistance", "maximumDistance", "falloff", "noListener"};
+constexpr std::array<std::string_view, 5> kAttenuationFields = {
+    "minimumDistance", "maximumDistance", "falloff", "noListener", "curve"};
+constexpr std::array<std::string_view, 2> kCurvePointFields = {"distance", "gain"};
 
 constexpr std::array<std::pair<std::string_view, Selection>, 3> kSelections = {{
     {"sequential", Selection::Sequential},
     {"random", Selection::Random},
     {"random_no_immediate_repeat", Selection::RandomNoImmediateRepeat},
 }};
-constexpr std::array<std::pair<std::string_view, Falloff>, 4> kFalloffs = {{
+constexpr std::array<std::pair<std::string_view, Falloff>, 5> kFalloffs = {{
     {"inverse", Falloff::Inverse},
     {"inverse_square", Falloff::InverseSquare},
     {"linear", Falloff::Linear},
     {"logarithmic", Falloff::Logarithmic},
+    {"curve", Falloff::Curve},
 }};
 constexpr std::array<std::pair<std::string_view, NoListener>, 2> kNoListeners = {{
     {"silent", NoListener::Silent},
@@ -210,6 +212,33 @@ result::Result<SoundDeclaration> readSound(std::string_view text, const Layout& 
         made.maximumDistance = static_cast<float>(kMaximum);
         RAWFRAME_TRY_ASSIGN(made.falloff, closedWord(kBlock, "falloff", kFalloffs));
         RAWFRAME_TRY_ASSIGN(made.noListener, closedWord(kBlock, "noListener", kNoListeners));
+        // A curve's points, given with a curve falloff and only then.
+        RAWFRAME_TRY_ASSIGN(const Value* curve, kBlock.optional("curve", Value::Kind::Array));
+        const std::string kCurvePath = kBlock.pathOf("curve");
+        if ((curve != nullptr) != (made.falloff == Falloff::Curve)) {
+            return invalid(kCurvePath, "a curve falloff has its points, and only it");
+        }
+        if (curve != nullptr) {
+            if (curve->items().size() < 2 || curve->items().size() > limits.maximumCurvePoints) {
+                return invalid(kCurvePath, "a curve has two points or more, within the limit");
+            }
+            for (std::size_t index = 0; index < curve->items().size(); ++index) {
+                const std::string kPath = kCurvePath + "[" + std::to_string(index) + "]";
+                RAWFRAME_TRY_ASSIGN(const Record kPoint, Record::of(curve->items()[index], kCurvePointFields, kPath));
+                RAWFRAME_TRY_ASSIGN(const Value* distance, kPoint.required("distance", Value::Kind::Number));
+                RAWFRAME_TRY_ASSIGN(const Value* gain, kPoint.required("gain", Value::Kind::Number));
+                const double kDistance = *distance->real();
+                const double kGain = *gain->real();
+                const double kAfter = made.curve.empty() ? kMinimum : made.curve.back().distance;
+                if (!(kDistance >= kMinimum && kDistance <= kMaximum) ||
+                    (!made.curve.empty() && !(kDistance > kAfter)) || !(kGain >= 0 && kGain <= 1)) {
+                    return invalid(kPath,
+                                   "a curve's distances rise within the minimum and maximum, each gain nought to one");
+                }
+                made.curve.push_back(
+                    CurvePoint{.distance = static_cast<float>(kDistance), .gain = static_cast<float>(kGain)});
+            }
+        }
         sound.attenuation = made;
     }
     RAWFRAME_TRY_ASSIGN(sound.virtualization, closedWord(kRecord, "virtualization", kVirtualizations));
@@ -239,6 +268,24 @@ float attenuate(const Attenuation& attenuation, float distance) noexcept {
         return 1.0F - ((distance - kMinimum) / (kMaximum - kMinimum));
     case Falloff::Logarithmic:
         return 1.0F - (std::log(distance / kMinimum) / std::log(kMaximum / kMinimum));
+    case Falloff::Curve: {
+        const std::vector<CurvePoint>& kCurve = attenuation.curve;
+        if (kCurve.empty()) {
+            return 0;
+        }
+        if (distance <= kCurve.front().distance) {
+            return kCurve.front().gain;
+        }
+        for (std::size_t at = 1; at < kCurve.size(); ++at) {
+            if (distance <= kCurve[at].distance) {
+                const CurvePoint& kLow = kCurve[at - 1];
+                const CurvePoint& kHigh = kCurve[at];
+                const float kAlong = (distance - kLow.distance) / (kHigh.distance - kLow.distance);
+                return kLow.gain + ((kHigh.gain - kLow.gain) * kAlong);
+            }
+        }
+        return kCurve.back().gain;
+    }
     }
     return 0;
 }

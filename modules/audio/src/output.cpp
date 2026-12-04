@@ -265,8 +265,9 @@ struct Output::State {
 
     /// Makes the stream again on `device` (the null id for the default),
     /// started if it was; a chosen device that refuses is passed over for
-    /// the default. True when a stream was made; with none, the output is
-    /// lost until a device takes one. The lock is held.
+    /// the default. True when the sound moved to a stream made; false when
+    /// it did not, either kept where it plays or, with no stream made, lost
+    /// until a device takes one. The lock is held.
     bool reopen(maudDeviceId device) noexcept {
         // Another device, the default too, is tried beside a stream that
         // plays on, which goes only once the new one is made, so a move
