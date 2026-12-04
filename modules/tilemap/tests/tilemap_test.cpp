@@ -92,9 +92,10 @@ RAWFRAME_TEST(WhatIsNotATilemapIsRefusedByItsLine) {
              "tilemap 1\ngrid 1 1\ntiles\n.\n",
              "tilemap 1\ntileset 0000000000000001 2 2\ngrid 1 1\ntiles\n4\n",
              "tilemap 1\ntileset 0000000000000001 4096 2\n",
-             // A cost of nought, past the dearest, for no tile of the sheet,
+             // A cost of nought, below a thousandth, past the dearest, for no tile of the sheet,
              // on a tile costed twice, or on a solid one.
              "tilemap 1\ntileset 0000000000000001 8 1\ncost 0 1\ngrid 1 1\ntiles\n.\n",
+             "tilemap 1\ntileset 0000000000000001 8 1\ncost 0.0005 1\ngrid 1 1\ntiles\n.\n",
              "tilemap 1\ntileset 0000000000000001 8 1\ncost 1001 1\ngrid 1 1\ntiles\n.\n",
              "tilemap 1\ntileset 0000000000000001 8 1\ncost 2 8\ngrid 1 1\ntiles\n.\n",
              "tilemap 1\ntileset 0000000000000001 8 1\ncost 2 1\ncost 3 1\ngrid 1 1\ntiles\n.\n",

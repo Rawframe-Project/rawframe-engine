@@ -1,7 +1,10 @@
 #include "waypoints.h"
 
+#include "rawframe/navigation/grid.h"
+
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <span>
 #include <utility>
@@ -9,6 +12,13 @@
 namespace rawframe::world_kest {
 
 namespace {
+
+constexpr diagnostics::EventIdentity kWaypointRefused{"world_kest", "navigation_waypoint_refused"};
+constexpr diagnostics::EventIdentity kRoadRefused{"world_kest", "navigation_road_refused"};
+/// The refused waypoints and roads remembered, each told once.
+constexpr std::size_t kMostTold = 64;
+/// The longest road Maul Nav takes, in meters.
+constexpr double kLongestRoad = 1.0e7;
 
 /// The graph a game's waypoints may make, Maul Nav's defaults.
 constexpr std::size_t kMostPoints = 4096;
@@ -66,7 +76,7 @@ public:
     explicit WaypointsSystem(GameWaypoints& owner) noexcept : owner_(&owner) {
     }
     result::Status run(world::SystemContext& context) noexcept override {
-        owner_->gather(context.world);
+        owner_->gather(context.world, context.emitter);
         return {};
     }
 
@@ -114,17 +124,40 @@ result::Status GameWaypoints::declareSystems(const schema::SchemaRegistry& regis
     return {};
 }
 
-void GameWaypoints::gather(world::World& world) {
+void GameWaypoints::gather(world::World& world, diagnostics::Emitter& emitter) {
     gatheredIds_.clear();
     gatheredPoints_.clear();
     gatheredEdges_.clear();
     std::uint64_t duplicates = 0;
     std::uint64_t unjoined = 0;
+    std::uint64_t outOfBounds = 0;
+    // Tells once, while remembered, that `entity` is left out, and why.
+    const auto kTell = [&](world::EntityHandle entity,
+                           const diagnostics::EventIdentity& identity,
+                           std::string_view message,
+                           std::initializer_list<diagnostics::Field> fields) {
+        ++outOfBounds;
+        if (std::ranges::contains(told_, entity)) {
+            return;
+        }
+        if (told_.size() == kMostTold) {
+            told_.erase(told_.begin());
+        }
+        told_.push_back(entity);
+        emitter.log(diagnostics::Severity::Warning, identity, message, fields);
+    };
     // A waypoint's place is its order in the World; an identity another
     // had first is passed over.
-    waypoints_->forEach(world, [&](world::EntityHandle /*entity*/, const NavigationWaypoint& waypoint) {
+    waypoints_->forEach(world, [&](world::EntityHandle entity, const NavigationWaypoint& waypoint) {
         if (std::ranges::contains(gatheredIds_, waypoint.id)) {
             ++duplicates;
+            return;
+        }
+        if (!std::isfinite(waypoint.x) || !std::isfinite(waypoint.y) || !std::isfinite(waypoint.z)) {
+            kTell(entity,
+                  kWaypointRefused,
+                  "a waypoint is left out of the graph: its place is not finite",
+                  {diagnostics::field("id", static_cast<std::uint64_t>(waypoint.id))});
             return;
         }
         gatheredIds_.push_back(waypoint.id);
@@ -138,11 +171,25 @@ void GameWaypoints::gather(world::World& world) {
         }
         return static_cast<std::uint32_t>(kFound - gatheredIds_.begin());
     };
-    roads_->forEach(world, [&](world::EntityHandle /*entity*/, const NavigationRoad& road) {
+    roads_->forEach(world, [&](world::EntityHandle entity, const NavigationRoad& road) {
         const auto kFrom = kPlace(road.from);
         const auto kTo = kPlace(road.to);
         if (!kFrom.has_value() || !kTo.has_value()) {
             ++unjoined;
+            return;
+        }
+        const double kCost = road.cost == 0 ? 1.0 : static_cast<double>(road.cost);
+        const double kLength = road.length;
+        if (!(kCost >= navigation::kLeastGridCost && kCost <= navigation::kMostGridCost) ||
+            !(kLength >= 0 && kLength <= kLongestRoad)) {
+            kTell(entity,
+                  kRoadRefused,
+                  "a road is left out of the graph: its cost is not a thousandth to a million a meter, or its "
+                  "length not nought to ten thousand kilometers",
+                  {diagnostics::field("from", static_cast<std::uint64_t>(road.from)),
+                   diagnostics::field("to", static_cast<std::uint64_t>(road.to)),
+                   diagnostics::field("cost", static_cast<double>(road.cost)),
+                   diagnostics::field("length", static_cast<double>(road.length))});
             return;
         }
         gatheredEdges_.push_back(navigation::GraphEdge{.from = *kFrom,
@@ -153,6 +200,7 @@ void GameWaypoints::gather(world::World& world) {
     });
     statistics_.duplicates = duplicates;
     statistics_.unjoined = unjoined;
+    statistics_.outOfBounds = outOfBounds;
     if (gatheredIds_ == ids_ && samePoints(gatheredPoints_, points_) && sameEdges(gatheredEdges_, edges_)) {
         return;
     }

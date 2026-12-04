@@ -174,26 +174,46 @@ RAWFRAME_TEST(AWalkerAsksItsWayAcrossTheWaypoints) {
         bool unknownFound = false;
         std::uint32_t unknownId = 0;
     };
-    play("roads.game", 3, [](world::World& world) {
-        const auto kAsk =
-            world.registry().find(schema::ComponentTypeId::fromText("6f2d8a41-9c7e-4b15-a3d0-58e1b2c7f904"));
-        RAWFRAME_EXPECT(kAsk.has_value());
-        if (!kAsk.has_value()) {
-            return;
-        }
-        const std::array<world::ColumnTerm, 1> kTerms = {world::ColumnTerm{*kAsk, world::Access::Read}};
-        auto query = world::ColumnQuery::resolve(kTerms, world.registry());
-        Ask asked;
-        query->forEachChunk(world, [&asked](const world::ColumnChunk& chunk) {
-            if (!chunk.entities.empty()) {
-                std::memcpy(&asked, chunk.columns[0], sizeof asked);
+    // A sink keeping the refusals told.
+    class Refusals final : public diagnostics::Sink {
+    public:
+        void accept(const diagnostics::Record& record) noexcept override {
+            if (record.identity.code == "navigation_road_refused") {
+                ++told;
             }
-        });
-        // By the cheap road round the east: waypoint 2 next, twenty meters.
-        RAWFRAME_EXPECT(asked.found && asked.nextId == 2 && asked.nextX == 10 && asked.remaining == 20);
-        // To a waypoint no one placed: the start, not found.
-        RAWFRAME_EXPECT(!asked.unknownFound && asked.unknownId == 1);
-    });
+        }
+        std::size_t told = 0;
+    };
+    Refusals refusals;
+    const std::array<diagnostics::Sink*, 1> kSinks = {&refusals};
+    diagnostics::Router router{diagnostics::RouterSettings{}, kSinks};
+    play(
+        "roads.game",
+        3,
+        [](world::World& world) {
+            const auto kAsk =
+                world.registry().find(schema::ComponentTypeId::fromText("6f2d8a41-9c7e-4b15-a3d0-58e1b2c7f904"));
+            RAWFRAME_EXPECT(kAsk.has_value());
+            if (!kAsk.has_value()) {
+                return;
+            }
+            const std::array<world::ColumnTerm, 1> kTerms = {world::ColumnTerm{*kAsk, world::Access::Read}};
+            auto query = world::ColumnQuery::resolve(kTerms, world.registry());
+            Ask asked;
+            query->forEachChunk(world, [&asked](const world::ColumnChunk& chunk) {
+                if (!chunk.entities.empty()) {
+                    std::memcpy(&asked, chunk.columns[0], sizeof asked);
+                }
+            });
+            // By the cheap road round the east: waypoint 2 next, twenty meters.
+            RAWFRAME_EXPECT(asked.found && asked.nextId == 2 && asked.nextX == 10 && asked.remaining == 20);
+            // To a waypoint no one placed: the start, not found.
+            RAWFRAME_EXPECT(!asked.unknownFound && asked.unknownId == 1);
+        },
+        router.emitter());
+    // The road too dear to take is left out, told once over three ticks,
+    // and the rest of the graph stands.
+    RAWFRAME_EXPECT(refusals.told == 1);
 }
 
 RAWFRAME_TEST(StructuralDoorsTwiceOverAreSkippedAtTheBarrier) {

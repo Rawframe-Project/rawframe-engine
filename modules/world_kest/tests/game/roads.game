@@ -16,4 +16,5 @@ spawn 1 rawframe.navigation.road from=1 to=2
 spawn 1 rawframe.navigation.road from=2 to=3
 spawn 1 rawframe.navigation.road from=1 to=4 cost=3
 spawn 1 rawframe.navigation.road from=4 to=3 cost=3
+spawn 1 rawframe.navigation.road from=1 to=3 cost=5000000
 spawn 1 roads.ask

@@ -8,6 +8,7 @@
 // `Navigation.graphNext` door answers the next waypoint of the cheapest
 // way from one to another, on the server. A client answers no way.
 
+#include "rawframe/diagnostics/emitter.h"
 #include "rawframe/kest/doors.h"
 #include "rawframe/navigation/graph.h"
 #include "rawframe/schema/layout.h"
@@ -75,10 +76,12 @@ struct GameWaypointsStatistics {
     /// Times the graph was given to Maul Nav, and refused.
     std::uint64_t built = 0;
     std::uint64_t refused = 0;
-    /// Waypoints whose identity another had first, and roads naming an
-    /// identity no waypoint has, on the last gathering.
+    /// Waypoints whose identity another had first, roads naming an
+    /// identity no waypoint has, and waypoints and roads out of bounds, on
+    /// the last gathering.
     std::uint64_t duplicates = 0;
     std::uint64_t unjoined = 0;
+    std::uint64_t outOfBounds = 0;
 };
 
 class GameWaypoints final : public world_runtime::SystemContributor {
@@ -92,8 +95,11 @@ public:
                                                 std::vector<world::SystemDeclaration>& systems) noexcept override;
 
     /// Gathers the waypoints and roads, in World order, and gives Maul Nav
-    /// the graph when they changed.
-    void gather(world::World& world);
+    /// the graph when they changed. A waypoint not finite, or a road whose
+    /// cost or length is out of bounds, is left out of it and told once as
+    /// `navigation_waypoint_refused` or `navigation_road_refused` through
+    /// `emitter`; the rest of the graph stands.
+    void gather(world::World& world, diagnostics::Emitter& emitter);
 
     /// The next waypoint of the cheapest way from waypoint `from` to
     /// waypoint `to`, by their identities: the end itself, or the waypoint
@@ -121,6 +127,9 @@ private:
     std::vector<navigation::GraphEdge> gatheredEdges_;
     std::vector<std::uint32_t> gatheredIds_;
     GameWaypointsStatistics statistics_;
+    /// The waypoints and roads told as refused, so each is told once while
+    /// remembered; the latest kept.
+    std::vector<world::EntityHandle> told_;
 };
 
 /// Adds `Navigation.graphNext(from, to)`, answered from `waypoints` (none

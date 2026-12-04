@@ -84,6 +84,7 @@ struct TilemapLimits {
     double mostCell = 100;
     /// The dearest a meter across a tile may cost, and how many costs may
     /// differ: a grid path holds each cost as an area of its own.
+    double leastCost = 0.001;
     double mostCost = 1000;
     std::size_t mostCosts = 62;
 };
@@ -91,7 +92,7 @@ struct TilemapLimits {
 /// Refuses (`InvalidArgument`, naming the line) what is not a tilemap of
 /// this form within `limits`: a tileset of a texture and a sheet of at most
 /// `mostTiles` tiles, a cell above nought and at most `mostCell` meters,
-/// tiles of the sheet, costs above nought and at most `mostCost` for tiles
+/// tiles of the sheet, costs from `leastCost` to `mostCost` for tiles
 /// neither solid nor costed twice, at most `mostCosts` of them differing,
 /// a grid of 1 to `mostCells` each way, and a row of tiles for each of
 /// its rows.

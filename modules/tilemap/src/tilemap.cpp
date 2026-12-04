@@ -146,8 +146,10 @@ result::Result<Tilemap> parseTilemap(std::string_view text, const TilemapLimits&
             }
         } else if (kWords[0] == "cost" && kWords.size() >= 3) {
             const auto kCost = metersOf(kWords[1]);
-            if (!kCost.has_value() || !(*kCost > 0) || *kCost > limits.mostCost) {
-                return refused(line, "a cost is above nought and at most " + base::numberText(limits.mostCost));
+            if (!kCost.has_value() || !(*kCost >= limits.leastCost) || *kCost > limits.mostCost) {
+                return refused(line,
+                               "a cost is " + base::numberText(limits.leastCost) + " to " +
+                                   base::numberText(limits.mostCost));
             }
             for (std::size_t each = 2; each < kWords.size(); ++each) {
                 const auto kTile = numberOf<std::uint16_t>(kWords[each]);
