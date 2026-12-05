@@ -30,11 +30,6 @@
 
 namespace rawframe::view {
 
-/// The radius in meters of the older mark's ring about its point on the
-/// level plane, its turn's handle, which picking finds until it moves onto
-/// the gizmo (`view/gizmo.h`).
-inline constexpr double kMarkRingRadius = 1.25;
-
 /// How a preview's scene is drawn: lit as the game is, its
 /// surfaces' own colors unlit, or their normals as colors. Named by
 /// `viewModeNamed`'s names, which are what a tool sends.
@@ -123,21 +118,6 @@ struct HeldPose {
     std::array<double, 3> at{};
     std::array<double, 4> turn{0, 0, 0, 1};
     std::uint64_t serial = 0;
-};
-
-/// The older mark's handles as the tooling still names them, a bit each:
-/// its axes, drawn as Move's gizmo, and its ring, as Rotate's.
-inline constexpr std::uint8_t kMarkAxes = 1;
-inline constexpr std::uint8_t kMarkRing = 2;
-
-/// A part of the older mark as the tooling still names it: none, an axis
-/// (X, Y, Z), or the ring, drawn as the ring about Y.
-enum class MarkPart : std::uint8_t {
-    None,
-    X,
-    Y,
-    Z,
-    Ring
 };
 
 class PreviewCamera {

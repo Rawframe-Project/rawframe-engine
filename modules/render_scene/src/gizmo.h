@@ -26,8 +26,9 @@ inline constexpr float kGizmoLitWidth = 3.5F;
 inline constexpr float kGizmoEdgeWidth = 1.5F;
 
 /// The share of its alpha a ring's half beyond the gizmo's center keeps,
-/// and the alpha of a plane's square.
-inline constexpr float kGizmoFarRing = 0.35F;
+/// enough to see and grab it, as its near half is; and the alpha of a
+/// plane's square.
+inline constexpr float kGizmoFarRing = 0.6F;
 inline constexpr float kGizmoSquareAlpha = 0.30F;
 
 /// `mark`'s gizmo added to `frame`'s overlay as seen from `eye` through a

@@ -1,6 +1,7 @@
 #include "rawframe/authoring_session/cooked_copy.h"
 #include "rawframe/base/elementary.h"
 #include "rawframe/render/device.h"
+#include "rawframe/view/gizmo.h"
 #include "shell.h"
 
 #include <algorithm>
@@ -16,6 +17,12 @@
 namespace rawframe::studio {
 
 namespace {
+
+/// The gizmo the toolbar's tool shows, by name: none for Select, which only
+/// chooses, then Move's, Rotate's and Scale's, in the toolbar's order.
+std::string_view markTool(std::uint8_t tool) noexcept {
+    return view::gizmoToolName(static_cast<view::GizmoTool>(std::min<std::uint8_t>(tool, 3)));
+}
 
 /// The picture a game streams into a viewport of `at`: its size, made
 /// smaller where its pixels would pass `most`, the UI's share of a frame's
@@ -602,12 +609,8 @@ void ShellParticipant::markChosen(bool letGo) {
             at = std::array<double, 3>{kPose->at("x"), kPose->at("y"), kPose->at("z")};
         }
     }
-    // Its handles the tool's: Move's axes, Rotate's ring, none for
-    // Select, which only chooses, or Scale, which has none of its own.
-    constexpr std::array<std::string_view, 4> kHandles = {"none", "axes", "ring", "none"};
     const Value kLetGo;
-    const std::string kReply =
-        ask(markRecord(next(), scene_, at, kHandles[held_.tool % kHandles.size()], letGo ? &kLetGo : nullptr));
+    const std::string kReply = ask(markRecord(next(), scene_, at, markTool(held_.tool), letGo ? &kLetGo : nullptr));
     if (kReply.find("\"marked\":true") == std::string::npos) {
         return;
     }
@@ -767,12 +770,8 @@ void ShellParticipant::holdDragged(const std::string& source, const std::map<std
     Value held = Value::object();
     held.add("source", Value::string(source));
     held.add("turn", std::move(turn));
-    constexpr std::array<std::string_view, 4> kHandles = {"none", "axes", "ring", "none"};
-    const std::string kReply = ask(markRecord(next(),
-                                              scene_,
-                                              std::array<double, 3>{kDrawn[0], kDrawn[1], kDrawn[2]},
-                                              kHandles[held_.tool % kHandles.size()],
-                                              &held));
+    const std::string kReply = ask(markRecord(
+        next(), scene_, std::array<double, 3>{kDrawn[0], kDrawn[1], kDrawn[2]}, markTool(held_.tool), &held));
     if (kReply.find("\"held\":true") != std::string::npos) {
         dragging_.held->shown = kDrawn;
         ++dragging_.steps;

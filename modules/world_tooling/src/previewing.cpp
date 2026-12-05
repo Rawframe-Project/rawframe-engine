@@ -69,32 +69,27 @@ answerPreview(std::string_view kind, const Value& record, const Value& id, const
         }
         Value made = Value::object();
         made.add("kind", Value::string("tooling.marked"));
-        // The part drawn lit, by name; none unless named.
-        const Value* kLit = record.find("lit");
-        constexpr std::array<std::string_view, 5> kParts = {"", "x", "y", "z", "ring"};
-        std::uint8_t lit = 0;
-        if (kLit != nullptr && !kLit->isNull()) {
-            const auto kNamed = kLit->text() != nullptr ? std::ranges::find(kParts, *kLit->text()) : kParts.end();
-            if (kNamed == kParts.end() || kNamed == kParts.begin()) {
-                return errorLine(id, ToolingError::Malformed, "lit is x, y, z, ring, or null");
+        // The gizmo's tool and the part drawn lit, by name: Move's unless
+        // named, none lit unless named. The Runtime knows the names.
+        constexpr std::size_t kLongestName = 16;
+        const auto kNameOf = [&record](const char* member) -> std::optional<std::string_view> {
+            const Value* kName = record.find(member);
+            if (kName == nullptr || kName->isNull()) {
+                return std::string_view{};
             }
-            lit = static_cast<std::uint8_t>(kNamed - kParts.begin());
-        }
-        // Its handles drawn, by name, each name's place its bits; all
-        // unless named.
-        const Value* kHandles = record.find("handles");
-        constexpr std::array<std::string_view, 4> kHandleNames = {"none", "axes", "ring", "all"};
-        std::uint8_t handles = 3;
-        if (kHandles != nullptr) {
-            const auto kNamed =
-                kHandles->text() != nullptr ? std::ranges::find(kHandleNames, *kHandles->text()) : kHandleNames.end();
-            if (kNamed == kHandleNames.end()) {
-                return errorLine(id, ToolingError::Malformed, "handles are none, axes, ring, or all");
+            if (kName->text() == nullptr || kName->text()->empty() || kName->text()->size() > kLongestName) {
+                return std::nullopt;
             }
-            handles = static_cast<std::uint8_t>(kNamed - kHandleNames.begin());
+            return std::string_view{*kName->text()};
+        };
+        const std::optional<std::string_view> kTool = kNameOf("tool");
+        const std::optional<std::string_view> kLit = kNameOf("lit");
+        if (!kTool.has_value() || !kLit.has_value()) {
+            return errorLine(id, ToolingError::Malformed, "tool and lit are names, or null");
         }
         made.add("marked",
-                 Value::boolean(settings.previewer != nullptr && settings.previewer->mark(kPoint, lit, handles)));
+                 Value::boolean(settings.previewer != nullptr &&
+                                settings.previewer->mark(kPoint, kTool->empty() ? "move" : *kTool, *kLit)));
         return replyLine(id, "answer", std::move(made));
     }
     if (kind == "tooling.paths") {

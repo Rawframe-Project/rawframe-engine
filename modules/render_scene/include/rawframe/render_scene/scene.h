@@ -655,7 +655,7 @@ struct SceneTemporal {
 /// of all three, its edges smoothed by multisampling. Its points are
 /// eye-relative meters along the World's axes, its color linear with its
 /// alpha. Where the scene's depth is nearer, it is drawn at
-/// `kOverlayBehind` of its alpha, so what an object hides still shows.
+/// `kOverlayBehind` of its alpha.
 struct OverlayPiece {
     std::array<std::array<float, 3>, 3> points{};
     std::array<float, 4> color{1, 1, 1, 1};
@@ -666,8 +666,10 @@ struct OverlayPiece {
 
 /// The pieces of the overlay one frame draws at most (a limit point).
 inline constexpr std::size_t kMostOverlayPieces = 2048;
-/// The share of its alpha a piece keeps where the scene is in front.
-inline constexpr float kOverlayBehind = 0.3F;
+/// The share of its alpha a piece keeps where the scene is in front: all
+/// of it, so a gizmo is seen and grabbed whole whatever stands before it,
+/// as the large editors draw theirs.
+inline constexpr float kOverlayBehind = 1.0F;
 
 struct SceneFrame {
     /// World axes to the eye's, and the eye's to clip space (reversed-Z,
