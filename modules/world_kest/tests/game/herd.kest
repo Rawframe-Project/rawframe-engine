@@ -1,0 +1,40 @@
+module herd
+
+// Each of a herd asks its way east past the wall by the flow field, and
+// the way `next` gives for the same; the first asks twenty goals more.
+
+import rawframe.navigation
+
+struct Ask {
+    fromX: f32
+    fromZ: f32
+    found: bool
+    remaining: f32
+    towardX: f32
+    towardZ: f32
+    nextRemaining: f32
+    othersFound: u32
+}
+
+fn ask(count: i32, asks: [Ask]) {
+    let i = 0
+    while i < count {
+        let a = asks[i]
+        let way = navigation.flow(f64(a.fromX), 0.0, f64(a.fromZ), 18.0, 0.0, 2.0)
+        let next = navigation.next(f64(a.fromX), 0.0, f64(a.fromZ), 18.0, 0.0, 2.0)
+        asks[i] = Ask(a.fromX, a.fromZ, way.found, way.remaining, f32(way.x), f32(way.z), next.remaining, a.othersFound)
+        i = i + 1
+    }
+    if count > 0 {
+        let found = u32(0)
+        let g = 0
+        while g < 20 {
+            let other = navigation.flow(2.0, 0.0, 2.0, 18.0, 0.0, 3.0 + f64(g) * 0.5)
+            if other.found {
+                found = found + u32(1)
+            }
+            g = g + 1
+        }
+        asks[0].othersFound = found
+    }
+}

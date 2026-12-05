@@ -85,6 +85,20 @@ struct Volume {
     halfZ: f32
 }
 
+extern fn Navigation.flow(fromX: f64, fromY: f64, fromZ: f64, toX: f64, toY: f64, toZ: f64) -> Step
+
+// As `next`, by a flow field the server builds once toward `to` and keeps
+// for every later asking until the ground is baked again: a crowd going to
+// one place shares one search instead of each searching. The step heads
+// for the nearest way into the next polygon (or a link's takeoff, or on
+// the goal's polygon the goal), and the remaining length weighs each
+// polygon from its way in's middle, so it runs a little longer than
+// `next`'s. The server keeps four goals' fields and builds at most sixteen
+// new ones a tick; past that, and on a client, it finds no way.
+fn flow(fromX: f64, fromY: f64, fromZ: f64, toX: f64, toY: f64, toZ: f64) -> Step {
+    return Navigation.flow(fromX, fromY, fromZ, toX, toY, toZ)
+}
+
 extern fn Navigation.nextWithin(fromX: f64, fromY: f64, fromZ: f64, toX: f64, toY: f64, toZ: f64, usable: u64) -> Step
 extern fn Navigation.area(name: text) -> u32
 

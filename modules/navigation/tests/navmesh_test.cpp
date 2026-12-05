@@ -438,3 +438,138 @@ RAWFRAME_TEST(LinksAreMadeForDropsOffALedgeAndJumpsAcrossAGap) {
     const auto kFine = navmesh.generateLinks({.spacing = 0.01});
     RAWFRAME_EXPECT(!kFine.has_value() && kFine.error().code() == code(NavigationError::Invalid));
 }
+
+namespace {
+
+/// Walks from `from` by `flow`, at most half a meter a step and `steps`
+/// steps, across a link where the way takes one to its landing: where it
+/// arrives, the links it crossed, and whether it arrived.
+struct FlowWalk {
+    Point at{};
+    std::size_t links = 0;
+    bool arrived = false;
+};
+
+FlowWalk walkFlow(const Navmesh& navmesh, const NavmeshFlow& flow, Point from, std::size_t steps) {
+    FlowWalk walk{.at = from};
+    for (std::size_t step = 0; step < steps; ++step) {
+        const auto kStep = navmesh.flowStep(flow, walk.at);
+        if (!kStep.has_value() || !kStep->found) {
+            return walk;
+        }
+        const double kX = kStep->toward[0] - walk.at[0];
+        const double kZ = kStep->toward[2] - walk.at[2];
+        const double kFar = std::sqrt((kX * kX) + (kZ * kZ));
+        if (kStep->arrived && kFar < 0.05) {
+            walk.arrived = true;
+            return walk;
+        }
+        if (kStep->link.has_value() && kFar < 0.05) {
+            const auto kLink = navmesh.link(*kStep->link);
+            if (!kLink.has_value()) {
+                return walk;
+            }
+            // The landing is the link's end, which the test knows.
+            walk.at = {13, 0, walk.at[2]};
+            ++walk.links;
+            continue;
+        }
+        const double kPace = std::min(0.5, kFar);
+        walk.at = kFar > 0 ? Point{walk.at[0] + (kX / kFar * kPace), kStep->toward[1], walk.at[2] + (kZ / kFar * kPace)}
+                           : kStep->toward;
+    }
+    return walk;
+}
+
+} // namespace
+
+RAWFRAME_TEST(AFlowFieldLeadsEveryPlaceToTheNearestGoal) {
+    auto made = Navmesh::create({});
+    auto field = NavmeshFlow::create();
+    RAWFRAME_EXPECT(made.has_value() && field.has_value());
+    if (!made.has_value() || !field.has_value()) {
+        return;
+    }
+    Navmesh& navmesh = **made;
+    NavmeshFlow& flow = **field;
+    // The wall of the first test: two meters high, from the floor's south
+    // side fourteen meters in.
+    const Area kLot{.minX = 0, .minZ = 0, .maxX = 20, .maxZ = 20};
+    const std::vector<Mesh> kWalled = {floor(0, 0, 20, 20), box({8, 0, 0}, {12, 2, 14})};
+    RAWFRAME_EXPECT(navmesh.bake(kWalled, kLot).has_value());
+    RAWFRAME_EXPECT(!flow.current(navmesh));
+    const std::array<Point, 1> kBeyond = {Point{18, 0, 2}};
+    RAWFRAME_EXPECT(navmesh.buildFlow(flow, kBeyond).has_value() && flow.current(navmesh));
+    // From the west side the way goes round the wall's north end, about as
+    // far as the path, and following it arrives.
+    const auto kPath = navmesh.path({2, 0, 2}, {18, 0, 2});
+    const auto kFirst = navmesh.flowStep(flow, {2, 0, 2});
+    RAWFRAME_EXPECT(kPath.has_value() && kFirst.has_value());
+    if (kPath.has_value() && kFirst.has_value()) {
+        std::printf("flow: toward %.2f %.2f %.2f, %.3f m; path %.3f m\n",
+                    kFirst->toward[0],
+                    kFirst->toward[1],
+                    kFirst->toward[2],
+                    kFirst->remaining,
+                    kPath->length);
+        RAWFRAME_EXPECT(kFirst->found && !kFirst->arrived && !kFirst->link.has_value());
+        // The field weighs each polygon from its portal's middle, so it
+        // runs longer than the path pulled tight, but not by half.
+        RAWFRAME_EXPECT(kFirst->remaining >= kPath->length && kFirst->remaining < kPath->length * 1.5);
+    }
+    const FlowWalk kWalked = walkFlow(navmesh, flow, {2, 0, 2}, 200);
+    RAWFRAME_EXPECT(kWalked.arrived && near(kWalked.at, {18, 0.1, 2}, 0.3));
+    // Of two goals, the nearer: the north-west corner from beside it.
+    const std::array<Point, 2> kTwo = {Point{18, 0, 2}, Point{2, 0, 18}};
+    RAWFRAME_EXPECT(navmesh.buildFlow(flow, kTwo).has_value());
+    const auto kNear = navmesh.flowStep(flow, {2, 0, 14});
+    RAWFRAME_EXPECT(kNear.has_value() && kNear->found && kNear->remaining < 5);
+    // Off the navmesh, nothing is found where the point is.
+    const auto kOff = navmesh.flowStep(flow, {2, 0, 40});
+    RAWFRAME_EXPECT(kOff.has_value() && !kOff->found && (kOff->toward == Point{2, 0, 40}));
+    // Baked again, the field is no longer current until it is built again.
+    RAWFRAME_EXPECT(navmesh.bake(kWalled, kLot).has_value() && !flow.current(navmesh));
+    const auto kStale = navmesh.flowStep(flow, {2, 0, 2});
+    RAWFRAME_EXPECT(!kStale.has_value() && kStale.error().code() == code(NavigationError::Invalid));
+    RAWFRAME_EXPECT(navmesh.buildFlow(flow, kTwo).has_value() && flow.current(navmesh));
+    // Refused: too many goals, a goal not finite, a field of no room; and a
+    // field too small for the navmesh.
+    const std::vector<Point> kMany(kMaximumFlowGoals + 1, Point{2, 0, 2});
+    RAWFRAME_EXPECT(!navmesh.buildFlow(flow, kMany).has_value());
+    const std::array<Point, 1> kNan = {Point{NAN, 0, 2}};
+    RAWFRAME_EXPECT(!navmesh.buildFlow(flow, kNan).has_value() && !flow.current(navmesh));
+    const auto kNoRoom = NavmeshFlow::create({.polygons = 0});
+    RAWFRAME_EXPECT(!kNoRoom.has_value() && kNoRoom.error().code() == code(NavigationError::Invalid));
+    auto small = NavmeshFlow::create({.polygons = 1});
+    RAWFRAME_EXPECT(small.has_value());
+    if (small.has_value()) {
+        const auto kCramped = navmesh.buildFlow(**small, kBeyond);
+        RAWFRAME_EXPECT(!kCramped.has_value() && kCramped.error().code() == code(NavigationError::Limit));
+    }
+}
+
+RAWFRAME_TEST(AFlowFieldTakesTheLinksAcrossWhatTheGroundDoesNot) {
+    auto made = Navmesh::create({});
+    auto field = NavmeshFlow::create();
+    RAWFRAME_EXPECT(made.has_value() && field.has_value());
+    if (!made.has_value() || !field.has_value()) {
+        return;
+    }
+    Navmesh& navmesh = **made;
+    NavmeshFlow& flow = **field;
+    // Two floors four meters apart, the goal on the east one.
+    const std::vector<Mesh> kIslands = {floor(0, 0, 8, 8), floor(12, 0, 20, 8)};
+    RAWFRAME_EXPECT(navmesh.bake(kIslands, {.minX = 0, .minZ = 0, .maxX = 20, .maxZ = 8}).has_value());
+    const std::array<Point, 1> kEast = {Point{18, 0, 4}};
+    RAWFRAME_EXPECT(navmesh.buildFlow(flow, kEast).has_value());
+    const auto kCut = navmesh.flowStep(flow, {2, 0, 4});
+    RAWFRAME_EXPECT(kCut.has_value() && !kCut->found);
+    // A jump across: a commit leaves the field behind, and built again it
+    // leads to the takeoff, across, and on.
+    const auto kJump = navmesh.addLink(
+        {.start = {7, 0, 4}, .end = {13, 0, 4}, .cost = 3, .kind = static_cast<std::uint8_t>(LinkKind::Jump)});
+    RAWFRAME_EXPECT(kJump.has_value() && navmesh.commit().has_value() && !flow.current(navmesh));
+    RAWFRAME_EXPECT(navmesh.buildFlow(flow, kEast).has_value());
+    const FlowWalk kWalked = walkFlow(navmesh, flow, {2, 0, 4}, 100);
+    RAWFRAME_EXPECT(kWalked.arrived && kWalked.links == 1 && near(kWalked.at, {18, 0.1, 4}, 0.3));
+}

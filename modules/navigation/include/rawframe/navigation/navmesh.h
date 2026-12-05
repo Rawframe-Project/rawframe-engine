@@ -215,6 +215,38 @@ struct Path {
     double length = 0;
 };
 
+/// The most goals one flow field is built toward.
+inline constexpr std::size_t kMaximumFlowGoals = 64;
+
+/// What a flow field holds room for: polygons, tile slots and links, each
+/// at least the navmesh's for a build to succeed.
+struct FlowSettings {
+    /// 1 to 16,777,216.
+    std::size_t polygons = 65536;
+    /// 1 to 1,048,576.
+    std::size_t tiles = 4096;
+    /// 1 to 1,048,576.
+    std::size_t links = 4096;
+};
+
+/// The way on from a point by a flow field: whether a goal is reached from
+/// there (`found`), and whether the point is on a goal's polygon
+/// (`arrived`); where to head, the nearest point of the way into the next
+/// polygon, a link's takeoff point, or on a goal's polygon the goal; the
+/// link taken there, if it is one's takeoff; and what the way costs from
+/// the point, its meters weighed by the areas they cross, about. Off the
+/// navmesh or where no goal is reached, nothing is found and `toward` is
+/// the point.
+struct FlowStep {
+    bool found = false;
+    bool arrived = false;
+    Point toward{};
+    std::optional<LinkId> link;
+    double remaining = 0;
+};
+
+class NavmeshFlow;
+
 /// What a navmesh holds and what its bakes did.
 struct NavmeshStatistics {
     std::uint32_t tiles = 0;
@@ -276,6 +308,24 @@ public:
     /// (`Limit`) past kMaximumGeneratedLinks.
     [[nodiscard]] result::Result<std::vector<Link>> generateLinks(const LinkGeneration& generation);
 
+    /// Builds `flow` over the committed navmesh: every polygon's cheapest
+    /// way on to the nearest of `goals` under `costs` (every area costing
+    /// one a meter without), each goal moved to the navmesh's nearest point
+    /// within `reach` as a path's ends are, and left out off it. A thousand
+    /// agents going to one place read one field instead of searching a
+    /// thousand times. The same navmesh and goals give the same field on
+    /// every platform. Refused (`Invalid`) for a goal or reach not finite,
+    /// a cost out of its bounds or more than kMaximumFlowGoals goals, and
+    /// (`Limit`) for a navmesh of more polygons, tile slots or links than
+    /// the field holds room for.
+    [[nodiscard]] result::Status
+    buildFlow(NavmeshFlow& flow, std::span<const Point> goals, double reach = 2, const PathCosts* costs = nullptr);
+    /// The way on from `from`, moved to the navmesh's nearest point within
+    /// `reach`, by `flow`. Refused (`Invalid`) for a point or reach not
+    /// finite, or a field not built on this navmesh as it now is (see
+    /// NavmeshFlow::current).
+    [[nodiscard]] result::Result<FlowStep> flowStep(const NavmeshFlow& flow, const Point& from, double reach = 2) const;
+
     /// A hash of every tile's bytes in place order (x, then z): equal
     /// navmeshes give equal fingerprints on every platform. Links are not
     /// in it; whoever adds them folds them in.
@@ -286,7 +336,33 @@ public:
     struct State;
 
 private:
+    friend class NavmeshFlow;
     explicit Navmesh(std::unique_ptr<State> state) noexcept;
+    std::unique_ptr<State> state_;
+};
+
+/// A flow field over a navmesh: every polygon's way on toward goals, built
+/// by Navmesh::buildFlow and read by Navmesh::flowStep until the navmesh
+/// is baked or committed again.
+class NavmeshFlow {
+public:
+    /// A field with room `settings` gives; refused (`Invalid`) for a room
+    /// out of its bounds, and (`Limit`) when memory runs out.
+    [[nodiscard]] static result::Result<std::unique_ptr<NavmeshFlow>> create(const FlowSettings& settings = {});
+
+    NavmeshFlow(const NavmeshFlow&) = delete;
+    NavmeshFlow& operator=(const NavmeshFlow&) = delete;
+    ~NavmeshFlow();
+
+    /// Whether the field was built on `navmesh` as it now is: not since
+    /// baked or committed.
+    [[nodiscard]] bool current(const Navmesh& navmesh) const noexcept;
+
+    struct State;
+
+private:
+    friend class Navmesh;
+    explicit NavmeshFlow(std::unique_ptr<State> state) noexcept;
     std::unique_ptr<State> state_;
 };
 

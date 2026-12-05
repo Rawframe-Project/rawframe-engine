@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -69,6 +70,26 @@ void nextWithinDoor(kest::DoorCall& call, void* context) noexcept {
     navigation::PathCosts costs = kOwner != nullptr ? kOwner->costs() : navigation::PathCosts{};
     costs.usable = static_cast<std::uint64_t>(call.integer(6));
     answerNext(call, kOwner, &costs);
+}
+
+/// `Navigation.flow(fromX, fromY, fromZ, toX, toY, toZ)`.
+void flowDoor(kest::DoorCall& call, void* context) noexcept {
+    auto* const kOwner = static_cast<GameNavmesh*>(context);
+    const navigation::Point kFrom{call.real(0), call.real(1), call.real(2)};
+    const navigation::Point kTo{call.real(3), call.real(4), call.real(5)};
+    Step step{.x = kFrom[0], .y = kFrom[1], .z = kFrom[2]};
+    if (kOwner != nullptr) {
+        if (const auto kFlow = kOwner->flow(kFrom, kTo); kFlow.has_value() && kFlow->found) {
+            step = Step{.x = kFlow->toward[0],
+                        .y = kFlow->toward[1],
+                        .z = kFlow->toward[2],
+                        .remaining = static_cast<float>(kFlow->remaining),
+                        .found = true};
+        }
+    }
+    if (!call.answerValue(std::as_bytes(std::span{&step, 1}))) {
+        call.fail("the program's Step is not the engine's");
+    }
 }
 
 /// `Navigation.area(name)`.
@@ -367,6 +388,55 @@ result::Status GameNavmesh::declareSystems(const schema::SchemaRegistry& registr
     return {};
 }
 
+std::optional<navigation::FlowStep> GameNavmesh::flow(const navigation::Point& from, const navigation::Point& goal) {
+    const auto kFinite = [](const navigation::Point& point) {
+        return std::isfinite(point[0]) && std::isfinite(point[1]) && std::isfinite(point[2]);
+    };
+    if (navmesh_ == nullptr || !kFinite(from) || !kFinite(goal)) {
+        return std::nullopt;
+    }
+    ++flowAskings_;
+    auto kept = std::ranges::find(flows_, goal, &KeptFlow::goal);
+    if (kept == flows_.end() || kept->field == nullptr || !kept->field->current(*navmesh_)) {
+        if (flowBuildsThisTick_ >= kFlowBuildsPerTick) {
+            ++flowsSpent_;
+            return std::nullopt;
+        }
+        ++flowBuildsThisTick_;
+        if (kept == flows_.end()) {
+            if (flows_.size() < kKeptFlowFields) {
+                kept = flows_.emplace(flows_.end());
+            } else {
+                kept = std::ranges::min_element(flows_, {}, &KeptFlow::asked);
+            }
+        }
+        kept->goal = goal;
+        // Room for the navmesh's polygons, made again larger when it grew.
+        const std::size_t kPolygons = std::max<std::size_t>(navmesh_->statistics().polygons, 1024);
+        if (kept->field == nullptr || kept->room < kPolygons) {
+            const std::size_t kRoom = std::min<std::size_t>(std::bit_ceil(kPolygons), 16'777'216);
+            auto made = navigation::NavmeshFlow::create({.polygons = kRoom});
+            if (!made.has_value()) {
+                kept->field = nullptr;
+                return std::nullopt;
+            }
+            kept->field = std::move(*made);
+            kept->room = kRoom;
+        }
+        const std::array<navigation::Point, 1> kGoals = {goal};
+        if (!navmesh_->buildFlow(*kept->field, kGoals, 2, &costs_).has_value()) {
+            return std::nullopt;
+        }
+        ++flowBuilds_;
+    }
+    kept->asked = flowAskings_;
+    auto step = navmesh_->flowStep(*kept->field, from, 2);
+    if (!step.has_value()) {
+        return std::nullopt;
+    }
+    return *step;
+}
+
 result::Status GameNavmesh::avoid(world::World& world, double seconds) {
     rows_.clear();
     agentQuery_->forEach(world,
@@ -574,6 +644,8 @@ std::optional<GameNavmesh::PlacedVolume> GameNavmesh::place(const NavigationVolu
 }
 
 void GameNavmesh::bake(world::World& world) {
+    // Each tick its own flow field builds.
+    flowBuildsThisTick_ = 0;
     if (queries_ == nullptr) {
         return;
     }
@@ -716,10 +788,11 @@ navigation::Navmesh* GameNavmesh::navmesh() noexcept {
 }
 
 GameNavmeshStatistics GameNavmesh::statistics() const noexcept {
-    GameNavmeshStatistics statistics{.avoided = avoided_,
+    GameNavmeshStatistics statistics{
+        .avoided = avoided_,
                                      .obstacles = obstaclesAvoided_,
                                      .obstaclesLeftOut = obstaclesLeftOut_,
-                                     .bakesRefused = refused_};
+                                     .bakesRefused = refused_, .flowBuilds = flowBuilds_, .flowsSpent = flowsSpent_};
     if (navmesh_ != nullptr) {
         const navigation::NavmeshStatistics& kBaked = navmesh_->statistics();
         statistics.bakes = kBaked.bakes;
@@ -750,6 +823,8 @@ void GameNavmesh::report(diagnostics::Emitter& emitter) const {
                  diagnostics::field("avoided", kNavigation.avoided),
                  diagnostics::field("obstacles", kNavigation.obstacles),
                  diagnostics::field("obstaclesLeftOut", kNavigation.obstaclesLeftOut),
+                 diagnostics::field("flowBuilds", kNavigation.flowBuilds),
+                 diagnostics::field("flowsSpent", kNavigation.flowsSpent),
                  diagnostics::field("fingerprint", std::string_view{fingerprint.data(), fingerprint.size()})});
 }
 
@@ -840,6 +915,14 @@ result::Status addGridDoors(kest::DoorTable& doors, GameGrids* grids) {
 result::Status addNavigationDoors(kest::DoorTable& doors, GameNavmesh* navmesh, const std::vector<GameArea>* areas) {
     RAWFRAME_TRY(doors.add(kest::Door{.name = "Navigation.next",
                                       .function = &nextDoor,
+                                      .context = navmesh,
+                                      .takes = kNextTakes,
+                                      .gives = kNextGives,
+                                      .safeForUntrusted = true}));
+    // A new goal builds a field over the whole navmesh, but no more than
+    // kFlowBuildsPerTick a tick.
+    RAWFRAME_TRY(doors.add(kest::Door{.name = "Navigation.flow",
+                                      .function = &flowDoor,
                                       .context = navmesh,
                                       .takes = kNextTakes,
                                       .gives = kNextGives,

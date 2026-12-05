@@ -368,6 +368,84 @@ RAWFRAME_TEST(AgentsSteerRoundTheObstaclesInTheirWayButThoseTheyPassThrough) {
     RAWFRAME_EXPECT(summaries.leftOut > 0 && 3 * summaries.obstacles == 5 * summaries.leftOut);
 }
 
+RAWFRAME_TEST(AHerdFollowsOneFlowFieldPastTheWall) {
+    // herd.kest's Ask, as the program lays it out.
+    struct Ask {
+        float fromX = 0;
+        float fromZ = 0;
+        bool found = false;
+        float remaining = 0;
+        float towardX = 0;
+        float towardZ = 0;
+        float nextRemaining = 0;
+        std::uint32_t othersFound = 0;
+    };
+    // A sink keeping the last navigation summary's flow counts.
+    class Summaries final : public diagnostics::Sink {
+    public:
+        void accept(const diagnostics::Record& record) noexcept override {
+            if (record.identity.code != "navigation_summary") {
+                return;
+            }
+            for (const diagnostics::Field& field : record.fields) {
+                if (field.key.text == "flowBuilds") {
+                    builds = field.value.integer;
+                } else if (field.key.text == "flowsSpent") {
+                    spent = field.value.integer;
+                }
+            }
+        }
+        std::int64_t builds = -1;
+        std::int64_t spent = -1;
+    };
+    Summaries summaries;
+    const std::array<diagnostics::Sink*, 1> kSinks = {&summaries};
+    diagnostics::Router router{diagnostics::RouterSettings{}, kSinks};
+    play(
+        "herd.game",
+        3,
+        [](world::World& world) {
+            const auto kAsk =
+                world.registry().find(schema::ComponentTypeId::fromText("29cdd574-324f-41fe-af0c-3de108c08acb"));
+            RAWFRAME_EXPECT(kAsk.has_value());
+            if (!kAsk.has_value()) {
+                return;
+            }
+            const std::array<world::ColumnTerm, 1> kTerms = {world::ColumnTerm{*kAsk, world::Access::Read}};
+            auto query = world::ColumnQuery::resolve(kTerms, world.registry());
+            std::vector<Ask> asked;
+            query->forEachChunk(world, [&asked](const world::ColumnChunk& chunk) {
+                for (std::size_t row = 0; row < chunk.entities.size(); ++row) {
+                    Ask one;
+                    std::memcpy(&one, chunk.columns[0] + (row * sizeof one), sizeof one);
+                    asked.push_back(one);
+                }
+            });
+            RAWFRAME_EXPECT(asked.size() == 3);
+            for (const Ask& kAsked : asked) {
+                std::printf("herd: from %.1f %.1f toward %.2f %.2f, %.2f m by the field, %.2f m by next, %u more\n",
+                            kAsked.fromX,
+                            kAsked.fromZ,
+                            kAsked.towardX,
+                            kAsked.towardZ,
+                            kAsked.remaining,
+                            kAsked.nextRemaining,
+                            kAsked.othersFound);
+                // Every one finds the way, round the wall's north end: as
+                // long as the path pulled tight or a little longer.
+                RAWFRAME_EXPECT(kAsked.found && kAsked.remaining >= kAsked.nextRemaining - 0.01F &&
+                                kAsked.remaining < kAsked.nextRemaining * 1.5F);
+            }
+            // Of the first one's twenty goals more, some find their way and
+            // some do not: the tick's builds are spent.
+            const auto kFirst = std::ranges::find(asked, 2.0F, &Ask::fromZ);
+            RAWFRAME_EXPECT(kFirst != asked.end() && kFirst->othersFound > 0 && kFirst->othersFound < 20);
+        },
+        router.emitter());
+    // No more than a tick's builds each tick, and askings past them told.
+    RAWFRAME_EXPECT(summaries.builds > 0 && summaries.builds <= 3 * 16 && summaries.spent > 0);
+}
+
 RAWFRAME_TEST(StructuralDoorsTwiceOverAreSkippedAtTheBarrier) {
     play("churn.game", 3, [](world::World& world) {
         // The four marked entities are gone, their second destroy and the

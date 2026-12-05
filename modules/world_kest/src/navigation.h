@@ -153,8 +153,17 @@ struct GameNavmeshStatistics {
     std::uint32_t tiles = 0;
     std::uint64_t polygons = 0;
     std::uint64_t searches = 0;
+    /// Flow fields built for `Navigation.flow`, and askings it answered
+    /// no way for a tick's builds being spent.
+    std::uint64_t flowBuilds = 0;
+    std::uint64_t flowsSpent = 0;
     std::uint64_t fingerprint = 0;
 };
+
+/// The flow fields one navmesh keeps, one for each goal, and the most it
+/// builds in a tick: a field costs a search of the whole navmesh.
+inline constexpr std::size_t kKeptFlowFields = 4;
+inline constexpr std::size_t kFlowBuildsPerTick = 16;
 
 class GameNavmesh final : public world_runtime::SystemContributor {
 public:
@@ -180,6 +189,15 @@ public:
 
     /// The navmesh, once a bake made it; null before.
     [[nodiscard]] navigation::Navmesh* navmesh() noexcept;
+
+    /// The way on from `from` toward `goal` by a flow field built for that
+    /// goal, kept while the navmesh stands for every later asking, the
+    /// least lately asked of kKeptFlowFields given up for another goal;
+    /// none before a bake, for a point not finite, or past
+    /// kFlowBuildsPerTick new fields this tick. What it answers does not
+    /// hang on which fields are kept.
+    [[nodiscard]] std::optional<navigation::FlowStep> flow(const navigation::Point& from,
+                                                           const navigation::Point& goal);
 
     /// Steers every agent round the others and the obstacles for one step
     /// of `seconds`.
@@ -273,12 +291,26 @@ private:
     std::uint64_t avoided_ = 0;
     std::uint64_t obstaclesAvoided_ = 0;
     std::uint64_t obstaclesLeftOut_ = 0;
+    /// A flow field kept for its goal, and when it was last asked.
+    struct KeptFlow {
+        navigation::Point goal{};
+        std::unique_ptr<navigation::NavmeshFlow> field;
+        std::size_t room = 0;
+        std::uint64_t asked = 0;
+    };
+    std::vector<KeptFlow> flows_;
+    std::uint64_t flowAskings_ = 0;
+    std::uint64_t flowBuilds_ = 0;
+    std::uint64_t flowsSpent_ = 0;
+    std::size_t flowBuildsThisTick_ = 0;
 };
 
 /// Adds `Navigation.next(fromX, fromY, fromZ, toX, toY, toZ)`, the next
 /// corner of the way from one point to another and how far the way is,
 /// answered from `navmesh`'s navmesh under the game's area costs (none
 /// while it has none, and for a null `navmesh`);
+/// `Navigation.flow(fromX, fromY, fromZ, toX, toY, toZ)`, the next place on
+/// the way by a flow field built toward the goal (GameNavmesh::flow);
 /// `Navigation.nextWithin(..., usable)`, the same keeping to the areas
 /// `usable` names, bit n for area n; and `Navigation.area(name)`, an area's
 /// number among `areas`, nought for none. Safe for untrusted code: they read,
