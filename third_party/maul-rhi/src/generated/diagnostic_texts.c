@@ -307,13 +307,13 @@ const char* mrhiGetDiagnosticText(mrhiDiagnosticCode code)
     case mrhi_diagnosticTextureShared:
         return TEXT(mrhi_diagnosticTextureShared, "A shared texture def that is not 2D, of one mip, layer and sample, in a format sharing takes, or that is transient.");
     case mrhi_diagnosticSharedTextureDef:
-        return TEXT(mrhi_diagnosticSharedTextureDef, "A shared texture's description with an unknown driver, format or usage, a zero size or memory size, a texture the shared usage does not take, no handle, a turn no export gives (an odd one, or one past 2^62), or a zero id.");
+        return TEXT(mrhi_diagnosticSharedTextureDef, "A shared texture's description with an unknown driver, format or usage, a zero size or memory size, a texture the shared usage does not take, no handle or a handle that names nothing, a turn no export gives (an odd one, or one past 2^62), or a zero id. Malformed data from the other process, not a misuse.");
     case mrhi_diagnosticSharedTurn:
         return TEXT(mrhi_diagnosticSharedTurn, "A shared texture used while it is not ready: in the other side's turn, or before the other side's work on it finished (mrhiTexture_IsSharedReady).");
     case mrhi_diagnosticHandOver:
         return TEXT(mrhi_diagnosticHandOver, "A frame resource handed over that is not an imported shared texture.");
     case mrhi_diagnosticSharedOpen:
-        return TEXT(mrhi_diagnosticSharedOpen, "A shared texture's export opened on a device that has it open already.");
+        return TEXT(mrhi_diagnosticSharedOpen, "A shared texture's export opened on a device that has it open already. The export's id comes from the other process, so it counts no misuse.");
     case mrhi_diagnosticPresentTimings:
         return TEXT(mrhi_diagnosticPresentTimings, "A present time requested past the device's presentTimings budget.");
     case mrhi_diagnosticPresentTimeRequest:

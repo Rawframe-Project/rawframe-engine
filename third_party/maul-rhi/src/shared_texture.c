@@ -149,7 +149,8 @@ mrhiResult mrhiTexture_ExportShared(mrhiDevice* device, mrhiTextureId texture,
 }
 
 // Checks what a description says of the texture, as hostile input:
-// success, or the refusal.
+// success, or the refusal. A malformed description comes from the other
+// process, so it is bad data, never the program's misuse.
 static mrhiResult CheckDescription(mrhiDevice* device, const mrhiSharedTexture* shared)
 {
     mrhiTextureDef def = mrhiDefaultTextureDef();
@@ -168,7 +169,7 @@ static mrhiResult CheckDescription(mrhiDevice* device, const mrhiSharedTexture* 
     if (!known || !turn || shared->width == 0 || shared->height == 0 || shared->bytes == 0 ||
         shared->memory == 0 || shared->timeline == 0 || shared->id == 0 || !IsShareShape(&def))
     {
-        return mrhiDeviceMisuse(device, mrhi_diagnosticSharedTextureDef);
+        return mrhiDeviceBadData(device, mrhi_diagnosticSharedTextureDef);
     }
     if (!device->features.sharedTextures || shared->driver != device->adapterInfo.driver)
     {
@@ -200,6 +201,29 @@ MRHI_NODISCARD static bool IsOpen(const mrhiDevice* device, uint64_t id)
     return false;
 }
 
+// Checks a def to open, before anything is made: success, or the
+// refusal.
+static mrhiResult CheckImport(mrhiDevice* device, const mrhiSharedTextureDef* def)
+{
+    mrhiResult status = mrhiCheckObjectDef(device, MRHI_DEF_HEAD(def), SHARED_TEXTURE_DEF_COOKIE);
+    if (status == mrhi_success)
+    {
+        status = CheckDescription(device, &def->shared);
+    }
+    if (status == mrhi_success)
+    {
+        status = mrhiDeviceUsable(device);
+    }
+    // The id comes from the other process too, so an export open already
+    // is refused without counting a misuse.
+    if (status == mrhi_success && IsOpen(device, def->shared.id))
+    {
+        mrhiRecordDiagnostic(&device->diagnostics, mrhi_diagnosticSharedOpen);
+        status = mrhi_errorState;
+    }
+    return status;
+}
+
 mrhiResult mrhiImportSharedTexture(mrhiDevice* device, const mrhiSharedTextureDef* def,
                                    mrhiTextureId* textureOut)
 {
@@ -219,20 +243,7 @@ mrhiResult mrhiImportSharedTexture(mrhiDevice* device, const mrhiSharedTextureDe
     {
         return mrhiDeviceMisuse(device, mrhi_diagnosticNullArgument);
     }
-    mrhiResult status = mrhiCheckObjectDef(device, MRHI_DEF_HEAD(def), SHARED_TEXTURE_DEF_COOKIE);
-    if (status == mrhi_success)
-    {
-        status = CheckDescription(device, &def->shared);
-    }
-    if (status == mrhi_success)
-    {
-        status = mrhiDeviceUsable(device);
-    }
-    if (status == mrhi_success && IsOpen(device, def->shared.id))
-    {
-        (void)mrhiDeviceMisuse(device, mrhi_diagnosticSharedOpen);
-        status = mrhi_errorState;
-    }
+    mrhiResult status = CheckImport(device, def);
     if (status != mrhi_success)
     {
         return status;
@@ -256,6 +267,12 @@ mrhiResult mrhiImportSharedTexture(mrhiDevice* device, const mrhiSharedTextureDe
     mrhiDropLabel(&driverDef.label, &driverDef.labelLength);
     status = mrhiDriverStatus(device, device->driver.vtable->importTexture(
                                           device->driver.self, &def->shared, &driverDef, &handle));
+    // A handle that names nothing is malformed data from the other
+    // process, as a field the core checks is.
+    if (status == mrhi_errorInvalid)
+    {
+        status = mrhiDeviceBadData(device, mrhi_diagnosticSharedTextureDef);
+    }
     if (status != mrhi_success)
     {
         mrhiPoolUnacquire(&device->textures, index1);

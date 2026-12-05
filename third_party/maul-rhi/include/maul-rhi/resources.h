@@ -505,19 +505,21 @@ extern "C"
     /// @param def         The texture to open.
     /// @param textureOut  Receives the texture; the null id on any failure.
     /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def
-    /// without its cookie, a label that is not UTF-8 without NUL, or a
-    /// description with an unknown driver, format or usage, a zero size or
-    /// memory size, a texture the shared usage does not take, no handle, a turn
-    /// no export gives (an odd one, or one past 2^62), or a zero id;
-    /// `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES;
-    /// `mrhi_errorUnsupported` for a device without the shared_textures
-    /// feature, a description of another driver or adapter, a size past the
-    /// device's limits, or a format the device cannot sample; `mrhi_errorState`
-    /// for a device that is not ready, or an export it has open already;
-    /// `mrhi_errorCapacity` when the device's texture limit is reached;
-    /// `mrhi_errorPlatform` for handles the platform refuses, or memory that
-    /// does not match the description; `mrhi_errorBusy` for a call from inside
-    /// the device's allocator.
+    /// without its cookie, or a label that is not UTF-8 without NUL;
+    /// `mrhi_errorFormat` for a malformed description, which comes from the
+    /// other process and so counts no misuse: an unknown driver, format or
+    /// usage, a zero size or memory size, a texture the shared usage does not
+    /// take, no handle or a handle that names nothing, a turn no export gives
+    /// (an odd one, or one past 2^62), or a zero id; `mrhi_errorLimit` for a
+    /// label past MRHI_MAX_LABEL_BYTES; `mrhi_errorUnsupported` for a device
+    /// without the shared_textures feature, a description of another driver or
+    /// adapter, a size past the device's limits, or a format the device cannot
+    /// sample; `mrhi_errorState` for a device that is not ready, or an export
+    /// it has open already, which counts no misuse either; `mrhi_errorCapacity`
+    /// when the device's texture limit is reached; `mrhi_errorPlatform` for
+    /// handles the platform refuses, or memory that does not match the
+    /// description; `mrhi_errorBusy` for a call from inside the device's
+    /// allocator.
     /// @par Thread safety
     /// Safe from any thread; the device is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult mrhiImportSharedTexture(mrhiDevice* device,
