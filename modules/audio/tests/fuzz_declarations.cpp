@@ -1,8 +1,9 @@
 // Coverage-guided fuzzing of the audio documents a Build carries: a
-// mixer layout, and sound declarations read against the runners game's
-// layout. Neither has a writer, so the search looks for what breaks the
-// readers themselves.
+// mixer layout, sound declarations read against the runners game's layout,
+// and acoustic materials. None has a writer, so the search looks for what
+// breaks the readers themselves.
 
+#include "rawframe/audio/acoustics.h"
 #include "rawframe/audio/layout.h"
 #include "rawframe/audio/sound.h"
 
@@ -36,5 +37,6 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     const std::string_view kText{reinterpret_cast<const char*>(data), size};
     static_cast<void>(audio::readLayout(kText));
     static_cast<void>(audio::readSound(kText, runners()));
+    static_cast<void>(audio::readAcoustics(kText));
     return 0;
 }

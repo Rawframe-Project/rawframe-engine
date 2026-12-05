@@ -5,12 +5,14 @@
 // active listener. Client only; a server carries the same components as
 // plain values and links none of this.
 
+#include "rawframe/audio/acoustics.h"
 #include "rawframe/audio/layout.h"
 #include "rawframe/audio/sounds.h"
 #include "rawframe/kest/program.h"
 #include "rawframe/result/result.h"
 #include "rawframe/schema/registry.h"
 #include "rawframe/world/world.h"
+#include "rawframe/world_kest/client_statics.h"
 #include "rawframe/world_kest/game_files.h"
 
 #include <array>
@@ -38,6 +40,11 @@ struct Listener {
     bool active = false;
 };
 
+/// `rawframe.sound.Surface`: a static body's acoustic material.
+struct Surface {
+    std::uint64_t material = 0;
+};
+
 /// The despawn policies' values in `Emitter::despawn`.
 inline constexpr std::uint8_t kStop = 0;
 inline constexpr std::uint8_t kFadeOut = 1;
@@ -57,6 +64,10 @@ struct WorldAudioSettings {
     std::optional<schema::ComponentTypeId> listener;
     /// Each declared sound's identity and its index in the Sounds.
     std::vector<std::pair<std::uint64_t, std::size_t>> sounds;
+    /// Its surface component, if it has one, and the acoustic materials its
+    /// static bodies are made of.
+    std::optional<schema::ComponentTypeId> surface;
+    std::vector<audio::DeclaredMaterial> materials;
 };
 
 struct WorldAudioStatistics {
@@ -75,6 +86,10 @@ struct WorldAudioStatistics {
     std::uint64_t once = 0;
     /// Sounds started playing on while an emitter is `playing`.
     std::uint64_t continuous = 0;
+    /// Acoustic scenes made from the static bodies, and ones the audio
+    /// module refused (too many triangles), which leave every path clear.
+    std::uint64_t scenes = 0;
+    std::uint64_t scenesRefused = 0;
 };
 
 /// A headset's head in its local space, for the frame's display time:
@@ -106,6 +121,13 @@ public:
     /// pose, that pose the play space.
     void update(world::World& world, float seconds, const std::optional<HeadPose>& head = std::nullopt);
 
+    /// Once a frame, before `update`: the walls the Sounds hear through, the
+    /// static bodies of `statics` (none for none), each of the material its
+    /// `rawframe.sound.Surface` names. Made again when the static geometry
+    /// or a surface changes; a body without a surface, of material nought,
+    /// or of one the game does not declare lets nothing through.
+    void hearStatics(const world_kest::StaticsView& statics);
+
     /// Plays the declared sound `sound` once from where `from` is, or where
     /// the listener is when it has no pose: a predicted effect heard.
     /// Before the frame's `update`, which moves the Sounds on. A sound the
@@ -129,6 +151,10 @@ struct GameAudio {
     /// In the order the game declares them.
     std::vector<schema::ComponentTypeId> emitters;
     std::optional<schema::ComponentTypeId> listener;
+    /// Its `rawframe.sound.Surface` component, if it has one, and the
+    /// materials of its `acoustics` document, if it names one.
+    std::optional<schema::ComponentTypeId> surface;
+    std::vector<audio::DeclaredMaterial> materials;
 };
 
 /// Reads the mixer layout and sound declarations the game's `mixer` and

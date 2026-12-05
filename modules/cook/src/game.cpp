@@ -2,6 +2,7 @@
 
 #include "project.h"
 #include "rawframe/animation/resources.h"
+#include "rawframe/audio/acoustics.h"
 #include "rawframe/audio/layout.h"
 #include "rawframe/audio/sound.h"
 #include "rawframe/cook/errors.h"
@@ -298,6 +299,12 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
             RAWFRAME_TRY_ASSIGN(const std::string_view kSound, keep(reads, game, sound.path));
             if (const auto kRead = audio::readSound(kSound, *kLayout); !kRead.has_value()) {
                 return unreadable("a sound document does not read against the mixer", sound.path, kRead.error());
+            }
+        }
+        if (!kDescription.audio->acoustics.empty()) {
+            RAWFRAME_TRY_ASSIGN(const std::string_view kAcoustics, keep(reads, game, kDescription.audio->acoustics));
+            if (const auto kRead = audio::readAcoustics(kAcoustics); !kRead.has_value()) {
+                return unreadable("an acoustics document does not read", kDescription.audio->acoustics, kRead.error());
             }
         }
     }

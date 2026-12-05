@@ -5,13 +5,16 @@
 // argument and all at once; and makes, marks, and destroys entities twice
 // over. Every call answers, the World keeps stepping, and the sanitizers
 // of the full check find nothing. A server's systems log through the
-// host's diagnostics.
+// host's diagnostics. A predictor with 3D physics lends a client its
+// level's static bodies while it lives.
 
+#include "../src/game_plans.h"
 #include "../src/navigation.h"
 #include "../src/predictor.h"
 #include "game_harness.h"
 #include "rawframe/diagnostics/router.h"
 #include "rawframe/diagnostics/sink.h"
+#include "rawframe/physics/motion.h"
 #include "rawframe/physics2d/components.h"
 #include "rawframe/physics2d/registrar.h"
 #include "rawframe/physics3d/components.h"
@@ -25,11 +28,15 @@
 #include "rawframe/world_kest/layouts.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 using namespace rawframe;
 using namespace rawframe::game_test;
@@ -615,4 +622,94 @@ RAWFRAME_TEST(ASystemLearnsWhatCameAndWent) {
         RAWFRAME_EXPECT(world.lifecycle().readers().size() == 1 &&
                         world.lifecycle().unread("relics.watch").size() == world.lifecycle().changes().size());
     });
+}
+
+RAWFRAME_TEST(APredictorLendsItsStaticBodiesWhileItLives) {
+    // The towers game predicted, over a player that presses: a predictor
+    // with 3D physics lends a client its level's static bodies, the floor
+    // as twelve triangles over an entity of its own World, from when it is
+    // made until it ends.
+    std::string game = readText(std::string{RAWFRAME_WORLD_KEST_GAMES} + "towers.game");
+    game += "component 6c1f0e2a-9b47-4d35-a8e1-3f5b7c9d2e64 towers.press Probe\n"
+            "player towers.press\n"
+            "input towers.press\n";
+    const std::string kProgram = readText(std::string{RAWFRAME_WORLD_KEST_GAMES} + "towers.kest");
+    const auto kFiles =
+        world_kest::GameFiles::fromHeld("towers.game", {{"towers.game", game}, {"towers.kest", kProgram}});
+    RAWFRAME_EXPECT(kFiles.has_value());
+    if (!kFiles.has_value()) {
+        return;
+    }
+    const auto kCompiled = kFiles->compile("towers.kest", {});
+    RAWFRAME_EXPECT(kCompiled.has_value());
+    if (!kCompiled.has_value()) {
+        return;
+    }
+    const world_kest::GameDescription& kGame = kFiles->description();
+    std::vector<schema::ComponentDescriptor> descriptors;
+    std::vector<kest::TypeLayout> layouts;
+    for (const world_kest::GameComponent& component : kGame.components) {
+        const auto kLayout = world_kest::componentLayout(kGame, **kCompiled, component);
+        RAWFRAME_EXPECT(kLayout.has_value());
+        if (!kLayout.has_value()) {
+            return;
+        }
+        layouts.push_back(*kLayout);
+        descriptors.push_back({.id = component.id,
+                               .name = component.name,
+                               .size = kLayout->size,
+                               .alignment = kLayout->alignment,
+                               .plainData = true});
+    }
+    // The level as a client's plan has it: the static spawns' values.
+    const world_kest::GameScenes kScenes{kGame, layouts};
+    std::vector<world_kest::SpawnValues> level;
+    for (const world_kest::GameSpawn& spawn : kGame.spawns) {
+        const auto kValues = kScenes.spawnValues(spawn);
+        RAWFRAME_EXPECT(kValues.has_value());
+        if (!kValues.has_value()) {
+            return;
+        }
+        const auto kBody = std::ranges::find(
+            *kValues, physics3d::Body3D::kComponentTypeId, &world_kest::SpawnValues::value_type::first);
+        if (kBody != kValues->end() &&
+            std::to_integer<std::uint8_t>(kBody->second[offsetof(physics3d::Body3D, motion)]) ==
+                static_cast<std::uint8_t>(physics::Motion::Static)) {
+            level.push_back(*kValues);
+        }
+    }
+    RAWFRAME_EXPECT(level.size() == 1);
+
+    const auto kStatics = std::make_shared<world_kest::PredictedStatics>();
+    const auto kPredict = [&] {
+        return world_kest::makePredictor(
+            world_kest::PredictorSettings{.program = *kCompiled,
+                                          .game = &kGame,
+                                          .descriptors = descriptors,
+                                          .limits = {.heapBytes = std::size_t{1} << 20U, .fuelPerCall = 100'000},
+                                          .physics3d = world_kest::physics3dSettingsOf(kGame, kFiles->meshes()),
+                                          .level = level,
+                                          .statics = kStatics});
+    };
+    RAWFRAME_EXPECT(kStatics->source().geometry == nullptr && kStatics->source().world == nullptr);
+    {
+        auto predictor = kPredict();
+        RAWFRAME_EXPECT(predictor.has_value());
+        if (!predictor.has_value()) {
+            return;
+        }
+        const world_kest::StaticsView kView = kStatics->source();
+        RAWFRAME_EXPECT(kView.geometry != nullptr && kView.world != nullptr);
+        if (kView.geometry == nullptr || kView.world == nullptr) {
+            return;
+        }
+        const std::array<std::byte, sizeof(double) * 2> kNoPress{};
+        RAWFRAME_EXPECT((*predictor)->step(kNoPress, world::TickIndex{1}).has_value());
+        physics3d::StaticGeometry geometry;
+        kView.geometry->staticGeometry(geometry);
+        RAWFRAME_EXPECT(geometry.shapes.size() == 1 && geometry.indices.size() == 36);
+        RAWFRAME_EXPECT(!geometry.shapes.empty() && kView.world->alive(geometry.shapes[0].entity));
+        RAWFRAME_EXPECT(kView.geometry->staticRevision() != 0);
+    }
+    RAWFRAME_EXPECT(kStatics->source().geometry == nullptr && kStatics->source().world == nullptr);
 }

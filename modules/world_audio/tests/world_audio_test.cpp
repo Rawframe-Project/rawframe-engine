@@ -5,13 +5,16 @@
 // sounds are read from cooked content by resource identity, on-demand ones
 // when first wanted and released when idle, and new revisions replace old
 // ones when content reloads. A headset's head moves and turns a 3D
-// listener in its pose.
+// listener in its pose. The static bodies a client predicts among are the
+// walls a sound asking for occlusion is heard through, each of the
+// material its surface names.
 
 #include "rawframe/assets/errors.h"
 #include "rawframe/audio/decode.h"
 #include "rawframe/audio/mixer.h"
 #include "rawframe/physics2d/components.h"
 #include "rawframe/physics3d/components.h"
+#include "rawframe/physics3d/physics.h"
 #include "rawframe/test/test.h"
 #include "rawframe/world_audio/sound_loader.h"
 #include "rawframe/world_audio/world_audio.h"
@@ -20,6 +23,7 @@
 #include <chrono>
 #include <cmath>
 #include <iterator>
+#include <numbers>
 #include <string>
 #include <utility>
 #include <vector>
@@ -37,6 +41,7 @@ constexpr auto kEmitterId = schema::ComponentTypeId::fromText("3c1f0a8e-5b2d-4e7
 constexpr auto kListenerId = schema::ComponentTypeId::fromText("9e4b7c21-6d0a-4f38-b5e2-7a1c3d9f8b06");
 /// A second emitter component, as a client's present systems set.
 constexpr auto kOwnEmitterId = schema::ComponentTypeId::fromText("5b0e2d7c-1a93-4c68-8f2e-6d4a9b1c3e70");
+constexpr auto kSurfaceId = schema::ComponentTypeId::fromText("7d2c9e41-3b6a-4f08-a5d1-8e0f2c4b6a93");
 constexpr std::uint64_t kHum = 0xa1;
 constexpr std::uint64_t kClick = 0xa2;
 constexpr base::Bits128 kClickClip{.high = 0, .low = 0xc1};
@@ -57,6 +62,11 @@ std::shared_ptr<const schema::SchemaRegistry> registry() {
                                             .name = "test.listener",
                                             .size = sizeof(Listener),
                                             .alignment = alignof(Listener),
+                                            .plainData = true});
+    builder.add(schema::ComponentDescriptor{.id = kSurfaceId,
+                                            .name = "test.surface",
+                                            .size = sizeof(Surface),
+                                            .alignment = alignof(Surface),
                                             .plainData = true});
     builder.add<physics2d::Pose2D>();
     builder.add<physics3d::Pose3D>();
@@ -179,6 +189,129 @@ RAWFRAME_TEST(AHeadsetsHeadTurnsAndMovesTheListener) {
     static_cast<void>(rig.frame(kMoved));
     std::tie(left, right) = rig.frame(kMoved);
     RAWFRAME_EXPECT(near(right, 0.275F) && near(left, 0));
+}
+
+namespace {
+
+/// A level's static geometry as a predictor lends it: one wall, at the
+/// revision the test sets.
+class Walls final : public physics3d::StaticGeometrySource {
+public:
+    physics3d::StaticGeometry geometry;
+    std::uint64_t revision = 1;
+
+    [[nodiscard]] std::uint64_t staticRevision() const noexcept override {
+        return revision;
+    }
+    void staticGeometry(physics3d::StaticGeometry& into) const override {
+        into = geometry;
+    }
+};
+
+} // namespace
+
+RAWFRAME_TEST(AClientHearsThroughTheWallsOfItsStaticBodies) {
+    // A hum asking for occlusion, eleven meters ahead of a 3D listener: a
+    // quarter, half on each side.
+    const auto kSchema = registry();
+    world::World world{kSchema};
+    auto mixer = *audio::Mixer::create(layout(), {});
+    auto sounds = *audio::Sounds::create(*mixer, layout(), {});
+    audio::LoadedSound hum = constant(0.5F, true);
+    hum.declaration.attenuation->occlusion = audio::OcclusionMethod::Ray;
+    const std::size_t kHumIndex = *sounds->add(std::move(hum));
+    constexpr std::uint64_t kConcrete = 0xc0;
+    auto heard = *WorldAudio::create(
+        *kSchema,
+        *sounds,
+        {.emitters = {kEmitterId},
+         .listener = kListenerId,
+         .sounds = {{kHum, kHumIndex}},
+         .surface = kSurfaceId,
+         .materials = {audio::DeclaredMaterial{.id = kConcrete, .material = {.transmission = {0.5F, 0.25F, 0.125F}}}}});
+    const auto kListener = *world.create();
+    Listener active{.active = true};
+    RAWFRAME_EXPECT(world.insertErased(kListener, *kSchema->find(kListenerId), &active).has_value());
+    RAWFRAME_EXPECT(
+        world.insert(kListener, *kSchema->key<physics3d::Pose3D>(), physics3d::Pose3D{.qw = 1}).has_value());
+    const auto kHummer = *world.create();
+    Emitter humming{.sound = kHum, .playing = true};
+    RAWFRAME_EXPECT(world.insertErased(kHummer, *kSchema->find(kEmitterId), &humming).has_value());
+    RAWFRAME_EXPECT(
+        world.insert(kHummer, *kSchema->key<physics3d::Pose3D>(), physics3d::Pose3D{.z = -11, .qw = 1}).has_value());
+
+    // A wall of concrete across the way, five meters ahead, the body of an
+    // entity with a surface.
+    const auto kWallBody = *world.create();
+    Surface concrete{.material = kConcrete};
+    RAWFRAME_EXPECT(world.insertErased(kWallBody, *kSchema->find(kSurfaceId), &concrete).has_value());
+    Walls walls;
+    walls.geometry.vertices = {{-4, -4, -5}, {4, -4, -5}, {4, 4, -5}, {-4, 4, -5}};
+    walls.geometry.indices = {0, 1, 2, 0, 2, 3};
+    walls.geometry.shapes = {physics3d::StaticShape{.entity = kWallBody, .firstIndex = 0, .indexCount = 6}};
+
+    const auto kFrame = [&](const world_kest::StaticsView& statics) {
+        heard->hearStatics(statics);
+        heard->update(world, 0.01F);
+        std::vector<float> out(960);
+        mixer->render(out);
+        return std::pair{out[958], out[959]};
+    };
+    const float kClear = 0.25F / std::numbers::sqrt2_v<float>;
+    const world_kest::StaticsView kNone{};
+    const world_kest::StaticsView kLevel{.geometry = &walls, .world = &world};
+    static_cast<void>(kFrame(kNone));
+    auto [left, right] = kFrame(kNone);
+    RAWFRAME_EXPECT(near(left, kClear) && near(right, kClear));
+    RAWFRAME_EXPECT(heard->statistics().scenes == 0);
+
+    // Behind the concrete: through at about the lows' half (0.534, as the
+    // audio module's own test measures a constant through it).
+    static_cast<void>(kFrame(kLevel));
+    std::tie(left, right) = kFrame(kLevel);
+    RAWFRAME_EXPECT(std::abs(left - 0.534F * kClear) < 1e-3F && std::abs(right - 0.534F * kClear) < 1e-3F);
+    RAWFRAME_EXPECT(heard->statistics().scenes == 1);
+
+    // Its surface taken away: the wall lets nothing through, the scene made
+    // again for the change and not again while nothing changes.
+    RAWFRAME_EXPECT(world.removeErased(kWallBody, *kSchema->find(kSurfaceId)).has_value());
+    static_cast<void>(kFrame(kLevel));
+    std::tie(left, right) = kFrame(kLevel);
+    RAWFRAME_EXPECT(std::abs(left) < 1e-3F && std::abs(right) < 1e-3F);
+    RAWFRAME_EXPECT(heard->statistics().scenes == 2);
+
+    // A material the game does not declare lets nothing through either; a
+    // new revision of the geometry makes the scene again.
+    Surface unknown{.material = 0xd0};
+    RAWFRAME_EXPECT(world.insertErased(kWallBody, *kSchema->find(kSurfaceId), &unknown).has_value());
+    walls.revision = 2;
+    static_cast<void>(kFrame(kLevel));
+    std::tie(left, right) = kFrame(kLevel);
+    RAWFRAME_EXPECT(std::abs(left) < 1e-3F && std::abs(right) < 1e-3F);
+    RAWFRAME_EXPECT(heard->statistics().scenes == 3);
+
+    // The predictor gone: every path clear.
+    static_cast<void>(kFrame(kNone));
+    std::tie(left, right) = kFrame(kNone);
+    RAWFRAME_EXPECT(near(left, kClear) && near(right, kClear));
+    RAWFRAME_EXPECT(heard->statistics().scenes == 3 && heard->statistics().scenesRefused == 0);
+
+    // A game declaring more materials than a scene holds is refused, as is
+    // a surface component not of rawframe.sound's size; the most it holds,
+    // of the right size, is not.
+    const auto kHeard = [&](std::size_t materials, schema::ComponentTypeId surface) {
+        return WorldAudio::create(*kSchema,
+                                  *sounds,
+                                  {.emitters = {kEmitterId},
+                                   .listener = kListenerId,
+                                   .sounds = {{kHum, kHumIndex}},
+                                   .surface = surface,
+                                   .materials = std::vector<audio::DeclaredMaterial>(materials)})
+            .has_value();
+    };
+    RAWFRAME_EXPECT(kHeard(audio::kMaximumDeclaredMaterials, kSurfaceId));
+    RAWFRAME_EXPECT(!kHeard(audio::kMaximumDeclaredMaterials + 1, kSurfaceId));
+    RAWFRAME_EXPECT(!kHeard(0, kListenerId));
 }
 
 RAWFRAME_TEST(CuesPlayOneShotsFromWhenFirstSeen) {

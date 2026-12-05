@@ -144,15 +144,30 @@ struct StaticGeometry {
     std::vector<StaticShape> shapes;
 };
 
+/// The static bodies' shapes and when they last changed, read only: what a
+/// navmesh bakes from and what a client hears its walls as. Only from the
+/// World's thread, between steps or from a system.
+class StaticGeometrySource {
+public:
+    StaticGeometrySource() = default;
+    StaticGeometrySource(const StaticGeometrySource&) = delete;
+    StaticGeometrySource& operator=(const StaticGeometrySource&) = delete;
+    virtual ~StaticGeometrySource() = default;
+
+    /// A count that changes whenever a static body is made, made again, or
+    /// removed: the static geometry is the same while it is.
+    [[nodiscard]] virtual std::uint64_t staticRevision() const noexcept = 0;
+    /// The static geometry as the last step left it, into `into`, its last
+    /// contents replaced.
+    virtual void staticGeometry(StaticGeometry& into) const = 0;
+};
+
 /// Questions about where bodies are, answered from the last step, the
 /// committed state. Only from the World's thread, between
 /// steps or from a system.
-class Physics3DQueries {
+class Physics3DQueries : public StaticGeometrySource {
 public:
     Physics3DQueries() = default;
-    Physics3DQueries(const Physics3DQueries&) = delete;
-    Physics3DQueries& operator=(const Physics3DQueries&) = delete;
-    virtual ~Physics3DQueries() = default;
 
     /// The closest body along the ray from the origin to the origin plus
     /// `toward`, sensors included, of the collision class whose identity is
@@ -197,12 +212,6 @@ public:
                                float radius,
                                std::uint64_t among,
                                std::vector<world::EntityHandle>& into) const = 0;
-    /// A count that changes whenever a static body is made, made again, or
-    /// removed: the static geometry is the same while it is.
-    [[nodiscard]] virtual std::uint64_t staticRevision() const noexcept = 0;
-    /// The static geometry as the last step left it, into `into`, its last
-    /// contents replaced.
-    virtual void staticGeometry(StaticGeometry& into) const = 0;
     /// How far from its origin any of the body of `entity` reaches, as the
     /// body was made; nought for an entity without a body, or one the
     /// physics refused.

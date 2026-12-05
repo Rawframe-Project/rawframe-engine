@@ -422,11 +422,15 @@ struct GameSound {
     std::string path;
 };
 
-/// How a client sounds the game: its mixer layout and its sounds. Clients
-/// read the files; a server never opens them.
+/// How a client sounds the game: its mixer layout, its sounds, and the
+/// acoustic materials its static bodies are made of. Clients read the
+/// files; a server never opens them.
 struct GameAudio {
     std::string mixer;
     std::vector<GameSound> sounds;
+    /// From an `acoustics <file>` line: its `audio.acoustics` document,
+    /// beside the description; empty for none.
+    std::string acoustics;
 };
 
 /// A scene a program may spawn at run time with `Scene.spawn`, by the
@@ -744,8 +748,8 @@ struct GameDescription {
     /// From an `actions <file>` line and a `sample <program> <entry>` line,
     /// which come together and need an `input` line.
     std::optional<GameControls> controls;
-    /// From a `mixer <file>` line and `sound <16 hex digits> <file>` lines,
-    /// which need it.
+    /// From a `mixer <file>` line, and `sound <16 hex digits> <file>` lines
+    /// and an `acoustics <file>` line, which need it.
     std::optional<GameAudio> audio;
     /// String tables and translations a client's text comes
     /// from, from `text <file>` lines, each a document the cook makes a

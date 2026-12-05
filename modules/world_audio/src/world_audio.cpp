@@ -1,5 +1,6 @@
 #include "rawframe/world_audio/world_audio.h"
 
+#include "rawframe/audio/acoustic_scene.h"
 #include "rawframe/physics2d/components.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/world/column_query.h"
@@ -68,6 +69,103 @@ struct WorldAudio::State {
     /// By entity and emitter component, its place in `emitters`.
     std::map<std::pair<world::EntityHandle, std::size_t>, Tracked> followed;
     std::optional<world::EntityHandle> bound;
+    /// The static geometry last read, from which source at which revision,
+    /// each shape's material by index in the scene's (nought lets nothing
+    /// through), and whether the Sounds have a scene of it.
+    physics3d::StaticGeometry statics;
+    const physics3d::StaticGeometrySource* staticsFrom = nullptr;
+    std::uint64_t staticsRevision = 0;
+    std::vector<std::uint32_t> shapeMaterials;
+    bool scened = false;
+
+    /// A surface's material by index in the scene's: one past its place in
+    /// the declared materials, or nought for none.
+    [[nodiscard]] std::uint32_t materialOf(std::uint64_t id) const noexcept {
+        if (id == 0) {
+            return 0;
+        }
+        const auto kFound = std::ranges::find(settings.materials, id, &audio::DeclaredMaterial::id);
+        return kFound == settings.materials.end() ? 0
+                                                  : static_cast<std::uint32_t>(kFound - settings.materials.begin()) + 1;
+    }
+
+    void hearStatics(const world_kest::StaticsView& view) {
+        if (view.geometry == nullptr || view.world == nullptr) {
+            if (scened) {
+                sounds->setScene(nullptr);
+                scened = false;
+            }
+            staticsFrom = nullptr;
+            return;
+        }
+        const std::uint64_t kRevision = view.geometry->staticRevision();
+        const bool kFetched = view.geometry != staticsFrom || kRevision != staticsRevision;
+        if (kFetched) {
+            view.geometry->staticGeometry(statics);
+            staticsFrom = view.geometry;
+            staticsRevision = kRevision;
+        }
+        std::optional<schema::ComponentRuntimeId> surface;
+        // The predictor's World is the game's too; a surface not laid out as
+        // rawframe.sound's is read as none.
+        if (settings.surface) {
+            if (const auto kFound = view.world->registry().find(*settings.surface);
+                kFound && view.world->registry().descriptor(*kFound).size == sizeof(Surface)) {
+                surface = *kFound;
+            }
+        }
+        std::vector<std::uint32_t> materials(statics.shapes.size(), 0);
+        for (std::size_t shape = 0; shape < statics.shapes.size(); ++shape) {
+            const world::EntityHandle kEntity = statics.shapes[shape].entity;
+            if (surface && view.world->alive(kEntity)) {
+                if (const auto* made = static_cast<const Surface*>(view.world->getErased(kEntity, *surface))) {
+                    materials[shape] = materialOf(made->material);
+                }
+            }
+        }
+        if (!kFetched && scened && materials == shapeMaterials) {
+            return;
+        }
+        shapeMaterials = std::move(materials);
+        // The scene's materials: nought lets nothing through, then the
+        // declared ones in their order.
+        std::vector<audio::AcousticMaterial> table{audio::AcousticMaterial{}};
+        for (const audio::DeclaredMaterial& declared : settings.materials) {
+            table.push_back(declared.material);
+        }
+        std::vector<audio::Position> vertices;
+        vertices.reserve(statics.vertices.size());
+        for (const std::array<double, 3>& vertex : statics.vertices) {
+            vertices.push_back(audio::Position{.x = static_cast<float>(vertex[0]),
+                                               .y = static_cast<float>(vertex[1]),
+                                               .z = static_cast<float>(vertex[2])});
+        }
+        std::vector<std::uint32_t> indices;
+        indices.reserve(statics.indices.size());
+        for (const std::int32_t kIndex : statics.indices) {
+            indices.push_back(static_cast<std::uint32_t>(kIndex));
+        }
+        std::vector<std::uint32_t> triangleMaterials(indices.size() / 3, 0);
+        for (std::size_t shape = 0; shape < statics.shapes.size(); ++shape) {
+            const physics3d::StaticShape& kShape = statics.shapes[shape];
+            const std::size_t kEnd = std::min<std::size_t>(
+                (static_cast<std::size_t>(kShape.firstIndex) + kShape.indexCount) / 3, triangleMaterials.size());
+            for (std::size_t triangle = kShape.firstIndex / 3; triangle < kEnd; ++triangle) {
+                triangleMaterials[triangle] = shapeMaterials[shape];
+            }
+        }
+        const audio::AcousticMesh kMesh{.vertices = vertices, .indices = indices, .materials = triangleMaterials};
+        auto scene = audio::AcousticScene::create(std::span{&kMesh, 1}, table);
+        if (!scene.has_value()) {
+            ++statistics.scenesRefused;
+            sounds->setScene(nullptr);
+            scened = true;
+            return;
+        }
+        ++statistics.scenes;
+        sounds->setScene(std::move(*scene));
+        scened = true;
+    }
 
     [[nodiscard]] std::optional<std::size_t> soundOf(std::uint64_t id) const noexcept {
         const auto kFound = std::ranges::find(settings.sounds, id, &std::pair<std::uint64_t, std::size_t>::first);
@@ -273,6 +371,18 @@ WorldAudio::create(const schema::SchemaRegistry& registry, audio::Sounds& sounds
                       WorldAudioError::BadComponents,
                       "a World is heard through an emitter component, and a listener of rawframe.sound's size");
     }
+    if (settings.surface) {
+        if (const auto kSurface = registry.find(*settings.surface);
+            kSurface && registry.descriptor(*kSurface).size != sizeof(Surface)) {
+            return refuse(result::ErrorClass::InvalidArgument,
+                          WorldAudioError::BadComponents,
+                          "a surface component is not rawframe.sound's size");
+        }
+    }
+    if (settings.materials.size() > audio::kMaximumDeclaredMaterials) {
+        return refuse(
+            result::ErrorClass::InvalidArgument, WorldAudioError::BadComponents, "more materials than a scene holds");
+    }
     for (const auto& [kId, kIndex] : settings.sounds) {
         if (sounds.declaration(kIndex) == nullptr) {
             return refuse(
@@ -309,6 +419,10 @@ void WorldAudio::update(world::World& world, float seconds, const std::optional<
     state_->update(world, seconds, head);
 }
 
+void WorldAudio::hearStatics(const world_kest::StaticsView& statics) {
+    state_->hearStatics(statics);
+}
+
 void WorldAudio::playOnce(const world::World& world, std::uint64_t sound, world::EntityHandle from) {
     const auto kSound = state_->soundOf(sound);
     if (!kSound) {
@@ -341,6 +455,8 @@ result::Result<GameAudio> loadGameAudio(const world_kest::GameFiles& game, const
             loaded.emitters.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.sound.Listener")) {
             listener = component.id;
+        } else if (world_kest::ofEngineType(component, "rawframe.sound.Surface")) {
+            loaded.surface = component.id;
         }
     }
     if (loaded.emitters.empty()) {
@@ -357,7 +473,10 @@ result::Result<GameAudio> loadGameAudio(const world_kest::GameFiles& game, const
                                 {"despawn", offsetof(Emitter, despawn)}}) ||
         (listener &&
          !world_kest::laidOutAs(
-             program, "rawframe.sound.Listener", sizeof(Listener), {{"active", offsetof(Listener, active)}}))) {
+             program, "rawframe.sound.Listener", sizeof(Listener), {{"active", offsetof(Listener, active)}})) ||
+        (loaded.surface &&
+         !world_kest::laidOutAs(
+             program, "rawframe.sound.Surface", sizeof(Surface), {{"material", offsetof(Surface, material)}}))) {
         return refuse(result::ErrorClass::InvalidArgument,
                       WorldAudioError::BadComponents,
                       "the program lays out rawframe.sound's types otherwise than this engine reads them");
@@ -376,6 +495,15 @@ result::Result<GameAudio> loadGameAudio(const world_kest::GameFiles& game, const
             return std::unexpected<result::Error>{std::move(declaration).error().withContext("name", sound.path)};
         }
         loaded.sounds.emplace_back(sound.id, std::move(*declaration));
+    }
+    if (!kDescription.audio->acoustics.empty()) {
+        RAWFRAME_TRY_ASSIGN(const std::string_view kAcoustics, game.document(kDescription.audio->acoustics));
+        auto materials = audio::readAcoustics(kAcoustics);
+        if (!materials.has_value()) {
+            return std::unexpected<result::Error>{
+                std::move(materials).error().withContext("name", kDescription.audio->acoustics)};
+        }
+        loaded.materials = std::move(*materials);
     }
     return loaded;
 }

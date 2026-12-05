@@ -157,6 +157,9 @@ std::vector<std::string> documentNames(const GameDescription& description) {
     }
     if (description.audio) {
         names.push_back(description.audio->mixer);
+        if (!description.audio->acoustics.empty()) {
+            names.push_back(description.audio->acoustics);
+        }
         for (const GameSound& sound : description.audio->sounds) {
             names.push_back(sound.path);
         }
