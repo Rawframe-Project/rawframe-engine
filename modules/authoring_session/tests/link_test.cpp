@@ -13,6 +13,7 @@
 #include "rawframe/network/provider.h"
 #include "rawframe/network_quic/certificate.h"
 #include "rawframe/network_quic/quic.h"
+#include "rawframe/scene/scene.h"
 #include "rawframe/test/scratch.h"
 #include "rawframe/test/test.h"
 #include "rawframe/world_tooling/direct.h"
@@ -441,6 +442,18 @@ RAWFRAME_TEST(ASessionReachesItsPreviewThroughItsOpener) {
 
 namespace {
 
+/// A scene of one entity, the gate, standing at the World's origin, in
+/// the one form a scene is read in.
+std::string gateScene() {
+    scene::Scene made;
+    made.schema.push_back({.component = "rawframe.physics3d.pose", .mark = 0x4c7ea4a8be350db8ULL});
+    made.entities.push_back(
+        scene::SceneEntity{.id = base::parseBits128Hex("6a1f3c520b7d4e98a2c491d5e8f7b360").value,
+                           .name = "gate",
+                           .components = {scene::SceneComponent{.name = "rawframe.physics3d.pose"}}});
+    return scene::writeScene(made).value_or(std::string{});
+}
+
 /// A Runtime in this process pressed once, which keeps every record it is
 /// asked and answers each as a preview that draws what it is told.
 class Pressed final : public world_tooling::DirectEndpoint {
@@ -583,12 +596,9 @@ RAWFRAME_TEST(APickBeforeASlowPreviewAnswersSaysNothingOfItsPresses) {
 RAWFRAME_TEST(ADragsOutlineAndMarkGoWithWhatItHoldsAndBackOnceLetGo) {
     const std::filesystem::path kGame = test::scratchDirectory("held_outline");
     std::filesystem::create_directories(kGame);
-    std::ofstream{kGame / "g.game"} << "program p.kest\n";
+    std::ofstream{kGame / "g.game"} << "program p.kest\nphysics3d gravity 0 -10 0\n";
     std::ofstream{kGame / "p.kest"} << "module p\n";
-    std::ofstream{kGame / "s.scene"} << R"({"kind":"rawframe.scene","formatVersion":1,)"
-                                        R"("schema":{"rawframe.physics3d.pose":"4c7ea4a8be350db8"},"entities":[)"
-                                        R"({"id":"6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360","name":"gate","components":)"
-                                        R"({"rawframe.physics3d.pose":{"x":0,"y":0,"z":0}}}]})";
+    std::ofstream{kGame / "s.scene"} << gateScene();
     world_tooling::DirectTooling lent;
     Pressed running{lent};
     Session session{kGame / "g.game", kGame, {}, {}, [&](const authoring::PreviewTarget&, bool, std::string& said) {
@@ -634,12 +644,9 @@ RAWFRAME_TEST(ADragsOutlineAndMarkGoWithWhatItHoldsAndBackOnceLetGo) {
 RAWFRAME_TEST(ADragLetGoWhereItsRayMeetsNothingMovesAsFarAsItWasShown) {
     const std::filesystem::path kGame = test::scratchDirectory("let_go_past");
     std::filesystem::create_directories(kGame);
-    std::ofstream{kGame / "g.game"} << "program p.kest\n";
+    std::ofstream{kGame / "g.game"} << "program p.kest\nphysics3d gravity 0 -10 0\n";
     std::ofstream{kGame / "p.kest"} << "module p\n";
-    std::ofstream{kGame / "s.scene"} << R"({"kind":"rawframe.scene","formatVersion":1,)"
-                                        R"("schema":{"rawframe.physics3d.pose":"4c7ea4a8be350db8"},"entities":[)"
-                                        R"({"id":"6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360","name":"gate","components":)"
-                                        R"({"rawframe.physics3d.pose":{"x":0,"y":0,"z":0}}}]})";
+    std::ofstream{kGame / "s.scene"} << gateScene();
     world_tooling::DirectTooling lent;
     Pressed running{lent};
     Session session{kGame / "g.game", kGame, {}, {}, [&](const authoring::PreviewTarget&, bool, std::string& said) {
