@@ -524,6 +524,7 @@ private:
         scene_->shownAt(shown_);
         // Without the layers an editor's preview hides.
         scene_->hideLayers(preview_ != nullptr ? preview_->hidden() : std::vector<std::uint32_t>{});
+        scene_->hold(preview_ != nullptr ? preview_->held() : std::nullopt);
         scene_->extract(*kView.world, posesOf(*kView.world), &hands);
         extracted_ = true;
         extractSplits(*kView.world, kSeen);
@@ -706,6 +707,7 @@ private:
             }
             splitScenes_[at]->shownAt(shown_);
             splitScenes_[at]->hideLayers(preview_->hidden());
+            splitScenes_[at]->hold(preview_->held());
             splitScenes_[at]->extract(world, posesOf(world));
             const view::Perspective& kOther = preview_->others()[at];
             SceneCamera& camera = splitCameras_[at];

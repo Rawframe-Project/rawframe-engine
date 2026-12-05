@@ -590,6 +590,11 @@ void ShellParticipant::endEdit() {
 void ShellParticipant::take(const view::Typing& typing) {
     // A shortcut does its command whether or not a field holds the
     // keyboard.
+    if (typing.kind == view::Typing::Kind::Chord && typing.text == "Escape" && dragging_.held.has_value()) {
+        // A drag held is called off first, as an editor's Escape does.
+        callOffDrag("Escape");
+        return;
+    }
     if (typing.kind == view::Typing::Kind::Chord && typing.text == "Escape") {
         // What is open over the frame closed, as an editor's Escape does:
         // a menu, the export dialog, the preferences.
@@ -1357,12 +1362,10 @@ void ShellParticipant::commit(Value operation, const std::string& done, const st
     commitAll(std::move(operations), done, choose);
 }
 
-void ShellParticipant::commitAll(std::vector<Value> operations,
+bool ShellParticipant::commitAll(std::vector<Value> operations,
                                  const std::string& done,
-                                 const std::optional<std::string>& choose,
-                                 bool amends) {
-    const Outcome kOutcome = outcomeOf(ask(amends ? amendRecord(next(), scene_, std::move(operations))
-                                                  : applyRecord(next(), scene_, std::move(operations))));
+                                 const std::optional<std::string>& choose) {
+    const Outcome kOutcome = outcomeOf(ask(applyRecord(next(), scene_, std::move(operations))));
     told(kOutcome);
     if (kOutcome.done) {
         ++applied_;
@@ -1373,6 +1376,7 @@ void ShellParticipant::commitAll(std::vector<Value> operations,
         say(kOutcome.message);
     }
     refresh(choose);
+    return kOutcome.done;
 }
 
 void ShellParticipant::told(const Outcome& outcome) {

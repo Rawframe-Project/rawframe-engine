@@ -4,7 +4,10 @@
 #include "scene_state.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstring>
+#include <optional>
 
 namespace rawframe::render_scene {
 
@@ -71,10 +74,72 @@ std::uint64_t Scene::modelsHidden() const noexcept {
     return state_->modelsHidden;
 }
 
+void Scene::hold(const std::optional<view::HeldPose>& held) noexcept {
+    state_->held = held;
+}
+
+namespace {
+
+/// Whether a place and turn stand at another: within a micrometre, and a
+/// turn within what a float keeps of the millionth a drag writes. A turn
+/// of all noughts, as a pose authored with none has, is none.
+bool standsAt(const std::array<double, 7>& a, const std::array<double, 7>& b) noexcept {
+    constexpr double kPlace = 1e-6;
+    constexpr double kTurn = 1e-5;
+    const auto kTurned = [](const std::array<double, 7>& pose) {
+        const bool kNone = pose[3] == 0 && pose[4] == 0 && pose[5] == 0 && pose[6] == 0;
+        return std::array<double, 4>{pose[3], pose[4], pose[5], kNone ? 1.0 : pose[6]};
+    };
+    const std::array<double, 4> kA = kTurned(a);
+    const std::array<double, 4> kB = kTurned(b);
+    for (std::size_t at = 0; at < 3; ++at) {
+        if (std::abs(a[at] - b[at]) > kPlace) {
+            return false;
+        }
+    }
+    for (std::size_t at = 0; at < 4; ++at) {
+        if (std::abs(kA[at] - kB[at]) > kTurn) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::array<double, 7> placeOf(const physics3d::Pose3D& pose) noexcept {
+    return {pose.x, pose.y, pose.z, pose.qx, pose.qy, pose.qz, pose.qw};
+}
+
+} // namespace
+
 void Scene::extract(world::World& world, const world_animation::AnimationQueries* poses, const HandsInWorld* hands) {
     State& state = *state_;
     state.extracted.clear();
     state.posed.clear();
+    // The held entity, while the World has neither put it where its hold
+    // has it nor moved it from where it was when the hold began: a
+    // commit that reaches the World ends the hold wherever it puts it.
+    std::optional<world::EntityHandle> held;
+    if (state.held.has_value() && state.held->serial != state.heldMet && state.pose.has_value()) {
+        const world::EntityHandle kHeld{.slot = state.held->slot, .generation = state.held->generation};
+        const auto* kPose = static_cast<const physics3d::Pose3D*>(world.getErased(kHeld, *state.pose));
+        if (kPose != nullptr && state.heldSeen != state.held->serial) {
+            state.heldSeen = state.held->serial;
+            state.heldFrom = *kPose;
+        }
+        const std::array<double, 7> kHolds = {state.held->at[0],
+                                              state.held->at[1],
+                                              state.held->at[2],
+                                              state.held->turn[0],
+                                              state.held->turn[1],
+                                              state.held->turn[2],
+                                              state.held->turn[3]};
+        if (kPose != nullptr &&
+            (standsAt(placeOf(*kPose), kHolds) || !standsAt(placeOf(*kPose), placeOf(state.heldFrom)))) {
+            state.heldMet = state.held->serial;
+        } else if (kPose != nullptr) {
+            held = kHeld;
+        }
+    }
     for (std::size_t component = 0; component < state.models.size(); ++component) {
         state.models[component].forEachChunk(world, [&](const world::ColumnChunk& chunk) {
             for (std::size_t row = 0; row < chunk.entities.size(); ++row) {
@@ -95,6 +160,13 @@ void Scene::extract(world::World& world, const world_animation::AnimationQueries
                             static_cast<const physics3d::Pose3D*>(world.getErased(instance.entity, *state.pose))) {
                         instance.position = {pose->x, pose->y, pose->z};
                         instance.rotation = {pose->qx, pose->qy, pose->qz, pose->qw};
+                    }
+                    if (held == instance.entity) {
+                        instance.position = state.held->at;
+                        instance.rotation = {static_cast<float>(state.held->turn[0]),
+                                             static_cast<float>(state.held->turn[1]),
+                                             static_cast<float>(state.held->turn[2]),
+                                             static_cast<float>(state.held->turn[3])};
                     }
                 }
                 // Drawn where it is placed, if it is.

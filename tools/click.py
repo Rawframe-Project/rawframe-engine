@@ -23,7 +23,8 @@
 # nought, 0.15 seconds apart, and `drag=` and two points presses the
 # left button at the first, carries it to the second, and lets it go there,
 # holding the X key a fifth part names through it, Shift_L or
-# Control_L; a press is held longer, as a drag is, the more loaded
+# Control_L, and pressing the X key a sixth part names before it lets go,
+# Escape to call the drag off; a press is held longer, as a drag is, the more loaded
 # the machine is, and so is a wait. An argument `drop=`, a
 # point, a colon, and paths apart by colons drops those files there as a
 # file manager does, by XDND
@@ -76,7 +77,7 @@
 #
 # usage: click.py <watched pid> <log> <ready code> <pid file>
 #                 <x>,<y>[:<text>] | @<name>[#<n>][:<text>] | keys=<key>[,<key>...]
-#                 | wheel=<x>,<y>,<turns>[,<key>] | drag=<x>,<y>,<x>,<y>[,<key>]
+#                 | wheel=<x>,<y>,<turns>[,<key>] | drag=<x>,<y>,<x>,<y>[,<key>[,<key>]]
 #                 | frozen=<key>[,<key>...] | quick=<key>[,<key>...]
 #                 | frozenclick=<x>,<y>:<text>
 #                 | move=<x>,<y> | freeze | thaw | tree | shot=<path>
@@ -310,7 +311,8 @@ def main():
         if argument.startswith("drag="):
             parts = argument[len("drag="):].split(",")
             fromX, fromY, toX, toY = (int(part) for part in parts[:4])
-            points.append((fromX, fromY, ("drag", toX, toY, parts[4] if len(parts) > 4 else "", 1)))
+            points.append((fromX, fromY, ("drag", toX, toY, parts[4] if len(parts) > 4 else "", 1,
+                                          parts[5] if len(parts) > 5 else "")))
             continue
         if argument.startswith("orbit="):
             parts = argument[len("orbit="):].split(",")
@@ -537,6 +539,15 @@ def main():
                                            y + (text[2] - y) * step // 10, 0)
                 x.XFlush(display)
             time.sleep(stretched(1))
+            # A key pressed before it is let go, Escape calling it off.
+            before = x.XKeysymToKeycode(display, x.XStringToKeysym(text[5].encode())) if len(text) > 5 and text[5] else 0
+            if before:
+                xtest.XTestFakeKeyEvent(display, before, 1, 0)
+                x.XFlush(display)
+                time.sleep(0.1)
+                xtest.XTestFakeKeyEvent(display, before, 0, 0)
+                x.XFlush(display)
+                time.sleep(stretched(1))
             xtest.XTestFakeButtonEvent(display, text[4], 0, 0)
             x.XFlush(display)
             if held:
@@ -544,7 +555,7 @@ def main():
                 xtest.XTestFakeKeyEvent(display, held, 0, 0)
                 x.XFlush(display)
             print(f"{'orbited' if text[4] == 3 else 'dragged'} from {at},{y} to {text[1]},{text[2]}"
-                  f"{' holding ' + text[3] if text[3] else ''}")
+                  f"{' holding ' + text[3] if text[3] else ''}{' pressing ' + text[5] if before else ''}")
             time.sleep(stretched(1))
             continue
         if isinstance(text, tuple):

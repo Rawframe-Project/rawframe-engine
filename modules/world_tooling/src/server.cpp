@@ -155,6 +155,32 @@ std::optional<std::vector<world_runtime::DebugLine>> linesOf(const Value* lines)
     return read;
 }
 
+/// A turn: four finite numbers whose length is within a hundredth of
+/// one, made one; none for another.
+std::optional<std::array<double, 4>> turnOf(const Value* turn) {
+    if (turn == nullptr || turn->kind() != Value::Kind::Array || turn->items().size() != 4) {
+        return std::nullopt;
+    }
+    std::array<double, 4> made{};
+    double square = 0;
+    for (std::size_t each = 0; each < 4; ++each) {
+        const std::optional<double> kNumber = turn->items()[each].real();
+        if (!kNumber.has_value() || !std::isfinite(*kNumber) || std::abs(*kNumber) > 2) {
+            return std::nullopt;
+        }
+        made[each] = *kNumber;
+        square += *kNumber * *kNumber;
+    }
+    if (std::abs(square - 1) > 0.02) {
+        return std::nullopt;
+    }
+    const double kLength = std::sqrt(square);
+    for (double& each : made) {
+        each /= kLength;
+    }
+    return made;
+}
+
 constexpr execution::MonotonicDuration kLastReplyWithin = execution::MonotonicDuration::fromSeconds(1);
 
 } // namespace
@@ -170,6 +196,11 @@ struct ToolingServer::State {
     bool stopped = false;
     bool carryOn = false;
     world::TickIndex lastTick;
+    /// The entity a hold last named, by where it was authored, so a drag's
+    /// holds look for it once.
+    std::string heldScene;
+    base::Bits128 heldSource{};
+    world::EntityHandle heldEntity;
 
     /// Sends what `client` was answered on its stream.
     void flush(network::ConnectionId connection, Client& client) {
@@ -582,6 +613,10 @@ struct ToolingServer::State {
             say(client, replyLine(id, "answer", std::move(made)));
             return;
         }
+        if (kind != nullptr && *kind == "tooling.hold") {
+            hold(client, id, *parsed, world);
+            return;
+        }
         if (kind != nullptr && *kind == "tooling.end") {
             Value made = Value::object();
             made.add("kind", Value::string("tooling.ended"));
@@ -590,6 +625,83 @@ struct ToolingServer::State {
             return;
         }
         say(client, errorLine(id, ToolingError::Unsupported, "this endpoint has no such verb"));
+    }
+
+    /// `tooling.hold`: the entity authored as `source` in `scene` drawn by
+    /// the preview at `at`, turned by `turn`, until the World puts it
+    /// there; `source` null for none. The view grant's: the World is not
+    /// changed.
+    void hold(Client& client, const Value& id, const Value& record, const world::World* world) {
+        if (!settings.grants.view) {
+            say(client, errorLine(id, ToolingError::NotGranted, "holding needs the view grant"));
+            return;
+        }
+        const Value* kSource = record.find("source");
+        if (kSource != nullptr && kSource->isNull() && record.names().size() == 3) {
+            Value made = Value::object();
+            made.add("kind", Value::string("tooling.held"));
+            made.add("held", Value::boolean(settings.previewer != nullptr && settings.previewer->hold(std::nullopt)));
+            say(client, replyLine(id, "answer", std::move(made)));
+            return;
+        }
+        const Value* kScene = record.find("scene");
+        const base::Bits128Parse kId = kSource != nullptr && kSource->kind() == Value::Kind::String
+                                           ? schema::parseStableIdText(*kSource->text())
+                                           : base::Bits128Parse{};
+        const std::optional<std::array<double, 3>> kAt = pointOf(record.find("at"));
+        const std::optional<std::array<double, 4>> kTurn = turnOf(record.find("turn"));
+        if (kScene == nullptr || kScene->kind() != Value::Kind::String || kScene->text()->empty() ||
+            kScene->text()->size() > 1024 || !kId.parsed || !kAt.has_value() || !kTurn.has_value() ||
+            record.names().size() != 6) {
+            say(client,
+                errorLine(id,
+                          ToolingError::Malformed,
+                          "a hold is a scene, a source's id, an at of three numbers within a million metres, and a "
+                          "turn of four numbers of length one; or a source of null"));
+            return;
+        }
+        const std::optional<world::EntityHandle> kEntity = authoredEntity(world, *kScene->text(), kId.value);
+        if (!kEntity.has_value()) {
+            say(client, errorLine(id, ToolingError::NotFound, "no entity of the World was authored there"));
+            return;
+        }
+        Value made = Value::object();
+        made.add("kind", Value::string("tooling.held"));
+        made.add("entity", Value::string(entityName(*kEntity)));
+        made.add(
+            "held",
+            Value::boolean(settings.previewer != nullptr &&
+                           settings.previewer->hold(Held{
+                               .slot = kEntity->slot, .generation = kEntity->generation, .at = *kAt, .turn = *kTurn})));
+        say(client, replyLine(id, "answer", std::move(made)));
+    }
+
+    /// The living entity authored as `source` in `scene`: the one a hold
+    /// last named while it still stands for it, else looked for.
+    std::optional<world::EntityHandle>
+    authoredEntity(const world::World* world, const std::string& scene, base::Bits128 source) {
+        if (world == nullptr || settings.picking == nullptr) {
+            return std::nullopt;
+        }
+        const auto kStandsFor = [&](world::EntityHandle entity) {
+            const auto kAuthored = settings.picking->authoredAt(entity);
+            return world->alive(entity) && kAuthored.has_value() && kAuthored->first == scene &&
+                   kAuthored->second == source;
+        };
+        if (heldScene == scene && heldSource == source && kStandsFor(heldEntity)) {
+            return heldEntity;
+        }
+        for (const auto& archetype : world->archetypes()) {
+            for (const world::EntityHandle kEntity : archetype->entities()) {
+                if (kStandsFor(kEntity)) {
+                    heldScene = scene;
+                    heldSource = source;
+                    heldEntity = kEntity;
+                    return kEntity;
+                }
+            }
+        }
+        return std::nullopt;
     }
 
     /// `debug.break` (`functions`, names, and `lines`, each a `file` and a

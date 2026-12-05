@@ -5,8 +5,10 @@
 // closed after its last reply.
 
 #include "rawframe/schema/registry.h"
+#include "rawframe/schema/stable_id.h"
 #include "rawframe/test/test.h"
 #include "rawframe/world_runtime/debugging.h"
+#include "rawframe/world_runtime/picking.h"
 #include "rawframe/world_tooling/server.h"
 
 #include <algorithm>
@@ -253,7 +255,14 @@ public:
         outlines_ = outlines;
         return true;
     }
+    bool hold(const std::optional<Held>& held) override {
+        held_ = held;
+        ++holds_;
+        return true;
+    }
     std::optional<Look> kept;
+    std::optional<Held> held_;
+    std::size_t holds_ = 0;
     std::vector<std::vector<std::array<double, 3>>> paths_;
     std::vector<std::pair<std::array<float, 3>, std::vector<std::array<double, 6>>>> outlines_;
     std::vector<Look> split_;
@@ -583,4 +592,106 @@ RAWFRAME_TEST(AClientInTheProcessIsAnsweredAsAConnectionIs) {
                     (*direct)
                             ->answerDirect(R"({"kind":"tooling.status","id":1})", nullptr, {}, ended)
                             .find(R"("kind":"tooling.status")") != std::string::npos);
+}
+
+namespace {
+
+constexpr base::Bits128 kGate = schema::parseStableIdText("6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360").value;
+constexpr std::string_view kGateText = "6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360";
+
+/// One entity authored as the gate of `gate.scene`, and no body to meet.
+class OneAuthored final : public world_runtime::Picking {
+public:
+    std::optional<world_runtime::Picked> pick(const std::array<double, 3>&,
+                                              const std::array<double, 3>&) const noexcept override {
+        return std::nullopt;
+    }
+    std::optional<std::pair<std::string, base::Bits128>>
+    authoredAt(world::EntityHandle entity) const noexcept override {
+        if (entity != gate) {
+            return std::nullopt;
+        }
+        ++asked;
+        return std::pair<std::string, base::Bits128>{"gate.scene", kGate};
+    }
+    world::EntityHandle gate;
+    mutable std::size_t asked = 0;
+};
+
+} // namespace
+
+RAWFRAME_TEST(AHoldDrawsAnAuthoredEntityWhereADragHasIt) {
+    schema::RegistryBuilder builder;
+    builder.add<Crate>();
+    const auto kRegistry = builder.freeze();
+    RAWFRAME_EXPECT(kRegistry.has_value());
+    if (!kRegistry.has_value()) {
+        return;
+    }
+    world::World world{*kRegistry};
+    std::vector<world::EntityHandle> made;
+    for (int at = 0; at < 4; ++at) {
+        made.push_back(*world.create());
+    }
+    OneAuthored picking;
+    picking.gate = made[2];
+    KeptPreview preview;
+    FedProvider provider;
+    auto server = *ToolingServer::create(
+        provider, {.token = kToken, .grants = {.view = true}, .previewer = &preview, .picking = &picking});
+    provider.accept(1);
+    const std::string kHold = R"({"kind":"tooling.hold","id":2,"scene":"gate.scene","source":")" +
+                              std::string{kGateText} + R"(","at":[1,0.5,-2],"turn":[0,0.6,0,0.8]})" + "\n";
+    provider.say(1, hello() + kHold);
+    server->serve(&world, {}, {});
+    const std::string kGateName = std::to_string(made[2].slot) + ":" + std::to_string(made[2].generation);
+    RAWFRAME_EXPECT(replyTo(provider.sent[1], "2") ==
+                    R"({"kind":"tooling.reply","id":2,"answer":{"kind":"tooling.held","entity":")" + kGateName +
+                        R"(","held":true}})");
+    RAWFRAME_EXPECT(preview.held_.has_value() && preview.held_->slot == made[2].slot &&
+                    preview.held_->generation == made[2].generation &&
+                    preview.held_->at == (std::array<double, 3>{1, 0.5, -2}) && preview.held_->turn[1] == 0.6 &&
+                    preview.held_->turn[3] == 0.8);
+    RAWFRAME_EXPECT(world.alive(made[2]) && !world.has(made[2], *(*kRegistry)->key<Crate>()));
+    // The next step of the same drag finds it without looking again.
+    const std::size_t kAsked = picking.asked;
+    provider.say(1, kHold);
+    server->serve(&world, {}, {});
+    RAWFRAME_EXPECT(picking.asked == kAsked + 1 && preview.holds_ == 2);
+    // A source authored nowhere, and a hold out of form, refused; the hold
+    // kept.
+    provider.say(1,
+                 R"({"kind":"tooling.hold","id":3,"scene":"gate.scene","source":)"
+                 R"("0d4e5f60-1a2b-4c3d-8e9f-a0b1c2d3e4f5","at":[0,0,0],"turn":[0,0,0,1]})"
+                 "\n"
+                 R"({"kind":"tooling.hold","id":4,"scene":"gate.scene","source":")" +
+                     std::string{kGateText} +
+                     R"(","at":[0,0,0],"turn":[0,0,0,0.5]})"
+                     "\n"
+                     R"({"kind":"tooling.hold","id":5,"scene":"gate.scene","source":")" +
+                     std::string{kGateText} +
+                     R"(","at":[0,0,0]})"
+                     "\n");
+    server->serve(&world, {}, {});
+    RAWFRAME_EXPECT(provider.sent[1].find(R"("id":3,"error":{"code":"not_found")") != std::string::npos);
+    RAWFRAME_EXPECT(provider.sent[1].find(R"("id":4,"error":{"code":"malformed")") != std::string::npos);
+    RAWFRAME_EXPECT(provider.sent[1].find(R"("id":5,"error":{"code":"malformed")") != std::string::npos);
+    RAWFRAME_EXPECT(preview.held_.has_value() && preview.holds_ == 2);
+    // Let go: drawn where the World has it.
+    provider.say(1,
+                 R"({"kind":"tooling.hold","id":6,"source":null})"
+                 "\n");
+    server->serve(&world, {}, {});
+    RAWFRAME_EXPECT(replyTo(provider.sent[1], "6") ==
+                    R"({"kind":"tooling.reply","id":6,"answer":{"kind":"tooling.held","held":true}})");
+    RAWFRAME_EXPECT(!preview.held_.has_value());
+    // The view grant's: refused under inspect alone.
+    FedProvider other;
+    auto reading = *ToolingServer::create(
+        other, {.token = kToken, .grants = {.inspect = true}, .previewer = &preview, .picking = &picking});
+    other.accept(1);
+    other.say(1, hello() + kHold);
+    reading->serve(&world, {}, {});
+    RAWFRAME_EXPECT(other.sent[1].find(R"("id":2,"error":{"code":"not_granted")") != std::string::npos);
+    RAWFRAME_EXPECT(!preview.held_.has_value());
 }

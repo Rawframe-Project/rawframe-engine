@@ -87,6 +87,10 @@ public:
     /// or four views, told with its look from now on; whether it splits.
     [[nodiscard]] document::Value split(const authoring::SessionRecord& record,
                                         const std::optional<authoring::SceneView>& view);
+    /// `pick`: what the preview's presses picked, moved and drag, its
+    /// `clicks` the presses its last answer counted, null while no
+    /// answer has come since the last pick, as from a preview in another
+    /// process slower than the picks.
     [[nodiscard]] result::Result<document::Value> picked(const authoring::SessionRecord& record,
                                                          authoring::AuthoredScene* previewed);
     /// `cast`: what the ray of `record` meets in the previewed
@@ -110,7 +114,10 @@ public:
     [[nodiscard]] result::Result<document::Value> live(const authoring::SessionRecord& record);
 
     /// `mark`: the preview marks a point, or none; whether it shows
-    /// it.
+    /// it. With `held`, the entity a drag holds is drawn there too
+    /// (`held` in the answer), and the mark the drag was pressed on stays
+    /// the one its handles are grabbed by; with `held` null, the preview
+    /// lets go of one it drew so.
     [[nodiscard]] document::Value marked(const authoring::SessionRecord& record);
     /// `outline`: `outlines`, as `outlinesOf` makes them, handed to
     /// the preview of `scene`, if it is previewed; whether it draws them.
@@ -142,6 +149,7 @@ private:
 
     document::Value viewMovedBy(const document::Value& clicked, authoring::AuthoredScene* previewed);
     void lightUnder(const document::Value& clicked);
+    bool tellHeld(const authoring::SessionRecord& record);
     [[nodiscard]] double fieldOfView() const noexcept;
     [[nodiscard]] std::optional<Pressed>
     grabbed(std::int64_t count, const document::Value& clicked, const authoring::AuthoredScene* previewed) const;
@@ -198,6 +206,9 @@ private:
     std::int64_t flightsRead_ = 0;
     /// The part of it drawn lit: 0 none, 1 to 3 an axis, 4 the ring.
     std::uint8_t lit_ = 0;
+    /// Whether the preview was told to draw an entity a drag holds and not
+    /// yet to let go of it.
+    bool holding_ = false;
     /// The newest press and the way its ray went, until it is let go: a
     /// box drawn from it to where it is let go chooses what it holds.
     std::optional<std::pair<std::int64_t, Point>> boxFrom_;

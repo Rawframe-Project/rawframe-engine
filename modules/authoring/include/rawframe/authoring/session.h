@@ -284,6 +284,15 @@ struct SessionRecord {
     /// Mark's handles, a bit each, 1 its axes and 2 its ring, by
     /// `handles`' name: none, axes, ring, or all, all unless named.
     std::uint8_t handles = 3;
+    /// Mark's `held`: the entity a drag holds, by its id in the scene,
+    /// drawn at the mark turned by `heldTurn` (x, y, z, w) until the World
+    /// puts it there, while its scene is written only when the drag is let
+    /// go. `letGo` where `held` is null: the entity a drag held drawn where
+    /// the World has it at once, as a drag called off is. With neither, a
+    /// hold stands until the World meets it.
+    std::optional<base::Bits128> held;
+    std::array<double, 4> heldTurn{0, 0, 0, 1};
+    bool letGo = false;
     /// `preview_input`'s events, as the record gave them, which the
     /// session reads as tooling input before it hands them on.
     document::Value events;

@@ -103,6 +103,11 @@ RAWFRAME_TEST(APickNamesTheEntityTheChosenSceneBrought) {
         !pickedIn(R"({"answer":{"kind":"authoring.picked","clicks":2,"scene":null,"source":null}})", "gate.scene")
              .has_value());
     RAWFRAME_EXPECT(!pickedIn(R"({"error":{"message":"no"}})", "gate.scene").has_value());
+    // Its presses as counted, or unknown where the preview has not
+    // answered since the last pick.
+    RAWFRAME_EXPECT(clicksIn(kPicked) == 2);
+    RAWFRAME_EXPECT(!clicksIn(R"({"answer":{"kind":"authoring.picked","clicks":null}})").has_value());
+    RAWFRAME_EXPECT(!clicksIn(R"({"error":{"message":"no"}})").has_value());
     // A preview with its game's server names it for picking.
     const Preview kPreview{.endpoint = "127.0.0.1:2",
                            .pinFile = "c",

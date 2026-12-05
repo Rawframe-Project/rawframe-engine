@@ -941,6 +941,15 @@ public:
     void hideLayers(const std::vector<std::uint32_t>& layers);
     /// How many models were left out so, summed over the extracts.
     [[nodiscard]] std::uint64_t modelsHidden() const noexcept;
+    /// The entity an editor's drag holds, from the next extract on: its
+    /// models drawn where `held` has it until the World puts its pose
+    /// there or anywhere else, after which that hold (by its serial) is
+    /// left alone. So a drag let go shows no step back while its scene's
+    /// edit reaches the World, and whatever moves it next, an undo or
+    /// another edit, is drawn. A pose of no turn (all noughts) stands as
+    /// one turned not at all. None draws every entity where the World has
+    /// it.
+    void hold(const std::optional<view::HeldPose>& held) noexcept;
 
     /// The presented World's time on its simulation timeline, in seconds,
     /// which the frames queued from now show: what a

@@ -172,11 +172,17 @@ struct Heard {
 [[nodiscard]] Heard heardOf(std::string_view line);
 
 /// `authoring.mark` for `scene`: the point its preview marks, or
-/// none, and its handles by name.
+/// none, and its handles by name; with `held`, what a drag holds there
+/// (a source and a turn) or null to let go of it.
 [[nodiscard]] Value markRecord(std::int64_t id,
                                std::string_view scene,
                                const std::optional<std::array<double, 3>>& at,
-                               std::string_view handles = "all");
+                               std::string_view handles = "all",
+                               const Value* held = nullptr);
+/// How many presses the preview has had, as a pick's answer says; none
+/// where it says none yet, as a preview in another process may not have
+/// answered since the last pick.
+[[nodiscard]] std::optional<std::int64_t> clicksIn(std::string_view reply);
 /// `authoring.preview_input`: what landed on the viewport, for the
 /// game played there.
 [[nodiscard]] Value previewInputRecord(std::int64_t id, std::string_view scene, Value events);
@@ -298,8 +304,6 @@ readRecord(std::int64_t id, std::string_view scene, std::string_view operation, 
 [[nodiscard]] Value applyRecord(std::int64_t id, std::string_view scene, Value operation);
 /// The same with several operations, applied together or not at all.
 [[nodiscard]] Value applyRecord(std::int64_t id, std::string_view scene, std::vector<Value> operations);
-/// And one whose change folds into the author's latest.
-[[nodiscard]] Value amendRecord(std::int64_t id, std::string_view scene, std::vector<Value> operations);
 /// `authoring.apply_together`: each scene's operations, atomic, all
 /// kept or none.
 [[nodiscard]] Value togetherRecord(std::int64_t id, std::vector<std::pair<std::string, std::vector<Value>>> parts);

@@ -10,6 +10,7 @@
 #include "browser.h"
 #include "console.h"
 #include "docking.h"
+#include "dragging.h"
 #include "editors.h"
 #include "live.h"
 #include "network_panel.h"
@@ -110,6 +111,7 @@ inline constexpr diagnostics::EventIdentity kCookBrought{"studio", "studio_cook_
 /// A drag in the played game committed to the chosen scene:
 /// how, and what it moved.
 inline constexpr diagnostics::EventIdentity kDragged{"studio", "studio_dragged"};
+inline constexpr diagnostics::EventIdentity kDragCalledOff{"studio", "studio_drag_called_off"};
 inline constexpr diagnostics::EventIdentity kBoxed{"studio", "studio_boxed"};
 inline constexpr diagnostics::EventIdentity kAssetPlaced{"studio", "studio_asset_placed"};
 /// The view moved in the played game: how far its eye is from its
@@ -930,17 +932,17 @@ private:
     /// chosen if it stands.
     void commit(Value operation, const std::string& done, const std::optional<std::string>& choose);
     /// The same with several operations, one transaction, one history
-    /// entry.
-    void commitAll(std::vector<Value> operations,
-                   const std::string& done,
-                   const std::optional<std::string>& choose,
-                   bool amends = false);
+    /// entry; whether the session made it.
+    bool commitAll(std::vector<Value> operations, const std::string& done, const std::optional<std::string>& choose);
 
     /// Moves the chosen scene's entity a drag carried: its 3D
     /// pose's x and z, in one transaction.
-    /// Live, a step of a drag still held, shown as it goes and folded into
-    /// one change with the rest and its release.
-    void moveDragged(const Moved& moved, bool live = false);
+    /// Live, a step of press `press` still held, only drawn (dragging.h).
+    void moveDragged(const Moved& moved, bool live = false, std::int64_t press = 0);
+    /// Calls off the drag held, writing nothing; the rest of its press moves nothing.
+    void callOffDrag(std::string_view why);
+    /// Has the preview draw and mark `source` at `pose`, as a drag held has it.
+    void holdDragged(const std::string& source, const std::map<std::string, double, std::less<>>& pose);
 
     /// The pose of an entity of the chosen scene, its 3D pose's fields by
     /// name, each at nought where the scene leaves it at its default; none
@@ -948,8 +950,8 @@ private:
     std::optional<std::map<std::string, double, std::less<>>> poseOf(const std::string& source);
 
     /// Has the preview mark where the chosen entity stands, or nothing for
-    /// none or one with no pose.
-    void markChosen();
+    /// none or one with no pose; `letGo` lets go of what a drag held.
+    void markChosen(bool letGo = false);
     /// What this author and each other at the scene have chosen outlined
     /// in its preview, each in their color, when any of it changed.
     void outlineChosen();
@@ -1383,16 +1385,7 @@ private:
     bool recook_ = false;
     double nextAttach_ = 0;
     double nextPick_ = 0;
-    /// A drag shown as it goes: what it moves, its pose when it
-    /// began, the steps applied, and when the next may be.
-    struct LiveDrag {
-        std::string source;
-        std::map<std::string, double, std::less<>> pose;
-        std::uint64_t steps = 0;
-    };
-    std::optional<LiveDrag> liveDrag_;
-    double nextLiveStep_ = 0;
-    std::uint64_t liveSteps_ = 0;
+    Dragging dragging_;
     std::uint64_t picked_ = 0;
     /// The outlines last asked of the preview, written, and how many times
     /// it drew new ones.

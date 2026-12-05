@@ -84,6 +84,28 @@ RAWFRAME_TEST(EachVerbsRecordIsReadWithItsMembers) {
     RAWFRAME_EXPECT(
         !readSessionRecord(R"({"kind":"authoring.mark","scene":"b.scene","at":null,"handles":"arrows"})", id)
              .has_value());
+    // What a drag holds there: a source and a turn of length one, at a
+    // point; or null, letting go.
+    const auto kHeld =
+        readSessionRecord(R"({"kind":"authoring.mark","id":16,"scene":"b.scene","at":[1,0,2],"handles":"axes",)"
+                          R"("held":{"source":"6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360","turn":[0,0.6,0,0.8]}})",
+                          id);
+    RAWFRAME_EXPECT(kHeld.has_value() && kHeld->held.has_value() && kHeld->mark.has_value() &&
+                    kHeld->heldTurn[1] == 0.6 && kHeld->heldTurn[3] == 0.8 && kHeld->handles == 1 && !kHeld->letGo);
+    const auto kLetGoMark =
+        readSessionRecord(R"({"kind":"authoring.mark","id":17,"scene":"b.scene","at":[1,0,2],"held":null})", id);
+    RAWFRAME_EXPECT(kLetGoMark.has_value() && kLetGoMark->letGo && !kLetGoMark->held.has_value() &&
+                    kLetGoMark->mark.has_value());
+    for (const char* kRefused :
+         {R"({"kind":"authoring.mark","scene":"b.scene","at":null,)"
+          R"("held":{"source":"6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360","turn":[0,0,0,1]}})",
+          R"({"kind":"authoring.mark","scene":"b.scene","at":[0,0,0],)"
+          R"("held":{"source":"6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360","turn":[0,0,0,0.5]}})",
+          R"({"kind":"authoring.mark","scene":"b.scene","at":[0,0,0],"held":{"source":"gate","turn":[0,0,0,1]}})",
+          R"({"kind":"authoring.mark","scene":"b.scene","at":[0,0,0],)"
+          R"("held":{"source":"6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360","turn":[0,0,0,1],"more":1}})"}) {
+        RAWFRAME_EXPECT(!readSessionRecord(kRefused, id).has_value());
+    }
     const auto kPick = readSessionRecord(R"({"kind":"authoring.pick","id":10,"scene":"b.scene"})", id);
     RAWFRAME_EXPECT(kPick.has_value() && kPick->verb == SessionVerb::Pick && kPick->scene == "b.scene");
     // A cast is a ray of three numbers each way, and its scene; a

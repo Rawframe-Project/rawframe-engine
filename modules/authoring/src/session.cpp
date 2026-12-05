@@ -319,7 +319,7 @@ result::Result<SessionRecord> readSessionRecord(std::string_view line, document:
     } else if (record.verb == SessionVerb::Extension) {
         leftOutable = parsed->find("point") != nullptr ? 1 : 0;
     } else if (record.verb == SessionVerb::Mark) {
-        leftOutable = parsed->find("handles") != nullptr ? 1 : 0;
+        leftOutable = (parsed->find("handles") != nullptr ? 1 : 0) + (parsed->find("held") != nullptr ? 1 : 0);
     } else if (record.verb == SessionVerb::Apply) {
         leftOutable = parsed->find("amends") != nullptr ? 1 : 0;
     }
@@ -799,13 +799,39 @@ result::Result<SessionRecord> readSessionRecord(std::string_view line, document:
             }
             record.handles = static_cast<std::uint8_t>(kNamed - kNames.begin());
         }
+        // The entity a drag holds there, with its turn, or null to let
+        // go of one.
+        const Value* kHeld = parsed->find("held");
+        if (kHeld != nullptr && kHeld->isNull()) {
+            record.letGo = true;
+        } else if (kHeld != nullptr) {
+            const Value* kSource = kHeld->kind() == Value::Kind::Object ? kHeld->find("source") : nullptr;
+            const std::string* kText = kSource != nullptr ? textOf(kSource) : nullptr;
+            const base::Bits128Parse kId = kText != nullptr ? schema::parseStableIdText(*kText) : base::Bits128Parse{};
+            const Value* kTurn = kHeld->kind() == Value::Kind::Object ? kHeld->find("turn") : nullptr;
+            bool sound = kId.parsed && kTurn != nullptr && kTurn->kind() == Value::Kind::Array &&
+                         kTurn->items().size() == 4 && kHeld->names().size() == 2;
+            double square = 0;
+            for (std::size_t at = 0; sound && at < 4; ++at) {
+                const std::optional<double> kPart = kTurn->items()[at].real();
+                sound = kPart.has_value() && std::isfinite(*kPart) && std::abs(*kPart) <= 2;
+                record.heldTurn[at] = sound ? *kPart : 0;
+                square += sound ? *kPart * *kPart : 0;
+            }
+            if (!sound || std::abs(square - 1) > 0.02) {
+                return malformed("mark's held is a source's id and a turn of four numbers of length one, or null");
+            }
+            record.held = kId.value;
+        }
         const Value* kAt = parsed->find("at");
-        if (kAt != nullptr && kAt->isNull()) {
+        if (kAt != nullptr && kAt->isNull() && !record.held.has_value()) {
             return record;
         }
         record.mark = pointIn(kAt);
         if (!record.mark.has_value()) {
-            return malformed("mark's at is a point of three finite numbers, or null");
+            return malformed(record.held.has_value()
+                                 ? "a mark that holds an entity is at a point of three finite numbers"
+                                 : "mark's at is a point of three finite numbers, or null");
         }
     } else if (record.verb == SessionVerb::Preview) {
         const Value* kPreview = parsed->find("preview");

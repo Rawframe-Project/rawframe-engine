@@ -559,6 +559,9 @@ void ShellParticipant::runHostPhase(composition::HostPhase phase, const composit
     if (phase == composition::HostPhase::Ingress) {
         if (playing_.has_value() && playing_->inProcess()) {
             forwardInput();
+            // And where the pointer went read at once, so what a drag holds
+            // is drawn where it has it in the frame this iteration extracts.
+            pollPicks(std::chrono::duration<double>(std::chrono::steady_clock::now() - began_).count() + 1);
         }
         return;
     }
@@ -610,7 +613,9 @@ void ShellParticipant::runHostPhase(composition::HostPhase phase, const composit
     keepEditing();
     attachPlayed(kSeconds);
     outlineChosen();
-    pollPicks(kSeconds);
+    if (!playing_.has_value() || !playing_->inProcess()) {
+        pollPicks(kSeconds);
+    }
     readLogs(kSeconds);
     showFigures(kSeconds);
     readNetwork(kSeconds);

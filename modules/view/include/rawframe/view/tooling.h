@@ -32,6 +32,8 @@ public:
     bool input(const std::vector<world_tooling::WindowInput>& events) override;
     /// The layers an editor hides, left out of what the scene draws.
     bool hide(const std::vector<std::uint32_t>& layers) override;
+    /// The entity an editor's drag holds, drawn where the drag has it.
+    bool hold(const std::optional<world_tooling::Held>& held) override;
     /// The looks beside the preview's own.
     bool split(const std::vector<world_tooling::Look>& others) override;
     /// What is drawn over the scene, by the overlays' names.

@@ -218,11 +218,15 @@ result::Result<Value> Preview::picked(const authoring::SessionRecord& record, au
     }
     Value made = Value::object();
     made.add("kind", Value::string("authoring.picked"));
-    // The newest answer heard, the next asked: never waited for.
+    // The newest answer heard, the next asked: never waited for. Asked
+    // before it is heard, so a preview in this process, which answers at
+    // once, is read as it is now and a drag follows the pointer in the
+    // frame it moved.
     hear();
     if (!clickedAsked_ && preview_->send(R"({"kind":"tooling.clicked","id":"clicked"})")) {
         clickedAsked_ = true;
     }
+    hear();
     const std::optional<Value> kHeard = std::exchange(clickedHeard_, std::nullopt);
     const Value* kAnswer = kHeard.has_value() ? &*kHeard : nullptr;
     const Value* kCount = kAnswer != nullptr ? kAnswer->find("count") : nullptr;
@@ -275,7 +279,8 @@ result::Result<Value> Preview::picked(const authoring::SessionRecord& record, au
         }
     }
     clicks_ = std::max(clicks_, kClicks);
-    made.add("clicks", Value::integer(kClicks));
+    // Null with no answer heard: not a press let go, only none told yet.
+    made.add("clicks", kAnswer != nullptr ? Value::integer(kClicks) : Value{});
     made.add("scene", std::move(scene));
     made.add("source", std::move(source));
     made.add("point", std::move(hit));
@@ -507,12 +512,26 @@ bool Preview::outline(std::string_view scene, const Value& outlines) {
 
 Value Preview::marked(const authoring::SessionRecord& record) {
     bool shown = false;
+    bool held = false;
     if (preview_ != nullptr && record.scene == scene_ && !observe_) {
-        const auto kReply = preview_->ask(rawframe::document::writeCompact(markRecord(record.mark, 0, record.handles)));
+        // A drag's mark keeps the part it grabbed lit.
+        const std::uint8_t kLit = record.held.has_value() ? lit_ : 0;
+        const auto kReply =
+            preview_->ask(rawframe::document::writeCompact(markRecord(record.mark, kLit, record.handles)));
         const auto kParsed = rawframe::document::parse(kReply.value_or(std::string{}));
         const Value* kAnswer = kParsed.has_value() ? kParsed->find("answer") : nullptr;
         const Value* kMarked = kAnswer != nullptr ? kAnswer->find("marked") : nullptr;
         shown = kMarked != nullptr && kMarked->truth().value_or(false);
+        held = tellHeld(record);
+    }
+    // A drag's mark moves with what it holds, and the mark it was pressed
+    // on stays the one its handles are grabbed by.
+    if (record.held.has_value()) {
+        Value made = Value::object();
+        made.add("kind", Value::string("authoring.marked"));
+        made.add("marked", Value::boolean(shown));
+        made.add("held", Value::boolean(held));
+        return made;
     }
     // Kept for its handles while the scene is previewed, whether
     // or not a preview slow to answer said it shows it: the author's
@@ -527,6 +546,40 @@ Value Preview::marked(const authoring::SessionRecord& record) {
     made.add("kind", Value::string("authoring.marked"));
     made.add("marked", Value::boolean(shown));
     return made;
+}
+
+/// Tells the preview the entity a drag holds where the mark is, or to
+/// let go of the one it held; whether it draws one held.
+bool Preview::tellHeld(const authoring::SessionRecord& record) {
+    if (!record.held.has_value() && !(record.letGo && holding_)) {
+        return false;
+    }
+    Value asked = Value::object();
+    asked.add("kind", Value::string("tooling.hold"));
+    asked.add("id", Value::integer(0));
+    if (record.held.has_value() && record.mark.has_value()) {
+        const auto kSource = rawframe::schema::formatStableIdText(*record.held);
+        asked.add("scene", Value::string(scene_));
+        asked.add("source", Value::string(std::string{kSource.data(), kSource.size()}));
+        Value at = Value::array();
+        for (const double kEach : *record.mark) {
+            at.push(Value::real(kEach));
+        }
+        asked.add("at", std::move(at));
+        Value turn = Value::array();
+        for (const double kEach : record.heldTurn) {
+            turn.push(Value::real(kEach));
+        }
+        asked.add("turn", std::move(turn));
+    } else {
+        asked.add("source", Value{});
+    }
+    const auto kParsed = rawframe::document::parse(preview_->ask(rawframe::document::writeCompact(asked)).value_or(""));
+    const Value* kAnswer = kParsed.has_value() ? kParsed->find("answer") : nullptr;
+    const Value* kHeld = kAnswer != nullptr ? kAnswer->find("held") : nullptr;
+    const bool kDrawn = kHeld != nullptr && kHeld->truth().value_or(false);
+    holding_ = record.held.has_value() && kDrawn;
+    return kDrawn;
 }
 
 result::Result<Value> Preview::inputted(const authoring::SessionRecord& record) {

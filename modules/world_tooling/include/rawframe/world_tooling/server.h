@@ -18,7 +18,7 @@
 // error record and the connection closed; so is a connection silent past
 // the hello's deadline. Every client the token admits holds the endpoint's
 // grants: `inspect`, which reads and never changes, and `view`, which
-// moves a preview's camera and nothing else.
+// moves a preview's camera and changes what it draws, never the World.
 //
 //   {"kind":"tooling.status","id":2}
 //     answer: {"kind":"tooling.status","tick":..,"entities":..,
@@ -33,7 +33,14 @@
 //     answer: {"kind":"tooling.looking","previewing":true}; a `view` of null
 //     gives the player's camera back. Refused where the Runtime has no
 //     preview camera (a dedicated server, a client lending none).
-//   {"kind":"tooling.end","id":6}
+//   {"kind":"tooling.hold","id":6,"scene":"scenes/gate.scene","source":"<stable id>",
+//    "at":[1,0,2],"turn":[0,0,0,1]}
+//     answer: {"kind":"tooling.held","entity":"5:1","held":true}: the entity
+//     authored there drawn at `at`, turned by `turn`, until the World puts
+//     its pose there, as an editor shows a drag before its scene is
+//     written; a `source` of null, alone, draws it where the World has it
+//     at once. Refused where no entity was authored there.
+//   {"kind":"tooling.end","id":7}
 //     answer: {"kind":"tooling.ended"}, and the server closes.
 //
 // An entity is named `slot:generation`. `entities` lists the living

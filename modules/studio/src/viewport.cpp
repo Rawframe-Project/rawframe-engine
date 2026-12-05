@@ -233,6 +233,9 @@ namespace {
 /// and flight hint are shown over.
 constexpr float kNarrowViewport = 480;
 
+/// Escape's USB HID usage, as a key reaches the viewport.
+constexpr std::uint16_t kEscapeUsage = 0x29;
+
 /// A pill's menu by its name, and the commands it lists.
 constexpr std::string_view kProjectionPill = "Projection";
 constexpr std::string_view kDrawPill = "Draw mode";
@@ -676,6 +679,16 @@ void ShellParticipant::forwardInput() {
     inViewport_.forwarding->exceptOver(std::move(holes));
     inViewport_.forwarding->keysWhileHeld(playing_->edited());
     std::vector<world_tooling::WindowInput> events = inViewport_.forwarding->take();
+    // The pointer gone from the window, or its focus lost, calls off a
+    // drag held: its release would never be seen. So does Escape, which
+    // reaches the viewport while its press is held.
+    for (const world_tooling::WindowInput& kEvent : events) {
+        if (kEvent.kind == world_tooling::WindowInput::Kind::Leave) {
+            callOffDrag("the pointer left the window");
+        } else if (kEvent.kind == world_tooling::WindowInput::Kind::KeyDown && kEvent.usage == kEscapeUsage) {
+            callOffDrag("Escape");
+        }
+    }
     // A right press let go where it went down opens the viewport's context
     // menu there, as the large editors do; one that moved flew the
     // view. Only while the scene is edited there: a game played
