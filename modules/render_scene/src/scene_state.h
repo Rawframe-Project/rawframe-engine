@@ -7,6 +7,7 @@
 #include "bounded.h"
 #include "clusters.h"
 #include "lights.h"
+#include "rawframe/physics3d/components.h"
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/world/column_query.h"
 #include "skinning.h"
@@ -56,10 +57,13 @@ struct Scene::State {
     std::optional<schema::ComponentRuntimeId> layer;
     std::vector<std::uint32_t> hiddenLayers;
     std::uint64_t modelsHidden = 0;
-    /// What an editor's drag holds, and the last hold the World was seen
-    /// to meet.
+    /// What an editor's drag holds, the last hold the World was seen to
+    /// meet or move away from, and the World's pose of it when the hold
+    /// (by its serial) was first seen.
     std::optional<view::HeldPose> held;
     std::uint64_t heldMet = 0;
+    std::uint64_t heldSeen = 0;
+    physics3d::Pose3D heldFrom;
     /// The game's placements, and its tracking.
     std::vector<schema::ComponentRuntimeId> placements;
     std::vector<schema::ComponentRuntimeId> tracking;

@@ -179,8 +179,10 @@ struct Heard {
                                const std::optional<std::array<double, 3>>& at,
                                std::string_view handles = "all",
                                const Value* held = nullptr);
-/// How many presses the preview has had, as a pick's answer says.
-[[nodiscard]] std::int64_t clicksIn(std::string_view reply);
+/// How many presses the preview has had, as a pick's answer says; none
+/// where it says none yet, as a preview in another process may not have
+/// answered since the last pick.
+[[nodiscard]] std::optional<std::int64_t> clicksIn(std::string_view reply);
 /// `authoring.preview_input`: what landed on the viewport, for the
 /// game played there.
 [[nodiscard]] Value previewInputRecord(std::int64_t id, std::string_view scene, Value events);

@@ -143,3 +143,43 @@ RAWFRAME_TEST(AHeldModelIsDrawnWhereADragHasItUntilTheWorldPutsItThere) {
     rig.scene->hold(std::nullopt);
     kDrawnAt(3, -5);
 }
+
+RAWFRAME_TEST(AHoldEndsWithTheCommitThatReachesTheWorldSoAnUndoIsDrawn) {
+    // A pose authored with no turn, all noughts, as plaza's gate has; a
+    // drag holds it with none, a unit quaternion.
+    Rig rig;
+    const world::EntityHandle kGate =
+        rig.spawn(Model{.mesh = kBox, .color = 0xFF0000FF}, physics3d::Pose3D{.x = 1, .z = -5});
+    const auto kDrawnAt = [&rig](float x, float z) {
+        const SceneFrame& kFrame = rig.frame({.eye = {0, 0, 0}});
+        RAWFRAME_EXPECT(kFrame.draws.size() == 1);
+        if (kFrame.draws.size() != 1) {
+            return;
+        }
+        RAWFRAME_EXPECT(near(kFrame.draws[0].model[12], x) && near(kFrame.draws[0].model[14], z));
+    };
+    const auto kPut = [&rig, kGate](double x, double z) {
+        physics3d::Pose3D pose{.x = x, .z = z};
+        RAWFRAME_EXPECT(
+            rig.world.insertErased(kGate, *rig.schema->find(physics3d::Pose3D::kComponentTypeId), &pose).has_value());
+    };
+    view::HeldPose held{.slot = kGate.slot, .generation = kGate.generation, .at = {-2, 0, -6}, .serial = 1};
+    rig.scene->hold(held);
+    kDrawnAt(-2, -6);
+    // The commit reaches the World with the turn still noughts: met.
+    kPut(-2, -6);
+    kDrawnAt(-2, -6);
+    // An undo puts it back, and it is drawn there.
+    kPut(1, -5);
+    kDrawnAt(1, -5);
+    // A commit that reaches the World somewhere other than the hold, as a
+    // snap or a refused part would, ends the hold all the same.
+    held.serial = 2;
+    held.at = {4, 0, -7};
+    rig.scene->hold(held);
+    kDrawnAt(4, -7);
+    kPut(4.5, -7);
+    kDrawnAt(4.5F, -7);
+    kPut(1, -5);
+    kDrawnAt(1, -5);
+}

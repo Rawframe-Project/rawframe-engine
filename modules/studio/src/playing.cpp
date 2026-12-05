@@ -485,9 +485,10 @@ void ShellParticipant::pollPicks(double seconds) {
     nextPick_ = seconds + 0.05;
     const std::string kReply = ask(pickRecord(next(), scene_));
     // A press after the one a drag held: that one was let go where the
-    // preview did not see it, so it moved nothing.
-    const std::int64_t kPress = clicksIn(kReply);
-    if (dragging_.held.has_value() && kPress != dragging_.held->press) {
+    // preview did not see it, so it moved nothing. A preview that has not
+    // answered since the last pick says nothing of its presses.
+    const std::optional<std::int64_t> kPress = clicksIn(kReply);
+    if (dragging_.held.has_value() && kPress.has_value() && *kPress != dragging_.held->press) {
         callOffDrag("let go outside the view");
     }
     const bool kCalledOff = dragging_.calledOff != 0 && kPress == dragging_.calledOff;
@@ -531,7 +532,7 @@ void ShellParticipant::pollPicks(double seconds) {
     } else if (const std::optional<Moved> kDragging = movedIn(kReply, scene_, "dragging");
                kDragging.has_value() && !kCalledOff && !lockedOf(kDragging->source).has_value()) {
         // A drag shown as it goes, each step drawn where it has it.
-        moveDragged(*kDragging, true, kPress);
+        moveDragged(*kDragging, true, kPress.value_or(0));
     }
     // The view moved in the played game, shown in the view's fields.
     if (auto viewed = viewedIn(kReply); viewed.has_value()) {

@@ -465,6 +465,10 @@ public:
         if (kWhat == "tooling.hello") {
             answered += R"({"kind":"tooling.welcome","protocolVersion":1,"grants":["inspect","view"]})";
         } else if (kWhat == "tooling.clicked") {
+            // A preview slower than the picks has no answer for it yet.
+            if (!answersClicks) {
+                return {};
+            }
             answered += R"({"kind":"tooling.clicked","count":1,"origin":[0,5,5],"toward":[0,-50,-50]})";
         } else if (kWhat == "tooling.mark") {
             answered += R"({"kind":"tooling.marked","marked":true})";
@@ -488,6 +492,7 @@ public:
     }
 
     std::vector<std::string> asked;
+    bool answersClicks = true;
 
 private:
     world_tooling::DirectTooling& tooling_;
@@ -540,4 +545,35 @@ RAWFRAME_TEST(ADragsMarkHoldsItsEntityInAPreviewInTheProcessAtOnce) {
     }
     RAWFRAME_EXPECT(running.of("tooling.hold").size() == 2 &&
                     running.of("tooling.hold").back() == R"({"kind":"tooling.hold","id":0,"source":null})");
+}
+
+RAWFRAME_TEST(APickBeforeASlowPreviewAnswersSaysNothingOfItsPresses) {
+    const std::filesystem::path kGame = test::scratchDirectory("slow");
+    std::filesystem::create_directories(kGame);
+    std::ofstream{kGame / "g.game"} << "program p.kest\n";
+    std::ofstream{kGame / "p.kest"} << "module p\n";
+    world_tooling::DirectTooling lent;
+    Pressed running{lent};
+    running.answersClicks = false;
+    Session session{kGame / "g.game", kGame, {}, {}, [&](const authoring::PreviewTarget&, bool, std::string& said) {
+                        return ToolingLink::direct(lent, said);
+                    }};
+    bool ended = false;
+    static_cast<void>(session.answer(R"({"kind":"authoring.hello","id":1,"surfaceGeneration":)" +
+                                         std::to_string(authoring::kSurfaceGeneration) + "}",
+                                     ended));
+    RAWFRAME_EXPECT(session
+                        .answer(R"({"kind":"authoring.preview","id":2,"scene":"g.game","preview":{"endpoint":"edited",)"
+                                R"("pinFile":"-","tokenFile":"-","server":{"endpoint":"edited","pinFile":"-"}}})",
+                                ended)
+                        .find(R"("previewing":true)") != std::string::npos);
+    // Pick after pick with no answer: its presses unknown, never none, so a
+    // drag held is not taken for let go.
+    for (const char* kPick : {R"({"kind":"authoring.pick","id":3,"scene":"g.game"})",
+                              R"({"kind":"authoring.pick","id":4,"scene":"g.game"})"}) {
+        const std::string kPicked = session.answer(kPick, ended);
+        RAWFRAME_EXPECT(kPicked.find(R"("clicks":null)") != std::string::npos &&
+                        kPicked.find(R"("clicks":0)") == std::string::npos);
+    }
+    RAWFRAME_EXPECT(running.of("tooling.clicked").size() == 1);
 }

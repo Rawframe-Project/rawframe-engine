@@ -279,7 +279,8 @@ result::Result<Value> Preview::picked(const authoring::SessionRecord& record, au
         }
     }
     clicks_ = std::max(clicks_, kClicks);
-    made.add("clicks", Value::integer(kClicks));
+    // Null with no answer heard: not a press let go, only none told yet.
+    made.add("clicks", kAnswer != nullptr ? Value::integer(kClicks) : Value{});
     made.add("scene", std::move(scene));
     made.add("source", std::move(source));
     made.add("point", std::move(hit));

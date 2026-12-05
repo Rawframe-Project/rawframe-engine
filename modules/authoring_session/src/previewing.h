@@ -87,6 +87,10 @@ public:
     /// or four views, told with its look from now on; whether it splits.
     [[nodiscard]] document::Value split(const authoring::SessionRecord& record,
                                         const std::optional<authoring::SceneView>& view);
+    /// `pick`: what the preview's presses picked, moved and drag, its
+    /// `clicks` the presses its last answer counted, null while no
+    /// answer has come since the last pick, as from a preview in another
+    /// process slower than the picks.
     [[nodiscard]] result::Result<document::Value> picked(const authoring::SessionRecord& record,
                                                          authoring::AuthoredScene* previewed);
     /// `cast`: what the ray of `record` meets in the previewed
