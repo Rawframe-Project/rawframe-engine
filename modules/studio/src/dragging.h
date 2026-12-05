@@ -27,6 +27,10 @@ struct Dragging {
     std::int64_t calledOff = 0;
     /// How many of its steps the preview drew.
     std::uint64_t steps = 0;
+    /// The entity whose drag was committed while its hold may stand: the
+    /// World follows the scene's files a while later, and an edit before
+    /// it does moves the hold to where the scene then has it.
+    std::string committed;
 };
 
 } // namespace rawframe::studio
