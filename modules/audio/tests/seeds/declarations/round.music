@@ -1,0 +1,70 @@
+{
+  "kind": "audio.music",
+  "formatVersion": 1,
+  "clips": [
+    {
+      "name": "calm",
+      "tempo": 120,
+      "bars": 1,
+      "stems": [
+        {
+          "name": "pads",
+          "sound": "00000000000000a1"
+        },
+        {
+          "name": "drums",
+          "sound": "00000000000000a2"
+        }
+      ]
+    },
+    {
+      "name": "chase",
+      "tempo": 120,
+      "bars": 1,
+      "stems": [
+        {
+          "name": "pads",
+          "sound": "00000000000000b1",
+          "volume": -3
+        }
+      ]
+    },
+    {
+      "name": "hit",
+      "tempo": 120,
+      "beatsPerBar": 1,
+      "bars": 1,
+      "stems": [
+        {
+          "name": "hit",
+          "sound": "00000000000000c1"
+        }
+      ]
+    }
+  ],
+  "transitions": [
+    {
+      "from": "calm",
+      "to": "chase",
+      "on": "bar"
+    },
+    {
+      "to": "calm",
+      "on": "beat",
+      "through": "hit"
+    },
+    {
+      "to": "round",
+      "fadeIn": 0.5
+    }
+  ],
+  "playlists": [
+    {
+      "name": "round",
+      "clips": [
+        "calm",
+        "chase"
+      ]
+    }
+  ]
+}

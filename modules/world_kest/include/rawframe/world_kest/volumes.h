@@ -4,7 +4,9 @@
 // a client's present systems set them with `sound.volume(role, decibels)`:
 // in decibels on top of each
 // bus's own, the roles in `audio::Role`'s order, nought for none; and the
-// mixer's snapshots as `sound.snapshot` and `sound.release` last sent each.
+// mixer's snapshots as `sound.snapshot` and `sound.release` last sent each;
+// and the music as `sound.music` and `sound.silence` last asked for it,
+// with each stem's level as `sound.stem` last set it.
 // The presentation provides it; what plays the client's sound reads it each
 // frame. A dedicated server has none.
 
@@ -33,10 +35,38 @@ struct PresentedSnapshot {
 inline constexpr std::size_t kMostPresentedSnapshots = 32;
 inline constexpr std::size_t kLongestSnapshotName = 64;
 
+/// The music as a present system last asked for it: the clip or playlist
+/// `name`, its grid of bars begun at World tick `from`; or, `name` empty,
+/// silence over `seconds`. Revision nought: never asked.
+struct PresentedMusic {
+    std::string name;
+    std::uint64_t from = 0;
+    float seconds = 0;
+    std::uint64_t revision = 0;
+};
+
+/// A stem's level as a present system last set it: decibels, moved to
+/// over seconds.
+struct PresentedStem {
+    std::string name;
+    float decibels = 0;
+    float seconds = 0;
+    std::uint64_t revision = 0;
+};
+
+/// The most stems set and the longest music name: past either a call
+/// changes nothing (a music document holds no more stems a clip, nor
+/// longer names).
+inline constexpr std::size_t kMostPresentedStems = 64;
+inline constexpr std::size_t kLongestMusicName = 64;
+
 struct PresentedVolumes {
     std::array<float, 7> decibels{};
     /// In the order first sent.
     std::vector<PresentedSnapshot> snapshots;
+    PresentedMusic music;
+    /// In the order first set.
+    std::vector<PresentedStem> stems;
     /// Moved on by each change, so a reader applies only what changed.
     std::uint64_t revision = 0;
 };

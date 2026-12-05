@@ -23,7 +23,13 @@ struct SoundDoorContext {
 /// snapshot in or out over some seconds (a name empty or past
 /// kLongestSnapshotName, past kMostPresentedSnapshots others, or seconds
 /// negative or not finite change nothing, as does what a snapshot was last
-/// sent, sent again). Each does nothing for a null
+/// sent, sent again); `Sound.music`, which asks for the music's clip or
+/// playlist with the World tick its grid begins at and the tick now, and
+/// `Sound.silence`, which fades it out (a name empty or past
+/// kLongestMusicName, seconds negative or not finite, and what was last
+/// asked for, asked again, change nothing); and `Sound.stem`, which sets a
+/// stem's level over some seconds (as a snapshot is sent, bounded by
+/// kMostPresentedStems). Each does nothing for a null
 /// `context` or volumes: no simulation has a sound. They change only the
 /// player's own hearing, so untrusted programs may call them. `context`
 /// outlives every machine started with the table.

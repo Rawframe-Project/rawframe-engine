@@ -435,6 +435,9 @@ struct GameAudio {
     /// From an `acoustics <file>` line: its `audio.acoustics` document,
     /// beside the description; empty for none.
     std::string acoustics;
+    /// From a `music <file>` line: its `audio.music` document, beside the
+    /// description; empty for none.
+    std::string music;
 };
 
 /// A scene a program may spawn at run time with `Scene.spawn`, by the

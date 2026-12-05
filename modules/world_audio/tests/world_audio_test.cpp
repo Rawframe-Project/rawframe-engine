@@ -25,6 +25,7 @@
 #include <cmath>
 #include <iterator>
 #include <numbers>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -587,6 +588,51 @@ RAWFRAME_TEST(TheGroundSurfacesOfANavigatingGameAreNoSoundSurfaces) {
                                 "component 3c1f0a8e-5b2d-4e7a-9f64-1d8c2b7a0e53 heard.emitter Emitter\n"
                                 "physics3d gravity 0 -9.81 0\nnavigation\narea mud 3\n");
     RAWFRAME_EXPECT(kAudio.has_value() && kAudio->emitters == std::vector{kEmitterId} && !kAudio->surface.has_value());
+}
+
+RAWFRAME_TEST(AGamesMusicLoadsWithTheSoundsItNames) {
+    // A music line whose stem is the declared click loads; one naming a
+    // sound the game does not declare is refused.
+    const auto kLoad = [](std::string_view stem) -> std::optional<result::Result<GameAudio>> {
+        std::vector<std::pair<std::string, std::string>> held;
+        held.emplace_back("heard.kest",
+                          "module heard\n\nimport rawframe.sound\n\nfn hear(count: i32, emitters: "
+                          "[sound.Emitter], listeners: [sound.Listener]) {\n}\n");
+        held.emplace_back("heard.game",
+                          "program heard.kest\n"
+                          "component 3c1f0a8e-5b2d-4e7a-9f64-1d8c2b7a0e53 heard.emitter Emitter\n"
+                          "component 9e4b7c21-6d0a-4f38-b5e2-7a1c3d9f8b06 heard.listener rawframe.sound.Listener\n"
+                          "mixer heard.mixer\nsound 00000000000000a2 click.sound\nmusic heard.music\n");
+        held.emplace_back("heard.mixer",
+                          "{\n  \"kind\": \"audio.mixer\",\n  \"formatVersion\": 1,\n  \"master\": {\n    "
+                          "\"busId\": \"0000000000000001\",\n    \"name\": \"master\",\n    \"role\": "
+                          "\"master\"\n  }\n}\n");
+        held.emplace_back("click.sound",
+                          "{\n  \"kind\": \"audio.sound\",\n  \"formatVersion\": 1,\n  \"variants\": [\n    "
+                          "{\n      \"resource\": \"000000000000000000000000000000c1\"\n    }\n  ],\n  \"bus\": "
+                          "\"0000000000000001\"\n}\n");
+        held.emplace_back("heard.music",
+                          "{\n  \"kind\": \"audio.music\",\n  \"formatVersion\": 1,\n  \"clips\": [\n    {\n"
+                          "      \"name\": \"calm\",\n      \"tempo\": 120,\n      \"bars\": 1,\n      "
+                          "\"stems\": [\n        {\n          \"name\": \"click\",\n          \"sound\": \"" +
+                              std::string{stem} + "\"\n        }\n      ]\n    }\n  ]\n}\n");
+        const auto kFiles = world_kest::GameFiles::fromHeld("heard.game", std::move(held));
+        if (!kFiles.has_value()) {
+            return std::nullopt;
+        }
+        std::string report;
+        const auto kProgram = kFiles->compile("heard.kest", {}, &report);
+        if (!kProgram.has_value()) {
+            std::fprintf(stderr, "%s\n", report.c_str());
+            return std::nullopt;
+        }
+        return loadGameAudio(*kFiles, **kProgram);
+    };
+    const auto kScored = kLoad("00000000000000a2");
+    RAWFRAME_EXPECT(kScored.has_value() && kScored->has_value() && (*kScored)->music.has_value() &&
+                    (*kScored)->music->clips.size() == 1 && (*kScored)->music->clips[0].stems[0].sound == kClick);
+    const auto kStranger = kLoad("00000000000000a3");
+    RAWFRAME_EXPECT(kStranger.has_value() && !kStranger->has_value());
 }
 
 namespace {

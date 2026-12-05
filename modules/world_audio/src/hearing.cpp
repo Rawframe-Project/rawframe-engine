@@ -1,5 +1,6 @@
 #include "rawframe/audio/decode.h"
 #include "rawframe/audio/mixer.h"
+#include "rawframe/audio/music.h"
 #include "rawframe/audio/output.h"
 #include "rawframe/audio/snapshots.h"
 #include "rawframe/audio/sounds.h"
@@ -125,6 +126,11 @@ struct Hearing {
     const world_kest::ClientStatics* statics = nullptr;
     /// The layout's snapshots over the mixer.
     std::unique_ptr<audio::Snapshots> snapshots;
+    /// The game's music, made once its sounds are read, and the World's
+    /// ticks a second its grid counts in.
+    std::optional<audio::MusicDeclaration> musicDeclared;
+    std::unique_ptr<audio::Music> music;
+    std::uint64_t tickRate = 60;
     std::uint64_t volumesSet = 0;
 
     /// Loads the game's audio for a mixer at `rate` and starts reading its
@@ -148,6 +154,7 @@ struct Hearing {
         }
         RAWFRAME_TRY_ASSIGN(clients, context.capability(world_replication::kClientWorlds));
         RAWFRAME_TRY_ASSIGN(client, configuration.unsignedInteger("audio.client", 0));
+        RAWFRAME_TRY_ASSIGN(tickRate, configuration.unsignedInteger("world.tick_rate", 60));
         if (context.has(world_kest::kPresentedVolumes.name)) {
             RAWFRAME_TRY_ASSIGN(volumes, context.capability(world_kest::kPresentedVolumes));
         }
@@ -187,6 +194,7 @@ struct Hearing {
                 settings.snapshotNames.emplace_back(snapshot.id, snapshot.name);
             }
         }
+        musicDeclared = std::move(game.music);
         for (const world_kest::GameEffect& effect : files->description().effects) {
             effectSounds.push_back(effect.sound);
         }
@@ -232,6 +240,7 @@ struct Hearing {
                 settings.sounds.emplace_back(kId, *index);
             }
             loaded = true;
+            makeMusic();
             emitter.log(diagnostics::Severity::Info,
                         kSoundsRead,
                         "the game's sounds were read: the World is heard",
@@ -264,6 +273,54 @@ struct Hearing {
                         "a sound's new revision could not be used: the old one plays on",
                         {diagnostics::field("sound", identityText(settings.sounds[kSound].first)),
                          diagnostics::field("reason", std::string{kError.description()})});
+        }
+    }
+
+    /// The game's music over its read sounds: each stem the sound of its
+    /// identity. A music the Sounds refuse stays unheard.
+    void makeMusic() {
+        if (!musicDeclared) {
+            return;
+        }
+        std::vector<std::size_t> stems;
+        for (const audio::MusicClip& clip : musicDeclared->clips) {
+            for (const audio::MusicStem& stem : clip.stems) {
+                const auto kFound =
+                    std::ranges::find(settings.sounds, stem.sound, &std::pair<std::uint64_t, std::size_t>::first);
+                stems.push_back(kFound != settings.sounds.end() ? kFound->second : settings.sounds.size());
+            }
+        }
+        auto made = audio::Music::create(*sounds, *mixer, std::move(*musicDeclared), stems);
+        musicDeclared.reset();
+        if (made.has_value()) {
+            music = std::move(*made);
+        }
+    }
+
+    /// The music and its stems' levels as the present systems asked for
+    /// them since revision `seen`.
+    /// From silence the music keeps the bars of the grid begun at the
+    /// asked tick, as far as the World is shown now: `shown`, in seconds.
+    void hearMusic(std::uint64_t seen, std::optional<double> shown) {
+        if (music == nullptr) {
+            return;
+        }
+        const world_kest::PresentedMusic& kAsked = volumes->music;
+        if (kAsked.revision > seen) {
+            if (kAsked.name.empty()) {
+                music->stop(kAsked.seconds);
+            } else {
+                std::optional<double> grid;
+                if (shown && tickRate != 0) {
+                    grid = *shown - static_cast<double>(kAsked.from) / static_cast<double>(tickRate);
+                }
+                static_cast<void>(music->play(kAsked.name, grid));
+            }
+        }
+        for (const world_kest::PresentedStem& stem : volumes->stems) {
+            if (stem.revision > seen) {
+                static_cast<void>(music->setLevel(stem.name, stem.decibels, stem.seconds));
+            }
         }
     }
 
@@ -310,6 +367,7 @@ struct Hearing {
                 static_cast<void>(sent->active ? snapshots->activate(sent->name, sent->seconds)
                                                : snapshots->release(sent->name, sent->seconds));
             }
+            hearMusic(volumesSeen, kView.seconds);
             volumesSeen = volumes->revision;
             ++volumesSet;
         }
@@ -338,6 +396,10 @@ struct Hearing {
         // After the World is heard, so a zone entered moves its snapshot
         // in this frame.
         snapshots->update(static_cast<float>(kSeconds), *mixer);
+        // After the Sounds' update, which the World's hearing ends with.
+        if (music != nullptr) {
+            music->update(static_cast<float>(kSeconds));
+        }
         return kSeconds;
     }
 
