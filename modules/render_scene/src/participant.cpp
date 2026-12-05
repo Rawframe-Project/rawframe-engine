@@ -587,6 +587,12 @@ private:
             preview_ != nullptr && preview_->looking().has_value() ? preview_->overlays() : debugLayers_;
         // An editor's view sees a sky with no picture as a clear day's.
         scene_->gradeSky(preview_ != nullptr && preview_->looking().has_value());
+        // The ground's grid, drawn over the picture where it is asked for.
+        const bool kGround = (kOverlays & static_cast<std::uint8_t>(view::Overlay::Grid)) != 0;
+        scene_->showGround(kGround);
+        for (const std::unique_ptr<Scene>& kEye : eyeScenes_) {
+            kEye->showGround(kGround);
+        }
         // And what the game's present systems drew, as it changes.
         const bool kDrawn = drawings_ != nullptr && drawings_->revision != drawnRevision_;
         if (linesChanged || kOverlays != 0 || overlaid_ || kDrawn) {
@@ -680,12 +686,7 @@ private:
     /// The overlays' lines after the mark's.
     void addOverlays(world::World& world, std::uint8_t overlays) {
         const std::size_t kBefore = lines_.size();
-        drawOverlays(world,
-                     overlays,
-                     scene_->extractedLights(),
-                     bodies_,
-                     preview_ != nullptr && preview_->looking().has_value() ? preview_->looking()->eye : camera_.eye,
-                     lines_);
+        drawOverlays(world, overlays, scene_->extractedLights(), bodies_, lines_);
         overlayLines_ += lines_.size() - kBefore;
     }
 

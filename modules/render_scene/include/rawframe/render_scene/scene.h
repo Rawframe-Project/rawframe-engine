@@ -777,6 +777,10 @@ struct SceneFrame {
     /// What is drawn over the finished picture, in its order, each piece
     /// over those before: the preview's gizmo.
     std::vector<OverlayPiece> overlay;
+    /// Whether the ground's grid an editor shows is drawn over the
+    /// finished picture, under the overlay: the plane where Y is nought,
+    /// out to the horizon, hidden by what the scene has nearer.
+    bool ground = false;
 
     friend bool operator==(const SceneFrame&, const SceneFrame&) = default;
 };
@@ -971,6 +975,10 @@ public:
     /// is, a share of the view's height (`view::gizmoScale`), `lit` drawn
     /// as the part under the pointer; none for none.
     void showGizmo(const std::optional<view::GizmoMark>& mark, view::GizmoPart lit = view::GizmoPart::None);
+
+    /// Whether each frame from the next draws the ground's grid an editor
+    /// shows (`SceneFrame::ground`).
+    void showGround(bool shown) noexcept;
 
     /// Whether each frame from the next draws a sky with no picture
     /// graded, as an editor's view does.

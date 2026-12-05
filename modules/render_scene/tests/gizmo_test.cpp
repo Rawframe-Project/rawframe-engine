@@ -1,7 +1,7 @@
 // The gizmo a scene shows: drawn over the picture as its tool's parts
 // where `view/gizmo.h` puts them, at its size on the screen, the farthest
 // first, the part under the pointer wider; and nothing for none or a tool
-// that shows none.
+// that shows none. And the ground's grid it shows, asked of its frames.
 
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/test/test.h"
@@ -103,4 +103,16 @@ RAWFRAME_TEST(AGizmosToolPartsAndItsLitPartAreDrawn) {
     RAWFRAME_EXPECT(rig.frame({.eye = kEye, .fovY = kQuarter}).overlay.empty());
     rig.scene->showGizmo(std::nullopt);
     RAWFRAME_EXPECT(rig.frame({.eye = kEye, .fovY = kQuarter}).overlay.empty());
+}
+
+// The ground's grid shown is asked of each frame from the next, and no
+// longer once it is hidden; it adds no lines of the scene's own.
+RAWFRAME_TEST(TheGroundsGridShownIsAskedOfEachFrame) {
+    Rig rig;
+    RAWFRAME_EXPECT(!rig.frame({.eye = {0, 2, 0}, .fovY = kQuarter}).ground);
+    rig.scene->showGround(true);
+    const SceneFrame& kShown = rig.frame({.eye = {0, 2, 0}, .fovY = kQuarter});
+    RAWFRAME_EXPECT(kShown.ground && kShown.overlay.empty());
+    rig.scene->showGround(false);
+    RAWFRAME_EXPECT(!rig.frame({.eye = {0, 2, 0}, .fovY = kQuarter}).ground);
 }

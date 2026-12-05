@@ -407,7 +407,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY_ASSIGN(const bool kFocusing, made(frame->depthOfField.enabled, Effect::DepthOfField));
         RAWFRAME_TRY_ASSIGN(const bool kBlooming, made(frame->bloom.enabled, Effect::Bloom));
         RAWFRAME_TRY_ASSIGN(const bool kSmoothing, made(frame->fxaa, Effect::Fxaa));
-        RAWFRAME_TRY_ASSIGN(const bool kOverlaying, made(!frame->overlay.empty(), Effect::Overlay));
+        RAWFRAME_TRY_ASSIGN(const bool kOverlaying, made(!frame->overlay.empty() || frame->ground, Effect::Overlay));
         RAWFRAME_TRY_ASSIGN(const bool kContacting, made(frame->contactShadows.enabled, Effect::ContactShadows));
         RAWFRAME_TRY_ASSIGN(const bool kDecaling, made(!frame->decals.empty(), Effect::Decals));
         RAWFRAME_TRY(decalAtlas->declare(*frame, kDecaling, *textures, writes));
@@ -864,6 +864,7 @@ struct SceneRenderer::State {
             statistics.framesSmoothed += picture->smoothed() ? 1 : 0;
             statistics.framesOverlaid += overlay->enabled() ? 1 : 0;
             statistics.overlayPieces += overlay->drawn();
+            statistics.framesGrounded += overlay->grounded() ? 1 : 0;
             statistics.framesOccluded += occlusion->enabled() ? 1 : 0;
             statistics.framesBloomed += bloom->enabled() ? 1 : 0;
             statistics.framesReflected += reflecting->enabled() ? 1 : 0;

@@ -472,7 +472,8 @@ public:
                          kOverlaySummary,
                          "what the device drew over one client's picture",
                          {diagnostics::field("frames", statistics.framesOverlaid),
-                          diagnostics::field("pieces", statistics.overlayPieces)});
+                          diagnostics::field("pieces", statistics.overlayPieces),
+                          diagnostics::field("grounded", statistics.framesGrounded)});
         }
     }
 
