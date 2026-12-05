@@ -760,6 +760,12 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
             typed->key == view::TypingKey::Dismiss) {
             typed = view::Typing{.kind = view::Typing::Kind::Chord, .text = "Escape"};
         }
+        // And Control-A, an editor's Select All, which stays the field's
+        // while one holds focus.
+        if (typed.has_value() && !typing_.editing() && typed->kind == view::Typing::Kind::Key &&
+            typed->key == view::TypingKey::SelectAll) {
+            typed = view::Typing{.kind = view::Typing::Kind::Chord, .text = "Ctrl+A"};
+        }
         if (!typed.has_value() && !typing_.editing()) {
             typed = letterOf(*event);
         }
