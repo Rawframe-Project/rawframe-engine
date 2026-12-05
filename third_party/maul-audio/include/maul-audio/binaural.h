@@ -27,9 +27,6 @@ extern "C"
     typedef struct maudBinauralDef
     {
         uint32_t cookie;
-        // MAUD_ABI_VERSION of the headers the program was built with; the
-        // cookie and this stay the first two fields in every version.
-        uint32_t version;
         // The set the effect renders through, at the rate the effect runs
         // at. It must outlive the effect.
         const maudHrtf* hrtf;
@@ -51,8 +48,8 @@ extern "C"
     {
         // Where the source is, from the head's centre, in metres in the
         // listener's frame. Its direction picks the responses; with the
-        // near field, its length counts too, no nearer than 0.1 m. A zero
-        // vector is straight ahead.
+        // near field, its length counts too, from 0.1 m to 10^9 m (nearer
+        // and farther count as those). A zero vector is straight ahead.
         maudVector3 position;
         // A gain the host computed, distance attenuation included: the
         // effect applies none of its own. It moves linearly from the
@@ -60,42 +57,20 @@ extern "C"
         float gain;
     } maudBinauralParams;
 
-// The cookie of a binaural def, which its default sets and
-// maudCreateBinaural checks.
-#define MAUD_BINAURAL_DEF_COOKIE 0x6D616262u
-
     /// Returns the default binaural def: no set, at most 1,024 frames per
     /// call, the near field on for a head of 8.75 cm.
     ///
-    /// The default is built in the program from the headers it includes,
-    /// so the version it stamps is the program's.
-    ///
-    /// @return The def, with a valid cookie and version.
+    /// @return The def, with a valid cookie.
     /// @par Thread safety
     /// Safe from any thread.
-    static inline maudBinauralDef maudDefaultBinauralDef(void)
-    {
-#ifdef __cplusplus
-        maudBinauralDef def = {};
-#else
-    maudBinauralDef def = {0};
-#endif
-        def.cookie = MAUD_BINAURAL_DEF_COOKIE;
-        def.version = MAUD_ABI_VERSION;
-        def.maxFrames = 1024;
-        def.enableNearField = true;
-        def.headRadius = 0.0875f;
-        return def;
-    }
+    MAUD_API maudBinauralDef maudDefaultBinauralDef(void);
 
     /// Creates a binaural effect, its memory taken once from the def's
     /// allocator.
     ///
     /// @param def      The def, from maudDefaultBinauralDef, with a set.
     /// @param effectOut  Receives the effect; NULL on failure.
-    /// @return `maud_success`; `maud_errorVersion` for a def stamped with
-    ///         another binary interface than the library's, checked
-    ///         before anything else of it; `maud_errorLimit` for a
+    /// @return `maud_success`; `maud_errorLimit` for a
     ///         maxFrames past MAUD_MAX_BINAURAL_FRAMES; `maud_errorInvalid` for a NULL pointer or a
     ///         def without its cookie, without a set or out of range;
     ///         `maud_errorCapacity` when the allocator fails.
@@ -118,10 +93,15 @@ extern "C"
     /// starts when it ends, the latest one winning. The first call after
     /// creation or a reset starts at its parameters.
     ///
+    /// Samples must be finite: one that is not (NaN or infinite) spoils the
+    /// effect's state, and so its output after, until maudBinaural_Reset.
+    ///
     /// @param effect      The effect.
     /// @param params      The source's parameters.
     /// @param samples     frameCount samples.
-    /// @param samplesOut  Two channels of frameCount samples each, apart from samples.
+    /// @param samplesOut  Two channels of frameCount samples each; either may be
+    ///                    samples itself, which is read whole before either
+    ///                    is written.
     /// @param frameCount  0 to the def's maxFrames; 0 does nothing.
     /// @return `maud_success`; `maud_errorInvalid` for a NULL pointer or a
     ///         parameter that is not finite; `maud_errorCapacity` for more

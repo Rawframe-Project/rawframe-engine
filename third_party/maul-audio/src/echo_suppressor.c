@@ -56,6 +56,7 @@ typedef struct Places
     uint32_t bands;
     maudLayout layout;
     size_t residual, noise, lastSpeech, power, interference, posterior, prior, zeta, sum;
+    size_t share, floorRatio, presence, lsaGain, gain;
     size_t window, lastOutput, lastEcho, tail, frame, spectrum, echoSpectrum;
     size_t perBand, band;
 } Places;
@@ -84,12 +85,18 @@ static Places PlacesOf(uint32_t block, double sampleRate)
     p.prior = Doubles(l, p.bins);
     p.zeta = Doubles(l, p.bands);
     p.sum = Doubles(l, p.bands);
-    // The window, the last blocks, the tail, a frame and two spectra.
+    p.share = Floats(l, p.bins);
+    p.floorRatio = Floats(l, p.bins);
+    p.presence = Floats(l, p.bins);
+    p.lsaGain = Floats(l, p.bins);
+    p.gain = Floats(l, p.bins);
+    // The window, the last blocks, the tail, a frame followed by the
+    // transform's scratch, and two spectra.
     p.window = Floats(l, 2 * n);
     p.lastOutput = Floats(l, n);
     p.lastEcho = Floats(l, n);
     p.tail = Floats(l, n);
-    p.frame = Floats(l, 2 * n);
+    p.frame = Floats(l, 2 * n + maudRealFftScratchFloats(2 * (uint32_t)n));
     p.spectrum = Floats(l, 2 * (size_t)p.bins);
     p.echoSpectrum = Floats(l, 2 * (size_t)p.bins);
     p.perBand = maudLayoutAdd(l, p.bands, sizeof(uint32_t), alignof(uint32_t));
@@ -150,6 +157,11 @@ void maudInitEchoSuppressor(maudEchoSuppressor* suppressor, uint32_t block, doub
         .prior = (double*)(m + p.prior),
         .zeta = (double*)(m + p.zeta),
         .sum = (double*)(m + p.sum),
+        .share = (float*)(m + p.share),
+        .floorRatio = (float*)(m + p.floorRatio),
+        .presence = (float*)(m + p.presence),
+        .lsaGain = (float*)(m + p.lsaGain),
+        .gain = (float*)(m + p.gain),
         .noiseFloor = pow(10.0, floorDb / 10.0),
         .echoFloorQuiet = pow(10.0, ECHO_FLOOR_QUIET / 10.0),
         .echoFloorSpeech = pow(10.0, ECHO_FLOOR_SPEECH / 10.0),
@@ -174,6 +186,12 @@ void maudInitEchoSuppressor(maudEchoSuppressor* suppressor, uint32_t block, doub
     }
     memset(suppressor->zeta, 0, p.bands * sizeof(double));
     memset(suppressor->sum, 0, p.bands * sizeof(double));
+    float* zeroedFloats[] = {suppressor->share, suppressor->floorRatio, suppressor->presence,
+                             suppressor->lsaGain, suppressor->gain};
+    for (size_t i = 0; i < sizeof(zeroedFloats) / sizeof(zeroedFloats[0]); ++i)
+    {
+        memset(zeroedFloats[i], 0, p.bins * sizeof(float));
+    }
     Bands(suppressor, sampleRate);
 }
 
@@ -185,7 +203,7 @@ static void Analyse(maudEchoSuppressor* s, const float* last, const float* now, 
         s->frame[i] = last[i] * s->window[i];
         s->frame[s->block + i] = now[i] * s->window[s->block + i];
     }
-    maudForwardRealFft(s->fft, s->frame, spectrum);
+    maudForwardRealFft(s->fft, s->frame, spectrum, s->frame + 2 * (size_t)s->block);
 }
 
 // Per bin: the power, the residual echo, the interference and the SNRs;
@@ -244,32 +262,87 @@ static void Frame(maudEchoSuppressor* s)
     }
     mean /= counted > 0 ? counted : 1;
     s->frameProbability = 0.1 + 0.9 / (1.0 + 0.15 / (mean + 1e-12));
+    // Each bin's share of the presence, from its band's.
+    for (uint32_t b = 0; b < s->bands; ++b)
+    {
+        s->sum[b] = 0.199 + 0.8 / (1.0 + 0.15 / (s->zeta[b] + 1e-12));
+    }
+    for (uint32_t k = 0; k < s->bins; ++k)
+    {
+        s->share[k] = (float)s->sum[s->band[k]];
+    }
 }
 
-// A bin's gain: its presence, the log-spectral amplitude estimate, the
-// floor; and the noise's and the last speech level's update.
-static float Gain(maudEchoSuppressor* s, uint32_t k, double echoFloor)
+// Each bin's floor as a power ratio: the noise's and the echo's floors
+// weighed by their powers. In double, as the powers are.
+static void Floors(maudEchoSuppressor* s, double echoFloor)
 {
-    double xi = s->prior[k];
-    double v = s->posterior[k] * xi / (1.0 + xi);
-    double p1 = 0.199 + 0.8 / (1.0 + 0.15 / (s->zeta[s->band[k]] + 1e-12));
-    double q = fmin(fmax(1.0 - s->frameProbability * p1, 1e-6), 1.0 - 1e-6);
-    double p = 1.0 / (1.0 + q / (1.0 - q) * (1.0 + xi) * exp(-fmin(v, 700.0)));
-    double gain = fmin(xi / (1.0 + xi) * exp(0.5 * maudExpIntegral(fmax(v, 1e-10))), 1.0);
-    double e2 = s->power[k];
-    s->lastSpeech[k] = maudFlushDouble(s->speechKeep * s->lastSpeech[k] +
-                                       (1.0 - s->speechKeep) * gain * gain * e2);
-    double noise = s->noise[k];
-    double echo = s->residual[k];
-    double floor = sqrt((s->noiseFloor * noise + echoFloor * echo) / (noise + echo + 1e-20));
-    // gain^p floor^(1 - p), in one exponential.
-    double g = exp(p * log(fmax(gain, 1e-30)) + (1.0 - p) * log(fmax(floor, 1e-30)));
-    g = fmin(fmax(g, floor), 1.0);
-    double expected = (1.0 - p) * fmax(e2 - echo, 0.0) + p * noise;
-    // Floored rather than flushed: while echo alone plays it decays
-    // geometrically, and the SNRs add only 1e-20 to it.
-    s->noise[k] = fmax(s->noiseKeep * noise + (1.0 - s->noiseKeep) * expected, MAUD_TINY);
-    return (float)g;
+    for (uint32_t k = 0; k < s->bins; ++k)
+    {
+        double noise = s->noise[k];
+        double echo = s->residual[k];
+        double ratio = (s->noiseFloor * noise + echoFloor * echo) / (noise + echo + 1e-20);
+        s->floorRatio[k] = (float)ratio;
+    }
+}
+
+// Every bin's presence and gains from its SNRs, scale-free ratios: one
+// loop of float with no branch and no call, so that it vectorizes, its
+// exponentials and logarithms voice_dsp.h's (each within 2 ulp, the log
+// gain within 2e-5 of binary64). The SNRs are held to 1e30 on the way
+// into float, and the gain's logarithm between ln 1e-30 and 0, as the
+// floor's. e^-v's exponent is held to 87, where e^-87 = 1.65e-38 is
+// still a normal float, just above the smallest: for v past 87 the
+// presence takes e^-87 for e^-v, a term of q / (1 - q) (1 + xi) e^-87
+// at most. With q at most 1 - 0.1 * 0.199 (the least frame probability
+// times the least share), q / (1 - q) <= 49.3, and with xi held to
+// 1e30, that moves the presence by under 1e-6, and the gain's logarithm
+// by under 7e-5 (0.0006 dB).
+static void Gains(maudEchoSuppressor* s)
+{
+    const float present = (float)s->frameProbability;
+    for (uint32_t k = 0; k < s->bins; ++k)
+    {
+        double heldPrior = s->prior[k] < 1e30 ? s->prior[k] : 1e30;
+        double heldPosterior = s->posterior[k] < 1e30 ? s->posterior[k] : 1e30;
+        float xi = (float)heldPrior;
+        float v = (float)heldPosterior * xi / (1.0f + xi);
+        float q = 1.0f - present * s->share[k];
+        q = q > 1e-6f ? q : 1e-6f;
+        q = q < 1.0f - 1e-6f ? q : 1.0f - 1e-6f;
+        float fade = maudVoiceExp(-(v < 87.0f ? v : 87.0f));
+        float p = 1.0f / (1.0f + q / (1.0f - q) * (1.0f + xi) * fade);
+        float logGain = maudLogLsaGain(xi, v);
+        logGain = logGain < 0.0f ? logGain : 0.0f;
+        logGain = logGain > -69.0775528f ? logGain : -69.0775528f;
+        float floorGain = sqrtf(s->floorRatio[k]);
+        float logFloor = maudVoiceLog(floorGain > 1e-30f ? floorGain : 1e-30f);
+        // gain^p floor^(1 - p), in one exponential.
+        float g = maudVoiceExp(p * logGain + (1.0f - p) * logFloor);
+        g = g > floorGain ? g : floorGain;
+        s->presence[k] = p;
+        s->lsaGain[k] = maudVoiceExp(logGain);
+        s->gain[k] = g < 1.0f ? g : 1.0f;
+    }
+}
+
+// The last speech level's and the noise's update, in double as the
+// powers are.
+static void Track(maudEchoSuppressor* s)
+{
+    for (uint32_t k = 0; k < s->bins; ++k)
+    {
+        double gain = (double)s->lsaGain[k];
+        double p = (double)s->presence[k];
+        double e2 = s->power[k];
+        s->lastSpeech[k] = maudFlushDouble(s->speechKeep * s->lastSpeech[k] +
+                                           (1.0 - s->speechKeep) * gain * gain * e2);
+        double noise = s->noise[k];
+        double expected = (1.0 - p) * fmax(e2 - s->residual[k], 0.0) + p * noise;
+        // Floored rather than flushed: while echo alone plays it decays
+        // geometrically, and the SNRs add only 1e-20 to it.
+        s->noise[k] = fmax(s->noiseKeep * noise + (1.0 - s->noiseKeep) * expected, MAUD_TINY);
+    }
 }
 
 void maudRunEchoSuppressor(maudEchoSuppressor* s, const float* output, const float* echo,
@@ -293,14 +366,16 @@ void maudRunEchoSuppressor(maudEchoSuppressor* s, const float* output, const flo
     Frame(s);
     double p = s->frameProbability;
     double echoFloor = pow(10.0, ((1.0 - p) * ECHO_FLOOR_QUIET + p * ECHO_FLOOR_SPEECH) / 10.0);
+    Floors(s, echoFloor);
+    Gains(s);
+    Track(s);
     for (uint32_t k = 0; k < s->bins; ++k)
     {
-        float g = Gain(s, k, echoFloor);
-        s->spectrum[2 * k] *= g;
-        s->spectrum[2 * k + 1] *= g;
+        s->spectrum[2 * k] *= s->gain[k];
+        s->spectrum[2 * k + 1] *= s->gain[k];
     }
     s->started = true;
-    maudInverseRealFft(s->fft, s->spectrum, s->frame);
+    maudInverseRealFft(s->fft, s->spectrum, s->frame, s->frame + 2 * (size_t)s->block);
     for (uint32_t i = 0; i < n; ++i)
     {
         out[i] = s->tail[i] + s->frame[i] * s->window[i];

@@ -48,7 +48,7 @@ typedef struct maudAppleObjects
 
 // Whether an object stream can render through the mixer: a mono or
 // stereo bed, as the mixer's output.
-bool maudAppleObjectsFit(const maudStreamCore* core);
+MAUD_NODISCARD bool maudAppleObjectsFit(const maudStreamCore* core);
 
 // Makes and initializes the mixer for an object stream whose device
 // leads to form. maud_errorPlatform or maud_errorCapacity on failure,
@@ -56,8 +56,15 @@ bool maudAppleObjectsFit(const maudStreamCore* core);
 maudResult maudOpenAppleObjects(maudContext* context, maudStreamCore* core, maudDeviceForm form,
                                 maudAppleObjects* objects);
 
-// Disposes of the mixer and gives the block back.
+// Disposes of the mixer and gives the block back: maudShutAppleObjects,
+// then maudFreeAppleObjects.
 void maudCloseAppleObjects(maudContext* context, maudAppleObjects* objects);
+
+// Disposes of the mixer, keeping the block.
+void maudShutAppleObjects(maudAppleObjects* objects);
+
+// Gives the block back, once shut.
+void maudFreeAppleObjects(maudContext* context, maudAppleObjects* objects);
 
 // On the IO thread: pulls frames of the stream's bed and objects, places
 // each object's bus, and renders the mixer into out (frames of the

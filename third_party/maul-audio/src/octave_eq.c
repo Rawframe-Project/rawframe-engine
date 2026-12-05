@@ -16,6 +16,9 @@
 #define BANDWIDTH 1.5
 #define PROBE_DB  (-6.0)
 #define SHELF_HZ  5000.0
+// An octave is designed while its centre lies below this share of the
+// rate.
+#define TOP_SHARE 0.4
 
 double maudOctaveCentre(int octave)
 {
@@ -36,9 +39,9 @@ static maudBiquad Bell(double c, double alpha, double db)
                         (float)((1.0 - alpha / a) / a0)};
 }
 
-static maudBiquad Shelf(double rate, double db)
+static maudBiquad Shelf(double rate, double hz, double db)
 {
-    double t = tan(PI_D * SHELF_HZ / rate);
+    double t = tan(PI_D * hz / rate);
     double g = pow(10.0, db / 20.0);
     return (maudBiquad){(float)((t + g) / (t + 1.0)), (float)((t - g) / (t + 1.0)), 0.0f,
                         (float)((t - 1.0) / (t + 1.0)), 0.0f};
@@ -61,7 +64,14 @@ static double Db(const maudBiquad* f, double c1, double c2)
 void maudSetupOctaveEq(maudOctaveEqSetup* setup, double rate)
 {
     setup->rate = rate;
-    for (int p = 0; p < MAUD_OCTAVE_POINTS; ++p)
+    setup->octaves = MAUD_OCTAVES;
+    while (setup->octaves > 1 && maudOctaveCentre(setup->octaves - 1) >= TOP_SHARE * rate)
+    {
+        setup->octaves -= 1;
+    }
+    setup->pointCount = 2 * setup->octaves - 1;
+    setup->shelfHz = SHELF_HZ * pow(2.0, (double)(setup->octaves - MAUD_OCTAVES));
+    for (int p = 0; p < setup->pointCount; ++p)
     {
         // Even points are the centres, odd ones lie between.
         double hz = maudOctaveCentre(p / 2) * (p % 2 == 1 ? sqrt(2.0) : 1.0);
@@ -69,23 +79,23 @@ void maudSetupOctaveEq(maudOctaveEqSetup* setup, double rate)
         setup->cos1[p] = cos(setup->points[p]);
         setup->cos2[p] = cos(2.0 * setup->points[p]);
     }
-    for (int m = 0; m < MAUD_OCTAVES; ++m)
+    for (int m = 0; m < setup->octaves; ++m)
     {
         double w = 2.0 * PI_D * maudOctaveCentre(m) / rate;
         setup->bellCos[m] = cos(w);
         setup->bellAlpha[m] = sin(w) / (2.0 * BellQ());
         maudBiquad bell = Bell(setup->bellCos[m], setup->bellAlpha[m], PROBE_DB);
-        for (int p = 0; p < MAUD_OCTAVE_POINTS; ++p)
+        for (int p = 0; p < setup->pointCount; ++p)
         {
             setup->basis[p][m] = Db(&bell, setup->cos1[p], setup->cos2[p]) / PROBE_DB;
         }
     }
 }
 
-static double Median(const double* values)
+static double Median(const double* values, int count)
 {
     double sorted[MAUD_OCTAVES];
-    for (int i = 0; i < MAUD_OCTAVES; ++i)
+    for (int i = 0; i < count; ++i)
     {
         int j = i;
         for (; j > 0 && sorted[j - 1] > values[i]; --j)
@@ -94,7 +104,7 @@ static double Median(const double* values)
         }
         sorted[j] = values[i];
     }
-    return 0.5 * (sorted[MAUD_OCTAVES / 2 - 1] + sorted[MAUD_OCTAVES / 2]);
+    return count % 2 == 1 ? sorted[count / 2] : 0.5 * (sorted[count / 2 - 1] + sorted[count / 2]);
 }
 
 // The targets at the design points: the centres', and between two
@@ -106,42 +116,55 @@ static double AtPoint(const double* targets, int p)
 
 bool maudFitOctaveEq(const maudOctaveEqSetup* setup, const double* targets, double* solve)
 {
+    int octaves = setup->octaves;
+    int count = setup->pointCount;
     double weights[MAUD_OCTAVE_POINTS];
-    for (int p = 0; p < MAUD_OCTAVE_POINTS; ++p)
+    // The designed octaves' columns of the basis, packed.
+    double rows[MAUD_OCTAVE_POINTS * MAUD_OCTAVES];
+    for (int p = 0; p < count; ++p)
     {
         double target = AtPoint(targets, p);
         // Squared residuals weighted by 1 / target^2: relative error.
         weights[p] = 1.0 / (target * target);
+        for (int m = 0; m < octaves; ++m)
+        {
+            rows[p * octaves + m] = setup->basis[p][m];
+        }
     }
-    return maudWeightedPseudoInverse(&setup->basis[0][0], weights, MAUD_OCTAVE_POINTS, MAUD_OCTAVES,
-                                     solve);
+    return maudWeightedPseudoInverse(rows, weights, (uint32_t)count, (uint32_t)octaves, solve);
 }
 
 void maudDesignOctaveEq(const maudOctaveEqSetup* setup, const double* solve, const double* targets,
                         maudBiquad* filters, float* gain)
 {
-    double median = Median(targets);
+    int octaves = setup->octaves;
+    int count = setup->pointCount;
+    double median = Median(targets, octaves);
     // The shelf first; the bells fit what it leaves. Added after the fit
     // instead, as Prawda et al. do, it deepens the loss toward 8 kHz and
     // shortens the time there by up to a fifth. Inside the fit, a low
     // corner (4 to 6 kHz measured best) lets the shelf carry the broad
     // fall of the highs and the bells the detail: times at the octave
     // centres within 2 % against 5 % with the corner at 14 kHz.
-    filters[MAUD_OCTAVES] = Shelf(setup->rate, targets[MAUD_OCTAVES - 1] - median);
+    filters[MAUD_OCTAVES] = Shelf(setup->rate, setup->shelfHz, targets[octaves - 1] - median);
     double remainder[MAUD_OCTAVE_POINTS];
-    for (int p = 0; p < MAUD_OCTAVE_POINTS; ++p)
+    for (int p = 0; p < count; ++p)
     {
         remainder[p] = AtPoint(targets, p) - median -
                        Db(&filters[MAUD_OCTAVES], setup->cos1[p], setup->cos2[p]);
     }
-    for (int m = 0; m < MAUD_OCTAVES; ++m)
+    for (int m = 0; m < octaves; ++m)
     {
         double g = 0.0;
-        for (int p = 0; p < MAUD_OCTAVE_POINTS; ++p)
+        for (int p = 0; p < count; ++p)
         {
-            g += solve[m * MAUD_OCTAVE_POINTS + p] * remainder[p];
+            g += solve[m * count + p] * remainder[p];
         }
         filters[m] = Bell(setup->bellCos[m], setup->bellAlpha[m], g);
+    }
+    for (int m = octaves; m < MAUD_OCTAVES; ++m)
+    {
+        filters[m] = (maudBiquad){1.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     }
     *gain = (float)pow(10.0, median / 20.0);
 }

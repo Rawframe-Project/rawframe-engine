@@ -57,14 +57,15 @@ extern "C"
     /// @param order       The bed's order, 1 to MAUD_MAX_AMBISONIC_ORDER.
     /// @param from        The source at the previous call's end.
     /// @param to          The source at this call's end.
-    /// @param samples     frameCount samples.
+    /// @param samples     frameCount samples, apart from every channel of the bed.
     /// @param bed         The order's channel count of channels, frameCount each,
     ///                    added to.
     /// @param frameCount  The frames.
     /// @return `maud_success`; `maud_errorLimit` for an order past
     ///         MAUD_MAX_AMBISONIC_ORDER; `maud_errorInvalid` for an order
-    ///         of 0, a NULL pointer or a value that is not finite; nothing
-    ///         is written on failure.
+    ///         of 0, a NULL pointer, a value that is not finite or samples
+    ///         that share a byte with a channel; nothing is written on
+    ///         failure.
     /// @par Thread safety
     /// Safe from any thread; the bed is used by one thread at a time.
     MAUD_NODISCARD MAUD_API maudResult maudEncodeAmbisonic(uint32_t order,
@@ -103,9 +104,6 @@ extern "C"
     typedef struct maudBinauralDecoderDef
     {
         uint32_t cookie;
-        // MAUD_ABI_VERSION of the headers the program was built with; the
-        // cookie and this stay the first two fields in every version.
-        uint32_t version;
         // The set the decoder is fitted to, at the rate it runs at. The
         // decoder keeps its own filters: the set may go once it exists.
         const maudHrtf* hrtf;
@@ -117,32 +115,13 @@ extern "C"
         maudAllocator allocator;
     } maudBinauralDecoderDef;
 
-// The cookie of a binaural decoder def, which its default sets and
-// maudCreateBinauralDecoder checks.
-#define MAUD_BINAURAL_DECODER_DEF_COOKIE 0x6D616264u
-
     /// Returns the default binaural decoder def: no set, order 3, at most
     /// 1,024 frames per call.
     ///
-    /// The default is built in the program from the headers it includes,
-    /// so the version it stamps is the program's.
-    ///
-    /// @return The def, with a valid cookie and version.
+    /// @return The def, with a valid cookie.
     /// @par Thread safety
     /// Safe from any thread.
-    static inline maudBinauralDecoderDef maudDefaultBinauralDecoderDef(void)
-    {
-#ifdef __cplusplus
-        maudBinauralDecoderDef def = {};
-#else
-    maudBinauralDecoderDef def = {0};
-#endif
-        def.cookie = MAUD_BINAURAL_DECODER_DEF_COOKIE;
-        def.version = MAUD_ABI_VERSION;
-        def.order = MAUD_MAX_AMBISONIC_ORDER;
-        def.maxFrames = 1024;
-        return def;
-    }
+    MAUD_API maudBinauralDecoderDef maudDefaultBinauralDecoderDef(void);
 
     /// Creates a binaural decoder: fits filters to the set by magnitude
     /// least squares (least squares below 1.5 kHz, magnitudes above), each
@@ -153,9 +132,7 @@ extern "C"
     /// @param def         The def, from maudDefaultBinauralDecoderDef,
     ///                    with a set.
     /// @param decoderOut  Receives the decoder; NULL on failure.
-    /// @return `maud_success`; `maud_errorVersion` for a def stamped with
-    ///         another binary interface than the library's, checked
-    ///         before anything else of it; `maud_errorLimit` for an order
+    /// @return `maud_success`; `maud_errorLimit` for an order
     ///         past MAUD_MAX_AMBISONIC_ORDER or a maxFrames past
     ///         MAUD_MAX_BINAURAL_FRAMES; `maud_errorInvalid` for a NULL pointer, a
     ///         def without its cookie, without a set or out of range, or a
@@ -176,10 +153,16 @@ extern "C"
     /// Decodes frames of a bed for both ears, written to samplesOut[0]
     /// (left) and samplesOut[1] (right).
     ///
+    /// The bed's samples must be finite: one that is not (NaN or infinite)
+    /// spoils the output for the filters' length after it, or until
+    /// maudBinauralDecoder_Reset.
+    ///
     /// @param decoder     The decoder.
     /// @param bed         The decoder's order's channel count of channels,
     ///                    frameCount each.
-    /// @param samplesOut  Two channels of frameCount samples each.
+    /// @param samplesOut  Two channels of frameCount samples each. Either
+    ///                    may be one of the bed's channels: the decoder
+    ///                    reads the whole bed before it writes.
     /// @param frameCount  0 to the def's maxFrames; 0 does nothing.
     /// @return `maud_success`; `maud_errorInvalid` for a NULL pointer;
     ///         `maud_errorCapacity` for more frames than the def's
@@ -296,9 +279,11 @@ extern "C"
     /// @param bed         The decoder's order's channel count of channels,
     ///                    frameCount each.
     /// @param samplesOut  The layout's channel count of channels, frames
-    ///                    each.
+    ///                    each, apart from the bed's channels.
     /// @param frameCount  The frames; 0 does nothing.
-    /// @return `maud_success`, or `maud_errorInvalid` for a NULL pointer.
+    /// @return `maud_success`, or `maud_errorInvalid` for a NULL pointer or
+    ///         a channel of samplesOut that shares any frame with one of
+    ///         the bed's.
     ///         On failure each channel of samplesOut that is not NULL is
     ///         silenced over frameCount samples; a NULL decoder, which gives no
     ///         channel count, writes nothing.

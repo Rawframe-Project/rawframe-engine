@@ -42,15 +42,16 @@ std::shared_ptr<const Clip> sine(float hertz, float amplitude, float seconds) {
     return clip;
 }
 
-std::shared_ptr<const Clip> impulse() {
+std::shared_ptr<const Clip> impulse(std::uint32_t rate = kRate) {
     auto clip = std::make_shared<Clip>();
     clip->channels = 2;
+    clip->rate = rate;
     clip->samples = {1.0F, 1.0F, 0.0F, 0.0F};
     return clip;
 }
 
-std::vector<float> render(Mixer& mixer, float seconds) {
-    std::vector<float> out(static_cast<std::size_t>(seconds * kRate) * 2);
+std::vector<float> render(Mixer& mixer, float seconds, std::uint32_t rate = kRate) {
+    std::vector<float> out(static_cast<std::size_t>(seconds * static_cast<float>(rate)) * 2);
     mixer.render(out);
     return out;
 }
@@ -70,10 +71,11 @@ float peakAtEnd(const std::vector<float>& out, float seconds) {
 }
 
 /// The left channel's root mean square from `from` to `to` seconds.
-float rmsBetween(const std::vector<float>& out, float from, float to) {
+float rmsBetween(const std::vector<float>& out, float from, float to, std::uint32_t rate = kRate) {
     double power = 0;
     std::size_t count = 0;
-    for (auto frame = static_cast<std::size_t>(from * kRate); frame < static_cast<std::size_t>(to * kRate); ++frame) {
+    const auto kRateF = static_cast<float>(rate);
+    for (auto frame = static_cast<std::size_t>(from * kRateF); frame < static_cast<std::size_t>(to * kRateF); ++frame) {
         power += static_cast<double>(out[frame * 2]) * out[frame * 2];
         ++count;
     }
@@ -230,6 +232,30 @@ RAWFRAME_TEST(AReverbWaitsReflectsAndDecays) {
 
     // Dry only, it is not there.
     RAWFRAME_EXPECT(near(change({reverb({.decay = 3, .mix = 0})}, 440), 0, 0.001F));
+}
+
+RAWFRAME_TEST(AReverbHasItsTailAtEveryRateAMixerRuns) {
+    // Wet only, no early reflections, a one-second decay, at the lowest
+    // rate a mixer takes and two more below 44.1 kHz: silence before the
+    // pre-delay, then a tail falling 60 dB a second (measured within 0.1 dB of
+    // it at each).
+    for (const std::uint32_t kLow : {8'000U, 16'000U, 22'050U}) {
+        auto mixer = *Mixer::create(
+            master({reverb({.decay = 1, .preDelay = 0.05F, .early = -96, .damping = 0, .mix = 1})}), {.rate = kLow});
+        static_cast<void>(mixer->play(impulse(kLow), {.bus = 0}));
+        const std::vector<float> kTail = render(*mixer, 1.5F, kLow);
+        const auto kBefore = static_cast<std::size_t>(0.05F * static_cast<float>(kLow)) * 2;
+        RAWFRAME_EXPECT(
+            std::all_of(kTail.begin(), kTail.begin() + static_cast<std::ptrdiff_t>(kBefore), [](float value) {
+                return std::abs(value) < 1e-6F;
+            }));
+        RAWFRAME_EXPECT(std::ranges::all_of(kTail, [](float value) {
+            return std::isfinite(value);
+        }));
+        const float kEarly = rmsBetween(kTail, 0.2F, 0.3F, kLow);
+        const float kLate = rmsBetween(kTail, 0.7F, 0.8F, kLow);
+        RAWFRAME_EXPECT(kEarly > -80 && near(kLate - kEarly, -30, 2));
+    }
 }
 
 RAWFRAME_TEST(ParametersWrittenWhilePlayingTakeEffect) {

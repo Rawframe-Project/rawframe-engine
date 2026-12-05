@@ -8,6 +8,9 @@
 // gains through an inverted interaction matrix and a few refinements
 // against the filters' actual band means; the setup per sample rate and
 // the solve run off the audio thread's hot path, the filters on it.
+// Below 0.45 of the rate the bands end; a rate that leaves the high band
+// narrower than HIGH_SPAN (band_eq.c) of an octave has two bands, the
+// middle one ending there and the high shelf held at 0 dB.
 
 #ifndef MAUL_AUDIO_SRC_BAND_EQ_H
 #define MAUL_AUDIO_SRC_BAND_EQ_H
@@ -22,6 +25,8 @@
 typedef struct maudBandEqSetup
 {
     float sampleRate;
+    // The bands it has, 2 or 3.
+    int bandCount;
     // Each filter's prewarped frequency, tan(pi f / rate).
     double warped[MAUD_BANDS];
     // Each band's points, prewarped likewise.
@@ -48,16 +53,17 @@ typedef struct maudBandEqState
     float ic2[MAUD_BANDS];
 } maudBandEqState;
 
-// Fills setup for a rate from 32 kHz to 384 kHz.
+// Fills setup for a rate from 8 kHz to 384 kHz.
 void maudSetupBandEq(maudBandEqSetup* setup, float sampleRate);
 
 // The mean dB over each band of filters with the given gains (dB), at
-// the setup's points.
+// the setup's points; 0 for a band the setup has not.
 void maudBandEqMeans(const maudBandEqSetup* setup, const double gains[MAUD_BANDS],
                      double means[MAUD_BANDS]);
 
 // The filter gains (dB) whose band means meet targets (dB): the
-// interaction matrix's estimate refined three times.
+// interaction matrix's estimate refined three times. A band the setup
+// has not is ignored, its filter's gain 0 dB.
 void maudSolveBandEq(const maudBandEqSetup* setup, const double targets[MAUD_BANDS],
                      double gains[MAUD_BANDS]);
 

@@ -15,13 +15,16 @@ maudResult maudIosAttachStream(maudContext* context, maudStreamSlot* slot);
 // longer touches the stream.
 void maudIosDetachStream(maudContext* context, maudStreamSlot* slot);
 
+// Gives back the stream's buffers, once detached.
+void maudIosReleaseStream(maudContext* context, maudStreamSlot* slot);
+
 // Starts or stops the stream's unit, setting the session for what runs.
 void maudIosSetStreamActive(maudContext* context, maudStreamSlot* slot, bool active);
 
 // Sets the session for the streams there are and those that run, and
 // keeps it active while making a unit (preparing), as iOS initializes an
 // input unit only in an active session; false when it refuses.
-bool maudIosUpdateSession(maudContext* context, bool preparing);
+MAUD_NODISCARD bool maudIosUpdateSession(maudContext* context, bool preparing);
 
 // Makes every stream's unit again, after the media services were reset
 // and took the units with them; a started stream whose unit cannot be

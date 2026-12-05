@@ -15,7 +15,9 @@
 // ("Optimal speech enhancement under signal presence uncertainty using
 // log-spectral amplitude estimator", IEEE SPL 9(4), 2002). The channels'
 // mean power sets one gain per bin for all of them, so a stereo image
-// keeps its place. The output lags the input by 10 ms.
+// keeps its place. The output lags the input by two hops, 20 ms: a
+// hop's samples are whole only with the frame that reaches into the
+// next hop, and in place each sample goes out as one comes in.
 
 #include "allocator.h"
 #include "flush.h"
@@ -74,8 +76,8 @@ struct maudNoiseSuppressor
     // How far into the hop the stream is.
     uint32_t position;
     // The gain's floor and its logarithm.
-    double floor;
-    double logFloor;
+    float floor;
+    float logFloor;
     bool highPass;
     Biquad filter;
     uint64_t frames;
@@ -89,17 +91,21 @@ struct maudNoiseSuppressor
     float* pending;
     float* ready;
     float* tail;
-    // Scratch: one channel's frame, every channel's bins and the gains.
+    // Scratch: one channel's frame followed by the transform's scratch,
+    // every channel's bins and the gains.
     float* frame;
     float* spectrum;
     float* gain;
     // Per bin: the mean power, the noise's estimate, the guard's
-    // smoothed probability and OM-LSA's memory of the last frame.
-    double* power;
-    double* noise;
-    double* guard;
-    double* lastGain;
-    double* lastGamma;
+    // smoothed probability, OM-LSA's memory of the last frame, and this
+    // frame's speech presence. In float, so that the loop over bins
+    // vectorizes (voice_dsp.h's functions).
+    float* power;
+    float* noise;
+    float* guard;
+    float* lastGain;
+    float* lastGamma;
+    float* presence;
     float speech;
     float noiseDbfs;
     size_t bytes;
@@ -125,7 +131,7 @@ typedef struct Layout
     size_t fft;
     size_t filters;
     size_t floats[8];
-    size_t doubles[5];
+    size_t bins[6];
 } Layout;
 
 static Layout LayoutOf(uint32_t channels, uint32_t hop, uint32_t size)
@@ -137,23 +143,24 @@ static Layout LayoutOf(uint32_t channels, uint32_t hop, uint32_t size)
                         alignof(struct maudNoiseSuppressor));
     l.fft = maudLayoutAdd(&l.layout, maudRealFftBytes(size), 1, alignof(double));
     l.filters = maudLayoutAdd(&l.layout, channels, sizeof(BiquadState), alignof(BiquadState));
-    // The window, the previous, pending, ready and tail hops, the frame,
-    // the spectra and the gain, as Place hands them out.
+    // The window, the previous, pending, ready and tail hops, the frame
+    // and the transform's scratch, the spectra and the gain, as Place
+    // hands them out.
     size_t counts[8] = {2 * (size_t)hop,
                         perChannel,
                         perChannel,
                         perChannel,
                         perChannel,
-                        size,
+                        size + maudRealFftScratchFloats(size),
                         2 * (size_t)channels * bins,
                         bins};
     for (int i = 0; i < 8; ++i)
     {
         l.floats[i] = maudLayoutAdd(&l.layout, counts[i], sizeof(float), alignof(float));
     }
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < 6; ++i)
     {
-        l.doubles[i] = maudLayoutAdd(&l.layout, bins, sizeof(double), alignof(double));
+        l.bins[i] = maudLayoutAdd(&l.layout, bins, sizeof(float), alignof(float));
     }
     return l;
 }
@@ -169,7 +176,7 @@ static Biquad HighPass(double hz, double rate)
                     (1.0 - alpha) / a0};
 }
 
-static bool DefValid(const maudNoiseSuppressorDef* def)
+MAUD_NODISCARD static bool DefValid(const maudNoiseSuppressorDef* def)
 {
     return def->cookie == MAUD_NOISE_SUPPRESSOR_DEF_COOKIE && def->sampleRate >= MIN_RATE &&
            def->sampleRate <= MAX_RATE && def->sampleRate % 100 == 0 &&
@@ -189,10 +196,10 @@ static void Place(maudNoiseSuppressor* s, unsigned char* memory, const Layout* l
     {
         *floats[i] = (float*)(memory + l->floats[i]);
     }
-    double** doubles[5] = {&s->power, &s->noise, &s->guard, &s->lastGain, &s->lastGamma};
-    for (int i = 0; i < 5; ++i)
+    float** bins[6] = {&s->power, &s->noise, &s->guard, &s->lastGain, &s->lastGamma, &s->presence};
+    for (int i = 0; i < 6; ++i)
     {
-        *doubles[i] = (double*)(memory + l->doubles[i]);
+        *bins[i] = (float*)(memory + l->bins[i]);
     }
 }
 
@@ -229,11 +236,11 @@ maudResult maudCreateNoiseSuppressor(const maudNoiseSuppressorDef* def,
                                .hop = hop,
                                .size = size,
                                .bins = size / 2 + 1,
-                               .floor = pow(10.0, (double)def->floorDb / 20.0),
+                               .floor = (float)pow(10.0, (double)def->floorDb / 20.0),
                                .highPass = def->highPassHz > 0.0f,
                                .bytes = l.layout.size,
                                .noiseDbfs = -120.0f};
-    s->logFloor = log(s->floor);
+    s->logFloor = (float)log((double)s->floor);
     if (s->highPass)
     {
         s->filter = HighPass((double)def->highPassHz, (double)def->sampleRate);
@@ -264,65 +271,96 @@ void maudDestroyNoiseSuppressor(maudNoiseSuppressor* suppressor)
     }
 }
 
-// A bin's speech presence probability, guarded against stagnation.
-static double Presence(maudNoiseSuppressor* s, uint32_t k)
+// The sum of count floats in double, in four running sums (index mod 4)
+// added at the end, so that the adds overlap instead of each waiting on
+// the one before; the order is fixed, so the sum is too.
+static double Sum(const float* values, uint32_t count)
 {
-    double ratio = s->power[k] / (s->noise[k] + 1e-30) * XI_SPEECH / (1.0 + XI_SPEECH);
-    double p = 1.0 / (1.0 + (1.0 + XI_SPEECH) * exp(-fmin(ratio, 700.0)));
-    s->guard[k] = ALPHA_GUARD * s->guard[k] + (1.0 - ALPHA_GUARD) * p;
-    return s->guard[k] > GUARD ? fmin(p, GUARD) : p;
+    double part[4] = {0.0, 0.0, 0.0, 0.0};
+    uint32_t k = 0;
+    for (; k + 4 <= count; k += 4)
+    {
+        for (uint32_t j = 0; j < 4; ++j)
+        {
+            part[j] += (double)values[k + j];
+        }
+    }
+    for (; k < count; ++k)
+    {
+        part[k % 4] += (double)values[k];
+    }
+    return (part[0] + part[1]) + (part[2] + part[3]);
 }
 
-// A bin's OM-LSA gain under presence p, against the noise before this
-// frame's update.
-static float BinGain(maudNoiseSuppressor* s, uint32_t k, double p)
-{
-    double gamma = s->power[k] / (s->noise[k] + 1e-30);
-    double xi = ALPHA_XI * s->lastGain[k] * s->lastGain[k] * s->lastGamma[k] +
-                (1.0 - ALPHA_XI) * fmax(gamma - 1.0, 0.0);
-    xi = fmax(xi, XI_MIN);
-    double v = gamma * xi / (1.0 + xi);
-    // The gain in logarithms: gain^p floor^(1 - p) is then one
-    // exponential where it was two powers.
-    double logGain = fmin(log(xi / (1.0 + xi)) + 0.5 * maudExpIntegral(fmax(v, 1e-10)), 0.0);
-    double gainH1 = exp(logGain);
-    s->lastGain[k] = gainH1;
-    s->lastGamma[k] = gamma;
-    double g = exp(p * logGain + (1.0 - p) * s->logFloor);
-    return (float)fmin(fmax(g, s->floor), 1.0);
-}
-
-// The frame's gains from its mean power, then the noise's update.
+// The frame's gains from its mean power, then the noise's update, bin
+// by bin with no branch and no call, so that the loop vectorizes. Each
+// bin's speech presence probability is guarded against stagnation; its
+// gain is OM-LSA's under that probability, against the noise before
+// this frame's update. The presences add up afterwards (Sum).
 static void Gains(maudNoiseSuppressor* s)
 {
-    double speech = 0.0;
-    for (uint32_t k = 0; k < s->bins; ++k)
+    if (s->frames == 0)
     {
-        if (s->frames == 0)
+        for (uint32_t k = 0; k < s->bins; ++k)
         {
             s->noise[k] = s->power[k];
-            s->guard[k] = 0.5;
-            s->lastGain[k] = 1.0;
-            s->lastGamma[k] = 1.0;
+            s->guard[k] = 0.5f;
+            s->lastGain[k] = 1.0f;
+            s->lastGamma[k] = 1.0f;
         }
-        double p = Presence(s, k);
-        s->gain[k] = BinGain(s, k, p);
-        speech += p;
-        double expected = (1.0 - p) * s->power[k] + p * s->noise[k];
-        s->noise[k] = fmax(ALPHA_NOISE * s->noise[k] + (1.0 - ALPHA_NOISE) * expected, MAUD_TINY);
     }
-    s->speech = (float)(speech / s->bins);
+    const float speechShare = (float)(XI_SPEECH / (1.0 + XI_SPEECH));
+    const float speechPrior = (float)(1.0 + XI_SPEECH);
+    const float floorGain = s->floor;
+    const float logFloor = s->logFloor;
+    float* power = s->power;
+    float* noise = s->noise;
+    float* guard = s->guard;
+    float* lastGain = s->lastGain;
+    float* lastGamma = s->lastGamma;
+    float* presence = s->presence;
+    float* gain = s->gain;
+    for (uint32_t k = 0; k < s->bins; ++k)
+    {
+        // Held to 1e15 (150 dB): a loud frame over a noise estimate at its
+        // floor passes float's range, and gamma - 1 would then make xi
+        // infinite and its gain not a number.
+        float gamma = power[k] / (noise[k] + 1e-30f);
+        gamma = gamma < 1e15f ? gamma : 1e15f;
+        float ratio = gamma * speechShare;
+        ratio = ratio > 80.0f ? 80.0f : ratio;
+        float p = 1.0f / (1.0f + speechPrior * maudVoiceExp(-ratio));
+        float guarded = (float)ALPHA_GUARD * guard[k] + (float)(1.0 - ALPHA_GUARD) * p;
+        guard[k] = guarded;
+        float capped = p < (float)GUARD ? p : (float)GUARD;
+        p = guarded > (float)GUARD ? capped : p;
+        float rise = gamma - 1.0f;
+        rise = rise > 0.0f ? rise : 0.0f;
+        float xi = (float)ALPHA_XI * lastGain[k] * lastGain[k] * lastGamma[k] +
+                   (float)(1.0 - ALPHA_XI) * rise;
+        xi = xi > (float)XI_MIN ? xi : (float)XI_MIN;
+        float logGain = maudLogLsaGain(xi, gamma * xi / (1.0f + xi));
+        logGain = logGain < 0.0f ? logGain : 0.0f;
+        lastGain[k] = maudVoiceExp(logGain);
+        lastGamma[k] = gamma;
+        float g = maudVoiceExp(p * logGain + (1.0f - p) * logFloor);
+        g = g > floorGain ? g : floorGain;
+        gain[k] = g < 1.0f ? g : 1.0f;
+        presence[k] = p;
+        float expected = (1.0f - p) * power[k] + p * noise[k];
+        float updated = (float)ALPHA_NOISE * noise[k] + (float)(1.0 - ALPHA_NOISE) * expected;
+        noise[k] = updated > (float)MAUD_TINY ? updated : (float)MAUD_TINY;
+    }
+    s->speech = (float)(Sum(presence, s->bins) / s->bins);
 }
 
 // The noise's level in dBFS from its spectrum: Parseval over the
 // window's energy (its squares add to the hop).
 static float NoiseDbfs(const maudNoiseSuppressor* s)
 {
-    double sum = s->noise[0] + s->noise[s->bins - 1];
-    for (uint32_t k = 1; k + 1 < s->bins; ++k)
-    {
-        sum += 2.0 * s->noise[k];
-    }
+    // The bins between the ends stand for two each.
+    double ends = (double)s->noise[0] + (double)s->noise[s->bins - 1];
+    double sum = 2.0 * Sum(s->noise, s->bins) - ends;
     double meanSquare = sum / ((double)s->size * (double)s->hop);
     return (float)fmax(10.0 * log10(meanSquare + 1e-12), -120.0);
 }
@@ -344,12 +382,17 @@ static void Analyse(maudNoiseSuppressor* s, uint32_t c)
         s->frame[n] = 0.0f;
     }
     float* bins = s->spectrum + 2 * (size_t)c * s->bins;
-    maudForwardRealFft(&s->fft, s->frame, bins);
+    maudForwardRealFft(&s->fft, s->frame, bins, s->frame + s->size);
+    // In double, since a bin of samples near 2^64 squares past float's
+    // range; a channel's share is held to 1e36, so the mean of up to 12
+    // channels, and the noise estimate that follows it, stay finite.
+    double channels = (double)s->channels;
     for (uint32_t k = 0; k < s->bins; ++k)
     {
         double re = (double)bins[2 * k];
         double im = (double)bins[2 * k + 1];
-        s->power[k] += (re * re + im * im) / (double)s->channels;
+        double share = (re * re + im * im) / channels;
+        s->power[k] += (float)(share < 1e36 ? share : 1e36);
     }
 }
 
@@ -364,7 +407,7 @@ static void Synthesise(maudNoiseSuppressor* s, uint32_t c)
         bins[2 * k] *= s->gain[k];
         bins[2 * k + 1] *= s->gain[k];
     }
-    maudInverseRealFft(&s->fft, bins, s->frame);
+    maudInverseRealFft(&s->fft, bins, s->frame, s->frame + s->size);
     float* ready = s->ready + (size_t)c * hop;
     float* tail = s->tail + (size_t)c * hop;
     for (uint32_t n = 0; n < hop; ++n)
@@ -381,7 +424,7 @@ static void Process(maudNoiseSuppressor* s)
 {
     for (uint32_t k = 0; k < s->bins; ++k)
     {
-        s->power[k] = 0.0;
+        s->power[k] = 0.0f;
     }
     for (uint32_t c = 0; c < s->channels; ++c)
     {
@@ -396,16 +439,29 @@ static void Process(maudNoiseSuppressor* s)
     s->frames += 1;
 }
 
-static float Filter(const Biquad* f, BiquadState* z, float in)
+// The high-pass over a run of one channel's samples (every stride-th of
+// in) into out. Its state stays in locals for the run, and the last
+// output's term comes last, so that from one output to the next is one
+// multiplication, one subtraction and the flush; the rest of each sum
+// is ready before.
+static void Filter(const Biquad* f, BiquadState* z, const float* in, size_t stride, float* out,
+                   uint32_t count)
 {
-    double x = (double)in;
-    double y =
-        maudFlushDouble(f->b0 * x + f->b1 * z->x1 + f->b2 * z->x2 - f->a1 * z->y1 - f->a2 * z->y2);
-    z->x2 = z->x1;
-    z->x1 = x;
-    z->y2 = z->y1;
-    z->y1 = y;
-    return (float)y;
+    double x1 = z->x1;
+    double x2 = z->x2;
+    double y1 = z->y1;
+    double y2 = z->y2;
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        double x = (double)in[i * stride];
+        double y = maudFlushDouble(f->b0 * x + f->b1 * x1 + f->b2 * x2 - f->a2 * y2 - f->a1 * y1);
+        x2 = x1;
+        x1 = x;
+        y2 = y1;
+        y1 = y;
+        out[i] = (float)y;
+    }
+    *z = (BiquadState){x1, x2, y1, y2};
 }
 
 maudResult maudNoiseSuppressor_Suppress(maudNoiseSuppressor* suppressor, float* frames,
@@ -421,17 +477,38 @@ maudResult maudNoiseSuppressor_Suppress(maudNoiseSuppressor* suppressor, float* 
         return maud_errorInvalid;
     }
     maudNoiseSuppressor* s = suppressor;
-    for (uint32_t i = 0; i < frameCount; ++i)
+    // A run at a time, up to the hop's end: each channel's input, filtered,
+    // joins the pending hop, and the ready hop goes out in its place.
+    uint32_t channels = s->channels;
+    for (uint32_t done = 0; done < frameCount;)
     {
-        for (uint32_t c = 0; c < s->channels; ++c)
+        uint32_t left = s->hop - s->position;
+        uint32_t run = frameCount - done < left ? frameCount - done : left;
+        float* block = frames + (size_t)done * channels;
+        for (uint32_t c = 0; c < channels; ++c)
         {
-            float* sample = &frames[(size_t)i * s->channels + c];
             size_t at = (size_t)c * s->hop + s->position;
-            float in = s->highPass ? Filter(&s->filter, &s->filterState[c], *sample) : *sample;
-            *sample = s->ready[at];
-            s->pending[at] = in;
+            float* pending = s->pending + at;
+            const float* ready = s->ready + at;
+            if (s->highPass)
+            {
+                Filter(&s->filter, &s->filterState[c], block + c, channels, pending, run);
+            }
+            else
+            {
+                for (uint32_t i = 0; i < run; ++i)
+                {
+                    pending[i] = block[(size_t)i * channels + c];
+                }
+            }
+            for (uint32_t i = 0; i < run; ++i)
+            {
+                block[(size_t)i * channels + c] = ready[i];
+            }
         }
-        if (++s->position == s->hop)
+        done += run;
+        s->position += run;
+        if (s->position == s->hop)
         {
             s->position = 0;
             Process(s);

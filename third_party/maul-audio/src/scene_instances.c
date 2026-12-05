@@ -3,15 +3,18 @@
 //
 // A scene's instances (scene_state.h). Slots carry generations as the
 // spatializer's sources do. A commit places every live instance (its
-// rotation from the normalised quaternion, its inverse scale) and
-// builds the top level over boxes of their meshes' bounds carried into
-// the world and padded against rounding; a box is a degenerate triangle
-// from its lower to its upper corner through its centre, so the
-// triangles' builder serves. A ray enters an instance's frame as R^T (o
+// rotation from the normalised quaternion, scaled first by a power of
+// two when its squares would underflow or overflow, its inverse scale)
+// and builds the top level over boxes of their meshes' bounds carried
+// into the world and padded against rounding; a box is a degenerate
+// triangle from its lower to its upper corner through its centre, so
+// the triangles' builder serves. A ray enters an instance's frame as R^T (o
 // - p) / s with its direction R^T d / s, unnormalised, so its distances
-// are the world's.
+// are the world's; where either passes the float range, it is taken in
+// double and moved along itself to the mesh (Far).
 
 #include "allocator.h"
+#include "exact_scale.h"
 #include "fpenv.h"
 #include "scene_state.h"
 
@@ -75,13 +78,17 @@ void maudReleaseInstances(maudScene* scene)
          alignof(maudBvhNode));
 }
 
-static bool TransformValid(const maudSceneInstanceTransform* t)
+MAUD_NODISCARD static bool TransformValid(const maudSceneInstanceTransform* t)
 {
     maudQuaternion q = t->orientation;
-    float length = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
     return isfinite(t->position.x) && isfinite(t->position.y) && isfinite(t->position.z) &&
-           isfinite(length) && length > 0.0f && t->scale >= MIN_SCALE && t->scale <= MAX_SCALE;
+           isfinite(q.x) && isfinite(q.y) && isfinite(q.z) && isfinite(q.w) &&
+           (q.x != 0.0f || q.y != 0.0f || q.z != 0.0f || q.w != 0.0f) && t->scale >= MIN_SCALE &&
+           t->scale <= MAX_SCALE;
 }
+
+MAUD_NODISCARD static bool Placeable(const maudScene* scene, uint32_t mesh,
+                                     const maudSceneInstanceTransform* transform);
 
 // Counts one misuse and returns maud_errorInvalid, for invalid arguments.
 static maudResult Invalid(maudScene* scene)
@@ -103,7 +110,7 @@ static MAUD_NOINLINE maudResult CreateSceneInstance(maudScene* scene, uint32_t m
         return maud_errorInvalid;
     }
     if (transform == nullptr || instanceOut == nullptr || mesh >= scene->meshCount ||
-        !TransformValid(transform))
+        !TransformValid(transform) || !Placeable(scene, mesh, transform))
     {
         return Invalid(scene);
     }
@@ -120,8 +127,9 @@ static MAUD_NOINLINE maudResult CreateSceneInstance(maudScene* scene, uint32_t m
     return maud_success;
 }
 
-// Checking a transform squares its orientation, which flush-to-zero
-// would take to 0: the host's mode must not decide what is accepted.
+// An orientation's subnormal components are not 0, which
+// denormals-are-zero would read them as: the host's mode must not
+// decide what is accepted.
 maudResult maudCreateSceneInstance(maudScene* scene, uint32_t mesh,
                                    const maudSceneInstanceTransform* transform,
                                    maudSceneInstanceId* instanceOut)
@@ -160,7 +168,8 @@ static MAUD_NOINLINE maudResult MoveSceneInstance(maudScene* scene, maudSceneIns
     {
         return result;
     }
-    if (transform == nullptr || !TransformValid(transform))
+    if (transform == nullptr || !TransformValid(transform) ||
+        !Placeable(scene, slot->mesh, transform))
     {
         return Invalid(scene);
     }
@@ -191,9 +200,18 @@ maudResult maudDestroySceneInstance(maudScene* scene, maudSceneInstanceId instan
     return maud_success;
 }
 
+// An orientation scaled so that its squares neither underflow nor
+// overflow (exact_scale.h).
+static maudQuaternion Scaled(maudQuaternion q)
+{
+    float m = fmaxf(fmaxf(fabsf(q.x), fabsf(q.y)), fmaxf(fabsf(q.z), fabsf(q.w)));
+    float s = maudExactScale(m);
+    return (maudQuaternion){q.x * s, q.y * s, q.z * s, q.w * s};
+}
+
 static void Place(const maudSceneInstance* slot, maudPlacedInstance* p)
 {
-    maudQuaternion q = slot->transform.orientation;
+    maudQuaternion q = Scaled(slot->transform.orientation);
     float n = sqrtf(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
     float x = q.x / n;
     float y = q.y / n;
@@ -213,12 +231,18 @@ static void Place(const maudSceneInstance* slot, maudPlacedInstance* p)
 }
 
 // The world box of a placed mesh's bounds, padded: every local point's
-// world image lies inside despite rounding.
+// world image lies inside despite rounding. Each term is scaled before
+// the sum: a turned corner of a mesh near the float range would sum past
+// it before a scale below 1 brought it back. The rounding follows the
+// terms, not their sum, which can cancel to far less, so the pad takes
+// the largest sum of their magnitudes on each axis, in double: that sum
+// can pass the float range while the corners stay inside it.
 static maudTriangle WorldBox(const maudPlacedInstance* p, float scale, const maudBvhNode* root,
                              uint32_t slot)
 {
     float low[3] = {INFINITY, INFINITY, INFINITY};
     float high[3] = {-INFINITY, -INFINITY, -INFINITY};
+    double magnitude[3] = {0.0, 0.0, 0.0};
     for (int corner = 0; corner < 8; ++corner)
     {
         float local[3] = {(corner & 1) ? root->max[0] : root->min[0],
@@ -226,22 +250,54 @@ static maudTriangle WorldBox(const maudPlacedInstance* p, float scale, const mau
                           (corner & 4) ? root->max[2] : root->min[2]};
         for (int i = 0; i < 3; ++i)
         {
-            float v = p->position[i] +
-                      scale * (p->rotation[3 * i] * local[0] + p->rotation[3 * i + 1] * local[1] +
-                               p->rotation[3 * i + 2] * local[2]);
+            float t0 = scale * p->rotation[3 * i] * local[0];
+            float t1 = scale * p->rotation[3 * i + 1] * local[1];
+            float t2 = scale * p->rotation[3 * i + 2] * local[2];
+            float v = p->position[i] + t0 + t1 + t2;
             low[i] = fminf(low[i], v);
             high[i] = fmaxf(high[i], v);
+            magnitude[i] = fmax(magnitude[i], fabs((double)p->position[i]) + fabs((double)t0) +
+                                                  fabs((double)t1) + fabs((double)t2));
         }
     }
     maudTriangle box = {.index = slot};
     for (int i = 0; i < 3; ++i)
     {
-        float pad = PAD_SHARE * (high[i] - low[i] + fabsf(low[i]) + fabsf(high[i])) + PAD_FLOOR;
+        float pad = (float)((double)PAD_SHARE * ((double)(high[i] - low[i]) + 2.0 * magnitude[i]) +
+                            (double)PAD_FLOOR);
         box.a[i] = low[i] - pad;
         box.b[i] = high[i] + pad;
-        box.c[i] = 0.5f * (box.a[i] + box.b[i]);
+        // Halved first: two edges above half the float range sum past it.
+        box.c[i] = 0.5f * box.a[i] + 0.5f * box.b[i];
     }
     return box;
+}
+
+// Whether a mesh placed by transform has a finite world box. Finite
+// vertices and a finite transform can still put the box past the float
+// range, or its corners so far apart that the padding overflows, which
+// would give the hierarchy a box with an infinite corner and a NaN
+// midpoint.
+MAUD_NODISCARD static bool Placeable(const maudScene* scene, uint32_t mesh,
+                                     const maudSceneInstanceTransform* transform)
+{
+    const maudSceneMesh* placed = &scene->meshes[mesh];
+    if (placed->triangleCount == 0)
+    {
+        return true;
+    }
+    maudSceneInstance slot = {.mesh = mesh, .transform = *transform};
+    maudPlacedInstance p;
+    Place(&slot, &p);
+    maudTriangle box = WorldBox(&p, transform->scale, &placed->nodes[0], 0);
+    for (int i = 0; i < 3; ++i)
+    {
+        if (!isfinite(box.a[i]) || !isfinite(box.b[i]) || !isfinite(box.c[i]))
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 static MAUD_NOINLINE maudResult CommitAcousticScene(maudScene* scene)
@@ -278,26 +334,100 @@ maudResult maudScene_Commit(maudScene* scene)
     return result;
 }
 
-// A ray in an instance's frame.
+// A ray in an instance's frame. Near, its distances are the world's;
+// far, a local distance u is the world's t * 2^exponent - start.
 typedef struct Local
 {
     float origin[3];
     float direction[3];
+    bool far;
+    int exponent;
+    double start;
 } Local;
 
-static Local Enter(const maudPlacedInstance* p, const float* origin, const float* direction)
+// The frame's ray where R^T (o - p) / s or R^T d / s passes the float
+// range: an origin more than 2^128 s from the instance, or a direction
+// that long. In double, the direction is scaled by a power of two, which
+// is exact, to a largest component in [0.5, 1), and the origin moved
+// along it to its nearest approach to the centre of the mesh's box, so
+// that both are floats again wherever the ray can meet the mesh. Double's
+// rounding at that distance, under 2^-52 of it, is far below the mesh's
+// size whenever the float ray could tell its triangles apart.
+static Local Far(const maudPlacedInstance* p, const maudSceneMesh* mesh, const float* origin,
+                 const float* direction)
 {
-    Local l;
+    const float* r = p->rotation;
+    double s = (double)p->inverseScale;
+    double d[3];
+    for (int i = 0; i < 3; ++i)
+    {
+        d[i] = (double)origin[i] - (double)p->position[i];
+    }
+    double o[3];
+    double u[3];
+    double largest = 0.0;
+    for (int i = 0; i < 3; ++i)
+    {
+        o[i] = ((double)r[i] * d[0] + (double)r[3 + i] * d[1] + (double)r[6 + i] * d[2]) * s;
+        u[i] = ((double)r[i] * (double)direction[0] + (double)r[3 + i] * (double)direction[1] +
+                (double)r[6 + i] * (double)direction[2]) *
+               s;
+        largest = fmax(largest, fabs(u[i]));
+    }
+    Local l = {.far = true};
+    (void)frexp(largest, &l.exponent);
+    const maudBvhNode* root = &mesh->nodes[0];
+    double toward = 0.0;
+    double squared = 0.0;
+    for (int i = 0; i < 3; ++i)
+    {
+        u[i] = ldexp(u[i], -l.exponent);
+        double centre = 0.5 * (double)root->min[i] + 0.5 * (double)root->max[i];
+        toward += (centre - o[i]) * u[i];
+        squared += u[i] * u[i];
+    }
+    l.start = toward / squared;
+    for (int i = 0; i < 3; ++i)
+    {
+        l.origin[i] = (float)(o[i] + l.start * u[i]);
+        l.direction[i] = (float)u[i];
+    }
+    return l;
+}
+
+static Local Enter(const maudPlacedInstance* p, const maudSceneMesh* mesh, const float* origin,
+                   const float* direction)
+{
+    Local l = {.far = false};
     float d[3] = {origin[0] - p->position[0], origin[1] - p->position[1],
                   origin[2] - p->position[2]};
+    bool finite = true;
     for (int i = 0; i < 3; ++i)
     {
         const float* r = p->rotation;
         l.origin[i] = (r[i] * d[0] + r[3 + i] * d[1] + r[6 + i] * d[2]) * p->inverseScale;
         l.direction[i] = (r[i] * direction[0] + r[3 + i] * direction[1] + r[6 + i] * direction[2]) *
                          p->inverseScale;
+        finite = finite && isfinite(l.origin[i]) && isfinite(l.direction[i]);
     }
-    return l;
+    return finite ? l : Far(p, mesh, origin, direction);
+}
+
+// A world distance as the frame's.
+static float Inward(const Local* l, float t)
+{
+    return l->far ? (float)(ldexp((double)t, l->exponent) - l->start) : t;
+}
+
+// A distance in the frame as the world's, within [low, high].
+static float Outward(const Local* l, float u, float low, float high)
+{
+    if (!l->far)
+    {
+        return u;
+    }
+    float t = (float)ldexp((double)u + l->start, -l->exponent);
+    return t < low ? low : t > high ? high : t;
 }
 
 typedef struct Query
@@ -313,13 +443,14 @@ typedef struct Query
     maudRayHit* hit;
 } Query;
 
-static bool AnyVisit(const maudTriangle* entry, float* limit, void* context)
+MAUD_NODISCARD static bool AnyVisit(const maudTriangle* entry, float* limit, void* context)
 {
     const Query* q = context;
     const maudPlacedInstance* p = &q->scene->placed[entry->index];
     const maudSceneMesh* mesh = &q->scene->meshes[p->mesh];
-    Local l = Enter(p, q->origin, q->direction);
-    return maudBvhAnyHit(mesh->nodes, mesh->triangles, l.origin, l.direction, q->tMin, *limit);
+    Local l = Enter(p, mesh, q->origin, q->direction);
+    return maudBvhAnyHit(mesh->nodes, mesh->triangles, l.origin, l.direction, Inward(&l, q->tMin),
+                         Inward(&l, *limit));
 }
 
 bool maudInstancesAnyHit(const maudScene* scene, const float* origin, const float* direction,
@@ -334,16 +465,17 @@ bool maudInstancesAnyHit(const maudScene* scene, const float* origin, const floa
     return maudBvhVisit(scene->top, scene->boxes, origin, direction, tMin, &limit, AnyVisit, &q);
 }
 
-static bool ClosestVisit(const maudTriangle* entry, float* limit, void* context)
+MAUD_NODISCARD static bool ClosestVisit(const maudTriangle* entry, float* limit, void* context)
 {
     Query* q = context;
     uint32_t slot = entry->index;
     const maudPlacedInstance* p = &q->scene->placed[slot];
     const maudSceneMesh* mesh = &q->scene->meshes[p->mesh];
-    Local l = Enter(p, q->origin, q->direction);
+    Local l = Enter(p, mesh, q->origin, q->direction);
     float t = 0.0f;
-    const maudTriangle* hit =
-        maudBvhClosestHit(mesh->nodes, mesh->triangles, l.origin, l.direction, q->tMin, *limit, &t);
+    const maudTriangle* hit = maudBvhClosestHit(mesh->nodes, mesh->triangles, l.origin, l.direction,
+                                                Inward(&l, q->tMin), Inward(&l, *limit), &t);
+    t = Outward(&l, t, q->tMin, *limit);
     if (hit != nullptr && (t < *limit || (!q->found && slot < q->bestSlot)))
     {
         maudVector3 n = maudTriangleNormal(hit);
@@ -375,5 +507,6 @@ void maudInstancesClosestHit(const maudScene* scene, const float* origin, const 
         return;
     }
     Query q = {scene, origin, direction, tMin, UINT32_MAX, found, hit};
-    maudBvhVisit(scene->top, scene->boxes, origin, direction, tMin, best, ClosestVisit, &q);
+    // ClosestVisit never stops the visit; the hit is in *best and *hit.
+    (void)maudBvhVisit(scene->top, scene->boxes, origin, direction, tMin, best, ClosestVisit, &q);
 }

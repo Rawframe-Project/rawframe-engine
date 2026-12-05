@@ -31,21 +31,27 @@ void maudPostNotification(maudContext* context, const maudNotification* record)
     if (queue->count + 1 == queue->capacity)
     {
         *At(queue, queue->count) =
-            (maudNotification){.kind = maud_notifyOverflow, .droppedCount = 1};
+            (maudNotification){.kind = maud_notifyOverflow, .notificationDropped = 1};
         queue->count++;
         return;
     }
     maudNotification* overflow = At(queue, queue->count - 1);
     MAUD_ASSERT(overflow->kind == maud_notifyOverflow);
-    if (overflow->droppedCount < UINT32_MAX)
+    if (overflow->notificationDropped < UINT32_MAX)
     {
-        overflow->droppedCount++;
+        overflow->notificationDropped++;
     }
 }
 
 maudResult maudContext_NextNotification(maudContext* context, maudNotification* notificationOut)
 {
-    // Cleared first, so a failure leaves zero.
+    // A call back in writes nothing: the record may be the one the call it
+    // interrupts is filling or its host is reading.
+    if (context != nullptr && maudRefuseControl(context))
+    {
+        return maud_errorBusy;
+    }
+    // Cleared next, so any other failure leaves zero.
     if (notificationOut != nullptr)
     {
         memset(notificationOut, 0, sizeof(*notificationOut));
@@ -53,10 +59,6 @@ maudResult maudContext_NextNotification(maudContext* context, maudNotification* 
     if (context == nullptr || notificationOut == nullptr)
     {
         return maud_errorInvalid;
-    }
-    if (maudRefuseControl(context))
-    {
-        return maud_errorBusy;
     }
     if (context->backend->pump != nullptr)
     {

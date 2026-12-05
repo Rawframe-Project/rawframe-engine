@@ -58,6 +58,7 @@ static const ApiEntry s_entries[] = {
     ENTRY(streamPeek, "pa_stream_peek"),
     ENTRY(streamDrop, "pa_stream_drop"),
     ENTRY(streamGetLatency, "pa_stream_get_latency"),
+    ENTRY(streamGetBufferAttr, "pa_stream_get_buffer_attr"),
     ENTRY(streamCancelWrite, "pa_stream_cancel_write"),
     ENTRY(streamCork, "pa_stream_cork"),
     ENTRY(proplistGets, "pa_proplist_gets"),

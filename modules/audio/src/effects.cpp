@@ -203,8 +203,9 @@ EffectRuntime::EffectRuntime(const Effect& effect, std::uint32_t rate, float sho
                 longestTap = std::max(longestTap, tapFrames_[channel][tap]);
             }
         }
-        // The tail, Maul Audio's: a rate it does not take leaves the reverb
-        // its early reflections alone.
+        // The tail, Maul Audio's, which takes every rate a mixer runs at:
+        // a tail it could not make (no memory) leaves the reverb its early
+        // reflections alone.
         maudReverbDef def = maudDefaultReverbDef();
         def.sampleRate = rate;
         def.maxDelay = kLongestPreDelay;

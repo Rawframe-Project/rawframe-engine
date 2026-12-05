@@ -5,53 +5,50 @@
 
 #include "binaural_dsp.h"
 
+#include "fir_kernel.h"
 #include "flush.h"
 
-// A block of outputs held while every tap passes over it, so that each
-// tap does not load and store the outputs again; each output still adds
-// its taps in order, from its start value.
-#define BLOCK 32
-
-static void FirBlock(const float* restrict x, const float* restrict h, uint32_t taps,
-                     float* restrict out)
+void maudFirAddBaseline(const float* restrict x, const float* restrict h, uint32_t taps,
+                        float* restrict out, uint32_t frames)
 {
-    float acc[BLOCK];
-    for (uint32_t j = 0; j < BLOCK; ++j)
+    maudFirAddWith(x, h, taps, out, frames, false);
+}
+
+// The kernel for this CPU (fir_kernel.h), asked every call: the test is
+// a load or two.
+static maudFirKernel* Kernel(void)
+{
+#if defined(MAUD_HAS_AVX512)
+    if (maudCpuHasAvx512())
     {
-        acc[j] = out[j];
+        return maudFirAddAvx512;
     }
-    for (uint32_t k = 0; k < taps; ++k)
+#endif
+#if defined(MAUD_HAS_AVX2)
+    if (maudCpuHasAvx2())
     {
-        float coefficient = h[k];
-        const float* in = x - k;
-        for (uint32_t j = 0; j < BLOCK; ++j)
-        {
-            acc[j] += coefficient * in[j];
-        }
+        return maudFirAddAvx2;
     }
-    for (uint32_t j = 0; j < BLOCK; ++j)
-    {
-        out[j] = acc[j];
-    }
+#endif
+    return maudFirAddBaseline;
 }
 
 void maudFirAdd(const float* restrict x, const float* restrict h, uint32_t taps,
                 float* restrict out, uint32_t frames)
 {
-    uint32_t blocked = frames - frames % BLOCK;
-    for (uint32_t n = 0; n < blocked; n += BLOCK)
+    Kernel()(x, h, taps, out, frames);
+}
+
+const char* maudFirAddBackend(void)
+{
+    maudFirKernel* kernel = Kernel();
+#if defined(MAUD_HAS_AVX512)
+    if (kernel == maudFirAddAvx512)
     {
-        FirBlock(x + n, h, taps, out + n);
+        return "avx512";
     }
-    for (uint32_t k = 0; k < taps; ++k)
-    {
-        float coefficient = h[k];
-        const float* in = x - k;
-        for (uint32_t n = blocked; n < frames; ++n)
-        {
-            out[n] += coefficient * in[n];
-        }
-    }
+#endif
+    return kernel == maudFirAddBaseline ? "baseline" : "avx2";
 }
 
 void maudFir(const float* restrict x, const float* restrict h, uint32_t taps, float* restrict out,

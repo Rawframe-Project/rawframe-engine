@@ -114,6 +114,9 @@ extern "C"
 
     /// Creates an acoustic scene: copies the meshes and builds a bounding
     /// volume hierarchy over their triangles, the same on every platform.
+    /// A triangle with no area (its corners on one line) covers nothing:
+    /// it is left out, and no ray hits it. It still counts toward
+    /// maxTriangles and keeps its place in the order ties go by.
     ///
     /// @param def       The def, from maudDefaultSceneDef.
     /// @param sceneOut  Receives the scene; NULL on failure.
@@ -144,18 +147,22 @@ extern "C"
     /// are not misuse.
     ///
     /// @param scene  The scene.
-    /// @return The count since the scene was created.
+    /// @return The count since the scene was created; 0 for a NULL scene.
     /// @par Thread safety
     /// Safe from any thread.
     MAUD_API uint64_t maudScene_GetMisuse(const maudScene* scene);
 
     /// Answers any-hit queries against a scene (a maudAnyHitFunction): a ray
     /// hits when a triangle lies within [minDistance, maxDistance] along
-    /// it. A ray through an edge or vertex shared by triangles hits.
+    /// it. A ray through an edge or vertex shared by triangles hits. A
+    /// ray whose origin or direction is not finite, whose direction is
+    /// zero, or whose distance is NaN misses.
     ///
     /// @param rays         count rays.
     /// @param count        The rays.
-    /// @param occludedOut  Receives 1 or 0 per ray.
+    /// @param occludedOut  Receives 1 or 0 per ray; 0 for every ray when
+    ///                     scene is NULL. Nothing is written when rays or
+    ///                     occludedOut is NULL.
     /// @param scene        The scene.
     /// @par Thread safety
     /// Safe from any thread.
@@ -166,11 +173,15 @@ extern "C"
     /// the nearest triangle within a ray's distances, equal distances
     /// going to the triangle listed first (meshes in order, then their
     /// triangles); its unit normal faces the side the triangle is wound
-    /// counterclockwise from. A miss has distance INFINITY.
+    /// counterclockwise from. A miss has distance INFINITY. A ray whose
+    /// origin or direction is not finite, whose direction is zero, or
+    /// whose distance is NaN misses.
     ///
     /// @param rays     count rays.
     /// @param count    The rays.
-    /// @param hitsOut  Receives a hit per ray.
+    /// @param hitsOut  Receives a hit per ray; a miss for every ray when
+    ///                 scene is NULL. Nothing is written when rays or
+    ///                 hitsOut is NULL.
     /// @param scene    The scene.
     /// @par Thread safety
     /// Safe from any thread.
@@ -185,9 +196,12 @@ extern "C"
     /// @param transform    Where it is.
     /// @param instanceOut  Receives the instance; 0 on failure.
     /// @return `maud_success`; `maud_errorInvalid` for a NULL pointer, a
-    ///         mesh out of range or a transform out of range or not
-    ///         finite; `maud_errorCapacity` when the scene has its
-    ///         capacity of instances.
+    ///         mesh out of range, a transform out of range or not finite,
+    ///         or one that puts the mesh's bounds past the float range;
+    ///         `maud_errorCapacity` when the scene has its capacity of
+    ///         instances. The mesh's bounds are those of the triangles
+    ///         with an area: a mesh whose triangles all have none has no
+    ///         bounds, and any finite transform in range places it.
     /// @par Thread safety
     /// Safe from any thread; the scene is used by one thread at a time.
     /// Changes and commits must not overlap its queries.
@@ -201,8 +215,10 @@ extern "C"
     /// @param instance   The instance.
     /// @param transform  Where it is now.
     /// @return `maud_success`; `maud_errorInvalid` for a NULL pointer, a 0
-    ///         or unknown id or a transform out of range or not finite;
-    ///         `maud_errorStale` for a destroyed instance's id.
+    ///         or unknown id, a transform out of range or not finite, or
+    ///         one that puts the mesh's bounds, as maudCreateSceneInstance
+    ///         defines them, past the float range; `maud_errorStale` for a
+    ///         destroyed instance's id.
     /// @par Thread safety
     /// Safe from any thread; the scene is used by one thread at a time.
     /// Changes and commits must not overlap its queries.

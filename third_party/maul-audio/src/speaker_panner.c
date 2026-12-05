@@ -12,7 +12,9 @@
 // for energy.
 
 #include "allocator.h"
+#include "overlap.h"
 #include "ramp.h"
+#include "ramp_mix.h"
 #include "spherical_harmonics.h"
 
 #include "maul-audio/speakers.h"
@@ -83,7 +85,7 @@ static void Gather(maudSpeakerPanner* panner)
 
 // Whether the plane through points i, j and k has every other point on
 // one side, and so is a face of the hull.
-static bool Face(const maudSpeakerPanner* panner, uint32_t i, uint32_t j, uint32_t k)
+MAUD_NODISCARD static bool Face(const maudSpeakerPanner* panner, uint32_t i, uint32_t j, uint32_t k)
 {
     const float* a = panner->points[i];
     double u[3];
@@ -115,7 +117,8 @@ static bool Face(const maudSpeakerPanner* panner, uint32_t i, uint32_t j, uint32
 
 // The inverse of the matrix whose columns are a triangle's points; false
 // when they are (nearly) dependent.
-static bool Invert(const maudSpeakerPanner* panner, const uint32_t* t, float* inverse)
+MAUD_NODISCARD static bool Invert(const maudSpeakerPanner* panner, const uint32_t* t,
+                                  float* inverse)
 {
     double p[3][3];
     for (int v = 0; v < 3; ++v)
@@ -369,7 +372,7 @@ static void Gains(const maudSpeakerPanner* panner, maudVector3 direction, float*
     }
 }
 
-static bool Finite(maudVector3 v)
+MAUD_NODISCARD static bool Finite(maudVector3 v)
 {
     return isfinite(v.x) && isfinite(v.y) && isfinite(v.z);
 }
@@ -394,12 +397,12 @@ maudResult maudSpeakerPanner_GetGains(const maudSpeakerPanner* panner, maudVecto
     return maud_success;
 }
 
-static bool SourceValid(const maudPanSource* source)
+MAUD_NODISCARD static bool SourceValid(const maudPanSource* source)
 {
     return source != nullptr && Finite(source->direction) && isfinite(source->gain);
 }
 
-static bool OutValid(const maudSpeakerPanner* panner, float* const* out)
+MAUD_NODISCARD static bool OutValid(const maudSpeakerPanner* panner, float* const* out)
 {
     if (out == nullptr)
     {
@@ -415,14 +418,21 @@ static bool OutValid(const maudSpeakerPanner* panner, float* const* out)
     return true;
 }
 
-// One speaker's share of the source, its gain ramped across the block.
-static inline void AddRamped(float* out, const float* in, float a, float step, uint32_t frames,
-                             bool isSigned)
+// Whether the source's frames share a byte with a channel. Each channel
+// is added to in turn from the source, so a source in one of them would
+// be read changed by the channels after it.
+MAUD_NODISCARD static bool OverlapsSource(const maudSpeakerPanner* panner, const float* samples,
+                                          float* const* channels, uint32_t frames)
 {
-    for (uint32_t n = 0; n < frames; ++n)
+    size_t bytes = (size_t)frames * sizeof(float);
+    for (uint32_t c = 0; c < panner->channels; ++c)
     {
-        out[n] += (a + step * maudFramePlace(n, isSigned)) * in[n];
+        if (maudSpansOverlap(samples, channels[c], bytes))
+        {
+            return true;
+        }
     }
+    return false;
 }
 
 maudResult maudSpeakerPanner_Pan(const maudSpeakerPanner* panner, const maudPanSource* from,
@@ -430,7 +440,7 @@ maudResult maudSpeakerPanner_Pan(const maudSpeakerPanner* panner, const maudPanS
                                  float* const* channels, uint32_t frameCount)
 {
     if (panner == nullptr || !SourceValid(from) || !SourceValid(to) || samples == nullptr ||
-        !OutValid(panner, channels))
+        !OutValid(panner, channels) || OverlapsSource(panner, samples, channels, frameCount))
     {
         return maud_errorInvalid;
     }
@@ -438,6 +448,11 @@ maudResult maudSpeakerPanner_Pan(const maudSpeakerPanner* panner, const maudPanS
     float end[MAX_CHANNELS];
     Gains(panner, from->direction, start);
     Gains(panner, to->direction, end);
+    // Each speaker's gain ramps across the block, every speaker in one mix
+    // (ramp_mix.h); a ramp whose change does not fit a float is taken in
+    // double, on its own.
+    maudRampTarget ramps[MAX_CHANNELS];
+    uint32_t count = 0;
     for (uint32_t c = 0; c < panner->channels; ++c)
     {
         float a = start[c] * from->gain;
@@ -446,15 +461,17 @@ maudResult maudSpeakerPanner_Pan(const maudSpeakerPanner* panner, const maudPanS
         {
             continue;
         }
+        if (!isfinite(b - a))
+        {
+            for (uint32_t n = 0; n < frameCount; ++n)
+            {
+                channels[c][n] += maudWideRampGain(a, b, n, frameCount) * samples[n];
+            }
+            continue;
+        }
         float step = frameCount > 0 ? (b - a) / (float)frameCount : 0.0f;
-        if (maudRampSigned(frameCount))
-        {
-            AddRamped(channels[c], samples, a, step, frameCount, true);
-        }
-        else
-        {
-            AddRamped(channels[c], samples, a, step, frameCount, false);
-        }
+        ramps[count++] = (maudRampTarget){channels[c], a, step, a < b ? a : b, a < b ? b : a};
     }
+    maudMixRamps(ramps, count, samples, frameCount, maudRampSigned(frameCount));
     return maud_success;
 }

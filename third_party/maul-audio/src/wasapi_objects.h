@@ -44,15 +44,22 @@ typedef struct maudWasapiObjects
 
 // Activates an object render stream on device for an object stream,
 // signalling event each pass, and its bed. maud_errorUnsupported where
-// the endpoint has no spatial client, takes another rate or no bed of
-// the stream's layout; maud_errorPlatform or maud_errorCapacity
+// the endpoint has no spatial client, refuses the stream while it takes
+// no objects (spatial sound off), takes another rate or no bed of the
+// stream's layout; maud_errorPlatform or maud_errorCapacity
 // otherwise; nothing is left to close on failure.
 maudResult maudWasapiOpenObjects(maudContext* context, IMMDevice* device, maudStreamCore* core,
                                  HANDLE event, maudWasapiObjects* objects);
 
 // Releases every object, the stream and the client, and gives the block
-// back.
+// back: maudWasapiShutObjects, then maudWasapiFreeObjects.
 void maudWasapiCloseObjects(maudContext* context, maudWasapiObjects* objects);
+
+// Releases every object, the stream and the client, keeping the block.
+void maudWasapiShutObjects(maudWasapiObjects* objects);
+
+// Gives the block back, once shut.
+void maudWasapiFreeObjects(maudContext* context, maudWasapiObjects* objects);
 
 // One pass on the stream's thread: pulls the pass's frames of the bed
 // and objects from the period (silence where running is false), writes

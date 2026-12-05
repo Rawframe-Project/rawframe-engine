@@ -34,7 +34,7 @@ extern "C"
 #define MAUD_MAX_DEVICE_TEXT_BYTES 65535u
 
     // Which backend a context talks to.
-    typedef uint8_t maudBackendKind;
+    typedef int32_t maudBackendKind;
 
     enum
     {
@@ -79,7 +79,9 @@ extern "C"
         // included, is refused with maud_errorLimit.
         uint32_t notifications;
         // Bytes of a device's name, and of its key, from 1 to
-        // MAUD_MAX_DEVICE_TEXT_BYTES.
+        // MAUD_MAX_DEVICE_TEXT_BYTES. A longer name is cut on a whole
+        // UTF-8 character; a device the platform reports with a longer
+        // key is not listed, since a cut key could name another device.
         uint32_t deviceTextBytes;
     } maudLimits;
 
@@ -232,7 +234,8 @@ extern "C"
     /// for maud_backendNative the one it chose.
     ///
     /// @param context  The context.
-    /// @return The backend kind, never maud_backendNative.
+    /// @return The backend kind, never maud_backendNative for a context;
+    ///         maud_backendNative for a NULL context.
     /// @par Thread safety
     /// Safe from any thread.
     MAUD_API maudBackendKind maudContext_GetBackend(const maudContext* context);
@@ -244,7 +247,8 @@ extern "C"
     /// rendered again from its own callback). Stale ids are not misuse.
     ///
     /// @param context  The context.
-    /// @return The count since the context was created.
+    /// @return The count since the context was created; 0 for a NULL
+    ///         context.
     /// @par Thread safety
     /// Safe from any thread.
     MAUD_API uint64_t maudContext_GetMisuse(const maudContext* context);

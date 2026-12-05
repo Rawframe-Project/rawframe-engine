@@ -130,8 +130,10 @@ static HRESULT Fill(maudWasapiStream* entry)
     {
         return result;
     }
-    // Empty once playing: the engine played what the stream did not give.
-    if (!entry->exclusive && padding == 0 && entry->written > 0)
+    // Empty once playing: the engine played what the stream did not give,
+    // the thread woken late.
+    bool starved = !entry->exclusive && padding == 0 && entry->written > 0;
+    if (starved)
     {
         maudCountXrun(entry->core);
     }
@@ -150,6 +152,15 @@ static HRESULT Fill(maudWasapiStream* entry)
         Render(entry, entry->scratch, nullptr, frames, OutputLatency(entry));
         maudFloatToSamples(data, entry->scratch, (size_t)frames * entry->core->period.channelCount,
                            entry->sampleKind);
+    }
+    // Empty before the frames are released: the engine played out what
+    // the stream had given while the callback ran. Released, the frames
+    // would hide it from the next pass's check. One starvation counts
+    // once.
+    if (!entry->exclusive && !starved && entry->written > 0 &&
+        SUCCEEDED(IAudioClient_GetCurrentPadding(entry->client, &padding)) && padding == 0)
+    {
+        maudCountXrun(entry->core);
     }
     entry->written += frames;
     return IAudioRenderClient_ReleaseBuffer(entry->render, frames, 0);
@@ -258,9 +269,11 @@ static void RunStream(void* user)
     }
 }
 
-static void Disconnect(maudContext* context, maudWasapiStream* entry)
+// Releases the client, its services and events; the buffers stay for
+// Free.
+static void Shut(maudWasapiStream* entry)
 {
-    maudWasapiCloseObjects(context, &entry->objects);
+    maudWasapiShutObjects(&entry->objects);
     if (entry->render != nullptr)
     {
         IAudioRenderClient_Release(entry->render);
@@ -285,6 +298,24 @@ static void Disconnect(maudContext* context, maudWasapiStream* entry)
     {
         CloseHandle(entry->stopEvent);
     }
+    maudStreamCore* core = entry->core;
+    maudWasapiObjects objects = entry->objects;
+    float* zeros = entry->zeros;
+    size_t zeroBytes = entry->zeroBytes;
+    float* scratch = entry->scratch;
+    size_t scratchBytes = entry->scratchBytes;
+    *entry = (maudWasapiStream){.core = core,
+                                .objects = objects,
+                                .zeros = zeros,
+                                .zeroBytes = zeroBytes,
+                                .scratch = scratch,
+                                .scratchBytes = scratchBytes};
+}
+
+// Gives back the buffers, once shut.
+static void Free(maudContext* context, maudWasapiStream* entry)
+{
+    maudWasapiFreeObjects(context, &entry->objects);
     if (entry->zeros != nullptr)
     {
         maudContextRelease(context, entry->zeros, entry->zeroBytes, alignof(float));
@@ -295,6 +326,12 @@ static void Disconnect(maudContext* context, maudWasapiStream* entry)
     }
     maudStreamCore* core = entry->core;
     *entry = (maudWasapiStream){.core = core};
+}
+
+static void Disconnect(maudContext* context, maudWasapiStream* entry)
+{
+    Shut(entry);
+    Free(context, entry);
 }
 
 // The stream's device as an IMMDevice, or NULL.
@@ -511,7 +548,7 @@ static maudResult Open(maudContext* context, maudStreamSlot* slot)
 
 // Whether the stream has a client, or an object stream its spatial
 // render stream.
-static bool Connected(const maudWasapiStream* entry)
+MAUD_NODISCARD static bool Connected(const maudWasapiStream* entry)
 {
     return entry->client != nullptr || entry->objects.stream != nullptr;
 }
@@ -553,7 +590,7 @@ static void Stop(maudWasapiStream* entry)
     entry->written = 0;
 }
 
-static bool Running(const maudStreamSlot* slot)
+MAUD_NODISCARD static bool Running(const maudStreamSlot* slot)
 {
     return atomic_load_explicit(&slot->core.state, memory_order_acquire) == maud_streamRunning;
 }
@@ -567,12 +604,18 @@ void maudWasapiDetachStream(maudContext* context, maudStreamSlot* slot)
 {
     maudWasapiStream* entry = EntryOf(context, slot);
     Stop(entry);
-    Disconnect(context, entry);
+    Shut(entry);
+}
+
+void maudWasapiReleaseStream(maudContext* context, maudStreamSlot* slot)
+{
+    Free(context, EntryOf(context, slot));
 }
 
 void maudWasapiRetargetStream(maudContext* context, maudStreamSlot* slot)
 {
     maudWasapiDetachStream(context, slot);
+    maudWasapiReleaseStream(context, slot);
     // A failure leaves the stream without a client; the drain tries
     // again while it runs.
     if (Open(context, slot) == maud_success && Running(slot))
@@ -599,7 +642,7 @@ void maudWasapiSetStreamActive(maudContext* context, maudStreamSlot* slot, bool 
 
 // A started stream whose thread ended on a failure, or that has no
 // client, once its retry is due (retry.h).
-static bool ToResume(maudContext* context, maudStreamSlot* slot, int64_t now)
+MAUD_NODISCARD static bool ToResume(maudContext* context, maudStreamSlot* slot, int64_t now)
 {
     const maudWasapiStream* entry = EntryOf(context, slot);
     bool ended = entry->threadRunning && atomic_load_explicit(&entry->failed, memory_order_acquire);

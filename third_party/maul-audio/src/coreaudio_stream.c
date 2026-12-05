@@ -5,12 +5,13 @@
 // device, taking 32-bit float interleaved frames at the stream's rate on
 // its input scope and converting them to the device's format. The
 // unit's render callback, on the HAL's IO thread, moves each buffer
-// through the stream's fixed-period adapter. Channels go to the
-// device's channels in order. A duplex stream that asks for voice
-// processing runs both halves on one Voice-Processing I/O unit instead:
-// bus 0 plays the output half on its device, bus 1 captures the input
-// half from its device, and the unit takes what it plays out of what it
-// hears.
+// through the stream's fixed-period adapter. Each channel goes to the
+// device channel whose label in the device's preferred layout names its
+// speaker, else the channels go in order. A duplex stream that asks for
+// voice processing runs both halves on one Voice-Processing I/O unit
+// instead: bus 0 plays the output half on its device, bus 1 captures
+// the input half from its device, and the unit takes what it plays out
+// of what it hears.
 
 #include "coreaudio_stream.h"
 
@@ -18,6 +19,8 @@
 #include "context.h"
 #include "coreaudio_core.h"
 #include "coreaudio_hog.h"
+#include "coreaudio_labels.h"
+#include "coreaudio_layout.h"
 #include "device.h"
 #include "follow.h"
 #include "period.h"
@@ -276,8 +279,51 @@ static AudioStreamBasicDescription FormatOf(const maudStreamCore* core)
     return FormatWith(core, core->period.channelCount);
 }
 
-// Sets the unit's device, client format, callback and slice size.
-static bool Configure(maudCoreAudioStream* entry, AudioObjectID object)
+// Sends each of the stream's channels to the device channel whose label
+// names its speaker, through the unit's channel map. A device whose
+// labels do not name every one of the stream's speakers, or that names
+// them in the stream's order, takes the channels in order, as the unit
+// does by default. False when the unit refuses the map.
+MAUD_NODISCARD static bool MapChannels(const maudCoreAudioHal* hal, maudCoreAudioStream* entry,
+                                       AudioObjectID object)
+{
+    const maudStreamCore* core = entry->core;
+    bool input = core->def.direction == maud_directionInput;
+    uint32_t labels[MAUD_COREAUDIO_MAX_LABELS];
+    uint32_t labelCount = maudCoreAudioReadLabels(
+        hal, object, input ? kAudioObjectPropertyScopeInput : kAudioObjectPropertyScopeOutput,
+        labels);
+    uint32_t deviceOf[MAUD_LABEL_MAX_STREAM_CHANNELS];
+    // The device's side of the unit: its output for playback, its input
+    // on bus 1 for capture.
+    AudioStreamBasicDescription device = {0};
+    UInt32 size = sizeof(device);
+    if (labelCount == 0 ||
+        !maudCoreAudioChannelsByLabel(core->period.layout, labels, labelCount, deviceOf) ||
+        maudCoreAudioChannelsInOrder(deviceOf, core->period.channelCount) ||
+        AudioUnitGetProperty(entry->unit, kAudioUnitProperty_StreamFormat,
+                             input ? kAudioUnitScope_Input : kAudioUnitScope_Output, input ? 1 : 0,
+                             &device, &size) != noErr ||
+        device.mChannelsPerFrame > MAUD_COREAUDIO_MAX_LABELS)
+    {
+        return true;
+    }
+    int32_t map[MAUD_COREAUDIO_MAX_LABELS];
+    if (!maudCoreAudioChannelMapOf(deviceOf, core->period.channelCount, device.mChannelsPerFrame,
+                                   !input, map))
+    {
+        return true;
+    }
+    UInt32 entries = input ? core->period.channelCount : device.mChannelsPerFrame;
+    return AudioUnitSetProperty(entry->unit, kAudioOutputUnitProperty_ChannelMap,
+                                input ? kAudioUnitScope_Output : kAudioUnitScope_Input,
+                                input ? 1 : 0, map, entries * (UInt32)sizeof(SInt32)) == noErr;
+}
+
+// Sets the unit's device, client format, channel map, callback and slice
+// size.
+MAUD_NODISCARD static bool Configure(const maudCoreAudioHal* hal, maudCoreAudioStream* entry,
+                                     AudioObjectID object)
 {
     const maudStreamCore* core = entry->core;
     AudioStreamBasicDescription format = FormatOf(core);
@@ -297,6 +343,7 @@ static bool Configure(maudCoreAudioStream* entry, AudioObjectID object)
                                     kAudioUnitScope_Global, 0, &object, sizeof(object)) == noErr &&
                AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output,
                                     1, &format, sizeof(format)) == noErr &&
+               MapChannels(hal, entry, object) &&
                AudioUnitSetProperty(unit, kAudioOutputUnitProperty_SetInputCallback,
                                     kAudioUnitScope_Global, 0, &callback,
                                     sizeof(callback)) == noErr &&
@@ -308,13 +355,16 @@ static bool Configure(maudCoreAudioStream* entry, AudioObjectID object)
                                 kAudioUnitScope_Global, 0, &object, sizeof(object)) == noErr &&
            AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0,
                                 &format, sizeof(format)) == noErr &&
+           MapChannels(hal, entry, object) &&
            AudioUnitSetProperty(unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input,
                                 0, &callback, sizeof(callback)) == noErr &&
            AudioUnitSetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice,
                                 kAudioUnitScope_Global, 0, &slice, sizeof(slice)) == noErr;
 }
 
-static void Disconnect(maudContext* context, maudCoreAudioStream* entry)
+// Stops and disposes of the unit and the mixer; the buffers stay for
+// Free.
+static void Shut(maudCoreAudioStream* entry)
 {
     if (entry->hogged != kAudioObjectUnknown)
     {
@@ -332,24 +382,42 @@ static void Disconnect(maudContext* context, maudCoreAudioStream* entry)
         (void)uninitialized;
         (void)disposed;
     }
-    if (entry->captured != nullptr)
-    {
-        maudContextRelease(context, entry->captured, entry->capturedBytes,
-                           alignof(AudioBufferList));
-    }
     if (entry->voicePartner != nullptr)
     {
         entry->voicePartner->voicePartner = nullptr;
     }
     // The unit is gone, so the mixer renders no more.
-    maudCloseAppleObjects(context, &entry->objects);
+    maudShutAppleObjects(&entry->objects);
+    maudStreamCore* core = entry->core;
+    AudioBufferList* captured = entry->captured;
+    size_t capturedBytes = entry->capturedBytes;
+    maudAppleObjects objects = entry->objects;
+    *entry = (maudCoreAudioStream){
+        .core = core, .captured = captured, .capturedBytes = capturedBytes, .objects = objects};
+}
+
+// Gives back the buffers, once shut.
+static void Free(maudContext* context, maudCoreAudioStream* entry)
+{
+    if (entry->captured != nullptr)
+    {
+        maudContextRelease(context, entry->captured, entry->capturedBytes,
+                           alignof(AudioBufferList));
+    }
+    maudFreeAppleObjects(context, &entry->objects);
     maudStreamCore* core = entry->core;
     *entry = (maudCoreAudioStream){.core = core};
 }
 
+static void Disconnect(maudContext* context, maudCoreAudioStream* entry)
+{
+    Shut(entry);
+    Free(context, entry);
+}
+
 // One buffer of interleaved frames for an input, after the list's
 // header.
-static bool AllocateCaptured(maudContext* context, maudCoreAudioStream* entry)
+MAUD_NODISCARD static bool AllocateCaptured(maudContext* context, maudCoreAudioStream* entry)
 {
     uint32_t channels = entry->core->period.channelCount;
     size_t data = (size_t)MAX_SLICE_FRAMES * channels * sizeof(float);
@@ -399,7 +467,8 @@ static maudResult Connect(maudContext* context, maudCoreAudioStream* entry)
     {
         return maud_errorCapacity;
     }
-    if (!Configure(entry, object))
+    const maudCoreAudio* coreaudio = context->native;
+    if (!Configure(coreaudio->hal, entry, object))
     {
         return maud_errorPlatform;
     }
@@ -436,7 +505,7 @@ static maudResult Connect(maudContext* context, maudCoreAudioStream* entry)
 
 // Whether a stream is a half of a duplex stream that asks for voice
 // processing, which runs on one voice-processing unit.
-static bool Voiced(const maudStreamCore* core)
+MAUD_NODISCARD static bool Voiced(const maudStreamCore* core)
 {
     return core->duplexGroup != 0 && core->def.voice != maud_voiceNone;
 }
@@ -458,8 +527,8 @@ static maudStreamSlot* PartnerOf(maudContext* context, const maudStreamCore* cor
 // Sets the voice-processing unit's devices, client formats, callbacks,
 // processing and slice size: bus 0 plays the output half, bus 1
 // captures the input half.
-static bool ConfigureVoice(maudCoreAudioStream* input, maudCoreAudioStream* output,
-                           AudioObjectID heard, AudioObjectID played)
+MAUD_NODISCARD static bool ConfigureVoice(maudCoreAudioStream* input, maudCoreAudioStream* output,
+                                          AudioObjectID heard, AudioObjectID played)
 {
     AudioUnit unit = input->unit;
     AudioStreamBasicDescription outputFormat = FormatOf(output->core);
@@ -626,7 +695,7 @@ static void Stop(maudCoreAudioStream* entry)
     }
 }
 
-static bool Running(const maudStreamSlot* slot)
+MAUD_NODISCARD static bool Running(const maudStreamSlot* slot)
 {
     return atomic_load_explicit(&slot->core.state, memory_order_acquire) == maud_streamRunning;
 }
@@ -650,6 +719,25 @@ void maudCoreAudioDetachStream(maudContext* context, maudStreamSlot* slot)
 {
     maudCoreAudioStream* entry = EntryOf(context, slot);
     // The unit plays the output half's frames: it goes before they do.
+    // The partner is the stream's other half, whose release frees its
+    // buffers.
+    if (entry->unit == nullptr && entry->voicePartner != nullptr)
+    {
+        Shut(entry->voicePartner);
+    }
+    Shut(entry);
+}
+
+void maudCoreAudioReleaseStream(maudContext* context, maudStreamSlot* slot)
+{
+    Free(context, EntryOf(context, slot));
+}
+
+// Stops the stream's unit and gives back its buffers at once, the
+// partner's too, for a stream that opens again.
+static void Teardown(maudContext* context, maudStreamSlot* slot)
+{
+    maudCoreAudioStream* entry = EntryOf(context, slot);
     if (entry->unit == nullptr && entry->voicePartner != nullptr)
     {
         Disconnect(context, entry->voicePartner);
@@ -665,7 +753,7 @@ void maudCoreAudioRetargetStream(maudContext* context, maudStreamSlot* slot)
     {
         return;
     }
-    maudCoreAudioDetachStream(context, slot);
+    Teardown(context, slot);
     // A failure leaves the stream without a unit; the drain tries again
     // while it runs.
     if (Open(context, slot) == maud_success && Running(slot))

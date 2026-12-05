@@ -112,7 +112,7 @@ static void Release(maudSpatializer* s)
     maudRelease(&allocator, s, sizeof(maudSpatializer), alignof(maudSpatializer));
 }
 
-static bool ReverbValid(const maudSpatializerDef* def)
+MAUD_NODISCARD static bool ReverbValid(const maudSpatializerDef* def)
 {
     for (int b = 0; b < MAUD_BANDS; ++b)
     {
@@ -129,7 +129,7 @@ static bool ReverbValid(const maudSpatializerDef* def)
 }
 
 // Whether a count passes one of the published bounds.
-static bool PastLimits(const maudSpatializerDef* def)
+MAUD_NODISCARD static bool PastLimits(const maudSpatializerDef* def)
 {
     return def->sourceCapacity > MAUD_MAX_SOURCES ||
            def->maxOcclusionSamples > MAUD_MAX_OCCLUSION_SAMPLES ||
@@ -143,7 +143,7 @@ static bool PastLimits(const maudSpatializerDef* def)
 
 // Allocates everything a spatializer holds but itself; false if any
 // allocation failed (Release frees what was made).
-static bool Allocate(maudSpatializer* s, const maudSpatializerDef* def)
+MAUD_NODISCARD static bool Allocate(maudSpatializer* s, const maudSpatializerDef* def)
 {
     s->points = maudAllocate(&def->allocator, (size_t)s->maxSamples * sizeof(maudVector3),
                              alignof(maudVector3));
@@ -303,6 +303,10 @@ void maudDestroySpatializer(maudSpatializer* spatializer)
 
 uint64_t maudSpatializer_GetMisuse(const maudSpatializer* spatializer)
 {
+    if (spatializer == nullptr)
+    {
+        return 0;
+    }
     return atomic_load_explicit(&spatializer->misuse, memory_order_relaxed);
 }
 
@@ -327,7 +331,7 @@ void maudSpatializerRunHost(maudSpatializer* s, bool running)
     atomic_store_explicit(&s->host, running, memory_order_release);
 }
 
-static bool PatternValid(const maudDirectivityPattern* pattern)
+MAUD_NODISCARD static bool PatternValid(const maudDirectivityPattern* pattern)
 {
     float out[MAUD_BANDS];
     return maudGetDirectivity(pattern, (maudVector3){0.0f, 0.0f, -1.0f}, out) == maud_success;
@@ -349,7 +353,7 @@ static MAUD_NOINLINE maudResult CreateSource(maudSpatializer* spatializer, const
         return maud_errorBusy;
     }
     if (def == nullptr || sourceOut == nullptr || def->cookie != SOURCE_DEF_COOKIE ||
-        !PatternValid(&def->directivity) || def->occlusion > maud_occlusionVolumetric ||
+        !PatternValid(&def->directivity) || (uint32_t)def->occlusion > maud_occlusionVolumetric ||
         (def->occlusion == maud_occlusionVolumetric &&
          (!(def->occlusionRadius > 0.0f) || !isfinite(def->occlusionRadius) ||
           def->occlusionSamples == 0 || def->occlusionSamples > spatializer->maxSamples)))
@@ -583,12 +587,12 @@ static void Transmit(maudSpatializer* s, const maudPose* listener, Entry* entrie
     }
 }
 
-static bool Unit(float v)
+MAUD_NODISCARD static bool Unit(float v)
 {
     return v >= 0.0f && v <= 1.0f;
 }
 
-static bool MaterialValid(const maudAcousticMaterial* m)
+MAUD_NODISCARD static bool MaterialValid(const maudAcousticMaterial* m)
 {
     bool valid = Unit(m->scattering);
     for (int b = 0; b < MAUD_BANDS; ++b)
@@ -823,7 +827,7 @@ maudResult maudSource_GetDirectResult(const maudSpatializer* spatializer, maudSo
     const Buffer* buffer = &spatializer->buffers[spatializer->front];
     if (buffer->step == 0)
     {
-        return maud_errorInvalid;
+        return maud_errorState;
     }
     const Entry* entry = &buffer->entries[source.index1 - 1];
     if (entry->generation != source.generation)
@@ -849,10 +853,28 @@ maudResult maudSpatializer_GetReverbResult(const maudSpatializer* spatializer,
     const Buffer* buffer = &spatializer->buffers[spatializer->front];
     if (buffer->step == 0)
     {
-        return maud_errorInvalid;
+        return maud_errorState;
     }
     *resultOut = buffer->reverb;
     return maud_success;
+}
+
+// The orientation at unit length, false for one of zero length or not
+// finite. A float's square neither underflows nor overflows in double,
+// so any length is turned to 1.
+MAUD_NODISCARD static bool UnitOrientation(const maudQuaternion* q, maudQuaternion* unit)
+{
+    double x = (double)q->x;
+    double y = (double)q->y;
+    double z = (double)q->z;
+    double w = (double)q->w;
+    double n = sqrt(x * x + y * y + z * z + w * w);
+    if (!isfinite(n) || !(n > 0.0))
+    {
+        return false;
+    }
+    *unit = (maudQuaternion){(float)(x / n), (float)(y / n), (float)(z / n), (float)(w / n)};
+    return true;
 }
 
 maudResult maudSpatializer_RenderReflections(maudSpatializer* spatializer,
@@ -863,9 +885,8 @@ maudResult maudSpatializer_RenderReflections(maudSpatializer* spatializer,
     {
         return maud_errorInvalid;
     }
-    const maudQuaternion* q = orientation;
-    float n = q->x * q->x + q->y * q->y + q->z * q->z + q->w * q->w;
-    if (!isfinite(n) || !(n > 0.0f))
+    maudQuaternion unit;
+    if (!UnitOrientation(orientation, &unit))
     {
         return maudSpatializerInvalid(spatializer);
     }
@@ -886,6 +907,6 @@ maudResult maudSpatializer_RenderReflections(maudSpatializer* spatializer,
             return maudSpatializerInvalid(spatializer);
         }
     }
-    maudConvolveReflections(spatializer->reflections, orientation, send, bed, frameCount);
+    maudConvolveReflections(spatializer->reflections, &unit, send, bed, frameCount);
     return maud_success;
 }

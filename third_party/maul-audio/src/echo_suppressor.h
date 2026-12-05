@@ -36,7 +36,8 @@ typedef struct maudEchoSuppressor
     const maudRealFft* fft;
     float* window;
     // The last block of the output and of the echo estimate, the
-    // synthesis' tail, and scratch: a frame, two spectra.
+    // synthesis' tail, and scratch: a frame followed by the transform's
+    // scratch (maudRealFftScratchFloats of the frame), two spectra.
     float* lastOutput;
     float* lastEcho;
     float* tail;
@@ -53,7 +54,17 @@ typedef struct maudEchoSuppressor
     double* interference;
     double* posterior;
     double* prior;
-    // Per band: the smoothed a priori SNR, and this frame's sum.
+    // Per bin, this frame, in float so that the loop of exponentials and
+    // logarithms vectorizes: the band's share of the speech presence and
+    // the floor's power ratio in, the presence, the log-spectral
+    // amplitude gain and the gain out.
+    float* share;
+    float* floorRatio;
+    float* presence;
+    float* lsaGain;
+    float* gain;
+    // Per band: the smoothed a priori SNR, and this frame's sum (then
+    // its share of the speech presence).
     double* zeta;
     double* sum;
     // The floors: noise's and the echo's at the frame probability's two

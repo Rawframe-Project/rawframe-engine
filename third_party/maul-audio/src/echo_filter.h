@@ -39,11 +39,13 @@ typedef struct maudEchoFilter
     float* background;
     float* foreground;
     uint32_t head;
-    // The render's last block; scratch: twice a block, bins complex
+    // The render's last block; scratch: twice a block, the transform's
+    // scratch (maudRealFftScratchFloats of twice a block), bins complex
     // values, the error's and the echo estimate's spectra, and in time
     // the two estimates (twice a block each) and the background's error.
     float* last;
     float* time;
+    float* fftScratch;
     float* spectrum;
     float* errorSpectrum;
     float* echoSpectrum;
@@ -78,7 +80,15 @@ typedef struct maudEchoFilter
     double noise2;
     // Until it has adapted, the start rate's sum.
     double started;
+    // Until it has adapted, the echo's gain over the render, in energy,
+    // at least 1.
+    double echoGain;
+    // Until it has adapted, the blocks running whose background error was
+    // under the capture by LEARNT_ERROR.
+    uint32_t learnt;
     bool adapted;
+    // The blocks of absence running, counted to one past holdBlocks.
+    uint32_t absent;
     // The partition the gradient constraint takes next, and the blocks
     // since the background last took a step (no more than the
     // partitions: by then each has been constrained since).
@@ -88,6 +98,12 @@ typedef struct maudEchoFilter
     double recent;
     double window1;
     double window2;
+    // The most the echo's gain may rise in a block, the blocks the error
+    // must stay under the capture for, and the blocks of absence the
+    // background is held through.
+    double gainRise;
+    uint32_t learntBlocks;
+    uint32_t holdBlocks;
 } maudEchoFilter;
 
 // The bytes a filter of partitions of block frames takes (block a power

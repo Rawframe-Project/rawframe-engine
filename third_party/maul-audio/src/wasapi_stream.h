@@ -16,6 +16,10 @@ maudResult maudWasapiAttachStream(maudContext* context, maudStreamSlot* slot);
 // Joins the stream's thread and releases its client.
 void maudWasapiDetachStream(maudContext* context, maudStreamSlot* slot);
 
+// Gives back the stream's buffers, once detached. Calls no COM object, so
+// any thread may run it.
+void maudWasapiReleaseStream(maudContext* context, maudStreamSlot* slot);
+
 // Starts the stream's thread, opening the client again if it failed;
 // or stops the thread and the client.
 void maudWasapiSetStreamActive(maudContext* context, maudStreamSlot* slot, bool active);
@@ -26,7 +30,7 @@ void maudWasapiRetargetStream(maudContext* context, maudStreamSlot* slot);
 
 // Whether a running stream's thread ended on a failure, or it has no
 // client: what the next call opens again.
-bool maudWasapiStreamsToResume(maudContext* context);
+MAUD_NODISCARD bool maudWasapiStreamsToResume(maudContext* context);
 
 // Opens again every running stream whose thread ended on a failure.
 void maudWasapiResumeStreams(maudContext* context);

@@ -11,15 +11,18 @@
 #include <stdint.h>
 
 // out[n] = sum over k of h[k] x[n - k], for n below frames; x has
-// taps - 1 samples of history before x[0]. Written tap by tap across the
-// frames (output-major), which compilers vectorize without reassociating
-// sums.
+// taps - 1 samples of history before x[0]. Each output adds its taps in
+// order, by vector kernels chosen at run time (fir_kernel.h) that give
+// the same bits on every backend.
 void maudFir(const float* restrict x, const float* restrict h, uint32_t taps, float* restrict out,
              uint32_t frames);
 
 // The same, added to out instead of written.
 void maudFirAdd(const float* restrict x, const float* restrict h, uint32_t taps,
                 float* restrict out, uint32_t frames);
+
+// The kernel maudFirAdd runs on this CPU: "baseline" or "avx2".
+const char* maudFirAddBackend(void);
 
 // out[n] = x read start + step n samples in the past, by cubic Lagrange
 // interpolation. Every delay is at least 1 (the read never needs a

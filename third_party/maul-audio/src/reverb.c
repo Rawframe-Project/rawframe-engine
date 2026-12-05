@@ -13,7 +13,11 @@
 // denominator inside a triangle, which holds every blend of two stable
 // ones. A reverb with a tail has a second such network for the slower
 // slope, its lines between the first's (24 to 72 ms) so that the two do
-// not ring together, fed the same delayed send at its own levels.
+// not ring together, fed the same delayed send at its own levels. The
+// lengths are times, so the lines scale with the rate; at a rate too low
+// for every octave or band, the filters design those below it
+// (octave_eq.h, band_eq.h), and each octave they carry decays as it
+// would at any other rate.
 
 #include "maul-audio/reverb.h"
 
@@ -21,25 +25,21 @@
 #include "band_eq.h"
 #include "flush.h"
 #include "octave_eq.h"
+#include "reverb_run.h"
 
 #include <math.h>
 #include <string.h>
 
-#define LINES       16
-#define FILTERS     MAUD_OCTAVE_FILTERS
+#define LINES       MAUD_REVERB_LINES
+#define FILTERS     MAUD_REVERB_FILTERS
 #define RAMP_FRAMES 8u
-// The send enters line i negated where bit i is set: with one sign on
-// every line the lines stay correlated, W sums them coherently and the
-// directional channels carry a sixth of its energy rather than the
-// diffuse third.
-#define SEND_SIGNS 0x5A3Cu
-#define MIN_RATE   44100u
-#define MAX_RATE   384000u
-#define MIN_TIME   0.1f
-#define MAX_TIME   20.0f
-#define MAX_DELAY  4.0f
-#define MIN_LEVEL  (-96.0f)
-#define MAX_LEVEL  24.0f
+#define MIN_RATE    8000u
+#define MAX_RATE    384000u
+#define MIN_TIME    0.1f
+#define MAX_TIME    20.0f
+#define MAX_DELAY   4.0f
+#define MIN_LEVEL   (-96.0f)
+#define MAX_LEVEL   24.0f
 // Levels are redesigned past this change, in dB.
 #define RELEVEL 0.01f
 // The send is delayed and leveled this many frames at a time.
@@ -51,16 +51,7 @@
 // A tail whose send has stopped runs on until it has fallen this far.
 #define TAIL_RING_DB 80.0
 
-// Every line's filters, structure of arrays so that lines vectorize.
-typedef struct Bank
-{
-    float b0[FILTERS][LINES];
-    float b1[FILTERS][LINES];
-    float b2[FILTERS][LINES];
-    float a1[FILTERS][LINES];
-    float a2[FILTERS][LINES];
-    float gain[LINES];
-} Bank;
+typedef maudReverbBank Bank;
 
 // One network: its lines, their filters, and the leveling of its send.
 typedef struct Network
@@ -99,8 +90,10 @@ struct maudReverb
     maudBandEqSetup eqSetup;
     float* memory;
     size_t memoryFloats;
-    // The send's delay line (the longest delay and one sample), where
-    // the next sample goes, and the delay now.
+    // The longest delay the def allows, s; the send's delay line (the
+    // longest delay and one sample), where the next sample goes, and the
+    // delay now.
+    float maxDelay;
     float* delayLine;
     uint32_t delayLength;
     uint32_t delayAt;
@@ -114,7 +107,7 @@ struct maudReverb
     uint64_t tailLeft;
 };
 
-static bool Prime(uint32_t n)
+MAUD_NODISCARD static bool Prime(uint32_t n)
 {
     if (n < 2)
     {
@@ -186,6 +179,7 @@ maudResult maudCreateReverb(const maudReverbDef* def, maudReverb** reverbOut)
     }
     *r = (maudReverb){.allocator = def->allocator,
                       .rate = (double)def->sampleRate,
+                      .maxDelay = def->maxDelay,
                       .networkCount = def->enableTail ? 2u : 1u};
     for (uint32_t k = 0; k < r->networkCount; ++k)
     {
@@ -332,80 +326,47 @@ static void Design(const maudReverb* r, const Network* n, const float* times, Ba
     }
 }
 
-// The 16-point Hadamard transform in place, scaled by 1/4.
-static void Hadamard(float* v)
+void maudReverbRunBaseline(const maudReverbLines* r, const maudReverbBank* k, const float* in,
+                           float* const* bed, uint32_t count)
 {
-    for (int span = 1; span < LINES; span *= 2)
-    {
-        for (int i = 0; i < LINES; i += 2 * span)
-        {
-            for (int j = i; j < i + span; ++j)
-            {
-                float a = v[j];
-                float b = v[j + span];
-                v[j] = a + b;
-                v[j + span] = a - b;
-            }
-        }
-    }
-    for (int i = 0; i < LINES; ++i)
-    {
-        v[i] *= 0.25f;
-    }
+    maudReverbRunWith(r, k, in, bed, count, false);
 }
 
-// Lines' outputs through their filters.
-static void Filter(Network* r, const Bank* k, float* v)
+static maudReverbRunKernel* Kernel(void)
 {
-    for (int f = 0; f < FILTERS; ++f)
+#if defined(MAUD_HAS_AVX2)
+    if (maudCpuHasAvx2())
     {
-        for (int i = 0; i < LINES; ++i)
-        {
-            float x = v[i];
-            float y = k->b0[f][i] * x + r->s1[f][i];
-            r->s1[f][i] = k->b1[f][i] * x - k->a1[f][i] * y + r->s2[f][i];
-            r->s2[f][i] = k->b2[f][i] * x - k->a2[f][i] * y;
-            v[i] = y;
-        }
+        return maudReverbRunAvx2;
     }
-    for (int i = 0; i < LINES; ++i)
-    {
-        v[i] *= k->gain[i];
-    }
+#endif
+    return maudReverbRunBaseline;
 }
 
-static void Run(Network* r, const Bank* k, const float* in, float* const* bed, uint32_t count)
+void maudReverbRun(const maudReverbLines* r, const maudReverbBank* k, const float* in,
+                   float* const* bed, uint32_t count)
 {
-    for (uint32_t n = 0; n < count; ++n)
-    {
-        float v[LINES];
-        for (int i = 0; i < LINES; ++i)
-        {
-            v[i] = r->lines[i][r->positions[i]];
-        }
-        Filter(r, k, v);
-        for (int c = 0; c < 4; ++c)
-        {
-            float sum = 0.0f;
-            for (int i = 0; i < LINES; ++i)
-            {
-                sum += r->encode[c][i] * v[i];
-            }
-            bed[c][n] += sum;
-        }
-        Hadamard(v);
-        float send = 0.25f * in[n];
-        for (int i = 0; i < LINES; ++i)
-        {
-            r->lines[i][r->positions[i]] = v[i] + ((SEND_SIGNS >> i) & 1u ? -send : send);
-            r->positions[i] = r->positions[i] + 1 == r->lengths[i] ? 0 : r->positions[i] + 1;
-        }
-    }
+    Kernel()(r, k, in, bed, count);
 }
 
-// After a block: the samples each line took in it and the filters'
-// states flushed, off each sample's recursion. A line is longer than
-// any run, so nothing written is read back before its flush.
+const char* maudReverbRunBackend(void)
+{
+    return Kernel() == maudReverbRunBaseline ? "baseline" : "avx2";
+}
+
+// A network's samples through the loop for this CPU (reverb_run.h).
+static void Run(Network* n, const Bank* k, const float* in, float* const* bed, uint32_t count)
+{
+    const maudReverbLines lines = {n->lines, n->positions, n->lengths, n->s1, n->s2, n->encode};
+    maudReverbRun(&lines, k, in, bed, count);
+}
+
+// After a chunk: the samples each line took in it and the filters'
+// states flushed, off each sample's recursion. At low rates a chunk may
+// outlast a line (256 frames against 191 at 8 kHz), and the whole line
+// is flushed; a sample read back before its flush is at most a chunk
+// from the floor, too little time to fall into the subnormal range at
+// the shortest reverberation time.
 static void Flush(Network* n, uint32_t count)
 {
     for (int i = 0; i < LINES; ++i)
@@ -435,7 +396,7 @@ static void Blend(const Bank* from, const Bank* to, float t, Bank* out)
     }
 }
 
-static bool ParamsValid(const maudReverb* r, const maudReverbParams* p)
+MAUD_NODISCARD static bool ParamsValid(const maudReverb* r, const maudReverbParams* p)
 {
     for (int b = 0; b < MAUD_BANDS; ++b)
     {
@@ -448,7 +409,9 @@ static bool ParamsValid(const maudReverb* r, const maudReverbParams* p)
             return false;
         }
     }
-    return p->delay >= 0.0f && (double)p->delay * r->rate < (double)r->delayLength;
+    // At most the longest, the delay rounds to at most the line's length
+    // less one.
+    return p->delay >= 0.0f && p->delay <= r->maxDelay;
 }
 
 // Takes a network's new times and levels: designs what changed, at once
@@ -497,7 +460,7 @@ static void Retarget(const maudReverb* r, Network* n, const float* times, const 
 // this call. A band without a tail is silent in it, at the first slope's
 // time; with a tail in no band the send stops, and the network runs on
 // until its sound has fallen TAIL_RING_DB, then is cleared.
-static bool RetargetTail(maudReverb* r, const maudReverbParams* p, uint32_t frames)
+MAUD_NODISCARD static bool RetargetTail(maudReverb* r, const maudReverbParams* p, uint32_t frames)
 {
     if (r->networkCount < 2)
     {

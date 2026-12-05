@@ -11,11 +11,13 @@
 // source panned straight to them does.
 
 #include "allocator.h"
+#include "overlap.h"
 #include "spherical_harmonics.h"
 
 #include "maul-audio/ambisonics.h"
 
 #include <math.h>
+#include <stdint.h>
 #include <string.h>
 
 #define MAX_CHANNELS     12
@@ -72,8 +74,8 @@ static void Harmonics(uint32_t order, const double* p, double* y)
 }
 
 // Folds the virtual speakers into the matrix; false if the panner fails.
-static bool Build(const maudSpeakerPanner* panner, uint32_t order, double m[][16],
-                  uint32_t speakers)
+MAUD_NODISCARD static bool Build(const maudSpeakerPanner* panner, uint32_t order, double m[][16],
+                                 uint32_t speakers)
 {
     uint32_t k = (order + 1) * (order + 1);
     double weights[16];
@@ -127,7 +129,7 @@ static double MeanEnergy(double m[][16], uint32_t speakers, uint32_t order)
     return total / VIRTUAL_SPEAKERS;
 }
 
-static bool DefValid(const maudSpeakerDecoderDef* def)
+MAUD_NODISCARD static bool DefValid(const maudSpeakerDecoderDef* def)
 {
     return def->cookie == MAUD_SPEAKER_DECODER_DEF_COOKIE && def->order >= 1 &&
            def->order <= MAUD_MAX_AMBISONIC_ORDER && maudGetLayoutChannelCount(def->layout) != 0 &&
@@ -219,8 +221,8 @@ maudResult maudSpeakerDecoder_GetMatrix(const maudSpeakerDecoder* decoder, float
     return maud_success;
 }
 
-static bool PointersValid(const maudSpeakerDecoder* decoder, const float* const* bed,
-                          float* const* out)
+MAUD_NODISCARD static bool PointersValid(const maudSpeakerDecoder* decoder, const float* const* bed,
+                                         float* const* out)
 {
     if (bed == nullptr || out == nullptr)
     {
@@ -243,6 +245,26 @@ static bool PointersValid(const maudSpeakerDecoder* decoder, const float* const*
     return true;
 }
 
+// Whether a speaker's frames share a byte with a channel of the bed. Each
+// speaker is cleared and summed from every channel in turn, so one over a
+// channel would clear input not yet read.
+MAUD_NODISCARD static bool OverlapsBed(const maudSpeakerDecoder* decoder, const float* const* bed,
+                                       float* const* out, uint32_t frames)
+{
+    size_t bytes = (size_t)frames * sizeof(float);
+    for (uint32_t s = 0; s < decoder->speakers; ++s)
+    {
+        for (uint32_t c = 0; c < decoder->channels; ++c)
+        {
+            if (maudSpansOverlap(out[s], bed[c], bytes))
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 // Writes silence over each channel a caller gave, for a failed call: at
 // most what a successful call would have written.
 static void Silence(float* const* channels, uint32_t count, uint32_t frames)
@@ -259,7 +281,8 @@ static void Silence(float* const* channels, uint32_t count, uint32_t frames)
 static maudResult Run(const maudSpeakerDecoder* decoder, const float* const* bed, float* const* out,
                       uint32_t frames)
 {
-    if (decoder == nullptr || (frames > 0 && !PointersValid(decoder, bed, out)))
+    if (decoder == nullptr || (frames > 0 && (!PointersValid(decoder, bed, out) ||
+                                              OverlapsBed(decoder, bed, out, frames))))
     {
         return maud_errorInvalid;
     }

@@ -34,7 +34,9 @@ extern "C"
         // admits less noise and misses more quiet speech.
         uint8_t aggressiveness;
         // How long the detector stays active after speech ends, in
-        // seconds, from 0 to 10, rounded to its 10 ms steps.
+        // seconds, from 0 to 10, rounded to its frames (a hundredth of
+        // sampleRate's frames, rounded down: 10 ms, or a hair less at a
+        // rate that is not a multiple of 100).
         float hangover;
         // Where its memory comes from; all zero for the library's default.
         maudAllocator allocator;
@@ -52,7 +54,7 @@ extern "C"
         float levelDbfs;
         float noiseDbfs;
         // The 10 ms frames analyzed so far.
-        uint64_t frames;
+        uint64_t frameCount;
     } maudVoiceState;
 
     typedef struct maudVoiceDetector maudVoiceDetector;
@@ -111,6 +113,11 @@ extern "C"
     /// a 10 ms frame waits for the next call, so the results do not
     /// depend on how the frames are cut.
     ///
+    /// Samples must be finite: one that is not (NaN or infinite) spoils the
+    /// detector's state, and so all it reports after, until it is destroyed
+    /// and made again. Samples within 2^64 of zero, far past full scale,
+    /// keep all it reports finite.
+    ///
     /// @param detector    The detector.
     /// @param frames      frameCount frames in the def's layout; may be NULL
     ///                    when frameCount is 0.
@@ -162,7 +169,8 @@ extern "C"
     {
         // The gain applied at the end of the last frames, in dB.
         float gainDb;
-        // The speech level it measured, in dBFS, once reliable.
+        // The speech level it measured, in dBFS, once reliable; -100 until
+        // then.
         float speechDbfs;
         bool speechReliable;
         // The noise floor under the input, in dBFS.
@@ -170,7 +178,7 @@ extern "C"
         // Whether its detector hears voice.
         bool voiceActive;
         // The 10 ms frames analyzed so far.
-        uint64_t frames;
+        uint64_t frameCount;
     } maudGainState;
 
     typedef struct maudGainControl maudGainControl;
@@ -236,6 +244,11 @@ extern "C"
     /// output does not depend on how the frames are cut. The gain follows
     /// what the frames before them showed, so it adds no delay.
     ///
+    /// Samples must be finite: one that is not (NaN or infinite) spoils the
+    /// gain control's state, and so its output after, until it is destroyed
+    /// and made again. Samples within 2^64 of zero, far past full scale,
+    /// keep its output and state finite.
+    ///
     /// @param gain        The gain control.
     /// @param frames      frameCount frames in the def's layout; may be NULL
     ///                    when frameCount is 0.
@@ -283,7 +296,7 @@ extern "C"
         // The noise it estimates under the input, in dBFS.
         float noiseDbfs;
         // The 10 ms frames analyzed so far.
-        uint64_t frames;
+        uint64_t frameCount;
     } maudNoiseState;
 
     typedef struct maudNoiseSuppressor maudNoiseSuppressor;
@@ -341,7 +354,14 @@ extern "C"
 
     /// Suppresses noise in interleaved frames in place, in any count; the
     /// output does not depend on how the frames are cut. It lags the
-    /// input by 10 ms: the first 10 ms out are silence.
+    /// input by 20 ms, two of its 10 ms hops: a hop goes out from the
+    /// 20 ms frame that reaches into the next. The first 10 ms out are
+    /// silence.
+    ///
+    /// Samples must be finite: one that is not (NaN or infinite) spoils the
+    /// noise suppressor's state, and so its output after, until it is
+    /// destroyed and made again. Samples within 2^64 of zero, far past full
+    /// scale, keep its output and state finite.
     ///
     /// @param suppressor  The noise suppressor.
     /// @param frames      frameCount frames in the def's layout; may be
@@ -392,12 +412,17 @@ extern "C"
         // The share of the echo it estimates that is still in its output,
         // 0.005 to 1: high while it learns or after the path changes.
         float leakage;
-        // Whether it has learnt the echo path once.
+        // Whether it has learnt an echo path once: its estimate has taken
+        // the capture 3 dB down or more for a tenth of a second running. A
+        // capture that holds none of the render, muted or through a
+        // headset, leaves it false; one that follows the render as an echo
+        // does (a tone at the render's own frequency) is learnt as one.
         bool adapted;
-        // The probability that the last frame held speech, 0.1 to 1.
+        // The probability that the last frame held speech, 0.1 to 1; 0
+        // until two blocks have been processed.
         float speechProbability;
         // The frames processed so far.
-        uint64_t frames;
+        uint64_t frameCount;
     } maudEchoState;
 
     typedef struct maudEchoCanceller maudEchoCanceller;
@@ -457,6 +482,11 @@ extern "C"
     /// cut. It works in blocks of the smallest power of two of frames
     /// lasting 8 ms or more (128 at 16,000, 512 at 48,000) and lags the
     /// input by two: the first two blocks out are silence.
+    ///
+    /// Samples of both must be finite: one that is not (NaN or infinite)
+    /// spoils the echo canceller's state, and so its output after, until it
+    /// is destroyed and made again. Samples within 2^64 of zero, far past
+    /// full scale, keep its output and state finite.
     ///
     /// @param canceller   The echo canceller.
     /// @param capture     frameCount mono frames of the capture; may be NULL

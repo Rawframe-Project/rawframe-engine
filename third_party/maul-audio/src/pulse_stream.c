@@ -12,6 +12,7 @@
 #include "clock.h"
 #include "context.h"
 #include "follow.h"
+#include "invariant.h"
 #include "period.h"
 #include "pulse_core.h"
 #include "retry.h"
@@ -50,6 +51,23 @@ static pa_channel_position_t PositionOf(maudSpeaker speaker)
     return positions[speaker];
 }
 
+// What a playback stream's latency leaves out: PipeWire's server takes
+// a frame as read about the stream's target length before the graph
+// plays it, and reports no more than the graph's delay after that.
+static int64_t ReadAhead(const maudPulseStream* entry)
+{
+    const pa_buffer_attr* attr =
+        entry->readsAhead ? entry->api->streamGetBufferAttr(entry->stream) : nullptr;
+    if (attr == nullptr || attr->tlength == UINT32_MAX)
+    {
+        return 0;
+    }
+    const maudStreamCore* core = entry->core;
+    uint64_t stride = (uint64_t)core->period.channelCount * sizeof(float);
+    uint64_t frames = attr->tlength / stride;
+    return (int64_t)(frames * 1000000000 / core->format.sampleRate);
+}
+
 // Moves frames between the device's buffer and the adapter: into out
 // for playback, from in for capture. Only the stream's thread renders:
 // a callback the control thread's waits run gives silence and takes
@@ -80,14 +98,21 @@ static void Render(maudPulseStream* entry, float* out, const float* in, uint32_t
     // has none.
     pa_usec_t latency = 0;
     int negative = 0;
-    if (entry->api->streamGetLatency(entry->stream, &latency, &negative) != 0 || negative)
+    if (entry->api->streamGetLatency(entry->stream, &latency, &negative) != 0)
     {
         latency = 0;
     }
-    int64_t nanoseconds = (int64_t)latency * 1000;
+    int64_t nanoseconds = (int64_t)latency * (negative != 0 ? -1000 : 1000);
+    bool loopback = core->def.direction == maud_directionLoopback;
     if (output)
     {
-        maudStampOutputClock(core, nanoseconds);
+        maudStampOutputClock(core, (nanoseconds > 0 ? nanoseconds : 0) + ReadAhead(entry));
+    }
+    else if (loopback)
+    {
+        // A loopback's latency runs to when the device plays the frames,
+        // and is negative where the server hands them over first.
+        maudStampInputClock(core, nanoseconds);
     }
     else
     {
@@ -167,8 +192,8 @@ static int StreamProgress(const maudPulseStream* entry)
 
 // Runs the stream's loop on the calling thread until progress settles
 // or the deadline passes.
-static bool WaitFor(maudPulseStream* entry, int (*progress)(const maudPulseStream*),
-                    int64_t deadline)
+MAUD_NODISCARD static bool WaitFor(maudPulseStream* entry, int (*progress)(const maudPulseStream*),
+                                   int64_t deadline)
 {
     const maudPulseApi* api = entry->api;
     for (int settled = progress(entry); settled == 0; settled = progress(entry))
@@ -230,7 +255,8 @@ static void DescribeFormat(const maudStreamCore* core, pa_sample_spec* spec, pa_
 // moves it with. A loopback stream records the monitor of the sink it
 // is on now, which the server names after the sink, and the library
 // moves it. A period of latency at the server, two queued.
-static bool ConnectStream(maudContext* context, maudPulseStream* entry, int64_t deadline)
+MAUD_NODISCARD static bool ConnectStream(maudContext* context, maudPulseStream* entry,
+                                         int64_t deadline)
 {
     const maudPulseApi* api = entry->api;
     maudStreamCore* core = entry->core;
@@ -255,26 +281,30 @@ static bool ConnectStream(maudContext* context, maudPulseStream* entry, int64_t 
         .minreq = period,
         .fragsize = period,
     };
-    char name[MAUD_PULSE_NAME_BYTES] = {0};
-    static const char monitor[] = ".monitor";
+    const maudPulse* pulse = context->native;
     bool loopback = core->def.direction == maud_directionLoopback;
     const maudDeviceSlot* device =
         maudFindDevice(context, loopback ? core->binding.current : core->binding.requested);
-    size_t suffix = loopback ? sizeof(monitor) - 1 : 0;
-    if (loopback && (device == nullptr || device->key.length + suffix >= sizeof(name)))
+    if (loopback && device == nullptr)
     {
         return false;
     }
     // Timing updates keep pa_stream_get_latency current for the clock.
     pa_stream_flags_t flags = PA_STREAM_START_CORKED | PA_STREAM_ADJUST_LATENCY |
                               PA_STREAM_AUTO_TIMING_UPDATE | PA_STREAM_INTERPOLATE_TIMING;
-    if (device != nullptr && device->key.length + suffix < sizeof(name))
+    const char* target = nullptr;
+    if (device != nullptr)
     {
-        memcpy(name, device->key.bytes, device->key.length);
-        memcpy(name + device->key.length, monitor, suffix);
+        // A key is at most the text limit, which the target has room for
+        // with the monitor's suffix.
+        size_t suffix = loopback ? sizeof(MAUD_PULSE_MONITOR) - 1 : 0;
+        MAUD_ASSERT(device->key.length + suffix < pulse->targetBytes);
+        memcpy(pulse->target, device->key.bytes, device->key.length);
+        memcpy(pulse->target + device->key.length, MAUD_PULSE_MONITOR, suffix);
+        pulse->target[device->key.length + suffix] = '\0';
+        target = pulse->target;
         flags |= PA_STREAM_DONT_MOVE;
     }
-    const char* target = name[0] != '\0' ? name : nullptr;
     int connected =
         output ? api->streamConnectPlayback(entry->stream, target, &attr, flags, nullptr, nullptr)
                : api->streamConnectRecord(entry->stream, target, &attr, flags);
@@ -287,7 +317,8 @@ static maudResult Connect(maudContext* context, maudStreamSlot* slot)
 {
     maudPulse* pulse = context->native;
     maudPulseStream* entry = EntryOf(context, slot);
-    *entry = (maudPulseStream){.api = &pulse->api, .core = &slot->core};
+    *entry =
+        (maudPulseStream){.api = &pulse->api, .core = &slot->core, .readsAhead = pulse->onPipewire};
     // An input that ran on another connection, before a move or the
     // server's restart, starts its next block afresh.
     if (slot->core.def.direction != maud_directionOutput)
@@ -377,7 +408,7 @@ static void StopThread(maudPulseStream* entry)
 }
 
 // Whether the stream's connection is up and its pa_stream ready.
-static bool Healthy(const maudPulseStream* entry)
+MAUD_NODISCARD static bool Healthy(const maudPulseStream* entry)
 {
     return entry->used && ContextProgress(entry) == 1 && StreamProgress(entry) == 1;
 }

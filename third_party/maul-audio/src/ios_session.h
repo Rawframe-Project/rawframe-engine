@@ -28,13 +28,15 @@ void maudIosSessionUnobserve(void* observer);
 maudDeviceForm maudIosPortForm(NSString* type);
 #endif
 
-// Fills ports with the session's available inputs, at most capacity;
+// Fills ports with the session's available inputs, at most capacity,
+// leaving out a port without a UID or whose key does not fit whole or
+// is longer than keyLimit bytes, which would be left out of the table;
 // returns the count.
-uint32_t maudIosSessionInputs(maudIosPort* ports, uint32_t capacity);
+uint32_t maudIosSessionInputs(maudIosPort* ports, uint32_t capacity, size_t keyLimit);
 
 // Makes the input whose UID is uid, length bytes, the session's
 // preferred input; false when it is not available.
-bool maudIosSessionPreferInput(const char* uid, size_t length);
+MAUD_NODISCARD bool maudIosSessionPreferInput(const char* uid, size_t length);
 
 // The forms the session's current route leads to, output and input.
 void maudIosSessionRoute(maudDeviceForm* output, maudDeviceForm* input);
@@ -44,6 +46,6 @@ void maudIosSessionRoute(maudDeviceForm* output, maudDeviceForm* input);
 // and activates the session while one runs or focus is asked for,
 // deactivating it, so that others resume, otherwise. false when the
 // session refuses.
-bool maudIosSessionUpdate(maudIos* ios, maudIosUse use);
+MAUD_NODISCARD bool maudIosSessionUpdate(maudIos* ios, maudIosUse use);
 
 #endif // MAUL_AUDIO_SRC_IOS_SESSION_H

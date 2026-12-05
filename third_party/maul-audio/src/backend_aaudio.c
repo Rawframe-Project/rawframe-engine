@@ -34,7 +34,7 @@
 
 // The default output's rate and channel count, from a stream opened on
 // it and closed; false when AAudio cannot open one.
-static bool Probe(uint32_t* rate, uint32_t* channels)
+MAUD_NODISCARD static bool Probe(uint32_t* rate, uint32_t* channels)
 {
     AAudioStreamBuilder* builder = nullptr;
     if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK)
@@ -111,7 +111,8 @@ static void Add(maudAaudio* aaudio, maudDirection direction, int32_t id, maudDev
                 const char* key, const char* name)
 {
     maudContext* context = aaudio->context;
-    if (aaudio->endpointCount >= context->def.limits.devices)
+    // A device whose key is past the text limit takes no place.
+    if (aaudio->endpointCount >= context->def.limits.devices || !maudKeyFits(context, strlen(key)))
     {
         return;
     }
@@ -169,17 +170,19 @@ static void AddDefault(maudAaudio* aaudio, maudDirection direction)
 }
 
 // Adds one device Java listed, keyed by its type and address (its
-// product name when it has none).
+// product name when it has none); one whose key does not fit is left
+// out, since a key is never cut.
 static void Listed(maudAaudio* aaudio, maudDirection direction, const maudAaudioListing* listing)
 {
     const Kind* kind = KindOf(listing->type);
-    if (kind == nullptr)
+    char key[MAUD_AAUDIO_KEY_BYTES];
+    int prefix = snprintf(key, sizeof(key), "%d:", (int)listing->type);
+    size_t length = strlen(listing->where);
+    if (kind == nullptr || prefix < 0 || (size_t)prefix + length >= sizeof(key))
     {
         return;
     }
-    char key[MAUD_AAUDIO_KEY_BYTES];
-    const char* where = listing->address[0] != '\0' ? listing->address : listing->product;
-    snprintf(key, sizeof(key), "%d:%s", (int)listing->type, where);
+    memcpy(key + prefix, listing->where, length + 1);
     const char* name = kind->builtIn != nullptr ? kind->builtIn : listing->product;
     uint32_t low = listing->lowRate > 0 ? (uint32_t)listing->lowRate : aaudio->rate;
     uint32_t high = listing->highRate > 0 ? (uint32_t)listing->highRate : aaudio->rate;

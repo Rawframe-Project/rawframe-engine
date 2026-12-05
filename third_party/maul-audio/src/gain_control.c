@@ -59,12 +59,12 @@ struct maudGainControl
     float release;
 };
 
-static bool Within(float value, float low, float high)
+MAUD_NODISCARD static bool Within(float value, float low, float high)
 {
     return value >= low && value <= high;
 }
 
-static bool DefValid(const maudGainControlDef* def)
+MAUD_NODISCARD static bool DefValid(const maudGainControlDef* def)
 {
     return def->cookie == MAUD_GAIN_CONTROL_DEF_COOKIE && def->sampleRate >= MIN_RATE &&
            def->sampleRate <= MAX_RATE && maudGetLayoutChannelCount(def->layout) != 0 &&
@@ -181,8 +181,11 @@ static void UpdateGain(maudGainControl* gain)
     noiseCap = noiseCap > 0.0f ? noiseCap : 0.0f;
     target = target > noiseCap ? noiseCap : target;
     // Rising waits for a run of confident speech; the run's first moment
-    // may then catch up the steps it waited.
-    float step = def->maxChangeDbPerSecond / 100.0f;
+    // may then catch up the steps it waited. A step is a frame's share of
+    // the fastest change; frames are a hundredth of the rate's frames
+    // rounded down, so a few more than 100 a second at a rate not a
+    // multiple of 100.
+    float step = def->maxChangeDbPerSecond / ((float)def->sampleRate / (float)vad->frameSamples);
     float rise = 0.0f;
     if (!confident)
     {
@@ -288,7 +291,7 @@ maudResult maudGainControl_Apply(maudGainControl* gain, float* frames, uint32_t 
             .speechReliable = gain->reliable,
             .noiseDbfs = gain->vad.noise[MAUD_VAD_BANDS],
             .voiceActive = gain->vad.active,
-            .frames = gain->vad.frames,
+            .frameCount = gain->vad.frames,
         };
     }
     return maud_success;

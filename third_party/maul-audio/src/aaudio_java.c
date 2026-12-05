@@ -8,6 +8,8 @@
 
 #include "aaudio_java.h"
 
+#include "utf8.h"
+
 #include <jni.h>
 
 static JNIEnv* Enter(JavaVM* vm, bool* attached)
@@ -40,7 +42,7 @@ static void Leave(JavaVM* vm, bool attached)
 }
 
 // Whether a Java exception is pending; clears it.
-static bool Thrown(JNIEnv* env)
+MAUD_NODISCARD static bool Thrown(JNIEnv* env)
 {
     if (!(*env)->ExceptionCheck(env))
     {
@@ -106,7 +108,7 @@ static jclass LoadDevices(JNIEnv* env, jobject context)
 }
 
 // Finds the class's methods and makes the object; false when any fails.
-static bool Make(maudAaudio* aaudio, JNIEnv* env, jobject context)
+MAUD_NODISCARD static bool Make(maudAaudio* aaudio, JNIEnv* env, jobject context)
 {
     jclass type = LoadDevices(env, context);
     if (type == nullptr)
@@ -181,7 +183,8 @@ void maudAaudioCloseJava(maudAaudio* aaudio)
     if (java->devices != nullptr)
     {
         (*env)->CallVoidMethod(env, java->devices, java->close);
-        Thrown(env);
+        // Closing goes on whatever close threw; the clear keeps JNI usable.
+        (void)Thrown(env);
         (*env)->DeleteGlobalRef(env, java->devices);
     }
     if (java->context != nullptr)
@@ -191,6 +194,54 @@ void maudAaudioCloseJava(maudAaudio* aaudio)
     Leave(java->vm, attached);
     *java = (maudAaudioJava){0};
     aaudio->hasJava = false;
+}
+
+// Reads a Java string, NULL as empty, into out as UTF-8 cut on whole
+// characters. JNI's own UTF-8 is Java's modified form, which writes a
+// character past U+FFFF as two encoded surrogates, so the string is read
+// as UTF-16 instead: as many units as out has bytes, which encode to at
+// least as many bytes. False when Java threw.
+MAUD_NODISCARD static bool ReadText(JNIEnv* env, jstring text, char* out, size_t capacity)
+{
+    jchar units[MAUD_AAUDIO_NAME_BYTES > MAUD_AAUDIO_KEY_BYTES ? MAUD_AAUDIO_NAME_BYTES
+                                                               : MAUD_AAUDIO_KEY_BYTES];
+    jsize length = text != nullptr ? (*env)->GetStringLength(env, text) : 0;
+    jsize taken = length < (jsize)capacity ? length : (jsize)capacity;
+    if (taken > 0)
+    {
+        (*env)->GetStringRegion(env, text, 0, taken, units);
+    }
+    if (Thrown(env))
+    {
+        out[0] = '\0';
+        return false;
+    }
+    maudUtf16ToUtf8(out, capacity, units, (size_t)taken);
+    return true;
+}
+
+// Reads a Java string, NULL as empty, into out, at most
+// MAUD_AAUDIO_KEY_BYTES, as UTF-8 for a key, whole and unchanged: false
+// when Java threw or it does not fit, a unit taking at least a byte.
+MAUD_NODISCARD static bool ReadKey(JNIEnv* env, jstring text, char* out, size_t capacity)
+{
+    jchar units[MAUD_AAUDIO_KEY_BYTES];
+    jsize length = text != nullptr ? (*env)->GetStringLength(env, text) : 0;
+    if (Thrown(env) || (size_t)length >= capacity)
+    {
+        out[0] = '\0';
+        return false;
+    }
+    if (length > 0)
+    {
+        (*env)->GetStringRegion(env, text, 0, length, units);
+    }
+    if (Thrown(env))
+    {
+        out[0] = '\0';
+        return false;
+    }
+    return maudUtf16ToKey(out, capacity, units, (size_t)length);
 }
 
 // Hands each device of one listed pair of arrays to listed.
@@ -208,37 +259,29 @@ static void Walk(maudAaudio* aaudio, JNIEnv* env, jobjectArray pair, maudDirecti
     jint* values = (*env)->GetIntArrayElements(env, numbers, nullptr);
     if (values == nullptr)
     {
-        Thrown(env);
+        // The walk ends either way; the clear drops the OutOfMemoryError.
+        (void)Thrown(env);
         return;
     }
     for (jsize i = 0; i < count; ++i)
     {
         jstring address = (jstring)(*env)->GetObjectArrayElement(env, texts, 2 * i);
         jstring product = (jstring)(*env)->GetObjectArrayElement(env, texts, 2 * i + 1);
-        const char* addressText =
-            address != nullptr ? (*env)->GetStringUTFChars(env, address, nullptr) : nullptr;
-        const char* productText =
-            product != nullptr ? (*env)->GetStringUTFChars(env, product, nullptr) : nullptr;
-        if (!Thrown(env))
+        maudAaudioListing listing = {
+            .id = values[5 * i],
+            .type = values[5 * i + 1],
+            .channels = values[5 * i + 2],
+            .lowRate = values[5 * i + 3],
+            .highRate = values[5 * i + 4],
+        };
+        // The key is made of the address, or of the product name when
+        // there is none.
+        if (ReadKey(env, address, listing.where, sizeof(listing.where)) &&
+            (listing.where[0] != '\0' ||
+             ReadKey(env, product, listing.where, sizeof(listing.where))) &&
+            ReadText(env, product, listing.product, sizeof(listing.product)))
         {
-            maudAaudioListing listing = {
-                .id = values[5 * i],
-                .type = values[5 * i + 1],
-                .channels = values[5 * i + 2],
-                .lowRate = values[5 * i + 3],
-                .highRate = values[5 * i + 4],
-                .address = addressText != nullptr ? addressText : "",
-                .product = productText != nullptr ? productText : "",
-            };
             listed(aaudio, direction, &listing);
-        }
-        if (addressText != nullptr)
-        {
-            (*env)->ReleaseStringUTFChars(env, address, addressText);
-        }
-        if (productText != nullptr)
-        {
-            (*env)->ReleaseStringUTFChars(env, product, productText);
         }
         (*env)->DeleteLocalRef(env, address);
         (*env)->DeleteLocalRef(env, product);
@@ -295,7 +338,8 @@ void maudAaudioAskToRecord(maudAaudio* aaudio)
         return;
     }
     (*env)->CallVoidMethod(env, java->devices, java->askToRecord);
-    Thrown(env);
+    // The request has no answer to give; the clear keeps JNI usable.
+    (void)Thrown(env);
     Leave(java->vm, attached);
 }
 
