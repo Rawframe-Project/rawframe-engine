@@ -1,6 +1,7 @@
 #include "navigation.h"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -458,6 +459,52 @@ void GameNavmesh::addObstacle(world::EntityHandle entity,
         ++obstaclesLeftOut_;
         return;
     }
+    // A box's corners, made before it is kept: the box's X axis turned by
+    // the pose, on the ground, as a volume's; its Z axis a quarter turn
+    // from it. Taken in that order the corners go counterclockwise on the
+    // ground's (x, z).
+    std::array<navigation::Ground, 4> corners{};
+    if (!kCircle) {
+        const double kQx = pose.qx;
+        const double kQy = pose.qy;
+        const double kQz = pose.qz;
+        const double kQw = pose.qw;
+        double alongX = 1 - (2 * ((kQy * kQy) + (kQz * kQz)));
+        double alongZ = 2 * ((kQx * kQz) - (kQw * kQy));
+        const double kLength = std::sqrt((alongX * alongX) + (alongZ * alongZ));
+        if (!(kLength > 1e-6)) {
+            alongX = 1;
+            alongZ = 0;
+        } else {
+            alongX /= kLength;
+            alongZ /= kLength;
+        }
+        constexpr std::array<std::array<double, 2>, 4> kSides{{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}};
+        for (std::size_t at = 0; at < kSides.size(); ++at) {
+            const double kAcross = kSides[at][0];
+            const double kAlong = kSides[at][1];
+            corners[at] = {.x = pose.x + (kAcross * kHalfX * alongX) - (kAlong * kHalfZ * alongZ),
+                           .y = pose.z + (kAcross * kHalfX * alongZ) + (kAlong * kHalfZ * alongX)};
+        }
+        // Maul Nav refuses a polygon two of whose corners are one point, or
+        // whose turn rounds to none, and with it the whole avoidance: a box
+        // too thin for its place is left out, by Maul Nav's own sums in its
+        // order.
+        double twiceArea = 0;
+        for (std::size_t at = 0; at < corners.size(); ++at) {
+            const navigation::Ground& kFrom = corners[at];
+            const navigation::Ground& kTo = corners[(at + 1) % corners.size()];
+            if (kFrom.x == kTo.x && kFrom.y == kTo.y) {
+                ++obstaclesLeftOut_;
+                return;
+            }
+            twiceArea += (kFrom.x * kTo.y) - (kFrom.y * kTo.x);
+        }
+        if (!(twiceArea > 0)) {
+            ++obstaclesLeftOut_;
+            return;
+        }
+    }
     if (obstacleCount_ == obstacles_.size()) {
         obstacles_.emplace_back();
     }
@@ -474,27 +521,7 @@ void GameNavmesh::addObstacle(world::EntityHandle entity,
         return;
     }
     made.radius = 0;
-    // The box's X axis turned by the pose, on the ground, as a volume's;
-    // its Z axis a quarter turn from it. Taken in that order the corners go
-    // counterclockwise on the ground's (x, z).
-    const double kQx = pose.qx;
-    const double kQy = pose.qy;
-    const double kQz = pose.qz;
-    const double kQw = pose.qw;
-    double alongX = 1 - (2 * ((kQy * kQy) + (kQz * kQz)));
-    double alongZ = 2 * ((kQx * kQz) - (kQw * kQy));
-    const double kLength = std::sqrt((alongX * alongX) + (alongZ * alongZ));
-    if (!(kLength > 1e-6)) {
-        alongX = 1;
-        alongZ = 0;
-    } else {
-        alongX /= kLength;
-        alongZ /= kLength;
-    }
-    for (const auto& [kAcross, kAlong] : std::array<std::array<double, 2>, 4>{{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}}) {
-        made.points.push_back({.x = pose.x + (kAcross * kHalfX * alongX) - (kAlong * kHalfZ * alongZ),
-                               .y = pose.z + (kAcross * kHalfX * alongZ) + (kAlong * kHalfZ * alongX)});
-    }
+    made.points.assign(corners.begin(), corners.end());
 }
 
 std::optional<GameNavmesh::PlacedVolume> GameNavmesh::place(const NavigationVolume& volume,

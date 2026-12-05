@@ -2,7 +2,10 @@
 # meters from the next, past what lies ahead of it: a circle, the same
 # circle in a layer the walker passes through, a box turned an eighth of a
 # turn, a circle coming the other way, and the same circle standing still,
-# too far ahead to steer for yet. An obstacle of no size stands apart.
+# too far ahead to steer for yet. An obstacle of no size stands apart, and
+# so do two boxes Maul Nav would refuse: one too thin for two of its
+# corners to be apart, one so small for its place that its area rounds to
+# none.
 program crossing.kest
 physics3d gravity 0 0 0
 navigation radius 0.5
@@ -29,3 +32,5 @@ spawn 1 rawframe.physics3d.pose x=0 z=40 qw=1 rawframe.physics3d.velocity rawfra
 spawn 1 rawframe.physics3d.pose x=6 z=40 qw=1 rawframe.navigation.obstacle radius=0.5
 
 spawn 1 rawframe.physics3d.pose x=30 z=50 qw=1 rawframe.navigation.obstacle
+spawn 1 rawframe.physics3d.pose x=100 z=50 qw=1 rawframe.navigation.obstacle halfX=1e-20 halfZ=1
+spawn 1 rawframe.physics3d.pose x=1000000 z=1000000 qw=1 rawframe.navigation.obstacle halfX=1e-9 halfZ=1e-9

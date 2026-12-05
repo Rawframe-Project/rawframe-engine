@@ -362,8 +362,10 @@ RAWFRAME_TEST(AgentsSteerRoundTheObstaclesInTheirWayButThoseTheyPassThrough) {
             RAWFRAME_EXPECT(kSteered(3) && kStraight(4));
         },
         router.emitter());
-    // Five obstacles each step, and the one of no size left out each step.
-    RAWFRAME_EXPECT(summaries.leftOut > 0 && summaries.obstacles == 5 * summaries.leftOut);
+    // Five obstacles each step, and three left out each step: the one of no
+    // size, and the two boxes Maul Nav would refuse, which would otherwise
+    // fail every agent's avoidance and leave the walkers unsteered.
+    RAWFRAME_EXPECT(summaries.leftOut > 0 && 3 * summaries.obstacles == 5 * summaries.leftOut);
 }
 
 RAWFRAME_TEST(StructuralDoorsTwiceOverAreSkippedAtTheBarrier) {
