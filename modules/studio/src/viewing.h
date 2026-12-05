@@ -48,8 +48,8 @@ struct PreviewShown {
 
 /// The image key the viewport's picture is drawn under.
 inline constexpr std::uint64_t kViewportImage = 0x5649455750ULL;
-/// The pictures streamed before the textures the client shares are opened:
-/// the start screen's tile is kept from the twelfth.
+/// The pictures a Play streams before the textures its client shares are
+/// opened: the start screen's tile is kept from the twelfth.
 inline constexpr std::uint64_t kSharedAfter = 12;
 
 /// The game played in the viewport: whether it plays there,
@@ -92,7 +92,26 @@ struct PlayedViewport {
         }
         return std::nullopt;
     }
+    /// The pictures shown in all, which the viewport's record says; and
+    /// those of the Play counted, which the shared textures and the start
+    /// screen's tile wait for, counted from nought again for each Play.
     std::uint64_t picturesShown = 0;
+    std::uint64_t playPictures = 0;
+    std::uint64_t countedPlay = 0;
+    /// Play `play`'s pictures shown: nought for one whose pictures are not
+    /// those counted.
+    [[nodiscard]] std::uint64_t picturesOf(std::uint64_t play) const noexcept {
+        return countedPlay == play ? playPictures : 0;
+    }
+    /// A picture of Play `play` shown.
+    void shownOf(std::uint64_t play) noexcept {
+        if (countedPlay != play) {
+            countedPlay = play;
+            playPictures = 0;
+        }
+        ++playPictures;
+        ++picturesShown;
+    }
     /// The time its pictures took to read, in all and at the most, in
     /// microseconds: what holds a moving view back.
     std::uint64_t readMicroseconds = 0;
