@@ -164,6 +164,53 @@ constexpr schema::ComponentLayout kAgentLayout{.id = NavigationAgent::kComponent
                                                .alignment = alignof(NavigationAgent),
                                                .fields = kAgentFields};
 
+constexpr std::array<schema::ComponentField, 2> kAvoidLayersFields = {{
+    {"layers", offsetof(NavigationAvoidLayers, layers), schema::FieldType::U32},
+    {"ignores", offsetof(NavigationAvoidLayers, ignores), schema::FieldType::U32},
+}};
+
+constexpr schema::ComponentLayout kAvoidLayersLayout{.id = NavigationAvoidLayers::kComponentTypeId,
+                                                     .name = NavigationAvoidLayers::kComponentName,
+                                                     .scriptType = "AvoidLayers",
+                                                     .size = sizeof(NavigationAvoidLayers),
+                                                     .alignment = alignof(NavigationAvoidLayers),
+                                                     .fields = kAvoidLayersFields};
+
+constexpr std::array<schema::ComponentField, 4> kObstacleFields = {{
+    {"radius", offsetof(NavigationObstacle, radius), schema::FieldType::F32},
+    {"halfX", offsetof(NavigationObstacle, halfX), schema::FieldType::F32},
+    {"halfZ", offsetof(NavigationObstacle, halfZ), schema::FieldType::F32},
+    {"layers", offsetof(NavigationObstacle, layers), schema::FieldType::U32},
+}};
+
+constexpr schema::ComponentLayout kObstacleLayout{.id = NavigationObstacle::kComponentTypeId,
+                                                  .name = NavigationObstacle::kComponentName,
+                                                  .scriptType = "Obstacle",
+                                                  .size = sizeof(NavigationObstacle),
+                                                  .alignment = alignof(NavigationObstacle),
+                                                  .fields = kObstacleFields};
+
+/// Avoidance's ranges (Maul Nav's): a coordinate within a trillion meters
+/// of the origin, a speed or radius within a million.
+constexpr double kFarthest = 1.0e12;
+constexpr double kFastest = 1.0e6;
+constexpr double kWidest = 1.0e6;
+
+/// An entity's id for avoidance, which orders neighbours at equal
+/// distances.
+std::uint64_t avoidanceId(world::EntityHandle entity) noexcept {
+    return (std::uint64_t{entity.slot} << 32U) | entity.generation;
+}
+
+/// Adds each of `from` to `into` that is not there yet.
+void addEach(std::vector<schema::ComponentRuntimeId>& into, const std::vector<schema::ComponentRuntimeId>& from) {
+    for (const schema::ComponentRuntimeId kId : from) {
+        if (std::ranges::find(into, kId) == into.end()) {
+            into.push_back(kId);
+        }
+    }
+}
+
 constexpr std::array<schema::ComponentField, 1> kSurfaceFields = {{
     {"area", offsetof(NavigationSurface, area), schema::FieldType::U8},
 }};
@@ -201,6 +248,14 @@ const schema::ComponentLayout& navigationSurfaceLayout() noexcept {
 
 const schema::ComponentLayout& navigationAgentLayout() noexcept {
     return kAgentLayout;
+}
+
+const schema::ComponentLayout& navigationAvoidLayersLayout() noexcept {
+    return kAvoidLayersLayout;
+}
+
+const schema::ComponentLayout& navigationObstacleLayout() noexcept {
+    return kObstacleLayout;
 }
 
 bool readNavigationLine(std::span<const std::string_view> words, GameNavigation& into) {
@@ -274,9 +329,20 @@ result::Status GameNavmesh::declareSystems(const schema::SchemaRegistry& registr
         return {};
     }
     RAWFRAME_TRY_ASSIGN(agentQuery_, AgentQuery::resolve(registry));
+    RAWFRAME_TRY_ASSIGN(layeredAgentQuery_, LayeredAgentQuery::resolve(registry));
+    RAWFRAME_TRY_ASSIGN(obstacleQuery_, ObstacleQuery::resolve(registry));
+    RAWFRAME_TRY_ASSIGN(movingObstacleQuery_, MovingObstacleQuery::resolve(registry));
     RAWFRAME_TRY_ASSIGN(avoidance_, navigation::Avoidance::create({}));
-    avoidReads_ = agentQuery_->reads();
     avoidWrites_ = agentQuery_->writes();
+    avoidReads_.clear();
+    addEach(avoidReads_, agentQuery_->reads());
+    addEach(avoidReads_, layeredAgentQuery_->reads());
+    addEach(avoidReads_, obstacleQuery_->reads());
+    addEach(avoidReads_, movingObstacleQuery_->reads());
+    // What it writes it reads too.
+    std::erase_if(avoidReads_, [this](schema::ComponentRuntimeId read) {
+        return std::ranges::find(avoidWrites_, read) != avoidWrites_.end();
+    });
     avoidSystem_ = std::make_unique<AvoidSystem>(*this);
     systems.push_back(world::SystemDeclaration{.identity = kNavigationAvoidSystem,
                                                .phase = world::Phase::Simulation,
@@ -297,21 +363,49 @@ result::Status GameNavmesh::avoid(world::World& world, double seconds) {
                              rows_.push_back(
                                  AgentRow{.entity = entity, .agent = &agent, .pose = &pose, .velocity = &velocity});
                          });
+    layeredAgentQuery_->forEach(
+        world,
+        [this](world::EntityHandle entity,
+               NavigationAgent& agent,
+               const physics3d::Pose3D& pose,
+               physics3d::Velocity3D& velocity,
+               const NavigationAvoidLayers& layers) {
+            rows_.push_back(
+                AgentRow{.entity = entity, .agent = &agent, .pose = &pose, .velocity = &velocity, .layers = layers});
+        });
+    obstacleCount_ = 0;
+    obstaclePoints_ = 0;
+    obstacleQuery_->forEach(
+        world, [this](world::EntityHandle entity, const NavigationObstacle& obstacle, const physics3d::Pose3D& pose) {
+            addObstacle(entity, obstacle, pose, nullptr);
+        });
+    movingObstacleQuery_->forEach(world,
+                                  [this](world::EntityHandle entity,
+                                         const NavigationObstacle& obstacle,
+                                         const physics3d::Pose3D& pose,
+                                         const physics3d::Velocity3D& velocity) {
+                                      addObstacle(entity, obstacle, pose, &velocity);
+                                  });
     agents_.clear();
     for (const AgentRow& row : rows_) {
         // The game's velocity is where the agent would go; the World's
         // ground is its (x, z).
-        agents_.push_back(
-            navigation::AvoidingAgent{.position = {.x = row.pose->x, .y = row.pose->z},
-                                      .velocity = {.x = row.agent->velocityX, .y = row.agent->velocityZ},
-                                      .preferred = {.x = row.velocity->x, .y = row.velocity->z},
-                                      .radius = row.agent->radius,
-                                      .maxSpeed = row.agent->maxSpeed,
-                                      .priority = row.agent->priority,
-                                      .id = (std::uint64_t{row.entity.slot} << 32U) | row.entity.generation});
+        agents_.push_back(navigation::AvoidingAgent{.position = {.x = row.pose->x, .y = row.pose->z},
+                                                    .velocity = {.x = row.agent->velocityX, .y = row.agent->velocityZ},
+                                                    .preferred = {.x = row.velocity->x, .y = row.velocity->z},
+                                                    .radius = row.agent->radius,
+                                                    .maxSpeed = row.agent->maxSpeed,
+                                                    .priority = row.agent->priority,
+                                                    .id = avoidanceId(row.entity),
+                                                    .layers = row.layers.layers,
+                                                    .ignores = row.layers.ignores});
     }
     velocities_.resize(agents_.size());
-    RAWFRAME_TRY(avoidance_->avoid(agents_, seconds, velocities_));
+    RAWFRAME_TRY(avoidance_->avoid(agents_,
+                                   seconds,
+                                   velocities_,
+                                   std::span<const navigation::AvoidingObstacle>{obstacles_.data(), obstacleCount_}));
+    obstaclesAvoided_ += obstacleCount_;
     for (std::size_t at = 0; at < rows_.size(); ++at) {
         const auto kX = static_cast<float>(velocities_[at].x);
         const auto kZ = static_cast<float>(velocities_[at].y);
@@ -322,6 +416,72 @@ result::Status GameNavmesh::avoid(world::World& world, double seconds) {
     }
     avoided_ += rows_.size();
     return {};
+}
+
+void GameNavmesh::addObstacle(world::EntityHandle entity,
+                              const NavigationObstacle& obstacle,
+                              const physics3d::Pose3D& pose,
+                              const physics3d::Velocity3D* velocity) {
+    const double kRadius = obstacle.radius;
+    const double kHalfX = obstacle.halfX;
+    const double kHalfZ = obstacle.halfZ;
+    const bool kCircle = kRadius > 0;
+    const double kVelocityX = velocity != nullptr ? velocity->x : 0;
+    const double kVelocityZ = velocity != nullptr ? velocity->z : 0;
+    const auto kWithin = [](double value, double bound) {
+        return std::isfinite(value) && std::abs(value) <= bound;
+    };
+    // A circle's radius, or a box's halves and the reach of its corners,
+    // within avoidance's ranges, its velocity within them, and its turn
+    // finite.
+    const bool kSized =
+        kCircle ? kRadius <= kWidest : kHalfX > 0 && kHalfZ > 0 && kWithin(kHalfX, kWidest) && kWithin(kHalfZ, kWidest);
+    const double kReach = kCircle ? 0 : kHalfX + kHalfZ;
+    const std::size_t kPoints = kCircle ? 1 : 4;
+    if (!kSized || !kWithin(pose.x, kFarthest - kReach) || !kWithin(pose.z, kFarthest - kReach) ||
+        !kWithin(kVelocityX, kFastest) || !kWithin(kVelocityZ, kFastest) || !std::isfinite(pose.qx) ||
+        !std::isfinite(pose.qy) || !std::isfinite(pose.qz) || !std::isfinite(pose.qw) ||
+        obstaclePoints_ + kPoints > navigation::AvoidanceSettings{}.maximumObstaclePoints) {
+        ++obstaclesLeftOut_;
+        return;
+    }
+    if (obstacleCount_ == obstacles_.size()) {
+        obstacles_.emplace_back();
+    }
+    navigation::AvoidingObstacle& made = obstacles_[obstacleCount_];
+    ++obstacleCount_;
+    obstaclePoints_ += kPoints;
+    made.velocity = {.x = kVelocityX, .y = kVelocityZ};
+    made.id = avoidanceId(entity);
+    made.layers = obstacle.layers;
+    made.points.clear();
+    if (kCircle) {
+        made.radius = kRadius;
+        made.points.push_back({.x = pose.x, .y = pose.z});
+        return;
+    }
+    made.radius = 0;
+    // The box's X axis turned by the pose, on the ground, as a volume's;
+    // its Z axis a quarter turn from it. Taken in that order the corners go
+    // counterclockwise on the ground's (x, z).
+    const double kQx = pose.qx;
+    const double kQy = pose.qy;
+    const double kQz = pose.qz;
+    const double kQw = pose.qw;
+    double alongX = 1 - (2 * ((kQy * kQy) + (kQz * kQz)));
+    double alongZ = 2 * ((kQx * kQz) - (kQw * kQy));
+    const double kLength = std::sqrt((alongX * alongX) + (alongZ * alongZ));
+    if (!(kLength > 1e-6)) {
+        alongX = 1;
+        alongZ = 0;
+    } else {
+        alongX /= kLength;
+        alongZ /= kLength;
+    }
+    for (const auto& [kAcross, kAlong] : std::array<std::array<double, 2>, 4>{{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}}) {
+        made.points.push_back({.x = pose.x + (kAcross * kHalfX * alongX) - (kAlong * kHalfZ * alongZ),
+                               .y = pose.z + (kAcross * kHalfX * alongZ) + (kAlong * kHalfZ * alongX)});
+    }
 }
 
 std::optional<GameNavmesh::PlacedVolume> GameNavmesh::place(const NavigationVolume& volume,
@@ -514,7 +674,10 @@ navigation::Navmesh* GameNavmesh::navmesh() noexcept {
 }
 
 GameNavmeshStatistics GameNavmesh::statistics() const noexcept {
-    GameNavmeshStatistics statistics{.avoided = avoided_, .bakesRefused = refused_};
+    GameNavmeshStatistics statistics{.avoided = avoided_,
+                                     .obstacles = obstaclesAvoided_,
+                                     .obstaclesLeftOut = obstaclesLeftOut_,
+                                     .bakesRefused = refused_};
     if (navmesh_ != nullptr) {
         const navigation::NavmeshStatistics& kBaked = navmesh_->statistics();
         statistics.bakes = kBaked.bakes;
@@ -543,6 +706,8 @@ void GameNavmesh::report(diagnostics::Emitter& emitter) const {
                  diagnostics::field("polygons", kNavigation.polygons),
                  diagnostics::field("searches", kNavigation.searches),
                  diagnostics::field("avoided", kNavigation.avoided),
+                 diagnostics::field("obstacles", kNavigation.obstacles),
+                 diagnostics::field("obstaclesLeftOut", kNavigation.obstaclesLeftOut),
                  diagnostics::field("fingerprint", std::string_view{fingerprint.data(), fingerprint.size()})});
 }
 
