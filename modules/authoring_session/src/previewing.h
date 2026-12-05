@@ -198,6 +198,9 @@ private:
     /// The newest press, while it is held, when it met an authored entity:
     /// which press, what it met, and where.
     std::optional<Pressed> pressed_;
+    /// Where the press held was last shown dragged to, the move its
+    /// release makes where its ray meets no plane.
+    document::Value lastDragging_;
     /// Where the preview marks, while it shows a mark.
     std::optional<Point> mark_;
     /// The preview's wheel and right-drag totals as last read.

@@ -258,6 +258,9 @@ void ShellParticipant::refresh(const std::optional<std::string>& entity) {
     const std::array<float, 2> kComponents = tree_->scrollOf(componentsColumn_);
     const std::vector<std::string> kChosenBefore = selected_;
     const bool kShownBefore = !entity_.empty();
+    // The scene changed under the outlines, which stand where its entities
+    // stood: drawn again from it, though the same entities are chosen.
+    outlined_.clear();
     showScene(sceneAt_);
     if (entity.has_value()) {
         if (const auto kAt = std::ranges::find(entities_, *entity); kAt != entities_.end()) {
