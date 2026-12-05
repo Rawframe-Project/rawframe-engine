@@ -287,6 +287,42 @@ void ShellParticipant::refresh(const std::optional<std::string>& entity) {
     static_cast<void>(tree_->scrollTo(entitiesColumn_, kEntities[0], kEntities[1]));
     static_cast<void>(tree_->scrollTo(componentsColumn_, kComponents[0], kComponents[1]));
     showHistoryList();
+    holdWhereTheSceneHas();
+}
+
+void ShellParticipant::holdWhereTheSceneHas() {
+    if (dragging_.committed.empty() || dragging_.held.has_value() || !previewing_) {
+        return;
+    }
+    // The scene changed while a committed drag's hold may stand, before
+    // the World followed: an undo, a redo, another edit. Held where the
+    // scene has it now, so the World meets it there and the hold ends;
+    // let go where the mark is another's or the entity is gone.
+    const auto kPose = poseOf(dragging_.committed);
+    if (!kPose.has_value() || entity_ != dragging_.committed) {
+        dragging_.committed.clear();
+        markChosen(true);
+        return;
+    }
+    const auto kPart = [&kPose](std::string_view name) {
+        const auto kFound = kPose->find(name);
+        return kFound != kPose->end() ? kFound->second : 0.0;
+    };
+    const bool kNone = kPart("qx") == 0 && kPart("qy") == 0 && kPart("qz") == 0 && kPart("qw") == 0;
+    Value turn = Value::array();
+    for (const double kEach : kNone ? std::array<double, 4>{0, 0, 0, 1}
+                                    : std::array<double, 4>{kPart("qx"), kPart("qy"), kPart("qz"), kPart("qw")}) {
+        turn.push(Value::real(kEach));
+    }
+    Value held = Value::object();
+    held.add("source", Value::string(dragging_.committed));
+    held.add("turn", std::move(turn));
+    constexpr std::array<std::string_view, 4> kHandles = {"none", "axes", "ring", "none"};
+    static_cast<void>(ask(markRecord(next(),
+                                     scene_,
+                                     std::array<double, 3>{kPart("x"), kPart("y"), kPart("z")},
+                                     kHandles[held_.tool % kHandles.size()],
+                                     &held)));
 }
 
 void ShellParticipant::stepTo(std::size_t entry) {

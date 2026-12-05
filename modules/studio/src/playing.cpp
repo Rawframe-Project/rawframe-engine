@@ -803,6 +803,7 @@ void ShellParticipant::moveDragged(const Moved& moved, bool live, std::int64_t p
     }
     if (live && !kGoing) {
         dragging_.held = Dragging::Held{.source = moved.source, .pose = *held, .press = press};
+        dragging_.committed.clear();
     }
     std::map<std::string, double, std::less<>>& pose = *held;
     std::vector<std::pair<std::string, double>> changed;
@@ -878,7 +879,9 @@ void ShellParticipant::moveDragged(const Moved& moved, bool live, std::int64_t p
     snapped_ += snap_.move > 0 || snap_.turn > 0 ? 1 : 0;
     // Drawn where it was let go until the World takes the scene's edit,
     // unless the edit was refused.
+    dragging_.committed = kHeld ? moved.source : std::string{};
     if (!commitAll(std::move(operations), done, moved.source) && kHeld) {
+        dragging_.committed.clear();
         markChosen(true);
     }
     emitter_.log(diagnostics::Severity::Info,
