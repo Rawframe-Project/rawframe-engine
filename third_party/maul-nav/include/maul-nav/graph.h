@@ -153,8 +153,9 @@ extern "C"
     /// MNAV_AREA_TYPES - 1, or a length below 0 or NaN; `mnav_errorLimit` for a
     /// point more than MNAV_MAX_QUERY_DISTANCE from the origin on an axis or a
     /// length past MNAV_MAX_PATH_LENGTH, an infinity included;
-    /// `mnav_errorCapacity` for more points or edges than the graph's limits.
-    /// A refused call leaves the graph as it was. Also `mnav_errorBusy` when
+    /// `mnav_errorCapacity` for more points or edges than the graph's limits,
+    /// checked before either array is read. A refused call leaves the graph
+    /// as it was. Also `mnav_errorBusy` when
     /// called back in from the graph's allocator, one misuse counted.
     /// @par Thread safety
     /// Safe from any thread; the graph is used by one thread at a time,

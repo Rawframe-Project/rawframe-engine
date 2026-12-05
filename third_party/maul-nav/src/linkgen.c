@@ -426,8 +426,9 @@ static MNAV_NOINLINE mnavResult GenerateLinksCounted(mnavQuery* query, const mna
         GenerateLinksWork(query, navmesh, filter, def, tiles, linksOut, capacity,
                           countOut != nullptr ? &countMade : nullptr));
     // Generation that stopped at a bound keeps and counts the links found,
-    // as a buffer too small does.
-    bool defined = result == mnav_errorCapacity || result == mnav_errorLimit;
+    // as a buffer too small does. A def or filter past its bound is refused
+    // before any link is found, and clears the buffer as any refusal does.
+    bool defined = result == mnav_errorCapacity || (result == mnav_errorLimit && countMade > 0);
     mnavClearArray(result, defined, linksOut, capacity, sizeof(*linksOut));
     mnavGiveOutput(result, defined, countOut, &countMade, sizeof(countMade));
     return result;

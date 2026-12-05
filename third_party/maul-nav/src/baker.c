@@ -563,6 +563,8 @@ static mnavResult RunBake(mnavBaker* baker, const Input* in, int32_t tileX, int3
     mnavBakeReport report;
     if (!Start(baker, &report, reportOut))
     {
+        // A cache keeps tiles that baked, never what an earlier input left.
+        mnavUncacheTile(cache, tileX, tileZ);
         return mnav_errorInvalid;
     }
     // The baker's memory between bakes: the stages give back all they take.
@@ -709,12 +711,11 @@ static MNAV_NOINLINE mnavResult BakeTileCachedWork(mnavBaker* baker, mnavTileCac
     {
         return mnav_errorBusy;
     }
-    if (cache == nullptr || input == nullptr)
-    {
-        Input none = {{nullptr, -1, nullptr, 0, nullptr, 0, nullptr}, nullptr, 0, nullptr, false};
-        return Bake(baker, &none, tileX, tileZ, nullptr, reportOut);
-    }
-    Input in = {*input, nullptr, 0, nullptr, false};
+    // Without a cache or an input, the bake refuses the input it is given;
+    // a cache drops what it held for the tile, as on any failure.
+    Input none = {{nullptr, -1, nullptr, 0, nullptr, 0, nullptr}, nullptr, 0, nullptr, false};
+    Input in =
+        cache != nullptr && input != nullptr ? (Input){*input, nullptr, 0, nullptr, false} : none;
     return Bake(baker, &in, tileX, tileZ, cache, reportOut);
 }
 

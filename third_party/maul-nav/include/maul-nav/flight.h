@@ -672,8 +672,8 @@ extern "C"
     ///                    point i to point i + 1, or -1 when every step is clear.
     ///                    Zeroed on any failure.
     /// @param hitOut      Receives what stopped that step, as mnavFlightVolume_Raycast
-    ///                    gives it; may be NULL, and is left alone when every step
-    ///                    is clear. Zeroed on any failure.
+    ///                    gives it; may be NULL. Zeroed when every step is clear,
+    ///                    and on any failure.
     /// @return `mnav_success`; `mnav_errorInvalid` for a NULL argument, a
     /// negative count or a point with a NaN coordinate; `mnav_errorLimit` for a
     /// point more than MNAV_MAX_FLIGHT_VOXELS voxels from the origin, an
