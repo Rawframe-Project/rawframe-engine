@@ -36,6 +36,14 @@ namespace {
 
 class KestPredictor final : public world_replication::Predictor {
 public:
+    KestPredictor() = default;
+    ~KestPredictor() override {
+        // Taken back before its physics ends, so no reader meets it gone.
+        if (statics_ != nullptr) {
+            statics_->remove(physics3d_.get());
+        }
+    }
+
     result::Status build(const PredictorSettings& settings) {
         const GameDescription& game = *settings.game;
         schema::RegistryBuilder builder;
@@ -171,6 +179,10 @@ public:
             RAWFRAME_TRY_ASSIGN(physics3d_, physics3d::Physics3D::create(*settings.physics3d));
             RAWFRAME_TRY(physics3d_->declareSystems(*registry_, scheduled));
             doorContext_.queries3d = physics3d_.get();
+            if (settings.statics != nullptr) {
+                settings.statics->add(StaticsView{.geometry = physics3d_.get(), .world = &*world_});
+                statics_ = settings.statics;
+            }
         }
         if (dimensions_ != 0) {
             for (const auto& entity : settings.level) {
@@ -319,6 +331,8 @@ private:
     std::uint8_t dimensions_ = 0;
     std::unique_ptr<physics2d::Physics2D> physics_;
     std::unique_ptr<physics3d::Physics3D> physics3d_;
+    /// Where its static geometry is lent while it lives.
+    std::shared_ptr<PredictedStatics> statics_;
     /// A client knows no one's interest but its own: nothing is gated.
     PhysicsDoorContext doorContext_;
     /// Never set: prediction plays no animation.

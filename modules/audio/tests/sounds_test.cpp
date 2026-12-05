@@ -5,9 +5,12 @@
 // play, ask for their variants, and are let go when idle.
 
 #include "rawframe/audio/acoustic_scene.h"
+#include "rawframe/audio/acoustics.h"
 #include "rawframe/audio/errors.h"
 #include "rawframe/audio/sounds.h"
+#include "rawframe/document/json.h"
 #include "rawframe/test/files.h"
+#include "rawframe/test/mutations.h"
 #include "rawframe/test/test.h"
 
 #include <algorithm>
@@ -18,6 +21,8 @@
 #include <limits>
 #include <numbers>
 #include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 using namespace rawframe;
@@ -291,6 +296,69 @@ RAWFRAME_TEST(AnAcousticSceneRefusesMeshesAndMaterialsOutOfShape) {
     // No meshes at all is a scene that hides nothing.
     auto empty = AcousticScene::create({}, {});
     RAWFRAME_EXPECT(empty.has_value() && (*empty)->triangles() == 0);
+}
+
+RAWFRAME_TEST(AnAcousticsDocumentDeclaresItsMaterials) {
+    constexpr std::string_view kWalls = R"({
+  "kind": "audio.acoustics",
+  "formatVersion": 1,
+  "materials": [
+    {
+      "id": "6f2a91c4d3b0e857",
+      "transmission": [
+        0.1,
+        0.03,
+        0.01
+      ]
+    },
+    {
+      "id": "0b7e5d12a9c3f461",
+      "transmission": [
+        0.5,
+        0.4,
+        0
+      ]
+    }
+  ]
+}
+)";
+    const auto kRead = readAcoustics(kWalls);
+    RAWFRAME_EXPECT(kRead.has_value() && kRead->size() == 2 && (*kRead)[0].id == 0x6f2a91c4d3b0e857U &&
+                    ((*kRead)[1].material.transmission == std::array{0.5F, 0.4F, 0.0F}));
+    // Refused: no materials, an identity of nought, one used twice, two
+    // bands, a share past one, and another kind.
+    const auto kWith = [&kWalls](std::string_view from, std::string_view to) {
+        std::string text{kWalls};
+        text.replace(text.find(from), from.size(), to);
+        return text;
+    };
+    const std::string kNone = R"({
+  "kind": "audio.acoustics",
+  "formatVersion": 1,
+  "materials": []
+}
+)";
+    for (const std::string& kRefused : {kNone,
+                                        kWith("6f2a91c4d3b0e857", "0000000000000000"),
+                                        kWith("0b7e5d12a9c3f461", "6f2a91c4d3b0e857"),
+                                        kWith("        0.4,\n        0\n", "        0.4\n"),
+                                        kWith("0.03", "1.5"),
+                                        kWith("audio.acoustics", "audio.mixer")}) {
+        RAWFRAME_EXPECT(!readAcoustics(kRefused).has_value());
+    }
+    // Comes with content a client fetched: only its canonical text reads.
+    const test::WrittenRun kRun = test::readOnlyAsWritten(
+        kWalls,
+        "\"{}[],:.-0123456789abe_ \n",
+        [](std::string_view text) {
+            return readAcoustics(text).transform([text](const std::vector<DeclaredMaterial>&) {
+                return std::string{text};
+            });
+        },
+        [](const std::string& read) {
+            return document::write(*document::parse(read));
+        });
+    RAWFRAME_EXPECT(kRun.read > 0 && kRun.differing == 0);
 }
 
 RAWFRAME_TEST(SpatialSoundsFadeWithDistanceAndPanToTheirSide) {

@@ -163,6 +163,30 @@ RAWFRAME_TEST(AudioIsDeclaredByLine) {
                               WorldKestError::BadGameLine,
                               "4"));
     RAWFRAME_EXPECT(refusedAt("program p.kest\nmixer m\nmixer n\n", WorldKestError::BadGameLine, "3"));
+
+    // An acoustics document is named once, with a mixer, and its name said
+    // when it is named again or without one.
+    const auto kNamed = [](std::string_view text, std::string_view line, std::string_view file) {
+        auto refused = parseGame(text);
+        if (refused.has_value() || refused.error().code() != world_kest::code(WorldKestError::BadGameLine)) {
+            return false;
+        }
+        bool atLine = false;
+        bool ofFile = false;
+        for (const auto& field : refused.error().context()) {
+            atLine = atLine || (field.key == "line" && field.value == line);
+            ofFile = ofFile || (field.key == "file" && field.value == file);
+        }
+        return atLine && ofFile;
+    };
+    auto heard = parseGame("program p.kest\nacoustics level.acoustics\nmixer game.mixer\n");
+    RAWFRAME_EXPECT(heard.has_value() && heard->audio.has_value() && heard->audio->acoustics == "level.acoustics");
+    RAWFRAME_EXPECT(parseGame("program p.kest\nmixer m\n")->audio->acoustics.empty());
+    RAWFRAME_EXPECT(
+        kNamed("program p.kest\nmixer m\nacoustics a.acoustics\nacoustics b.acoustics\n", "4", "b.acoustics"));
+    RAWFRAME_EXPECT(kNamed("program p.kest\nacoustics a.acoustics\n", "2", "a.acoustics"));
+    RAWFRAME_EXPECT(refusedAt("program p.kest\nmixer m\nacoustics\n", WorldKestError::BadGameLine, "3"));
+    RAWFRAME_EXPECT(refusedAt("program p.kest\nmixer m\nacoustics a b\n", WorldKestError::BadGameLine, "3"));
 }
 
 RAWFRAME_TEST(InterestIsDeclaredByLine) {

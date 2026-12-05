@@ -78,7 +78,8 @@ constexpr std::string_view kProvides[] = {world_replication::kReplicationPlan.na
                                           world_runtime::kComponentFields.name,
                                           world_runtime::kPicking.name,
                                           world_runtime::kDebugging.name,
-                                          kPresentationPlan.name};
+                                          kPresentationPlan.name,
+                                          kClientStatics.name};
 /// A presenting client's machine: its heap, and the fuel of one call.
 constexpr kest::MachineLimits kPresentationLimits{.heapBytes = std::size_t{4} << 20U, .fuelPerCall = 1'000'000};
 
@@ -676,7 +677,8 @@ public:
                                                .physics = predictedPhysics_,
                                                .physics3d = predictedPhysics3d_,
                                                .level = level_,
-                                               .timers = timerSettings_});
+                                               .timers = timerSettings_,
+                                               .statics = statics_});
     }
 
     std::span<const schema::ComponentTypeId> nearbyComponents() const noexcept override {
@@ -846,6 +848,9 @@ public:
         }
         if (capability == world_runtime::kComponentFields.name) {
             return composition::provideAs<world_runtime::ComponentFields>(*this);
+        }
+        if (capability == kClientStatics.name) {
+            return composition::provideAs<ClientStatics>(*statics_);
         }
         if (capability == kPresentationPlan.name) {
             return composition::provideAs<PresentationPlan>(*this);
@@ -1179,6 +1184,9 @@ private:
     std::unique_ptr<GameTimers> timers_;
     /// The same, for a predicting client.
     std::optional<GameTimerSettings> timerSettings_;
+    /// What predictors with 3D physics lend their static geometry to, for a
+    /// client's presentation; shared, so it outlives whichever ends last.
+    std::shared_ptr<PredictedStatics> statics_ = std::make_shared<PredictedStatics>();
     std::optional<world_animation::AnimationSettings> animation_;
     AnimationDoorContext animationDoors_;
     GamePersistence persistence_;

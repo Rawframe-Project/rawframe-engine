@@ -157,6 +157,7 @@ result::Result<GameDescription> parseGame(std::string_view text) {
     std::vector<GameArea> areas;
     std::size_t areaLine = 0;
     std::size_t mixerLine = 0;
+    std::size_t acousticsLine = 0;
     std::size_t firstSoundLine = 0;
     GameAudio audio;
     std::size_t sampleLine = 0;
@@ -477,6 +478,18 @@ result::Result<GameDescription> parseGame(std::string_view text) {
             }
             audio.mixer = kWords[1];
             mixerLine = number;
+        } else if (kKeyword == "acoustics") {
+            if (kWords.size() != 2) {
+                return badLine(number, WorldKestError::BadGameLine, "an acoustics line is `acoustics <file>`");
+            }
+            if (acousticsLine != 0) {
+                return std::unexpected<result::Error>{
+                    badLine(number, WorldKestError::BadGameLine, "a game names one acoustics document")
+                        .error()
+                        .withContext("file", std::string{kWords[1]})};
+            }
+            audio.acoustics = kWords[1];
+            acousticsLine = number;
         } else if (kKeyword == "sound") {
             const auto kId = kWords.size() == 3 ? base::parseHex64(kWords[1]) : std::nullopt;
             if (!kId || *kId == 0) {
@@ -1037,6 +1050,12 @@ result::Result<GameDescription> parseGame(std::string_view text) {
     }
     if (firstSoundLine != 0 && mixerLine == 0) {
         return badLine(firstSoundLine, WorldKestError::BadGameLine, "sound lines need a mixer line");
+    }
+    if (acousticsLine != 0 && mixerLine == 0) {
+        return std::unexpected<result::Error>{
+            badLine(acousticsLine, WorldKestError::BadGameLine, "an acoustics line needs a mixer line")
+                .error()
+                .withContext("file", audio.acoustics)};
     }
     if (mixerLine != 0) {
         game.audio = std::move(audio);

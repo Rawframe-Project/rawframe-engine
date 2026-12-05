@@ -117,6 +117,7 @@ Each names a source beside the description by the identity components use for it
 | `font <16 hex digits> <file>` | A TrueType or OpenType font for UI text. |
 | `mixer <file>` | The mixer layout ([audio](audio.md)). |
 | `sound <16 hex digits> <file>` | A sound declaration. Needs `mixer`. |
+| `acoustics <file>` | The acoustic materials static bodies are made of, as a client hears through them ([audio](audio.md#walls)). Once; needs `mixer`. |
 
 ## Text and UI
 

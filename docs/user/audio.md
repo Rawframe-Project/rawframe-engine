@@ -55,6 +55,31 @@ Each `sound <16 hex digits> <file>` line declares an `audio.sound` document: its
 
 Clips are WAVE, Ogg Vorbis or MP3 files the cook turns into short clips or Opus, as each clip's sidecar `tier` says; long sounds stream.
 
+## Walls
+
+A client's acoustic scene is its level's static 3D bodies, as its prediction steps the player among them: a game whose client predicts with 3D physics hears its sounds through them, and a game without client 3D physics has no occlusion. The scene is made again when a static body or a surface changes.
+
+A static body's `rawframe.sound.Surface { material: u64 }` names what it is made of, a material of the document the game's `acoustics <file>` line names. Nought, a material the document does not declare, and a body without a Surface let nothing through. The `audio.acoustics` document declares one to 1,023 materials, each by a nonzero identity of 16 hex digits, used once, and the share of amplitude it lets through in each of the three bands, from the lows up, each nought to one:
+
+```json
+{
+  "kind": "audio.acoustics",
+  "formatVersion": 1,
+  "materials": [
+    {
+      "id": "6f2a91c4d3b0e857",
+      "transmission": [
+        0.1,
+        0.03,
+        0.01
+      ]
+    }
+  ]
+}
+```
+
+The cook keeps the document with the game and refuses one that does not read.
+
 ## Playing
 
 - An entity with a `rawframe.sound.Emitter` component plays its declared sounds from where its pose puts it, heard by the client's player. Present systems play sounds through emitters of their own, so a sound is presentation and never reaches the server.

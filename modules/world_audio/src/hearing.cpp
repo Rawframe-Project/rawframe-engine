@@ -14,6 +14,7 @@
 #include "rawframe/world_audio/registrar.h"
 #include "rawframe/world_audio/sound_loader.h"
 #include "rawframe/world_audio/world_audio.h"
+#include "rawframe/world_kest/client_statics.h"
 #include "rawframe/world_kest/game_files.h"
 #include "rawframe/world_kest/volumes.h"
 #include "rawframe/world_replication/client_worlds.h"
@@ -53,6 +54,7 @@ constexpr std::string_view kMaybe[] = {world_replication::kClientWorlds.name,
                                        game_content::kGameContent.name,
                                        world_kest::kGameFiles.name,
                                        world_kest::kPresentedVolumes.name,
+                                       world_kest::kClientStatics.name,
                                        view::kHeadsetEyes.name,
                                        kFrameSink.name};
 constexpr std::uint32_t kRecordingRate = 48'000;
@@ -118,6 +120,9 @@ struct Hearing {
     /// presentation.
     const world_kest::PresentedVolumes* volumes = nullptr;
     std::uint64_t volumesSeen = 0;
+    /// The static bodies a predicting client steps among, heard as walls;
+    /// none for a game that predicts no 3D physics.
+    const world_kest::ClientStatics* statics = nullptr;
     /// The layout's snapshots over the mixer.
     std::unique_ptr<audio::Snapshots> snapshots;
     std::uint64_t volumesSet = 0;
@@ -146,6 +151,9 @@ struct Hearing {
         if (context.has(world_kest::kPresentedVolumes.name)) {
             RAWFRAME_TRY_ASSIGN(volumes, context.capability(world_kest::kPresentedVolumes));
         }
+        if (context.has(world_kest::kClientStatics.name)) {
+            RAWFRAME_TRY_ASSIGN(statics, context.capability(world_kest::kClientStatics));
+        }
         if (context.has(view::kHeadsetEyes.name)) {
             RAWFRAME_TRY_ASSIGN(eyes, context.capability(view::kHeadsetEyes));
         }
@@ -170,6 +178,8 @@ struct Hearing {
         RAWFRAME_TRY_ASSIGN(sounds, audio::Sounds::create(*mixer, game.layout, {.streamer = streamer.get()}));
         settings.emitters = game.emitters;
         settings.listener = game.listener;
+        settings.surface = game.surface;
+        settings.materials = game.materials;
         for (const world_kest::GameEffect& effect : files->description().effects) {
             effectSounds.push_back(effect.sound);
         }
@@ -317,6 +327,7 @@ struct Hearing {
                                          (kLeft.position[2] + kRight.position[2]) / 2},
                             .orientation = kLeft.orientation};
         }
+        heard->hearStatics(statics != nullptr ? statics->source() : world_kest::StaticsView{});
         heard->update(*kView.world, static_cast<float>(kSeconds), head);
         return kSeconds;
     }

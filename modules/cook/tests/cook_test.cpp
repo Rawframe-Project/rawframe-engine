@@ -596,6 +596,27 @@ RAWFRAME_TEST(AGameCooksWithEverythingItNames) {
     writeText(kGame / "runners.ui", kUi);
     RAWFRAME_EXPECT(kCook().failures.empty());
 
+    // An acoustics document it names is kept as written; one that does not
+    // read is refused, its reader's reason told after the cook's.
+    const std::string kDescription = readText(kGame / "runners.game");
+    const std::string kWalls = "{\n  \"kind\": \"audio.acoustics\",\n  \"formatVersion\": 1,\n  \"materials\": [\n"
+                               "    {\n      \"id\": \"6f2a91c4d3b0e857\",\n      \"transmission\": [\n        0.5,\n"
+                               "        0.25,\n        0.125\n      ]\n    }\n  ]\n}\n";
+    writeText(kGame / "runners.acoustics", kWalls);
+    writeText(kGame / "runners.game", kDescription + "acoustics runners.acoustics\n");
+    RAWFRAME_EXPECT(kCook().failures.empty() && kCooked().has_value() &&
+                    kCooked()->file("runners.acoustics") != nullptr &&
+                    kCooked()->file("runners.acoustics")->text == kWalls);
+    writeText(kGame / "runners.acoustics", "{}\n");
+    const auto kDeaf = kCook();
+    RAWFRAME_EXPECT(std::ranges::any_of(kDeaf.failures, [](const result::Error& each) {
+        return each.description().starts_with("an acoustics document does not read: ") &&
+               each.description().size() > std::string_view{"an acoustics document does not read: "}.size();
+    }));
+    writeText(kGame / "runners.game", kDescription);
+    fs::remove(kGame / "runners.acoustics");
+    RAWFRAME_EXPECT(kCook().failures.empty());
+
     // A scene it names is named by its resource; one without a sidecar is
     // refused, and one that does not read is its importer's failure.
     writeText(kGame / "runners.game", readText(kGame / "runners.game") + "scene extra.scene\n");

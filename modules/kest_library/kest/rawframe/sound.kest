@@ -28,6 +28,15 @@ struct Listener {
     active: bool
 }
 
+// What a static body is made of, as a client hears through it: the acoustic
+// material by the identity the game's `acoustics` document gives it. A
+// sound whose attenuation asks for occlusion comes through the body at that
+// material's transmission. Nought, a material the document does not
+// declare, and a static body without a Surface all let nothing through.
+struct Surface {
+    material: u64
+}
+
 // The roles of a mixer's buses a player's volume binds to:
 // the master, music, effects, voices, the interface's, and ambience.
 const MASTER: u32 = 1

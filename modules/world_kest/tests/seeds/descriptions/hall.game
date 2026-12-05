@@ -1,0 +1,13 @@
+# A hall heard through its walls: the floor and a wall of concrete, a door
+# of wood, and a bell behind the wall.
+program hall.kest
+physics3d gravity 0 -9.81 0
+component 3b6f1d2e-8a45-4c97-b1e0-5d2a7f9c4e18 hall.bell rawframe.sound.Emitter
+component 9e4c2a71-6d3b-4f85-a0c9-1b7e5d3f2a64 hall.surface rawframe.sound.Surface
+mixer hall.mixer
+acoustics hall.acoustics
+sound 4f2a9c1e7b3d5a08 bell.sound
+spawn 1 rawframe.physics3d.body motion=0 shape=1 width=10 height=0.5 depth=10 rawframe.physics3d.pose y=-0.5 rawframe.physics3d.velocity hall.surface material=192
+spawn 1 rawframe.physics3d.body motion=0 shape=1 width=10 height=2 depth=0.1 rawframe.physics3d.pose y=2 rawframe.physics3d.velocity hall.surface material=192
+spawn 1 rawframe.physics3d.body motion=0 shape=1 width=0.5 height=1 depth=0.05 rawframe.physics3d.pose x=3 y=1 rawframe.physics3d.velocity hall.surface material=208
+spawn 1 rawframe.physics3d.pose z=-4 hall.bell sound=5704543532748724744 playing=1

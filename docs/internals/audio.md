@@ -6,12 +6,17 @@ How a client hears its mirrored World. The modules are `audio` (decoding, the mi
 
 - A game's **mixer** (`mixer` line) is an `audio.mixer` document: the one tree of buses with sends that routes all sound, and the concurrency sets sounds share voices in. Each bus carries a role from a closed set, so a player's volume settings bind to a role, never to a name. Its snapshots are named mixes: `audio::Snapshots` keeps each one's weight, moving toward in or out over the seconds a present system sent it with, and each frame lays the active ones over the document's faders and effect values in the order they came in, writing what changed to the mixer as a fader or an effect parameter; the role volumes stay on top, as the mixer adds them to every fader.
 - A **sound** (`sound` lines) is an `audio.sound` document: its variants and how one is picked, the ranges a play draws its volume and pitch from, how it loops, the bus it routes to, the voices it shares, and how it fades with distance. A sound is declared once and played by identity.
+- A game's **acoustics** (`acoustics` line) is an `audio.acoustics` document: the materials static bodies are made of, each by identity with the share it lets through in three bands.
 
-Both are parsed and checked, never executed.
+All are parsed and checked, never executed.
 
 ## Playing
 
 Each play of a declaration is an instance: it picks its variant, draws its volume and pitch, counts in its concurrency set, fades with its distance from the listener (its highs too, by its `air`, through a filter of Maul Audio's direct effect the mixer keeps for each voice, made with the mixer so the mix thread allocates nothing), is hidden by the walls of an acoustic scene when it asks for `occlusion` (Sounds keeps a Maul Audio spatializer whose ray queries go to the scene, steps it at each update and at each such play so a sound starts behind its wall, and hands each instance's occlusion and transmission to the same filter), and goes virtual rather than silent when it has no voice, so it comes back at the right place when one frees. An entity with a `rawframe.sound.Emitter` component plays its declared sounds from where its pose puts it; the one active listener is bound to the client's player. Present systems play sounds through emitters of their own, and a predicted effect may name a sound ([prediction.md](prediction.md#effects)).
+
+## Walls
+
+The acoustic scene is the client's own predictor's static geometry. A predictor with 3D physics lends it, with the predictor's World, through world_kest's `ClientStatics` capability (`rawframe/world_kest/client_statics.h`) from when it is made until it ends; physics3d's `StaticGeometrySource` is the read-only part of its queries this passes on. The hearing participant asks for the capability where there is one and gives `WorldAudio::hearStatics` what it lends each frame, holding nothing across frames, so a predictor gone is never read. `WorldAudio` reads the geometry again only when the source or its revision changes, reads each shape's `rawframe.sound.Surface` from the predictor's World, and makes a new `AcousticScene` for the Sounds when either changed: the scene's material nought lets nothing through, and the game's declared materials follow in their order. A client that predicts no 3D physics lends nothing, and every path is clear.
 
 ## The mix
 
