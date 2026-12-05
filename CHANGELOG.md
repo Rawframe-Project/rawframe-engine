@@ -2,6 +2,55 @@
 
 All notable changes to this project are recorded here, grouped as Added, Changed, Fixed, Removed and Security. The project uses [Semantic Versioning](https://semver.org/). Before 1.0.0, any release may change the API, the file formats and the wire protocol.
 
+## [0.11.0](https://github.com/Rawframe-Project/rawframe-engine/compare/v0.10.0...v0.11.0) (2026-12-05)
+
+
+### ⚠ BREAKING CHANGES
+
+* **deps:** a mixer running below 44.1 kHz now hears a reverb's tail, where it heard only its early reflections.
+* **audio:** `audio::EffectParameter::Diffusion`, `audio::Reverb::density` and `audio::Reverb::diffusion` are gone, and an `audio.mixer` document whose reverb carries `density` or `diffusion` is refused. Every reverb's tail is Maul Audio's, so it sounds different; on the web and in a mixer running below 44.1 kHz a reverb has no tail, only its early reflections.
+* **deps:** a UI range whose step is tiny beside its limits now holds its value within them (Maul UI 1.3.10), so `UiRangeValue` and `UiDragValue` read the limit at either end where they read a value past it before.
+* **deps:** Maul2D 1.6.0 moves the 2D digest of every world, so a client and a server must be on the same build. Worlds whose joints share a body, worlds with sensors, and worlds with fast bodies or bullets step to other results. A Body2D box about 248 times longer than it is thick, and a tilemap row of 248 or more contiguous solid cells, were refused under 1.4.0 (the row took the whole tiles body with it) and are now made.
+* **deps:** a grid path (`navigation.gridNext`) on eight moves, every included area at one cost, whose end is walled off before any jump point now leads toward the cell nearest the end instead of standing at the start. Games that ask a tilemap's way toward a place it cannot reach see their walkers move toward it.
+
+### Added
+
+* **audio:** a sound's highs fade with distance as in air ([#639](https://github.com/Rawframe-Project/rawframe-engine/issues/639)) ([c149d72](https://github.com/Rawframe-Project/rawframe-engine/commit/c149d72e7ddd430d6b4a5231abf0e417b49b8431))
+* **audio:** an acoustic scene's walls hide the sounds behind them ([#641](https://github.com/Rawframe-Project/rawframe-engine/issues/641)) ([20b83a1](https://github.com/Rawframe-Project/rawframe-engine/commit/20b83a1a8fb752e29eb979bb3954f0566ae8b86d))
+* **audio:** hear placed voices through an HRTF set ([#655](https://github.com/Rawframe-Project/rawframe-engine/issues/655)) ([0c07845](https://github.com/Rawframe-Project/rawframe-engine/commit/0c0784513283aff6203b5f2fd6e53096ea4e55b0))
+* **audio:** hear the World's static bodies as an acoustic scene ([#647](https://github.com/Rawframe-Project/rawframe-engine/issues/647)) ([6eb9e31](https://github.com/Rawframe-Project/rawframe-engine/commit/6eb9e31ce5d1934c7fd6584c254799999d68252d))
+* **audio:** mixer snapshots a present system brings in and out ([#631](https://github.com/Rawframe-Project/rawframe-engine/issues/631)) ([3dfa115](https://github.com/Rawframe-Project/rawframe-engine/commit/3dfa1155340cb9bf11527648a45be239f90b24c9))
+* **audio:** take Maul Audio's reverb tail for the engine's own ([#606](https://github.com/Rawframe-Project/rawframe-engine/issues/606)) ([16ac8cb](https://github.com/Rawframe-Project/rawframe-engine/commit/16ac8cb92c41d925964bce5e5fb7a5946b9b508b))
+* **navigation:** named areas of ground with their costs ([#632](https://github.com/Rawframe-Project/rawframe-engine/issues/632)) ([2860d51](https://github.com/Rawframe-Project/rawframe-engine/commit/2860d51802104ea1e5162f7194c4f41af757c241))
+* **navigation:** obstacles and layers in agent avoidance ([#630](https://github.com/Rawframe-Project/rawframe-engine/issues/630)) ([7adc30a](https://github.com/Rawframe-Project/rawframe-engine/commit/7adc30afc740caa3fa896cf649b34abbc6f30657))
+* **navigation:** volumes that mark or close ground at run time ([#633](https://github.com/Rawframe-Project/rawframe-engine/issues/633)) ([ec9468d](https://github.com/Rawframe-Project/rawframe-engine/commit/ec9468dbd69b7f5c76fbf65c495876db4c1fec33))
+* **render:** draw the gizmo over the picture at its size on the screen ([#645](https://github.com/Rawframe-Project/rawframe-engine/issues/645)) ([3dfd109](https://github.com/Rawframe-Project/rawframe-engine/commit/3dfd10914f41732bbd70f252b4f8543927cffc3b))
+* **render:** draw the ground's grid per pixel to the horizon ([#650](https://github.com/Rawframe-Project/rawframe-engine/issues/650)) ([9c4f963](https://github.com/Rawframe-Project/rawframe-engine/commit/9c4f963e7c4ed9a97ba4e173fd8c6aa8f7bde59f))
+* **render:** one gizmo geometry for drawing and picking ([#640](https://github.com/Rawframe-Project/rawframe-engine/issues/640)) ([5e50324](https://github.com/Rawframe-Project/rawframe-engine/commit/5e503240362b3aef0ba19470f1f513a93006e1ce))
+* **studio:** draw a played game's picture from its shared textures ([#620](https://github.com/Rawframe-Project/rawframe-engine/issues/620)) ([d6a73cc](https://github.com/Rawframe-Project/rawframe-engine/commit/d6a73cc25014786c010856c2652dee32cca933bc))
+
+
+### Fixed
+
+* **audio:** give the web's reverb its tail through Maul Audio ([#634](https://github.com/Rawframe-Project/rawframe-engine/issues/634)) ([4bd4574](https://github.com/Rawframe-Project/rawframe-engine/commit/4bd457484fd32c95e07fdf758baf17d07b7bf89a))
+* **check:** run the Studio viewport pace test alone ([#656](https://github.com/Rawframe-Project/rawframe-engine/issues/656)) ([fe5f873](https://github.com/Rawframe-Project/rawframe-engine/commit/fe5f8735d5452f4d8b963b856f09c637422feac8))
+* **replication:** measure interest to the nearest of a body's shape ([#638](https://github.com/Rawframe-Project/rawframe-engine/issues/638)) ([b521eb9](https://github.com/Rawframe-Project/rawframe-engine/commit/b521eb9039983f05e13b470fb96fec31acb08b4f))
+* **studio:** count each Play's own pictures before sharing and the tile ([#646](https://github.com/Rawframe-Project/rawframe-engine/issues/646)) ([fcfce0c](https://github.com/Rawframe-Project/rawframe-engine/commit/fcfce0ca410d33cce71ca47fc0b02500724694dd))
+* **studio:** draw a dragged entity where the pointer has it ([#649](https://github.com/Rawframe-Project/rawframe-engine/issues/649)) ([1a069c8](https://github.com/Rawframe-Project/rawframe-engine/commit/1a069c806e362c048da9815f8970a572e635bf53))
+* **studio:** keep the outline and the gizmo on what a drag moves ([#658](https://github.com/Rawframe-Project/rawframe-engine/issues/658)) ([c2b8336](https://github.com/Rawframe-Project/rawframe-engine/commit/c2b833638ab9d7f792019ec2e3e49067412df137))
+
+
+### Build
+
+* **deps:** move Maul Audio to 0.9.0 ([#636](https://github.com/Rawframe-Project/rawframe-engine/issues/636)) ([df2e4af](https://github.com/Rawframe-Project/rawframe-engine/commit/df2e4af1944cd654545b6a81c27f69d31cb22b04))
+* **deps:** move Maul Nav to 1.7.0 ([#624](https://github.com/Rawframe-Project/rawframe-engine/issues/624)) ([099a86f](https://github.com/Rawframe-Project/rawframe-engine/commit/099a86f443c8b3b8e3743f865c3d92cc43b60e2a))
+* **deps:** move Maul2D to 1.6.0 ([#627](https://github.com/Rawframe-Project/rawframe-engine/issues/627)) ([b6abb06](https://github.com/Rawframe-Project/rawframe-engine/commit/b6abb06683ac2e34244cc5560d756066052ef2f3))
+
+
+### Chores
+
+* **deps:** pin Maul Window 0.17.0 and Maul UI 1.3.11 ([#628](https://github.com/Rawframe-Project/rawframe-engine/issues/628)) ([3c514ec](https://github.com/Rawframe-Project/rawframe-engine/commit/3c514ec2250f805b8283f6158c80b6f1038850bd))
+
 ## [0.10.0](https://github.com/Rawframe-Project/rawframe-engine/compare/v0.9.0...v0.10.0) (2026-12-04)
 
 This release adds physics joints, springs, forces and contact dominance; typed message queues and component lifecycles for a server's systems; timers, logging and debug drawing in Kest; grid and waypoint paths; unreliable and audience-wide game messages; ASTC and ETC2 textures for phones; spatial audio cones, Doppler and output devices; and Studio's edit view drawn in its own process. Games with bodies or UI nodes get a new schema fingerprint, so their checkpoints from 0.9.0 are refused. Navmesh tiles bake anew, and a client and a server must be on the same build.
