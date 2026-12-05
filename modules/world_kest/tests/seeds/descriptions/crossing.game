@@ -1,0 +1,31 @@
+# Walkers heading east at two meters a second, each in its own lane ten
+# meters from the next, past what lies ahead of it: a circle, the same
+# circle in a layer the walker passes through, a box turned an eighth of a
+# turn, a circle coming the other way, and the same circle standing still,
+# too far ahead to steer for yet. An obstacle of no size stands apart.
+program crossing.kest
+physics3d gravity 0 0 0
+navigation radius 0.5
+
+component e9520e4d-84a7-48fc-bd81-51bcd1877095 crossing.walker crossing.Walker
+
+system crossing.steer simulation steer read crossing.walker write rawframe.physics3d.velocity before rawframe.navigation.avoid
+
+spawn 1 rawframe.physics3d.body motion=0 shape=1 width=40 height=0.5 depth=40 rawframe.physics3d.pose x=20 y=-0.5 z=20 rawframe.physics3d.velocity
+
+spawn 1 rawframe.physics3d.pose x=0 z=0 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 1 rawframe.physics3d.pose x=2 z=0 qw=1 rawframe.navigation.obstacle radius=1 layers=1
+
+spawn 1 rawframe.physics3d.pose x=0 z=10 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 rawframe.navigation.avoid_layers ignores=1 crossing.walker speed=2
+spawn 1 rawframe.physics3d.pose x=2 z=10 qw=1 rawframe.navigation.obstacle radius=1 layers=1
+
+spawn 1 rawframe.physics3d.pose x=0 z=20 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 1 rawframe.physics3d.pose x=2.5 z=20 qy=0.38268343 qw=0.92387953 rawframe.navigation.obstacle halfX=1 halfZ=1
+
+spawn 1 rawframe.physics3d.pose x=0 z=30 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 1 rawframe.physics3d.pose x=6 z=30 qw=1 rawframe.physics3d.velocity x=-4 rawframe.navigation.obstacle radius=0.5
+
+spawn 1 rawframe.physics3d.pose x=0 z=40 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 1 rawframe.physics3d.pose x=6 z=40 qw=1 rawframe.navigation.obstacle radius=0.5
+
+spawn 1 rawframe.physics3d.pose x=30 z=50 qw=1 rawframe.navigation.obstacle

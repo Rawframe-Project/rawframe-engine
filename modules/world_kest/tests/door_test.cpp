@@ -301,6 +301,71 @@ RAWFRAME_TEST(AVolumeMakesTheGroundItHoldsMud) {
     expectRoundTheMud("mudpool.game");
 }
 
+RAWFRAME_TEST(AgentsSteerRoundTheObstaclesInTheirWayButThoseTheyPassThrough) {
+    // A sink keeping the last navigation summary's obstacle counts.
+    class Summaries final : public diagnostics::Sink {
+    public:
+        void accept(const diagnostics::Record& record) noexcept override {
+            if (record.identity.code != "navigation_summary") {
+                return;
+            }
+            for (const diagnostics::Field& field : record.fields) {
+                if (field.key.text == "obstacles") {
+                    obstacles = field.value.integer;
+                } else if (field.key.text == "obstaclesLeftOut") {
+                    leftOut = field.value.integer;
+                }
+            }
+        }
+        std::int64_t obstacles = -1;
+        std::int64_t leftOut = -1;
+    };
+    Summaries summaries;
+    const std::array<diagnostics::Sink*, 1> kSinks = {&summaries};
+    diagnostics::Router router{diagnostics::RouterSettings{}, kSinks};
+    play(
+        "crossing.game",
+        3,
+        [](world::World& world) {
+            auto walkers = world::Query<world::Read<physics3d::Pose3D>,
+                                        world::Read<physics3d::Velocity3D>,
+                                        world::With<world_kest::NavigationAgent>>::resolve(world.registry());
+            RAWFRAME_EXPECT(walkers.has_value());
+            if (!walkers.has_value()) {
+                return;
+            }
+            // Each lane's walker's velocity, by its lane.
+            std::array<std::array<double, 2>, 5> lanes{};
+            std::size_t seen = 0;
+            walkers->forEach(world,
+                             [&lanes, &seen](world::EntityHandle,
+                                             const physics3d::Pose3D& pose,
+                                             const physics3d::Velocity3D& velocity) {
+                                 const auto kLane = static_cast<std::size_t>(std::lround(pose.z / 10));
+                                 if (kLane < lanes.size()) {
+                                     lanes[kLane] = {velocity.x, velocity.z};
+                                     ++seen;
+                                 }
+                             });
+            RAWFRAME_EXPECT(seen == 5);
+            const auto kStraight = [&lanes](std::size_t lane) {
+                return std::abs(lanes[lane][0] - 2) < 1e-3 && std::abs(lanes[lane][1]) < 1e-3;
+            };
+            const auto kSteered = [&lanes](std::size_t lane) {
+                return lanes[lane][0] < 1.9 || std::abs(lanes[lane][1]) > 0.1;
+            };
+            // Round the circle; through the one in the layer it passes
+            // through; round the turned box.
+            RAWFRAME_EXPECT(kSteered(0) && kStraight(1) && kSteered(2));
+            // Round the circle coming at it, but not yet round the same
+            // circle standing as far ahead.
+            RAWFRAME_EXPECT(kSteered(3) && kStraight(4));
+        },
+        router.emitter());
+    // Five obstacles each step, and the one of no size left out each step.
+    RAWFRAME_EXPECT(summaries.leftOut > 0 && summaries.obstacles == 5 * summaries.leftOut);
+}
+
 RAWFRAME_TEST(StructuralDoorsTwiceOverAreSkippedAtTheBarrier) {
     play("churn.game", 3, [](world::World& world) {
         // The four marked entities are gone, their second destroy and the
