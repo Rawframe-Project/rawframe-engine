@@ -37,6 +37,26 @@ struct Surface {
     material: u64
 }
 
+// An area that changes how the World sounds while the listener is in it:
+// it brings in the mixer document's snapshot of identity `snapshot` (its
+// `snapshotId`, a reverb's tail or a muffled mix) over `fade` seconds, and
+// takes it out over them when the listener leaves. A box of half sides
+// `halfX`, `halfY` and `halfZ` about the entity's 3D pose, turned with it,
+// or a rectangle of the first two about a 2D pose; without a pose, the
+// whole World. Where zones lie in one another, the one of the highest
+// `priority` is heard (of those alike, the same one each time); snapshot
+// nought is the mix of no zone, keeping the zones under it out. A snapshot
+// the document does not give counts as no zone. A client hears its zones;
+// a server carries them as plain values.
+struct Zone {
+    snapshot: u64
+    halfX: f32
+    halfY: f32
+    halfZ: f32
+    fade: f32
+    priority: i32
+}
+
 // The roles of a mixer's buses a player's volume binds to:
 // the master, music, effects, voices, the interface's, and ambience.
 const MASTER: u32 = 1

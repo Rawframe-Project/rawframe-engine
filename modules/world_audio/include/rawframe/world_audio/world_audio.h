@@ -7,6 +7,7 @@
 
 #include "rawframe/audio/acoustics.h"
 #include "rawframe/audio/layout.h"
+#include "rawframe/audio/snapshots.h"
 #include "rawframe/audio/sounds.h"
 #include "rawframe/kest/program.h"
 #include "rawframe/result/result.h"
@@ -45,6 +46,22 @@ struct Surface {
     std::uint64_t material = 0;
 };
 
+/// `rawframe.sound.Zone`: an area that brings in the mixer snapshot of
+/// identity `snapshot` while the listener is in it, over `fade` seconds,
+/// and takes it out over them when the listener leaves. A box of half
+/// sides `halfX`, `halfY` and `halfZ` about its 3D pose, turned with it,
+/// or a rectangle of the first two about its 2D one; without a pose, the
+/// whole World. Where zones lie in one another, the one of the highest
+/// `priority` is heard, and snapshot nought is the mix of no zone.
+struct Zone {
+    std::uint64_t snapshot = 0;
+    float halfX = 0;
+    float halfY = 0;
+    float halfZ = 0;
+    float fade = 0;
+    std::int32_t priority = 0;
+};
+
 /// The despawn policies' values in `Emitter::despawn`.
 inline constexpr std::uint8_t kStop = 0;
 inline constexpr std::uint8_t kFadeOut = 1;
@@ -68,6 +85,12 @@ struct WorldAudioSettings {
     /// static bodies are made of.
     std::optional<schema::ComponentTypeId> surface;
     std::vector<audio::DeclaredMaterial> materials;
+    /// Its zone component, if it has one, the snapshots its zones bring in
+    /// (the mixer's, which outlive this), and each snapshot's identity and
+    /// name. Without the snapshots, zones are not heard.
+    std::optional<schema::ComponentTypeId> zone;
+    audio::Snapshots* snapshots = nullptr;
+    std::vector<std::pair<std::uint64_t, std::string>> snapshotNames;
 };
 
 struct WorldAudioStatistics {
@@ -90,6 +113,11 @@ struct WorldAudioStatistics {
     /// module refused (too many triangles), which leave every path clear.
     std::uint64_t scenes = 0;
     std::uint64_t scenesRefused = 0;
+    /// Times the zone the listener is heard in brought another snapshot in
+    /// or took one out, and zones the listener was in, each update, naming
+    /// a snapshot the mixer does not give, which count as no zone.
+    std::uint64_t zoneChanges = 0;
+    std::uint64_t unknownZoneSnapshots = 0;
 };
 
 /// A headset's head in its local space, for the frame's display time:
@@ -115,8 +143,10 @@ public:
     /// that is gone, or has no pose, hears from nowhere.
     void bindListener(std::optional<world::EntityHandle> entity);
 
-    /// Once a frame, on the owner's thread: the listener, every emitter's
-    /// continuous sound and new cues, what despawned, then the Sounds.
+    /// Once a frame, on the owner's thread: the listener and the zone it is
+    /// in, every emitter's continuous sound and new cues, what despawned,
+    /// then the Sounds. A zone's snapshot is brought in or taken out here,
+    /// and moves as the snapshots are next updated.
     /// Where a headset shows, its `head` moves and turns a listener of a 3D
     /// pose, that pose the play space.
     void update(world::World& world, float seconds, const std::optional<HeadPose>& head = std::nullopt);
@@ -155,6 +185,8 @@ struct GameAudio {
     /// materials of its `acoustics` document, if it names one.
     std::optional<schema::ComponentTypeId> surface;
     std::vector<audio::DeclaredMaterial> materials;
+    /// Its `rawframe.sound.Zone` component, if it has one.
+    std::optional<schema::ComponentTypeId> zone;
 };
 
 /// Reads the mixer layout and sound declarations the game's `mixer` and

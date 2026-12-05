@@ -180,6 +180,13 @@ struct Hearing {
         settings.listener = game.listener;
         settings.surface = game.surface;
         settings.materials = game.materials;
+        settings.zone = game.zone;
+        settings.snapshots = snapshots.get();
+        for (const audio::Snapshot& snapshot : game.layout.snapshots) {
+            if (snapshot.id != 0) {
+                settings.snapshotNames.emplace_back(snapshot.id, snapshot.name);
+            }
+        }
         for (const world_kest::GameEffect& effect : files->description().effects) {
             effectSounds.push_back(effect.sound);
         }
@@ -306,7 +313,6 @@ struct Hearing {
             volumesSeen = volumes->revision;
             ++volumesSet;
         }
-        snapshots->update(static_cast<float>(kSeconds), *mixer);
         heard->bindListener(kView.owned.isNull() ? std::nullopt : std::optional{kView.owned});
         // The client's predicted effects, where its player is.
         effectsSeen = clients->readEffects(client, effectsSeen, effects);
@@ -329,6 +335,9 @@ struct Hearing {
         }
         heard->hearStatics(statics != nullptr ? statics->source() : world_kest::StaticsView{});
         heard->update(*kView.world, static_cast<float>(kSeconds), head);
+        // After the World is heard, so a zone entered moves its snapshot
+        // in this frame.
+        snapshots->update(static_cast<float>(kSeconds), *mixer);
         return kSeconds;
     }
 

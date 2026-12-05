@@ -224,6 +224,9 @@ struct SnapshotEffect {
 /// A named mix (paused, under water): the faders and effect values it moves
 /// the mixer to while it is active.
 struct Snapshot {
+    /// Its identity, by which an area of the World brings it in; nought for
+    /// a snapshot brought in by name alone.
+    std::uint64_t id = 0;
     std::string name;
     std::vector<SnapshotBus> buses;
     std::vector<SnapshotEffect> effects;
