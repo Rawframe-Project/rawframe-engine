@@ -2,6 +2,7 @@
 
 #include "hints.h"
 #include "rawframe/base/secure_random.h"
+#include "rawframe/view/gizmo.h"
 
 #include <algorithm>
 #include <array>
@@ -485,6 +486,10 @@ std::optional<Asset> assetNamed(std::span<const Asset> assets, std::string_view 
 
 Value pickRecord(std::int64_t id, std::string_view scene) {
     return recordOf("authoring.pick", id, scene);
+}
+
+std::string_view markTool(std::uint8_t tool) noexcept {
+    return view::gizmoToolName(static_cast<view::GizmoTool>(std::min<std::uint8_t>(tool, 3)));
 }
 
 Value markRecord(std::int64_t id,

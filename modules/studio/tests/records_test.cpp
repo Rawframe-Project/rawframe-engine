@@ -5,9 +5,11 @@
 #include "../src/edited_game.h"
 #include "../src/play.h"
 #include "../src/records.h"
+#include "rawframe/authoring/session.h"
 #include "rawframe/studio/errors.h"
 #include "rawframe/test/test.h"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -188,12 +190,16 @@ RAWFRAME_TEST(AMarkNamesAPointOrNone) {
     RAWFRAME_EXPECT(document::writeCompact(markRecord(5, "gate.scene", std::nullopt)) ==
                     R"({"kind":"authoring.mark","id":5,"scene":"gate.scene","at":null})");
     // With the entity it stands for, and with none where it is nowhere.
-    RAWFRAME_EXPECT(
-        document::writeCompact(markRecord(6, "gate.scene", std::array<double, 3>{1, 0, 2}, "rotate", nullptr, "gate")) ==
-        R"({"kind":"authoring.mark","id":6,"scene":"gate.scene","tool":"rotate","source":"gate",)"
-        R"("at":[1,0,2]})");
+    RAWFRAME_EXPECT(document::writeCompact(
+                        markRecord(6, "gate.scene", std::array<double, 3>{1, 0, 2}, "rotate", nullptr, "gate")) ==
+                    R"({"kind":"authoring.mark","id":6,"scene":"gate.scene","tool":"rotate","source":"gate",)"
+                    R"("at":[1,0,2]})");
     RAWFRAME_EXPECT(document::writeCompact(markRecord(7, "gate.scene", std::nullopt, "move", nullptr, "gate")) ==
                     R"({"kind":"authoring.mark","id":7,"scene":"gate.scene","at":null})");
+    // Every tool of the toolbar names a gizmo the session takes.
+    for (std::uint8_t tool = 0; tool < 4; ++tool) {
+        RAWFRAME_EXPECT(std::ranges::contains(rawframe::authoring::kMarkTools, markTool(tool)));
+    }
 }
 
 RAWFRAME_TEST(AHistoryIsReadEntryByEntry) {

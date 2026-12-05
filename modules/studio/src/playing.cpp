@@ -2,7 +2,6 @@
 #include "rawframe/authoring_session/cooked_copy.h"
 #include "rawframe/base/elementary.h"
 #include "rawframe/render/device.h"
-#include "rawframe/view/gizmo.h"
 #include "shell.h"
 
 #include <algorithm>
@@ -18,12 +17,6 @@
 namespace rawframe::studio {
 
 namespace {
-
-/// The gizmo the toolbar's tool shows, by name: none for Select, which only
-/// chooses, then Move's, Rotate's and Scale's, in the toolbar's order.
-std::string_view markTool(std::uint8_t tool) noexcept {
-    return view::gizmoToolName(static_cast<view::GizmoTool>(std::min<std::uint8_t>(tool, 3)));
-}
 
 /// The picture a game streams into a viewport of `at`: its size, made
 /// smaller where its pixels would pass `most`, the UI's share of a frame's
@@ -811,6 +804,7 @@ void ShellParticipant::moveDragged(const Moved& moved, bool live, std::int64_t p
     }
     if (live && !kGoing) {
         dragging_.held = Dragging::Held{.source = moved.source, .pose = *held, .press = press};
+        dragging_.committed.clear();
     }
     std::map<std::string, double, std::less<>>& pose = *held;
     std::vector<std::pair<std::string, double>> changed;
@@ -886,7 +880,9 @@ void ShellParticipant::moveDragged(const Moved& moved, bool live, std::int64_t p
     snapped_ += snap_.move > 0 || snap_.turn > 0 ? 1 : 0;
     // Drawn where it was let go until the World takes the scene's edit,
     // unless the edit was refused.
+    dragging_.committed = kHeld ? moved.source : std::string{};
     if (!commitAll(std::move(operations), done, moved.source) && kHeld) {
+        dragging_.committed.clear();
         markChosen(true);
     }
     emitter_.log(diagnostics::Severity::Info,

@@ -183,6 +183,9 @@ struct Heard {
                                std::string_view tool = "move",
                                const Value* held = nullptr,
                                std::string_view source = {});
+/// The gizmo the toolbar's tool shows, by name: none for Select, which only
+/// chooses, then Move's, Rotate's and Scale's, in the toolbar's order.
+[[nodiscard]] std::string_view markTool(std::uint8_t tool) noexcept;
 /// How many presses the preview has had, as a pick's answer says; none
 /// where it says none yet, as a preview in another process may not have
 /// answered since the last pick.
