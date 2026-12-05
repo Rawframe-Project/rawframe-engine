@@ -14,12 +14,22 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
 namespace rawframe::audio {
 
+class Hrtf;
 class Stream;
+
+/// Where a voice is heard from: meters from the listener's head in its own
+/// frame, +x to the right, +y up, -z straight ahead.
+struct Place {
+    float x = 0;
+    float y = 0;
+    float z = 0;
+};
 
 /// Decoded sound in memory: interleaved float samples of one or two
 /// channels at a rate. Immutable once made; shared by every playback of it.
@@ -76,6 +86,10 @@ struct PlayParameters {
     /// transmission. Values outside nought to one or not finite are taken
     /// as a clear path.
     Occlusion occlusion;
+    /// Where it is heard from. While the mixer is binaural, a mono voice
+    /// with a place is heard through the mixer's HRTF set from there in
+    /// place of its pan; none, or a place not finite, keeps its pan.
+    std::optional<Place> place;
 };
 
 enum class PlaybackState : std::uint8_t {
@@ -103,6 +117,9 @@ struct MixerSettings {
     std::uint32_t commandQueue = 1024;
     /// A stop without a fade still fades over this long, so it never clicks.
     float shortestFade = 0.005F;
+    /// The set its placed mono voices are heard through while it is
+    /// binaural, loaded at its rate; none for a mixer that only pans.
+    std::shared_ptr<const Hrtf> hrtf;
 };
 
 struct MixerStatistics {
@@ -148,6 +165,16 @@ public:
     /// nothing. Its filter is the air's, and is kept as the air's is; a
     /// mixer below 32 kHz has no occlusion.
     void setOcclusion(Playback playback, Occlusion occlusion);
+    /// Where it is heard from, as `PlayParameters`'s `place`; a place not
+    /// finite changes nothing. The two ears' responses move there over
+    /// 2.67 ms.
+    void setPlace(Playback playback, Place place);
+    /// Whether placed mono voices are heard through the HRTF set, from the
+    /// next block on; a mixer without a set is never binaural. One with a
+    /// set starts binaural. Each voice turned to it starts at its place.
+    void setBinaural(bool binaural);
+    /// Whether it is binaural, as last set.
+    [[nodiscard]] bool binaural() const noexcept;
     void setBusVolume(std::size_t bus, float decibels);
     /// The player's volume for the bus of `role`, in decibels on top of the bus's own, from -80 to
     /// +12; nought, as at first, leaves the bus as it is. A role no bus

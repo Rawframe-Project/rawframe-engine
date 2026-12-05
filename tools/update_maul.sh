@@ -26,7 +26,7 @@ maul-rhi) paths=(include src khronos directx cmake tools/mrhi_container.py tools
 maul-ui) paths=(include src cmake java tools/gen_web_glue.py CMakeLists.txt LICENSE docs/user/licenses.md) ;;
 maul-tween) paths=(include src cmake CMakeLists.txt LICENSE) ;;
 maul-nav) paths=(include src cmake CMakeLists.txt LICENSE) ;;
-maul-audio) paths=(include src cmake CMakeLists.txt LICENSE) ;;
+maul-audio) paths=(include src cmake CMakeLists.txt LICENSE data/hrtf/sadie2-ku100-48k.maudhrtf data/hrtf/sadie2-ku100.notice.txt data/hrtf/apache-2.0) ;;
 *)
     echo "update_maul.sh: the library is maul2d, maul3d, maul-unicode, maul-window, maul-rhi, maul-ui, maul-tween, maul-nav, or maul-audio" >&2
     exit 2

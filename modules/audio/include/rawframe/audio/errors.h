@@ -34,6 +34,8 @@ enum class AudioError : std::uint32_t {
     NotLoaded = 9,
     /// An acoustic scene's meshes or materials out of shape or range.
     BadScene = 10,
+    /// Bytes that are not an HRTF set, or a set past its bounds.
+    BadHrtf = 11,
 };
 
 [[nodiscard]] constexpr result::ErrorCode code(AudioError error) noexcept {

@@ -5,7 +5,9 @@
 // this in the full check).
 
 #include "rawframe/audio/errors.h"
+#include "rawframe/audio/hrtf.h"
 #include "rawframe/audio/mixer.h"
+#include "rawframe/test/files.h"
 #include "rawframe/test/test.h"
 
 #include <atomic>
@@ -14,6 +16,9 @@
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <span>
+#include <string>
+#include <utility>
 #include <vector>
 
 #if RAWFRAME_THREADS
@@ -239,6 +244,126 @@ RAWFRAME_TEST(AnOccludedVoiceIsHeardThroughWhatHidesIt) {
     mixer->setOcclusion(*kPlay, {.hidden = std::numeric_limits<float>::quiet_NaN()});
     mixer->setOcclusion(*kPlay, {.hidden = 1, .transmission = {0, -1, 0}});
     RAWFRAME_EXPECT(near(kPeak(), kFull, 1e-3F));
+}
+
+RAWFRAME_TEST(APlacedVoiceIsHeardThroughTheHrtfSet) {
+    // Maul Audio's SADIE II KU100 set, loaded at 48 and at 44.1 kHz.
+    const std::string kRead = test::readFile(RAWFRAME_HRTF_SET);
+    const auto kSet = std::as_bytes(std::span{kRead.data(), kRead.size()});
+    const auto kAt48 = Hrtf::load(kSet, 48'000);
+    const auto kAt44 = Hrtf::load(kSet, 44'100);
+    RAWFRAME_EXPECT(kAt48.has_value() && kAt44.has_value());
+    if (!kAt48.has_value() || !kAt44.has_value()) {
+        return;
+    }
+    RAWFRAME_EXPECT((*kAt48)->rate() == 48'000 && (*kAt44)->rate() == 44'100 && (*kAt48)->directions() > 1'000 &&
+                    (*kAt48)->name().contains("SADIE") && (*kAt48)->license().contains("Apache"));
+    // Bytes cut short, flipped, or none, and rates out of range, are no set.
+    const auto kRefused = [](std::span<const std::byte> bytes, std::uint32_t rate) {
+        const auto kLoaded = Hrtf::load(bytes, rate);
+        return !kLoaded.has_value() && kLoaded.error().code() == code(AudioError::BadHrtf);
+    };
+    std::string flipped = kRead;
+    flipped[flipped.size() / 2] = static_cast<char>(flipped[flipped.size() / 2] ^ 0x40);
+    RAWFRAME_EXPECT(kRefused(kSet.first(kSet.size() / 2), 48'000) &&
+                    kRefused(std::as_bytes(std::span{flipped.data(), flipped.size()}), 48'000) &&
+                    kRefused({}, 48'000) && kRefused(kSet, 7'999) && kRefused(kSet, 384'001));
+    // A set is used at the rate it was loaded for.
+    const auto kElsewhere = Mixer::create(layout(), {.rate = 44'100, .hrtf = *kAt48});
+    RAWFRAME_EXPECT(!kElsewhere.has_value() && kElsewhere.error().code() == code(AudioError::BadHrtf));
+
+    // Each ear's root mean square over the last 4,096 of 24,000 frames of a
+    // 1 kHz tone, mono, from `place` (none: panned to the centre).
+    const auto kEars = [](const std::shared_ptr<const Hrtf>& hrtf,
+                          std::uint32_t rate,
+                          std::optional<Place> place,
+                          bool binaural = true) {
+        auto mixer = *Mixer::create(layout(), {.rate = rate, .hrtf = hrtf});
+        mixer->setBinaural(binaural);
+        auto clip = std::make_shared<Clip>();
+        clip->rate = rate;
+        for (std::uint32_t frame = 0; frame < rate; ++frame) {
+            clip->samples.push_back(0.5F * std::sin(2.0F * std::numbers::pi_v<float> * 1'000.0F *
+                                                    static_cast<float>(frame) / static_cast<float>(rate)));
+        }
+        RAWFRAME_EXPECT(mixer->play(clip, {.bus = kMusic, .place = place}).has_value());
+        const auto kOut = render(*mixer, 24'000);
+        float left = 0;
+        float right = 0;
+        for (std::size_t frame = 24'000 - 4'096; frame < 24'000; ++frame) {
+            left += kOut[frame * 2] * kOut[frame * 2];
+            right += kOut[(frame * 2) + 1] * kOut[(frame * 2) + 1];
+        }
+        return std::pair{std::sqrt(left / 4'096.0F), std::sqrt(right / 4'096.0F)};
+    };
+    // Measured on the owner's Mac; Maul Audio's HRTF path is close across
+    // platforms but not bit for bit, so each level is held to -50 dB of it.
+    const auto kHeld = [](std::pair<float, float> ears, float left, float right) {
+        return near(ears.first, left, left * 0.0032F) && near(ears.second, right, right * 0.0032F);
+    };
+    // Two meters to the right: the right ear 6.8 dB above the left; to the
+    // left, the other way; ahead, nearly even (the dummy head's own
+    // asymmetry). At 44.1 kHz the resampled set hears the same within
+    // 0.12 percent.
+    RAWFRAME_EXPECT(kHeld(kEars(*kAt48, 48'000, Place{.x = 2}), 0.189199F, 0.412035F));
+    RAWFRAME_EXPECT(kHeld(kEars(*kAt48, 48'000, Place{.x = -2}), 0.416646F, 0.196513F));
+    RAWFRAME_EXPECT(kHeld(kEars(*kAt48, 48'000, Place{.z = -2}), 0.252033F, 0.261485F));
+    RAWFRAME_EXPECT(kHeld(kEars(*kAt44, 44'100, Place{.x = 2}), 0.189109F, 0.411553F));
+    RAWFRAME_EXPECT(kHeld(kEars(*kAt44, 44'100, Place{.z = -2}), 0.252349F, 0.261731F));
+    // Without a place, with binaural off, or without a set: panned to the
+    // centre, a half of the tone's 0.354 each side, exactly as before.
+    const float kCentred = 0.5F / std::numbers::sqrt2_v<float> / std::numbers::sqrt2_v<float>;
+    for (const auto& [kLeft, kRight] : {kEars(*kAt48, 48'000, std::nullopt),
+                                        kEars(*kAt48, 48'000, Place{.x = 2}, false),
+                                        kEars(nullptr, 48'000, Place{.x = 2})}) {
+        RAWFRAME_EXPECT(near(kLeft, kCentred, 1e-3F) && near(kRight, kCentred, 1e-3F));
+    }
+
+    // While playing: moved from the right to the left, its ears change sides;
+    // binaural turned off, it is panned; a place not finite changes nothing;
+    // a stereo clip is panned whatever its place.
+    auto mixer = *Mixer::create(layout(), {.hrtf = *kAt48});
+    RAWFRAME_EXPECT(mixer->binaural());
+    const auto kPlay = mixer->play(sine(1'000, 96'000), {.bus = kMusic, .loop = true, .place = Place{.x = 2}});
+    RAWFRAME_EXPECT(kPlay.has_value());
+    if (!kPlay.has_value()) {
+        return;
+    }
+    const auto kNow = [&mixer] {
+        const auto kOut = render(*mixer, 8'192);
+        float left = 0;
+        float right = 0;
+        for (std::size_t frame = 4'096; frame < 8'192; ++frame) {
+            left += kOut[frame * 2] * kOut[frame * 2];
+            right += kOut[(frame * 2) + 1] * kOut[(frame * 2) + 1];
+        }
+        return std::pair{std::sqrt(left / 4'096.0F), std::sqrt(right / 4'096.0F)};
+    };
+    const auto [kRightLeft, kRightRight] = kNow();
+    RAWFRAME_EXPECT(kRightRight > 2 * kRightLeft);
+    mixer->setPlace(*kPlay, Place{.x = -2});
+    const auto [kLeftLeft, kLeftRight] = kNow();
+    RAWFRAME_EXPECT(kLeftLeft > 2 * kLeftRight);
+    mixer->setPlace(*kPlay, Place{.x = std::numeric_limits<float>::infinity()});
+    const auto [kStillLeft, kStillRight] = kNow();
+    RAWFRAME_EXPECT(near(kStillLeft, kLeftLeft, 1e-3F) && near(kStillRight, kLeftRight, 1e-3F));
+    mixer->setBinaural(false);
+    RAWFRAME_EXPECT(!mixer->binaural());
+    const auto [kPannedLeft, kPannedRight] = kNow();
+    RAWFRAME_EXPECT(near(kPannedLeft, kPannedRight, 1e-3F));
+    mixer->setBinaural(true);
+    const auto [kBackLeft, kBackRight] = kNow();
+    RAWFRAME_EXPECT(near(kBackLeft, kLeftLeft, 1e-3F) && near(kBackRight, kLeftRight, 1e-3F));
+    mixer->stop(*kPlay);
+    static_cast<void>(render(*mixer, 1'024));
+    mixer->collect();
+    RAWFRAME_EXPECT(mixer->play(constant(0.5F, 48'000, 2), {.bus = kMusic, .place = Place{.x = 2}}).has_value());
+    const auto kStereo = render(*mixer, 512);
+    RAWFRAME_EXPECT(near(kStereo[510], 0.5F) && near(kStereo[511], 0.5F));
+    // A mixer without a set is never binaural.
+    auto plain = *Mixer::create(layout(), {});
+    plain->setBinaural(true);
+    RAWFRAME_EXPECT(!plain->binaural());
 }
 
 RAWFRAME_TEST(ARolesVolumeIsThePlayersOnTopOfItsBus) {

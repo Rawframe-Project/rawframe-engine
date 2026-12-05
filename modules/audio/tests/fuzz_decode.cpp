@@ -2,9 +2,12 @@
 // cooked WAVE from content a mod's Build can hold, where libopus decodes
 // each packet, and WAVE as import reads it. The limits are the ones the
 // engine ships, so a file's later packets decode as a player's would; what
-// one input may ask for is what any sound may.
+// one input may ask for is what any sound may. The same bytes are read as
+// an HRTF set, which a player's configuration may name; its seed is the
+// format's header alone.
 
 #include "rawframe/audio/decode.h"
+#include "rawframe/audio/hrtf.h"
 
 #include <span>
 
@@ -15,5 +18,6 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     constexpr audio::DecodeLimits kLimits{};
     static_cast<void>(audio::decodeCooked(kBytes, kLimits));
     static_cast<void>(audio::decodeWav(kBytes, kLimits));
+    static_cast<void>(audio::Hrtf::load(kBytes, 48'000));
     return 0;
 }
