@@ -595,8 +595,9 @@ private:
     /// chosen once made.
     void create();
 
-    /// Copies the chosen entity as a new one named after it, its components
-    /// and values with it, in one transaction; or keeps and pastes them.
+    /// Copies each chosen entity as a new one named after it, its components
+    /// and values with it, in one transaction, the copies then chosen; or
+    /// keeps and pastes them.
     void duplicate();
     void copyOrPaste(bool paste);
     /// The operations that make `entity`, named `called`, with each of the
