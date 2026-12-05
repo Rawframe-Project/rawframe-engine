@@ -43,6 +43,15 @@ struct CurvePoint {
     float gain = 1;
 };
 
+/// How an acoustic scene hides a spatial sound: not at all; by the one line
+/// from the listener to it; or by points in a sphere round it, the share of
+/// those it sees that the listener does not.
+enum class OcclusionMethod : std::uint8_t {
+    None,
+    Ray,
+    Volume
+};
+
 /// What a spatial sound does with no listener to hear it.
 enum class NoListener : std::uint8_t {
     Silent,
@@ -103,6 +112,11 @@ struct Attenuation {
     /// How much its highs fade with distance, nought (none) to four; one is
     /// as in air at 20 degrees and half humidity.
     float air = 0;
+    /// How walls hide it, and through what they let pass, in the acoustic
+    /// scene its Sounds hears through; `occlusionRadius` is the sphere's,
+    /// in meters, for `OcclusionMethod::Volume`.
+    OcclusionMethod occlusion = OcclusionMethod::None;
+    float occlusionRadius = 1;
 };
 
 /// Meters a second sound travels in air, for Doppler.

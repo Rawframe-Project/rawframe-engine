@@ -177,6 +177,70 @@ RAWFRAME_TEST(AVoicesHighsFadeOverItsAir) {
     RAWFRAME_EXPECT(near(kPeak(), kFull, 1e-3F));
 }
 
+RAWFRAME_TEST(AnOccludedVoiceIsHeardThroughWhatHidesIt) {
+    // The left channel's peak, in decibels, over the last 2,048 frames of a
+    // tone a second long played with `occlusion`.
+    const auto kLevel = [](float hertz, Occlusion occlusion, std::uint32_t rate) {
+        auto mixer = *Mixer::create(layout(), {.rate = rate});
+        auto clip = std::make_shared<Clip>();
+        clip->rate = rate;
+        for (std::uint32_t frame = 0; frame < rate; ++frame) {
+            clip->samples.push_back(std::sin(2.0F * std::numbers::pi_v<float> * hertz * static_cast<float>(frame) /
+                                             static_cast<float>(rate)));
+        }
+        RAWFRAME_EXPECT(mixer->play(clip, {.bus = kMusic, .occlusion = occlusion}).has_value());
+        static_cast<void>(render(*mixer, rate / 2));
+        const auto kOut = render(*mixer, 2048);
+        float peak = 0;
+        for (std::size_t index = 0; index < kOut.size(); index += 2) {
+            peak = std::max(peak, std::abs(kOut[index]));
+        }
+        return 20.0F * std::log10(std::max(peak, 1e-9F));
+    };
+    // Hidden whole behind a wall that lets a tenth of the highs through.
+    const Occlusion kHighsStopped{.hidden = 1, .transmission = {1, 1, 0.1F}};
+    const float kHigh = kLevel(12'000, {}, 48'000);
+    const float kLow = kLevel(200, {}, 48'000);
+    const float kHighBehind = kLevel(12'000, kHighsStopped, 48'000);
+    const float kLowBehind = kLevel(200, kHighsStopped, 48'000);
+    // Half hidden behind one that lets nothing through.
+    const float kLowHalf = kLevel(200, {.hidden = 0.5F, .transmission = {0, 0, 0}}, 48'000);
+    // Measured: 19.85 dB down at 12 kHz, 0.12 dB at 200 Hz (the band
+    // equalizer's fit), and 6.02 dB half hidden.
+    RAWFRAME_EXPECT(near(kHighBehind - kHigh, -20, 1) && near(kLowBehind - kLow, -0.12F, 0.1F) &&
+                    near(kLowHalf - kLow, -6.02F, 0.1F));
+    // Out of range, a clear path; below 32 kHz no occlusion.
+    RAWFRAME_EXPECT(near(kLevel(200, {.hidden = 2, .transmission = {0, 0, 0}}, 48'000), kLow));
+    RAWFRAME_EXPECT(near(kLevel(200, {.hidden = 1, .transmission = {0, 0, 0}}, 30'000), kLevel(200, {}, 30'000)));
+
+    // Hidden while playing, then clear again: the tone falls, then comes back
+    // whole; values out of range change nothing.
+    auto mixer = *Mixer::create(layout(), {});
+    const auto kPlay = mixer->play(sine(12'000, 96'000), {.bus = kMusic, .loop = true});
+    RAWFRAME_EXPECT(kPlay.has_value());
+    if (!kPlay.has_value()) {
+        return;
+    }
+    const auto kPeak = [&mixer] {
+        static_cast<void>(render(*mixer, 4096));
+        const auto kOut = render(*mixer, 2048);
+        float peak = 0;
+        for (std::size_t index = 0; index < kOut.size(); index += 2) {
+            peak = std::max(peak, std::abs(kOut[index]));
+        }
+        return peak;
+    };
+    const float kFull = kPeak();
+    mixer->setOcclusion(*kPlay, kHighsStopped);
+    const float kHidden = kPeak();
+    mixer->setOcclusion(*kPlay, {});
+    const float kBack = kPeak();
+    RAWFRAME_EXPECT(kHidden < kFull * 0.15F && near(kBack, kFull, 1e-3F));
+    mixer->setOcclusion(*kPlay, {.hidden = std::numeric_limits<float>::quiet_NaN()});
+    mixer->setOcclusion(*kPlay, {.hidden = 1, .transmission = {0, -1, 0}});
+    RAWFRAME_EXPECT(near(kPeak(), kFull, 1e-3F));
+}
+
 RAWFRAME_TEST(ARolesVolumeIsThePlayersOnTopOfItsBus) {
     auto mixer = *Mixer::create(layout(), {});
     RAWFRAME_EXPECT(mixer->play(constant(0.5F, 48'000), {.bus = kMusic}).has_value());

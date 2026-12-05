@@ -258,7 +258,7 @@ RAWFRAME_TEST(ACurveFalloffRunsFromPointToPoint) {
     }
 }
 
-RAWFRAME_TEST(AConeAndDopplerAreReadAndBounded) {
+RAWFRAME_TEST(AConeDopplerAirAndOcclusionAreReadAndBounded) {
     const auto kAttenuation = [](std::string_view more) {
         return with("    \"noListener\": \"flat_fallback\"\n",
                     "    \"noListener\": \"flat_fallback\"" + std::string{more} + "\n");
@@ -279,6 +279,32 @@ RAWFRAME_TEST(AConeAndDopplerAreReadAndBounded) {
                                         kAttenuation(",\n    \"doppler\": 5"),
                                         kAttenuation(",\n    \"air\": 5"),
                                         kAttenuation(",\n    \"air\": -1")}) {
+        RAWFRAME_EXPECT(!readSound(kRefused, layout()).has_value());
+    }
+    // Occlusion: by a volume with its radius, or a ray; a radius only with
+    // a volume and within 0.01 to 100 m, and the default never written.
+    const auto kOcclusion = [&kAttenuation](std::string_view method, std::string_view radius) {
+        std::string more;
+        if (!method.empty()) {
+            more += ",\n    \"occlusion\": \"" + std::string{method} + "\"";
+        }
+        if (!radius.empty()) {
+            more += ",\n    \"occlusionRadius\": " + std::string{radius};
+        }
+        return kAttenuation(more);
+    };
+    const auto kVolume = readSound(kOcclusion("volume", "0.5"), layout());
+    RAWFRAME_EXPECT(kVolume.has_value() && kVolume->attenuation->occlusion == OcclusionMethod::Volume &&
+                    kVolume->attenuation->occlusionRadius == 0.5F);
+    const auto kRay = readSound(kOcclusion("ray", ""), layout());
+    RAWFRAME_EXPECT(kRay.has_value() && kRay->attenuation->occlusion == OcclusionMethod::Ray);
+    for (const std::string& kRefused : {kOcclusion("volume", ""),
+                                        kOcclusion("ray", "0.5"),
+                                        kOcclusion("", "0.5"),
+                                        kOcclusion("volume", "0"),
+                                        kOcclusion("volume", "101"),
+                                        kOcclusion("none", ""),
+                                        kOcclusion("wall", "")}) {
         RAWFRAME_EXPECT(!readSound(kRefused, layout()).has_value());
     }
     // The gains between: the whole cone's angle, a listener half of it off.

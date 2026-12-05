@@ -4,15 +4,19 @@
 // as their preloaded selves, and on-demand sounds that miss their first
 // play, ask for their variants, and are let go when idle.
 
+#include "rawframe/audio/acoustic_scene.h"
 #include "rawframe/audio/errors.h"
 #include "rawframe/audio/sounds.h"
 #include "rawframe/test/files.h"
 #include "rawframe/test/test.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
+#include <numbers>
 #include <span>
 #include <vector>
 
@@ -189,6 +193,104 @@ RAWFRAME_TEST(AConeAndDopplerShapeHowASpatialSoundIsHeard) {
     RAWFRAME_EXPECT(sounds->heardAs(kToward)->pitch == 1);
     // An instance never played is heard as nothing.
     RAWFRAME_EXPECT(!sounds->heardAs(Instance{.slot = 1000, .generation = 1}).has_value());
+}
+
+RAWFRAME_TEST(AScenesWallsHideASoundAndLetThroughWhatTheirMaterialDoes) {
+    // A wall four meters square across the way five meters ahead, of a
+    // material that lets through a half of the lows, a quarter of the mids
+    // and an eighth of the highs.
+    const std::vector<Position> kCorners = {
+        {.x = -2, .y = -2, .z = -5}, {.x = 2, .y = -2, .z = -5}, {.x = 2, .y = 2, .z = -5}, {.x = -2, .y = 2, .z = -5}};
+    const std::vector<std::uint32_t> kIndices = {0, 1, 2, 0, 2, 3};
+    const std::vector<std::uint32_t> kMaterials = {0, 0};
+    const std::vector<AcousticMaterial> kWall = {AcousticMaterial{.transmission = {0.5F, 0.25F, 0.125F}}};
+    const AcousticMesh kMesh{.vertices = kCorners, .indices = kIndices, .materials = kMaterials};
+    auto scene = AcousticScene::create(std::span{&kMesh, 1}, kWall);
+    RAWFRAME_EXPECT(scene.has_value() && (*scene)->triangles() == 2);
+    if (!scene.has_value()) {
+        return;
+    }
+
+    auto mixer = *Mixer::create(layout(), {});
+    auto sounds = *Sounds::create(*mixer, layout(), {});
+    SoundDeclaration declaration{.loop = true, .bus = kSfx, .virtualization = Virtualization::TrackPosition};
+    declaration.attenuation = Attenuation{
+        .minimumDistance = 1, .maximumDistance = 101, .falloff = Falloff::Linear, .occlusion = OcclusionMethod::Ray};
+    const std::size_t kSound = *sounds->add(declared({0.5F}, declaration));
+    SoundDeclaration wide = declaration;
+    wide.attenuation->occlusion = OcclusionMethod::Volume;
+    wide.attenuation->occlusionRadius = 1;
+    const std::size_t kWide = *sounds->add(declared({0.5F}, wide));
+    SoundDeclaration open = declaration;
+    open.attenuation->occlusion = OcclusionMethod::None;
+    const std::size_t kOpen = *sounds->add(declared({0.5F}, open));
+    sounds->setListener(Listener{});
+    sounds->setScene(std::move(*scene));
+
+    // Behind the wall: hidden whole and heard through it from its first
+    // block. A constant is all low, so it comes through at about the lows'
+    // half: Maul Audio's band equalizer meets the three bands' targets by a
+    // fit, and the mids' quarter lifts the lowest frequencies a little, to
+    // 0.534 (measured).
+    const auto kBehind = *sounds->play(kSound, Position{.z = -10});
+    const auto kHidden = sounds->heardAs(kBehind)->occlusion;
+    RAWFRAME_EXPECT(kHidden.hidden == 1 && (kHidden.transmission == std::array{0.5F, 0.25F, 0.125F}));
+    const float kThroughWall = 0.534F * 0.5F * (1.0F - (9.0F / 100.0F)) / std::numbers::sqrt2_v<float>;
+    const auto [kLeft, kRight] = heard(*mixer);
+    RAWFRAME_EXPECT(std::abs(kLeft - kThroughWall) < 1e-3F && std::abs(kRight - kThroughWall) < 1e-3F);
+    // A sound without occlusion is heard clear through it.
+    const auto kThrough = *sounds->play(kOpen, Position{.z = -10});
+    RAWFRAME_EXPECT(sounds->heardAs(kThrough)->occlusion.hidden == 0);
+    sounds->stop(kThrough);
+    // Moved out from behind it: clear at the next update.
+    sounds->move(kBehind, Position{.x = 10, .z = -10});
+    sounds->update(0.01F);
+    RAWFRAME_EXPECT(sounds->heardAs(kBehind)->occlusion.hidden == 0);
+    // A volume whose middle is behind the wall's edge is partly hidden.
+    const auto kEdge = *sounds->play(kWide, Position{.x = 3.5F, .z = -10});
+    const float kPartly = sounds->heardAs(kEdge)->occlusion.hidden;
+    RAWFRAME_EXPECT(kPartly > 0 && kPartly < 1);
+    // Back behind it, then the scene taken away: every path clear.
+    sounds->move(kBehind, Position{.z = -10});
+    sounds->update(0.01F);
+    RAWFRAME_EXPECT(sounds->heardAs(kBehind)->occlusion.hidden == 1);
+    sounds->setScene(nullptr);
+    sounds->update(0.01F);
+    RAWFRAME_EXPECT(sounds->heardAs(kBehind)->occlusion.hidden == 0 && sounds->heardAs(kEdge)->occlusion.hidden == 0);
+}
+
+RAWFRAME_TEST(AnAcousticSceneRefusesMeshesAndMaterialsOutOfShape) {
+    const std::vector<Position> kCorners = {{.x = 0}, {.x = 1}, {.y = 1}};
+    const std::vector<std::uint32_t> kIndices = {0, 1, 2};
+    const std::vector<std::uint32_t> kMaterials = {0};
+    const std::vector<AcousticMaterial> kOne = {AcousticMaterial{.transmission = {0, 0, 0}}};
+    const auto kRefused = [](const AcousticMesh& mesh, std::span<const AcousticMaterial> materials) {
+        auto made = AcousticScene::create(std::span{&mesh, 1}, materials);
+        return !made.has_value() && made.error().code() == code(AudioError::BadScene);
+    };
+    const AcousticMesh kGood{.vertices = kCorners, .indices = kIndices, .materials = kMaterials};
+    RAWFRAME_EXPECT(AcousticScene::create(std::span{&kGood, 1}, kOne).has_value());
+    // Indices not three a triangle, a vertex the mesh lacks, a material a
+    // triangle short, and a material the scene lacks.
+    const std::vector<std::uint32_t> kFour = {0, 1, 2, 0};
+    const std::vector<std::uint32_t> kPast = {0, 1, 3};
+    const std::vector<std::uint32_t> kNoMaterial;
+    const std::vector<std::uint32_t> kOther = {1};
+    RAWFRAME_EXPECT(kRefused({.vertices = kCorners, .indices = kFour, .materials = kMaterials}, kOne));
+    RAWFRAME_EXPECT(kRefused({.vertices = kCorners, .indices = kPast, .materials = kMaterials}, kOne));
+    RAWFRAME_EXPECT(kRefused({.vertices = kCorners, .indices = kIndices, .materials = kNoMaterial}, kOne));
+    RAWFRAME_EXPECT(kRefused({.vertices = kCorners, .indices = kIndices, .materials = kOther}, kOne));
+    // A vertex not finite, and materials outside nought to one or too many.
+    const std::vector<Position> kNaN = {{.x = std::numeric_limits<float>::quiet_NaN()}, {.x = 1}, {.y = 1}};
+    RAWFRAME_EXPECT(kRefused({.vertices = kNaN, .indices = kIndices, .materials = kMaterials}, kOne));
+    const std::vector<AcousticMaterial> kAbove = {AcousticMaterial{.transmission = {0, 1.5F, 0}}};
+    const std::vector<AcousticMaterial> kNaNMaterial = {
+        AcousticMaterial{.transmission = {0, 0, std::numeric_limits<float>::quiet_NaN()}}};
+    const std::vector<AcousticMaterial> kMany(kMaximumAcousticMaterials + 1);
+    RAWFRAME_EXPECT(kRefused(kGood, kAbove) && kRefused(kGood, kNaNMaterial) && kRefused(kGood, kMany));
+    // No meshes at all is a scene that hides nothing.
+    auto empty = AcousticScene::create({}, {});
+    RAWFRAME_EXPECT(empty.has_value() && (*empty)->triangles() == 0);
 }
 
 RAWFRAME_TEST(SpatialSoundsFadeWithDistanceAndPanToTheirSide) {

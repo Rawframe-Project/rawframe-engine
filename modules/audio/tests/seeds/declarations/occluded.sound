@@ -1,0 +1,18 @@
+{
+  "kind": "audio.sound",
+  "formatVersion": 1,
+  "variants": [
+    {
+      "resource": "1274499474142e189b67a3b499591324"
+    }
+  ],
+  "loop": {},
+  "bus": "691c5abeb88d55ee",
+  "attenuation": {
+    "minimumDistance": 2,
+    "maximumDistance": 40,
+    "air": 1,
+    "occlusion": "volume",
+    "occlusionRadius": 0.5
+  }
+}

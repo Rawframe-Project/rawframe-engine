@@ -1,10 +1,14 @@
 #include "rawframe/audio/sounds.h"
 
+#include "acoustic_scene_state.h"
+#include "rawframe/audio/acoustic_scene.h"
 #include "rawframe/audio/errors.h"
 #include "rawframe/world/random.h"
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <maul-audio/spatializer.h>
 #include <numbers>
 #include <utility>
 
@@ -22,6 +26,41 @@ float distanceBetween(Position from, Position to) noexcept {
 
 /// What a streamed play decodes before it starts: 40 ms.
 constexpr std::size_t kPrimedFrames = 1'920;
+
+/// The points a sound with volume occlusion is seen by.
+constexpr std::uint32_t kOcclusionPoints = 32;
+
+/// The scene the spatializer's ray queries go to, or none for clear paths.
+struct Rays {
+    maudScene* scene = nullptr;
+};
+
+void anyHit(const maudRay* rays, std::uint32_t count, std::uint8_t* occluded, void* context) {
+    const Rays& kRays = *static_cast<const Rays*>(context);
+    if (kRays.scene == nullptr) {
+        std::fill_n(occluded, count, std::uint8_t{0});
+        return;
+    }
+    maudFindAnyHit(rays, count, occluded, kRays.scene);
+}
+
+void closestHit(const maudRay* rays, std::uint32_t count, maudRayHit* hits, void* context) {
+    const Rays& kRays = *static_cast<const Rays*>(context);
+    if (kRays.scene == nullptr) {
+        std::fill_n(hits, count, maudRayHit{.distance = std::numeric_limits<float>::infinity()});
+        return;
+    }
+    maudFindClosestHit(rays, count, hits, kRays.scene);
+}
+
+maudVector3 vectorOf(Position at) noexcept {
+    return maudVector3{.x = at.x, .y = at.y, .z = at.z};
+}
+
+/// Occlusion asks only where a thing is: every pose faces the one way.
+maudPose poseAt(Position at) noexcept {
+    return maudPose{.position = vectorOf(at), .orientation = maudQuaternion{.x = 0, .y = 0, .z = 0, .w = 1}};
+}
 
 /// One instance, as the owner keeps it.
 struct Live {
@@ -48,6 +87,10 @@ struct Live {
     double frame = 0;
     /// Its gain after distance, last update: what `stop_quietest` weighs.
     float audible = 1;
+    /// Its source in the spatializer, for a sound with occlusion, and what
+    /// the scene hid of it at the last step.
+    maudSourceId source{};
+    Occlusion occlusion;
 };
 
 } // namespace
@@ -79,6 +122,85 @@ struct Sounds::State {
     /// Where the listener was at the last update, and its velocity since.
     std::optional<Position> lastListener;
     Position listenerVelocity;
+    /// What hides sounds with occlusion: the scene, and Maul Audio's
+    /// spatializer whose ray queries go to it.
+    std::shared_ptr<const AcousticScene> scene;
+    Rays rays;
+    maudSpatializer* spatializer = nullptr;
+
+    State() = default;
+    State(const State&) = delete;
+    State& operator=(const State&) = delete;
+    ~State() {
+        maudDestroySpatializer(spatializer);
+    }
+
+    [[nodiscard]] bool makeSpatializer() {
+        maudSpatializerDef def = maudDefaultSpatializerDef();
+        def.sourceCapacity = static_cast<std::uint32_t>(std::min<std::size_t>(instances.size(), MAUD_MAX_SOURCES));
+        def.maxOcclusionSamples = kOcclusionPoints;
+        def.anyHit = anyHit;
+        def.closestHit = closestHit;
+        def.rayContext = &rays;
+        def.materialCapacity = static_cast<std::uint32_t>(kMaximumAcousticMaterials);
+        def.reverbRays = 0;
+        def.maxPaths = 0;
+        return maudCreateSpatializer(&def, &spatializer) == maud_success;
+    }
+
+    /// Gives a spatial instance whose sound asks for occlusion its source;
+    /// one the spatializer has no room for is heard clear.
+    void addSource(Live& live) {
+        const std::optional<Attenuation>& attenuation = sounds[live.sound].declaration.attenuation;
+        if (!attenuation || attenuation->occlusion == OcclusionMethod::None || !live.at) {
+            return;
+        }
+        maudSourceDef def = maudDefaultSourceDef();
+        def.occlusion =
+            attenuation->occlusion == OcclusionMethod::Volume ? maud_occlusionVolumetric : maud_occlusionRay;
+        def.occlusionRadius = attenuation->occlusionRadius;
+        def.occlusionSamples = kOcclusionPoints;
+        def.enableTransmission = true;
+        def.enablePathing = false;
+        if (maudCreateSource(spatializer, &def, &live.source) != maud_success) {
+            live.source = maudSourceId{};
+        }
+    }
+
+    /// Steps the spatializer for where the listener and every source are
+    /// now, and takes what each was hidden by. With no listener or no scene
+    /// every path is clear.
+    void occlude() {
+        bool any = false;
+        for (Live& live : instances) {
+            if (live.used && live.source.index1 != 0) {
+                any = true;
+                live.occlusion = Occlusion{};
+                if (live.at) {
+                    // Refused only for a place not finite, which keeps the last.
+                    const maudPose kPose = poseAt(*live.at);
+                    static_cast<void>(maudSource_SetPose(spatializer, live.source, &kPose));
+                }
+            }
+        }
+        if (!any || !listener || scene == nullptr) {
+            return;
+        }
+        const maudPose kListener = poseAt(listener->position);
+        if (maudSpatializer_SimulateDirect(spatializer, &kListener) != maud_success) {
+            return;
+        }
+        static_cast<void>(maudSpatializer_LatchResults(spatializer));
+        for (Live& live : instances) {
+            maudDirectResult result{};
+            if (live.used && live.source.index1 != 0 &&
+                maudSource_GetDirectResult(spatializer, live.source, &result) == maud_success) {
+                live.occlusion =
+                    Occlusion{.hidden = result.occlusion,
+                              .transmission = {result.transmission[0], result.transmission[1], result.transmission[2]}};
+            }
+        }
+    }
 
     [[nodiscard]] Live* liveOf(Instance instance) noexcept {
         if (instance.slot >= instances.size()) {
@@ -210,7 +332,8 @@ struct Sounds::State {
                                   .volume = 20.0F * std::log10(std::max(live.gain * audible, 1e-6F)),
                                   .pitch = live.pitch * live.doppler,
                                   .pan = pan,
-                                  .airDistance = airOf(live)};
+                                  .airDistance = airOf(live),
+                                  .occlusion = live.occlusion};
         if (declaration.loading == Loading::Stream) {
             // A stream of its own for each play, begun where the instance is
             // and primed with 40 ms so it sounds at once; the streamer keeps
@@ -251,6 +374,10 @@ struct Sounds::State {
     }
 
     void release(Live& live) noexcept {
+        if (live.source.index1 != 0) {
+            static_cast<void>(maudDestroySource(spatializer, live.source));
+            live.source = maudSourceId{};
+        }
         live.used = false;
         live.state = InstanceState::Finished;
         live.playback.reset();
@@ -357,6 +484,11 @@ Sounds::create(Mixer& mixer, const Layout& layout, const SoundsSettings& setting
     state->settings = settings;
     state->random = world::deriveStream(world::RootSeed{settings.seed}, "rawframe.audio", "sounds");
     state->instances.resize(settings.maximumInstances);
+    if (!state->makeSpatializer()) {
+        return refuse(result::ErrorClass::ResourceExhausted,
+                      AudioError::NoVoice,
+                      "the spatializer for occlusion could not be made");
+    }
     return std::unique_ptr<Sounds>{new Sounds{std::move(state)}};
 }
 
@@ -485,6 +617,10 @@ result::Result<Instance> Sounds::play(std::size_t sound, std::optional<Position>
                 .pitch = state.draw(declaration.pitchMinimum, declaration.pitchMaximum),
                 .started = ++state.serial};
     state.idle[sound] = 0;
+    state.addSource(live);
+    if (live.source.index1 != 0) {
+        state.occlude();
+    }
     const auto [kAudible, kPan] = state.placement(live);
     live.audible = kAudible;
     const bool kInRange = !declaration.attenuation || kAudible > 0;
@@ -528,6 +664,23 @@ void Sounds::setListener(std::optional<Listener> listener) {
     state_->listener = listener;
 }
 
+void Sounds::setScene(std::shared_ptr<const AcousticScene> scene) {
+    State& state = *state_;
+    std::vector<maudAcousticMaterial> materials;
+    if (scene != nullptr) {
+        for (const AcousticMaterial& material : scene->materials()) {
+            materials.push_back(maudAcousticMaterial{
+                .transmission = {material.transmission[0], material.transmission[1], material.transmission[2]}});
+        }
+    }
+    // Refused for none of these: a scene's materials are checked and within
+    // the capacity.
+    static_cast<void>(maudSpatializer_SetMaterials(
+        state.spatializer, materials.data(), static_cast<std::uint32_t>(materials.size())));
+    state.rays.scene = scene != nullptr ? scene->state_->scene : nullptr;
+    state.scene = std::move(scene);
+}
+
 void Sounds::update(float seconds) {
     State& state = *state_;
     // Velocities since the last update, for Doppler: none over no time.
@@ -556,6 +709,7 @@ void Sounds::update(float seconds) {
             live.doppler = state.dopplerOf(live);
         }
     }
+    state.occlude();
     state.mixer->collect();
     if (state.settings.streamer != nullptr) {
         state.settings.streamer->update();
@@ -597,6 +751,9 @@ void Sounds::update(float seconds) {
             if (declaration.attenuation && declaration.attenuation->air > 0) {
                 state.mixer->setAirDistance(*live.playback, state.airOf(live));
             }
+            if (live.source.index1 != 0) {
+                state.mixer->setOcclusion(*live.playback, live.occlusion);
+            }
         } else if (live.state == InstanceState::Virtual && kInRange && state.voice(live, kAudible, kPan)) {
             ++state.statistics.revived;
         }
@@ -634,7 +791,11 @@ std::optional<Heard> Sounds::heardAs(Instance instance) const noexcept {
     }
     const Live& kLive = state.instances[instance.slot];
     const auto [kGain, kPan] = state.placement(kLive);
-    return Heard{.gain = kGain, .pan = kPan, .pitch = kLive.doppler, .airDistance = state.airOf(kLive)};
+    return Heard{.gain = kGain,
+                 .pan = kPan,
+                 .pitch = kLive.doppler,
+                 .airDistance = state.airOf(kLive),
+                 .occlusion = kLive.occlusion};
 }
 
 InstanceState Sounds::state(Instance instance) const noexcept {
