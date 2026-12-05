@@ -91,6 +91,8 @@ struct Command {
     std::uint32_t loopStart = 0;
     std::uint32_t loopEnd = 0;
     std::uint32_t startFrame = 0;
+    /// Play and Stop: the mixer frame it happens on, nought for at once.
+    std::uint64_t at = 0;
     /// EffectParameter: which effect of the bus, which band, and what.
     std::uint32_t effect = 0;
     std::uint32_t band = 0;
@@ -149,6 +151,11 @@ struct Voice {
     float air = 0;
     audio::Occlusion occlusion;
     bool filtered = false;
+    /// The mixer frame it begins on, and the one its stop begins on with
+    /// the fade's fall a frame; nought for none.
+    std::uint64_t startAt = 0;
+    std::uint64_t stopAt = 0;
+    float stopStep = 0;
 };
 
 /// The filter of one voice's air and occlusion: Maul Audio's direct effect
@@ -216,6 +223,9 @@ struct Mixer::State {
     std::vector<BusRuntime> buses;
     /// Four a bus: peaks, then root mean squares, left and right.
     std::unique_ptr<std::atomic<float>[]> meters;
+    /// The frames rendered: the mix thread's, and as the owner reads them.
+    std::uint64_t rendered = 0;
+    std::atomic<std::uint64_t> clock{0};
 
     State(const Layout& made, const MixerSettings& chosen)
         : settings(chosen), layout(made), order(made.mixOrder()), commands(chosen.commandQueue),
@@ -280,6 +290,14 @@ struct Mixer::State {
         return true;
     }
 
+    /// A frame asked for, counted late when the mixer has rendered it.
+    [[nodiscard]] std::uint64_t scheduled(std::uint64_t at) noexcept {
+        if (at != 0 && at < clock.load(std::memory_order_acquire)) {
+            ++statistics.late;
+        }
+        return at;
+    }
+
     [[nodiscard]] Slot* slotOf(Playback playback) noexcept {
         if (playback.voice >= slots.size()) {
             return nullptr;
@@ -316,7 +334,8 @@ struct Mixer::State {
                                          : static_cast<std::uint32_t>(command.clip->frames()),
                           .air = command.air,
                           .occlusion = command.occlusion,
-                          .filtered = needsFilter(command.air, command.occlusion)};
+                          .filtered = needsFilter(command.air, command.occlusion),
+                          .startAt = command.at > rendered ? command.at : 0};
             if (!filters.empty()) {
                 for (maudDirectEffect* effect : filters[command.voice].channels) {
                     static_cast<void>(maudDirectEffect_Reset(effect));
@@ -327,8 +346,14 @@ struct Mixer::State {
         case Command::Kind::Stop: {
             Voice& voice = voices[command.voice];
             if (voice.active && voice.generation == command.generation && !voice.stopping) {
-                voice.stopping = true;
-                voice.fadeStep = 1.0F / std::max(command.value, 1.0F);
+                const float kStep = 1.0F / std::max(command.value, 1.0F);
+                if (command.at > rendered) {
+                    voice.stopAt = command.at;
+                    voice.stopStep = kStep;
+                } else {
+                    voice.stopping = true;
+                    voice.fadeStep = kStep;
+                }
             }
             break;
         }
@@ -337,6 +362,10 @@ struct Mixer::State {
             Voice& voice = voices[command.voice];
             if (voice.active && voice.generation == command.generation) {
                 (command.kind == Command::Kind::Volume ? voice.gain : voice.pitch) = command.value;
+                // One waiting for its frame begins at its latest volume.
+                if (command.kind == Command::Kind::Volume && voice.startAt != 0) {
+                    voice.currentGain = command.value;
+                }
             }
             break;
         }
@@ -377,14 +406,29 @@ struct Mixer::State {
 
     /// One voice into its bus for `frames` frames, through its filter once
     /// it has been given air or occlusion.
-    void mixVoice(Voice& voice, std::size_t frames) noexcept {
-        float* const bus = buses[voice.bus].buffer.data();
+    /// A voice waiting for its frame begins there, the block's frames
+    /// before it left as they are; one stopped before it began never sounds.
+    void mixVoice(Voice& voice, std::size_t blockFrames) noexcept {
+        std::size_t offset = 0;
+        if (voice.startAt != 0) {
+            if (voice.stopping || (voice.stopAt != 0 && voice.stopAt <= voice.startAt)) {
+                finish(voice);
+                return;
+            }
+            if (voice.startAt >= rendered + blockFrames) {
+                return;
+            }
+            offset = static_cast<std::size_t>(voice.startAt - rendered);
+            voice.startAt = 0;
+        }
+        const std::size_t frames = blockFrames - offset;
+        float* const bus = buses[voice.bus].buffer.data() + (offset * 2);
         if (!voice.filtered || filters.empty()) {
-            mixSource(voice, frames, bus);
+            mixSource(voice, frames, bus, rendered + offset);
             return;
         }
         std::fill_n(unfiltered.begin(), frames * 2, 0.0F);
-        mixSource(voice, frames, unfiltered.data());
+        mixSource(voice, frames, unfiltered.data(), rendered + offset);
         maudDirectParams params = maudDefaultDirectParams();
         params.distance = voice.air;
         params.occlusion = voice.occlusion.hidden;
@@ -403,10 +447,20 @@ struct Mixer::State {
         }
     }
 
-    /// One voice's frames added into `out`.
-    void mixSource(Voice& voice, std::size_t frames, float* out) noexcept {
+    /// Begins a voice's stop once mixer frame `frame` is its stop's.
+    static void stopOn(Voice& voice, std::uint64_t frame) noexcept {
+        if (voice.stopAt != 0 && frame >= voice.stopAt) {
+            voice.stopping = true;
+            voice.fadeStep = voice.stopStep;
+            voice.stopAt = 0;
+        }
+    }
+
+    /// One voice's frames added into `out`, the first of them mixer frame
+    /// `first`.
+    void mixSource(Voice& voice, std::size_t frames, float* out, std::uint64_t first) noexcept {
         if (voice.stream != nullptr) {
-            mixStream(voice, frames, out);
+            mixStream(voice, frames, out, first);
             return;
         }
         const Clip& clip = *voice.clip;
@@ -433,6 +487,7 @@ struct Mixer::State {
                 finish(voice);
                 return;
             }
+            stopOn(voice, first + frame);
             if (voice.stopping) {
                 voice.fade -= voice.fadeStep;
                 if (voice.fade <= 0) {
@@ -457,7 +512,7 @@ struct Mixer::State {
     /// One streaming voice into its bus: its position counts from the
     /// stream's next frame, and what it passes is consumed. A ring run dry
     /// holds the voice where it is, silent, and counts each frame.
-    void mixStream(Voice& voice, std::size_t frames, float* out) noexcept {
+    void mixStream(Voice& voice, std::size_t frames, float* out, std::uint64_t first) noexcept {
         Stream& stream = *voice.stream;
         const double kStep = voice.pitch * static_cast<double>(stream.rate()) / static_cast<double>(settings.rate);
         const float kFrom = voice.currentGain;
@@ -476,6 +531,7 @@ struct Mixer::State {
                     continue;
                 }
             }
+            stopOn(voice, first + frame);
             if (voice.stopping) {
                 voice.fade -= voice.fadeStep;
                 if (voice.fade <= 0) {
@@ -570,6 +626,8 @@ struct Mixer::State {
             meter[3].store(std::sqrt(power[1] / static_cast<float>(frames)), std::memory_order_relaxed);
         }
         std::copy_n(buses[0].buffer.begin(), frames * 2, output);
+        rendered += frames;
+        clock.store(rendered, std::memory_order_release);
     }
 };
 
@@ -632,7 +690,8 @@ result::Result<Playback> Mixer::play(std::shared_ptr<const Clip> clip, const Pla
                         .loop = parameters.loop,
                         .loopStart = parameters.loopStart,
                         .loopEnd = parameters.loopEnd,
-                        .startFrame = parameters.startFrame};
+                        .startFrame = parameters.startFrame,
+                        .at = state.scheduled(parameters.at)};
     if (!state.send(kPlay)) {
         return result::fail(result::ErrorClass::ResourceExhausted,
                             kAudioDomain,
@@ -680,7 +739,8 @@ result::Result<Playback> Mixer::play(std::shared_ptr<Stream> stream, const PlayP
                             .pitch = parameters.pitch,
                             .pan = std::clamp(parameters.pan, -1.0F, 1.0F),
                             .air = airOf(parameters.airDistance),
-                            .occlusion = occlusionOf(parameters.occlusion)})) {
+                            .occlusion = occlusionOf(parameters.occlusion),
+                            .at = state.scheduled(parameters.at)})) {
         stream->releasePlay();
         return result::fail(result::ErrorClass::ResourceExhausted,
                             kAudioDomain,
@@ -695,7 +755,7 @@ result::Result<Playback> Mixer::play(std::shared_ptr<Stream> stream, const PlayP
     return Playback{.voice = kVoice, .generation = kGeneration};
 }
 
-void Mixer::stop(Playback playback, float fade) {
+void Mixer::stop(Playback playback, float fade, std::uint64_t at) {
     State& state = *state_;
     Slot* slot = state.slotOf(playback);
     if (slot == nullptr || slot->state != PlaybackState::Playing) {
@@ -705,7 +765,8 @@ void Mixer::stop(Playback playback, float fade) {
     if (state.send(Command{.kind = Command::Kind::Stop,
                            .voice = playback.voice,
                            .generation = playback.generation,
-                           .value = kFrames})) {
+                           .value = kFrames,
+                           .at = state.scheduled(at)})) {
         slot->state = PlaybackState::Stopping;
     }
 }
@@ -879,6 +940,10 @@ const MixerStatistics& Mixer::statistics() const noexcept {
 
 std::uint32_t Mixer::rate() const noexcept {
     return state_->settings.rate;
+}
+
+std::uint64_t Mixer::clock() const noexcept {
+    return state_->clock.load(std::memory_order_acquire);
 }
 
 void Mixer::render(std::span<float> output) noexcept {
