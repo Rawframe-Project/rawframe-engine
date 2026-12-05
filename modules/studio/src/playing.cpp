@@ -505,10 +505,13 @@ void ShellParticipant::pollPicks(double seconds) {
     }
     const std::optional<std::string> kSource = pickedIn(kReply, scene_);
     const std::optional<Moved> kMoved = movedIn(kReply, scene_);
-    // The Select tool's drag draws a box, choosing what stands in it;
-    // its press chose what it met, as a click does, until then.
-    const std::optional<std::array<std::array<double, 3>, 2>> kBox = boxIn(kReply);
-    const bool kBoxChose = held_.tool == 0 && kBox.has_value() && chooseBoxed(*kBox);
+    // A drag draws a box, choosing what stands in it: the Select tool's
+    // from any press, which chose what it met until then, and every
+    // other tool's from a press that met neither an entity nor the mark,
+    // as the large editors do.
+    const std::optional<Boxed> kBox = boxIn(kReply);
+    const bool kMissed = kBox.has_value() && !kBox->met;
+    const bool kBoxChose = kBox.has_value() && (held_.tool == 0 || kMissed) && chooseBoxed(kBox->ways, kBox->modifiers);
     // With an extension's mode on, a click that met the scene runs it
     // there, on what it met, instead of choosing that.
     const std::optional<std::array<double, 3>> kPoint = pickedPointIn(kReply);
@@ -526,6 +529,10 @@ void ShellParticipant::pollPicks(double seconds) {
                                  ? *kSource
                                  : names_[static_cast<std::size_t>(kAt - entities_.begin())]));
         }
+    } else if (kMissed && !kBoxChose && !kSource.has_value() && kBox->modifiers == 0 &&
+               !held_.extensionMode.has_value()) {
+        // A plain click on empty space chooses none, with any tool.
+        choose({}, std::nullopt);
     }
     if (kMoved.has_value() && !kBoxChose && !kCalledOff && !lockedOf(kMoved->source).has_value()) {
         moveDragged(*kMoved);
