@@ -443,6 +443,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
     if (gizmo.has_value() && kSees) {
         addGizmo(frame, *gizmo, gizmoLit, camera.eye, camera.fovY);
     }
+    frame.ground = ground && kSees;
     return frame;
 }
 
@@ -666,6 +667,10 @@ void Scene::show(std::span<const SceneLine> lines) {
 void Scene::showGizmo(const std::optional<view::GizmoMark>& mark, view::GizmoPart lit) {
     state_->gizmo = mark;
     state_->gizmoLit = lit;
+}
+
+void Scene::showGround(bool shown) noexcept {
+    state_->ground = shown;
 }
 
 void Scene::gradeSky(bool graded) noexcept {

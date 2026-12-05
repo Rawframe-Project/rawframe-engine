@@ -50,6 +50,7 @@ struct Scene::State {
     std::vector<SceneLine> lines;
     std::optional<view::GizmoMark> gizmo;
     view::GizmoPart gizmoLit = view::GizmoPart::None;
+    bool ground = false;
     std::vector<LightInstance> punctual;
     std::optional<schema::ComponentRuntimeId> pose;
     /// Each entity's layer, and the layers whose models are left out.
