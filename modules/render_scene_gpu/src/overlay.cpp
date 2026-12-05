@@ -29,6 +29,13 @@ mrhiAccess depthOf(mrhiResourceId resource) noexcept {
 
 } // namespace
 
+GroundSpacing groundSpacing(double height) noexcept {
+    const double kHigh = std::isfinite(height) ? std::max(std::abs(height), kGroundFinest) : kGroundFinest;
+    const double kLevel = std::log10(kHigh / kGroundFinest);
+    const double kFinest = std::pow(10.0, std::floor(kLevel));
+    return GroundSpacing{.finest = kFinest, .into = kLevel - std::floor(kLevel), .widest = kFinest * 100};
+}
+
 OverlayPass::OverlayPass(mrhiDevice* native, std::uint32_t samples) noexcept
     : native_(native), samples_(std::max<std::uint32_t>(samples, 1)) {
 }
@@ -50,8 +57,9 @@ result::Status OverlayPass::declare(const render_scene::SceneFrame& frame,
                           .size = {kWidth, kHeight, 1 / kWidth, 1 / kHeight},
                           .behind = {render_scene::kOverlayBehind, 0, 0, 0}};
     // The eye's X and Z folded in doubles, before they become floats.
-    const auto kFolded = [](double place) {
-        return static_cast<float>(place - (std::floor(place / kGroundFold) * kGroundFold));
+    const GroundSpacing kSpacing = groundSpacing(frame.eye[1]);
+    const auto kFolded = [&kSpacing](double place) {
+        return static_cast<float>(place - (std::floor(place / kSpacing.widest) * kSpacing.widest));
     };
     ground_ = GroundBlock{.seen = seen,
                           .toEye = inverseOf(seen),
@@ -59,7 +67,10 @@ result::Status OverlayPass::declare(const render_scene::SceneFrame& frame,
                                   static_cast<float>(frame.eye[1]),
                                   kFolded(frame.eye[2]),
                                   frame.ground ? 1.0F : 0.0F},
-                          .axes = {static_cast<float>(frame.eye[0]), static_cast<float>(frame.eye[2]), 0, 0},
+                          .spacing = {static_cast<float>(frame.eye[0]),
+                                      static_cast<float>(frame.eye[2]),
+                                      static_cast<float>(kSpacing.finest),
+                                      static_cast<float>(kSpacing.into)},
                           .size = block_.size};
     const std::size_t kCount = std::min(frame.overlay.size(), render_scene::kMostOverlayPieces);
     for (std::size_t at = 0; at < kCount; ++at) {

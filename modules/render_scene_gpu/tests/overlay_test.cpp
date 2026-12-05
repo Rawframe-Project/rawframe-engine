@@ -3,7 +3,8 @@
 // tonemapper; a line behind a box kept faint where the box is nearer, and
 // whole beside it. And the ground's grid: its axes red and blue where
 // they pass, its lines a meter apart, nothing between them or above the
-// horizon, and hidden by a box in front of it.
+// horizon, and hidden by a box in front of it; its lines staying where
+// they are as a high eye crosses a kilometer.
 
 #include "fixture.h"
 #include "rawframe/render/frame.h"
@@ -198,4 +199,51 @@ RAWFRAME_TEST(TheGroundsGridIsDrawnToItsLinesAndHiddenByTheScene) {
     RAWFRAME_EXPECT(at(*kGround, kCell[0], kCell[1]) == at(*kPlain, kCell[0], kCell[1]));
     RAWFRAME_EXPECT(at(*kGround, kSkyward[0], kSkyward[1]) == at(*kPlain, kSkyward[0], kSkyward[1]));
     RAWFRAME_EXPECT(at(*kBoxedGround, kHidden[0], kHidden[1]) == at(*kBoxed, kHidden[0], kHidden[1]));
+}
+
+// Four hundred meters up, the widest lines are ten kilometers apart: an
+// eye a tenth of a meter to either side of a kilometer's boundary sees
+// them where they were, the picture changed by less than the step's
+// part of a pixel.
+RAWFRAME_TEST(TheGroundsGridStaysPutAsAHighEyeCrossesAKilometer) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    // Looking along -Z from far behind the X axis, so only the Z axis and
+    // the lines along it are ahead; the line ten kilometers out at X nought
+    // lies under the Z axis, the next ten kilometers to its right.
+    const auto kAt = [&](double x) {
+        SceneFrame frame = overGround(false, true);
+        frame.eye = {x, 400, 5000};
+        return drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::framesGrounded);
+    };
+    const auto kBefore = kAt(999.95);
+    const auto kAfter = kAt(1000.05);
+    RAWFRAME_EXPECT(kBefore.has_value() && kAfter.has_value());
+    if (!kBefore.has_value() || !kAfter.has_value()) {
+        return;
+    }
+    int most = 0;
+    std::size_t moved = 0;
+    for (std::uint32_t y = 0; y < kSide; ++y) {
+        for (std::uint32_t x = 0; x < kSide; ++x) {
+            const std::array<int, 3> kWas = at(*kBefore, x, y);
+            const std::array<int, 3> kNow = at(*kAfter, x, y);
+            const int kChange = std::abs(kNow[0] - kWas[0]) + std::abs(kNow[1] - kWas[1]) + std::abs(kNow[2] - kWas[2]);
+            most = std::max(most, kChange);
+            moved += kChange > 6 ? 1 : 0;
+        }
+    }
+    std::printf("grid across a kilometer: most change %d, pixels moved %zu\n", most, moved);
+    RAWFRAME_EXPECT(moved == 0);
 }

@@ -26,22 +26,35 @@ static_assert(sizeof(OverlayBlock) == 96, "the overlay's shader reads its block 
 
 /// The ground's grid's block (std140): the view and projection
 /// unjittered and its inverse, from clip space to the eye-relative World;
-/// the eye's X and Z folded into `kGroundFold` meters, its height, and
-/// whether the grid is drawn; the eye's X and Z as they are; the target's
-/// size in pixels and its inverse.
+/// the eye's X and Z folded into its widest spacing (`groundSpacing`), its
+/// height, and whether the grid is drawn; the eye's X and Z as they are,
+/// for the axes, the finest spacing and how far it has faded into the
+/// next; the target's size in pixels and its inverse.
 struct GroundBlock {
     Matrix4 seen{};
     Matrix4 toEye{};
     std::array<float, 4> eye{};
-    std::array<float, 4> axes{};
+    std::array<float, 4> spacing{};
     std::array<float, 4> size{};
 };
 static_assert(sizeof(GroundBlock) == 176, "the overlay's shader reads the grid's block as 176 bytes");
 
-/// The meters the eye's place is folded into for the grid: a whole number
-/// of its widest spacing, so the lines fall where they would, and small
-/// enough that a float about it holds a pixel's part of a meter.
-inline constexpr double kGroundFold = 1000;
+/// The eye's height up to which the grid's finest lines are a meter
+/// apart; each ten times higher, they are ten times wider apart.
+inline constexpr double kGroundFinest = 3;
+
+/// The grid's spacings for an eye `height` above the ground: its finest
+/// lines' (a meter, ten, a hundred and so on), how far they have faded
+/// into the next ten times wider, nought to one, and the widest it
+/// draws, a hundred times the finest, which the eye's place is folded
+/// into so every line falls where it would and a float about it holds a
+/// pixel's part of a spacing.
+struct GroundSpacing {
+    double finest = 1;
+    double into = 0;
+    double widest = 100;
+};
+[[nodiscard]] GroundSpacing groundSpacing(double height) noexcept;
 
 /// A piece as the overlay's shader reads it (std430): its three points,
 /// the first's fourth its width in pixels, nought for a triangle; its

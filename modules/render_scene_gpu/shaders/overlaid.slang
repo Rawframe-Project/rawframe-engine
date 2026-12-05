@@ -16,16 +16,18 @@
 import screen;
 
 // The grid's block: the view and projection unjittered, taking
-// eye-relative places, and its inverse; the eye's X and Z folded into a
-// kilometer, so a float holds the lines far out, its height, and whether
-// the grid is drawn; the eye's X and Z as they are, for the axes; and the
-// target's width and height in pixels and their inverses.
+// eye-relative places, and its inverse; the eye's X and Z folded into the
+// widest spacing drawn, so a float holds the lines far out, its height,
+// and whether the grid is drawn; the eye's X and Z as they are, for the
+// axes, the finest spacing, by the eye's height, and how far it has faded
+// into the next; and the target's width and height in pixels and their
+// inverses.
 struct Ground
 {
     float4x4 seen;
     float4x4 toEye;
     float4 eye;
-    float4 axes;
+    float4 spacing;
     float4 size;
 }
 
@@ -45,9 +47,6 @@ static const float kAxisWidth = 1.75;
 // How much nearer the scene's depth must be to hide the grid, as a share,
 // so a floor on the plane does not.
 static const float kNearer = 1.002;
-// The eye's height under which a line a meter is drawn in full; each ten
-// times higher, the spacing ten times wider.
-static const float kFinest = 3.0;
 
 // How much of a line `spacing` apart a pixel at `place` covers, the lines
 // `width` pixels wide and smoothed across their last pixel, `across` how
@@ -80,7 +79,7 @@ float4 gridAt(float2 pixel)
     const float ahead = -height / toward.y;
     const float3 hit = toward * ahead;
     const float2 place = ground.eye.xz + hit.xz;
-    const float2 fromAxes = ground.axes.xy + hit.xz;
+    const float2 fromAxes = ground.spacing.xy + hit.xz;
     // How far the ground moves across a pixel, found where every pixel
     // still runs, as derivatives need.
     const float2 across =
@@ -96,9 +95,8 @@ float4 gridAt(float2 pixel)
         return float4(0.0, 0.0, 0.0, 0.0);
     }
     // The spacings by the eye's height, each fading into the next.
-    const float level = max(log10(max(abs(height), 1e-3) / kFinest), 0.0);
-    const float fine = pow(10.0, floor(level));
-    const float into = frac(level);
+    const float fine = ground.spacing.z;
+    const float into = ground.spacing.w;
     const float minor = lineAt(place, across, fine, kLineWidth) * kMinorAlpha * (1.0 - into);
     const float middle = lineAt(place, across, fine * 10.0, kLineWidth) * lerp(kMajorAlpha, kMinorAlpha, into);
     const float major = lineAt(place, across, fine * 100.0, kLineWidth) * kMajorAlpha;
