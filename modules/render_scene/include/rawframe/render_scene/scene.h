@@ -20,6 +20,7 @@
 #include "rawframe/render_scene/components.h"
 #include "rawframe/result/result.h"
 #include "rawframe/schema/registry.h"
+#include "rawframe/view/gizmo.h"
 #include "rawframe/view/headset.h"
 #include "rawframe/view/preview.h"
 #include "rawframe/view/view.h"
@@ -648,6 +649,26 @@ struct SceneTemporal {
 /// eight frames, centered on the pixel.
 [[nodiscard]] std::array<float, 2> temporalJitter(std::uint64_t frame) noexcept;
 
+/// A piece of what an editor draws over the frame's finished picture, as
+/// its gizmo is: a line from its first point to its second, `width`
+/// pixels wide and smoothed at its sides; or, `width` nought, a triangle
+/// of all three, its edges smoothed by multisampling. Its points are
+/// eye-relative meters along the World's axes, its color linear with its
+/// alpha. Where the scene's depth is nearer, it is drawn at
+/// `kOverlayBehind` of its alpha, so what an object hides still shows.
+struct OverlayPiece {
+    std::array<std::array<float, 3>, 3> points{};
+    std::array<float, 4> color{1, 1, 1, 1};
+    float width = 0;
+
+    friend bool operator==(const OverlayPiece&, const OverlayPiece&) = default;
+};
+
+/// The pieces of the overlay one frame draws at most (a limit point).
+inline constexpr std::size_t kMostOverlayPieces = 2048;
+/// The share of its alpha a piece keeps where the scene is in front.
+inline constexpr float kOverlayBehind = 0.3F;
+
 struct SceneFrame {
     /// World axes to the eye's, and the eye's to clip space (reversed-Z,
     /// infinite far).
@@ -753,6 +774,9 @@ struct SceneFrame {
     std::vector<Matrix> palette;
     std::size_t skinned = 0;
     std::size_t paletteOverLimit = 0;
+    /// What is drawn over the finished picture, in its order, each piece
+    /// over those before: the preview's gizmo.
+    std::vector<OverlayPiece> overlay;
 
     friend bool operator==(const SceneFrame&, const SceneFrame&) = default;
 };
@@ -932,6 +956,12 @@ public:
     /// The lines each frame from the next draws, in place of those
     /// before, at most `kMostSceneLines`.
     void show(std::span<const SceneLine> lines);
+
+    /// The gizmo each frame from the next draws over its picture, in place
+    /// of the one before: `mark`'s tool's parts where it is, turned as it
+    /// is, a share of the view's height (`view::gizmoScale`), `lit` drawn
+    /// as the part under the pointer; none for none.
+    void showGizmo(const std::optional<view::GizmoMark>& mark, view::GizmoPart lit = view::GizmoPart::None);
 
     /// Whether each frame from the next draws a sky with no picture
     /// graded, as an editor's view does.

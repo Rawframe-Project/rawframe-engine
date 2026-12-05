@@ -137,6 +137,8 @@ CONTAINERS = (
     ("render_scene_gpu", "probe"),
     ("render_scene_gpu", "resolve"),
     ("render_scene_gpu", "fxaa"),
+    ("render_scene_gpu", "overlay"),
+    ("render_scene_gpu", "overlaid"),
     ("render_scene_gpu", "bloom"),
     ("render_scene_gpu", "meter"),
     ("render_scene_gpu", "skin"),

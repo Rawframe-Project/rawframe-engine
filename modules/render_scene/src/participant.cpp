@@ -26,7 +26,6 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
-#include <numbers>
 #include <optional>
 #include <string>
 
@@ -532,74 +531,29 @@ private:
         if (!kSeen) {
             return;
         }
-        // What the preview marks, as three axes a meter long, red along X,
-        // green along Y, blue along Z, and a ring about it, drawn over
-        // everything at a width the view keeps.
+        // What the preview marks, as its tool's gizmo over the picture.
         bool linesChanged = false;
         if (preview_ != nullptr && preview_->marks() != marksShown_) {
             marksShown_ = preview_->marks();
-            markLines_.clear();
-            if (const auto& kAt = preview_->marked(); kAt.has_value()) {
+            const std::optional<view::GizmoMark>& kMarked = preview_->marked();
+            if (kMarked.has_value()) {
                 ++marksDrawn_;
-                // The part under the pointer drawn white and wider.
-                const view::MarkPart kLit = preview_->lit();
-                marksLit_ += kLit != view::MarkPart::None ? 1 : 0;
-                const auto kWidth = [](bool lit) {
-                    return lit ? 1.0F / 90 : 1.0F / 150;
-                };
-                // Only the handles the author's tool uses.
-                const std::uint8_t kHandles = preview_->handles();
-                for (std::size_t axis = 0; (kHandles & view::kMarkAxes) != 0 && axis < 3; ++axis) {
-                    std::array<double, 3> to = *kAt;
-                    to[axis] += 1;
-                    const bool kAxisLit = static_cast<std::size_t>(kLit) == axis + 1;
-                    std::array<float, 4> color{0, 0, 0, 1};
-                    color[axis] = 1;
-                    if (kAxisLit) {
-                        color = {1, 1, 1, 1};
-                    }
-                    // A hundred and fiftieth of the view wide, over
-                    // everything: the mark stands out as a gizmo does.
-                    markLines_.push_back(SceneLine{.from = *kAt,
-                                                   .to = to,
-                                                   .color = color,
-                                                   .width = kWidth(kAxisLit),
-                                                   .ofView = true,
-                                                   .over = true});
-                }
-                // And a yellow ring about it on the level plane, its turn's
-                // handle.
-                for (std::size_t piece = 0; (kHandles & view::kMarkRing) != 0 && piece < view::kMarkRingPieces;
-                     ++piece) {
-                    const auto kOn = [&](std::size_t at) {
-                        const double kAngle =
-                            2 * std::numbers::pi * static_cast<double>(at) / static_cast<double>(view::kMarkRingPieces);
-                        return std::array<double, 3>{(*kAt)[0] + (view::kMarkRingRadius * std::cos(kAngle)),
-                                                     (*kAt)[1],
-                                                     (*kAt)[2] + (view::kMarkRingRadius * std::sin(kAngle))};
-                    };
-                    markLines_.push_back(SceneLine{.from = kOn(piece),
-                                                   .to = kOn(piece + 1),
-                                                   .color = kLit == view::MarkPart::Ring
-                                                                ? std::array<float, 4>{1, 1, 1, 1}
-                                                                : std::array<float, 4>{1, 0.8F, 0, 1},
-                                                   .width = kWidth(kLit == view::MarkPart::Ring),
-                                                   .ofView = true,
-                                                   .over = true});
-                }
+                marksLit_ += preview_->lit() != view::GizmoPart::None ? 1 : 0;
             }
-            linesChanged = true;
+            scene_->showGizmo(kMarked, preview_->lit());
+            for (const std::unique_ptr<Scene>& kEye : eyeScenes_) {
+                kEye->showGizmo(kMarked, preview_->lit());
+            }
         }
         // The paths the previewed scene's splines make, a cyan line through
         // each, behind what is nearer, as many pieces as the scene's lines
-        // leave room for after the mark's.
+        // hold.
         if (preview_ != nullptr && preview_->pathsShown() != pathsSeen_) {
             pathsSeen_ = preview_->pathsShown();
             pathLines_.clear();
             pathsDrawn_ = 0;
             for (const std::vector<std::array<double, 3>>& kPath : preview_->paths()) {
-                for (std::size_t at = 1; at < kPath.size() && markLines_.size() + pathLines_.size() < kMostSceneLines;
-                     ++at) {
+                for (std::size_t at = 1; at < kPath.size() && pathLines_.size() < kMostSceneLines; ++at) {
                     pathLines_.push_back(SceneLine{.from = kPath[at - 1],
                                                    .to = kPath[at],
                                                    .color = {0.2F, 0.85F, 1, 1},
@@ -617,7 +571,7 @@ private:
             outlineLines_.clear();
             for (const view::Outline& kOutline : preview_->outlines()) {
                 for (const std::array<double, 6>& kBox : kOutline.boxes) {
-                    if (markLines_.size() + pathLines_.size() + outlineLines_.size() + 12 > kMostSceneLines) {
+                    if (pathLines_.size() + outlineLines_.size() + 12 > kMostSceneLines) {
                         break;
                     }
                     addOutlineLines(kBox, kOutline.color, outlineLines_);
@@ -635,8 +589,7 @@ private:
         // And what the game's present systems drew, as it changes.
         const bool kDrawn = drawings_ != nullptr && drawings_->revision != drawnRevision_;
         if (linesChanged || kOverlays != 0 || overlaid_ || kDrawn) {
-            lines_ = markLines_;
-            lines_.insert(lines_.end(), pathLines_.begin(), pathLines_.end());
+            lines_ = pathLines_;
             lines_.insert(lines_.end(), outlineLines_.begin(), outlineLines_.end());
             if (kOverlays != 0) {
                 addOverlays(*kView.world, kOverlays);
@@ -667,6 +620,9 @@ private:
                 }
                 eyeScenes_.push_back(std::move(*made));
                 eyeScenes_.back()->show(lines_);
+                if (preview_ != nullptr) {
+                    eyeScenes_.back()->showGizmo(preview_->marked(), preview_->lit());
+                }
             }
             eyeScenes_[at]->shownAt(shown_);
             eyeScenes_[at]->extract(world, posesOf(world), &hands);
@@ -972,9 +928,6 @@ private:
     double shown_ = 0;
     /// The lines the player's view shows.
     std::vector<SceneLine> lines_;
-    /// The mark's lines, and whether the overlays drew the frame before,
-    /// the bodies they outline, and the lines they drew.
-    std::vector<SceneLine> markLines_;
     /// The splines' paths' lines, the preview's paths last seen, and how
     /// many paths it drew.
     std::vector<SceneLine> pathLines_;
@@ -983,6 +936,8 @@ private:
     std::vector<SceneLine> outlineLines_;
     std::uint64_t outlinesSeen_ = 0;
     std::uint64_t outlinesDrawn_ = 0;
+    /// Whether the overlays drew the frame before, the bodies they
+    /// outline, and the lines they drew.
     bool overlaid_ = false;
     std::optional<world::ColumnQuery> bodies_;
     std::uint64_t overlayLines_ = 0;

@@ -4,6 +4,7 @@
 #include "camera.h"
 #include "cascades.h"
 #include "decals.h"
+#include "gizmo.h"
 #include "lights.h"
 #include "lines.h"
 #include "probes.h"
@@ -437,6 +438,11 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
                      camera.elapsed);
     // The lines shown, on the material after the frame's own.
     addLines(frame, lines, camera.eye);
+    // The gizmo over the picture, at its size on the screen.
+    frame.overlay.clear();
+    if (gizmo.has_value() && kSees) {
+        addGizmo(frame, *gizmo, gizmoLit, camera.eye, camera.fovY);
+    }
     return frame;
 }
 
@@ -655,6 +661,11 @@ void Scene::replaceMaterials(std::vector<SceneMaterial> materials,
 
 void Scene::show(std::span<const SceneLine> lines) {
     state_->lines = soundLines(lines);
+}
+
+void Scene::showGizmo(const std::optional<view::GizmoMark>& mark, view::GizmoPart lit) {
+    state_->gizmo = mark;
+    state_->gizmoLit = lit;
 }
 
 void Scene::gradeSky(bool graded) noexcept {

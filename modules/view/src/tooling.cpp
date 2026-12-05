@@ -24,8 +24,22 @@ bool PreviewTooling::look(const std::optional<world_tooling::Look>& look) {
 }
 
 bool PreviewTooling::mark(const std::optional<std::array<double, 3>>& at, std::uint8_t lit, std::uint8_t handles) {
-    camera.mark(
-        at, lit <= static_cast<std::uint8_t>(MarkPart::Ring) ? static_cast<MarkPart>(lit) : MarkPart::None, handles);
+    if (!at.has_value()) {
+        camera.mark(std::nullopt);
+        return true;
+    }
+    // The older mark's word, its axes Move's gizmo and its ring Rotate's,
+    // until the tooling names the gizmo's tool and parts.
+    const GizmoTool kTool = (handles & kMarkAxes) != 0   ? GizmoTool::Move
+                            : (handles & kMarkRing) != 0 ? GizmoTool::Rotate
+                                                         : GizmoTool::None;
+    GizmoPart part = GizmoPart::None;
+    if (lit >= static_cast<std::uint8_t>(MarkPart::X) && lit <= static_cast<std::uint8_t>(MarkPart::Z)) {
+        part = static_cast<GizmoPart>(static_cast<std::uint8_t>(GizmoPart::AxisX) + lit - 1);
+    } else if (lit == static_cast<std::uint8_t>(MarkPart::Ring)) {
+        part = GizmoPart::RingY;
+    }
+    camera.mark(GizmoMark{.at = *at, .tool = kTool}, part);
     return true;
 }
 

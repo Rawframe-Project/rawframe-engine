@@ -90,6 +90,10 @@ struct RendererStatistics {
     std::uint64_t framesMetered = 0;
     /// Frames antialiased by FXAA.
     std::uint64_t framesSmoothed = 0;
+    /// Frames with an editor's overlay drawn over their picture, and the
+    /// pieces drawn.
+    std::uint64_t framesOverlaid = 0;
+    std::uint64_t overlayPieces = 0;
     /// Frames with ambient occlusion, with bloom, with
     /// screen-space reflections, with motion blur, with depth
     /// of field, and with contact shadows.
