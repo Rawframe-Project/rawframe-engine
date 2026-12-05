@@ -154,6 +154,9 @@ result::Status ShellParticipant::showMenus(ui::Node bar, std::optional<ui::Node>
     kOffer("Redo", "Edit", {"Ctrl+Y", "Ctrl+Shift+Z"}, redoNode_);
     kOffer("Duplicate", "Edit", {"Ctrl+D"}, duplicateNode_);
     kOffer("Delete", "Edit", {"Delete"}, deleteNode_);
+    if (!scene_.empty()) {
+        commands_.push_back(Command{.name = "Select All", .menu = "Edit", .keys = kKeys("Select All", {"Ctrl+A"})});
+    }
     // The chosen entity's name, or a file's chosen in Assets, as a large
     // editor's F2 renames.
     if (catalog_.offers("scene.rename_entity") || tree_->contains(browser_.rename)) {
@@ -374,6 +377,20 @@ bool ShellParticipant::runCommand(std::string_view name) {
     }
     if (kCommand->name == "Copy" || kCommand->name == "Paste") {
         copyOrPaste(kCommand->name == "Paste");
+        return true;
+    }
+    if (kCommand->name == "Select All") {
+        // Every entity of the scene shown that is not locked, as a large
+        // editor's Select All.
+        if (!documentChosen() && !live_.on) {
+            std::vector<std::string> all;
+            for (const std::string& kEach : entities_) {
+                if (!lockedOf(kEach).has_value()) {
+                    all.push_back(kEach);
+                }
+            }
+            choose(std::move(all), std::nullopt);
+        }
         return true;
     }
     if (kCommand->name == "Rename") {
