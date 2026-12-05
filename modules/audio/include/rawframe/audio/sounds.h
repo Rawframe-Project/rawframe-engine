@@ -145,16 +145,24 @@ public:
     /// its next play.
     [[nodiscard]] std::vector<std::size_t> takeIdle();
 
-    /// Plays sound `sound`, at `at` if it is spatial. Refuses a play its
-    /// full concurrency set turns away, one without a voice that may not go
+    /// Plays sound `sound`, at `at` if it is spatial, from mixer frame `on`
+    /// (`Mixer::clock`; nought for at once). Refuses a play its full
+    /// concurrency set turns away, one without a voice that may not go
     /// virtual, and one of an on-demand sound before its variants are all
     /// in (`NotLoaded`). `given` are the values of its first
-    /// parameters; the others have the ones it gives them.
+    /// parameters; the others have the ones it gives them. One gone virtual
+    /// before its frame begins at once when it comes back.
     [[nodiscard]] result::Result<Instance> play(std::size_t sound,
                                                 std::optional<Position> at = std::nullopt,
                                                 std::optional<Position> facing = std::nullopt,
-                                                const GivenParameters& given = {});
-    void stop(Instance instance, float fade = 0);
+                                                const GivenParameters& given = {},
+                                                std::uint64_t on = 0);
+    /// Fades it out over `fade` seconds, from mixer frame `on` (nought for
+    /// at once); a virtual one ends at once.
+    void stop(Instance instance, float fade = 0, std::uint64_t on = 0);
+    /// Its level in decibels on top of the volume it drew, as music's stems
+    /// mix: -80 and below is silence, +24 the most.
+    void setLevel(Instance instance, float decibels);
     /// Moves a spatial instance, and turns it to face `facing` (a direction,
     /// for its cone); its motion between updates is its velocity, for
     /// Doppler, less how far it was `shifted` without going there.

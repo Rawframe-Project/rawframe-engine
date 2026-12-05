@@ -97,6 +97,10 @@ struct Live {
     /// the scene hid of it at the last step.
     maudSourceId source{};
     Occlusion occlusion;
+    /// The mixer frame it begins on, nought for at once, and its level on
+    /// top of its gain.
+    std::uint64_t on = 0;
+    float level = 1;
 };
 
 [[nodiscard]] Position movedBy(const Position& from, const Position& by) noexcept {
@@ -367,13 +371,14 @@ struct Sounds::State {
         const LoadedSound& sound = sounds[live.sound];
         const SoundDeclaration& declaration = sound.declaration;
         PlayParameters parameters{.bus = declaration.bus,
-                                  .volume = 20.0F * std::log10(std::max(live.gain * live.drivenGain * audible, 1e-6F)),
+                                  .volume = 20.0F * std::log10(std::max(live.gain * live.level * live.drivenGain * audible, 1e-6F)),
                                   .pitch = live.pitch * live.drivenPitch * live.doppler,
                                   .pan = pan,
                                   .rises = std::exchange(live.within, false),
                                   .airDistance = airOf(live),
                                   .occlusion = live.occlusion,
-                                  .place = placeOf(live)};
+                                  .place = placeOf(live),
+                                  .at = live.frame == 0 ? live.on : 0};
         if (declaration.loading == Loading::Stream) {
             // A stream of its own for each play, begun where the instance is
             // and primed with 40 ms so it sounds at once; the streamer keeps
@@ -455,6 +460,10 @@ struct Sounds::State {
     bool advance(Live& live, float seconds) noexcept {
         const LoadedSound& sound = sounds[live.sound];
         const auto [kFrames, kRate] = lengths[live.sound][live.variant];
+        // Nothing of it has played before its frame.
+        if (live.on > mixer->clock()) {
+            return true;
+        }
         live.frame += static_cast<double>(seconds) * kRate * live.pitch * live.drivenPitch;
         const auto kLength = static_cast<double>(kFrames);
         if (!sound.declaration.loop) {
@@ -638,7 +647,8 @@ std::vector<std::size_t> Sounds::takeIdle() {
 result::Result<Instance> Sounds::play(std::size_t sound,
                                       std::optional<Position> at,
                                       std::optional<Position> facing,
-                                      const GivenParameters& given) {
+                                      const GivenParameters& given,
+                                      std::uint64_t on) {
     State& state = *state_;
     if (sound >= state.sounds.size()) {
         return refuse(result::ErrorClass::NotFound, AudioError::BadPlay, "no such sound");
@@ -675,7 +685,8 @@ result::Result<Instance> Sounds::play(std::size_t sound,
                 .lastAt = at,
                 .gain = gainOf(state.draw(declaration.volumeMinimum, declaration.volumeMaximum)),
                 .pitch = state.draw(declaration.pitchMinimum, declaration.pitchMaximum),
-                .started = ++state.serial};
+                .started = ++state.serial,
+                .on = on};
     state.begin(live);
     state.give(live, given);
     state.idle[sound] = 0;
@@ -699,17 +710,30 @@ result::Result<Instance> Sounds::play(std::size_t sound,
     return Instance{.slot = static_cast<std::uint32_t>(kFree - state.instances.begin()), .generation = live.generation};
 }
 
-void Sounds::stop(Instance instance, float fade) {
+void Sounds::stop(Instance instance, float fade, std::uint64_t on) {
     State& state = *state_;
     Live* live = state.liveOf(instance);
     if (live == nullptr) {
         return;
     }
     if (live->playback) {
-        state.mixer->stop(*live->playback, fade);
+        state.mixer->stop(*live->playback, fade, on);
         live->state = InstanceState::Stopping;
     } else {
         state.release(*live);
+    }
+}
+
+void Sounds::setLevel(Instance instance, float decibels) {
+    State& state = *state_;
+    Live* live = state.liveOf(instance);
+    if (live == nullptr || std::isnan(decibels)) {
+        return;
+    }
+    live->level = decibels <= -80 ? 0.0F : gainOf(std::min(decibels, 24.0F));
+    if (live->playback && live->state == InstanceState::Playing) {
+        state.mixer->setVolume(*live->playback,
+                               20.0F * std::log10(std::max(live->gain * live->level * live->drivenGain * live->audible, 1e-6F)));
     }
 }
 
@@ -819,7 +843,7 @@ void Sounds::update(float seconds) {
             }
         } else if (live.state == InstanceState::Playing && live.playback) {
             state.mixer->setVolume(*live.playback,
-                                   20.0F * std::log10(std::max(live.gain * live.drivenGain * kAudible, 1e-6F)));
+                                   20.0F * std::log10(std::max(live.gain * live.level * live.drivenGain * kAudible, 1e-6F)));
             state.mixer->setPan(*live.playback, kPan);
             if ((declaration.attenuation && declaration.attenuation->doppler > 0) || !declaration.drives.empty()) {
                 state.mixer->setPitch(*live.playback, live.pitch * live.drivenPitch * live.doppler);
