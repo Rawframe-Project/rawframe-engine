@@ -1,0 +1,19 @@
+module crossing
+
+// Walkers that would go straight east at their speed, before the engine
+// steers them round what is in the way.
+
+import rawframe.physics3d
+
+struct Walker {
+    speed: f32
+}
+
+fn steer(count: i32, walkers: [Walker], velocities: [physics3d.Velocity3D]) {
+    let i = 0
+    while i < count {
+        velocities[i].x = walkers[i].speed
+        velocities[i].z = 0.0
+        i = i + 1
+    }
+}

@@ -63,6 +63,42 @@ struct NavigationAgent {
 /// The agent's layout, as a program declares it.
 [[nodiscard]] const schema::ComponentLayout& navigationAgentLayout() noexcept;
 
+/// An agent's avoidance layers, `rawframe.navigation.AvoidLayers` in Kest,
+/// on an entity with an Agent: the groups it belongs to, a bit each, and
+/// the groups it passes through. It does not avoid an agent or an obstacle
+/// whose layers share a bit with its `ignores`, and takes the whole
+/// avoidance of an agent that passes through it. An agent without one
+/// belongs to none and avoids all.
+struct NavigationAvoidLayers {
+    static constexpr schema::ComponentTypeId kComponentTypeId =
+        schema::ComponentTypeId::fromText("143a56a0-2dce-44fe-8d3a-29ac61777ea1");
+    static constexpr std::string_view kComponentName = "rawframe.navigation.avoid_layers";
+
+    std::uint32_t layers = 0;
+    std::uint32_t ignores = 0;
+};
+
+[[nodiscard]] const schema::ComponentLayout& navigationAvoidLayersLayout() noexcept;
+
+/// Something agents steer round, `rawframe.navigation.Obstacle` in Kest, on
+/// an entity with a 3D pose that is no agent: a circle of `radius` about
+/// the pose where it is above nought, else a box `halfX` by `halfZ` about
+/// it, turned only about +Y. It moves at the entity's 3D velocity, where it
+/// has one, without turning; it belongs to the groups `layers` names, as an
+/// agent's. One not finite, too large, or of no size is left out.
+struct NavigationObstacle {
+    static constexpr schema::ComponentTypeId kComponentTypeId =
+        schema::ComponentTypeId::fromText("de9ab5cf-401a-4308-a053-d048c5ff7a92");
+    static constexpr std::string_view kComponentName = "rawframe.navigation.obstacle";
+
+    float radius = 0;
+    float halfX = 0;
+    float halfZ = 0;
+    std::uint32_t layers = 0;
+};
+
+[[nodiscard]] const schema::ComponentLayout& navigationObstacleLayout() noexcept;
+
 /// A static body's ground, `rawframe.navigation.Surface` in Kest, in a game
 /// with area lines: the area its triangles are baked as, by its number
 /// (a spawn line or a scene may give its name); nought or one is plain
@@ -104,6 +140,11 @@ struct GameNavmeshStatistics {
     std::uint64_t bakes = 0;
     /// Agent steps the avoid system took.
     std::uint64_t avoided = 0;
+    /// Obstacles the agents steered round, one for each step.
+    std::uint64_t obstacles = 0;
+    /// Obstacles left out, one for each step: not finite, too large, of no
+    /// size, or past the points one step takes.
+    std::uint64_t obstaclesLeftOut = 0;
     /// Bakes Maul Nav refused, the navmesh left as it was.
     std::uint64_t bakesRefused = 0;
     std::uint64_t tilesBaked = 0;
@@ -138,7 +179,8 @@ public:
     /// The navmesh, once a bake made it; null before.
     [[nodiscard]] navigation::Navmesh* navmesh() noexcept;
 
-    /// Steers every agent round the others for one step of `seconds`.
+    /// Steers every agent round the others and the obstacles for one step
+    /// of `seconds`.
     [[nodiscard]] result::Status avoid(world::World& world, double seconds);
 
     [[nodiscard]] GameNavmeshStatistics statistics() const noexcept;
@@ -184,9 +226,26 @@ private:
     /// The avoid system and what it works with, when the game has agents.
     std::unique_ptr<world::System> avoidSystem_;
     std::unique_ptr<navigation::Avoidance> avoidance_;
-    using AgentQuery = world::
-        Query<world::Write<NavigationAgent>, world::Read<physics3d::Pose3D>, world::Write<physics3d::Velocity3D>>;
+    using AgentQuery = world::Query<world::Write<NavigationAgent>,
+                                    world::Read<physics3d::Pose3D>,
+                                    world::Write<physics3d::Velocity3D>,
+                                    world::Without<NavigationAvoidLayers>>;
+    using LayeredAgentQuery = world::Query<world::Write<NavigationAgent>,
+                                           world::Read<physics3d::Pose3D>,
+                                           world::Write<physics3d::Velocity3D>,
+                                           world::Read<NavigationAvoidLayers>>;
+    using ObstacleQuery = world::Query<world::Read<NavigationObstacle>,
+                                       world::Read<physics3d::Pose3D>,
+                                       world::Without<physics3d::Velocity3D>,
+                                       world::Without<NavigationAgent>>;
+    using MovingObstacleQuery = world::Query<world::Read<NavigationObstacle>,
+                                             world::Read<physics3d::Pose3D>,
+                                             world::Read<physics3d::Velocity3D>,
+                                             world::Without<NavigationAgent>>;
     std::optional<AgentQuery> agentQuery_;
+    std::optional<LayeredAgentQuery> layeredAgentQuery_;
+    std::optional<ObstacleQuery> obstacleQuery_;
+    std::optional<MovingObstacleQuery> movingObstacleQuery_;
     std::vector<schema::ComponentRuntimeId> avoidReads_;
     std::vector<schema::ComponentRuntimeId> avoidWrites_;
     struct AgentRow {
@@ -194,11 +253,24 @@ private:
         NavigationAgent* agent = nullptr;
         const physics3d::Pose3D* pose = nullptr;
         physics3d::Velocity3D* velocity = nullptr;
+        NavigationAvoidLayers layers;
     };
     std::vector<AgentRow> rows_;
     std::vector<navigation::AvoidingAgent> agents_;
     std::vector<navigation::Ground> velocities_;
+    std::vector<navigation::AvoidingObstacle> obstacles_;
+    /// Obstacles this step, the first of obstacles_ in use, and their points.
+    std::size_t obstacleCount_ = 0;
+    std::size_t obstaclePoints_ = 0;
+    /// Adds an obstacle as its pose places it and its velocity moves it, or
+    /// counts it left out.
+    void addObstacle(world::EntityHandle entity,
+                     const NavigationObstacle& obstacle,
+                     const physics3d::Pose3D& pose,
+                     const physics3d::Velocity3D* velocity);
     std::uint64_t avoided_ = 0;
+    std::uint64_t obstaclesAvoided_ = 0;
+    std::uint64_t obstaclesLeftOut_ = 0;
 };
 
 /// Adds `Navigation.next(fromX, fromY, fromZ, toX, toY, toZ)`, the next

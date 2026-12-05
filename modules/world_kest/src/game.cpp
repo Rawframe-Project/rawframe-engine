@@ -975,13 +975,16 @@ result::Result<GameDescription> parseGame(std::string_view text) {
     if (game.navigation.has_value()) {
         game.navigation->areas = std::move(areas);
     }
-    // A game that navigates has agents to steer round each other, volumes
+    // A game that navigates has agents to steer round each other and
+    // obstacles, in layers they may pass through, volumes
     // that mark or close ground, and its static bodies' surfaces where it
     // names kinds of ground.
     if (game.navigation.has_value()) {
-        game.components.push_back(GameComponent{.id = NavigationAgent::kComponentTypeId,
-                                                .name = std::string{NavigationAgent::kComponentName},
-                                                .kestType = "Agent"});
+        for (const schema::ComponentLayout* kLayout :
+             {&navigationAgentLayout(), &navigationAvoidLayersLayout(), &navigationObstacleLayout()}) {
+            game.components.push_back(GameComponent{
+                .id = kLayout->id, .name = std::string{kLayout->name}, .kestType = std::string{kLayout->scriptType}});
+        }
         game.components.push_back(GameComponent{.id = NavigationVolume::kComponentTypeId,
                                                 .name = std::string{NavigationVolume::kComponentName},
                                                 .kestType = "Volume"});
