@@ -191,6 +191,9 @@ result::Status ShellParticipant::showMenus(ui::Node bar, std::optional<ui::Node>
           std::tuple<std::string_view, std::string_view, std::size_t>{"Scale tool", "R", 3}}) {
         kOffer(kName, "Edit", {std::string{kKey}}, held_.tools[kAt]);
     }
+    // The handles along the entity's own axes or the World's, as Roblox
+    // Studio's Control-L switches them.
+    kOffer("Local or World handles", "Edit", {"Ctrl+L"}, held_.worldButton);
     kOffer("Assets", "Window", {}, assetsTab_);
     kOffer("History", "Window", {}, historyTab_);
     kOffer("Console", "Window", {}, consoleTab_);
