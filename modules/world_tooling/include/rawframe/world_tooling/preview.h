@@ -62,6 +62,16 @@ struct Clicked {
     std::array<double, 3> flownTarget{};
 };
 
+/// An entity an author holds in a drag, by its handle's slot and
+/// generation, drawn where the drag has it: its place in metres and its
+/// turn, a unit quaternion x, y, z, w.
+struct Held {
+    std::uint32_t slot = 0;
+    std::uint32_t generation = 0;
+    std::array<double, 3> at{};
+    std::array<double, 4> turn{0, 0, 0, 1};
+};
+
 /// One step of the frame a preview last drew: a pass by its
 /// renderer's name, a mesh by its identity, a material by its place, and
 /// how many instances.
@@ -134,6 +144,14 @@ public:
     /// what the preview draws, none for none; whether the Runtime
     /// hides layers.
     virtual bool hide(const std::vector<std::uint32_t>& /*layers*/) {
+        return false;
+    }
+    /// Draws `held` where a drag has it until the World puts it there, in
+    /// place of any it drew so, or none, the entity drawn where the World
+    /// has it at once; whether the Runtime draws held entities. The World
+    /// is not changed: an editor's drag is shown as it goes and written to
+    /// its scene when let go.
+    virtual bool hold(const std::optional<Held>& /*held*/) {
         return false;
     }
     /// Splits the preview's window to show `others` beside its own look,

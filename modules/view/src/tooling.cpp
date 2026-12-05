@@ -109,6 +109,15 @@ bool PreviewTooling::hide(const std::vector<std::uint32_t>& layers) {
     return true;
 }
 
+bool PreviewTooling::hold(const std::optional<world_tooling::Held>& held) {
+    if (!held.has_value()) {
+        camera.hold(std::nullopt);
+        return true;
+    }
+    camera.hold(HeldPose{.slot = held->slot, .generation = held->generation, .at = held->at, .turn = held->turn});
+    return true;
+}
+
 bool PreviewTooling::split(const std::vector<world_tooling::Look>& others) {
     std::vector<Perspective> made;
     for (const world_tooling::Look& kOther : others) {

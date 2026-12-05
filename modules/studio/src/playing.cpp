@@ -474,13 +474,23 @@ void ShellParticipant::attachPlayed(double seconds) {
 }
 
 void ShellParticipant::pollPicks(double seconds) {
+    // Often, as nothing waits for the preview's answer; every iteration
+    // for a game in this process, which answers at once, so a drag
+    // follows the pointer in the frame it moved.
+    const bool kHere = playing_.has_value() && playing_->inProcess();
     if (!previewing_ || !preview_.has_value() || preview_->serverEndpoint.empty() || preview_->observe ||
-        seconds < nextPick_) {
+        (!kHere && seconds < nextPick_)) {
         return;
     }
-    // Often, as nothing waits for the preview's answer.
     nextPick_ = seconds + 0.05;
     const std::string kReply = ask(pickRecord(next(), scene_));
+    // A press after the one a drag held: that one was let go where the
+    // preview did not see it, so it moved nothing.
+    const std::int64_t kPress = clicksIn(kReply);
+    if (dragging_.held.has_value() && kPress != dragging_.held->press) {
+        callOffDrag("let go outside the view");
+    }
+    const bool kCalledOff = dragging_.calledOff != 0 && kPress == dragging_.calledOff;
     // Said once each time another part is lit, so what waits on a hover
     // waits for it.
     if (std::string lit = litIn(kReply); lit != lit_) {
@@ -516,14 +526,12 @@ void ShellParticipant::pollPicks(double seconds) {
                                  : names_[static_cast<std::size_t>(kAt - entities_.begin())]));
         }
     }
-    if (kMoved.has_value() && !kBoxChose && !lockedOf(kMoved->source).has_value()) {
+    if (kMoved.has_value() && !kBoxChose && !kCalledOff && !lockedOf(kMoved->source).has_value()) {
         moveDragged(*kMoved);
     } else if (const std::optional<Moved> kDragging = movedIn(kReply, scene_, "dragging");
-               kDragging.has_value() && seconds >= nextLiveStep_ && !lockedOf(kDragging->source).has_value()) {
-        // A drag shown as it goes, ten steps a second, as the edit view
-        // follows the scene.
-        nextLiveStep_ = seconds + 0.1;
-        moveDragged(*kDragging, true);
+               kDragging.has_value() && !kCalledOff && !lockedOf(kDragging->source).has_value()) {
+        // A drag shown as it goes, each step drawn where it has it.
+        moveDragged(*kDragging, true, kPress);
     }
     // The view moved in the played game, shown in the view's fields.
     if (auto viewed = viewedIn(kReply); viewed.has_value()) {
@@ -583,7 +591,7 @@ std::optional<std::map<std::string, double, std::less<>>> ShellParticipant::pose
     return std::nullopt;
 }
 
-void ShellParticipant::markChosen() {
+void ShellParticipant::markChosen(bool letGo) {
     if (!previewing_ || scene_.empty()) {
         return;
     }
@@ -596,7 +604,9 @@ void ShellParticipant::markChosen() {
     // Its handles the tool's: Move's axes, Rotate's ring, none for
     // Select, which only chooses, or Scale, which has none of its own.
     constexpr std::array<std::string_view, 4> kHandles = {"none", "axes", "ring", "none"};
-    const std::string kReply = ask(markRecord(next(), scene_, at, kHandles[held_.tool % kHandles.size()]));
+    const Value kLetGo;
+    const std::string kReply =
+        ask(markRecord(next(), scene_, at, kHandles[held_.tool % kHandles.size()], letGo ? &kLetGo : nullptr));
     if (kReply.find("\"marked\":true") == std::string::npos) {
         return;
     }
@@ -721,27 +731,77 @@ void ShellParticipant::scaleDragged(const Moved& moved, std::map<std::string, do
     commitAll(std::move(operations), "sized by dragging", moved.source);
 }
 
-void ShellParticipant::moveDragged(const Moved& moved, bool live) {
+void ShellParticipant::callOffDrag(std::string_view why) {
+    if (!dragging_.held.has_value()) {
+        return;
+    }
+    dragging_.calledOff = dragging_.held->press;
+    const std::string kSource = std::move(dragging_.held->source);
+    dragging_.held.reset();
+    markChosen(true);
+    say("drag called off");
+    emitter_.log(diagnostics::Severity::Info,
+                 kDragCalledOff,
+                 "a drag in the played game was called off, and nothing written",
+                 {diagnostics::field("entity", std::string_view{kSource}), diagnostics::field("why", why)});
+}
+
+void ShellParticipant::holdDragged(const std::string& source, const std::map<std::string, double, std::less<>>& pose) {
+    const auto kValueOf = [&pose](std::string_view part) {
+        const auto kFound = pose.find(part);
+        return kFound != pose.end() ? kFound->second : 0.0;
+    };
+    const std::array<double, 7> kDrawn{
+        kValueOf("x"), kValueOf("y"), kValueOf("z"), kValueOf("qx"), kValueOf("qy"), kValueOf("qz"), kValueOf("qw")};
+    if (!dragging_.held.has_value() || dragging_.held->shown == kDrawn) {
+        return;
+    }
+    // A turn of all noughts is none.
+    const bool kNone = kDrawn[3] == 0 && kDrawn[4] == 0 && kDrawn[5] == 0 && kDrawn[6] == 0;
+    Value turn = Value::array();
+    for (const double kPart : kNone ? std::array<double, 4>{0, 0, 0, 1}
+                                    : std::array<double, 4>{kDrawn[3], kDrawn[4], kDrawn[5], kDrawn[6]}) {
+        turn.push(Value::real(kPart));
+    }
+    Value held = Value::object();
+    held.add("source", Value::string(source));
+    held.add("turn", std::move(turn));
+    constexpr std::array<std::string_view, 4> kHandles = {"none", "axes", "ring", "none"};
+    const std::string kReply = ask(markRecord(next(),
+                                              scene_,
+                                              std::array<double, 3>{kDrawn[0], kDrawn[1], kDrawn[2]},
+                                              kHandles[held_.tool % kHandles.size()],
+                                              &held));
+    if (kReply.find("\"held\":true") != std::string::npos) {
+        dragging_.held->shown = kDrawn;
+        ++dragging_.steps;
+    }
+}
+
+void ShellParticipant::moveDragged(const Moved& moved, bool live, std::int64_t press) {
     // A drag shown as it goes moved it from where it began.
-    const bool kGoing = liveDrag_.has_value() && liveDrag_->source == moved.source;
-    const bool kAmends = kGoing && liveDrag_->steps > 0;
-    // A press let go where it went down is a click, not a drag, unless the
-    // drag went out and came back.
-    if (std::abs(moved.x) < 0.01 && std::abs(moved.y) < 0.01 && std::abs(moved.z) < 0.01 && (live || !kAmends)) {
-        if (!live) {
-            liveDrag_.reset();
+    const bool kGoing = dragging_.held.has_value() && dragging_.held->source == moved.source;
+    // A press let go where it went down is a click, not a drag; one that
+    // went out and came back is drawn back where it began, and writes
+    // nothing.
+    if (std::abs(moved.x) < 0.01 && std::abs(moved.y) < 0.01 && std::abs(moved.z) < 0.01 && (!live || !kGoing)) {
+        if (!live && kGoing) {
+            dragging_.held.reset();
+            markChosen(true);
         }
         return;
     }
     std::string why;
     const std::optional<Catalog::Component> kPose = componentNamed(catalog_, "rawframe.physics3d.pose", why);
     std::optional<std::map<std::string, double, std::less<>>> held =
-        kGoing ? std::optional{liveDrag_->pose} : poseOf(moved.source);
-    if (!kPose.has_value() || !held.has_value()) {
+        kGoing ? std::optional{dragging_.held->pose} : poseOf(moved.source);
+    // The toolbar's tool says what a drag does: Select only
+    // chooses, Rotate turns whatever was grabbed, Scale sizes the body.
+    if (!kPose.has_value() || !held.has_value() || held_.tool == 0 || (live && held_.tool == 3)) {
         return;
     }
     if (live && !kGoing) {
-        liveDrag_ = LiveDrag{.source = moved.source, .pose = *held};
+        dragging_.held = Dragging::Held{.source = moved.source, .pose = *held, .press = press};
     }
     std::map<std::string, double, std::less<>>& pose = *held;
     std::vector<std::pair<std::string, double>> changed;
@@ -751,13 +811,11 @@ void ShellParticipant::moveDragged(const Moved& moved, bool live) {
     const auto kPlaced = [this](double was, double by) {
         return by != 0 ? snapped(was + by, snap_.move) : was;
     };
-    // The toolbar's tool says what a drag does: Select only
-    // chooses, Rotate turns whatever was grabbed, Scale sizes the body.
-    if (held_.tool == 0 || (live && held_.tool == 3)) {
-        return;
-    }
     if (held_.tool == 3) {
-        liveDrag_.reset();
+        if (dragging_.held.has_value()) {
+            dragging_.held.reset();
+            markChosen(true);
+        }
         scaleDragged(moved, pose);
         return;
     }
@@ -791,6 +849,8 @@ void ShellParticipant::moveDragged(const Moved& moved, bool live) {
         done = "turned by dragging";
     }
     std::vector<Value> operations;
+    // Where it is drawn as it goes: the values written once let go.
+    std::map<std::string, double, std::less<>> drawn = pose;
     for (const auto& [kPart, kValue] : changed) {
         Value operation = Value::object();
         operation.add("operation", Value::string("scene.set_field"));
@@ -800,32 +860,32 @@ void ShellParticipant::moveDragged(const Moved& moved, bool live) {
         Value value = Value::object();
         // Places to the millimetre, turns to a millionth.
         const double kStep = kPart.starts_with('q') ? 1e6 : 1e3;
-        value.add("real", Value::real(std::round(kValue * kStep) / kStep));
+        drawn[kPart] = std::round(kValue * kStep) / kStep;
+        value.add("real", Value::real(drawn[kPart]));
         operation.add("value", std::move(value));
         operations.push_back(std::move(operation));
     }
     if (live) {
-        // Quietly, the panels shown again once it is let go.
-        if (outcomeOf(ask(kAmends ? amendRecord(next(), scene_, std::move(operations))
-                                  : applyRecord(next(), scene_, std::move(operations))))
-                .done) {
-            ++liveDrag_->steps;
-            ++liveSteps_;
-        }
+        holdDragged(moved.source, drawn);
         return;
     }
-    liveDrag_.reset();
+    const bool kHeld = dragging_.held.has_value();
+    dragging_.held.reset();
     ++dragged_;
     raised_ += done == "raised by dragging" ? 1 : 0;
     turned_ += done == "turned by dragging" ? 1 : 0;
     snapped_ += snap_.move > 0 || snap_.turn > 0 ? 1 : 0;
-    commitAll(std::move(operations), done, moved.source, kAmends);
+    // Drawn where it was let go until the World takes the scene's edit,
+    // unless the edit was refused.
+    if (!commitAll(std::move(operations), done, moved.source) && kHeld) {
+        markChosen(true);
+    }
     emitter_.log(diagnostics::Severity::Info,
                  kDragged,
                  "a drag in the played game was committed",
                  {diagnostics::field("entity", std::string_view{moved.source}),
                   diagnostics::field("how", done),
-                  diagnostics::field("stepsShown", liveSteps_)});
+                  diagnostics::field("stepsShown", dragging_.steps)});
 }
 
 void ShellParticipant::attachPreview() {

@@ -56,6 +56,10 @@ struct Scene::State {
     std::optional<schema::ComponentRuntimeId> layer;
     std::vector<std::uint32_t> hiddenLayers;
     std::uint64_t modelsHidden = 0;
+    /// What an editor's drag holds, and the last hold the World was seen
+    /// to meet.
+    std::optional<view::HeldPose> held;
+    std::uint64_t heldMet = 0;
     /// The game's placements, and its tracking.
     std::vector<schema::ComponentRuntimeId> placements;
     std::vector<schema::ComponentRuntimeId> tracking;

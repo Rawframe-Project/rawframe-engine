@@ -210,12 +210,6 @@ Value applyRecord(std::int64_t id, std::string_view scene, std::vector<Value> gi
     return record;
 }
 
-Value amendRecord(std::int64_t id, std::string_view scene, std::vector<Value> given) {
-    Value record = applyRecord(id, scene, std::move(given));
-    record.add("amends", Value::boolean(true));
-    return record;
-}
-
 Value togetherRecord(std::int64_t id, std::vector<std::pair<std::string, std::vector<Value>>> parts) {
     Value documents = Value::array();
     for (auto& [scene, operations] : parts) {
@@ -496,10 +490,14 @@ Value pickRecord(std::int64_t id, std::string_view scene) {
 Value markRecord(std::int64_t id,
                  std::string_view scene,
                  const std::optional<std::array<double, 3>>& at,
-                 std::string_view handles) {
+                 std::string_view handles,
+                 const Value* held) {
     Value made = recordOf("authoring.mark", id, scene);
     if (handles != "all") {
         made.add("handles", Value::string(std::string{handles}));
+    }
+    if (held != nullptr) {
+        made.add("held", *held);
     }
     Value point;
     if (at.has_value()) {
@@ -538,6 +536,13 @@ std::optional<std::string> pickedIn(std::string_view reply, std::string_view sce
         return std::nullopt;
     }
     return *source->text();
+}
+
+std::int64_t clicksIn(std::string_view reply) {
+    const auto kParsed = document::parse(reply);
+    const Value* answer = kParsed.has_value() ? kParsed->find("answer") : nullptr;
+    const Value* clicks = answer != nullptr ? answer->find("clicks") : nullptr;
+    return clicks != nullptr ? clicks->integer().value_or(0) : 0;
 }
 
 std::optional<std::array<double, 3>> pickedPointIn(std::string_view reply) {

@@ -112,6 +112,19 @@ struct Outline {
 /// frame says how many it left out.
 inline constexpr std::size_t kMostFrameSteps = 4096;
 
+/// An entity an author holds in a drag, drawn where the drag has it
+/// until the World puts it there: its handle's slot and generation, its
+/// place in metres, its turn as a unit quaternion x, y, z, w, and which
+/// hold it is, counted from one, so a renderer tells a new hold from one
+/// it saw met.
+struct HeldPose {
+    std::uint32_t slot = 0;
+    std::uint32_t generation = 0;
+    std::array<double, 3> at{};
+    std::array<double, 4> turn{0, 0, 0, 1};
+    std::uint64_t serial = 0;
+};
+
 /// The older mark's handles as the tooling still names them, a bit each:
 /// its axes, drawn as Move's gizmo, and its ring, as Rotate's.
 inline constexpr std::uint8_t kMarkAxes = 1;
@@ -245,6 +258,18 @@ public:
     }
     [[nodiscard]] const std::vector<std::uint32_t>& hidden() const noexcept {
         return hidden_;
+    }
+
+    /// The entity an author holds in a drag, drawn where `held` has it
+    /// until the World puts it there, or none.
+    void hold(std::optional<HeldPose> held) noexcept {
+        if (held.has_value()) {
+            held->serial = ++holds_;
+        }
+        held_ = held;
+    }
+    [[nodiscard]] const std::optional<HeldPose>& held() const noexcept {
+        return held_;
     }
 
     /// The looks the preview's window is split to show beside its own,
@@ -426,6 +451,8 @@ private:
     std::optional<Ray> lastRelease_;
     std::uint64_t releases_ = 0;
     std::vector<std::uint32_t> hidden_;
+    std::optional<HeldPose> held_;
+    std::uint64_t holds_ = 0;
     ViewMode mode_ = ViewMode::Lit;
     std::uint8_t overlays_ = 0;
     std::vector<Perspective> others_;

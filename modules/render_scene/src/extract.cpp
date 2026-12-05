@@ -4,7 +4,9 @@
 #include "scene_state.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <optional>
 
 namespace rawframe::render_scene {
 
@@ -71,10 +73,41 @@ std::uint64_t Scene::modelsHidden() const noexcept {
     return state_->modelsHidden;
 }
 
+void Scene::hold(const std::optional<view::HeldPose>& held) noexcept {
+    state_->held = held;
+}
+
+namespace {
+
+/// Whether `pose` stands where `held` has it: within a micrometre, and a
+/// turn within what a float keeps of the millionth a drag writes.
+bool meets(const physics3d::Pose3D& pose, const view::HeldPose& held) noexcept {
+    constexpr double kPlace = 1e-6;
+    constexpr double kTurn = 1e-5;
+    return std::abs(pose.x - held.at[0]) <= kPlace && std::abs(pose.y - held.at[1]) <= kPlace &&
+           std::abs(pose.z - held.at[2]) <= kPlace && std::abs(pose.qx - held.turn[0]) <= kTurn &&
+           std::abs(pose.qy - held.turn[1]) <= kTurn && std::abs(pose.qz - held.turn[2]) <= kTurn &&
+           std::abs(pose.qw - held.turn[3]) <= kTurn;
+}
+
+} // namespace
+
 void Scene::extract(world::World& world, const world_animation::AnimationQueries* poses, const HandsInWorld* hands) {
     State& state = *state_;
     state.extracted.clear();
     state.posed.clear();
+    // The held entity, while the World has not yet put it where its hold
+    // has it.
+    std::optional<world::EntityHandle> held;
+    if (state.held.has_value() && state.held->serial != state.heldMet && state.pose.has_value()) {
+        const world::EntityHandle kHeld{.slot = state.held->slot, .generation = state.held->generation};
+        const auto* kPose = static_cast<const physics3d::Pose3D*>(world.getErased(kHeld, *state.pose));
+        if (kPose != nullptr && meets(*kPose, *state.held)) {
+            state.heldMet = state.held->serial;
+        } else if (kPose != nullptr) {
+            held = kHeld;
+        }
+    }
     for (std::size_t component = 0; component < state.models.size(); ++component) {
         state.models[component].forEachChunk(world, [&](const world::ColumnChunk& chunk) {
             for (std::size_t row = 0; row < chunk.entities.size(); ++row) {
@@ -95,6 +128,13 @@ void Scene::extract(world::World& world, const world_animation::AnimationQueries
                             static_cast<const physics3d::Pose3D*>(world.getErased(instance.entity, *state.pose))) {
                         instance.position = {pose->x, pose->y, pose->z};
                         instance.rotation = {pose->qx, pose->qy, pose->qz, pose->qw};
+                    }
+                    if (held == instance.entity) {
+                        instance.position = state.held->at;
+                        instance.rotation = {static_cast<float>(state.held->turn[0]),
+                                             static_cast<float>(state.held->turn[1]),
+                                             static_cast<float>(state.held->turn[2]),
+                                             static_cast<float>(state.held->turn[3])};
                     }
                 }
                 // Drawn where it is placed, if it is.
