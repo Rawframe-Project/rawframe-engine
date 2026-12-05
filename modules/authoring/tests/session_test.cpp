@@ -76,22 +76,22 @@ RAWFRAME_TEST(EachVerbsRecordIsReadWithItsMembers) {
     // A mark is a point of three numbers, or null, and nothing else.
     RAWFRAME_EXPECT(!readSessionRecord(R"({"kind":"authoring.mark","scene":"b.scene","at":[1,2]})", id).has_value());
     RAWFRAME_EXPECT(!readSessionRecord(R"({"kind":"authoring.mark","scene":"b.scene"})", id).has_value());
-    // Its handles by name, all unless named.
-    RAWFRAME_EXPECT(kMark.has_value() && kMark->handles == 3);
-    const auto kRing =
-        readSessionRecord(R"({"kind":"authoring.mark","id":14,"scene":"b.scene","at":null,"handles":"ring"})", id);
-    RAWFRAME_EXPECT(kRing.has_value() && kRing->handles == 2);
+    // Its gizmo's tool by name, Move's unless named.
+    RAWFRAME_EXPECT(kMark.has_value() && kMarkTools.at(kMark->tool) == "move");
+    const auto kScale =
+        readSessionRecord(R"({"kind":"authoring.mark","id":14,"scene":"b.scene","at":null,"tool":"scale"})", id);
+    RAWFRAME_EXPECT(kScale.has_value() && kMarkTools.at(kScale->tool) == "scale");
     RAWFRAME_EXPECT(
-        !readSessionRecord(R"({"kind":"authoring.mark","scene":"b.scene","at":null,"handles":"arrows"})", id)
-             .has_value());
+        !readSessionRecord(R"({"kind":"authoring.mark","scene":"b.scene","at":null,"tool":"axes"})", id).has_value());
     // What a drag holds there: a source and a turn of length one, at a
     // point; or null, letting go.
     const auto kHeld =
-        readSessionRecord(R"({"kind":"authoring.mark","id":16,"scene":"b.scene","at":[1,0,2],"handles":"axes",)"
+        readSessionRecord(R"({"kind":"authoring.mark","id":16,"scene":"b.scene","at":[1,0,2],"tool":"rotate",)"
                           R"("held":{"source":"6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360","turn":[0,0.6,0,0.8]}})",
                           id);
     RAWFRAME_EXPECT(kHeld.has_value() && kHeld->held.has_value() && kHeld->mark.has_value() &&
-                    kHeld->heldTurn[1] == 0.6 && kHeld->heldTurn[3] == 0.8 && kHeld->handles == 1 && !kHeld->letGo);
+                    kHeld->heldTurn[1] == 0.6 && kHeld->heldTurn[3] == 0.8 && kMarkTools.at(kHeld->tool) == "rotate" &&
+                    !kHeld->letGo);
     const auto kLetGoMark =
         readSessionRecord(R"({"kind":"authoring.mark","id":17,"scene":"b.scene","at":[1,0,2],"held":null})", id);
     RAWFRAME_EXPECT(kLetGoMark.has_value() && kLetGoMark->letGo && !kLetGoMark->held.has_value() &&

@@ -60,6 +60,11 @@ struct Clicked {
     std::uint64_t flights = 0;
     std::array<double, 3> flownEye{};
     std::array<double, 3> flownTarget{};
+    /// The view the rays are made in, while the preview looks: its eye,
+    /// and its field of view in degrees, as a gizmo drawn in it is sized.
+    bool viewed = false;
+    std::array<double, 3> eye{};
+    double fieldOfView = 0;
 };
 
 /// An entity an author holds in a drag, by its handle's slot and
@@ -112,12 +117,12 @@ public:
         return std::nullopt;
     }
     /// Marks a point of the World in the preview, as an author chose
-    /// something there, or none, its part `lit` drawn lit: 0 none, 1
-    /// to 3 the X, Y, and Z axes, 4 the ring, its `handles` drawn, a
-    /// bit each, 1 the axes and 2 the ring; whether the Runtime
-    /// shows a mark.
+    /// something there, or none: the gizmo of the tool named `tool`
+    /// (none, move, rotate, scale), its part named `lit` drawn lit (x,
+    /// ring_y, scale_z and so on; empty for none); whether the Runtime
+    /// shows a mark. A name the Runtime does not know marks nothing.
     virtual bool
-    mark(const std::optional<std::array<double, 3>>& /*at*/, std::uint8_t /*lit*/, std::uint8_t /*handles*/) {
+    mark(const std::optional<std::array<double, 3>>& /*at*/, std::string_view /*tool*/, std::string_view /*lit*/) {
         return false;
     }
     /// Draws the paths a previewed scene's splines make, each its points in

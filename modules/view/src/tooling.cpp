@@ -23,23 +23,17 @@ bool PreviewTooling::look(const std::optional<world_tooling::Look>& look) {
     return true;
 }
 
-bool PreviewTooling::mark(const std::optional<std::array<double, 3>>& at, std::uint8_t lit, std::uint8_t handles) {
+bool PreviewTooling::mark(const std::optional<std::array<double, 3>>& at, std::string_view tool, std::string_view lit) {
+    const std::optional<GizmoTool> kTool = gizmoToolNamed(tool);
+    const std::optional<GizmoPart> kLit = lit.empty() ? std::optional{GizmoPart::None} : gizmoPartNamed(lit);
+    if (!kTool.has_value() || !kLit.has_value()) {
+        return false;
+    }
     if (!at.has_value()) {
         camera.mark(std::nullopt);
         return true;
     }
-    // The older mark's word, its axes Move's gizmo and its ring Rotate's,
-    // until the tooling names the gizmo's tool and parts.
-    const GizmoTool kTool = (handles & kMarkAxes) != 0   ? GizmoTool::Move
-                            : (handles & kMarkRing) != 0 ? GizmoTool::Rotate
-                                                         : GizmoTool::None;
-    GizmoPart part = GizmoPart::None;
-    if (lit >= static_cast<std::uint8_t>(MarkPart::X) && lit <= static_cast<std::uint8_t>(MarkPart::Z)) {
-        part = static_cast<GizmoPart>(static_cast<std::uint8_t>(GizmoPart::AxisX) + lit - 1);
-    } else if (lit == static_cast<std::uint8_t>(MarkPart::Ring)) {
-        part = GizmoPart::RingY;
-    }
-    camera.mark(GizmoMark{.at = *at, .tool = kTool}, part);
+    camera.mark(GizmoMark{.at = *at, .tool = *kTool}, *kLit);
     return true;
 }
 
@@ -75,6 +69,12 @@ std::optional<world_tooling::Clicked> PreviewTooling::clicked() const {
                                 .orbit = camera.orbit(),
                                 .look = camera.look(),
                                 .fly = camera.fly()};
+    // The view the rays are made in, so a gizmo is picked as it is drawn.
+    if (camera.looking().has_value()) {
+        made.viewed = true;
+        made.eye = camera.looking()->eye;
+        made.fieldOfView = static_cast<double>(camera.looking()->fovY) * 180 / std::numbers::pi;
+    }
     if (camera.flights() != 0 && camera.looking().has_value()) {
         made.flights = camera.flights();
         made.flownEye = camera.looking()->eye;

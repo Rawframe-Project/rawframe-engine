@@ -1,7 +1,7 @@
 // The overlay on lavapipe: drawn over the finished picture, a line at its
 // width in pixels and a triangle in their colors, untouched by the
-// tonemapper; a line behind a box kept faint where the box is nearer, and
-// whole beside it. And the ground's grid: its axes red and blue where
+// tonemapper; a line behind a box drawn whole over it, as beside it, so a
+// gizmo is seen whatever stands before it. And the ground's grid: its axes red and blue where
 // they pass, its lines a meter apart, nothing between them or above the
 // horizon, and hidden by a box in front of it; its lines staying where
 // they are as a high eye crosses a kilometer.
@@ -42,7 +42,7 @@ SceneFrame boxed(bool overlaid) {
 
 } // namespace
 
-RAWFRAME_TEST(TheOverlayIsDrawnOverThePictureAndFaintBehindTheScene) {
+RAWFRAME_TEST(TheOverlayIsDrawnOverThePictureAndWholeBehindTheScene) {
     const auto kDevice = opened();
     if (kDevice == nullptr) {
         return;
@@ -100,8 +100,8 @@ RAWFRAME_TEST(TheOverlayIsDrawnOverThePictureAndFaintBehindTheScene) {
     RAWFRAME_EXPECT(kGreenBeside[1] >= 250 && kGreenBeside[0] <= 5);
     RAWFRAME_EXPECT(kPastIt == kPastItPlain);
     RAWFRAME_EXPECT(kRedBeside[0] >= 250 && kRedBeside[1] <= 5);
-    // Behind the box: a share of the red over the box, so both show.
-    RAWFRAME_EXPECT(kRedBehind[0] > kBoxThere[0] + 60 && kRedBehind[0] + 60 < kRedBeside[0] && kRedBehind[2] > 60);
+    // Behind the box: as red as beside it, over the box's blue.
+    RAWFRAME_EXPECT(kRedBehind[0] >= 250 && kRedBehind[1] <= 5 && kRedBehind[2] <= 5 && kBoxThere[2] > 60);
     RAWFRAME_EXPECT(kWhite[0] >= 250 && kWhite[1] >= 250 && kWhite[2] >= 250);
 }
 
