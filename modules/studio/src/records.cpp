@@ -563,14 +563,14 @@ std::optional<std::array<double, 3>> pickedPointIn(std::string_view reply) {
     return at;
 }
 
-std::optional<std::array<std::array<double, 3>, 2>> boxIn(std::string_view reply) {
+std::optional<Boxed> boxIn(std::string_view reply) {
     const auto kParsed = document::parse(reply);
     const Value* answer = kParsed.has_value() ? kParsed->find("answer") : nullptr;
     const Value* box = answer != nullptr ? answer->find("box") : nullptr;
     if (box == nullptr || box->kind() != Value::Kind::Object) {
         return std::nullopt;
     }
-    std::array<std::array<double, 3>, 2> ways{};
+    Boxed made;
     for (std::size_t corner = 0; corner < 2; ++corner) {
         const Value* kWay = box->find(corner == 0 ? "from" : "to");
         if (kWay == nullptr || kWay->kind() != Value::Kind::Array || kWay->items().size() != 3) {
@@ -581,10 +581,14 @@ std::optional<std::array<std::array<double, 3>, 2>> boxIn(std::string_view reply
             if (!kNumber.has_value()) {
                 return std::nullopt;
             }
-            ways[corner][axis] = *kNumber;
+            made.ways[corner][axis] = *kNumber;
         }
     }
-    return ways;
+    const Value* kMet = box->find("met");
+    const Value* kModifiers = box->find("modifiers");
+    made.met = kMet != nullptr && kMet->truth().value_or(false);
+    made.modifiers = kModifiers != nullptr ? kModifiers->integer().value_or(0) : 0;
+    return made;
 }
 
 Search searchOf(std::string_view text) {

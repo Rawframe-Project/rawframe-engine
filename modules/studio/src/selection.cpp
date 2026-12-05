@@ -1,3 +1,4 @@
+#include "choosing.h"
 #include "hints.h"
 #include "shell.h"
 
@@ -28,37 +29,54 @@ void ShellParticipant::chooseEntity(std::size_t at) {
     // Only a pointer's press holds keys; a screen reader's chooses one.
     const view::UiPointing::Held kHeld =
         pointerPress_ && pointing_ != nullptr ? pointing_->held() : view::UiPointing::Held{};
-    const std::string& kEntity = entities_[at];
-    if (kHeld.control) {
-        // Added, or taken away; never left with none.
-        if (const auto kThere = std::ranges::find(selected_, kEntity); kThere != selected_.end()) {
-            if (selected_.size() > 1) {
-                selected_.erase(kThere);
-            }
-        } else {
-            selected_.push_back(kEntity);
-        }
-        anchor_ = at;
-    } else if (kHeld.shift && anchor_.has_value() && *anchor_ < entities_.size()) {
-        // From the last one chosen to this one, as the Hierarchy lists them.
-        selected_.clear();
-        for (std::size_t each = std::min(*anchor_, at); each <= std::max(*anchor_, at); ++each) {
-            selected_.push_back(entities_[each]);
-        }
-    } else {
-        selected_ = {kEntity};
+    // From the last one chosen to this one, as the Hierarchy lists them.
+    const bool kRange = kHeld.shift && anchor_.has_value() && *anchor_ < entities_.size();
+    std::vector<std::string> reached;
+    for (std::size_t each = kRange ? std::min(*anchor_, at) : at; each <= (kRange ? std::max(*anchor_, at) : at);
+         ++each) {
+        reached.push_back(entities_[each]);
+    }
+    // Control toggles the row, so the last one chosen may be taken away
+    // too, and adds a range to what was chosen.
+    const Choosing kHow = !kHeld.control ? Choosing::Replace : kRange ? Choosing::Add : Choosing::Toggle;
+    if (!kRange) {
         anchor_ = at;
     }
-    if (selected_.size() > 1) {
-        showSelection(at);
-        say(std::to_string(selected_.size()) + " entities chosen");
-    } else {
-        const auto kOne = std::ranges::find(entities_, selected_.front());
-        showEntity(kOne != entities_.end() ? static_cast<std::size_t>(kOne - entities_.begin()) : at);
-    }
+    choose(chosenAfter(selected_, reached, kHow), at);
 }
 
-bool ShellParticipant::chooseBoxed(const std::array<std::array<double, 3>, 2>& box) {
+void ShellParticipant::choose(std::vector<std::string> chosen, std::optional<std::size_t> last) {
+    std::erase_if(chosen, [this](const std::string& each) {
+        return !std::ranges::contains(entities_, each);
+    });
+    if (chosen.empty()) {
+        if (entity_.empty() && selected_.empty()) {
+            return;
+        }
+        // Shown again with none chosen, which tells the session, clears the
+        // outlines and takes the mark away.
+        anchor_.reset();
+        refresh(std::nullopt);
+        say("nothing chosen");
+        return;
+    }
+    const auto kPlaceOf = [this](const std::string& entity) {
+        return static_cast<std::size_t>(std::ranges::find(entities_, entity) - entities_.begin());
+    };
+    if (chosen.size() == 1) {
+        showEntity(kPlaceOf(chosen.front()));
+        return;
+    }
+    const std::size_t kFirst =
+        last.has_value() && *last < entities_.size() && std::ranges::contains(chosen, entities_[*last])
+            ? *last
+            : kPlaceOf(chosen.back());
+    selected_ = std::move(chosen);
+    showSelection(kFirst);
+    say(std::to_string(selected_.size()) + " entities chosen");
+}
+
+bool ShellParticipant::chooseBoxed(const std::array<std::array<double, 3>, 2>& box, std::int64_t modifiers) {
     using Point = std::array<double, 3>;
     const auto kPointOf = [this](std::string_view name) -> std::optional<Point> {
         const Value* kPoint = view_.has_value() ? view_->find(name) : nullptr;
@@ -136,18 +154,17 @@ bool ShellParticipant::chooseBoxed(const std::array<std::array<double, 3>, 2>& b
                  kBoxed,
                  "a box drawn across the view chose what stands in it",
                  {diagnostics::field("chosen", static_cast<std::uint64_t>(boxed.size()))});
-    if (!first.has_value()) {
+    // An empty box drawn plainly chooses none, as a click on empty space
+    // does; with Shift or Control it leaves what was chosen.
+    const Choosing kHow = boxChoosing(modifiers);
+    if (!first.has_value() && kHow != Choosing::Replace) {
         say("nothing in the box");
         return true;
     }
-    selected_ = std::move(boxed);
-    anchor_ = first;
-    if (selected_.size() > 1) {
-        showSelection(*first);
-        say(std::to_string(selected_.size()) + " entities chosen");
-    } else {
-        showEntity(*first);
+    if (first.has_value()) {
+        anchor_ = first;
     }
+    choose(chosenAfter(selected_, boxed, kHow), first);
     return true;
 }
 
