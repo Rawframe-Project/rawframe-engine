@@ -150,6 +150,7 @@ public:
                     .perception = plan->perceivedInput(),
                     .interest = kInterest ? plan->interest() : std::optional<InterestSettings>{},
                     .units = plan->streamedUnits(),
+                    .reach = plan->interestReach(),
                     .maximumMapped = plan->maximumMapped(),
                     .statePeriod = static_cast<std::uint32_t>(kPeriod),
                     .stateBytesPerPublish = static_cast<std::size_t>(kPerPublish),

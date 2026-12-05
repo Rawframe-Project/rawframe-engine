@@ -91,6 +91,8 @@ struct Mapped {
     /// of.
     std::vector<m2ShapeId> pieces;
     std::uint64_t tilemap = 0;
+    /// How far from its origin any of its shapes reaches.
+    double reach = 0;
     /// Its pose after each of the last steps, by tick modulo the history's
     /// length, and the first tick of its unbroken trail.
     std::vector<Pose2D> history;
@@ -137,6 +139,38 @@ struct Row {
 
 [[nodiscard]] bool sameBody(m2BodyId left, m2BodyId right) noexcept {
     return left.index1 == right.index1 && left.generation == right.generation;
+}
+
+/// How far from its origin any of a body's shape reaches, for a shape with
+/// sizes of its own.
+[[nodiscard]] double reachOf(const Body2D& body) noexcept {
+    const double kWidth = body.width;
+    const double kHeight = body.height;
+    switch (static_cast<Shape>(body.shape)) {
+    case Shape::Circle:
+        return kWidth;
+    case Shape::Box:
+        return std::sqrt((kWidth * kWidth) + (kHeight * kHeight));
+    case Shape::Capsule:
+        return kWidth + kHeight;
+    case Shape::Tiles:
+        break;
+    }
+    return 0;
+}
+
+/// How far from the map's top-left, a tiles body's origin, any of its runs
+/// reaches.
+[[nodiscard]] double reachOf(const std::vector<tilemap::SolidRun>& runs) noexcept {
+    double most = 0;
+    for (const tilemap::SolidRun& kRun : runs) {
+        for (const double kX : {kRun.left, kRun.left + kRun.width}) {
+            for (const double kY : {kRun.top, kRun.top - kRun.height}) {
+                most = std::max(most, std::sqrt((kX * kX) + (kY * kY)));
+            }
+        }
+    }
+    return most;
 }
 
 } // namespace
@@ -214,6 +248,7 @@ struct Physics2D::State {
         }
         into.refused = !makeable(body, *row.pose, *row.velocity) || !kClass.has_value() ||
                        (body.shape == static_cast<std::uint8_t>(Shape::Tiles) && kRuns == nullptr);
+        into.reach = kRuns != nullptr ? reachOf(*kRuns) : reachOf(body);
         if (into.refused) {
             ++statistics.bodiesRefused;
             return false;
@@ -1021,6 +1056,11 @@ RayHit2D Physics2D::castCircle(
                                                 *kFilter,
                                                 &hit);
     return state_->hitOf(kHit, hit);
+}
+
+double Physics2D::reach(world::EntityHandle entity) const noexcept {
+    const auto kFound = state_->mapped.find(entity);
+    return kFound != state_->mapped.end() && !kFound->second.refused ? kFound->second.reach : 0;
 }
 
 void Physics2D::overlapCircle(

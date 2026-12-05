@@ -181,13 +181,16 @@ struct ReplicationServer::State {
         world::EntityHandle entity;
         bool located = false;
         std::array<double, 3> at{};
+        /// How far its shape reaches from `at`, as the game's InterestReach
+        /// says; nought for a point.
+        double reach = 0;
     };
     std::vector<PresentEntity> entities;
     /// Where each slot's entity is in `entities`, or nowhere.
     std::vector<std::size_t> entityAt;
     /// Positioned entities by interest cell, when interest is spatial:
-    /// cells as wide as the entering radius, so everything a viewer
-    /// may enter is in the cells around its own. Cells are hashed into
+    /// cells as wide as the entering radius and the reach a cell holds, so
+    /// everything a viewer may enter is in the cells around its own. Cells are hashed into
     /// buckets; `bucketed` holds indices into `entities`, bucket by bucket
     /// and in entity order within one, and `bucketAt` where each bucket
     /// starts, with one past the last. A bucket may hold several cells.
@@ -195,8 +198,10 @@ struct ReplicationServer::State {
     std::vector<std::size_t> bucketAt;
     std::vector<std::size_t> bucketOf;
     std::size_t bucketMask = 0;
-    /// Indices into `entities` of those without a position: in every
-    /// connection's interest.
+    /// Indices into `entities` of those no cell holds: those without a
+    /// position, in every connection's interest, and those whose position
+    /// is not finite or whose shape reaches farther than a cell holds,
+    /// looked at by every connection.
     std::vector<std::size_t> unplaced;
     /// The district each entity is of, by slot, or kNowhere.
     std::vector<std::size_t> unitAt;
@@ -265,12 +270,12 @@ struct ReplicationServer::State {
 
     /// Fills `reachable` with what a connection whose player is at `viewer`
     /// may enter, in no order: what its player's cell and those around it
-    /// hold, and every entity without a position.
+    /// hold, and every entity no cell holds.
     void reach(const std::array<double, 3>& viewer);
 
     /// Which districts are in a connection's interest whose player is at
     /// `viewer`: a persistent one always, another while its player is near
-    /// any of its entities.
+    /// any of its entities' shapes.
     void unitsFor(Peer& peer, const std::array<double, 3>* viewer);
 
     /// The district `entity` is of, or kNowhere.

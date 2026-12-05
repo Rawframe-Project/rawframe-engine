@@ -72,6 +72,22 @@ public:
     [[nodiscard]] virtual std::uint64_t version() const noexcept = 0;
 };
 
+/// How far each entity's shape reaches from its position, read at every
+/// publish under spatial interest: an entity is near a player while any of
+/// it is, so a floor eighty meters across stays in the interest of a player
+/// standing at its edge, far from its middle.
+class InterestReach {
+public:
+    InterestReach() = default;
+    InterestReach(const InterestReach&) = delete;
+    InterestReach& operator=(const InterestReach&) = delete;
+    virtual ~InterestReach() = default;
+
+    /// The radius about the entity's position that holds all of it, in the
+    /// interest's units; nought for a point, or an entity it does not know.
+    [[nodiscard]] virtual double reach(world::EntityHandle entity) const noexcept = 0;
+};
+
 struct ServerReplicationSettings {
     ReplicationTable table;
     /// Components a player entity starts with, zeroed.
@@ -91,6 +107,10 @@ struct ServerReplicationSettings {
     /// The game's districts, where it has any; read only under interest,
     /// and outliving the server.
     const StreamedUnits* units = nullptr;
+    /// How far entities reach from their positions, where the game knows;
+    /// read only under interest, and outliving the server. Without it, each
+    /// entity is measured from its position alone.
+    const InterestReach* reach = nullptr;
     /// Entities one connection may have mapped at once.
     std::size_t maximumMapped = kMappedByDefault;
     /// Input ticks a command may run ahead of the newest consumed one.

@@ -98,6 +98,12 @@ public:
     [[nodiscard]] virtual const StreamedUnits* streamedUnits() const noexcept {
         return nullptr;
     }
+    /// How far the game's entities reach from their positions, alive
+    /// while the plan is; none for a game whose entities interest measures
+    /// as points.
+    [[nodiscard]] virtual const InterestReach* interestReach() const noexcept {
+        return nullptr;
+    }
     /// Entities one connection may have mapped at once, on both sides: a
     /// game every client sees whole may need more than most.
     [[nodiscard]] virtual std::size_t maximumMapped() const noexcept {

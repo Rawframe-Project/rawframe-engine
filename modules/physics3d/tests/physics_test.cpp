@@ -855,6 +855,32 @@ RAWFRAME_TEST(AMeshPastOneShapeIsMadeOfPieces) {
     }
 }
 
+RAWFRAME_TEST(ABodyTellsHowFarItsShapeReachesFromItsOrigin) {
+    // A box reaches its far corner, however it is turned; a sphere its
+    // radius; a mesh its farthest vertex, here a corner of a square ten
+    // meters across. An entity without a body, and a body refused, reach
+    // nothing.
+    Scene scene{{.meshes = {{.id = kFloorMesh, .mesh = grid(8, 10)}}}};
+    Body3D box = kGround;
+    box.width = 1;
+    box.height = 2;
+    box.depth = 2;
+    const world::EntityHandle kBox = scene.body(box, {.x = 100, .qy = 0.7071F, .qw = 0.7071F});
+    const world::EntityHandle kBallEntity = scene.body(kBall, {.x = -100, .y = 5});
+    const world::EntityHandle kFloor = meshBody(scene, {.z = 100}, kFloorMesh);
+    Body3D flat = kGround;
+    flat.height = 0;
+    const world::EntityHandle kRefused = scene.body(flat, {.z = -100});
+    const world::EntityHandle kBodiless = *scene.world.create();
+    scene.run(1);
+    RAWFRAME_EXPECT(scene.physics->statistics().bodiesRefused == 1);
+    RAWFRAME_EXPECT(std::abs(scene.physics->reach(kBox) - 3) < 1e-6);
+    RAWFRAME_EXPECT(std::abs(scene.physics->reach(kBallEntity) - 0.25) < 1e-6);
+    RAWFRAME_EXPECT(std::abs(scene.physics->reach(kFloor) - std::sqrt(50.0)) < 1e-5);
+    RAWFRAME_EXPECT(scene.physics->reach(kRefused) == 0);
+    RAWFRAME_EXPECT(scene.physics->reach(kBodiless) == 0);
+}
+
 RAWFRAME_TEST(AMeshBodyIsStaticAndNamesAKnownMesh) {
     Scene scene{{.meshes = {{.id = kFloorMesh, .mesh = grid(2, 4)}}}};
     Body3D moving = kMeshBody;

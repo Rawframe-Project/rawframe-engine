@@ -24,6 +24,7 @@
 #include "rawframe/kest/errors.h"
 #include "rawframe/physics2d/components.h"
 #include "rawframe/physics2d/physics.h"
+#include "rawframe/physics3d/components.h"
 #include "rawframe/physics3d/physics.h"
 #include "rawframe/world_kest/cursor_doors.h"
 #include "rawframe/world_kest/debug_doors.h"
@@ -184,6 +185,12 @@ public:
         }
         RAWFRAME_TRY(planPrediction(configuration));
         RAWFRAME_TRY_ASSIGN(interest_, interestOf(game_, layouts_));
+        // Bodies reach from their poses, so only an interest measured from
+        // a pose measures to their shapes.
+        if (interest_.has_value()) {
+            bodyReach_.flat = interest_->position == physics2d::Pose2D::kComponentTypeId;
+            bodyReach_.solid = interest_->position == physics3d::Pose3D::kComponentTypeId;
+        }
         RAWFRAME_TRY(planPhysics());
         // A process that plays elsewhere animates the World it mirrors.
         RAWFRAME_TRY_ASSIGN(animation_, animationSettings(files, layouts_));
@@ -724,6 +731,9 @@ public:
     const world_replication::StreamedUnits* streamedUnits() const noexcept override {
         return &districts_;
     }
+    const world_replication::InterestReach* interestReach() const noexcept override {
+        return bodyReach_.flat || bodyReach_.solid ? &bodyReach_ : nullptr;
+    }
     std::size_t maximumMapped() const noexcept override {
         return game_.mapped;
     }
@@ -747,12 +757,14 @@ public:
     }
     void attach(const physics2d::Physics2DQueries* queries) noexcept override {
         doorContext_.queries = queries;
+        bodyReach_.queries = queries;
     }
     const std::optional<physics3d::Physics3DSettings>& physics3d() const noexcept override {
         return physics3d_;
     }
     void attach(const physics3d::Physics3DQueries* queries) noexcept override {
         doorContext_.queries3d = queries;
+        bodyReach_.queries3d = queries;
         if (navmesh_ != nullptr) {
             navmesh_->attach(queries);
         }
@@ -1129,6 +1141,26 @@ private:
         }
     };
     Districts districts_;
+    /// How far the game's bodies reach from their poses, as its physics
+    /// made them, for an interest measured from the 2D pose (`flat`) or the
+    /// 3D one (`solid`).
+    struct BodyReach final : world_replication::InterestReach {
+        bool flat = false;
+        bool solid = false;
+        const physics2d::Physics2DQueries* queries = nullptr;
+        const physics3d::Physics3DQueries* queries3d = nullptr;
+
+        double reach(world::EntityHandle entity) const noexcept override {
+            if (flat && queries != nullptr) {
+                return queries->reach(entity);
+            }
+            if (solid && queries3d != nullptr) {
+                return queries3d->reach(entity);
+            }
+            return 0;
+        }
+    };
+    BodyReach bodyReach_;
     SceneFollower scenes_;
     std::vector<KestPrefab> prefabs_;
     /// Each Kest component's entity fields, which its declaration views.

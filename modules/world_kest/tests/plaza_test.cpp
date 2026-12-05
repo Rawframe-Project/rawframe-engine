@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
@@ -34,6 +35,15 @@ const std::array<composition::RegistrarEntry, 5> kPlaza = {
     composition::RegistrarEntry{"physics3d", &physics3d::registerParticipants, physics3d::kScopes},
     composition::RegistrarEntry{"world_animation", &world_animation::registerParticipants, world_animation::kScopes},
     composition::RegistrarEntry{"test", &registerWatcher, world_runtime::kScopes}};
+
+/// kPlaza with the game's replication plan found.
+const std::array<composition::RegistrarEntry, 6> kPlazaReplicated = {
+    kPlaza[0],
+    kPlaza[1],
+    kPlaza[2],
+    kPlaza[3],
+    kPlaza[4],
+    composition::RegistrarEntry{"test.replication", &registerReplicationWatcher, world_runtime::kScopes}};
 
 constexpr auto kStickId = schema::ComponentTypeId::fromText("43f8c60f-1131-4732-8bed-d758dc5b5fa7");
 constexpr auto kGaitId = schema::ComponentTypeId::fromText("c2c0913c-ceaf-42d9-9ff2-2368f8cfa1dd");
@@ -93,8 +103,8 @@ const composition::HeldFiles& plazaFiles() {
 /// Plaza, composed and started on its files held in memory.
 class PlayedPlaza : public PlayedGame {
 public:
-    PlayedPlaza()
-        : PlayedGame(kPlaza,
+    explicit PlayedPlaza(std::span<const composition::RegistrarEntry> registrars = kPlaza)
+        : PlayedGame(registrars,
                      "kest.game = game/plaza.game\nworld.tick_rate = 60\nworld.maximum_ticks_per_iteration = 1\n",
                      &plazaFiles()) {
     }
@@ -159,4 +169,41 @@ RAWFRAME_TEST(AWalkersLampHangsAtItsSideAndFollowsItsHand) {
     RAWFRAME_EXPECT(world.destroy(kWalker).has_value());
     played.run(3);
     RAWFRAME_EXPECT(holding(world, kLampId).empty());
+}
+
+RAWFRAME_TEST(PlazasFloorAndWallsReachTheirEdgesForInterest) {
+    // Plaza's interest is measured from the 3D pose, so the replication
+    // plan says how far each body reaches from it as the physics made it:
+    // the floor, forty meters each way from the plaza's middle, past its
+    // corners, and each wall past its ends.
+    replicationPlan = nullptr;
+    PlayedPlaza played{kPlazaReplicated};
+    RAWFRAME_EXPECT(played.started() && replicationPlan != nullptr);
+    if (!played.started() || replicationPlan == nullptr) {
+        return;
+    }
+    played.run(1);
+    const world_replication::InterestReach* const kReach = replicationPlan->interestReach();
+    RAWFRAME_EXPECT(kReach != nullptr);
+    if (kReach == nullptr) {
+        return;
+    }
+    world::World& world = *simulation->world();
+    std::size_t floors = 0;
+    std::size_t walls = 0;
+    for (const world::EntityHandle kEntity : holding(world, physics3d::Body3D::kComponentTypeId)) {
+        const auto* body = valueOf<physics3d::Body3D>(world, kEntity, physics3d::Body3D::kComponentTypeId);
+        if (body->motion != 0 || body->shape != static_cast<std::uint8_t>(physics3d::Shape::Box)) {
+            continue;
+        }
+        if (body->width == 40 && body->depth == 40) {
+            ++floors;
+            RAWFRAME_EXPECT(std::abs(kReach->reach(kEntity) - std::sqrt((40.0 * 40) + (0.5 * 0.5) + (40.0 * 40))) <
+                            1e-6);
+        } else if (body->height == 5 && std::max(body->width, body->depth) == 40) {
+            ++walls;
+            RAWFRAME_EXPECT(std::abs(kReach->reach(kEntity) - std::sqrt((40.0 * 40) + (5.0 * 5) + (0.5 * 0.5))) < 1e-6);
+        }
+    }
+    RAWFRAME_EXPECT(floors == 1 && walls == 4);
 }
