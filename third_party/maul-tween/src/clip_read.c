@@ -73,7 +73,8 @@ static mtwnResult RunClipGetTrack(const mtwnContext* context, mtwnClipId clip, m
     // The slots its tracks use are below slotCount (clip.c's
     // AddTrackWorker raises it to each).
     MTWN_ASSERT(n->slot < slot->slotCount);
-    *trackOut = (mtwnClipTrack){n->track, n->timing, n->start, n->parent, n->slot};
+    *trackOut =
+        (mtwnClipTrack){n->track, n->timing, n->start, n->parent, n->slot, n->fromUnderlying};
     return mtwn_success;
 }
 

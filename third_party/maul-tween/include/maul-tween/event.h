@@ -78,7 +78,7 @@ extern "C"
         mtwnPlayerId player;
         // The node or mark; 0 for a transition.
         mtwnNode node;
-        // A mark's key; 0 otherwise.
+        // A mark's or a span's key; 0 otherwise.
         uint32_t key;
         mtwnEventKind kind;
         // Whether the crossings went backwards. A seek or a cancel record

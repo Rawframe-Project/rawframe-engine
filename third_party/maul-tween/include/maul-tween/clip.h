@@ -47,6 +47,9 @@ extern "C"
         mtwn_nodeLabel = 3,
         // An instant that gives events when crossed.
         mtwn_nodeMark = 4,
+        // An interval that gives events when its start and its end are
+        // crossed.
+        mtwn_nodeSpan = 5,
     };
 
     // Where a child starts in its parent.
@@ -149,6 +152,15 @@ extern "C"
         // Numbers, vectors, angles, integers and rotations; not endless
         // iterations of no duration, which pass at once.
         bool incremental;
+        // Whether it starts from what lies under it in its target, as Web
+        // Animations' implicit first keyframe and a capture blend do: over
+        // its first segment it holds its second keyframe's value and fades
+        // in from the underlying value, its binding's weight scaled by the
+        // first keyframe's easing of the segment's progress, kept from 0 to
+        // 1; its first keyframe's value is unused. Its first segment
+        // linear, the second neither Catmull-Rom nor monotone (they read
+        // the first keyframe), and neither constant speed nor incremental.
+        bool fromUnderlying;
     } mtwnClipTrackDef;
 
 // The cookie mtwnDefaultClipTrackDef sets and mtwnClip_AddTrack checks.
@@ -227,7 +239,7 @@ extern "C"
         double start;
         double end;
         mtwnNode parent;
-        // A track's slot, a label's or mark's key, else 0.
+        // A track's slot, a label's, mark's or span's key, else 0.
         uint32_t slot;
         uint32_t key;
         mtwnNodeKind kind;
@@ -248,6 +260,8 @@ extern "C"
         double start;
         mtwnNode parent;
         uint32_t slot;
+        // Whether it starts from what lies under it (mtwnClipTrackDef).
+        bool fromUnderlying;
     } mtwnClipTrack;
 
     /// Gives the clip storage a clip of a def takes, so a host can grow its
@@ -411,6 +425,27 @@ extern "C"
     MTWN_NODISCARD MTWN_API mtwnResult mtwnClip_AddMark(mtwnContext* context, mtwnClipId clip,
                                                         mtwnNode parent, mtwnPosition position,
                                                         uint32_t key, mtwnNode* nodeOut);
+
+    /// Adds a span: an interval in its parent, as an animation notify
+    /// state is, that gives a start and an end event, with the host's
+    /// key, each time playback crosses its start and its end, either way.
+    /// Like a mark, it is not a previous child and does not lengthen its
+    /// parent; its records are counted as a track's are.
+    ///
+    /// @param context   The context.
+    /// @param clip      The clip, not sealed.
+    /// @param parent    A timeline of the clip.
+    /// @param position  Where it starts, as for tracks.
+    /// @param seconds   How long it lasts, above 0, its end a finite time.
+    /// @param key       The host's key; spans and marks may share one.
+    /// @param nodeOut   Receives the node, or 0 on failure.
+    /// @return As mtwnClip_AddTrack.
+    /// @par Thread safety
+    /// Safe from any thread; the context is used by one thread at a time.
+    MTWN_NODISCARD MTWN_API mtwnResult mtwnClip_AddSpan(mtwnContext* context, mtwnClipId clip,
+                                                        mtwnNode parent, mtwnPosition position,
+                                                        double seconds, uint32_t key,
+                                                        mtwnNode* nodeOut);
 
     /// Seals a clip: it can be read and played, and no longer changed.
     ///
