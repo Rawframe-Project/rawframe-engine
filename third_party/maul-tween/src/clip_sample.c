@@ -336,23 +336,114 @@ static_assert(sizeof(mtwnClipVelocity) == sizeof(mtwnVec4), "a lazy velocity fit
 
 static const uint32_t s_backwardsBit = 0x80000000u;
 
+// The velocity from a value a moment ago to one now.
+static mtwnVec4 Change(mtwnVec4 value, mtwnVec4 before)
+{
+    float velocity[4];
+    const float* a = &value.x;
+    const float* b = &before.x;
+    for (int i = 0; i < 4; ++i)
+    {
+        velocity[i] = mtwnVelocityFloat(((double)a[i] - (double)b[i]) / s_velocitySpan);
+    }
+    return (mtwnVec4){velocity[0], velocity[1], velocity[2], velocity[3]};
+}
+
 // A track's velocity at its value now, from its progress a moment ago:
 // at rest when it had none then, or for a discrete value.
 static mtwnVec4 TrackVelocity(const mtwnClipNode* node, mtwnVec4 value, double earlier,
                               double earlierIteration)
 {
-    float velocity[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    if (!isnan(earlier) && node->track.kind != mtwn_valueDiscrete)
+    if (isnan(earlier) || node->track.kind == mtwn_valueDiscrete)
     {
-        mtwnVec4 before = Moved(node, Unrounded(&node->track, earlier, NULL), earlierIteration);
-        const float* a = &value.x;
-        const float* b = &before.x;
-        for (int i = 0; i < 4; ++i)
-        {
-            velocity[i] = mtwnVelocityFloat(((double)a[i] - (double)b[i]) / s_velocitySpan);
-        }
+        return (mtwnVec4){0.0f, 0.0f, 0.0f, 0.0f};
     }
-    return (mtwnVec4){velocity[0], velocity[1], velocity[2], velocity[3]};
+    return Change(value, Moved(node, Unrounded(&node->track, earlier, NULL), earlierIteration));
+}
+
+// What a track starting from what lies under it holds over its first
+// segment, linear: the value that segment reaches at its end, its second
+// keyframe's, through the segment's mix for a color or a rotation.
+static MTWN_NOINLINE mtwnVec4 Held(const mtwnTrack* track)
+{
+    if (track->kind == mtwn_valueColor)
+    {
+        mtwnColor color = mtwnMixColorWork(&track->mixes[0].color, 1.0);
+        return (mtwnVec4){color.red, color.green, color.blue, color.alpha};
+    }
+    if (track->kind == mtwn_valueRotation)
+    {
+        mtwnQuat q = mtwnMixRotationWork(&track->mixes[0].rotation, 1.0);
+        return (mtwnVec4){q.x, q.y, q.z, q.w};
+    }
+    return track->path.keyframes[1].value;
+}
+
+// Its share of its weight at a progress: over its first segment, the
+// segment's eased progress as a path eases it, kept from 0 to 1 (an
+// easing that overshoots holds the ends; a host easing's NaN is taken as
+// the progress, as everywhere); 1 after. hostNan as
+// mtwnSampleEasingNoted's.
+static MTWN_NOINLINE double Fade(const mtwnClipNode* node, double progress, bool* hostNan)
+{
+    const mtwnKeyframe* k = node->track.path.keyframes;
+    if (!(progress < k[1].offset))
+    {
+        return 1.0;
+    }
+    double width = k[1].offset - k[0].offset;
+    double local = width > 0x1p-52 ? (progress - k[0].offset) / width : 1.0;
+    double eased = mtwnSampleEasingNoted(&k[0].easing, local, false, hostNan);
+    return eased > 0.0 ? (eased < 1.0 ? eased : 1.0) : 0.0;
+}
+
+// Its weight a moment ago at an earlier progress, given its weight before
+// the fade and its fade now: NaN where it has no progress then or the
+// fade did not move, as for every other track.
+static double WeightBefore(const mtwnClipNode* node, double weight, double fade, double earlier)
+{
+    if (isnan(earlier))
+    {
+        return (double)NAN;
+    }
+    double then = Fade(node, earlier, NULL);
+    return then == fade ? (double)NAN : weight * then;
+}
+
+// A track starting from what lies under it, its result as every track's
+// made: over its first segment, the value it holds there and its velocity
+// from that; its weight scaled by its fade, and its weight a moment ago.
+// True when the fade's easing gave a host function's NaN.
+MTWN_NODISCARD static MTWN_NOINLINE bool Faded(const mtwnClipNode* node, double progress,
+                                               double earlier, mtwnTrackOut* out)
+{
+    bool hostNan = false;
+    double fade = Fade(node, progress, &hostNan);
+    double held = node->track.path.keyframes[1].offset;
+    if (progress < held)
+    {
+        out->value = Held(&node->track);
+    }
+    if (!isnan(earlier) && node->track.kind != mtwn_valueDiscrete &&
+        (progress < held || earlier < held))
+    {
+        mtwnVec4 before =
+            earlier < held ? Held(&node->track) : Unrounded(&node->track, earlier, NULL);
+        out->velocity = Change(out->value, before);
+    }
+    out->weightBefore = WeightBefore(node, out->weight, fade, earlier);
+    out->weight *= fade;
+    return hostNan;
+}
+
+// The same for a shared result, whose value and velocity the player in
+// step before it made so: only its weights.
+static MTWN_NOINLINE void FadedWeights(const mtwnClipNode* node, double progress, double earlier,
+                                       mtwnTrackOut* out)
+{
+    double fade = Fade(node, progress, NULL);
+    out->weightBefore = WeightBefore(node, out->weight, fade, earlier);
+    out->weight *= fade;
 }
 
 // Whether a target's velocity is a clip track's left lazy: the track a
@@ -392,17 +483,22 @@ void mtwnSettleClipVelocities(mtwnContext* context, uint32_t clip)
     }
 }
 
-// Whether a track's velocity can be left to be computed when read: a
-// number's, not an integer's (whose target holds its rounded value), the
-// track replacing what is under it at full weight, so the target's value
-// is the track's own and its velocity the track's.
+bool mtwnTrackMayLeaveVelocity(const mtwnClipTrackDef* def)
+{
+    mtwnValueKind kind = def->track.kind;
+    bool numbers = kind == mtwn_valueScalar || kind == mtwn_valueVec2 || kind == mtwn_valueVec3 ||
+                   kind == mtwn_valueVec4;
+    return numbers && !def->fromUnderlying;
+}
+
+// Whether a track's velocity can be left to be computed when read: the
+// track may (its node's lazyVelocity, from mtwnTrackMayLeaveVelocity)
+// and replaces what is under it at full weight, so the target's value is
+// the track's own and its velocity the track's.
 MTWN_NODISCARD static bool LeavesVelocity(const mtwnClipNode* node, const mtwnBound* bound,
                                           double weight)
 {
-    mtwnValueKind kind = node->track.kind;
-    bool numbers = kind == mtwn_valueScalar || kind == mtwn_valueVec2 || kind == mtwn_valueVec3 ||
-                   kind == mtwn_valueVec4;
-    return numbers && bound->composite == mtwn_compositeReplace &&
+    return node->lazyVelocity && bound->composite == mtwn_compositeReplace &&
            weight * (double)bound->weight == 1.0;
 }
 
@@ -454,6 +550,7 @@ TrackResult(const mtwnClipNode* node, const mtwnBound* bound, double weight,
     out->kind = node->track.kind;
     out->composite = bound->composite;
     out->lazy = place->moving && LeavesVelocity(node, bound, weight);
+    out->weightBefore = (double)NAN;
     if (out->lazy)
     {
         // Replacing at full weight composes to the track's value; its
@@ -467,6 +564,10 @@ TrackResult(const mtwnClipNode* node, const mtwnBound* bound, double weight,
         KnowEarlier(times, node, place->parent, place->moving);
         out->velocity = TrackVelocity(node, out->value, times->earlier, times->earlierIteration);
     }
+    if (node->fromUnderlying)
+    {
+        *hostNan = Faded(node, progress, times->earlier, out) || *hostNan;
+    }
     return true;
 }
 
@@ -477,6 +578,38 @@ MTWN_NODISCARD [[maybe_unused]] static inline bool LeftLazy(const mtwnTrackOut* 
     bool numbers = out->kind == mtwn_valueScalar || out->kind == mtwn_valueVec2 ||
                    out->kind == mtwn_valueVec3 || out->kind == mtwn_valueVec4;
     return numbers && out->composite == mtwn_compositeReplace && out->weight == 1.0;
+}
+
+// A value a span back along its velocity.
+static mtwnMoving Back(mtwnMoving moving)
+{
+    const float* v = &moving.value.x;
+    const float* d = &moving.velocity.x;
+    float back[4];
+    for (int c = 0; c < 4; ++c)
+    {
+        back[c] = (float)((double)v[c] - (double)d[c] * s_velocitySpan);
+    }
+    return (mtwnMoving){{back[0], back[1], back[2], back[3]}, moving.velocity};
+}
+
+// A fading track's composed velocity, its weight moving: the change over
+// the span a velocity is measured over from its composition a moment ago,
+// the underlying value and the track's each a span back along their
+// velocities, at its weight then. A discrete value is at rest, and an
+// integer composed unrounded.
+static MTWN_NOINLINE mtwnVec4 FadedVelocity(const mtwnTrackOut* out, mtwnMoving under,
+                                            mtwnMoving effect)
+{
+    if (out->kind == mtwn_valueDiscrete)
+    {
+        return (mtwnVec4){0.0f, 0.0f, 0.0f, 0.0f};
+    }
+    mtwnValueKind kind = out->kind == mtwn_valueInteger ? mtwn_valueScalar : out->kind;
+    mtwnMoving now = mtwnCompose(kind, out->composite, out->weight, under, effect);
+    mtwnMoving then =
+        mtwnCompose(kind, out->composite, out->weightBefore, Back(under), Back(effect));
+    return Change(now.value, then.value);
 }
 
 // What lies under a track in its target: what earlier players wrote in
@@ -503,6 +636,10 @@ static MTWN_ALWAYS_INLINE void ApplyTrack(mtwnContext* context, const mtwnTrackO
                                       : mtwnTargetVelocity(context, target)};
         mtwnMoving effect = {value, out->velocity};
         mtwnMoving composed = mtwnCompose(out->kind, out->composite, out->weight, under, effect);
+        if (!isnan(out->weightBefore))
+        {
+            composed.velocity = FadedVelocity(out, under, effect);
+        }
         value = composed.value;
         WriteTargetIn(context, group, target, value, composed.velocity);
     }
@@ -572,6 +709,7 @@ static void Stage(mtwnWork* work, const mtwnTrackOut* out)
         to->lazy = out->lazy;
         to->commit = out->commit;
         to->changesBefore = work->changeCount;
+        to->weightBefore = out->weightBefore;
     }
     else
     {
@@ -608,6 +746,7 @@ static void SharedResult(const mtwnClipNode* node, const mtwnBound* bound, doubl
     out->kind = node->track.kind;
     out->composite = bound->composite;
     out->lazy = place->moving && LeavesVelocity(node, bound, weight);
+    out->weightBefore = (double)NAN;
     if (out->lazy)
     {
         mtwnClipVelocity lazy = {shared->parentBefore, place->clip,
@@ -629,6 +768,12 @@ static void SharedResult(const mtwnClipNode* node, const mtwnBound* bound, doubl
         shared->velocityKnown = true;
     }
     out->velocity = shared->velocity;
+    if (node->fromUnderlying)
+    {
+        // Its value and velocity are the fade's already: never left lazy,
+        // they were worked out with the result shared.
+        FadedWeights(node, shared->progress, shared->earlier, out);
+    }
 }
 
 // Keeps a track's result for the next player in step.

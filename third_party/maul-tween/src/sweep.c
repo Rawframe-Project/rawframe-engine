@@ -246,7 +246,8 @@ static uint32_t Chain(mtwnLevel* levels, const mtwnClipSlot* clip, uint32_t node
         levels[i].start = n->start;
         // Kept when its clip was sealed, for timelines and tracks.
         levels[i].activeDuration = n->activeDuration;
-        levels[i].activeKnown = n->kind == mtwn_nodeTimeline || n->kind == mtwn_nodeTrack;
+        levels[i].activeKnown =
+            n->kind == mtwn_nodeTimeline || n->kind == mtwn_nodeTrack || n->kind == mtwn_nodeSpan;
         if (i == 0)
         {
             break;
@@ -557,8 +558,8 @@ static void NodeEvents(Sweep* sweep, const mtwnClipSlot* clip, uint32_t node,
         mtwnLeaf start = InstantAt(activeStart);
         GuessAt(sweep, parent, activeStart);
         uint32_t count = Chain(levels, clip, node);
-        Record(sweep, count, count + 1, &start, (Kinds){mtwn_eventStart, mtwn_eventEnd}, node, 0,
-               n->startIteration);
+        Record(sweep, count, count + 1, &start, (Kinds){mtwn_eventStart, mtwn_eventEnd}, node,
+               n->key, n->startIteration);
     }
     MTWN_ASSERT(n->startsAfterFirst == mtwnStartsAfterFirst(&n->timing));
     if (n->startsAfterFirst && !Missed(parent, activeStart, activeEnd) &&
@@ -582,7 +583,7 @@ static void NodeEvents(Sweep* sweep, const mtwnClipSlot* clip, uint32_t node,
         mtwnLeaf end = InstantAt(activeEnd);
         GuessAt(sweep, parent, activeEnd);
         uint32_t count = Chain(levels, clip, node);
-        Record(sweep, count, count + 1, &end, (Kinds){mtwn_eventEnd, mtwn_eventStart}, node, 0,
+        Record(sweep, count, count + 1, &end, (Kinds){mtwn_eventEnd, mtwn_eventStart}, node, n->key,
                n->endIteration);
     }
 }

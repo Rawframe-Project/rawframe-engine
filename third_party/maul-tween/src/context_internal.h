@@ -243,7 +243,9 @@ typedef struct mtwnClipNode
     uint32_t parent;
     uint32_t slot;
     uint32_t key;
-    mtwnNodeKind kind;
+    // An mtwnNodeKind, in a byte so that with the flags below a node
+    // stays 304 bytes, the clip storage it takes.
+    uint8_t kind;
     bool autoDuration;
     // Timelines above it below the root; the root's is 0.
     uint8_t depth;
@@ -253,6 +255,11 @@ typedef struct mtwnClipNode
     // For a track: the node before it is a track of the same parent,
     // start and timing, so its timing results are that track's.
     bool sharesTiming;
+    // For a track: it fades in from what lies under it over its first
+    // segment (mtwnClipTrackDef).
+    bool fromUnderlying;
+    // For a track: mtwnTrackMayLeaveVelocity, read by every update.
+    bool lazyVelocity;
     // From its timing as finished, for the sweep's shortcuts
     // (src/crossing.h): whether its iterations start after its first,
     // whether the count has positions in them, and whether the timing
@@ -262,6 +269,11 @@ typedef struct mtwnClipNode
     bool modelPositions;
     mtwnVec4 step;
 } mtwnClipNode;
+
+// A node's size is clip storage a host counts (mtwnContext_GetClipBytes):
+// a field that grows it is a decision, stated as such.
+static_assert(sizeof(void*) != 8 || sizeof(mtwnClipNode) == 304,
+              "a clip node stays 304 bytes on a 64-bit target");
 
 // A clip, in the context's pool; its storage is a block of its own.
 // A node's time during a sample: the time it gives its children now and
@@ -605,6 +617,13 @@ void mtwnSettleVelocity(mtwnContext* context, uint32_t index1);
 // the clip goes.
 void mtwnSettleClipVelocities(mtwnContext* context, uint32_t clip);
 
+// Whether a track may leave its target's velocity to be computed when
+// read, where its binding replaces at full weight: a number's, not an
+// integer's (whose target holds its rounded value), and not one fading in
+// from what lies under it, whose weight moves. Kept as its node's
+// lazyVelocity.
+MTWN_NODISCARD bool mtwnTrackMayLeaveVelocity(const mtwnClipTrackDef* def);
+
 // A target's velocity left to be computed by a clip's track
 // (src/clip_sample.c).
 mtwnVec4 mtwnClipTrackVelocity(const mtwnContext* context, const mtwnTargetSlot* target);
@@ -672,6 +691,9 @@ typedef struct mtwnTrackOut
     // Staged: how many changed targets its group had staged before it, so
     // the serial pass keeps their order with the results'.
     uint32_t changesBefore;
+    // A fading track's weight a moment ago, which its velocity takes in;
+    // NaN for a weight that did not move.
+    double weightBefore;
 } mtwnTrackOut;
 
 // A clip track's result as the last player of its clip in a work made it,
