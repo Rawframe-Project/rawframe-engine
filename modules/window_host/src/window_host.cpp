@@ -395,6 +395,17 @@ bool WindowHost::forwarded(const window::Event& event) {
         }
         return false;
     }
+    case window::EventKind::FocusLost:
+        // Another window took the pointer, as an alt-tab or a system menu
+        // does during a drag: the platform lets the press go without a
+        // release. The viewport is told the pointer left, so the editor
+        // calls off what the press held, and what moves after is no longer
+        // its. The window still hears it lost focus.
+        if (std::exchange(forwardedPress_, false)) {
+            forwardedOver_ = false;
+            forwarding_.give({.kind = world_tooling::WindowInput::Kind::Leave});
+        }
+        return false;
     case window::EventKind::Wheel:
         if (!forwardedOver_) {
             return false;
