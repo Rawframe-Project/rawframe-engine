@@ -595,8 +595,9 @@ private:
     /// chosen once made.
     void create();
 
-    /// Copies the chosen entity as a new one named after it, its components
-    /// and values with it, in one transaction; or keeps and pastes them.
+    /// Copies each chosen entity as a new one named after it, its components
+    /// and values with it, in one transaction, the copies then chosen; or
+    /// keeps and pastes them.
     void duplicate();
     void copyOrPaste(bool paste);
     /// The operations that make `entity`, named `called`, with each of the
@@ -678,19 +679,23 @@ private:
     void openPreferences();
     void closePreferences();
 
-    /// An entity row pressed: with Control held, added to the
-    /// selection or taken from it; with Shift, the rows from the last one
-    /// chosen to it; else it alone.
+    /// An entity row pressed: with Control held, added to the selection or
+    /// taken from it; with Shift, the rows from the last one chosen to it,
+    /// added to the selection with Control too; else it alone.
     void chooseEntity(std::size_t at);
+    /// `chosen` chosen, `last` (a place in `entities_`) the one shown first
+    /// where it is among them; none chosen where it is empty: the
+    /// Inspector, the outlines and the mark cleared.
+    void choose(std::vector<std::string> chosen, std::optional<std::size_t> last);
 
     /// The Inspector over every entity chosen, `at` (a place in
     /// `entities_`) the one pressed last: the components they all have,
     /// each field's value where they agree, empty where they differ.
     void showSelection(std::size_t at);
-    /// The Select tool's box: every entity standing inside the box
-    /// a press drew across the view, from the way its ray went down to the
-    /// way it came up, chosen. Whether it was a box, not a click.
-    bool chooseBoxed(const std::array<std::array<double, 3>, 2>& box);
+    /// A box a press drew across the view, from the way its ray went down
+    /// to the way it came up: what stands inside it chosen as the keys its
+    /// press held say (`boxChoosing`). Whether it was a box, not a click.
+    bool chooseBoxed(const std::array<std::array<double, 3>, 2>& box, std::int64_t modifiers);
 
     /// `operation`, done to the entity chosen, or to each of several as one
     /// step.

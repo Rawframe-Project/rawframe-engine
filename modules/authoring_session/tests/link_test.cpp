@@ -483,6 +483,8 @@ public:
                 return {};
             }
             answered += clicked;
+        } else if (kWhat == "tooling.pick" && !picked.empty()) {
+            answered += picked;
         } else if (kWhat == "tooling.mark") {
             answered += R"({"kind":"tooling.marked","marked":true})";
         } else if (kWhat == "tooling.hold") {
@@ -508,6 +510,9 @@ public:
     bool answersClicks = true;
     /// What it answers `tooling.clicked` with: one press, and where.
     std::string clicked = R"({"kind":"tooling.clicked","count":1,"origin":[0,5,5],"toward":[0,-50,-50]})";
+    /// What it answers `tooling.pick` with, where a ray meets something;
+    /// empty for nothing met.
+    std::string picked;
 
 private:
     world_tooling::DirectTooling& tooling_;
@@ -677,4 +682,40 @@ RAWFRAME_TEST(ADragLetGoWhereItsRayMeetsNothingMovesAsFarAsItWasShown) {
     const std::string kMoved = session.answer(R"({"kind":"authoring.pick","id":6,"scene":"s.scene"})", ended);
     RAWFRAME_EXPECT(kMoved.find(R"("moved":{)") != std::string::npos &&
                     kMoved.find(R"("by":[1.4,0,0])") != std::string::npos);
+}
+
+RAWFRAME_TEST(APressLetGoSaysWhetherItMetSomethingAndTheKeysItHeld) {
+    const std::filesystem::path kGame = test::scratchDirectory("boxed");
+    std::filesystem::create_directories(kGame);
+    std::ofstream{kGame / "g.game"} << "program p.kest\n";
+    std::ofstream{kGame / "p.kest"} << "module p\n";
+    world_tooling::DirectTooling lent;
+    Pressed running{lent};
+    Session session{kGame / "g.game", kGame, {}, {}, [&](const authoring::PreviewTarget&, bool, std::string& said) {
+                        return ToolingLink::direct(lent, said);
+                    }};
+    bool ended = false;
+    static_cast<void>(session.answer(R"({"kind":"authoring.hello","id":1,"surfaceGeneration":)" +
+                                         std::to_string(authoring::kSurfaceGeneration) + "}",
+                                     ended));
+    RAWFRAME_EXPECT(session
+                        .answer(R"({"kind":"authoring.preview","id":2,"scene":"g.game","preview":{"endpoint":"edited",)"
+                                R"("pinFile":"-","tokenFile":"-","server":{"endpoint":"edited","pinFile":"-"}}})",
+                                ended)
+                        .find(R"("previewing":true)") != std::string::npos);
+    // Pressed with Shift where the ray meets nothing and let go further
+    // across: a box a tool may draw from empty space, adding.
+    running.clicked = R"({"kind":"tooling.clicked","count":1,"origin":[0,5,5],"toward":[0,-50,-50],"modifiers":1,)"
+                      R"("released":1,"releaseOrigin":[0,5,5],"releaseToward":[10,-50,-50]})";
+    const std::string kEmpty = session.answer(R"({"kind":"authoring.pick","id":3,"scene":"g.game"})", ended);
+    RAWFRAME_EXPECT(kEmpty.find(R"("box":{"from":[0,-50,-50],"to":[10,-50,-50],"met":false,"modifiers":1})") !=
+                    std::string::npos);
+    // Pressed plainly on an entity: the box says it met one, so only the
+    // Select tool draws it.
+    running.picked = R"({"kind":"tooling.picked","scene":"g.game","source":"6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360",)"
+                     R"("point":[0,0,0]})";
+    running.clicked = R"({"kind":"tooling.clicked","count":2,"origin":[0,5,5],"toward":[0,-50,-50],)"
+                      R"("released":2,"releaseOrigin":[0,5,5],"releaseToward":[10,-50,-50]})";
+    const std::string kMet = session.answer(R"({"kind":"authoring.pick","id":4,"scene":"g.game"})", ended);
+    RAWFRAME_EXPECT(kMet.find(R"("met":true,"modifiers":0})") != std::string::npos);
 }

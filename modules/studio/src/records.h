@@ -191,10 +191,17 @@ struct Heard {
 [[nodiscard]] std::optional<std::string> pickedIn(std::string_view reply, std::string_view scene);
 /// Where the ray of a pick met what it picked, if it met something.
 [[nodiscard]] std::optional<std::array<double, 3>> pickedPointIn(std::string_view reply);
-/// The ways a press's ray went where it went down and where it was let
-/// go, as a pick's answer gives them once it is let go; none
-/// before.
-[[nodiscard]] std::optional<std::array<std::array<double, 3>, 2>> boxIn(std::string_view reply);
+/// A press let go, as a pick's answer gives it once: the ways its ray went
+/// where it went down and where it came up, whether the press met an
+/// entity or a part of the mark, and the keys it held (Shift 1,
+/// Control 2).
+struct Boxed {
+    std::array<std::array<double, 3>, 2> ways{};
+    bool met = false;
+    std::int64_t modifiers = 0;
+};
+/// The press let go in a pick's answer; none before it is let go.
+[[nodiscard]] std::optional<Boxed> boxIn(std::string_view reply);
 
 /// The part of the preview's mark a pick's answer says the pointer has
 /// lit: x, y, z, or ring; empty for none.

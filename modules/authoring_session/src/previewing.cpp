@@ -242,7 +242,10 @@ result::Result<Value> Preview::picked(const authoring::SessionRecord& record, au
     if (kClicks > clicks_ && kAnswer->find("origin") != nullptr && kAnswer->find("toward") != nullptr) {
         pressed_ = grabbed(kClicks, *kAnswer, previewed);
         if (const auto kToward = pointOf(kAnswer->find("toward")); kToward.has_value()) {
-            boxFrom_.emplace(kClicks, *kToward);
+            const Value* kModifiers = kAnswer->find("modifiers");
+            boxFrom_ = BoxFrom{.count = kClicks,
+                               .toward = *kToward,
+                               .modifiers = kModifiers != nullptr ? kModifiers->integer().value_or(0) : 0};
         }
     }
     if (pressed_.has_value() && pressed_->count == kClicks && pressed_->handle.has_value()) {
@@ -281,6 +284,11 @@ result::Result<Value> Preview::picked(const authoring::SessionRecord& record, au
                                    .modifiers = kModifiers != nullptr ? kModifiers->integer().value_or(0) : 0};
             }
         }
+    }
+    // Whether the newest press met something, a handle or an entity, now
+    // its pick is known.
+    if (boxFrom_.has_value() && boxFrom_->count == kClicks && kClicks > clicks_) {
+        boxFrom_->met = !source.isNull();
     }
     clicks_ = std::max(clicks_, kClicks);
     // Null with no answer heard: not a press let go, only none told yet.
@@ -324,15 +332,17 @@ result::Result<Value> Preview::picked(const authoring::SessionRecord& record, au
     // it came up, the corners of a box a tool may choose by.
     Value box;
     if (const auto kTo = pointOf(kAnswer != nullptr ? kAnswer->find("releaseToward") : nullptr);
-        boxFrom_.has_value() && kRelease == boxFrom_->first && kTo.has_value()) {
+        boxFrom_.has_value() && kRelease == boxFrom_->count && kTo.has_value()) {
         box = Value::object();
-        for (const auto& [kName, kWay] : {std::pair{"from", boxFrom_->second}, std::pair{"to", *kTo}}) {
+        for (const auto& [kName, kWay] : {std::pair{"from", boxFrom_->toward}, std::pair{"to", *kTo}}) {
             Value numbers = Value::array();
             for (const double kEach : kWay) {
                 numbers.push(Value::real(kEach));
             }
             box.add(kName, std::move(numbers));
         }
+        box.add("met", Value::boolean(boxFrom_->met));
+        box.add("modifiers", Value::integer(boxFrom_->modifiers));
         boxFrom_.reset();
     }
     made.add("box", std::move(box));

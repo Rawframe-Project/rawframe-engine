@@ -14,17 +14,47 @@
 namespace rawframe::studio {
 
 void ShellParticipant::duplicate() {
-    const bool kBrought = entityAt_ < brought_.size() && brought_[entityAt_];
-    const std::optional<Value> kRead = read(scene_, "scene.read_entity", entity_);
-    const Value* components = kRead.has_value() ? kRead->find("components") : nullptr;
-    if (kBrought || components == nullptr || components->kind() != Value::Kind::Array) {
+    // Each one chosen copied beside itself, named after it, in one step,
+    // and the copies chosen in their place, as the large editors do.
+    const std::vector<std::string> kCopied = selected_.size() > 1 ? selected_ : std::vector<std::string>{entity_};
+    std::vector<Value> operations;
+    std::vector<std::string> made;
+    std::string name;
+    bool brought = false;
+    for (const std::string& kEach : kCopied) {
+        const auto kAt = std::ranges::find(entities_, kEach);
+        const auto kIndex = static_cast<std::size_t>(kAt - entities_.begin());
+        if (kAt == entities_.end() || (kIndex < brought_.size() && brought_[kIndex])) {
+            brought = brought || kAt != entities_.end();
+            continue;
+        }
+        const std::optional<Value> kRead = read(scene_, "scene.read_entity", kEach);
+        const Value* components = kRead.has_value() ? kRead->find("components") : nullptr;
+        if (components == nullptr || components->kind() != Value::Kind::Array) {
+            continue;
+        }
+        made.push_back(mintedIdentity());
+        name = (kIndex < names_.size() ? names_[kIndex] : std::string{}) + " copy";
+        for (Value& each : copyOf(*components, made.back(), name)) {
+            operations.push_back(std::move(each));
+        }
+    }
+    if (made.empty()) {
         ++refused_;
-        say(kBrought ? "an instance's entity is its source's to copy" : "nothing to copy");
+        say(brought ? "an instance's entity is its source's to copy" : "nothing to copy");
         return;
     }
-    const std::string kCopy = mintedIdentity();
-    const std::string kName = (entityAt_ < names_.size() ? names_[entityAt_] : std::string{}) + " copy";
-    commitAll(copyOf(*components, kCopy, kName), kName + " made", kCopy);
+    if (made.size() == 1) {
+        commitAll(std::move(operations), name + " made", made.front());
+        return;
+    }
+    ++together_;
+    if (commitAll(std::move(operations), std::to_string(made.size()) + " entities duplicated", made.front())) {
+        if (const auto kFirst = std::ranges::find(entities_, made.front()); kFirst != entities_.end()) {
+            selected_ = made;
+            showSelection(static_cast<std::size_t>(kFirst - entities_.begin()));
+        }
+    }
 }
 
 void ShellParticipant::copyOrPaste(bool paste) {

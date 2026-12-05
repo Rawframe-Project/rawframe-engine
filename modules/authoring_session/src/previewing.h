@@ -212,9 +212,17 @@ private:
     /// Whether the preview was told to draw an entity a drag holds and not
     /// yet to let go of it.
     bool holding_ = false;
-    /// The newest press and the way its ray went, until it is let go: a
-    /// box drawn from it to where it is let go chooses what it holds.
-    std::optional<std::pair<std::int64_t, Point>> boxFrom_;
+    /// The newest press, until it is let go: a box drawn from it to where
+    /// it is let go chooses what it holds. Its count, the way its ray
+    /// went, whether it met an entity or a part of the mark, and the keys
+    /// it held, so a tool's drag that grabbed nothing draws a box too.
+    struct BoxFrom {
+        std::int64_t count = 0;
+        Point toward{};
+        bool met = false;
+        std::int64_t modifiers = 0;
+    };
+    std::optional<BoxFrom> boxFrom_;
     /// Its handles shown and grabbed, as the author's tool asks.
     std::uint8_t handles_ = kAllHandles;
 };
