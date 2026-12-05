@@ -97,7 +97,9 @@ struct NavigationVolume {
 [[nodiscard]] const schema::ComponentLayout& navigationVolumeLayout() noexcept;
 
 /// Reads a navigation line's words after its keyword into `into`; false for
-/// words out of its form or a value not above nought.
+/// words out of its form, a value not above nought, nodes not a whole
+/// number to navigation::kMostSearchNodes, or a length past
+/// navigation::kLongestPath.
 [[nodiscard]] bool readNavigationLine(std::span<const std::string_view> words, GameNavigation& into);
 
 struct GameNavmeshStatistics {

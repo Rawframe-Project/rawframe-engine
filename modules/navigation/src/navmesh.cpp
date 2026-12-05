@@ -147,8 +147,17 @@ result::Result<std::unique_ptr<Navmesh>> Navmesh::create(const Settings& setting
                                                   .withContext("bake setting", std::to_string(kMade.bakeSetting))};
     }
     RAWFRAME_TRY(checked(mnavCreateBaker(&def, &state->baker).result, "a navmesh's baker could not be made"));
-    const mnavQueryDef kQuery = mnavDefaultQueryDef();
-    RAWFRAME_TRY(checked(mnavCreateQuery(&kQuery, &state->query), "a navmesh's search could not be made"));
+    // Maul Nav holds the length as a float: a value past the bound would
+    // round to one inside it.
+    if (settings.searchNodes < 1 || settings.searchNodes > kMostSearchNodes ||
+        !(settings.longestPath > 0 && settings.longestPath <= kLongestPath)) {
+        return refuse(NavigationError::Invalid,
+                      "a search visits 1 to 1,048,576 nodes, and finds paths above nought up to ten thousand km");
+    }
+    mnavQueryDef query = mnavDefaultQueryDef();
+    query.limits.nodes = settings.searchNodes;
+    query.limits.pathLength = static_cast<float>(settings.longestPath);
+    RAWFRAME_TRY(checked(mnavCreateQuery(&query, &state->query), "a navmesh's search could not be made"));
     return std::unique_ptr<Navmesh>{new Navmesh{std::move(state)}};
 }
 

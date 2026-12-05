@@ -361,6 +361,10 @@ struct GameNavigation {
     double step = 0.4;
     double slope = 45;
     double cell = 0.2;
+    /// How far one search goes: the polygons it may visit, and the longest
+    /// path it finds in meters.
+    std::int32_t nodes = 8192;
+    double length = 1000;
     std::vector<GameArea> areas;
 };
 

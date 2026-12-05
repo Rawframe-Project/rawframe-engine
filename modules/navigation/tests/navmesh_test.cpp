@@ -43,6 +43,47 @@ bool near(const Point& point, const Point& expected, double within) {
 
 } // namespace
 
+RAWFRAME_TEST(ASearchFindsAsLongAPathAsItsSettingsLetIt) {
+    // A corridor a kilometer and a half long: past the default length, the
+    // search ends short; with a longer one, it arrives.
+    const std::vector<Mesh> kCorridor = {floor(0, 0, 1500, 20)};
+    const Area kLot{.minX = 0, .minZ = 0, .maxX = 1500, .maxZ = 20};
+    for (const double kLongest : {1000.0, 2000.0}) {
+        auto made = Navmesh::create({.longestPath = kLongest});
+        RAWFRAME_EXPECT(made.has_value());
+        if (!made.has_value()) {
+            continue;
+        }
+        RAWFRAME_EXPECT((*made)->bake(kCorridor, kLot).has_value());
+        const auto kPath = (*made)->path({2, 0, 10}, {1498, 0, 10});
+        RAWFRAME_EXPECT(kPath.has_value());
+        if (kPath.has_value()) {
+            std::printf("longest %.0f m: end %d, %.1f m\n", kLongest, static_cast<int>(kPath->end), kPath->length);
+            RAWFRAME_EXPECT(kLongest < 1500 ? kPath->end == PathEnd::Partial
+                                            : kPath->end == PathEnd::Reached && std::abs(kPath->length - 1496) < 1);
+        }
+    }
+    // Too few nodes for the way round the wall: short of it.
+    auto cramped = Navmesh::create({.searchNodes = 2});
+    RAWFRAME_EXPECT(cramped.has_value());
+    if (cramped.has_value()) {
+        const std::vector<Mesh> kWalled = {floor(0, 0, 20, 20), box({8, 0, 0}, {12, 2, 14})};
+        RAWFRAME_EXPECT((*cramped)->bake(kWalled, {.minX = 0, .minZ = 0, .maxX = 20, .maxZ = 20}).has_value());
+        const auto kShort = (*cramped)->path({2, 0, 2}, {18, 0, 2});
+        RAWFRAME_EXPECT(kShort.has_value() && kShort->end == PathEnd::Partial);
+    }
+    // Refused: no nodes, more than Maul Nav's, a length of nought, past
+    // its bound, or not a number.
+    for (const Settings& kWrong : {Settings{.searchNodes = 0},
+                                   Settings{.searchNodes = kMostSearchNodes + 1},
+                                   Settings{.longestPath = 0},
+                                   Settings{.longestPath = kLongestPath * 2},
+                                   Settings{.longestPath = NAN}}) {
+        const auto kRefused = Navmesh::create(kWrong);
+        RAWFRAME_EXPECT(!kRefused.has_value() && kRefused.error().code() == code(NavigationError::Invalid));
+    }
+}
+
 RAWFRAME_TEST(APathGoesAroundAWallAndStraightOnceItIsGone) {
     auto made = Navmesh::create({});
     RAWFRAME_EXPECT(made.has_value());
