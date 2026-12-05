@@ -1,7 +1,8 @@
 // The gizmo's one definition: its parts and tools by their names, its size
 // kept on the screen, its axes turned with it, and the part a ray picks,
 // each shape where it is drawn, the kinds in their order, and a part
-// along the sight or seen edge-on left out.
+// along the sight or seen edge-on left out, and what dragging each part
+// did.
 
 #include "rawframe/test/test.h"
 #include "rawframe/view/gizmo.h"
@@ -141,4 +142,135 @@ RAWFRAME_TEST(APartAlongTheSightOrSeenEdgeOnIsLeftOut) {
     RAWFRAME_EXPECT(picked(GizmoTool::Move, kFrame, kAbove, {0, 0, 0}) == GizmoPart::Center);
     RAWFRAME_EXPECT(picked(GizmoTool::Scale, kFrame, kAbove, {0, 0, 0}) == GizmoPart::Center);
     RAWFRAME_EXPECT(picked(GizmoTool::Move, kFrame, kAbove, {0.31, 0.31, 0}) == GizmoPart::PlaneXY);
+}
+
+namespace {
+
+/// A ray from `eye` through `aimed`.
+view::GizmoRay through(const Point& eye, const Point& aimed) {
+    return {.from = eye, .toward = {aimed[0] - eye[0], aimed[1] - eye[1], aimed[2] - eye[2]}};
+}
+
+bool nearPoint(const Point& a, const Point& b, double within = 1e-9) {
+    return near(a[0], b[0], within) && near(a[1], b[1], within) && near(a[2], b[2], within);
+}
+
+} // namespace
+
+RAWFRAME_TEST(ADraggedPartKeepsThePointUnderThePointer) {
+    const view::GizmoFrame kFrame{.at = {0, 0, 0}, .scale = 1};
+    // An arrow, grabbed on its cone and drawn on along its axis.
+    const Point kFront = {0, 0, 10};
+    auto dragged = view::gizmoDrag(
+        GizmoTool::Move, GizmoPart::AxisX, kFrame, through(kFront, {0.9, 0, 0}), through(kFront, {2.4, 0, 0}));
+    RAWFRAME_EXPECT(dragged.has_value() && nearPoint(dragged->by, {1.5, 0, 0}));
+    RAWFRAME_EXPECT(dragged.has_value() && dragged->turn == (std::array<double, 4>{0, 0, 0, 1}) &&
+                    dragged->scale == (Point{1, 1, 1}));
+    // The pointer gone straight up from the arrow moves it along its axis
+    // only.
+    dragged = view::gizmoDrag(
+        GizmoTool::Move, GizmoPart::AxisX, kFrame, through(kFront, {0.9, 0, 0}), through(kFront, {0.9, 3, 0}));
+    RAWFRAME_EXPECT(dragged.has_value() && near(dragged->by[1], 0) && near(dragged->by[2], 0) &&
+                    std::abs(dragged->by[0]) < 0.9);
+    // A plane's square, seen from above and in front, on the ground.
+    const Point kAbove = {0, 10, 10};
+    dragged = view::gizmoDrag(
+        GizmoTool::Move, GizmoPart::PlaneXZ, kFrame, through(kAbove, {0.3, 0, 0.3}), through(kAbove, {2.3, 0, -1.7}));
+    RAWFRAME_EXPECT(dragged.has_value() && nearPoint(dragged->by, {2, 0, -2}));
+    // Move's center, in the plane facing the view.
+    dragged = view::gizmoDrag(
+        GizmoTool::Move, GizmoPart::Center, kFrame, through(kFront, {0, 0, 0}), through(kFront, {1, 2, 0}));
+    RAWFRAME_EXPECT(dragged.has_value() && nearPoint(dragged->by, {1, 2, 0}));
+    // The ring about Y, seen from above, a quarter turn from +X to -Z.
+    const Point kOver = {0, 10, 0};
+    dragged = view::gizmoDrag(
+        GizmoTool::Rotate, GizmoPart::RingY, kFrame, through(kOver, {0.95, 0, 0}), through(kOver, {0, 0, -0.95}));
+    const double kHalf = std::sqrt(0.5);
+    RAWFRAME_EXPECT(dragged.has_value() && near(dragged->turn[0], 0) && near(dragged->turn[1], kHalf) &&
+                    near(dragged->turn[2], 0) && near(dragged->turn[3], kHalf) && dragged->by == (Point{0, 0, 0}));
+    // And back the other way.
+    dragged = view::gizmoDrag(
+        GizmoTool::Rotate, GizmoPart::RingY, kFrame, through(kOver, {0, 0, -0.95}), through(kOver, {0.95, 0, 0}));
+    RAWFRAME_EXPECT(dragged.has_value() && near(dragged->turn[1], -kHalf) && near(dragged->turn[3], kHalf));
+}
+
+RAWFRAME_TEST(AScaleDragScalesAlongTheGizmosOwnAxes) {
+    const Point kFront = {0, 0, 10};
+    // A cube drawn out to twice its distance from the center.
+    auto dragged = view::gizmoDrag(GizmoTool::Scale,
+                                   GizmoPart::ScaleX,
+                                   view::GizmoFrame{.scale = 1},
+                                   through(kFront, {0.9, 0, 0}),
+                                   through(kFront, {1.8, 0, 0}));
+    RAWFRAME_EXPECT(dragged.has_value() && nearPoint(dragged->scale, {2, 1, 1}) && dragged->by == (Point{0, 0, 0}));
+    // Turned a quarter about Y, its X axis lies along -Z, and scales its
+    // own X.
+    const double kHalf = std::sqrt(0.5);
+    const view::GizmoFrame kTurned{.turn = {0, kHalf, 0, kHalf}, .scale = 1};
+    const Point kSide = {10, 0, 0};
+    dragged = view::gizmoDrag(
+        GizmoTool::Scale, GizmoPart::ScaleX, kTurned, through(kSide, {0, 0, -0.9}), through(kSide, {0, 0, -2.7}));
+    RAWFRAME_EXPECT(dragged.has_value() && nearPoint(dragged->scale, {3, 1, 1}));
+    // The center scales alike, twice for a gizmo unit to the view's right,
+    // half for one to its left, and not at all straight up.
+    const view::GizmoFrame kHalfMeter{.scale = 0.5};
+    dragged = view::gizmoDrag(
+        GizmoTool::Scale, GizmoPart::Center, kHalfMeter, through(kFront, {0, 0, 0}), through(kFront, {0.5, 0, 0}));
+    RAWFRAME_EXPECT(dragged.has_value() && nearPoint(dragged->scale, {2, 2, 2}));
+    dragged = view::gizmoDrag(
+        GizmoTool::Scale, GizmoPart::Center, kHalfMeter, through(kFront, {0, 0, 0}), through(kFront, {-0.5, 0, 0}));
+    RAWFRAME_EXPECT(dragged.has_value() && nearPoint(dragged->scale, {0.5, 0.5, 0.5}));
+    dragged = view::gizmoDrag(
+        GizmoTool::Scale, GizmoPart::Center, kHalfMeter, through(kFront, {0, 0, 0}), through(kFront, {0, 0.5, 0}));
+    RAWFRAME_EXPECT(dragged.has_value() && nearPoint(dragged->scale, {1, 1, 1}));
+    // Seen straight down, the view's right is still +X.
+    dragged = view::gizmoDrag(GizmoTool::Scale,
+                              GizmoPart::Center,
+                              kHalfMeter,
+                              through({0, 10, 0}, {0, 0, 0}),
+                              through({0, 10, 0}, {0.5, 0, 0}));
+    RAWFRAME_EXPECT(dragged.has_value() && nearPoint(dragged->scale, {2, 2, 2}));
+}
+
+RAWFRAME_TEST(ADragWithNoAnswerIsNone) {
+    const view::GizmoFrame kFrame{.scale = 1};
+    const Point kFront = {0, 0, 10};
+    const view::GizmoRay kPressed = through(kFront, {0.9, 0, 0});
+    // A part the tool does not show, a frame of no scale, a ray of no
+    // length or not finite.
+    RAWFRAME_EXPECT(!view::gizmoDrag(GizmoTool::Move, GizmoPart::RingY, kFrame, kPressed, kPressed).has_value());
+    RAWFRAME_EXPECT(!view::gizmoDrag(GizmoTool::None, GizmoPart::AxisX, kFrame, kPressed, kPressed).has_value());
+    RAWFRAME_EXPECT(
+        !view::gizmoDrag(GizmoTool::Move, GizmoPart::AxisX, view::GizmoFrame{.scale = 0}, kPressed, kPressed)
+             .has_value());
+    RAWFRAME_EXPECT(
+        !view::gizmoDrag(GizmoTool::Move, GizmoPart::AxisX, kFrame, kPressed, view::GizmoRay{.from = kFront})
+             .has_value());
+    RAWFRAME_EXPECT(!view::gizmoDrag(GizmoTool::Move,
+                                     GizmoPart::AxisX,
+                                     kFrame,
+                                     kPressed,
+                                     view::GizmoRay{.from = kFront, .toward = {std::nan(""), 0, -1}})
+                         .has_value());
+    // An arrow seen along its axis; a plane crossed behind the eye.
+    const Point kSide = {10, 0, 0};
+    RAWFRAME_EXPECT(
+        !view::gizmoDrag(
+             GizmoTool::Move, GizmoPart::AxisX, kFrame, through(kSide, {0, 0, 0}), through(kSide, {0, 0, 0}))
+             .has_value());
+    const Point kAbove = {0, 10, 10};
+    RAWFRAME_EXPECT(
+        !view::gizmoDrag(
+             GizmoTool::Move, GizmoPart::PlaneXZ, kFrame, through(kAbove, {0.3, 0, 0.3}), through(kAbove, {0, 20, 0}))
+             .has_value());
+    // A ring crossed at its center; a cube drawn through it.
+    const Point kOver = {0, 10, 0};
+    RAWFRAME_EXPECT(
+        !view::gizmoDrag(
+             GizmoTool::Rotate, GizmoPart::RingY, kFrame, through(kOver, {0.95, 0, 0}), through(kOver, {0, 0, 0}))
+             .has_value());
+    RAWFRAME_EXPECT(
+        !view::gizmoDrag(
+             GizmoTool::Scale, GizmoPart::ScaleX, kFrame, through(kFront, {0.9, 0, 0}), through(kFront, {-0.9, 0, 0}))
+             .has_value());
 }

@@ -339,3 +339,160 @@ GizmoPart gizmoPick(GizmoTool tool,
 }
 
 } // namespace rawframe::view
+
+namespace rawframe::view {
+
+namespace {
+
+/// `ray` with `toward` a unit long; none for one of no length or not
+/// finite.
+std::optional<GizmoRay> unitRay(const GizmoRay& ray) noexcept {
+    const double kLength = std::sqrt(dot(ray.toward, ray.toward));
+    if (!(kLength > 0) || !std::isfinite(kLength) || !std::isfinite(dot(ray.from, ray.from))) {
+        return std::nullopt;
+    }
+    return GizmoRay{.from = ray.from,
+                    .toward = {ray.toward[0] / kLength, ray.toward[1] / kLength, ray.toward[2] / kLength}};
+}
+
+/// How far along the line through `at` along the unit `axis` its point
+/// nearest `ray` lies; none where the two run along each other, or where
+/// the ray's nearest point is behind its start.
+std::optional<double> alongLine(const Point& at, const Point& axis, const GizmoRay& ray) noexcept {
+    const Point kApartFrom = minus(at, ray.from);
+    const double kAcross = dot(axis, ray.toward);
+    const double kApart = 1 - (kAcross * kAcross);
+    if (!(kApart > 1e-9)) {
+        return std::nullopt;
+    }
+    const double kOnAxis = dot(axis, kApartFrom);
+    const double kOnRay = dot(ray.toward, kApartFrom);
+    if ((kOnRay - (kAcross * kOnAxis)) / kApart < 0) {
+        return std::nullopt;
+    }
+    return ((kAcross * kOnRay) - kOnAxis) / kApart;
+}
+
+/// Where `ray` crosses the plane through `at` across the unit `normal`;
+/// none where it runs along the plane or crosses it behind its start.
+std::optional<Point> crossing(const Point& at, const Point& normal, const GizmoRay& ray) noexcept {
+    const double kAcross = dot(normal, ray.toward);
+    if (std::abs(kAcross) < 1e-9) {
+        return std::nullopt;
+    }
+    const double kAhead = dot(normal, minus(at, ray.from)) / kAcross;
+    if (kAhead < 0) {
+        return std::nullopt;
+    }
+    return Point{ray.from[0] + (kAhead * ray.toward[0]),
+                 ray.from[1] + (kAhead * ray.toward[1]),
+                 ray.from[2] + (kAhead * ray.toward[2])};
+}
+
+Point scaled(const Point& v, double by) noexcept {
+    return {v[0] * by, v[1] * by, v[2] * by};
+}
+
+} // namespace
+
+std::optional<GizmoDragged> gizmoDrag(
+    GizmoTool tool, GizmoPart part, const GizmoFrame& frame, const GizmoRay& pressed, const GizmoRay& now) noexcept {
+    const std::optional<GizmoRay> kPressed = unitRay(pressed);
+    const std::optional<GizmoRay> kNow = unitRay(now);
+    if (!gizmoShows(tool, part) || !(frame.scale > 0) || !std::isfinite(frame.scale) ||
+        !std::isfinite(dot(frame.at, frame.at)) || !kPressed.has_value() || !kNow.has_value()) {
+        return std::nullopt;
+    }
+    const Point kAxis = gizmoAxis(part, frame);
+    // Nearer the center than a millionth of a gizmo unit, a ring's angle
+    // or a cube's ratio has no answer.
+    const double kLeast = 1e-6 * frame.scale;
+    GizmoDragged dragged;
+    switch (part) {
+    case GizmoPart::AxisX:
+    case GizmoPart::AxisY:
+    case GizmoPart::AxisZ: {
+        const std::optional<double> kFrom = alongLine(frame.at, kAxis, *kPressed);
+        const std::optional<double> kTo = alongLine(frame.at, kAxis, *kNow);
+        if (!kFrom.has_value() || !kTo.has_value()) {
+            return std::nullopt;
+        }
+        dragged.by = scaled(kAxis, *kTo - *kFrom);
+        return dragged;
+    }
+    case GizmoPart::PlaneYZ:
+    case GizmoPart::PlaneXZ:
+    case GizmoPart::PlaneXY: {
+        const std::optional<Point> kFrom = crossing(frame.at, kAxis, *kPressed);
+        const std::optional<Point> kTo = crossing(frame.at, kAxis, *kNow);
+        if (!kFrom.has_value() || !kTo.has_value()) {
+            return std::nullopt;
+        }
+        dragged.by = minus(*kTo, *kFrom);
+        return dragged;
+    }
+    case GizmoPart::Center: {
+        // The plane facing the view as it was pressed, kept for the drag.
+        const std::optional<Point> kFrom = crossing(frame.at, kPressed->toward, *kPressed);
+        const std::optional<Point> kTo = crossing(frame.at, kPressed->toward, *kNow);
+        if (!kFrom.has_value() || !kTo.has_value()) {
+            return std::nullopt;
+        }
+        const Point kBy = minus(*kTo, *kFrom);
+        if (tool == GizmoTool::Move) {
+            dragged.by = kBy;
+            return dragged;
+        }
+        // The view's right: across its sight and the World's up, or, seen
+        // straight up or down, the up a view turned that far has.
+        Point right = cross(kPressed->toward, Point{0, 1, 0});
+        if (dot(right, right) < 1e-12) {
+            right = cross(kPressed->toward, Point{0, 0, kPressed->toward[1] > 0 ? 1.0 : -1.0});
+        }
+        const double kRight = dot(kBy, right) / std::sqrt(dot(right, right)) / frame.scale;
+        const double kFactor = std::pow(kGizmoScaleByUnit, kRight);
+        if (!(kFactor > 0) || !std::isfinite(kFactor)) {
+            return std::nullopt;
+        }
+        dragged.scale = {kFactor, kFactor, kFactor};
+        return dragged;
+    }
+    case GizmoPart::RingX:
+    case GizmoPart::RingY:
+    case GizmoPart::RingZ: {
+        const std::optional<Point> kFrom = crossing(frame.at, kAxis, *kPressed);
+        const std::optional<Point> kTo = crossing(frame.at, kAxis, *kNow);
+        if (!kFrom.has_value() || !kTo.has_value()) {
+            return std::nullopt;
+        }
+        const Point kWas = minus(*kFrom, frame.at);
+        const Point kIs = minus(*kTo, frame.at);
+        if (!(std::sqrt(dot(kWas, kWas)) > kLeast) || !(std::sqrt(dot(kIs, kIs)) > kLeast)) {
+            return std::nullopt;
+        }
+        const double kHalf = std::atan2(dot(kAxis, cross(kWas, kIs)), dot(kWas, kIs)) / 2;
+        const double kSine = std::sin(kHalf);
+        dragged.turn = {kAxis[0] * kSine, kAxis[1] * kSine, kAxis[2] * kSine, std::cos(kHalf)};
+        return dragged;
+    }
+    case GizmoPart::ScaleX:
+    case GizmoPart::ScaleY:
+    case GizmoPart::ScaleZ: {
+        const std::optional<double> kFrom = alongLine(frame.at, kAxis, *kPressed);
+        const std::optional<double> kTo = alongLine(frame.at, kAxis, *kNow);
+        if (!kFrom.has_value() || !kTo.has_value() || !(std::abs(*kFrom) > kLeast)) {
+            return std::nullopt;
+        }
+        const double kFactor = *kTo / *kFrom;
+        if (!(kFactor > 0) || !std::isfinite(kFactor)) {
+            return std::nullopt;
+        }
+        dragged.scale[axisOf(part).value_or(0)] = kFactor;
+        return dragged;
+    }
+    default:
+        return std::nullopt;
+    }
+}
+
+} // namespace rawframe::view

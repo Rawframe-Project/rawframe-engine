@@ -3,9 +3,10 @@
 // The gizmo an editor draws on what an author chose, one definition for
 // drawing and picking: its parts, the tools that show them, their shapes
 // in gizmo units, the World meters a unit spans so the gizmo keeps its
-// size on the screen, and the part a ray meets: the preview's drawing
-// (render_scene) and its picking and drags (authoring_session) both take
-// it from here, so what is picked is what is drawn.
+// size on the screen, the part a ray meets, and what dragging a part did:
+// the preview's drawing (render_scene) and its picking and drags
+// (authoring_session) both take it from here, so what is picked is what is
+// drawn and a part moves with the pointer that holds it.
 
 #include <array>
 #include <cstddef>
@@ -142,5 +143,50 @@ gizmoScale(const std::array<double, 3>& at, const std::array<double, 3>& eye, do
                                   const GizmoFrame& frame,
                                   const std::array<double, 3>& origin,
                                   const std::array<double, 3>& toward) noexcept;
+
+/// A ray from `from` along `toward` (any length but nought), as a view
+/// casts one through the pointer.
+struct GizmoRay {
+    std::array<double, 3> from{};
+    std::array<double, 3> toward{};
+};
+
+/// What a drag on a part did between the press and now: how far it moved
+/// the gizmo, in World meters; how it turned it about its center, a unit
+/// quaternion x, y, z, w in the World; and how it scaled it along its own
+/// axes. Each is nought, identity or one where the part does none of it.
+struct GizmoDragged {
+    std::array<double, 3> by{};
+    std::array<double, 4> turn{0, 0, 0, 1};
+    std::array<double, 3> scale{1, 1, 1};
+    friend bool operator==(const GizmoDragged&, const GizmoDragged&) = default;
+};
+
+/// How much a gizmo unit of a drag to the view's right scales with
+/// Scale's center: twice as large one unit right, half one unit left.
+inline constexpr double kGizmoScaleByUnit = 2;
+
+/// What dragging `part` of `tool`'s gizmo did, the gizmo in `frame` as it
+/// was at the press, the pointer's ray `pressed` at the press and `now`
+/// since: each part keeps the point of it under the pointer there.
+/// - An arrow moves along its axis by how far the nearest point of the
+///   axis to the ray went.
+/// - A plane's square moves on its plane by how far the ray's crossing of
+///   it went.
+/// - Move's center moves in the plane through the gizmo's center across
+///   the pressed ray, by how far the ray's crossing of it went.
+/// - A ring turns about its axis by the angle the ray's crossing of the
+///   ring's plane went about the center.
+/// - A cube scales along its axis by how much nearer or farther from the
+///   center the axis's nearest point to the ray went.
+/// - Scale's center scales alike along every axis by `kGizmoScaleByUnit`
+///   for each gizmo unit the ray's crossing of the center's plane went to
+///   the view's right (across the pressed ray and the World's up).
+/// None for a part `tool` does not show, a frame of no scale, a ray of no
+/// length or not finite, a ray running along the axis or the plane it
+/// would meet, one meeting it behind its start, a ring crossed at its
+/// center, or a cube that would scale through nought.
+[[nodiscard]] std::optional<GizmoDragged> gizmoDrag(
+    GizmoTool tool, GizmoPart part, const GizmoFrame& frame, const GizmoRay& pressed, const GizmoRay& now) noexcept;
 
 } // namespace rawframe::view
