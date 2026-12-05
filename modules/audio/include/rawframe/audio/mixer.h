@@ -56,6 +56,10 @@ struct PlayParameters {
     /// Where in the clip to begin, in frames: a sound brought back from
     /// virtual goes on where it would be.
     std::uint32_t startFrame = 0;
+    /// Meters of air between it and the listener: its highs fade over them
+    /// as in air at 20 degrees and half humidity. Nought, negative or not
+    /// finite for none.
+    float airDistance = 0;
 };
 
 enum class PlaybackState : std::uint8_t {
@@ -117,6 +121,12 @@ public:
     void setPitch(Playback playback, float pitch);
     /// From hard left (minus one) to hard right (one).
     void setPan(Playback playback, float pan);
+    /// The meters of air its highs fade over, as `PlayParameters`'s
+    /// `airDistance`, moving there across the next block; negative or not
+    /// finite changes nothing. A voice once given air keeps its filter,
+    /// flat at nought, so its highs never jump. A mixer below 32 kHz,
+    /// whose highest band is above its range, has no air.
+    void setAirDistance(Playback playback, float meters);
     void setBusVolume(std::size_t bus, float decibels);
     /// The player's volume for the bus of `role`, in decibels on top of the bus's own, from -80 to
     /// +12; nought, as at first, leaves the bus as it is. A role no bus

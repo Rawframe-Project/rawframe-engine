@@ -100,6 +100,9 @@ struct Attenuation {
     /// How much its pitch follows its and the listener's motion toward
     /// each other, nought (none) to four; one is as sound in air does.
     float doppler = 0;
+    /// How much its highs fade with distance, nought (none) to four; one is
+    /// as in air at 20 degrees and half humidity.
+    float air = 0;
 };
 
 /// Meters a second sound travels in air, for Doppler.

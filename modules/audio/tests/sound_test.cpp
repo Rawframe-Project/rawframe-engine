@@ -268,13 +268,17 @@ RAWFRAME_TEST(AConeAndDopplerAreReadAndBounded) {
                ",\n      \"outerDegrees\": " + std::string{outer} + ",\n      \"outerGain\": " + std::string{gain} +
                "\n    }";
     };
-    const auto kRead = readSound(kAttenuation(kCone("60", "120", "0.25") + ",\n    \"doppler\": 1"), layout());
+    const auto kRead =
+        readSound(kAttenuation(kCone("60", "120", "0.25") + ",\n    \"doppler\": 1,\n    \"air\": 0.5"), layout());
     RAWFRAME_EXPECT(kRead.has_value() && kRead->attenuation->cone.has_value() &&
-                    kRead->attenuation->cone->outerDegrees == 120 && kRead->attenuation->doppler == 1);
+                    kRead->attenuation->cone->outerDegrees == 120 && kRead->attenuation->doppler == 1 &&
+                    kRead->attenuation->air == 0.5F);
     for (const std::string& kRefused : {kAttenuation(kCone("130", "120", "0.25")),
                                         kAttenuation(kCone("60", "400", "0.25")),
                                         kAttenuation(kCone("60", "120", "2")),
-                                        kAttenuation(",\n    \"doppler\": 5")}) {
+                                        kAttenuation(",\n    \"doppler\": 5"),
+                                        kAttenuation(",\n    \"air\": 5"),
+                                        kAttenuation(",\n    \"air\": -1")}) {
         RAWFRAME_EXPECT(!readSound(kRefused, layout()).has_value());
     }
     // The gains between: the whole cone's angle, a listener half of it off.
