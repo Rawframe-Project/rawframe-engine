@@ -21,6 +21,8 @@
 
 namespace rawframe::audio {
 
+class AcousticScene;
+
 /// A point in the World, in meters.
 struct Position {
     float x = 0;
@@ -44,6 +46,8 @@ struct Heard {
     float pitch = 1;
     /// The meters of air its highs fade over: its distance by its `air`.
     float airDistance = 0;
+    /// What the acoustic scene hides of it, for a sound with occlusion.
+    Occlusion occlusion;
 };
 
 /// One play of a declared sound, by its slot and that slot's use.
@@ -146,10 +150,16 @@ public:
     void move(Instance instance, Position at, std::optional<Position> facing = std::nullopt);
     /// None: no one hears spatial sounds, which follow their declaration.
     void setListener(std::optional<Listener> listener);
+    /// The acoustic scene whose walls hide the sounds that ask for occlusion,
+    /// from the next update and the next play; none leaves every path clear.
+    /// A play is heard through it from its first block: a sound with
+    /// occlusion has the scene asked about it as it starts, as well as at
+    /// each update.
+    void setScene(std::shared_ptr<const AcousticScene> scene);
     /// Once a frame: takes what the mixer finished, keeps virtual positions,
-    /// sets each spatial instance's gain and pan, goes virtual out of range,
-    /// comes back in, has streams decoded ahead, and lets idle on-demand
-    /// sounds go.
+    /// sets each spatial instance's gain, pan and what the scene hides of it,
+    /// goes virtual out of range, comes back in, has streams decoded ahead,
+    /// and lets idle on-demand sounds go.
     void update(float seconds);
 
     [[nodiscard]] InstanceState state(Instance instance) const noexcept;

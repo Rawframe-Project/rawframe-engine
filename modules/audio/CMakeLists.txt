@@ -10,7 +10,7 @@ else()
     set(rawframe_audio_output src/output.cpp)
 endif()
 rawframe_module(NAME audio
-    SOURCES src/decode.cpp src/effects.cpp src/layout.cpp src/mixer.cpp src/opus.cpp ${rawframe_audio_output} src/snapshots.cpp src/sound.cpp src/sounds.cpp src/stream.cpp
+    SOURCES src/acoustic_scene.cpp src/decode.cpp src/effects.cpp src/layout.cpp src/mixer.cpp src/opus.cpp ${rawframe_audio_output} src/snapshots.cpp src/sound.cpp src/sounds.cpp src/stream.cpp
     DEPS world document result base
 )
 target_link_libraries(rawframe_audio PRIVATE rawframe_opus_vendor maul-audio)

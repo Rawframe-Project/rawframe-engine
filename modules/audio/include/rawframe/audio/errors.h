@@ -32,6 +32,8 @@ enum class AudioError : std::uint32_t {
     BadParameter = 8,
     /// A play of an on-demand sound whose variants are not all in yet.
     NotLoaded = 9,
+    /// An acoustic scene's meshes or materials out of shape or range.
+    BadScene = 10,
 };
 
 [[nodiscard]] constexpr result::ErrorCode code(AudioError error) noexcept {

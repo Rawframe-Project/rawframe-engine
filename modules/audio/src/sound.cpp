@@ -33,8 +33,16 @@ constexpr std::array<std::string_view, 14> kDocumentFields = {"kind",
 constexpr std::array<std::string_view, 2> kVariantFields = {"resource", "weight"};
 constexpr std::array<std::string_view, 2> kRangeFields = {"minimum", "maximum"};
 constexpr std::array<std::string_view, 2> kLoopFields = {"start", "end"};
-constexpr std::array<std::string_view, 8> kAttenuationFields = {
-    "minimumDistance", "maximumDistance", "falloff", "noListener", "curve", "cone", "doppler", "air"};
+constexpr std::array<std::string_view, 10> kAttenuationFields = {"minimumDistance",
+                                                                 "maximumDistance",
+                                                                 "falloff",
+                                                                 "noListener",
+                                                                 "curve",
+                                                                 "cone",
+                                                                 "doppler",
+                                                                 "air",
+                                                                 "occlusion",
+                                                                 "occlusionRadius"};
 constexpr std::array<std::string_view, 3> kConeFields = {"innerDegrees", "outerDegrees", "outerGain"};
 constexpr std::array<std::string_view, 2> kCurvePointFields = {"distance", "gain"};
 
@@ -53,6 +61,11 @@ constexpr std::array<std::pair<std::string_view, Falloff>, 5> kFalloffs = {{
 constexpr std::array<std::pair<std::string_view, NoListener>, 2> kNoListeners = {{
     {"silent", NoListener::Silent},
     {"flat_fallback", NoListener::FlatFallback},
+}};
+constexpr std::array<std::pair<std::string_view, OcclusionMethod>, 3> kOcclusions = {{
+    {"none", OcclusionMethod::None},
+    {"ray", OcclusionMethod::Ray},
+    {"volume", OcclusionMethod::Volume},
 }};
 constexpr std::array<std::pair<std::string_view, Virtualization>, 3> kVirtualizations = {{
     {"disabled", Virtualization::Disabled},
@@ -274,6 +287,19 @@ result::Result<SoundDeclaration> readSound(std::string_view text, const Layout& 
                 return invalid(kBlock.pathOf("air"), "air is nought to four");
             }
             made.air = static_cast<float>(kAir);
+        }
+        // A volume's radius, given with volume occlusion and only then.
+        RAWFRAME_TRY_ASSIGN(made.occlusion, closedWord(kBlock, "occlusion", kOcclusions));
+        RAWFRAME_TRY_ASSIGN(const Value* radius, kBlock.optional("occlusionRadius", Value::Kind::Number));
+        if ((radius != nullptr) != (made.occlusion == OcclusionMethod::Volume)) {
+            return invalid(kBlock.pathOf("occlusionRadius"), "volume occlusion has its radius, and only it");
+        }
+        if (radius != nullptr) {
+            const double kRadius = *radius->real();
+            if (!(kRadius >= 0.01 && kRadius <= 100)) {
+                return invalid(kBlock.pathOf("occlusionRadius"), "an occlusion radius is 0.01 to 100 meters");
+            }
+            made.occlusionRadius = static_cast<float>(kRadius);
         }
         sound.attenuation = made;
     }

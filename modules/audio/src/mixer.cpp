@@ -9,6 +9,7 @@
 #include <atomic>
 #include <bit>
 #include <cmath>
+#include <iterator>
 #include <maul-audio/direct.h>
 #include <numbers>
 #include <tuple>
@@ -21,7 +22,8 @@ namespace {
 /// The least and most a role's volume is.
 constexpr float kQuietestRole = -80;
 constexpr float kLoudestRole = 12;
-/// The lowest rate Maul Audio's direct effect, the air's filter, runs at.
+/// The lowest rate Maul Audio's direct effect, the filter of a voice's
+/// air and occlusion, runs at.
 constexpr std::uint32_t kLowestAirRate = 32'000;
 
 /// A bounded queue from one thread to one other, allocated once. Neither
@@ -67,7 +69,8 @@ struct Command {
         BusVolume,
         BusMuted,
         EffectParameter,
-        Air
+        Air,
+        Occlusion
     };
     Kind kind = Kind::Play;
     std::uint32_t voice = 0;
@@ -82,6 +85,8 @@ struct Command {
     float pan = 0;
     /// Play and Air: the meters of air.
     float air = 0;
+    /// Play and Occlusion: what hides it.
+    audio::Occlusion occlusion;
     bool loop = false;
     std::uint32_t loopStart = 0;
     std::uint32_t loopEnd = 0;
@@ -138,15 +143,17 @@ struct Voice {
     /// While stopping: the fade's level and how much it falls a frame.
     float fade = 1;
     float fadeStep = 0;
-    /// Meters of air, and whether it runs through its air filter, which it
-    /// does from the first air it is given to its end.
+    /// Meters of air and what hides it, and whether it runs through its
+    /// filter, which it does from the first air or occlusion it is given
+    /// to its end.
     float air = 0;
+    audio::Occlusion occlusion;
     bool filtered = false;
 };
 
-/// The air's filter of one voice: Maul Audio's direct effect for each
-/// channel.
-struct AirFilter {
+/// The filter of one voice's air and occlusion: Maul Audio's direct effect
+/// for each channel.
+struct PathFilter {
     std::array<maudDirectEffect*, 2> channels{};
 };
 
@@ -166,6 +173,25 @@ float airOf(float meters) noexcept {
     return std::isfinite(meters) && meters > 0 ? meters : 0.0F;
 }
 
+bool shareOf(float value) noexcept {
+    return value >= 0 && value <= 1;
+}
+
+/// Whether an occlusion's values are each nought to one; NaN is not.
+bool validOcclusion(const audio::Occlusion& occlusion) noexcept {
+    return shareOf(occlusion.hidden) && std::ranges::all_of(occlusion.transmission, shareOf);
+}
+
+/// A play's occlusion: a clear path for one that is not valid.
+audio::Occlusion occlusionOf(const audio::Occlusion& occlusion) noexcept {
+    return validOcclusion(occlusion) ? occlusion : audio::Occlusion{};
+}
+
+/// Whether a voice with this air and occlusion needs its filter.
+bool needsFilter(float air, const audio::Occlusion& occlusion) noexcept {
+    return air > 0 || occlusion.hidden > 0;
+}
+
 } // namespace
 
 struct Mixer::State {
@@ -183,8 +209,8 @@ struct Mixer::State {
     // The mix thread's.
     std::vector<Voice> voices;
     /// One a voice, or none below kLowestAirRate; made with the mixer.
-    std::vector<AirFilter> air;
-    /// A voice's frames before its air filter, and one channel of them.
+    std::vector<PathFilter> filters;
+    /// A voice's frames before its filter, and one channel of them.
     std::vector<float> unfiltered;
     std::vector<float> oneSide;
     std::vector<BusRuntime> buses;
@@ -220,23 +246,23 @@ struct Mixer::State {
     State(const State&) = delete;
     State& operator=(const State&) = delete;
     ~State() {
-        for (const AirFilter& filter : air) {
+        for (const PathFilter& filter : filters) {
             for (maudDirectEffect* effect : filter.channels) {
                 maudDestroyDirectEffect(effect);
             }
         }
     }
 
-    /// Makes each voice's air filter at a rate that has one; false when
-    /// Maul Audio refuses one.
-    [[nodiscard]] bool makeAir() {
+    /// Makes each voice's filter at a rate that has one; false when Maul
+    /// Audio refuses one.
+    [[nodiscard]] bool makeFilters() {
         if (settings.rate < kLowestAirRate) {
             return true;
         }
         maudDirectEffectDef def = maudDefaultDirectEffectDef();
         def.sampleRate = settings.rate;
-        air.resize(voices.size());
-        for (AirFilter& filter : air) {
+        filters.resize(voices.size());
+        for (PathFilter& filter : filters) {
             for (maudDirectEffect*& effect : filter.channels) {
                 if (maudCreateDirectEffect(&def, &effect) != maud_success) {
                     return false;
@@ -289,9 +315,10 @@ struct Mixer::State {
                                          ? command.loopEnd
                                          : static_cast<std::uint32_t>(command.clip->frames()),
                           .air = command.air,
-                          .filtered = command.air > 0};
-            if (!air.empty()) {
-                for (maudDirectEffect* effect : air[command.voice].channels) {
+                          .occlusion = command.occlusion,
+                          .filtered = needsFilter(command.air, command.occlusion)};
+            if (!filters.empty()) {
+                for (maudDirectEffect* effect : filters[command.voice].channels) {
                     static_cast<void>(maudDirectEffect_Reset(effect));
                 }
             }
@@ -337,14 +364,22 @@ struct Mixer::State {
             }
             break;
         }
+        case Command::Kind::Occlusion: {
+            Voice& voice = voices[command.voice];
+            if (voice.active && voice.generation == command.generation) {
+                voice.occlusion = command.occlusion;
+                voice.filtered = voice.filtered || command.occlusion.hidden > 0;
+            }
+            break;
+        }
         }
     }
 
-    /// One voice into its bus for `frames` frames, through its air filter
-    /// once it has been given air.
+    /// One voice into its bus for `frames` frames, through its filter once
+    /// it has been given air or occlusion.
     void mixVoice(Voice& voice, std::size_t frames) noexcept {
         float* const bus = buses[voice.bus].buffer.data();
-        if (!voice.filtered || air.empty()) {
+        if (!voice.filtered || filters.empty()) {
             mixSource(voice, frames, bus);
             return;
         }
@@ -352,7 +387,9 @@ struct Mixer::State {
         mixSource(voice, frames, unfiltered.data());
         maudDirectParams params = maudDefaultDirectParams();
         params.distance = voice.air;
-        const AirFilter& filter = air[static_cast<std::size_t>(&voice - voices.data())];
+        params.occlusion = voice.occlusion.hidden;
+        std::ranges::copy(voice.occlusion.transmission, std::begin(params.transmission));
+        const PathFilter& filter = filters[static_cast<std::size_t>(&voice - voices.data())];
         for (std::size_t side = 0; side < 2; ++side) {
             for (std::size_t frame = 0; frame < frames; ++frame) {
                 oneSide[frame] = unfiltered[(frame * 2) + side];
@@ -551,11 +588,11 @@ result::Result<std::unique_ptr<Mixer>> Mixer::create(const Layout& layout, const
             "a mixer needs a layout, a rate of 8 to 192 kHz, and room for blocks, voices, and commands");
     }
     auto state = std::make_unique<State>(layout, settings);
-    if (!state->makeAir()) {
+    if (!state->makeFilters()) {
         return result::fail(result::ErrorClass::ResourceExhausted,
                             kAudioDomain,
                             code(AudioError::NoVoice),
-                            "the voices' air filters could not be made");
+                            "the voices' filters could not be made");
     }
     return std::unique_ptr<Mixer>{new Mixer{std::move(state)}};
 }
@@ -591,6 +628,7 @@ result::Result<Playback> Mixer::play(std::shared_ptr<const Clip> clip, const Pla
                         .pitch = parameters.pitch,
                         .pan = std::clamp(parameters.pan, -1.0F, 1.0F),
                         .air = airOf(parameters.airDistance),
+                        .occlusion = occlusionOf(parameters.occlusion),
                         .loop = parameters.loop,
                         .loopStart = parameters.loopStart,
                         .loopEnd = parameters.loopEnd,
@@ -641,7 +679,8 @@ result::Result<Playback> Mixer::play(std::shared_ptr<Stream> stream, const PlayP
                             .value = gainOf(parameters.volume),
                             .pitch = parameters.pitch,
                             .pan = std::clamp(parameters.pan, -1.0F, 1.0F),
-                            .air = airOf(parameters.airDistance)})) {
+                            .air = airOf(parameters.airDistance),
+                            .occlusion = occlusionOf(parameters.occlusion)})) {
         stream->releasePlay();
         return result::fail(result::ErrorClass::ResourceExhausted,
                             kAudioDomain,
@@ -704,6 +743,16 @@ void Mixer::setAirDistance(Playback playback, float meters) {
     if (state.slotOf(playback) != nullptr && std::isfinite(meters) && meters >= 0) {
         static_cast<void>(state.send(Command{
             .kind = Command::Kind::Air, .voice = playback.voice, .generation = playback.generation, .air = meters}));
+    }
+}
+
+void Mixer::setOcclusion(Playback playback, Occlusion occlusion) {
+    State& state = *state_;
+    if (state.slotOf(playback) != nullptr && validOcclusion(occlusion)) {
+        static_cast<void>(state.send(Command{.kind = Command::Kind::Occlusion,
+                                             .voice = playback.voice,
+                                             .generation = playback.generation,
+                                             .occlusion = occlusion}));
     }
 }
 

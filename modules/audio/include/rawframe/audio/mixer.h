@@ -10,6 +10,7 @@
 #include "rawframe/audio/layout.h"
 #include "rawframe/result/result.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -39,6 +40,17 @@ struct Playback {
     friend constexpr bool operator==(const Playback&, const Playback&) noexcept = default;
 };
 
+/// What hides a voice from its listener, in the three bands of Maul Audio's
+/// direct effect: up to 800 Hz, 800 Hz to 8 kHz, and above 8 kHz.
+struct Occlusion {
+    /// The share of it the obstacles hide: nought for a clear path, one for
+    /// a hidden one.
+    float hidden = 0;
+    /// The share of its amplitude that passes through them, per band,
+    /// nought to one.
+    std::array<float, 3> transmission{1, 1, 1};
+};
+
 struct PlayParameters {
     /// The bus it plays into, by index in the layout.
     std::size_t bus = 0;
@@ -60,6 +72,10 @@ struct PlayParameters {
     /// as in air at 20 degrees and half humidity. Nought, negative or not
     /// finite for none.
     float airDistance = 0;
+    /// What hides it: the hidden share comes through only at its
+    /// transmission. Values outside nought to one or not finite are taken
+    /// as a clear path.
+    Occlusion occlusion;
 };
 
 enum class PlaybackState : std::uint8_t {
@@ -127,6 +143,11 @@ public:
     /// flat at nought, so its highs never jump. A mixer below 32 kHz,
     /// whose highest band is above its range, has no air.
     void setAirDistance(Playback playback, float meters);
+    /// What hides it, as `PlayParameters`'s `occlusion`, moving there across
+    /// the next block; values outside nought to one or not finite change
+    /// nothing. Its filter is the air's, and is kept as the air's is; a
+    /// mixer below 32 kHz has no occlusion.
+    void setOcclusion(Playback playback, Occlusion occlusion);
     void setBusVolume(std::size_t bus, float decibels);
     /// The player's volume for the bus of `role`, in decibels on top of the bus's own, from -80 to
     /// +12; nought, as at first, leaves the bus as it is. A role no bus
