@@ -197,6 +197,7 @@ constexpr std::string_view kEffects = R"({
       ]
     },
     {
+      "snapshotId": "00000000000000b1",
       "name": "muffled",
       "effects": [
         {
@@ -381,7 +382,8 @@ RAWFRAME_TEST(EqualizersDynamicsAndReverbsAreRead) {
                     std::ranges::find(kOrder, 2U) < std::ranges::find(kOrder, 1U));
     // The snapshots, their buses by index.
     RAWFRAME_EXPECT(layout.snapshots.size() == 2 && layout.snapshots[0].name == "paused" &&
-                    layout.snapshots[1].name == "muffled");
+                    layout.snapshots[0].id == 0 && layout.snapshots[1].name == "muffled" &&
+                    layout.snapshots[1].id == 0xb1);
     if (layout.snapshots.size() == 2) {
         const Snapshot& paused = layout.snapshots[0];
         RAWFRAME_EXPECT(paused.buses.size() == 1 && paused.buses[0].bus == 1 && paused.buses[0].volume == -20);
@@ -407,6 +409,22 @@ RAWFRAME_TEST(EverySnapshotRuleIsRefusedAtItsField) {
     const std::vector<Case> kCases = {
         {"\"name\": \"paused\"", "\"name\": \"Paused\"", DocumentError::Invalid, "$.snapshots[0].name"},
         {"\"name\": \"muffled\"", "\"name\": \"paused\"", DocumentError::Invalid, "$.snapshots[1].name"},
+        {"\"snapshotId\": \"00000000000000b1\"",
+         "\"snapshotId\": \"00000000000000B1\"",
+         DocumentError::Invalid,
+         "$.snapshots[1].snapshotId"},
+        {"\"snapshotId\": \"00000000000000b1\"",
+         "\"snapshotId\": \"0000000000000000\"",
+         DocumentError::Invalid,
+         "$.snapshots[1].snapshotId"},
+        {"\"name\": \"paused\"",
+         "\"snapshotId\": \"00000000000000b1\",\n      \"name\": \"paused\"",
+         DocumentError::Invalid,
+         "$.snapshots[1].snapshotId"},
+        {"\"snapshotId\": \"00000000000000b1\",\n      \"name\": \"muffled\"",
+         "\"name\": \"muffled\",\n      \"snapshotId\": \"00000000000000b1\"",
+         DocumentError::NotCanonical,
+         "$.snapshots[1].snapshotId"},
         {"\"bus\": \"0000000000000002\",\n          \"volume\"",
          "\"bus\": \"0000000000000009\",\n          \"volume\"",
          DocumentError::Invalid,
