@@ -959,6 +959,8 @@ private:
     /// The chosen scene listed again, `entity` chosen if it stands, the
     /// columns scrolled where they were: a change is not a new place.
     void refresh(const std::optional<std::string>& entity);
+    /// A committed drag's hold moved to where the scene has its entity now.
+    void holdWhereTheSceneHas();
 
     /// The chosen scene's last change undone, or the last undone redone,
     /// then the scene shown again, its entity still chosen if it stands.
