@@ -78,7 +78,9 @@ if(RAWFRAME_BUILD_TESTS AND RAWFRAME_XVFB)
     # iteration's or a flight's 95th percentile of 100 ms or more, or fewer
     # than 40 flights: a guard against the viewport falling about four
     # frames behind at that pace, loose enough for a loaded machine, not
-    # the GPU targets (rendering.md).
+    # the GPU targets (rendering.md). Run alone, as it was measured: among
+    # a tier's other tests rendering on the same processors it judged the
+    # machine's load more than the viewport.
     add_test(NAME studio_viewport_paces
              COMMAND ${CMAKE_COMMAND} -E env "STUDIO_SETTINGS=studio.cook = $<TARGET_FILE:rawframe_host_cook_tool>"
                      ${RAWFRAME_SHELL} ${PROJECT_SOURCE_DIR}/tools/xvfb_run.sh -s "-screen 0 1280x720x24 -br" ${RAWFRAME_SHELL}
@@ -88,6 +90,7 @@ if(RAWFRAME_BUILD_TESTS AND RAWFRAME_XVFB)
                      orbit=600,250,680,250 orbit=680,250,600,250 orbit=600,250,620,220 orbit=620,220,600,250
              WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     set_tests_properties(studio_viewport_paces PROPERTIES
+                         RUN_SERIAL TRUE
                          SKIP_REGULAR_EXPRESSION "skip: no device"
                          PASS_REGULAR_EXPRESSION
                          "\"code\":\"edited_viewport_pace\"[^
