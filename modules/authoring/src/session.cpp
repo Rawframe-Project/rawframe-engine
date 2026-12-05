@@ -319,7 +319,7 @@ result::Result<SessionRecord> readSessionRecord(std::string_view line, document:
     } else if (record.verb == SessionVerb::Extension) {
         leftOutable = parsed->find("point") != nullptr ? 1 : 0;
     } else if (record.verb == SessionVerb::Mark) {
-        leftOutable = (parsed->find("handles") != nullptr ? 1 : 0) + (parsed->find("held") != nullptr ? 1 : 0);
+        leftOutable = (parsed->find("tool") != nullptr ? 1 : 0) + (parsed->find("held") != nullptr ? 1 : 0);
     } else if (record.verb == SessionVerb::Apply) {
         leftOutable = parsed->find("amends") != nullptr ? 1 : 0;
     }
@@ -788,16 +788,15 @@ result::Result<SessionRecord> readSessionRecord(std::string_view line, document:
         record.origin = *kOrigin;
         record.toward = *kToward;
     } else if (record.verb == SessionVerb::Mark) {
-        // A point of three finite numbers, or null for none; its handles
-        // by name, each name's place its bits.
-        if (const Value* kHandles = parsed->find("handles"); kHandles != nullptr) {
-            constexpr std::array<std::string_view, 4> kNames = {"none", "axes", "ring", "all"};
+        // A point of three finite numbers, or null for none; its gizmo's
+        // tool by name.
+        if (const Value* kTool = parsed->find("tool"); kTool != nullptr) {
             const auto kNamed =
-                textOf(kHandles) != nullptr ? std::ranges::find(kNames, *kHandles->text()) : kNames.end();
-            if (kNamed == kNames.end()) {
-                return malformed("mark's handles are none, axes, ring, or all");
+                textOf(kTool) != nullptr ? std::ranges::find(kMarkTools, *kTool->text()) : kMarkTools.end();
+            if (kNamed == kMarkTools.end()) {
+                return malformed("mark's tool is none, move, rotate, or scale");
             }
-            record.handles = static_cast<std::uint8_t>(kNamed - kNames.begin());
+            record.tool = static_cast<std::uint8_t>(kNamed - kMarkTools.begin());
         }
         // The entity a drag holds there, with its turn, or null to let
         // go of one.

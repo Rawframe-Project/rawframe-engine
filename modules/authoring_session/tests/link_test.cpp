@@ -3,7 +3,8 @@
 // sends at once ends the link, and what the endpoint says unasked is kept
 // to its last kMostUnheardBytes. A link over QUIC and one in this process
 // are answered alike, and a session reaches its preview through the
-// opener it is given.
+// opener it is given. The part of a mark's gizmo the pointer lights is
+// the part drawn under it, at every distance and field of view.
 
 #include "rawframe/authoring/operations.h"
 #include "rawframe/authoring/session.h"
@@ -16,14 +17,18 @@
 #include "rawframe/scene/scene.h"
 #include "rawframe/test/scratch.h"
 #include "rawframe/test/test.h"
+#include "rawframe/view/gizmo.h"
 #include "rawframe/world_tooling/direct.h"
 #include "rawframe/world_tooling/server.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -628,8 +633,8 @@ RAWFRAME_TEST(ADragsOutlineAndMarkGoWithWhatItHoldsAndBackOnceLetGo) {
     // The pointer then over the mark's X axis where the drag has it, not
     // where it began: that part is lit there, so the mark stays with what
     // it holds.
-    running.clicked = R"({"kind":"tooling.clicked","count":1,"origin":[0,5,5],"toward":[0,-50,-50],)"
-                      R"("pointOrigin":[5.6,0,11],"pointToward":[0,0,-20]})";
+    running.clicked = R"({"kind":"tooling.clicked","count":1,"origin":[0,5,5],"toward":[0,-50,-50],"eye":[5.6,0,11],)"
+                      R"("fieldOfView":60,"pointOrigin":[5.6,0,11],"pointToward":[0,0,-20]})";
     const std::size_t kMarksBefore = running.of("tooling.mark").size();
     static_cast<void>(session.answer(R"({"kind":"authoring.pick","id":6,"scene":"s.scene"})", ended));
     const std::vector<std::string> kMarks = running.of("tooling.mark");
@@ -666,15 +671,120 @@ RAWFRAME_TEST(ADragLetGoWhereItsRayMeetsNothingMovesAsFarAsItWasShown) {
     static_cast<void>(session.answer(R"({"kind":"authoring.mark","id":4,"scene":"s.scene","at":[0,0,0]})", ended));
     // Pressed on the mark's X axis and dragged along it, 1.4 meters on.
     running.clicked = R"({"kind":"tooling.clicked","count":1,"origin":[0.6,0,10],"toward":[0,0,-20],)"
-                      R"("pointOrigin":[2,0,10],"pointToward":[0,0,-20]})";
+                      R"("eye":[0.6,0,10],"fieldOfView":60,"pointOrigin":[2,0,10],"pointToward":[0,0,-20]})";
     const std::string kDragging = session.answer(R"({"kind":"authoring.pick","id":5,"scene":"s.scene"})", ended);
     RAWFRAME_EXPECT(kDragging.find(R"("dragging":{)") != std::string::npos &&
                     kDragging.find(R"("by":[1.4,0,0])") != std::string::npos);
     // Let go with the pointer's ray along the axis, which it meets nowhere:
     // moved as far as it was shown, not back to where it began.
     running.clicked = R"({"kind":"tooling.clicked","count":1,"released":1,"origin":[0.6,0,10],"toward":[0,0,-20],)"
-                      R"("releaseOrigin":[0,0,5],"releaseToward":[1,0,0]})";
+                      R"("eye":[0.6,0,10],"fieldOfView":60,"releaseOrigin":[0,0,5],"releaseToward":[1,0,0]})";
     const std::string kMoved = session.answer(R"({"kind":"authoring.pick","id":6,"scene":"s.scene"})", ended);
     RAWFRAME_EXPECT(kMoved.find(R"("moved":{)") != std::string::npos &&
                     kMoved.find(R"("by":[1.4,0,0])") != std::string::npos);
+}
+
+namespace {
+
+/// A point as the tooling writes one.
+std::string pointText(const std::array<double, 3>& point) {
+    char text[96];
+    std::snprintf(text, sizeof text, "[%.17g,%.17g,%.17g]", point[0], point[1], point[2]);
+    return text;
+}
+
+/// What a preview answers with its pointer from `eye`, seen through
+/// `fieldOfView` degrees, over `at`: its ray from a tenth of a meter ahead
+/// of the eye, a thousand meters on, and the view it made it in.
+std::string pointingAt(const std::array<double, 3>& eye, double fieldOfView, const std::array<double, 3>& at) {
+    const std::array<double, 3> kWay = {at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]};
+    const double kLength = std::sqrt((kWay[0] * kWay[0]) + (kWay[1] * kWay[1]) + (kWay[2] * kWay[2]));
+    const std::array<double, 3> kOrigin = {
+        eye[0] + (kWay[0] / kLength / 10), eye[1] + (kWay[1] / kLength / 10), eye[2] + (kWay[2] / kLength / 10)};
+    const std::array<double, 3> kToward = {
+        kWay[0] / kLength * 1000, kWay[1] / kLength * 1000, kWay[2] / kLength * 1000};
+    char field[32];
+    std::snprintf(field, sizeof field, "%.17g", fieldOfView);
+    return R"({"kind":"tooling.clicked","count":0,"eye":)" + pointText(eye) + R"(,"fieldOfView":)" + field +
+           R"(,"pointOrigin":)" + pointText(kOrigin) + R"(,"pointToward":)" + pointText(kToward) + "}";
+}
+
+} // namespace
+
+RAWFRAME_TEST(ThePartThePointerLightsIsThePartDrawnUnderIt) {
+    const std::filesystem::path kGame = test::scratchDirectory("gizmo");
+    std::filesystem::create_directories(kGame);
+    std::ofstream{kGame / "g.game"} << "program p.kest\n";
+    std::ofstream{kGame / "p.kest"} << "module p\n";
+    world_tooling::DirectTooling lent;
+    Pressed running{lent};
+    Session session{kGame / "g.game", kGame, {}, {}, [&](const authoring::PreviewTarget&, bool, std::string& said) {
+                        return ToolingLink::direct(lent, said);
+                    }};
+    bool ended = false;
+    static_cast<void>(session.answer(R"({"kind":"authoring.hello","id":1,"surfaceGeneration":)" +
+                                         std::to_string(authoring::kSurfaceGeneration) + "}",
+                                     ended));
+    static_cast<void>(
+        session.answer(R"({"kind":"authoring.preview","id":2,"scene":"g.game","preview":{"endpoint":"edited",)"
+                       R"("pinFile":"-","tokenFile":"-","server":{"endpoint":"edited","pinFile":"-"}}})",
+                       ended));
+    const std::array<double, 3> kMark = {3, 1, -4};
+    // Seen from above and aside, along no axis, near and far, through a
+    // narrow lens and a wide one.
+    const std::array<double, 3> kFrom = {0.48, 0.6, 0.64};
+    std::int64_t id = 10;
+    // The tool, a point of its gizmo in its units, the part drawn there,
+    // and whether the point is on the gizmo's far side from the eye.
+    struct Aim {
+        std::string_view tool;
+        std::array<double, 3> local;
+        std::string_view drawn;
+    };
+    const double kRing = view::kGizmoRingRadius;
+    const std::array<Aim, 9> kAims = {
+        Aim{.tool = "move", .local = {0.9, 0, 0}, .drawn = "x"},
+        Aim{.tool = "move", .local = {0, 0.5, 0}, .drawn = "y"},
+        Aim{.tool = "move", .local = {0.31, 0, 0.31}, .drawn = "xz"},
+        Aim{.tool = "move", .local = {0, 0, 0}, .drawn = "center"},
+        // A ring's near half, and its far half, behind the center.
+        Aim{.tool = "rotate", .local = {0, kRing * 0.5, kRing * 0.866}, .drawn = "ring_x"},
+        Aim{.tool = "rotate", .local = {-kRing * 0.866, -kRing * 0.5, 0}, .drawn = "ring_z"},
+        Aim{.tool = "scale", .local = {0, 0, view::kGizmoCubeAt}, .drawn = "scale_z"},
+        // Beside an arrow and between the parts: nothing.
+        Aim{.tool = "move", .local = {0.6, -0.2, 0}, .drawn = ""},
+        Aim{.tool = "rotate", .local = {0.3, 0.3, 0.3}, .drawn = ""},
+    };
+    for (const double kDistance : {2.0, 20.0, 200.0}) {
+        for (const double kField : {30.0, 60.0, 100.0}) {
+            const std::array<double, 3> kEye = {kMark[0] + (kFrom[0] * kDistance),
+                                                kMark[1] + (kFrom[1] * kDistance),
+                                                kMark[2] + (kFrom[2] * kDistance)};
+            const view::GizmoFrame kDrawn{.at = kMark, .scale = view::gizmoScale(kMark, kEye, kField)};
+            for (const Aim& kAim : kAims) {
+                static_cast<void>(session.answer(R"({"kind":"authoring.mark","id":)" + std::to_string(++id) +
+                                                     R"(,"scene":"g.game","at":)" + pointText(kMark) + R"(,"tool":")" +
+                                                     std::string{kAim.tool} + R"("})",
+                                                 ended));
+                running.clicked = pointingAt(kEye, kField, view::gizmoPlace(kDrawn, kAim.local));
+                const std::string kPicked = session.answer(
+                    R"({"kind":"authoring.pick","id":)" + std::to_string(++id) + R"(,"scene":"g.game"})", ended);
+                const std::string kLit =
+                    kAim.drawn.empty() ? std::string{R"("lit":null)"} : R"("lit":")" + std::string{kAim.drawn} + "\"";
+                if (kPicked.find(kLit) == std::string::npos) {
+                    std::printf("at %g m through %g degrees, %s's %s: %s\n",
+                                kDistance,
+                                kField,
+                                std::string{kAim.tool}.c_str(),
+                                std::string{kAim.drawn}.c_str(),
+                                kPicked.c_str());
+                }
+                RAWFRAME_EXPECT(kPicked.find(kLit) != std::string::npos);
+            }
+        }
+    }
+    // The preview told to draw lit what the pointer lit, by its name.
+    RAWFRAME_EXPECT(std::ranges::any_of(running.of("tooling.mark"), [](const std::string& record) {
+        return record.find(R"("tool":"scale","lit":"scale_z")") != std::string::npos;
+    }));
 }

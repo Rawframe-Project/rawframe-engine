@@ -1,7 +1,7 @@
 // The gizmo a scene shows: drawn over the picture as its tool's parts
 // where `view/gizmo.h` puts them, at its size on the screen, the farthest
-// first, the part under the pointer wider; and nothing for none or a tool
-// that shows none. And the ground's grid it shows, asked of its frames.
+// first, the part under the pointer wider; each part picked where it is
+// drawn; and nothing for none or a tool that shows none. And the ground's grid it shows, asked of its frames.
 
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/test/test.h"
@@ -11,8 +11,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <numbers>
 #include <optional>
+#include <string>
 
 using namespace rawframe;
 using namespace rawframe::render_scene;
@@ -103,6 +105,75 @@ RAWFRAME_TEST(AGizmosToolPartsAndItsLitPartAreDrawn) {
     RAWFRAME_EXPECT(rig.frame({.eye = kEye, .fovY = kQuarter}).overlay.empty());
     rig.scene->showGizmo(std::nullopt);
     RAWFRAME_EXPECT(rig.frame({.eye = kEye, .fovY = kQuarter}).overlay.empty());
+}
+
+// Each part is picked where it is drawn: a ray from the eye through the
+// middle of each of its pieces, drawn lit, picks it, near and far, through
+// a narrow lens and a wide one, for every tool.
+RAWFRAME_TEST(EachPartIsPickedWhereItIsDrawn) {
+    Rig rig;
+    const std::array<double, 3> kAt = {3, 1, -4};
+    // Aside and above, along no axis.
+    const std::array<double, 3> kFrom = {0.48, 0.6, 0.64};
+    std::size_t pieces = 0;
+    std::size_t missed = 0;
+    for (const double kDistance : {2.0, 20.0, 200.0}) {
+        for (const double kDegrees : {30.0, 60.0, 100.0}) {
+            const std::array<double, 3> kEye = {
+                kAt[0] + (kFrom[0] * kDistance), kAt[1] + (kFrom[1] * kDistance), kAt[2] + (kFrom[2] * kDistance)};
+            // Looking at the gizmo.
+            const double kAcross = std::hypot(kFrom[0], kFrom[2]);
+            const SceneCamera kCamera{.eye = kEye,
+                                      .yaw = static_cast<float>(std::atan2(kFrom[0], kFrom[2])),
+                                      .pitch = static_cast<float>(-std::atan2(kFrom[1], kAcross)),
+                                      .fovY = static_cast<float>(kDegrees * std::numbers::pi / 180),
+                                      .aspect = 1};
+            const view::GizmoFrame kFrame{
+                .at = kAt,
+                .scale = view::gizmoScale(kAt, kEye, static_cast<double>(kCamera.fovY) * 180 / std::numbers::pi)};
+            for (const GizmoTool kTool : {GizmoTool::Move, GizmoTool::Rotate, GizmoTool::Scale}) {
+                for (auto part = static_cast<std::uint8_t>(GizmoPart::AxisX);
+                     part <= static_cast<std::uint8_t>(GizmoPart::ScaleZ);
+                     ++part) {
+                    const auto kPart = static_cast<GizmoPart>(part);
+                    if (!view::gizmoShows(kTool, kPart)) {
+                        continue;
+                    }
+                    rig.scene->showGizmo(GizmoMark{.at = kAt, .tool = kTool}, kPart);
+                    for (const OverlayPiece& kPiece : rig.frame(kCamera).overlay) {
+                        // Its pieces are the lit color's, however shaded.
+                        const float kRed = kPiece.color[0];
+                        if (!(kRed > 0) || std::abs((kPiece.color[1] / kRed) - 0.78F) > 0.01F ||
+                            std::abs((kPiece.color[2] / kRed) - 0.08F) > 0.01F) {
+                            continue;
+                        }
+                        // A line's middle, a triangle's.
+                        std::array<double, 3> middle{};
+                        for (std::size_t axis = 0; axis < 3; ++axis) {
+                            middle.at(axis) =
+                                kPiece.width > 0
+                                    ? (static_cast<double>(kPiece.points[0].at(axis)) + kPiece.points[1].at(axis)) / 2
+                                    : (static_cast<double>(kPiece.points[0].at(axis)) + kPiece.points[1].at(axis) +
+                                       kPiece.points[2].at(axis)) /
+                                          3;
+                        }
+                        ++pieces;
+                        const GizmoPart kPicked = view::gizmoPick(kTool, kFrame, kEye, middle);
+                        if (kPicked != kPart) {
+                            ++missed;
+                            std::printf("at %g m through %g degrees, %s drawn, %s picked\n",
+                                        kDistance,
+                                        kDegrees,
+                                        std::string{view::gizmoPartName(kPart)}.c_str(),
+                                        std::string{view::gizmoPartName(kPicked)}.c_str());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    std::printf("%zu pieces drawn lit, %zu picked as another\n", pieces, missed);
+    RAWFRAME_EXPECT(pieces > 0 && missed == 0);
 }
 
 // The ground's grid shown is asked of each frame from the next, and no

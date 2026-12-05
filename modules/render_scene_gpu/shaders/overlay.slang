@@ -3,8 +3,8 @@
 // overlaid lays over the picture once it is resolved. A piece is a line,
 // widened across the screen to its width in pixels and smoothed at its
 // sides, or a triangle, its edges smoothed by the samples. Where the
-// scene's depth is nearer, a piece keeps only a share of its alpha, so
-// what an object hides still shows faintly.
+// scene's depth is nearer, a piece keeps the share of its alpha its block
+// gives.
 
 // A piece: its three points about the eye, the first's fourth its width
 // in pixels, nought for a triangle; and its linear color with its alpha.

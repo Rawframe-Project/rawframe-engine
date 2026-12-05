@@ -22,7 +22,10 @@ namespace rawframe::view {
 class PreviewTooling final : public world_tooling::Previewer {
 public:
     bool look(const std::optional<world_tooling::Look>& look) override;
-    bool mark(const std::optional<std::array<double, 3>>& at, std::uint8_t lit, std::uint8_t handles) override;
+    /// The gizmo of the tool named `tool` (`gizmoToolNamed`) at `at`, the
+    /// part named `lit` (`gizmoPartNamed`, empty for none) drawn lit;
+    /// none for a name it does not know.
+    bool mark(const std::optional<std::array<double, 3>>& at, std::string_view tool, std::string_view lit) override;
     bool paths(const std::vector<std::vector<std::array<double, 3>>>& paths) override;
     bool
     outlines(const std::vector<std::pair<std::array<float, 3>, std::vector<std::array<double, 6>>>>& outlines) override;

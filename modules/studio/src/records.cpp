@@ -490,11 +490,11 @@ Value pickRecord(std::int64_t id, std::string_view scene) {
 Value markRecord(std::int64_t id,
                  std::string_view scene,
                  const std::optional<std::array<double, 3>>& at,
-                 std::string_view handles,
+                 std::string_view tool,
                  const Value* held) {
     Value made = recordOf("authoring.mark", id, scene);
-    if (handles != "all") {
-        made.add("handles", Value::string(std::string{handles}));
+    if (tool != "move") {
+        made.add("tool", Value::string(std::string{tool}));
     }
     if (held != nullptr) {
         made.add("held", *held);
