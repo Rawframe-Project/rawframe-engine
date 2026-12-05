@@ -7,6 +7,7 @@
 #include "rawframe/audio/acoustic_scene.h"
 #include "rawframe/audio/acoustics.h"
 #include "rawframe/audio/errors.h"
+#include "rawframe/audio/hrtf.h"
 #include "rawframe/audio/sounds.h"
 #include "rawframe/document/json.h"
 #include "rawframe/test/files.h"
@@ -404,6 +405,53 @@ RAWFRAME_TEST(SpatialSoundsFadeWithDistanceAndPanToTheirSide) {
     static_cast<void>(heard(*mixer));
     sounds->update(0.01F);
     RAWFRAME_EXPECT(sounds->state(kCulled) == InstanceState::Finished && sounds->statistics().culled == 1);
+}
+
+RAWFRAME_TEST(ABinauralMixerHearsASoundFromWhereTheListenerHasIt) {
+    const std::string kRead = test::readFile(RAWFRAME_HRTF_SET);
+    const auto kSet = Hrtf::load(std::as_bytes(std::span{kRead.data(), kRead.size()}), 48'000);
+    RAWFRAME_EXPECT(kSet.has_value());
+    if (!kSet.has_value()) {
+        return;
+    }
+    auto mixer = *Mixer::create(layout(), {.hrtf = *kSet});
+    auto sounds = *Sounds::create(*mixer, layout(), {});
+    // A 1 kHz tone, looped, five meters to the listener's right.
+    auto tone = std::make_shared<Clip>();
+    for (std::size_t frame = 0; frame < 48'000; ++frame) {
+        tone->samples.push_back(
+            0.5F * std::sin(2.0F * std::numbers::pi_v<float> * 1'000.0F * static_cast<float>(frame) / 48'000.0F));
+    }
+    SoundDeclaration declaration{.loop = true, .bus = kSfx, .virtualization = Virtualization::TrackPosition};
+    declaration.attenuation = Attenuation{.minimumDistance = 1, .maximumDistance = 21, .falloff = Falloff::Linear};
+    declaration.variants.push_back(Variant{.resource = base::Bits128{.high = 0, .low = 1}});
+    const std::size_t kSound =
+        *sounds->add(LoadedSound{.declaration = std::move(declaration), .clips = {tone}, .cooked = {}});
+    sounds->setListener(Listener{});
+    RAWFRAME_EXPECT(sounds->play(kSound, Position{.x = 5}).has_value());
+    const auto kEars = [&mixer, &sounds] {
+        sounds->update(0.01F);
+        std::vector<float> out(16'384);
+        mixer->render(out);
+        float left = 0;
+        float right = 0;
+        for (std::size_t frame = 4'096; frame < 8'192; ++frame) {
+            left += out[frame * 2] * out[frame * 2];
+            right += out[(frame * 2) + 1] * out[(frame * 2) + 1];
+        }
+        return std::pair{std::sqrt(left / 4'096.0F), std::sqrt(right / 4'096.0F)};
+    };
+    // Measured, each held to -50 dB as the mixer's own: on the right, the
+    // right ear 6.2 dB above the left at the distance's 0.8 (less than two
+    // meters off, where the head's near field parts the ears more).
+    const auto kHeld = [](std::pair<float, float> ears, float left, float right) {
+        return std::abs(ears.first - left) <= left * 0.0032F && std::abs(ears.second - right) <= right * 0.0032F;
+    };
+    RAWFRAME_EXPECT(kHeld(kEars(), 0.157118F, 0.319467F));
+    // The listener turned half round: the same tone is on its left.
+    sounds->setListener(Listener{.right = {.x = -1, .y = 0, .z = 0}, .forward = {.x = 0, .y = 0, .z = 1}});
+    static_cast<void>(kEars());
+    RAWFRAME_EXPECT(kHeld(kEars(), 0.323478F, 0.163299F));
 }
 
 RAWFRAME_TEST(AnInstanceWithoutAVoiceWaitsVirtual) {

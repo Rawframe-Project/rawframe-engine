@@ -10,7 +10,7 @@ else()
     set(rawframe_audio_output src/output.cpp)
 endif()
 rawframe_module(NAME audio
-    SOURCES src/acoustic_scene.cpp src/acoustics.cpp src/decode.cpp src/effects.cpp src/layout.cpp src/mixer.cpp src/opus.cpp ${rawframe_audio_output} src/snapshots.cpp src/sound.cpp src/sounds.cpp src/stream.cpp
+    SOURCES src/acoustic_scene.cpp src/acoustics.cpp src/decode.cpp src/effects.cpp src/hrtf.cpp src/layout.cpp src/mixer.cpp src/opus.cpp ${rawframe_audio_output} src/snapshots.cpp src/sound.cpp src/sounds.cpp src/stream.cpp
     DEPS world document result base
 )
 target_link_libraries(rawframe_audio PRIVATE rawframe_opus_vendor maul-audio)
@@ -23,7 +23,8 @@ endif()
 rawframe_module_tests(NAME audio SOURCES tests/decode_test.cpp tests/effects_test.cpp tests/layout_test.cpp tests/mixer_test.cpp tests/snapshots_test.cpp
     ${rawframe_audio_output_tests} tests/sound_test.cpp tests/sounds_test.cpp tests/stream_test.cpp)
 if(TARGET rawframe_audio_tests)
-    target_compile_definitions(rawframe_audio_tests PRIVATE RAWFRAME_AUDIO_DATA="${RAWFRAME_TEST_FILES}/modules/audio/tests/data/")
+    target_compile_definitions(rawframe_audio_tests PRIVATE RAWFRAME_AUDIO_DATA="${RAWFRAME_TEST_FILES}/modules/audio/tests/data/"
+        RAWFRAME_HRTF_SET="${RAWFRAME_TEST_FILES}/third_party/maul-audio/data/hrtf/sadie2-ku100-48k.maudhrtf")
 endif()
 rawframe_module_fuzz(NAME audio TARGET decode MAX_LEN 16384 SEEDS tests/seeds/decode SOURCES tests/fuzz_decode.cpp)
 rawframe_module_fuzz(NAME audio TARGET declarations RUNS 35000 SEEDS tests/seeds/declarations SOURCES tests/fuzz_declarations.cpp)

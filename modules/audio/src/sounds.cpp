@@ -320,6 +320,27 @@ struct Sounds::State {
         return attenuation && attenuation->air > 0 ? attenuation->air * distanceOf(live) : 0.0F;
     }
 
+    /// Where a spatial instance is from the listener's head now, in its
+    /// frame: to its right, above it, and behind it; none for a flat one or
+    /// without a listener.
+    [[nodiscard]] std::optional<Place> placeOf(const Live& live) const noexcept {
+        if (!sounds[live.sound].declaration.attenuation || !listener || !live.at) {
+            return std::nullopt;
+        }
+        const Position kAt = *live.at;
+        const Position kFrom = listener->position;
+        const Position kRight = listener->right;
+        const Position kForward = listener->forward;
+        const Position kUp{.x = (kRight.y * kForward.z) - (kRight.z * kForward.y),
+                           .y = (kRight.z * kForward.x) - (kRight.x * kForward.z),
+                           .z = (kRight.x * kForward.y) - (kRight.y * kForward.x)};
+        const Position kToward{.x = kAt.x - kFrom.x, .y = kAt.y - kFrom.y, .z = kAt.z - kFrom.z};
+        const auto kDot = [&kToward](const Position& axis) {
+            return (axis.x * kToward.x) + (axis.y * kToward.y) + (axis.z * kToward.z);
+        };
+        return Place{.x = kDot(kRight), .y = kDot(kUp), .z = -kDot(kForward)};
+    }
+
     [[nodiscard]] float distanceOf(const Live& live) const noexcept {
         return listener && live.at ? distanceBetween(listener->position, *live.at) : 0.0F;
     }
@@ -333,7 +354,8 @@ struct Sounds::State {
                                   .pitch = live.pitch * live.doppler,
                                   .pan = pan,
                                   .airDistance = airOf(live),
-                                  .occlusion = live.occlusion};
+                                  .occlusion = live.occlusion,
+                                  .place = placeOf(live)};
         if (declaration.loading == Loading::Stream) {
             // A stream of its own for each play, begun where the instance is
             // and primed with 40 ms so it sounds at once; the streamer keeps
@@ -753,6 +775,11 @@ void Sounds::update(float seconds) {
             }
             if (live.source.index1 != 0) {
                 state.mixer->setOcclusion(*live.playback, live.occlusion);
+            }
+            if (state.mixer->binaural()) {
+                if (const std::optional<Place> kPlace = state.placeOf(live)) {
+                    state.mixer->setPlace(*live.playback, *kPlace);
+                }
             }
         } else if (live.state == InstanceState::Virtual && kInRange && state.voice(live, kAudible, kPan)) {
             ++state.statistics.revived;
