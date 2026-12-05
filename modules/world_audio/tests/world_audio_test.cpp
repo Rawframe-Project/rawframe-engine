@@ -296,9 +296,22 @@ RAWFRAME_TEST(AClientHearsThroughTheWallsOfItsStaticBodies) {
     RAWFRAME_EXPECT(near(left, kClear) && near(right, kClear));
     RAWFRAME_EXPECT(heard->statistics().scenes == 3 && heard->statistics().scenesRefused == 0);
 
-    // A game declaring more materials than a scene holds is refused.
-    std::vector<audio::DeclaredMaterial> many(audio::kMaximumDeclaredMaterials + 1);
-    RAWFRAME_EXPECT(!WorldAudio::create(*kSchema, *sounds, {.surface = kSurfaceId, .materials = std::move(many)}));
+    // A game declaring more materials than a scene holds is refused, as is
+    // a surface component not of rawframe.sound's size; the most it holds,
+    // of the right size, is not.
+    const auto kHeard = [&](std::size_t materials, schema::ComponentTypeId surface) {
+        return WorldAudio::create(*kSchema,
+                                  *sounds,
+                                  {.emitters = {kEmitterId},
+                                   .listener = kListenerId,
+                                   .sounds = {{kHum, kHumIndex}},
+                                   .surface = surface,
+                                   .materials = std::vector<audio::DeclaredMaterial>(materials)})
+            .has_value();
+    };
+    RAWFRAME_EXPECT(kHeard(audio::kMaximumDeclaredMaterials, kSurfaceId));
+    RAWFRAME_EXPECT(!kHeard(audio::kMaximumDeclaredMaterials + 1, kSurfaceId));
+    RAWFRAME_EXPECT(!kHeard(0, kListenerId));
 }
 
 RAWFRAME_TEST(CuesPlayOneShotsFromWhenFirstSeen) {

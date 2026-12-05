@@ -106,8 +106,11 @@ struct WorldAudio::State {
             staticsRevision = kRevision;
         }
         std::optional<schema::ComponentRuntimeId> surface;
+        // The predictor's World is the game's too; a surface not laid out as
+        // rawframe.sound's is read as none.
         if (settings.surface) {
-            if (const auto kFound = view.world->registry().find(*settings.surface)) {
+            if (const auto kFound = view.world->registry().find(*settings.surface);
+                kFound && view.world->registry().descriptor(*kFound).size == sizeof(Surface)) {
                 surface = *kFound;
             }
         }
@@ -367,6 +370,14 @@ WorldAudio::create(const schema::SchemaRegistry& registry, audio::Sounds& sounds
         return refuse(result::ErrorClass::InvalidArgument,
                       WorldAudioError::BadComponents,
                       "a World is heard through an emitter component, and a listener of rawframe.sound's size");
+    }
+    if (settings.surface) {
+        if (const auto kSurface = registry.find(*settings.surface);
+            kSurface && registry.descriptor(*kSurface).size != sizeof(Surface)) {
+            return refuse(result::ErrorClass::InvalidArgument,
+                          WorldAudioError::BadComponents,
+                          "a surface component is not rawframe.sound's size");
+        }
     }
     if (settings.materials.size() > audio::kMaximumDeclaredMaterials) {
         return refuse(
