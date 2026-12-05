@@ -76,6 +76,11 @@ struct PlayParameters {
     /// transmission. Values outside nought to one or not finite are taken
     /// as a clear path.
     Occlusion occlusion;
+    /// The mixer frame it begins on, by `Mixer::clock`, to the frame: music
+    /// on the beat. Nought, or a frame already rendered when the mix thread
+    /// takes the play, begins at once. A volume set before then is the one
+    /// it begins at.
+    std::uint64_t at = 0;
 };
 
 enum class PlaybackState : std::uint8_t {
@@ -110,6 +115,9 @@ struct MixerStatistics {
     std::uint64_t voicesExhausted = 0;
     /// Commands refused because the queue to the mix thread was full.
     std::uint64_t queueFull = 0;
+    /// Plays and stops asked for a frame the mixer had already rendered,
+    /// which began at once.
+    std::uint64_t late = 0;
 };
 
 class Mixer {
@@ -131,8 +139,10 @@ public:
     /// Refuses as a clip's play does.
     [[nodiscard]] result::Result<Playback> play(std::shared_ptr<Stream> stream, const PlayParameters& parameters);
     /// Fades out over `fade` seconds (at least the shortest fade), then
-    /// finishes.
-    void stop(Playback playback, float fade = 0);
+    /// finishes; from mixer frame `at`, by `clock`, to the frame, or at
+    /// once for nought or a frame already rendered. A playback stopped
+    /// before the frame it was to begin on never sounds.
+    void stop(Playback playback, float fade = 0, std::uint64_t at = 0);
     void setVolume(Playback playback, float decibels);
     void setPitch(Playback playback, float pitch);
     /// From hard left (minus one) to hard right (one).
@@ -169,6 +179,10 @@ public:
     [[nodiscard]] const MixerStatistics& statistics() const noexcept;
     /// The frames a second it renders.
     [[nodiscard]] std::uint32_t rate() const noexcept;
+    /// The frames it has rendered: the frame the next block begins on,
+    /// which a play's or a stop's `at` counts in. Moves on as the mix
+    /// thread renders.
+    [[nodiscard]] std::uint64_t clock() const noexcept;
 
     // The mix thread.
 
