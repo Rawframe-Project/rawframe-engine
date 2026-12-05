@@ -361,6 +361,24 @@ RAWFRAME_TEST(APlacedVoiceIsHeardThroughTheHrtfSet) {
     RAWFRAME_EXPECT(mixer->play(constant(0.5F, 48'000, 2), {.bus = kMusic, .place = Place{.x = 2}}).has_value());
     const auto kStereo = render(*mixer, 512);
     RAWFRAME_EXPECT(near(kStereo[510], 0.5F) && near(kStereo[511], 0.5F));
+    // A placed voice played on a frame begins there: both ears are silent
+    // before it and hear it through the set after.
+    auto later = *Mixer::create(layout(), {.hrtf = *kAt48});
+    RAWFRAME_EXPECT(later->play(sine(1'000, 96'000), {.bus = kMusic, .loop = true, .place = Place{.x = 2}, .at = 1'000})
+                        .has_value());
+    const auto kLater = render(*later, 8'192);
+    float laterLeft = 0;
+    float laterRight = 0;
+    for (std::size_t frame = 4'096; frame < 8'192; ++frame) {
+        laterLeft += kLater[frame * 2] * kLater[frame * 2];
+        laterRight += kLater[(frame * 2) + 1] * kLater[(frame * 2) + 1];
+    }
+    RAWFRAME_EXPECT(std::all_of(kLater.begin(),
+                                kLater.begin() + 2'000,
+                                [](float sample) {
+                                    return sample == 0;
+                                }) &&
+                    laterRight > 4 * laterLeft);
     // A mixer without a set is never binaural.
     auto plain = *Mixer::create(layout(), {});
     plain->setBinaural(true);
