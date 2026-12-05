@@ -158,7 +158,9 @@ public:
     /// Fades out over `fade` seconds (at least the shortest fade), then
     /// finishes; from mixer frame `at`, by `clock`, to the frame, or at
     /// once for nought or a frame already rendered. A playback stopped
-    /// before the frame it was to begin on never sounds.
+    /// before the frame it was to begin on never sounds. Of two stops, the
+    /// one that comes sooner stands: a stop at once, or on an earlier frame,
+    /// replaces one still to come, and a later one changes nothing.
     void stop(Playback playback, float fade = 0, std::uint64_t at = 0);
     void setVolume(Playback playback, float decibels);
     void setPitch(Playback playback, float pitch);

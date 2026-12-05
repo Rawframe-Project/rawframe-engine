@@ -129,6 +129,9 @@ struct Slot {
     std::uint32_t generation = 0;
     PlaybackState state = PlaybackState::Finished;
     bool used = false;
+    /// The frame a stop asked for is still to come on, nought for none:
+    /// an earlier stop, or one at once, may still replace it.
+    std::uint64_t stopAt = 0;
 };
 
 /// The mix thread's view of one voice.
@@ -398,12 +401,14 @@ struct Mixer::State {
             Voice& voice = voices[command.voice];
             if (voice.active && voice.generation == command.generation && !voice.stopping) {
                 const float kStep = 1.0F / std::max(command.value, 1.0F);
-                if (command.at > rendered) {
-                    voice.stopAt = command.at;
-                    voice.stopStep = kStep;
-                } else {
+                if (command.at <= rendered) {
                     voice.stopping = true;
                     voice.fadeStep = kStep;
+                    voice.stopAt = 0;
+                } else if (voice.stopAt == 0 || command.at < voice.stopAt) {
+                    // Of two stops to come, the earlier stands.
+                    voice.stopAt = command.at;
+                    voice.stopStep = kStep;
                 }
             }
             break;
@@ -867,7 +872,12 @@ result::Result<Playback> Mixer::play(std::shared_ptr<Stream> stream, const PlayP
 void Mixer::stop(Playback playback, float fade, std::uint64_t at) {
     State& state = *state_;
     Slot* slot = state.slotOf(playback);
-    if (slot == nullptr || slot->state != PlaybackState::Playing) {
+    if (slot == nullptr || slot->state == PlaybackState::Finished) {
+        return;
+    }
+    // Stopping already: only a stop sooner than one still to come counts.
+    const bool kSooner = at == 0 || at < slot->stopAt;
+    if (slot->state == PlaybackState::Stopping && (slot->stopAt == 0 || !kSooner)) {
         return;
     }
     const float kFrames = std::max(fade, state.settings.shortestFade) * static_cast<float>(state.settings.rate);
@@ -877,6 +887,7 @@ void Mixer::stop(Playback playback, float fade, std::uint64_t at) {
                            .value = kFrames,
                            .at = state.scheduled(at)})) {
         slot->state = PlaybackState::Stopping;
+        slot->stopAt = at > state.clock.load(std::memory_order_acquire) ? at : 0;
     }
 }
 

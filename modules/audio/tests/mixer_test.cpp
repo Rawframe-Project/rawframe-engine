@@ -504,6 +504,29 @@ RAWFRAME_TEST(APlayAndAStopLandOnTheFrameAskedFor) {
     RAWFRAME_EXPECT(out[2 * 99] == 0 && near(out[2 * 100], 0.25F) && near(out[2 * 255], 0.25F));
 }
 
+RAWFRAME_TEST(ASoonerStopReplacesOneStillToCome) {
+    auto mixer = *Mixer::create(layout(), {});
+    // Stopped from a far frame, then at once: it fades now, not there.
+    const auto kNow = *mixer->play(constant(0.5F, 48'000), {.bus = kMusic, .pan = -1});
+    mixer->stop(kNow, 0, 40'000);
+    mixer->stop(kNow);
+    auto out = render(*mixer, 512);
+    RAWFRAME_EXPECT(out[2 * 300] == 0 && out[2 * 511] == 0);
+    mixer->collect();
+    RAWFRAME_EXPECT(mixer->state(kNow) == PlaybackState::Finished);
+    // From a far frame, then a nearer one, then a later one: the nearer
+    // stands, whole to it and the shortest fade from it.
+    const std::uint64_t kFrom = mixer->clock();
+    const auto kNearer = *mixer->play(constant(0.5F, 48'000), {.bus = kMusic, .pan = -1});
+    mixer->stop(kNearer, 0, kFrom + 40'000);
+    mixer->stop(kNearer, 0, kFrom + 600);
+    mixer->stop(kNearer, 0, kFrom + 20'000);
+    out = render(*mixer, 1000);
+    RAWFRAME_EXPECT(out[2 * 599] == 0.5F && out[2 * 600] < 0.5F && out[2 * 840] == 0 && out[2 * 999] == 0);
+    mixer->collect();
+    RAWFRAME_EXPECT(mixer->state(kNearer) == PlaybackState::Finished && mixer->statistics().late == 0);
+}
+
 RAWFRAME_TEST(SendsTapBeforeOrAfterTheFader) {
     auto mixer = *Mixer::create(layout(), {});
     RAWFRAME_EXPECT(mixer->play(constant(0.5F, 48'000, 2), {.bus = kEffects}).has_value());
