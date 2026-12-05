@@ -63,7 +63,7 @@ The phase is one of the World's (`simulation` for most gameplay). Columns follow
 | `nearby <component>...` | Other entities' components a predicting client puts beside its player. |
 | `interpolate <component>...` | Components shown between received states on every entity but the player's, and the player's drawn between its last two ticks. |
 | `own <component>...` | Replicated components sent only to the connection whose player holds them. |
-| `interest <component> <x> [<y> [<z>]] within <meters>` | Sends each connection only what lies within the radius of its player. |
+| `interest <component> <x> [<y> [<z>]] within <meters>` | Sends each connection only what lies within the radius of its player; on a physics pose, measured to the nearest of each body's shape. |
 | `mapped <count>` | Entities one connection may hold at once, past the default 4,096. |
 | `message <name> <Kest type>`, then optionally `unreliable` or `unreliable_ordered`, then optionally `holders <component>` | A message a server system sends one player, every player, every player who sees an entity, or, with `holders`, every player whose entity holds that component. Guaranteed unless `unreliable`: then each goes in a datagram of its own, may be lost, and is at most 1,024 bytes; `unreliable_ordered` also drops one older than the newest of its kind already taken. |
 | `queue <name> <Kest type> lasts <ticks> [holds <count>]` | Values a server's systems write and later systems read, each kept that many ticks, at most `holds` at once (1,024 by default). See [gameplay in Kest](gameplay-in-kest.md#queues). |

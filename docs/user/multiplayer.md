@@ -43,7 +43,7 @@ With `input <component> perceived`, each command records the moment its player s
 
 ## Sending less
 
-- `interest <component> <x> <y> within <meters>` sends each connection only what lies near its player.
+- `interest <component> <x> <y> within <meters>` sends each connection only what lies near its player. Under an interest on `rawframe.physics2d.pose` or `rawframe.physics3d.pose`, a body is near while any of its shape is, so a large floor or a long wall is sent to a player at its edge.
 - `own <component>` sends a component only to the player who holds it.
 - `mapped <count>` raises how many entities one connection may hold, for a game whose every client sees a large World.
 

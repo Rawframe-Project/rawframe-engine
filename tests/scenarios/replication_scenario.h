@@ -165,6 +165,8 @@ struct Options {
     std::optional<world_replication::InterestSettings> interest;
     /// Districts streamed as units, outliving the scenario.
     const world_replication::StreamedUnits* units = nullptr;
+    /// How far entities reach from their positions, outliving the scenario.
+    const world_replication::InterestReach* reach = nullptr;
     bool interpolating = false;
     /// Positions shown between their last two ticks where interpolation
     /// does not show them.
@@ -238,6 +240,7 @@ struct Scenario {
              .input = options.aiming ? aimCodec() : steerCodec(),
              .interest = std::move(options.interest),
              .units = options.units,
+             .reach = options.reach,
              .statePeriod = options.statePeriod,
              .stateBytesPerPublish = options.stateBytesPerPublish,
              .mappingBytesPerPublish = options.mappingBytesPerPublish,

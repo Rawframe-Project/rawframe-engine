@@ -6,8 +6,12 @@
 #include "replication_scenario.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
+#include <limits>
+#include <map>
 #include <span>
+#include <utility>
 #include <vector>
 
 using namespace rawframe;
@@ -794,6 +798,146 @@ RAWFRAME_TEST(InterestCellsMissNothingWithinReach) {
         const auto kExpected = kWithin(kX, kY);
         RAWFRAME_EXPECT(kMirrored() == kExpected);
         RAWFRAME_EXPECT(kX > 1e29F ? kExpected.size() == 1 : kExpected.size() > 100);
+    }
+}
+
+namespace {
+
+/// How far each entity reaches, as a test sets it.
+struct Reaches final : world_replication::InterestReach {
+    std::map<world::EntityHandle, double> held;
+
+    double reach(world::EntityHandle entity) const noexcept override {
+        const auto kFound = held.find(entity);
+        return kFound != held.end() ? kFound->second : 0;
+    }
+};
+
+} // namespace
+
+RAWFRAME_TEST(AWideEntityStaysInInterestWhileAnyOfItIsNear) {
+    // A floor fifty meters each way from its middle, a prop reaching two
+    // meters, and a point, under a radius of ten: each enters while its
+    // nearest part is within the radius and leaves beyond the leaving one.
+    Reaches reaches;
+    Scenario scenario{{.latency = MonotonicDuration::fromMilliseconds(20)},
+                      {.interest = world_replication::InterestSettings{.position = Position::kComponentTypeId,
+                                                                       .axes = {{offsetof(Position, x), WireKind::F32},
+                                                                                {offsetof(Position, y), WireKind::F32}},
+                                                                       .radius = 10,
+                                                                       .leaveRadius = 12},
+                       .reach = &reaches}};
+    const auto kPosition = *scenario.schema->key<Position>();
+    const auto kProp = [&](float x, double reach) {
+        const world::EntityHandle kMade = *scenario.serverWorld.create();
+        RAWFRAME_EXPECT(scenario.serverWorld.insert(kMade, kPosition, Position{x, 0}).has_value());
+        reaches.held[kMade] = reach;
+    };
+    kProp(0, 50);
+    kProp(21, 2);
+    kProp(5, 0);
+    const auto kPlaceAt = [&](float x) {
+        const world::EntityHandle kPlayer = scenario.server->player(network::ConnectionId{1});
+        if (!kPlayer.isNull()) {
+            *scenario.serverWorld.get(kPlayer, kPosition) = Position{x, 0};
+        }
+        for (int step = 0; step < 20; ++step) {
+            scenario.step(Steer{});
+        }
+    };
+    kPlaceAt(0);
+    kPlaceAt(0);
+    RAWFRAME_EXPECT((scenario.othersAt() == std::vector<float>{0, 5}));
+    // Eleven meters from the prop's middle, nine from its edge: in. The
+    // floor's middle is thirty-two meters off, and its edge eighteen past
+    // the player.
+    kPlaceAt(32);
+    RAWFRAME_EXPECT((scenario.othersAt() == std::vector<float>{0, 21}));
+    // Held to the leaving radius past the floor's edge, then gone.
+    kPlaceAt(61.5F);
+    RAWFRAME_EXPECT((scenario.othersAt() == std::vector<float>{0}));
+    kPlaceAt(62.5F);
+    RAWFRAME_EXPECT(scenario.othersAt().empty());
+    // Coming back, it enters at the entering radius past its edge.
+    kPlaceAt(60.5F);
+    RAWFRAME_EXPECT(scenario.othersAt().empty());
+    kPlaceAt(59.5F);
+    RAWFRAME_EXPECT((scenario.othersAt() == std::vector<float>{0}));
+}
+
+RAWFRAME_TEST(InterestCellsMissNothingWithinReachOfAnyShape) {
+    // InterestCellsMissNothingWithinReach with shapes: props reaching
+    // nothing, a little, as far as a cell holds, past it, and a few far
+    // past it, measured to their nearest part.
+    Reaches reaches;
+    Scenario scenario{{.latency = MonotonicDuration::fromMilliseconds(20)},
+                      {.stateBytesPerPublish = 8192,
+                       .interest = world_replication::InterestSettings{.position = Position::kComponentTypeId,
+                                                                       .axes = {{offsetof(Position, x), WireKind::F32},
+                                                                                {offsetof(Position, y), WireKind::F32}},
+                                                                       .radius = 10,
+                                                                       .leaveRadius = 10},
+                       .reach = &reaches}};
+    const auto kPosition = *scenario.schema->key<Position>();
+    struct Prop {
+        Position at;
+        double reach = 0;
+    };
+    constexpr std::array<double, 4> kReaches = {0, 0.5, 2.5, 4};
+    std::vector<Prop> props;
+    for (int x = -24; x <= 24; ++x) {
+        for (int y = -24; y <= 24; ++y) {
+            const std::size_t kIndex = props.size();
+            props.push_back(Prop{.at = Position{static_cast<float>(x) * 1.25F, static_cast<float>(y) * 1.25F},
+                                 .reach = kIndex % 101 == 0 ? 25 : kReaches[kIndex % kReaches.size()]});
+        }
+    }
+    // A reach that is not a number is none.
+    props.push_back(Prop{.at = Position{40, 0}, .reach = std::numeric_limits<double>::quiet_NaN()});
+    for (const Prop& prop : props) {
+        const world::EntityHandle kProp = *scenario.serverWorld.create();
+        RAWFRAME_EXPECT(scenario.serverWorld.insert(kProp, kPosition, prop.at).has_value());
+        reaches.held[kProp] = prop.reach;
+    }
+    const auto kMirrored = [&] {
+        std::vector<std::pair<float, float>> found;
+        auto query = world::Query<world::Read<Position>>::resolve(*scenario.schema);
+        query->forEach(scenario.clientWorld, [&](world::EntityHandle entity, const Position& position) {
+            if (entity != scenario.client->owned()) {
+                found.emplace_back(position.x, position.y);
+            }
+        });
+        std::ranges::sort(found);
+        return found;
+    };
+    const auto kWithin = [&](float x, float y) {
+        std::vector<std::pair<float, float>> found;
+        for (const Prop& prop : props) {
+            const double kX = static_cast<double>(prop.at.x) - x;
+            const double kY = static_cast<double>(prop.at.y) - y;
+            const double kLimit = 10 + (prop.reach > 0 ? prop.reach : 0);
+            if ((kX * kX) + (kY * kY) <= kLimit * kLimit) {
+                found.emplace_back(prop.at.x, prop.at.y);
+            }
+        }
+        std::ranges::sort(found);
+        return found;
+    };
+    for (int step = 0; step < 10; ++step) {
+        scenario.step(Steer{});
+    }
+    for (const auto& [kX, kY] :
+         std::vector<std::pair<float, float>>{{0, 0}, {12.6F, 0}, {-12.6F, 12.6F}, {3.3F, -7.7F}, {41, 0}}) {
+        const world::EntityHandle kPlayer = scenario.server->player(network::ConnectionId{1});
+        RAWFRAME_EXPECT(!kPlayer.isNull());
+        if (kPlayer.isNull()) {
+            return;
+        }
+        *scenario.serverWorld.get(kPlayer, kPosition) = Position{kX, kY};
+        for (int step = 0; step < 60; ++step) {
+            scenario.step(Steer{});
+        }
+        RAWFRAME_EXPECT(kMirrored() == kWithin(kX, kY));
     }
 }
 

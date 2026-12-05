@@ -210,6 +210,34 @@ RAWFRAME_TEST(ALongThinBoxIsMadeAndHoldsACrate) {
     RAWFRAME_EXPECT(std::abs(scene.pose(kCrateEntity).y - 0.6) < 0.02);
 }
 
+RAWFRAME_TEST(ABodyTellsHowFarItsShapeReachesFromItsOrigin) {
+    // A box three by four from its middle reaches five, however it is
+    // turned; a circle its radius; a capsule its radius past its half
+    // length; the level's tiles its far floor's bottom corner, six meters
+    // along and three down from the map's top-left. An entity without a
+    // body, and a body refused, reach nothing.
+    Scene scene{{.tilemaps = {BodyTilemap{.id = 7, .map = level()}}}};
+    Body2D box = kGround;
+    box.width = 3;
+    box.height = 4;
+    const world::EntityHandle kBox = scene.body(box, {.x = 100, .y = 0, .c = 0.6F, .s = 0.8F});
+    const world::EntityHandle kBallEntity = scene.body(kBall, {.x = -100, .y = 5});
+    const world::EntityHandle kCharacter = scene.character({.x = 50, .y = 50});
+    const world::EntityHandle kLevel = scene.tiles(7, kTiles);
+    Body2D flat = kGround;
+    flat.height = 0;
+    const world::EntityHandle kRefused = scene.body(flat, {.x = -50, .y = 50});
+    const world::EntityHandle kBodiless = *scene.world.create();
+    scene.run(1);
+    RAWFRAME_EXPECT(scene.physics->statistics().bodiesRefused == 1);
+    RAWFRAME_EXPECT(std::abs(scene.physics->reach(kBox) - 5) < 1e-6);
+    RAWFRAME_EXPECT(std::abs(scene.physics->reach(kBallEntity) - 0.25) < 1e-6);
+    RAWFRAME_EXPECT(std::abs(scene.physics->reach(kCharacter) - 0.7) < 1e-6);
+    RAWFRAME_EXPECT(std::abs(scene.physics->reach(kLevel) - std::sqrt(45.0)) < 1e-6);
+    RAWFRAME_EXPECT(scene.physics->reach(kRefused) == 0);
+    RAWFRAME_EXPECT(scene.physics->reach(kBodiless) == 0);
+}
+
 RAWFRAME_TEST(ATilesBodyIsStaticSolidAndOfAKnownTilemap) {
     Scene scene{{.tilemaps = {BodyTilemap{.id = 7, .map = level()}}}};
     Body2D moving = kTiles;

@@ -24,10 +24,26 @@ namespace rawframe::world_replication {
 
 namespace {
 
-/// Cells are a hundredth wider than the entering radius: two coordinates
-/// within the radius of each other then land in the same cell or the next
-/// despite rounding.
+/// Cells are a hundredth wider than the entering radius and the reach
+/// they hold: a viewer and an entity within reach of each other then land
+/// in the same cell or the next despite rounding.
 constexpr double kCellSlack = 1.01;
+
+/// The farthest an entity a cell holds may reach, as a share of the
+/// entering radius. One that reaches farther (a floor, a wall) is looked at
+/// by every connection; few do, and cells stay little wider for the many
+/// that do not.
+constexpr double kCelledReach = 0.25;
+
+/// How wide cells are under an entering radius of `radius`.
+double cellWidth(double radius) noexcept {
+    return radius * (1 + kCelledReach) * kCellSlack;
+}
+
+/// A reach as interest uses it: one that is not a positive number is none.
+double saneReach(double reach) noexcept {
+    return reach > 0 ? reach : 0;
+}
 
 /// The most a state record's head takes before its value: two varints,
 /// the entity's name and the component's.
@@ -166,7 +182,8 @@ void ReplicationServer::State::publish(world::World& world, world::TickIndex tic
     for (std::uint32_t slot = 0; slot < slots; ++slot) {
         if (valuesAt[slot] != valuesAt[slot + 1]) {
             entityAt[slot] = entities.size();
-            entities.push_back(PresentEntity{.entity = present[valuesAt[slot]].entity, .located = false, .at = {}});
+            entities.push_back(
+                PresentEntity{.entity = present[valuesAt[slot]].entity, .located = false, .at = {}, .reach = 0});
         }
     }
     noteChanges();
@@ -285,6 +302,7 @@ void ReplicationServer::State::locate(world::World& world) {
             if (const std::size_t kIndex = presentIndex(entry.entity); kIndex != kNowhere) {
                 entities[kIndex].located = true;
                 entities[kIndex].at = entry.at;
+                entities[kIndex].reach = settings.reach != nullptr ? saneReach(settings.reach->reach(entry.entity)) : 0;
             }
         }
     });
@@ -296,10 +314,11 @@ void ReplicationServer::State::cellEntities() {
     bucketMask = kBuckets - 1;
     bucketAt.assign(kBuckets + 1, 0);
     bucketOf.assign(entities.size(), kNowhere);
-    const double kWidth = settings.interest->radius * kCellSlack;
+    const double kWidth = cellWidth(settings.interest->radius);
+    const double kCelled = settings.interest->radius * kCelledReach;
     for (std::size_t index = 0; index < entities.size(); ++index) {
         const PresentEntity& entity = entities[index];
-        if (!entity.located || !finite(entity.at)) {
+        if (!entity.located || !finite(entity.at) || !(entity.reach <= kCelled)) {
             unplaced.push_back(index);
             continue;
         }
@@ -329,7 +348,7 @@ void ReplicationServer::State::reach(const std::array<double, 3>& viewer) {
         }
         return;
     }
-    const double kWidth = settings.interest->radius * kCellSlack;
+    const double kWidth = cellWidth(settings.interest->radius);
     const std::array<std::int64_t, 3> kAt = {
         cellOf(viewer[0], kWidth), cellOf(viewer[1], kWidth), cellOf(viewer[2], kWidth)};
     // One to three axes: the cells around the viewer's along each, and its
@@ -393,7 +412,8 @@ bool ReplicationServer::State::relevant(const Peer& peer,
         const double kDelta = entity.at[axis] - (*viewer)[axis];
         distance += kDelta * kDelta;
     }
-    const double kLimit = mapped ? settings.interest->leaveRadius : settings.interest->radius;
+    // Measured to the nearest of its shape: its position, less its reach.
+    const double kLimit = (mapped ? settings.interest->leaveRadius : settings.interest->radius) + entity.reach;
     // A position that is not a number is never within reach.
     return distance <= kLimit * kLimit;
 }
@@ -421,7 +441,8 @@ void ReplicationServer::State::unitsFor(Peer& peer, const std::array<double, 3>*
                 const double kDelta = entities[kIndex].at[axis] - (*viewer)[axis];
                 distance += kDelta * kDelta;
             }
-            return distance <= kLimit * kLimit;
+            const double kWithin = kLimit + entities[kIndex].reach;
+            return distance <= kWithin * kWithin;
         });
     }
 }

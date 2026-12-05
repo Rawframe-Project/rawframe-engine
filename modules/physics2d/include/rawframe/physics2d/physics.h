@@ -157,6 +157,11 @@ public:
     /// included, each once and in entity order, into `into`.
     virtual void overlapCircle(
         double x, double y, float radius, std::uint64_t among, std::vector<world::EntityHandle>& into) const = 0;
+    /// How far from its origin any of the body of `entity` reaches, as the
+    /// body was made: a tiles body's farthest solid cell from the map's
+    /// top-left; nought for an entity without a body, or one the physics
+    /// refused.
+    [[nodiscard]] virtual double reach(world::EntityHandle entity) const noexcept = 0;
 };
 
 class Physics2D final : public world_runtime::SystemContributor, public Physics2DQueries {
@@ -195,6 +200,7 @@ public:
                                       std::uint64_t among) const noexcept override;
     void overlapCircle(
         double x, double y, float radius, std::uint64_t among, std::vector<world::EntityHandle>& into) const override;
+    [[nodiscard]] double reach(world::EntityHandle entity) const noexcept override;
 
     struct State;
     explicit Physics2D(std::unique_ptr<State> state) noexcept;

@@ -950,6 +950,11 @@ std::uint64_t Physics3D::staticRevision() const noexcept {
     return state_->staticRevision;
 }
 
+double Physics3D::reach(world::EntityHandle entity) const noexcept {
+    const auto kFound = state_->mapped.find(entity);
+    return kFound != state_->mapped.end() && !kFound->second.refused ? kFound->second.reach : 0;
+}
+
 void Physics3D::staticGeometry(StaticGeometry& into) const {
     into.vertices.clear();
     into.indices.clear();
