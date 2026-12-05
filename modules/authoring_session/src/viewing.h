@@ -58,10 +58,19 @@ movedView(const authoring::SceneView& view, double detents, double across, doubl
 /// instance's, a mesh's, a tilemap's), a 2D one at nought depth.
 [[nodiscard]] std::array<double, 3> halfOf(const scene::Scene& scene, base::Bits128 entity);
 
+/// An entity a drag holds, and where it holds it.
+struct HeldAt {
+    base::Bits128 entity;
+    std::array<double, 3> at{};
+};
+
 /// `outline`'s answer for `scene`: for each author's outline its
 /// color and a box about each entity of theirs that stands somewhere, at
-/// its pose, `halfOf` it; boxes as `tooling.outlines` takes them.
-[[nodiscard]] document::Value outlinesOf(const scene::Scene& scene, std::span<const authoring::SessionOutline> asked);
+/// its pose, `halfOf` it, or where `held` has it; boxes as
+/// `tooling.outlines` takes them.
+[[nodiscard]] document::Value outlinesOf(const scene::Scene& scene,
+                                         std::span<const authoring::SessionOutline> asked,
+                                         const std::optional<HeldAt>& held = std::nullopt);
 
 /// The paths `scene`'s splines make, as `catalog` says which of its
 /// components are a spline and a point on one: each spline's own points,

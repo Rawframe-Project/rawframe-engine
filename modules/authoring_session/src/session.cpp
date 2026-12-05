@@ -277,8 +277,21 @@ private:
             return preview_.picked(record, previewedScene());
         case authoring::SessionVerb::Cast:
             return preview_.cast(record);
-        case authoring::SessionVerb::Mark:
-            return preview_.marked(record);
+        case authoring::SessionVerb::Mark: {
+            Value made = preview_.marked(record);
+            // A drag's outline goes with what it holds, and back once let go.
+            if ((record.held.has_value() || record.letGo) && record.scene == outlinedScene_) {
+                bool reopened = false;
+                RAWFRAME_TRY_ASSIGN(OpenScene * open, sceneOf(record.scene, reopened));
+                std::optional<HeldAt> held;
+                if (record.held.has_value() && record.mark.has_value()) {
+                    held = HeldAt{.entity = *record.held, .at = *record.mark};
+                }
+                static_cast<void>(
+                    preview_.outline(record.scene, outlinesOf(open->document->scene(), outlinedAsked_, held)));
+            }
+            return made;
+        }
         case authoring::SessionVerb::PreviewInput:
             return preview_.inputted(record);
         case authoring::SessionVerb::HideLayers:
@@ -312,6 +325,8 @@ private:
             bool reopened = false;
             RAWFRAME_TRY_ASSIGN(OpenScene * open, sceneOf(record.scene, reopened));
             Value outlines = outlinesOf(open->document->scene(), record.outlines);
+            outlinedScene_ = record.scene;
+            outlinedAsked_ = record.outlines;
             Value made = Value::object();
             made.add("kind", Value::string("authoring.outlines"));
             made.add("shown", Value::boolean(preview_.outline(record.scene, outlines)));
@@ -1086,6 +1101,10 @@ private:
     bool greeted_ = false;
     /// The preview, and what it shows and is pressed in.
     Preview preview_;
+    /// The scene whose choices the preview outlines, and the outlines
+    /// asked, drawn again as a drag holds a chosen entity elsewhere.
+    std::string outlinedScene_;
+    std::vector<authoring::SessionOutline> outlinedAsked_;
     /// Whether the last record's operations, queries, or step failed in a
     /// slot of its answer, and whether every record so far succeeded.
     bool failed_ = false;

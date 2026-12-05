@@ -124,4 +124,8 @@ RAWFRAME_TEST(AnOutlinedEntitysBoxIsItsBodysAtItsPose) {
     const document::Value kOutlines = outlinesOf(level, kAsked);
     RAWFRAME_EXPECT(document::writeCompact(kOutlines) ==
                     R"([{"color":[1,0,0],"boxes":[{"center":[4,5,0],"half":[1,2,3]}]}])");
+    // Held by a drag, its box is where the drag has it, its size its own.
+    const document::Value kHeld = outlinesOf(level, kAsked, HeldAt{.entity = base::Bits128{3, 1}, .at = {-1, 0.5, 7}});
+    RAWFRAME_EXPECT(document::writeCompact(kHeld) ==
+                    R"([{"color":[1,0,0],"boxes":[{"center":[-1,0.5,7],"half":[1,2,3]}]}])");
 }

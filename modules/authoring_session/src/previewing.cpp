@@ -235,6 +235,10 @@ result::Result<Value> Preview::picked(const authoring::SessionRecord& record, au
     Value source;
     // Where the ray met what it picked, where an extension's mode runs.
     Value hit;
+    // A new press shows nothing of the drag before it.
+    if (kClicks > clicks_) {
+        lastDragging_ = Value{};
+    }
     if (kClicks > clicks_ && kAnswer->find("origin") != nullptr && kAnswer->find("toward") != nullptr) {
         pressed_ = grabbed(kClicks, *kAnswer, previewed);
         if (const auto kToward = pointOf(kAnswer->find("toward")); kToward.has_value()) {
@@ -299,9 +303,19 @@ result::Result<Value> Preview::picked(const authoring::SessionRecord& record, au
     Value dragging;
     if (pressed_.has_value() && kRelease != pressed_->count && kAnswer != nullptr) {
         dragging = movedTo(pointOf(kAnswer->find("pointOrigin")), pointOf(kAnswer->find("pointToward")));
+        if (!dragging.isNull()) {
+            lastDragging_ = dragging;
+        }
     }
     if (pressed_.has_value() && kRelease == pressed_->count) {
         moved = movedTo(pointOf(kAnswer->find("releaseOrigin")), pointOf(kAnswer->find("releaseToward")));
+        // Let go where its ray meets no plane, past the horizon or along
+        // it: it moved as far as it was last shown, never back to where
+        // it began.
+        if (moved.isNull()) {
+            moved = std::move(lastDragging_);
+        }
+        lastDragging_ = Value{};
         pressed_.reset();
     }
     made.add("moved", std::move(moved));
@@ -524,9 +538,14 @@ Value Preview::marked(const authoring::SessionRecord& record) {
         shown = kMarked != nullptr && kMarked->truth().value_or(false);
         held = tellHeld(record);
     }
-    // A drag's mark moves with what it holds, and the mark it was pressed
-    // on stays the one its handles are grabbed by.
+    // A drag's mark moves with what it holds, its part kept lit. The press
+    // holds the mark it grabbed, so its handles move from there; the mark
+    // here is where the next hover and press find it, which is where the
+    // drag draws it, not where it began.
     if (record.held.has_value()) {
+        if (preview_ != nullptr && record.scene == scene_ && record.mark.has_value()) {
+            mark_ = record.mark;
+        }
         Value made = Value::object();
         made.add("kind", Value::string("authoring.marked"));
         made.add("marked", Value::boolean(shown));

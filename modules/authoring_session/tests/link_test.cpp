@@ -469,7 +469,7 @@ public:
             if (!answersClicks) {
                 return {};
             }
-            answered += R"({"kind":"tooling.clicked","count":1,"origin":[0,5,5],"toward":[0,-50,-50]})";
+            answered += clicked;
         } else if (kWhat == "tooling.mark") {
             answered += R"({"kind":"tooling.marked","marked":true})";
         } else if (kWhat == "tooling.hold") {
@@ -493,6 +493,8 @@ public:
 
     std::vector<std::string> asked;
     bool answersClicks = true;
+    /// What it answers `tooling.clicked` with: one press, and where.
+    std::string clicked = R"({"kind":"tooling.clicked","count":1,"origin":[0,5,5],"toward":[0,-50,-50]})";
 
 private:
     world_tooling::DirectTooling& tooling_;
@@ -576,4 +578,96 @@ RAWFRAME_TEST(APickBeforeASlowPreviewAnswersSaysNothingOfItsPresses) {
                         kPicked.find(R"("clicks":0)") == std::string::npos);
     }
     RAWFRAME_EXPECT(running.of("tooling.clicked").size() == 1);
+}
+
+RAWFRAME_TEST(ADragsOutlineAndMarkGoWithWhatItHoldsAndBackOnceLetGo) {
+    const std::filesystem::path kGame = test::scratchDirectory("held_outline");
+    std::filesystem::create_directories(kGame);
+    std::ofstream{kGame / "g.game"} << "program p.kest\n";
+    std::ofstream{kGame / "p.kest"} << "module p\n";
+    std::ofstream{kGame / "s.scene"} << R"({"kind":"rawframe.scene","formatVersion":1,)"
+                                        R"("schema":{"rawframe.physics3d.pose":"4c7ea4a8be350db8"},"entities":[)"
+                                        R"({"id":"6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360","name":"gate","components":)"
+                                        R"({"rawframe.physics3d.pose":{"x":0,"y":0,"z":0}}}]})";
+    world_tooling::DirectTooling lent;
+    Pressed running{lent};
+    Session session{kGame / "g.game", kGame, {}, {}, [&](const authoring::PreviewTarget&, bool, std::string& said) {
+                        return ToolingLink::direct(lent, said);
+                    }};
+    bool ended = false;
+    static_cast<void>(session.answer(R"({"kind":"authoring.hello","id":1,"surfaceGeneration":)" +
+                                         std::to_string(authoring::kSurfaceGeneration) + "}",
+                                     ended));
+    RAWFRAME_EXPECT(
+        session
+            .answer(R"({"kind":"authoring.preview","id":2,"scene":"s.scene","preview":{"endpoint":"edited",)"
+                    R"("pinFile":"-","tokenFile":"-","server":{"endpoint":"edited","pinFile":"-"}}})",
+                    ended)
+            .find(R"("previewing":true)") != std::string::npos);
+    static_cast<void>(session.answer(R"({"kind":"authoring.mark","id":3,"scene":"s.scene","at":[0,0,0]})", ended));
+    static_cast<void>(session.answer(R"({"kind":"authoring.outline","id":4,"scene":"s.scene","outlines":)"
+                                     R"([{"color":[0,0,1],"entities":["6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360"]}]})",
+                                     ended));
+    RAWFRAME_EXPECT(!running.of("tooling.outlines").empty() &&
+                    running.of("tooling.outlines").back().find(R"("center":[0,0,0])") != std::string::npos);
+    // Held five meters along X: its outline is drawn there.
+    static_cast<void>(session.answer(R"({"kind":"authoring.mark","id":5,"scene":"s.scene","at":[5,0,1],"held":)"
+                                     R"({"source":"6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360","turn":[0,0,0,1]}})",
+                                     ended));
+    RAWFRAME_EXPECT(running.of("tooling.outlines").back().find(R"("center":[5,0,1])") != std::string::npos);
+    // The pointer then over the mark's X axis where the drag has it, not
+    // where it began: that part is lit there, so the mark stays with what
+    // it holds.
+    running.clicked = R"({"kind":"tooling.clicked","count":1,"origin":[0,5,5],"toward":[0,-50,-50],)"
+                      R"("pointOrigin":[5.6,0,11],"pointToward":[0,0,-20]})";
+    const std::size_t kMarksBefore = running.of("tooling.mark").size();
+    static_cast<void>(session.answer(R"({"kind":"authoring.pick","id":6,"scene":"s.scene"})", ended));
+    const std::vector<std::string> kMarks = running.of("tooling.mark");
+    RAWFRAME_EXPECT(kMarks.size() == kMarksBefore + 1 && kMarks.back().find(R"("at":[5,0,1])") != std::string::npos &&
+                    kMarks.back().find(R"("lit":"x")") != std::string::npos);
+    // Let go: the outline goes back to where the scene has it.
+    static_cast<void>(
+        session.answer(R"({"kind":"authoring.mark","id":7,"scene":"s.scene","at":[0,0,0],"held":null})", ended));
+    RAWFRAME_EXPECT(running.of("tooling.outlines").back().find(R"("center":[0,0,0])") != std::string::npos);
+}
+
+RAWFRAME_TEST(ADragLetGoWhereItsRayMeetsNothingMovesAsFarAsItWasShown) {
+    const std::filesystem::path kGame = test::scratchDirectory("let_go_past");
+    std::filesystem::create_directories(kGame);
+    std::ofstream{kGame / "g.game"} << "program p.kest\n";
+    std::ofstream{kGame / "p.kest"} << "module p\n";
+    std::ofstream{kGame / "s.scene"} << R"({"kind":"rawframe.scene","formatVersion":1,)"
+                                        R"("schema":{"rawframe.physics3d.pose":"4c7ea4a8be350db8"},"entities":[)"
+                                        R"({"id":"6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360","name":"gate","components":)"
+                                        R"({"rawframe.physics3d.pose":{"x":0,"y":0,"z":0}}}]})";
+    world_tooling::DirectTooling lent;
+    Pressed running{lent};
+    Session session{kGame / "g.game", kGame, {}, {}, [&](const authoring::PreviewTarget&, bool, std::string& said) {
+                        return ToolingLink::direct(lent, said);
+                    }};
+    bool ended = false;
+    static_cast<void>(session.answer(R"({"kind":"authoring.hello","id":1,"surfaceGeneration":)" +
+                                         std::to_string(authoring::kSurfaceGeneration) + "}",
+                                     ended));
+    static_cast<void>(
+        session.answer(R"({"kind":"authoring.preview","id":2,"scene":"s.scene","preview":{"endpoint":"edited",)"
+                       R"("pinFile":"-","tokenFile":"-","server":{"endpoint":"edited","pinFile":"-"}}})",
+                       ended));
+    static_cast<void>(session.answer(
+        R"({"kind":"authoring.select","id":3,"scene":"s.scene","entities":["6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360"]})",
+        ended));
+    static_cast<void>(session.answer(R"({"kind":"authoring.mark","id":4,"scene":"s.scene","at":[0,0,0]})", ended));
+    // Pressed on the mark's X axis and dragged along it, 1.4 meters on.
+    running.clicked = R"({"kind":"tooling.clicked","count":1,"origin":[0.6,0,10],"toward":[0,0,-20],)"
+                      R"("pointOrigin":[2,0,10],"pointToward":[0,0,-20]})";
+    const std::string kDragging = session.answer(R"({"kind":"authoring.pick","id":5,"scene":"s.scene"})", ended);
+    RAWFRAME_EXPECT(kDragging.find(R"("dragging":{)") != std::string::npos &&
+                    kDragging.find(R"("by":[1.4,0,0])") != std::string::npos);
+    // Let go with the pointer's ray along the axis, which it meets nowhere:
+    // moved as far as it was shown, not back to where it began.
+    running.clicked = R"({"kind":"tooling.clicked","count":1,"released":1,"origin":[0.6,0,10],"toward":[0,0,-20],)"
+                      R"("releaseOrigin":[0,0,5],"releaseToward":[1,0,0]})";
+    const std::string kMoved = session.answer(R"({"kind":"authoring.pick","id":6,"scene":"s.scene"})", ended);
+    RAWFRAME_EXPECT(kMoved.find(R"("moved":{)") != std::string::npos &&
+                    kMoved.find(R"("by":[1.4,0,0])") != std::string::npos);
 }

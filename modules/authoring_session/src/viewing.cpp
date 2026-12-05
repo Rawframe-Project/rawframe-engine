@@ -153,7 +153,9 @@ std::array<double, 3> halfOf(const scene::Scene& scene, base::Bits128 entity) {
     return kUnknown;
 }
 
-document::Value outlinesOf(const scene::Scene& scene, std::span<const authoring::SessionOutline> asked) {
+document::Value outlinesOf(const scene::Scene& scene,
+                           std::span<const authoring::SessionOutline> asked,
+                           const std::optional<HeldAt>& held) {
     const auto kNumbers = [](const auto& numbers) {
         document::Value made = document::Value::array();
         for (const auto kEach : numbers) {
@@ -165,7 +167,8 @@ document::Value outlinesOf(const scene::Scene& scene, std::span<const authoring:
     for (const authoring::SessionOutline& kOutline : asked) {
         document::Value boxes = document::Value::array();
         for (const base::Bits128 kEntity : kOutline.entities) {
-            const std::optional<std::array<double, 3>> kAt = standingOf(scene, kEntity);
+            const std::optional<std::array<double, 3>> kAt =
+                held.has_value() && held->entity == kEntity ? std::optional{held->at} : standingOf(scene, kEntity);
             if (!kAt.has_value()) {
                 continue;
             }
