@@ -77,6 +77,11 @@ struct WorldAudio::State {
     std::uint64_t staticsRevision = 0;
     std::vector<std::uint32_t> shapeMaterials;
     bool scened = false;
+    std::optional<world::ColumnQuery> zones;
+    /// The snapshot of the zone the listener is heard in, nought for none,
+    /// and the seconds it is taken out over.
+    std::uint64_t zoned = 0;
+    float zonedFade = 0;
 
     /// A surface's material by index in the scene's: one past its place in
     /// the declared materials, or nought for none.
@@ -210,6 +215,98 @@ struct WorldAudio::State {
         return std::nullopt;
     }
 
+    /// Whether `at` lies in the zone of `entity`, about its pose.
+    [[nodiscard]] bool
+    inside(const world::World& world, world::EntityHandle entity, const Zone& zone, const audio::Position& at) const {
+        if (pose3d) {
+            if (const auto* pose = static_cast<const physics3d::Pose3D*>(world.getErased(entity, *pose3d))) {
+                const bool kTurned = pose->qx != 0 || pose->qy != 0 || pose->qz != 0 || pose->qw != 0;
+                // Into the zone's own frame: turned back by its turn.
+                const std::array<float, 4> kBack{-pose->qx, -pose->qy, -pose->qz, kTurned ? pose->qw : 1.0F};
+                const std::array<float, 3> kLocal = rotated(kBack,
+                                                            {static_cast<float>(at.x - pose->x),
+                                                             static_cast<float>(at.y - pose->y),
+                                                             static_cast<float>(at.z - pose->z)});
+                return std::abs(kLocal[0]) <= zone.halfX && std::abs(kLocal[1]) <= zone.halfY &&
+                       std::abs(kLocal[2]) <= zone.halfZ;
+            }
+        }
+        if (pose2d) {
+            if (const auto* pose = static_cast<const physics2d::Pose2D*>(world.getErased(entity, *pose2d))) {
+                const bool kTurned = pose->c != 0 || pose->s != 0;
+                const float kC = kTurned ? pose->c : 1.0F;
+                const float kS = kTurned ? pose->s : 0.0F;
+                const auto kX = static_cast<float>(at.x - pose->x);
+                const auto kY = static_cast<float>(at.y - pose->y);
+                return std::abs((kC * kX) + (kS * kY)) <= zone.halfX && std::abs((kC * kY) - (kS * kX)) <= zone.halfY;
+            }
+        }
+        // A zone without a pose is the whole World.
+        return true;
+    }
+
+    [[nodiscard]] const std::string* snapshotNamed(std::uint64_t id) const noexcept {
+        const auto kFound =
+            std::ranges::find(settings.snapshotNames, id, &std::pair<std::uint64_t, std::string>::first);
+        return kFound == settings.snapshotNames.end() ? nullptr : &kFound->second;
+    }
+
+    /// Brings in the snapshot of the zone the listener at `heard` is in, of
+    /// the highest priority and, of those alike, the least entity; and takes
+    /// out the one it was in before.
+    void hearZones(world::World& world, const std::optional<audio::Listener>& heard) {
+        if (!zones || settings.snapshots == nullptr) {
+            return;
+        }
+        struct Chosen {
+            std::int32_t priority = 0;
+            world::EntityHandle entity;
+            std::uint64_t snapshot = 0;
+            float fade = 0;
+        };
+        std::optional<Chosen> chosen;
+        if (heard) {
+            zones->forEachChunk(world, [&](const world::ColumnChunk& chunk) {
+                for (std::size_t row = 0; row < chunk.entities.size(); ++row) {
+                    Zone zone;
+                    std::memcpy(&zone, chunk.columns[0] + (row * sizeof(Zone)), sizeof zone);
+                    const world::EntityHandle kEntity = chunk.entities[row];
+                    if (!inside(world, kEntity, zone, heard->position)) {
+                        continue;
+                    }
+                    if (zone.snapshot != 0 && snapshotNamed(zone.snapshot) == nullptr) {
+                        ++statistics.unknownZoneSnapshots;
+                        continue;
+                    }
+                    if (!chosen || zone.priority > chosen->priority ||
+                        (zone.priority == chosen->priority && kEntity < chosen->entity)) {
+                        const bool kFade = std::isfinite(zone.fade) && zone.fade > 0;
+                        chosen = Chosen{.priority = zone.priority,
+                                        .entity = kEntity,
+                                        .snapshot = zone.snapshot,
+                                        .fade = kFade ? zone.fade : 0.0F};
+                    }
+                }
+            });
+        }
+        const std::uint64_t kWanted = chosen ? chosen->snapshot : 0;
+        if (kWanted != zoned) {
+            ++statistics.zoneChanges;
+            // Each zone's snapshot goes out over its own fade and the next
+            // comes in over its.
+            if (const std::string* kOut = snapshotNamed(zoned)) {
+                static_cast<void>(settings.snapshots->release(*kOut, zonedFade));
+            }
+            if (const std::string* kIn = snapshotNamed(kWanted)) {
+                static_cast<void>(settings.snapshots->activate(*kIn, chosen->fade));
+            }
+            zoned = kWanted;
+        }
+        if (chosen) {
+            zonedFade = chosen->fade;
+        }
+    }
+
     void play(Tracked& follow,
               std::size_t sound,
               std::optional<audio::Position> at,
@@ -247,6 +344,7 @@ struct WorldAudio::State {
             heard.reset();
         }
         sounds->setListener(heard);
+        hearZones(world, heard);
 
         for (auto& [entity, follow] : followed) {
             follow.seen = false;
@@ -379,6 +477,17 @@ WorldAudio::create(const schema::SchemaRegistry& registry, audio::Sounds& sounds
                           "a surface component is not rawframe.sound's size");
         }
     }
+    std::optional<schema::ComponentRuntimeId> zone;
+    if (settings.zone) {
+        if (const auto kZone = registry.find(*settings.zone)) {
+            if (registry.descriptor(*kZone).size != sizeof(Zone)) {
+                return refuse(result::ErrorClass::InvalidArgument,
+                              WorldAudioError::BadComponents,
+                              "a zone component is not rawframe.sound's size");
+            }
+            zone = *kZone;
+        }
+    }
     if (settings.materials.size() > audio::kMaximumDeclaredMaterials) {
         return refuse(
             result::ErrorClass::InvalidArgument, WorldAudioError::BadComponents, "more materials than a scene holds");
@@ -401,6 +510,10 @@ WorldAudio::create(const schema::SchemaRegistry& registry, audio::Sounds& sounds
     if (listener) {
         const std::array<world::ColumnTerm, 1> kListeners = {world::ColumnTerm{*listener, world::Access::Read}};
         RAWFRAME_TRY_ASSIGN(state->listeners, world::ColumnQuery::resolve(kListeners, registry));
+    }
+    if (zone) {
+        const std::array<world::ColumnTerm, 1> kZones = {world::ColumnTerm{*zone, world::Access::Read}};
+        RAWFRAME_TRY_ASSIGN(state->zones, world::ColumnQuery::resolve(kZones, registry));
     }
     if (const auto kPose = registry.find(physics2d::Pose2D::kComponentTypeId)) {
         state->pose2d = *kPose;
@@ -457,6 +570,8 @@ result::Result<GameAudio> loadGameAudio(const world_kest::GameFiles& game, const
             listener = component.id;
         } else if (world_kest::ofEngineType(component, "rawframe.sound.Surface")) {
             loaded.surface = component.id;
+        } else if (world_kest::ofEngineType(component, "rawframe.sound.Zone")) {
+            loaded.zone = component.id;
         }
     }
     if (loaded.emitters.empty()) {
@@ -476,7 +591,16 @@ result::Result<GameAudio> loadGameAudio(const world_kest::GameFiles& game, const
              program, "rawframe.sound.Listener", sizeof(Listener), {{"active", offsetof(Listener, active)}})) ||
         (loaded.surface &&
          !world_kest::laidOutAs(
-             program, "rawframe.sound.Surface", sizeof(Surface), {{"material", offsetof(Surface, material)}}))) {
+             program, "rawframe.sound.Surface", sizeof(Surface), {{"material", offsetof(Surface, material)}})) ||
+        (loaded.zone && !world_kest::laidOutAs(program,
+                                               "rawframe.sound.Zone",
+                                               sizeof(Zone),
+                                               {{"snapshot", offsetof(Zone, snapshot)},
+                                                {"halfX", offsetof(Zone, halfX)},
+                                                {"halfY", offsetof(Zone, halfY)},
+                                                {"halfZ", offsetof(Zone, halfZ)},
+                                                {"fade", offsetof(Zone, fade)},
+                                                {"priority", offsetof(Zone, priority)}}))) {
         return refuse(result::ErrorClass::InvalidArgument,
                       WorldAudioError::BadComponents,
                       "the program lays out rawframe.sound's types otherwise than this engine reads them");

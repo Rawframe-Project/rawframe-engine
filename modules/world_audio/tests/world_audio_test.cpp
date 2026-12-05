@@ -7,7 +7,8 @@
 // ones when content reloads. A headset's head moves and turns a 3D
 // listener in its pose. The static bodies a client predicts among are the
 // walls a sound asking for occlusion is heard through, each of the
-// material its surface names.
+// material its surface names. A zone brings its snapshot in while the
+// listener is in it, the highest priority's where zones lie in one another.
 
 #include "rawframe/assets/errors.h"
 #include "rawframe/audio/decode.h"
@@ -42,6 +43,7 @@ constexpr auto kListenerId = schema::ComponentTypeId::fromText("9e4b7c21-6d0a-4f
 /// A second emitter component, as a client's present systems set.
 constexpr auto kOwnEmitterId = schema::ComponentTypeId::fromText("5b0e2d7c-1a93-4c68-8f2e-6d4a9b1c3e70");
 constexpr auto kSurfaceId = schema::ComponentTypeId::fromText("7d2c9e41-3b6a-4f08-a5d1-8e0f2c4b6a93");
+constexpr auto kZoneId = schema::ComponentTypeId::fromText("2f6b8d13-7c4e-4a91-b0d5-3e9a1c7f5b24");
 constexpr std::uint64_t kHum = 0xa1;
 constexpr std::uint64_t kClick = 0xa2;
 constexpr base::Bits128 kClickClip{.high = 0, .low = 0xc1};
@@ -68,6 +70,8 @@ std::shared_ptr<const schema::SchemaRegistry> registry() {
                                             .size = sizeof(Surface),
                                             .alignment = alignof(Surface),
                                             .plainData = true});
+    builder.add(schema::ComponentDescriptor{
+        .id = kZoneId, .name = "test.zone", .size = sizeof(Zone), .alignment = alignof(Zone), .plainData = true});
     builder.add<physics2d::Pose2D>();
     builder.add<physics3d::Pose3D>();
     return *builder.freeze();
@@ -421,6 +425,107 @@ RAWFRAME_TEST(AQuietEmitterCountsItsCuesAndABoundListenerHears) {
     RAWFRAME_EXPECT(rig.frame() == std::pair(0.0F, 0.0F));
 }
 
+RAWFRAME_TEST(AZoneBringsItsSnapshotInWhileTheListenerIsInIt) {
+    Rig rig;
+    // Three snapshots with identities, and one brought in by name alone.
+    audio::Layout mixes = layout();
+    for (const auto& [kId, kName] :
+         {std::pair<std::uint64_t, std::string>{0xe1, "hall"}, {0xe2, "cave"}, {0xe3, "open"}}) {
+        mixes.snapshots.push_back(
+            audio::Snapshot{.id = kId, .name = kName, .buses = {audio::SnapshotBus{.bus = 0, .volume = -6}}});
+    }
+    mixes.snapshots.push_back(
+        audio::Snapshot{.name = "paused", .buses = {audio::SnapshotBus{.bus = 0, .volume = -20}}});
+    audio::Snapshots snapshots{mixes};
+    auto made = WorldAudio::create(*rig.schema,
+                                   *rig.sounds,
+                                   {.emitters = {kEmitterId},
+                                    .listener = kListenerId,
+                                    .zone = kZoneId,
+                                    .snapshots = &snapshots,
+                                    .snapshotNames = {{0xe1, "hall"}, {0xe2, "cave"}, {0xe3, "open"}}});
+    RAWFRAME_EXPECT(made.has_value());
+    if (!made.has_value()) {
+        return;
+    }
+    WorldAudio& heard = **made;
+    const auto kZone = [&rig](Zone zone) {
+        const world::EntityHandle kEntity = *rig.world.create();
+        RAWFRAME_EXPECT(rig.world.insertErased(kEntity, *rig.schema->find(kZoneId), &zone).has_value());
+        return kEntity;
+    };
+    const auto kStep = [&](float seconds) {
+        heard.update(rig.world, seconds);
+        snapshots.update(seconds, *rig.mixer);
+    };
+    const auto kWeight = [&snapshots](std::string_view name) {
+        return *snapshots.weight(name);
+    };
+    // Outdoors, the whole World's, under every other.
+    static_cast<void>(kZone(Zone{.snapshot = 0xe3, .fade = 1, .priority = -1}));
+    // A hall ten meters off, five meters by two turned a quarter round, so
+    // that it runs along Z; and a cave inside it.
+    const auto kHall = kZone(Zone{.snapshot = 0xe1, .halfX = 5, .halfY = 3, .halfZ = 2, .fade = 0.5F});
+    const float kQuarter = std::sqrt(0.5F);
+    RAWFRAME_EXPECT(rig.world
+                        .insert(kHall,
+                                *rig.schema->key<physics3d::Pose3D>(),
+                                physics3d::Pose3D{.x = 10, .qy = kQuarter, .qw = kQuarter})
+                        .has_value());
+    const auto kCave = kZone(Zone{.snapshot = 0xe2, .halfX = 1, .halfY = 1, .halfZ = 1, .priority = 1});
+    RAWFRAME_EXPECT(
+        rig.world.insert(kCave, *rig.schema->key<physics3d::Pose3D>(), physics3d::Pose3D{.x = 10, .z = 4, .qw = 1})
+            .has_value());
+    const auto kListener = *rig.world.create();
+    Listener active{.active = true};
+    RAWFRAME_EXPECT(rig.world.insertErased(kListener, *rig.schema->find(kListenerId), &active).has_value());
+    RAWFRAME_EXPECT(
+        rig.world.insert(kListener, *rig.schema->key<physics3d::Pose3D>(), physics3d::Pose3D{.qw = 1}).has_value());
+    const auto kMoveTo = [&](double x, double z) {
+        rig.world.get(kListener, *rig.schema->key<physics3d::Pose3D>())->x = x;
+        rig.world.get(kListener, *rig.schema->key<physics3d::Pose3D>())->z = z;
+    };
+    // At the origin, outdoors: half in after half its second.
+    kStep(0.5F);
+    RAWFRAME_EXPECT(near(kWeight("open"), 0.5F) && kWeight("hall") == 0 && kWeight("cave") == 0);
+    // Four meters along the hall, which unturned would not hold it: the
+    // hall comes in over its half second, outdoors goes out over its one.
+    kMoveTo(10, -4);
+    kStep(0.25F);
+    RAWFRAME_EXPECT(near(kWeight("hall"), 0.5F) && near(kWeight("open"), 0.25F));
+    // In the cave, inside the hall: the cave at once, the hall going out.
+    kMoveTo(10, 4);
+    kStep(0.125F);
+    RAWFRAME_EXPECT(kWeight("cave") == 1 && near(kWeight("hall"), 0.25F) && near(kWeight("open"), 0.125F));
+    // The cave of no snapshot keeps the hall under it out.
+    static_cast<Zone*>(rig.world.getErased(kCave, *rig.schema->find(kZoneId)))->snapshot = 0;
+    kStep(0.125F);
+    RAWFRAME_EXPECT(kWeight("cave") == 0 && kWeight("hall") == 0 && kWeight("open") == 0);
+    // Of a snapshot the mixer lacks, it is no zone: the hall again.
+    static_cast<Zone*>(rig.world.getErased(kCave, *rig.schema->find(kZoneId)))->snapshot = 0x99;
+    kStep(0.25F);
+    RAWFRAME_EXPECT(near(kWeight("hall"), 0.5F) && heard.statistics().unknownZoneSnapshots == 1);
+    // No listener, no zone.
+    static_cast<Listener*>(rig.world.getErased(kListener, *rig.schema->find(kListenerId)))->active = false;
+    kStep(0.25F);
+    RAWFRAME_EXPECT(kWeight("hall") == 0 && kWeight("open") == 0 && heard.statistics().zoneChanges == 6);
+    // A 2D listener in a rectangle turned a quarter round, three meters by
+    // one along Y; unturned, it is outdoors again.
+    const auto kFlat = rig.spawn(std::nullopt, Listener{.active = true}, 20);
+    rig.world.get(kFlat, *rig.schema->key<physics2d::Pose2D>())->y = 2.5;
+    const auto kRoom = kZone(Zone{.snapshot = 0xe2, .halfX = 3, .halfY = 1, .priority = 5});
+    RAWFRAME_EXPECT(
+        rig.world.insert(kRoom, *rig.schema->key<physics2d::Pose2D>(), physics2d::Pose2D{.x = 20, .c = 0, .s = 1})
+            .has_value());
+    kStep(0.5F);
+    RAWFRAME_EXPECT(kWeight("cave") == 1 && kWeight("open") == 0);
+    rig.world.get(kRoom, *rig.schema->key<physics2d::Pose2D>())->c = 1;
+    rig.world.get(kRoom, *rig.schema->key<physics2d::Pose2D>())->s = 0;
+    kStep(0.5F);
+    RAWFRAME_EXPECT(kWeight("cave") == 0 && near(kWeight("open"), 0.5F) && kWeight("paused") == 0 &&
+                    heard.statistics().zoneChanges == 8);
+}
+
 RAWFRAME_TEST(AGamesAudioLoadsAgainstItsProgram) {
     // The game's files held in memory, as a web client holds them.
     std::vector<std::pair<std::string, std::string>> held;
@@ -429,11 +534,12 @@ RAWFRAME_TEST(AGamesAudioLoadsAgainstItsProgram) {
     };
     kWrite("heard.kest",
            "module heard\n\nimport rawframe.sound\n\n// A Kest type is laid out when a function uses it.\nfn "
-           "hear(count: i32, emitters: [sound.Emitter], listeners: [sound.Listener]) {\n}\n");
+           "hear(count: i32, emitters: [sound.Emitter], listeners: [sound.Listener], zones: [sound.Zone]) {\n}\n");
     kWrite("heard.game",
            "program heard.kest\n"
            "component 3c1f0a8e-5b2d-4e7a-9f64-1d8c2b7a0e53 heard.emitter Emitter\n"
            "component 9e4b7c21-6d0a-4f38-b5e2-7a1c3d9f8b06 heard.listener rawframe.sound.Listener\n"
+           "component 2f6b8d13-7c4e-4a91-b0d5-3e9a1c7f5b24 heard.zone rawframe.sound.Zone\n"
            "mixer heard.mixer\nsound 00000000000000a2 click.sound\n");
     kWrite("heard.mixer",
            "{\n  \"kind\": \"audio.mixer\",\n  \"formatVersion\": 1,\n  \"master\": {\n    \"busId\": "
@@ -452,7 +558,7 @@ RAWFRAME_TEST(AGamesAudioLoadsAgainstItsProgram) {
     if (kProgram.has_value()) {
         const auto kAudio = loadGameAudio(*kFiles, **kProgram);
         RAWFRAME_EXPECT(kAudio.has_value() && kAudio->emitters == std::vector{kEmitterId} &&
-                        kAudio->listener == kListenerId && kAudio->sounds.size() == 1 &&
+                        kAudio->listener == kListenerId && kAudio->zone == kZoneId && kAudio->sounds.size() == 1 &&
                         kAudio->sounds[0].first == kClick && kAudio->sounds[0].second.variants.size() == 1 &&
                         kAudio->sounds[0].second.variants[0].resource == kClickClip &&
                         kAudio->layout.buses.size() == 1);
