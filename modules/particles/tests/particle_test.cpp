@@ -5,15 +5,19 @@
 // left alone, the nearest are kept up to the limit and drawn farthest
 // first, and values past a limit point are held and counted; an emitter
 // gone keeps nothing; its particles inherit its velocity, up to the limit;
-// and a frame that holds any is told as a typed event and summed.
+// a frame that holds any is told as a typed event and summed; and what a
+// frame not drawn spawned the next spawns, each burst once and each
+// particle born when it would have been, a quarter second at most.
 
 #include "rawframe/diagnostics/router.h"
 #include "rawframe/particles/particles.h"
 #include "rawframe/test/test.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <optional>
 #include <vector>
 
 using namespace rawframe;
@@ -194,4 +198,138 @@ RAWFRAME_TEST(AFrameHoldingParticlesIsTold) {
     RAWFRAME_EXPECT(counted.held == 1);
     const auto kFields = tally.fields();
     RAWFRAME_EXPECT(kFields.size() == 7);
+}
+
+namespace {
+
+/// A particle's birth on the particle clock, as a device places it.
+struct Birth {
+    float born = 0;
+    bool burst = false;
+};
+
+/// What a run of frames a hundred and twenty-eight a second (which a
+/// float holds exactly) spawned, each
+/// moving the emitter's bursts once, the frames `dropped` says not drawn:
+/// every particle born in a frame drawn, and where each drawn frame's
+/// spawn starts in the ring and where the one before it ended.
+struct Run {
+    std::vector<Birth> births;
+    bool ringFollowsOn = true;
+};
+
+template <typename Dropped> Run runFrames(int frames, Dropped dropped) {
+    Rig rig;
+    ParticleEmitter emitter = fountain();
+    emitter.rate = 128;
+    emitter.burstCount = 3;
+    const std::size_t kFountain = rig.place(emitter, -5);
+    static_cast<void>(rig.update(0));
+    Run run;
+    std::optional<std::uint32_t> next;
+    for (int frame = 1; frame <= frames; ++frame) {
+        ++rig.emitters[kFountain].emitter.bursts;
+        const Frame& kFrame = rig.update(1.0F / 128);
+        if (dropped(frame)) {
+            rig.particles.undrawn();
+            continue;
+        }
+        if (kFrame.emitters.size() != 1) {
+            run.ringFollowsOn = false;
+            continue;
+        }
+        const EmitterDraw& kMade = kFrame.emitters[0];
+        run.ringFollowsOn = run.ringFollowsOn && (!next.has_value() || kMade.first == *next);
+        next = (kMade.first + kMade.spawned) % kMade.capacity;
+        for (std::uint32_t at = 0; at < kMade.spawned; ++at) {
+            const bool kSteady = at < kMade.steady;
+            run.births.push_back(
+                Birth{.born = kSteady ? kMade.born + (kMade.step * static_cast<float>(at + 1)) : kFrame.clock,
+                      .burst = !kSteady});
+        }
+    }
+    return run;
+}
+
+std::size_t burstsOf(const Run& run) {
+    return static_cast<std::size_t>(std::ranges::count(run.births, true, &Birth::burst));
+}
+
+/// The steady births of `run`, which `other`'s are each within a
+/// microsecond of.
+bool bornAlike(const Run& run, const Run& other) {
+    std::vector<float> one;
+    std::vector<float> two;
+    for (const Birth& kBirth : run.births) {
+        if (!kBirth.burst) {
+            one.push_back(kBirth.born);
+        }
+    }
+    for (const Birth& kBirth : other.births) {
+        if (!kBirth.burst) {
+            two.push_back(kBirth.born);
+        }
+    }
+    if (one.size() != two.size()) {
+        return false;
+    }
+    for (std::size_t at = 0; at < one.size(); ++at) {
+        if (std::abs(one[at] - two[at]) > 1e-5F) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+RAWFRAME_TEST(AFrameNotDrawnOwesItsSpawnsToTheNext) {
+    // Every frame drawn: a burst of three and a steady particle a frame.
+    const Run kAll = runFrames(40, [](int) {
+        return false;
+    });
+    RAWFRAME_EXPECT(burstsOf(kAll) == 40 * 3 && kAll.births.size() == 40 * 4 && kAll.ringFollowsOn);
+    // Every other frame drawn, as a device taking half the frames: each
+    // burst spawns once, each steady particle is born when it would have
+    // been, so lives as long, and the ring follows on.
+    const Run kHalf = runFrames(40, [](int frame) {
+        return frame % 2 == 1;
+    });
+    RAWFRAME_EXPECT(burstsOf(kHalf) == 40 * 3 && kHalf.ringFollowsOn);
+    RAWFRAME_EXPECT(bornAlike(kHalf, kAll));
+    // Twenty frames in a row not drawn, under a quarter second: the next
+    // spawns all they owed.
+    const Run kStalled = runFrames(40, [](int frame) {
+        return frame > 10 && frame <= 30;
+    });
+    RAWFRAME_EXPECT(burstsOf(kStalled) == 40 * 3 && kStalled.ringFollowsOn);
+    RAWFRAME_EXPECT(bornAlike(kStalled, kAll));
+}
+
+RAWFRAME_TEST(FramesNotDrawnOweAQuarterSecondAtMost) {
+    Rig rig;
+    ParticleEmitter emitter = fountain();
+    emitter.burstCount = 3;
+    const std::size_t kFountain = rig.place(emitter, -5);
+    static_cast<void>(rig.update(0));
+    const auto kBurst = [&](bool drawn) {
+        ++rig.emitters[kFountain].emitter.bursts;
+        const Frame& kFrame = rig.update(0.1F);
+        if (!drawn) {
+            rig.particles.undrawn();
+            // Undone once: undone again, nothing changes.
+            rig.particles.undrawn();
+        }
+        return kFrame.emitters.size() == 1 ? kFrame.emitters[0].spawned - kFrame.emitters[0].steady : 0U;
+    };
+    // Two frames not drawn, a fifth of a second: owed.
+    static_cast<void>(kBurst(false));
+    static_cast<void>(kBurst(false));
+    // The third would owe more than a quarter second: what the three
+    // spawned is let go. The fourth is owed by the fifth, drawn, which
+    // spawns its own burst and the fourth's.
+    static_cast<void>(kBurst(false));
+    static_cast<void>(kBurst(false));
+    RAWFRAME_EXPECT(kBurst(true) == 2 * 3);
+    RAWFRAME_EXPECT(kBurst(true) == 3);
 }

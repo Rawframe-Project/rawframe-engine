@@ -41,6 +41,10 @@ public:
     /// first's the frame `queued` gives, in the players' order; none while
     /// one player fills the window. Kept as `queued` is.
     [[nodiscard]] virtual std::span<const CanvasRegion> regionFrames() const noexcept = 0;
+    /// A device took this Host iteration's frames, `queued`'s and
+    /// `regionFrames`', to draw. Of a frame it did not take, the next
+    /// queues again what its particles spawned.
+    virtual void taken() noexcept = 0;
     /// The color around the regions, 8-bit sRGB: a constrained aspect's
     /// bars, else black.
     [[nodiscard]] virtual std::array<std::uint8_t, 3> bars() const noexcept = 0;

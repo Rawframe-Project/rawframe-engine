@@ -170,6 +170,21 @@ void TextureViews::missed(std::uint64_t id) noexcept {
     }
 }
 
+void TextureViews::undrawn() noexcept {
+    for (std::size_t at = 0; at < views_.size() && at < frames_.size(); ++at) {
+        TextureView& each = views_[at];
+        if (frames_[at].frame == nullptr) {
+            continue;
+        }
+        if (each.onDemand) {
+            each.resend = true;
+            ++missed_;
+        } else if (each.scene != nullptr) {
+            each.scene->undrawn();
+        }
+    }
+}
+
 void TextureViews::replaceMaterials(const std::vector<SceneMaterial>& materials,
                                     const std::vector<ScenePostProcessMaterial>& postProcesses) {
     for (TextureView& each : views_) {

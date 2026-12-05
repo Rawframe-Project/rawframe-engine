@@ -289,6 +289,10 @@ public:
         }
         frames_->ready(*renderer_);
         frames_->ready(renderer_->composed());
+        // A capture draws its own frame in place of the one queued.
+        if (!capturing_.has_value()) {
+            scene_->taken();
+        }
     }
 
     /// A headset's eyes: each eye's view drawn apart, at its own

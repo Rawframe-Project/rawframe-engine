@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <numbers>
+#include <optional>
 #include <set>
 #include <vector>
 
@@ -169,6 +170,8 @@ void Particles::spawn(Frame& frame,
         const ParticleEmitter& kEmitter = kInstance.emitter;
         auto [history, fresh] = emitters_.try_emplace(Key{kInstance.entity, kInstance.component});
         EmitterHistory& remembered = history->second;
+        before_.push_back(
+            Before{.key = history->first, .history = fresh ? std::nullopt : std::optional<EmitterHistory>{remembered}});
         const double kAway = std::hypot(kInstance.position[0] - remembered.anchor[0],
                                         kInstance.position[1] - remembered.anchor[1],
                                         kInstance.position[2] - remembered.anchor[2]);
@@ -338,8 +341,44 @@ void Particles::update(Frame& frame,
     const float kElapsed = std::isfinite(elapsed) ? std::clamp(elapsed, 0.0F, 0.25F) : 0.0F;
     clock_ += kElapsed;
     ++frames_;
-    spawn(frame, emitters, viewer, materials, limits, kElapsed);
+    // What frames not drawn owe is spawned with this frame's own.
+    spawned_ = owed_ + kElapsed;
+    owed_ = 0;
+    before_.clear();
+    undoable_ = true;
+    spawn(frame, emitters, viewer, materials, limits, spawned_);
     makeRibbons(frame, trails, beams, viewer, materials, limits);
+}
+
+void Particles::undrawn() noexcept {
+    if (!undoable_) {
+        return;
+    }
+    undoable_ = false;
+    // Past the most owed, what the frames not drawn spawned is let go: the
+    // emitters stay as the update left them, so the next frame follows on.
+    if (spawned_ > kMostUndrawn) {
+        before_.clear();
+        return;
+    }
+    // Latest first, so an emitter the update changed twice ends as it was
+    // before the first.
+    for (auto each = before_.rbegin(); each != before_.rend(); ++each) {
+        const auto kAt = emitters_.find(each->key);
+        if (kAt == emitters_.end()) {
+            continue;
+        }
+        if (each->history.has_value()) {
+            kAt->second = *each->history;
+        } else {
+            emitters_.erase(kAt);
+        }
+    }
+    before_.clear();
+    owed_ = spawned_;
+    // The frame not drawn is not counted, so an emitter drawn the frame
+    // before it is drawn the frame before the next.
+    --frames_;
 }
 
 } // namespace rawframe::particles
