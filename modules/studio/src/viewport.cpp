@@ -54,13 +54,13 @@ void ShellParticipant::followPicture() {
         inViewport_.streamed = kPath;
     }
     // The textures the client shares its picture through, where it does:
-    // opened once the stream has given the start screen's tile, each from
+    // opened once this Play's stream has given the start screen's tile, each from
     // handles taken from the client Studio started, and the newest drawn;
     // the stream goes on until then, and for good where they cannot be.
     if (const std::optional<std::filesystem::path> kShared = playing_->shared(); !kShared.has_value()) {
         inViewport_.shared.reset();
     } else if (render::Device* device = deviceHolder_ != nullptr ? deviceHolder_->ready() : nullptr;
-               device != nullptr && inViewport_.picturesShown >= kSharedAfter) {
+               device != nullptr && inViewport_.picturesOf(played_) >= kSharedAfter) {
         inViewport_.keepSharedFor(played_, playing_->launches());
         if (!inViewport_.shared.has_value()) {
             inViewport_.shared.emplace(*kShared, *device, [this](std::uint64_t theirs) {
@@ -97,10 +97,10 @@ void ShellParticipant::followPicture() {
         texture::Level{.width = read->width, .height = read->height, .bytes = std::move(read->pixels)});
     const bool kFirst = inViewport_.picture == nullptr;
     inViewport_.picture = std::make_shared<const texture::Texture>(std::move(made));
-    ++inViewport_.picturesShown;
-    // Kept once an opening, a few pictures in, as the start screen's tile
-    // for the game.
-    if (!held_.gamePictured && inViewport_.picturesShown >= 12) {
+    inViewport_.shownOf(played_);
+    // Kept once an opening, a few pictures into this Play, as the start
+    // screen's tile for the game.
+    if (!held_.gamePictured && inViewport_.picturesOf(played_) >= kSharedAfter) {
         held_.gamePictured = true;
         keepGamePicture(*inViewport_.picture);
     }

@@ -1,5 +1,7 @@
 // The game played in the viewport: the reader of the textures its client
-// shares belongs to one Play's launch, so a Play after it opens its own.
+// shares belongs to one Play's launch, so a Play after it opens its own;
+// and each Play counts its own pictures, which the shared textures and the
+// start screen's tile wait for.
 
 #include "../src/viewing.h"
 #include "rawframe/base/files.h"
@@ -40,6 +42,21 @@ std::unique_ptr<render::Device> opened() {
 }
 
 } // namespace
+
+// A Play after one that streamed its twelve pictures starts from none:
+// its shared textures and its tile wait for twelve of its own, while the
+// viewport's record still counts every picture.
+RAWFRAME_TEST(EachPlayCountsItsOwnPictures) {
+    studio::PlayedViewport viewport;
+    for (std::uint64_t at = 0; at < studio::kSharedAfter; ++at) {
+        viewport.shownOf(1);
+    }
+    RAWFRAME_EXPECT(viewport.picturesOf(1) == studio::kSharedAfter);
+    RAWFRAME_EXPECT(viewport.picturesOf(2) == 0);
+    viewport.shownOf(2);
+    RAWFRAME_EXPECT(viewport.picturesOf(2) == 1 && viewport.picturesOf(1) == 0);
+    RAWFRAME_EXPECT(viewport.picturesShown == studio::kSharedAfter + 1);
+}
 
 // Two Plays in a row, each one launch, as Studio counts them: each client
 // describes its first generation, and the handles it names cannot be taken
