@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <numbers>
 #include <vector>
 
@@ -114,6 +115,66 @@ RAWFRAME_TEST(LevelsPansAndFadersAreAsDeclared) {
     static_cast<void>(render(*mixer, 512));
     RAWFRAME_EXPECT(near(mixer->meter(kMusic).peakLeft, gainOf(-6) * 0.5F / std::numbers::sqrt2_v<float>) &&
                     near(mixer->meter(kMusic).rmsLeft, mixer->meter(kMusic).peakLeft));
+}
+
+RAWFRAME_TEST(AVoicesHighsFadeOverItsAir) {
+    // The left channel's peak over the last 2,048 frames of a 12 kHz and a
+    // 200 Hz tone a second long, played through `meters` of air.
+    const auto kLevel = [](float hertz, float meters, std::uint32_t rate) {
+        auto mixer = *Mixer::create(layout(), {.rate = rate});
+        auto clip = std::make_shared<Clip>();
+        clip->rate = rate;
+        for (std::uint32_t frame = 0; frame < rate; ++frame) {
+            clip->samples.push_back(std::sin(2.0F * std::numbers::pi_v<float> * hertz * static_cast<float>(frame) /
+                                             static_cast<float>(rate)));
+        }
+        RAWFRAME_EXPECT(mixer->play(clip, {.bus = kMusic, .airDistance = meters}).has_value());
+        static_cast<void>(render(*mixer, rate / 2));
+        const auto kOut = render(*mixer, 2048);
+        float peak = 0;
+        for (std::size_t index = 0; index < kOut.size(); index += 2) {
+            peak = std::max(peak, std::abs(kOut[index]));
+        }
+        return 20.0F * std::log10(std::max(peak, 1e-9F));
+    };
+    const float kHigh = kLevel(12'000, 0, 48'000);
+    const float kHighFar = kLevel(12'000, 100, 48'000);
+    const float kLow = kLevel(200, 0, 48'000);
+    const float kLowFar = kLevel(200, 100, 48'000);
+    // Measured: 23.6 dB down at 12 kHz, 0.14 dB at 200 Hz.
+    RAWFRAME_EXPECT(near(kHighFar - kHigh, -23.6F, 1.5F) && near(kLowFar - kLow, -0.14F, 0.1F));
+    // Below 32 kHz no air: the 12 kHz tone of a 30 kHz mixer.
+    const float kSlow = kLevel(12'000, 0, 30'000);
+    const float kSlowFar = kLevel(12'000, 100, 30'000);
+    RAWFRAME_EXPECT(near(kSlowFar, kSlow));
+
+    // Air given while playing, then taken back to nought: the highs fall,
+    // then come back whole, the filter flat.
+    auto mixer = *Mixer::create(layout(), {});
+    const auto kPlay = mixer->play(sine(12'000, 96'000), {.bus = kMusic, .loop = true});
+    RAWFRAME_EXPECT(kPlay.has_value());
+    if (!kPlay.has_value()) {
+        return;
+    }
+    const auto kPeak = [&mixer] {
+        static_cast<void>(render(*mixer, 4096));
+        const auto kOut = render(*mixer, 2048);
+        float peak = 0;
+        for (std::size_t index = 0; index < kOut.size(); index += 2) {
+            peak = std::max(peak, std::abs(kOut[index]));
+        }
+        return peak;
+    };
+    const float kFull = kPeak();
+    mixer->setAirDistance(*kPlay, 100);
+    const float kFaded = kPeak();
+    mixer->setAirDistance(*kPlay, 0);
+    const float kBack = kPeak();
+    RAWFRAME_EXPECT(kFaded < kFull * 0.3F && near(kBack, kFull, 1e-3F));
+    // Negative and not finite change nothing.
+    mixer->setAirDistance(*kPlay, -1);
+    mixer->setAirDistance(*kPlay, std::numeric_limits<float>::quiet_NaN());
+    RAWFRAME_EXPECT(near(kPeak(), kFull, 1e-3F));
 }
 
 RAWFRAME_TEST(ARolesVolumeIsThePlayersOnTopOfItsBus) {

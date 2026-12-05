@@ -33,8 +33,8 @@ constexpr std::array<std::string_view, 14> kDocumentFields = {"kind",
 constexpr std::array<std::string_view, 2> kVariantFields = {"resource", "weight"};
 constexpr std::array<std::string_view, 2> kRangeFields = {"minimum", "maximum"};
 constexpr std::array<std::string_view, 2> kLoopFields = {"start", "end"};
-constexpr std::array<std::string_view, 7> kAttenuationFields = {
-    "minimumDistance", "maximumDistance", "falloff", "noListener", "curve", "cone", "doppler"};
+constexpr std::array<std::string_view, 8> kAttenuationFields = {
+    "minimumDistance", "maximumDistance", "falloff", "noListener", "curve", "cone", "doppler", "air"};
 constexpr std::array<std::string_view, 3> kConeFields = {"innerDegrees", "outerDegrees", "outerGain"};
 constexpr std::array<std::string_view, 2> kCurvePointFields = {"distance", "gain"};
 
@@ -266,6 +266,14 @@ result::Result<SoundDeclaration> readSound(std::string_view text, const Layout& 
                 return invalid(kBlock.pathOf("doppler"), "doppler is nought to four");
             }
             made.doppler = static_cast<float>(kDoppler);
+        }
+        RAWFRAME_TRY_ASSIGN(const Value* air, kBlock.optional("air", Value::Kind::Number));
+        if (air != nullptr) {
+            const double kAir = *air->real();
+            if (!(kAir >= 0 && kAir <= 4)) {
+                return invalid(kBlock.pathOf("air"), "air is nought to four");
+            }
+            made.air = static_cast<float>(kAir);
         }
         sound.attenuation = made;
     }

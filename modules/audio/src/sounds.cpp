@@ -191,6 +191,13 @@ struct Sounds::State {
         return dopplerPitch(attenuation->doppler, kListener, kSource);
     }
 
+    /// The meters of air a spatial instance's highs fade over now: its
+    /// distance by its sound's `air`.
+    [[nodiscard]] float airOf(const Live& live) const noexcept {
+        const std::optional<Attenuation>& attenuation = sounds[live.sound].declaration.attenuation;
+        return attenuation && attenuation->air > 0 ? attenuation->air * distanceOf(live) : 0.0F;
+    }
+
     [[nodiscard]] float distanceOf(const Live& live) const noexcept {
         return listener && live.at ? distanceBetween(listener->position, *live.at) : 0.0F;
     }
@@ -202,7 +209,8 @@ struct Sounds::State {
         PlayParameters parameters{.bus = declaration.bus,
                                   .volume = 20.0F * std::log10(std::max(live.gain * audible, 1e-6F)),
                                   .pitch = live.pitch * live.doppler,
-                                  .pan = pan};
+                                  .pan = pan,
+                                  .airDistance = airOf(live)};
         if (declaration.loading == Loading::Stream) {
             // A stream of its own for each play, begun where the instance is
             // and primed with 40 ms so it sounds at once; the streamer keeps
@@ -586,6 +594,9 @@ void Sounds::update(float seconds) {
             if (declaration.attenuation && declaration.attenuation->doppler > 0) {
                 state.mixer->setPitch(*live.playback, live.pitch * live.doppler);
             }
+            if (declaration.attenuation && declaration.attenuation->air > 0) {
+                state.mixer->setAirDistance(*live.playback, state.airOf(live));
+            }
         } else if (live.state == InstanceState::Virtual && kInRange && state.voice(live, kAudible, kPan)) {
             ++state.statistics.revived;
         }
@@ -623,7 +634,7 @@ std::optional<Heard> Sounds::heardAs(Instance instance) const noexcept {
     }
     const Live& kLive = state.instances[instance.slot];
     const auto [kGain, kPan] = state.placement(kLive);
-    return Heard{.gain = kGain, .pan = kPan, .pitch = kLive.doppler};
+    return Heard{.gain = kGain, .pan = kPan, .pitch = kLive.doppler, .airDistance = state.airOf(kLive)};
 }
 
 InstanceState Sounds::state(Instance instance) const noexcept {

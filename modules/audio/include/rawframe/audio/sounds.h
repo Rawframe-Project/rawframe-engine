@@ -42,6 +42,8 @@ struct Heard {
     float gain = 1;
     float pan = 0;
     float pitch = 1;
+    /// The meters of air its highs fade over: its distance by its `air`.
+    float airDistance = 0;
 };
 
 /// One play of a declared sound, by its slot and that slot's use.

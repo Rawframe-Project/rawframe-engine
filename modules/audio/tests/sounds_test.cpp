@@ -140,7 +140,8 @@ RAWFRAME_TEST(AConeAndDopplerShapeHowASpatialSoundIsHeard) {
                                           .maximumDistance = 100,
                                           .falloff = Falloff::Linear,
                                           .cone = Cone{.innerDegrees = 60, .outerDegrees = 120, .outerGain = 0.25F},
-                                          .doppler = 1};
+                                          .doppler = 1,
+                                          .air = 2};
     const std::size_t kSound = *sounds->add(declared({0.5F}, declaration));
     sounds->setListener(Listener{});
     // Ten meters to the listener's right, facing it, facing away, and 45
@@ -153,6 +154,8 @@ RAWFRAME_TEST(AConeAndDopplerShapeHowASpatialSoundIsHeard) {
     RAWFRAME_EXPECT(std::abs(sounds->heardAs(kToward)->gain - kDistance) < 1e-5F);
     RAWFRAME_EXPECT(std::abs(sounds->heardAs(kAway)->gain - (kDistance * 0.25F)) < 1e-5F);
     RAWFRAME_EXPECT(std::abs(sounds->heardAs(kAside)->gain - (kDistance * 0.625F)) < 1e-4F);
+    // Its air twice air's: its highs fade over twenty meters.
+    RAWFRAME_EXPECT(sounds->heardAs(kToward)->airDistance == 20);
     // Closing on the listener at 34.3 m/s, a tenth of sound's speed: a
     // ninth higher; the others, still, unchanged.
     sounds->move(kToward, Position{.x = 10.0F - 0.343F});

@@ -11,7 +11,7 @@ Both are parsed and checked, never executed.
 
 ## Playing
 
-Each play of a declaration is an instance: it picks its variant, draws its volume and pitch, counts in its concurrency set, fades with its distance from the listener, and goes virtual rather than silent when it has no voice, so it comes back at the right place when one frees. An entity with a `rawframe.sound.Emitter` component plays its declared sounds from where its pose puts it; the one active listener is bound to the client's player. Present systems play sounds through emitters of their own, and a predicted effect may name a sound ([prediction.md](prediction.md#effects)).
+Each play of a declaration is an instance: it picks its variant, draws its volume and pitch, counts in its concurrency set, fades with its distance from the listener (its highs too, by its `air`, through a filter of Maul Audio's direct effect the mixer keeps for each voice, made with the mixer so the mix thread allocates nothing), and goes virtual rather than silent when it has no voice, so it comes back at the right place when one frees. An entity with a `rawframe.sound.Emitter` component plays its declared sounds from where its pose puts it; the one active listener is bound to the client's player. Present systems play sounds through emitters of their own, and a predicted effect may name a sound ([prediction.md](prediction.md#effects)).
 
 ## The mix
 
