@@ -25,7 +25,7 @@ extern "C"
     } maudStreamId;
 
     // Which thread runs the stream's period loop.
-    typedef uint8_t maudStreamMode;
+    typedef int32_t maudStreamMode;
 
     enum
     {
@@ -43,7 +43,7 @@ extern "C"
     };
 
     // How a stream's rate is chosen.
-    typedef uint8_t maudRatePolicy;
+    typedef int32_t maudRatePolicy;
 
     enum
     {
@@ -105,7 +105,7 @@ extern "C"
 
     // Parts of the platform's voice processing, as flags: asked for by an
     // input or duplex stream, and reported as active.
-    typedef uint8_t maudVoiceProcessing;
+    typedef uint32_t maudVoiceProcessing;
 
     enum
     {
@@ -119,7 +119,7 @@ extern "C"
 
     // Whether a stream shares its device with other streams and
     // applications.
-    typedef uint8_t maudShareMode;
+    typedef int32_t maudShareMode;
 
     enum
     {
@@ -132,7 +132,7 @@ extern "C"
 
     // What the platform does with an output stream marked as already
     // spatialized (contentSpatialized).
-    typedef uint8_t maudSpatialMark;
+    typedef int32_t maudSpatialMark;
 
     enum
     {
@@ -218,7 +218,7 @@ extern "C"
     } maudStreamFormat;
 
     // Why a stream cannot run.
-    typedef uint8_t maudSuspendReason;
+    typedef int32_t maudSuspendReason;
 
     enum
     {
@@ -259,7 +259,7 @@ extern "C"
 
     // Where a stream stands.
     // How a duplex stream keeps its input in step with its output.
-    typedef uint8_t maudDriftPolicy;
+    typedef int32_t maudDriftPolicy;
 
     enum
     {
@@ -288,7 +288,7 @@ extern "C"
         maudDriftPolicy drift;
         // Input frames a duplex stream has slipped: dropped, or played as
         // silence, under maud_driftSlip.
-        uint64_t slippedFrames;
+        uint64_t slippedFrameCount;
         // Whether the platform has said which voice processing runs on an
         // input or duplex stream; false while it has not, or where it
         // never says. Platforms may ignore a request.
@@ -296,14 +296,14 @@ extern "C"
         // The parts it said are active, once reported.
         maudVoiceProcessing voiceActive;
         // Times the platform revealed that an output played without the
-        // stream's frames (underruns) or that an input lost frames before
-        // the stream got them (overruns). A duplex stream's are its
+        // stream's frames (underrunCount) or that an input lost frames before
+        // the stream got them (overrunCount). A duplex stream's are its
         // output's and its input's; its slips are counted apart. On ALSA
         // through a sound server, an output whose sink stops taking frames
         // mid-stream and resumes later also counts an underrun: the server
         // reports it as it reports a starved stream.
-        uint64_t underruns;
-        uint64_t overruns;
+        uint64_t underrunCount;
+        uint64_t overrunCount;
         // Whether the stream keeps other streams and applications off its
         // device: an exclusive stream, or an ALSA hardware PCM, which does
         // so even when opened shared.
@@ -345,8 +345,10 @@ extern "C"
                                                         const maudStreamDef* def,
                                                         maudStreamId* streamOut);
 
-    /// Destroys a stream. Its id becomes stale. On a platform backend its
-    /// callback has returned for the last time when this returns.
+    /// Destroys a stream. Its id becomes stale, before the stream's memory
+    /// goes back to the allocator, so the allocator's free finds the stream
+    /// gone if it reads it back. On a platform backend its callback has
+    /// returned for the last time when this returns.
     ///
     /// @param context  The context.
     /// @param stream   The stream.
@@ -430,11 +432,15 @@ extern "C"
         // When that frame is heard (output) or was captured (input), in
         // nanoseconds of maudGetHostNanoseconds' clock; 0 before the
         // stream's first callback, and always on the offline backend,
-        // whose clock is the caller's.
+        // whose clock is the caller's. A loopback's frame is heard when
+        // its device plays it: the time the device's output streams give
+        // the same sound.
         int64_t hostNanoseconds;
         // How far that time is from the callback that produced or
         // received the frame: the buffers ahead of the device and the
-        // platform's pipeline to it, with what the route adds.
+        // platform's pipeline to it, with what the route adds. Negative
+        // for a loopback whose platform hands it the mix before the
+        // device plays it, as Windows does by about 10 ms.
         int64_t latencyNanoseconds;
     } maudStreamClock;
 
@@ -472,9 +478,15 @@ extern "C"
     /// @param stream      A started, running output stream of an offline
     ///                    context.
     /// @param framesOut   Room for frameCount interleaved frames. May be NULL
-    ///                    when frameCount is 0. Left as it was on failure:
-    ///                    a call back in from the stream's own callback
-    ///                    fails while the outer call fills these frames.
+    ///                    when frameCount is 0. Silence on failure, except
+    ///                    as the family conventions' rule on outputs
+    ///                    allows (docs/internals/maul-conventions.md): left
+    ///                    as it was when maud_errorBusy refuses a call back
+    ///                    in, from the stream's own callback while this
+    ///                    thread renders it or from the context's
+    ///                    allocator, since the outer call may be filling
+    ///                    these frames; and with a NULL context or a stale
+    ///                    id, when no stream gives their size.
     /// @param frameCount  The number of frames.
     /// @return `maud_success`; `maud_errorStale`; `maud_errorInvalid` for a
     ///         NULL pointer where frames are due, an input stream or a total

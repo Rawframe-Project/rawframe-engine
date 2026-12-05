@@ -88,15 +88,30 @@ if(MAUL_AUDIO_BUILD_SHARED)
 else()
     set(MAUL_LIBRARY_KIND STATIC)
 endif()
-# What both parts use: results, allocators, buffers, channel layouts.
+# What both parts use: results, allocators, buffers, channel layouts, the
+# portable functions, the file formats' fields, and the analyzers, which
+# need only those and the real FFT.
 set(MAUL_AUDIO_BASE_SOURCES
     src/allocator.c
+    src/analysis.c
+    src/analysis_file.c
+    src/analysis_rhythm.c
     src/base.c
     src/buffer.c
+    src/cpu.c
+    src/cpu_avx2.c
+    src/cpu_avx512.c
+    src/crc32.c
     src/fft.c
+    src/file_fields.c
     src/fpenv.c
     src/layout.c
-    src/real_fft.c)
+    src/pitch.c
+    src/portable_math.c
+    src/real_fft.c
+    src/real_fft_kernel.c
+    src/real_fft_kernel_avx2.c
+    src/spectrum.c)
 set(MAUL_AUDIO_DEVICE_SOURCES
     src/backend_offline.c
     src/clock.c
@@ -119,6 +134,7 @@ set(MAUL_AUDIO_DEVICE_SOURCES
     src/stream.c
     src/stream_open.c
     src/thread.c
+    src/utf8.c
     src/vad_core.c
     src/voice.c
     src/voice_detector.c
@@ -133,10 +149,10 @@ set(MAUL_AUDIO_SPATIAL_SOURCES
     src/binaural.c
     src/binaural_decoder.c
     src/binaural_dsp.c
-    src/crc32.c
+    src/fir_kernel_avx2.c
+    src/fir_kernel_avx512.c
     src/direct_effect.c
     src/direct_step.c
-    src/file_fields.c
     src/host_tasks.c
     src/hrtf.c
     src/hrtf_file.c
@@ -149,14 +165,16 @@ set(MAUL_AUDIO_SPATIAL_SOURCES
     src/occlusion.c
     src/octave_eq.c
     src/reverb.c
+    src/reverb_run_avx2.c
     src/partitioned.c
     src/path_refine.c
     src/path_search.c
     src/pathing.c
-    src/portable_math.c
     src/probe_bake.c
     src/probe_graph.c
     src/probe_sets.c
+    src/ramp_mix.c
+    src/ramp_mix_avx2.c
     src/reflection_response.c
     src/reflections.c
     src/reverb_estimate.c
@@ -178,6 +196,50 @@ if(MAUL_AUDIO_SPATIAL)
     target_sources(maul-audio PRIVATE ${MAUL_AUDIO_SPATIAL_SOURCES})
 endif()
 maul_configure_library(maul-audio)
+# The AVX2 kernels (cpu_avx2.h): on x86-64 their files are built with
+# AVX2's and FMA3's flags and MAUD_AVX2 tells the library they exist;
+# each is chosen at run time on a CPU that has both. A universal macOS
+# build passes the flags to its x86-64 slice alone; the files are empty
+# on any other target.
+set(MAUL_AUDIO_AVX2_FLAGS "")
+if(APPLE AND CMAKE_OSX_ARCHITECTURES)
+    if("x86_64" IN_LIST CMAKE_OSX_ARCHITECTURES)
+        set(MAUL_AUDIO_AVX2_FLAGS -Xarch_x86_64 -mavx2 -Xarch_x86_64 -mfma)
+    endif()
+elseif(CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT EMSCRIPTEN
+       AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+    if(MSVC)
+        set(MAUL_AUDIO_AVX2_FLAGS /arch:AVX2)
+    else()
+        set(MAUL_AUDIO_AVX2_FLAGS -mavx2 -mfma)
+    endif()
+endif()
+set(MAUL_AUDIO_AVX2_SOURCES src/real_fft_kernel_avx2.c)
+if(MAUL_AUDIO_SPATIAL)
+    list(APPEND MAUL_AUDIO_AVX2_SOURCES src/fir_kernel_avx2.c src/ramp_mix_avx2.c
+        src/reverb_run_avx2.c)
+endif()
+if(MAUL_AUDIO_AVX2_FLAGS)
+    target_compile_definitions(maul-audio PRIVATE MAUD_AVX2=1)
+    set_source_files_properties(${MAUL_AUDIO_AVX2_SOURCES} PROPERTIES
+        COMPILE_OPTIONS "${MAUL_AUDIO_AVX2_FLAGS}")
+endif()
+# The AVX-512 kernels (cpu_avx512.h), where the AVX2 ones are built:
+# their files get AVX-512F's flags, which include AVX2's, and
+# MAUD_AVX512 tells the library they exist.
+set(MAUL_AUDIO_AVX512_FLAGS "")
+if(MAUL_AUDIO_AVX2_FLAGS AND MAUL_AUDIO_SPATIAL)
+    if(APPLE AND CMAKE_OSX_ARCHITECTURES)
+        set(MAUL_AUDIO_AVX512_FLAGS ${MAUL_AUDIO_AVX2_FLAGS} -Xarch_x86_64 -mavx512f)
+    elseif(MSVC)
+        set(MAUL_AUDIO_AVX512_FLAGS /arch:AVX512)
+    else()
+        set(MAUL_AUDIO_AVX512_FLAGS ${MAUL_AUDIO_AVX2_FLAGS} -mavx512f)
+    endif()
+    target_compile_definitions(maul-audio PRIVATE MAUD_AVX512=1)
+    set_source_files_properties(src/fir_kernel_avx512.c PROPERTIES
+        COMPILE_OPTIONS "${MAUL_AUDIO_AVX512_FLAGS}")
+endif()
 # With Emscripten's defaults a failed allocation aborts the module before
 # the library sees it. Every program that links the library through CMake,
 # in this tree or through the installed package, links so that malloc may
@@ -232,7 +294,8 @@ endif()
 # CoreAudio, on macOS, through the system's frameworks.
 if(MAUL_AUDIO_COREAUDIO)
     target_sources(maul-audio PRIVATE src/apple_objects.c src/backend_coreaudio.c
-        src/coreaudio_form.c src/coreaudio_hog.c src/coreaudio_listen.c src/coreaudio_stream.c)
+        src/coreaudio_form.c src/coreaudio_hog.c src/coreaudio_labels.c src/coreaudio_layout.c
+        src/coreaudio_listen.c src/coreaudio_stream.c)
     target_compile_definitions(maul-audio PRIVATE MAUD_HAVE_COREAUDIO=1)
     target_link_libraries(maul-audio PRIVATE "-framework CoreAudio" "-framework AudioToolbox"
         "-framework CoreFoundation")
@@ -328,6 +391,11 @@ if(MAUL_AUDIO_BUILD_TESTS)
     maul_add_exports_test()
     maul_add_test(buffer)
     maul_add_test(layout WHITEBOX)
+    maul_add_test(spectrum)
+    maul_add_test(pitch)
+    maul_add_test(analysis)
+    maul_audio_test_data(analysis)
+    maul_add_test(portable_math WHITEBOX)
     if(MAUL_AUDIO_SPATIAL)
         maul_add_test(ambisonics)
         maul_add_test(direct_effect)
@@ -358,11 +426,13 @@ if(MAUL_AUDIO_BUILD_TESTS)
         maul_add_test(band_eq WHITEBOX)
         maul_add_test(octave_eq WHITEBOX)
         maul_add_test(partitioned WHITEBOX)
+        maul_add_test(ramp_mix WHITEBOX)
+        maul_add_test(fir_kernel WHITEBOX)
+        maul_add_test(reverb_run WHITEBOX)
         maul_add_test(staged WHITEBOX)
         maul_add_test(path_refine WHITEBOX)
         maul_add_test(path_search WHITEBOX)
         maul_add_test(bake_file WHITEBOX)
-        maul_add_test(portable_math WHITEBOX)
         maul_add_test(probe_graph WHITEBOX)
         maul_add_test(real_fft WHITEBOX)
         maul_add_test(reflection_response WHITEBOX)
@@ -440,6 +510,8 @@ if(MAUL_AUDIO_BUILD_TESTS AND MAUL_AUDIO_DEVICE)
     # The C snippets of docs/user/, as written there: both parts'.
     if(MAUL_AUDIO_SPATIAL)
         maul_add_test(refusals)
+        maul_add_test(kinds)
+        maul_add_test(null_objects)
         maul_add_test(versions)
         maul_audio_test_data(refusals)
         maul_add_test(guide)
@@ -464,15 +536,16 @@ if(MAUL_AUDIO_BUILD_TESTS AND MAUL_AUDIO_DEVICE)
     # whose callback runs on the stalled thread itself.
     if(MAUL_AUDIO_SPATIAL AND NOT EMSCRIPTEN)
         maul_add_test(stall)
-        # Whether a block waited for the stalled host: quarantined, so it
-        # runs at night, until the check has passed fourteen nights.
-        add_test(NAME stall_blocks COMMAND test_stall blocks)
-        set_tests_properties(stall_blocks PROPERTIES LABELS "stall;quarantine")
-        set_tests_properties(stall stall_blocks PROPERTIES RESOURCE_LOCK pipewire-daemon)
+        # No underrun over a window judged clean: quarantined, so it runs
+        # at night, since a run counted one with every block on time (#211).
+        add_test(NAME stall_underruns COMMAND test_stall underruns)
+        set_tests_properties(stall_underruns PROPERTIES LABELS "stall;quarantine")
+        set_tests_properties(stall stall_underruns PROPERTIES RESOURCE_LOCK
+            pipewire-daemon)
         # Its stream may open ALSA's default PCM on a machine without
         # sound, where libasound leaks.
         if(MAUL_AUDIO_SANITIZE AND MAUL_AUDIO_ALSA)
-            set_tests_properties(stall stall_blocks PROPERTIES ENVIRONMENT
+            set_tests_properties(stall stall_underruns PROPERTIES ENVIRONMENT
                 "LSAN_OPTIONS=suppressions=${PROJECT_SOURCE_DIR}/test/lsan-alsa.supp")
         endif()
     endif()
@@ -509,14 +582,13 @@ if(MAUL_AUDIO_BUILD_TESTS AND MAUL_AUDIO_DEVICE)
                 ${MAUL_AUDIO_PW_INCLUDE_DIRS})
             target_compile_definitions(test_pipewire_parse PRIVATE _GNU_SOURCE)
         endif()
-        # The loopback's move to a silent sink, which heard the old sink now
-        # and then on a loaded runner (#50): quarantined, so it runs at
-        # night, until 14 nights in a row pass after the fix.
+        # The loopback's move to a silent sink, with its check that the
+        # stream hears only the silent sink after it (#50).
         add_test(NAME pipewire_move COMMAND test_pipewire move)
         set_tests_properties(pipewire_move PROPERTIES LABELS pipewire)
-        maul_quarantine(pipewire_move)
         # The tests that change the default, whose context stopped following
-        # it once on a loaded runner (#81): quarantined likewise.
+        # it once on a loaded runner (#81): quarantined, so they run at
+        # night.
         add_test(NAME pipewire_defaults COMMAND test_pipewire defaults)
         set_tests_properties(pipewire_defaults PROPERTIES LABELS pipewire)
         maul_quarantine(pipewire_defaults)
@@ -560,15 +632,20 @@ if(MAUL_AUDIO_BUILD_TESTS AND MAUL_AUDIO_DEVICE)
     if(MAUL_AUDIO_PULSE)
         maul_add_test(pulse)
         target_compile_definitions(test_pulse PRIVATE _GNU_SOURCE)
-        # The output stream's rate, which reads past its tolerance now and
-        # then on a loaded runner (#73): quarantined, so it runs at night.
+        # The output stream's rate by its clock (#73), a run of its own.
         add_test(NAME pulse_rate COMMAND test_pulse rate)
         set_tests_properties(pulse_rate PROPERTIES LABELS pulse)
-        maul_quarantine(pulse_rate)
+        # The tests that change the server's default, which once stopped
+        # reaching the context for the rest of a run on main (#196):
+        # quarantined, so they run at night, and left out of pulse.
+        add_test(NAME pulse_defaults COMMAND test_pulse defaults)
+        set_tests_properties(pulse_defaults PROPERTIES LABELS pulse)
+        maul_quarantine(pulse_defaults)
         # The test server is the PipeWire daemon's pulse service.
-        set_tests_properties(pulse pulse_rate PROPERTIES RESOURCE_LOCK pipewire-daemon)
+        set_tests_properties(pulse pulse_rate pulse_defaults PROPERTIES RESOURCE_LOCK
+            pipewire-daemon)
         if(MAUL_AUDIO_TSAN)
-            set_tests_properties(pulse pulse_rate PROPERTIES ENVIRONMENT
+            set_tests_properties(pulse pulse_rate pulse_defaults PROPERTIES ENVIRONMENT
                 "TSAN_OPTIONS=suppressions=${PROJECT_SOURCE_DIR}/test/tsan-pulse.supp")
         endif()
     endif()
@@ -653,6 +730,12 @@ if(MAUL_AUDIO_BUILD_TESTS AND MAUL_AUDIO_DEVICE)
     endif()
     if(MAUL_AUDIO_AAUDIO)
         maul_add_test(aaudio THREADS)
+        # The output stream's rate, which read fast once when the
+        # emulator's audio caught up after a stall of its own (#251):
+        # quarantined, so it runs at night, and left out of aaudio.
+        add_test(NAME aaudio_rate COMMAND test_aaudio rate)
+        set_tests_properties(aaudio_rate PROPERTIES LABELS aaudio)
+        maul_quarantine(aaudio_rate)
     endif()
     # The Java half, as an application in the emulator, built by
     # tools/build_android_app.sh without Gradle and run by
@@ -687,12 +770,20 @@ if(MAUL_AUDIO_BUILD_TESTS AND MAUL_AUDIO_DEVICE)
         # Forms and data source listeners, against a fake HAL.
         maul_add_test(coreaudio_form WHITEBOX)
         target_link_libraries(test_coreaudio_form PRIVATE "-framework CoreAudio"
-            "-framework CoreFoundation")
+            "-framework AudioToolbox" "-framework CoreFoundation")
         # The system listeners and a restart of the audio server, against
         # a fake HAL.
         maul_add_test(coreaudio_listen WHITEBOX)
         target_link_libraries(test_coreaudio_listen PRIVATE "-framework CoreAudio"
             "-framework CoreFoundation")
+    endif()
+    # Core Audio's channel labels are plain integers, tested on every
+    # platform.
+    if(NOT MAUL_AUDIO_BUILD_SHARED)
+        maul_add_test(coreaudio_labels WHITEBOX)
+        if(NOT MAUL_AUDIO_COREAUDIO)
+            target_sources(test_coreaudio_labels PRIVATE src/coreaudio_labels.c)
+        endif()
     endif()
     # Speaker masks are plain integers, tested on every platform.
     if(NOT MAUL_AUDIO_BUILD_SHARED)
@@ -756,11 +847,7 @@ endif()
 
 # The browser pages, in headless Chrome through puppeteer (MAUD_PUPPETEER
 # names its module; test/web/package.json pins it): each on a cross-origin
-# isolated page and on a plain one. Three are quarantined, run every night
-# instead of in the pull request check, and leave quarantine after 14
-# nightly runs in a row pass: page_clock (#3) and page_loopback (#4),
-# which measure timing and capture in a real browser, and page_web_plain
-# (#5), whose xrun counts follow how busy the main thread is.
+# isolated page and on a plain one.
 if(MAUL_AUDIO_BUILD_TESTS AND MAUL_AUDIO_DEVICE AND EMSCRIPTEN)
     find_program(MAUL_AUDIO_NODE node REQUIRED)
     function(maul_audio_page name page)
@@ -774,7 +861,6 @@ if(MAUL_AUDIO_BUILD_TESTS AND MAUL_AUDIO_DEVICE AND EMSCRIPTEN)
     endfunction()
     maul_audio_page(page_web_isolated page_web 1)
     maul_audio_page(page_web_plain page_web 0)
-    maul_quarantine(page_web_plain)
     maul_audio_page(page_web_denied page_web 0 deny)
     foreach(isolated 1 0)
         if(isolated)
@@ -787,7 +873,6 @@ if(MAUL_AUDIO_BUILD_TESTS AND MAUL_AUDIO_DEVICE AND EMSCRIPTEN)
         endforeach()
         maul_audio_page(page_loopback_${kind} page_loopback ${isolated} loopback)
         maul_audio_page(page_clock_${kind} page_clock ${isolated})
-        maul_quarantine(page_loopback_${kind} page_clock_${kind})
     endforeach()
 endif()
 
@@ -797,9 +882,8 @@ endif()
 # when a change reaches it by name.
 if(MAUL_AUDIO_BUILD_TESTS)
     foreach(name pipewire pipewire_move pipewire_defaults pipewire_restart pipewire_starved pulse
-                 pulse_rate alsa stall stall_blocks guide_device coreaudio wasapi wasapi_sta ios
-                 ios_capture
-                 aaudio android_java)
+                 pulse_rate pulse_defaults alsa stall stall_underruns guide_device
+                 coreaudio wasapi wasapi_sta ios ios_capture aaudio aaudio_rate android_java)
         if(TEST ${name})
             set_property(TEST ${name} APPEND PROPERTY LABELS integration)
         endif()
@@ -807,8 +891,8 @@ if(MAUL_AUDIO_BUILD_TESTS)
     # The suites that skip where their platform is absent
     # (PlatformAbsent, test/test_wait.h).
     foreach(name pipewire pipewire_move pipewire_defaults pipewire_restart pipewire_starved pulse
-                 pulse_rate alsa stall stall_blocks guide_device coreaudio wasapi wasapi_sta
-                 aaudio)
+                 pulse_rate pulse_defaults alsa stall stall_underruns guide_device
+                 coreaudio wasapi wasapi_sta aaudio aaudio_rate)
         if(TEST ${name})
             # hygiene: exit 77 means the suite's platform is absent, never a failure
             set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77)
@@ -816,7 +900,7 @@ if(MAUL_AUDIO_BUILD_TESTS)
     endforeach()
     # The suites whose rate measures can be starved (RateSuiteResult,
     # test/test_clock.h): CI fails the skip as a test that did not run.
-    foreach(name pipewire pipewire_move pipewire_defaults pulse pulse_rate alsa)
+    foreach(name pipewire pipewire_move pipewire_defaults pulse pulse_rate pulse_defaults alsa)
         if(TEST ${name})
             # hygiene: an inconclusive line means the rate measures judged nothing
             set_property(TEST ${name} PROPERTY SKIP_REGULAR_EXPRESSION "inconclusive: ")
@@ -840,7 +924,7 @@ if(MAUL_AUDIO_BUILD_TESTS AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux"
     get_property(maul_audio_tests DIRECTORY PROPERTY TESTS)
     set(maul_audio_server_tests "")
     foreach(name pipewire pipewire_move pipewire_defaults pipewire_restart pipewire_starved pulse
-                 pulse_rate alsa stall stall_blocks guide_device)
+                 pulse_rate pulse_defaults alsa stall stall_underruns guide_device)
         if(TEST ${name})
             list(APPEND maul_audio_server_tests ${name})
         endif()
@@ -917,11 +1001,16 @@ if(MAUL_AUDIO_BUILD_TESTS)
 endif()
 
 # The fuzz targets: test/fuzz_<area>.c, run as fuzz_<area> <corpus dir>,
-# over the bytes programs load and hand the library. Their corpora are in
+# over the bytes programs load, the geometry they hand the library, the
+# spatializer's calls and, in the Device part, the voice processors'
+# defs and frames. The loaders' corpora are in
 # test/corpus/fuzz_<area>/; the shipped HRTF file in data/hrtf/, behind a
-# 0x01 byte, seeds fuzz_hrtf too, and the shipped bakes in data/bake/,
-# behind a 0x03 byte (fields of order 1), fuzz_bake.
-if(MAUL_AUDIO_FUZZ AND MAUL_AUDIO_SPATIAL)
+# 0x01 byte, seeds fuzz_hrtf too, the shipped bakes in data/bake/,
+# behind a 0x03 byte (fields of order 1), fuzz_bake, and the stored
+# analysis in data/analysis/, behind a 0x00 byte, fuzz_analysis.
+# tools/fuzz_scene_seeds.py builds fuzz_scene's seeds; fuzz_spatializer
+# and fuzz_voice start from none.
+if(MAUL_AUDIO_FUZZ)
     # The library is instrumented too: its coverage guides libFuzzer, and
     # the sanitizers watch its code, not only the targets'. Undefined
     # behavior stops the run, as a crash does: by default UBSan only
@@ -929,7 +1018,14 @@ if(MAUL_AUDIO_FUZZ AND MAUL_AUDIO_SPATIAL)
     target_compile_options(maul-audio PRIVATE -fsanitize=fuzzer-no-link,address,undefined
                            -fno-sanitize-recover=all)
     target_link_options(maul-audio PUBLIC -fsanitize=address,undefined)
-    foreach(area hrtf bake)
+    set(areas analysis)
+    if(MAUL_AUDIO_SPATIAL)
+        list(APPEND areas hrtf bake scene spatializer)
+    endif()
+    if(MAUL_AUDIO_DEVICE)
+        list(APPEND areas voice)
+    endif()
+    foreach(area IN LISTS areas)
         add_executable(fuzz_${area} test/fuzz_${area}.c)
         target_link_libraries(fuzz_${area} PRIVATE maul-audio)
         # The targets reach the library's own functions.
@@ -951,7 +1047,7 @@ endif()
 
 if(MAUL_AUDIO_INSTALL)
     # The public headers of the parts configured.
-    set(MAUL_PUBLIC_HEADERS base.h buffer.h layout.h)
+    set(MAUL_PUBLIC_HEADERS analysis.h base.h buffer.h layout.h pitch.h spectrum.h)
     if(MAUL_AUDIO_DEVICE)
         list(APPEND MAUL_PUBLIC_HEADERS context.h device.h focus.h notification.h objects.h
              offline.h stream.h voice.h)

@@ -34,9 +34,11 @@ typedef struct maudPartitioned
     // Each channel's b output samples, read from the start as input
     // fills.
     float* output;
-    // Scratch: a spectrum and 2b samples.
+    // Scratch: a spectrum, 2b samples (4b for a caller's crossfade) and
+    // the transform's scratch (maudRealFftScratchFloats(2b)).
     float* spectrum;
     float* samples;
+    float* fftScratch;
     // The response in use and the one taking over at the next block
     // (NULL for none).
     const float* response;
@@ -58,7 +60,8 @@ void maudInitPartitioned(maudPartitioned* p, uint32_t block, uint32_t partitions
 
 // Cuts a response (channels of frames samples, frames at most block
 // times partitions) into a convolver's partitions: response holds
-// maudResponseFloats floats. scratch holds 2b floats plus 2b + 2.
+// maudResponseFloats floats. scratch holds 6b + 2 floats: 2b samples,
+// b + 1 bins and the transform's scratch, maudRealFftScratchFloats(2b).
 void maudPartitionResponse(const maudPartitioned* p, const float* const* samples, uint32_t frames,
                            float* response, float* scratch);
 

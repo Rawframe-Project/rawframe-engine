@@ -8,6 +8,8 @@
 #ifndef MAUL_AUDIO_SRC_PULSE_API_H
 #define MAUL_AUDIO_SRC_PULSE_API_H
 
+#include "maul-audio/base.h"
+
 #include <pulse/pulseaudio.h>
 #include <stdbool.h>
 
@@ -67,6 +69,7 @@ typedef struct maudPulseApi
     int (*streamPeek)(pa_stream* stream, const void** data, size_t* bytes);
     int (*streamDrop)(pa_stream* stream);
     int (*streamGetLatency)(pa_stream* stream, pa_usec_t* latency, int* negative);
+    const pa_buffer_attr* (*streamGetBufferAttr)(pa_stream* stream);
     int (*streamCancelWrite)(pa_stream* stream);
     pa_operation* (*streamCork)(pa_stream* stream, int cork, pa_stream_success_cb_t callback,
                                 void* user);
@@ -76,7 +79,7 @@ typedef struct maudPulseApi
 
 // Opens libpulse and fills the table. False, with the table zeroed,
 // when the library or a function is missing.
-bool maudLoadPulse(maudPulseApi* api);
+MAUD_NODISCARD bool maudLoadPulse(maudPulseApi* api);
 
 // Closes what maudLoadPulse opened.
 void maudUnloadPulse(maudPulseApi* api);

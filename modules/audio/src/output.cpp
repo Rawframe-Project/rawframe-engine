@@ -619,7 +619,7 @@ result::Status Output::makeDefault(std::string_view key) {
     if (!kDevice.has_value()) {
         return noDevice("no null device has that key", maud_errorStale);
     }
-    if (const maudResult kSet = maudDevice_SetOfflineDefault(state_->context, *kDevice, maud_roleGeneral);
+    if (const maudResult kSet = maudOfflineDevice_SetDefault(state_->context, *kDevice, maud_roleGeneral);
         kSet != maud_success) {
         return noDevice("the null device could not be made the default", kSet);
     }

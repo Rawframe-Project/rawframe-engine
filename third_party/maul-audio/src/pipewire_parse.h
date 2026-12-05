@@ -23,12 +23,19 @@ uint32_t maudPipewireChoiceDefault(const struct spa_pod* value);
 
 // Whether a node's properties put it on a card's profile device, and
 // which: both the card's id and the profile device must read whole.
-bool maudPipewireNodeCard(const struct spa_dict* props, uint32_t* cardIdOut,
-                          int32_t* profileDeviceOut);
+MAUD_NODISCARD bool maudPipewireNodeCard(const struct spa_dict* props, uint32_t* cardIdOut,
+                                         int32_t* profileDeviceOut);
 
 // Reads the node name out of a default metadata value, {"name": "..."},
-// into name, of nameBytes; empty when there is none.
+// into name, of nameBytes; empty when there is none or it does not fit.
 void maudPipewireParseDefaultName(const char* value, char* name, size_t nameBytes);
+
+// The nameBytes that read every default name of up to limit bytes. SPA
+// reads a JSON string only into a buffer longer than its token, which
+// counts both quotes, so a name takes its length and three. A name the
+// JSON writes with escapes, which only quotes, backslashes and control
+// characters need, has a longer token and reads as none near the limit.
+size_t maudPipewireDefaultNameBytes(uint32_t limit);
 
 // The graph's rate: the forced rate, else the clock's, else fallback.
 uint32_t maudPipewireGraphRate(uint32_t forceRate, uint32_t clockRate, uint32_t fallback);

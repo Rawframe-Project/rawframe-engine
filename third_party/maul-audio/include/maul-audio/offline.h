@@ -87,9 +87,37 @@ extern "C"
     ///         rendering one of the context's streams or running its allocator.
     /// @par Thread safety
     /// Safe from any thread; the context is used by one thread at a time.
-    MAUD_NODISCARD MAUD_API maudResult maudDevice_SetOfflineDefault(maudContext* context,
+    MAUD_NODISCARD MAUD_API maudResult maudOfflineDevice_SetDefault(maudContext* context,
                                                                     maudDeviceId device,
                                                                     maudDeviceRole role);
+
+    /// Makes a device refuse streams as a platform does, until refusal is
+    /// `maud_success` again: `maud_errorPlatform` as for a device another
+    /// program holds or an audio service restarting, `maud_errorUnsupported`
+    /// as for a device that refuses the stream's format. While it is set,
+    /// creating a stream on the device, or on a default that is the device,
+    /// returns the refusal and makes nothing. A stream already on it, or
+    /// one that moves onto it as a default moves, is suspended with
+    /// maud_suspendPlatform; it resumes when the refusal is cleared or it
+    /// moves to another device. Where a native backend tries such a stream
+    /// again on waits that grow to a few seconds, the offline backend
+    /// resumes it as the refusal is cleared. The refusal ends with the
+    /// device.
+    ///
+    /// @param context  An offline context.
+    /// @param device   The device.
+    /// @param refusal  `maud_errorPlatform`, `maud_errorUnsupported`, or
+    ///                 `maud_success` to take streams again.
+    /// @return `maud_success`; `maud_errorStale`; `maud_errorInvalid` for a
+    ///         NULL context or any other refusal; `maud_errorUnsupported` on
+    ///         a context that is not offline; `maud_errorBusy` on a thread
+    ///         rendering one of the context's streams or running its
+    ///         allocator.
+    /// @par Thread safety
+    /// Safe from any thread; the context is used by one thread at a time.
+    MAUD_NODISCARD MAUD_API maudResult maudOfflineDevice_SetRefusal(maudContext* context,
+                                                                    maudDeviceId device,
+                                                                    maudResult refusal);
 
     /// Changes what a device leads to, as plugging headphones into its jack
     /// does: a change posts maud_notifyRouteChanged.
@@ -103,7 +131,7 @@ extern "C"
     ///         rendering one of the context's streams or running its allocator.
     /// @par Thread safety
     /// Safe from any thread; the context is used by one thread at a time.
-    MAUD_NODISCARD MAUD_API maudResult maudDevice_SetOfflineForm(maudContext* context,
+    MAUD_NODISCARD MAUD_API maudResult maudOfflineDevice_SetForm(maudContext* context,
                                                                  maudDeviceId device,
                                                                  maudDeviceForm form);
 
@@ -123,7 +151,7 @@ extern "C"
     ///         streams or running its allocator.
     /// @par Thread safety
     /// Safe from any thread; the context is used by one thread at a time.
-    MAUD_NODISCARD MAUD_API maudResult maudDevice_SetOfflineFormat(maudContext* context,
+    MAUD_NODISCARD MAUD_API maudResult maudOfflineDevice_SetFormat(maudContext* context,
                                                                    maudDeviceId device,
                                                                    maudChannelLayout layout,
                                                                    uint32_t sampleRate);
@@ -144,7 +172,7 @@ extern "C"
     ///         context's streams or running its allocator.
     /// @par Thread safety
     /// Safe from any thread; the context is used by one thread at a time.
-    MAUD_NODISCARD MAUD_API maudResult maudDevice_SetOfflineSpatializer(
+    MAUD_NODISCARD MAUD_API maudResult maudOfflineDevice_SetSpatializer(
         maudContext* context, maudDeviceId device, maudPlatformSpatializer spatializer,
         bool headTracking, uint32_t objectCount);
 

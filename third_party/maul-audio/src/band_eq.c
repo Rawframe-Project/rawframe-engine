@@ -7,7 +7,10 @@
 // state-variable filters; their digital magnitude at a frequency is the
 // prototype's at the prewarped ratio x = tan(pi f / rate) / tan(pi f0 /
 // rate), which is how band means are taken here. Bands: 20 Hz to 800 Hz,
-// 800 Hz to 8 kHz, 8 kHz to 20 kHz (or 0.45 of the rate, if lower).
+// 800 Hz to 8 kHz, 8 kHz to 20 kHz, each ending at 0.45 of the rate if
+// lower; with a high band narrower than HIGH_SPAN octaves, the middle
+// one ends there and the high shelf, held at 0 dB, sits where it costs
+// nothing.
 
 #include "band_eq.h"
 
@@ -21,6 +24,8 @@
 #define SHELF_Q     0.70710678118654752
 #define PROBE_DB    (-6.0)
 #define REFINEMENTS 3
+// The narrowest high band, octaves.
+#define HIGH_SPAN 0.5
 // A ramp's segment: its coefficients change every this many frames.
 #define RAMP_FRAMES 8u
 
@@ -47,8 +52,14 @@ void maudSetupBandEq(maudBandEqSetup* setup, float sampleRate)
     setup->sampleRate = sampleRate;
     double centres[MAUD_BANDS] = {LOW_EDGE, BellFrequency(), HIGH_EDGE};
     double top = fmin(20000.0, 0.45 * rate);
-    double edges[MAUD_BANDS][2] = {{20.0, LOW_EDGE}, {LOW_EDGE, HIGH_EDGE}, {HIGH_EDGE, top}};
-    for (int b = 0; b < MAUD_BANDS; ++b)
+    int count = top >= HIGH_EDGE * pow(2.0, HIGH_SPAN) ? MAUD_BANDS : MAUD_BANDS - 1;
+    setup->bandCount = count;
+    double middleTop = count == MAUD_BANDS ? HIGH_EDGE : top;
+    double edges[MAUD_BANDS][2] = {{20.0, LOW_EDGE}, {LOW_EDGE, middleTop}, {HIGH_EDGE, top}};
+    // A shelf held at 0 dB passes the signal at any corner: a quarter of
+    // the rate keeps its coefficients finite.
+    setup->warped[MAUD_BANDS - 1] = 1.0;
+    for (int b = 0; b < count; ++b)
     {
         setup->warped[b] = tan(PI_D * centres[b] / rate);
         // Midpoints of a log grid over the band.
@@ -62,16 +73,25 @@ void maudSetupBandEq(maudBandEqSetup* setup, float sampleRate)
     // The interaction matrix: each filter alone at the probe gain, its
     // effect on each band's mean per dB; then its inverse by cofactors.
     double m[MAUD_BANDS][MAUD_BANDS];
-    for (int j = 0; j < MAUD_BANDS; ++j)
+    for (int j = 0; j < count; ++j)
     {
         double gains[MAUD_BANDS] = {0.0, 0.0, 0.0};
         gains[j] = PROBE_DB;
         double means[MAUD_BANDS];
         maudBandEqMeans(setup, gains, means);
-        for (int i = 0; i < MAUD_BANDS; ++i)
+        for (int i = 0; i < count; ++i)
         {
             m[i][j] = means[i] / PROBE_DB;
         }
+    }
+    if (count < MAUD_BANDS)
+    {
+        double det = m[0][0] * m[1][1] - m[0][1] * m[1][0];
+        setup->inverse[0][0] = m[1][1] / det;
+        setup->inverse[0][1] = -m[0][1] / det;
+        setup->inverse[1][0] = -m[1][0] / det;
+        setup->inverse[1][1] = m[0][0] / det;
+        return;
     }
     double det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) -
                  m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
@@ -111,18 +131,20 @@ static double Power(Kind kind, double a, double x)
 void maudBandEqMeans(const maudBandEqSetup* setup, const double gains[MAUD_BANDS],
                      double means[MAUD_BANDS])
 {
+    int count = setup->bandCount;
     double a[MAUD_BANDS];
-    for (int i = 0; i < MAUD_BANDS; ++i)
+    for (int i = 0; i < count; ++i)
     {
         a[i] = pow(10.0, gains[i] / 40.0);
     }
-    for (int b = 0; b < MAUD_BANDS; ++b)
+    means[MAUD_BANDS - 1] = 0.0;
+    for (int b = 0; b < count; ++b)
     {
         double sum = 0.0;
         for (int p = 0; p < MAUD_BAND_POINTS; ++p)
         {
             double power = 1.0;
-            for (int i = 0; i < MAUD_BANDS; ++i)
+            for (int i = 0; i < count; ++i)
             {
                 power *= Power((Kind)i, a[i], setup->points[b][p] / setup->warped[i]);
             }
@@ -132,13 +154,13 @@ void maudBandEqMeans(const maudBandEqSetup* setup, const double gains[MAUD_BANDS
     }
 }
 
-static void Apply(const double inverse[MAUD_BANDS][MAUD_BANDS], const double* error, double* gains)
+static void Apply(const maudBandEqSetup* setup, const double* error, double* gains)
 {
-    for (int i = 0; i < MAUD_BANDS; ++i)
+    for (int i = 0; i < setup->bandCount; ++i)
     {
-        for (int j = 0; j < MAUD_BANDS; ++j)
+        for (int j = 0; j < setup->bandCount; ++j)
         {
-            gains[i] += inverse[i][j] * error[j];
+            gains[i] += setup->inverse[i][j] * error[j];
         }
     }
 }
@@ -150,17 +172,17 @@ void maudSolveBandEq(const maudBandEqSetup* setup, const double targets[MAUD_BAN
     {
         gains[i] = 0.0;
     }
-    Apply(setup->inverse, targets, gains);
+    Apply(setup, targets, gains);
     for (int step = 0; step < REFINEMENTS; ++step)
     {
         double means[MAUD_BANDS];
         maudBandEqMeans(setup, gains, means);
-        double error[MAUD_BANDS];
-        for (int b = 0; b < MAUD_BANDS; ++b)
+        double error[MAUD_BANDS] = {0.0, 0.0, 0.0};
+        for (int b = 0; b < setup->bandCount; ++b)
         {
             error[b] = targets[b] - means[b];
         }
-        Apply(setup->inverse, error, gains);
+        Apply(setup, error, gains);
     }
 }
 

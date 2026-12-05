@@ -23,7 +23,8 @@ size_t maudResponseFloats(uint32_t block, uint32_t partitions, uint32_t channels
 size_t maudPartitionedBytes(uint32_t block, uint32_t partitions, uint32_t channels)
 {
     size_t floats = 2 * (size_t)block + (size_t)partitions * Bins(block) +
-                    (size_t)channels * block + Bins(block) + 4 * (size_t)block;
+                    (size_t)channels * block + Bins(block) + 4 * (size_t)block +
+                    maudRealFftScratchFloats(2 * block);
     return maudRealFftBytes(2 * block) + floats * sizeof(float);
 }
 
@@ -42,6 +43,8 @@ void maudInitPartitioned(maudPartitioned* p, uint32_t block, uint32_t partitions
     p->spectrum = f;
     f += Bins(block);
     p->samples = f;
+    f += 4 * (size_t)block;
+    p->fftScratch = f;
     maudResetPartitioned(p);
 }
 
@@ -60,6 +63,7 @@ void maudPartitionResponse(const maudPartitioned* p, const float* const* samples
     uint32_t b = p->block;
     float* padded = scratch;
     float* bins = scratch + 2 * (size_t)b;
+    float* fftScratch = bins + Bins(b);
     for (uint32_t c = 0; c < p->channels; ++c)
     {
         for (uint32_t k = 0; k < p->partitions; ++k)
@@ -70,7 +74,7 @@ void maudPartitionResponse(const maudPartitioned* p, const float* const* samples
             {
                 padded[i] = samples[c][first + i];
             }
-            maudForwardRealFft(&p->fft, padded, bins);
+            maudForwardRealFft(&p->fft, padded, bins, fftScratch);
             memcpy(response + ((size_t)c * p->partitions + k) * Bins(b), bins,
                    Bins(b) * sizeof(float));
         }
@@ -112,7 +116,7 @@ static void Render(maudPartitioned* p, const float* response, uint32_t channel, 
         return;
     }
     Accumulate(p, response, channel, p->spectrum);
-    maudInverseRealFft(&p->fft, p->spectrum, samples);
+    maudInverseRealFft(&p->fft, p->spectrum, samples, p->fftScratch);
 }
 
 // A full input block: its spectrum into the ring, every channel's next
@@ -121,7 +125,7 @@ static void Block(maudPartitioned* p)
 {
     uint32_t b = p->block;
     p->newest = (p->newest + 1) % p->partitions;
-    maudForwardRealFft(&p->fft, p->input, p->ring + (size_t)p->newest * Bins(b));
+    maudForwardRealFft(&p->fft, p->input, p->ring + (size_t)p->newest * Bins(b), p->fftScratch);
     bool fade = p->next != p->response;
     float* now = p->samples;
     float* then = p->samples + 2 * (size_t)b;
@@ -150,7 +154,7 @@ void maudPushPartitionedBlock(maudPartitioned* p, const float* in)
     uint32_t b = p->block;
     memcpy(p->input + b, in, (size_t)b * sizeof(float));
     p->newest = (p->newest + 1) % p->partitions;
-    maudForwardRealFft(&p->fft, p->input, p->ring + (size_t)p->newest * Bins(b));
+    maudForwardRealFft(&p->fft, p->input, p->ring + (size_t)p->newest * Bins(b), p->fftScratch);
     memmove(p->input, p->input + b, (size_t)b * sizeof(float));
 }
 

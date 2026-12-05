@@ -14,10 +14,13 @@
 #include "context.h"
 #include "coreaudio_core.h"
 #include "coreaudio_form.h"
+#include "coreaudio_labels.h"
+#include "coreaudio_layout.h"
 #include "coreaudio_listen.h"
 #include "coreaudio_stream.h"
 #include "device.h"
 #include "layout.h"
+#include "utf8.h"
 
 #include <string.h>
 
@@ -31,8 +34,8 @@ const maudCoreAudioHal maudCoreAudioSystemHal = {
 
 // Copies a string property of object as UTF-8 into out; false when it
 // is missing or does not fit.
-static bool ReadText(AudioObjectID object, AudioObjectPropertySelector selector, char* out,
-                     size_t capacity)
+MAUD_NODISCARD static bool ReadText(AudioObjectID object, AudioObjectPropertySelector selector,
+                                    char* out, size_t capacity)
 {
     AudioObjectPropertyAddress address =
         maudCoreAudioAddress(selector, kAudioObjectPropertyScopeGlobal);
@@ -46,6 +49,32 @@ static bool ReadText(AudioObjectID object, AudioObjectPropertySelector selector,
     bool ok = CFStringGetCString(text, out, (CFIndex)capacity, kCFStringEncodingUTF8);
     CFRelease(text);
     return ok;
+}
+
+// Reads a device's name as UTF-16 into out, cut after the last whole
+// character that fits and a surrogate without its pair as U+FFFD; false
+// when the device has none. CFStringGetCString would refuse a name that
+// does not fit, or one holding such a surrogate.
+MAUD_NODISCARD static bool ReadName(AudioObjectID object, char* out, size_t capacity)
+{
+    AudioObjectPropertyAddress address =
+        maudCoreAudioAddress(kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal);
+    CFStringRef text = nullptr;
+    UInt32 size = sizeof(text);
+    if (AudioObjectGetPropertyData(object, &address, 0, nullptr, &size, (void*)&text) != noErr ||
+        text == nullptr)
+    {
+        return false;
+    }
+    // As many units as the name has bytes: each unit takes at least one.
+    UniChar units[MAUD_COREAUDIO_NAME_BYTES];
+    CFIndex length = CFStringGetLength(text);
+    CFIndex taken =
+        length < (CFIndex)MAUD_COREAUDIO_NAME_BYTES ? length : (CFIndex)MAUD_COREAUDIO_NAME_BYTES;
+    CFStringGetCharacters(text, CFRangeMake(0, taken), units);
+    CFRelease(text);
+    maudUtf16ToUtf8(out, capacity, units, (size_t)taken);
+    return true;
 }
 
 // Reads a variable-size property into the scratch buffer; returns its
@@ -117,7 +146,7 @@ static void ReadRates(maudCoreAudio* coreaudio, AudioObjectID object, maudDevice
     }
 }
 
-static bool Hidden(AudioObjectID object)
+MAUD_NODISCARD static bool Hidden(AudioObjectID object)
 {
     AudioObjectPropertyAddress address =
         maudCoreAudioAddress(kAudioDevicePropertyIsHidden, kAudioObjectPropertyScopeGlobal);
@@ -128,26 +157,37 @@ static bool Hidden(AudioObjectID object)
 }
 
 // Describes one direction of a device into endpoint and spec; false
-// when the device has no channels that way or no UID.
-static bool Describe(maudCoreAudio* coreaudio, AudioObjectID object, maudDirection direction,
-                     maudCoreAudioEndpoint* endpoint, maudDeviceSpec* spec)
+// when the device has no channels that way, or no UID or one past the
+// text limit, so that it takes no place in the scan.
+MAUD_NODISCARD static bool Describe(maudCoreAudio* coreaudio, AudioObjectID object,
+                                    maudDirection direction, maudCoreAudioEndpoint* endpoint,
+                                    maudDeviceSpec* spec)
 {
     AudioObjectPropertyScope scope = direction == maud_directionOutput
                                          ? kAudioObjectPropertyScopeOutput
                                          : kAudioObjectPropertyScopeInput;
     uint32_t channels = ChannelsIn(coreaudio, object, scope);
     if (channels == 0 ||
-        !ReadText(object, kAudioDevicePropertyDeviceUID, endpoint->key, sizeof(endpoint->key)))
+        !ReadText(object, kAudioDevicePropertyDeviceUID, endpoint->key, sizeof(endpoint->key)) ||
+        !maudKeyFits(coreaudio->context, strlen(endpoint->key)))
     {
         return false;
     }
-    if (!ReadText(object, kAudioObjectPropertyName, endpoint->name, sizeof(endpoint->name)))
+    if (!ReadName(object, endpoint->name, sizeof(endpoint->name)))
     {
         memcpy(endpoint->name, endpoint->key, sizeof(endpoint->key));
     }
     endpoint->object = object;
+    // The layout the device's labels name whole, within its channels,
+    // else the count's.
+    uint32_t labels[MAUD_COREAUDIO_MAX_LABELS];
+    uint32_t labelCount = maudCoreAudioReadLabels(coreaudio->hal, object, scope, labels);
+    maudChannelLayout named =
+        maudCoreAudioLayoutOfLabels(labels, labelCount < channels ? labelCount : channels);
     *spec = (maudDeviceSpec){
-        .info = {.direction = direction, .nativeLayout = maudLayoutWithChannels(channels)},
+        .info = {.direction = direction,
+                 .nativeLayout =
+                     named != maud_layoutNone ? named : maudLayoutWithChannels(channels)},
         .name = endpoint->name,
         .nameLength = maudCutUtf8(endpoint->name, coreaudio->context->def.limits.deviceTextBytes),
         .key = endpoint->key,
@@ -360,8 +400,8 @@ static maudResult OpenStream(const maudContext* context, const maudStreamDef* de
 // A HAL device has one clock: the halves of a duplex stream share it
 // when both are on one device, which their keys, the device's UID, say,
 // or when they share a voice-processing unit, which runs both.
-static bool SharesClock(const maudContext* context, const maudStreamSlot* output,
-                        const maudStreamSlot* input)
+MAUD_NODISCARD static bool SharesClock(const maudContext* context, const maudStreamSlot* output,
+                                       const maudStreamSlot* input)
 {
     const maudCoreAudio* coreaudio = context->native;
     if (coreaudio->streams[output - context->streams.slots].voicePartner != nullptr)
@@ -393,6 +433,7 @@ static const maudBackend s_coreaudio = {
     .exclusive = true,
     .attachStream = maudCoreAudioAttachStream,
     .detachStream = maudCoreAudioDetachStream,
+    .releaseStream = maudCoreAudioReleaseStream,
     .setStreamActive = maudCoreAudioSetStreamActive,
     .retargetStream = maudCoreAudioRetargetStream,
     .reopensOnMove = true,

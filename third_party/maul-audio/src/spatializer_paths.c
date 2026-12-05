@@ -138,7 +138,7 @@ maudResult maudDestroyProbeSet(maudSpatializer* spatializer, maudProbeSetId set)
     return result;
 }
 
-maudResult maudProbeSet_UseForPathing(maudSpatializer* spatializer, maudProbeSetId set)
+maudResult maudSpatializer_SetPathingProbeSet(maudSpatializer* spatializer, maudProbeSetId set)
 {
     if (spatializer == nullptr)
     {
@@ -169,10 +169,15 @@ maudResult maudProbeSet_GetInfo(const maudSpatializer* spatializer, maudProbeSet
                                 uint32_t first, maudProbeSetInfo* infoOut, maudVector3* pointsOut,
                                 uint32_t count)
 {
-    // Cleared first, so a failure leaves zero.
+    // Cleared first, so a failure leaves zero: the points too, as many as
+    // a success writes.
     if (infoOut != nullptr)
     {
         memset(infoOut, 0, sizeof(*infoOut));
+    }
+    if (pointsOut != nullptr && count > 0)
+    {
+        memset(pointsOut, 0, (size_t)count * sizeof(maudVector3));
     }
     if (spatializer == nullptr || infoOut == nullptr)
     {
@@ -209,15 +214,25 @@ static uint32_t FieldFloats(const maudSpatializer* s)
 }
 
 // Bakes a set's estimates, and its fields with reflections, from each
-// probe; false when the allocator fails.
-static bool Bake(maudSpatializer* s, const maudProbeGraph* graph, maudProbeBake* bake)
+// probe; false when the allocator fails, with no bake left. The new bake
+// is built apart and takes the earlier one's place only when whole, and
+// the earlier one is released from a copy after that: host code the
+// work runs, its release among them, reads one whole bake or none, never
+// one being filled or freed.
+MAUD_NODISCARD static bool Bake(maudSpatializer* s, const maudProbeGraph* graph,
+                                maudProbeBake* setBake)
 {
-    maudReleaseProbeBake(&s->allocator, bake);
     uint32_t fieldFloats = FieldFloats(s);
-    if (!maudCreateProbeBake(&s->allocator, graph->count, fieldFloats, bake))
+    maudProbeBake made;
+    bool allocated = maudCreateProbeBake(&s->allocator, graph->count, fieldFloats, &made);
+    maudProbeBake earlier = *setBake;
+    if (!allocated)
     {
+        *setBake = (maudProbeBake){0};
+        maudReleaseProbeBake(&s->allocator, &earlier);
         return false;
     }
+    maudProbeBake* bake = &made;
     for (uint32_t p = 0; p < graph->count; ++p)
     {
         maudReverbResult estimate = {0};
@@ -236,6 +251,8 @@ static bool Bake(maudSpatializer* s, const maudProbeGraph* graph, maudProbeBake*
                    (size_t)fieldFloats * sizeof(float));
         }
     }
+    *setBake = made;
+    maudReleaseProbeBake(&s->allocator, &earlier);
     return true;
 }
 
@@ -279,7 +296,7 @@ maudResult maudProbeSet_Bake(maudSpatializer* spatializer, maudProbeSetId set)
     return result;
 }
 
-maudResult maudProbeSet_UseBakedReverb(maudSpatializer* spatializer, maudProbeSetId set)
+maudResult maudSpatializer_SetReverbProbeSet(maudSpatializer* spatializer, maudProbeSetId set)
 {
     if (spatializer == nullptr)
     {

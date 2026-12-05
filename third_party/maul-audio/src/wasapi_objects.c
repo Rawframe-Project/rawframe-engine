@@ -61,7 +61,8 @@ static AudioObjectType StaticObjectOf(maudSpeaker speaker)
 
 // The static object of each of the layout's channels, a mono layout's
 // at the front centre; false when one has none.
-static bool BedOf(maudChannelLayout layout, AudioObjectType* types, uint32_t channels)
+MAUD_NODISCARD static bool BedOf(maudChannelLayout layout, AudioObjectType* types,
+                                 uint32_t channels)
 {
     for (uint32_t c = 0; c < channels; ++c)
     {
@@ -77,7 +78,8 @@ static bool BedOf(maudChannelLayout layout, AudioObjectType* types, uint32_t cha
 
 // The first object format the client supports: its rate is the stream's
 // or the stream cannot run here.
-static bool FormatFits(ISpatialAudioClient* client, uint32_t rate, WAVEFORMATEX* formatOut)
+MAUD_NODISCARD static bool FormatFits(ISpatialAudioClient* client, uint32_t rate,
+                                      WAVEFORMATEX* formatOut)
 {
     IAudioFormatEnumerator* formats = nullptr;
     WAVEFORMATEX* format = nullptr;
@@ -100,8 +102,8 @@ static bool FormatFits(ISpatialAudioClient* client, uint32_t rate, WAVEFORMATEX*
 
 // The block: the bed's objects, the held objects, the records, then the
 // frames, a pass's worth of the bed and of each object.
-static bool Allocate(maudContext* context, maudWasapiObjects* objects, uint32_t channels,
-                     uint32_t count)
+MAUD_NODISCARD static bool Allocate(maudContext* context, maudWasapiObjects* objects,
+                                    uint32_t channels, uint32_t count)
 {
     size_t pointers = (size_t)(channels + count) * sizeof(ISpatialAudioObject*);
     size_t records = (size_t)count * sizeof(maudStreamObject);
@@ -200,6 +202,16 @@ maudResult maudWasapiOpenObjects(maudContext* context, IMMDevice* device, maudSt
         return maud_errorCapacity;
     }
     maudResult result = Activate(objects, core, event, &format, types, channels);
+    // An endpoint that takes no dynamic objects is one whose user chose
+    // no spatial sound format; Windows then refuses the stream, a setting
+    // rather than a failure. (Wine takes a bed alone there.)
+    UINT32 dynamic = 0;
+    if (result == maud_errorPlatform &&
+        SUCCEEDED(ISpatialAudioClient_GetMaxDynamicObjectCount(objects->client, &dynamic)) &&
+        dynamic == 0)
+    {
+        result = maud_errorUnsupported;
+    }
     if (result != maud_success)
     {
         maudWasapiCloseObjects(context, objects);
@@ -207,7 +219,7 @@ maudResult maudWasapiOpenObjects(maudContext* context, IMMDevice* device, maudSt
     return result;
 }
 
-void maudWasapiCloseObjects(maudContext* context, maudWasapiObjects* objects)
+void maudWasapiShutObjects(maudWasapiObjects* objects)
 {
     // The bed's objects and the held ones lie side by side.
     for (uint32_t i = 0; i < objects->channels + objects->count; ++i)
@@ -225,6 +237,13 @@ void maudWasapiCloseObjects(maudContext* context, maudWasapiObjects* objects)
     {
         ISpatialAudioClient_Release(objects->client);
     }
+    void* storage = objects->storage;
+    size_t storageBytes = objects->storageBytes;
+    *objects = (maudWasapiObjects){.storage = storage, .storageBytes = storageBytes};
+}
+
+void maudWasapiFreeObjects(maudContext* context, maudWasapiObjects* objects)
+{
     if (objects->storage != nullptr)
     {
         maudContextRelease(context, objects->storage, objects->storageBytes,
@@ -233,9 +252,16 @@ void maudWasapiCloseObjects(maudContext* context, maudWasapiObjects* objects)
     *objects = (maudWasapiObjects){0};
 }
 
+void maudWasapiCloseObjects(maudContext* context, maudWasapiObjects* objects)
+{
+    maudWasapiShutObjects(objects);
+    maudWasapiFreeObjects(context, objects);
+}
+
 // Copies frames into an object's buffer for the pass; false when it has
 // none, as when its stream ended.
-static bool Write(ISpatialAudioObject* object, const float* frames, size_t stride, UINT32 count)
+MAUD_NODISCARD static bool Write(ISpatialAudioObject* object, const float* frames, size_t stride,
+                                 UINT32 count)
 {
     BYTE* buffer = nullptr;
     UINT32 bytes = 0;

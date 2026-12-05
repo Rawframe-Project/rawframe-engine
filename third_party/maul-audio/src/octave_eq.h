@@ -8,10 +8,16 @@
 // median, which returns as a broadband gain, and the bells' gains are
 // fitted by least squares to what the shelf leaves, at the centres and
 // the points between them, with weights that make the error relative in
-// reverberation time.
+// reverberation time. At a rate too low for all ten, the octaves whose
+// centres lie below 0.4 of the rate are designed, the bells above them
+// pass the signal unchanged and the shelf, its corner moved down an
+// octave for each octave dropped, carries the highest designed one's
+// loss.
 
 #ifndef MAUL_AUDIO_SRC_OCTAVE_EQ_H
 #define MAUL_AUDIO_SRC_OCTAVE_EQ_H
+
+#include "maul-audio/base.h"
 
 #include <stdint.h>
 
@@ -33,6 +39,13 @@ typedef struct maudBiquad
 typedef struct maudOctaveEqSetup
 {
     double rate;
+    // The octaves designed, from the lowest, and the design points they
+    // take (their centres and the points between): all of them above
+    // 40,000 Hz.
+    int octaves;
+    int pointCount;
+    // The shelf's corner, Hz.
+    double shelfHz;
     // The design points' angular frequencies, and their cosines and
     // those of twice them.
     double points[MAUD_OCTAVE_POINTS];
@@ -48,13 +61,15 @@ typedef struct maudOctaveEqSetup
 // The octave centres, 31.25 Hz times powers of 2.
 double maudOctaveCentre(int octave);
 
-// Fills setup for a rate from 44,100 to 384,000 Hz.
+// Fills setup for a rate from 8,000 to 384,000 Hz.
 void maudSetupOctaveEq(maudOctaveEqSetup* setup, double rate);
 
 // The weighted least-squares map for targets of this shape (per-octave
-// dB, each below 0): solve, MAUD_OCTAVES by MAUD_OCTAVE_POINTS. Targets
+// dB, each below 0, the designed octaves' read): solve, octaves by
+// pointCount, room for MAUD_OCTAVES by MAUD_OCTAVE_POINTS. Targets
 // scaled by any positive factor share it. False if the fit fails.
-bool maudFitOctaveEq(const maudOctaveEqSetup* setup, const double* targets, double* solve);
+MAUD_NODISCARD bool maudFitOctaveEq(const maudOctaveEqSetup* setup, const double* targets,
+                                    double* solve);
 
 // The filters meeting the targets through solve (from maudFitOctaveEq
 // on targets of the same shape), and the broadband gain with them.

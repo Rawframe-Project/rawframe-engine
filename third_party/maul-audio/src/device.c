@@ -18,7 +18,7 @@ static maudDeviceId IdOf(const maudContext* context, const maudDeviceSlot* slot)
     return (maudDeviceId){(uint32_t)(slot - context->devices.slots) + 1, slot->generation};
 }
 
-static bool SameDevice(maudDeviceId a, maudDeviceId b)
+MAUD_NODISCARD static bool SameDevice(maudDeviceId a, maudDeviceId b)
 {
     return a.index1 == b.index1 && a.generation == b.generation;
 }
@@ -34,6 +34,11 @@ static void SetDefault(maudContext* context, maudDirection direction, maudDevice
                                       .device = device,
                                   });
     maudFollowDefault(context, direction, role);
+}
+
+bool maudKeyFits(const maudContext* context, size_t keyLength)
+{
+    return keyLength <= context->def.limits.deviceTextBytes;
 }
 
 maudResult maudAddDevice(maudContext* context, const maudDeviceSpec* spec, maudDeviceId* deviceOut)
@@ -61,6 +66,7 @@ maudResult maudAddDevice(maudContext* context, const maudDeviceSpec* spec, maudD
         memcpy(slot->key.bytes, spec->key, spec->keyLength);
     }
     slot->key.length = (uint32_t)spec->keyLength;
+    slot->refusal = maud_success;
     slot->live = true;
     maudDeviceId id = IdOf(context, slot);
     maudDirection direction = spec->info.direction;
@@ -128,14 +134,19 @@ void maudSetDefaultDevice(maudContext* context, maudDeviceRole role, maudDeviceI
 maudResult maudContext_GetDevices(const maudContext* context, maudDirection direction,
                                   maudDeviceId* idsOut, uint32_t capacity, uint32_t* countOut)
 {
-    // Cleared first, so a failure leaves zero.
+    // A failure clears the whole array; a success writes only the ids it
+    // lists and leaves the room past them as it was.
     if (countOut != nullptr)
     {
         *countOut = 0;
     }
     if (context == nullptr || countOut == nullptr || (idsOut == nullptr && capacity != 0) ||
-        direction > maud_directionInput)
+        (uint32_t)direction > maud_directionInput)
     {
+        if (idsOut != nullptr && capacity != 0)
+        {
+            memset(idsOut, 0, (size_t)capacity * sizeof(*idsOut));
+        }
         return maud_errorInvalid;
     }
     uint32_t count = 0;
@@ -182,26 +193,37 @@ maudResult maudDevice_GetInfo(const maudContext* context, maudDeviceId device,
 static maudResult CopyText(const maudContext* context, maudDeviceId device, bool key,
                            char* bytesOut, size_t capacity, size_t* lengthOut)
 {
+    // A failure clears the whole buffer, the text being none of it; a
+    // success writes only the text's bytes and leaves the room past them.
+    maudResult result = maud_success;
+    const maudDeviceSlot* slot = nullptr;
     if (context == nullptr || lengthOut == nullptr || (bytesOut == nullptr && capacity != 0))
     {
-        return maud_errorInvalid;
+        result = maud_errorInvalid;
     }
-    const maudDeviceSlot* slot = maudFindDevice(context, device);
-    if (slot == nullptr)
+    else
     {
-        return maud_errorStale;
+        slot = maudFindDevice(context, device);
+        result = slot == nullptr ? maud_errorStale : maud_success;
     }
-    const maudDeviceText* text = key ? &slot->key : &slot->name;
-    *lengthOut = text->length;
-    if (text->length > capacity)
+    if (result == maud_success)
     {
-        return maud_errorCapacity;
+        const maudDeviceText* text = key ? &slot->key : &slot->name;
+        *lengthOut = text->length;
+        if (text->length > capacity)
+        {
+            result = maud_errorCapacity;
+        }
+        else if (text->length != 0)
+        {
+            memcpy(bytesOut, text->bytes, text->length);
+        }
     }
-    if (text->length != 0)
+    if (result != maud_success && bytesOut != nullptr && capacity != 0)
     {
-        memcpy(bytesOut, text->bytes, text->length);
+        memset(bytesOut, 0, capacity);
     }
-    return maud_success;
+    return result;
 }
 
 maudResult maudDevice_GetName(const maudContext* context, maudDeviceId device, char* bytesOut,
@@ -234,8 +256,8 @@ maudResult maudContext_GetDefaultDevice(const maudContext* context, maudDirectio
     {
         memset(deviceOut, 0, sizeof(*deviceOut));
     }
-    if (context == nullptr || deviceOut == nullptr || direction > maud_directionInput ||
-        role > maud_roleCommunications)
+    if (context == nullptr || deviceOut == nullptr || (uint32_t)direction > maud_directionInput ||
+        (uint32_t)role > maud_roleCommunications)
     {
         return maud_errorInvalid;
     }
@@ -243,7 +265,7 @@ maudResult maudContext_GetDefaultDevice(const maudContext* context, maudDirectio
     return deviceOut->index1 != 0 ? maud_success : maud_empty;
 }
 
-static bool KeyIs(const maudDeviceSlot* slot, const char* key, size_t length)
+MAUD_NODISCARD static bool KeyIs(const maudDeviceSlot* slot, const char* key, size_t length)
 {
     return slot->key.length == length && memcmp(slot->key.bytes, key, length) == 0;
 }
@@ -330,7 +352,8 @@ bool maudSetDeviceFormat(maudContext* context, maudDeviceSlot* slot, const maudD
 }
 
 // Takes a scanned device's info; true when its native rate changed.
-static bool Update(maudContext* context, maudDeviceSlot* slot, const maudDeviceInfo* info)
+MAUD_NODISCARD static bool Update(maudContext* context, maudDeviceSlot* slot,
+                                  const maudDeviceInfo* info)
 {
     maudSetDeviceForm(context, slot, info->form);
     maudSetDeviceSpatializer(context, slot, info);
@@ -368,8 +391,12 @@ maudResult maudSyncDevices(maudContext* context, const maudDeviceSpec* specs, ui
             present = slot->live && slot->info.direction == specs[i].info.direction &&
                       KeyIs(slot, specs[i].key, specs[i].keyLength);
         }
+        // A key is never cut, since a cut key could name another device:
+        // a device whose key is past the text limit is left out.
+        bool fits = maudKeyFits(context, specs[i].keyLength);
         maudDeviceId id;
-        maudResult result = present ? maud_success : maudAddDevice(context, &specs[i], &id);
+        maudResult result =
+            present || !fits ? maud_success : maudAddDevice(context, &specs[i], &id);
         if (result != maud_success)
         {
             return result;
@@ -390,18 +417,4 @@ maudDeviceId maudFindDeviceByKey(const maudContext* context, maudDirection direc
         }
     }
     return (maudDeviceId){0, 0};
-}
-
-size_t maudCutUtf8(const char* text, size_t limit)
-{
-    size_t length = strlen(text);
-    if (length <= limit)
-    {
-        return length;
-    }
-    while (limit > 0 && ((unsigned char)text[limit] & 0xC0u) == 0x80u)
-    {
-        limit--;
-    }
-    return limit;
 }

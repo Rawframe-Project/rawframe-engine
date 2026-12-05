@@ -65,7 +65,7 @@ size_t maudStagedResponseFloats(const maudStagedPlan* plan, uint32_t channels)
 size_t maudStagedScratchFloats(const maudStagedPlan* plan)
 {
     uint32_t largest = plan->tailBlock > plan->block ? plan->tailBlock : plan->block;
-    return 4 * (size_t)largest + 2;
+    return 6 * (size_t)largest + 2;
 }
 
 void maudResetStaged(maudStaged* s)

@@ -8,6 +8,7 @@
 #define MAUL_AUDIO_SRC_DEVICE_H
 
 #include "context_core.h"
+#include "utf8.h"
 
 // The rates a stream runs at. A platform's rate outside them is taken
 // as one it cannot tell, 0.
@@ -43,19 +44,21 @@ void maudRemoveDevice(maudContext* context, maudDeviceSlot* slot);
 // (NULL for none); every spec not yet a device is added; a device whose
 // layout or rates changed takes the new ones, and native streams their
 // rate; one whose form changed reports its new route. Devices match by
-// direction and key. maud_errorCapacity when the table is full.
+// direction and key; a spec whose key is past the text limit is left
+// out. maud_errorCapacity when the table is full.
 maudResult maudSyncDevices(maudContext* context, const maudDeviceSpec* specs, uint32_t count,
                            const char* kept);
+
+// Whether a key of keyLength bytes fits the context's text limit. A key
+// is never cut, so a device whose key does not fit is left out: a
+// backend asks before it gives the device a place in its scan, so that
+// the device takes none a device that fits could have.
+MAUD_NODISCARD bool maudKeyFits(const maudContext* context, size_t keyLength);
 
 // The live device of direction whose key is key, length bytes, or the
 // null id.
 maudDeviceId maudFindDeviceByKey(const maudContext* context, maudDirection direction,
                                  const char* key, size_t length);
-
-// The length of text cut to at most limit bytes without splitting a
-// UTF-8 sequence: a device name as a backend reports it, cut to the
-// context's text limit.
-size_t maudCutUtf8(const char* text, size_t limit);
 
 // Sets a live device's form; a change posts maud_notifyRouteChanged.
 void maudSetDeviceForm(maudContext* context, maudDeviceSlot* slot, maudDeviceForm form);
@@ -71,7 +74,8 @@ void maudSetDeviceSpatializer(maudContext* context, maudDeviceSlot* slot,
 // maud_notifyDeviceFormatChanged. True when its native rate changed,
 // which a backend whose streams follow it passes on with
 // maudRefreshNativeRates.
-bool maudSetDeviceFormat(maudContext* context, maudDeviceSlot* slot, const maudDeviceInfo* info);
+MAUD_NODISCARD bool maudSetDeviceFormat(maudContext* context, maudDeviceSlot* slot,
+                                        const maudDeviceInfo* info);
 
 // Makes a live device the default of its direction for role.
 void maudSetDefaultDevice(maudContext* context, maudDeviceRole role, maudDeviceId device);

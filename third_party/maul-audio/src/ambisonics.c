@@ -10,7 +10,9 @@
 #include "maul-audio/ambisonics.h"
 
 #include "ambisonic_rotation.h"
+#include "overlap.h"
 #include "ramp.h"
+#include "ramp_mix.h"
 #include "spherical_harmonics.h"
 
 #include <math.h>
@@ -20,7 +22,7 @@ uint32_t maudGetAmbisonicChannelCount(uint32_t order)
     return order >= 1 && order <= MAUD_MAX_AMBISONIC_ORDER ? (order + 1) * (order + 1) : 0;
 }
 
-static bool Finite(maudVector3 v)
+MAUD_NODISCARD static bool Finite(maudVector3 v)
 {
     return isfinite(v.x) && isfinite(v.y) && isfinite(v.z);
 }
@@ -43,7 +45,7 @@ maudResult maudGetAmbisonicGains(uint32_t order, maudVector3 direction, float* g
     return maud_success;
 }
 
-static bool BedValid(float* const* bed, uint32_t channels)
+MAUD_NODISCARD static bool BedValid(float* const* bed, uint32_t channels)
 {
     if (bed == nullptr)
     {
@@ -59,19 +61,26 @@ static bool BedValid(float* const* bed, uint32_t channels)
     return true;
 }
 
-static bool SourceValid(const maudPanSource* source)
+MAUD_NODISCARD static bool SourceValid(const maudPanSource* source)
 {
     return source != nullptr && Finite(source->direction) && isfinite(source->gain);
 }
 
-// One channel's share of the source, its gain ramped across the block.
-static inline void AddRamped(float* out, const float* in, float a, float step, uint32_t frames,
-                             bool isSigned)
+// Whether the source's frames share a byte with a channel of the bed.
+// Each channel is added to in turn from the source, so a source in one of
+// them would be read changed by the channels after it.
+MAUD_NODISCARD static bool OverlapsSource(const float* samples, float* const* bed,
+                                          uint32_t channels, uint32_t frames)
 {
-    for (uint32_t n = 0; n < frames; ++n)
+    size_t bytes = (size_t)frames * sizeof(float);
+    for (uint32_t c = 0; c < channels; ++c)
     {
-        out[n] += (a + step * maudFramePlace(n, isSigned)) * in[n];
+        if (maudSpansOverlap(samples, bed[c], bytes))
+        {
+            return true;
+        }
     }
+    return false;
 }
 
 maudResult maudEncodeAmbisonic(uint32_t order, const maudPanSource* from, const maudPanSource* to,
@@ -83,7 +92,7 @@ maudResult maudEncodeAmbisonic(uint32_t order, const maudPanSource* from, const 
     }
     uint32_t channels = maudGetAmbisonicChannelCount(order);
     if (channels == 0 || !SourceValid(from) || !SourceValid(to) || samples == nullptr ||
-        !BedValid(bed, channels))
+        !BedValid(bed, channels) || OverlapsSource(samples, bed, channels, frameCount))
     {
         return maud_errorInvalid;
     }
@@ -96,25 +105,34 @@ maudResult maudEncodeAmbisonic(uint32_t order, const maudPanSource* from, const 
     maudSphericalHarmonics(order, x, y, z, start);
     maudFieldAxes(to->direction, &x, &y, &z);
     maudSphericalHarmonics(order, x, y, z, end);
+    // Each channel's gain ramps across the block, all channels in one
+    // mix (ramp_mix.h). A ramp whose change does not fit a float (two
+    // gains of opposite sign near the float range) is taken in double,
+    // on its own.
+    maudRampTarget ramps[MAUD_MAX_AMBISONIC_CHANNELS];
+    uint32_t count = 0;
     for (uint32_t c = 0; c < channels; ++c)
     {
         float a = start[c] * from->gain;
-        float step = frameCount > 0 ? (end[c] * to->gain - a) / (float)frameCount : 0.0f;
-        if (maudRampSigned(frameCount))
+        float b = end[c] * to->gain;
+        if (!isfinite(b - a))
         {
-            AddRamped(bed[c], samples, a, step, frameCount, true);
+            for (uint32_t n = 0; n < frameCount; ++n)
+            {
+                bed[c][n] += maudWideRampGain(a, b, n, frameCount) * samples[n];
+            }
+            continue;
         }
-        else
-        {
-            AddRamped(bed[c], samples, a, step, frameCount, false);
-        }
+        float step = frameCount > 0 ? (b - a) / (float)frameCount : 0.0f;
+        ramps[count++] = (maudRampTarget){bed[c], a, step, a < b ? a : b, a < b ? b : a};
     }
+    maudMixRamps(ramps, count, samples, frameCount, maudRampSigned(frameCount));
     return maud_success;
 }
 
 // A unit quaternion in the listener's frame as a rotation matrix in the
 // field's axes, P R P^T with field = P listener.
-static bool FieldRotation(const maudQuaternion* q, double rotation[3][3])
+MAUD_NODISCARD static bool FieldRotation(const maudQuaternion* q, double rotation[3][3])
 {
     if (q == nullptr || !isfinite(q->x) || !isfinite(q->y) || !isfinite(q->z) || !isfinite(q->w))
     {

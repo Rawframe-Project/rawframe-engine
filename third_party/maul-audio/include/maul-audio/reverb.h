@@ -33,7 +33,7 @@ extern "C"
         // MAUD_ABI_VERSION of the headers the program was built with; the
         // cookie and this stay the first two fields in every version.
         uint32_t version;
-        // The rate it runs at, 44,100 to 384,000 Hz.
+        // The rate it runs at, 8,000 to 384,000 Hz.
         uint32_t sampleRate;
         // The longest input delay it will be asked for, 0 to 4 s.
         float maxDelay;
@@ -49,12 +49,17 @@ extern "C"
     {
         // The time to decay by 60 dB in each band, 0.1 to 20 s, met at
         // the bands' geometric centres (126 Hz, 2.5 kHz, 12.6 kHz) and
-        // between them smoothly.
+        // between them smoothly, octave by octave up to the highest
+        // octave centre below 0.4 of the rate; frequencies above it
+        // decay about as it does.
         float reverbTime[MAUD_BANDS];
         // The send's level per band, -96 to 24 dB (0 leaves it as is):
         // a unit impulse sent gives W 10 ms bins of energy
         // 0.0144 exp(-13.8 t / T60) from 23 ms after the delay, times the
-        // level's power.
+        // level's power. Each band ends at 0.45 of the rate; below
+        // 25,142 Hz, where the high band would be narrower than half an
+        // octave, the middle band ends there and the high band's level is
+        // ignored.
         float level[MAUD_BANDS];
         // The send's delay, 0 to the def's maxDelay seconds.
         float delay;
@@ -122,10 +127,15 @@ extern "C"
     /// filters then takes some tens of microseconds on the calling
     /// thread, bounded and without allocation.
     ///
+    /// Samples must be finite: one that is not (NaN or infinite) spoils the
+    /// reverb's state, and so its tail after, until maudReverb_Reset.
+    ///
     /// @param reverb      The reverb.
     /// @param params      This call's params.
     /// @param samples     frameCount samples of the send.
-    /// @param bed         Four channels of frameCount samples, added to.
+    /// @param bed         Four channels of frameCount samples, added to; samples
+    ///                    may be one of them, each of its frames read before
+    ///                    it is added to.
     /// @param frameCount  The frames; 0 does nothing.
     /// @return `maud_success`, or `maud_errorInvalid` for a NULL pointer or
     ///         a time, level or delay out of range or not finite (a tail's

@@ -80,7 +80,7 @@ extern "C"
     } maudPose;
 
     // How a source's occlusion is found.
-    typedef uint8_t maudOcclusionMethod;
+    typedef int32_t maudOcclusionMethod;
     enum
     {
         // Not at all: the path is clear.
@@ -124,8 +124,9 @@ extern "C"
 
     // What a closest-hit query found on a ray: the distance to the
     // nearest hit within the ray's distances (any value outside them,
-    // INFINITY for instance, for none), the surface's normal and its
-    // material's index in the spatializer's table.
+    // INFINITY for instance, for none), the surface's normal (of any
+    // finite nonzero length) and its material's index in the
+    // spatializer's table.
     typedef struct maudRayHit
     {
         float distance;
@@ -231,7 +232,7 @@ extern "C"
         // closest-hit query.
         bool enableTransmission;
         // Whether an occluded source looks for a path around what hides
-        // it, over the probe set in use (maudProbeSet_UseForPathing).
+        // it, over the probe set in use (maudSpatializer_SetPathingProbeSet).
         bool enablePathing;
     } maudSourceDef;
 
@@ -273,7 +274,8 @@ extern "C"
     // What a step found for a source.
     typedef struct maudDirectResult
     {
-        // From the listener to the source, in metres.
+        // From the listener to the source, in metres; one past the largest
+        // float reads as the largest float.
         float distance;
         // The direction from the listener to the source in the listener's
         // frame, unit length (straight ahead when the two coincide).
@@ -410,7 +412,8 @@ extern "C"
     /// spatializer was running made them. Stale ids are not misuse.
     ///
     /// @param spatializer  The spatializer.
-    /// @return The count since the spatializer was created.
+    /// @return The count since the spatializer was created; 0 for a NULL
+    ///         spatializer.
     /// @par Thread safety
     /// Safe from any thread.
     MAUD_API uint64_t maudSpatializer_GetMisuse(const maudSpatializer* spatializer);
@@ -546,10 +549,10 @@ extern "C"
     /// @param spatializer  The spatializer.
     /// @param source       The source.
     /// @param resultOut    Receives the result; all zero on failure.
-    /// @return `maud_success`; `maud_errorInvalid` for a NULL pointer, a 0
-    ///         or unknown id, or no latched step; `maud_errorStale` when
-    ///         the latched step does not hold the source (made after it,
-    ///         or destroyed before it).
+    /// @return `maud_success`; `maud_errorInvalid` for a NULL pointer or a
+    ///         0 or unknown id; `maud_errorState` before the first latched
+    ///         step; `maud_errorStale` when the latched step does not hold
+    ///         the source (made after it, or destroyed before it).
     /// @par Thread safety
     /// Real-time safe: no allocation, lock or wait. The rendering side is
     /// used by one thread at a time.
@@ -567,15 +570,23 @@ extern "C"
     /// for a second at 48 kHz), its start crossfaded over 128 frames and
     /// the rest over a block.
     ///
+    /// The send's samples must be finite: one that is not (NaN or infinite)
+    /// spoils the bed for about the response's length after it
+    /// (reflectionDuration).
+    ///
     /// @param spatializer  The spatializer.
-    /// @param orientation  The listener's orientation at the call's end;
-    ///                     the bed turns linearly from the last call's.
+    /// @param orientation  The listener's orientation at the call's end, a
+    ///                     quaternion of any nonzero length; the bed turns
+    ///                     linearly from the last call's.
     /// @param send         frameCount samples.
     /// @param bed          (order + 1)^2 channels of frameCount samples, added
-    ///                     to.
+    ///                     to; send may be one of them, each of its frames
+    ///                     read before it is added to.
     /// @param frameCount   The frames; 0 does nothing.
     /// @return `maud_success`; `maud_errorInvalid` for a NULL pointer or
-    ///         an orientation of zero length or not finite;
+    ///         an orientation of zero length or not finite, as the
+    ///         thread's floating-point mode reads it (denormals-are-zero
+    ///         reads subnormal components as 0);
     ///         `maud_errorUnsupported` when the def asked for no reflections.
     /// @par Thread safety
     /// Real-time safe: no allocation, lock or wait. The rendering side is
@@ -588,8 +599,8 @@ extern "C"
     ///
     /// @param spatializer  The spatializer.
     /// @param resultOut    Receives the result; all zero on failure.
-    /// @return `maud_success`, or `maud_errorInvalid` for a NULL pointer or
-    ///         no latched step.
+    /// @return `maud_success`; `maud_errorInvalid` for a NULL pointer;
+    ///         `maud_errorState` before the first latched step.
     /// @par Thread safety
     /// Real-time safe: no allocation, lock or wait. The rendering side is
     /// used by one thread at a time.
@@ -630,7 +641,9 @@ extern "C"
                                                           const maudProbeSetDef* def,
                                                           maudProbeSetId* setOut);
 
-    /// Destroys a probe set.
+    /// Destroys a probe set. Its id is stale before its memory goes back to
+    /// the allocator, so the allocator's free finds the set gone if it
+    /// reads it back.
     ///
     /// @param spatializer  The spatializer.
     /// @param set          The set.
@@ -651,7 +664,8 @@ extern "C"
     /// @param set          The set.
     /// @param first        The first probe to copy.
     /// @param infoOut      Receives the counts; all zero on failure.
-    /// @param pointsOut    Receives them, or NULL.
+    /// @param pointsOut    Receives them, or NULL; count zero points on
+    ///                     failure.
     /// @param count        The probes to copy.
     /// @return `maud_success`; `maud_errorInvalid` for a NULL spatializer
     ///         or info, a 0 or unknown id, or probes past the set's;
@@ -676,8 +690,8 @@ extern "C"
     /// @par Thread safety
     /// Safe from any thread; the simulation side is used by one thread at
     /// a time.
-    MAUD_NODISCARD MAUD_API maudResult maudProbeSet_UseForPathing(maudSpatializer* spatializer,
-                                                                  maudProbeSetId set);
+    MAUD_NODISCARD MAUD_API maudResult
+    maudSpatializer_SetPathingProbeSet(maudSpatializer* spatializer, maudProbeSetId set);
 
     /// Bakes a probe set: a reverberation estimate at every probe, as
     /// maudSpatializer_SimulateReverb makes one there, with the energy field when the
@@ -686,7 +700,9 @@ extern "C"
     /// bits on every platform, however the tasks run and whatever the
     /// threads' floating-point modes. Its memory: 24
     /// bytes a probe, and with reflections 12 times the bed's channels
-    /// times the response's 10 ms bins in bytes more.
+    /// times the response's 10 ms bins in bytes more. A re-bake builds the
+    /// new bake beside the earlier one, which the set keeps until the new
+    /// one is whole, so both are held for that time.
     ///
     /// @param spatializer  The spatializer.
     /// @param set          The set.
@@ -721,8 +737,8 @@ extern "C"
     /// @par Thread safety
     /// Safe from any thread; the simulation side is used by one thread at
     /// a time.
-    MAUD_NODISCARD MAUD_API maudResult maudProbeSet_UseBakedReverb(maudSpatializer* spatializer,
-                                                                   maudProbeSetId set);
+    MAUD_NODISCARD MAUD_API maudResult
+    maudSpatializer_SetReverbProbeSet(maudSpatializer* spatializer, maudProbeSetId set);
 
     /// Saves a probe set as a `.maudbake` file (docs/internals/file-formats.md):
     /// its probes, links and bake. A set saves to the same bytes on every

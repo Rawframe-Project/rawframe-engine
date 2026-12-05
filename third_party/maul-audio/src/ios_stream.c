@@ -176,7 +176,7 @@ static AudioStreamBasicDescription FormatOf(const maudStreamCore* core)
 }
 
 // Sets the unit's direction, client format, callback and slice size.
-static bool Configure(maudIosStream* entry)
+MAUD_NODISCARD static bool Configure(maudIosStream* entry)
 {
     const maudStreamCore* core = entry->core;
     AudioStreamBasicDescription format = FormatOf(core);
@@ -209,7 +209,9 @@ static bool Configure(maudIosStream* entry)
                                 kAudioUnitScope_Global, 0, &slice, sizeof(slice)) == noErr;
 }
 
-static void Disconnect(maudContext* context, maudIosStream* entry)
+// Stops and disposes of the unit and the mixer; the buffers stay for
+// Free.
+static void Shut(maudIosStream* entry)
 {
     if (entry->unit != nullptr)
     {
@@ -223,25 +225,47 @@ static void Disconnect(maudContext* context, maudIosStream* entry)
         (void)uninitialized;
         (void)disposed;
     }
-    if (entry->captured != nullptr)
-    {
-        maudContextRelease(context, entry->captured, entry->capturedBytes,
-                           alignof(AudioBufferList));
-    }
     if (entry->voicePartner != nullptr)
     {
         entry->voicePartner->voicePartner = nullptr;
     }
     // The unit is gone, so the mixer renders no more.
-    maudCloseAppleObjects(context, &entry->objects);
+    maudShutAppleObjects(&entry->objects);
+    maudStreamCore* core = entry->core;
+    const maudIos* owner = entry->owner;
+    AudioBufferList* captured = entry->captured;
+    size_t capturedBytes = entry->capturedBytes;
+    maudAppleObjects objects = entry->objects;
+    *entry = (maudIosStream){.core = core,
+                             .owner = owner,
+                             .captured = captured,
+                             .capturedBytes = capturedBytes,
+                             .objects = objects};
+}
+
+// Gives back the buffers, once shut.
+static void Free(maudContext* context, maudIosStream* entry)
+{
+    if (entry->captured != nullptr)
+    {
+        maudContextRelease(context, entry->captured, entry->capturedBytes,
+                           alignof(AudioBufferList));
+    }
+    maudFreeAppleObjects(context, &entry->objects);
     maudStreamCore* core = entry->core;
     const maudIos* owner = entry->owner;
     *entry = (maudIosStream){.core = core, .owner = owner};
 }
 
+static void Disconnect(maudContext* context, maudIosStream* entry)
+{
+    Shut(entry);
+    Free(context, entry);
+}
+
 // One buffer of interleaved frames for an input, after the list's
 // header.
-static bool AllocateCaptured(maudContext* context, maudIosStream* entry)
+MAUD_NODISCARD static bool AllocateCaptured(maudContext* context, maudIosStream* entry)
 {
     uint32_t channels = entry->core->period.channelCount;
     size_t data = (size_t)MAX_SLICE_FRAMES * channels * sizeof(float);
@@ -263,7 +287,7 @@ static bool AllocateCaptured(maudContext* context, maudIosStream* entry)
 // Points the session's preferred input at the port a pinned input
 // stream is on; a stream on the default leaves it. false when the port
 // is no longer available.
-static bool PreferPort(maudContext* context, const maudStreamCore* core)
+MAUD_NODISCARD static bool PreferPort(maudContext* context, const maudStreamCore* core)
 {
     const maudDeviceSlot* device = maudFindDevice(context, core->binding.current);
     static const char prefix[] = "port:";
@@ -332,7 +356,7 @@ static maudResult Connect(maudContext* context, maudIosStream* entry)
 // processing, whose halves run on one Voice-Processing I/O unit so that
 // it cancels the echo of what it plays. An input alone runs on RemoteIO,
 // which processes nothing.
-static bool Voiced(const maudStreamCore* core)
+MAUD_NODISCARD static bool Voiced(const maudStreamCore* core)
 {
     return core->duplexGroup != 0 && core->def.voice != maud_voiceNone;
 }
@@ -354,7 +378,7 @@ static maudStreamSlot* PartnerOf(maudContext* context, const maudStreamCore* cor
 // Sets the voice-processing unit's client formats, callbacks, processing
 // and slice size: bus 0 plays the output half, bus 1 captures the input
 // half, one channel (Capture spreads it).
-static bool ConfigureVoice(maudIosStream* input, maudIosStream* output)
+MAUD_NODISCARD static bool ConfigureVoice(maudIosStream* input, maudIosStream* output)
 {
     AudioUnit unit = input->unit;
     AudioStreamBasicDescription outputFormat = FormatOf(output->core);
@@ -479,6 +503,27 @@ void maudIosDetachStream(maudContext* context, maudStreamSlot* slot)
 {
     maudIosStream* entry = EntryOf(context, slot);
     // The unit plays the output half's frames: it goes before they do.
+    // The partner is the stream's other half, whose release frees its
+    // buffers.
+    if (entry->unit == nullptr && entry->voicePartner != nullptr)
+    {
+        Shut(entry->voicePartner);
+    }
+    Shut(entry);
+    bool updated = maudIosUpdateSession(context, false);
+    (void)updated;
+}
+
+void maudIosReleaseStream(maudContext* context, maudStreamSlot* slot)
+{
+    Free(context, EntryOf(context, slot));
+}
+
+// Stops the stream's unit and gives back its buffers at once, the
+// partner's too, for a stream that opens again.
+static void Teardown(maudContext* context, maudStreamSlot* slot)
+{
+    maudIosStream* entry = EntryOf(context, slot);
     if (entry->unit == nullptr && entry->voicePartner != nullptr)
     {
         Disconnect(context, entry->voicePartner);
@@ -542,16 +587,16 @@ void maudIosSetStreamActive(maudContext* context, maudStreamSlot* slot, bool act
         maudIosUpdateSession(context, false) && AudioOutputUnitStart(entry->unit) == noErr;
 }
 
-static bool Running(const maudStreamSlot* slot)
+MAUD_NODISCARD static bool Running(const maudStreamSlot* slot)
 {
     return atomic_load_explicit(&slot->core.state, memory_order_acquire) == maud_streamRunning;
 }
 
 // Makes the stream's unit again, started if the stream runs; whether it
 // has one.
-static bool Remake(maudContext* context, maudStreamSlot* slot)
+MAUD_NODISCARD static bool Remake(maudContext* context, maudStreamSlot* slot)
 {
-    maudIosDetachStream(context, slot);
+    Teardown(context, slot);
     if (maudIosAttachStream(context, slot) != maud_success)
     {
         return false;
