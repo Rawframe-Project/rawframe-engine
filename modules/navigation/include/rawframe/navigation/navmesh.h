@@ -34,10 +34,18 @@ struct Agent {
     double maxSlope = 45;
 };
 
+/// The most nodes one path search may visit, and the longest path one may
+/// find, Maul Nav's bounds.
+inline constexpr std::int32_t kMostSearchNodes = 1048576;
+inline constexpr double kLongestPath = 1.0e7;
+
 /// How a navmesh is baked: where its tile grid starts, a cell's side on
 /// the ground and its height, a tile's side in cells, the agent, the
 /// smallest region kept in square meters, and the named limits on the work
-/// (Maul Nav's own where nought).
+/// (Maul Nav's own where nought). And how far one search goes: the polygons
+/// it may visit (1 to kMostSearchNodes) and the longest path it finds, in
+/// meters (above nought, to kLongestPath); a path past either ends short of
+/// its end, as near as the search came.
 struct Settings {
     Point origin{};
     double cellSize = 0.2;
@@ -47,6 +55,8 @@ struct Settings {
     double minRegionArea = 2;
     std::int32_t maximumTiles = 0;
     std::uint64_t maximumMemoryBytes = 0;
+    std::int32_t searchNodes = 8192;
+    double longestPath = 1000;
 };
 
 /// The area types a navmesh's ground may be of, Maul Nav's: 0 is none,
