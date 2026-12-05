@@ -436,9 +436,11 @@ extern "C"
 
     /// Draws up to maxCount non-indexed draws with the pass's pipeline, tables
     /// and buffers, each from its own record of the single indirect draw's
-    /// layout (16 bytes, packed one after another), the number drawn read on
-    /// the GPU from a 32-bit count and clamped to maxCount. Each record follows
-    /// the single draw's rules. Needs the multi_draw_indirect_count feature.
+    /// layout (16 bytes, packed one after another): the number drawn read on
+    /// the GPU from a 32-bit count and clamped to maxCount, or, without a count
+    /// resource, exactly maxCount. Each record follows the single draw's rules.
+    /// A count resource needs the multi_draw_indirect_count feature; without
+    /// one, the call draws on every device.
     ///
     /// @param device         The device.
     /// @param pass           The pass, recording, with a graphics pipeline set.
@@ -448,26 +450,29 @@ extern "C"
     ///                       with maxCount records after it in the buffer.
     /// @param countResource  A buffer of the open frame the pass declares with
     ///                       the indirect access, holding the count; it may be
-    ///                       the records' buffer.
+    ///                       the records' buffer. Null to draw maxCount
+    ///                       records.
     /// @param countOffset    The count's first byte, a multiple of 4, with 4
-    ///                       bytes after it in the buffer.
+    ///                       bytes after it in the buffer; ignored without a
+    ///                       count resource.
     /// @param maxCount       The draws made at most, 1 to
     ///                       MRHI_MAX_INDIRECT_DRAWS.
-    /// @return `mrhi_success`; `mrhi_errorUnsupported` for a device without the
-    /// multi_draw_indirect_count feature, or the tables and vertex buffers set,
-    /// counted to the highest of each, past the adapter's
-    /// tablesPlusVertexBuffers; `mrhi_errorInvalid` for a NULL device, a
-    /// maxCount of 0, a pass without targets, or an arguments or count resource
-    /// that is not a buffer the pass declares with the indirect access, or an
-    /// offset not a multiple of 4 or without maxCount records, or the count's 4
-    /// bytes, after it; `mrhi_errorLimit` for a maxCount past
-    /// MRHI_MAX_INDIRECT_DRAWS; `mrhi_errorStale` for a pass of another frame,
-    /// a destroyed pipeline, or a resource that is not live; `mrhi_errorState`
-    /// for a pass that is not recording, has no pipeline set, or lacks a table
-    /// or vertex buffer the pipeline reads; `mrhi_errorCapacity` for the tables
+    /// @return `mrhi_success`; `mrhi_errorUnsupported` for a count resource on
+    /// a device without the multi_draw_indirect_count feature, or the tables
     /// and vertex buffers set, counted to the highest of each, past the
-    /// device's tablesPlusVertexBuffers within the adapter's, or when the
-    /// frame's commands are full, or its counted draws would pass the device's
+    /// adapter's tablesPlusVertexBuffers; `mrhi_errorInvalid` for a NULL
+    /// device, a maxCount of 0, a pass without targets, or an arguments
+    /// resource, or a count resource other than null, that is not a buffer the
+    /// pass declares with the indirect access, or an offset not a multiple of 4
+    /// or without maxCount records, or a count resource's 4 bytes, after it;
+    /// `mrhi_errorLimit` for a maxCount past MRHI_MAX_INDIRECT_DRAWS;
+    /// `mrhi_errorStale` for a pass of another frame, a destroyed pipeline, or
+    /// a resource that is not live; `mrhi_errorState` for a pass that is not
+    /// recording, has no pipeline set, or lacks a table or vertex buffer the
+    /// pipeline reads; `mrhi_errorCapacity` for the tables and vertex buffers
+    /// set, counted to the highest of each, past the device's
+    /// tablesPlusVertexBuffers within the adapter's, or when the frame's
+    /// commands are full, or its counted draws would pass the device's
     /// frameIndirectDraws.
     /// @par Thread safety
     /// Safe from any thread; the pass is used by one thread at a time.
@@ -477,9 +482,11 @@ extern "C"
 
     /// Draws up to maxCount indexed draws with the pass's pipeline, tables and
     /// buffers, each from its own record of the single indirect draw's layout
-    /// (20 bytes, packed one after another), the number drawn read on the GPU
-    /// from a 32-bit count and clamped to maxCount. Each record follows the
-    /// single draw's rules. Needs the multi_draw_indirect_count feature.
+    /// (20 bytes, packed one after another): the number drawn read on the GPU
+    /// from a 32-bit count and clamped to maxCount, or, without a count
+    /// resource, exactly maxCount. Each record follows the single draw's rules.
+    /// A count resource needs the multi_draw_indirect_count feature; without
+    /// one, the call draws on every device.
     ///
     /// @param device         The device.
     /// @param pass           The pass, recording, with a graphics pipeline and
@@ -490,25 +497,28 @@ extern "C"
     ///                       with maxCount records after it in the buffer.
     /// @param countResource  A buffer of the open frame the pass declares with
     ///                       the indirect access, holding the count; it may be
-    ///                       the records' buffer.
+    ///                       the records' buffer. Null to draw maxCount
+    ///                       records.
     /// @param countOffset    The count's first byte, a multiple of 4, with 4
-    ///                       bytes after it in the buffer.
+    ///                       bytes after it in the buffer; ignored without a
+    ///                       count resource.
     /// @param maxCount       The draws made at most, 1 to
     ///                       MRHI_MAX_INDIRECT_DRAWS.
-    /// @return `mrhi_success`; `mrhi_errorUnsupported` for a device without the
-    /// multi_draw_indirect_count feature, or the tables and vertex buffers set,
-    /// counted to the highest of each, past the adapter's
-    /// tablesPlusVertexBuffers; `mrhi_errorInvalid` for a NULL device, a
-    /// maxCount of 0, a pass without targets, or an arguments or count resource
-    /// that is not a buffer the pass declares with the indirect access, or an
-    /// offset not a multiple of 4 or without maxCount records, or the count's 4
-    /// bytes, after it; `mrhi_errorLimit` for a maxCount past
-    /// MRHI_MAX_INDIRECT_DRAWS; `mrhi_errorStale` for a pass of another frame,
-    /// a destroyed pipeline, or a resource that is not live; `mrhi_errorState`
-    /// for a pass that is not recording, has no pipeline set, lacks a table or
-    /// vertex buffer the pipeline reads, or has no index buffer of the
-    /// pipeline's strip index format; `mrhi_errorCapacity` for the tables and
-    /// vertex buffers set, counted to the highest of each, past the device's
+    /// @return `mrhi_success`; `mrhi_errorUnsupported` for a count resource on
+    /// a device without the multi_draw_indirect_count feature, or the tables
+    /// and vertex buffers set, counted to the highest of each, past the
+    /// adapter's tablesPlusVertexBuffers; `mrhi_errorInvalid` for a NULL
+    /// device, a maxCount of 0, a pass without targets, or an arguments
+    /// resource, or a count resource other than null, that is not a buffer the
+    /// pass declares with the indirect access, or an offset not a multiple of 4
+    /// or without maxCount records, or a count resource's 4 bytes, after it;
+    /// `mrhi_errorLimit` for a maxCount past MRHI_MAX_INDIRECT_DRAWS;
+    /// `mrhi_errorStale` for a pass of another frame, a destroyed pipeline, or
+    /// a resource that is not live; `mrhi_errorState` for a pass that is not
+    /// recording, has no pipeline set, lacks a table or vertex buffer the
+    /// pipeline reads, or has no index buffer of the pipeline's strip index
+    /// format; `mrhi_errorCapacity` for the tables and vertex buffers set,
+    /// counted to the highest of each, past the device's
     /// tablesPlusVertexBuffers within the adapter's, or when the frame's
     /// commands are full, or its counted draws would pass the device's
     /// frameIndirectDraws.

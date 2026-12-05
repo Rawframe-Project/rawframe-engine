@@ -177,6 +177,13 @@ uint8_t mrhiContainerMetalRoot(const mrhiContainer* container)
     return container->metalMap[0];
 }
 
+mrhiMetalHeaps mrhiContainerMetalHeaps(const mrhiContainer* container)
+{
+    MRHI_ASSERT(Inside(container->metalMap, container->metalMapBytes, container->metalMap, 8));
+    return (mrhiMetalHeaps){.resources = container->metalMap[1],
+                            .samplers = container->metalMap[2]};
+}
+
 mrhiMetalEntry mrhiContainerMetalEntry(const mrhiContainer* container, uint32_t index)
 {
     const uint8_t* at = container->metalMap + 8 + (size_t)index * METAL_ENTRY_BYTES;
@@ -333,27 +340,52 @@ MRHI_NODISCARD static bool IsEntryValid(const mrhiContainer* container, uint32_t
     return true;
 }
 
-// Whether the locations of a range of interface records are unique.
-// Whether an entry's inputs, outputs and variables each have unique
-// locations.
-MRHI_NODISCARD static bool AreEntryLocationsUnique(const mrhiContainer* container,
-                                                   mrhiShaderEntry entry)
+// Whether each entry's inputs, outputs and variables have unique
+// locations. The inputs' and variables' next records of each location
+// are found once per section, so entries that share long ranges cost
+// only the ranges' lengths.
+MRHI_NODISCARD static bool AreLocationsUnique(const mrhiContainer* container)
 {
-    return mrhiAreInterfaceLocationsUnique(container->inputs, entry.firstInput, entry.inputCount,
-                                           false) &&
-           mrhiAreInterfaceLocationsUnique(container->outputs, entry.firstOutput, entry.outputCount,
-                                           true) &&
-           mrhiAreInterfaceLocationsUnique(container->variables, entry.firstVariable,
-                                           entry.variableCount, false);
+    uint16_t order[MRHI_MAX_CONTAINER_RECORDS];
+    uint16_t next[MRHI_MAX_CONTAINER_RECORDS];
+    mrhiFindNextLocations(container->inputs, container->inputCount, order, next);
+    for (uint32_t i = 0; i < container->entryCount; ++i)
+    {
+        mrhiShaderEntry entry = mrhiContainerEntry(container, i);
+        if (!mrhiAreRangeLocationsUnique(next, entry.firstInput, entry.inputCount) ||
+            !mrhiAreOutputLocationsUnique(container->outputs, entry.firstOutput, entry.outputCount))
+        {
+            return false;
+        }
+    }
+    mrhiFindNextLocations(container->variables, container->variableCount, order, next);
+    for (uint32_t i = 0; i < container->entryCount; ++i)
+    {
+        mrhiShaderEntry entry = mrhiContainerEntry(container, i);
+        if (!mrhiAreRangeLocationsUnique(next, entry.firstVariable, entry.variableCount))
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
-// Whether WebGPU reads and writes a storage texture of a format through
-// one binding: only the 32-bit single-channel formats, without its
-// texture-formats-tier2 feature.
-MRHI_NODISCARD static bool IsReadWriteFormat(mrhiFormat format)
+// Whether WebGPU allows a storage texture's access to its format. It
+// reads and writes through one binding only the 32-bit single-channel
+// formats, without its texture-formats-tier2 feature, and never reads
+// bgra8unorm, which its bgra8unorm-storage feature only writes.
+MRHI_NODISCARD static bool IsAccessAllowed(mrhiStorageAccess access, mrhiFormat format)
 {
-    return format == mrhi_formatR32Float || format == mrhi_formatR32Uint ||
-           format == mrhi_formatR32Sint;
+    switch (access)
+    {
+    case mrhi_storageReadWrite:
+        return format == mrhi_formatR32Float || format == mrhi_formatR32Uint ||
+               format == mrhi_formatR32Sint;
+    case mrhi_storageReadOnly:
+        return format != mrhi_formatBgra8Unorm;
+    default:
+        return true;
+    }
 }
 
 // Whether a binding's details suit its kind.
@@ -371,12 +403,11 @@ MRHI_NODISCARD static bool AreDetailsValid(const mrhiShaderBinding* binding)
     bool sampleOk =
         sampled ? binding->sampleType >= mrhi_sampleFloat && binding->sampleType <= mrhi_sampleUint
                 : binding->sampleType == mrhi_sampleNone;
-    bool accessOk =
-        storage
-            ? binding->access >= mrhi_storageReadOnly && binding->access <= mrhi_storageReadWrite &&
-                  mrhiIsFormatKnown(binding->format) &&
-                  (binding->access != mrhi_storageReadWrite || IsReadWriteFormat(binding->format))
-            : binding->access == mrhi_storageNone && binding->format == 0;
+    bool accessOk = storage ? binding->access >= mrhi_storageReadOnly &&
+                                  binding->access <= mrhi_storageReadWrite &&
+                                  mrhiIsFormatKnown(binding->format) &&
+                                  IsAccessAllowed(binding->access, binding->format)
+                            : binding->access == mrhi_storageNone && binding->format == 0;
     bool texture = sampled || storage;
     bool dimension = !texture  ? binding->viewDimension == 0
                      : storage ? binding->viewDimension == mrhi_texture2d ||
@@ -458,7 +489,7 @@ static uint32_t MetalClass(mrhiBindingKind kind, uint32_t* limitOut)
 }
 
 // Whether a buffer index is a binding's, or the root block's.
-MRHI_NODISCARD static bool IsMetalBufferTaken(const mrhiContainer* container, uint8_t index)
+MRHI_NODISCARD static bool IsMetalBindingBuffer(const mrhiContainer* container, uint8_t index)
 {
     if (index == mrhiContainerMetalRoot(container))
     {
@@ -474,6 +505,24 @@ MRHI_NODISCARD static bool IsMetalBufferTaken(const mrhiContainer* container, ui
         }
     }
     return false;
+}
+
+// Whether a buffer index is a binding's, the root block's or a heap's.
+MRHI_NODISCARD static bool IsMetalBufferTaken(const mrhiContainer* container, uint8_t index)
+{
+    mrhiMetalHeaps heaps = mrhiContainerMetalHeaps(container);
+    return index == heaps.resources || index == heaps.samplers ||
+           IsMetalBindingBuffer(container, index);
+}
+
+// Whether a heap's buffer index is set exactly when an entry reads the
+// heap, in the buffers' range and apart from the bindings and the root
+// block.
+MRHI_NODISCARD static bool IsMetalHeapValid(const mrhiContainer* container, uint8_t index,
+                                            bool read)
+{
+    return read ? index < METAL_BUFFERS && !IsMetalBindingBuffer(container, index)
+                : index == MRHI_METAL_NONE;
 }
 
 // Whether each binding's Metal index is in its class's range, apart from
@@ -522,8 +571,8 @@ MRHI_NODISCARD static bool IsMetalEntryValid(const mrhiContainer* container, uin
 }
 
 // Whether the Metal code agrees with the rules: the map exactly when
-// there is MSL or a metallib and no entry uses a heap, of its size, with
-// its root block, bindings and entries well formed.
+// there is MSL or a metallib, of its size, with its root block, heaps,
+// bindings and entries well formed.
 MRHI_NODISCARD static bool IsMetalValid(const mrhiContainer* container)
 {
     bool code = container->msl != nullptr || container->metallib != nullptr;
@@ -533,14 +582,24 @@ MRHI_NODISCARD static bool IsMetalValid(const mrhiContainer* container)
     }
     uint64_t size =
         8 + (uint64_t)container->entryCount * METAL_ENTRY_BYTES + container->bindingCount;
-    if (!code || container->heapUses != 0 || container->metalMapBytes != size)
+    if (!code || container->metalMapBytes != size)
     {
         return false;
     }
     uint8_t root = mrhiContainerMetalRoot(container);
     bool rootValid =
         container->rootBlockBytes == 0 ? root == MRHI_METAL_NONE : root < METAL_BUFFERS;
-    if (!mrhiIsZero(container->metalMap + 1, 7) || !rootValid || !AreMetalBindingsValid(container))
+    if (!mrhiIsZero(container->metalMap + 3, 5) || !rootValid || !AreMetalBindingsValid(container))
+    {
+        return false;
+    }
+    uint32_t reads =
+        mrhi_heapUseSampledTextures | mrhi_heapUseStorageTextures | mrhi_heapUseStorageBuffers;
+    mrhiMetalHeaps heaps = mrhiContainerMetalHeaps(container);
+    if (!IsMetalHeapValid(container, heaps.resources, (container->heapUses & reads) != 0) ||
+        !IsMetalHeapValid(container, heaps.samplers,
+                          (container->heapUses & mrhi_heapUseSamplers) != 0) ||
+        (heaps.resources != MRHI_METAL_NONE && heaps.resources == heaps.samplers))
     {
         return false;
     }
@@ -773,12 +832,16 @@ MRHI_NODISCARD static bool AreRecordsValid(mrhiContainer* container)
     for (uint32_t i = 0; i < container->entryCount; ++i)
     {
         mrhiShaderEntry entry = mrhiContainerEntry(container, i);
-        if (!IsEntryValid(container, i) || !AreEntryLocationsUnique(container, entry))
+        if (!IsEntryValid(container, i))
         {
             return false;
         }
         container->builtins |= entry.builtins;
         container->heapUses |= entry.heapUses;
+    }
+    if (!AreLocationsUnique(container))
+    {
+        return false;
     }
     // WGSL reads no heaps yet and has no view index or 64-bit integers: a
     // container using any has no WGSL, and one using none needs it.

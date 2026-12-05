@@ -59,21 +59,23 @@
 # from the first vertex for integers. A constant without a default must
 # be set by every pipeline.
 #
-# Metal code is optional, and only for containers using no heap: with
-# --msl, each entry's MSL from DIR/NAME.metal (tools/mrhi_msl.py makes
-# them); with --metallib, a Metal library holding every entry. The Metal
-# map then places the root block at buffer 0 and the bindings, in
-# (table, slot) order, at buffers from 1 and textures and samplers from
-# 0. Each entry's MSL must declare its function with its stage's keyword
-# and use no index outside the map, but for SPIRV-Cross's buffer sizes
-# (spvBufferSizeConstants), whose index the map records. Of a metallib,
-# only the magic is checked.
+# Metal code is optional: with --msl, each entry's MSL from
+# DIR/NAME.metal (tools/mrhi_msl.py makes them); with --metallib, a Metal
+# library holding every entry. The Metal map then places the root block
+# at buffer 0, the bindings, in (table, slot) order, at buffers from 1
+# and textures and samplers from 0, and the heaps the entries read, each
+# an argument buffer, at the buffers after the bindings: the resource
+# heap first, then the sampler heap. Each entry's MSL must declare its
+# function with its stage's keyword and use no index outside the map,
+# but for SPIRV-Cross's buffer sizes (spvBufferSizeConstants), whose
+# index the map records. Of a metallib, only the magic is checked.
 #
-# D3D12 code is optional too, and only for containers using no heap:
-# with --dxil, each entry's DXIL from DIR/NAME.dxil (tools/mrhi_dxil.py
-# makes them). The D3D12 map places each binding at its slot as its
-# register, in its table's space, and the root block, the constants and
-# the vertex information at constant buffers 0, 1 and 2 of space 5. A
+# D3D12 code is optional too: with --dxil, each entry's DXIL from
+# DIR/NAME.dxil (tools/mrhi_dxil.py makes them). The D3D12 map places
+# each binding at its slot as its register, in its table's space, the
+# root block, the constants and the vertex information at constant
+# buffers 0, 1 and 2 of space 5, and each heap variable at register 0 of
+# a space of its own from 16. A
 # constant the SPIR-V sizes something with is fixed. Each entry's DXIL
 # must be of its stage and declare no resource outside the map, which
 # the writer reads from its PSV0 part.
@@ -98,7 +100,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONTRACT = os.path.join(ROOT, "contract", "mrhi.json")
-VERSION = 3
+VERSION = 4
 SPIRV_MAGIC = 0x07230203
 COLOR_TARGETS = 8
 MAX_ROOT_BLOCK = 256
@@ -367,6 +369,8 @@ def pack_binding(binding, enums):
     need(binding.get("access") != "read_write" or
          binding.get("format") in ("r32_float", "r32_uint", "r32_sint"),
          f"{where}: a read_write storage texture is r32_float, r32_uint or r32_sint")
+    need(binding.get("access") != "read_only" or binding.get("format") != "bgra8_unorm",
+         f"{where}: a bgra8_unorm storage texture is never read")
     need(not multisampled or (kind == "sampled_texture" and binding.get("view_dimension") == "2d"
                               and binding.get("sample_type") != "float"),
          f"{where}: a multisampled texture is 2D and not filterable")
@@ -560,6 +564,22 @@ def metal_indices(bindings):
     return indices
 
 
+def metal_heaps(bindings, entries):
+    """The writer's Metal rule for the heaps: the resource heap's buffer at
+    the first index after the root block and the buffer bindings, and the
+    sampler heap's at the next, each METAL_NONE when no entry reads it."""
+    uses = {use for entry in entries for use in entry.get("heap_uses", [])}
+    following = METAL_ROOT + 1 + sum(metal_class(b["kind"]) == "buffer" for b in bindings)
+    resources = samplers = METAL_NONE
+    if uses & set(RESOURCE_USES):
+        resources, following = following, following + 1
+    if "samplers" in uses:
+        samplers, following = following, following + 1
+    limit = METAL_LIMITS["buffer"]
+    need(following <= limit, f"Metal: more buffers than its {limit} indices")
+    return resources, samplers
+
+
 MSL_FUNCTION = re.compile(r"\b(vertex|fragment|kernel)\b[^;{}()]*?\b(\w+)\s*\(")
 MSL_INDEX = re.compile(r"\[\[\s*(buffer|texture|sampler)\s*\(\s*(\d+)\s*\)\s*\]\]")
 MSL_SIZES = re.compile(r"\bspvBufferSizeConstants\s*\[\[\s*buffer\s*\(\s*(\d+)\s*\)\s*\]\]")
@@ -598,11 +618,11 @@ def metal_sections(reflection, root, msl, metallib):
     code."""
     if msl is None and metallib is None:
         return []
-    need(not any(e.get("heap_uses") for e in reflection["entries"]),
-         "Metal reads no heaps yet: a container using one has no Metal code")
     bindings = reflection.get("bindings", [])
     indices = metal_indices(bindings)
+    heaps = metal_heaps(bindings, reflection["entries"])
     taken = {(metal_class(b["kind"]), i) for b, i in zip(bindings, indices)}
+    taken |= {("buffer", index) for index in heaps if index != METAL_NONE}
     records = b""
     source = b""
     for entry in reflection["entries"]:
@@ -615,7 +635,7 @@ def metal_sections(reflection, root, msl, metallib):
             offset, length = len(source), len(code)
             source += code
         records += struct.pack("<IIB7x", offset, length, sizes)
-    head = struct.pack("<B7x", METAL_ROOT if root else METAL_NONE)
+    head = struct.pack("<BBB5x", METAL_ROOT if root else METAL_NONE, *heaps)
     sections = [(11, head + records + bytes(indices))]
     if msl is not None:
         sections.append((12, source))

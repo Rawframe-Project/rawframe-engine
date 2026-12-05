@@ -407,16 +407,24 @@ EM_JS(void, mrhiJsDispatch, (int state, uint32_t x, uint32_t y, uint32_t z), {
     Module.mrhiGpu.states[state].frame.inside().dispatchWorkgroups(x >>> 0, y >>> 0, z >>> 0);
 });
 
-// A draw, an indexed draw or a dispatch, its arguments read on the GPU.
-EM_JS(void, mrhiJsIndirect, (int state, int kind, uint32_t resource, double offset), {
+// A draw, an indexed draw or a dispatch, its arguments read on the GPU;
+// or a multi-draw without a count (kinds 3 and 4), a draw or an indexed
+// draw from each of its records.
+EM_JS(void, mrhiJsIndirect, (int state, int kind, uint32_t resource, double offset, uint32_t most), {
     const frame = Module.mrhiGpu.states[state].frame;
     const buffer = frame.objects[resource];
-    if (kind === 0) {
-        frame.pass.drawIndirect(buffer, offset);
-    } else if (kind === 1) {
-        frame.pass.drawIndexedIndirect(buffer, offset);
-    } else {
+    if (kind === 2) {
         frame.inside().dispatchWorkgroupsIndirect(buffer, offset);
+        return;
+    }
+    const indexed = kind % 3 === 1;
+    for (let draw = 0; draw < (kind > 2 ? most : 1); draw++) {
+        const at = offset + draw * (indexed ? 20 : 16);
+        if (indexed) {
+            frame.pass.drawIndexedIndirect(buffer, at);
+        } else {
+            frame.pass.drawIndirect(buffer, at);
+        }
     }
 });
 
@@ -784,10 +792,13 @@ static void Draw(int state, const mrhiCommand* command)
                              (double)command->c, (double)command->d);
         break;
     default:
+        // A multi-draw here has no count: the core refuses one with a
+        // count, which needs a feature the web never grants.
         MRHI_ASSERT(command->type >= mrhiCommandDrawIndirect &&
-                    command->type <= mrhiCommandDispatchIndirect);
+                    command->type <= mrhiCommandDrawIndexedIndirectCount &&
+                    (command->type <= mrhiCommandDispatchIndirect || (uint32_t)command->b == 0));
         mrhiJsIndirect(state, command->type - mrhiCommandDrawIndirect, command->a,
-                       (double)command->c);
+                       (double)command->c, (uint32_t)(command->b >> 32));
         break;
     }
 }

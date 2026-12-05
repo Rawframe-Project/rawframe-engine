@@ -284,10 +284,12 @@ static mrhiResult CheckDepthStencil(const mrhiDevice* device, const mrhiGraphics
     status = Worse(status, Match(depth || !writesDepth));
     status = Worse(status, Need(depth || (!def->depthWrite &&
                                           def->depthCompare == mrhi_compareAlways && !biased)));
+    // WebGPU takes any masks with a depth format, which then mean nothing,
+    // and has no depth-stencil state without one.
+    bool masksDefault = def->stencilReadMask == UINT32_MAX && def->stencilWriteMask == UINT32_MAX;
     status = Worse(
-        status, Need(stencil ||
-                     (IsStencilDefault(&def->stencilFront) && IsStencilDefault(&def->stencilBack) &&
-                      def->stencilReadMask == UINT32_MAX && def->stencilWriteMask == UINT32_MAX)));
+        status, Need(stencil || (IsStencilDefault(&def->stencilFront) &&
+                                 IsStencilDefault(&def->stencilBack) && (depth || masksDefault))));
     return Worse(status, Within(format == mrhi_formatNone || CapsOf(device, format).rendering));
 }
 

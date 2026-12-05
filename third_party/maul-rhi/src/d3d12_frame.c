@@ -172,14 +172,12 @@ void mrhiD3d12LayFrames(mrhiD3d12Frames* frames, unsigned char* block,
     frames->viewLimit = viewRecords < views ? (uint32_t)viewRecords : views;
     frames->samplerLimit = records < samplers ? records : samplers;
     // Each indirect draw or dispatch is a record, larger than the
-    // arguments it copies or guards; each counted draw expanded takes an indexed draw's
-    // arguments and the vertex information.
-    frames->scratchBytes = limits->frameCommandBytes;
-    if (frames->counted)
-    {
-        frames->scratchBytes += (uint64_t)limits->frameIndirectDraws *
-                                (sizeof(D3D12_DRAW_INDEXED_ARGUMENTS) + 2 * sizeof(uint32_t));
-    }
+    // arguments it copies or guards; each counted draw expanded takes an
+    // indexed draw's arguments and the vertex information. The buffer is
+    // made at a slot's first indirect work.
+    frames->scratchBytes = limits->frameCommandBytes +
+                           (uint64_t)limits->frameIndirectDraws *
+                               (sizeof(D3D12_DRAW_INDEXED_ARGUMENTS) + 2 * sizeof(uint32_t));
     frames->readbackLimit = limits->readbacks;
     frames->uploadBytes = limits->frameUploadBytes;
     frames->readbackSize = limits->readbackBytes;
@@ -316,7 +314,7 @@ MRHI_NODISCARD static bool MakeKernel(ID3D12Device* device, const uint8_t* dxil,
 }
 
 // Makes the command signatures, the kernel guarding indirect dispatches,
-// the kernel of a device drawing counted multi-draws and the zeros
+// the kernel expanding counted multi-draws' records and the zeros
 // resolves and clears copy, which D3D12 zeroes as it commits them.
 MRHI_NODISCARD static bool OpenShared(mrhiD3d12Frames* frames)
 {
@@ -328,11 +326,8 @@ MRHI_NODISCARD static bool OpenShared(mrhiD3d12Frames* frames)
     }
     made = made && MakeKernel(frames->device, mrhiD3d12GuardDxil, sizeof(mrhiD3d12GuardDxil),
                               &frames->guardRoot, &frames->guard);
-    if (made && frames->counted)
-    {
-        made = MakeKernel(frames->device, mrhiD3d12ExpandDxil, sizeof(mrhiD3d12ExpandDxil),
-                          &frames->expandRoot, &frames->expand);
-    }
+    made = made && MakeKernel(frames->device, mrhiD3d12ExpandDxil, sizeof(mrhiD3d12ExpandDxil),
+                              &frames->expandRoot, &frames->expand);
     if (made)
     {
         const mrhiBufferDef def = {.size = MRHI_D3D12_ZERO_BYTES};

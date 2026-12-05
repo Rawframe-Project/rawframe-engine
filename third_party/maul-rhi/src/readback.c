@@ -131,7 +131,7 @@ static mrhiReadback* Reserve(mrhiDevice* device, uint64_t ringBytes, uint64_t si
     {
         readback = RecordAt(device, device->readbackHead++);
         *readback = (mrhiReadback){
-            .request = ++device->lastRequest,
+            .request = mrhiTakeDeviceRequest(device),
             .state = mrhiReadbackRecorded,
             .pitch = pitch,
             .rowBytes = rowBytes,

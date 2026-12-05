@@ -44,6 +44,11 @@ bool mrhiMetalOpenLanes(mrhiMetalLanes* lanes, id<MTLDevice> device, id<MTLComma
             lanes->values[event] = 0;
             made = made && lanes->events[event] != nil;
         }
+        for (int lane = 0; lane < mrhiMetalLaneCount; ++lane)
+        {
+            lanes->settled[lane] = [device newSharedEvent];
+            made = made && lanes->settled[lane] != nil;
+        }
     }
     if (!made)
     {
@@ -63,6 +68,11 @@ void mrhiMetalCloseLanes(mrhiMetalLanes* lanes)
     {
         [lanes->events[event] release];
         lanes->events[event] = nil;
+    }
+    for (int lane = 0; lane < mrhiMetalLaneCount; ++lane)
+    {
+        [lanes->settled[lane] release];
+        lanes->settled[lane] = nil;
     }
 }
 
@@ -193,6 +203,22 @@ static void Close(mrhiMetalLanes* lanes, mrhiMetalLane lane)
     lanes->open[lane] = 0;
     batch->signal = ++lanes->values[lane];
     [lanes->commands[lane] encodeSignalEvent:lanes->events[lane] value:batch->signal];
+    if (lanes->stamping[lane])
+    {
+        // A queue's command buffers complete in order, so the value only
+        // rises; the check keeps it from falling if one did not.
+        id<MTLSharedEvent> settled = lanes->settled[lane];
+        uint64_t value = batch->signal;
+        [lanes->commands[lane] addCompletedHandler:^(id<MTLCommandBuffer> finished) {
+          (void)finished;
+          if (settled.signaledValue < value)
+          {
+              settled.signaledValue = value;
+          }
+        }];
+        lanes->stamped[lane] = value;
+        lanes->stamping[lane] = false;
+    }
     MRHI_ASSERT(lanes->commits->count < lanes->commitLimit);
     mrhiMetalCommit(lanes->commits, lanes->commands[lane]);
     lanes->commands[lane] = nil;
@@ -212,6 +238,8 @@ id<MTLCommandBuffer> mrhiMetalBeginLanes(mrhiMetalLanes* lanes, const mrhiDriver
     {
         lanes->open[lane] = 0;
         lanes->started[lane] = false;
+        lanes->stamped[lane] = 0;
+        lanes->stamping[lane] = false;
     }
     for (uint32_t p = 0; p < frame->passCount; ++p)
     {
@@ -266,7 +294,8 @@ static bool Follow(mrhiMetalLanes* lanes, const mrhiDriverPass* pass, mrhiMetalL
     return follows;
 }
 
-id<MTLCommandBuffer> mrhiMetalEnterPass(mrhiMetalLanes* lanes, const mrhiDriverPass* pass)
+id<MTLCommandBuffer> mrhiMetalEnterPass(mrhiMetalLanes* lanes, const mrhiDriverPass* pass,
+                                        bool resolvesTimestamps)
 {
     mrhiMetalLane lane = lanes->passLanes[pass->id.index1];
     uint64_t waits[MRHI_METAL_EVENTS] = {0};
@@ -274,10 +303,26 @@ id<MTLCommandBuffer> mrhiMetalEnterPass(mrhiMetalLanes* lanes, const mrhiDriverP
     {
         Close(lanes, lane);
     }
+    for (int other = 0; resolvesTimestamps && other < mrhiMetalLaneCount; ++other)
+    {
+        if (lanes->stamping[other])
+        {
+            Close(lanes, (mrhiMetalLane)other);
+        }
+    }
     if (lanes->open[lane] == 0)
     {
         Open(lanes, lane, waits);
     }
+    for (int other = 0; resolvesTimestamps && other < mrhiMetalLaneCount; ++other)
+    {
+        if (lanes->stamped[other] != 0)
+        {
+            [lanes->commands[lane] encodeWaitForEvent:lanes->settled[other]
+                                                value:lanes->stamped[other]];
+        }
+    }
+    lanes->stamping[lane] = lanes->stamping[lane] || pass->timestampSet != 0;
     lanes->passBatches[pass->id.index1] = lanes->open[lane];
     return lanes->commands[lane];
 }

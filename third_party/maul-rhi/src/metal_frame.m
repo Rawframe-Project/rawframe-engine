@@ -19,6 +19,7 @@
 
 #include "invariant.h"
 #include "metal_encode.h"
+#include "metal_guard.h"
 #include "metal_lanes.h"
 #include "metal_pipeline.h"
 #include "metal_resource.h"
@@ -319,7 +320,10 @@ static void ClearQueries(id<MTLCommandBuffer> commands, const mrhiDriverFrame* f
             const mrhiCommandChunk* at = &frame->chunks[chunk - 1];
             for (uint32_t i = 0; i < at->count; i += 1u + at->commands[i].payload)
             {
-                if (at->commands[i].type == mrhiCommandResolveQueries)
+                // A timestamp set's queries the frame did not write
+                // resolve as zeros (metal_copy.m).
+                if (at->commands[i].type == mrhiCommandResolveQueries &&
+                    !mrhiMetalIsTimestamps(at->commands[i].b))
                 {
                     ClearSet(commands, &blit, at->commands[i].b);
                 }
@@ -327,6 +331,24 @@ static void ClearQueries(id<MTLCommandBuffer> commands, const mrhiDriverFrame* f
         }
     }
     [blit endEncoding];
+}
+
+// Whether a pass resolves a timestamp set.
+static bool ResolvesTimestamps(const mrhiDriverFrame* frame, const mrhiDriverPass* pass)
+{
+    for (uint32_t chunk = pass->firstChunk; chunk != 0; chunk = frame->chunks[chunk - 1].next)
+    {
+        const mrhiCommandChunk* at = &frame->chunks[chunk - 1];
+        for (uint32_t i = 0; i < at->count; i += 1u + at->commands[i].payload)
+        {
+            if (at->commands[i].type == mrhiCommandResolveQueries &&
+                mrhiMetalIsTimestamps(at->commands[i].b))
+            {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 // Encodes the frame's passes into command buffers on its lanes and
@@ -365,6 +387,7 @@ static void Record(mrhiMetalFrames* frames, mrhiMetalSlot* slot, const mrhiDrive
         .clamped = slot->clamped,
         .guard = frames->guard,
         .workgroupsPerDimension = frames->workgroupsPerDimension,
+        .heapResourcesAt = frames->heapResourcesAt,
         .commands = commands,
         .noDepth = frames->noDepth,
         .low = UINT64_MAX,
@@ -379,7 +402,8 @@ static void Record(mrhiMetalFrames* frames, mrhiMetalSlot* slot, const mrhiDrive
             mrhiMetalNativePass(&frames->lanes, pass);
             continue;
         }
-        encoder->commands = mrhiMetalEnterPass(&frames->lanes, pass);
+        encoder->commands =
+            mrhiMetalEnterPass(&frames->lanes, pass, ResolvesTimestamps(frame, pass));
         mrhiMetalEncodePass(encoder, pass);
         mrhiMetalLeavePass(&frames->lanes, pass);
     }

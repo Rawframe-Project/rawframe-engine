@@ -199,8 +199,7 @@ typedef struct mrhiD3d12Recorder
     uint64_t scratchBytes;
     uint64_t scratchUsed;
     D3D12_RESOURCE_STATES scratchState;
-    // The kernel expanding counted draws' records, on a device that
-    // draws them.
+    // The kernel expanding counted draws' records.
     ID3D12RootSignature* expandRoot;
     ID3D12PipelineState* expand;
     // The kernel guarding an indirect dispatch's counts in the scratch

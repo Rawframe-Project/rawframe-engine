@@ -668,7 +668,8 @@ extern "C"
         // did.
         mrhi_queryOcclusion = 0,
         // The GPU's time at a pass's start or end, in ticks of the device's
-        // timestamp period. Needs the timestamp_query feature.
+        // timestamp period. Needs the timestamp_query feature. A pass is timed
+        // only at its start and end, never at a draw or a dispatch inside it.
         mrhi_queryTimestamp = 1,
         // Eleven 64-bit counters of the work between a begin and an end in a
         // pass of the graphics class, in this order: input assembly vertices

@@ -29,8 +29,8 @@ typedef struct mrhiMetalBinding
 
 // A pipeline: its state (a compute or render pipeline state), and for
 // frames the workgroup size, the render state set at encoding, the root
-// block's bytes and buffer index, each stage's buffer sizes index, and
-// its bindings.
+// block's bytes and buffer index, the heaps' buffer indices, each stage's
+// buffer sizes index, and its bindings.
 typedef struct mrhiMetalPipeline
 {
     size_t bytes;
@@ -41,6 +41,7 @@ typedef struct mrhiMetalPipeline
     mrhiMetalRaster raster;
     uint32_t rootBytes;
     uint8_t root;
+    mrhiMetalHeaps heaps;
     // The vertex and fragment entries' buffer sizes, or the compute
     // entry's first.
     uint8_t sizes[2];
@@ -92,8 +93,10 @@ void mrhiMetalForgetPipeline(mrhiMetalPipelines* pipelines, uint64_t handle);
 void mrhiMetalReleasePipeline(const mrhiMetalPipelines* pipelines, uint64_t handle);
 
 // The options every MSL library is compiled with, autoreleased: the safe
-// math mode, so that Metal keeps the float math as the source writes it
-// instead of reassociating and folding it.
+// math mode with the precise math functions, so that Metal keeps the
+// float math as the source writes it instead of reassociating and
+// folding it, and computes sqrt and the other functions as precisely as
+// it can, not with their fast approximations.
 MTLCompileOptions* mrhiMetalCompileOptions(void);
 
 // Moves up to capacity answers into events and returns how many.

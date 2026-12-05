@@ -6,9 +6,9 @@
 // id, so an adapter found again keeps its id. Searches and device
 // openings are answered at the next poll. Limits are WebGPU's floor,
 // raised where every Metal device of the family goes further. Features
-// are what the device reports among those the driver runs: timestamps,
-// present timing, multiview, counted multi-draws, pipeline statistics
-// and heaps are not granted yet. Every entry point that touches
+// are what the device reports among those the driver runs: present
+// timing and pipeline statistics are not granted yet. Every
+// entry point that touches
 // Objective-C objects drains its own autorelease pool, since the calling
 // thread may have none. A surface is a CAMetalLayer the driver retains,
 // which every adapter presents to.
@@ -20,6 +20,7 @@
 #include "invariant.h"
 #include "metal_device.h"
 #include "metal_frame.h"
+#include "metal_resource.h"
 #include "metal_shared.h"
 #include "metal_surface.h"
 
@@ -30,6 +31,10 @@
 
 // The root block's bytes: setBytes takes up to 4 KiB, the container 256.
 #define METAL_ROOT_BLOCK_BYTES 256
+// A heap's resource and sampler entries: what the other drivers take,
+// well within what argument buffers at tier 2 hold.
+#define METAL_HEAP_SIZE         65536
+#define METAL_SAMPLER_HEAP_SIZE 256
 
 typedef struct MetalDriver
 {
@@ -145,6 +150,19 @@ static uint32_t ViewsOf(id<MTLDevice> device)
 
 // WebGPU's floor, raised where Metal's feature set tables promise more
 // for the device's family and where the device reports its own.
+// Heaps: argument buffers at tier 2, whose entries are resource ids and
+// GPU addresses (MSL 3.0, the Metal 3 family), and residency sets, which
+// keep the objects entries name resident (macOS 15, iOS 18).
+static bool HasHeaps(id<MTLDevice> device)
+{
+    if (@available(macOS 15.0, iOS 18.0, *))
+    {
+        return [device supportsFamily:MTLGPUFamilyMetal3] &&
+               device.argumentBuffersSupport == MTLArgumentBuffersTier2;
+    }
+    return false;
+}
+
 static mrhiLimits LimitsOf(id<MTLDevice> device)
 {
     mrhiLimits limits = mrhiDefaultLimits();
@@ -158,6 +176,11 @@ static mrhiLimits LimitsOf(id<MTLDevice> device)
     limits.rootBlockBytes = METAL_ROOT_BLOCK_BYTES;
     limits.framesInFlight = MRHI_METAL_FRAMES;
     limits.multiviewViews = ViewsOf(device);
+    if (HasHeaps(device))
+    {
+        limits.heapSize = METAL_HEAP_SIZE;
+        limits.samplerHeapSize = METAL_SAMPLER_HEAP_SIZE;
+    }
     return limits;
 }
 
@@ -169,6 +192,16 @@ static bool HasBc(id<MTLDevice> device)
         return device.supportsBCTextureCompression;
     }
     return false;
+}
+
+// Timestamps at pass boundaries: the timestamp counter set, sampled at
+// the stage boundaries a pass's encoders begin and end at. Apple's GPUs
+// sample there and nowhere else; the paravirtual device of hosted macOS
+// runners has no counter set.
+static bool HasTimestamps(id<MTLDevice> device)
+{
+    return mrhiMetalTimestampCounters(device) != nil &&
+           [device supportsCounterSampling:MTLCounterSamplingPointAtStageBoundary];
 }
 
 static mrhiFeatures FeaturesOf(id<MTLDevice> device)
@@ -201,6 +234,9 @@ static mrhiFeatures FeaturesOf(id<MTLDevice> device)
         .multiDrawIndirectCount = true,
         .multiview = ViewsOf(device) > 1,
         .sharedTextures = MRHI_METAL_SHARES,
+        .timestampQuery = HasTimestamps(device),
+        .bindlessSampling = HasHeaps(device),
+        .bindlessHeterogeneous = HasHeaps(device),
     };
 }
 

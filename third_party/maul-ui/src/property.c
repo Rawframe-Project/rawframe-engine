@@ -11,6 +11,7 @@
 #include "color.h"
 #include "invariant.h"
 
+#include <float.h>
 #include <math.h>
 #include <stddef.h>
 #include <string.h>
@@ -400,9 +401,16 @@ MUI_NODISCARD static bool IsUnit(float value)
     return value >= 0.0f && value <= 1.0f;
 }
 
+// Finite: by comparison, which costs a few instructions where isfinite
+// is tested bit by bit; a NaN fails it.
+MUI_NODISCARD static bool IsFinite(float value)
+{
+    return fabsf(value) <= FLT_MAX;
+}
+
 MUI_NODISCARD static bool IsLength(float value)
 {
-    return isfinite(value) && value >= 0.0f;
+    return value >= 0.0f && value <= FLT_MAX;
 }
 
 MUI_NODISCARD static bool IsColorValid(muiColor color)
@@ -412,8 +420,8 @@ MUI_NODISCARD static bool IsColorValid(muiColor color)
 
 MUI_NODISCARD static bool IsDimensionValid(muiDimension value)
 {
-    return (uint32_t)value.kind <= mui_dimensionValue && isfinite(value.scale) &&
-           isfinite(value.offset);
+    return (uint32_t)value.kind <= mui_dimensionValue && IsFinite(value.scale) &&
+           IsFinite(value.offset);
 }
 
 // Whether a gradient names more stops than MUI_MAX_GRADIENT_STOPS.
@@ -431,7 +439,7 @@ MUI_NODISCARD static bool IsGradientValid(const muiGradient* gradient)
         return gradient->stopCount == 0;
     }
     if ((uint32_t)gradient->kind > mui_gradientConic || gradient->stopCount < 2 ||
-        gradient->stopCount > MUI_MAX_GRADIENT_STOPS || !isfinite(gradient->angle))
+        gradient->stopCount > MUI_MAX_GRADIENT_STOPS || !IsFinite(gradient->angle))
     {
         return false;
     }
@@ -450,8 +458,8 @@ MUI_NODISCARD static bool IsGradientValid(const muiGradient* gradient)
 
 MUI_NODISCARD static bool IsShadowValid(const muiShadow* shadow)
 {
-    return IsColorValid(shadow->color) && isfinite(shadow->offsetX) && isfinite(shadow->offsetY) &&
-           IsLength(shadow->blur) && isfinite(shadow->spread);
+    return IsColorValid(shadow->color) && IsFinite(shadow->offsetX) && IsFinite(shadow->offsetY) &&
+           IsLength(shadow->blur) && IsFinite(shadow->spread);
 }
 
 // The visual kinds, which a struct of their own holds.
@@ -514,7 +522,7 @@ MUI_NODISCARD static bool IsValid(const void* at, const Row* row)
     case kindSpacing:
     {
         muiDimension value = DimensionAt(at);
-        return value.kind == mui_dimensionValue && isfinite(value.scale) && isfinite(value.offset);
+        return value.kind == mui_dimensionValue && IsFinite(value.scale) && IsFinite(value.offset);
     }
     case kindWeight:
     {
@@ -522,7 +530,7 @@ MUI_NODISCARD static bool IsValid(const void* at, const Row* row)
         return value >= 1.0f && value <= 1000.0f;
     }
     case kindFinite:
-        return isfinite(NumberAt(at));
+        return IsFinite(NumberAt(at));
     case kindLength:
         return IsLength(NumberAt(at));
     case kindFraction:
@@ -916,7 +924,7 @@ bool muiIsTokenValueValid(const muiTokenValue* value)
     case mui_tokenColor:
         return IsColorValid(value->color);
     case mui_tokenNumber:
-        return isfinite(value->number);
+        return IsFinite(value->number);
     case mui_tokenDimension:
         return IsDimensionValid(value->dimension);
     case mui_tokenShadow:

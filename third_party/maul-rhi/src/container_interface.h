@@ -43,11 +43,23 @@ typedef enum mrhiInterfaceRole
 MRHI_NODISCARD bool mrhiAreInterfaceRecordsValid(const uint8_t* records, uint32_t count,
                                                  mrhiInterfaceRole role, bool* float16Out);
 
-// Whether the locations of a range of interface records are unique;
-// color outputs may share location 0 as the two sources of dual-source
-// blending, of one type and component count, and a second source never
-// comes without its first.
-MRHI_NODISCARD bool mrhiAreInterfaceLocationsUnique(const uint8_t* records, uint32_t first,
-                                                    uint32_t count, bool outputs);
+// Whether the locations of a range of color outputs are unique; they
+// may share location 0 as the two sources of dual-source blending, of
+// one type and component count, and a second source never comes without
+// its first.
+MRHI_NODISCARD bool mrhiAreOutputLocationsUnique(const uint8_t* records, uint32_t first,
+                                                 uint32_t count);
+
+// Finds, for each of an interface section's records, the index of the
+// next record with its location, or count when none has: order is
+// scratch for count indices. A section holds at most
+// MRHI_MAX_CONTAINER_RECORDS records.
+void mrhiFindNextLocations(const uint8_t* records, uint32_t count, uint16_t* order,
+                           uint16_t* nextOut);
+
+// Whether the locations of a range of a section's records are unique:
+// no record's next with its location lies inside the range.
+MRHI_NODISCARD bool mrhiAreRangeLocationsUnique(const uint16_t* next, uint32_t first,
+                                                uint32_t count);
 
 #endif // MAUL_RHI_SRC_CONTAINER_INTERFACE_H

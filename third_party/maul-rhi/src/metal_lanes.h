@@ -20,7 +20,16 @@
 // at its start: a command buffer of the library's that only waits runs
 // before it on the graphics queue, which blocks there until the waits
 // are met, and the native pass's command buffer signals the native
-// event last. Included by the driver's Objective-C files only.
+// event last.
+//
+// Timestamps take more: Metal writes an encoder's stage-boundary samples
+// after its commands, and no event signalled on the GPU promises them
+// written (docs/internals/metal.md has the measurements). A batch with a pass
+// that writes timestamps sets its lane's settled event, a shared event,
+// to its value from its completion handler; a pass that resolves
+// timestamps first closes every lane's batch that writes them, and its
+// command buffer waits for each lane's settled event at the value of the
+// last such batch. Included by the driver's Objective-C files only.
 
 #ifndef MAUL_RHI_SRC_METAL_LANES_H
 #define MAUL_RHI_SRC_METAL_LANES_H
@@ -87,6 +96,12 @@ typedef struct mrhiMetalLanes
     id<MTLCommandQueue> queues[mrhiMetalLaneCount];
     id<MTLEvent> events[MRHI_METAL_EVENTS];
     uint64_t values[MRHI_METAL_EVENTS];
+    // Each lane's settled event, and, in the frame recording, the value of
+    // its last batch closed with a pass that writes timestamps (0 for
+    // none), and whether its open batch has one.
+    id<MTLSharedEvent> settled[mrhiMetalLaneCount];
+    uint64_t stamped[mrhiMetalLaneCount];
+    bool stamping[mrhiMetalLaneCount];
     // The command buffers a frame commits at most, and its batches.
     uint32_t commitLimit;
     uint32_t batchLimit;
@@ -133,8 +148,11 @@ id<MTLCommandBuffer> mrhiMetalBeginLanes(mrhiMetalLanes* lanes, const mrhiDriver
                                          mrhiMetalCommits* commits);
 
 // Before a pass records: returns its lane's command buffer, in a new
-// batch where it follows another lane's pass.
-id<MTLCommandBuffer> mrhiMetalEnterPass(mrhiMetalLanes* lanes, const mrhiDriverPass* pass);
+// batch where it follows another lane's pass, waiting first for the
+// timestamps the frame wrote so far to be settled where the pass
+// resolves some.
+id<MTLCommandBuffer> mrhiMetalEnterPass(mrhiMetalLanes* lanes, const mrhiDriverPass* pass,
+                                        bool resolvesTimestamps);
 
 // After a pass recorded: commits its batch when another lane's pass
 // follows it.

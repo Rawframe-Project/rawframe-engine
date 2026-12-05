@@ -5,6 +5,7 @@
 // driver with a tag that carries their slot, and answered in the
 // device's queue, whose room each creation reserves.
 
+#include "invariant.h"
 #include "label.h"
 #include "pipeline_core.h"
 
@@ -127,7 +128,7 @@ mrhiResult mrhiTakePipelineSlot(mrhiDevice* device, mrhiPipelineKind kind,
     device->pipelineSlots[*index1Out - 1] = (mrhiPipelineSlot){
         .kind = kind,
         .state = mrhiPipelinePending,
-        .request = device->lastRequest + 1,
+        .request = mrhiPeekDeviceRequest(device),
         .reflection = reflection,
     };
     return mrhi_success;
@@ -144,8 +145,9 @@ void mrhiUntakePipelineSlot(mrhiDevice* device, uint32_t index1)
 mrhiRequestId mrhiStartPipeline(mrhiDevice* device, uint32_t index1)
 {
     ++device->pendingCount;
-    device->lastRequest = device->pipelineSlots[index1 - 1].request;
-    return (mrhiRequestId){device->lastRequest, 1};
+    uint32_t request = mrhiTakeDeviceRequest(device);
+    MRHI_ASSERT(request == device->pipelineSlots[index1 - 1].request);
+    return (mrhiRequestId){request, 1};
 }
 
 uint64_t mrhiPipelineTag(const mrhiDevice* device, uint32_t index1)

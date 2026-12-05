@@ -743,6 +743,33 @@ static void BindBuffer(const mrhiVulkanRecording* recording, const mrhiCommand* 
                                                     &size, nullptr);
 }
 
+// A counted multi-draw from its count; or, without one, every record, in
+// one call where multiDrawIndirect is enabled, else in one call a record.
+static void Counted(const mrhiVulkanRecording* recording, const mrhiCommand* command)
+{
+    const mrhiVulkanDevice* api = recording->frames->api;
+    bool indexed = command->type == mrhiCommandDrawIndexedIndirectCount;
+    VkBuffer records = mrhiVulkanFrameBuffer(recording, command->a);
+    uint32_t count = (uint32_t)command->b;
+    uint32_t most = (uint32_t)(command->b >> 32);
+    uint32_t stride = indexed ? 20 : 16;
+    if (count != 0)
+    {
+        PFN_vkCmdDrawIndirectCount draw =
+            indexed ? api->vkCmdDrawIndexedIndirectCount : api->vkCmdDrawIndirectCount;
+        draw(recording->slot->commands, records, command->c,
+             mrhiVulkanFrameBuffer(recording, count), command->d, most, stride);
+        return;
+    }
+    PFN_vkCmdDrawIndirect draw = indexed ? api->vkCmdDrawIndexedIndirect : api->vkCmdDrawIndirect;
+    bool once = recording->frames->multiDraw;
+    for (uint32_t i = 0; i < (once ? 1 : most); ++i)
+    {
+        draw(recording->slot->commands, records, command->c + (VkDeviceSize)i * stride,
+             once ? most : 1, stride);
+    }
+}
+
 static void Draw(mrhiVulkanRecording* recording, const mrhiCommand* command)
 {
     const mrhiVulkanDevice* api = recording->frames->api;
@@ -770,16 +797,8 @@ static void Draw(mrhiVulkanRecording* recording, const mrhiCommand* command)
                                       command->c, 1, 0);
         break;
     case mrhiCommandDrawIndirectCount:
-        api->vkCmdDrawIndirectCount(commands, mrhiVulkanFrameBuffer(recording, command->a),
-                                    command->c,
-                                    mrhiVulkanFrameBuffer(recording, (uint32_t)command->b),
-                                    command->d, (uint32_t)(command->b >> 32), 16);
-        break;
     case mrhiCommandDrawIndexedIndirectCount:
-        api->vkCmdDrawIndexedIndirectCount(commands, mrhiVulkanFrameBuffer(recording, command->a),
-                                           command->c,
-                                           mrhiVulkanFrameBuffer(recording, (uint32_t)command->b),
-                                           command->d, (uint32_t)(command->b >> 32), 20);
+        Counted(recording, command);
         break;
     default:
         MRHI_ASSERT(command->type == mrhiCommandDispatchIndirect);

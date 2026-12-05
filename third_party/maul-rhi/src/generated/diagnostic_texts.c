@@ -8,312 +8,320 @@
 
 #include "maul-rhi/base.h"
 
+// A web build without the test driver returns each code's name instead
+// of its sentence, which would take an eighth of its wasm budget.
+#if defined(__wasm__) && !defined(MAUL_RHI_TEST_DRIVER)
+#define TEXT(name, sentence) #name
+#else
+#define TEXT(name, sentence) sentence
+#endif
+
 const char* mrhiGetDiagnosticText(mrhiDiagnosticCode code)
 {
     switch (code)
     {
     case mrhi_diagnosticNullArgument:
-        return "A required pointer is NULL, or an array is NULL with a nonzero count.";
+        return TEXT(mrhi_diagnosticNullArgument, "A required pointer is NULL, or an array is NULL with a nonzero count.");
     case mrhi_diagnosticDefHeader:
-        return "A def lacks its cookie (start from its default def), carries a malformed extension chain or one deeper than the chainDepth limit, or a label that is not UTF-8 of at most MRHI_MAX_LABEL_BYTES.";
+        return TEXT(mrhi_diagnosticDefHeader, "A def lacks its cookie (start from its default def), carries a malformed extension chain or one deeper than the chainDepth limit, or a label that is not UTF-8 of at most MRHI_MAX_LABEL_BYTES.");
     case mrhi_diagnosticAdapterRequestDef:
-        return "An adapter request def is NULL, lacks its cookie or names an unknown power preference.";
+        return TEXT(mrhi_diagnosticAdapterRequestDef, "An adapter request def is NULL, lacks its cookie or names an unknown power preference.");
     case mrhi_diagnosticInstanceHasDevices:
-        return "An instance was destroyed while devices made on it live; nothing was destroyed.";
+        return TEXT(mrhi_diagnosticInstanceHasDevices, "An instance was destroyed while devices made on it live; nothing was destroyed.");
     case mrhi_diagnosticSurfaceSource:
-        return "A surface def names no surface source, or more than one.";
+        return TEXT(mrhi_diagnosticSurfaceSource, "A surface def names no surface source, or more than one.");
     case mrhi_diagnosticSurfaceConfig:
-        return "A surface config names an unknown format, primaries, transfer or range, or a view format that is neither its format nor its format's twin.";
+        return TEXT(mrhi_diagnosticSurfaceConfig, "A surface config names an unknown format, primaries, transfer or range, or a view format that is neither its format nor its format's twin.");
     case mrhi_diagnosticNativeCommands:
-        return "Native commands set without a command buffer, or on a pass not added as native.";
+        return TEXT(mrhi_diagnosticNativeCommands, "Native commands set without a command buffer, or on a pass not added as native.");
     case mrhi_diagnosticRecordedInNativePass:
-        return "A command recorded through the library in a native pass, whose commands are the program's own.";
+        return TEXT(mrhi_diagnosticRecordedInNativePass, "A command recorded through the library in a native pass, whose commands are the program's own.");
     case mrhi_diagnosticNativePassDef:
-        return "A native pass def with targets, query sets or a heap, or with an access that resolves queries or names a resource that is not imported.";
+        return TEXT(mrhi_diagnosticNativePassDef, "A native pass def with targets, query sets or a heap, or with an access that resolves queries or names a resource that is not imported.");
     case mrhi_diagnosticPassEndOpen:
-        return "A pass ended with a debug group or a query still open.";
+        return TEXT(mrhi_diagnosticPassEndOpen, "A pass ended with a debug group or a query still open.");
     case mrhi_diagnosticRenderStateOutsideRenderPass:
-        return "A draw, a graphics pipeline or other draw state recorded in a pass without targets.";
+        return TEXT(mrhi_diagnosticRenderStateOutsideRenderPass, "A draw, a graphics pipeline or other draw state recorded in a pass without targets.");
     case mrhi_diagnosticComputeOutsideComputePass:
-        return "A dispatch, a compute pipeline or a query resolve recorded in a pass that is not a compute pass.";
+        return TEXT(mrhi_diagnosticComputeOutsideComputePass, "A dispatch, a compute pipeline or a query resolve recorded in a pass that is not a compute pass.");
     case mrhi_diagnosticTransferInRenderPass:
-        return "A copy, clear, upload or readback recorded in a pass with targets.";
+        return TEXT(mrhi_diagnosticTransferInRenderPass, "A copy, clear, upload or readback recorded in a pass with targets.");
     case mrhi_diagnosticGraphicsPipelineMismatch:
-        return "A graphics pipeline whose targets differ from the pass's, which writes depth or stencil the pass only reads, or which uses a heap the pass has none of.";
+        return TEXT(mrhi_diagnosticGraphicsPipelineMismatch, "A graphics pipeline whose targets differ from the pass's, which writes depth or stencil the pass only reads, or which uses a heap the pass has none of.");
     case mrhi_diagnosticComputePipelineHeap:
-        return "A compute pipeline that uses a heap, set in a pass without one.";
+        return TEXT(mrhi_diagnosticComputePipelineHeap, "A compute pipeline that uses a heap, set in a pass without one.");
     case mrhi_diagnosticBindingsTable:
-        return "Bindings set in a transfer pass.";
+        return TEXT(mrhi_diagnosticBindingsTable, "Bindings set in a transfer pass.");
     case mrhi_diagnosticBindingsCount:
-        return "A binding count that is not the number of slots the pipeline's reflection gives the table.";
+        return TEXT(mrhi_diagnosticBindingsCount, "A binding count that is not the number of slots the pipeline's reflection gives the table.");
     case mrhi_diagnosticBindingsSlot:
-        return "A binding naming a slot the table lacks, or one already bound in the same call.";
+        return TEXT(mrhi_diagnosticBindingsSlot, "A binding naming a slot the table lacks, or one already bound in the same call.");
     case mrhi_diagnosticBindingResource:
-        return "A binding whose resource does not fit its slot: its kind, usage, range, format or the access the pass declares.";
+        return TEXT(mrhi_diagnosticBindingResource, "A binding whose resource does not fit its slot: its kind, usage, range, format or the access the pass declares.");
     case mrhi_diagnosticRootBlock:
-        return "A root block set in a transfer pass, or at an offset or size not a multiple of 4.";
+        return TEXT(mrhi_diagnosticRootBlock, "A root block set in a transfer pass, or at an offset or size not a multiple of 4.");
     case mrhi_diagnosticVertexBufferTooSmall:
-        return "A draw reading vertices or instances past the end of a vertex buffer it uses.";
+        return TEXT(mrhi_diagnosticVertexBufferTooSmall, "A draw reading vertices or instances past the end of a vertex buffer it uses.");
     case mrhi_diagnosticIndexBufferFormat:
-        return "An index buffer set with an unknown format.";
+        return TEXT(mrhi_diagnosticIndexBufferFormat, "An index buffer set with an unknown format.");
     case mrhi_diagnosticIndirectCountLimit:
-        return "A counted indirect draw whose maxCount is zero or past MRHI_MAX_INDIRECT_DRAWS.";
+        return TEXT(mrhi_diagnosticIndirectCountLimit, "A counted indirect draw whose maxCount is zero or past MRHI_MAX_INDIRECT_DRAWS.");
     case mrhi_diagnosticViewport:
-        return "A viewport with an edge or size that is not finite, a negative size, or depths outside [0, 1] or in reverse order.";
+        return TEXT(mrhi_diagnosticViewport, "A viewport with an edge or size that is not finite, a negative size, or depths outside [0, 1] or in reverse order.");
     case mrhi_diagnosticScissor:
-        return "A scissor rectangle reaching past the pass's targets.";
+        return TEXT(mrhi_diagnosticScissor, "A scissor rectangle reaching past the pass's targets.");
     case mrhi_diagnosticBlendConstant:
-        return "A blend constant that is not finite.";
+        return TEXT(mrhi_diagnosticBlendConstant, "A blend constant that is not finite.");
     case mrhi_diagnosticDebugLabel:
-        return "A debug label that is empty, not UTF-8, or longer than MRHI_MAX_LABEL_BYTES.";
+        return TEXT(mrhi_diagnosticDebugLabel, "A debug label that is empty, not UTF-8, or longer than MRHI_MAX_LABEL_BYTES.");
     case mrhi_diagnosticDebugGroupUnderflow:
-        return "A debug group popped with none open.";
+        return TEXT(mrhi_diagnosticDebugGroupUnderflow, "A debug group popped with none open.");
     case mrhi_diagnosticResourceKind:
-        return "A texture given where a buffer is wanted, or a buffer where a texture is.";
+        return TEXT(mrhi_diagnosticResourceKind, "A texture given where a buffer is wanted, or a buffer where a texture is.");
     case mrhi_diagnosticBufferTextureCopy:
-        return "A copy between a buffer and a texture whose layout the buffer cannot hold: an offset not a multiple of the texel block's bytes (4 for depth), bytes per row not a multiple of 256, rows or images shorter than the copy needs, or a region past the buffer.";
+        return TEXT(mrhi_diagnosticBufferTextureCopy, "A copy between a buffer and a texture whose layout the buffer cannot hold: an offset not a multiple of the texel block's bytes (4 for depth), bytes per row not a multiple of 256, rows or images shorter than the copy needs, or a region past the buffer.");
     case mrhi_diagnosticTextureRegion:
-        return "A texture region off the format's blocks or past the mip, of a multisampled texture, or of an aspect that cannot be copied, or a buffer named as the texture.";
+        return TEXT(mrhi_diagnosticTextureRegion, "A texture region off the format's blocks or past the mip, of a multisampled texture, or of an aspect that cannot be copied, or a buffer named as the texture.");
     case mrhi_diagnosticCopyTextureMismatch:
-        return "A texture copy between formats that are neither equal nor sRGB twins, between sample counts that differ, or naming one aspect of a format that has two.";
+        return TEXT(mrhi_diagnosticCopyTextureMismatch, "A texture copy between formats that are neither equal nor sRGB twins, between sample counts that differ, or naming one aspect of a format that has two.");
     case mrhi_diagnosticWriteTextureLayout:
-        return "A texture write whose layout the bytes cannot hold: rows or images shorter than the write needs, or a region past the bytes given.";
+        return TEXT(mrhi_diagnosticWriteTextureLayout, "A texture write whose layout the bytes cannot hold: rows or images shorter than the write needs, or a region past the bytes given.");
     case mrhi_diagnosticFrameToken:
-        return "A frame token this device never returned.";
+        return TEXT(mrhi_diagnosticFrameToken, "A frame token this device never returned.");
     case mrhi_diagnosticTransientUsage:
-        return "A transient resource declared with a usage; the frame derives its usages from the passes' accesses.";
+        return TEXT(mrhi_diagnosticTransientUsage, "A transient resource declared with a usage; the frame derives its usages from the passes' accesses.");
     case mrhi_diagnosticSealNotImported:
-        return "A resource sealed or unsealed that is not imported.";
+        return TEXT(mrhi_diagnosticSealNotImported, "A resource sealed or unsealed that is not imported.");
     case mrhi_diagnosticSealTexture:
-        return "A texture sealed without sampled usage, or an adopted image, which rests as a target.";
+        return TEXT(mrhi_diagnosticSealTexture, "A texture sealed without sampled usage, or an adopted image, which rests as a target.");
     case mrhi_diagnosticHeapDef:
-        return "A heap def with no entries.";
+        return TEXT(mrhi_diagnosticHeapDef, "A heap def with no entries.");
     case mrhi_diagnosticHeapIndex:
-        return "A heap index past the heap's entries or samplers.";
+        return TEXT(mrhi_diagnosticHeapIndex, "A heap index past the heap's entries or samplers.");
     case mrhi_diagnosticHeapEntry:
-        return "A heap entry of an unknown kind.";
+        return TEXT(mrhi_diagnosticHeapEntry, "A heap entry of an unknown kind.");
     case mrhi_diagnosticHeapView:
-        return "A heap entry's view without the usage its kind needs, a storage view of more than one mip, or a sampled view marked writable.";
+        return TEXT(mrhi_diagnosticHeapView, "A heap entry's view without the usage its kind needs, a storage view of more than one mip, or a sampled view marked writable.");
     case mrhi_diagnosticHeapBuffer:
-        return "A heap entry's buffer without storage usage, or a range empty, not a multiple of 4 or past the buffer.";
+        return TEXT(mrhi_diagnosticHeapBuffer, "A heap entry's buffer without storage usage, or a range empty, not a multiple of 4 or past the buffer.");
     case mrhi_diagnosticQuerySetDef:
-        return "A query set def of an unknown type or of too many queries.";
+        return TEXT(mrhi_diagnosticQuerySetDef, "A query set def of an unknown type or of too many queries.");
     case mrhi_diagnosticOcclusionQuery:
-        return "An occlusion query begun in a pass without an occlusion set, while one is open, past the set or written twice in a frame; or ended with none open.";
+        return TEXT(mrhi_diagnosticOcclusionQuery, "An occlusion query begun in a pass without an occlusion set, while one is open, past the set or written twice in a frame; or ended with none open.");
     case mrhi_diagnosticStatisticsQuery:
-        return "A statistics query begun outside a graphics-class pass of one view, while one is open, on a set of another type, past the set or written twice in a frame; or ended with none open.";
+        return TEXT(mrhi_diagnosticStatisticsQuery, "A statistics query begun outside a graphics-class pass of one view, while one is open, on a set of another type, past the set or written twice in a frame; or ended with none open.");
     case mrhi_diagnosticSamplerDef:
-        return "A sampler def with an unknown filter, address mode or compare function, a negative, infinite or reversed level of detail range, or anisotropy of 0 or above 1 without linear filtering.";
+        return TEXT(mrhi_diagnosticSamplerDef, "A sampler def with an unknown filter, address mode or compare function, a negative, infinite or reversed level of detail range, or anisotropy of 0 or above 1 without linear filtering.");
     case mrhi_diagnosticBufferUsage:
-        return "A buffer def with no usage, or an unknown one.";
+        return TEXT(mrhi_diagnosticBufferUsage, "A buffer def with no usage, or an unknown one.");
     case mrhi_diagnosticShaderBytes:
-        return "Shader bytes that are NULL or not 8-byte aligned.";
+        return TEXT(mrhi_diagnosticShaderBytes, "Shader bytes that are NULL or not 8-byte aligned.");
     case mrhi_diagnosticShaderContainer:
-        return "Shader bytes that are not a well-formed container: its bounds, version, digest or reflection.";
+        return TEXT(mrhi_diagnosticShaderContainer, "Shader bytes that are not a well-formed container: its bounds, version, digest or reflection.");
     case mrhi_diagnosticTextureUsage:
-        return "A texture def with a usage that is unknown or that its format, kind, mips, view formats or sample count cannot take.";
+        return TEXT(mrhi_diagnosticTextureUsage, "A texture def with a usage that is unknown or that its format, kind, mips, view formats or sample count cannot take.");
     case mrhi_diagnosticTextureAdopt:
-        return "A texture adopting a Vulkan image without an image, or without render target usage.";
+        return TEXT(mrhi_diagnosticTextureAdopt, "A texture adopting a Vulkan image without an image, or without render target usage.");
     case mrhi_diagnosticViewDef:
-        return "A view def with an unknown kind or aspect.";
+        return TEXT(mrhi_diagnosticViewDef, "A view def with an unknown kind or aspect.");
     case mrhi_diagnosticViewRange:
-        return "A view whose mips, layers, format, aspect, kind or uses its texture cannot give.";
+        return TEXT(mrhi_diagnosticViewRange, "A view whose mips, layers, format, aspect, kind or uses its texture cannot give.");
     case mrhi_diagnosticDriverRequestTags:
-        return "A request reached the driver past the notifications limit, so its answer could not be matched.";
+        return TEXT(mrhi_diagnosticDriverRequestTags, "A request reached the driver past the notifications limit, so its answer could not be matched.");
     case mrhi_diagnosticDriverUnaskedAnswer:
-        return "A driver answered a request it was never asked, or answered one twice.";
+        return TEXT(mrhi_diagnosticDriverUnaskedAnswer, "A driver answered a request it was never asked, or answered one twice.");
     case mrhi_diagnosticDriverEventsOverrun:
-        return "A driver reported more events than the room it was given; the layer kept the room's worth.";
+        return TEXT(mrhi_diagnosticDriverEventsOverrun, "A driver reported more events than the room it was given; the layer kept the room's worth.");
     case mrhi_diagnosticDriverEventTag:
-        return "A device driver reported an event without a tag that is not a device loss.";
+        return TEXT(mrhi_diagnosticDriverEventTag, "A device driver reported an event without a tag that is not a device loss.");
     case mrhi_diagnosticDriverAdapter:
-        return "A driver listed an adapter with a zero or repeated handle, a name longer than MRHI_ADAPTER_NAME_BYTES or not well-formed UTF-8, or an unknown kind; the core lists an unknown kind as mrhi_adapterUnknown and the name up to its first byte that is not well-formed UTF-8 within its room.";
+        return TEXT(mrhi_diagnosticDriverAdapter, "A driver listed an adapter with a zero or repeated handle, a name longer than MRHI_ADAPTER_NAME_BYTES or not well-formed UTF-8, or an unknown kind; the core lists an unknown kind as mrhi_adapterUnknown and the name up to its first byte that is not well-formed UTF-8 within its room.");
     case mrhi_diagnosticDriverSampleCounts:
-        return "A driver reported format caps naming sample counts other than 1, 2 and 4.";
+        return TEXT(mrhi_diagnosticDriverSampleCounts, "A driver reported format caps naming sample counts other than 1, 2 and 4.");
     case mrhi_diagnosticDriverZeroHandle:
-        return "A driver reported success for an object, surface or surface image with a zero handle.";
+        return TEXT(mrhi_diagnosticDriverZeroHandle, "A driver reported success for an object, surface or surface image with a zero handle.");
     case mrhi_diagnosticDriverDeviceHandshake:
-        return "A driver made a device whose vtable fails the SPI version and size handshake.";
+        return TEXT(mrhi_diagnosticDriverDeviceHandshake, "A driver made a device whose vtable fails the SPI version and size handshake.");
     case mrhi_diagnosticDriverTimestampPeriod:
-        return "A driver reported a negative timestamp period.";
+        return TEXT(mrhi_diagnosticDriverTimestampPeriod, "A driver reported a negative timestamp period.");
     case mrhi_diagnosticDriverMemoryAlignment:
-        return "A driver reported a memory alignment of zero or not a power of two.";
+        return TEXT(mrhi_diagnosticDriverMemoryAlignment, "A driver reported a memory alignment of zero or not a power of two.");
     case mrhi_diagnosticDriverFrameWalk:
-        return "A submitted frame failed the layer's walk: a handle, payload or range no driver could translate.";
+        return TEXT(mrhi_diagnosticDriverFrameWalk, "A submitted frame failed the layer's walk: a handle, payload or range no driver could translate.");
     case mrhi_diagnosticPipelineEntry:
-        return "A pipeline def names an entry point its shader lacks for the stage, gives a fragment entry length without a name, or names no vertex entry.";
+        return TEXT(mrhi_diagnosticPipelineEntry, "A pipeline def names an entry point its shader lacks for the stage, gives a fragment entry length without a name, or names no vertex entry.");
     case mrhi_diagnosticPipelineConstants:
-        return "A pipeline def's constant values name an id the shader lacks, give one twice, hold a value its type cannot, or leave out one without a default.";
+        return TEXT(mrhi_diagnosticPipelineConstants, "A pipeline def's constant values name an id the shader lacks, give one twice, hold a value its type cannot, or leave out one without a default.");
     case mrhi_diagnosticGraphicsVertex:
-        return "A graphics pipeline's vertex state is malformed: its buffers or attributes, two attributes at one location, or a vertex input with no attribute of its scalar class.";
+        return TEXT(mrhi_diagnosticGraphicsVertex, "A graphics pipeline's vertex state is malformed: its buffers or attributes, two attributes at one location, or a vertex input with no attribute of its scalar class.");
     case mrhi_diagnosticGraphicsPrimitive:
-        return "A graphics pipeline's primitive state has an unknown value, a strip index format for a list, or more than one view without multiview.";
+        return TEXT(mrhi_diagnosticGraphicsPrimitive, "A graphics pipeline's primitive state has an unknown value, a strip index format for a list, or more than one view without multiview.");
     case mrhi_diagnosticGraphicsDepthStencil:
-        return "A graphics pipeline's depth and stencil state has an unknown value, an aspect's fields set without the aspect in the format, a bias that is not finite or set for points and lines, or no depth format while the fragment entry writes depth.";
+        return TEXT(mrhi_diagnosticGraphicsDepthStencil, "A graphics pipeline's depth and stencil state has an unknown value, an aspect's fields set without the aspect in the format, a bias that is not finite or set for points and lines, or no depth format while the fragment entry writes depth.");
     case mrhi_diagnosticGraphicsTargets:
-        return "A graphics pipeline's color targets are more than MRHI_MAX_COLOR_TARGETS, present without a fragment entry, malformed (format, blend or writes), not written by the fragment entry's outputs as their types allow, or absent with no depth either.";
+        return TEXT(mrhi_diagnosticGraphicsTargets, "A graphics pipeline's color targets are more than MRHI_MAX_COLOR_TARGETS, present without a fragment entry, malformed (format, blend or writes), not written by the fragment entry's outputs as their types allow, or absent with no depth either.");
     case mrhi_diagnosticGraphicsMultisample:
-        return "A graphics pipeline's sample count is not a power of two, or alpha to coverage is asked single-sampled, without a first target that has alpha, or while the fragment entry writes the sample mask.";
+        return TEXT(mrhi_diagnosticGraphicsMultisample, "A graphics pipeline's sample count is not a power of two, or alpha to coverage is asked single-sampled, without a first target that has alpha, or while the fragment entry writes the sample mask.");
     case mrhi_diagnosticGraphicsInterface:
-        return "A graphics pipeline's fragment input has no vertex output of the same location, type and interpolation, or a point list leaves no room for its point size.";
+        return TEXT(mrhi_diagnosticGraphicsInterface, "A graphics pipeline's fragment input has no vertex output of the same location, type and interpolation, or a point list leaves no room for its point size.");
     case mrhi_diagnosticChainedStruct:
-        return "A chained struct the def carries is malformed: an adopted Vulkan object that is NULL, or an extension list that is not a list of names.";
+        return TEXT(mrhi_diagnosticChainedStruct, "A chained struct the def carries is malformed: an adopted Vulkan object that is NULL, or an extension list that is not a list of names.");
     case mrhi_diagnosticDeviceBudgets:
-        return "A device def's budgets include a zero, fewer than 2 notifications, a command arena under one chunk, or readback bytes not a multiple of 512.";
+        return TEXT(mrhi_diagnosticDeviceBudgets, "A device def's budgets include a zero, fewer than 2 notifications, a command arena under one chunk, or readback bytes not a multiple of 512.");
     case mrhi_diagnosticLimitsFloor:
-        return "A device def asks for limits below the floor every adapter reaches, or for an alignment that is not a power of two.";
+        return TEXT(mrhi_diagnosticLimitsFloor, "A device def asks for limits below the floor every adapter reaches, or for an alignment that is not a power of two.");
     case mrhi_diagnosticAllocator:
-        return "An allocator with one function set and the other not.";
+        return TEXT(mrhi_diagnosticAllocator, "An allocator with one function set and the other not.");
     case mrhi_diagnosticPipelineCacheBytes:
-        return "A pipeline cache size given without its bytes.";
+        return TEXT(mrhi_diagnosticPipelineCacheBytes, "A pipeline cache size given without its bytes.");
     case mrhi_diagnosticTextureFormat:
-        return "A texture def names an unknown format.";
+        return TEXT(mrhi_diagnosticTextureFormat, "A texture def names an unknown format.");
     case mrhi_diagnosticTextureSize:
-        return "A texture def's size or layers do not fit its kind and its format's block, its format cannot be 3D, or its mips are more than a full chain.";
+        return TEXT(mrhi_diagnosticTextureSize, "A texture def's size or layers do not fit its kind and its format's block, its format cannot be 3D, or its mips are more than a full chain.");
     case mrhi_diagnosticTextureSamples:
-        return "A texture def's sample count is not 1, 2 or 4, or several samples are asked for a texture that is not 2D with one mip.";
+        return TEXT(mrhi_diagnosticTextureSamples, "A texture def's sample count is not 1, 2 or 4, or several samples are asked for a texture that is not 2D with one mip.");
     case mrhi_diagnosticTextureViewFormats:
-        return "A texture def's view format is neither unused, its format nor its format's twin.";
+        return TEXT(mrhi_diagnosticTextureViewFormats, "A texture def's view format is neither unused, its format nor its format's twin.");
     case mrhi_diagnosticTransferAlignment:
-        return "An offset or size not a multiple of what the command needs: 4 for buffer copies, clears, uploads, readbacks, vertex buffers and indirect arguments, the index size for index buffers, 256 for query resolves.";
+        return TEXT(mrhi_diagnosticTransferAlignment, "An offset or size not a multiple of what the command needs: 4 for buffer copies, clears, uploads, readbacks, vertex buffers and indirect arguments, the index size for index buffers, 256 for query resolves.");
     case mrhi_diagnosticTransferRange:
-        return "A range reaching past the end of its buffer, or past its query set.";
+        return TEXT(mrhi_diagnosticTransferRange, "A range reaching past the end of its buffer, or past its query set.");
     case mrhi_diagnosticUndeclaredAccess:
-        return "A command reaching a resource the pass declares no covering access of the kind it needs.";
+        return TEXT(mrhi_diagnosticUndeclaredAccess, "A command reaching a resource the pass declares no covering access of the kind it needs.");
     case mrhi_diagnosticPassClass:
-        return "A pass def with an unknown pass class.";
+        return TEXT(mrhi_diagnosticPassClass, "A pass def with an unknown pass class.");
     case mrhi_diagnosticPassColorTargets:
-        return "A pass def with more than MRHI_MAX_COLOR_TARGETS color targets.";
+        return TEXT(mrhi_diagnosticPassColorTargets, "A pass def with more than MRHI_MAX_COLOR_TARGETS color targets.");
     case mrhi_diagnosticPassViews:
-        return "A pass def with several views on a native pass or on one without targets.";
+        return TEXT(mrhi_diagnosticPassViews, "A pass def with several views on a native pass or on one without targets.");
     case mrhi_diagnosticPassQueries:
-        return "A pass def's query sets do not fit: an occlusion set that is not one or on a pass without targets, or timestamps that are not two different queries, in range and not yet written this frame.";
+        return TEXT(mrhi_diagnosticPassQueries, "A pass def's query sets do not fit: an occlusion set that is not one or on a pass without targets, or timestamps that are not two different queries, in range and not yet written this frame.");
     case mrhi_diagnosticPassUses:
-        return "A pass def's accesses or targets do not fit: a kind the resource's usage lacks, a range past it, a write to a sealed resource, targets whose sizes, samples, mips or layers disagree, uses that conflict within the pass, or a read of a declared resource no earlier pass wrote.";
+        return TEXT(mrhi_diagnosticPassUses, "A pass def's accesses or targets do not fit: a kind the resource's usage lacks, a range past it, a write to a sealed resource, targets whose sizes, samples, mips or layers disagree, uses that conflict within the pass, or a read of a declared resource no earlier pass wrote.");
     case mrhi_diagnosticFrameResources:
-        return "A frame reached the device's frameResources budget: a resource declared, imported or acquired past it.";
+        return TEXT(mrhi_diagnosticFrameResources, "A frame reached the device's frameResources budget: a resource declared, imported or acquired past it.");
     case mrhi_diagnosticFramePasses:
-        return "A frame reached the device's framePasses budget: a pass added past it.";
+        return TEXT(mrhi_diagnosticFramePasses, "A frame reached the device's framePasses budget: a pass added past it.");
     case mrhi_diagnosticFrameAccesses:
-        return "A pass whose accesses, with two for each color target and one for the depth target, could take the frame past the device's frameAccesses budget; or a compile that split a resource's parts into more than that limit leaves room for.";
+        return TEXT(mrhi_diagnosticFrameAccesses, "A pass whose accesses, with two for each color target and one for the depth target, could take the frame past the device's frameAccesses budget; or a compile that split a resource's parts into more than that limit leaves room for.");
     case mrhi_diagnosticFrameBarriers:
-        return "A compile that planned more barriers than the device's frameBarriers budget.";
+        return TEXT(mrhi_diagnosticFrameBarriers, "A compile that planned more barriers than the device's frameBarriers budget.");
     case mrhi_diagnosticFrameCommandBytes:
-        return "A command past the device's frameCommandBytes budget: the call that found the arena full, the later calls of its pass and the frame's submission.";
+        return TEXT(mrhi_diagnosticFrameCommandBytes, "A command past the device's frameCommandBytes budget: the call that found the arena full, the later calls of its pass and the frame's submission.");
     case mrhi_diagnosticFrameUploadBytes:
-        return "An upload past the device's frameUploadBytes budget: the call that found the staging full, the later calls of its pass and the frame's submission.";
+        return TEXT(mrhi_diagnosticFrameUploadBytes, "An upload past the device's frameUploadBytes budget: the call that found the staging full, the later calls of its pass and the frame's submission.");
     case mrhi_diagnosticFrameIndirectDraws:
-        return "A counted multi-draw whose maxCount takes the frame past the device's frameIndirectDraws budget.";
+        return TEXT(mrhi_diagnosticFrameIndirectDraws, "A counted multi-draw whose maxCount takes the frame past the device's frameIndirectDraws budget.");
     case mrhi_diagnosticReadbacks:
-        return "A readback recorded while the device's readbacks budget of them wait to be taken.";
+        return TEXT(mrhi_diagnosticReadbacks, "A readback recorded while the device's readbacks budget of them wait to be taken.");
     case mrhi_diagnosticReadbackBytes:
-        return "A readback whose bytes do not fit the room of the device's readbackBytes ring that readbacks not yet taken leave.";
+        return TEXT(mrhi_diagnosticReadbackBytes, "A readback whose bytes do not fit the room of the device's readbackBytes ring that readbacks not yet taken leave.");
     case mrhi_diagnosticFramesInFlight:
-        return "A frame begun while the device's framesInFlight frames still run.";
+        return TEXT(mrhi_diagnosticFramesInFlight, "A frame begun while the device's framesInFlight frames still run.");
     case mrhi_diagnosticNotifications:
-        return "A frame submitted or a readback recorded while the device's notification queue has no room for its answer: take the records waiting there.";
+        return TEXT(mrhi_diagnosticNotifications, "A frame submitted or a readback recorded while the device's notification queue has no room for its answer: take the records waiting there.");
     case mrhi_diagnosticNativePasses:
-        return "A native pass added past MRHI_MAX_NATIVE_PASSES in one frame.";
+        return TEXT(mrhi_diagnosticNativePasses, "A native pass added past MRHI_MAX_NATIVE_PASSES in one frame.");
     case mrhi_diagnosticSubmitMemory:
-        return "A driver refused a frame's submission for memory: for its transients, for the views, descriptor sets and buffers it makes to run the frame, or for the submission itself.";
+        return TEXT(mrhi_diagnosticSubmitMemory, "A driver refused a frame's submission for memory: for its transients, for the views, descriptor sets and buffers it makes to run the frame, or for the submission itself.");
     case mrhi_diagnosticSubmitDescriptors:
-        return "A driver refused a frame's submission when the descriptors it binds the frame's tables through ran out: Direct3D 12's descriptor rings, Vulkan's descriptor pools.";
+        return TEXT(mrhi_diagnosticSubmitDescriptors, "A driver refused a frame's submission when the descriptors it binds the frame's tables through ran out: Direct3D 12's descriptor rings, Vulkan's descriptor pools.");
     case mrhi_diagnosticSubmitScratch:
-        return "A driver refused a frame's submission when its scratch buffer ran out: the room Direct3D 12 writes indirect commands' arguments in.";
+        return TEXT(mrhi_diagnosticSubmitScratch, "A driver refused a frame's submission when its scratch buffer ran out: the room Direct3D 12 writes indirect commands' arguments in.");
     case mrhi_diagnosticSubmitCommandLists:
-        return "A driver refused a frame's submission when it could not make, reset, begin or end a command list or buffer for a part of the frame.";
+        return TEXT(mrhi_diagnosticSubmitCommandLists, "A driver refused a frame's submission when it could not make, reset, begin or end a command list or buffer for a part of the frame.");
     case mrhi_diagnosticDriverSubmitBudget:
-        return "A driver refused a frame for capacity without naming one of the submit codes for the budget that ran out, or named one with another result.";
+        return TEXT(mrhi_diagnosticDriverSubmitBudget, "A driver refused a frame for capacity without naming one of the submit codes for the budget that ran out, or named one with another result.");
     case mrhi_diagnosticLimitTextureDimension2d:
-        return "A value past the device's textureDimension2d limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.";
+        return TEXT(mrhi_diagnosticLimitTextureDimension2d, "A value past the device's textureDimension2d limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.");
     case mrhi_diagnosticLimitTextureDimension3d:
-        return "A value past the device's textureDimension3d limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.";
+        return TEXT(mrhi_diagnosticLimitTextureDimension3d, "A value past the device's textureDimension3d limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.");
     case mrhi_diagnosticLimitTextureArrayLayers:
-        return "A value past the device's textureArrayLayers limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.";
+        return TEXT(mrhi_diagnosticLimitTextureArrayLayers, "A value past the device's textureArrayLayers limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.");
     case mrhi_diagnosticLimitBindingTables:
-        return "A value past the device's bindingTables limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.";
+        return TEXT(mrhi_diagnosticLimitBindingTables, "A value past the device's bindingTables limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.");
     case mrhi_diagnosticLimitBindingsPerTable:
-        return "A value past the device's bindingsPerTable limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.";
+        return TEXT(mrhi_diagnosticLimitBindingsPerTable, "A value past the device's bindingsPerTable limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.");
     case mrhi_diagnosticLimitSampledTexturesPerStage:
-        return "A value past the device's sampledTexturesPerStage limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.";
+        return TEXT(mrhi_diagnosticLimitSampledTexturesPerStage, "A value past the device's sampledTexturesPerStage limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.");
     case mrhi_diagnosticLimitSamplersPerStage:
-        return "A value past the device's samplersPerStage limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.";
+        return TEXT(mrhi_diagnosticLimitSamplersPerStage, "A value past the device's samplersPerStage limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.");
     case mrhi_diagnosticLimitStorageBuffersPerStage:
-        return "A value past the device's storageBuffersPerStage limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.";
+        return TEXT(mrhi_diagnosticLimitStorageBuffersPerStage, "A value past the device's storageBuffersPerStage limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.");
     case mrhi_diagnosticLimitStorageTexturesPerStage:
-        return "A value past the device's storageTexturesPerStage limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.";
+        return TEXT(mrhi_diagnosticLimitStorageTexturesPerStage, "A value past the device's storageTexturesPerStage limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.");
     case mrhi_diagnosticLimitUniformBuffersPerStage:
-        return "A value past the device's uniformBuffersPerStage limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.";
+        return TEXT(mrhi_diagnosticLimitUniformBuffersPerStage, "A value past the device's uniformBuffersPerStage limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.");
     case mrhi_diagnosticLimitUniformBindingBytes:
-        return "A value past the device's uniformBindingBytes limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.";
+        return TEXT(mrhi_diagnosticLimitUniformBindingBytes, "A value past the device's uniformBindingBytes limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.");
     case mrhi_diagnosticLimitStorageBindingBytes:
-        return "A value past the device's storageBindingBytes limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.";
+        return TEXT(mrhi_diagnosticLimitStorageBindingBytes, "A value past the device's storageBindingBytes limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.");
     case mrhi_diagnosticLimitUniformOffsetAlignment:
-        return "An offset off the device's uniformOffsetAlignment: mrhi_errorCapacity on the adapter's, mrhi_errorUnsupported off it too.";
+        return TEXT(mrhi_diagnosticLimitUniformOffsetAlignment, "An offset off the device's uniformOffsetAlignment: mrhi_errorCapacity on the adapter's, mrhi_errorUnsupported off it too.");
     case mrhi_diagnosticLimitStorageOffsetAlignment:
-        return "An offset off the device's storageOffsetAlignment: mrhi_errorCapacity on the adapter's, mrhi_errorUnsupported off it too.";
+        return TEXT(mrhi_diagnosticLimitStorageOffsetAlignment, "An offset off the device's storageOffsetAlignment: mrhi_errorCapacity on the adapter's, mrhi_errorUnsupported off it too.");
     case mrhi_diagnosticLimitVertexBuffers:
-        return "A value past the device's vertexBuffers limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.";
+        return TEXT(mrhi_diagnosticLimitVertexBuffers, "A value past the device's vertexBuffers limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.");
     case mrhi_diagnosticLimitTablesPlusVertexBuffers:
-        return "A value past the device's tablesPlusVertexBuffers limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.";
+        return TEXT(mrhi_diagnosticLimitTablesPlusVertexBuffers, "A value past the device's tablesPlusVertexBuffers limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.");
     case mrhi_diagnosticLimitBufferBytes:
-        return "A value past the device's bufferBytes limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.";
+        return TEXT(mrhi_diagnosticLimitBufferBytes, "A value past the device's bufferBytes limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.");
     case mrhi_diagnosticLimitVertexAttributes:
-        return "A value past the device's vertexAttributes limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.";
+        return TEXT(mrhi_diagnosticLimitVertexAttributes, "A value past the device's vertexAttributes limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.");
     case mrhi_diagnosticLimitVertexStride:
-        return "A value past the device's vertexStride limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.";
+        return TEXT(mrhi_diagnosticLimitVertexStride, "A value past the device's vertexStride limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.");
     case mrhi_diagnosticLimitInterStageVariables:
-        return "A value past the device's interStageVariables limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.";
+        return TEXT(mrhi_diagnosticLimitInterStageVariables, "A value past the device's interStageVariables limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.");
     case mrhi_diagnosticLimitColorBytesPerSample:
-        return "A value past the device's colorBytesPerSample limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.";
+        return TEXT(mrhi_diagnosticLimitColorBytesPerSample, "A value past the device's colorBytesPerSample limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.");
     case mrhi_diagnosticLimitWorkgroupStorageBytes:
-        return "A value past the device's workgroupStorageBytes limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.";
+        return TEXT(mrhi_diagnosticLimitWorkgroupStorageBytes, "A value past the device's workgroupStorageBytes limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.");
     case mrhi_diagnosticLimitWorkgroupInvocations:
-        return "A value past the device's workgroupInvocations limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.";
+        return TEXT(mrhi_diagnosticLimitWorkgroupInvocations, "A value past the device's workgroupInvocations limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.");
     case mrhi_diagnosticLimitWorkgroupSizeX:
-        return "A value past the device's workgroupSizeX limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.";
+        return TEXT(mrhi_diagnosticLimitWorkgroupSizeX, "A value past the device's workgroupSizeX limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.");
     case mrhi_diagnosticLimitWorkgroupSizeY:
-        return "A value past the device's workgroupSizeY limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.";
+        return TEXT(mrhi_diagnosticLimitWorkgroupSizeY, "A value past the device's workgroupSizeY limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.");
     case mrhi_diagnosticLimitWorkgroupSizeZ:
-        return "A value past the device's workgroupSizeZ limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.";
+        return TEXT(mrhi_diagnosticLimitWorkgroupSizeZ, "A value past the device's workgroupSizeZ limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.");
     case mrhi_diagnosticLimitWorkgroupsPerDimension:
-        return "A value past the device's workgroupsPerDimension limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.";
+        return TEXT(mrhi_diagnosticLimitWorkgroupsPerDimension, "A value past the device's workgroupsPerDimension limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.");
     case mrhi_diagnosticLimitRootBlockBytes:
-        return "A value past the device's rootBlockBytes limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.";
+        return TEXT(mrhi_diagnosticLimitRootBlockBytes, "A value past the device's rootBlockBytes limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.");
     case mrhi_diagnosticLimitHeapSize:
-        return "A value past the device's heapSize limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.";
+        return TEXT(mrhi_diagnosticLimitHeapSize, "A value past the device's heapSize limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.");
     case mrhi_diagnosticLimitSamplerHeapSize:
-        return "A value past the device's samplerHeapSize limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.";
+        return TEXT(mrhi_diagnosticLimitSamplerHeapSize, "A value past the device's samplerHeapSize limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.");
     case mrhi_diagnosticLimitMultiviewViews:
-        return "A value past the device's multiviewViews limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.";
+        return TEXT(mrhi_diagnosticLimitMultiviewViews, "A value past the device's multiviewViews limit: mrhi_errorCapacity within the adapter's, mrhi_errorUnsupported past it.");
     case mrhi_diagnosticAllocatorCall:
-        return "A function that would change the instance or device was called from inside its allocator.";
+        return TEXT(mrhi_diagnosticAllocatorCall, "A function that would change the instance or device was called from inside its allocator.");
     case mrhi_diagnosticDriverLossReport:
-        return "A driver reported a device loss with an unknown reason, or a message longer than MRHI_LOSS_MESSAGE_BYTES or not well-formed UTF-8; the core passed on mrhi_lossUnknown, and the message up to its first byte that is not well-formed UTF-8 within its room.";
+        return TEXT(mrhi_diagnosticDriverLossReport, "A driver reported a device loss with an unknown reason, or a message longer than MRHI_LOSS_MESSAGE_BYTES or not well-formed UTF-8; the core passed on mrhi_lossUnknown, and the message up to its first byte that is not well-formed UTF-8 within its room.");
     case mrhi_diagnosticDriverSurfaceCaps:
-        return "A driver reported surface caps with more than MRHI_SURFACE_COLORS colors, or a color whose format, primaries, transfer or range is unknown; the core kept the first MRHI_SURFACE_COLORS, dropped each unknown one, and reported a surface left without a color as not presentable.";
+        return TEXT(mrhi_diagnosticDriverSurfaceCaps, "A driver reported surface caps with more than MRHI_SURFACE_COLORS colors, or a color whose format, primaries, transfer or range is unknown; the core kept the first MRHI_SURFACE_COLORS, dropped each unknown one, and reported a surface left without a color as not presentable.");
     case mrhi_diagnosticDriverSurfaceFloors:
-        return "A driver reported surface caps as presentable without 8-bit sRGB in Rec. 709 among its colors, FIFO, opaque alpha, render target usage, or twin views or images; the core reported the adapter as not presenting to the surface.";
+        return TEXT(mrhi_diagnosticDriverSurfaceFloors, "A driver reported surface caps as presentable without 8-bit sRGB in Rec. 709 among its colors, FIFO, opaque alpha, render target usage, or twin views or images; the core reported the adapter as not presenting to the surface.");
     case mrhi_diagnosticDispatchIndexRange:
-        return "A dispatch of more than 2^32 - 1 workgroups, or invocations, by an entry point that reads the flattened workgroup_index, or global_invocation_index, builtin.";
+        return TEXT(mrhi_diagnosticDispatchIndexRange, "A dispatch of more than 2^32 - 1 workgroups, or invocations, by an entry point that reads the flattened workgroup_index, or global_invocation_index, builtin.");
     case mrhi_diagnosticTextureShared:
-        return "A shared texture def that is not 2D, of one mip, layer and sample, in a format sharing takes, or that is transient.";
+        return TEXT(mrhi_diagnosticTextureShared, "A shared texture def that is not 2D, of one mip, layer and sample, in a format sharing takes, or that is transient.");
     case mrhi_diagnosticSharedTextureDef:
-        return "A shared texture's description with an unknown driver, format or usage, a zero size or memory size, a texture the shared usage does not take, no handle, a turn no export gives (an odd one, or one past 2^62), or a zero id.";
+        return TEXT(mrhi_diagnosticSharedTextureDef, "A shared texture's description with an unknown driver, format or usage, a zero size or memory size, a texture the shared usage does not take, no handle, a turn no export gives (an odd one, or one past 2^62), or a zero id.");
     case mrhi_diagnosticSharedTurn:
-        return "A shared texture used while it is not ready: in the other side's turn, or before the other side's work on it finished (mrhiTexture_IsSharedReady).";
+        return TEXT(mrhi_diagnosticSharedTurn, "A shared texture used while it is not ready: in the other side's turn, or before the other side's work on it finished (mrhiTexture_IsSharedReady).");
     case mrhi_diagnosticHandOver:
-        return "A frame resource handed over that is not an imported shared texture.";
+        return TEXT(mrhi_diagnosticHandOver, "A frame resource handed over that is not an imported shared texture.");
     case mrhi_diagnosticSharedOpen:
-        return "A shared texture's export opened on a device that has it open already.";
+        return TEXT(mrhi_diagnosticSharedOpen, "A shared texture's export opened on a device that has it open already.");
     case mrhi_diagnosticPresentTimings:
-        return "A present time requested past the device's presentTimings budget.";
+        return TEXT(mrhi_diagnosticPresentTimings, "A present time requested past the device's presentTimings budget.");
     case mrhi_diagnosticPresentTimeRequest:
-        return "A present time requested for a resource that is not a surface image, or twice for an image.";
+        return TEXT(mrhi_diagnosticPresentTimeRequest, "A present time requested for a resource that is not a surface image, or twice for an image.");
     case mrhi_diagnosticPresentTarget:
-        return "A target time set on a resource that is not a surface image.";
+        return TEXT(mrhi_diagnosticPresentTarget, "A target time set on a resource that is not a surface image.");
     case mrhi_diagnosticPresentTargetHorizon:
-        return "A target time more than a second past the host's clock.";
+        return TEXT(mrhi_diagnosticPresentTargetHorizon, "A target time more than a second past the host's clock.");
     default:
         return "An unknown diagnostic code.";
     }

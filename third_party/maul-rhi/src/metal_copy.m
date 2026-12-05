@@ -238,14 +238,80 @@ void mrhiMetalCopyZeros(mrhiMetalEncoder* encoder, const mrhiCommand* command)
     }
 }
 
+// Marks the queries of a timestamp set the frame's passes before the
+// encoder's wrote.
+static void Written(const mrhiMetalEncoder* encoder, uint64_t set, uint64_t* bits)
+{
+    const mrhiDriverFrame* frame = encoder->frame;
+    for (const mrhiDriverPass* pass = frame->passes; pass != encoder->pass; ++pass)
+    {
+        if (pass->timestampSet != set)
+        {
+            continue;
+        }
+        const uint32_t ends[2] = {pass->timestampBegin, pass->timestampEnd};
+        for (int i = 0; i < 2; ++i)
+        {
+            if (ends[i] != MRHI_NO_QUERY)
+            {
+                bits[ends[i] / 64] |= UINT64_C(1) << (ends[i] % 64);
+            }
+        }
+    }
+}
+
+// Resolves a timestamp set's queries: a run the frame wrote from the
+// counter sample buffer, a run it did not as zeros, since the buffer
+// keeps the samples of frames before. The lanes have the resolve wait
+// until the command buffers that wrote them have completed, before
+// which Metal does not promise them written.
+static void ResolveTimestamps(mrhiMetalEncoder* encoder, const mrhiCommand* command, uint32_t first,
+                              uint32_t count)
+{
+    uint64_t bits[MRHI_MAX_QUERY_SET_QUERIES / 64] = {0};
+    Written(encoder, command->b, bits);
+    id<MTLCounterSampleBuffer> samples = mrhiMetalObject(command->b);
+    id<MTLBuffer> destination = encoder->objects[command->a - 1];
+    uint32_t run = first;
+    while (run < first + count)
+    {
+        bool written = (bits[run / 64] >> (run % 64)) & 1;
+        uint32_t end = run + 1;
+        while (end < first + count && (((bits[end / 64] >> (end % 64)) & 1) != 0) == written)
+        {
+            ++end;
+        }
+        NSUInteger offset = (NSUInteger)(command->d + (uint64_t)(run - first) * 8);
+        if (written)
+        {
+            [encoder->blit resolveCounters:samples
+                                   inRange:NSMakeRange(run, end - run)
+                         destinationBuffer:destination
+                         destinationOffset:offset];
+        }
+        else
+        {
+            [encoder->blit fillBuffer:destination
+                                range:NSMakeRange(offset, (NSUInteger)(end - run) * 8)
+                                value:0];
+        }
+        run = end;
+    }
+}
+
 void mrhiMetalResolve(mrhiMetalEncoder* encoder, const mrhiCommand* command)
 {
     MRHI_ASSERT(encoder->blit != nil);
-    uint64_t first = (uint32_t)command->c;
-    uint64_t count = (uint32_t)(command->c >> 32);
+    uint32_t first = (uint32_t)command->c;
+    uint32_t count = (uint32_t)(command->c >> 32);
+    if (mrhiMetalIsTimestamps(command->b))
+    {
+        ResolveTimestamps(encoder, command, first, count);
+        return;
+    }
     [encoder->blit copyFromBuffer:mrhiMetalObject(command->b)
-                     sourceOffset:first * 8
+                     sourceOffset:(NSUInteger)first * 8
                          toBuffer:encoder->objects[command->a - 1]
                 destinationOffset:command->d
-                             size:count * 8];
+                             size:(NSUInteger)count * 8];
 }

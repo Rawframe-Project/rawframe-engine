@@ -272,7 +272,7 @@ mrhiResult mrhiImportSharedTexture(mrhiDevice* device, const mrhiSharedTextureDe
         // turn it exported in.
         .turn = def->shared.turn + 1,
         .exportId = def->shared.id,
-        .openedAfter = device->lastSubmitted,
+        .openedAfter = device->submissions,
     };
     slot->def.label = nullptr;
     slot->def.labelLength = 0;
@@ -315,7 +315,7 @@ bool mrhiSharedTurnBegun(const mrhiDevice* device, const mrhiTextureSlot* slot)
     // value until it finishes.
     for (uint32_t i = 0; slot->openedAfter != 0 && i < device->runningCount; ++i)
     {
-        if (device->running[i] <= slot->openedAfter)
+        if (device->runningSerials[i] <= slot->openedAfter)
         {
             return false;
         }

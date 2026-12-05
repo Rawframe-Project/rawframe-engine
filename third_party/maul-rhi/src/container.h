@@ -71,6 +71,14 @@ typedef struct mrhiMetalEntry
 // A Metal index the map leaves unused.
 #define MRHI_METAL_NONE 255
 
+// The buffer indices of the pass's heaps, each an argument buffer of
+// 8-byte entries, or MRHI_METAL_NONE when no entry reads that heap.
+typedef struct mrhiMetalHeaps
+{
+    uint8_t resources;
+    uint8_t samplers;
+} mrhiMetalHeaps;
+
 // A D3D12 register and its space.
 typedef struct mrhiD3d12Place
 {
@@ -178,9 +186,10 @@ mrhiShaderVariable mrhiContainerVariable(const mrhiContainer* container, uint32_
 mrhiShaderConstant mrhiContainerConstant(const mrhiContainer* container, uint32_t index);
 
 // The Metal map of a checked container with Metal code: the root block's
-// buffer index (MRHI_METAL_NONE when it is empty), an entry's code, and a
-// binding's index in its class.
+// buffer index (MRHI_METAL_NONE when it is empty), the heaps' buffer
+// indices, an entry's code, and a binding's index in its class.
 uint8_t mrhiContainerMetalRoot(const mrhiContainer* container);
+mrhiMetalHeaps mrhiContainerMetalHeaps(const mrhiContainer* container);
 mrhiMetalEntry mrhiContainerMetalEntry(const mrhiContainer* container, uint32_t index);
 uint8_t mrhiContainerMetalIndex(const mrhiContainer* container, uint32_t binding);
 

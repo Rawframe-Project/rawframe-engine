@@ -19,6 +19,7 @@
 #
 # usage: fetch_shader_tools.py DIR
 
+import copy
 import hashlib
 import os
 import platform
@@ -89,11 +90,12 @@ def unpack_linux(archive, folder):
             if member.issym():
                 if "/" in member.linkname or member.linkname in ("", ".", ".."):
                     sys.exit(f"fetch_shader_tools: {name} links outside its directory")
-                member = member.replace(name=target)
-            elif member.isfile():
-                member = member.replace(name=target)
-            else:
+            elif not member.isfile():
                 sys.exit(f"fetch_shader_tools: {name} is neither a file nor a link")
+            # A renamed copy: TarInfo.replace is missing before Python
+            # 3.12 and its backports (3.9.17, 3.10.12, 3.11.4).
+            member = copy.copy(member)
+            member.name = target
             if hasattr(tarfile, "data_filter"):
                 tar.extract(member, folder, filter="data")
             else:

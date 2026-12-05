@@ -213,6 +213,9 @@ typedef struct mrhiVulkanFrames
     VkDeviceSize readbackSize;
     bool readbackCoherent;
     VkDeviceSize atom;
+    // Whether the device enabled multiDrawIndirect, with the counted
+    // multi-draw, so that a multi-draw without a count is one call.
+    bool multiDraw;
     // The kernel guarding indirect dispatches' counts
     // (src/vulkan_guard.comp), its layout and module; the device's
     // workgroupsPerDimension it holds them to; and the bytes of each

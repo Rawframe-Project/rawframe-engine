@@ -8,8 +8,13 @@
 // pipeline may still be named by the next frame submitted, so it waits
 // until that frame is committed, whose command buffers then hold what it
 // uses; surfaces are
-// layers (metal_surface.m). Heaps are not made yet: those calls answer
-// mrhi_errorUnsupported.
+// layers (metal_surface.m). A heap is a buffer whose entries the device
+// writes in place (metal_resource.h). A frame may read a sealed object
+// through a heap without naming it, so nothing holds that object for the
+// frame: a destroyed object also waits for every frame submitted before
+// it to finish, and an object a heap entry names is kept resident in the
+// device's residency set, which every lane's queue carries, until it is
+// released.
 
 #include "metal_device.h"
 
@@ -26,11 +31,32 @@
 #include <stdalign.h>
 #include <string.h>
 
-// A destroyed object or pipeline waiting for the next frame's commit.
+// The alignment of the heap's resource entries in its buffer: 256 bytes,
+// which any buffer argument's offset takes.
+#define METAL_OFFSET_ALIGNMENT 256
+
+// The kinds of object a device holds, each counted against its budget
+// from its making until its release.
+typedef enum Kind
+{
+    KIND_SAMPLER,
+    KIND_BUFFER,
+    KIND_TEXTURE,
+    KIND_VIEW,
+    KIND_QUERY_SET,
+    KIND_PIPELINE,
+    KIND_HEAP,
+    KIND_COUNT,
+} Kind;
+
+// A destroyed object or pipeline waiting for the next frame's commit and
+// for the frames submitted before it, the first `submitted` frames, to
+// finish.
 typedef struct Retiree
 {
     uint64_t handle;
-    bool pipeline;
+    uint64_t submitted;
+    Kind kind;
 } Retiree;
 
 typedef struct MetalDevice
@@ -44,38 +70,159 @@ typedef struct MetalDevice
     Retiree* retirees;
     uint32_t retireeCount;
     uint32_t retireeLimit;
+    // The objects of each kind made and not yet released, retirees among
+    // them, and each kind's budget. A handle is the object itself, so
+    // nothing else bounds them: past its budget a kind is refused for
+    // capacity until a retiree is released, as the other drivers refuse
+    // once their slots are taken.
+    uint32_t held[KIND_COUNT];
+    uint32_t budgets[KIND_COUNT];
+    // The residency set of the objects heap entries name (an
+    // id<MTLResidencySet>, nil without heaps), and whether it changed
+    // since its last commit.
+    id resident;
+    bool residentChanged;
+    // The CPU and GPU timestamps sampled as the device opened, and the
+    // nanoseconds per GPU tick worked out from them at the first ask (0
+    // until then).
+    MTLTimestamp cpuAt;
+    MTLTimestamp gpuAt;
+    double period;
 } MetalDevice;
 
-static void Retire(MetalDevice* device, uint64_t handle, bool pipeline)
+static void Retire(MetalDevice* device, uint64_t handle, Kind kind)
 {
     // One entry per object the device holds at most.
     MRHI_ASSERT(device->retireeCount < device->retireeLimit);
-    device->retirees[device->retireeCount++] = (Retiree){.handle = handle, .pipeline = pipeline};
+    device->retirees[device->retireeCount++] =
+        (Retiree){.handle = handle, .submitted = device->frames.submitted, .kind = kind};
 }
 
-static void ReleaseRetirees(MetalDevice* device)
+// Whether a kind is within its budget, so that one more may be made.
+static bool HasRoom(const MetalDevice* device, Kind kind)
 {
+    return device->held[kind] < device->budgets[kind];
+}
+
+// Counts an object made, on success.
+static mrhiResult Held(MetalDevice* device, Kind kind, mrhiResult status)
+{
+    device->held[kind] += status == mrhi_success ? 1 : 0;
+    return status;
+}
+
+// Releases an object, out of the residency set first.
+static void ReleaseObject(MetalDevice* device, uint64_t handle)
+{
+    if (device->resident != nil)
+    {
+        if (@available(macOS 15.0, iOS 18.0, *))
+        {
+            id object = mrhiMetalObject(handle);
+            if ([object conformsToProtocol:@protocol(MTLAllocation)])
+            {
+                [(id<MTLResidencySet>)device->resident removeAllocation:object];
+                device->residentChanged = true;
+            }
+        }
+    }
+    mrhiMetalRelease(handle);
+}
+
+// Releases the retirees whose wait is over, or every one when all is
+// set.
+static void ReleaseRetirees(MetalDevice* device, bool all)
+{
+    uint32_t kept = 0;
     for (uint32_t i = 0; i < device->retireeCount; ++i)
     {
-        const Retiree* retiree = &device->retirees[i];
-        if (retiree->pipeline)
+        Retiree retiree = device->retirees[i];
+        bool over = device->frames.submitted > retiree.submitted &&
+                    device->frames.reported >= retiree.submitted;
+        if (!all && !over)
         {
-            mrhiMetalReleasePipeline(&device->pipelines, retiree->handle);
+            device->retirees[kept++] = retiree;
+            continue;
+        }
+        MRHI_ASSERT(device->held[retiree.kind] > 0);
+        --device->held[retiree.kind];
+        if (retiree.kind == KIND_PIPELINE)
+        {
+            mrhiMetalReleasePipeline(&device->pipelines, retiree.handle);
         }
         else
         {
-            mrhiMetalRelease(retiree->handle);
+            ReleaseObject(device, retiree.handle);
         }
     }
-    device->retireeCount = 0;
+    device->retireeCount = kept;
+}
+
+// Keeps the texture or buffer a heap entry names resident: a view's
+// texture, whose memory it shares.
+static void KeepResident(MetalDevice* device, uint64_t handle)
+{
+    if (@available(macOS 15.0, iOS 18.0, *))
+    {
+        id object = mrhiMetalObject(handle);
+        if ([object conformsToProtocol:@protocol(MTLTexture)] &&
+            ((id<MTLTexture>)object).parentTexture != nil)
+        {
+            object = ((id<MTLTexture>)object).parentTexture;
+        }
+        [(id<MTLResidencySet>)device->resident addAllocation:object];
+        device->residentChanged = true;
+    }
+}
+
+// Makes the residency set and hands it to every lane's queue: false when
+// Metal makes none.
+static bool OpenResidency(MetalDevice* device)
+{
+    if (@available(macOS 15.0, iOS 18.0, *))
+    {
+        @autoreleasepool
+        {
+            MTLResidencySetDescriptor* descriptor =
+                [[[MTLResidencySetDescriptor alloc] init] autorelease];
+            descriptor.label = @"heap entries";
+            NSError* error = nil;
+            id<MTLResidencySet> set = [device->device newResidencySetWithDescriptor:descriptor
+                                                                              error:&error];
+            if (set == nil)
+            {
+                return false;
+            }
+            device->resident = set;
+            for (int lane = 0; lane < mrhiMetalLaneCount; ++lane)
+            {
+                [device->frames.lanes.queues[lane] addResidencySet:set];
+            }
+        }
+        return true;
+    }
+    // Heaps are granted only where residency sets exist.
+    MRHI_ASSERT(false);
+    return false;
 }
 
 static void Destroy(void* self)
 {
     MetalDevice* device = self;
     mrhiMetalCloseFrames(&device->frames);
+    ReleaseRetirees(device, true);
+    if (device->resident != nil)
+    {
+        if (@available(macOS 15.0, iOS 18.0, *))
+        {
+            for (int lane = 0; lane < mrhiMetalLaneCount; ++lane)
+            {
+                [device->frames.lanes.queues[lane] removeResidencySet:device->resident];
+            }
+        }
+        [device->resident release];
+    }
     mrhiMetalCloseLanes(&device->frames.lanes);
-    ReleaseRetirees(device);
     [device->queue release];
     [device->device release];
     mrhiAllocator allocator = device->allocator;
@@ -84,48 +231,79 @@ static void Destroy(void* self)
 
 static mrhiResult CreateSampler(void* self, const mrhiSamplerDef* def, uint64_t* handleOut)
 {
-    const MetalDevice* device = self;
-    return mrhiMetalCreateSampler(device->device, def, handleOut);
+    MetalDevice* device = self;
+    *handleOut = 0;
+    return HasRoom(device, KIND_SAMPLER)
+               ? Held(device, KIND_SAMPLER, mrhiMetalCreateSampler(device->device, def, handleOut))
+               : mrhi_errorCapacity;
 }
 
 static mrhiResult CreateBuffer(void* self, const mrhiBufferDef* def, uint64_t* handleOut)
 {
-    const MetalDevice* device = self;
-    return mrhiMetalCreateBuffer(device->device, def, handleOut);
+    MetalDevice* device = self;
+    *handleOut = 0;
+    return HasRoom(device, KIND_BUFFER)
+               ? Held(device, KIND_BUFFER, mrhiMetalCreateBuffer(device->device, def, handleOut))
+               : mrhi_errorCapacity;
 }
 
 static mrhiResult CreateTexture(void* self, const mrhiTextureDef* def, uint64_t* handleOut)
 {
-    const MetalDevice* device = self;
-    return (def->usage & mrhi_textureShared) != 0
-               ? mrhiMetalMakeShared(device->device, def, handleOut)
-               : mrhiMetalCreateTexture(device->device, def, handleOut);
+    MetalDevice* device = self;
+    *handleOut = 0;
+    if (!HasRoom(device, KIND_TEXTURE))
+    {
+        return mrhi_errorCapacity;
+    }
+    return Held(device, KIND_TEXTURE,
+                (def->usage & mrhi_textureShared) != 0
+                    ? mrhiMetalMakeShared(device->device, def, handleOut)
+                    : mrhiMetalCreateTexture(device->device, def, handleOut));
 }
 
 static mrhiResult CreateView(void* self, uint64_t texture, const mrhiViewDef* def,
                              uint64_t* handleOut)
 {
-    (void)self;
-    return mrhiMetalCreateView(texture, def, handleOut);
+    MetalDevice* device = self;
+    *handleOut = 0;
+    return HasRoom(device, KIND_VIEW)
+               ? Held(device, KIND_VIEW, mrhiMetalCreateView(texture, def, handleOut))
+               : mrhi_errorCapacity;
 }
 
 static mrhiResult CreateQuerySet(void* self, const mrhiQuerySetDef* def, uint64_t* handleOut)
 {
-    const MetalDevice* device = self;
-    return mrhiMetalCreateQuerySet(device->device, def, handleOut);
+    MetalDevice* device = self;
+    *handleOut = 0;
+    return HasRoom(device, KIND_QUERY_SET)
+               ? Held(device, KIND_QUERY_SET,
+                      mrhiMetalCreateQuerySet(device->device, def, handleOut))
+               : mrhi_errorCapacity;
 }
 
-static void DestroyObject(void* self, uint64_t handle)
+static void DestroySampler(void* self, uint64_t handle)
 {
-    Retire(self, handle, false);
+    Retire(self, handle, KIND_SAMPLER);
 }
 
-// Heaps are never made, so never destroyed.
-static void Never(void* self, uint64_t handle)
+static void DestroyBuffer(void* self, uint64_t handle)
 {
-    (void)self;
-    (void)handle;
-    MRHI_ASSERT(false);
+    Retire(self, handle, KIND_BUFFER);
+}
+
+static void DestroyTexture(void* self, uint64_t handle)
+{
+    Retire(self, handle, KIND_TEXTURE);
+}
+
+static void DestroyView(void* self, uint64_t handle)
+{
+    Retire(self, handle, KIND_VIEW);
+}
+
+static void DestroyQuerySet(void* self, uint64_t handle)
+{
+    Retire(self, handle, KIND_QUERY_SET);
 }
 
 static mrhiResult ConfigureSurface(void* self, uint64_t surface, const mrhiSurfaceConfig* config,
@@ -159,21 +337,29 @@ static mrhiResult CreateComputePipeline(void* self, const mrhiDriverComputePipel
                                         uint64_t tag, uint64_t* handleOut)
 {
     MetalDevice* device = self;
-    return mrhiMetalCreateCompute(&device->pipelines, pipeline, tag, handleOut);
+    *handleOut = 0;
+    return HasRoom(device, KIND_PIPELINE)
+               ? Held(device, KIND_PIPELINE,
+                      mrhiMetalCreateCompute(&device->pipelines, pipeline, tag, handleOut))
+               : mrhi_errorCapacity;
 }
 
 static mrhiResult CreateGraphicsPipeline(void* self, const mrhiDriverGraphicsPipeline* pipeline,
                                          uint64_t tag, uint64_t* handleOut)
 {
     MetalDevice* device = self;
-    return mrhiMetalCreateGraphics(&device->pipelines, pipeline, tag, handleOut);
+    *handleOut = 0;
+    return HasRoom(device, KIND_PIPELINE)
+               ? Held(device, KIND_PIPELINE,
+                      mrhiMetalCreateGraphics(&device->pipelines, pipeline, tag, handleOut))
+               : mrhi_errorCapacity;
 }
 
 static void DestroyPipeline(void* self, uint64_t handle)
 {
     MetalDevice* device = self;
     mrhiMetalForgetPipeline(&device->pipelines, handle);
-    Retire(device, handle, true);
+    Retire(device, handle, KIND_PIPELINE);
 }
 
 // Metal says only that a command buffer failed, with its error.
@@ -200,7 +386,6 @@ static void ReleaseImage(void* self, uint64_t swapchain, uint64_t image)
     mrhiMetalReleaseImage(image);
 }
 
-// Timestamps are not granted yet, so the core never asks.
 static mrhiResult ExportTexture(void* self, uint64_t texture, mrhiSharedTexture* sharedOut)
 {
     const MetalDevice* device = self;
@@ -210,8 +395,12 @@ static mrhiResult ExportTexture(void* self, uint64_t texture, mrhiSharedTexture*
 static mrhiResult ImportTexture(void* self, const mrhiSharedTexture* shared,
                                 const mrhiTextureDef* def, uint64_t* handleOut)
 {
-    const MetalDevice* device = self;
-    return mrhiMetalImportShared(device->device, shared, def, handleOut);
+    MetalDevice* device = self;
+    *handleOut = 0;
+    return HasRoom(device, KIND_TEXTURE)
+               ? Held(device, KIND_TEXTURE,
+                      mrhiMetalImportShared(device->device, shared, def, handleOut))
+               : mrhi_errorCapacity;
 }
 
 MRHI_NODISCARD static bool SharedReady(void* self, uint64_t texture, uint64_t value)
@@ -220,10 +409,22 @@ MRHI_NODISCARD static bool SharedReady(void* self, uint64_t texture, uint64_t va
     return mrhiMetalSharedReady(texture, value);
 }
 
+// The CPU's nanoseconds over the GPU's ticks since the device opened,
+// from sampleTimestamps, kept from the first ask. Apple's GPUs count
+// nanoseconds of the CPU's clock, which makes it 1; a span too short to
+// tell is taken as that.
 static double TimestampPeriod(void* self)
 {
-    (void)self;
-    return 0.0;
+    MetalDevice* device = self;
+    if (device->period == 0.0)
+    {
+        MTLTimestamp cpu = 0;
+        MTLTimestamp gpu = 0;
+        [device->device sampleTimestamps:&cpu gpuTimestamp:&gpu];
+        bool told = gpu > device->gpuAt && cpu > device->cpuAt;
+        device->period = told ? (double)(cpu - device->cpuAt) / (double)(gpu - device->gpuAt) : 1.0;
+    }
+    return device->period;
 }
 
 // Metal keeps its own cache of compiled functions: the driver's is
@@ -261,6 +462,14 @@ static mrhiResult SubmitFrame(void* self, const mrhiDriverFrame* frame, uint64_t
                               mrhiDiagnosticCode* budgetOut)
 {
     MetalDevice* device = self;
+    if (device->residentChanged)
+    {
+        if (@available(macOS 15.0, iOS 18.0, *))
+        {
+            [(id<MTLResidencySet>)device->resident commit];
+        }
+        device->residentChanged = false;
+    }
     mrhiResult status = mrhiMetalSubmitFrame(&device->frames, frame, tag);
     // Metal runs out only of the memory a frame's buffers and transients
     // take.
@@ -270,7 +479,7 @@ static mrhiResult SubmitFrame(void* self, const mrhiDriverFrame* frame, uint64_t
     }
     if (status == mrhi_success)
     {
-        ReleaseRetirees(device);
+        ReleaseRetirees(device, false);
     }
     return status;
 }
@@ -279,7 +488,9 @@ static size_t Poll(void* self, mrhiDriverEvent* events, size_t capacity)
 {
     MetalDevice* device = self;
     size_t moved = mrhiMetalPollPipelines(&device->pipelines, events, capacity);
-    return moved + mrhiMetalPollFrames(&device->frames, events + moved, capacity - moved);
+    moved += mrhiMetalPollFrames(&device->frames, events + moved, capacity - moved);
+    ReleaseRetirees(device, false);
+    return moved;
 }
 
 static bool WaitFrame(void* self, uint64_t tag, uint64_t timeoutNs)
@@ -290,29 +501,32 @@ static bool WaitFrame(void* self, uint64_t tag, uint64_t timeoutNs)
 
 static mrhiResult CreateHeap(void* self, const mrhiHeapDef* def, uint64_t* handleOut)
 {
-    (void)self;
-    (void)def;
+    MetalDevice* device = self;
     *handleOut = 0;
-    return mrhi_errorUnsupported;
+    return HasRoom(device, KIND_HEAP)
+               ? Held(device, KIND_HEAP,
+                      mrhiMetalCreateHeap(device->device, device->frames.heapResourcesAt,
+                                          def->entries, def->label, def->labelLength, handleOut))
+               : mrhi_errorCapacity;
+}
+
+static void DestroyHeap(void* self, uint64_t handle)
+{
+    Retire(self, handle, KIND_HEAP);
 }
 
 static void WriteHeapEntry(void* self, uint64_t heap, uint32_t index,
                            const mrhiDriverHeapEntry* entry)
 {
-    (void)self;
-    (void)heap;
-    (void)index;
-    (void)entry;
-    MRHI_ASSERT(false);
+    MetalDevice* device = self;
+    mrhiMetalWriteHeapEntry(heap, device->frames.heapResourcesAt, index, entry);
+    KeepResident(device, entry->handle);
 }
 
 static void WriteHeapSampler(void* self, uint64_t heap, uint32_t index, uint64_t sampler)
 {
     (void)self;
-    (void)heap;
-    (void)index;
-    (void)sampler;
-    MRHI_ASSERT(false);
+    mrhiMetalWriteHeapSampler(heap, index, sampler);
 }
 
 static const mrhiDeviceDriverVtable s_vtable = {
@@ -320,13 +534,13 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .size = sizeof(mrhiDeviceDriverVtable),
     .destroy = Destroy,
     .createSampler = CreateSampler,
-    .destroySampler = DestroyObject,
+    .destroySampler = DestroySampler,
     .createBuffer = CreateBuffer,
-    .destroyBuffer = DestroyObject,
+    .destroyBuffer = DestroyBuffer,
     .createTexture = CreateTexture,
-    .destroyTexture = DestroyObject,
+    .destroyTexture = DestroyTexture,
     .createView = CreateView,
-    .destroyView = DestroyObject,
+    .destroyView = DestroyView,
     .configureSurface = ConfigureSurface,
     .unconfigureSurface = UnconfigureSurface,
     .createShader = CreateShader,
@@ -338,7 +552,7 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .acquireImage = AcquireImage,
     .releaseImage = ReleaseImage,
     .createQuerySet = CreateQuerySet,
-    .destroyQuerySet = DestroyObject,
+    .destroyQuerySet = DestroyQuerySet,
     .timestampPeriod = TimestampPeriod,
     .importPipelineCache = ImportPipelineCache,
     .exportPipelineCache = ExportPipelineCache,
@@ -348,7 +562,7 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .poll = Poll,
     .waitFrame = WaitFrame,
     .createHeap = CreateHeap,
-    .destroyHeap = Never,
+    .destroyHeap = DestroyHeap,
     .writeHeapEntry = WriteHeapEntry,
     .writeHeapSampler = WriteHeapSampler,
     .exportTexture = ExportTexture,
@@ -407,7 +621,7 @@ static Room RoomOf(const mrhiDeviceDef* def)
     room.handOvers = mrhiLayoutAdd(layout, (size_t)MRHI_METAL_FRAMES * room.handOverLimit,
                                    sizeof(mrhiMetalHandOver), alignof(mrhiMetalHandOver));
     uint64_t retirees = (uint64_t)limits->buffers + limits->textures + limits->views +
-                        limits->samplers + limits->querySets + limits->pipelines;
+                        limits->samplers + limits->querySets + limits->pipelines + limits->heaps;
     room.retireeLimit = retirees < UINT32_MAX ? (uint32_t)retirees : UINT32_MAX;
     room.retirees = mrhiLayoutAdd(layout, room.retireeLimit, sizeof(Retiree), alignof(Retiree));
     return room;
@@ -484,10 +698,29 @@ mrhiResult mrhiCreateMetalDevice(const mrhiAllocator* allocator, id<MTLDevice> d
         };
     }
     Lay(made, &room, &def->budgets);
+    const mrhiDeviceBudgets* budgets = &def->budgets;
+    made->budgets[KIND_SAMPLER] = budgets->samplers;
+    made->budgets[KIND_BUFFER] = budgets->buffers;
+    made->budgets[KIND_TEXTURE] = budgets->textures;
+    made->budgets[KIND_VIEW] = budgets->views;
+    made->budgets[KIND_QUERY_SET] = budgets->querySets;
+    made->budgets[KIND_PIPELINE] = budgets->pipelines;
+    made->budgets[KIND_HEAP] = budgets->heaps;
     made->frames.counted = def->features.multiDrawIndirectCount;
+    if (def->features.timestampQuery)
+    {
+        [made->device sampleTimestamps:&made->cpuAt gpuTimestamp:&made->gpuAt];
+    }
     made->frames.workgroupsPerDimension = def->limits.workgroupsPerDimension;
+    // The resource entries start on a boundary any buffer offset takes.
+    uint64_t samplerBytes = (uint64_t)def->limits.samplerHeapSize * MRHI_METAL_HEAP_ENTRY_BYTES;
+    made->frames.heapResourcesAt = def->features.bindlessSampling
+                                       ? (samplerBytes + METAL_OFFSET_ALIGNMENT - 1) /
+                                             METAL_OFFSET_ALIGNMENT * METAL_OFFSET_ALIGNMENT
+                                       : 0;
     if (!mrhiMetalOpenLanes(&made->frames.lanes, made->device, made->queue, made->queue.label) ||
-        mrhiMetalOpenFrames(&made->frames) != mrhi_success)
+        mrhiMetalOpenFrames(&made->frames) != mrhi_success ||
+        (def->features.bindlessSampling && !OpenResidency(made)))
     {
         Destroy(made);
         return mrhi_errorPlatform;

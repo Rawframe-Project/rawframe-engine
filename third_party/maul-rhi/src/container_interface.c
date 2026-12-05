@@ -6,6 +6,7 @@
 #include "container_interface.h"
 
 #include "bytes.h"
+#include "invariant.h"
 
 mrhiShaderVariable mrhiReadInterfaceRecord(const uint8_t* records, uint32_t index)
 {
@@ -68,20 +69,22 @@ bool mrhiAreInterfaceRecordsValid(const uint8_t* records, uint32_t count, mrhiIn
 }
 
 // Color outputs may share location 0 as the two sources of dual-source
-// blending, of one type and component count.
-bool mrhiAreInterfaceLocationsUnique(const uint8_t* records, uint32_t first, uint32_t count,
-                                     bool outputs)
+// blending, of one type and component count. Their locations lie below
+// MRHI_MAX_COLOR_TARGETS, so a range of more than its nine possible
+// records repeats one within its first ten, and the pairs compared stay
+// few however long the range.
+bool mrhiAreOutputLocationsUnique(const uint8_t* records, uint32_t first, uint32_t count)
 {
     uint32_t second = 0;
     uint32_t paired = 0;
     for (uint32_t i = 0; i < count; ++i)
     {
         mrhiShaderVariable record = mrhiReadInterfaceRecord(records, first + i);
-        second += outputs && record.interpolation != 0 ? 1 : 0;
+        second += record.interpolation != 0 ? 1 : 0;
         for (uint32_t j = 0; j < i; ++j)
         {
             mrhiShaderVariable other = mrhiReadInterfaceRecord(records, first + j);
-            bool sources = outputs && record.interpolation != other.interpolation &&
+            bool sources = record.interpolation != other.interpolation &&
                            record.type == other.type && record.components == other.components;
             if (other.location == record.location && !sources)
             {
@@ -92,4 +95,77 @@ bool mrhiAreInterfaceLocationsUnique(const uint8_t* records, uint32_t first, uin
     }
     // A second source has its first beside it.
     return second == paired;
+}
+
+// Whether record a comes before record b: by location, then by index.
+MRHI_NODISCARD static bool Before(const uint8_t* records, uint16_t a, uint16_t b)
+{
+    uint32_t aLocation = mrhiReadInterfaceRecord(records, a).location;
+    uint32_t bLocation = mrhiReadInterfaceRecord(records, b).location;
+    return aLocation < bLocation || (aLocation == bLocation && a < b);
+}
+
+// Moves a heap's record at an index down to its place among the count.
+static void SiftDown(const uint8_t* records, uint16_t* heap, uint32_t at, uint32_t count)
+{
+    for (uint32_t child = 2 * at + 1; child < count; child = 2 * at + 1)
+    {
+        if (child + 1 < count && Before(records, heap[child], heap[child + 1]))
+        {
+            ++child;
+        }
+        if (!Before(records, heap[at], heap[child]))
+        {
+            return;
+        }
+        uint16_t held = heap[at];
+        heap[at] = heap[child];
+        heap[child] = held;
+        at = child;
+    }
+}
+
+void mrhiFindNextLocations(const uint8_t* records, uint32_t count, uint16_t* order,
+                           uint16_t* nextOut)
+{
+    MRHI_ASSERT(count <= MRHI_MAX_CONTAINER_RECORDS);
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        order[i] = (uint16_t)i;
+        nextOut[i] = (uint16_t)count;
+    }
+    // A heap sort, which takes no memory and no more than n log n steps
+    // whatever the records.
+    for (uint32_t i = count / 2; i-- > 0;)
+    {
+        SiftDown(records, order, i, count);
+    }
+    for (uint32_t end = count; end-- > 1;)
+    {
+        uint16_t held = order[0];
+        order[0] = order[end];
+        order[end] = held;
+        SiftDown(records, order, 0, end);
+    }
+    for (uint32_t i = 1; i < count; ++i)
+    {
+        if (mrhiReadInterfaceRecord(records, order[i - 1]).location ==
+            mrhiReadInterfaceRecord(records, order[i]).location)
+        {
+            nextOut[order[i - 1]] = order[i];
+        }
+    }
+}
+
+bool mrhiAreRangeLocationsUnique(const uint16_t* next, uint32_t first, uint32_t count)
+{
+    uint32_t end = first + count;
+    for (uint32_t i = first; i < end; ++i)
+    {
+        if (next[i] < end)
+        {
+            return false;
+        }
+    }
+    return true;
 }

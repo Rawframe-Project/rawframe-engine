@@ -25,7 +25,7 @@ extern "C"
 #define MUI_VERSION_MINOR 3
 // x-release-please-end
 // x-release-please-start-patch
-#define MUI_VERSION_PATCH 11
+#define MUI_VERSION_PATCH 12
 // x-release-please-end
 
 // The binary interface a program is built for: the major and minor
