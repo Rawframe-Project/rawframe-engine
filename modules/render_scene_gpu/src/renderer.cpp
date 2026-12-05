@@ -13,6 +13,7 @@
 #include "models.h"
 #include "motion.h"
 #include "occlusion.h"
+#include "overlay.h"
 #include "particles.h"
 #include "picture.h"
 #include "pipelines.h"
@@ -103,6 +104,8 @@ struct SceneRenderer::State {
     std::optional<PicturePass> picture;
     /// Its post processes, where a view's camera has them.
     std::optional<PostProcessPass> post;
+    /// What an editor draws over its picture, where a view has any.
+    std::optional<OverlayPass> overlay;
     /// Its particles, trails, and beams, where a view draws any.
     ///
     std::unique_ptr<particles_gpu::Particles> particles;
@@ -404,6 +407,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY_ASSIGN(const bool kFocusing, made(frame->depthOfField.enabled, Effect::DepthOfField));
         RAWFRAME_TRY_ASSIGN(const bool kBlooming, made(frame->bloom.enabled, Effect::Bloom));
         RAWFRAME_TRY_ASSIGN(const bool kSmoothing, made(frame->fxaa, Effect::Fxaa));
+        RAWFRAME_TRY_ASSIGN(const bool kOverlaying, made(!frame->overlay.empty(), Effect::Overlay));
         RAWFRAME_TRY_ASSIGN(const bool kContacting, made(frame->contactShadows.enabled, Effect::ContactShadows));
         RAWFRAME_TRY_ASSIGN(const bool kDecaling, made(!frame->decals.empty(), Effect::Decals));
         RAWFRAME_TRY(decalAtlas->declare(*frame, kDecaling, *textures, writes));
@@ -512,6 +516,7 @@ struct SceneRenderer::State {
                                       kTabled,
                                       post->at(material::Insertion::BeforeTonemap) > 0,
                                       writes));
+        RAWFRAME_TRY(overlay->declare(*frame, kOverlaying, now.block.unjittered, open.width, open.height, writes));
         writes.push_back(wholeOf(now.skyResource, mrhi_accessCopyDestination));
         RAWFRAME_TRY(metering->declare(*frame, writes));
         writes.insert(writes.end(), meshWrites.begin(), meshWrites.end());
@@ -607,6 +612,7 @@ struct SceneRenderer::State {
         now.shown = focus->shown(motionBlur->shown(kSteady));
         RAWFRAME_TRY(bloom->addPasses(now.shown));
         RAWFRAME_TRY(addPicture(open, now.shown));
+        RAWFRAME_TRY(overlay->addPasses(models->depth(), resourceOf(open.picture)));
         declared = std::move(now);
         return {};
     }
@@ -737,6 +743,7 @@ struct SceneRenderer::State {
             return failed("the sky's light could not be written", kOutcome);
         }
         RAWFRAME_TRY(picture->write(now.upload));
+        RAWFRAME_TRY(overlay->write(now.upload));
         RAWFRAME_TRY(metering->write(now.upload));
         RAWFRAME_TRY(temporal->write(now.upload));
         RAWFRAME_TRY(occlusion->write(now.upload));
@@ -838,7 +845,8 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(picture->recordTonemap(*pipelines));
         RAWFRAME_TRY(post->record(*pipelines, material::Insertion::AfterTonemap));
         RAWFRAME_TRY(picture->recordFxaa(*pipelines));
-        return post->record(*pipelines, material::Insertion::SceneOutput);
+        RAWFRAME_TRY(post->record(*pipelines, material::Insertion::SceneOutput));
+        return overlay->record(*pipelines);
     }
 
     void ended(bool submitted) noexcept {
@@ -854,6 +862,8 @@ struct SceneRenderer::State {
         if (submitted) {
             ++statistics.frames;
             statistics.framesSmoothed += picture->smoothed() ? 1 : 0;
+            statistics.framesOverlaid += overlay->enabled() ? 1 : 0;
+            statistics.overlayPieces += overlay->drawn();
             statistics.framesOccluded += occlusion->enabled() ? 1 : 0;
             statistics.framesBloomed += bloom->enabled() ? 1 : 0;
             statistics.framesReflected += reflecting->enabled() ? 1 : 0;
@@ -960,6 +970,14 @@ SceneRenderer::made(render::Device& device, RendererLimits limits, const SceneRe
     state->picture.emplace(device.native());
     state->picture->timeBy(state->timer);
     state->post.emplace(device.native());
+    // The overlay smoothed by four samples a pixel where the picture's
+    // format takes them; its lines smooth their own sides either way.
+    state->pipelines->overlaySamples =
+        (device.sampleCounts(static_cast<std::uint32_t>(kPictureFormat)) & OverlayPass::kSamples) != 0
+            ? OverlayPass::kSamples
+            : 1;
+    state->overlay.emplace(device.native(), state->pipelines->overlaySamples);
+    state->overlay->timeBy(state->timer);
     if (sharing != nullptr) {
         RAWFRAME_TRY_ASSIGN(
             state->particles,

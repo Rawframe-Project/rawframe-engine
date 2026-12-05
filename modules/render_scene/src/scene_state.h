@@ -46,8 +46,10 @@ struct Scene::State {
     std::vector<particles::TrailInstance> trails;
     std::vector<particles::BeamInstance> beams;
     particles::Particles particles;
-    /// The lines shown.
+    /// The lines shown, and the gizmo with its part lit.
     std::vector<SceneLine> lines;
+    std::optional<view::GizmoMark> gizmo;
+    view::GizmoPart gizmoLit = view::GizmoPart::None;
     std::vector<LightInstance> punctual;
     std::optional<schema::ComponentRuntimeId> pose;
     /// Each entity's layer, and the layers whose models are left out.

@@ -447,6 +447,8 @@ public:
                       diagnostics::field("historyReused", statistics.historyReused),
                       diagnostics::field("framesMetered", statistics.framesMetered),
                       diagnostics::field("framesSmoothed", statistics.framesSmoothed),
+                      diagnostics::field("framesOverlaid", statistics.framesOverlaid),
+                      diagnostics::field("overlayPieces", statistics.overlayPieces),
                       diagnostics::field("framesOccluded", statistics.framesOccluded),
                       diagnostics::field("framesBloomed", statistics.framesBloomed),
                       diagnostics::field("framesReflected", statistics.framesReflected),

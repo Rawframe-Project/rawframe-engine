@@ -141,9 +141,10 @@ enum class Effect : std::uint8_t {
     Probes,
     Multisampled,
     PostProcess,
-    Skinning
+    Skinning,
+    Overlay
 };
-inline constexpr std::size_t kEffects = 13;
+inline constexpr std::size_t kEffects = 14;
 
 /// The scene's shaders, samplers, and pipelines: what every
 /// frame draws with asked of the device at once, each effect's when a view
@@ -170,6 +171,8 @@ struct Pipelines {
     mrhiShaderId probeShader{};
     mrhiShaderId resolveShader{};
     mrhiShaderId postShader{};
+    mrhiShaderId overlayShader{};
+    mrhiShaderId overlaidShader{};
     /// Compares a shadow map's depths, blending four (hardware 2x2 PCF).
     mrhiSamplerId shadowSampler{};
     /// Blends four texels, clamped at the edges: the picture before's
@@ -242,6 +245,12 @@ struct Pipelines {
     Asked bloomFirst;
     Asked bloomDown;
     Asked bloomUp;
+    /// The overlay's pieces into its target, and its target over the
+    /// picture; and the samples a pixel of its target takes, set before
+    /// they are first asked for.
+    Asked overlay;
+    Asked overlaid;
+    std::uint32_t overlaySamples = 1;
     /// The multisampled models' passes, and the samples a pixel they
     /// take: set once, before they are first asked for; nought until then.
     Multisampled multisampled;

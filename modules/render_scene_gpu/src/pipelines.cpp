@@ -9,6 +9,8 @@
 #include "generated/meter_container.h"
 #include "generated/motion_container.h"
 #include "generated/occlusion_container.h"
+#include "generated/overlay_container.h"
+#include "generated/overlaid_container.h"
 #include "generated/post_container.h"
 #include "generated/probe_container.h"
 #include "generated/reflect_container.h"
@@ -76,6 +78,8 @@ Pipelines::~Pipelines() {
                          &bloomFirst,
                          &bloomDown,
                          &bloomUp,
+                         &overlay,
+                         &overlaid,
                          &multisampled.depth,
                          &multisampled.cutout,
                          &multisampled.surfaces,
@@ -115,7 +119,9 @@ Pipelines::~Pipelines() {
                                        decalShader,
                                        probeShader,
                                        resolveShader,
-                                       postShader}) {
+                                       postShader,
+                                       overlayShader,
+                                       overlaidShader}) {
         static_cast<void>(mrhiDestroyShader(native, kShader));
     }
     for (auto& [kProgram, shading] : programs) {
@@ -698,6 +704,38 @@ result::Status Pipelines::askFor(Effect effect) {
         graded.colorTargets[0].format = kSceneFormat;
         return ask(graded, grade);
     }
+    case Effect::Overlay: {
+        // The overlay's pieces, premultiplied, each blended over those
+        // before into its target; then the target over the picture.
+        RAWFRAME_TRY(makeShader(kOverlayContainer, overlayShader));
+        mrhiGraphicsPipelineDef def = mrhiDefaultGraphicsPipelineDef();
+        constexpr std::string_view kLabel = "rawframe.scene.overlay";
+        def.label = kLabel.data();
+        def.labelLength = kLabel.size();
+        def.shader = overlayShader;
+        def.vertexEntry = "vs";
+        def.vertexEntryLength = 2;
+        def.fragmentEntry = "fs";
+        def.fragmentEntryLength = 2;
+        def.cullMode = mrhi_cullNone;
+        def.sampleCount = overlaySamples;
+        def.colorTargetCount = 1;
+        def.colorTargets[0].format = kPictureFormat;
+        def.colorTargets[0].blend = true;
+        def.colorTargets[0].color = {
+            .srcFactor = mrhi_blendOne, .dstFactor = mrhi_blendOneMinusSrcAlpha, .operation = mrhi_blendAdd};
+        def.colorTargets[0].alpha = def.colorTargets[0].color;
+        RAWFRAME_TRY(ask(def, overlay));
+        RAWFRAME_TRY(makeShader(kOverlaidContainer, overlaidShader));
+        constexpr std::string_view kOverLabel = "rawframe.scene.overlay.over";
+        def.label = kOverLabel.data();
+        def.labelLength = kOverLabel.size();
+        def.shader = overlaidShader;
+        def.fragmentEntry = "over";
+        def.fragmentEntryLength = 4;
+        def.sampleCount = 1;
+        return ask(def, overlaid);
+    }
     case Effect::Fxaa: {
         RAWFRAME_TRY(makeShader(kFxaaContainer, fxaaShader));
         // FXAA: the tonemapped picture into the frame's.
@@ -764,6 +802,8 @@ result::Result<bool> Pipelines::wanted(Effect effect) {
         return answered({&bloomFirst, &bloomDown, &bloomUp});
     case Effect::Fxaa:
         return answered({&fxaa});
+    case Effect::Overlay:
+        return answered({&overlay, &overlaid});
     case Effect::PostProcess:
         return answered({&postLinear, &postDisplay, &grade});
     case Effect::ContactShadows:

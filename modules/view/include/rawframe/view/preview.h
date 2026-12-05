@@ -12,6 +12,7 @@
 
 #include "rawframe/composition/participant.h"
 #include "rawframe/view/flight.h"
+#include "rawframe/view/gizmo.h"
 #include "rawframe/view/players.h"
 #include "rawframe/view/view.h"
 
@@ -29,11 +30,10 @@
 
 namespace rawframe::view {
 
-/// The ring a mark is drawn with about its point on the level plane, its
-/// turn's handle: its radius in meters, past the axes' meter, and
-/// the pieces it is drawn in.
+/// The radius in meters of the older mark's ring about its point on the
+/// level plane, its turn's handle, which picking finds until it moves onto
+/// the gizmo (`view/gizmo.h`).
 inline constexpr double kMarkRingRadius = 1.25;
-inline constexpr std::size_t kMarkRingPieces = 48;
 
 /// How a preview's scene is drawn: lit as the game is, its
 /// surfaces' own colors unlit, or their normals as colors. Named by
@@ -112,11 +112,13 @@ struct Outline {
 /// frame says how many it left out.
 inline constexpr std::size_t kMostFrameSteps = 4096;
 
-/// A mark's handles a preview draws, a bit each.
+/// The older mark's handles as the tooling still names them, a bit each:
+/// its axes, drawn as Move's gizmo, and its ring, as Rotate's.
 inline constexpr std::uint8_t kMarkAxes = 1;
 inline constexpr std::uint8_t kMarkRing = 2;
 
-/// A part of a mark: none, an axis (X, Y, Z), or the ring.
+/// A part of the older mark as the tooling still names it: none, an axis
+/// (X, Y, Z), or the ring, drawn as the ring about Y.
 enum class MarkPart : std::uint8_t {
     None,
     X,
@@ -191,28 +193,19 @@ public:
     [[nodiscard]] const Flight& flight() const noexcept {
         return flight_;
     }
-    /// A point the preview marks, where an author chose something,
-    /// drawn as three axes there; none for none. Counted, so a reader tells
-    /// a new mark.
-    /// Its `handles` drawn, a bit each, 1 the axes and 2 the ring, as
-    /// the author's tool moves or turns.
-    void mark(const std::optional<std::array<double, 3>>& at,
-              MarkPart lit = MarkPart::None,
-              std::uint8_t handles = kMarkAxes | kMarkRing) noexcept {
-        marked_ = at;
+    /// What the preview marks, where an author chose something: its
+    /// tool's gizmo there (`view/gizmo.h`), `lit` the part under the
+    /// pointer; none for none. Counted, so a reader tells a new mark.
+    void mark(const std::optional<GizmoMark>& marked, GizmoPart lit = GizmoPart::None) noexcept {
+        marked_ = marked;
         lit_ = lit;
-        handles_ = handles;
         ++marks_;
     }
-    [[nodiscard]] std::uint8_t handles() const noexcept {
-        return handles_;
-    }
-    /// The part of the mark drawn lit, the handle the pointer is over.
-    [[nodiscard]] MarkPart lit() const noexcept {
-        return lit_;
-    }
-    [[nodiscard]] const std::optional<std::array<double, 3>>& marked() const noexcept {
+    [[nodiscard]] const std::optional<GizmoMark>& marked() const noexcept {
         return marked_;
+    }
+    [[nodiscard]] GizmoPart lit() const noexcept {
+        return lit_;
     }
     [[nodiscard]] std::uint64_t marks() const noexcept {
         return marks_;
@@ -416,10 +409,9 @@ private:
     std::optional<Ray> lastClick_;
     std::uint64_t clicks_ = 0;
     std::uint16_t clickModifiers_ = 0;
-    std::optional<std::array<double, 3>> marked_;
+    std::optional<GizmoMark> marked_;
     std::uint64_t marks_ = 0;
-    MarkPart lit_ = MarkPart::None;
-    std::uint8_t handles_ = kMarkAxes | kMarkRing;
+    GizmoPart lit_ = GizmoPart::None;
     std::vector<std::vector<std::array<double, 3>>> paths_;
     std::vector<PassTiming> timings_;
     mutable bool timesAsked_ = false;
