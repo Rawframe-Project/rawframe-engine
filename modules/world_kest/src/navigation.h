@@ -348,13 +348,41 @@ public:
     [[nodiscard]] GridStep step(std::uint64_t id, double fromX, double fromY, double toX, double toY, bool diagonal);
     /// Tilemap `id`'s side of a cell in meters, nought for none.
     [[nodiscard]] double cell(std::uint64_t id) const noexcept;
+    /// As `step`, by a flow field built toward the goal's cell and kept for
+    /// every later asking, the least lately asked of kKeptGridFlows given
+    /// up for another: the middle of the next cell, or in the goal's cell
+    /// the goal itself, and what the way costs from here. None for a map
+    /// of more than kMostGridFlowCellsAsked cells, whose field would cost
+    /// too much to build on an asking.
+    [[nodiscard]] GridStep
+    flowStep(std::uint64_t id, double fromX, double fromY, double toX, double toY, bool diagonal);
 
 private:
     std::vector<GameTilemapResource> tilemaps_;
     std::map<std::uint64_t, std::unique_ptr<navigation::Grid>> grids_;
+    /// A grid flow field kept for its map, goal cell and moves, and when it
+    /// was last asked.
+    struct KeptGridFlow {
+        std::uint64_t id = 0;
+        navigation::GridCell goal;
+        bool diagonal = false;
+        std::unique_ptr<navigation::GridFlow> field;
+        std::uint64_t asked = 0;
+    };
+    std::vector<KeptGridFlow> flows_;
+    std::uint64_t flowAskings_ = 0;
 };
 
-/// Adds `Navigation.gridNext(tilemap, fromX, fromY, toX, toY, diagonal)`,
+/// The grid flow fields a game keeps, and the most cells a map may have to
+/// be asked by one.
+inline constexpr std::size_t kKeptGridFlows = 4;
+inline constexpr std::size_t kMostGridFlowCellsAsked = 65536;
+
+/// Adds `Navigation.gridFlow(tilemap, fromX, fromY, toX, toY, diagonal)`,
+/// the next cell by a flow field toward the goal (GameGrids::flowStep),
+/// safe for untrusted code as each field is bounded by
+/// kMostGridFlowCellsAsked cells; and
+/// `Navigation.gridNext(tilemap, fromX, fromY, toX, toY, diagonal)`,
 /// the next turn of the cheapest way across tilemap `tilemap`'s cells, in
 /// the map's meters from its top-left corner with +Y up, on eight
 /// neighbours or four; answered from `grids` (none for a null `grids`, a

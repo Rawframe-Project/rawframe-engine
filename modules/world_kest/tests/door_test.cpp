@@ -171,6 +171,70 @@ RAWFRAME_TEST(AWalkerAsksItsWayAcrossATilemapsCells) {
     RAWFRAME_EXPECT(grids.step(0xc1, 2.5, -0.5, 4.5, -0.5, true).x == 2.5);
 }
 
+RAWFRAME_TEST(WalkersFollowOneFlowFieldAcrossATilemapsCells) {
+    // The walled map of the test before.
+    constexpr std::string_view kMap = "tilemap 1\ntileset 0000000000000001 4 1\ncell 1\nsolid 1\ncost 9 2\n"
+                                      "grid 5 4\ntiles\n. . 1 . .\n. . 1 . .\n. . 1 . .\n. . . . .\n";
+    auto parsed = tilemap::parseTilemap(kMap);
+    // A map one row past what a flow field is built for.
+    std::string wide = "tilemap 1\ntileset 0000000000000001 4 1\ncell 1\ngrid 256 257\ntiles\n";
+    for (int row = 0; row < 257; ++row) {
+        for (int column = 0; column < 256; ++column) {
+            wide += column == 0 ? "." : " .";
+        }
+        wide += "\n";
+    }
+    auto wideParsed = tilemap::parseTilemap(wide);
+    RAWFRAME_EXPECT(parsed.has_value() && wideParsed.has_value());
+    if (!parsed.has_value() || !wideParsed.has_value()) {
+        return;
+    }
+    world_kest::GameGrids grids{
+        {world_kest::GameTilemapResource{
+             .id = 0xc1, .path = "walled.tilemap", .map = std::make_shared<const tilemap::Tilemap>(std::move(*parsed))},
+         world_kest::GameTilemapResource{.id = 0xc3,
+                                         .path = "wide.tilemap",
+                                         .map = std::make_shared<const tilemap::Tilemap>(std::move(*wideParsed))}}};
+    // On four, ten meters round the wall, one cell a step to the goal's
+    // cell, then the goal itself within it.
+    double x = 0.5;
+    double y = -0.5;
+    const world_kest::GridStep kFirst = grids.flowStep(0xc1, x, y, 4.25, -0.75, false);
+    RAWFRAME_EXPECT(kFirst.found && kFirst.remaining == 10);
+    std::size_t steps = 0;
+    for (; steps < 20; ++steps) {
+        const world_kest::GridStep kStep = grids.flowStep(0xc1, x, y, 4.25, -0.75, false);
+        if (!kStep.found) {
+            break;
+        }
+        RAWFRAME_EXPECT(std::abs(kStep.x - x) + std::abs(kStep.y - y) <= 1.0);
+        x = kStep.x;
+        y = kStep.y;
+        if (x == 4.25 && y == -0.75) {
+            ++steps;
+            break;
+        }
+    }
+    RAWFRAME_EXPECT(steps == 11 && x == 4.25 && y == -0.75);
+    // Fields for five more goals give the first one's up; asked again, it
+    // is built again and answers the same.
+    for (const double kGoalX : {0.5, 1.5, 3.5, 4.5, 0.5}) {
+        RAWFRAME_EXPECT(grids.flowStep(0xc1, 0.5, -3.5, kGoalX, kGoalX == 0.5 ? -1.5 : -0.5, true).found);
+    }
+    const world_kest::GridStep kAgain = grids.flowStep(0xc1, 0.5, -0.5, 4.25, -0.75, false);
+    RAWFRAME_EXPECT(kAgain.found && kAgain.x == kFirst.x && kAgain.y == kFirst.y &&
+                    kAgain.remaining == kFirst.remaining);
+    // From inside the wall, off the map, on a tilemap the game lacks, and on
+    // one too large for a field (where gridNext still answers): not found.
+    for (const world_kest::GridStep& kNone : {grids.flowStep(0xc1, 2.5, -0.5, 4.5, -0.5, true),
+                                              grids.flowStep(0xc1, -1, 0.5, 4.5, -0.5, true),
+                                              grids.flowStep(0xc2, 0.5, -0.5, 4.5, -0.5, true),
+                                              grids.flowStep(0xc3, 0.5, -0.5, 10.5, -0.5, true)}) {
+        RAWFRAME_EXPECT(!kNone.found && kNone.remaining == 0);
+    }
+    RAWFRAME_EXPECT(grids.step(0xc3, 0.5, -0.5, 10.5, -0.5, true).found);
+}
+
 RAWFRAME_TEST(AWalkerAsksItsWayAcrossTheWaypoints) {
     // roads.kest's Ask, as the program lays it out.
     struct Ask {

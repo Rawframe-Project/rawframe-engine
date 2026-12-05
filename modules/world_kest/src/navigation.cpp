@@ -139,6 +139,23 @@ void gridNextDoor(kest::DoorCall& call, void* context) noexcept {
     }
 }
 
+/// `Navigation.gridFlow(tilemap, fromX, fromY, toX, toY, diagonal)`.
+void gridFlowDoor(kest::DoorCall& call, void* context) noexcept {
+    auto* const kGrids = static_cast<GameGrids*>(context);
+    const double kFromX = call.real(1);
+    const double kFromY = call.real(2);
+    const GridStep kStep = kGrids != nullptr ? kGrids->flowStep(static_cast<std::uint64_t>(call.integer(0)),
+                                                                kFromX,
+                                                                kFromY,
+                                                                call.real(3),
+                                                                call.real(4),
+                                                                call.boolean(5))
+                                             : GridStep{.x = kFromX, .y = kFromY};
+    if (!call.answerValue(std::as_bytes(std::span{&kStep, 1}))) {
+        call.fail("the program's GridStep is not the engine's");
+    }
+}
+
 /// The bake as a system of the World.
 class BakeSystem final : public world::System {
 public:
@@ -898,12 +915,63 @@ GridStep GameGrids::step(std::uint64_t id, double fromX, double fromY, double to
                     .found = kReached};
 }
 
+GridStep GameGrids::flowStep(std::uint64_t id, double fromX, double fromY, double toX, double toY, bool diagonal) {
+    GridStep made{.x = fromX, .y = fromY};
+    navigation::Grid* const kGrid = grid(id);
+    if (kGrid == nullptr || static_cast<std::size_t>(kGrid->columns()) * static_cast<std::size_t>(kGrid->rows()) >
+                                kMostGridFlowCellsAsked) {
+        return made;
+    }
+    const double kCell = cell(id);
+    const auto kFrom = cellAt(*kGrid, kCell, fromX, fromY);
+    const auto kTo = cellAt(*kGrid, kCell, toX, toY);
+    if (!kFrom.has_value() || !kTo.has_value()) {
+        return made;
+    }
+    ++flowAskings_;
+    auto kept = std::ranges::find_if(flows_, [&](const KeptGridFlow& flow) {
+        return flow.id == id && flow.goal == *kTo && flow.diagonal == diagonal && flow.field != nullptr;
+    });
+    if (kept == flows_.end()) {
+        kept = flows_.size() < kKeptGridFlows ? flows_.emplace(flows_.end())
+                                              : std::ranges::min_element(flows_, {}, &KeptGridFlow::asked);
+        *kept = KeptGridFlow{.id = id, .goal = *kTo, .diagonal = diagonal};
+        auto field = navigation::GridFlow::create(kMostGridFlowCellsAsked);
+        const std::array<navigation::GridCell, 1> kGoals = {*kTo};
+        if (!field.has_value() ||
+            !kGrid->buildFlow(**field, kGoals, diagonal ? navigation::GridMoves::Eight : navigation::GridMoves::Four)
+                 .has_value()) {
+            return made;
+        }
+        kept->field = std::move(*field);
+    }
+    kept->asked = flowAskings_;
+    const auto kStep = kGrid->flowStep(*kept->field, *kFrom);
+    if (!kStep.has_value() || !kStep->found) {
+        return made;
+    }
+    // In the goal's cell, the goal itself; else the next cell's middle.
+    if (kStep->arrived) {
+        return GridStep{.x = toX, .y = toY, .remaining = static_cast<float>(kStep->cost), .found = true};
+    }
+    return GridStep{.x = (kStep->next.column + 0.5) * kCell,
+                    .y = -(kStep->next.row + 0.5) * kCell,
+                    .remaining = static_cast<float>(kStep->cost),
+                    .found = true};
+}
+
 double GameGrids::cell(std::uint64_t id) const noexcept {
     const auto kTilemap = std::ranges::find(tilemaps_, id, &GameTilemapResource::id);
     return kTilemap != tilemaps_.end() && kTilemap->map != nullptr ? kTilemap->map->cell : 0;
 }
 
 result::Status addGridDoors(kest::DoorTable& doors, GameGrids* grids) {
+    RAWFRAME_TRY(doors.add(kest::Door{.name = "Navigation.gridFlow",
+                                      .function = &gridFlowDoor,
+                                      .context = grids,
+                                      .takes = kGridTakes,
+                                      .gives = kGridGives,
+                                      .safeForUntrusted = true}));
     return doors.add(kest::Door{.name = "Navigation.gridNext",
                                 .function = &gridNextDoor,
                                 .context = grids,
