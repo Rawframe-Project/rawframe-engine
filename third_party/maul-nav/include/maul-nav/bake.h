@@ -945,7 +945,8 @@ extern "C"
     ///                  naming it.
     /// @return As mnavBaker_BakeTile; `mnav_errorInvalid` for a NULL cache;
     /// `mnav_errorCapacity` when the cache holds its most tiles or bytes, with
-    /// no tile baked and the tile's old entry dropped. Also `mnav_errorBusy`
+    /// no tile baked. On any failure but `mnav_errorBusy`, the cache holds
+    /// nothing for the tile: its old entry is dropped. Also `mnav_errorBusy`
     /// when called back in from host code a call on the baker or the cache runs
     /// (an allocator, the clock), one misuse counted.
     /// @par Thread safety

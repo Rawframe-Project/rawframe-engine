@@ -348,7 +348,9 @@ static MNAV_NOINLINE mnavTileResult StageTileWork(mnavNavmesh* navmesh, const ui
     {
         return (mnavTileResult){mnav_errorBusy, mnav_tileHeader, -1};
     }
-    if (navmesh == nullptr)
+    // The arguments first, so that no bytes are refused as such before the
+    // navmesh allocates.
+    if (navmesh == nullptr || bytes == nullptr)
     {
         return (mnavTileResult){mnav_errorInvalid, mnav_tileHeader, -1};
     }

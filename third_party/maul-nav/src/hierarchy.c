@@ -878,11 +878,16 @@ static MNAV_NOINLINE mnavResult BuildHierarchyWork(mnavHierarchy* hierarchy, mna
     {
         return mnav_errorBusy;
     }
-    if (hierarchy == nullptr || query == nullptr || navmesh == nullptr)
+    if (hierarchy == nullptr)
     {
         return mnav_errorInvalid;
     }
+    // Any failure but a busy refusal leaves no graph.
     hierarchy->navmesh = nullptr;
+    if (query == nullptr || navmesh == nullptr)
+    {
+        return mnav_errorInvalid;
+    }
     const mnavQueryFilter* usable = nullptr;
     mnavResult result = mnavCheckFilter(filter, &usable);
     if (result != mnav_success)
@@ -929,20 +934,26 @@ static MNAV_NOINLINE mnavResult UpdateHierarchyWork(mnavHierarchy* hierarchy, mn
     {
         return mnav_errorBusy;
     }
-    if (hierarchy == nullptr || query == nullptr || navmesh == nullptr)
+    if (hierarchy == nullptr)
     {
         return mnav_errorInvalid;
     }
-    if (hierarchy->navmesh == nullptr)
+    // Any failure but a busy refusal leaves no graph.
+    const mnavNavmesh* built = hierarchy->navmesh;
+    hierarchy->navmesh = nullptr;
+    if (query == nullptr || navmesh == nullptr)
+    {
+        return mnav_errorInvalid;
+    }
+    if (built == nullptr)
     {
         return mnav_errorState;
     }
-    if (hierarchy->navmesh != navmesh)
+    if (built != navmesh)
     {
         return mnav_errorInvalid;
     }
     mnavHierarchy* h = hierarchy;
-    h->navmesh = nullptr;
     h->searches = 0;
     Use(h, query, navmesh);
     mnavResult result = mnav_success;

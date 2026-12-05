@@ -186,9 +186,13 @@ static MNAV_NOINLINE mnavResult BakeFlightTileWork(mnavFlightBaker* baker,
     mnavFlightBakeReport report = {0};
     report.input = mnavInputElementResult(mnav_success, mnav_elementNone, -1);
     mnavResult result = mnav_errorInvalid;
-    if (baker != nullptr && input != nullptr)
+    // The tile baked before goes first, so that a refused input leaves none.
+    if (baker != nullptr)
     {
         DropTile(baker);
+    }
+    if (baker != nullptr && input != nullptr)
+    {
         baker->memory.peak = baker->memory.used;
         // The index the bake reads is held through the whole call.
         mnavHostCode* index = mnavTileIndexHost(input->index);

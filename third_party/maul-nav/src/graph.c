@@ -224,6 +224,12 @@ static MNAV_NOINLINE mnavResult SetGraphWork(mnavGraph* graph, const mnavPos3* p
     {
         return mnav_errorInvalid;
     }
+    // The counts first, so that too many is refused before either array
+    // is read.
+    if (pointCount > graph->def.limits.points || edgeCount > graph->def.limits.edges)
+    {
+        return mnav_errorCapacity;
+    }
     mnavResult result = CheckPoints(points, pointCount);
     if (result == mnav_success)
     {
@@ -232,10 +238,6 @@ static MNAV_NOINLINE mnavResult SetGraphWork(mnavGraph* graph, const mnavPos3* p
     if (result != mnav_success)
     {
         return result;
-    }
-    if (pointCount > graph->def.limits.points || edgeCount > graph->def.limits.edges)
-    {
-        return mnav_errorCapacity;
     }
     Keep(graph, points, pointCount, edges, edgeCount);
     return mnav_success;
