@@ -7,6 +7,7 @@
 #include <limits>
 #include <map>
 #include <maul-nav/bake.h>
+#include <maul-nav/linkgen.h>
 #include <maul-nav/navmesh.h>
 #include <maul-nav/query.h>
 #include <string>
@@ -331,6 +332,14 @@ result::Result<Path> Navmesh::path(const Point& from, const Point& to, double re
             state.query, state.navmesh, kStart.polygon, kStart.point, kEnd.polygon, kEnd.point, &filter, &found),
         "a path could not be searched for"));
     Path path{.end = found.end == mnav_pathFound ? PathEnd::Reached : PathEnd::Partial, .length = 0};
+    path.links.reserve(static_cast<std::size_t>(found.linkCount));
+    for (std::int32_t at = 0; at < found.linkCount; ++at) {
+        const mnavPathLink& kCrossed = found.links[at];
+        path.links.push_back(
+            PathLink{.link = LinkId{.slot = kCrossed.link.slot, .generation = kCrossed.link.generation},
+                     .kind = static_cast<std::uint8_t>(kCrossed.kind),
+                     .point = static_cast<std::size_t>(kCrossed.point)});
+    }
     path.points.reserve(static_cast<std::size_t>(found.pointCount));
     for (std::int32_t at = 0; at < found.pointCount; ++at) {
         path.points.push_back(pointOf(found.points[at]));
@@ -357,6 +366,102 @@ std::optional<Point> Navmesh::nearest(const Point& point, double reach) const {
         return std::nullopt;
     }
     return pointOf(kNearest.point);
+}
+
+namespace {
+
+mnavLinkId idOf(LinkId link) noexcept {
+    return mnavLinkId{.slot = link.slot, .generation = link.generation};
+}
+
+} // namespace
+
+result::Result<LinkId> Navmesh::addLink(const Link& link) {
+    if (!finite(link.start) || !finite(link.end) || !std::isfinite(link.radius) || !std::isfinite(link.cost) ||
+        !std::isfinite(link.width) || link.kind >= kLinkKinds) {
+        return refuse(NavigationError::Invalid, "a link's points, radius, cost and width are finite, its kind 0 to 63");
+    }
+    const mnavLinkDef kDef{.start = posOf(link.start),
+                           .end = posOf(link.end),
+                           .radius = static_cast<float>(link.radius),
+                           .cost = static_cast<float>(link.cost),
+                           .kind = link.kind,
+                           .twoWay = link.twoWay,
+                           .width = static_cast<float>(link.width)};
+    mnavLinkId made{};
+    const mnavResult kStaged = mnavStageLink(state_->navmesh, &kDef, &made);
+    // A value past one of Maul Nav's bounds is the link's fault; room is
+    // the navmesh's.
+    if (kStaged == mnav_errorLimit) {
+        return refuse(NavigationError::Invalid, "a link lies too far out, or its radius, cost or width is too large");
+    }
+    RAWFRAME_TRY(checked(kStaged, "a link was refused"));
+    return LinkId{.slot = made.slot, .generation = made.generation};
+}
+
+result::Status Navmesh::removeLink(LinkId link) {
+    return checked(mnavStageLinkRemoval(state_->navmesh, idOf(link)), "no such link to remove");
+}
+
+result::Status Navmesh::enableLink(LinkId link, bool enabled) {
+    return checked(mnavLink_StageEnable(state_->navmesh, idOf(link), enabled), "no such link to enable");
+}
+
+result::Status Navmesh::commit() {
+    return checked(mnavNavmesh_Commit(state_->navmesh), "a navmesh's links could not be committed");
+}
+
+std::optional<LinkState> Navmesh::link(LinkId link) const {
+    mnavLinkState state{};
+    if (mnavLink_GetState(state_->navmesh, idOf(link), &state) != mnav_success) {
+        return std::nullopt;
+    }
+    return LinkState{.attached = state.attached, .enabled = state.enabled};
+}
+
+result::Result<std::vector<Link>> Navmesh::generateLinks(const LinkGeneration& generation) {
+    mnavLinkGenDef def = mnavDefaultLinkGenDef();
+    def.spacing = static_cast<float>(generation.spacing);
+    def.dropMax = static_cast<float>(generation.dropMax);
+    def.jumpMax = static_cast<float>(generation.jumpMax);
+    def.climbMax = static_cast<float>(generation.climbMax);
+    def.detour = static_cast<float>(generation.detour);
+    def.filterDistance = static_cast<float>(generation.filterDistance);
+    def.radius = static_cast<float>(generation.radius);
+    def.dropCost = static_cast<float>(generation.dropCost);
+    def.jumpCost = static_cast<float>(generation.jumpCost);
+    def.dropKind = generation.dropKind;
+    def.jumpKind = generation.jumpKind;
+    std::vector<mnavLinkDef> found(kMaximumGeneratedLinks);
+    std::int32_t count = 0;
+    const mnavResult kMade = mnavQuery_GenerateLinks(state_->query,
+                                                     state_->navmesh,
+                                                     &def,
+                                                     nullptr,
+                                                     nullptr,
+                                                     found.data(),
+                                                     static_cast<std::int32_t>(found.size()),
+                                                     &count);
+    if (kMade == mnav_errorCapacity || (kMade == mnav_errorLimit && count > 0)) {
+        return refuse(NavigationError::Limit, "more links were made than one generation gives");
+    }
+    if (kMade == mnav_errorLimit) {
+        return refuse(NavigationError::Invalid, "a link generation's value is past its bound");
+    }
+    RAWFRAME_TRY(checked(kMade, "links could not be made"));
+    std::vector<Link> links;
+    links.reserve(static_cast<std::size_t>(count));
+    for (std::int32_t at = 0; at < count; ++at) {
+        const mnavLinkDef& kMadeLink = found[static_cast<std::size_t>(at)];
+        links.push_back(Link{.start = pointOf(kMadeLink.start),
+                             .end = pointOf(kMadeLink.end),
+                             .radius = kMadeLink.radius,
+                             .cost = kMadeLink.cost,
+                             .kind = static_cast<std::uint8_t>(kMadeLink.kind),
+                             .twoWay = kMadeLink.twoWay,
+                             .width = kMadeLink.width});
+    }
+    return links;
 }
 
 std::uint64_t Navmesh::fingerprint() const noexcept {

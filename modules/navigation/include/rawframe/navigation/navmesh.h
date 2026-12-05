@@ -124,12 +124,94 @@ enum class PathEnd : std::uint8_t {
     OffMesh
 };
 
+/// How an agent crosses a link, Maul Nav's kinds; a game names its own from
+/// kFirstGameLinkKind to kLinkKinds - 1.
+enum class LinkKind : std::uint8_t {
+    Jump = 0,
+    Drop = 1,
+    Climb = 2,
+    Ladder = 3,
+    Door = 4,
+    Teleport = 5,
+};
+inline constexpr std::uint8_t kFirstGameLinkKind = 6;
+inline constexpr std::uint8_t kLinkKinds = 64;
+
+/// A way from one point to another the ground does not make: a jump, a
+/// drop, a ladder, a door. Each end snaps, at every bake and commit, to the
+/// navmesh's nearest ground within `radius` meters (0 to 100) and the
+/// agent's step in height; a link whose ends do not both snap is not
+/// crossed. Crossing it costs `cost` (0 to a billion) on top of the way's
+/// meters. One-way from start to end unless `twoWay`. A `width` above
+/// nought (up to 100 m) makes the ends the middles of two edges that wide,
+/// crossed at points no farther apart than the agent's radius, each
+/// crossing taking one of the navmesh's links.
+struct Link {
+    Point start{};
+    Point end{};
+    double radius = 0.5;
+    double cost = 0;
+    std::uint8_t kind = 0;
+    bool twoWay = false;
+    double width = 0;
+};
+
+/// A link added to a navmesh: valid until it is removed.
+struct LinkId {
+    std::uint32_t slot = 0;
+    std::uint32_t generation = 0;
+
+    [[nodiscard]] bool operator==(const LinkId&) const noexcept = default;
+};
+
+/// A link as the last commit left it: whether both its ends snapped to the
+/// ground, and whether it may be crossed.
+struct LinkState {
+    bool attached = false;
+    bool enabled = false;
+};
+
+/// A link a path crosses: which, its kind, and the index in the path's
+/// points of where it is taken; where it lands is the next point.
+struct PathLink {
+    LinkId link;
+    std::uint8_t kind = 0;
+    std::size_t point = 0;
+};
+
+/// How links are made from a baked navmesh's open edges: an edge sampled
+/// every `spacing` meters (at least a cell), a drop to ground at most
+/// `dropMax` below and a jump across a gap at most `jumpMax` wide (each 0
+/// to 100, nought for none), a drop no deeper than `climbMax` both ways, a
+/// link left out where the ground already walks there within `detour`
+/// times as far (1 to a million, or nought to keep all) or where an earlier
+/// link's ends lie within `filterDistance` of both of its, and each made
+/// with `radius`, its kind's cost and kind.
+struct LinkGeneration {
+    double spacing = 1;
+    double dropMax = 3;
+    double jumpMax = 2;
+    double climbMax = 0.5;
+    double detour = 3;
+    double filterDistance = 1;
+    double radius = 0.5;
+    double dropCost = 2;
+    double jumpCost = 4;
+    std::uint8_t dropKind = static_cast<std::uint8_t>(LinkKind::Drop);
+    std::uint8_t jumpKind = static_cast<std::uint8_t>(LinkKind::Jump);
+};
+
+/// The most links one generation gives.
+inline constexpr std::size_t kMaximumGeneratedLinks = 4096;
+
 /// A path: how it ended, its corners from the start point on, the corridor
 /// pulled tight, and last the end point (or, short of it, the place
-/// reached); and its length in meters.
+/// reached); the links it crosses, in order; and its length in meters, a
+/// link's straight across.
 struct Path {
     PathEnd end = PathEnd::OffMesh;
     std::vector<Point> points;
+    std::vector<PathLink> links;
     double length = 0;
 };
 
@@ -172,8 +254,31 @@ public:
     /// The navmesh's nearest point to `point` within `reach`, none off it.
     [[nodiscard]] std::optional<Point> nearest(const Point& point, double reach = 2) const;
 
+    /// Adds `link`, crossed from the next bake or commit on, enabled.
+    /// Refused (`Invalid`) for a point not finite or past where the
+    /// navmesh's ground may lie, a radius, cost or width out of its bounds,
+    /// a kind of kLinkKinds or more, or edge ends at one place; `Limit` for
+    /// more crossings than the navmesh has room for.
+    [[nodiscard]] result::Result<LinkId> addLink(const Link& link);
+    /// Removes a link from the next commit on; refused for one not there.
+    [[nodiscard]] result::Status removeLink(LinkId link);
+    /// Lets a link be crossed or not from the next commit on, as a door is
+    /// unlocked and locked; refused for one not there.
+    [[nodiscard]] result::Status enableLink(LinkId link, bool enabled);
+    /// Commits the links added, removed, enabled and disabled since the
+    /// last bake or commit, snapping every link's ends again.
+    [[nodiscard]] result::Status commit();
+    /// A committed link's state; none for one not committed or removed.
+    [[nodiscard]] std::optional<LinkState> link(LinkId link) const;
+    /// The links `generation` makes from every open edge of the committed
+    /// navmesh, in tile, polygon, edge and sample order: the same navmesh
+    /// gives the same links. Refused for a value out of its bounds, and
+    /// (`Limit`) past kMaximumGeneratedLinks.
+    [[nodiscard]] result::Result<std::vector<Link>> generateLinks(const LinkGeneration& generation);
+
     /// A hash of every tile's bytes in place order (x, then z): equal
-    /// navmeshes give equal fingerprints on every platform.
+    /// navmeshes give equal fingerprints on every platform. Links are not
+    /// in it; whoever adds them folds them in.
     [[nodiscard]] std::uint64_t fingerprint() const noexcept;
 
     [[nodiscard]] const NavmeshStatistics& statistics() const noexcept;
