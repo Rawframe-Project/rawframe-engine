@@ -69,9 +69,8 @@ public:
     }
 
     void line(Part& part, const Point& from, const Point& to, const Color& color, float width) const {
-        part.pieces.push_back(OverlayPiece{.points = {aboutEye(from), aboutEye(to), aboutEye(to)},
-                                           .color = color,
-                                           .width = width});
+        part.pieces.push_back(
+            OverlayPiece{.points = {aboutEye(from), aboutEye(to), aboutEye(to)}, .color = color, .width = width});
     }
 
     /// A face of a solid about `inside`, left out where it is turned from
@@ -95,18 +94,15 @@ public:
             return;
         }
         const auto kShade = static_cast<float>(0.55 + (0.45 * kFacing));
-        part.pieces.push_back(
-            OverlayPiece{.points = {aboutEye(corners[0]), aboutEye(corners[1]), aboutEye(corners[2])},
-                         .color = {color[0] * kShade, color[1] * kShade, color[2] * kShade, color[3]},
-                         .width = 0});
+        part.pieces.push_back(OverlayPiece{.points = {aboutEye(corners[0]), aboutEye(corners[1]), aboutEye(corners[2])},
+                                           .color = {color[0] * kShade, color[1] * kShade, color[2] * kShade, color[3]},
+                                           .width = 0});
     }
 
     /// A flat triangle, seen from either side and unshaded.
     void flat(Part& part, const std::array<Point, 3>& corners, const Color& color) const {
-        part.pieces.push_back(
-            OverlayPiece{.points = {aboutEye(corners[0]), aboutEye(corners[1]), aboutEye(corners[2])},
-                         .color = color,
-                         .width = 0});
+        part.pieces.push_back(OverlayPiece{
+            .points = {aboutEye(corners[0]), aboutEye(corners[1]), aboutEye(corners[2])}, .color = color, .width = 0});
     }
 
     /// A box `half` each way about `middle`, along the gizmo's axes.
@@ -157,11 +153,8 @@ Color opaque(const std::array<float, 3>& color, float alpha = 1) noexcept {
 
 } // namespace
 
-void addGizmo(SceneFrame& frame,
-              const view::GizmoMark& mark,
-              view::GizmoPart lit,
-              const std::array<double, 3>& eye,
-              float fovY) {
+void addGizmo(
+    SceneFrame& frame, const view::GizmoMark& mark, view::GizmoPart lit, const std::array<double, 3>& eye, float fovY) {
     const double kScale = view::gizmoScale(mark.at, eye, static_cast<double>(fovY) * 180 / std::numbers::pi);
     if (!(kScale > 0) || !std::isfinite(kScale)) {
         return;
@@ -203,8 +196,8 @@ void addGizmo(SceneFrame& frame,
         }
         if (kShown(kCubes[axis])) {
             const view::GizmoPart kPart = kCubes[axis];
-            Part& cube = parts.emplace_back(
-                Part{.distance = kMake.distance(axisPoint(axis, view::kGizmoCubeAt)), .pieces = {}});
+            Part& cube =
+                parts.emplace_back(Part{.distance = kMake.distance(axisPoint(axis, view::kGizmoCubeAt)), .pieces = {}});
             const Color kColor = opaque(kColorOf(kPart, kGizmoAxisColors[axis]));
             kMake.line(cube,
                        axisPoint(axis, view::kGizmoShaftFrom),
@@ -272,10 +265,8 @@ void addGizmo(SceneFrame& frame,
     }
     if (kShown(view::GizmoPart::Center)) {
         Part& center = parts.emplace_back(Part{.distance = kMake.distance({0, 0, 0}), .pieces = {}});
-        kMake.box(center,
-                  {0, 0, 0},
-                  view::kGizmoCenterHalf,
-                  opaque(kColorOf(view::GizmoPart::Center, kGizmoCenterColor)));
+        kMake.box(
+            center, {0, 0, 0}, view::kGizmoCenterHalf, opaque(kColorOf(view::GizmoPart::Center, kGizmoCenterColor)));
     }
     // Farthest first, each drawn over those behind it.
     std::ranges::stable_sort(parts, [](const Part& a, const Part& b) {

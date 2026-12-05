@@ -96,7 +96,6 @@ RAWFRAME_TEST(TheOverlayIsDrawnOverThePictureAndFaintBehindTheScene) {
     RAWFRAME_EXPECT(kPastIt == kPastItPlain);
     RAWFRAME_EXPECT(kRedBeside[0] >= 250 && kRedBeside[1] <= 5);
     // Behind the box: a share of the red over the box, so both show.
-    RAWFRAME_EXPECT(kRedBehind[0] > kBoxThere[0] + 60 && kRedBehind[0] + 60 < kRedBeside[0] &&
-                    kRedBehind[2] > 60);
+    RAWFRAME_EXPECT(kRedBehind[0] > kBoxThere[0] + 60 && kRedBehind[0] + 60 < kRedBeside[0] && kRedBehind[2] > 60);
     RAWFRAME_EXPECT(kWhite[0] >= 250 && kWhite[1] >= 250 && kWhite[2] >= 250);
 }

@@ -54,13 +54,11 @@ result::Status OverlayPass::declare(const render_scene::SceneFrame& frame,
             const std::array<float, 3>& kAt = kPiece.points.at(which);
             return std::array<float, 4>{kAt[0], kAt[1], kAt[2], fourth};
         };
-        pieces_.push_back(PieceBlock{.a = kPoint(0, std::max(kPiece.width, 0.0F)),
-                                     .b = kPoint(1, 0),
-                                     .c = kPoint(2, 0),
-                                     .color = kPiece.color});
+        pieces_.push_back(PieceBlock{
+            .a = kPoint(0, std::max(kPiece.width, 0.0F)), .b = kPoint(1, 0), .c = kPoint(2, 0), .color = kPiece.color});
     }
-    for (const auto& [kMade, kBytes] :
-         {std::pair{&blockResource_, sizeof(OverlayBlock)}, std::pair{&piecesResource_, pieces_.size() * sizeof(PieceBlock)}}) {
+    for (const auto& [kMade, kBytes] : {std::pair{&blockResource_, sizeof(OverlayBlock)},
+                                        std::pair{&piecesResource_, pieces_.size() * sizeof(PieceBlock)}}) {
         mrhiBufferDef def = mrhiDefaultBufferDef();
         def.size = kBytes;
         if (const mrhiResult kOutcome = mrhiDeclareBuffer(native_, &def, kMade); kOutcome != mrhi_success) {
@@ -100,9 +98,8 @@ result::Status OverlayPass::addPasses(mrhiResourceId depth, mrhiResourceId pictu
     depth_ = depth;
     // The pieces, their samples resolved as the pass ends where there
     // are more than one.
-    const std::array<mrhiAccess, 3> kReads = {wholeOf(blockResource_, mrhi_accessUniform),
-                                              wholeOf(piecesResource_, mrhi_accessStorageRead),
-                                              depthOf(depth)};
+    const std::array<mrhiAccess, 3> kReads = {
+        wholeOf(blockResource_, mrhi_accessUniform), wholeOf(piecesResource_, mrhi_accessStorageRead), depthOf(depth)};
     mrhiPassDef drawDef = mrhiDefaultPassDef();
     const bool kSampled = samples_ > 1;
     drawDef.colorTargets[0].resource = kSampled ? sampled_ : resolved_;

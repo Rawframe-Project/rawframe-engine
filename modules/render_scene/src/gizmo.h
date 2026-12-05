@@ -13,10 +13,9 @@ namespace rawframe::render_scene {
 
 /// The gizmo's colors in linear light: each axis's, the center's, and a
 /// part's under the pointer.
-inline constexpr std::array<std::array<float, 3>, 3> kGizmoAxisColors = {
-    std::array<float, 3>{0.82F, 0.06F, 0.06F},
-    std::array<float, 3>{0.20F, 0.70F, 0.04F},
-    std::array<float, 3>{0.06F, 0.22F, 0.92F}};
+inline constexpr std::array<std::array<float, 3>, 3> kGizmoAxisColors = {std::array<float, 3>{0.82F, 0.06F, 0.06F},
+                                                                         std::array<float, 3>{0.20F, 0.70F, 0.04F},
+                                                                         std::array<float, 3>{0.06F, 0.22F, 0.92F}};
 inline constexpr std::array<float, 3> kGizmoCenterColor = {0.80F, 0.80F, 0.80F};
 inline constexpr std::array<float, 3> kGizmoLitColor = {1.00F, 0.78F, 0.08F};
 
@@ -38,10 +37,7 @@ inline constexpr float kGizmoSquareAlpha = 0.30F;
 /// turned from the eye left out, and the rest shaded by how squarely they
 /// face it. Nothing past `kMostOverlayPieces`, and nothing for a gizmo of
 /// no size.
-void addGizmo(SceneFrame& frame,
-              const view::GizmoMark& mark,
-              view::GizmoPart lit,
-              const std::array<double, 3>& eye,
-              float fovY);
+void addGizmo(
+    SceneFrame& frame, const view::GizmoMark& mark, view::GizmoPart lit, const std::array<double, 3>& eye, float fovY);
 
 } // namespace rawframe::render_scene

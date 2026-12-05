@@ -34,6 +34,7 @@ constexpr diagnostics::EventIdentity kDrawingSummary{"scene", "scene_drawing_sum
 constexpr diagnostics::EventIdentity kFailed{"scene", "scene_drawing_failed"};
 constexpr diagnostics::EventIdentity kTextureRefused{"scene", "scene_texture_refused"};
 constexpr diagnostics::EventIdentity kEyesDrawingSummary{"scene", "scene_eyes_drawing_summary"};
+constexpr diagnostics::EventIdentity kOverlaySummary{"scene", "scene_overlay_summary"};
 constexpr diagnostics::EventIdentity kStatesRefused{"scene", "pipeline_states_refused"};
 // Only where there are files to keep the states in.
 #if RAWFRAME_FILE_SYSTEM
@@ -447,8 +448,6 @@ public:
                       diagnostics::field("historyReused", statistics.historyReused),
                       diagnostics::field("framesMetered", statistics.framesMetered),
                       diagnostics::field("framesSmoothed", statistics.framesSmoothed),
-                      diagnostics::field("framesOverlaid", statistics.framesOverlaid),
-                      diagnostics::field("overlayPieces", statistics.overlayPieces),
                       diagnostics::field("framesOccluded", statistics.framesOccluded),
                       diagnostics::field("framesBloomed", statistics.framesBloomed),
                       diagnostics::field("framesReflected", statistics.framesReflected),
@@ -467,6 +466,14 @@ public:
                       diagnostics::field("viewFrames", viewFrames),
                       diagnostics::field("regionFrames", regionFrames),
                       diagnostics::field("modelsSkinned", statistics.modelsSkinned)});
+        // Apart, as the eyes are: the summary above is at its fields' limit.
+        if (statistics.framesOverlaid > 0) {
+            emitter_.log(diagnostics::Severity::Info,
+                         kOverlaySummary,
+                         "what the device drew over one client's picture",
+                         {diagnostics::field("frames", statistics.framesOverlaid),
+                          diagnostics::field("pieces", statistics.overlayPieces)});
+        }
     }
 
 private:

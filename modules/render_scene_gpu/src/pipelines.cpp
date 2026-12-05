@@ -9,8 +9,8 @@
 #include "generated/meter_container.h"
 #include "generated/motion_container.h"
 #include "generated/occlusion_container.h"
-#include "generated/overlay_container.h"
 #include "generated/overlaid_container.h"
+#include "generated/overlay_container.h"
 #include "generated/post_container.h"
 #include "generated/probe_container.h"
 #include "generated/reflect_container.h"
@@ -102,26 +102,10 @@ Pipelines::~Pipelines() {
     for (const mrhiSamplerId kSampler : materialSamplers) {
         static_cast<void>(mrhiDestroySampler(native, kSampler));
     }
-    for (const mrhiShaderId kShader : {sceneShader,
-                                       tonemapShader,
-                                       shadowShader,
-                                       temporalShader,
-                                       skyShader,
-                                       meterShader,
-                                       skinShader,
-                                       fxaaShader,
-                                       occlusionShader,
-                                       bloomShader,
-                                       reflectShader,
-                                       motionShader,
-                                       focusShader,
-                                       contactShader,
-                                       decalShader,
-                                       probeShader,
-                                       resolveShader,
-                                       postShader,
-                                       overlayShader,
-                                       overlaidShader}) {
+    for (const mrhiShaderId kShader :
+         {sceneShader, tonemapShader,   shadowShader,  temporalShader, skyShader,     meterShader,   skinShader,
+          fxaaShader,  occlusionShader, bloomShader,   reflectShader,  motionShader,  focusShader,   contactShader,
+          decalShader, probeShader,     resolveShader, postShader,     overlayShader, overlaidShader}) {
         static_cast<void>(mrhiDestroyShader(native, kShader));
     }
     for (auto& [kProgram, shading] : programs) {

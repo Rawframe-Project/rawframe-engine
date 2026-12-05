@@ -553,8 +553,7 @@ private:
             pathLines_.clear();
             pathsDrawn_ = 0;
             for (const std::vector<std::array<double, 3>>& kPath : preview_->paths()) {
-                for (std::size_t at = 1; at < kPath.size() && pathLines_.size() < kMostSceneLines;
-                     ++at) {
+                for (std::size_t at = 1; at < kPath.size() && pathLines_.size() < kMostSceneLines; ++at) {
                     pathLines_.push_back(SceneLine{.from = kPath[at - 1],
                                                    .to = kPath[at],
                                                    .color = {0.2F, 0.85F, 1, 1},
