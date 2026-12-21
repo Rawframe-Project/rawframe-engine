@@ -227,6 +227,13 @@ std::optional<world_tooling::WindowInput> previewInputOf(const window::Event& ev
                                           .y = event.pointer.position.y,
                                           .modifiers = event.pointer.modifiers};
     case window::EventKind::CursorLeft:
+        // X11 and macOS say the pointer left while a button held keeps it
+        // the window's: its moves and its release still come, so nothing
+        // held ends here.
+        if (event.pointer.buttons != 0) {
+            return std::nullopt;
+        }
+        return world_tooling::WindowInput{.kind = Kind::Leave};
     case window::EventKind::FocusLost:
         return world_tooling::WindowInput{.kind = Kind::Leave};
     case window::EventKind::Wheel:

@@ -682,8 +682,9 @@ RAWFRAME_TEST(APressCalledOffMovesNothingHoweverThePointerMovesAfter) {
     // The next press drags as any does.
     running.clicked = R"({"kind":"tooling.clicked","count":2,"calledOff":1,"origin":[0.6,0,10],"toward":[0,0,-20],)"
                       R"("pointOrigin":[2,0,10],"pointToward":[0,0,-20]})";
-    RAWFRAME_EXPECT(session.answer(R"({"kind":"authoring.pick","id":8,"scene":"s.scene"})", ended)
-                        .find(R"("by":[1.4,0,0])") != std::string::npos);
+    RAWFRAME_EXPECT(
+        session.answer(R"({"kind":"authoring.pick","id":8,"scene":"s.scene"})", ended).find(R"("by":[1.4,0,0])") !=
+        std::string::npos);
 }
 
 RAWFRAME_TEST(ADragLetGoWhereItsRayMeetsNothingMovesAsFarAsItWasShown) {
