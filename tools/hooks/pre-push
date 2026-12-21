@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
-# Runs the changed tier before every push. Install once with:
+# Runs the quick tier before every push: the rules and the format, which
+# build nothing. CI builds and tests what is pushed. Install once with:
 #   git config core.hooksPath tools/hooks
-# Inside the Rawframe workspace the check takes a slot of the workspace's
-# heavy-job wrapper, as every large build there does: in a fresh checkout
-# or worktree, or after a change that rebuilds much of the tree, the
-# changed tier builds the whole of clang-development. On Windows it runs on
-# Linux, in the workspace's WSL distribution (tools/linux.sh).
+# On Windows, inside the Rawframe workspace, it runs on Linux, in the
+# workspace's WSL distribution (tools/linux.sh), which has the tools.
 root="$(git rev-parse --show-toplevel)"
 # The check reads the working tree, so a change left out of the commit
 # would pass here and fail in CI.
@@ -13,17 +11,13 @@ if ! git -C "$root" diff --quiet HEAD --; then
     echo "pre-push: tracked files differ from HEAD; commit or stash them, so the check tests what is pushed" >&2
     exit 1
 fi
-workspace=""
-dir=$root
-while [ "$dir" != "$(dirname "$dir")" ]; do
-    dir=$(dirname "$dir")
-    if [ -f "$dir/tools/heavy.sh" ] && [ -f "$dir/tools/linux.sh" ]; then
-        workspace=$dir
-        break
-    fi
-done
-[ -n "$workspace" ] || exec "$root/tools/check.sh" changed
 case "$(uname -s)" in
-MINGW* | MSYS* | CYGWIN*) exec "$workspace/tools/heavy.sh" "$workspace/tools/linux.sh" tools/check.sh changed ;;
-*) exec "$workspace/tools/heavy.sh" "$root/tools/check.sh" changed ;;
+MINGW* | MSYS* | CYGWIN*)
+    dir=$root
+    while [ "$dir" != "$(dirname "$dir")" ]; do
+        dir=$(dirname "$dir")
+        [ -f "$dir/tools/linux.sh" ] && exec "$dir/tools/linux.sh" tools/check.sh quick
+    done
+    ;;
 esac
+exec "$root/tools/check.sh" quick
