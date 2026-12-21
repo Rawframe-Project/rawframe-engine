@@ -110,6 +110,13 @@ public:
         return assigned_;
     }
 
+    /// Keeps what a compiler the importer ran said of the source, its first
+    /// 64 KiB: a failure's error holds one line of it.
+    void say(std::string_view text);
+    [[nodiscard]] const std::string& said() const noexcept {
+        return said_;
+    }
+
     /// Every read so far, in path order.
     [[nodiscard]] std::vector<Read> reads() const;
 
@@ -127,6 +134,7 @@ private:
     std::function<content::ResourceId()> fresh_;
     std::map<std::string, content::ResourceId, std::less<>> assigned_;
     std::string target_;
+    std::string said_;
 };
 
 /// A setting an importer takes at the top of a sidecar's `settings`, as an
@@ -213,6 +221,9 @@ struct CookReport {
     std::int64_t variants = 0;
     /// Every failure, in source order; any at all publishes nothing.
     std::vector<result::Error> failures;
+    /// What a compiler said of a source that failed, whole, by the source
+    /// (`Reads::say`): a game's program that does not compile.
+    std::map<std::string, std::string, std::less<>> said;
     /// Stopped by its request's `step` before every source was cooked:
     /// nothing published, the last manifest and receipt left as they were.
     bool stopped = false;
@@ -226,7 +237,8 @@ struct CookReport {
 /// `UnmappedSubasset` when it maps it to none), and, only if nothing failed,
 /// publishes `content.manifest` and `cook.receipt` there. Errors are the
 /// request's own (an unreadable sources directory, an output inside it);
-/// what failed while cooking is in the report.
+/// what failed while cooking is in the report, each failure's last `path`
+/// its file and one before that the place in it.
 [[nodiscard]] result::Result<CookReport> cookSources(const CookRequest& request);
 
 /// What `mapSubassets` did: each sidecar it wrote, by its path under the

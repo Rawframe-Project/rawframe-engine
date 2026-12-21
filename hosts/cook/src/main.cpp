@@ -60,25 +60,55 @@
 
 namespace {
 
-void print(const rawframe::result::Error& error) {
-    std::string_view where;
-    std::string_view subasset;
+/// The file a failure is about: its last `path`, any before it being a
+/// place in the file.
+std::string_view fileOf(const rawframe::result::Error& error) {
+    std::string_view file;
     for (const auto& field : error.context()) {
+        file = field.key == "path" ? field.value : file;
+    }
+    return file;
+}
+
+/// One failure on one line: the file, the place in it, what is wrong, and
+/// whatever else the error holds. An editor reads the file up to the first
+/// colon.
+void print(const rawframe::result::Error& error) {
+    const std::string_view kFile = fileOf(error);
+    std::string line{"rawframe-cook: "};
+    line += kFile;
+    line += ": ";
+    std::string more;
+    for (const auto& field : error.context()) {
+        if (field.value.empty() || (field.key == "path" && field.value == kFile)) {
+            continue;
+        }
         if (field.key == "path") {
-            where = field.value;
+            line += std::string{field.value} + ": ";
         } else if (field.key == "subasset") {
-            subasset = field.value;
+            more = ": " + std::string{field.value} + more;
+        } else {
+            more += " (" + std::string{field.key} + ": " + std::string{field.value} + ")";
         }
     }
-    std::fprintf(stderr,
-                 "rawframe-cook: %.*s: %.*s%s%.*s\n",
-                 static_cast<int>(where.size()),
-                 where.data(),
-                 static_cast<int>(error.description().size()),
-                 error.description().data(),
-                 subasset.empty() ? "" : ": ",
-                 static_cast<int>(subasset.size()),
-                 subasset.data());
+    line += error.description();
+    line += more;
+    std::fprintf(stderr, "%s\n", line.c_str());
+}
+
+/// What a compiler said of a source that failed, each line set in under its
+/// failure's, so none reads as a failure of its own.
+void printSaid(const rawframe::cook::CookReport& report, std::string_view file) {
+    const auto kSaid = report.said.find(file);
+    if (kSaid == report.said.end()) {
+        return;
+    }
+    std::string_view rest = kSaid->second;
+    while (!rest.empty()) {
+        const std::string_view kLine = rest.substr(0, rest.find('\n'));
+        std::fprintf(stderr, "  %.*s\n", static_cast<int>(kLine.size()), kLine.data());
+        rest.remove_prefix(std::min(kLine.size() + 1, rest.size()));
+    }
 }
 
 /// A new random identity, its first half never nought: a game knows a
@@ -326,6 +356,7 @@ int main(int argc, char** argv) {
     }
     for (const auto& failure : kReport->failures) {
         print(failure);
+        printSaid(*kReport, fileOf(failure));
     }
     if (kReport->stopped) {
         std::printf("stopped, cooked %zu, reused %zu, published nothing\n", kReport->cooked, kReport->reused);

@@ -713,7 +713,43 @@ RAWFRAME_TEST(AModCooksWithTheScenesItContributes) {
                         base::parseBits128Hex("000000000000000000000000000000b4").value);
     // A program that does not compile fails the mod.
     writeText(kMod / "horde.kest", "module horde\n\nfn bounty(count: i32 {\n}\n");
-    RAWFRAME_EXPECT(failedWith(kCookKest(), CookError::BadReference));
+    const CookReport kBroken = kCookKest();
+    RAWFRAME_EXPECT(failedWith(kBroken, CookError::BadReference));
+    // Its failure names where the program is wrong, and the report holds
+    // all the compiler said of that source.
+    RAWFRAME_EXPECT(kBroken.failures.size() == 1 &&
+                    kBroken.failures[0].description().starts_with("a program does not compile: game/horde.kest:3:"));
+    RAWFRAME_EXPECT(kBroken.said.size() == 1 && kBroken.said.begin()->first.ends_with("horde.mod") &&
+                    kBroken.said.begin()->second.find("error[K") != std::string::npos);
+}
+
+RAWFRAME_TEST(ASidecarsFailureNamesTheFieldAndThenTheFile) {
+    const Project kProject;
+    fs::create_directories(kProject.sources);
+    fs::copy_file(fs::path{RAWFRAME_COOK_DATA} / "tone.ogg", kProject.sources / "a.ogg");
+    const auto kPaths = [&kProject](const std::string& text) {
+        writeText(kProject.sources / "a.ogg.rfmeta", text);
+        const CookReport kReport = kProject.cook();
+        std::vector<std::string> paths;
+        for (const result::Error& failure : kReport.failures) {
+            for (const result::ContextField& field : failure.context()) {
+                if (field.key == "path") {
+                    paths.emplace_back(field.value);
+                }
+            }
+        }
+        return paths;
+    };
+    using Paths = std::vector<std::string>;
+    // Its importer after its settings, its schema another's, its identity
+    // none.
+    RAWFRAME_EXPECT(
+        kPaths("{\n  \"schema\": 1,\n  \"resourceId\": \"000000000000000000000000000000b1\",\n  \"settings\": {},\n"
+               "  \"importer\": \"rawframe.audio\"\n}\n") == (Paths{"$.importer", "a.ogg.rfmeta"}));
+    RAWFRAME_EXPECT(kPaths("{\n  \"schema\": 2\n}\n") == (Paths{"$.schema", "a.ogg.rfmeta"}));
+    RAWFRAME_EXPECT(
+        kPaths("{\n  \"schema\": 1,\n  \"resourceId\": \"none\",\n  \"importer\": \"rawframe.audio\"\n}\n") ==
+        (Paths{"$.resourceId", "a.ogg.rfmeta"}));
 }
 
 RAWFRAME_TEST(NothingIsPublishedUnlessNothingFailed) {

@@ -55,7 +55,7 @@ result::Result<Artifact> cookMod(std::span<const std::byte> source, std::string_
     // Its program: an entry among the Kest sources beside it that compiles.
     if (!kDescription.program.empty()) {
         RAWFRAME_TRY_ASSIGN(const KestProject kProject, projectBeside(reads, kDescription.program));
-        RAWFRAME_TRY(compiles(kProject, kDescription.program));
+        RAWFRAME_TRY(compiles(reads, kProject, kDescription.program));
         mod.programs.push_back(world_kest::CookedGameProgram{
             .path = kDescription.program, .sources = kProject.sources, .entry = kDescription.program});
     }

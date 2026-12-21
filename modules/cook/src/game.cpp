@@ -1,5 +1,6 @@
 #include "rawframe/cook/game.h"
 
+#include "carried.h"
 #include "project.h"
 #include "rawframe/animation/resources.h"
 #include "rawframe/audio/acoustics.h"
@@ -31,7 +32,8 @@ std::unexpected<result::Error> refuse(std::string_view why, std::string_view nam
 /// A document that does not read as its owner reads it: `why`, and the
 /// reader's own reason, so an author learns which field to mend.
 std::unexpected<result::Error> unreadable(std::string_view why, std::string_view name, const result::Error& reason) {
-    return refuse(std::string{why} + ": " + std::string{reason.description()}, name);
+    return std::unexpected<result::Error>{
+        carrying(refuse(std::string{why} + ": " + std::string{reason.description()}, name).error(), reason)};
 }
 
 std::string_view textOf(std::span<const std::byte> bytes) {
@@ -79,7 +81,7 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
             RAWFRAME_TRY_ASSIGN(KestProject found, projectBeside(reads, program));
             project = std::move(found);
         }
-        RAWFRAME_TRY(compiles(*project, program));
+        RAWFRAME_TRY(compiles(reads, *project, program));
         game.programs.push_back(
             world_kest::CookedGameProgram{.path = program, .sources = project->sources, .entry = program});
     }

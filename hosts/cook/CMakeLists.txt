@@ -23,4 +23,9 @@ if(RAWFRAME_BUILD_TESTS)
                      $<TARGET_FILE:rawframe_host_cook_tool> ${PROJECT_SOURCE_DIR}
                      ${CMAKE_CURRENT_BINARY_DIR}/unicode_path)
     set_tests_properties(cook_unicode_path PROPERTIES PASS_REGULAR_EXPRESSION "cooked under a named folder")
+    # What a refused source says: the file, the place in it, and why.
+    add_test(NAME cook_says_where
+             COMMAND ${RAWFRAME_SHELL} ${CMAKE_CURRENT_SOURCE_DIR}/tests/says_where.sh
+                     $<TARGET_FILE:rawframe_host_cook_tool> ${CMAKE_CURRENT_BINARY_DIR}/says_where)
+    set_tests_properties(cook_says_where PROPERTIES PASS_REGULAR_EXPRESSION "said where")
 endif()

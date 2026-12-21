@@ -15,8 +15,11 @@ using document::Value;
 
 constexpr std::array<std::string_view, 5> kFields = {"schema", "resourceId", "importer", "settings", "subassets"};
 
-std::unexpected<result::Error> invalid(std::string_view why) {
-    return result::fail(result::ErrorClass::InvalidArgument, kContentDomain, code(ContentError::SidecarInvalid), why);
+std::unexpected<result::Error> invalid(std::string_view why, std::string_view place) {
+    return std::unexpected<result::Error>{
+        result::fail(result::ErrorClass::InvalidArgument, kContentDomain, code(ContentError::SidecarInvalid), why)
+            .error()
+            .withContext("path", place)};
 }
 
 } // namespace
@@ -40,13 +43,13 @@ result::Result<Sidecar> readSidecar(std::string_view text) {
     RAWFRAME_TRY_ASSIGN(const Value kParsed, document::parseCanonical(text));
     const Value* schema = kParsed.find("schema");
     if (schema == nullptr || schema->integer() != 1) {
-        return invalid("a sidecar's schema is 1");
+        return invalid("a sidecar's schema is 1", "$.schema");
     }
     RAWFRAME_TRY_ASSIGN(const document::Record kRecord, document::Record::of(kParsed, kFields, "$"));
     const auto kId = kRecord.text("resourceId");
     const base::Bits128Parse kParsedId = kId.has_value() ? base::parseBits128Hex(*kId) : base::Bits128Parse{};
     if (!kParsedId.parsed || kParsedId.value == base::Bits128{}) {
-        return invalid("a sidecar names a resource identity, not nought");
+        return invalid("a sidecar names a resource identity, not nought", "$.resourceId");
     }
     RAWFRAME_TRY_ASSIGN(const std::string_view kImporter, kRecord.text("importer"));
     RAWFRAME_TRY_ASSIGN(const Value* kSettings, kRecord.optional("settings", Value::Kind::Object));
@@ -59,13 +62,14 @@ result::Result<Sidecar> readSidecar(std::string_view text) {
         for (std::size_t index = 0; index < kSubassets->names().size(); ++index) {
             const std::string& kKey = kSubassets->names()[index];
             if (!isSubassetKey(kKey) || (index > 0 && kSubassets->names()[index - 1] >= kKey)) {
-                return invalid("a sidecar's subassets are keyed by family and name, in order");
+                return invalid("a sidecar's subassets are keyed by family and name, in order", "$.subassets." + kKey);
             }
             const Value& kWritten = kSubassets->items()[index];
             const base::Bits128Parse kSubasset =
                 kWritten.kind() == Value::Kind::String ? base::parseBits128Hex(*kWritten.text()) : base::Bits128Parse{};
             if (!kSubasset.parsed || kSubasset.value == base::Bits128{} || !seen.insert(kSubasset.value).second) {
-                return invalid("a sidecar's subassets are distinct identities, not nought or its own");
+                return invalid("a sidecar's subassets are distinct identities, not nought or its own",
+                               "$.subassets." + kKey);
             }
             sidecar.subassets.emplace(kKey, ResourceId{kSubasset.value});
         }
