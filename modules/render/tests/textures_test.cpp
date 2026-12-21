@@ -1,8 +1,9 @@
 // Textures held on the device: a new revision of a texture that the
 // frame's budget cannot take yet leaves the one held drawn, of its shape,
 // until a later frame uploads it, into the texture held; one of another
-// shape is made anew. A machine with no adapter skips,
-// unless RAWFRAME_REQUIRE_GPU is set.
+// shape is made anew; and one larger than any frame's budget is uploaded
+// over several. A machine with no adapter skips, unless
+// RAWFRAME_REQUIRE_GPU is set.
 
 #include "rawframe/render/device.h"
 #include "rawframe/render/errors.h"
@@ -89,6 +90,63 @@ RAWFRAME_TEST(ANewRevisionPastTheBudgetLeavesTheOneHeldDrawn) {
     // One of another size cannot be drawn from the one held: it waits.
     held.begin(1000);
     RAWFRAME_EXPECT(!held.choose(kPicture, picture(16, std::byte{3})));
+}
+
+RAWFRAME_TEST(ATextureLargerThanAnyFramesBudgetIsUploadedOverSeveral) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto textures = render::DeviceTextures::create(*kDevice);
+    RAWFRAME_EXPECT(textures.has_value());
+    if (!textures.has_value()) {
+        return;
+    }
+    render::DeviceTextures& held = **textures;
+    constexpr std::uint64_t kPicture = 7;
+    // Sixty-four rows of 256 bytes, nineteen of them a frame.
+    constexpr std::uint64_t kBudget = 5000;
+    const auto kFramesUntil = [&held](const auto& image, const auto& done) {
+        int frames = 0;
+        while (frames < 20 && !done()) {
+            held.begin(kBudget);
+            static_cast<void>(held.choose(kPicture, image(frames)));
+            held.ended(true);
+            ++frames;
+        }
+        return frames;
+    };
+    const auto kFirst = picture(64, std::byte{1});
+    // A frame not submitted uploaded nothing.
+    held.begin(kBudget);
+    RAWFRAME_EXPECT(!held.choose(kPicture, kFirst) && !held.choose(kPicture, kFirst));
+    held.ended(false);
+    RAWFRAME_EXPECT(held.statistics().uploadBytes == 0);
+    RAWFRAME_EXPECT(kFramesUntil(
+                        [&](int) {
+                            return kFirst;
+                        },
+                        [&] {
+                            return held.statistics().texturesUploaded == 1;
+                        }) == 4);
+    RAWFRAME_EXPECT(held.statistics().uploadBytes == std::uint64_t{64} * 64 * 4);
+    held.begin(kBudget);
+    RAWFRAME_EXPECT(held.choose(kPicture, kFirst) && held.uploading().empty());
+    held.ended(true);
+    // A new revision each frame: the one held stays drawn, and one of them
+    // is uploaded whole beside it, then takes its place.
+    bool drawn = true;
+    const int kFrames = kFramesUntil(
+        [&](int frame) {
+            const auto kNew = picture(64, static_cast<std::byte>(2 + frame));
+            drawn = drawn && held.choose(kPicture, kNew);
+            return kNew;
+        },
+        [&] {
+            return held.statistics().texturesReplaced == 1;
+        });
+    RAWFRAME_EXPECT(drawn && kFrames == 4 && held.statistics().texturesUploaded == 2);
+    RAWFRAME_EXPECT(held.statistics().texturesRewritten == 0);
 }
 
 RAWFRAME_TEST(AFormatIsSampledWhereTheAdapterTakesIt) {

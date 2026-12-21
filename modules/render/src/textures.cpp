@@ -7,6 +7,7 @@
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/frame.h>
 #include <maul-rhi/resources.h>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -71,17 +72,104 @@ std::uint64_t bytesOf(const texture::Texture& image) noexcept {
     return bytes;
 }
 
-mrhiResourceId resourceOf(std::uint64_t key) noexcept {
-    return mrhiResourceId{.index1 = static_cast<std::uint32_t>(key >> 32U),
-                          .generation = static_cast<std::uint32_t>(key)};
-}
-
 /// A texture held on the device: the decoded image it was made from, so a
-/// reload's new one is seen, and whether its levels are there yet.
+/// reload's new one is seen, and how many of its bytes are there yet, its
+/// levels in order; drawn once all are.
 struct Held {
     std::shared_ptr<const texture::Texture> source;
     mrhiTextureId texture{};
-    bool uploaded = false;
+    std::uint64_t written = 0;
+
+    [[nodiscard]] bool whole() const noexcept {
+        return written == bytesOf(*source);
+    }
+};
+
+/// What one write takes of a texture: rows of a face of a level, in one
+/// slice of it or whole in every slice, and their bytes in the level.
+struct Piece {
+    std::uint32_t mip = 0;
+    std::uint32_t face = 0;
+    std::uint32_t slice = 0;
+    std::uint32_t slices = 1;
+    std::uint32_t firstRow = 0;
+    std::uint32_t rows = 0;
+    std::uint64_t offset = 0;
+    std::uint64_t bytes = 0;
+};
+
+/// A level's rows, of texels or of blocks, and the bytes of each.
+struct Rows {
+    std::uint32_t count = 0;
+    std::uint32_t bytes = 0;
+};
+
+Rows rowsOf(const texture::Texture& image, const texture::Level& level) noexcept {
+    if (blocks(image.format)) {
+        return {.count = (level.height + 3) / 4, .bytes = ((level.width + 3) / 4) * 16};
+    }
+    return {.count = level.height,
+            .bytes = level.width * static_cast<std::uint32_t>(texture::levelBytes(image.format, 1, 1))};
+}
+
+/// The pieces of `image` past its first `from` bytes that `budget` has room
+/// for, each face written whole where it is taken whole.
+std::vector<Piece> piecesOf(const texture::Texture& image, std::uint64_t from, std::uint64_t budget) {
+    std::vector<Piece> pieces;
+    std::uint64_t start = 0;
+    for (std::uint32_t mip = 0; mip < image.levels.size(); ++mip) {
+        const texture::Level& kLevel = image.levels[mip];
+        const Rows kRows = rowsOf(image, kLevel);
+        const std::uint64_t kSlice = std::uint64_t{kRows.count} * kRows.bytes;
+        const std::uint64_t kFace = kLevel.bytes.size() / image.faces;
+        for (std::uint32_t face = 0; face < image.faces; ++face, start += kFace) {
+            if (from >= start + kFace) {
+                continue;
+            }
+            const std::uint64_t kInFace = face * kFace;
+            if (from == start && kFace <= budget) {
+                pieces.push_back(Piece{.mip = mip,
+                                       .face = face,
+                                       .slices = image.depth,
+                                       .rows = kRows.count,
+                                       .offset = kInFace,
+                                       .bytes = kFace});
+                from += kFace;
+                budget -= kFace;
+                continue;
+            }
+            while (from < start + kFace) {
+                const std::uint64_t kWithin = from - start;
+                const auto kFirst = static_cast<std::uint32_t>(kWithin % kSlice / kRows.bytes);
+                const auto kTaken =
+                    static_cast<std::uint32_t>(std::min<std::uint64_t>(kRows.count - kFirst, budget / kRows.bytes));
+                if (kTaken == 0) {
+                    return pieces;
+                }
+                const std::uint64_t kBytes = std::uint64_t{kTaken} * kRows.bytes;
+                pieces.push_back(Piece{.mip = mip,
+                                       .face = face,
+                                       .slice = static_cast<std::uint32_t>(kWithin / kSlice),
+                                       .firstRow = kFirst,
+                                       .rows = kTaken,
+                                       .offset = kInFace + kWithin,
+                                       .bytes = kBytes});
+                from += kBytes;
+                budget -= kBytes;
+            }
+        }
+    }
+    return pieces;
+}
+
+/// What a frame uploads of a texture.
+struct Upload {
+    std::uint64_t id = 0;
+    Held* texture = nullptr;
+    std::vector<Piece> pieces;
+    std::uint64_t bytes = 0;
+    /// The texture in the open frame, once imported.
+    mrhiResourceId resource{};
 };
 
 } // namespace
@@ -92,12 +180,17 @@ struct DeviceTextures::State {
     TextureLimits limits;
     TextureStatistics statistics;
     std::map<std::uint64_t, Held> held;
-    /// What the frame being declared chose, and the budget it has left.
+    /// The new revisions larger than a frame's budget, each beside the one
+    /// held, which is drawn until this one is whole and takes its place.
+    std::map<std::uint64_t, Held> coming;
+    /// What the frame being declared chose, the budget it was given, and
+    /// what is left of it.
     std::map<std::uint64_t, Held*> chosen;
     std::map<std::uint64_t, mrhiResourceId> imported;
     /// Textures lent for the frame being declared, by identity.
     std::map<std::uint64_t, mrhiResourceId> lent;
-    std::vector<std::uint64_t> uploads;
+    std::vector<Upload> uploads;
+    std::uint64_t given = 0;
     std::uint64_t budget = 0;
     /// Refused for their format: every one, so each is said once, and
     /// those not yet asked for.
@@ -109,9 +202,63 @@ struct DeviceTextures::State {
             return;
         }
         // Maul RHI retires what a frame still uses once the frame is done.
-        for (auto& [id, texture] : held) {
-            static_cast<void>(mrhiDestroyTexture(native, texture.texture));
+        for (const auto& kTextures : {&held, &coming}) {
+            for (const auto& [id, texture] : *kTextures) {
+                static_cast<void>(mrhiDestroyTexture(native, texture.texture));
+            }
         }
+    }
+
+    /// `image`'s texture on the device, nothing of it written; none where
+    /// the device refuses it.
+    [[nodiscard]] std::optional<Held> made(const std::shared_ptr<const texture::Texture>& image) const {
+        mrhiTextureDef def = mrhiDefaultTextureDef();
+        def.format = formatOf(image->format);
+        def.width = image->levels[0].width;
+        def.height = image->levels[0].height;
+        def.mipLevels = static_cast<std::uint32_t>(image->levels.size());
+        if (image->faces == 6) {
+            def.kind = mrhi_textureCube;
+            def.depthOrLayers = 6;
+        }
+        // A volume's slices its depth.
+        if (image->depth > 1) {
+            def.kind = mrhi_texture3d;
+            def.depthOrLayers = image->depth;
+        }
+        def.usage = mrhi_textureSampled | mrhi_textureCopyDestination;
+        mrhiTextureId texture{};
+        if (mrhiCreateTexture(native, &def, &texture) != mrhi_success) {
+            return std::nullopt;
+        }
+        return Held{.source = image, .texture = texture};
+    }
+
+    /// Gives up the new revision coming for `id`, if one is.
+    void drop(std::uint64_t id) noexcept {
+        if (const auto kComing = coming.find(id); kComing != coming.end()) {
+            static_cast<void>(mrhiDestroyTexture(native, kComing->second.texture));
+            coming.erase(kComing);
+        }
+    }
+
+    /// Has the frame upload what its budget has room for of what is left of
+    /// `texture`. Whether that makes it whole.
+    bool upload(std::uint64_t id, Held& texture) {
+        if (texture.whole()) {
+            return true;
+        }
+        Upload made{.id = id, .texture = &texture, .pieces = piecesOf(*texture.source, texture.written, budget)};
+        for (const Piece& kPiece : made.pieces) {
+            made.bytes += kPiece.bytes;
+        }
+        const bool kWhole = texture.written + made.bytes == bytesOf(*texture.source);
+        budget -= made.bytes;
+        if (made.bytes > 0) {
+            uploads.push_back(std::move(made));
+        }
+        statistics.uploadsDeferred += kWhole ? 0 : 1;
+        return kWhole;
     }
 };
 
@@ -156,6 +303,7 @@ void DeviceTextures::begin(std::uint64_t budget) noexcept {
     state_->imported.clear();
     state_->lent.clear();
     state_->uploads.clear();
+    state_->given = budget;
     state_->budget = budget;
 }
 
@@ -179,31 +327,49 @@ bool DeviceTextures::choose(std::uint64_t id, const std::shared_ptr<const textur
         return false;
     }
     auto found = state.held.find(id);
-    // A new revision past what is left of the budget, of the size of the
-    // one held and uploaded: that one drawn a frame longer. It was
-    // destroyed first, and nothing was drawn: an editor's viewport,
-    // streamed a picture a frame, went black whenever a changed glyph
-    // atlas took the frame's uploads first.
-    if (found != state.held.end() && found->second.source != image && found->second.uploaded &&
-        bytesOf(*image) > state.budget && sameShape(*found->second.source, *image)) {
-        ++state.statistics.uploadsDeferred;
-        state.chosen.emplace(id, &found->second);
+    const bool kNewRevision =
+        found != state.held.end() && found->second.source != image && sameShape(*found->second.source, *image);
+    if (kNewRevision && found->second.whole() && bytesOf(*image) > state.budget) {
+        // Past what is left of the budget: the one held is drawn a frame
+        // longer. It was destroyed first, and nothing was drawn: an
+        // editor's viewport, streamed a picture a frame, went black
+        // whenever a changed glyph atlas took the frame's uploads first.
+        Held& held = found->second;
+        state.chosen.emplace(id, &held);
+        auto coming = state.coming.find(id);
+        if (coming == state.coming.end() && bytesOf(*image) <= state.given) {
+            ++state.statistics.uploadsDeferred;
+            return true;
+        }
+        // Past the whole of it: uploaded beside the one held, over several
+        // frames. A newer revision waits for it, so one that changes every
+        // frame is shown too, if not each time.
+        if (coming == state.coming.end()) {
+            std::optional<Held> made = state.made(image);
+            if (!made.has_value()) {
+                return true;
+            }
+            coming = state.coming.emplace(id, *std::move(made)).first;
+        }
+        static_cast<void>(state.upload(id, coming->second));
         return true;
     }
     // A new revision of the same shape: written into the texture held, as
     // a streamed picture is each frame, rather than a texture made and
     // destroyed for every one. The frames before that draw it read it
-    // before the upload writes it, in the device's order.
-    if (found != state.held.end() && found->second.source != image && sameShape(*found->second.source, *image)) {
+    // before the upload writes it, in the device's order. One the texture
+    // held is still taking is written whole first.
+    if (kNewRevision && (found->second.whole() || found->second.written == 0)) {
         found->second.source = image;
-        found->second.uploaded = false;
+        found->second.written = 0;
         ++state.statistics.texturesRewritten;
     }
-    if (found != state.held.end() && found->second.source != image) {
+    if (found != state.held.end() && found->second.source != image && !kNewRevision) {
         // A reload's new revision of another shape: the old one is retired
         // once the frames that draw it are done.
         static_cast<void>(mrhiDestroyTexture(state.native, found->second.texture));
         state.held.erase(found);
+        state.drop(id);
         ++state.statistics.texturesReplaced;
         found = state.held.end();
     }
@@ -211,38 +377,18 @@ bool DeviceTextures::choose(std::uint64_t id, const std::shared_ptr<const textur
         if (state.held.size() >= state.limits.maximumTextures) {
             return false;
         }
-        mrhiTextureDef def = mrhiDefaultTextureDef();
-        def.format = formatOf(image->format);
-        def.width = image->levels[0].width;
-        def.height = image->levels[0].height;
-        def.mipLevels = static_cast<std::uint32_t>(image->levels.size());
-        if (image->faces == 6) {
-            def.kind = mrhi_textureCube;
-            def.depthOrLayers = 6;
-        }
-        // A volume's slices its depth.
-        if (image->depth > 1) {
-            def.kind = mrhi_texture3d;
-            def.depthOrLayers = image->depth;
-        }
-        def.usage = mrhi_textureSampled | mrhi_textureCopyDestination;
-        mrhiTextureId made{};
-        if (mrhiCreateTexture(state.native, &def, &made) != mrhi_success) {
+        std::optional<Held> made = state.made(image);
+        if (!made.has_value()) {
             return false;
         }
-        found = state.held.emplace(id, Held{.source = image, .texture = made}).first;
+        found = state.held.emplace(id, *std::move(made)).first;
     }
-    Held& texture = found->second;
-    if (!texture.uploaded) {
-        const std::uint64_t kBytes = bytesOf(*texture.source);
-        if (kBytes > state.budget) {
-            ++state.statistics.uploadsDeferred;
-            return false;
-        }
-        state.budget -= kBytes;
-        state.uploads.push_back(id);
+    if (!state.upload(id, found->second)) {
+        return false;
     }
-    state.chosen.emplace(id, &texture);
+    // A revision still coming is of an image given up since.
+    state.drop(id);
+    state.chosen.emplace(id, &found->second);
     return true;
 }
 
@@ -254,6 +400,18 @@ result::Status DeviceTextures::import() {
             return failed("a texture could not join the frame", kImported);
         }
         state_->imported.emplace(id, resource);
+    }
+    for (Upload& upload : state_->uploads) {
+        const auto kChosen = state_->chosen.find(upload.id);
+        if (kChosen != state_->chosen.end() && kChosen->second == upload.texture) {
+            upload.resource = state_->imported.at(upload.id);
+            continue;
+        }
+        // One uploaded in part is written and not drawn.
+        if (const mrhiResult kImported = mrhiImportTexture(state_->native, upload.texture->texture, &upload.resource);
+            kImported != mrhi_success) {
+            return failed("a texture could not join the frame", kImported);
+        }
     }
     return {};
 }
@@ -278,8 +436,8 @@ std::vector<std::uint64_t> DeviceTextures::chosen() const {
 std::vector<std::uint64_t> DeviceTextures::uploading() const {
     std::vector<std::uint64_t> resources;
     resources.reserve(state_->uploads.size());
-    for (const std::uint64_t kId : state_->uploads) {
-        resources.push_back(resource(kId));
+    for (const Upload& kUpload : state_->uploads) {
+        resources.push_back(requestKey(kUpload.resource.index1, kUpload.resource.generation));
     }
     return resources;
 }
@@ -315,35 +473,32 @@ bool DeviceTextures::compressed(std::uint64_t id) const noexcept {
 result::Status DeviceTextures::write(std::uint64_t pass) {
     const mrhiPassId kPass{.index1 = static_cast<std::uint32_t>(pass >> 32U),
                            .generation = static_cast<std::uint32_t>(pass)};
-    for (const std::uint64_t kId : state_->uploads) {
-        const Held& texture = *state_->chosen.at(kId);
-        const bool kBlocks = blocks(texture.source->format);
-        for (std::uint32_t mip = 0; mip < texture.source->levels.size(); ++mip) {
-            const texture::Level& level = texture.source->levels[mip];
-            const std::uint32_t kRowBytes =
-                kBlocks ? ((level.width + 3) / 4) * 16
-                        : level.width * static_cast<std::uint32_t>(texture::levelBytes(texture.source->format, 1, 1));
-            const std::uint32_t kRows = kBlocks ? (level.height + 3) / 4 : level.height;
-            const std::size_t kFaceBytes = level.bytes.size() / texture.source->faces;
-            const mrhiTexelLayout kLayout{.offset = 0, .bytesPerRow = kRowBytes, .rowsPerImage = kRows};
-            // A compressed level's copy covers whole blocks; a volume's, its
-            // slices.
-            const mrhiExtent3d kExtent{.width = kBlocks ? ((level.width + 3) / 4) * 4 : level.width,
-                                       .height = kBlocks ? kRows * 4 : level.height,
-                                       .depthOrLayers = texture.source->depth};
-            // A cube's faces a layer each.
-            for (std::uint32_t face = 0; face < texture.source->faces; ++face) {
-                const mrhiTextureCopy kPlace{.resource = resourceOf(resource(kId)), .mip = mip, .z = face};
-                if (const mrhiResult kWritten = mrhiPass_WriteTexture(state_->native,
-                                                                      kPass,
-                                                                      &kPlace,
-                                                                      level.bytes.data() + (face * kFaceBytes),
-                                                                      kFaceBytes,
-                                                                      &kLayout,
-                                                                      &kExtent);
-                    kWritten != mrhi_success) {
-                    return failed("a texture's level could not be written", kWritten);
-                }
+    for (const Upload& kUpload : state_->uploads) {
+        const texture::Texture& kSource = *kUpload.texture->source;
+        const bool kBlocks = blocks(kSource.format);
+        for (const Piece& kPiece : kUpload.pieces) {
+            const texture::Level& kLevel = kSource.levels[kPiece.mip];
+            const Rows kRows = rowsOf(kSource, kLevel);
+            const mrhiTexelLayout kLayout{.offset = 0, .bytesPerRow = kRows.bytes, .rowsPerImage = kPiece.rows};
+            // A compressed level's copy covers whole blocks.
+            const std::uint32_t kTexels = kBlocks ? 4 : 1;
+            const mrhiExtent3d kExtent{.width = kBlocks ? ((kLevel.width + 3) / 4) * 4 : kLevel.width,
+                                       .height = kPiece.rows * kTexels,
+                                       .depthOrLayers = kPiece.slices};
+            // A cube's faces a layer each, a volume's slices its depth.
+            const mrhiTextureCopy kPlace{.resource = kUpload.resource,
+                                         .mip = kPiece.mip,
+                                         .y = kPiece.firstRow * kTexels,
+                                         .z = kPiece.face + kPiece.slice};
+            if (const mrhiResult kWritten = mrhiPass_WriteTexture(state_->native,
+                                                                  kPass,
+                                                                  &kPlace,
+                                                                  kLevel.bytes.data() + kPiece.offset,
+                                                                  kPiece.bytes,
+                                                                  &kLayout,
+                                                                  &kExtent);
+                kWritten != mrhi_success) {
+                return failed("a texture's level could not be written", kWritten);
             }
         }
     }
@@ -353,11 +508,22 @@ result::Status DeviceTextures::write(std::uint64_t pass) {
 void DeviceTextures::ended(bool submitted) noexcept {
     State& state = *state_;
     if (submitted) {
-        for (const std::uint64_t kId : state.uploads) {
-            Held& texture = *state.chosen.at(kId);
-            texture.uploaded = true;
+        for (const Upload& kUpload : state.uploads) {
+            kUpload.texture->written += kUpload.bytes;
+            state.statistics.uploadBytes += kUpload.bytes;
+            if (!kUpload.texture->whole()) {
+                continue;
+            }
             ++state.statistics.texturesUploaded;
-            state.statistics.uploadBytes += bytesOf(*texture.source);
+            // A new revision whole: it takes the place of the one held.
+            if (const auto kComing = state.coming.find(kUpload.id);
+                kComing != state.coming.end() && &kComing->second == kUpload.texture) {
+                Held& held = state.held.at(kUpload.id);
+                static_cast<void>(mrhiDestroyTexture(state.native, held.texture));
+                held = std::move(kComing->second);
+                state.coming.erase(kComing);
+                ++state.statistics.texturesReplaced;
+            }
         }
     }
     state.uploads.clear();

@@ -15,15 +15,31 @@
 
 namespace rawframe::render_scene_gpu {
 
-/// A mesh held on the device: the mesh it was made from, and whether its
-/// vertices and indices are there yet; a skinned one's influences too,
-/// and its vertices read by skinning as well as by drawing.
+/// A mesh's bytes as the device takes them, kept while they are uploaded:
+/// its vertices, and a skinned one's influences.
+struct PackedMesh {
+    std::vector<float> vertices;
+    std::vector<std::uint32_t> influences;
+};
+
+/// A mesh held on the device: the mesh it was made from, and how many of
+/// its bytes are there yet, its vertices, then its indices, then a skinned
+/// one's influences; drawn once all are. A skinned one's vertices are read
+/// by skinning as well as by drawing.
 struct HeldMesh {
     std::shared_ptr<const mesh::Mesh> source;
     mrhiBufferId vertices{};
     mrhiBufferId indices{};
     mrhiBufferId influences{};
-    bool uploaded = false;
+    std::unique_ptr<PackedMesh> packed;
+    std::uint64_t written = 0;
+};
+
+/// The bytes of a mesh one frame uploads, from one to before another.
+struct MeshUpload {
+    HeldMesh* mesh = nullptr;
+    std::uint64_t from = 0;
+    std::uint64_t to = 0;
 };
 
 /// A chosen mesh's buffers in the open frame; no influences unskinned.
@@ -42,7 +58,8 @@ struct VerticesAt {
 
 /// The meshes held on the device: each made once from the mesh the
 /// first draw naming it gives, its vertices and indices uploaded within the
-/// frame's budget; one that would pass the budget waits for a later frame.
+/// frame's budget; one that would pass the budget has what is left of it,
+/// and the rest in later frames, and is drawn once it is whole.
 class DeviceMeshes {
 public:
     DeviceMeshes(mrhiDevice* native, std::size_t maximum) noexcept;
@@ -77,16 +94,18 @@ public:
     /// `before` where its model was posed then, its own otherwise.
     result::Status bindBefore(mrhiPassId pass, const HeldMesh& mesh, std::optional<VerticesAt> before) const;
 
-    /// The frame ended: what it uploaded is held uploaded only if it was
-    /// submitted.
+    /// The frame ended: what it uploaded counts only if it was submitted.
     void ended(bool submitted, RendererStatistics& statistics) noexcept;
 
 private:
+    /// Brings `mesh`'s buffers into the open frame.
+    result::Result<FrameMesh> imported(const HeldMesh& mesh) const;
+
     mrhiDevice* native_ = nullptr;
     std::size_t maximum_ = 0;
     std::map<std::uint64_t, HeldMesh> held_;
     std::map<std::uint64_t, HeldMesh*> chosen_;
-    std::vector<HeldMesh*> uploads_;
+    std::vector<MeshUpload> uploads_;
     std::map<const HeldMesh*, FrameMesh> imported_;
     std::uint64_t budget_ = 0;
 };

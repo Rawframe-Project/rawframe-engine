@@ -3,9 +3,10 @@
 // Textures held on the device: each made once from the
 // decoded texture a drawer names, and made again when a reload gives it a
 // new one; its levels uploaded within the budget the drawer gives the
-// frame, and a texture that would pass it left for a later frame. The canvas's sprites
-// and the scene's materials each hold theirs in one of these. Ids of the
-// open frame are named as `requestKey` names them.
+// frame, and what of a texture would pass it in later frames, the texture
+// drawn once it is whole. The canvas's sprites and the scene's materials
+// each hold theirs in one of these. Ids of the open frame are named as
+// `requestKey` names them.
 
 #include "rawframe/render/device.h"
 #include "rawframe/result/result.h"
@@ -64,8 +65,10 @@ public:
 
     /// Starts choosing what the frame being declared draws from, within
     /// `budget` bytes of uploads (the drawer's share of
-    /// `upload_bytes_per_frame`). A texture larger than every budget is
-    /// never drawn.
+    /// `upload_bytes_per_frame`). A texture past what is left of it is
+    /// uploaded over several frames, row by row; one past the whole of it
+    /// that replaces a texture of its shape is made beside that one, which
+    /// is drawn until the new one is whole.
     void begin(std::uint64_t budget) noexcept;
     /// Chooses the texture the drawer names `id`, decoded as `image`: made
     /// on the device if it is not held, or held from another image. Whether

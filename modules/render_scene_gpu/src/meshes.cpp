@@ -3,7 +3,9 @@
 #include "blocks.h"
 #include "pipelines.h"
 
+#include <algorithm>
 #include <maul-rhi/encoder.h>
+#include <span>
 
 namespace rawframe::render_scene_gpu {
 
@@ -81,42 +83,58 @@ const HeldMesh* DeviceMeshes::choose(std::uint64_t id, const MeshSource& given, 
         found = held_.emplace(id, std::move(made)).first;
     }
     HeldMesh& mesh = found->second;
-    if (!mesh.uploaded) {
-        const std::uint64_t kBytes = bytesOf(*mesh.source);
-        if (kBytes > budget_) {
+    if (const std::uint64_t kBytes = bytesOf(*mesh.source); mesh.written < kBytes) {
+        // What the budget has room for, in whole words: the rest in later
+        // frames, so a mesh larger than any frame's budget is drawn too.
+        // One taken in part leaves less than a word, so nothing after it is
+        // uploaded this frame, nor it again.
+        const std::uint64_t kTaken = std::min(kBytes - mesh.written, budget_ / 4 * 4);
+        if (kTaken > 0) {
+            if (mesh.packed == nullptr) {
+                mesh.packed = std::make_unique<PackedMesh>(
+                    PackedMesh{.vertices = verticesOf(*mesh.source), .influences = influencesOf(*mesh.source)});
+            }
+            budget_ -= kTaken;
+            uploads_.push_back(MeshUpload{.mesh = &mesh, .from = mesh.written, .to = mesh.written + kTaken});
+        }
+        if (kTaken < kBytes - mesh.written) {
             ++statistics.uploadsDeferred;
             return nullptr;
         }
-        budget_ -= kBytes;
-        uploads_.push_back(&mesh);
     }
     chosen_.emplace(id, &mesh);
     return &mesh;
 }
 
+result::Result<FrameMesh> DeviceMeshes::imported(const HeldMesh& mesh) const {
+    FrameMesh made;
+    for (const auto& [kBuffer, resource] : {std::pair{mesh.vertices, &made.vertices},
+                                            std::pair{mesh.indices, &made.indices},
+                                            std::pair{mesh.influences, &made.influences}}) {
+        if (kBuffer.index1 == 0) {
+            continue;
+        }
+        if (const mrhiResult kImported = mrhiImportBuffer(native_, kBuffer, resource); kImported != mrhi_success) {
+            return failed("a mesh could not join the frame", kImported);
+        }
+    }
+    return made;
+}
+
 result::Status DeviceMeshes::import(std::vector<mrhiAccess>& writes, std::vector<mrhiAccess>& reads) {
     for (const auto& [id, mesh] : chosen_) {
-        FrameMesh made;
-        if (const mrhiResult kImported = mrhiImportBuffer(native_, mesh->vertices, &made.vertices);
-            kImported != mrhi_success) {
-            return failed("a mesh could not join the frame", kImported);
-        }
-        if (const mrhiResult kImported = mrhiImportBuffer(native_, mesh->indices, &made.indices);
-            kImported != mrhi_success) {
-            return failed("a mesh could not join the frame", kImported);
-        }
-        if (mesh->influences.index1 != 0) {
-            if (const mrhiResult kImported = mrhiImportBuffer(native_, mesh->influences, &made.influences);
-                kImported != mrhi_success) {
-                return failed("a mesh could not join the frame", kImported);
-            }
-        }
-        imported_.emplace(mesh, made);
-        reads.push_back(wholeOf(made.vertices, mrhi_accessVertex));
-        reads.push_back(wholeOf(made.indices, mrhi_accessIndex));
+        RAWFRAME_TRY_ASSIGN(const FrameMesh kMade, imported(*mesh));
+        imported_.emplace(mesh, kMade);
+        reads.push_back(wholeOf(kMade.vertices, mrhi_accessVertex));
+        reads.push_back(wholeOf(kMade.indices, mrhi_accessIndex));
     }
-    for (const HeldMesh* mesh : uploads_) {
-        const FrameMesh& kMade = imported_.at(mesh);
+    for (const MeshUpload& kUpload : uploads_) {
+        // One uploaded in part is written and not drawn.
+        if (!imported_.contains(kUpload.mesh)) {
+            RAWFRAME_TRY_ASSIGN(const FrameMesh kMade, imported(*kUpload.mesh));
+            imported_.emplace(kUpload.mesh, kMade);
+        }
+        const FrameMesh& kMade = imported_.at(kUpload.mesh);
         writes.push_back(wholeOf(kMade.vertices, mrhi_accessCopyDestination));
         writes.push_back(wholeOf(kMade.indices, mrhi_accessCopyDestination));
         if (kMade.influences.index1 != 0) {
@@ -127,25 +145,27 @@ result::Status DeviceMeshes::import(std::vector<mrhiAccess>& writes, std::vector
 }
 
 result::Status DeviceMeshes::write(mrhiPassId upload) const {
-    for (const HeldMesh* mesh : uploads_) {
-        const std::vector<float> kVertices = verticesOf(*mesh->source);
-        const FrameMesh& kMade = imported_.at(mesh);
-        if (mrhiResult outcome = mrhi_success;
-            (outcome = mrhiPass_WriteBuffer(
-                 native_, upload, kMade.vertices, 0, kVertices.data(), kVertices.size() * sizeof(float))) !=
-                mrhi_success ||
-            (outcome = mrhiPass_WriteBuffer(
-                 native_, upload, kMade.indices, 0, mesh->source->indices.data(), mesh->source->indices.size() * 4)) !=
-                mrhi_success) {
-            return failed("a mesh could not be written", outcome);
-        }
-        if (kMade.influences.index1 != 0) {
-            const std::vector<std::uint32_t> kInfluences = influencesOf(*mesh->source);
-            if (const mrhiResult kOutcome = mrhiPass_WriteBuffer(
-                    native_, upload, kMade.influences, 0, kInfluences.data(), kInfluences.size() * 4);
-                kOutcome != mrhi_success) {
-                return failed("a mesh's influences could not be written", kOutcome);
+    for (const MeshUpload& kUpload : uploads_) {
+        const FrameMesh& kMade = imported_.at(kUpload.mesh);
+        const PackedMesh& kPacked = *kUpload.mesh->packed;
+        // The mesh's bytes one buffer after another, each written what of
+        // it lies between the upload's ends.
+        std::uint64_t start = 0;
+        for (const auto& [kBuffer, kBytes] :
+             {std::pair{kMade.vertices, std::as_bytes(std::span{kPacked.vertices})},
+              std::pair{kMade.indices, std::as_bytes(std::span{kUpload.mesh->source->indices})},
+              std::pair{kMade.influences, std::as_bytes(std::span{kPacked.influences})}}) {
+            const std::uint64_t kFrom = std::max(kUpload.from, start);
+            const std::uint64_t kTo = std::min(kUpload.to, start + kBytes.size());
+            if (kFrom < kTo) {
+                const std::span<const std::byte> kPart = kBytes.subspan(kFrom - start, kTo - kFrom);
+                if (const mrhiResult kOutcome =
+                        mrhiPass_WriteBuffer(native_, upload, kBuffer, kFrom - start, kPart.data(), kPart.size());
+                    kOutcome != mrhi_success) {
+                    return failed("a mesh could not be written", kOutcome);
+                }
             }
+            start += kBytes.size();
         }
     }
     return {};
@@ -187,10 +207,13 @@ result::Status DeviceMeshes::bindBefore(mrhiPassId pass, const HeldMesh& mesh, s
 
 void DeviceMeshes::ended(bool submitted, RendererStatistics& statistics) noexcept {
     if (submitted) {
-        for (HeldMesh* mesh : uploads_) {
-            mesh->uploaded = true;
-            ++statistics.meshesUploaded;
-            statistics.uploadBytes += bytesOf(*mesh->source);
+        for (const MeshUpload& kUpload : uploads_) {
+            kUpload.mesh->written = kUpload.to;
+            statistics.uploadBytes += kUpload.to - kUpload.from;
+            if (kUpload.to == bytesOf(*kUpload.mesh->source)) {
+                kUpload.mesh->packed.reset();
+                ++statistics.meshesUploaded;
+            }
         }
     }
     uploads_.clear();

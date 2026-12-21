@@ -173,6 +173,7 @@ struct SceneRenderer::State {
     /// within `budget`; a material whose texture is not chosen samples
     /// white.
     void texturesOf(const render_scene::SceneFrame& scene, std::uint64_t budget) {
+        const std::uint64_t kDeferred = textures->statistics().uploadsDeferred;
         textures->begin(budget);
         static_cast<void>(textures->choose(0, white));
         static_cast<void>(textures->choose(kNoEnvironment, dark));
@@ -211,6 +212,7 @@ struct SceneRenderer::State {
         for (const std::uint64_t kId : sampledTexturesOf(scene)) {
             static_cast<void>(textures->choose(kId, sampled ? sampled(kId) : nullptr));
         }
+        statistics.uploadsDeferred += textures->statistics().uploadsDeferred - kDeferred;
     }
 
     struct Declared;

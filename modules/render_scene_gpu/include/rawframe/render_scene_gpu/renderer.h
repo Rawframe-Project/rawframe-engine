@@ -48,11 +48,10 @@ struct RendererLimits {
     /// white.
     std::size_t maximumTextures = 256;
     /// The `upload_bytes_per_frame`: the frame's placements first,
-    /// then meshes, then the materials' textures; a mesh that would pass it
-    /// waits for a later frame (`deferred`), its draws left out until then,
-    /// and a texture waits sampled as white. Three quarters of what the
-    /// device uploads in a frame; a mesh or texture larger than what is left
-    /// after the placements is never drawn.
+    /// then meshes, then the materials' textures; one that would pass it
+    /// has what is left of it and the rest in later frames (`deferred`), a
+    /// mesh's draws left out and a texture sampled as white until it is
+    /// whole. Three quarters of what the device uploads in a frame.
     std::uint64_t uploadBytesPerFrame = render::kFrameUploadBytes / 4 * 3;
     /// The live particles a view holds: the pool every
     /// emitter's ring is found in, 48 bytes a particle; an emitter whose
