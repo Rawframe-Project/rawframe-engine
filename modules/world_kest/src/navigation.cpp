@@ -209,17 +209,30 @@ bool readNavigationLine(std::span<const std::string_view> words, GameNavigation&
             return false;
         }
         const std::string_view kWhat = words[at];
+        // The search's nodes are a whole number, within Maul Nav's bound.
+        if (kWhat == "nodes") {
+            const std::string_view kNodes = words[at + 1];
+            std::int32_t nodes = 0;
+            const auto kRead = std::from_chars(kNodes.data(), kNodes.data() + kNodes.size(), nodes);
+            if (kRead.ec != std::errc{} || kRead.ptr != kNodes.data() + kNodes.size() || nodes < 1 ||
+                nodes > navigation::kMostSearchNodes) {
+                return false;
+            }
+            into.nodes = nodes;
+            continue;
+        }
         double* const kInto = kWhat == "radius"   ? &into.radius
                               : kWhat == "height" ? &into.height
                               : kWhat == "step"   ? &into.step
                               : kWhat == "slope"  ? &into.slope
                               : kWhat == "cell"   ? &into.cell
+                              : kWhat == "length" ? &into.length
                                                   : nullptr;
         const std::string_view kValue = words[at + 1];
         double value = 0;
         const auto kRead = std::from_chars(kValue.data(), kValue.data() + kValue.size(), value);
         if (kInto == nullptr || kRead.ec != std::errc{} || kRead.ptr != kValue.data() + kValue.size() ||
-            !std::isfinite(value) || !(value > 0)) {
+            !std::isfinite(value) || !(value > 0) || (kInto == &into.length && value > navigation::kLongestPath)) {
             return false;
         }
         *kInto = value;
@@ -468,7 +481,9 @@ void GameNavmesh::bake(world::World& world) {
                                  .agent = {.radius = navigation_.radius,
                                            .height = navigation_.height,
                                            .step = navigation_.step,
-                                           .maxSlope = navigation_.slope}});
+                                           .maxSlope = navigation_.slope},
+                                 .searchNodes = navigation_.nodes,
+                                 .longestPath = navigation_.length});
         if (!made.has_value()) {
             ++refused_;
             return;

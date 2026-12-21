@@ -755,7 +755,8 @@ result::Result<GameDescription> parseGame(std::string_view text) {
                 return badLine(number,
                                WorldKestError::BadGameLine,
                                "a game has at most one navigation line, `navigation [radius <m>] [height <m>] [step "
-                               "<m>] [slope <degrees>] [cell <m>]`, each value above nought");
+                               "<m>] [slope <degrees>] [cell <m>] [nodes <count>] [length <m>]`, each value above "
+                               "nought, nodes a whole number to 1048576 and length to 10000000");
             }
             game.navigation = navigation;
             navigationLine = number;

@@ -575,6 +575,19 @@ RAWFRAME_TEST(ANavigationLineNamesItsAgentAndNeedsThreeDimensions) {
     RAWFRAME_EXPECT(refusedAt("program p.kest\nphysics3d\nnavigation width 1\n", WorldKestError::BadGameLine, "3"));
     RAWFRAME_EXPECT(refusedAt("program p.kest\nphysics3d\nnavigation cell 0\n", WorldKestError::BadGameLine, "3"));
     RAWFRAME_EXPECT(refusedAt("program p.kest\nphysics3d\nnavigation step nan\n", WorldKestError::BadGameLine, "3"));
+    // A search's nodes and length: the defaults unless given, a whole
+    // number of nodes within Maul Nav's bound, a length within its.
+    auto searched = parseGame("program p.kest\nphysics3d\nnavigation nodes 65536 length 4000\n");
+    RAWFRAME_EXPECT(searched.has_value() && searched->navigation.has_value() && searched->navigation->nodes == 65536 &&
+                    searched->navigation->length == 4000);
+    if (game.has_value() && game->navigation.has_value()) {
+        RAWFRAME_EXPECT(game->navigation->nodes == 8192 && game->navigation->length == 1000);
+    }
+    for (const char* kWrong :
+         {"nodes 0", "nodes 1.5", "nodes 1048577", "nodes -3", "length 0", "length 1e8", "length inf"}) {
+        RAWFRAME_EXPECT(refusedAt(
+            std::string{"program p.kest\nphysics3d\nnavigation "} + kWrong + "\n", WorldKestError::BadGameLine, "3"));
+    }
     RAWFRAME_EXPECT(refusedAt("program p.kest\nphysics2d\nnavigation\n", WorldKestError::BadGameLine, "3"));
     RAWFRAME_EXPECT(refusedAt("program p.kest\nnavigation\n", WorldKestError::BadGameLine, "2"));
 }
