@@ -4,7 +4,7 @@ Linux is where the engine is developed and fully checked. The other targets are 
 
 | Target | Window and input | Drawing | Where it is checked |
 |---|---|---|---|
-| Linux x86-64 | Wayland and X11 | Vulkan | every tier, on the self-hosted runner |
+| Linux x86-64 | Wayland and X11 | Vulkan | every tier |
 | Linux arm64 | Wayland and X11 | Vulkan | extended nightly |
 | Windows | Win32 | Direct3D 12 | extended nightly |
 | macOS | AppKit | Metal | extended nightly |

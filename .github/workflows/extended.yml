@@ -1,4 +1,4 @@
-# The extended nightly run: every platform cell the self-hosted runner does
+# The extended nightly run: every platform cell ci.yml does
 # not cover (macOS, Linux on arm64, Android in its emulator, Windows) and a
 # long fuzzing pass. It may take up to two hours and is not a required
 # check. A dispatch can run one job alone.
