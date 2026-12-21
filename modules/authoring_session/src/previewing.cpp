@@ -576,10 +576,12 @@ Value Preview::marked(const authoring::SessionRecord& record) {
     // A drag's mark moves with what it holds, its part kept lit. The press
     // holds the mark it grabbed, so its handles move from there; the mark
     // here is where the next hover and press find it, which is where the
-    // drag draws it, not where it began.
+    // drag draws it, not where it began, and it stands for what it holds:
+    // a drag may hold another entity than the one it stood on.
     if (record.held.has_value()) {
         if (preview_ != nullptr && record.scene == scene_ && record.mark.has_value()) {
             mark_ = record.mark;
+            markSource_ = record.held;
         }
         Value made = Value::object();
         made.add("kind", Value::string("authoring.marked"));

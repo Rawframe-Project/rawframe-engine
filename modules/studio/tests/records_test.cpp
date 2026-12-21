@@ -5,11 +5,10 @@
 #include "../src/edited_game.h"
 #include "../src/play.h"
 #include "../src/records.h"
-#include "rawframe/authoring/session.h"
 #include "rawframe/studio/errors.h"
 #include "rawframe/test/test.h"
+#include "rawframe/view/gizmo.h"
 
-#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -22,6 +21,7 @@
 
 using namespace rawframe::studio;
 namespace document = rawframe::document;
+namespace view = rawframe::view;
 
 namespace {
 
@@ -198,9 +198,9 @@ RAWFRAME_TEST(AMarkNamesAPointOrNone) {
                     R"("at":[1,0,2]})");
     RAWFRAME_EXPECT(document::writeCompact(markRecord(7, "gate.scene", std::nullopt, "move", nullptr, "gate")) ==
                     R"({"kind":"authoring.mark","id":7,"scene":"gate.scene","at":null})");
-    // Every tool of the toolbar names a gizmo the session takes.
+    // Every tool of the toolbar names its gizmo.
     for (std::uint8_t tool = 0; tool < 4; ++tool) {
-        RAWFRAME_EXPECT(std::ranges::contains(rawframe::authoring::kMarkTools, markTool(tool)));
+        RAWFRAME_EXPECT(view::gizmoToolNamed(markTool(tool)) == static_cast<view::GizmoTool>(tool));
     }
 }
 
