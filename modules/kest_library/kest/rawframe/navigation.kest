@@ -34,6 +34,31 @@ struct Agent {
     velocityZ: f32
 }
 
+// An agent's avoidance layers, `rawframe.navigation.avoid_layers`, on an
+// entity with an Agent: the groups it belongs to, a bit each, and the
+// groups it passes through. It does not avoid an agent or an obstacle
+// whose layers share a bit with its ignores, and takes the whole avoidance
+// of an agent that passes through it. An agent without one belongs to
+// none and avoids all.
+struct AvoidLayers {
+    layers: u32
+    ignores: u32
+}
+
+// Something agents steer round, `rawframe.navigation.obstacle`, on an
+// entity with a 3D pose that is no agent: a circle of radius about the
+// pose where it is above nought, else a box halfX by halfZ about it,
+// turned only about +Y. It moves at the entity's 3D velocity, where it has
+// one, without turning, and belongs to the groups layers names. Avoidance
+// only keeps agents clear: a path takes them round. One not finite, too
+// large, or of no size is left out.
+struct Obstacle {
+    radius: f32
+    halfX: f32
+    halfZ: f32
+    layers: u32
+}
+
 extern fn Navigation.next(fromX: f64, fromY: f64, fromZ: f64, toX: f64, toY: f64, toZ: f64) -> Step
 
 fn next(fromX: f64, fromY: f64, fromZ: f64, toX: f64, toY: f64, toZ: f64) -> Step {

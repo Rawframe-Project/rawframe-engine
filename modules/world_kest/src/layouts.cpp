@@ -167,6 +167,10 @@ componentLayout(const GameDescription& game, const kest::Program& program, const
         engine = engineLayout(*kAnimation);
     } else if (component.id == NavigationAgent::kComponentTypeId) {
         engine = engineLayout(navigationAgentLayout());
+    } else if (component.id == NavigationAvoidLayers::kComponentTypeId) {
+        engine = engineLayout(navigationAvoidLayersLayout());
+    } else if (component.id == NavigationObstacle::kComponentTypeId) {
+        engine = engineLayout(navigationObstacleLayout());
     } else if (component.id == NavigationSurface::kComponentTypeId) {
         engine = engineLayout(navigationSurfaceLayout());
     } else if (component.id == NavigationVolume::kComponentTypeId) {
