@@ -1,9 +1,9 @@
 // A material shapes its model's surface on the device on
 // lavapipe: its parameters, translucency blending over what is behind, its
 // textures coloring and cutting it, and its packed, emission, and normal
-// textures; and what is larger than a frame's uploads is drawn once whole,
-// as it would have been in one. Skips where no adapter answers, unless RAWFRAME_REQUIRE_GPU is
-// set.
+// textures; its texture stays sharp at a grazing angle; and what is larger
+// than a frame's uploads is drawn once whole, as it would have been in one.
+// Skips where no adapter answers, unless RAWFRAME_REQUIRE_GPU is set.
 
 #include "fixture.h"
 #include "rawframe/render/device.h"
@@ -11,6 +11,8 @@
 #include "rawframe/render_scene_gpu/renderer.h"
 #include "rawframe/test/test.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -199,6 +201,79 @@ RAWFRAME_TEST(WhatIsLargerThanAFramesUploadsIsDrawnOnceWhole) {
     std::printf("whole in %d frame, in parts in %d\n", kOne, kMany);
     RAWFRAME_EXPECT(!kAtOnce.empty() && kOne == 1 && kMany > 10);
     RAWFRAME_EXPECT(kInParts == kAtOnce);
+}
+
+RAWFRAME_TEST(AFloorsStripesStaySharpAtAGrazingAngle) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    // Stripes eight texels wide, black and white, across the texture or
+    // down it, with every level.
+    const auto kStriped = [](bool across) {
+        texture::Texture striped{.format = texture::Format::Rgba8};
+        for (std::uint32_t side = 256; side > 0; side /= 2) {
+            const std::uint32_t kTexel = 256 / side;
+            texture::Level level{.width = side, .height = side};
+            for (std::uint32_t at = 0; at < side * side; ++at) {
+                const std::uint32_t kPlace = across ? at % side : at / side;
+                const bool kWhite = (kPlace * kTexel / 8) % 2 == 1;
+                const std::byte kValue{static_cast<unsigned char>(kTexel >= 16 ? 128 : kWhite ? 255 : 0)};
+                level.bytes.insert(level.bytes.end(), {kValue, kValue, kValue, std::byte{255}});
+            }
+            striped.levels.push_back(std::move(level));
+        }
+        return std::make_shared<const texture::Texture>(std::move(striped));
+    };
+    const std::array kStripes = {kStriped(true), kStriped(false)};
+    const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) -> std::shared_ptr<const texture::Texture> {
+        return id == 1 || id == 2 ? kStripes[id - 1] : nullptr;
+    };
+    // A floor twenty meters a side, two below the eye, seen along its
+    // stripes: eight meters off, a pixel covers four times as much along
+    // the floor as across it.
+    SceneFrame frame = looking();
+    frame.shadows.count = 0;
+    frame.dither = false;
+    SceneDraw floor = box(8, 1, {1, 1, 1, 1});
+    floor.model[0] = 10;
+    floor.model[5] = 0.1F;
+    floor.model[10] = 10;
+    floor.model[13] = -2;
+    floor.material = 1;
+    frame.draws = {floor};
+    render_scene::MaterialBlob unlit = render_scene::noMaterial();
+    unlit[15] = 1 + 2;
+    frame.materials = {render_scene::noMaterial(), unlit};
+    // Whichever texture's stripes run away from the eye on the floor.
+    int contrast = 0;
+    for (const std::uint64_t kTexture : {1U, 2U}) {
+        frame.textures = {{}, {.base = {.id = kTexture, .filter = material::Filter::Linear}}};
+        const auto kPixels = drawn(**framer, **made, frame, kMeshes, kTextures);
+        RAWFRAME_EXPECT(kPixels.has_value());
+        if (!kPixels.has_value()) {
+            return;
+        }
+        int least = 255;
+        int most = 0;
+        for (std::uint32_t x = 16; x < 48; ++x) {
+            const int kValue = at(*kPixels, x, 40)[1];
+            least = std::min(least, kValue);
+            most = std::max(most, kValue);
+        }
+        contrast = std::max(contrast, most - least);
+    }
+    std::printf("stripes eight meters off differ by %d\n", contrast);
+    RAWFRAME_EXPECT(contrast > 100);
 }
 
 RAWFRAME_TEST(TranslucentModelsBlendOverWhatIsBehindThem) {
