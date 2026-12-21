@@ -29,6 +29,8 @@
 #endif
 #if defined(_WIN32)
 #include <windows.h>
+#elif defined(__APPLE__)
+#include <mach/mach.h>
 #else
 #include <unistd.h>
 #endif
@@ -450,6 +452,18 @@ result::Result<std::uint64_t> takenHere(std::uint64_t handle) {
                                                   .error()};
     }
     return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(mine));
+#elif defined(__APPLE__)
+    // A mach port: another send right to it, under the same name, which
+    // `closeHandles` gives up one at a time.
+    if (::mach_port_mod_refs(::mach_task_self(), static_cast<mach_port_t>(handle), MACH_PORT_RIGHT_SEND, 1) !=
+        KERN_SUCCESS) {
+        return std::unexpected<result::Error>{result::fail(result::ErrorClass::Unavailable,
+                                                           render::kRenderDomain,
+                                                           render::code(render::RenderError::Device),
+                                                           "not taken")
+                                                  .error()};
+    }
+    return handle;
 #else
     const int kMine = ::dup(static_cast<int>(handle));
     if (kMine < 0) {
