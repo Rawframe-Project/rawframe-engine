@@ -1,9 +1,9 @@
 # Continuous integration: the pull request check, the full check on main
-# and the nightly check, each a tier of tools/check.sh. The builds and tests
-# run on the self-hosted runner, the one machine with every toolchain the
-# engine checks against (the pinned shader compilers, lavapipe, the web
-# toolchain and a browser), in build trees it keeps from run to run.
-# docs/operations/checks.md explains each job.
+# and the nightly check, each a tier of tools/check.sh, run in its parts:
+# one job on a GitHub-hosted runner for each build tree, with the compiler
+# cache main saved last. Only the tick budget runs on the self-hosted runner,
+# since its ceilings are that machine's. docs/operations/checks.md explains
+# each job.
 name: ci
 
 on:
@@ -13,6 +13,12 @@ on:
   schedule:
     - cron: "37 0 * * *"
   workflow_dispatch:
+    inputs:
+      tier:
+        description: The tier of tools/check.sh to run.
+        type: choice
+        options: [nightly, full, pr]
+        default: nightly
 
 # A new push to a pull request cancels its running CI. On main a run
 # already going finishes, and the pushes waiting behind it collapse into the
@@ -102,21 +108,156 @@ jobs:
     permissions:
       contents: read
 
-  # The check tier for the event: pr on a pull request, full on main, and
-  # nightly at night or by hand. The self-hosted runner runs code from this
-  # repository's own branches only, never a fork's.
-  check:
+  # The tier of the event and its parts: pr on a pull request, full on main,
+  # and nightly at night or by hand.
+  plan:
     needs: [changes, release]
     if: >-
       needs.changes.outputs.code == 'true' && needs.release.outputs.only != 'true' &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    outputs:
+      tier: ${{ steps.plan.outputs.tier }}
+      parts: ${{ steps.plan.outputs.parts }}
+    steps:
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          ASKED: ${{ inputs.tier }}
+        run: |
+          case "$EVENT" in
+          pull_request) tier=pr ;;
+          push) tier=full ;;
+          *) tier=${ASKED:-nightly} ;;
+          esac
+          parts='"rules","clang-development","clang-sanitize","gcc-debug","wasm-development","integration"'
+          [ "$tier" = pr ] || parts+=',"clang-thread"'
+          [ "$tier" != nightly ] || parts+=',"web-budget"'
+          echo "tier=$tier" >>"$GITHUB_OUTPUT"
+          echo "parts=[$parts]" >>"$GITHUB_OUTPUT"
+
+  # One part of the tier. The compiler cache of a part is saved from main
+  # and only restored on a pull request, so a pull request compiles what it
+  # changed and never writes over main's.
+  check:
+    name: check (${{ matrix.part }})
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.parts) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    env:
+      CCACHE_DIR: /home/runner/ccache
+      CCACHE_MAXSIZE: 1G
+      # The compiler comes from apt on every run, so it is known by its
+      # content rather than by its file's time.
+      CCACHE_COMPILERCHECK: content
+      # The integration part builds the tree of clang-development.
+      TREE: ${{ matrix.part == 'integration' && 'clang-development' || matrix.part }}
+    steps:
+      # The whole history lets tools/affected.py find what a change reaches
+      # against main.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # The shader compilers, and the QUIC and OpenSSL the first configure
+      # builds; the web part's OpenSSL is one more, so it keeps its own.
+      - name: Restore the tools
+        id: tools
+        if: matrix.part != 'rules'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/rawframe
+          key: tools-${{ startsWith(matrix.part, 'w') && 'web' || 'native' }}-${{ hashFiles('tools/setup_ci.sh', 'tools/gen_shaders.py', 'tools/build_quic.sh', 'tools/build_openssl_wasm.sh', 'third_party/quic.cmake', 'third_party/openssl_wasm.cmake', 'third_party/maul-rhi/tools/shader_tools.py') }}
+      - name: Restore the browser
+        id: browser
+        if: startsWith(matrix.part, 'w')
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/webtest
+          key: webtest-${{ hashFiles('tools/setup_ci.sh') }}
+      - name: Restore the compiler cache
+        if: matrix.part != 'rules'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/ccache
+          key: ccache-${{ env.TREE }}-${{ github.sha }}
+          restore-keys: ccache-${{ env.TREE }}-
+
+      - name: Install the tools
+        env:
+          PART: ${{ matrix.part }}
+        run: tools/setup_ci.sh "$PART"
+
+      # The rules read the organization's documentation check beside the
+      # repository; its job above runs it from its pinned commit.
+      - name: Check
+        env:
+          TIER: ${{ needs.plan.outputs.tier }}
+          PART: ${{ matrix.part }}
+          JOBS: 4
+        run: |
+          export RAWFRAME_NODE_MODULES="$HOME/webtest/node_modules" PUPPETEER_CACHE_DIR="$HOME/webtest/cache"
+          [ "$PART" = rules ] || ccache --zero-stats >/dev/null
+          tools/check.sh "$TIER" "$PART"
+      - name: Compiler cache
+        if: always() && matrix.part != 'rules'
+        run: ccache --show-stats
+
+      # A failed part's logs hold what the summary cut. A fuzz target's
+      # finding stays out of them: the logs of clang-sanitize, whose tests
+      # run the fuzz targets, are not kept.
+      - name: Keep the logs
+        if: failure() && matrix.part != 'clang-sanitize'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-${{ matrix.part }}
+          path: out/*.log
+          retention-days: 5
+
+      - name: Save the tools
+        if: github.event_name != 'pull_request' && matrix.part != 'rules' && steps.tools.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/rawframe
+          key: ${{ steps.tools.outputs.cache-primary-key }}
+      - name: Save the browser
+        if: github.event_name != 'pull_request' && startsWith(matrix.part, 'w') && steps.browser.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/webtest
+          key: ${{ steps.browser.outputs.cache-primary-key }}
+      # Saved after a failure too: what compiled is right whatever a test
+      # then said, and the fix builds from it.
+      - name: Save the compiler cache
+        if: >-
+          !cancelled() && github.event_name != 'pull_request' && matrix.part != 'rules' && matrix.part != 'integration'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/ccache
+          key: ccache-${{ env.TREE }}-${{ github.sha }}
+
+  # The tick budget, on the machine its ceilings were set for, at night and
+  # by hand only. The self-hosted runner runs code from this repository's own
+  # branches only, never a fork's, and keeps its build tree from run to run.
+  # It is a WSL distribution on a workstation every session builds on too: it
+  # takes twelve of its 32 threads, at a lower priority.
+  tick-budget:
+    needs: plan
+    if: needs.plan.outputs.tier == 'nightly'
     runs-on: [self-hosted, linux, x64, rawframe]
-    timeout-minutes: 90
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
-      # The build trees under out/ stay from run to run; the whole history
-      # lets tools/affected.py find what a change reaches against main.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -124,26 +265,26 @@ jobs:
           fetch-depth: 0
       - name: Check
         env:
-          EVENT: ${{ github.event_name }}
-          # The runner is a WSL distribution on the owner's workstation,
-          # which every session builds on too: it takes twelve of its 32
-          # threads, at a lower priority.
           JOBS: 12
-        run: |
-          case "$EVENT" in
-          pull_request) tier=pr ;;
-          push) tier=full ;;
-          *) tier=nightly ;;
-          esac
-          nice -n 10 tools/check.sh "$tier"
+        run: nice -n 10 tools/check.sh nightly tick-budget
+
+  # Each push of main saves the compiler caches under its own commit: the
+  # ones it replaces are deleted, or they would push the fuzz corpus out of
+  # the repository's 10 GB.
+  prune-caches:
+    needs: check
+    if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    uses: Rawframe-Project/.github/.github/workflows/cache-prune.yml@f4bd2877bc834c817e2aa40244fe80dcb0912c85 # v0.0.69
+    permissions:
+      actions: write
 
   # The one check the ruleset requires: it passes when every job above
   # passed, or was skipped for a documentation-only change. A pull request
-  # from a fork that changes code fails it, since its code is never run
-  # here: the engine takes no outside code.
+  # from a fork that changes code fails it, since its code is not run: the
+  # engine takes no outside code.
   required:
     if: always()
-    needs: [changes, release, docs, zizmor, check]
+    needs: [changes, release, docs, zizmor, plan, check, tick-budget]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions: {}
@@ -160,6 +301,6 @@ jobs:
             case "$r" in success | skipped) ;; *) exit 1 ;; esac
           done
           if [ "$CODE" = true ] && [ "$CHECKED" != success ] && [ "$RELEASE" != true ]; then
-            echo "::error::the code was not checked: a fork's code never runs on the self-hosted runner"
+            echo "::error::the code was not checked: the engine takes no code from a fork"
             exit 1
           fi

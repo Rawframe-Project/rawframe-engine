@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Installs on a GitHub-hosted Ubuntu 24.04 runner what one part of
+# tools/check.sh needs, so that no test there skips for a missing tool.
+#
+#   tools/setup_ci.sh <part>
+#
+# What is downloaded rather than installed by apt goes under
+# ~/.cache/rawframe and ~/webtest, which CI keeps in caches; each is pinned,
+# and taken from the cache where it is there already.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+part=${1:?usage: tools/setup_ci.sh <part>}
+cache=$HOME/.cache/rawframe
+webtest=$HOME/webtest
+mkdir -p "$cache"
+
+packages=(ninja-build ccache clang-20 python3-aioquic)
+case "$part" in
+rules) packages=(clang-format-20) ;;
+*)
+    # The window, audio and QUIC libraries, then what the tests run: a
+    # software Vulkan and an X server, a headset runtime, and the tools
+    # that find, click and capture windows by name.
+    packages+=(gcc-14 g++-14 lld-20 llvm-20
+        libwayland-dev wayland-protocols libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev
+        libxcb-randr0-dev libxcb-xkb-dev libxcb-cursor-dev libxcb-xinput-dev libxtst6
+        libpipewire-0.3-dev libpulse-dev libasound2-dev
+        mesa-vulkan-drivers xvfb xauth x11-utils x11-apps xkb-data
+        monado-service libopenxr1-monado libopenxr-loader1 libopenxr-dev
+        dbus-daemon python3-dbus spirv-tools fonts-liberation)
+    ;;
+esac
+case "$part" in
+wasm-development | web-budget)
+    packages+=(libc++-20-dev-wasm32 libclang-rt-20-dev-wasm32 wasi-libc brotli
+        libnss3 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libgbm1 libdrm2
+        libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libxshmfence1
+        libpango-1.0-0 libcairo2 libasound2t64)
+    ;;
+esac
+sudo apt-get update -q
+sudo apt-get install -y -q --no-install-recommends "${packages[@]}" >/dev/null
+[ "$part" = rules ] && exit 0
+
+# The shader toolchain, at the releases the engine and Maul RHI pin, each
+# checked against its SHA-256 by its fetcher.
+slang=$cache/slang-$(sed -n 's/^SLANG_VERSION = "\(.*\)"$/\1/p' tools/gen_shaders.py)
+[ -x "$slang/bin/slangc" ] || python3 -B tools/gen_shaders.py --fetch-slang "$slang"
+sdk=$cache/vulkan-sdk-$(sed -n 's/^SDK = "\(.*\)"$/\1/p' third_party/maul-rhi/tools/shader_tools.py)
+[ -x "$sdk/bin/dxc" ] || python3 -B third_party/maul-rhi/tools/fetch_shader_tools.py "$sdk"
+
+case "$part" in wasm-development | web-budget) ;; *) exit 0 ;; esac
+
+# Node 24: Node 22's V8 crashes in its garbage collector's stack walk on
+# the engine's web tests.
+node_version=24.22.3
+node_sha256=4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb
+mkdir -p "$webtest"
+if [ ! -x "$webtest/node-$node_version/bin/node" ]; then
+    archive=$(mktemp)
+    curl -fsSL --retry 3 -o "$archive" \
+        "https://nodejs.org/dist/v$node_version/node-v$node_version-linux-x64.tar.xz"
+    echo "$node_sha256  $archive" | sha256sum -c --quiet -
+    mkdir -p "$webtest/node-$node_version"
+    tar -xJf "$archive" -C "$webtest/node-$node_version" --strip-components=1
+    rm "$archive"
+fi
+export PATH="$webtest/node-$node_version/bin:$PATH"
+echo "$webtest/node-$node_version/bin" >>"${GITHUB_PATH:-/dev/null}"
+
+# Puppeteer brings the Chrome release it was made for.
+puppeteer_version=25.19.0
+if ! grep -qs "\"version\": \"$puppeteer_version\"" "$webtest/node_modules/puppeteer/package.json"; then
+    [ -f "$webtest/package.json" ] || echo '{"private":true}' >"$webtest/package.json"
+    (cd "$webtest" && PUPPETEER_CACHE_DIR=$webtest/cache npm install --no-fund --no-audit --save-exact \
+        "puppeteer@$puppeteer_version")
+fi
