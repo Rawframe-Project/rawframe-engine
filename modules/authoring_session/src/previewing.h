@@ -150,7 +150,7 @@ private:
     document::Value viewMovedBy(const document::Value& clicked, authoring::AuthoredScene* previewed);
     void lightUnder(const document::Value& clicked);
     bool tellHeld(const authoring::SessionRecord& record);
-    [[nodiscard]] double fieldOfView() const noexcept;
+    [[nodiscard]] Seen seenIn(const document::Value& clicked) const noexcept;
     [[nodiscard]] std::optional<Pressed>
     grabbed(std::int64_t count, const document::Value& clicked, const authoring::AuthoredScene* previewed) const;
     /// Where the press held would move what it met were it let go along
@@ -207,16 +207,17 @@ private:
     ViewMotion motionRead_;
     /// How many times the preview had flown its own camera when last read.
     std::int64_t flightsRead_ = 0;
-    /// The part of it drawn lit: 0 none, 1 to 3 an axis, 4 the ring.
-    std::uint8_t lit_ = 0;
+    /// The part of its gizmo drawn lit.
+    view::GizmoPart lit_ = view::GizmoPart::None;
     /// Whether the preview was told to draw an entity a drag holds and not
     /// yet to let go of it.
     bool holding_ = false;
     /// The newest press and the way its ray went, until it is let go: a
     /// box drawn from it to where it is let go chooses what it holds.
     std::optional<std::pair<std::int64_t, Point>> boxFrom_;
-    /// Its handles shown and grabbed, as the author's tool asks.
-    std::uint8_t handles_ = kAllHandles;
+    /// The tool whose gizmo it shows, and whose parts are grabbed, as the
+    /// author's tool asks.
+    view::GizmoTool tool_ = view::GizmoTool::Move;
 };
 
 } // namespace rawframe::authoring_session

@@ -556,6 +556,11 @@ struct ToolingServer::State {
                     made.add("flown", std::move(flown));
                 }
             }
+            // The view its rays are made in.
+            if (kClicked.has_value() && kClicked->viewed) {
+                made.add("eye", kPoint(kClicked->eye));
+                made.add("fieldOfView", Value::real(kClicked->fieldOfView));
+            }
             // Where the pointer is, press or none.
             if (kClicked.has_value() && kClicked->pointing) {
                 made.add("pointOrigin", kPoint(kClicked->pointOrigin));

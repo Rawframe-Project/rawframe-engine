@@ -239,6 +239,10 @@ struct PreviewTarget {
     bool observe = false;
 };
 
+/// The tools whose gizmo a mark shows, by their names on the wire
+/// (`view::gizmoToolName`'s).
+inline constexpr std::array<std::string_view, 4> kMarkTools = {"none", "move", "rotate", "scale"};
+
 /// One record from a client, read whole.
 struct SessionRecord {
     SessionVerb verb = SessionVerb::Hello;
@@ -281,9 +285,9 @@ struct SessionRecord {
     /// Apply's `amends`: its change folds into the author's latest, as a
     /// drag's steps shown as it goes do.
     bool amends = false;
-    /// Mark's handles, a bit each, 1 its axes and 2 its ring, by
-    /// `handles`' name: none, axes, ring, or all, all unless named.
-    std::uint8_t handles = 3;
+    /// Mark's gizmo, by `tool`'s name, the place's in `kMarkTools`: Move's
+    /// unless named.
+    std::uint8_t tool = 1;
     /// Mark's `held`: the entity a drag holds, by its id in the scene,
     /// drawn at the mark turned by `heldTurn` (x, y, z, w) until the World
     /// puts it there, while its scene is written only when the drag is let

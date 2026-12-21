@@ -37,6 +37,12 @@ std::optional<std::array<double, 3>> pointOf(const Value* point) {
     return at;
 }
 
+/// The tool a mark's record names, by its place in `kMarkTools`.
+view::GizmoTool toolOf(const authoring::SessionRecord& record) noexcept {
+    return view::gizmoToolNamed(authoring::kMarkTools.at(record.tool % authoring::kMarkTools.size()))
+        .value_or(view::GizmoTool::None);
+}
+
 } // namespace
 
 std::unique_ptr<ToolingLink>
@@ -288,8 +294,6 @@ result::Result<Value> Preview::picked(const authoring::SessionRecord& record, au
     made.add("scene", std::move(scene));
     made.add("source", std::move(source));
     made.add("point", std::move(hit));
-    // The mark's part the pointer has lit, if any.
-    made.add("lit", partName(lit_).empty() ? Value{} : Value::string(std::string{partName(lit_)}));
     // The press that met an authored entity, let go elsewhere: how far
     // its point moved across the level plane through it; with
     // Shift, up or down the upright plane through it facing the eye,
@@ -339,6 +343,8 @@ result::Result<Value> Preview::picked(const authoring::SessionRecord& record, au
     if (kAnswer != nullptr) {
         lightUnder(*kAnswer);
     }
+    // The mark's part the pointer has lit, if any, as this answer lit it.
+    made.add("lit", lit_ == view::GizmoPart::None ? Value{} : Value::string(std::string{view::gizmoPartName(lit_)}));
     made.add("viewed", kAnswer != nullptr ? viewMovedBy(*kAnswer, previewed) : Value{});
     return made;
 }
@@ -412,16 +418,24 @@ void Preview::lightUnder(const Value& clicked) {
     }
     const auto kOrigin = pointOf(clicked.find("pointOrigin"));
     const auto kToward = pointOf(clicked.find("pointToward"));
-    const std::uint8_t kPart =
-        kOrigin.has_value() && kToward.has_value() ? partUnder(*mark_, *kOrigin, *kToward, fieldOfView(), handles_) : 0;
-    if (kPart != lit_ &&
-        preview_->ask(rawframe::document::writeCompact(markRecord(mark_, kPart, handles_))).has_value()) {
+    const view::GizmoPart kPart = kOrigin.has_value() && kToward.has_value()
+                                      ? partUnder(*mark_, tool_, seenIn(clicked), *kOrigin, *kToward)
+                                      : view::GizmoPart::None;
+    if (kPart != lit_ && preview_->ask(rawframe::document::writeCompact(markRecord(mark_, tool_, kPart))).has_value()) {
         lit_ = kPart;
     }
 }
 
-double Preview::fieldOfView() const noexcept {
-    return previewed_.has_value() ? previewed_->fieldOfView : 60;
+/// The view the preview made its rays in, as it tells it with them; the
+/// previewed view where it does not.
+Seen Preview::seenIn(const Value& clicked) const noexcept {
+    const auto kEye = pointOf(clicked.find("eye"));
+    const Value* kField = clicked.find("fieldOfView");
+    const std::optional<double> kDegrees = kField != nullptr ? kField->real() : std::nullopt;
+    if (kEye.has_value() && kDegrees.has_value() && std::isfinite(*kDegrees)) {
+        return Seen{.eye = *kEye, .fieldOfView = *kDegrees};
+    }
+    return previewed_.has_value() ? Seen{.eye = previewed_->eye, .fieldOfView = previewed_->fieldOfView} : Seen{};
 }
 
 /// The press numbered `count` grabbing a handle of the preview's mark,
@@ -435,7 +449,7 @@ Preview::grabbed(std::int64_t count, const Value& clicked, const authoring::Auth
         previewed->selection().empty()) {
         return std::nullopt;
     }
-    const std::optional<Handle> kHandle = grabbedHandle(*mark_, *kOrigin, *kToward, fieldOfView(), handles_);
+    const std::optional<Handle> kHandle = grabbedHandle(*mark_, tool_, seenIn(clicked), *kOrigin, *kToward);
     if (!kHandle.has_value()) {
         return std::nullopt;
     }
@@ -443,7 +457,7 @@ Preview::grabbed(std::int64_t count, const Value& clicked, const authoring::Auth
     return Pressed{.count = count,
                    .scene = scene_,
                    .source = std::string{kSource.data(), kSource.size()},
-                   .point = kHandle->point,
+                   .point = *mark_,
                    .toward = *kToward,
                    .handle = kHandle,
                    .mark = *mark_};
@@ -459,7 +473,7 @@ Value Preview::movedTo(const std::optional<Point>& origin, const std::optional<P
         return Value{};
     }
     if (pressed_->handle.has_value()) {
-        return movedRecord(pressed_->scene, pressed_->source, pressed_->mark, *pressed_->handle, *origin, *toward);
+        return movedRecord(pressed_->scene, pressed_->source, *pressed_->handle, *origin, *toward);
     }
     Value moved;
     constexpr std::int64_t kShift = 1;
@@ -529,9 +543,9 @@ Value Preview::marked(const authoring::SessionRecord& record) {
     bool held = false;
     if (preview_ != nullptr && record.scene == scene_ && !observe_) {
         // A drag's mark keeps the part it grabbed lit.
-        const std::uint8_t kLit = record.held.has_value() ? lit_ : 0;
+        const view::GizmoPart kLit = record.held.has_value() ? lit_ : view::GizmoPart::None;
         const auto kReply =
-            preview_->ask(rawframe::document::writeCompact(markRecord(record.mark, kLit, record.handles)));
+            preview_->ask(rawframe::document::writeCompact(markRecord(record.mark, toolOf(record), kLit)));
         const auto kParsed = rawframe::document::parse(kReply.value_or(std::string{}));
         const Value* kAnswer = kParsed.has_value() ? kParsed->find("answer") : nullptr;
         const Value* kMarked = kAnswer != nullptr ? kAnswer->find("marked") : nullptr;
@@ -557,9 +571,9 @@ Value Preview::marked(const authoring::SessionRecord& record) {
     // choice stands.
     if (preview_ != nullptr && record.scene == scene_) {
         mark_ = record.mark;
-        handles_ = record.handles;
+        tool_ = toolOf(record);
         // Marked afresh, nothing lit.
-        lit_ = 0;
+        lit_ = view::GizmoPart::None;
     }
     Value made = Value::object();
     made.add("kind", Value::string("authoring.marked"));
