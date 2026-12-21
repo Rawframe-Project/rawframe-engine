@@ -526,45 +526,57 @@ RAWFRAME_TEST(AZoneBringsItsSnapshotInWhileTheListenerIsInIt) {
                     heard.statistics().zoneChanges == 8);
 }
 
-RAWFRAME_TEST(AGamesAudioLoadsAgainstItsProgram) {
-    // The game's files held in memory, as a web client holds them.
+namespace {
+
+/// The audio of a game of the program `source` and `components`, its files held in
+/// memory, as a web client holds them.
+result::Result<GameAudio> audioOf(std::string_view source, std::string_view components) {
     std::vector<std::pair<std::string, std::string>> held;
     const auto kWrite = [&held](std::string_view name, std::string_view text) {
         held.emplace_back(std::string{name}, std::string{text});
     };
-    kWrite("heard.kest",
-           "module heard\n\nimport rawframe.sound\n\n// A Kest type is laid out when a function uses it.\nfn "
-           "hear(count: i32, emitters: [sound.Emitter], listeners: [sound.Listener], zones: [sound.Zone]) {\n}\n");
+    kWrite("heard.kest", source);
     kWrite("heard.game",
-           "program heard.kest\n"
-           "component 3c1f0a8e-5b2d-4e7a-9f64-1d8c2b7a0e53 heard.emitter Emitter\n"
-           "component 9e4b7c21-6d0a-4f38-b5e2-7a1c3d9f8b06 heard.listener rawframe.sound.Listener\n"
-           "component 2f6b8d13-7c4e-4a91-b0d5-3e9a1c7f5b24 heard.zone rawframe.sound.Zone\n"
-           "mixer heard.mixer\nsound 00000000000000a2 click.sound\n");
+           "program heard.kest\n" + std::string{components} +
+               "mixer heard.mixer\nsound 00000000000000a2 click.sound\n");
     kWrite("heard.mixer",
            "{\n  \"kind\": \"audio.mixer\",\n  \"formatVersion\": 1,\n  \"master\": {\n    \"busId\": "
            "\"0000000000000001\",\n    \"name\": \"master\",\n    \"role\": \"master\"\n  }\n}\n");
     kWrite("click.sound",
            "{\n  \"kind\": \"audio.sound\",\n  \"formatVersion\": 1,\n  \"variants\": [\n    {\n      "
            "\"resource\": \"000000000000000000000000000000c1\"\n    }\n  ],\n  \"bus\": \"0000000000000001\"\n}\n");
-    const auto kFiles = world_kest::GameFiles::fromHeld("heard.game", std::move(held));
-    RAWFRAME_EXPECT(kFiles.has_value());
-    if (!kFiles.has_value()) {
-        return;
-    }
+    RAWFRAME_TRY_ASSIGN(const world_kest::GameFiles kFiles,
+                        world_kest::GameFiles::fromHeld("heard.game", std::move(held)));
     std::string report;
-    const auto kProgram = kFiles->compile("heard.kest", {}, &report);
-    RAWFRAME_EXPECT(kProgram.has_value());
-    if (kProgram.has_value()) {
-        const auto kAudio = loadGameAudio(*kFiles, **kProgram);
-        RAWFRAME_EXPECT(kAudio.has_value() && kAudio->emitters == std::vector{kEmitterId} &&
-                        kAudio->listener == kListenerId && kAudio->zone == kZoneId && kAudio->sounds.size() == 1 &&
-                        kAudio->sounds[0].first == kClick && kAudio->sounds[0].second.variants.size() == 1 &&
-                        kAudio->sounds[0].second.variants[0].resource == kClickClip &&
-                        kAudio->layout.buses.size() == 1);
-    } else {
+    auto program = kFiles.compile("heard.kest", {}, &report);
+    if (!program.has_value()) {
         std::fprintf(stderr, "%s\n", report.c_str());
+        return std::unexpected<result::Error>{std::move(program).error()};
     }
+    return loadGameAudio(kFiles, **program);
+}
+
+} // namespace
+
+RAWFRAME_TEST(AGamesAudioLoadsAgainstItsProgram) {
+    const auto kAudio =
+        audioOf("module heard\n\nimport rawframe.sound\n\n// A Kest type is laid out when a function uses it.\nfn "
+                "hear(count: i32, emitters: [sound.Emitter], listeners: [sound.Listener], zones: [sound.Zone]) {\n}\n",
+                "component 3c1f0a8e-5b2d-4e7a-9f64-1d8c2b7a0e53 heard.emitter Emitter\n"
+                "component 9e4b7c21-6d0a-4f38-b5e2-7a1c3d9f8b06 heard.listener rawframe.sound.Listener\n"
+                "component 2f6b8d13-7c4e-4a91-b0d5-3e9a1c7f5b24 heard.zone rawframe.sound.Zone\n");
+    RAWFRAME_EXPECT(kAudio.has_value() && kAudio->emitters == std::vector{kEmitterId} &&
+                    kAudio->listener == kListenerId && kAudio->zone == kZoneId && kAudio->sounds.size() == 1 &&
+                    kAudio->sounds[0].first == kClick && kAudio->sounds[0].second.variants.size() == 1 &&
+                    kAudio->sounds[0].second.variants[0].resource == kClickClip && kAudio->layout.buses.size() == 1);
+}
+
+RAWFRAME_TEST(AGamesOwnTypeCalledZoneIsNoSoundZone) {
+    const auto kAudio = audioOf("module heard\n\nimport rawframe.sound\n\nstruct Zone {\n    owner: i32\n}\n\nfn "
+                                "hear(count: i32, emitters: [sound.Emitter], zones: [Zone]) {\n}\n",
+                                "component 3c1f0a8e-5b2d-4e7a-9f64-1d8c2b7a0e53 heard.emitter Emitter\n"
+                                "component 2f6b8d13-7c4e-4a91-b0d5-3e9a1c7f5b24 heard.zone Zone\n");
+    RAWFRAME_EXPECT(kAudio.has_value() && kAudio->emitters == std::vector{kEmitterId} && !kAudio->zone.has_value());
 }
 
 namespace {

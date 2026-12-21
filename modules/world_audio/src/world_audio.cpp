@@ -570,7 +570,8 @@ result::Result<GameAudio> loadGameAudio(const world_kest::GameFiles& game, const
             listener = component.id;
         } else if (world_kest::ofEngineType(component, "rawframe.sound.Surface")) {
             loaded.surface = component.id;
-        } else if (world_kest::ofEngineType(component, "rawframe.sound.Zone")) {
+        } else if (component.kestType == "rawframe.sound.Zone") {
+            // By its full name only: a game may well have a Zone of its own.
             loaded.zone = component.id;
         }
     }
