@@ -32,6 +32,7 @@
 ## Maintaining it
 
 - [Development](operations/development.md): toolchain, presets, running tests, generated files.
+- [Lanes](operations/lanes.md): how the work is split, and where the parts meet.
 - [Checks](operations/checks.md): the local tiers, the CI jobs, fuzzing and budgets.
 - [Dependencies](operations/dependencies.md): what is vendored and how to move a pin.
 - [Platforms](operations/platforms.md): Windows, macOS, Android, iOS, the web and headsets.
