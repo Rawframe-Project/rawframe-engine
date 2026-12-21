@@ -183,6 +183,9 @@ struct Heard {
 /// where it says none yet, as a preview in another process may not have
 /// answered since the last pick.
 [[nodiscard]] std::optional<std::int64_t> clicksIn(std::string_view reply);
+/// The press that last ended with no place it was let go, as a pick's
+/// answer says; none before any.
+[[nodiscard]] std::optional<std::int64_t> calledOffIn(std::string_view reply);
 /// `authoring.preview_input`: what landed on the viewport, for the
 /// game played there.
 [[nodiscard]] Value previewInputRecord(std::int64_t id, std::string_view scene, Value events);

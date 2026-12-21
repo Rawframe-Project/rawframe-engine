@@ -44,6 +44,9 @@ public:
 private:
     /// A flight's part of `input`; whether it was the camera's alone.
     bool flight(PreviewCamera& camera, const world_tooling::WindowInput& input);
+    /// Ends what every button and key held, as when the pointer is gone
+    /// from the view and their release may never be told.
+    void letGo(PreviewCamera& camera) noexcept;
     /// The orbit and the zoom of a view not flown.
     void move(PreviewCamera& camera, const world_tooling::WindowInput& input);
 

@@ -283,6 +283,16 @@ result::Result<Value> Preview::picked(const authoring::SessionRecord& record, au
         }
     }
     clicks_ = std::max(clicks_, kClicks);
+    // A press that ended with no place it was let go moves nothing and
+    // draws no box, however the pointer moves after it.
+    const Value* kEnded = kAnswer != nullptr ? kAnswer->find("calledOff") : nullptr;
+    const std::int64_t kCalledOff = kEnded != nullptr ? kEnded->integer().value_or(0) : 0;
+    if (kCalledOff != 0 && kCalledOff == clicks_) {
+        pressed_.reset();
+        boxFrom_.reset();
+        lastDragging_ = Value{};
+    }
+    made.add("calledOff", kCalledOff != 0 ? Value::integer(kCalledOff) : Value{});
     // Null with no answer heard: not a press let go, only none told yet.
     made.add("clicks", kAnswer != nullptr ? Value::integer(kClicks) : Value{});
     made.add("scene", std::move(scene));

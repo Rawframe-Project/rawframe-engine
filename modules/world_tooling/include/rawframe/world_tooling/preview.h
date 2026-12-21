@@ -41,6 +41,9 @@ struct Clicked {
     std::uint64_t released = 0;
     std::array<double, 3> releaseOrigin{};
     std::array<double, 3> releaseToward{};
+    /// Which press last ended with no place it was let go (its count), as
+    /// one the window lost; nought before any.
+    std::uint64_t calledOff = 0;
     /// Where the pointer is, as a ray the same way, while it is in the
     /// window.
     bool pointing = false;

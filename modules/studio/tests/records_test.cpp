@@ -108,6 +108,8 @@ RAWFRAME_TEST(APickNamesTheEntityTheChosenSceneBrought) {
     RAWFRAME_EXPECT(clicksIn(kPicked) == 2);
     RAWFRAME_EXPECT(!clicksIn(R"({"answer":{"kind":"authoring.picked","clicks":null}})").has_value());
     RAWFRAME_EXPECT(!clicksIn(R"({"error":{"message":"no"}})").has_value());
+    RAWFRAME_EXPECT(calledOffIn(R"({"answer":{"kind":"authoring.picked","clicks":3,"calledOff":3}})") == 3);
+    RAWFRAME_EXPECT(!calledOffIn(R"({"answer":{"kind":"authoring.picked","clicks":3,"calledOff":null}})").has_value());
     // A preview with its game's server names it for picking.
     const Preview kPreview{.endpoint = "127.0.0.1:2",
                            .pinFile = "c",

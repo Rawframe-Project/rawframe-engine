@@ -103,3 +103,54 @@ RAWFRAME_TEST(APreviewNotLookingTakesNothing) {
     RAWFRAME_EXPECT(!control.take(camera, press(0, 10, 10), kSize));
     RAWFRAME_EXPECT(camera.clicks() == 0);
 }
+
+RAWFRAME_TEST(APressWithNoPlaceItWasLetGoIsCalledOff) {
+    view::PreviewCamera camera;
+    lookAtTheOrigin(camera);
+    view::PreviewControl control;
+    // Nothing held: the pointer gone calls nothing off.
+    RAWFRAME_EXPECT(!control.take(camera, Input{.kind = Input::Kind::Leave}, kSize));
+    RAWFRAME_EXPECT(camera.calledOff() == 0);
+    // Pressed, not yet moved, and the window lost: that press is over.
+    RAWFRAME_EXPECT(!control.take(camera, press(0, 400, 300), kSize));
+    RAWFRAME_EXPECT(!control.take(camera, Input{.kind = Input::Kind::Leave}, kSize));
+    RAWFRAME_EXPECT(camera.calledOff() == 1 && camera.releases() == 0);
+    // Let go outside the view: over too, and nothing was let go there.
+    RAWFRAME_EXPECT(!control.take(camera, press(0, 400, 300), kSize));
+    RAWFRAME_EXPECT(!control.take(camera, release(0, -20, 300), kSize));
+    RAWFRAME_EXPECT(camera.calledOff() == 2 && camera.releases() == 0);
+    // One let go in the view is not called off by the pointer leaving after.
+    RAWFRAME_EXPECT(!control.take(camera, press(0, 400, 300), kSize));
+    RAWFRAME_EXPECT(!control.take(camera, release(0, 410, 300), kSize));
+    RAWFRAME_EXPECT(!control.take(camera, Input{.kind = Input::Kind::Leave}, kSize));
+    RAWFRAME_EXPECT(camera.calledOff() == 2 && camera.releases() == 3);
+}
+
+RAWFRAME_TEST(AFlightEndsWhenTheWindowIsLost) {
+    view::PreviewCamera camera;
+    lookAtTheOrigin(camera);
+    constexpr std::uint16_t kW = 0x1A;
+    // The right button turning with W held, the middle panning, and Alt
+    // with the left orbiting: each ended with no release told.
+    view::PreviewControl flown{true};
+    RAWFRAME_EXPECT(flown.take(camera, press(1, 200, 200), kSize));
+    RAWFRAME_EXPECT(flown.take(camera, key(true, kW), kSize));
+    RAWFRAME_EXPECT(flown.take(camera, press(2, 200, 200), kSize));
+    RAWFRAME_EXPECT(flown.take(camera, press(0, 200, 200, 4), kSize));
+    RAWFRAME_EXPECT(!flown.take(camera, move(210, 200), kSize));
+    RAWFRAME_EXPECT(!flown.take(camera, Input{.kind = Input::Kind::Leave}, kSize));
+    RAWFRAME_EXPECT(!camera.steering().forward);
+    const view::Steering kLeft = camera.steering();
+    RAWFRAME_EXPECT(kLeft.turn[0] == 10 && kLeft.pan[0] == 10 && kLeft.orbit[0] == 10);
+    // Back over the view with no button held, it turns nothing.
+    RAWFRAME_EXPECT(!flown.take(camera, move(300, 260), kSize));
+    RAWFRAME_EXPECT(camera.steering().turn == kLeft.turn && camera.steering().pan == kLeft.pan &&
+                    camera.steering().orbit == kLeft.orbit);
+    // Nor does a view not flown orbit.
+    view::PreviewControl orbiting;
+    const auto kBefore = camera.orbit();
+    RAWFRAME_EXPECT(!orbiting.take(camera, press(1, 200, 200), kSize));
+    RAWFRAME_EXPECT(!orbiting.take(camera, Input{.kind = Input::Kind::Leave}, kSize));
+    RAWFRAME_EXPECT(!orbiting.take(camera, move(300, 260), kSize));
+    RAWFRAME_EXPECT(camera.orbit() == kBefore);
+}
