@@ -178,7 +178,7 @@ int main() {
                           .configuration = &*configuration,
                           .log = {.write = kLog != nullptr ? &writeLog : nullptr, .context = kLog},
                           .stopRequested = &stopRequested,
-                          .defaultShutdownBudgetMs = 5500}};
+                          .defaultShutdownBudgetMs = 6000}};
     Ending program{player};
     // Returns only where the window system could not run.
     const result::Status kRan = window::run(program, window::RunSettings{});
