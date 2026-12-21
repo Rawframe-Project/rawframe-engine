@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# The checks, in four tiers. Each tier includes the one before it.
+# The checks, in five tiers. Each tier includes the one before it.
 #
-#   tools/check.sh changed   the files changed against origin/main: the
-#                            repository rules, the documentation check,
-#                            formatting, clang-development built, and the
-#                            tests the change reaches but the integration
-#                            ones. Run it before every push.
+#   tools/check.sh quick     what builds nothing: the repository rules, the
+#                            documentation check, and the formatting of the
+#                            files changed against origin/main. The pre-push
+#                            hook runs it; CI is the full check.
+#   tools/check.sh changed   also clang-development built, and the tests the
+#                            change reaches but the integration ones.
 #   tools/check.sh pr        what the pull request check runs: every rule on
 #                            every file, clang-development and clang-sanitize
 #                            built, the reached tests in both trees,
@@ -29,9 +30,9 @@ set -euo pipefail
 
 tier=${1:-changed}
 case "$tier" in
-changed | pr | full | nightly) ;;
+quick | changed | pr | full | nightly) ;;
 *)
-    echo "usage: tools/check.sh [changed|pr|full|nightly]" >&2
+    echo "usage: tools/check.sh [quick|changed|pr|full|nightly]" >&2
     exit 2
     ;;
 esac
@@ -111,7 +112,7 @@ rules() {
 format() {
     step "format"
     local sources
-    if [ "$tier" = changed ]; then
+    if [ "$tier" = quick ] || [ "$tier" = changed ]; then
         local base
         base=$(git merge-base HEAD origin/main 2>/dev/null || echo HEAD)
         mapfile -t sources < <({
@@ -324,6 +325,7 @@ rules
 format
 
 case "$tier" in
+quick) ;; # The rules and the format alone.
 changed)
     build_and_test clang-development reached unit "$jobs"
     ;;
