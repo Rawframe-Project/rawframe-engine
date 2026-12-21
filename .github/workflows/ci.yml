@@ -193,6 +193,7 @@ jobs:
           restore-keys: ccache-${{ env.TREE }}-
 
       - name: Install the tools
+        id: install
         env:
           PART: ${{ matrix.part }}
         run: tools/setup_ci.sh "$PART"
@@ -223,23 +224,29 @@ jobs:
           path: out/*.log
           retention-days: 5
 
+      # The caches are saved after a failed test too: what was fetched and
+      # compiled is right whatever a test then said, and the fix builds from
+      # it.
       - name: Save the tools
-        if: github.event_name != 'pull_request' && matrix.part != 'rules' && steps.tools.outputs.cache-hit != 'true'
+        if: >-
+          !cancelled() && steps.install.outcome == 'success' && github.event_name != 'pull_request' &&
+          matrix.part != 'rules' && steps.tools.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/rawframe
           key: ${{ steps.tools.outputs.cache-primary-key }}
       - name: Save the browser
-        if: github.event_name != 'pull_request' && startsWith(matrix.part, 'w') && steps.browser.outputs.cache-hit != 'true'
+        if: >-
+          !cancelled() && steps.install.outcome == 'success' && github.event_name != 'pull_request' &&
+          startsWith(matrix.part, 'w') && steps.browser.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/webtest
           key: ${{ steps.browser.outputs.cache-primary-key }}
-      # Saved after a failure too: what compiled is right whatever a test
-      # then said, and the fix builds from it.
       - name: Save the compiler cache
         if: >-
-          !cancelled() && github.event_name != 'pull_request' && matrix.part != 'rules' && matrix.part != 'integration'
+          !cancelled() && steps.install.outcome == 'success' && github.event_name != 'pull_request' &&
+          matrix.part != 'rules' && matrix.part != 'integration'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /home/runner/ccache

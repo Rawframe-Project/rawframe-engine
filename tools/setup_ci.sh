@@ -15,6 +15,18 @@ cache=$HOME/.cache/rawframe
 webtest=$HOME/webtest
 mkdir -p "$cache"
 
+# Runs a command that downloads up to four times: a runner's network fails
+# now and then, a name lookup most of all.
+fetched() {
+    local pause
+    for pause in 5 15 45; do
+        "$@" && return 0
+        echo "setup_ci.sh: failed, again in ${pause}s: $*" >&2
+        sleep "$pause"
+    done
+    "$@"
+}
+
 packages=(ninja-build ccache clang-20 python3-aioquic)
 case "$part" in
 rules) packages=(clang-format-20) ;;
@@ -39,16 +51,16 @@ wasm-development | web-budget)
         libpango-1.0-0 libcairo2 libasound2t64)
     ;;
 esac
-sudo apt-get update -q
-sudo apt-get install -y -q --no-install-recommends "${packages[@]}" >/dev/null
+fetched sudo apt-get update -q
+fetched sudo apt-get install -y -q --no-install-recommends "${packages[@]}" >/dev/null
 [ "$part" = rules ] && exit 0
 
 # The shader toolchain, at the releases the engine and Maul RHI pin, each
 # checked against its SHA-256 by its fetcher.
 slang=$cache/slang-$(sed -n 's/^SLANG_VERSION = "\(.*\)"$/\1/p' tools/gen_shaders.py)
-[ -x "$slang/bin/slangc" ] || python3 -B tools/gen_shaders.py --fetch-slang "$slang"
+[ -x "$slang/bin/slangc" ] || fetched python3 -B tools/gen_shaders.py --fetch-slang "$slang"
 sdk=$cache/vulkan-sdk-$(sed -n 's/^SDK = "\(.*\)"$/\1/p' third_party/maul-rhi/tools/shader_tools.py)
-[ -x "$sdk/bin/dxc" ] || python3 -B third_party/maul-rhi/tools/fetch_shader_tools.py "$sdk"
+[ -x "$sdk/bin/dxc" ] || fetched python3 -B third_party/maul-rhi/tools/fetch_shader_tools.py "$sdk"
 
 case "$part" in wasm-development | web-budget) ;; *) exit 0 ;; esac
 
@@ -59,7 +71,7 @@ node_sha256=4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb
 mkdir -p "$webtest"
 if [ ! -x "$webtest/node-$node_version/bin/node" ]; then
     archive=$(mktemp)
-    curl -fsSL --retry 3 -o "$archive" \
+    fetched curl -fsSL -o "$archive" \
         "https://nodejs.org/dist/v$node_version/node-v$node_version-linux-x64.tar.xz"
     echo "$node_sha256  $archive" | sha256sum -c --quiet -
     mkdir -p "$webtest/node-$node_version"
@@ -73,6 +85,6 @@ echo "$webtest/node-$node_version/bin" >>"${GITHUB_PATH:-/dev/null}"
 puppeteer_version=25.19.0
 if ! grep -qs "\"version\": \"$puppeteer_version\"" "$webtest/node_modules/puppeteer/package.json"; then
     [ -f "$webtest/package.json" ] || echo '{"private":true}' >"$webtest/package.json"
-    (cd "$webtest" && PUPPETEER_CACHE_DIR=$webtest/cache npm install --no-fund --no-audit --save-exact \
+    (cd "$webtest" && PUPPETEER_CACHE_DIR=$webtest/cache fetched npm install --no-fund --no-audit --save-exact \
         "puppeteer@$puppeteer_version")
 fi
