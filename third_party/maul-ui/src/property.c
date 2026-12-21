@@ -356,20 +356,18 @@ muiInteractionStyle muiDefaultInteractionStyle(void)
 // properties, so each property reads its own field at an offset.
 static const unsigned char* GroupOf(muiConstValuesRef values, uint32_t group)
 {
-    const void* base = group == groupLayout   ? (const void*)values.layout
-                       : group == groupVisual ? (const void*)values.visual
-                       : group == groupText   ? (const void*)values.text
-                                              : (const void*)values.interaction;
-    return base;
+    return group == groupLayout   ? (const void*)values.layout
+           : group == groupVisual ? (const void*)values.visual
+           : group == groupText   ? (const void*)values.text
+                                  : (const void*)values.interaction;
 }
 
 static unsigned char* MutableGroupOf(muiValuesRef values, uint32_t group)
 {
-    void* base = group == groupLayout   ? (void*)values.layout
-                 : group == groupVisual ? (void*)values.visual
-                 : group == groupText   ? (void*)values.text
-                                        : (void*)values.interaction;
-    return base;
+    return group == groupLayout   ? (void*)values.layout
+           : group == groupVisual ? (void*)values.visual
+           : group == groupText   ? (void*)values.text
+                                  : (void*)values.interaction;
 }
 
 static const void* At(muiConstValuesRef values, const Row* row)
@@ -498,13 +496,43 @@ MUI_NODISCARD static bool IsCompoundValid(const void* at, const Row* row)
     }
 }
 
-// Whether the value at at is one the property of row allows.
-MUI_NODISCARD static bool IsValid(const void* at, const Row* row)
+// Whether an enumerator at at is within row's values. A wide one is read
+// unsigned, so a negative one is out of range rather than below low.
+MUI_NODISCARD static bool IsEnumValid(const void* at, const Row* row)
+{
+    uint32_t value = *(const uint8_t*)at;
+    if (row->size == sizeof(uint32_t))
+    {
+        memcpy(&value, at, sizeof value);
+    }
+    return value >= row->low && value <= row->high;
+}
+
+// Whether the value at at is one the property of row allows, for the
+// kinds the layout group has: small enough for its loop to inline.
+MUI_NODISCARD static bool IsLayoutValid(const void* at, const Row* row)
 {
     switch (row->kind)
     {
     case kindDimension:
         return IsDimensionValid(DimensionAt(at));
+    case kindFinite:
+        return IsFinite(NumberAt(at));
+    case kindLength:
+        return IsLength(NumberAt(at));
+    case kindFraction:
+        return IsUnit(NumberAt(at));
+    default:
+        MUI_ASSERT(row->kind == kindEnum);
+        return IsEnumValid(at, row);
+    }
+}
+
+// Whether the value at at is one the property of row allows.
+MUI_NODISCARD static bool IsValid(const void* at, const Row* row)
+{
+    switch (row->kind)
+    {
     case kindRadius:
     {
         // A corner has no automatic radius.
@@ -529,27 +557,12 @@ MUI_NODISCARD static bool IsValid(const void* at, const Row* row)
         float value = NumberAt(at);
         return value >= 1.0f && value <= 1000.0f;
     }
+    case kindDimension:
     case kindFinite:
-        return IsFinite(NumberAt(at));
     case kindLength:
-        return IsLength(NumberAt(at));
     case kindFraction:
-        return IsUnit(NumberAt(at));
     case kindEnum:
-    {
-        // A wide enumerator is read unsigned, so a negative one is out of
-        // range rather than below low.
-        uint32_t value = 0;
-        if (row->size == sizeof(uint32_t))
-        {
-            memcpy(&value, at, sizeof value);
-        }
-        else
-        {
-            value = *(const uint8_t*)at;
-        }
-        return value >= row->low && value <= row->high;
-    }
+        return IsLayoutValid(at, row);
     default:
         return IsCompoundValid(at, row);
     }
@@ -637,7 +650,8 @@ bool muiArePropertiesValid(muiConstValuesRef values, muiPropertyBits properties)
         for (; left != 0; left &= left - 1)
         {
             const Row* row = &rows[LowestBit(left)];
-            if (!IsValid(base + row->offset, row))
+            if (group == groupLayout ? !IsLayoutValid(base + row->offset, row)
+                                     : !IsValid(base + row->offset, row))
             {
                 return false;
             }

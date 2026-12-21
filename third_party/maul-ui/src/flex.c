@@ -48,32 +48,6 @@ static uint32_t Skip(const muiFlexFrame* frame, uint32_t node, uint32_t count)
     return at;
 }
 
-// Computes the automatic minimums PrepareItem left pending, for a line
-// that shrinks.
-static void ResolvePendingMinimums(const muiFlexFrame* frame, uint32_t first, uint32_t count)
-{
-    for (uint32_t c = first, i = 0; i < count;
-         c = muiNextFlowChild(frame->solver->tree, frame->solver->nodes, c), i++)
-    {
-        muiLayoutNode* layout = &frame->solver->nodes[c - 1];
-        muiFlexItemState* item = &layout->item;
-        if (!item->minimumPending)
-        {
-            continue;
-        }
-        const muiLayoutStyle* style = &layout->style;
-        muiAxisSizing main = muiResolveAxis(&style->sizing, frame->row, frame->extentMain);
-        muiAxisSizing cross = muiResolveAxis(&style->sizing, !frame->row, frame->extentCross);
-        muiMeasureAxis crossConstraint = muiFlexCrossConstraint(frame, style, &cross, true);
-        float minimum = muiFlexAutomaticMinimum(frame, c, &main, crossConstraint);
-        const muiEdges padding = muiFlexChildPadding(frame, style);
-        item->minMain = fmaxf(minimum, muiBoxSum(&padding, style, frame->row));
-        item->minimumPending = false;
-        // A content-based base is never below the minimum, so the
-        // hypothetical size stands.
-    }
-}
-
 // Whether a column item's height after flexing is its content's: in a
 // column of no definite height, without a definite basis, nor a ratio
 // giving it from the width it fits, its height given counting only under
@@ -285,7 +259,7 @@ static void SizeMain(muiFlexFrame* frame)
         }
         if (used > frame->innerMain)
         {
-            ResolvePendingMinimums(frame, first, count);
+            muiFlexResolvePendingMinimums(frame, first, count);
         }
         muiResolveFlexibleLengths(tree, frame->solver->nodes, first, count, frame->innerMain,
                                   Gaps(frame->gap, count));
@@ -950,21 +924,32 @@ static muiSize Flex(const muiSolver* solver, uint32_t node, const muiSizingInput
         // min-content and max-content heights are the same in CSS.
         *main = row ? FitMain(solver, node, input) : (muiMeasureAxis){0.0f, mui_measureMaxContent};
     }
-    muiFlexFrame frame;
-    for (;;)
+    muiLayoutCache* cache = &solver->nodes[node - 1].cache;
+    muiFlexFrame frame = Setup(solver, node, &fitted);
+    frame.ratioHeight = ratioHeight;
+    // A final pass after a measure that sized the row so places its items
+    // as they are; any other run sizes them, and only a measure
+    // muiFlexFrameable leaves them to a final pass.
+    bool framed = perform && muiFlexFramed(&frame, &fitted);
+    cache->framed = false;
+    while (!framed)
     {
-        frame = Setup(solver, node, &fitted);
-        frame.ratioHeight = ratioHeight;
         SizeMain(&frame);
         SizeCross(&frame);
         if (!WidthMatters(&frame, &fitted))
         {
+            cache->framed = !perform && baseline == nullptr && muiFlexFrameable(&frame, &fitted);
+            cache->framedRtl = fitted.rtl;
+            cache->framedWidth = fitted.width.size;
+            cache->framedCross = frame.innerCross;
             break;
         }
         // A box's width comes first, as CSS sizes a box's width before its
         // height: its items are laid out again at the width it found.
         fitted.width =
             muiExact(row ? frame.innerMain + frame.boxMain : frame.innerCross + frame.boxCross);
+        frame = Setup(solver, node, &fitted);
+        frame.ratioHeight = ratioHeight;
     }
     if (baseline != nullptr)
     {

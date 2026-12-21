@@ -4,7 +4,8 @@
 // A flex container in its own frame of reference, shared by the layout
 // algorithm (src/flex.c) and the preparation of its items (CSS Flexbox
 // section 9.2): their constraints, flex base sizes, automatic minimums
-// and contributions to a container sized by its content.
+// and contributions to a container sized by its content, and whether a
+// final pass may place them as a measure sized them.
 
 #ifndef MAUL_UI_SRC_FLEX_ITEM_H
 #define MAUL_UI_SRC_FLEX_ITEM_H
@@ -159,5 +160,17 @@ float muiFlexAutomaticMinimum(const muiFlexFrame* frame, uint32_t child, const m
 float muiFlexMinContribution(const muiFlexFrame* frame, uint32_t child);
 
 float muiFlexPrepareItem(const muiFlexFrame* frame, uint32_t child, float* aloneOut);
+
+// Computes the automatic minimums muiFlexPrepareItem left pending, for
+// count items from first, a line that shrinks.
+void muiFlexResolvePendingMinimums(const muiFlexFrame* frame, uint32_t first, uint32_t count);
+
+// Whether a run of the frame at fitted, its items sized, leaves their
+// states to a final pass (muiFlexFramed).
+MUI_NODISCARD bool muiFlexFrameable(const muiFlexFrame* frame, const muiSizingInput* fitted);
+
+// Whether a final pass of the frame at input may place its items as its
+// node's last run, one muiFlexFrameable, sized them.
+MUI_NODISCARD bool muiFlexFramed(const muiFlexFrame* frame, const muiSizingInput* input);
 
 #endif
