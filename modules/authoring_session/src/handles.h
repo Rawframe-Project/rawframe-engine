@@ -45,7 +45,9 @@ struct Handle {
 };
 
 /// The part of the mark's gizmo a press's ray grabs, as `partUnder` picks
-/// it; none where it grabs none.
+/// it; none where it picks none, or one no drag moves (`movedRecord`): the
+/// press then meets what stands behind the gizmo, which a drag moves
+/// freely.
 [[nodiscard]] std::optional<Handle> grabbedHandle(
     const Point& mark, view::GizmoTool tool, const Seen& seen, const Point& origin, const Point& toward) noexcept;
 
@@ -58,7 +60,7 @@ struct Handle {
 /// as the release points along the axis's line from where it was grabbed;
 /// a turn about Y from where the press met the level plane through the
 /// mark to where the release meets it. Null where the release points along
-/// the line or meets no plane, and for another part.
+/// the line or meets no plane, and for another part, which no press grabs.
 [[nodiscard]] document::Value movedRecord(const std::string& scene,
                                           const std::string& source,
                                           const Handle& grabbed,

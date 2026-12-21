@@ -488,6 +488,8 @@ public:
                 return {};
             }
             answered += clicked;
+        } else if (kWhat == "tooling.pick" && !picked.empty()) {
+            answered += picked;
         } else if (kWhat == "tooling.mark") {
             answered += R"({"kind":"tooling.marked","marked":true})";
         } else if (kWhat == "tooling.hold") {
@@ -513,6 +515,8 @@ public:
     bool answersClicks = true;
     /// What it answers `tooling.clicked` with: one press, and where.
     std::string clicked = R"({"kind":"tooling.clicked","count":1,"origin":[0,5,5],"toward":[0,-50,-50]})";
+    /// What it answers `tooling.pick` with, where the ray meets something.
+    std::string picked;
 
 private:
     world_tooling::DirectTooling& tooling_;
@@ -682,6 +686,50 @@ RAWFRAME_TEST(ADragLetGoWhereItsRayMeetsNothingMovesAsFarAsItWasShown) {
     const std::string kMoved = session.answer(R"({"kind":"authoring.pick","id":6,"scene":"s.scene"})", ended);
     RAWFRAME_EXPECT(kMoved.find(R"("moved":{)") != std::string::npos &&
                     kMoved.find(R"("by":[1.4,0,0])") != std::string::npos);
+}
+
+RAWFRAME_TEST(APressOnAPartNoDragMovesDragsTheEntityBehindItFreely) {
+    const std::filesystem::path kGame = test::scratchDirectory("free_drag");
+    std::filesystem::create_directories(kGame);
+    std::ofstream{kGame / "g.game"} << "program p.kest\nphysics3d gravity 0 -10 0\n";
+    std::ofstream{kGame / "p.kest"} << "module p\n";
+    std::ofstream{kGame / "s.scene"} << gateScene();
+    world_tooling::DirectTooling lent;
+    Pressed running{lent};
+    running.picked = R"({"kind":"tooling.picked","scene":"s.scene",)"
+                     R"("source":"6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360","point":[0,0,0]})";
+    Session session{kGame / "g.game", kGame, {}, {}, [&](const authoring::PreviewTarget&, bool, std::string& said) {
+                        return ToolingLink::direct(lent, said);
+                    }};
+    bool ended = false;
+    static_cast<void>(session.answer(R"({"kind":"authoring.hello","id":1,"surfaceGeneration":)" +
+                                         std::to_string(authoring::kSurfaceGeneration) + "}",
+                                     ended));
+    static_cast<void>(
+        session.answer(R"({"kind":"authoring.preview","id":2,"scene":"s.scene","preview":{"endpoint":"edited",)"
+                       R"("pinFile":"-","tokenFile":"-","server":{"endpoint":"edited","pinFile":"-"}}})",
+                       ended));
+    static_cast<void>(session.answer(
+        R"({"kind":"authoring.select","id":3,"scene":"s.scene","entities":["6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360"]})",
+        ended));
+    // Move's center and Scale's, pressed from above over the gate and let
+    // go three meters along X: the gate moved there across the level plane.
+    int count = 0;
+    for (const char* kTool : {"move", "scale"}) {
+        static_cast<void>(session.answer(R"({"kind":"authoring.mark","id":4,"scene":"s.scene","at":[0,0,0],"tool":")" +
+                                             std::string{kTool} + "\"}",
+                                         ended));
+        const std::string kPress = R"({"kind":"tooling.clicked","count":)" + std::to_string(++count) +
+                                   R"(,"origin":[0,10,0],"toward":[0,-20,0],"eye":[0,10,0],"fieldOfView":60,)";
+        running.clicked = kPress + R"("pointOrigin":[0,10,0],"pointToward":[0,-20,0]})";
+        static_cast<void>(session.answer(R"({"kind":"authoring.pick","id":5,"scene":"s.scene"})", ended));
+        running.clicked = kPress + R"("released":)" + std::to_string(count) +
+                          R"(,"releaseOrigin":[3,10,0],"releaseToward":[0,-20,0]})";
+        const std::string kMoved = session.answer(R"({"kind":"authoring.pick","id":6,"scene":"s.scene"})", ended);
+        RAWFRAME_EXPECT(kMoved.find(R"("moved":{)") != std::string::npos &&
+                        kMoved.find(R"("how":"move","by":[3,0,0])") != std::string::npos);
+    }
+    RAWFRAME_EXPECT(running.of("tooling.pick").size() == 2);
 }
 
 namespace {

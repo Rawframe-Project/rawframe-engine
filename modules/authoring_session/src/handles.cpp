@@ -45,6 +45,12 @@ std::optional<Point> levelPoint(const Point& mark, const Point& origin, const Po
     return Point{origin[0] + (kAlong * toward[0]), mark[1], origin[2] + (kAlong * toward[2])};
 }
 
+/// Whether a drag of `part` moves what the gizmo stands on (`movedRecord`).
+bool drags(view::GizmoPart part) noexcept {
+    return part == view::GizmoPart::AxisX || part == view::GizmoPart::AxisY || part == view::GizmoPart::AxisZ ||
+           part == view::GizmoPart::RingY;
+}
+
 document::Value pointValue(const Point& point) {
     document::Value numbers = document::Value::array();
     for (const double kEach : point) {
@@ -68,7 +74,7 @@ std::optional<Handle> grabbedHandle(
     const Point& mark, view::GizmoTool tool, const Seen& seen, const Point& origin, const Point& toward) noexcept {
     const view::GizmoFrame kFrame = gizmoFrameOf(mark, seen);
     const view::GizmoPart kPart = view::gizmoPick(tool, kFrame, origin, toward);
-    if (kPart == view::GizmoPart::None) {
+    if (!drags(kPart)) {
         return std::nullopt;
     }
     return Handle{.part = kPart, .frame = kFrame, .origin = origin, .toward = toward};
