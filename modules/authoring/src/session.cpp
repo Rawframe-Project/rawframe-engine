@@ -319,7 +319,9 @@ result::Result<SessionRecord> readSessionRecord(std::string_view line, document:
     } else if (record.verb == SessionVerb::Extension) {
         leftOutable = parsed->find("point") != nullptr ? 1 : 0;
     } else if (record.verb == SessionVerb::Mark) {
-        leftOutable = (parsed->find("tool") != nullptr ? 1 : 0) + (parsed->find("held") != nullptr ? 1 : 0);
+        for (const std::string_view kName : {"tool", "held", "source"}) {
+            leftOutable += parsed->find(kName) != nullptr ? 1 : 0;
+        }
     } else if (record.verb == SessionVerb::Apply) {
         leftOutable = parsed->find("amends") != nullptr ? 1 : 0;
     }
@@ -797,6 +799,16 @@ result::Result<SessionRecord> readSessionRecord(std::string_view line, document:
                 return malformed("mark's tool is none, move, rotate, or scale");
             }
             record.tool = static_cast<std::uint8_t>(kNamed - kMarkTools.begin());
+        }
+        // The entity the mark stands for, which its handles move.
+        if (const Value* kSource = parsed->find("source"); kSource != nullptr) {
+            const Value* kAt = parsed->find("at");
+            const base::Bits128Parse kId =
+                textOf(kSource) != nullptr ? schema::parseStableIdText(*textOf(kSource)) : base::Bits128Parse{};
+            if (!kId.parsed || kAt == nullptr || kAt->isNull()) {
+                return malformed("mark's source is the entity it stands for, by its id, at a point");
+            }
+            record.markSource = kId.value;
         }
         // The entity a drag holds there, with its turn, or null to let
         // go of one.

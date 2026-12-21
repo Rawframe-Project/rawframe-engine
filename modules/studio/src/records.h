@@ -174,12 +174,15 @@ struct Heard {
 /// `authoring.mark` for `scene`: the point its preview marks, or
 /// none, and the tool whose gizmo it shows by name (none, move, rotate,
 /// scale), Move's unless named; with `held`, what a drag holds there (a
-/// source and a turn) or null to let go of it.
+/// source and a turn) or null to let go of it. `source` is the entity the
+/// mark stands for, which its gizmo moves; the scene's first chosen where
+/// it is empty.
 [[nodiscard]] Value markRecord(std::int64_t id,
                                std::string_view scene,
                                const std::optional<std::array<double, 3>>& at,
                                std::string_view tool = "move",
-                               const Value* held = nullptr);
+                               const Value* held = nullptr,
+                               std::string_view source = {});
 /// How many presses the preview has had, as a pick's answer says; none
 /// where it says none yet, as a preview in another process may not have
 /// answered since the last pick.

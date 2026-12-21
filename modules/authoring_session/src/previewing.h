@@ -203,6 +203,9 @@ private:
     document::Value lastDragging_;
     /// Where the preview marks, while it shows a mark.
     std::optional<Point> mark_;
+    /// The entity it stands for, which its handles move, where its author
+    /// said; else the scene's first chosen.
+    std::optional<base::Bits128> markSource_;
     /// The preview's wheel and right-drag totals as last read.
     ViewMotion motionRead_;
     /// How many times the preview had flown its own camera when last read.

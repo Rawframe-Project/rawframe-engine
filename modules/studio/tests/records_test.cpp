@@ -187,6 +187,13 @@ RAWFRAME_TEST(AMarkNamesAPointOrNone) {
                     R"({"kind":"authoring.mark","id":4,"scene":"gate.scene","at":[-30,0,-30]})");
     RAWFRAME_EXPECT(document::writeCompact(markRecord(5, "gate.scene", std::nullopt)) ==
                     R"({"kind":"authoring.mark","id":5,"scene":"gate.scene","at":null})");
+    // With the entity it stands for, and with none where it is nowhere.
+    RAWFRAME_EXPECT(
+        document::writeCompact(markRecord(6, "gate.scene", std::array<double, 3>{1, 0, 2}, "rotate", nullptr, "gate")) ==
+        R"({"kind":"authoring.mark","id":6,"scene":"gate.scene","tool":"rotate","source":"gate",)"
+        R"("at":[1,0,2]})");
+    RAWFRAME_EXPECT(document::writeCompact(markRecord(7, "gate.scene", std::nullopt, "move", nullptr, "gate")) ==
+                    R"({"kind":"authoring.mark","id":7,"scene":"gate.scene","at":null})");
 }
 
 RAWFRAME_TEST(AHistoryIsReadEntryByEntry) {

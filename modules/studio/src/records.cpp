@@ -491,13 +491,17 @@ Value markRecord(std::int64_t id,
                  std::string_view scene,
                  const std::optional<std::array<double, 3>>& at,
                  std::string_view tool,
-                 const Value* held) {
+                 const Value* held,
+                 std::string_view source) {
     Value made = recordOf("authoring.mark", id, scene);
     if (tool != "move") {
         made.add("tool", Value::string(std::string{tool}));
     }
     if (held != nullptr) {
         made.add("held", *held);
+    }
+    if (at.has_value() && !source.empty()) {
+        made.add("source", Value::string(std::string{source}));
     }
     Value point;
     if (at.has_value()) {

@@ -41,3 +41,12 @@ RAWFRAME_TEST(ABoxChoosesByTheKeysItsPressHeld) {
     // Shift first where both are held.
     RAWFRAME_EXPECT(boxChoosing(3) == Choosing::Add);
 }
+
+RAWFRAME_TEST(APlainPressHoldsNoKeyWhateverLocksAreOn) {
+    // Nothing; Caps Lock, Num Lock, and both.
+    RAWFRAME_EXPECT(plainPress(0) && plainPress(16) && plainPress(32) && plainPress(16 | 32));
+    // Shift, Control, Alt, Meta; and Shift with Num Lock on.
+    RAWFRAME_EXPECT(!plainPress(1) && !plainPress(2) && !plainPress(4) && !plainPress(8) && !plainPress(1 | 32));
+    // A box's keys are read through the locks too.
+    RAWFRAME_EXPECT(boxChoosing(32) == Choosing::Replace && boxChoosing(1 | 32) == Choosing::Add);
+}

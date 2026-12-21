@@ -33,4 +33,9 @@ chosenAfter(std::span<const std::string> chosen, std::span<const std::string> th
 /// takes away, neither replaces.
 [[nodiscard]] Choosing boxChoosing(std::int64_t modifiers) noexcept;
 
+/// Whether a press is a plain one, which lets go of what is chosen on empty
+/// space: no key held with it. The bits tell the locks too (Caps Lock 16,
+/// Num Lock 32), which are on as often as not and mean nothing here.
+[[nodiscard]] bool plainPress(std::int64_t modifiers) noexcept;
+
 } // namespace rawframe::studio

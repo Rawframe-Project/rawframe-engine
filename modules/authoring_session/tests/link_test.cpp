@@ -459,6 +459,20 @@ std::string gateScene() {
     return scene::writeScene(made).value_or(std::string{});
 }
 
+/// Its gate and a post whose id comes before the gate's.
+std::string gateAndPostScene() {
+    scene::Scene made;
+    made.schema.push_back({.component = "rawframe.physics3d.pose", .mark = 0x4c7ea4a8be350db8ULL});
+    for (const auto& [kId, kName] : {std::pair{"1a1f3c520b7d4e98a2c491d5e8f7b360", "post"},
+                                     std::pair{"6a1f3c520b7d4e98a2c491d5e8f7b360", "gate"}}) {
+        made.entities.push_back(
+            scene::SceneEntity{.id = base::parseBits128Hex(kId).value,
+                               .name = kName,
+                               .components = {scene::SceneComponent{.name = "rawframe.physics3d.pose"}}});
+    }
+    return scene::writeScene(made).value_or(std::string{});
+}
+
 /// A Runtime in this process pressed once, which keeps every record it is
 /// asked and answers each as a preview that draws what it is told.
 class Pressed final : public world_tooling::DirectEndpoint {
@@ -793,6 +807,43 @@ RAWFRAME_TEST(APressLetGoSaysWhetherItMetSomethingAndTheKeysItHeld) {
                       R"("released":2,"releaseOrigin":[0,5,5],"releaseToward":[10,-50,-50]})";
     const std::string kMet = session.answer(R"({"kind":"authoring.pick","id":4,"scene":"g.game"})", ended);
     RAWFRAME_EXPECT(kMet.find(R"("met":true,"modifiers":0})") != std::string::npos);
+}
+
+RAWFRAME_TEST(AMarksHandlesMoveTheEntityItStandsFor) {
+    const std::filesystem::path kGame = test::scratchDirectory("stands_for");
+    std::filesystem::create_directories(kGame);
+    std::ofstream{kGame / "g.game"} << "program p.kest\nphysics3d gravity 0 -10 0\n";
+    std::ofstream{kGame / "p.kest"} << "module p\n";
+    std::ofstream{kGame / "s.scene"} << gateAndPostScene();
+    world_tooling::DirectTooling lent;
+    Pressed running{lent};
+    Session session{kGame / "g.game", kGame, {}, {}, [&](const authoring::PreviewTarget&, bool, std::string& said) {
+                        return ToolingLink::direct(lent, said);
+                    }};
+    bool ended = false;
+    static_cast<void>(session.answer(R"({"kind":"authoring.hello","id":1,"surfaceGeneration":)" +
+                                         std::to_string(authoring::kSurfaceGeneration) + "}",
+                                     ended));
+    static_cast<void>(
+        session.answer(R"({"kind":"authoring.preview","id":2,"scene":"s.scene","preview":{"endpoint":"edited",)"
+                       R"("pinFile":"-","tokenFile":"-","server":{"endpoint":"edited","pinFile":"-"}}})",
+                       ended));
+    static_cast<void>(session.answer(R"({"kind":"authoring.select","id":3,"scene":"s.scene","entities":)"
+                                     R"(["6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360",)"
+                                     R"("1a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360"]})",
+                                     ended));
+    // Both chosen, and the mark on the gate, whose id is the later: its X
+    // axis moves the gate it stands on, not the post.
+    static_cast<void>(session.answer(R"({"kind":"authoring.mark","id":4,"scene":"s.scene",)"
+                                     R"("source":"6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360","at":[0,0,0]})",
+                                     ended));
+    running.clicked = R"({"kind":"tooling.clicked","count":1,"origin":[0.6,0,10],"toward":[0,0,-20],)"
+                      R"("pointOrigin":[2,0,10],"pointToward":[0,0,-20]})";
+    const std::string kDragging = session.answer(R"({"kind":"authoring.pick","id":5,"scene":"s.scene"})", ended);
+    const std::size_t kFrom = kDragging.find(R"("dragging":{)");
+    RAWFRAME_EXPECT(kFrom != std::string::npos &&
+                    kDragging.find(R"("source":"6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360")", kFrom) != std::string::npos &&
+                    kDragging.find("1a1f3c52") == std::string::npos);
 }
 
 RAWFRAME_TEST(ThePartThePointerLightsIsThePartDrawnUnderIt) {

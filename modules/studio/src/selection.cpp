@@ -73,6 +73,10 @@ void ShellParticipant::choose(std::vector<std::string> chosen, std::optional<std
             : kPlaceOf(chosen.back());
     selected_ = std::move(chosen);
     showSelection(kFirst);
+    // The mark goes to the one shown, as it does when one alone is chosen:
+    // left where it was, its handles would move an entity they do not
+    // stand on.
+    markChosen();
     say(std::to_string(selected_.size()) + " entities chosen");
 }
 

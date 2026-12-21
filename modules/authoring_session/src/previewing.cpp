@@ -449,8 +449,8 @@ Seen Preview::seenIn(const Value& clicked) const noexcept {
 }
 
 /// The press numbered `count` grabbing a handle of the preview's mark,
-/// if it does: the scene's first chosen entity's, the mark being
-/// where it stands.
+/// if it does: the entity's the mark was said to stand for, or the scene's
+/// first chosen, in the order of their ids.
 std::optional<Preview::Pressed>
 Preview::grabbed(std::int64_t count, const Value& clicked, const authoring::AuthoredScene* previewed) const {
     const auto kOrigin = pointOf(clicked.find("origin"));
@@ -463,7 +463,8 @@ Preview::grabbed(std::int64_t count, const Value& clicked, const authoring::Auth
     if (!kHandle.has_value()) {
         return std::nullopt;
     }
-    const auto kSource = rawframe::schema::formatStableIdText(previewed->selection().front());
+    const auto kSource =
+        rawframe::schema::formatStableIdText(markSource_.has_value() ? *markSource_ : previewed->selection().front());
     return Pressed{.count = count,
                    .scene = scene_,
                    .source = std::string{kSource.data(), kSource.size()},
@@ -581,6 +582,7 @@ Value Preview::marked(const authoring::SessionRecord& record) {
     // choice stands.
     if (preview_ != nullptr && record.scene == scene_) {
         mark_ = record.mark;
+        markSource_ = record.markSource;
         tool_ = toolOf(record);
         // Marked afresh, nothing lit.
         lit_ = view::GizmoPart::None;

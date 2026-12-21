@@ -37,4 +37,10 @@ Choosing boxChoosing(std::int64_t modifiers) noexcept {
     return (modifiers & kControl) != 0 ? Choosing::Subtract : Choosing::Replace;
 }
 
+bool plainPress(std::int64_t modifiers) noexcept {
+    // Shift, Control, Alt and Meta.
+    constexpr std::int64_t kHeld = 1 | 2 | 4 | 8;
+    return (modifiers & kHeld) == 0;
+}
+
 } // namespace rawframe::studio

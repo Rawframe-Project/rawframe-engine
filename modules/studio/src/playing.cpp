@@ -1,3 +1,4 @@
+#include "choosing.h"
 #include "rawframe/authoring_session/cooked_copy.h"
 #include "rawframe/base/elementary.h"
 #include "rawframe/render/device.h"
@@ -536,7 +537,7 @@ void ShellParticipant::pollPicks(double seconds) {
                                  ? *kSource
                                  : names_[static_cast<std::size_t>(kAt - entities_.begin())]));
         }
-    } else if (kMissed && !kBoxChose && !kSource.has_value() && kBox->modifiers == 0 &&
+    } else if (kMissed && !kBoxChose && !kSource.has_value() && plainPress(kBox->modifiers) &&
                !held_.extensionMode.has_value()) {
         // A plain click on empty space chooses none, with any tool.
         choose({}, std::nullopt);
@@ -617,7 +618,8 @@ void ShellParticipant::markChosen(bool letGo) {
         }
     }
     const Value kLetGo;
-    const std::string kReply = ask(markRecord(next(), scene_, at, markTool(held_.tool), letGo ? &kLetGo : nullptr));
+    const std::string kReply =
+        ask(markRecord(next(), scene_, at, markTool(held_.tool), letGo ? &kLetGo : nullptr, entity_));
     if (kReply.find("\"marked\":true") == std::string::npos) {
         return;
     }
