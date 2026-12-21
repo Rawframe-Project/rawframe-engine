@@ -554,6 +554,13 @@ std::optional<std::int64_t> clicksIn(std::string_view reply) {
     return clicks != nullptr ? clicks->integer() : std::nullopt;
 }
 
+std::optional<std::int64_t> calledOffIn(std::string_view reply) {
+    const auto kParsed = document::parse(reply);
+    const Value* answer = kParsed.has_value() ? kParsed->find("answer") : nullptr;
+    const Value* press = answer != nullptr ? answer->find("calledOff") : nullptr;
+    return press != nullptr ? press->integer() : std::nullopt;
+}
+
 std::optional<std::array<double, 3>> pickedPointIn(std::string_view reply) {
     const auto kParsed = document::parse(reply);
     const Value* answer = kParsed.has_value() ? kParsed->find("answer") : nullptr;

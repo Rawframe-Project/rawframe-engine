@@ -575,6 +575,9 @@ struct ToolingServer::State {
                     made.add("releaseOrigin", kPoint(kClicked->releaseOrigin));
                     made.add("releaseToward", kPoint(kClicked->releaseToward));
                 }
+                if (kClicked->calledOff != 0) {
+                    made.add("calledOff", Value::integer(static_cast<std::int64_t>(kClicked->calledOff)));
+                }
             }
             say(client, replyLine(id, "answer", std::move(made)));
             return;

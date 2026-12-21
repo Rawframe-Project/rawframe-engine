@@ -664,6 +664,51 @@ RAWFRAME_TEST(ADragsOutlineAndMarkGoWithWhatItHoldsAndBackOnceLetGo) {
     RAWFRAME_EXPECT(running.of("tooling.outlines").back().find(R"("center":[0,0,0])") != std::string::npos);
 }
 
+RAWFRAME_TEST(APressCalledOffMovesNothingHoweverThePointerMovesAfter) {
+    const std::filesystem::path kGame = test::scratchDirectory("called_off");
+    std::filesystem::create_directories(kGame);
+    std::ofstream{kGame / "g.game"} << "program p.kest\nphysics3d gravity 0 -10 0\n";
+    std::ofstream{kGame / "p.kest"} << "module p\n";
+    std::ofstream{kGame / "s.scene"} << gateScene();
+    world_tooling::DirectTooling lent;
+    Pressed running{lent};
+    Session session{kGame / "g.game", kGame, {}, {}, [&](const authoring::PreviewTarget&, bool, std::string& said) {
+                        return ToolingLink::direct(lent, said);
+                    }};
+    bool ended = false;
+    static_cast<void>(session.answer(R"({"kind":"authoring.hello","id":1,"surfaceGeneration":)" +
+                                         std::to_string(authoring::kSurfaceGeneration) + "}",
+                                     ended));
+    static_cast<void>(
+        session.answer(R"({"kind":"authoring.preview","id":2,"scene":"s.scene","preview":{"endpoint":"edited",)"
+                       R"("pinFile":"-","tokenFile":"-","server":{"endpoint":"edited","pinFile":"-"}}})",
+                       ended));
+    static_cast<void>(session.answer(
+        R"({"kind":"authoring.select","id":3,"scene":"s.scene","entities":["6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360"]})",
+        ended));
+    static_cast<void>(session.answer(R"({"kind":"authoring.mark","id":4,"scene":"s.scene","at":[0,0,0]})", ended));
+    // Pressed on the mark's X axis and not moved yet when the window is
+    // lost: the pointer back over the view, no button held, drags nothing.
+    running.clicked = R"({"kind":"tooling.clicked","count":1,"origin":[0.6,0,10],"toward":[0,0,-20],)"
+                      R"("pointOrigin":[0.6,0,10],"pointToward":[0,0,-20]})";
+    static_cast<void>(session.answer(R"({"kind":"authoring.pick","id":5,"scene":"s.scene"})", ended));
+    running.clicked = R"({"kind":"tooling.clicked","count":1,"calledOff":1,"origin":[0.6,0,10],"toward":[0,0,-20],)"
+                      R"("pointOrigin":[2,0,10],"pointToward":[0,0,-20]})";
+    for (const char* kPick : {R"({"kind":"authoring.pick","id":6,"scene":"s.scene"})",
+                              R"({"kind":"authoring.pick","id":7,"scene":"s.scene"})"}) {
+        const std::string kPicked = session.answer(kPick, ended);
+        RAWFRAME_EXPECT(kPicked.find(R"("calledOff":1)") != std::string::npos &&
+                        kPicked.find(R"("dragging":null)") != std::string::npos &&
+                        kPicked.find(R"("moved":null)") != std::string::npos &&
+                        kPicked.find(R"("box":null)") != std::string::npos);
+    }
+    // The next press drags as any does.
+    running.clicked = R"({"kind":"tooling.clicked","count":2,"calledOff":1,"origin":[0.6,0,10],"toward":[0,0,-20],)"
+                      R"("pointOrigin":[2,0,10],"pointToward":[0,0,-20]})";
+    RAWFRAME_EXPECT(session.answer(R"({"kind":"authoring.pick","id":8,"scene":"s.scene"})", ended)
+                        .find(R"("by":[1.4,0,0])") != std::string::npos);
+}
+
 RAWFRAME_TEST(ADragLetGoWhereItsRayMeetsNothingMovesAsFarAsItWasShown) {
     const std::filesystem::path kGame = test::scratchDirectory("let_go_past");
     std::filesystem::create_directories(kGame);
