@@ -31,7 +31,7 @@ defaults:
 jobs:
   # Whether anything beyond documentation changed; the check skips when not.
   changes:
-    uses: Rawframe-Project/.github/.github/workflows/changes.yml@374693ea0c34a6b078b3cc545ab4adb74a98f92a # v0.0.57
+    uses: Rawframe-Project/.github/.github/workflows/changes.yml@f4bd2877bc834c817e2aa40244fe80dcb0912c85 # v0.0.69
     permissions:
       pull-requests: read
 
@@ -93,12 +93,12 @@ jobs:
           persist-credentials: false
       - id: exclude
         run: echo "paths=$(grep -v '^#' tools/docs-check-exclude.txt | tr '\n' ' ')" >>"$GITHUB_OUTPUT"
-      - uses: Rawframe-Project/.github/.github/actions/docs-check@374693ea0c34a6b078b3cc545ab4adb74a98f92a # v0.0.57
+      - uses: Rawframe-Project/.github/.github/actions/docs-check@f4bd2877bc834c817e2aa40244fe80dcb0912c85 # v0.0.69
         with:
           exclude: ${{ steps.exclude.outputs.paths }}
 
   zizmor:
-    uses: Rawframe-Project/.github/.github/workflows/zizmor.yml@374693ea0c34a6b078b3cc545ab4adb74a98f92a # v0.0.57
+    uses: Rawframe-Project/.github/.github/workflows/zizmor.yml@f4bd2877bc834c817e2aa40244fe80dcb0912c85 # v0.0.69
     permissions:
       contents: read
 
