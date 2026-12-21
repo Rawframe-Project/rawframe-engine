@@ -215,6 +215,10 @@ build_and_test() {
         -j "$test_jobs" >"out/$preset.$labels.log" 2>&1; then
         printf '   %s: built in %ss, %s tests in %ss: %s\n' "$preset" "$((built - began))" "$labels" \
             "$(($(date +%s) - built))" "$(grep -E '^[0-9]+% tests passed' "out/$preset.$labels.log" || echo none)"
+        # A case that skips itself passes, so each reason is said: what a
+        # machine lacks shows here, not as a check that ran.
+        grep -hoE '^ *skip(ped)?: .*' "out/$preset/Testing/Temporary/LastTest.log" | sed 's/^ *//' | sort | uniq -c |
+            sed 's/^ */   skipped inside a test: /' || true
     elif grep -q 'No tests were found' "out/$preset.$labels.log"; then
         printf '   %s: built in %ss, no %s test selected\n' "$preset" "$((built - began))" "$labels"
     else
