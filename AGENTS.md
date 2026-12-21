@@ -14,7 +14,8 @@ It never compromises on:
 
 ```sh
 cmake --preset clang-development && cmake --build out/clang-development   # the daily tree
-tools/check.sh changed        # before every push: rules, docs, format, reached tests (< 2 min)
+tools/check.sh quick          # what the pre-push hook runs: rules, docs, format (< 30 s)
+tools/check.sh changed        # also the tests the change reaches, before a push (< 2 min)
 tools/check.sh pr             # what the pull request check runs (< 10 min)
 tools/check.sh full           # what main runs: every tree, the web, browsers, integration tests (< 20 min)
 ctest --test-dir out/clang-development -R '^world$'                 # one module's tests
@@ -22,7 +23,7 @@ out/clang-development/modules/world/rawframe_world_tests Barrier    # the cases 
 tools/gen_shaders.py          # rebuild the committed shader containers (needs the shader toolchain)
 ```
 
-Run `pr`, `full` and any full build through the workspace's heavy-job wrapper, which holds a job to eight threads: `"$RAWFRAME_ROOT/tools/heavy.sh" tools/check.sh pr`. The tiers need the Linux toolchain; on Windows run them in the workspace's WSL distribution, `"$RAWFRAME_ROOT/tools/heavy.sh" "$RAWFRAME_ROOT/tools/linux.sh" tools/check.sh pr`, and build `windows-development` natively for Direct3D 12 and the real GPU. `git config core.hooksPath tools/hooks` makes the pre-push hook run `changed` that way inside the workspace. Presets are in `CMakePresets.json`; [docs/operations/development.md](docs/operations/development.md) lists them and the toolchain.
+Run `pr`, `full` and any full build through the workspace's heavy-job wrapper, which holds a job to eight threads: `"$RAWFRAME_ROOT/tools/heavy.sh" tools/check.sh pr`. The tiers need the Linux toolchain; on Windows run them in the workspace's WSL distribution, `"$RAWFRAME_ROOT/tools/heavy.sh" "$RAWFRAME_ROOT/tools/linux.sh" tools/check.sh pr`, and build `windows-development` natively for Direct3D 12 and the real GPU. `git config core.hooksPath tools/hooks` makes the pre-push hook run `quick`, which builds nothing. CI is the full check and nothing merges until it is green, so do not run a whole tier before a push: run the tests the change reaches. Presets are in `CMakePresets.json`; [docs/operations/development.md](docs/operations/development.md) lists them and the toolchain.
 
 ## Ways to hurt yourself
 
