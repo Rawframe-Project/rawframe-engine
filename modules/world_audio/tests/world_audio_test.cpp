@@ -579,6 +579,16 @@ RAWFRAME_TEST(AGamesOwnTypeCalledZoneIsNoSoundZone) {
     RAWFRAME_EXPECT(kAudio.has_value() && kAudio->emitters == std::vector{kEmitterId} && !kAudio->zone.has_value());
 }
 
+RAWFRAME_TEST(TheGroundSurfacesOfANavigatingGameAreNoSoundSurfaces) {
+    // A game that names kinds of ground has rawframe.navigation.surface, a
+    // Surface too.
+    const auto kAudio = audioOf("module heard\n\nimport rawframe.sound\n\nfn hear(count: i32, emitters: "
+                                "[sound.Emitter]) {\n}\n",
+                                "component 3c1f0a8e-5b2d-4e7a-9f64-1d8c2b7a0e53 heard.emitter Emitter\n"
+                                "physics3d gravity 0 -9.81 0\nnavigation\narea mud 3\n");
+    RAWFRAME_EXPECT(kAudio.has_value() && kAudio->emitters == std::vector{kEmitterId} && !kAudio->surface.has_value());
+}
+
 namespace {
 
 std::vector<std::byte> waveOf(std::size_t frames, float value) {

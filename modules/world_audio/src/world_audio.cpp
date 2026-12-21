@@ -568,10 +568,12 @@ result::Result<GameAudio> loadGameAudio(const world_kest::GameFiles& game, const
             loaded.emitters.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.sound.Listener")) {
             listener = component.id;
-        } else if (world_kest::ofEngineType(component, "rawframe.sound.Surface")) {
+        } else if (component.kestType == "rawframe.sound.Surface") {
+            // This and the next by their full names only: a navigating game's
+            // ground surfaces are a Surface too, and a game may well have a
+            // Zone of its own.
             loaded.surface = component.id;
         } else if (component.kestType == "rawframe.sound.Zone") {
-            // By its full name only: a game may well have a Zone of its own.
             loaded.zone = component.id;
         }
     }
