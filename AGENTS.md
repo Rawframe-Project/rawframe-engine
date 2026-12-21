@@ -70,6 +70,10 @@ Follow the [repository standard's Tests section](https://github.com/Rawframe-Pro
 
 Follow the [repository standard's Documentation section](https://github.com/Rawframe-Project/.github/blob/main/docs/repository-standard.md#documentation). A change to a game description line, a configuration key, a command line or a document format updates the page of `docs/user/` that names it. A change to how a part works across modules updates its page of `docs/internals/`. Source comments say why, never cite a record.
 
+## Lanes
+
+Several agents work on the engine at once, each in one lane. Every open issue is labeled with its lane (`gh issue list --label "lane: world"`); [docs/operations/lanes.md](docs/operations/lanes.md) says what each owns and the rules where they meet. Only one change to the wire, checkpoint, save, Build or a cooked format is open at a time: ask the net lane before starting one.
+
 ## Pull requests
 
 Titles are conventional commits. Scopes: `base`, `execution`, `composition`, `host`, `world`, `kest`, `network`, `replication`, `physics`, `navigation`, `content`, `cook`, `packaging`, `launcher`, `render`, `material`, `ui`, `input`, `window`, `audio`, `animation`, `localization`, `scene`, `authoring`, `studio`, `tooling`, `xr`, `web`, `android`, `ios`, `games`, `deps`, `build`, `check`. Example: `fix(replication): keep an entity mapped while its district streams in`.
