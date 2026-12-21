@@ -192,10 +192,20 @@ struct DeviceTextures::State {
     std::vector<Upload> uploads;
     std::uint64_t given = 0;
     std::uint64_t budget = 0;
-    /// Refused for their format: every one, so each is said once, and
-    /// those not yet asked for.
+    /// Refused for their format or for want of room: every one, so each is
+    /// said once, and those not yet asked for.
     std::vector<RefusedTexture> refusedEver;
     std::vector<RefusedTexture> refusedNew;
+
+    /// Notes `refused` to be said, once; whether it was not noted before.
+    bool refuseOnce(const RefusedTexture& refused) {
+        if (refusedEver.size() >= limits.maximumTextures || std::ranges::contains(refusedEver, refused)) {
+            return false;
+        }
+        refusedEver.push_back(refused);
+        refusedNew.push_back(refused);
+        return true;
+    }
 
     ~State() {
         if (native == nullptr) {
@@ -317,13 +327,7 @@ bool DeviceTextures::choose(std::uint64_t id, const std::shared_ptr<const textur
     }
     // A format the device cannot sample is drawn as nothing, and said once.
     if (!state.device->adapter().has_value() || !samples(*state.device->adapter(), image->format)) {
-        const RefusedTexture kRefused{.id = id, .format = image->format};
-        if (std::ranges::find(state.refusedEver, kRefused) == state.refusedEver.end() &&
-            state.refusedEver.size() < state.limits.maximumTextures) {
-            state.refusedEver.push_back(kRefused);
-            state.refusedNew.push_back(kRefused);
-            ++state.statistics.formatsRefused;
-        }
+        state.statistics.formatsRefused += state.refuseOnce({.id = id, .format = image->format}) ? 1 : 0;
         return false;
     }
     auto found = state.held.find(id);
@@ -375,6 +379,7 @@ bool DeviceTextures::choose(std::uint64_t id, const std::shared_ptr<const textur
     }
     if (found == state.held.end()) {
         if (state.held.size() >= state.limits.maximumTextures) {
+            static_cast<void>(state.refuseOnce({.id = id, .format = image->format, .noRoom = true}));
             return false;
         }
         std::optional<Held> made = state.made(image);

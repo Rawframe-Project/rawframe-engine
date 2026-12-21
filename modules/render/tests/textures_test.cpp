@@ -164,6 +164,32 @@ RAWFRAME_TEST(AFormatIsSampledWhereTheAdapterTakesIt) {
     RAWFRAME_EXPECT(!render::samples(kOldPhone, Format::Astc4x4) && render::samples(kOldPhone, Format::Etc2Rgba8Srgb));
 }
 
+// A texture past those held is not drawn, and is said once.
+RAWFRAME_TEST(ATextureThereIsNoRoomForIsRefusedOnce) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto textures = render::DeviceTextures::create(*kDevice, {.maximumTextures = 1});
+    RAWFRAME_EXPECT(textures.has_value());
+    if (!textures.has_value()) {
+        return;
+    }
+    render::DeviceTextures& held = **textures;
+    texture::Texture made{.format = texture::Format::Rgba8};
+    made.levels.push_back(texture::Level{.width = 1, .height = 1, .bytes = std::vector<std::byte>(4)});
+    const auto kImage = std::make_shared<const texture::Texture>(std::move(made));
+    for (int frame = 0; frame < 2; ++frame) {
+        held.begin(std::uint64_t{1} << 20U);
+        RAWFRAME_EXPECT(held.choose(1, kImage) && !held.choose(2, kImage));
+        const std::vector<render::RefusedTexture> kSaid = held.refused();
+        RAWFRAME_EXPECT(frame > 0 ? kSaid.empty()
+                                  : (kSaid.size() == 1 && kSaid[0] == render::RefusedTexture{.id = 2, .noRoom = true}));
+        held.ended(true);
+    }
+    RAWFRAME_EXPECT(held.statistics().formatsRefused == 0);
+}
+
 // A texture of each block-compressed format is drawn where the device
 // samples it, and otherwise refused, drawn as nothing and said once.
 RAWFRAME_TEST(ATextureInAFormatTheDeviceCannotSampleIsRefusedOnce) {

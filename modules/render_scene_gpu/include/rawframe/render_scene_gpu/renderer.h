@@ -45,8 +45,9 @@ struct RendererLimits {
     /// left out.
     std::size_t maximumMeshes = 1024;
     /// Textures held at once; a material sampling one past them samples
-    /// white.
-    std::size_t maximumTextures = 256;
+    /// white, and `refusedTextures` names it. What they take is bounded
+    /// where they are read.
+    std::size_t maximumTextures = 4096;
     /// The `upload_bytes_per_frame`: the frame's placements first,
     /// then meshes, then the materials' textures; one that would pass it
     /// has what is left of it and the rest in later frames (`deferred`), a

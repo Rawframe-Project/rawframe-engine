@@ -30,11 +30,13 @@ struct TextureLimits {
 /// uncompressed formats always.
 [[nodiscard]] bool samples(const AdapterDescription& adapter, texture::Format format) noexcept;
 
-/// A texture `choose` refused for a format the device does not sample: the
-/// drawer's identity for it, and the format.
+/// A texture `choose` refused for a format the device does not sample, or
+/// for want of room among those held: the drawer's identity for it, its
+/// format, and which.
 struct RefusedTexture {
     std::uint64_t id = 0;
     texture::Format format = texture::Format::Rgba8;
+    bool noRoom = false;
     friend bool operator==(const RefusedTexture&, const RefusedTexture&) noexcept = default;
 };
 
@@ -75,9 +77,9 @@ public:
     /// the frame can draw from it: not for no image, a format the device
     /// does not take, one past the textures held, or one deferred.
     bool choose(std::uint64_t id, const std::shared_ptr<const texture::Texture>& image);
-    /// The textures `choose` refused for a format the device does not
-    /// sample since this was last asked, each once: drawn as nothing, never
-    /// as garbage, for the drawer to say which.
+    /// The textures `choose` refused since this was last asked, for a
+    /// format the device does not sample or for want of room, each once:
+    /// drawn as nothing, never as garbage, for the drawer to say which.
     [[nodiscard]] std::vector<RefusedTexture> refused();
     /// Brings every chosen texture into the open frame.
     [[nodiscard]] result::Status import();

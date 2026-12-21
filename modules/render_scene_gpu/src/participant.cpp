@@ -187,14 +187,17 @@ public:
                 return each.width != 0 && each.height != 0;
             });
             renderer_->prepare(kInRegions ? nullptr : scene_->queued(), meshes_, textures_, viewPointers_);
-            // A texture cooked in a format this device cannot sample is
-            // drawn as nothing, never as garbage, and said once.
+            // A texture cooked in a format this device cannot sample, or
+            // past those held, is drawn as nothing, never as garbage, and
+            // said once.
             for (const render::RefusedTexture& kRefused : renderer_->refusedTextures()) {
                 char id[17];
                 std::snprintf(id, sizeof id, "%016llx", static_cast<unsigned long long>(kRefused.id));
                 emitter_.log(diagnostics::Severity::Error,
                              kTextureRefused,
-                             "a texture's format is one this device cannot sample: cook it for this target",
+                             kRefused.noRoom
+                                 ? "the scene has more textures than are held at once: this one is sampled as white"
+                                 : "a texture's format is one this device cannot sample: cook it for this target",
                              {diagnostics::field("texture", std::string_view{id}),
                               diagnostics::field("format", texture::nameOf(kRefused.format))});
             }
