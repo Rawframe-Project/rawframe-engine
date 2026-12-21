@@ -282,6 +282,10 @@ public:
         const bool kSplit = std::ranges::any_of(scene_->regionFrames(), [](const render_scene::RegionFrame& each) {
             return each.width != 0 && each.height != 0;
         });
+        // All are taken, a picture that stands too: a capture draws its own
+        // frame in place of the one queued alone, which a region still
+        // shows.
+        scene_->taken(!capturing_.has_value() || kSplit);
         if (!capturing_.has_value() && !kSplit && eyes_.empty() && kQueued != nullptr && stillness_.still(*kQueued)) {
             frames_->unchanged(*renderer_);
             frames_->unchanged(renderer_->composed());
@@ -289,10 +293,6 @@ public:
         }
         frames_->ready(*renderer_);
         frames_->ready(renderer_->composed());
-        // A capture draws its own frame in place of the one queued.
-        if (!capturing_.has_value()) {
-            scene_->taken();
-        }
     }
 
     /// A headset's eyes: each eye's view drawn apart, at its own

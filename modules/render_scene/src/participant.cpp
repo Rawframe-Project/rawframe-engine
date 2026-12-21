@@ -228,6 +228,9 @@ public:
                 }
                 textureViews_.undrawn();
                 notTaken_ += queuedScenes_.empty() ? 0 : 1;
+            } else if (!queuedTaken_ && queued_ != nullptr) {
+                // A tool's frame was drawn in place of the view's alone.
+                scene_->undrawn();
             }
             queuedScenes_.clear();
             taken_ = false;
@@ -424,8 +427,9 @@ public:
         textureViews_.missed(id);
     }
 
-    void taken() noexcept override {
+    void taken(bool shown) noexcept override {
         taken_ = true;
+        queuedTaken_ = shown;
     }
 
     float renderScale() const noexcept override {
@@ -987,9 +991,11 @@ private:
     bool extracted_ = false;
     const SceneFrame* queued_ = nullptr;
     /// The scenes that queued this iteration's frames, whether a device
-    /// took them, and how many iterations' it did not.
+    /// took them, `queued_` among them, and how many iterations' it did
+    /// not.
     std::vector<Scene*> queuedScenes_;
     bool taken_ = false;
+    bool queuedTaken_ = false;
     std::uint64_t notTaken_ = 0;
     std::uint32_t width_ = 1280;
     std::uint32_t height_ = 720;

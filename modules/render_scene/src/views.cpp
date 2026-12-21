@@ -177,8 +177,9 @@ void TextureViews::undrawn() noexcept {
             continue;
         }
         if (each.onDemand) {
+            // Counted once, where the device said it missed it too.
+            missed_ += each.resend ? 0 : 1;
             each.resend = true;
-            ++missed_;
         } else if (each.scene != nullptr) {
             each.scene->undrawn();
         }

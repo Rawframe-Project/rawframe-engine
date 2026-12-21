@@ -7,7 +7,6 @@
 #include <cmath>
 #include <cstddef>
 #include <numbers>
-#include <optional>
 #include <set>
 #include <vector>
 
@@ -170,8 +169,6 @@ void Particles::spawn(Frame& frame,
         const ParticleEmitter& kEmitter = kInstance.emitter;
         auto [history, fresh] = emitters_.try_emplace(Key{kInstance.entity, kInstance.component});
         EmitterHistory& remembered = history->second;
-        before_.push_back(
-            Before{.key = history->first, .history = fresh ? std::nullopt : std::optional<EmitterHistory>{remembered}});
         const double kAway = std::hypot(kInstance.position[0] - remembered.anchor[0],
                                         kInstance.position[1] - remembered.anchor[1],
                                         kInstance.position[2] - remembered.anchor[2]);
@@ -179,11 +176,15 @@ void Particles::spawn(Frame& frame,
         // gone a kilometer from its anchor.
         if (fresh || remembered.capacity != kKept.capacity || kAway > 1000) {
             remembered = EmitterHistory{.anchor = kInstance.position,
+                                        .position = fresh ? kInstance.position : remembered.position,
                                         .bursts = kEmitter.bursts,
                                         .capacity = kKept.capacity,
                                         .drawn = remembered.drawn,
                                         .ring = remembered.ring + 1};
         }
+        // After its new ring, which an undrawn frame keeps with the bursts
+        // it started from: the game may move them before the next frame.
+        before_.push_back(Before{.key = history->first, .history = remembered});
         if (remembered.drawn + 1 != frames_) {
             remembered.owed = 0;
         }
@@ -364,14 +365,8 @@ void Particles::undrawn() noexcept {
     // Latest first, so an emitter the update changed twice ends as it was
     // before the first.
     for (auto each = before_.rbegin(); each != before_.rend(); ++each) {
-        const auto kAt = emitters_.find(each->key);
-        if (kAt == emitters_.end()) {
-            continue;
-        }
-        if (each->history.has_value()) {
-            kAt->second = *each->history;
-        } else {
-            emitters_.erase(kAt);
+        if (const auto kAt = emitters_.find(each->key); kAt != emitters_.end()) {
+            kAt->second = each->history;
         }
     }
     before_.clear();

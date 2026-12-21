@@ -306,6 +306,33 @@ RAWFRAME_TEST(AFrameNotDrawnOwesItsSpawnsToTheNext) {
     RAWFRAME_EXPECT(bornAlike(kStalled, kAll));
 }
 
+RAWFRAME_TEST(AnEmitterFirstSeenInAFrameNotDrawnStillBursts) {
+    Rig rig;
+    ParticleEmitter emitter = fountain();
+    emitter.rate = 0;
+    emitter.burstCount = 3;
+    const std::size_t kEffect = rig.place(emitter, -5);
+    // What the emitter fired after a frame not drawn spawns in the next.
+    const auto kFiredAfterOneLost = [&] {
+        static_cast<void>(rig.update(1.0F / 128));
+        rig.particles.undrawn();
+        ++rig.emitters[kEffect].emitter.bursts;
+        const Frame& kFrame = rig.update(1.0F / 128);
+        return kFrame.emitters.size() == 1 ? kFrame.emitters[0] : EmitterDraw{};
+    };
+    // First seen in the frame lost.
+    const EmitterDraw kFirst = kFiredAfterOneLost();
+    RAWFRAME_EXPECT(kFirst.spawned == 3 && kFirst.ring == 1);
+    // Given a new ring there, for its size or for going far from its
+    // anchor: one new ring, not two.
+    rig.emitters[kEffect].emitter.burstCount = 4;
+    const EmitterDraw kResized = kFiredAfterOneLost();
+    RAWFRAME_EXPECT(kResized.spawned == 4 && kResized.ring == 2);
+    rig.emitters[kEffect].position[0] = 5000;
+    const EmitterDraw kFar = kFiredAfterOneLost();
+    RAWFRAME_EXPECT(kFar.spawned == 4 && kFar.ring == 3);
+}
+
 RAWFRAME_TEST(FramesNotDrawnOweAQuarterSecondAtMost) {
     Rig rig;
     ParticleEmitter emitter = fountain();

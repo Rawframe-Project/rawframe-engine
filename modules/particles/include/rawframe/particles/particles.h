@@ -18,7 +18,6 @@
 #include <deque>
 #include <functional>
 #include <map>
-#include <optional>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -298,7 +297,9 @@ public:
     /// if that frame had not been. Its bursts spawn then, once, and its
     /// steady particles are born across both frames' time, so each is
     /// born when it would have been; the clock keeps both frames' time,
-    /// so particles already in flight age as they would have. Frames not
+    /// so particles already in flight age as they would have. An emitter
+    /// that frame saw first keeps the count of bursts it was seen with, so
+    /// one the game moves before the next frame spawns. Frames not
     /// drawn owe at most `kMostUndrawn` seconds: past that, what they
     /// spawned is let go, as when a device takes no frame for long, and
     /// the next frame owes nothing before it. Nothing for an update
@@ -346,11 +347,11 @@ private:
                      const std::map<std::uint64_t, std::uint32_t>& materials,
                      const Limits& limits);
 
-    /// An emitter as it was before the last update changed it; none for
-    /// one it made.
+    /// An emitter as it was before the last update spawned from it: one
+    /// the update first saw, or gave a new ring, as it started then.
     struct Before {
         Key key;
-        std::optional<EmitterHistory> history;
+        EmitterHistory history;
     };
 
     double clock_ = 0;
