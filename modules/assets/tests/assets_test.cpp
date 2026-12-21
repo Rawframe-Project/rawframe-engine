@@ -3,8 +3,9 @@
 // budget needs room and never while wanted, handles that fail typed once
 // stale while forms shared before stay whole, sticky failures, deadlines
 // that fail only their own requester, a load abandoned by everyone
-// discarded, a closed scope that names what was still wanted, and a reload
-// that replaces what changed in four phases.
+// discarded, a closed scope that names what was still wanted, a reload
+// that replaces what changed in four phases, and loads past the executors'
+// quotas that wait for room.
 
 #include "rawframe/assets/assets.h"
 #include "rawframe/assets/errors.h"
@@ -82,9 +83,9 @@ struct Fixture {
     /// What the catalog holds, as `publish` last built it.
     std::vector<content::ManifestEntry> entries;
 
-    explicit Fixture(std::uint64_t budget = 1'000) {
-        RAWFRAME_EXPECT(io.admitOwner(execution::OwnerId{1}, {.maximumPendingTasks = 64}).has_value());
-        RAWFRAME_EXPECT(cpu.admitOwner(execution::OwnerId{2}, {.maximumPendingTasks = 64}).has_value());
+    explicit Fixture(std::uint64_t budget = 1'000, std::size_t pending = 64) {
+        RAWFRAME_EXPECT(io.admitOwner(execution::OwnerId{1}, {.maximumPendingTasks = pending}).has_value());
+        RAWFRAME_EXPECT(cpu.admitOwner(execution::OwnerId{2}, {.maximumPendingTasks = pending}).has_value());
         const std::vector<std::pair<std::uint64_t, std::string>> kTexts = {
             {1, "hello"}, {2, "abcd"}, {3, "efgh"}, {4, "ijkl"}, {5, "real"}, {6, "bad"}};
         std::vector<std::pair<std::string, std::vector<std::byte>>> files = {
@@ -191,6 +192,80 @@ RAWFRAME_TEST(RequestsCoalesceIntoOneLoad) {
     // Refused before anything loads.
     RAWFRAME_EXPECT(!fixture.set->request(refOf(9)).has_value());
     RAWFRAME_EXPECT(!fixture.set->request(content::ResourceRef{.id = refOf(1).id, .type = kOtherType}).has_value());
+}
+
+RAWFRAME_TEST(LoadsPastTheExecutorsQuotasWaitForRoom) {
+    // One read and one decode may wait on each executor; forty are asked
+    // for at once.
+    Fixture fixture{1'000, 1};
+    for (std::uint64_t id = 10; id < 50; ++id) {
+        content::ManifestEntry entry = fixture.entries[0];
+        entry.id = refOf(id).id;
+        fixture.entries.push_back(entry);
+    }
+    fixture.publish(2);
+    std::vector<RequesterId> asked;
+    for (std::uint64_t id = 10; id < 50; ++id) {
+        const auto kAsked = fixture.set->request(refOf(id));
+        RAWFRAME_EXPECT(kAsked.has_value());
+        if (kAsked.has_value()) {
+            asked.push_back(*kAsked);
+        }
+    }
+    // One given up while it waits is never read; one revised while it
+    // waits reads the new revision.
+    RAWFRAME_EXPECT(asked.size() == 40);
+    if (asked.size() != 40) {
+        return;
+    }
+    fixture.set->release(asked[38]);
+    fixture.entries.back().locator = "n2";
+    fixture.entries.back().byteLength = 4;
+    fixture.entries.back().digest = content::ContentDigest::of(bytesOf("wxyz"));
+    fixture.publish(3);
+    for (std::size_t each = 0; each < asked.size(); ++each) {
+        if (each != 38) {
+            RAWFRAME_EXPECT(fixture.settle(asked[each], 1) == Readiness::Ready);
+            RAWFRAME_EXPECT(fixture.textOf(asked[each], 1) == (each == 39 ? "wxyz" : "hello"));
+        }
+    }
+    const AssetStatistics kStatistics = fixture.set->statistics();
+    RAWFRAME_EXPECT(kStatistics.resident == 39 && kStatistics.loading == 0 && kStatistics.reloadFailures == 0);
+}
+
+RAWFRAME_TEST(ASetThatLoadsManyLeavesRoomForAReadBesideIt) {
+    // The store takes ten reads at once, and a hundred are asked of the set.
+    Fixture fixture{1'000, 10};
+    for (std::uint64_t id = 10; id < 110; ++id) {
+        content::ManifestEntry entry = fixture.entries[0];
+        entry.id = refOf(id).id;
+        fixture.entries.push_back(entry);
+    }
+    fixture.publish(2);
+    std::vector<RequesterId> asked;
+    for (std::uint64_t id = 10; id < 110; ++id) {
+        const auto kAsked = fixture.set->request(refOf(id));
+        RAWFRAME_EXPECT(kAsked.has_value());
+        if (kAsked.has_value()) {
+            asked.push_back(*kAsked);
+        }
+    }
+    // Asked, and again after each update, the set has eight of the ten.
+    for (int updates = 0; updates < 3; ++updates) {
+        auto beside = fixture.store->read(refOf(1));
+        RAWFRAME_EXPECT(beside.has_value());
+#if !RAWFRAME_THREADS
+        while (fixture.io.runOne() || fixture.cpu.runOne()) {
+        }
+#endif
+        if (beside.has_value()) {
+            RAWFRAME_EXPECT(beside->wait().hasValue());
+        }
+        fixture.set->update(1);
+    }
+    for (const RequesterId kEach : asked) {
+        RAWFRAME_EXPECT(fixture.settle(kEach, 1) == Readiness::Ready);
+    }
 }
 
 RAWFRAME_TEST(TheBudgetEvictsTheLeastRecentlyUsedFirst) {

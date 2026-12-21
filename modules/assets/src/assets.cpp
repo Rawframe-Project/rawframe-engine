@@ -2,6 +2,7 @@
 
 #include "rawframe/assets/errors.h"
 #include "rawframe/content/errors.h"
+#include "rawframe/execution/errors.h"
 #include "rawframe/execution/operation.h"
 
 #include <algorithm>
@@ -20,6 +21,15 @@ result::Error failureOf(AssetError error, result::ErrorClass errorClass, std::st
     return refuse(error, errorClass, why).error();
 }
 
+/// Whether an executor refused work only for want of room: it takes it once
+/// it has some.
+bool full(const result::Error& refused) noexcept {
+    return refused.errorClass() == result::ErrorClass::ResourceExhausted &&
+           (refused.domain() == execution::kExecutionDomain ||
+            (refused.domain() == content::kContentDomain &&
+             refused.code() == content::code(content::ContentError::QuotaExhausted)));
+}
+
 /// One asset's slot: a resource at one revision, while it is used.
 struct Entry {
     bool used = false;
@@ -28,6 +38,10 @@ struct Entry {
     content::ContentDigest revision;
     Residency residency = Residency::Absent;
     std::uint32_t interest = 0;
+    /// Its read or its decode still to start, where the executor had no room
+    /// for it: tried again each update.
+    std::optional<content::PinnedResourceRef> unread;
+    std::optional<content::VerifiedContent> undecoded;
     std::optional<execution::AsyncHandle<content::VerifiedContent>> reading;
     std::optional<execution::AsyncHandle<DecodedForm>> decoding;
     DecodedForm form;
@@ -117,6 +131,8 @@ struct AssetSet::State {
         entry.candidate = false;
         entry.residency = Residency::Absent;
         entry.form = {};
+        entry.unread.reset();
+        entry.undecoded.reset();
         entry.reading.reset();
         entry.decoding.reset();
         entry.failure.reset();
@@ -197,24 +213,98 @@ struct AssetSet::State {
                            .generation = requester.generation};
     }
 
-    /// Starts reading `descriptor` into a free slot.
+    /// The loads being read or decoded, counted anew each update.
+    std::size_t underway = 0;
+
+    void countUnderway() noexcept {
+        underway =
+            static_cast<std::size_t>(std::ranges::count_if(std::span{entries}.first(entriesEnd), [](const Entry& each) {
+                return each.used &&
+                       (each.reading.has_value() || each.undecoded.has_value() || each.decoding.has_value());
+            }));
+    }
+
+    /// Starts reading `descriptor` into a free slot, or has it wait there for
+    /// room to be read in.
     result::Result<Entry*> startLoad(const content::ContentDescriptor& descriptor) {
         const auto kFree = std::ranges::find(entries, false, &Entry::used);
         if (kFree == entries.end()) {
             return refuse(AssetError::LimitExceeded, result::ErrorClass::ResourceExhausted, "every asset in use");
         }
-        RAWFRAME_TRY_ASSIGN(
-            execution::AsyncHandle<content::VerifiedContent> reading,
-            store->read(content::PinnedResourceRef{.resource = {.id = descriptor.id, .type = descriptor.type},
-                                                   .digest = descriptor.digest}));
+        const content::PinnedResourceRef kPinned{.resource = {.id = descriptor.id, .type = descriptor.type},
+                                                 .digest = descriptor.digest};
+        std::optional<execution::AsyncHandle<content::VerifiedContent>> started;
+        if (underway < settings.maximumUnderway) {
+            auto reading = store->read(kPinned);
+            if (reading.has_value()) {
+                started.emplace(std::move(*reading));
+                ++underway;
+            } else if (!full(reading.error())) {
+                return std::unexpected<result::Error>{std::move(reading).error()};
+            }
+        }
         kFree->used = true;
         entriesEnd = std::max(entriesEnd, static_cast<std::size_t>(kFree - entries.begin()) + 1);
         kFree->id = descriptor.id;
         kFree->revision = descriptor.digest;
         kFree->residency = Residency::Loading;
-        kFree->reading.emplace(std::move(reading));
+        if (started.has_value()) {
+            kFree->reading.emplace(std::move(*started));
+        } else {
+            kFree->unread = kPinned;
+        }
         ++statistics.loads;
         return &*kFree;
+    }
+
+    /// Starts the read `entry` waits to start, if there is room.
+    void startReading(Entry& entry) {
+        if (underway >= settings.maximumUnderway) {
+            return;
+        }
+        auto reading = store->read(*entry.unread);
+        if (!reading.has_value() && full(reading.error())) {
+            return;
+        }
+        entry.unread.reset();
+        if (reading.has_value()) {
+            entry.reading.emplace(std::move(*reading));
+            ++underway;
+            return;
+        }
+        entry.residency = Residency::Absent;
+        entry.failure = std::move(reading).error();
+    }
+
+    /// Starts decoding what `entry` read, if there is room.
+    void startDecoding(Entry& entry) {
+        auto started =
+            operations->start(execution::Priority::Normal,
+                              [content = *entry.undecoded, decode = settings.decode](
+                                  execution::CancellationToken token) -> execution::TaskOutcome<DecodedForm> {
+                                  if (token.cancelled()) {
+                                      return execution::TaskOutcome<DecodedForm>::cancelled(*token.reason());
+                                  }
+                                  auto decoded = decode(content);
+                                  if (!decoded.has_value()) {
+                                      return execution::TaskOutcome<DecodedForm>::failed(
+                                          std::move(decoded).error().mappedTo(result::ErrorClass::InvalidArgument,
+                                                                              kAssetsDomain,
+                                                                              code(AssetError::DecodeFailed),
+                                                                              "the family could not decode it"));
+                                  }
+                                  return execution::TaskOutcome<DecodedForm>::success(std::move(*decoded));
+                              });
+        if (!started.has_value() && full(started.error())) {
+            return;
+        }
+        entry.undecoded.reset();
+        if (started.has_value()) {
+            entry.decoding.emplace(std::move(*started));
+            return;
+        }
+        entry.residency = Residency::Absent;
+        entry.failure = std::move(started).error();
     }
 
     void failed(const Entry& live, content::ContentDigest newRevision, result::Error why) {
@@ -259,6 +349,12 @@ struct AssetSet::State {
                 if (live.residency == Residency::Evictable) {
                     retire(live, AssetError::RevisionRetired);
                 }
+                continue;
+            }
+            // Not read yet, so it reads the new revision.
+            if (live.unread.has_value()) {
+                live.revision = descriptor.digest;
+                live.unread->digest = descriptor.digest;
                 continue;
             }
             // A load of the new revision someone already asked for is the
@@ -493,6 +589,7 @@ void AssetSet::update(std::uint64_t tick) {
     if (state.closed) {
         return;
     }
+    state.countUnderway();
     if (const auto kCatalog = state.store->catalog();
         kCatalog != nullptr && kCatalog->generation() != state.reconciled) {
         state.beginReload(*kCatalog);
@@ -506,6 +603,13 @@ void AssetSet::update(std::uint64_t tick) {
         if (!entry.used || entry.residency != Residency::Loading) {
             continue;
         }
+        if ((entry.unread.has_value() || entry.undecoded.has_value()) && entry.interest == 0 && !entry.candidate) {
+            state.retire(entry, AssetError::Evicted);
+            continue;
+        }
+        if (entry.unread.has_value()) {
+            state.startReading(entry);
+        }
         if (entry.reading.has_value() && entry.reading->ready()) {
             auto outcome = *entry.reading->take();
             entry.reading.reset();
@@ -518,29 +622,10 @@ void AssetSet::update(std::uint64_t tick) {
                 entry.failure = std::move(outcome).takeError();
                 continue;
             }
-            auto started = state.operations->start(
-                execution::Priority::Normal,
-                [content = std::move(*outcome), decode = state.settings.decode](
-                    execution::CancellationToken token) -> execution::TaskOutcome<DecodedForm> {
-                    if (token.cancelled()) {
-                        return execution::TaskOutcome<DecodedForm>::cancelled(*token.reason());
-                    }
-                    auto decoded = decode(content);
-                    if (!decoded.has_value()) {
-                        return execution::TaskOutcome<DecodedForm>::failed(
-                            std::move(decoded).error().mappedTo(result::ErrorClass::InvalidArgument,
-                                                                kAssetsDomain,
-                                                                code(AssetError::DecodeFailed),
-                                                                "the family could not decode it"));
-                    }
-                    return execution::TaskOutcome<DecodedForm>::success(std::move(*decoded));
-                });
-            if (!started.has_value()) {
-                entry.residency = Residency::Absent;
-                entry.failure = std::move(started).error();
-                continue;
-            }
-            entry.decoding.emplace(std::move(*started));
+            entry.undecoded.emplace(std::move(*outcome));
+        }
+        if (entry.undecoded.has_value()) {
+            state.startDecoding(entry);
         }
         if (entry.decoding.has_value() && entry.decoding->ready()) {
             auto outcome = *entry.decoding->take();
