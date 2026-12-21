@@ -13,6 +13,12 @@
 # an agent the game's authoring tools without Studio:
 # `claude --mcp-config <game>.mcp.json` from the folder.
 #
+# The web player is made on Linux (the `wasm-shipping` preset) and is the
+# same for every system: it is taken from the tree RAWFRAME_WEB_TREE names,
+# else from the one beside the tree packaged. Without one nothing is
+# packaged, since Studio would offer an export that cannot be made; a
+# package meant to have none says so with RAWFRAME_WEB_TREE=none.
+#
 #   tools/package_studio.sh <build tree> <folder> <game>...
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -20,6 +26,16 @@ cd "$(dirname "$0")/.."
 tree="$1"
 into="$2"
 shift 2
+web="${RAWFRAME_WEB_TREE:-$(dirname "$tree")/wasm-shipping}"
+if [ "$web" != none ]; then
+    for file in hosts/web_client/rawframe-web-client.wasm third_party/maul-window/maul-window.mjs \
+        third_party/maul-rhi/maul-rhi.mjs third_party/maul-ui/maul-ui.mjs; do
+        if [ ! -e "$web/$file" ]; then
+            echo "package_studio.sh: the web player's $file is not in $web: name a wasm-shipping tree in RAWFRAME_WEB_TREE, or RAWFRAME_WEB_TREE=none for a package that cannot export to the web" >&2
+            exit 1
+        fi
+    done
+fi
 exe=""
 [ -e "$tree/hosts/studio/rawframe-studio.exe" ] && exe=.exe
 mkdir -p "$into/games"
@@ -80,17 +96,12 @@ if [ -n "$slangc" ] && [ -n "$dxc" ] && [ -n "$cross" ] && [ -n "$validator" ] &
 else
     echo "package_studio.sh: no shader toolchain here; the packaged cook refuses a material graph the blob cannot fold" >&2
 fi
-# The web player a web export lays out, the same for every system:
-# from the WebAssembly tree RAWFRAME_WEB_TREE names, else the shipping one
-# beside the tree packaged, and the page from the sources.
-web="${RAWFRAME_WEB_TREE:-$(dirname "$tree")/wasm-shipping}"
-if [ -e "$web/hosts/web_client/rawframe-web-client.wasm" ]; then
+# The web player a web export lays out, and its page from the sources.
+if [ "$web" != none ]; then
     mkdir -p "$into/web/page"
     cp "$web/hosts/web_client/rawframe-web-client.wasm" "$web/third_party/maul-window/maul-window.mjs" \
         "$web/third_party/maul-rhi/maul-rhi.mjs" "$web/third_party/maul-ui/maul-ui.mjs" "$into/web/"
     cp hosts/web_client/page/* "$into/web/page/"
-else
-    echo "package_studio.sh: no web player at $web; the packaged Studio's web export says so" >&2
 fi
 # The templates a new game is made from.
 cp -R templates "$into/templates"

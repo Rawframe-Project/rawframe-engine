@@ -14,3 +14,10 @@ mkdir -p "$work"
 echo "export: $?"
 cat "$work/said.txt"
 echo "folder left: $([ -e "$work/out" ] && echo yes || echo no)"
+# Tools in a folder with no web player at all, as a package made without
+# one: said as that, not as a file gone missing.
+mkdir -p "$work/tools"
+"$1" "$5" "$work/out" --target web --tools "$work/tools" --cook "$2" --build "$3" --server "$4" \
+    >"$work/said.txt" 2>&1
+echo "without a player: $?"
+cat "$work/said.txt"

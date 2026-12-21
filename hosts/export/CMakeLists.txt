@@ -18,7 +18,7 @@ if(RAWFRAME_BUILD_TESTS)
              WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     set_tests_properties(export_missing_player PROPERTIES
                          PASS_REGULAR_EXPRESSION
-                         "export: 1\nrawframe-export: the web player's rawframe-web-client.wasm is not at [^\n]*nowhere[^\n]*\nfolder left: no")
+                         "export: 1\nrawframe-export: the web player's rawframe-web-client.wasm is not at [^\n]*nowhere[^\n]*\nfolder left: no\nwithout a player: 1\nrawframe-export: the tools at [^\n]* came without the web player")
     # Runners exported for Android: its package's configuration pinned
     # to the identity the exported server holds, and that server, started as
     # written, admitting a bot that plays from the package's library.

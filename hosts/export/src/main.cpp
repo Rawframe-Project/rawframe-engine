@@ -695,6 +695,16 @@ int main(int argc, char** argv) {
         }
         needed.emplace_back("the web player's page", kWebFile("page", "page") / "play.html");
     }
+    // Tools beside no web player at all are a package made without one, not
+    // one that lost a file.
+    if (kWeb && !tools.contains("web-client") && !fs::exists(toolDirectory / "web", error)) {
+        std::fprintf(stderr,
+                     "rawframe-export: the tools at %s came without the web player, so they cannot export to the web: "
+                     "take a Studio package made with it, or name a web build's with --web-client, --maul-window, "
+                     "--maul-rhi, --maul-ui and --page\n",
+                     toolDirectory.string().c_str());
+        return 1;
+    }
     for (const auto& [kWhat, kPath] : needed) {
         if (!fs::exists(kPath, error)) {
             std::fprintf(stderr, "rawframe-export: %s is not at %s\n", kWhat.c_str(), kPath.string().c_str());
