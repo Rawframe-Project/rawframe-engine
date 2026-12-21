@@ -44,6 +44,16 @@ std::unexpected<result::Error> notCanonical(std::string_view path, std::string_v
     return refuse(DocumentError::NotCanonical, path, why);
 }
 
+std::string reasonOf(const result::Error& refused) {
+    std::string reason{refused.description()};
+    for (const result::ContextField& kField : refused.context()) {
+        if (kField.key == "path" && !kField.value.empty()) {
+            reason += " at " + std::string{kField.value};
+        }
+    }
+    return reason;
+}
+
 result::Result<Record> Record::of(const Value& value, std::span<const std::string_view> fields, std::string path) {
     if (value.kind() != Value::Kind::Object) {
         return invalid(path, "a record is an object");

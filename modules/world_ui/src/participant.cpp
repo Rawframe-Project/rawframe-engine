@@ -2,6 +2,7 @@
 #include "keeper.h"
 #include "rawframe/assets/assets.h"
 #include "rawframe/composition/composition.h"
+#include "rawframe/document/record.h"
 #include "rawframe/document/source_text.h"
 #include "rawframe/game_content/game_content.h"
 #include "rawframe/game_textures/asked.h"
@@ -735,7 +736,7 @@ private:
                          kStylesUnread,
                          "the game's styles changed and could not be read: the UI is unstyled until they can",
                          {diagnostics::field("path", stylesPath_.generic_string()),
-                          diagnostics::field("reason", std::string{kGiven.error().description()})});
+                          diagnostics::field("reason", document::reasonOf(kGiven.error()))});
         }
 #endif
     }
@@ -774,7 +775,7 @@ private:
                          kDocumentUnread,
                          "the game's UI document changed and could not be taken: the UI stays as it was",
                          {diagnostics::field("path", documentPath_.generic_string()),
-                          diagnostics::field("reason", std::string{kGiven.error().description()})});
+                          diagnostics::field("reason", document::reasonOf(kGiven.error()))});
         }
 #endif
     }

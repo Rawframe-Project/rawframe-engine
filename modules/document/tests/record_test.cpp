@@ -78,3 +78,14 @@ RAWFRAME_TEST(ARecordRefusesWhatItDoesNotDeclareOrWritesTwoWays) {
     RAWFRAME_EXPECT(refusalOf(R"([1])") == Refusal(DocumentError::Invalid, "bindings[0]"));
     RAWFRAME_EXPECT(refusalOf(R"({"name": "jump"})") == Refusal(DocumentError{}, ""));
 }
+
+RAWFRAME_TEST(ARefusalsReasonSaysWhere) {
+    const auto kValue = parse(R"({"name": "jump", "extra": 1})");
+    const auto kRecord = Record::of(*kValue, kFields, "bindings[0]");
+    RAWFRAME_EXPECT(!kRecord.has_value() &&
+                    reasonOf(kRecord.error()) == "no such field in this record at bindings[0].extra");
+    // One that names no place says only why.
+    RAWFRAME_EXPECT(
+        reasonOf(result::fail(result::ErrorClass::NotFound, kDocumentDomain, {.value = 1}, "no such").error()) ==
+        "no such");
+}
