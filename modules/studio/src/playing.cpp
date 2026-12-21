@@ -490,8 +490,8 @@ void ShellParticipant::pollPicks(double seconds) {
     // answered since the last pick says nothing of its presses.
     const std::optional<std::int64_t> kPress = clicksIn(kReply);
     // So was one the preview calls off itself.
-    if (dragging_.held.has_value() && ((kPress.has_value() && *kPress != dragging_.held->press) ||
-                                       calledOffIn(kReply) == dragging_.held->press)) {
+    if (dragging_.held.has_value() &&
+        ((kPress.has_value() && *kPress != dragging_.held->press) || calledOffIn(kReply) == dragging_.held->press)) {
         callOffDrag("let go outside the view");
     }
     const bool kCalledOff = dragging_.calledOff != 0 && kPress == dragging_.calledOff;
