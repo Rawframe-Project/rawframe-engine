@@ -27,7 +27,7 @@ fetched() {
     "$@"
 }
 
-packages=(ninja-build ccache clang-20 python3-aioquic)
+packages=(ninja-build ccache clang-20 libclang-rt-20-dev python3-aioquic)
 case "$part" in
 rules) packages=(clang-format-20) ;;
 *)
