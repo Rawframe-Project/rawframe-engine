@@ -197,10 +197,31 @@ RAWFRAME_TEST(WhatIsLargerThanAFramesUploadsIsDrawnOnceWhole) {
         return {};
     };
     const auto [kAtOnce, kOne] = kDrawn(render::kFrameUploadBytes / 4 * 3);
-    const auto [kInParts, kMany] = kDrawn(6000);
+    // Six thousand bytes past the frame's own, its clusters' most of all.
+    const auto [kInParts, kMany] = kDrawn((frame.clusters.ranges.size() * sizeof(std::uint32_t)) + 6000);
     std::printf("whole in %d frame, in parts in %d\n", kOne, kMany);
     RAWFRAME_EXPECT(!kAtOnce.empty() && kOne == 1 && kMany > 10);
     RAWFRAME_EXPECT(kInParts == kAtOnce);
+}
+
+RAWFRAME_TEST(AFrameWhosePlacementsTakeItsWholeBudgetIsStillDrawn) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice, {.uploadBytesPerFrame = 1});
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    // Its mesh waits, and what every frame samples is there.
+    SceneFrame frame = looking();
+    frame.draws = {box(4, 1, {1, 1, 1, 1})};
+    const auto kPixels = drawn(**framer, **made, frame, [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    });
+    RAWFRAME_EXPECT(kPixels.has_value() && (**made).statistics().meshesUploaded == 0);
 }
 
 RAWFRAME_TEST(AFloorsStripesStaySharpAtAGrazingAngle) {
@@ -244,6 +265,7 @@ RAWFRAME_TEST(AFloorsStripesStaySharpAtAGrazingAngle) {
     SceneFrame frame = looking();
     frame.shadows.count = 0;
     frame.dither = false;
+    frame.tonemapper = render_scene::Tonemapper::Linear;
     SceneDraw floor = box(8, 1, {1, 1, 1, 1});
     floor.model[0] = 10;
     floor.model[5] = 0.1F;
@@ -273,7 +295,7 @@ RAWFRAME_TEST(AFloorsStripesStaySharpAtAGrazingAngle) {
         contrast = std::max(contrast, most - least);
     }
     std::printf("stripes eight meters off differ by %d\n", contrast);
-    RAWFRAME_EXPECT(contrast > 100);
+    RAWFRAME_EXPECT(contrast > 150);
 }
 
 RAWFRAME_TEST(TranslucentModelsBlendOverWhatIsBehindThem) {

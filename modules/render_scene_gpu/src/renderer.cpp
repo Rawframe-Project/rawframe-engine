@@ -301,9 +301,11 @@ struct SceneRenderer::State {
         const std::uint64_t kBudget =
             kPlacementBytes < limits.uploadBytesPerFrame ? limits.uploadBytesPerFrame - kPlacementBytes : 0;
         // White's four bytes, the dark cube's 48, and the plain table's 64
-        // are kept aside, so they are always there.
-        const std::uint64_t kWhite = std::min<std::uint64_t>(kBudget, 4 + 48 + 64);
-        const std::map<std::uint64_t, const HeldMesh*> kUsable = meshesOf(*frame, meshes, kBudget - kWhite);
+        // are kept aside, so they are always there: past the budget where
+        // the placements took all of it, since every frame samples them.
+        constexpr std::uint64_t kWhite = 4 + 48 + 64;
+        const std::map<std::uint64_t, const HeldMesh*> kUsable =
+            meshesOf(*frame, meshes, kBudget - std::min(kBudget, kWhite));
         texturesOf(*frame, held->left() + kWhite);
         now.placed = placeDraws(*frame, kUsable, statistics.modelsLeftOut);
         now.block = blockOf(*frame, open.width, open.height);
