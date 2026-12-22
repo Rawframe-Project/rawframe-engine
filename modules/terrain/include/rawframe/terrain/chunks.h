@@ -20,11 +20,12 @@ inline constexpr std::uint32_t kChunkCells = 64;
 inline constexpr std::uint32_t kChunkLevels = 4;
 
 /// One level of a chunk: its parts among the chunk's mesh's, one a layer
-/// strongest anywhere in it for the ground, `groundCount` of them, and then
-/// one a layer along its border for the skirt; and how far, in meters, it is at most from the
-/// ground: its triangles in height, and where the chunk has more layers than
-/// one, their edges along it, a cell of the level's. The first level is the
-/// ground.
+/// drawn anywhere in it for the ground, `groundCount` of them, and then one a
+/// layer along its border for the skirt; and how far, in meters, it is at
+/// most from the ground: its triangles in height, wherever they lie, and
+/// where one of its cells paints over another layer of the ground's, that
+/// cell's side. A cell takes the layer most of the ground's cells under it
+/// have. The first level is the ground.
 struct ChunkLevel {
     std::size_t firstPart = 0;
     std::size_t partCount = 0;
@@ -33,19 +34,23 @@ struct ChunkLevel {
 };
 
 /// A square of the ground, its vertices in the ground's own space. Round its
-/// border hangs a skirt, as deep as its coarsest level is wrong, so where a
-/// neighbor is drawn at another level no gap shows between the two. The
-/// skirt is for the eye alone: it stands upright under the ground, so cast
-/// with it, a shadow map that sets sloping ground back from a low sun has it
-/// before the ground, and a dark line runs along every border.
+/// border hangs a skirt, on each side as deep as the edges of the two chunks
+/// that meet there can be apart, whatever level each is drawn at, so no gap
+/// shows between them; where the cell past the border is a hole there is
+/// none. The skirt is for the eye alone: it stands upright under the ground,
+/// so cast with it, a shadow map that sets sloping ground back from a low sun
+/// has it before the ground, and a dark line runs along every border.
+///
+/// Of the grounds beside this one a chunk knows nothing: along a seam it
+/// takes them to have cells as large as its own and no hole at the edge.
 struct Chunk {
     mesh::Mesh mesh;
     std::vector<ChunkLevel> levels;
 };
 
 /// The ground's chunks, row by row, X fastest; a square that is all hole has
-/// none. A chunk with a hole has its first level alone, so the hole keeps
-/// its shape however far it is.
+/// none. A chunk with a hole, or with one right past its border, has its first
+/// level alone, so the hole keeps its shape however far it is.
 [[nodiscard]] result::Result<std::vector<Chunk>> chunksOf(const Ground& ground);
 
 } // namespace rawframe::terrain
