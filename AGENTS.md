@@ -32,7 +32,7 @@ Before pushing a change a played game can show, play it with the `verifying-a-ch
 - **A skip is not a pass.** Without lavapipe or the shader toolchain, pixel and material tests skip; a rendering change is unchecked until they ran.
 - **Shared caches.** Leave `~/.cache/rawframe` and the `out/<preset>` trees; they take many minutes to rebuild.
 - **Simulation state** takes nothing from wall time, thread timing, addresses or a hash container's order, and its randomness only from declared World streams.
-- **Kest stages, never mutates.** Scripts change the World through command buffers applied at barriers. Every new door says whether untrusted code may call it; one that writes or reaches outside the World may not be.
+- **Kest stages, never mutates.** Scripts change the World through command buffers applied at barriers. Every new door says whether untrusted code may call it; one that writes, or reaches outside the World, is not safe for untrusted code.
 - **Formats.** What leaves a process is written field by field in a declared order. A change to the wire, a checkpoint, a save, a Build or a cooked format is a new generation with its golden values in the same pull request, and only one is open at a time: ask the net lane first.
 - **Failures** are `result::Result` passed on with `RAWFRAME_TRY`. Assertions state what must hold inside the engine; input from outside the process gets an error, never an assertion.
 - **Fragment shaders** read every input they declare, since Direct3D 12 links stages by place.
