@@ -164,10 +164,10 @@ std::optional<std::string_view> readFieldLine(std::span<const std::string_view> 
             united = true;
         } else if (kWhat == "asset" && !kinded && at < words.size()) {
             // The kinds of asset a game's lines declare (assetsOf).
-            constexpr std::array<std::string_view, 9> kKinds{
-                "texture", "mesh", "tilemap", "sequence", "material", "sound", "font", "prefab", "label"};
+            constexpr std::array<std::string_view, 10> kKinds{
+                "texture", "mesh", "tilemap", "sequence", "vfx", "material", "sound", "font", "prefab", "label"};
             if (std::ranges::find(kKinds, words[at]) == kKinds.end()) {
-                return "a field's asset is a texture, mesh, tilemap, sequence, material, sound, font, prefab, or "
+                return "a field's asset is a texture, mesh, tilemap, sequence, vfx, material, sound, font, prefab, or "
                        "label";
             }
             hint.asset = std::string{words[at++]};

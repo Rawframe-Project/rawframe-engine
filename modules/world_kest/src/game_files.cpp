@@ -321,6 +321,10 @@ void GameFiles::seal() {
         field(digest, each.path);
         field(digest, sequence::writeSequence(*each.timeline));
     }
+    for (const GameVfxResource& each : vfx_) {
+        field(digest, each.path);
+        field(digest, each.text);
+    }
     for (std::size_t at = 0; at < tilemapDigests_.size(); ++at) {
         field(digest, tilemaps_[at].path);
         digest.update(tilemapDigests_[at]);
@@ -792,6 +796,26 @@ result::Result<GameFiles> GameFiles::fromReader(std::string_view description,
                                  .sequence = (*kSidecarRead)->id.value,
                                  .timeline = std::make_shared<const sequence::Sequence>(std::move(*read))});
     }
+    // Each visual effect, by the resource its sidecar names, read from its
+    // source.
+    for (const GameVfx& each : game.description_.vfx) {
+        const auto kSidecarText = reader.read(each.path + std::string{content::kSidecarSuffix});
+        const auto kSidecarRead =
+            kSidecarText.has_value() ? std::optional{content::readSidecar(*kSidecarText)} : std::nullopt;
+        if (!kSidecarRead.has_value() || !kSidecarRead->has_value() || (*kSidecarRead)->importer != "rawframe.vfx") {
+            return unreadable("a visual effect the game names has a sidecar naming rawframe.vfx", each.path);
+        }
+        RAWFRAME_TRY_ASSIGN(const std::string kText, reader.read(each.path));
+        auto read = vfx::readVfx(kText);
+        if (!read.has_value()) {
+            return std::unexpected<result::Error>{std::move(read).error().withContext("name", each.path)};
+        }
+        game.vfx_.push_back(GameVfxResource{.id = each.id,
+                                            .path = each.path,
+                                            .vfx = (*kSidecarRead)->id.value,
+                                            .text = kText,
+                                            .document = std::make_shared<const vfx::Vfx>(std::move(*read))});
+    }
     // Each scatter placed from its text and the terrain it names, beside
     // it, as the cook places it.
     for (const std::string& path : game.description_.scatters) {
@@ -1039,6 +1063,34 @@ result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& cont
                                  .path = each.path,
                                  .sequence = kSequence->sequence,
                                  .timeline = std::make_shared<const sequence::Sequence>(std::move(*read))});
+    }
+    // Each visual effect as cooked.
+    if (!game.description_.vfx.empty()) {
+        const content::ResourceTypeId kVfxType{vfx::kVfxType};
+        const std::array<content::AdmittedRepresentation, 1> kVfxAdmitted = {content::AdmittedRepresentation{
+            .type = kVfxType, .representation = *content::RepresentationId::parse(vfx::kVfxRepresentation)}};
+        RAWFRAME_TRY(content.admit(kVfxAdmitted));
+    }
+    for (const GameVfx& each : game.description_.vfx) {
+        const CookedGameVfx* const kVfx = kCooked.vfxNamed(each.path);
+        if (kVfx == nullptr) {
+            return invalid("the cooked description does not name the resource of a visual effect it names", each.path);
+        }
+        auto bytes = readResource(
+            content.store(),
+            content::ResourceRef{.id = content::ResourceId{kVfx->vfx}, .type = content::ResourceTypeId{vfx::kVfxType}});
+        if (!bytes.has_value()) {
+            return std::unexpected<result::Error>{std::move(bytes).error().withContext("name", each.path)};
+        }
+        auto read = vfx::readVfx(*bytes);
+        if (!read.has_value()) {
+            return std::unexpected<result::Error>{std::move(read).error().withContext("name", each.path)};
+        }
+        game.vfx_.push_back(GameVfxResource{.id = each.id,
+                                            .path = each.path,
+                                            .vfx = kVfx->vfx,
+                                            .text = std::string{*bytes},
+                                            .document = std::make_shared<const vfx::Vfx>(std::move(*read))});
     }
     // Each scatter's placements as cooked.
     if (!game.description_.scatters.empty()) {

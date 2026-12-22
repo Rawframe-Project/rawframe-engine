@@ -292,6 +292,18 @@ result::Result<GameDescription> parseGame(std::string_view text) {
                 return badLine(number, WorldKestError::BadGameLine, "a sequence's identity and file are used once");
             }
             game.sequences.push_back(GameSequence{.id = *kId, .path = std::string{kWords[2]}});
+        } else if (kKeyword == "vfx") {
+            const auto kId = kWords.size() == 3 ? base::parseHex64(kWords[1]) : std::nullopt;
+            if (!kId || *kId == 0) {
+                return badLine(
+                    number, WorldKestError::BadGameLine, "a visual effect line is `vfx <16 hex digits> <file>`");
+            }
+            if (std::ranges::contains(game.vfx, *kId, &GameVfx::id) ||
+                std::ranges::contains(game.vfx, kWords[2], &GameVfx::path)) {
+                return badLine(
+                    number, WorldKestError::BadGameLine, "a visual effect's identity and file are used once");
+            }
+            game.vfx.push_back(GameVfx{.id = *kId, .path = std::string{kWords[2]}});
         } else if (kKeyword == "rendertexture") {
             const bool kShaped = kWords.size() == 4 || kWords.size() == 5;
             const auto kId = kShaped ? base::parseHex64(kWords[1]) : std::nullopt;

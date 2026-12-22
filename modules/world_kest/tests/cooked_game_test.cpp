@@ -145,6 +145,30 @@ RAWFRAME_TEST(ACookedGameNamesAsManyOfAKindAsItMayAndNoMore) {
     }
 }
 
+RAWFRAME_TEST(ACookedGamesVisualEffectsAreWrittenOnlyWhereItHasAny) {
+    // A game without one keeps the bytes it had.
+    const auto kWithout = writeCookedGame(sample());
+    RAWFRAME_EXPECT(kWithout.has_value() && kWithout->find("vfx") == std::string::npos);
+    CookedGame shown = sample();
+    shown.sequences = {{.path = "opening.sequence", .sequence = {.high = 1, .low = 7}}};
+    shown.vfx = {{.path = "steam.rfvfx", .vfx = base::parseBits128Hex("9bc264ed9bfe68492b86641942cc74e9").value},
+                 {.path = "sparks.rfvfx", .vfx = base::parseBits128Hex("0c6a5d1e2f3b4a5968778695a4b3c2d1").value}};
+    const auto kWritten = writeCookedGame(shown);
+    RAWFRAME_EXPECT(kWritten.has_value());
+    if (!kWritten.has_value()) {
+        return;
+    }
+    const auto kRead = readCookedGame(*kWritten);
+    RAWFRAME_EXPECT(kRead.has_value() && kRead->vfx.size() == 2 && kRead->vfxNamed("steam.rfvfx") != nullptr &&
+                    kRead->vfxNamed("steam.rfvfx")->vfx == shown.vfx[0].vfx && kRead->vfxNamed("tiles.png") == nullptr);
+    if (kRead.has_value()) {
+        const auto kAgain = writeCookedGame(*kRead);
+        RAWFRAME_EXPECT(kAgain.has_value() && *kAgain == *kWritten);
+    }
+    shown.vfx[0].vfx = {};
+    RAWFRAME_EXPECT(refused(writeCookedGame(shown)));
+}
+
 RAWFRAME_TEST(ACookedGameIsRefusedInAnyOtherForm) {
     CookedGame twice = sample();
     twice.files.push_back(twice.files[0]);

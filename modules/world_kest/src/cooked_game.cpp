@@ -87,6 +87,9 @@ result::Status wellFormed(const CookedGame& game) {
     RAWFRAME_TRY(wellFormedNames("tilemaps", game.tilemaps, [](const CookedGameTilemap& tilemap) {
         return tilemap.tilemap != kNone;
     }));
+    RAWFRAME_TRY(wellFormedNames("visual effects", game.vfx, [](const CookedGameVfx& vfx) {
+        return vfx.vfx != kNone;
+    }));
     return {};
 }
 
@@ -153,6 +156,10 @@ const CookedGameSequence* CookedGame::sequence(std::string_view path) const noex
     return found(sequences, path);
 }
 
+const CookedGameVfx* CookedGame::vfxNamed(std::string_view path) const noexcept {
+    return found(vfx, path);
+}
+
 const CookedGameTexture* CookedGame::texture(std::string_view path) const noexcept {
     return found(textures, path);
 }
@@ -183,6 +190,7 @@ result::Result<std::string> writeCookedGame(const CookedGame& game) {
     std::ranges::sort(sorted.tilemaps, {}, &CookedGameTilemap::path);
     std::ranges::sort(sorted.scatters, {}, &CookedGameScatter::path);
     std::ranges::sort(sorted.sequences, {}, &CookedGameSequence::path);
+    std::ranges::sort(sorted.vfx, {}, &CookedGameVfx::path);
     RAWFRAME_TRY(wellFormed(sorted));
     Value files = Value::array();
     for (CookedGameFile& file : sorted.files) {
@@ -278,6 +286,16 @@ result::Result<std::string> writeCookedGame(const CookedGame& game) {
         }
         record.add("sequences", std::move(sequences));
     }
+    if (!sorted.vfx.empty()) {
+        Value vfx = Value::array();
+        for (CookedGameVfx& one : sorted.vfx) {
+            Value each = Value::object();
+            each.add("path", Value::string(std::move(one.path)));
+            each.add("vfx", Value::string(hexOf(one.vfx)));
+            vfx.push(std::move(each));
+        }
+        record.add("vfx", std::move(vfx));
+    }
     record.add("text", Value::string(std::move(sorted.text)));
     record.add("texts", std::move(texts));
     record.add("textures", std::move(textures));
@@ -317,10 +335,11 @@ result::Result<CookedGame> readCookedGame(std::string_view bytes) {
     // Tilemaps and scatters where a game has any.
     const Value* tilemaps = parsed->find("tilemaps");
     const Value* scatters = parsed->find("scatters");
-    // Sequences the same.
+    // Sequences and visual effects the same.
     const Value* sequences = parsed->find("sequences");
-    const std::size_t kMembers =
-        12 + (tilemaps != nullptr ? 1U : 0U) + (scatters != nullptr ? 1U : 0U) + (sequences != nullptr ? 1U : 0U);
+    const Value* vfx = parsed->find("vfx");
+    const std::size_t kMembers = 12 + (tilemaps != nullptr ? 1U : 0U) + (scatters != nullptr ? 1U : 0U) +
+                                 (sequences != nullptr ? 1U : 0U) + (vfx != nullptr ? 1U : 0U);
     const std::string* text = textOf(*parsed, kMembers, "text");
     if (kind == nullptr || kind->text() == nullptr || *kind->text() != "game.description" || version == nullptr ||
         version->integer() != 8 || files == nullptr || files->kind() != Value::Kind::Array || programs == nullptr ||
@@ -331,7 +350,8 @@ result::Result<CookedGame> readCookedGame(std::string_view bytes) {
         materials->kind() != Value::Kind::Array || fonts == nullptr || fonts->kind() != Value::Kind::Array ||
         text == nullptr || (tilemaps != nullptr && tilemaps->kind() != Value::Kind::Array) ||
         (scatters != nullptr && scatters->kind() != Value::Kind::Array) ||
-        (sequences != nullptr && sequences->kind() != Value::Kind::Array)) {
+        (sequences != nullptr && sequences->kind() != Value::Kind::Array) ||
+        (vfx != nullptr && vfx->kind() != Value::Kind::Array)) {
         return std::unexpected<result::Error>{invalid("a cooked game is game.description, format 8, and its parts")};
     }
     CookedGame game{.text = *text};
@@ -431,6 +451,14 @@ result::Result<CookedGame> readCookedGame(std::string_view bytes) {
             return std::unexpected<result::Error>{invalid("a cooked game's sequence is a path and a sequence")};
         }
         game.sequences.push_back(CookedGameSequence{.path = *path, .sequence = *kSequence});
+    }
+    for (const Value& each : vfx != nullptr ? vfx->items() : std::span<const Value>{}) {
+        const std::string* path = textOf(each, 2, "path");
+        const std::optional<base::Bits128> kVfx = identityOf(textOf(each, 2, "vfx"));
+        if (path == nullptr || !kVfx.has_value()) {
+            return std::unexpected<result::Error>{invalid("a cooked game's vfx is a path and a visual effect")};
+        }
+        game.vfx.push_back(CookedGameVfx{.path = *path, .vfx = *kVfx});
     }
     RAWFRAME_TRY(wellFormed(game));
     return game;
