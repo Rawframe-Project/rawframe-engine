@@ -171,7 +171,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
     latest.placed.clear();
     latest.elapsed = camera.elapsed;
     frame.time = {seconds, before.seconds.value_or(seconds)};
-    latest.seconds = seconds;
+    // One that stands is nothing to measure the next from.
+    latest.seconds = running;
     frame.wind = {blowing, before.wind.value_or(blowing)};
     latest.wind = blowing;
     frame.draws.clear();
@@ -558,7 +559,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
                       .wind = {}},
                      materials,
                      settings.limits.particles,
-                     camera.elapsed);
+                     particles::secondsOn(flownTo, running, camera.elapsed));
+    flownTo = running;
     // The lines shown, on the material after the frame's own.
     addLines(frame, lines, camera.eye);
     // The gizmo over the picture, at its size on the screen.
@@ -823,8 +825,14 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
     return std::unique_ptr<Scene>{new Scene{std::move(state)}};
 }
 
-void Scene::shownAt(double seconds) noexcept {
+void Scene::shownAt(double seconds, bool stands) noexcept {
     state_->seconds = std::isfinite(seconds) ? seconds : 0;
+    state_->running = stands ? std::nullopt : std::optional{state_->seconds};
+    if (stands) {
+        // Another time may run after this one.
+        state_->flownTo.reset();
+        state_->latest.seconds.reset();
+    }
 }
 
 const std::optional<Wind>& Scene::extractedWind() const noexcept {

@@ -563,7 +563,8 @@ private:
             }
         }
         shown_ = kView.seconds.value_or(0);
-        scene_->shownAt(shown_);
+        stands_ = !kView.seconds.has_value() || (preview_ != nullptr && preview_->edited());
+        scene_->shownAt(shown_, stands_);
         // Without the layers an editor's preview hides.
         scene_->hideLayers(preview_ != nullptr ? preview_->hidden() : std::vector<std::uint32_t>{});
         scene_->hold(preview_ != nullptr ? preview_->held() : std::nullopt);
@@ -656,7 +657,8 @@ private:
             overlaid_ = kOverlays != 0;
             scene_->show(lines_);
         }
-        textureViews_.extract(*kView.world, settings_, shown_, wind_, posesOf(*kView.world), cameras_, emitter_);
+        textureViews_.extract(
+            *kView.world, settings_, shown_, stands_, wind_, posesOf(*kView.world), cameras_, emitter_);
         extractPlayers();
     }
 
@@ -694,7 +696,7 @@ private:
                     eyeScenes_.back()->showGizmo(preview_->marked(), preview_->lit());
                 }
             }
-            eyeScenes_[at]->shownAt(shown_);
+            eyeScenes_[at]->shownAt(shown_, stands_);
             eyeScenes_[at]->blow(wind_);
             eyeScenes_[at]->extract(world, posesOf(world), &hands);
         }
@@ -738,7 +740,7 @@ private:
                 }
                 each.scene = std::move(*made);
             }
-            each.scene->shownAt(kView.seconds.value_or(0));
+            each.scene->shownAt(kView.seconds.value_or(0), !kView.seconds.has_value());
             each.scene->blow(wind_);
             each.scene->extract(*kView.world, posesOf(*kView.world));
             if (!kView.owned.isNull() && kView.world->alive(kView.owned)) {
@@ -771,7 +773,7 @@ private:
                 splitScenes_.push_back(std::move(*made));
                 splitCameras_.emplace_back();
             }
-            splitScenes_[at]->shownAt(shown_);
+            splitScenes_[at]->shownAt(shown_, stands_);
             splitScenes_[at]->blow(wind_);
             splitScenes_[at]->hideLayers(preview_->hidden());
             splitScenes_[at]->hold(preview_->held());
@@ -996,6 +998,7 @@ private:
     /// The player's World's time as it is shown, which its eyes and its
     /// views show too.
     double shown_ = 0;
+    bool stands_ = true;
     /// The wind this client draws in, and how it came to it.
     CarriedWind carried_;
     SceneWind wind_;

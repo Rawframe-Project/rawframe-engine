@@ -764,4 +764,18 @@ RAWFRAME_TEST(AnEmitterEmitsTheWayItsPoseTurnsIt) {
         RAWFRAME_EXPECT(near(kDrawn.velocity[0], -1) && near(kDrawn.velocity[1], 0));
         RAWFRAME_EXPECT(near(kDrawn.place[0], 0) && near(kDrawn.place[2], -10));
     }
+    // Once the World's time is told, its particles go on by that and not by
+    // the Host's: a fifth of a second, two more.
+    for (const double kShown : {4.0, 4.2}) {
+        rig.scene->shownAt(kShown);
+        RAWFRAME_EXPECT(
+            rig.frame({.eye = {kX, 0, 0}, .fovY = 1.2F, .aspect = 1, .elapsed = 0.5F}).particles.records.size() ==
+            (kShown > 4 ? 3 : 1));
+    }
+    // A server joined after it stood, an hour into its game: the hour is not
+    // flown, nor what moves with the time measured over it.
+    rig.scene->shownAt(0, true);
+    rig.scene->shownAt(3600);
+    const SceneFrame& kJoined = rig.frame({.eye = {kX, 0, 0}, .fovY = 1.2F, .aspect = 1, .elapsed = 0.5F});
+    RAWFRAME_EXPECT(kJoined.particles.records.size() == 3 && kJoined.time[1] == kJoined.time[0]);
 }

@@ -26,6 +26,10 @@ struct Scene::State {
     SceneSettings settings;
     /// The presented World's time, and the wind to draw in.
     double seconds = 0;
+    /// The World's time the particles are at, while it runs. They are stepped
+    /// for a frame that is never drawn too, so this moves with every one.
+    std::optional<double> running;
+    std::optional<double> flownTo;
     SceneWind blowing;
     std::vector<world::ColumnQuery> models;
     std::optional<world::ColumnQuery> sun;

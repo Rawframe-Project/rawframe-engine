@@ -196,6 +196,11 @@ RAWFRAME_TEST(AnEffectStartsOverWhenToldTo) {
     static_cast<void>(rig.place(-5));
     static_cast<void>(rig.run(2, 0.125F));
     RAWFRAME_EXPECT(rig.frame.records.size() == 10);
+    // A frame without a sound place is no new start.
+    rig.effects[0].position[0] = std::numeric_limits<double>::quiet_NaN();
+    static_cast<void>(rig.update(0.125F));
+    rig.effects[0].position[0] = 0;
+    RAWFRAME_EXPECT(rig.update(0.125F).records.size() == 10);
     // Played through, it stays quiet until it is told again.
     static_cast<void>(rig.run(20, 0.125F));
     RAWFRAME_EXPECT(rig.frame.records.empty());

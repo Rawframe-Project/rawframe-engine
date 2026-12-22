@@ -179,9 +179,9 @@ public:
         if (kClient.accept().has_value()) {
             tick = kClient.shownTick();
         }
-        if (kClient.accept().has_value() && kClient.accept()->tickRateTicks != 0) {
-            const double kTick = kClient.perceivedTick().value_or(static_cast<double>(kClient.serverTick()));
-            seconds = kTick * static_cast<double>(kClient.accept()->tickRateSeconds) /
+        if (const auto kShown = kClient.shownMoment();
+            kShown.has_value() && kClient.accept().has_value() && kClient.accept()->tickRateTicks != 0) {
+            seconds = *kShown * static_cast<double>(kClient.accept()->tickRateSeconds) /
                       static_cast<double>(kClient.accept()->tickRateTicks);
         }
         return ClientView{

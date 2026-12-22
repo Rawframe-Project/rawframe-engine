@@ -1144,8 +1144,10 @@ public:
     /// The presented World's time on its simulation timeline, in seconds,
     /// which the frames queued from now show: what a
     /// material that moves its vertices reads. Nought until told, and for
-    /// a time not finite.
-    void shownAt(double seconds) noexcept;
+    /// a time not finite. The particles go on by it, unless it `stands`, as
+    /// an edited World's does: then, and until told, by the camera's
+    /// `elapsed`.
+    void shownAt(double seconds, bool stands = false) noexcept;
 
     /// The wind the World names, as extracted; none where it names none.
     [[nodiscard]] const std::optional<Wind>& extractedWind() const noexcept;

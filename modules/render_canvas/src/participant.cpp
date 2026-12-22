@@ -305,10 +305,14 @@ public:
             extract();
         } else if (phase == composition::HostPhase::Present && extracted_) {
             extracted_ = false;
-            // The seconds since the frame before, on the Host's timeline,
-            // for the particle clock: nought for the first.
-            camera_.elapsed =
-                presented_.has_value() ? static_cast<float>((frame.now - *presented_).nanoseconds) / 1e9F : 0.0F;
+            // The seconds since the frame before, by which the particles go
+            // on: the World's, or the Host's timeline's where that stands,
+            // nought for the first.
+            camera_.elapsed = particles::secondsOn(
+                flownTo_,
+                running_,
+                presented_.has_value() ? static_cast<float>((frame.now - *presented_).nanoseconds) / 1e9F : 0.0F);
+            flownTo_ = running_;
             presented_ = frame.now;
             if (!regions_.empty()) {
                 presentPlayers(frame.now);
@@ -491,6 +495,9 @@ private:
             linesChanged = true;
         }
         canvas_->extract(*kView.world);
+        running_ = preview_ != nullptr && preview_->edited() ? std::nullopt : kView.seconds;
+        // Where the time stands, another may run after it.
+        flownTo_ = running_.has_value() ? flownTo_ : std::nullopt;
         extracted_ = true;
         seen_ = !kView.owned.isNull() && kView.world->alive(kView.owned);
         if (seen_ && readCamera(*kView.world, kView.owned, camera_)) {
@@ -563,6 +570,8 @@ private:
                 each.canvas = std::move(*made);
             }
             each.canvas->extract(*kView.world);
+            each.running = kView.seconds;
+            each.flownTo = each.running.has_value() ? each.flownTo : std::nullopt;
             if (!kView.owned.isNull() && kView.world->alive(kView.owned)) {
                 static_cast<void>(readCamera(*kView.world, kView.owned, each.camera));
             }
@@ -591,8 +600,11 @@ private:
                 continue;
             }
             each.camera.aspect = static_cast<float>(region.width) / static_cast<float>(region.height);
-            each.camera.elapsed =
-                each.presented.has_value() ? static_cast<float>((now - *each.presented).nanoseconds) / 1e9F : 0.0F;
+            each.camera.elapsed = particles::secondsOn(
+                each.flownTo,
+                each.running,
+                each.presented.has_value() ? static_cast<float>((now - *each.presented).nanoseconds) / 1e9F : 0.0F);
+            each.flownTo = each.running;
             each.presented = now;
             region.frame = &each.canvas->queue(each.camera);
             ++playerFrames_;
@@ -635,6 +647,9 @@ private:
     CanvasSettings settings_;
     CanvasCamera camera_;
     std::optional<execution::MonotonicInstant> presented_;
+    /// The World's time while it runs, and the one its particles are at.
+    std::optional<double> running_;
+    std::optional<double> flownTo_;
     std::optional<schema::ComponentTypeId> cameraComponent_;
     /// Split-screen: the layout's regions, the local players after
     /// the first (whose are `canvas_` and `camera_`), each region's frame,
@@ -644,6 +659,9 @@ private:
         std::unique_ptr<Canvas> canvas;
         CanvasCamera camera;
         std::optional<execution::MonotonicInstant> presented;
+        /// The World's time while it runs, and the one its particles are at.
+        std::optional<double> running;
+        std::optional<double> flownTo;
         bool extracted = false;
     };
     std::vector<world_kest::GameRegion> regions_;
