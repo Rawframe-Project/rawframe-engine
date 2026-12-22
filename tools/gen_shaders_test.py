@@ -38,6 +38,9 @@ class Stamp(unittest.TestCase):
         for directory in ROOT.glob("modules/*/*/generated"):
             if any(directory.glob("*.mrsc")):
                 shutil.copytree(directory, cls.copy / directory.relative_to(ROOT))
+        # What the containers are built from.
+        for directory in (*ROOT.glob("modules/*/shaders"), *ROOT.glob("modules/*/tests/materials")):
+            shutil.copytree(directory, cls.copy / directory.relative_to(ROOT))
 
     @classmethod
     def tearDownClass(cls):
@@ -72,6 +75,39 @@ class Stamp(unittest.TestCase):
             data[-1] ^= 1
             target.write_bytes(bytes(data))
         self.assertRefused(self.changed(CONTAINER, flip), "not the bytes containers.stamp names")
+
+    def test_a_container_whose_sources_changed_is_refused(self):
+        def edited(target):
+            target.write_text(target.read_text() + "// Another line.\n")
+        scene = Path("modules/render_scene_gpu/shaders")
+        materials = Path("modules/render_scene_gpu/tests/materials")
+        # Its own source; its interface; a module it imports, or one it is
+        # linked with; and a test's material.
+        for source, container in ((Path("modules/render/shaders/display.slang"), "render/src/generated/display.mrsc"),
+                                  (scene / "scene.json", "render_scene_gpu/src/generated/scene.d3d12.mrsc"),
+                                  (scene / "screen.slang", "render_scene_gpu/src/generated/contact.mrsc"),
+                                  (scene / "lighting.slang", "tests/generated/heights_graph.scene.metal.mrsc"),
+                                  (Path("modules/render/shaders/air.slang"), "render_scene_gpu/src/generated/sky.mrsc"),
+                                  (Path("modules/render/shaders/light.slang"),
+                                   "tests/generated/heights_graph.scene.mrsc"),
+                                  (materials / "heights_graph.json", "tests/generated/heights_graph.shadow.mrsc")):
+            with self.subTest(source=str(source)):
+                self.assertRefused(self.changed(source, edited), f"{Path(container)}: its sources have changed")
+        # What it is not built from leaves it alone.
+        result = self.changed(scene / "lighting.slang", edited)
+        self.assertNotIn("display.mrsc", result.stdout)
+        self.assertNotIn("heights_graph.shadow", result.stdout)
+
+    def test_a_module_that_is_nowhere_is_refused(self):
+        result = self.changed(Path("modules/render/shaders/air.slang"), os.remove)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("air.slang is built or imported, and is not there", result.stderr)
+
+    def test_a_checkouts_line_endings_change_no_source(self):
+        def ended(target):
+            target.write_bytes(target.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+        result = self.changed(Path("modules/render/shaders/display.slang"), ended)
+        self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_a_missing_container_is_refused(self):
         self.assertRefused(self.changed(CONTAINER, os.remove), "display.d3d12.mrsc: missing")
@@ -110,7 +146,7 @@ class Stamp(unittest.TestCase):
             result = self.check()
         finally:
             shutil.rmtree(included.parent)
-        self.assertRefused(result, "modules/render/cmake/shaders.cmake: embeds extra")
+        self.assertRefused(result, f"{Path('modules/render/cmake/shaders.cmake')}: embeds extra")
 
     def test_a_commented_out_call_embeds_nothing(self):
         def commented(target):

@@ -16,6 +16,8 @@
 #include "generated/frosted_graph_shadow_container.h"
 #include "generated/glass_graph_scene_container.h"
 #include "generated/glass_graph_shadow_container.h"
+#include "generated/leaf_graph_scene_container.h"
+#include "generated/leaf_graph_shadow_container.h"
 #include "programs.h"
 #include "rawframe/material/material.h"
 #include "rawframe/mesh/mesh.h"
@@ -701,4 +703,143 @@ RAWFRAME_TEST(WhatIsSeenThroughGlassGetsTheAirOnce) {
                 kBlackThrough[2]);
     RAWFRAME_EXPECT(kWhite[2] > 80 && std::abs(kWhite[2] - kWhiteThrough[2]) <= 6);
     RAWFRAME_EXPECT(kBlack[2] > 80 && kBlack[2] < 250 && std::abs(kBlack[2] - kBlackThrough[2]) <= 4);
+}
+
+RAWFRAME_TEST(ALeafBetweenTheEyeAndALightIsLitThroughInItsOwnColor) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const std::shared_ptr<const mesh::Mesh> kLeaf = leaf(1);
+    const render_scene_gpu::MeshSource kMeshes = [&kLeaf](std::uint64_t id) {
+        return id == 1 ? kLeaf : render_scene::engineMesh(id);
+    };
+    // leaf.material as rawframe.material writes it: green, and half of its
+    // light through it, orange. The other is as green, and lets none
+    // through.
+    render_scene::MaterialBlob sided = render_scene::noMaterial();
+    sided[4] = sided[5] = sided[6] = 0;
+    sided[render_scene::kFlagsAt] = 64;
+    SceneFrame frame = looking();
+    frame.shadows.count = 0;
+    frame.lights.sky = {0, 0, 0};
+    frame.lights.ground = {0, 0, 0};
+    frame.materials = {sided, sided};
+    frame.programs = {nullptr, programOf(kLeafGraphScene, kLeafGraphShadow, material::Shading::Lit)};
+    const auto kMiddle = [&](std::uint32_t material) {
+        SceneDraw draw =
+            box(2, 1, material == 0 ? std::array{0.35F, 0.74F, 0.35F, 1.0F} : std::array{1.0F, 1.0F, 1.0F, 1.0F}, 1);
+        draw.material = material;
+        frame.draws = {draw};
+        const auto kPixels =
+            material == 0
+                ? drawn(**framer, **made, frame, kMeshes)
+                : drawnWith(
+                      **framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::programModelsDrawn);
+        RAWFRAME_EXPECT(kPixels.has_value());
+        const std::array<int, 3> kAt = kPixels.has_value() ? at(*kPixels, kSide / 2, kSide / 2) : std::array{0, 0, 0};
+        std::printf("material %u: %d %d %d\n", material, kAt[0], kAt[1], kAt[2]);
+        return kAt;
+    };
+    const auto kOrange = [](const std::array<int, 3>& pixel) {
+        return pixel[0] > 100 && pixel[0] > pixel[1] + 15 && pixel[1] > pixel[2] + 50;
+    };
+    const auto kDark = [](const std::array<int, 3>& pixel) {
+        return pixel[0] < 6 && pixel[1] < 6 && pixel[2] < 6;
+    };
+    // The sun straight behind it.
+    frame.lights.toSun = {0, 0, -1};
+    const std::array<int, 3> kBehind = kMiddle(1);
+    RAWFRAME_EXPECT(kOrange(kBehind) && kDark(kMiddle(0)));
+    // Before it, it is green, as what lets no light through.
+    frame.lights.toSun = {0, 0, 1};
+    const std::array<int, 3> kFront = kMiddle(1);
+    RAWFRAME_EXPECT(kFront[1] > 80 && kFront[1] > kFront[0] + 50 && kFront[1] > kFront[2] + 50);
+    // A lamp two meters behind it, as bright there as the sun was, and no
+    // sun: the same light comes through.
+    const std::array<float, 3> kSun = frame.lights.sun;
+    frame.lights.sun = {0, 0, 0};
+    frame.lights3d = {{.position = {0, 0, -4}, .range = 20, .intensity = {kSun[0] * 4, kSun[1] * 4, kSun[2] * 4}}};
+    frame.clusters = {.tilesX = 1, .tilesY = 1, .slices = 1, .ranges = {0, 1, 0, 0}, .indices = {0}};
+    const std::array<int, 3> kLamp = kMiddle(1);
+    for (std::size_t channel = 0; channel < 3; ++channel) {
+        RAWFRAME_EXPECT(std::abs(kLamp.at(channel) - kBehind.at(channel)) <= 3);
+    }
+    RAWFRAME_EXPECT(kDark(kMiddle(0)));
+}
+
+RAWFRAME_TEST(ALeafOverheadIsLitThroughByTheSunAndTheSkyUnlessInShadow) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const std::shared_ptr<const mesh::Mesh> kLeaf = leaf(1);
+    const render_scene_gpu::MeshSource kMeshes = [&kLeaf](std::uint64_t id) {
+        return id == 1 ? kLeaf : render_scene::engineMesh(id);
+    };
+    // A leaf lying flat a meter and a half over the eye, its face down: the
+    // sun and the sky are above it, and nothing below. In the second frame
+    // a slab stands over it.
+    const auto kSeen = [&](bool sun, bool sky, bool shadows, bool covered) {
+        SceneFrame frame = looking();
+        if (!shadows) {
+            frame.shadows.count = 0;
+        }
+        frame.lights.sky = sky ? std::array{20000.0F, 20000.0F, 20000.0F} : std::array{0.0F, 0.0F, 0.0F};
+        frame.lights.ground = {0, 0, 0};
+        if (!sun) {
+            frame.lights.sun = {0, 0, 0};
+        }
+        SceneDraw flat = box(4, 1, {1, 1, 1, 1}, 1);
+        flat.model = {3, 0, 0, 0, 0, 0, 3, 0, 0, -3, 0, 0, 0, 1.5F, -4, 1};
+        flat.normal = {1 / 3.0F, 0, 0, 0, 0, 0, 1 / 3.0F, 0, 0, -1 / 3.0F, 0, 0, 0, 0, 0, 0};
+        flat.previous = flat.model;
+        flat.material = 1;
+        SceneDraw slab = box(4, 1, {1, 1, 1, 1});
+        slab.model[0] = slab.model[10] = 12;
+        slab.normal[0] = slab.normal[10] = 1 / 12.0F;
+        slab.model[13] = 5;
+        render_scene::MaterialBlob sided = render_scene::noMaterial();
+        sided[render_scene::kFlagsAt] = 64;
+        frame.materials = {render_scene::noMaterial(), sided};
+        frame.programs = {nullptr, programOf(kLeafGraphScene, kLeafGraphShadow, material::Shading::Lit)};
+        frame.draws = {flat};
+        frame.shadows.casters = {flat};
+        if (covered) {
+            frame.shadows.casters.push_back(slab);
+        }
+        for (std::size_t at = 0; at < frame.shadows.count; ++at) {
+            frame.shadows.cascades[at].firstCaster = 0;
+            frame.shadows.cascades[at].casterCount = static_cast<std::uint32_t>(frame.shadows.casters.size());
+        }
+        const auto kPixels =
+            drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::programModelsDrawn);
+        RAWFRAME_EXPECT(kPixels.has_value());
+        const std::array<int, 3> kAt = kPixels.has_value() ? at(*kPixels, 32, 20) : std::array{0, 0, 0};
+        std::printf(
+            "sun %d sky %d shadows %d covered %d: %d %d %d\n", sun, sky, shadows, covered, kAt[0], kAt[1], kAt[2]);
+        return kAt;
+    };
+    const std::array<int, 3> kFree = kSeen(true, false, false, false);
+    RAWFRAME_EXPECT(kFree[0] > 60 && kFree[0] > kFree[1] && kFree[1] > kFree[2]);
+    // It is not found in its own shadow, and is dark in another's.
+    const std::array<int, 3> kShadowed = kSeen(true, false, true, false);
+    RAWFRAME_EXPECT(std::abs(kShadowed[0] - kFree[0]) <= 2);
+    const std::array<int, 3> kCovered = kSeen(true, false, true, true);
+    RAWFRAME_EXPECT(kCovered[0] < 6 && kCovered[1] < 6 && kCovered[2] < 6);
+    // The sky alone comes through too.
+    const std::array<int, 3> kSky = kSeen(false, true, false, false);
+    RAWFRAME_EXPECT(kSky[0] > 30 && kSky[0] > kSky[1] && kSky[1] > kSky[2]);
 }

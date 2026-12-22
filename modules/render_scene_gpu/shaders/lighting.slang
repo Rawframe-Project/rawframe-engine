@@ -42,6 +42,10 @@ public struct Surface
     public float transmission;
     public float3 tint;
     public float ior;
+    // What a thin wall scatters through to its other side, as the diffuse
+    // color is what it scatters back; read only where `scatters`.
+    public bool scatters;
+    public float3 beyond;
 }
 
 // What a coat reflects head on: a dielectric's of index 1.6, OpenPBR's
@@ -146,4 +150,24 @@ public float3 passed(Surface surface, float3 normal, float3 toEye, float3 toward
         surface.headOn + (surface.grazing - surface.headOn) * fifth(max(dot(toEye, halfway), 0.0));
     const float spread = surface.roughness * clamp(surface.ior * 2.0 - 2.0, 0.0, 1.0);
     return surface.transmission * (1.0 - fresnel) * surface.tint * lobe(normal, toEye, mirrored, halfway, spread);
+}
+
+// Of the light arriving from `toward` behind a thin wall, per unit of
+// illuminance, what the wall scatters through it toward the eye, times the
+// cosine it arrives at: Lambert on the far side, as
+// KHR_materials_diffuse_transmission's sample renderer has it, by what the
+// Fresnel of the way mirrored through the wall does not reflect, and under
+// a coat by what the coat lets out.
+public float3 scattered(Surface surface, float3 normal, float3 toEye, float3 toward)
+{
+    const float behind = -dot(normal, toward);
+    if (!surface.scatters || behind <= 0.0)
+    {
+        return float3(0.0);
+    }
+    const float3 mirrored = toward + 2.0 * behind * normal;
+    const float grazing = fifth(max(dot(toEye, normalize(mirrored + toEye)), 0.0));
+    const float3 fresnel = surface.headOn + (surface.grazing - surface.headOn) * grazing;
+    const float coated = surface.coat * (kCoatHeadOn + (1.0 - kCoatHeadOn) * grazing);
+    return (1.0 - coated) * (1.0 - fresnel) * surface.beyond * (behind / kPi);
 }

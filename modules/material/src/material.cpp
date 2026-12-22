@@ -126,21 +126,24 @@ result::Result<bool> inputsIn(const graph::Node& node, Surface& into) {
             return invalid("a surface's geometry or coat normal is connected: a stream or a map, never a literal");
         }
         if (kGroup != nullptr) {
-            // A feature group's number, from nought to one, an angle, or a
-            // distance; its color; or its flag; never at its default.
+            // A feature group's number in its range, its color, or its flag;
+            // never at its default.
             const Value& kGiven = inputs->items()[at];
             bool fits = false;
             if (kGroup->kind == GroupKind::Flag) {
                 fits = kGiven.truth() == std::optional{true};
             } else if (kGroup->kind == GroupKind::Color) {
-                const Parameter kWhite{.name = "", .channels = 3, .lowest = 0, .highest = 1, .initial = 1};
-                const std::optional<std::array<double, 3>> kColor = literalOf(kWhite, kGiven);
-                fits = kColor.has_value() && *kColor != std::array<double, 3>{1, 1, 1};
+                const Parameter kAny{.name = "", .channels = 3, .lowest = 0, .highest = 1, .initial = kGroup->initial};
+                const std::optional<std::array<double, 3>> kColor = literalOf(kAny, kGiven);
+                fits = kColor.has_value() &&
+                       *kColor != std::array<double, 3>{kGroup->initial, kGroup->initial, kGroup->initial};
             } else {
                 const std::optional<double> kNumber = kGiven.real();
                 fits = kNumber.has_value() && *kNumber != 0 && std::isfinite(*kNumber) &&
                        (kGroup->kind == GroupKind::Angle ||
-                        (*kNumber > 0 && (kGroup->kind == GroupKind::Distance || *kNumber <= 1)));
+                        (kGroup->kind == GroupKind::Signed && std::abs(*kNumber) <= 1) ||
+                        (*kNumber > 0 &&
+                         (kGroup->kind == GroupKind::Distance || (kGroup->kind == GroupKind::Unit && *kNumber <= 1))));
             }
             if (!fits) {
                 return invalid("a feature group's input is of its kind and in its range, left out at its default");
@@ -490,6 +493,14 @@ result::Status validateSurface(const graph::Document& document, const graph::Lim
             return invalid("a surface input is connected to an output of its type");
         }
     }
+    // Light scattered within a volume is another thing than light through a
+    // thin wall, and nothing draws it yet.
+    if (kInputs.find("geometry_thin_walled") == nullptr &&
+        std::ranges::any_of(kInputs.names(), [](const std::string& name) {
+            return name.starts_with("subsurface_");
+        })) {
+        return unsupported("a subsurface is a thin wall's (geometry_thin_walled) in generation 1");
+    }
     return {};
 }
 
@@ -597,7 +608,8 @@ result::Result<Material> compiled(const graph::Document& document) {
     if (std::ranges::any_of(kGiven.names(), [](const std::string& name) {
             return groupInputNamed(name) != nullptr;
         })) {
-        return unsupported("a material whose coat, anisotropy, or transmission is active is a program material");
+        return unsupported("a material whose coat, anisotropy, transmission, or subsurface is active is a program "
+                           "material");
     }
     // Generation 1: the base, packed, and emission textures, one
     // sampler each, each input fed directly or times a factor.
