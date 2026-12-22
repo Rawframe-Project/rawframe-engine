@@ -182,6 +182,13 @@ public:
     [[nodiscard]] result::Status record(render::Frame& frame) override;
     void ended(bool submitted) noexcept override;
 
+    /// Whether the last frame drew the whole of what it was given, and what
+    /// it asked for is given the same now: no mesh or texture was still
+    /// uploading, no pipeline still being made, and none it went without has
+    /// come since, nor another texture under one's name. A mesh once held
+    /// is held for good. A picture that only looks finished is not.
+    [[nodiscard]] bool settled() const;
+
     [[nodiscard]] const RendererStatistics& statistics() const noexcept;
     /// The scene's textures refused since this was last asked for a format
     /// the device does not sample, each once (`DeviceTextures::refused`).
@@ -278,6 +285,9 @@ public:
                  std::span<TextureView* const> lent = {},
                  std::optional<Placement> placed = std::nullopt,
                  std::optional<Covering> covering = std::nullopt);
+    /// Whether its last frame drew the whole of what it was given
+    /// (`SceneRenderer::settled`).
+    [[nodiscard]] bool settled() const;
     /// Its picture made `width` by `height` from the next frame, nothing
     /// drawn in it yet, when it is not that already.
     [[nodiscard]] result::Status resize(std::uint32_t width, std::uint32_t height);

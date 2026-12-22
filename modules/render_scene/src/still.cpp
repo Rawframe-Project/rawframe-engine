@@ -6,8 +6,10 @@ namespace rawframe::render_scene {
 
 namespace {
 
-/// A temporal resolve's frames: its jitter's sequence (temporalJitter).
-constexpr std::uint64_t kTemporalFrames = 8;
+/// A temporal resolve's frames: it keeps a tenth of each, so after four of
+/// its jitter's sequences (temporalJitter) a thirtieth is left of the first,
+/// a single sample a pixel and hard at every edge.
+constexpr std::uint64_t kTemporalFrames = 32;
 /// An adapting exposure's: three seconds of its adaptation, however many
 /// frames a device takes to give them: sixty a second at most a
 /// quarter of a second each, as the metering steps.
@@ -26,7 +28,7 @@ bool movesWithTime(const SceneFrame& frame) noexcept {
     });
 }
 
-bool Stillness::still(const SceneFrame& frame) {
+bool Stillness::still(const SceneFrame& frame, bool whole) {
     bool same = false;
     if (last_.has_value() && (timeHeld_ || !movesWithTime(frame))) {
         // What changes with time alone is taken as the frame's, so the rest
@@ -45,7 +47,7 @@ bool Stillness::still(const SceneFrame& frame) {
         }
         same = *last_ == frame;
     }
-    if (same) {
+    if (same && whole) {
         ++stood_;
         stoodSeconds_ += frame.metering.elapsed;
     } else {

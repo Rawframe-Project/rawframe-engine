@@ -215,7 +215,8 @@ public:
             // A render texture's picture that has stood is not drawn again,
             // as the scene's is not, nor one given nothing new.
             textureStillness_[at].holdTime(kTimeHeld);
-            if (!views_[at]->missed() && (kFrame == nullptr || textureStillness_[at].still(*kFrame))) {
+            if (!views_[at]->missed() &&
+                (kFrame == nullptr || textureStillness_[at].still(*kFrame, views_[at]->settled()))) {
                 views_[at]->stands();
                 frames_->unchanged(*views_[at]);
             } else {
@@ -289,7 +290,8 @@ public:
         // frame in place of the one queued alone, which a region still
         // shows.
         scene_->taken(!capturing_.has_value() || kSplit);
-        if (!capturing_.has_value() && !kSplit && eyes_.empty() && kQueued != nullptr && stillness_.still(*kQueued)) {
+        if (!capturing_.has_value() && !kSplit && eyes_.empty() && kQueued != nullptr &&
+            stillness_.still(*kQueued, renderer_->settled())) {
             frames_->unchanged(*renderer_);
             frames_->unchanged(renderer_->composed());
             return;

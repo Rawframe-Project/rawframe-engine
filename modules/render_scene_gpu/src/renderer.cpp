@@ -147,6 +147,35 @@ struct SceneRenderer::State {
     const render_scene::SceneFrame* frame = nullptr;
     MeshSource meshes;
     TextureSource sampled;
+    /// Whether the last frame lacked something it draws with, and what it
+    /// was given for each mesh and texture it asked for: nothing, or that
+    /// one, however long it is held since.
+    bool unfinished = true;
+    struct Given {
+        std::uint64_t id = 0;
+        std::weak_ptr<const void> what;
+        bool none = false;
+    };
+    std::vector<Given> givenMeshes;
+    std::vector<Given> givenTextures;
+
+    std::shared_ptr<const texture::Texture> textureGiven(std::uint64_t id) {
+        std::shared_ptr<const texture::Texture> made = sampled ? sampled(id) : nullptr;
+        givenTextures.push_back({.id = id, .what = made, .none = made == nullptr});
+        return made;
+    }
+
+    [[nodiscard]] bool settled() const {
+        const auto kSame = [](const Given& each, const std::shared_ptr<const void>& now) {
+            return each.none == (now == nullptr) && !each.what.owner_before(now) && !now.owner_before(each.what);
+        };
+        return !unfinished && std::ranges::all_of(givenMeshes, [&](const Given& each) {
+            return kSame(each, meshes ? meshes(each.id) : nullptr);
+        }) && std::ranges::all_of(givenTextures, [&](const Given& each) {
+            return kSame(each, sampled ? sampled(each.id) : nullptr);
+        });
+    }
+
     /// The render textures' views this one samples.
     std::vector<TextureView*> views;
 
@@ -155,17 +184,24 @@ struct SceneRenderer::State {
     std::map<std::uint64_t, const HeldMesh*>
     meshesOf(const render_scene::SceneFrame& scene, const MeshSource& given, std::uint64_t budget) {
         held->begin(budget);
+        const MeshSource kNoted = [&](std::uint64_t id) {
+            std::shared_ptr<const mesh::Mesh> made = given ? given(id) : nullptr;
+            givenMeshes.push_back({.id = id, .what = made, .none = made == nullptr});
+            return made;
+        };
+        const std::uint64_t kDeferred = statistics.uploadsDeferred;
         std::map<std::uint64_t, const HeldMesh*> usable;
         for (const std::vector<render_scene::SceneDraw>* kList :
              {&scene.draws, &scene.shadows.casters, &scene.lightShadows.casters}) {
             for (const render_scene::SceneDraw& draw : *kList) {
                 if (!usable.contains(draw.mesh)) {
-                    if (const HeldMesh* kMesh = held->choose(draw.mesh, given, statistics); kMesh != nullptr) {
+                    if (const HeldMesh* kMesh = held->choose(draw.mesh, kNoted, statistics); kMesh != nullptr) {
                         usable.emplace(draw.mesh, kMesh);
                     }
                 }
             }
         }
+        unfinished = unfinished || statistics.uploadsDeferred != kDeferred;
         return usable;
     }
 
@@ -180,12 +216,12 @@ struct SceneRenderer::State {
         static_cast<void>(textures->choose(kNoTable, plain));
         // The grading table, if the grade has one.
         if (const std::uint64_t kTable = scene.grading.table; kTable != 0 && sampled) {
-            static_cast<void>(textures->choose(kTable, sampled(kTable)));
+            static_cast<void>(textures->choose(kTable, textureGiven(kTable)));
         }
         // The sky's picture, if it is one; its irradiance taken again only
         // for another picture.
         if (const std::uint64_t kSky = scene.lights.environment; kSky != 0 && sampled) {
-            const std::shared_ptr<const texture::Texture> kPicture = sampled(kSky);
+            const std::shared_ptr<const texture::Texture> kPicture = textureGiven(kSky);
             if (kPicture != nullptr && isEnvironment(*kPicture)) {
                 static_cast<void>(textures->choose(kSky, kPicture));
                 if (kPicture != environment) {
@@ -201,7 +237,7 @@ struct SceneRenderer::State {
             if (probeAtlas->holds(kProbe.environment)) {
                 continue;
             }
-            const std::shared_ptr<const texture::Texture> kPicture = sampled ? sampled(kProbe.environment) : nullptr;
+            const std::shared_ptr<const texture::Texture> kPicture = textureGiven(kProbe.environment);
             if (kPicture != nullptr && isEnvironment(*kPicture)) {
                 static_cast<void>(textures->choose(kProbe.environment, kPicture));
                 probePictures.insert(kProbe.environment);
@@ -210,8 +246,9 @@ struct SceneRenderer::State {
         // What the frame's emitters, ribbons, post processes, decals, and
         // draws sample.
         for (const std::uint64_t kId : sampledTexturesOf(scene)) {
-            static_cast<void>(textures->choose(kId, sampled ? sampled(kId) : nullptr));
+            static_cast<void>(textures->choose(kId, textureGiven(kId)));
         }
+        unfinished = unfinished || textures->statistics().uploadsDeferred != kDeferred;
         statistics.uploadsDeferred += textures->statistics().uploadsDeferred - kDeferred;
     }
 
@@ -267,7 +304,9 @@ struct SceneRenderer::State {
             return false;
         }
         pipelines->frameWants(effect);
-        return pipelines->wanted(effect);
+        RAWFRAME_TRY_ASSIGN(const bool kMade, pipelines->wanted(effect));
+        unfinished = unfinished || !kMade;
+        return kMade;
     }
 
     result::Status declare(render::Frame& open) {
@@ -280,6 +319,9 @@ struct SceneRenderer::State {
 
     result::Status declareTimed(render::Frame& open) {
         declared.reset();
+        unfinished = true;
+        givenMeshes.clear();
+        givenTextures.clear();
         if (frame == nullptr) {
             return {};
         }
@@ -289,6 +331,8 @@ struct SceneRenderer::State {
             ++statistics.framesWaiting;
             return {};
         }
+        // Each part of the frame says what it goes without.
+        unfinished = false;
         Declared now;
         // The placements and lights come first in the frame's uploads; the
         // meshes share what is left.
@@ -471,6 +515,7 @@ struct SceneRenderer::State {
         const bool kDecaled = decalAtlas->drawn() > 0;
         const bool kSurfaced = occlusion->enabled() || reflecting->enabled();
         pipelines->wantPrograms(frame->programs, kDecaled, kSampling);
+        unfinished = unfinished || pipelines->programsWaiting();
         pipelines->forgetPrograms();
         pipelines->tellRefused(statistics);
         for (const Runs* kRuns : {&now.placed.runs, &now.placed.maskedRuns, &now.placed.translucentRuns}) {
@@ -857,6 +902,7 @@ struct SceneRenderer::State {
         if (!declared.has_value()) {
             return;
         }
+        unfinished = unfinished || !submitted;
         held->ended(submitted, statistics);
         const std::uint64_t kUploaded = textures->statistics().texturesUploaded;
         const std::uint64_t kBytes = textures->statistics().uploadBytes;
@@ -1021,6 +1067,10 @@ void SceneRenderer::ended(bool submitted) noexcept {
 
 render::FrameRecorder& SceneRenderer::composed() noexcept {
     return state_->composed;
+}
+
+bool SceneRenderer::settled() const {
+    return state_->settled();
 }
 
 const RendererStatistics& SceneRenderer::statistics() const noexcept {

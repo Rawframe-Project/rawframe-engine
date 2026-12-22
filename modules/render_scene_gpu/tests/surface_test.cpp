@@ -146,8 +146,9 @@ RAWFRAME_TEST(WhatIsLargerThanAFramesUploadsIsDrawnOnceWhole) {
     if (!framer.has_value()) {
         return;
     }
-    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
-        return render_scene::engineMesh(id);
+    const std::shared_ptr<const mesh::Mesh> kBall = render_scene::engineMesh(render_scene::kSphere);
+    const render_scene_gpu::MeshSource kMeshes = [&](std::uint64_t) {
+        return kBall;
     };
     // A textured ball before the sky's picture, graded by a table: a mesh,
     // a texture of blocks and its levels, a cube and its levels, and a
@@ -176,7 +177,7 @@ RAWFRAME_TEST(WhatIsLargerThanAFramesUploadsIsDrawnOnceWhole) {
     frame.lights.environment = 0x51;
     frame.grading = render_scene::gradingOf(render_scene::Grading{});
     frame.grading.table = 0x7a;
-    // Drawn within `budget` until nothing waits, and the frames that took.
+    // Drawn within `budget` until it has settled, and the frames that took.
     const auto kDrawn = [&](std::uint64_t budget) -> std::pair<std::vector<std::byte>, int> {
         auto made = render_scene_gpu::SceneRenderer::create(*kDevice, {.uploadBytesPerFrame = budget});
         RAWFRAME_EXPECT(made.has_value());
@@ -184,13 +185,13 @@ RAWFRAME_TEST(WhatIsLargerThanAFramesUploadsIsDrawnOnceWhole) {
             return {};
         }
         for (int frames = 1; frames < 400; ++frames) {
-            const std::uint64_t kDeferred = (**made).statistics().uploadsDeferred;
             const auto kPixels = drawn(**framer, **made, frame, kMeshes, kTextures);
             RAWFRAME_EXPECT(kPixels.has_value());
             if (!kPixels.has_value()) {
                 return {};
             }
-            if ((**made).statistics().uploadsDeferred == kDeferred && (**made).statistics().meshesUploaded == 1) {
+            if ((**made).settled()) {
+                RAWFRAME_EXPECT((**made).statistics().meshesUploaded == 1);
                 return {*kPixels, frames};
             }
         }
@@ -202,6 +203,55 @@ RAWFRAME_TEST(WhatIsLargerThanAFramesUploadsIsDrawnOnceWhole) {
     std::printf("whole in %d frame, in parts in %d\n", kOne, kMany);
     RAWFRAME_EXPECT(!kAtOnce.empty() && kOne == 1 && kMany > 10);
     RAWFRAME_EXPECT(kInParts == kAtOnce);
+}
+
+RAWFRAME_TEST(AFrameHasNotSettledWhereSomethingItDrawsArrives) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    // A box and its texture, neither there at first.
+    std::shared_ptr<const mesh::Mesh> mesh;
+    std::shared_ptr<const texture::Texture> color;
+    const render_scene_gpu::MeshSource kMeshes = [&](std::uint64_t) {
+        return mesh;
+    };
+    const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) {
+        return id == 0x77 ? color : nullptr;
+    };
+    SceneFrame frame = looking();
+    SceneDraw one = box(3, 1, {1, 1, 1, 1});
+    one.material = 1;
+    frame.draws = {one};
+    frame.materials = {render_scene::noMaterial(), render_scene::noMaterial()};
+    frame.materials[1][15] = 2;
+    frame.textures = {{}, {.base = {.id = 0x77, .filter = material::Filter::Linear}}};
+    RAWFRAME_EXPECT(!(**made).settled());
+    const auto kSettles = [&] {
+        for (int frames = 0; frames < 200; ++frames) {
+            RAWFRAME_EXPECT(drawn(**framer, **made, frame, kMeshes, kTextures).has_value());
+            if ((**made).settled()) {
+                return true;
+            }
+        }
+        return false;
+    };
+    // All it can have is drawn; then each thing that comes, or is another,
+    // has it drawn again.
+    RAWFRAME_EXPECT(kSettles());
+    mesh = render_scene::engineMesh(render_scene::kBox);
+    RAWFRAME_EXPECT(!(**made).settled() && kSettles());
+    color = varied(texture::Format::Rgba16Float, 16, 1, 1);
+    RAWFRAME_EXPECT(!(**made).settled() && kSettles());
+    color = varied(texture::Format::Rgba16Float, 16, 1, 1);
+    RAWFRAME_EXPECT(!(**made).settled() && kSettles());
+    RAWFRAME_EXPECT((**made).statistics().meshesUploaded == 1);
 }
 
 RAWFRAME_TEST(AFrameWhosePlacementsTakeItsWholeBudgetIsStillDrawn) {
@@ -227,6 +277,12 @@ RAWFRAME_TEST(AFrameWhosePlacementsTakeItsWholeBudgetIsStillDrawn) {
 RAWFRAME_TEST(AFloorsStripesStaySharpAtAGrazingAngle) {
     const auto kDevice = opened();
     if (kDevice == nullptr) {
+        return;
+    }
+    // Lavapipe takes the sampler and filters none by it where a texture is
+    // sampled by its gradients, as materials are: 127 with it and without.
+    if (kDevice->adapter()->software) {
+        std::puts("skip: a software adapter, which has no anisotropy here");
         return;
     }
     auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
@@ -295,7 +351,8 @@ RAWFRAME_TEST(AFloorsStripesStaySharpAtAGrazingAngle) {
         contrast = std::max(contrast, most - least);
     }
     std::printf("stripes eight meters off differ by %d\n", contrast);
-    RAWFRAME_EXPECT(contrast > 150);
+    // Direct3D 12 on an RTX 5080: 255, and 124 without anisotropy.
+    RAWFRAME_EXPECT(contrast > 200);
 }
 
 RAWFRAME_TEST(TranslucentModelsBlendOverWhatIsBehindThem) {

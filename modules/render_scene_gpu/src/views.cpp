@@ -102,6 +102,10 @@ void TextureView::prepare(const render_scene::SceneFrame* frame,
     state_->renderer->prepare(frame, std::move(meshes), std::move(textures), lent);
 }
 
+bool TextureView::settled() const {
+    return state_->renderer->settled();
+}
+
 result::Status TextureView::resize(std::uint32_t width, std::uint32_t height) {
     State& state = *state_;
     if (width == state.width && height == state.height) {

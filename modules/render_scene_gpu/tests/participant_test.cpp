@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -30,11 +31,22 @@ using namespace rawframe::scene_fixture;
 
 namespace {
 
-/// The frames a device makes: one each iteration unless told not to, none
-/// of them drawn.
+/// The frames a device makes: one each iteration unless told not to, drawn
+/// by all that joined it, in their order.
 class PlannedFrames final : public render::Frames {
 public:
-    explicit PlannedFrames(render::Device& device) : device_(&device) {
+    explicit PlannedFrames(render::Device& device)
+        : device_(&device), framer_(std::move(*render::Framer::create(device))) {
+    }
+
+    /// The iteration's frame, drawn whole.
+    void draw() {
+        std::vector<render::FrameRecorder*> recorders;
+        for (const auto& [kOrder, kRecorder] : joined_) {
+            recorders.push_back(kRecorder);
+        }
+        RAWFRAME_EXPECT(framer_->make(recorders, {.width = kSide, .height = kSide}).has_value());
+        RAWFRAME_EXPECT(framer_->finish(kFrameWait).has_value());
     }
 
     render::Device* device() noexcept override {
@@ -49,9 +61,13 @@ public:
     std::span<const render::FrameTarget::Aside> plannedAsides() const noexcept override {
         return {};
     }
-    void join(render::FrameRecorder& /*recorder*/, std::uint32_t /*order*/) override {
+    void join(render::FrameRecorder& recorder, std::uint32_t order) override {
+        joined_.emplace(order, &recorder);
     }
-    void leave(render::FrameRecorder& /*recorder*/) noexcept override {
+    void leave(render::FrameRecorder& recorder) noexcept override {
+        std::erase_if(joined_, [&](const auto& each) {
+            return each.second == &recorder;
+        });
     }
     void ready(render::FrameRecorder& /*recorder*/) noexcept override {
     }
@@ -72,6 +88,8 @@ public:
 
 private:
     render::Device* device_;
+    std::unique_ptr<render::Framer> framer_;
+    std::multimap<std::uint32_t, render::FrameRecorder*> joined_;
 };
 
 /// A view that shows nothing moving, and a render texture whose view sees
@@ -235,11 +253,19 @@ RAWFRAME_TEST(AStandingViewsFramesAreTakenSoATexturesBurstSpawnsOnce) {
             scene.queue();
             composition.runHostPhase(composition::HostPhase::Present, composition::HostFrame{.iteration = ++iteration});
             took += planned.plans ? scene.spawned : 0;
+            if (planned.plans) {
+                planned.draw();
+            }
         }
         return took;
     };
-    // The view's picture stands: taken all the same.
-    RAWFRAME_EXPECT(kRun(8) == 0 && planned.stood > 0);
+    // Drawn until its pipelines are made, the view's picture stands: taken
+    // all the same.
+    std::uint32_t took = 0;
+    for (int frame = 0; frame < 1000 && planned.stood == 0; ++frame) {
+        took += kRun(1);
+    }
+    RAWFRAME_EXPECT(took + kRun(8) == 0 && planned.stood > 0);
     RAWFRAME_EXPECT(scene.shown == std::optional{true});
     ++scene.emitters[0].emitter.bursts;
     RAWFRAME_EXPECT(kRun(8) == 10);
