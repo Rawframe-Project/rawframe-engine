@@ -10,7 +10,7 @@ namespace rawframe::render {
 /// much of it goes on ahead; the way to the sun, with how far from the eye
 /// the air begins; its two layers' extinction each meter at their height,
 /// with one over the meters each thins to 1/e across; and where the eye is
-/// above that height.
+/// above that height, with one over the meters the air comes in over.
 struct AirBlock {
     std::array<float, 4> around{};
     std::array<float, 4> sun{};

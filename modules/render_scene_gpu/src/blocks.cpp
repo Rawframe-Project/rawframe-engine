@@ -171,7 +171,8 @@ airBlockOf(const render_scene::SceneFrame& frame, const FrameBlock& block, const
     made.sun[3] = kAir.glow;
     made.toSun[3] = kAir.start;
     made.layers = {kAir.extinction[0], kAir.extinction[1], kAir.thinning[0], kAir.thinning[1]};
-    made.eye = {kAir.above, 0, 0, 0};
+    // None is a centimeter, which no eye sees.
+    made.eye = {kAir.above, 1 / std::max(kAir.ease, 0.01F), 0, 0};
     return made;
 }
 

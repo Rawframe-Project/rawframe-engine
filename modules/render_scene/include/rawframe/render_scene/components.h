@@ -204,6 +204,7 @@ struct Fog {
     float mistDepth = 0;
     float height = 0;
     float start = 0;
+    float ease = 0;
     std::uint32_t color = 0xFFFFFFFF;
     float glow = 0;
 };

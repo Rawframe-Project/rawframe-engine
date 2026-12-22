@@ -68,6 +68,7 @@ const auto kEngineHints = std::to_array<EngineHint>({
     {.type = "rawframe.model.Fog", .field = "mistDepth", .unit = "m", .least = 0.0},
     {.type = "rawframe.model.Fog", .field = "height", .unit = "m"},
     {.type = "rawframe.model.Fog", .field = "start", .unit = "m", .least = 0.0},
+    {.type = "rawframe.model.Fog", .field = "ease", .unit = "m", .least = 0.0},
     {.type = "rawframe.model.Fog", .field = "color", .color = true},
     {.type = "rawframe.model.Fog", .field = "glow", .least = 0.0, .most = 0.95},
     {.type = "rawframe.model.Wind", .field = "velocityX", .unit = "m/s"},
