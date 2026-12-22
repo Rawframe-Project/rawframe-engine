@@ -10,6 +10,7 @@
 #include "rawframe/cook/cook.h"
 
 #include <filesystem>
+#include <functional>
 #include <optional>
 
 namespace rawframe::cook {
@@ -24,6 +25,15 @@ struct ShaderTools {
     std::filesystem::path python;
     std::filesystem::path generator;
     base::Sha256Digest identity{};
+    /// Where the programs it built are kept, by the digest of the toolchain,
+    /// the program's source and its bindings, and of nothing else: a cook
+    /// by another build of this tool, or in another tree, reuses them.
+    /// Several cooks may share it at once. Empty for nowhere.
+    std::filesystem::path programs;
+    /// Whether the toolchain's files are still those `identity` is of, asked
+    /// once a program is built: one built of others is refused, never kept
+    /// under a digest that is not its own. None asks nothing.
+    std::function<bool()> unchanged;
 };
 
 /// Without the toolchain, a graph the blob cannot fold is refused

@@ -5,8 +5,11 @@
 // Import tooling, run by an author or by CI; never part of a client or a
 // server.
 //
-//   rawframe-cook [--target <profile>] <sources> <output> [<cache>]
+//   rawframe-cook [--target <profile>] [--jobs <count>] <sources> <output> [<cache>]
 //   rawframe-cook --map <sources> [<source>]
+//
+// It cooks as many sources at once as the machine has processors, at most
+// eight, or as `--jobs` says; what it writes is the same for any number.
 //
 // The target profile is `any` unless named: `desktop`, `web`, `android`,
 // `ios` or `android-etc2`, which chooses a texture's block compression
@@ -43,11 +46,13 @@
 #include "rawframe/cook/scene.h"
 #include "rawframe/cook/text.h"
 #include "rawframe/cook/texture.h"
+#include "rawframe/execution/parallelism.h"
 #include "rawframe/process/self.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <charconv>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -59,6 +64,10 @@
 #include <vector>
 
 namespace {
+
+/// How many sources are cooked at once where no one says: a program
+/// material's compilers and a large texture take some hundred megabytes each.
+constexpr std::size_t kMostJobsUnasked = 8;
 
 /// The file a failure is about: its last `path`, any before it being a
 /// place in the file.
@@ -162,7 +171,8 @@ std::filesystem::path packagedTool(const std::filesystem::path& packaged, std::s
 
 /// The shader toolchain where all of it is found, its identity the
 /// digest of every file it runs or reads: the generator, Maul RHI's tools
-/// and the contract its container writer reads, the scene's Slang sources, the Slang compiler with its libraries, dxc,
+/// and the contract its container writer reads, the scene's Slang sources and those it shares with the other rendering
+/// modules, the Slang compiler with its libraries, dxc,
 /// spirv-cross, spirv-val, spirv-dis, and spirv-as; none where any is
 /// missing. A
 /// toolchain packaged beside this tool (`shader-tools`, as Studio's package
@@ -216,6 +226,7 @@ std::optional<rawframe::cook::ShaderTools> shaderTools(const std::optional<std::
     std::error_code failed;
     for (const fs::path& kDirectory : {kRoot / "third_party" / "maul-rhi" / "tools",
                                        kRoot / "modules" / "render_scene_gpu" / "shaders",
+                                       kRoot / "modules" / "render" / "shaders",
                                        kSlangc.parent_path().parent_path() / "lib"}) {
         std::vector<fs::path> held;
         for (const fs::directory_entry& each : fs::directory_iterator{kDirectory, failed}) {
@@ -240,25 +251,41 @@ std::optional<rawframe::cook::ShaderTools> shaderTools(const std::optional<std::
     // megabytes: Slang's and dxc's libraries, 16 s on the Windows test
     // machine) only when a file of it changed; one changed with its size
     // and time kept is missed, as a compiler cache misses it.
-    rawframe::base::Sha256 stamped;
-    for (const fs::path& kFile : files) {
-        const auto kSize = fs::file_size(kFile, failed);
-        const auto kWritten = fs::last_write_time(kFile, failed);
-        stamped.update(kFile.generic_string());
-        stamped.update(std::to_string(kSize) + " " +
-                       std::to_string(static_cast<long long>(kWritten.time_since_epoch().count())));
+    const auto kStampOf = [](std::span<const fs::path> of) {
+        rawframe::base::Sha256 stamped;
+        std::error_code failed;
+        for (const fs::path& kFile : of) {
+            const auto kSize = fs::file_size(kFile, failed);
+            const auto kWritten = fs::last_write_time(kFile, failed);
+            stamped.update(kFile.generic_string());
+            stamped.update(std::to_string(kSize) + " " +
+                           std::to_string(static_cast<long long>(kWritten.time_since_epoch().count())));
+        }
+        return stamped.finish();
+    };
+    const rawframe::base::Sha256Digest kStamp = kStampOf(files);
+    rawframe::cook::ShaderTools tools{.python = python,
+                                      .generator = kGenerator,
+                                      .programs = cache.has_value() ? *cache / "programs" : fs::path{},
+                                      .unchanged = [files, kStamp, kStampOf] {
+                                          return kStampOf(files) == kStamp;
+                                      }};
+    // One file for each stamp, so trees that share a cache, each with a
+    // toolchain of its own, neither overwrite nor mix theirs.
+    std::string stampName;
+    for (const std::byte kByte : kStamp) {
+        constexpr std::string_view kHex = "0123456789abcdef";
+        stampName += kHex[std::to_integer<unsigned>(kByte) >> 4U];
+        stampName += kHex[std::to_integer<unsigned>(kByte) & 0xFU];
     }
-    const rawframe::base::Sha256Digest kStamp = stamped.finish();
-    const fs::path kKept = cache.has_value() ? *cache / "shader-tools.identity" : fs::path{};
+    const fs::path kKept = cache.has_value() ? *cache / "toolchains" / stampName : fs::path{};
     if (cache.has_value()) {
-        std::array<std::byte, 64> held{};
         if (std::FILE* file = std::fopen(kKept.string().c_str(), "rb"); file != nullptr) {
-            const bool kRead = std::fread(held.data(), 1, held.size(), file) == held.size();
+            const bool kRead =
+                std::fread(tools.identity.data(), 1, tools.identity.size(), file) == tools.identity.size();
             std::fclose(file);
-            if (kRead && std::ranges::equal(std::span{held}.first(32), kStamp)) {
-                rawframe::base::Sha256Digest kept{};
-                std::ranges::copy(std::span{held}.subspan(32), kept.begin());
-                return rawframe::cook::ShaderTools{.python = python, .generator = kGenerator, .identity = kept};
+            if (kRead) {
+                return tools;
             }
         }
     }
@@ -271,31 +298,44 @@ std::optional<rawframe::cook::ShaderTools> shaderTools(const std::optional<std::
         identity.update(kFile.filename().string());
         identity.update(*kDigest);
     }
-    const rawframe::base::Sha256Digest kIdentity = identity.finish();
+    tools.identity = identity.finish();
     if (cache.has_value()) {
-        fs::create_directories(*cache, failed);
+        fs::create_directories(kKept.parent_path(), failed);
         if (std::FILE* file = std::fopen(kKept.string().c_str(), "wb"); file != nullptr) {
-            static_cast<void>(std::fwrite(kStamp.data(), 1, kStamp.size(), file));
-            static_cast<void>(std::fwrite(kIdentity.data(), 1, kIdentity.size(), file));
+            static_cast<void>(std::fwrite(tools.identity.data(), 1, tools.identity.size(), file));
             std::fclose(file);
         }
     }
-    return rawframe::cook::ShaderTools{.python = python, .generator = kGenerator, .identity = kIdentity};
+    return tools;
 }
 
 } // namespace
 
 int main(int argc, char** argv) {
-    // A target profile first, where one is named.
+    // A target profile and how many sources to cook at once first, where
+    // they are named.
     std::string target = "any";
-    if (argc >= 3 && std::string_view{argv[1]} == "--target") {
-        target = argv[2];
+    std::size_t jobs = std::min(rawframe::execution::effectiveParallelism(), kMostJobsUnasked);
+    while (argc >= 3) {
+        const std::string_view kNamed{argv[1]};
+        const std::string_view kGiven{argv[2]};
+        if (kNamed == "--target") {
+            target = kGiven;
+        } else if (kNamed == "--jobs") {
+            const auto kRead = std::from_chars(kGiven.data(), kGiven.data() + kGiven.size(), jobs);
+            if (kRead.ec != std::errc{} || kRead.ptr != kGiven.data() + kGiven.size() || jobs == 0) {
+                std::fputs("rawframe-cook: --jobs takes a number from 1\n", stderr);
+                return 2;
+            }
+        } else {
+            break;
+        }
         argv += 2;
         argc -= 2;
     }
     const bool kMap = (argc == 3 || argc == 4) && std::string_view{argv[1]} == "--map" && target == "any";
     if (!kMap && argc != 3 && argc != 4) {
-        std::fputs("usage: rawframe-cook [--target <profile>] <sources> <output> [<cache>]\n"
+        std::fputs("usage: rawframe-cook [--target <profile>] [--jobs <count>] <sources> <output> [<cache>]\n"
                    "       rawframe-cook --map <sources> [<source>]\n",
                    stderr);
         return 2;
@@ -332,7 +372,8 @@ int main(int argc, char** argv) {
                                         .cache = std::nullopt,
                                         .importers = kImporters,
                                         .toolchain = *kToolchain,
-                                        .target = target};
+                                        .target = target,
+                                        .atOnce = jobs};
     if (argc == 4) {
         request.cache = argv[3];
     }

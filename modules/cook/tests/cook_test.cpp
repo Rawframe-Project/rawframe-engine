@@ -144,6 +144,31 @@ RAWFRAME_TEST(TheCacheIsKeyedOnEveryInputAndVerified) {
     RAWFRAME_EXPECT(kCorrupt.cooked == 2 && kCorrupt.reused == 0 && kCorrupt.failures.empty());
 }
 
+RAWFRAME_TEST(ACacheIsHeldToItsBoundOldestUseFirst) {
+    const Project kProject;
+    static_cast<void>(kProject.cook());
+    const auto kCook = [&kProject](std::uintmax_t most) {
+        static const std::array<Importer, 1> kImporters = {audioImporter()};
+        base::Sha256Digest toolchain{};
+        toolchain[0] = std::byte{1};
+        return *cookSources(CookRequest{.sources = kProject.sources,
+                                        .output = kProject.output,
+                                        .cache = kProject.cache,
+                                        .cacheBytes = most,
+                                        .importers = kImporters,
+                                        .toolchain = toolchain});
+    };
+    std::uintmax_t held = 0;
+    for (const auto& each : fs::recursive_directory_iterator{kProject.cache}) {
+        held += each.is_regular_file() ? each.file_size() : 0;
+    }
+    // Something nobody used for a day goes before what this cook reads.
+    writeText(kProject.cache / "objects" / "old", std::string(100, 'x'));
+    fs::last_write_time(kProject.cache / "objects" / "old", fs::file_time_type::clock::now() - std::chrono::hours{24});
+    RAWFRAME_EXPECT(kCook(held).reused == 2 && !fs::exists(kProject.cache / "objects" / "old"));
+    RAWFRAME_EXPECT(kCook(0).reused == 2 && kCook(held).cooked == 2);
+}
+
 namespace {
 
 /// An importer whose source names a directory: it gathers every `.part`

@@ -1,14 +1,18 @@
 #include "rawframe/cook/cook.h"
 
 #include "carried.h"
+#include "rawframe/base/secure_random.h"
+#include "rawframe/base/threads.h"
 #include "rawframe/content/manifest.h"
 #include "rawframe/cook/errors.h"
 #include "rawframe/document/source_text.h"
+#include "rawframe/execution/executor.h"
 
 #include <algorithm>
 #include <array>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 #include <system_error>
 #include <tuple>
 
@@ -69,14 +73,14 @@ std::optional<std::vector<std::byte>> readSource(const std::filesystem::path& pa
 }
 
 /// Written beside its place and renamed into it, so a reader sees all of it
-/// or none. What is at the part's place first, one a crash left or a link
-/// the directory came with, is taken away, never written through;
+/// or none. The part has a name no one can know before, so no other cook, on
+/// another thread or in another process, writes the same one, and none is
+/// written through a link the directory came with;
 /// not flushed, since a cook's output is made again from its sources.
 bool writeAtomically(const std::filesystem::path& path, std::span<const std::byte> bytes) {
     std::error_code error;
     std::filesystem::create_directories(path.parent_path(), error);
-    const std::filesystem::path kPart = path.string() + ".part";
-    std::filesystem::remove(kPart, error);
+    const std::filesystem::path kPart = path.string() + "." + std::to_string(base::secureRandomWord()) + ".part";
     {
         std::ofstream file{kPart, std::ios::binary | std::ios::trunc};
         file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
@@ -85,7 +89,12 @@ bool writeAtomically(const std::filesystem::path& path, std::span<const std::byt
         }
     }
     std::filesystem::rename(kPart, path, error);
-    return !error;
+    if (error) {
+        std::error_code ignored;
+        std::filesystem::remove(kPart, ignored);
+        return false;
+    }
+    return true;
 }
 
 bool writeText(const std::filesystem::path& path, std::string_view text) {
@@ -197,10 +206,12 @@ std::optional<std::vector<std::byte>> cachedObject(const std::filesystem::path& 
     if (!kDigest.has_value()) {
         return std::nullopt;
     }
-    auto bytes = readFile(cache / "objects" / hexOf(kDigest->bytes));
+    const std::filesystem::path kPath = cache / "objects" / hexOf(kDigest->bytes);
+    auto bytes = readFile(kPath);
     if (!bytes.has_value() || !content::sameDigest(content::ContentDigest::of(*bytes), *kDigest)) {
         return std::nullopt;
     }
+    markUsed(kPath);
     return bytes;
 }
 
@@ -281,6 +292,7 @@ fromCache(const std::filesystem::path& sources, const std::filesystem::path& cac
     if (!reads.has_value()) {
         return std::nullopt;
     }
+    markUsed(cache / "keys" / key);
     return Cached{.artifact = std::move(artifact), .reads = std::move(*reads)};
 }
 
@@ -316,6 +328,45 @@ void toCache(const std::filesystem::path& cache,
     }
 }
 
+/// Deletes what of the cache was used longest ago until it holds `most`
+/// bytes. What another cook reads or deletes meanwhile is a miss there, or
+/// is gone already here.
+void boundCache(const std::filesystem::path& cache, std::uintmax_t most) {
+    struct File {
+        std::filesystem::file_time_type used;
+        std::filesystem::path path;
+        std::uintmax_t bytes = 0;
+    };
+    std::vector<File> files;
+    std::uintmax_t held = 0;
+    for (const std::string_view kFolder : {"keys", "objects", "programs", "toolchains"}) {
+        std::error_code ended;
+        for (std::filesystem::directory_iterator each{cache / kFolder, ended};
+             !ended && each != std::filesystem::directory_iterator{};
+             each.increment(ended)) {
+            std::error_code untimed;
+            std::error_code unsized;
+            File file{.used = each->last_write_time(untimed), .path = each->path(), .bytes = each->file_size(unsized)};
+            if (!untimed && !unsized) {
+                held += file.bytes;
+                files.push_back(std::move(file));
+            }
+        }
+    }
+    if (held <= most) {
+        return;
+    }
+    std::ranges::sort(files, {}, &File::used);
+    for (const File& kFile : files) {
+        if (held <= most) {
+            return;
+        }
+        std::error_code ignored;
+        std::filesystem::remove(kFile.path, ignored);
+        held -= kFile.bytes;
+    }
+}
+
 /// Every sidecar under `sources`, relative to it, in path order: never in
 /// the order a directory lists.
 result::Result<std::vector<std::string>> sidecarsUnder(const std::filesystem::path& sources) {
@@ -336,6 +387,153 @@ result::Result<std::vector<std::string>> sidecarsUnder(const std::filesystem::pa
     }
     std::ranges::sort(sidecars);
     return sidecars;
+}
+
+/// What one source came to: its artifact, or why there is none.
+struct Done {
+    std::string key;
+    bool reused = false;
+    std::optional<Artifact> artifact;
+    std::vector<Reads::Read> reads;
+    std::vector<result::Error> failures;
+    std::string said;
+};
+
+/// Cooks one source, or takes it from the cache. It touches nothing another
+/// source's cook does but the cache, whose files are each renamed into place
+/// whole.
+Done cookOne(const CookRequest& request, const std::filesystem::path& sources, const Planned& planned) {
+    Done done{.key = hexOf(keyOf(request, planned))};
+    if (std::optional<Cached> cached = request.cache ? fromCache(sources, *request.cache, done.key) : std::nullopt;
+        cached.has_value()) {
+        done.reused = true;
+        done.artifact = std::move(cached->artifact);
+        done.reads = std::move(cached->reads);
+        return done;
+    }
+    // Twice, and the same both times, or it is not published. One
+    // Reads for both, so both see one input.
+    Reads reads{sources, std::filesystem::path{planned.source}.parent_path(), planned.subassets, request.target};
+    auto first = planned.importer->cook(planned.bytes, planned.settings, reads);
+    if (!first.has_value()) {
+        done.failures.push_back(std::move(first).error().withContext("path", planned.source));
+        done.said = reads.said();
+        return done;
+    }
+    const auto kSecond = planned.importer->cook(planned.bytes, planned.settings, reads);
+    if (!kSecond.has_value() || *kSecond != *first) {
+        done.failures.push_back(failure(CookError::Nondeterministic, "two cooks of one source differ", planned.source));
+        return done;
+    }
+    // Each subasset once, in key order, under a resource its sidecar
+    // maps it to.
+    const auto kUnmapped = std::ranges::find_if(first->subassets, [&reads](const Subasset& subasset) {
+        return !reads.subasset(subasset.key).has_value();
+    });
+    if (kUnmapped != first->subassets.end()) {
+        done.failures.push_back(reads.subasset(kUnmapped->key).error().withContext("path", planned.source));
+        return done;
+    }
+    if (std::ranges::adjacent_find(first->subassets, std::ranges::greater_equal{}, &Subasset::key) !=
+        first->subassets.end()) {
+        done.failures.push_back(
+            failure(CookError::BadReference, "an importer's subassets out of key order", planned.source));
+        return done;
+    }
+    done.artifact = std::move(*first);
+    done.reads = reads.reads();
+    if (request.cache) {
+        toCache(*request.cache, done.key, *done.artifact, done.reads);
+    }
+    return done;
+}
+
+/// Cooks every source, `request.atOnce` at a time, and hands each to
+/// `takeIn` on this thread in the plan's order. Those begun and not taken in
+/// yet are held to a few a worker, so one slow source keeps neither the
+/// others waiting nor every artifact in memory.
+result::Status cookEach(const CookRequest& request,
+                        const std::filesystem::path& sources,
+                        std::span<const Planned> plan,
+                        bool& stopped,
+                        const auto& takeIn) {
+    const auto kGoesOn = [&](std::size_t index) {
+        stopped =
+            request.step && !request.step(CookStep{.index = index, .count = plan.size(), .source = plan[index].source});
+        return !stopped;
+    };
+    const std::size_t kWorkers = std::min({request.atOnce, plan.size(), std::size_t{execution::kMaximumCpuWorkers}});
+    if (kWorkers < 2) {
+        for (std::size_t index = 0; index < plan.size() && kGoesOn(index); ++index) {
+            Done done = cookOne(request, sources, plan[index]);
+            takeIn(plan[index], done);
+        }
+        return {};
+    }
+    constexpr std::size_t kHeldPerWorker = 8;
+    constexpr execution::OwnerId kOwner{1};
+    base::Mutex mutex;
+    base::Condition finished;
+    std::vector<std::optional<Done>> held(plan.size());
+    std::size_t running = 0;
+    // Of the plan, touched by this thread alone.
+    std::size_t begun = 0;
+    std::size_t taken = 0;
+    const auto kReady = [&] {
+        return taken < begun && held[taken].has_value();
+    };
+    const auto kRoom = [&] {
+        return running < kWorkers && begun - taken < kWorkers * kHeldPerWorker;
+    };
+    const auto kTakeNext = [&](std::unique_lock<base::Mutex>& lock) {
+        std::optional<Done> done;
+        done.swap(held[taken]);
+        lock.unlock();
+        takeIn(plan[taken], *done);
+        ++taken;
+        lock.lock();
+    };
+    const auto kCook = [&](std::size_t index) {
+        Done done = cookOne(request, sources, plan[index]);
+        const std::lock_guard kLock{mutex};
+        held[index] = std::move(done);
+        --running;
+        finished.notify_one();
+    };
+    execution::Executor executor{execution::ExecutorSettings{.workers = kWorkers}};
+    // Twice the workers: one that has just said it is done is still counted
+    // by the executor while the next is submitted.
+    RAWFRAME_TRY(executor.admitOwner(kOwner, execution::Quota{.maximumPendingTasks = kWorkers * 2}));
+    std::unique_lock lock{mutex};
+    while (begun < plan.size()) {
+        finished.wait(lock, [&] {
+            return kReady() || kRoom();
+        });
+        if (kReady()) {
+            kTakeNext(lock);
+            continue;
+        }
+        // Begun only when a worker is free for it, so that a step tells what
+        // is cooked now, and a stop waits for no more than a source a worker.
+        lock.unlock();
+        if (!kGoesOn(begun)) {
+            lock.lock();
+            break;
+        }
+        lock.lock();
+        ++running;
+        const std::size_t kIndex = begun++;
+        lock.unlock();
+        RAWFRAME_TRY(executor.submit(kOwner, execution::Priority::Normal, [&kCook, kIndex] {
+            kCook(kIndex);
+        }));
+        lock.lock();
+    }
+    while (taken < begun) {
+        finished.wait(lock, kReady);
+        kTakeNext(lock);
+    }
+    return {};
 }
 
 } // namespace
@@ -537,59 +735,19 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
     std::vector<content::ManifestEntry> entries;
     Value inputs = Value::array();
     Value artifacts = Value::array();
-    for (const Planned& planned : plan) {
-        const std::size_t kIndex = static_cast<std::size_t>(&planned - plan.data());
-        if (request.step && !request.step(CookStep{.index = kIndex, .count = plan.size(), .source = planned.source})) {
-            report.stopped = true;
-            return report;
+    // What one source came to, taken in in the plan's order whatever order
+    // they were done in.
+    const auto kTakeIn = [&](const Planned& planned, Done& done) {
+        const std::string& kKey = done.key;
+        const bool kReused = done.reused;
+        std::optional<Artifact>& artifact = done.artifact;
+        std::vector<Reads::Read>& readsMade = done.reads;
+        std::ranges::move(done.failures, std::back_inserter(report.failures));
+        if (!done.said.empty()) {
+            report.said.emplace(planned.source, std::move(done.said));
         }
-        const std::string kKey = hexOf(keyOf(request, planned));
-        std::optional<Cached> cached = request.cache ? fromCache(kSources, *request.cache, kKey) : std::nullopt;
-        const bool kReused = cached.has_value();
-        std::optional<Artifact> artifact;
-        std::vector<Reads::Read> readsMade;
-        if (kReused) {
-            artifact = std::move(cached->artifact);
-            readsMade = std::move(cached->reads);
-        } else {
-            // Twice, and the same both times, or it is not published. One
-            // Reads for both, so both see one input.
-            Reads reads{
-                kSources, std::filesystem::path{planned.source}.parent_path(), planned.subassets, request.target};
-            auto first = planned.importer->cook(planned.bytes, planned.settings, reads);
-            if (!first.has_value()) {
-                report.failures.push_back(std::move(first).error().withContext("path", planned.source));
-                if (!reads.said().empty()) {
-                    report.said.emplace(planned.source, reads.said());
-                }
-                continue;
-            }
-            const auto kSecond = planned.importer->cook(planned.bytes, planned.settings, reads);
-            if (!kSecond.has_value() || *kSecond != *first) {
-                report.failures.push_back(
-                    failure(CookError::Nondeterministic, "two cooks of one source differ", planned.source));
-                continue;
-            }
-            // Each subasset once, in key order, under a resource its sidecar
-            // maps it to.
-            const auto kUnmapped = std::ranges::find_if(first->subassets, [&reads](const Subasset& subasset) {
-                return !reads.subasset(subasset.key).has_value();
-            });
-            if (kUnmapped != first->subassets.end()) {
-                report.failures.push_back(reads.subasset(kUnmapped->key).error().withContext("path", planned.source));
-                continue;
-            }
-            if (std::ranges::adjacent_find(first->subassets, std::ranges::greater_equal{}, &Subasset::key) !=
-                first->subassets.end()) {
-                report.failures.push_back(
-                    failure(CookError::BadReference, "an importer's subassets out of key order", planned.source));
-                continue;
-            }
-            artifact = std::move(*first);
-            readsMade = reads.reads();
-            if (request.cache) {
-                toCache(*request.cache, kKey, *artifact, readsMade);
-            }
+        if (!artifact.has_value()) {
+            return;
         }
         // The source's resource, then each subasset's.
         const auto kPublished = [&](const content::ResourceId& id,
@@ -632,7 +790,7 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
                                                 subasset.key);
         }
         if (!published) {
-            continue;
+            return;
         }
         (kReused ? report.reused : report.cooked) += 1;
         Value input = Value::object();
@@ -650,6 +808,13 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
         input.add("key", Value::string("sha256:" + kKey));
         input.add("reused", Value::boolean(kReused));
         inputs.push(std::move(input));
+    };
+    RAWFRAME_TRY(cookEach(request, kSources, plan, report.stopped, kTakeIn));
+    if (request.cache) {
+        boundCache(*request.cache, request.cacheBytes);
+    }
+    if (report.stopped) {
+        return report;
     }
     // The variants_per_package, across every material cooked.
     if (report.variants > request.maximumVariants) {

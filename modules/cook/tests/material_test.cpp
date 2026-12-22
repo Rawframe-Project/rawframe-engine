@@ -370,10 +370,21 @@ RAWFRAME_TEST(AnInstanceSwitchingItsBaseCooksItsOwnProgram) {
         RAWFRAME_EXPECT(std::getenv("RAWFRAME_REQUIRE_SHADER_TOOLCHAIN") == nullptr);
         return;
     }
-    const std::array<Importer, 2> kTooled = {audioImporter(), materialImporter(*kTools)};
-    const auto kReport =
-        cookSources(CookRequest{.sources = kProject.sources, .output = kProject.output, .importers = kTooled});
+    ShaderTools keeping = *kTools;
+    keeping.programs = kProject.cache / "programs";
+    const std::array<Importer, 2> kTooled = {audioImporter(), materialImporter(keeping)};
+    const auto kReport = cookSources(
+        CookRequest{.sources = kProject.sources, .output = kProject.output, .importers = kTooled, .atOnce = 4});
     RAWFRAME_EXPECT(kReport.has_value() && kReport->failures.empty());
+    // Another build of the cook tool takes the programs kept, and starts no
+    // compiler.
+    const std::string kFirst = readText(kProject.output / "content.manifest");
+    keeping.python = kProject.base / "no python here";
+    const std::array<Importer, 2> kKept = {audioImporter(), materialImporter(keeping)};
+    const auto kAgain = cookSources(CookRequest{
+        .sources = kProject.sources, .output = kProject.output, .importers = kKept, .toolchain = {std::byte{9}}});
+    RAWFRAME_EXPECT(kAgain.has_value() && kAgain->failures.empty() &&
+                    readText(kProject.output / "content.manifest") == kFirst);
     // Two programs, the base's sandy default and the drenched variant with
     // its red tint, and one instance, sharing the base's.
     const auto kManifest = content::readManifest(readText(kProject.output / "content.manifest"));
