@@ -97,7 +97,7 @@ void ShellParticipant::showTerrain() {
         return;
     }
     // Each block shaded by the height at its first cell's corner between
-    // the lowest and the highest, tinted by that cell's layer; named by
+    // the lowest and the highest, tinted by the layer strongest there; named by
     // its place, so a test presses one.
     for (std::uint32_t down = 0; down < kDown; ++down) {
         for (std::uint32_t across = 0; across < kAcross; ++across) {
@@ -106,7 +106,7 @@ void ShellParticipant::showTerrain() {
             const std::int32_t kHeight = kTerrain->heights[(kSampleRow * kTerrain->columns) + kColumn];
             const double kLight =
                 kHighest > kLowest ? static_cast<double>(kHeight - kLowest) / (kHighest - kLowest) : 0.5;
-            const std::uint8_t kLayer = kTerrain->painted[(kSampleRow * (kTerrain->columns - 1)) + kColumn];
+            const std::uint8_t kLayer = terrain::strongestLayer(*kTerrain, kColumn, kSampleRow);
             auto drawn = box(*sheet,
                              ui::Layout{.width = ui::pixels(kBlock),
                                         .height = ui::pixels(kBlock),

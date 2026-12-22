@@ -40,7 +40,7 @@ RAWFRAME_TEST(AScatterIsCookedIntoItsPlacementsOnItsGround) {
     const fs::path kLevel = kProject.sources / "level";
     // A flat field a meter up, its scatter's copies over its middle.
     const auto kField = [&kLevel](std::string_view height) {
-        std::string text = "terrain 1\ngrid 3 3\ncell 4\nlayer grass 00000000000000a1\nheights\n";
+        std::string text = "terrain 2\ngrid 3 3\ncell 4\nlayer grass 00000000000000a1\nheights\n";
         for (int row = 0; row < 3; ++row) {
             text += std::string{height} + " " + std::string{height} + " " + std::string{height} + "\n";
         }

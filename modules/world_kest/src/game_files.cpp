@@ -10,6 +10,7 @@
 #include "rawframe/kest_library/library.h"
 #include "rawframe/mesh/mesh.h"
 #include "rawframe/scene/scene.h"
+#include "rawframe/terrain/ground.h"
 #include "rawframe/world_kest/cooked_game.h"
 #include "rawframe/world_kest/cooked_mod.h"
 #include "rawframe/world_kest/errors.h"
@@ -218,16 +219,20 @@ std::string hexOf(base::Bits128 id) {
 }
 
 /// One resource's verified bytes, read and waited for.
-result::Result<std::string> readResource(content::ContentStore& store, const content::ResourceRef& reference) {
+result::Result<content::VerifiedContent> readVerified(content::ContentStore& store,
+                                                      const content::ResourceRef& reference) {
     RAWFRAME_TRY_ASSIGN(execution::AsyncHandle<content::VerifiedContent> read, store.read(reference));
     // Cancelled only when the Runtime is stopping as it composes.
-    RAWFRAME_TRY_ASSIGN(
-        const content::VerifiedContent kRead,
-        execution::toResult(read.wait(),
-                            execution::CancellationMapping{.errorClass = result::ErrorClass::Unavailable,
-                                                           .domain = kWorldKestDomain,
-                                                           .code = code(WorldKestError::UnreadableFile),
-                                                           .description = "a game's read was cancelled"}));
+    return execution::toResult(read.wait(),
+                               execution::CancellationMapping{.errorClass = result::ErrorClass::Unavailable,
+                                                              .domain = kWorldKestDomain,
+                                                              .code = code(WorldKestError::UnreadableFile),
+                                                              .description = "a game's read was cancelled"});
+}
+
+/// Those bytes as text.
+result::Result<std::string> readResource(content::ContentStore& store, const content::ResourceRef& reference) {
+    RAWFRAME_TRY_ASSIGN(const content::VerifiedContent kRead, readVerified(store, reference));
     const std::span<const std::byte> kBytes = kRead.bytes();
     return std::string{reinterpret_cast<const char*>(kBytes.data()), kBytes.size()};
 }
@@ -471,24 +476,26 @@ result::Status GameFiles::readMeshes(game_content::GameContent* content, const s
                           description_.meshes.front().path);
     }
     const content::ResourceTypeId kMeshType{mesh::kMeshType};
-    const std::array<content::AdmittedRepresentation, 1> kAdmitted = {content::AdmittedRepresentation{
-        .type = kMeshType, .representation = *content::RepresentationId::parse(mesh::kMeshRepresentation)}};
+    const std::array<content::AdmittedRepresentation, 2> kAdmitted = {
+        content::AdmittedRepresentation{.type = kMeshType,
+                                        .representation = *content::RepresentationId::parse(mesh::kMeshRepresentation)},
+        content::AdmittedRepresentation{
+            .type = kMeshType, .representation = *content::RepresentationId::parse(terrain::kGroundRepresentation)}};
     RAWFRAME_TRY(content->admit(kAdmitted));
     for (std::size_t at = 0; at < resources.size(); ++at) {
         const GameMesh& declared = description_.meshes[at];
-        auto bytes = readResource(content->store(),
-                                  content::ResourceRef{.id = content::ResourceId{resources[at]}, .type = kMeshType});
-        if (!bytes.has_value()) {
-            return std::unexpected<result::Error>{std::move(bytes).error().withContext("name", declared.path)};
+        auto read = readVerified(content->store(),
+                                 content::ResourceRef{.id = content::ResourceId{resources[at]}, .type = kMeshType});
+        if (!read.has_value()) {
+            return std::unexpected<result::Error>{std::move(read).error().withContext("name", declared.path)};
         }
-        const std::span<const std::byte> kBytes = std::as_bytes(std::span{bytes->data(), bytes->size()});
-        auto decoded = mesh::decode(kBytes);
+        auto decoded = terrain::meshIn(read->descriptor().representation.text(), read->bytes());
         if (!decoded.has_value()) {
             return std::unexpected<result::Error>{std::move(decoded).error().withContext("name", declared.path)};
         }
         meshes_.push_back(
             physics3d::BodyMesh{.id = declared.id, .mesh = std::make_shared<const mesh::Mesh>(std::move(*decoded))});
-        meshDigests_.push_back(base::sha256(kBytes));
+        meshDigests_.push_back(base::sha256(read->bytes()));
     }
     return {};
 }

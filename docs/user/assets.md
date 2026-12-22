@@ -28,12 +28,58 @@ The resource's identity stays the same when the file is renamed or moved, so not
 | `*.rfmaterial` | `rawframe.material` | A material ([materials](../internals/materials.md)) |
 | `*.rfanim` | `rawframe.animation` | A skeleton, clip, graph or mask |
 | `*.scene` | `rawframe.scene` | A scene |
-| blockouts, terrains, tilemaps, scatters, sequences | their own importers | Meshes, tiles, placements and timelines |
+| `*.terrain` | `rawframe.terrain` | A ground ([terrains](#terrains)), drawn and collided with as a mesh |
+| blockouts, tilemaps, scatters, sequences | their own importers | Meshes, tiles, placements and timelines |
 | `*.strings`, `*.translations` | `rawframe.text` | String tables and translations |
 | `kest.project` and its `.kest` sources | `rawframe.kest` | The compiled program |
 | `*.game` | `rawframe.game` | The game, with everything it names |
 
 A material that needs a shader of its own is compiled through the shader toolchain (see [development setup](../operations/development.md#toolchain)); without it, that material is refused and everything else cooks.
+
+## Terrains
+
+A terrain document is a ground as text: heights on a grid, how much of each layer covers it, and the cells it leaves open. The game's `mesh` line names it like any mesh.
+
+```
+terrain 2
+grid 4 3
+cell 2
+beside east valley.terrain
+layer grass a1e844c906888b94
+layer rock d42b8d7ca0f22201
+heights
+0 0 0.5 1
+0 0.25 1 1.5
+0 0.5 1.5 2
+weights rock
+00004080
+000080ff
+000080ff
+holes
+001
+000
+```
+
+| Line | Meaning |
+|---|---|
+| `grid <columns> <rows>` | The samples along +X and along +Z, 2 to 255 each way. The first sample is at the entity's origin. |
+| `cell <m>` | The meters between samples, 0.001 to 100; one unless given. |
+| `beside <west\|east\|north\|south> <file>` | The terrain that goes on past that side (west is -X, north is -Z), beside this one. Each of the two names the other. The cook refuses one that is not named back, and two edges that differ in length, or in height by more than a millimeter. Both sides of a seam are lit alike, and so are all the terrains that meet at a corner. The two may have cells of different sizes. |
+| `layer <name> <16 hex digits>` | A layer and the game's material it is drawn with, at most 16. A name is at most 64 bytes. |
+| `heights` | A row of heights in meters for each row of samples, to the millimeter, within 10 km. |
+| `weights <layer>` | How much of each sample the layer covers, two hex digits a sample, `ff` for all of it. For any layer but the first, in the layers' order; the first covers what the others leave. |
+| `holes` | A row of digits for each row of cells: `1` leaves the cell open, `0` is ground. |
+
+Today a cell is drawn with the one layer that covers most of it; the weights are not blended in the picture yet. A ground larger than one grid is several terrains side by side, each on an entity of its own.
+
+A document that begins `terrain 1` is no longer read. To write it again:
+
+1. Begin it with `terrain 2`, and leave out its `layers` part. That part gave each cell a layer, by its place among the `layer` lines.
+2. Write a `weights` part for each layer but the first, in their order. It has a row for each row of `heights`, so one more than `layers` had, and two digits for each height, so one pair more a row.
+3. In it, write `ff` at each corner of every cell that had the layer, and `00` everywhere else. The cell in a row's place `c` has its corners at the pairs `c` and `c + 1`, in its own row and the next.
+4. Where cells of two such layers share a corner, only one of them can have `ff` there: the weights of one sample are at most `ff` together.
+
+With two layers the borders stay where they were, but for a cell of the first layer between two of the second's, which can change hands. With more, look at the borders again.
 
 ## Cooking
 
