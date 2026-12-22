@@ -121,9 +121,11 @@ jobs:
     permissions:
       actions: write
       contents: read
+      pull-requests: read
     outputs:
       tier: ${{ steps.plan.outputs.tier }}
       parts: ${{ steps.plan.outputs.parts }}
+      metal: ${{ steps.metal.outputs.changed }}
     steps:
       - name: End a run main has moved past
         if: github.event_name == 'push'
@@ -152,6 +154,32 @@ jobs:
           [ "$tier" != nightly ] || parts+=',"web-budget"'
           echo "tier=$tier" >>"$GITHUB_OUTPUT"
           echo "parts=[$parts]" >>"$GITHUB_OUTPUT"
+      - id: metal
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILES: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
+        run: |
+          files=$(gh api --paginate "$FILES" --jq '.[].filename')
+          if grep -qE '\.metal\.mrsc$|^tools/metal_texts\.swift$' <<<"$files"; then
+            echo "changed=true" >>"$GITHUB_OUTPUT"
+          fi
+
+  # Metal's compiler over the text of every container, where a pull request
+  # changes one. The cook writes that text on Linux, and otherwise a Mac that
+  # draws would be the first to read it.
+  metal:
+    needs: plan
+    if: needs.plan.outputs.metal == 'true'
+    runs-on: macos-15
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: git ls-files -z '*.metal.mrsc' | xargs -0 swift tools/metal_texts.swift
 
   # One part of the tier. The compiler cache of a part is saved from main
   # and only restored on a pull request, so a pull request compiles what it
@@ -334,7 +362,7 @@ jobs:
   # engine takes no outside code.
   required:
     if: always()
-    needs: [changes, release, docs, zizmor, plan, check, tick-budget]
+    needs: [changes, release, docs, zizmor, plan, metal, check, tick-budget]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions: {}

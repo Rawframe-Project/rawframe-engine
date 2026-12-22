@@ -43,6 +43,7 @@ The documentation check skips the paths in `tools/docs-check-exclude.txt`: `thir
 | `docs` | The organization's documentation check, from the pinned commit of `.github`, with the same exclusions as the local tier. |
 | `zizmor` | The workflows: injection, persisted credentials, permissions, unpinned actions. |
 | `plan` | Picks the tier, `pr` on a pull request, `full` on `main`, `nightly` at night, and its parts. By hand, `gh workflow run ci --ref <branch> -f tier=full` runs any of the three on a branch. |
+| `metal` | On a pull request that changes a container for Metal: Apple's compiler takes the Metal text of every one (`tools/metal_texts.swift`). The cook writes that text on Linux, where nothing can tell. |
 | `check (<part>)` | One part of the tier, each on a GitHub-hosted Ubuntu machine of its own, with four jobs. `tools/setup_ci.sh` installs what the part needs, so no test skips for a missing tool. |
 | `tick-budget` | `tools/check.sh nightly tick-budget`, at night and by hand, on the self-hosted runner: the budget's ceilings are that machine's. The machine is shared, so it runs with twelve jobs at a lower priority. |
 | `prune-caches` | After a run on `main`, deletes the cache entries its own replaced. |
