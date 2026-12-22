@@ -20,6 +20,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -108,7 +109,14 @@ struct Drawing {
     std::optional<std::uint64_t> exposure;
     std::optional<std::uint64_t> depth;
     std::optional<std::array<std::uint32_t, 4>> region;
+    /// The most to upload of the emitters and ribbons (`uploadBytesOf`).
+    std::uint64_t uploadBytes = std::numeric_limits<std::uint64_t>::max();
 };
+
+/// The bytes the emitters and ribbons of `frame` upload where they may take
+/// `most`: the ribbons whole or not at all, then the emitters' particles,
+/// the nearest emitter's first and its nearest first.
+[[nodiscard]] std::uint64_t uploadBytesOf(const particles::Frame& frame, std::uint64_t most);
 
 /// The particles, trails, and beams on the device. It keeps nothing of
 /// them from frame to frame.
@@ -147,6 +155,8 @@ public:
     /// The open frame's emitters, particles, and ribbons drawn.
     [[nodiscard]] std::size_t emittersDrawn() const noexcept;
     [[nodiscard]] std::uint64_t particlesDrawn() const noexcept;
+    /// Its particles past what it was given to upload.
+    [[nodiscard]] std::uint64_t particlesLeftOut() const noexcept;
     [[nodiscard]] std::size_t ribbonsDrawn() const noexcept;
 
     struct State;

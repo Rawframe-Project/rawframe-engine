@@ -67,6 +67,8 @@ struct RendererStatistics {
     /// every frame.
     std::uint64_t emittersDrawn = 0;
     std::uint64_t particlesDrawn = 0;
+    /// Particles past what its views may upload of them in a frame.
+    std::uint64_t particlesLeftOut = 0;
     std::uint64_t ribbonsDrawn = 0;
 };
 

@@ -373,9 +373,9 @@ struct SceneRenderer::State {
         // Each part of the frame says what it goes without.
         unfinished = false;
         Declared now;
-        // The placements and lights come first in the frame's uploads; the
-        // meshes, then the textures, take from this scene's share of what is
-        // left.
+        // The placements and lights come first in the frame's uploads, then
+        // the particles that find room; the meshes, then the textures, take
+        // from this scene's share of what is left.
         const std::uint64_t kPlacementBytes =
             (std::uint64_t{frame->draws.size()} * kInstanceBytes) +
             (std::uint64_t{frame->lights3d.size()} * sizeof(LightBlock)) +
@@ -383,6 +383,8 @@ struct SceneRenderer::State {
             ((std::uint64_t{frame->clusters.ranges.size()} + frame->clusters.indices.size()) * sizeof(std::uint32_t)) +
             ((std::uint64_t{frame->probes.size()} + 1) * sizeof(ProbeBlock));
         open.uploads->needs(kPlacementBytes);
+        const std::uint64_t kParticleBytes = particles_gpu::uploadBytesOf(frame->particles, open.uploads->needsLeft());
+        open.uploads->needs(kParticleBytes);
         render::UploadShare share = open.uploads->share(
             this, limits.uploadBytesPerFrame - std::min(limits.uploadBytesPerFrame, kPlacementBytes));
         const std::map<std::uint64_t, const HeldMesh*> kUsable = meshesOf(*frame, meshes, share);
@@ -725,7 +727,8 @@ struct SceneRenderer::State {
                                         particleViewOf(*frame, now.block),
                                         {.picture = kKey(models->scene()),
                                          .exposure = kKey(metering->exposure()),
-                                         .depth = kKey(models->depth())}));
+                                         .depth = kKey(models->depth()),
+                                         .uploadBytes = kParticleBytes}));
         RAWFRAME_TRY(capturing->declare(models->scene(), open.width, open.height, now.block.exposure[0]));
         RAWFRAME_TRY(metering->addPasses(models->scene()));
         RAWFRAME_TRY(temporal->addPass(models->scene(), models->motion()));
@@ -1012,6 +1015,7 @@ struct SceneRenderer::State {
             statistics.postProcessesLeftOut += post->leftOut();
             statistics.emittersDrawn += particles->emittersDrawn();
             statistics.particlesDrawn += particles->particlesDrawn();
+            statistics.particlesLeftOut += particles->particlesLeftOut();
             statistics.ribbonsDrawn += particles->ribbonsDrawn();
             if (temporal->enabled()) {
                 ++statistics.framesResolved;

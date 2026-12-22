@@ -473,6 +473,7 @@ public:
                       diagnostics::field("postProcessesLeftOut", statistics.postProcessesLeftOut),
                       diagnostics::field("emittersDrawn", statistics.emittersDrawn),
                       diagnostics::field("particlesDrawn", statistics.particlesDrawn),
+                      diagnostics::field("particlesLeftOut", statistics.particlesLeftOut),
                       diagnostics::field("ribbonsDrawn", statistics.ribbonsDrawn),
                       diagnostics::field("viewFrames", viewFrames),
                       diagnostics::field("regionFrames", regionFrames),

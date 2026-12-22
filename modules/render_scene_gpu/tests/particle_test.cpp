@@ -2,13 +2,15 @@
 // their colors, and those a frame does not hold are not; a streak is drawn
 // back through where drag let its particle come from; one behind a model is
 // hidden; an emitting material with no opacity adds its light over what is
-// behind; a ribbon is drawn across its points, its width about them; and
-// light that adds up past what the scene's target holds is drawn white, not
-// black.
+// behind; a frame uploads what it may of every view's, the nearest first; a
+// ribbon is drawn across its points, its width about them; and light that
+// adds up past what the scene's target holds is drawn white, not black.
 
 #include "fixture.h"
 #include "rawframe/material/material.h"
+#include "rawframe/particles_gpu/particles.h"
 #include "rawframe/render/frame.h"
+#include "rawframe/render/uploads.h"
 #include "rawframe/render_scene_gpu/renderer.h"
 #include "rawframe/test/test.h"
 
@@ -19,6 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <vector>
 
 using namespace rawframe;
 using namespace rawframe::scene_fixture;
@@ -172,6 +175,94 @@ RAWFRAME_TEST(AStreakGoesBackAsDragLetItsParticleCome) {
         RAWFRAME_EXPECT(at(*kShort, 37, 31) == at(*kSky, 37, 31) && at(*kLong, 28, 31) == at(*kSky, 28, 31));
         RAWFRAME_EXPECT(at(*kShort, 43, 31)[0] > at(*kSky, 43, 31)[0] + 40);
     }
+}
+
+RAWFRAME_TEST(TheNearestParticlesAreUploadedFirst) {
+    // Two emitters, the farther first, two hundred particles each: what
+    // they take is their records and their blocks, counted as the device
+    // does.
+    particles::Frame frame;
+    frame.records.resize(400);
+    frame.emitters = {particles::EmitterDraw{.first = 0, .count = 200},
+                      particles::EmitterDraw{.first = 200, .count = 200}};
+    const std::uint64_t kAll = particles_gpu::uploadBytesOf(frame, render::kFrameUploadBytes);
+    RAWFRAME_EXPECT(kAll > 400 * sizeof(particles::ParticleRecord) && kAll < 440 * sizeof(particles::ParticleRecord) &&
+                    kAll == render::bufferUploadBytes(kAll));
+    // Never past what it is given, whatever that is, and as much of it as
+    // whole writes take; none where there is no room for one.
+    for (const std::uint64_t kMost : {kAll - 1, kAll / 2, kAll / 3 + 7}) {
+        const std::uint64_t kTaken = particles_gpu::uploadBytesOf(frame, kMost);
+        RAWFRAME_EXPECT(kTaken <= kMost && kTaken + (2 * render::bufferUploadBytes(1)) > kMost);
+    }
+    RAWFRAME_EXPECT(particles_gpu::uploadBytesOf(frame, 600) == 0 && particles_gpu::uploadBytesOf(frame, 0) == 0);
+}
+
+RAWFRAME_TEST(ViewsFullOfParticlesFitOneFramesUploads) {
+    // Four players' views and the scene's own, each full of particles, five
+    // times what a frame uploads of them: every frame is made, with as many
+    // as it may upload.
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto scene = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(scene.has_value() && framer.has_value());
+    if (!scene.has_value() || !framer.has_value()) {
+        return;
+    }
+    std::vector<std::unique_ptr<render_scene_gpu::TextureView>> views;
+    std::vector<render::FrameRecorder*> recorders;
+    for (int at = 0; at < 4; ++at) {
+        auto made = render_scene_gpu::TextureView::create(*kDevice, **scene, 0, 16, 16);
+        RAWFRAME_EXPECT(made.has_value());
+        if (!made.has_value()) {
+            return;
+        }
+        views.push_back(std::move(*made));
+        recorders.push_back(views.back().get());
+    }
+    recorders.push_back(scene->get());
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    constexpr std::uint32_t kFull = 65536;
+    SceneFrame full = seen(red(), 0, 0.001F);
+    full.particles.records.resize(kFull, full.particles.records[0]);
+    full.particles.emitters[0].count = kFull;
+    const auto kDrawn = [&] {
+        std::uint64_t all = (**scene).statistics().particlesDrawn;
+        for (const auto& kView : views) {
+            all += kView->statistics().particlesDrawn;
+        }
+        return all;
+    };
+    for (int attempt = 0; attempt < 1000 && kDrawn() == 0; ++attempt) {
+        for (const auto& kView : views) {
+            kView->prepare(&full, kMeshes, {}, {}, render_scene_gpu::Placement{});
+        }
+        (**scene).prepare(&full, kMeshes);
+        const auto kMade = (*framer)->make(recorders, {.width = kSide, .height = kSide, .readBack = true});
+        RAWFRAME_EXPECT(kMade.has_value() && (*framer)->finish(kFrameWait).has_value());
+        if (!kMade.has_value()) {
+            return;
+        }
+    }
+    // A quarter of the frame, over them all, less the few kilobytes of what
+    // else they write anew.
+    const std::uint64_t kMost = render::kFrameUploadBytes / 4 / sizeof(particles::ParticleRecord);
+    std::uint64_t leftOut = (**scene).statistics().particlesLeftOut;
+    for (const auto& kView : views) {
+        leftOut += kView->statistics().particlesLeftOut;
+    }
+    constexpr std::uint64_t kBeside = 1024;
+    std::printf("particles drawn by five full views: %d of %d\n", static_cast<int>(kDrawn()), static_cast<int>(kMost));
+    RAWFRAME_EXPECT(kDrawn() > kMost - kBeside && kDrawn() <= kMost && leftOut >= (std::uint64_t{4} * kFull));
+    // A view alone draws as many.
+    const std::uint64_t kBefore = (**scene).statistics().particlesDrawn;
+    static_cast<void>(
+        drawnWith(**framer, **scene, full, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn));
+    RAWFRAME_EXPECT((**scene).statistics().particlesDrawn - kBefore > kMost - kBeside);
 }
 
 RAWFRAME_TEST(ARibbonIsDrawnAcrossItsPoints) {

@@ -175,6 +175,9 @@ public:
                                    .trails = std::move(game->trails),
                                    .beams = std::move(game->beams),
                                    .tilemapComponents = std::move(game->tilemaps)};
+        // The local players' views share what one draws of particles: they
+        // are simulated and uploaded in the same frame.
+        settings_.limits.particles.maximumParticles /= static_cast<std::uint32_t>(localPlayers_.size() + 1);
         // The game's tilemaps as its files read them, the maps its bodies
         // are made of.
         for (const world_kest::GameTilemapResource& each : files->tilemaps()) {

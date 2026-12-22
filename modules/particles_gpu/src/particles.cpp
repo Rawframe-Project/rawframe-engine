@@ -2,6 +2,7 @@
 
 #include "generated/particle_container.h"
 #include "rawframe/particles_gpu/errors.h"
+#include "rawframe/render/uploads.h"
 
 #include <algorithm>
 #include <array>
@@ -284,6 +285,59 @@ struct Programs {
 
 } // namespace
 
+namespace {
+
+/// What of a frame's particles and ribbons is uploaded: how many of each
+/// emitter's, whether the ribbons are, and what it takes of the frame's
+/// uploads.
+struct Fitting {
+    std::vector<std::uint32_t> counts;
+    bool ribbons = false;
+    std::uint64_t bytes = 0;
+};
+
+Fitting fittingOf(const particles::Frame& frame, std::uint64_t most) {
+    Fitting made{.counts = std::vector<std::uint32_t>(frame.emitters.size())};
+    if (!frame.ribbons.empty()) {
+        const std::uint64_t kRibbons =
+            render::bufferUploadBytes(std::uint64_t{frame.ribbonPoints.size()} * kPointBytes) +
+            render::bufferUploadBytes(std::uint64_t{frame.ribbons.size()} * kBlockStride);
+        made.ribbons = kRibbons <= most;
+        made.bytes = made.ribbons ? kRibbons : 0;
+    }
+    if (frame.emitters.empty()) {
+        return made;
+    }
+    // Every emitter's block, then the records in what whole writes leave.
+    const std::uint64_t kBeside =
+        made.bytes + render::bufferUploadBytes(std::uint64_t{frame.emitters.size()} * kBlockStride);
+    const std::uint64_t kStep = render::bufferUploadBytes(1);
+    const std::uint64_t kLeft = most > kBeside ? (most - kBeside) / kStep * kStep : 0;
+    std::uint64_t room = kLeft / sizeof(particles::ParticleRecord);
+    std::uint64_t taken = 0;
+    // Drawn farthest first: the last is the nearest.
+    for (std::size_t at = frame.emitters.size(); at-- > 0;) {
+        const particles::EmitterDraw& kEmitter = frame.emitters[at];
+        // What the frame does not hold is not drawn.
+        if (kEmitter.first > frame.records.size() || kEmitter.count > frame.records.size() - kEmitter.first) {
+            continue;
+        }
+        made.counts[at] = static_cast<std::uint32_t>(std::min<std::uint64_t>(kEmitter.count, room));
+        room -= made.counts[at];
+        taken += made.counts[at];
+    }
+    if (taken > 0) {
+        made.bytes = kBeside + render::bufferUploadBytes(taken * sizeof(particles::ParticleRecord));
+    }
+    return made;
+}
+
+} // namespace
+
+std::uint64_t uploadBytesOf(const particles::Frame& frame, std::uint64_t most) {
+    return fittingOf(frame, most).bytes;
+}
+
 struct Particles::State {
     render::Device* device = nullptr;
     mrhiDevice* native = nullptr;
@@ -298,6 +352,7 @@ struct Particles::State {
     std::vector<std::uint8_t> blocks;
     std::vector<Drawn> drawing;
     std::vector<particles::ParticleRecord> records;
+    std::uint64_t leftOut = 0;
     std::vector<std::array<float, 12>> points;
     std::vector<std::uint8_t> ribbonBlocks;
     std::vector<std::uint32_t> ribbonCounts;
@@ -327,30 +382,33 @@ struct Particles::State {
         return material < materials.size() ? material : 0;
     }
 
-    void declareEmitters(const particles::Frame& frame) {
-        for (const particles::EmitterDraw& kEmitter : frame.emitters) {
-            // What the frame does not hold is not drawn.
-            if (kEmitter.count == 0 || kEmitter.first > frame.records.size() ||
-                kEmitter.count > frame.records.size() - kEmitter.first) {
+    void declareEmitters(const particles::Frame& frame, const Fitting& fits) {
+        for (std::size_t at = 0; at < frame.emitters.size(); ++at) {
+            particles::EmitterDraw emitter = frame.emitters[at];
+            const std::uint32_t kCount = fits.counts[at];
+            leftOut += emitter.count - kCount;
+            if (kCount == 0) {
                 continue;
             }
+            // Its last are its nearest.
+            const auto kFrom = frame.records.begin() + (emitter.first + (emitter.count - kCount));
+            emitter.first = static_cast<std::uint32_t>(records.size());
+            emitter.count = kCount;
+            records.insert(records.end(), kFrom, kFrom + kCount);
             const std::size_t kAt = blocks.size();
             blocks.resize(kAt + kBlockStride);
-            const EmitterBlock kBlock = blockOf(kEmitter);
+            const EmitterBlock kBlock = blockOf(emitter);
             std::memcpy(blocks.data() + kAt, &kBlock, sizeof(kBlock));
-            drawing.push_back(Drawn{.first = kEmitter.first,
-                                    .count = kEmitter.count,
-                                    .material = placeOf(kEmitter.material),
-                                    .corners = kEmitter.streak > 0 ? kStreakCorners : 6});
+            drawing.push_back(Drawn{.first = emitter.first,
+                                    .count = kCount,
+                                    .material = placeOf(emitter.material),
+                                    .corners = emitter.streak > 0 ? kStreakCorners : 6});
         }
         emitting = !drawing.empty();
-        if (emitting) {
-            records.assign(frame.records.begin(), frame.records.end());
-        }
     }
 
-    void declareRibbons(const particles::Frame& frame) {
-        ribboned = !frame.ribbons.empty();
+    void declareRibbons(const particles::Frame& frame, const Fitting& fits) {
+        ribboned = fits.ribbons;
         if (!ribboned) {
             return;
         }
@@ -407,6 +465,7 @@ struct Particles::State {
         ribboned = false;
         drawing.clear();
         records.clear();
+        leftOut = 0;
         blocks.clear();
         points.clear();
         ribbonBlocks.clear();
@@ -437,8 +496,9 @@ struct Particles::State {
         if (!kReady) {
             return {};
         }
-        declareEmitters(frame);
-        declareRibbons(frame);
+        const Fitting kFits = fittingOf(frame, drawingWith.uploadBytes);
+        declareEmitters(frame, kFits);
+        declareRibbons(frame, kFits);
         if (!emitting && !ribboned) {
             return {};
         }
@@ -726,6 +786,10 @@ std::uint64_t Particles::particlesDrawn() const noexcept {
         drawn += kDrawn.count;
     }
     return drawn;
+}
+
+std::uint64_t Particles::particlesLeftOut() const noexcept {
+    return state_->leftOut;
 }
 
 std::size_t Particles::ribbonsDrawn() const noexcept {

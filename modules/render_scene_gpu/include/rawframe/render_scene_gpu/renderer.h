@@ -116,6 +116,8 @@ struct RendererStatistics {
     /// Particle emitters and their particles drawn, summed over the frames.
     std::uint64_t emittersDrawn = 0;
     std::uint64_t particlesDrawn = 0;
+    /// Particles past what its views may upload of them in a frame.
+    std::uint64_t particlesLeftOut = 0;
     /// Trails and beams drawn, summed over the frames.
     std::uint64_t ribbonsDrawn = 0;
     /// Models drawn by their material's own program in every pass that runs

@@ -399,6 +399,10 @@ struct CanvasRenderer::State {
             ++statistics.framesWaiting;
             return {};
         }
+        // The particles, new every frame, before the textures, which can
+        // wait for another.
+        const std::uint64_t kParticleBytes = particles_gpu::uploadBytesOf(frame->particles, open.uploads->needsLeft());
+        open.uploads->needs(kParticleBytes);
         texturesOf(*frame, textures, *open.uploads);
         // Everything this frame uses: the textures it draws from, imported,
         // and this frame's corners and indices.
@@ -482,11 +486,14 @@ struct CanvasRenderer::State {
             return failed("the drawing pass could not be added", kAdded);
         }
         // The particles, trails, and beams over every sprite.
-        RAWFRAME_TRY(particles->declare(
-            frame->particles,
-            particleMaterials(),
-            particleViewOf(frame->extent),
-            {.picture = open.picture, .exposure = std::nullopt, .depth = std::nullopt, .region = region}));
+        RAWFRAME_TRY(particles->declare(frame->particles,
+                                        particleMaterials(),
+                                        particleViewOf(frame->extent),
+                                        {.picture = open.picture,
+                                         .exposure = std::nullopt,
+                                         .depth = std::nullopt,
+                                         .region = region,
+                                         .uploadBytes = kParticleBytes}));
         declared = true;
         return {};
     }
@@ -702,6 +709,7 @@ struct CanvasRenderer::State {
         statistics.drawsLeftOut += leftOutNow;
         statistics.emittersDrawn += particles->emittersDrawn();
         statistics.particlesDrawn += particles->particlesDrawn();
+        statistics.particlesLeftOut += particles->particlesLeftOut();
         statistics.ribbonsDrawn += particles->ribbonsDrawn();
     }
 
