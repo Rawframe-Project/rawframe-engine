@@ -330,6 +330,42 @@ RAWFRAME_TEST(TexturesAreDeclaredByLine) {
     }
 }
 
+RAWFRAME_TEST(VisualEffectsAreDeclaredByLineAndReadFromTheirDocuments) {
+    const std::filesystem::path kDirectory = test::scratchDirectory("vfx");
+    std::filesystem::create_directories(kDirectory);
+    const auto kWrite = [&kDirectory](std::string_view name, std::string_view text) {
+        std::FILE* file = std::fopen((kDirectory / name).string().c_str(), "wb");
+        std::fwrite(text.data(), 1, text.size(), file);
+        std::fclose(file);
+    };
+    const std::string kSparks = "{\n  \"kind\": \"particles.vfx\",\n  \"formatVersion\": 1,\n  \"emitters\": [\n    {\n"
+                                "      \"name\": \"sparks\",\n      \"capacity\": 64,\n      \"rate\": 20,\n"
+                                "      \"lifetime\": 0.5\n    }\n  ]\n}\n";
+    kWrite("p.kest", "module p\n");
+    kWrite("g.game", "program p.kest\nvfx 00000000000000e1 sparks.rfvfx\n");
+    kWrite("sparks.rfvfx", kSparks);
+    // Without a sidecar naming its importer it has no resource.
+    RAWFRAME_EXPECT(!world_kest::GameFiles::fromDirectory(kDirectory / "g.game").has_value());
+    kWrite("sparks.rfvfx.rfmeta",
+           "{\n  \"schema\": 1,\n  \"resourceId\": \"46837f0a03812629d3a7e3df63fa0905\",\n  \"importer\": "
+           "\"rawframe.vfx\"\n}\n");
+    const auto kGame = world_kest::GameFiles::fromDirectory(kDirectory / "g.game");
+    RAWFRAME_EXPECT(kGame.has_value() && kGame->vfx().size() == 1 && kGame->vfx()[0].id == 0xE1 &&
+                    kGame->vfx()[0].document->emitters.size() == 1 && kGame->vfx()[0].document->emitters[0].rate == 20);
+    // One whose document does not read is no game's.
+    kWrite("sparks.rfvfx", "{}\n");
+    RAWFRAME_EXPECT(!world_kest::GameFiles::fromDirectory(kDirectory / "g.game").has_value());
+    std::filesystem::remove_all(kDirectory);
+    for (const std::string_view kLines : {"vfx 00000000000000e1\n",
+                                          "vfx 0000000000000000 a.rfvfx\n",
+                                          "vfx 00000000000000e1 a.rfvfx\nvfx 00000000000000e1 b.rfvfx\n",
+                                          "vfx 00000000000000e1 a.rfvfx\nvfx 00000000000000e2 a.rfvfx\n"}) {
+        const std::string kText = "program p.kest\n" + std::string{kLines};
+        RAWFRAME_EXPECT(refusedAt(kText, WorldKestError::BadGameLine, "2") ||
+                        refusedAt(kText, WorldKestError::BadGameLine, "3"));
+    }
+}
+
 RAWFRAME_TEST(FontsAndLabelsAreDeclaredByLine) {
     const std::string kHead = "program p.kest\ntext hud.strings\n";
     const auto kGame = parseGame(kHead + "font 00000000000000f1 sans.ttf\nlabel 00000000000000a1 hud.strings hud.hit\n"

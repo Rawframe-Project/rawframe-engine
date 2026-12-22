@@ -29,6 +29,7 @@ The resource's identity stays the same when the file is renamed or moved, so not
 | `*.rfanim` | `rawframe.animation` | A skeleton, clip, graph or mask |
 | `*.scene` | `rawframe.scene` | A scene |
 | `*.terrain` | `rawframe.terrain` | A ground ([terrains](#terrains)), drawn and collided with as a mesh |
+| `*.rfvfx` | `rawframe.vfx` | A [visual effect](#visual-effects): emitters of particles played together |
 | blockouts, tilemaps, scatters, sequences | their own importers | Meshes, tiles, placements and timelines |
 | `*.strings`, `*.translations` | `rawframe.text` | String tables and translations |
 | `kest.project` and its `.kest` sources | `rawframe.kest` | The compiled program |
@@ -106,6 +107,59 @@ The cook reads every sidecar under the directory, runs each source's importer, a
 Each source that fails is one line on the error output: `rawframe-cook: <file>: <place>: <why>`. The place is the field in a sidecar (`$.settings.color`), or the entity by its id, the component and the field in a scene (`entities[<id>].game.body.height`), and the reason says what was expected (`write 1, not 1.0`). A game whose program does not compile names the first diagnostic with its file, line and column (`game/` is the directory of the description), and everything the compiler said follows, indented.
 
 You rarely run the cook yourself: `rawframe-export` cooks, and in development a server or client reads sources directly from the game directory. A recooked texture or sound reaches a running game at its new revision.
+
+## Visual effects
+
+A visual effect, `*.rfvfx`, is a JSON document of emitters of particles that play together. Nothing plays one yet: a game's particles still come from `rawframe.model.ParticleEmitter`.
+
+```json
+{
+  "kind": "particles.vfx",
+  "formatVersion": 1,
+  "parameters": [
+    {
+      "name": "throttle",
+      "value": 1
+    }
+  ],
+  "emitters": [
+    {
+      "name": "steam",
+      "capacity": 512,
+      "rate": 40,
+      "rateParameter": "throttle",
+      "lifetime": {
+        "minimum": 4,
+        "maximum": 6
+      },
+      "speed": 6
+    }
+  ]
+}
+```
+
+It is written in one form: fields in the order below, and a field at its default left out. Lengths are in meters, times in seconds, angles in radians, and colors eight hex digits, `rrggbbaa`, as a color picker shows them. Places and ways are in the effect's own space, which its entity places and turns.
+
+A value a particle draws (`lifetime`, `speed`, `size`, `angle`, `turn`) is a number, or `minimum` and `maximum` it is drawn between, which `parameter` multiplies by one of the effect's parameters. A rate and a force's `strength` are one number for all the particles, times `rateParameter` and `strengthParameter`.
+
+A color's light is times its `brightness`, up to 1,000, which leaves its opacity alone. At 1, the default, `ffffff` is white. Above 1 it is brighter than white, so a spark or a flame blooms.
+
+An effect has up to 16 parameters and 16 emitters, whose capacities together are at most 65,536, as many particles as a view draws. With `warmup`, up to 30 seconds, it starts as if it had played that long already, so a chimney smokes from the first frame. All of that is played in the frame it starts in, so the seconds times the capacities may be at most 65,536: 512 particles for the whole 30 seconds, 65,536 for one. An emitter's fields:
+
+| Fields | What they say |
+|---|---|
+| `name`, `material`, `capacity`, `attached` | Its name in the effect; the game's material, by its 16-digit identity; the most particles alive at once; and whether they move with the effect once born |
+| `rate`, `ratePerMeter`, `rateParameter` | Particles a second and for each meter the effect goes, both times a parameter |
+| `bursts` | Particles at once: `time` in the loop, `minimum`, `maximum`, how many times in all (`cycles`, 0 for as long as it runs), `interval` between them |
+| `from` | Born of another emitter's particles: `emitter`, `event` (`birth`, `death`, `collision`), `minimum`, `maximum`, `inherit`, `color` |
+| `delay`, `duration`, `loops` | When it starts, the length of a loop (left out: without end), and how many (left out: for ever) |
+| `lifetime`, `shape` | How long a particle lives, required; and where it is born: `kind` (`point`, `line`, `circle`, `sphere`, `hemisphere`, `box`, `cone`), `at`, `radius` (left out for a cone from a point), `length`, `half` (half its sides), `angle` (how far a cone's side leans from its axis, half its opening), `depth` (how far in from its surface, 1 for anywhere in it) |
+| `heading`, `way`, `spread`, `speed`, `inherit` | Which way it sets off (`way`, `surface`, `outward`), within `spread` of the way, how fast, and its share of the effect's own velocity, for particles that are not `attached` |
+| `gravity`, `drag`, `forces` | Its acceleration in the World's axes, its drag a second, and up to eight forces: `wind`, `game_wind`, `attractor`, `vortex`, `turbulence`. One with a `reach` fades to nothing that far from `at` |
+| `collision` | `bounce`, `friction`, `lifeLoss`, `radius`, and up to eight `colliders`: `plane`, `sphere`, `box` |
+| `size`, `sizeOverLife` | Its size, and what multiplies it over its life, as keys of a `time`, which rises from 0 to 1, and a `value` |
+| `color`, `brightness`, `colorOverLife` | Its color and that color's brightness, and what multiplies both over its life, as keys of a `time`, a `color` and a `brightness` |
+| `angle`, `turn`, `flipbook`, `streak` | Its angle and how fast it turns; its material's `columns` and `rows`, and how many `cycles` it runs through them in its life (0: it keeps one cell, drawn at random); and the seconds of its past drawn as a streak |
 
 ## Naming assets in a game
 
