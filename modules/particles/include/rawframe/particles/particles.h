@@ -2,8 +2,8 @@
 
 // Particles, trails, and beams on a client:
 // the component triad as C++ reads it, and what each view's frame draws of
-// them: which emitters reach the view and what each spawns on the particle
-// clock, and the ribbons trails and beams make. The scene and the canvas
+// them: the particles of the emitters that reach the view, simulated on the
+// particle clock, and the ribbons trails and beams make. The scene and the canvas
 // both draw through this, one accounting for 2D and 3D; a device draws
 // what it gives. Client only: a server carries the components as plain
 // values and links none of this.
@@ -18,6 +18,8 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -113,57 +115,41 @@ template <typename Ribbon> struct RibbonInstance {
 using TrailInstance = RibbonInstance<Trail>;
 using BeamInstance = RibbonInstance<Beam>;
 
-/// The seconds the particle clock runs before it wraps to nought:
-/// far past any particle's life, and short enough that a float keeps a
-/// twentieth of a millisecond.
-inline constexpr float kClockPeriod = 4096;
+/// A particle a frame draws, as the device reads it: where it is relative
+/// to the eye and its size (meters); its color and alpha (linear); its
+/// velocity (meters a second) and how far through its life it is, nought to
+/// one; and its flipbook's cell.
+struct ParticleRecord {
+    std::array<float, 3> place{};
+    float size = 0;
+    std::array<float, 4> color{1, 1, 1, 1};
+    std::array<float, 3> velocity{};
+    float through = 0;
+    std::uint32_t cell = 0;
+    std::array<std::uint32_t, 3> unused{};
 
-/// An emitter a frame draws, its particles moving in
-/// closed form from their births: its identity across frames (its entity
-/// and component), its material's place among the view's materials; its
-/// anchor relative to the eye, where it spawns now relative to its anchor,
-/// and the way it emits; its particles' life (seconds), speed (meters a
-/// second), the cone's half angle about that way (radians), the sphere
-/// about the spawn they start in (meters), their size at birth and death
-/// (meters), their color and alpha at birth and death (linear), their
-/// constant acceleration (meters a second squared), their drag (a second),
-/// and how much each one's life, speed, and size vary (nought to one); its
-/// ring of particles: its size, where this frame's spawn starts in it, how
-/// many it spawns, the first `steady` born one `step` apart from `born` on
-/// the particle clock and the rest (its bursts) at its now; its seed; how
-/// many times its ring has started anew, which a device's ring follows;
-/// the velocity its particles inherit from it (meters a second);
-/// its flipbook's columns and rows, one each for none; and the
-/// seconds of each particle's past drawn as its streak, nought for none.
+    friend bool operator==(const ParticleRecord&, const ParticleRecord&) = default;
+};
+static_assert(sizeof(ParticleRecord) == 64, "the particles' shader reads a particle as 64 bytes");
+
+/// An emitter a frame draws: its material's place among the view's
+/// materials; its particles among the frame's, at least one, in the order to
+/// draw; its flipbook's columns and rows, one each for none; and the
+/// seconds of each particle's past drawn as its streak, nought for none,
+/// with what its past is told from: the shortest life its particles have
+/// (seconds), so no streak starts before its particle's birth, their
+/// constant acceleration (meters a second squared), and their drag (a
+/// second).
 struct EmitterDraw {
-    std::uint64_t key = 0;
     std::uint32_t material = 0;
-    std::array<float, 3> anchor{};
-    std::array<float, 3> origin{};
-    std::array<float, 3> direction{0, 1, 0};
-    float lifetime = 0;
-    float speed = 0;
-    float spread = 0;
-    float radius = 0;
-    float sizeStart = 0;
-    float sizeEnd = 0;
-    std::array<float, 4> colorStart{1, 1, 1, 1};
-    std::array<float, 4> colorEnd{1, 1, 1, 1};
-    std::array<float, 3> acceleration{};
-    float drag = 0;
-    float variation = 0;
-    std::uint32_t capacity = 0;
     std::uint32_t first = 0;
-    std::uint32_t spawned = 0;
-    std::uint32_t steady = 0;
-    float born = 0;
-    float step = 0;
-    std::uint32_t seed = 0;
-    std::uint32_t ring = 0;
-    std::array<float, 3> inherited{};
+    std::uint32_t count = 0;
     std::uint32_t columns = 1;
     std::uint32_t rows = 1;
     float streak = 0;
+    float lifetime = 0;
+    std::array<float, 3> acceleration{};
+    float drag = 0;
 
     friend bool operator==(const EmitterDraw&, const EmitterDraw&) = default;
 };
@@ -191,15 +177,16 @@ struct Ribbon {
     friend bool operator==(const Ribbon&, const Ribbon&) = default;
 };
 
-/// The limit points, profile values: the emitters a
-/// view draws, the particles an emitter holds alive, the particles it
-/// spawns a second, and the seconds one lives (a trail's points' too); the
+/// The limit points, profile values: the emitters a view draws, the
+/// particles it draws, the particles an emitter holds alive, the particles
+/// it spawns a second, and the seconds one lives (a trail's points' too); the
 /// trails and beams a view draws, the points a trail keeps, and the
-/// segments a beam is cut into; and the speed a particle inherits of its
-/// emitter's, meters a second, past which a teleport would fling
-/// them.
+/// segments a beam is cut into; and the speed of an emitter, meters a
+/// second, past which it is taken to have jumped: its particles inherit
+/// nothing of a teleport, which would fling them.
 struct Limits {
     std::size_t maximumEmitters = 64;
+    std::uint32_t maximumParticles = 65536;
     std::uint32_t maximumParticlesPerEmitter = 4096;
     float maximumParticleRate = 1000;
     float maximumParticleLifetime = 20;
@@ -209,19 +196,26 @@ struct Limits {
     float maximumInheritedSpeed = 100;
 };
 
-/// What a view's frame draws of them: the emitters that reach the view,
-/// farthest first, at most the limit; the particle clock now, seconds,
-/// wrapping at `kClockPeriod`; and the emitters left out (not sound, or
-/// past the limit), those held to a limit point (their rate, life, ring,
-/// or inherited speed), and particles a spawn could not hold (a burst past
-/// the ring).
+/// What a view's frame draws of them: the emitters with particles that
+/// reach the view, at most the limit and as many past it that spawn no more,
+/// farthest first by where the emitters are, so one drawn after another
+/// covers it; their particles, each
+/// emitter's farthest first (oldest first in a flat view); the emitters
+/// left out (not sound, or past the limit), those held to a limit point
+/// (their rate, life, particles, or speed), and the particles left out:
+/// what a burst has no room for. What is in the air stays until its life
+/// ends: at its own limit and the view's an emitter's births are held back,
+/// the nearest emitters given their room first, one with less left than it
+/// needs thinned, and one past the view's limits or turned off showing what
+/// it has until that is gone; one with nothing in the air, or past twice the
+/// view's number, is left out at once.
 /// Then the trails and beams that reach the view as ribbons, farthest
 /// first, at most the limit, and their points; those left out (not sound,
 /// or past the limit); and those held to a limit point (a trail's points,
 /// or a beam's segments).
 struct Frame {
     std::vector<EmitterDraw> emitters;
-    float clock = 0;
+    std::vector<ParticleRecord> records;
     std::size_t emittersLeftOut = 0;
     std::size_t emittersHeld = 0;
     std::size_t particlesLeftOut = 0;
@@ -257,31 +251,38 @@ private:
     std::uint64_t ribbonsHeld_ = 0;
 };
 
-/// A view as the accounting sees it: where its eye is in the World, and
+/// A view as the accounting sees it: where its eye is in the World,
 /// whether a sphere `radius` meters about a point relative to the eye may
-/// be seen.
+/// be seen, and the way it looks, or none for a flat view (a canvas's),
+/// where no particle is behind another.
 struct Viewer {
     std::array<double, 3> eye{};
     std::function<bool(const Vector& center, float radius)> sees;
+    std::optional<Vector> forward;
 };
 
-/// The most seconds of frames a device did not draw whose spawns a view's
-/// particles owe the next frame (`Particles::undrawn`).
-inline constexpr float kMostUndrawn = 0.25F;
-
-/// One view's particles from frame to frame: the particle
-/// clock, which the Host's timeline moves, and what each emitter and trail
-/// keeps on the client, dropped once it is gone.
+/// One view's particles from frame to frame, simulated by Maul VFX on the
+/// client's clock, which the Host's timeline moves, whether or not a device
+/// drew the frame before; and what each trail keeps. An emitter's are
+/// dropped once it is gone or neither it nor any of its particles is in
+/// view.
 class Particles {
 public:
+    Particles();
+    Particles(const Particles&) = delete;
+    Particles& operator=(const Particles&) = delete;
+    Particles(Particles&&) noexcept;
+    Particles& operator=(Particles&&) noexcept;
+    ~Particles();
+
     /// The frame's emitters and ribbons, `elapsed` seconds after the frame
-    /// before (at most a quarter second; its emitters spawn over what
-    /// frames not drawn owe besides, `undrawn`): every emitter whose reach meets
-    /// the view spawns steadily at its rate (one not drawn the frame
-    /// before owes nothing for the frames it was not) and a burst each time
-    /// its `bursts` moved; every trail leaves its points and lets go of
-    /// the dead, seen or not; and the nearest of each kind are kept up to
-    /// the limits, drawn farthest first. `materials` places each material
+    /// before: every emitter that reaches the view spawns steadily at its
+    /// rate, along the way it went, and a burst at the frame's end each time
+    /// its `bursts` moved; every trail leaves its points and lets go of the
+    /// dead, seen or not; and the nearest of each kind are kept up to the
+    /// limits, drawn farthest first. What a game changes of an emitter's
+    /// size, color, material, flipbook or streak shows on the particles it
+    /// has; the rest on those born after. `materials` places each material
     /// identity among the view's; one it does not know is the first.
     void update(Frame& frame,
                 std::span<const EmitterInstance> emitters,
@@ -292,54 +293,18 @@ public:
                 const Limits& limits,
                 float elapsed);
 
-    /// The frame last updated was not drawn, so what its emitters
-    /// spawned never reached a device: the next update spawns it again, as
-    /// if that frame had not been. Its bursts spawn then, once, and its
-    /// steady particles are born across both frames' time, so each is
-    /// born when it would have been; the clock keeps both frames' time,
-    /// so particles already in flight age as they would have. An emitter
-    /// that frame saw first keeps the count of bursts it was seen with, so
-    /// one the game moves before the next frame spawns. Frames not
-    /// drawn owe at most `kMostUndrawn` seconds: past that, what they
-    /// spawned is let go, as when a device takes no frame for long, and
-    /// the next frame owes nothing before it. Nothing for an update
-    /// already undone.
-    void undrawn() noexcept;
-
 private:
-    /// What an emitter keeps: its anchor in the World, the bursts it has
-    /// seen, the particles it owes (a fraction), its ring's size and where
-    /// its next spawn starts in it, the frame it was last drawn in, how
-    /// many times its ring has started anew, and where it was when
-    /// last drawn.
-    struct EmitterHistory {
-        std::array<double, 3> anchor{};
-        std::array<double, 3> position{};
-        std::uint32_t bursts = 0;
-        double owed = 0;
-        std::uint32_t capacity = 0;
-        std::uint32_t next = 0;
-        std::uint64_t drawn = 0;
-        std::uint32_t ring = 0;
-    };
-
     /// A point a trail has left: where in the World, and when on the
-    /// particle clock (seconds, before wrapping).
+    /// particle clock (seconds).
     struct TrailPoint {
         std::array<double, 3> position{};
         double left = 0;
     };
 
-    /// An emitter's or trail's identity across frames: its entity and which
-    /// of the game's components of its kind it is.
+    /// A trail's identity across frames: its entity and which of the game's
+    /// components of its kind it is.
     using Key = std::pair<world::EntityHandle, std::uint32_t>;
 
-    void spawn(Frame& frame,
-               std::span<const EmitterInstance> emitters,
-               const Viewer& viewer,
-               const std::map<std::uint64_t, std::uint32_t>& materials,
-               const Limits& limits,
-               float elapsed);
     void makeRibbons(Frame& frame,
                      std::span<const TrailInstance> trails,
                      std::span<const BeamInstance> beams,
@@ -347,22 +312,10 @@ private:
                      const std::map<std::uint64_t, std::uint32_t>& materials,
                      const Limits& limits);
 
-    /// An emitter as it was before the last update spawned from it: one
-    /// the update first saw, or gave a new ring, as it started then.
-    struct Before {
-        Key key;
-        EmitterHistory history;
-    };
-
+    /// The emitters' simulation, apart so no header above names Maul VFX.
+    class Simulation;
+    std::unique_ptr<Simulation> simulation_;
     double clock_ = 0;
-    std::uint64_t frames_ = 0;
-    /// The seconds the last update spawned over, which an undrawn frame
-    /// owes the next; what it changed; and whether it may be undone.
-    float spawned_ = 0;
-    float owed_ = 0;
-    std::vector<Before> before_;
-    bool undoable_ = false;
-    std::map<Key, EmitterHistory> emitters_;
     std::map<Key, std::deque<TrailPoint>> trails_;
 };
 

@@ -380,6 +380,7 @@ public:
                       diagnostics::field("mostBarriers", statistics.mostUsed.barriers),
                       diagnostics::field("mostCommandBytes", statistics.mostUsed.commandBytes),
                       diagnostics::field("mostUploadBytes", statistics.mostUsed.uploadBytes),
+                      diagnostics::field("mostUnnamedBytes", statistics.mostUnnamedBytes),
                       diagnostics::field("mostIndirectDraws", statistics.mostUsed.indirectDraws),
                       diagnostics::field("fullestLimit", std::string{kFullest}),
                       diagnostics::field("fullestShare", kFullestShare),

@@ -60,10 +60,9 @@ void UploadBudget::begin(std::uint64_t total) noexcept {
 }
 
 std::uint64_t UploadBudget::open() const noexcept {
-    // Room for what the frame writes besides: a quarter of it, or a quarter
-    // more than the frame before wrote, for a view more or a denser scene.
-    const std::uint64_t kKept = std::max({total_ / 4, neededBefore_ + (neededBefore_ / 4), needed_ + (total_ / 8)});
-    const std::uint64_t kUsed = taken_ + kKept;
+    // What the frame writes besides comes first, with an eighth of the frame
+    // to spare.
+    const std::uint64_t kUsed = taken_ + needed_ + (total_ / 8);
     return total_ - std::min(total_, kUsed);
 }
 
@@ -81,11 +80,13 @@ void UploadBudget::needs(std::uint64_t bytes) noexcept {
 }
 
 std::uint64_t UploadBudget::needsLeft() const noexcept {
-    return (total_ / 4) - std::min(total_ / 4, needed_);
+    // Within the frame too, beside what its shares took.
+    const std::uint64_t kUsed = taken_ + needed_ + (total_ / 8);
+    return std::min((total_ / 2) - std::min(total_ / 2, needed_), total_ - std::min(total_, kUsed));
 }
 
-void UploadBudget::submitted(std::uint64_t written) noexcept {
-    neededBefore_ = written - std::min(written, taken_);
+std::uint64_t UploadBudget::unnamed(std::uint64_t written) const noexcept {
+    return written - std::min(written, taken_ + needed_);
 }
 
 } // namespace rawframe::render

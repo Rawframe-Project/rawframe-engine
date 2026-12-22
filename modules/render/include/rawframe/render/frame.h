@@ -123,6 +123,12 @@ public:
     FrameRecorder& operator=(const FrameRecorder&) = delete;
     virtual ~FrameRecorder() = default;
 
+    /// Before any recorder declares: every byte the frame it is about to
+    /// declare into writes whatever room there is, said to `uploads`
+    /// (`UploadBudget::needs`), so that what can wait, which each takes as it
+    /// declares, takes only what is truly left. Nothing for a frame it has
+    /// nothing in.
+    virtual void plan(UploadBudget& uploads) = 0;
     /// Before the frame compiles: what it records, declared (resources,
     /// then passes in order), its draws into the picture after those of
     /// the recorders before it; nothing for a frame it has nothing in. An
@@ -191,6 +197,10 @@ struct FramerStatistics {
     std::uint64_t framesNotShown = 0;
     /// Frames asked for while the last was still on the GPU.
     std::uint64_t framesBusy = 0;
+    /// The most bytes a frame uploaded that no recorder had named
+    /// (`FrameRecorder::plan`) or taken from its share: nought, unless one
+    /// writes what it did not say.
+    std::uint64_t mostUnnamedBytes = 0;
     /// Pictures placed into adopted images, and those that were to be and
     /// were not (their pipeline being made).
     std::uint64_t imagesPlaced = 0;

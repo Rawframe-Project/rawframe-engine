@@ -19,7 +19,7 @@ constexpr double kMeteringSeconds = 3;
 
 bool movesWithTime(const SceneFrame& frame) noexcept {
     // A trail's or a beam's points are the frame's own, compared as the
-    // rest is; an emitter's particles move on the device by its clock.
+    // rest is; an emitter's particles move every frame.
     if (!frame.particles.emitters.empty() || !frame.postProcesses.empty()) {
         return true;
     }
@@ -38,7 +38,6 @@ bool Stillness::still(const SceneFrame& frame, bool whole) {
         last_->temporal.history = frame.temporal.history;
         last_->metering.elapsed = frame.metering.elapsed;
         last_->metering.snap = frame.metering.snap;
-        last_->particles.clock = frame.particles.clock;
         // An edited World's emitters and skinned poses are time's too: they
         // play on the client while the documents stand.
         if (timeHeld_) {

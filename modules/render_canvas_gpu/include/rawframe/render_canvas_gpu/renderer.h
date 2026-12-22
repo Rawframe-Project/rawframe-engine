@@ -44,9 +44,6 @@ struct RendererLimits {
     /// device uploads in a frame by default, and less where others draw in
     /// the same frame (`render::UploadBudget`).
     std::uint64_t uploadBytesPerFrame = render::kFrameUploadBytes / 4 * 3;
-    /// The particles alive at once across every emitter: an
-    /// emitter whose ring would pass it is left out.
-    std::uint32_t maximumParticles = 65536;
 };
 
 struct RendererStatistics {
@@ -66,11 +63,12 @@ struct RendererStatistics {
     /// Written again in place for a reload's new revision of the same
     /// shape.
     std::uint64_t texturesRewritten = 0;
-    /// Emitters drawn, those the pool could not hold, the particles
-    /// they spawned, and the trails and beams drawn, over every frame.
+    /// Emitters, their particles, and the trails and beams drawn, over
+    /// every frame.
     std::uint64_t emittersDrawn = 0;
-    std::uint64_t emittersLeftOut = 0;
-    std::uint64_t particlesSpawned = 0;
+    std::uint64_t particlesDrawn = 0;
+    /// Particles past what its views may upload of them in a frame.
+    std::uint64_t particlesLeftOut = 0;
     std::uint64_t ribbonsDrawn = 0;
 };
 
@@ -95,6 +93,7 @@ public:
                  std::optional<std::array<std::uint32_t, 4>> region = std::nullopt,
                  std::array<std::uint8_t, 3> bars = {});
 
+    void plan(render::UploadBudget& uploads) override;
     [[nodiscard]] result::Status declare(render::Frame& frame) override;
     [[nodiscard]] result::Status record(render::Frame& frame) override;
     void ended(bool submitted) noexcept override;

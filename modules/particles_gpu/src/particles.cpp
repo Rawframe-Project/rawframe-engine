@@ -1,14 +1,12 @@
 #include "rawframe/particles_gpu/particles.h"
 
 #include "generated/particle_container.h"
-#include "generated/spawn_container.h"
 #include "rawframe/particles_gpu/errors.h"
+#include "rawframe/render/uploads.h"
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstring>
-#include <map>
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/frame.h>
 #include <maul-rhi/pipeline.h>
@@ -17,7 +15,6 @@
 #include <memory>
 #include <set>
 #include <string>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -86,63 +83,31 @@ mrhiBinding samplerAt(std::uint32_t slot) noexcept {
                        .sampler = {}};
 }
 
-/// The births' workgroup, as spawn.comp declares it.
-constexpr std::uint32_t kSpawnGroup = 64;
-
 /// The stride between emitters', ribbons', or materials' blocks: no device
 /// asks uniform offsets aligned past 256 bytes (Vulkan's and WebGPU's
 /// bound).
 constexpr std::uint64_t kBlockStride = 256;
 
-/// The bytes one particle takes in the pool: where it started and
-/// when it was born, its velocity and life, and the scale on its size.
-constexpr std::uint64_t kParticleBytes = 48;
-
-/// An emitter as the shaders read it (std140): its anchor relative
-/// to the eye; where it spawns relative to its anchor, and the sphere's
-/// radius; its way, and the cosine of the cone's half angle; its
-/// particles' speed, life, drag, and variation; their acceleration, and
-/// when on the particle clock the frame began; their size at birth and
-/// death, the step between births, and the clock now; their color at birth
-/// and death; its ring's first slot in the pool, its size, where this
-/// spawn starts in it, and how many it spawns; how many of them are
-/// steady, its seed, its material's place, and its flipbook's columns and
-/// rows (sixteen bits each); and the velocity its particles inherit,
-/// and their streak's seconds.
+/// An emitter as the shader reads it (std140): the acceleration its
+/// particles have, and their drag; and the seconds of a particle's past its
+/// streak shows, the fewest seconds one lives, and its flipbook's columns
+/// and rows.
 struct EmitterBlock {
-    std::array<float, 4> anchor{};
-    std::array<float, 4> origin{};
-    std::array<float, 4> direction{};
-    std::array<float, 4> motion{};
     std::array<float, 4> acceleration{};
-    std::array<float, 4> sizes{};
-    std::array<float, 4> colorStart{};
-    std::array<float, 4> colorEnd{};
-    std::array<std::uint32_t, 4> ring{};
-    std::array<std::uint32_t, 4> more{};
-    std::array<float, 4> inherited{};
+    std::array<float, 4> shown{};
 };
-static_assert(sizeof(EmitterBlock) == 176, "the particles' shaders read an emitter as 176 bytes");
+static_assert(sizeof(EmitterBlock) == 32, "the particles' shader reads an emitter as 32 bytes");
 
 /// A ribbon's point as the ribbons' shader reads it (std430): where
 /// it is relative to the eye and its width; its color; and its texture's
 /// coordinate along the ribbon.
 constexpr std::uint64_t kPointBytes = 48;
 
-/// An emitter as its shaders read it, its ring at `offset`.
-EmitterBlock blockOf(const particles::EmitterDraw& emitter, std::uint32_t offset, float now) noexcept {
+EmitterBlock blockOf(const particles::EmitterDraw& emitter) noexcept {
     return EmitterBlock{
-        .anchor = {emitter.anchor[0], emitter.anchor[1], emitter.anchor[2], 0},
-        .origin = {emitter.origin[0], emitter.origin[1], emitter.origin[2], emitter.radius},
-        .direction = {emitter.direction[0], emitter.direction[1], emitter.direction[2], std::cos(emitter.spread)},
-        .motion = {emitter.speed, emitter.lifetime, emitter.drag, emitter.variation},
-        .acceleration = {emitter.acceleration[0], emitter.acceleration[1], emitter.acceleration[2], emitter.born},
-        .sizes = {emitter.sizeStart, emitter.sizeEnd, emitter.step, now},
-        .colorStart = emitter.colorStart,
-        .colorEnd = emitter.colorEnd,
-        .ring = {offset, emitter.capacity, emitter.first, emitter.spawned},
-        .more = {emitter.steady, emitter.seed, emitter.material, emitter.columns | (emitter.rows << 16U)},
-        .inherited = {emitter.inherited[0], emitter.inherited[1], emitter.inherited[2], emitter.streak}};
+        .acceleration = {emitter.acceleration[0], emitter.acceleration[1], emitter.acceleration[2], emitter.drag},
+        .shown = {
+            emitter.streak, emitter.lifetime, static_cast<float>(emitter.columns), static_cast<float>(emitter.rows)}};
 }
 
 /// A resource or sampler of the open frame from the key the host names it
@@ -165,22 +130,12 @@ struct Asked {
     bool made = false;
 };
 
-/// A ring of the pool: its first slot and its size, and the ring of its
-/// emitter it holds.
-struct Ring {
-    std::uint32_t offset = 0;
-    std::uint32_t capacity = 0;
-    std::uint32_t generation = 0;
-};
-
-/// An emitter the open frame draws: its ring, what it spawns, its
+/// An emitter the open frame draws: its first particle and how many, its
 /// material's place, and the corners each particle takes: a quad's, or a
 /// streak's.
 struct Drawn {
-    std::uint32_t offset = 0;
-    std::uint32_t capacity = 0;
-    std::uint32_t spawned = 0;
-    bool fresh = false;
+    std::uint32_t first = 0;
+    std::uint32_t count = 0;
     std::uint32_t material = 0;
     std::uint32_t corners = 6;
 };
@@ -188,23 +143,18 @@ struct Drawn {
 /// A streak's corners: eight quads, as the shaders cut it.
 constexpr std::uint32_t kStreakCorners = 8 * 6;
 
-/// The births' and the drawing's shaders and pipelines on one device, for
-/// one picture's format: made once and shared by every pool drawing into
-/// a picture of it, so the device compiles them once.
+/// The drawing's shader and pipelines on one device, for one picture's
+/// format: made once and shared by every view drawing into a picture of it,
+/// so the device compiles them once.
 struct Programs {
     render::Device* device = nullptr;
     mrhiDevice* native = nullptr;
     Target target = Target::Light;
-    /// The births' and the drawing's shaders, and their pipelines: the
-    /// clearing, the births, and the particles' and the ribbons' by blend.
-    mrhiShaderId spawnShader{};
-    mrhiShaderId drawShader{};
-    mrhiComputePipelineId clear{};
-    mrhiComputePipelineId spawn{};
+    /// The shader, and the particles' and the ribbons' pipelines by blend.
+    mrhiShaderId shader{};
+    bool made = false;
     std::array<mrhiGraphicsPipelineId, kBlends> particles{};
     std::array<mrhiGraphicsPipelineId, kBlends> ribbons{};
-    Asked clearAsked;
-    Asked spawnAsked;
     std::array<Asked, kBlends> particlesAsked{};
     std::array<Asked, kBlends> ribbonsAsked{};
 
@@ -222,12 +172,7 @@ struct Programs {
                 static_cast<void>(mrhiDestroyGraphicsPipeline(native, kPipeline));
             }
         }
-        for (const mrhiComputePipelineId kPipeline : {clear, spawn}) {
-            static_cast<void>(mrhiDestroyComputePipeline(native, kPipeline));
-        }
-        for (const mrhiShaderId kShader : {spawnShader, drawShader}) {
-            static_cast<void>(mrhiDestroyShader(native, kShader));
-        }
+        static_cast<void>(mrhiDestroyShader(native, shader));
     }
 
     /// The picture's format.
@@ -235,35 +180,15 @@ struct Programs {
         return target == Target::Light ? mrhi_formatRgba16Float : mrhi_formatRgba8UnormSrgb;
     }
 
-    result::Status makeShaders() {
-        for (const auto& [kContainer, kShader] :
-             {std::pair{std::span<const std::uint8_t>{kSpawnContainer}, &spawnShader},
-              std::pair{std::span<const std::uint8_t>{kParticleContainer}, &drawShader}}) {
-            mrhiShaderDef def = mrhiDefaultShaderDef();
-            def.bytes = kContainer.data();
-            def.byteCount = kContainer.size();
-            if (const mrhiResult kMade = mrhiCreateShader(native, &def, kShader); kMade != mrhi_success) {
-                return failed("a particles' shader could not be made", kMade);
-            }
+    result::Status makeShader() {
+        mrhiShaderDef def = mrhiDefaultShaderDef();
+        const std::span<const std::uint8_t> kContainer{kParticleContainer};
+        def.bytes = kContainer.data();
+        def.byteCount = kContainer.size();
+        if (const mrhiResult kMade = mrhiCreateShader(native, &def, &shader); kMade != mrhi_success) {
+            return failed("the particles' shader could not be made", kMade);
         }
-        return {};
-    }
-
-    /// The clearing's or the births' pipeline asked for.
-    result::Status askBirths(bool clearing) {
-        constexpr std::string_view kSpawn = "spawn";
-        constexpr std::string_view kClear = "clear";
-        mrhiComputePipelineDef def = mrhiDefaultComputePipelineDef();
-        def.shader = spawnShader;
-        def.entry = clearing ? kClear.data() : kSpawn.data();
-        def.entryLength = clearing ? kClear.size() : kSpawn.size();
-        Asked& asked = clearing ? clearAsked : spawnAsked;
-        mrhiRequestId request{};
-        if (const mrhiResult kMade = mrhiCreateComputePipeline(native, &def, clearing ? &clear : &spawn, &request);
-            kMade != mrhi_success) {
-            return failed("the particles' births could not be asked for", kMade);
-        }
-        asked = Asked{.request = render::requestKey(request.index1, request.generation), .asked = true};
+        made = true;
         return {};
     }
 
@@ -277,7 +202,7 @@ struct Programs {
                                             : (ribbon ? "rawframe.canvas.ribbons" : "rawframe.canvas.particles");
         def.label = kLabel.data();
         def.labelLength = kLabel.size();
-        def.shader = drawShader;
+        def.shader = shader;
         constexpr std::string_view kParticles = "vs";
         constexpr std::string_view kRibbons = "ribbon";
         constexpr std::string_view kFragments = "fs";
@@ -336,12 +261,10 @@ struct Programs {
     }
 
     /// Whether every pipeline the frame draws with is made: asked for the
-    /// first time one is wanted, the births' with the first of any.
+    /// first time one is wanted.
     result::Result<bool> ready(const std::array<bool, kBlends>& wanted) {
-        if (!clearAsked.asked) {
-            RAWFRAME_TRY(makeShaders());
-            RAWFRAME_TRY(askBirths(true));
-            RAWFRAME_TRY(askBirths(false));
+        if (!made) {
+            RAWFRAME_TRY(makeShader());
         }
         bool all = true;
         for (std::size_t blend = 0; blend < kBlends; ++blend) {
@@ -356,34 +279,80 @@ struct Programs {
                 all = all && kMade;
             }
         }
-        for (Asked* asked : {&clearAsked, &spawnAsked}) {
-            RAWFRAME_TRY_ASSIGN(const bool kMade, answered(*asked));
-            all = all && kMade;
-        }
         return all;
     }
 };
 
 } // namespace
 
+namespace {
+
+/// What of a frame's particles and ribbons is uploaded: how many of each
+/// emitter's, whether the ribbons are, and what it takes of the frame's
+/// uploads.
+struct Fitting {
+    std::vector<std::uint32_t> counts;
+    bool ribbons = false;
+    std::uint64_t bytes = 0;
+};
+
+Fitting fittingOf(const particles::Frame& frame, std::uint64_t most) {
+    Fitting made{.counts = std::vector<std::uint32_t>(frame.emitters.size())};
+    if (!frame.ribbons.empty()) {
+        const std::uint64_t kRibbons =
+            render::bufferUploadBytes(std::uint64_t{frame.ribbonPoints.size()} * kPointBytes) +
+            render::bufferUploadBytes(std::uint64_t{frame.ribbons.size()} * kBlockStride);
+        made.ribbons = kRibbons <= most;
+        made.bytes = made.ribbons ? kRibbons : 0;
+    }
+    if (frame.emitters.empty()) {
+        return made;
+    }
+    // Every emitter's block, then the records in what whole writes leave.
+    const std::uint64_t kBeside =
+        made.bytes + render::bufferUploadBytes(std::uint64_t{frame.emitters.size()} * kBlockStride);
+    const std::uint64_t kStep = render::bufferUploadBytes(1);
+    const std::uint64_t kLeft = most > kBeside ? (most - kBeside) / kStep * kStep : 0;
+    std::uint64_t room = kLeft / sizeof(particles::ParticleRecord);
+    std::uint64_t taken = 0;
+    // Drawn farthest first: the last is the nearest.
+    for (std::size_t at = frame.emitters.size(); at-- > 0;) {
+        const particles::EmitterDraw& kEmitter = frame.emitters[at];
+        // What the frame does not hold is not drawn.
+        if (kEmitter.first > frame.records.size() || kEmitter.count > frame.records.size() - kEmitter.first) {
+            continue;
+        }
+        made.counts[at] = static_cast<std::uint32_t>(std::min<std::uint64_t>(kEmitter.count, room));
+        room -= made.counts[at];
+        taken += made.counts[at];
+    }
+    if (taken > 0) {
+        made.bytes = kBeside + render::bufferUploadBytes(taken * sizeof(particles::ParticleRecord));
+    }
+    return made;
+}
+
+} // namespace
+
+std::uint64_t uploadBytesOf(const particles::Frame& frame, std::uint64_t most) {
+    return fittingOf(frame, most).bytes;
+}
+
 struct Particles::State {
     render::Device* device = nullptr;
     mrhiDevice* native = nullptr;
-    std::uint32_t capacity = 0;
-    /// Its shaders and pipelines, perhaps shared.
+    /// Its shader and pipelines, perhaps shared.
     std::shared_ptr<Programs> programs;
-    mrhiBufferId buffer{};
-    /// Each drawn emitter's ring, by its key.
-    std::map<std::uint64_t, Ring> rings;
     /// The open frame's: whether it draws particles, and ribbons; its
     /// emitters' blocks, at a stride every device's uniform offsets allow;
-    /// the rings it clears, by key; its ribbons' points and blocks; its
+    /// its particles; its ribbons' points and blocks; its
     /// materials; its view; and what it declared.
     bool emitting = false;
     bool ribboned = false;
     std::vector<std::uint8_t> blocks;
     std::vector<Drawn> drawing;
-    std::vector<std::uint64_t> cleared;
+    std::vector<particles::ParticleRecord> records;
+    std::uint64_t leftOut = 0;
     std::vector<std::array<float, 12>> points;
     std::vector<std::uint8_t> ribbonBlocks;
     std::vector<std::uint32_t> ribbonCounts;
@@ -391,10 +360,8 @@ struct Particles::State {
     std::vector<Material> materials;
     std::vector<std::uint8_t> materialBlocks;
     ViewBlock view;
-    std::size_t leftOut = 0;
-    std::uint64_t spawned = 0;
     Drawing with;
-    mrhiResourceId pool{};
+    mrhiResourceId recordsResource{};
     mrhiResourceId blocksResource{};
     mrhiResourceId pointsResource{};
     mrhiResourceId ribbonsResource{};
@@ -403,37 +370,11 @@ struct Particles::State {
     mrhiResourceId depth{};
     mrhiResourceId exposure{};
     std::optional<mrhiPassId> uploadPass;
-    std::optional<mrhiPassId> clearPass;
-    std::optional<mrhiPassId> spawnPass;
     std::optional<mrhiPassId> depthPass;
     std::optional<mrhiPassId> drawPass;
 
-    ~State() {
-        if (native != nullptr && buffer.index1 != 0) {
-            // Maul RHI retires what a frame still uses once the frame is done.
-            static_cast<void>(mrhiDestroyBuffer(native, buffer));
-        }
-    }
-
-    /// Where the pool has room for `slots`, the first that does.
-    [[nodiscard]] std::optional<std::uint32_t> roomFor(std::uint32_t slots) const {
-        std::vector<std::pair<std::uint32_t, std::uint32_t>> taken;
-        taken.reserve(rings.size());
-        for (const auto& [kKey, kRing] : rings) {
-            taken.emplace_back(kRing.offset, kRing.capacity);
-        }
-        std::ranges::sort(taken);
-        std::uint32_t free = 0;
-        for (const auto& [kOffset, kCapacity] : taken) {
-            if (kOffset - free >= slots) {
-                return free;
-            }
-            free = kOffset + kCapacity;
-        }
-        if (capacity - free >= slots) {
-            return free;
-        }
-        return std::nullopt;
+    [[nodiscard]] std::uint64_t recordBytes() const noexcept {
+        return records.size() * sizeof(particles::ParticleRecord);
     }
 
     /// Where a material's place puts it among the open frame's.
@@ -441,70 +382,33 @@ struct Particles::State {
         return material < materials.size() ? material : 0;
     }
 
-    result::Status declareEmitters(const particles::Frame& frame) {
-        if (frame.emitters.empty()) {
-            return {};
-        }
-        if (buffer.index1 == 0) {
-            mrhiBufferDef def = mrhiDefaultBufferDef();
-            def.size = std::uint64_t{capacity} * kParticleBytes;
-            def.usage = mrhi_bufferStorage;
-            if (const mrhiResult kMade = mrhiCreateBuffer(native, &def, &buffer); kMade != mrhi_success) {
-                return failed("the particles' pool could not be made", kMade);
+    void declareEmitters(const particles::Frame& frame, const Fitting& fits) {
+        for (std::size_t at = 0; at < frame.emitters.size(); ++at) {
+            particles::EmitterDraw emitter = frame.emitters[at];
+            const std::uint32_t kCount = fits.counts[at];
+            leftOut += emitter.count - kCount;
+            if (kCount == 0) {
+                continue;
             }
-        }
-        // Rings let go: their emitter not drawn, or its ring started anew
-        // or changed its size.
-        std::map<std::uint64_t, const particles::EmitterDraw*> wanted;
-        for (const particles::EmitterDraw& kEmitter : frame.emitters) {
-            wanted.emplace(kEmitter.key, &kEmitter);
-        }
-        std::erase_if(rings, [&wanted](const auto& each) {
-            const auto kFound = wanted.find(each.first);
-            return kFound == wanted.end() || kFound->second->capacity != each.second.capacity ||
-                   kFound->second->ring != each.second.generation;
-        });
-        // Each emitter its ring, the farthest first as the frame orders
-        // them; one the pool has no room for is left out.
-        for (const particles::EmitterDraw& kEmitter : frame.emitters) {
-            auto ring = rings.find(kEmitter.key);
-            const bool kFresh = ring == rings.end();
-            if (kFresh) {
-                const std::optional<std::uint32_t> kRoom =
-                    kEmitter.capacity > 0 ? roomFor(kEmitter.capacity) : std::nullopt;
-                if (!kRoom.has_value()) {
-                    ++leftOut;
-                    continue;
-                }
-                ring = rings
-                           .emplace(kEmitter.key,
-                                    Ring{.offset = *kRoom, .capacity = kEmitter.capacity, .generation = kEmitter.ring})
-                           .first;
-                cleared.push_back(kEmitter.key);
-            }
+            // Its last are its nearest.
+            const auto kFrom = frame.records.begin() + (emitter.first + (emitter.count - kCount));
+            emitter.first = static_cast<std::uint32_t>(records.size());
+            emitter.count = kCount;
+            records.insert(records.end(), kFrom, kFrom + kCount);
             const std::size_t kAt = blocks.size();
             blocks.resize(kAt + kBlockStride);
-            const EmitterBlock kBlock = blockOf(kEmitter, ring->second.offset, frame.clock);
+            const EmitterBlock kBlock = blockOf(emitter);
             std::memcpy(blocks.data() + kAt, &kBlock, sizeof(kBlock));
-            drawing.push_back(Drawn{.offset = ring->second.offset,
-                                    .capacity = kEmitter.capacity,
-                                    .spawned = kEmitter.spawned,
-                                    .fresh = kFresh,
-                                    .material = placeOf(kEmitter.material),
-                                    .corners = kEmitter.streak > 0 ? kStreakCorners : 6});
-            spawned += kEmitter.spawned;
+            drawing.push_back(Drawn{.first = emitter.first,
+                                    .count = kCount,
+                                    .material = placeOf(emitter.material),
+                                    .corners = emitter.streak > 0 ? kStreakCorners : 6});
         }
         emitting = !drawing.empty();
-        if (emitting) {
-            if (const mrhiResult kImported = mrhiImportBuffer(native, buffer, &pool); kImported != mrhi_success) {
-                return failed("the particles' pool could not join the frame", kImported);
-            }
-        }
-        return {};
     }
 
-    void declareRibbons(const particles::Frame& frame) {
-        ribboned = !frame.ribbons.empty();
+    void declareRibbons(const particles::Frame& frame, const Fitting& fits) {
+        ribboned = fits.ribbons;
         if (!ribboned) {
             return;
         }
@@ -560,23 +464,16 @@ struct Particles::State {
         emitting = false;
         ribboned = false;
         drawing.clear();
-        cleared.clear();
+        records.clear();
+        leftOut = 0;
         blocks.clear();
         points.clear();
         ribbonBlocks.clear();
         ribbonCounts.clear();
         ribbonMaterials.clear();
-        leftOut = 0;
-        spawned = 0;
         uploadPass.reset();
-        clearPass.reset();
-        spawnPass.reset();
         depthPass.reset();
         drawPass.reset();
-        // A frame drawing no emitter lets every ring go.
-        if (frame.emitters.empty()) {
-            rings.clear();
-        }
         if (frame.emitters.empty() && frame.ribbons.empty()) {
             return {};
         }
@@ -587,7 +484,7 @@ struct Particles::State {
             materials.emplace_back();
         }
         // The pipelines of the blends the frame draws with: until they are
-        // made, the frame draws none, and its rings wait.
+        // made, the frame draws none.
         std::array<bool, kBlends> wanted{};
         for (const particles::EmitterDraw& kEmitter : frame.emitters) {
             wanted.at(static_cast<std::size_t>(materials[placeOf(kEmitter.material)].blend)) = true;
@@ -599,8 +496,9 @@ struct Particles::State {
         if (!kReady) {
             return {};
         }
-        RAWFRAME_TRY(declareEmitters(frame));
-        declareRibbons(frame);
+        const Fitting kFits = fittingOf(frame, drawingWith.uploadBytes);
+        declareEmitters(frame, kFits);
+        declareRibbons(frame, kFits);
         if (!emitting && !ribboned) {
             return {};
         }
@@ -616,6 +514,7 @@ struct Particles::State {
         RAWFRAME_TRY(declareBuffer(sizeof(ViewBlock), viewResource, writes));
         if (emitting) {
             RAWFRAME_TRY(declareBuffer(blocks.size(), blocksResource, writes));
+            RAWFRAME_TRY(declareBuffer(recordBytes(), recordsResource, writes));
         }
         if (ribboned) {
             RAWFRAME_TRY(declareBuffer(points.size() * kPointBytes, pointsResource, writes));
@@ -644,22 +543,6 @@ struct Particles::State {
         uploadDef.accesses = writes.data();
         uploadDef.accessCount = static_cast<std::uint32_t>(writes.size());
         RAWFRAME_TRY(addPass(uploadDef, uploadPass));
-        // The new rings cleared, then the births, where any emitter
-        // spawns: passes of their own, so the births come after the
-        // clearing.
-        if (emitting) {
-            const std::array<mrhiAccess, 2> kSpawning = {wholeOf(blocksResource, mrhi_accessUniform),
-                                                         wholeOf(pool, mrhi_accessStorageReadWrite)};
-            mrhiPassDef def = mrhiDefaultPassDef();
-            def.accesses = kSpawning.data();
-            def.accessCount = static_cast<std::uint32_t>(kSpawning.size());
-            if (!cleared.empty()) {
-                RAWFRAME_TRY(addPass(def, clearPass));
-            }
-            if (spawned > 0) {
-                RAWFRAME_TRY(addPass(def, spawnPass));
-            }
-        }
         if (!with.depth.has_value()) {
             mrhiPassDef def = mrhiDefaultPassDef();
             def.depthTarget.resource = depth;
@@ -677,7 +560,7 @@ struct Particles::State {
         reads.push_back(behind);
         if (emitting) {
             reads.push_back(wholeOf(blocksResource, mrhi_accessUniform));
-            reads.push_back(wholeOf(pool, mrhi_accessStorageRead));
+            reads.push_back(wholeOf(recordsResource, mrhi_accessStorageRead));
         }
         if (ribboned) {
             reads.push_back(wholeOf(pointsResource, mrhi_accessStorageRead));
@@ -724,8 +607,11 @@ struct Particles::State {
             (!with.exposure.has_value() &&
              (outcome = mrhiPass_WriteBuffer(native, kPass, exposure, 0, kExposure.data(), sizeof(kExposure))) !=
                  mrhi_success) ||
-            (emitting && (outcome = mrhiPass_WriteBuffer(
-                              native, kPass, blocksResource, 0, blocks.data(), blocks.size())) != mrhi_success) ||
+            (emitting &&
+             ((outcome = mrhiPass_WriteBuffer(native, kPass, blocksResource, 0, blocks.data(), blocks.size())) !=
+                  mrhi_success ||
+              (outcome = mrhiPass_WriteBuffer(native, kPass, recordsResource, 0, records.data(), recordBytes())) !=
+                  mrhi_success)) ||
             (ribboned &&
              ((outcome = mrhiPass_WriteBuffer(
                    native, kPass, pointsResource, 0, points.data(), points.size() * kPointBytes)) != mrhi_success ||
@@ -735,44 +621,6 @@ struct Particles::State {
         }
         if (const mrhiResult kOutcome = mrhiPass_End(native, kPass); kOutcome != mrhi_success) {
             return failed("the particles' upload could not end", kOutcome);
-        }
-        return {};
-    }
-
-    result::Status recordBirths() {
-        const std::uint64_t kPoolBytes = std::uint64_t{capacity} * kParticleBytes;
-        // A new ring's every slot cleared, a slot each invocation; then
-        // each emitter's births, a particle each.
-        std::array<mrhiBinding, 2> spawning = {bufferAt(0, blocksResource, sizeof(EmitterBlock)),
-                                               bufferAt(1, pool, kPoolBytes)};
-        for (const auto& [kPass, kPipeline, kClearing] :
-             {std::tuple{clearPass, programs->clear, true}, std::tuple{spawnPass, programs->spawn, false}}) {
-            if (!kPass.has_value()) {
-                continue;
-            }
-            if (mrhiResult outcome = mrhi_success;
-                (outcome = mrhiPass_Begin(native, *kPass)) != mrhi_success ||
-                (outcome = mrhiPass_SetComputePipeline(native, *kPass, kPipeline)) != mrhi_success) {
-                return failed("the particles' births could not begin", outcome);
-            }
-            for (std::size_t at = 0; at < drawing.size(); ++at) {
-                const std::uint32_t kCount =
-                    kClearing ? (drawing[at].fresh ? drawing[at].capacity : 0) : drawing[at].spawned;
-                if (kCount == 0) {
-                    continue;
-                }
-                spawning[0].offset = at * kBlockStride;
-                if (mrhiResult outcome = mrhi_success;
-                    (outcome = mrhiPass_SetBindings(native, *kPass, 0, spawning.data(), spawning.size())) !=
-                        mrhi_success ||
-                    (outcome = mrhiPass_Dispatch(native, *kPass, (kCount + kSpawnGroup - 1) / kSpawnGroup, 1, 1)) !=
-                        mrhi_success) {
-                    return failed("an emitter's births could not be recorded", outcome);
-                }
-            }
-            if (const mrhiResult kOutcome = mrhiPass_End(native, *kPass); kOutcome != mrhi_success) {
-                return failed("the particles' births could not end", kOutcome);
-            }
         }
         return {};
     }
@@ -842,10 +690,9 @@ struct Particles::State {
         }
         if (emitting) {
             table[1].resource = blocksResource;
-            table[2] = bufferAt(2, pool, std::uint64_t{capacity} * kParticleBytes);
+            table[2] = bufferAt(2, recordsResource, recordBytes());
             std::optional<Blend> blending;
-            // Each emitter's ring, every slot an instance: the dead draw
-            // nothing.
+            // Each emitter's particles, an instance each.
             for (std::size_t at = 0; at < drawing.size(); ++at) {
                 const Drawn& kDrawn = drawing[at];
                 const Material& kMaterial = materials[kDrawn.material];
@@ -861,7 +708,7 @@ struct Particles::State {
                 bindMaterial(table, kMaterial, kDrawn.material);
                 if (mrhiResult outcome = mrhi_success;
                     (outcome = mrhiPass_SetBindings(native, kPass, 0, table.data(), table.size())) != mrhi_success ||
-                    (outcome = mrhiPass_Draw(native, kPass, kDrawn.corners, kDrawn.capacity, 0, kDrawn.offset)) !=
+                    (outcome = mrhiPass_Draw(native, kPass, kDrawn.corners, kDrawn.count, 0, kDrawn.first)) !=
                         mrhi_success) {
                     return failed("an emitter's particles could not be drawn", outcome);
                 }
@@ -878,7 +725,6 @@ struct Particles::State {
             return {};
         }
         RAWFRAME_TRY(recordUpload());
-        RAWFRAME_TRY(recordBirths());
         if (mrhiResult outcome = mrhi_success;
             depthPass.has_value() && ((outcome = mrhiPass_Begin(native, *depthPass)) != mrhi_success ||
                                       (outcome = mrhiPass_End(native, *depthPass)) != mrhi_success)) {
@@ -893,12 +739,10 @@ Particles::Particles(std::unique_ptr<State> state) noexcept : state_(std::move(s
 
 Particles::~Particles() = default;
 
-result::Result<std::unique_ptr<Particles>>
-Particles::create(render::Device& device, Target target, std::uint32_t capacity) {
+result::Result<std::unique_ptr<Particles>> Particles::create(render::Device& device, Target target) {
     auto state = std::make_unique<State>();
     state->device = &device;
     state->native = device.native();
-    state->capacity = capacity;
     state->programs = std::make_shared<Programs>();
     state->programs->device = &device;
     state->programs->native = device.native();
@@ -906,12 +750,10 @@ Particles::create(render::Device& device, Target target, std::uint32_t capacity)
     return std::unique_ptr<Particles>{new Particles{std::move(state)}};
 }
 
-result::Result<std::unique_ptr<Particles>>
-Particles::create(render::Device& device, const Particles& sharing, std::uint32_t capacity) {
+result::Result<std::unique_ptr<Particles>> Particles::create(render::Device& device, const Particles& sharing) {
     auto state = std::make_unique<State>();
     state->device = &device;
     state->native = device.native();
-    state->capacity = capacity;
     state->programs = sharing.state_->programs;
     return std::unique_ptr<Particles>{new Particles{std::move(state)}};
 }
@@ -931,29 +773,35 @@ bool Particles::enabled() const noexcept {
     return state_->drawPass.has_value();
 }
 
-void Particles::ended(bool submitted) noexcept {
-    if (!submitted) {
-        for (const std::uint64_t kKey : state_->cleared) {
-            state_->rings.erase(kKey);
-        }
-    }
-    state_->cleared.clear();
-}
-
 std::size_t Particles::emittersDrawn() const noexcept {
     return state_->emitting ? state_->drawing.size() : 0;
 }
 
-std::size_t Particles::emittersLeftOut() const noexcept {
-    return state_->leftOut;
+std::uint64_t Particles::particlesDrawn() const noexcept {
+    if (!state_->emitting) {
+        return 0;
+    }
+    std::uint64_t drawn = 0;
+    for (const Drawn& kDrawn : state_->drawing) {
+        drawn += kDrawn.count;
+    }
+    return drawn;
 }
 
-std::uint64_t Particles::spawned() const noexcept {
-    return state_->emitting ? state_->spawned : 0;
+std::uint64_t Particles::particlesLeftOut() const noexcept {
+    return state_->leftOut;
 }
 
 std::size_t Particles::ribbonsDrawn() const noexcept {
     return state_->ribboned ? state_->ribbonCounts.size() : 0;
+}
+
+std::uint64_t besideBytesOf(const particles::Frame& frame, std::size_t materials) noexcept {
+    if (frame.emitters.empty() && frame.ribbons.empty()) {
+        return 0;
+    }
+    return render::bufferUploadBytes(sizeof(ViewBlock)) + render::bufferUploadBytes(4 * sizeof(float)) +
+           render::bufferUploadBytes(std::uint64_t{std::max<std::size_t>(materials, 1)} * kBlockStride);
 }
 
 } // namespace rawframe::particles_gpu

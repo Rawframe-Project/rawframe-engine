@@ -56,10 +56,6 @@ struct RendererLimits {
     /// by default, and less where other views, the canvas or the UI draw in
     /// the same frame (`render::UploadBudget`).
     std::uint64_t uploadBytesPerFrame = render::kFrameUploadBytes / 4 * 3;
-    /// The live particles a view holds: the pool every
-    /// emitter's ring is found in, 48 bytes a particle; an emitter whose
-    /// ring it has no room for is left out.
-    std::uint32_t maximumParticles = 65536;
 };
 
 struct RendererStatistics {
@@ -117,11 +113,11 @@ struct RendererStatistics {
     /// (`final_output`).
     std::uint64_t postProcessesRun = 0;
     std::uint64_t postProcessesLeftOut = 0;
-    /// Particle emitters drawn, summed over the frames; those left out for
-    /// want of room in the pool; and the particles they spawned.
+    /// Particle emitters and their particles drawn, summed over the frames.
     std::uint64_t emittersDrawn = 0;
-    std::uint64_t emittersLeftOut = 0;
-    std::uint64_t particlesSpawned = 0;
+    std::uint64_t particlesDrawn = 0;
+    /// Particles past what its views may upload of them in a frame.
+    std::uint64_t particlesLeftOut = 0;
     /// Trails and beams drawn, summed over the frames.
     std::uint64_t ribbonsDrawn = 0;
     /// Models drawn by their material's own program in every pass that runs
@@ -180,6 +176,7 @@ public:
                  TextureSource textures = {},
                  std::span<TextureView* const> views = {});
 
+    void plan(render::UploadBudget& uploads) override;
     [[nodiscard]] result::Status declare(render::Frame& frame) override;
     [[nodiscard]] result::Status record(render::Frame& frame) override;
     void ended(bool submitted) noexcept override;
@@ -300,6 +297,7 @@ public:
     /// missed when the frame is not drawn.
     void stands() noexcept;
 
+    void plan(render::UploadBudget& uploads) override;
     [[nodiscard]] result::Status declare(render::Frame& frame) override;
     [[nodiscard]] result::Status record(render::Frame& frame) override;
     void ended(bool submitted) noexcept override;

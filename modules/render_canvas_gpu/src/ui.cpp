@@ -383,6 +383,25 @@ struct UiRenderer::State {
         return {};
     }
 
+    /// Everything of the list but its images: a block a box, a clip, a
+    /// gradient, a glyph, a shadow, and an image's place, one of each at
+    /// least.
+    void plan(render::UploadBudget& uploads) const {
+        if (list == nullptr || list->commands.empty()) {
+            return;
+        }
+        std::uint64_t bytes = render::bufferUploadBytes(sizeof(view));
+        for (const auto& [kCount, kFloats] : {std::pair{list->boxes.size(), kBoxFloats},
+                                              std::pair{list->clips.size(), kClipFloats},
+                                              std::pair{list->gradients.size(), kGradientFloats},
+                                              std::pair{list->glyphs.size(), kGlyphFloats},
+                                              std::pair{list->shadows.size(), kShadowFloats},
+                                              std::pair{list->images.size(), kImageFloats}}) {
+            bytes += render::bufferUploadBytes(std::max<std::size_t>(kCount, 1) * kFloats * sizeof(float));
+        }
+        uploads.needs(bytes);
+    }
+
     /// Chooses the images this frame draws: each held, or none.
     void choose(render::UploadBudget& uploads) {
         // The UI's share of the frame's uploads, for its images.
@@ -804,6 +823,10 @@ void UiRenderer::prepare(const ui::DrawList* list, ImageSource images, DeviceIma
 
 void UiRenderer::aim(std::optional<std::uint64_t> window) noexcept {
     state_->aimed = window;
+}
+
+void UiRenderer::plan(render::UploadBudget& uploads) {
+    state_->plan(uploads);
 }
 
 result::Status UiRenderer::declare(render::Frame& frame) {

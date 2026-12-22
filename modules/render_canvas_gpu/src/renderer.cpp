@@ -107,11 +107,9 @@ particles_gpu::Material particleMaterialOf(const material::CanvasMaterial& made)
 }
 
 /// The canvas as the particles see it: flat, `extent` meters each
-/// way from its middle, its depth a constant the clip keeps; the particle
-/// clock `clock`.
-particles_gpu::ViewBlock particleViewOf(const std::array<float, 2>& extent, float clock) noexcept {
-    particles_gpu::ViewBlock view{
-        .right = {1, 0, 0, clock}, .up = {0, 1, 0, particles::kClockPeriod}, .lens = {0, 1, 0, 0}};
+/// way from its middle, its depth a constant the clip keeps.
+particles_gpu::ViewBlock particleViewOf(const std::array<float, 2>& extent) noexcept {
+    particles_gpu::ViewBlock view{.right = {1, 0, 0, 0}, .up = {0, 1, 0, 0}, .lens = {0, 1, 0, 0}};
     view.viewProjection[0] = extent[0] > 0 ? 1 / extent[0] : 0;
     view.viewProjection[5] = extent[1] > 0 ? 1 / extent[1] : 0;
     view.viewProjection[14] = 0.5F;
@@ -309,6 +307,18 @@ struct CanvasRenderer::State {
         return (static_cast<std::size_t>(filter) * 2) + static_cast<std::size_t>(address);
     }
 
+    /// The corners and the materials the next frame writes, whatever room
+    /// there is; its particles take what is left as it declares.
+    void plan(render::UploadBudget& uploads) const {
+        if (frame == nullptr) {
+            return;
+        }
+        uploads.needs(render::bufferUploadBytes(frame->vertices.size() * kVertexBytes) +
+                      render::bufferUploadBytes(frame->indices.size() * sizeof(std::uint32_t)) +
+                      render::bufferUploadBytes(std::max<std::size_t>(frame->materials.size(), 1) * kBlockStride) +
+                      particles_gpu::besideBytesOf(frame->particles, frame->materials.size()));
+    }
+
     /// Chooses the textures this frame draws from; a draw whose texture
     /// is not chosen is left out.
     void
@@ -401,6 +411,10 @@ struct CanvasRenderer::State {
             ++statistics.framesWaiting;
             return {};
         }
+        // The particles, new every frame, before the textures, which can
+        // wait for another.
+        const std::uint64_t kParticleBytes = particles_gpu::uploadBytesOf(frame->particles, open.uploads->needsLeft());
+        open.uploads->needs(kParticleBytes);
         texturesOf(*frame, textures, *open.uploads);
         // Everything this frame uses: the textures it draws from, imported,
         // and this frame's corners and indices.
@@ -484,11 +498,14 @@ struct CanvasRenderer::State {
             return failed("the drawing pass could not be added", kAdded);
         }
         // The particles, trails, and beams over every sprite.
-        RAWFRAME_TRY(particles->declare(
-            frame->particles,
-            particleMaterials(),
-            particleViewOf(frame->extent, frame->particles.clock),
-            {.picture = open.picture, .exposure = std::nullopt, .depth = std::nullopt, .region = region}));
+        RAWFRAME_TRY(particles->declare(frame->particles,
+                                        particleMaterials(),
+                                        particleViewOf(frame->extent),
+                                        {.picture = open.picture,
+                                         .exposure = std::nullopt,
+                                         .depth = std::nullopt,
+                                         .region = region,
+                                         .uploadBytes = kParticleBytes}));
         declared = true;
         return {};
     }
@@ -690,7 +707,6 @@ struct CanvasRenderer::State {
             return;
         }
         held->ended(submitted);
-        particles->ended(submitted);
         const render::TextureStatistics& kHeld = held->statistics();
         statistics.texturesUploaded = kHeld.texturesUploaded;
         statistics.uploadBytes = kHeld.uploadBytes;
@@ -704,8 +720,8 @@ struct CanvasRenderer::State {
         statistics.draws += drawn;
         statistics.drawsLeftOut += leftOutNow;
         statistics.emittersDrawn += particles->emittersDrawn();
-        statistics.emittersLeftOut += particles->emittersLeftOut();
-        statistics.particlesSpawned += particles->spawned();
+        statistics.particlesDrawn += particles->particlesDrawn();
+        statistics.particlesLeftOut += particles->particlesLeftOut();
         statistics.ribbonsDrawn += particles->ribbonsDrawn();
     }
 
@@ -732,9 +748,7 @@ result::Result<std::unique_ptr<CanvasRenderer>> CanvasRenderer::create(render::D
     white.levels.push_back({.width = 1, .height = 1, .bytes = std::vector<std::byte>(4, std::byte{0xFF})});
     state->white = std::make_shared<const texture::Texture>(std::move(white));
     RAWFRAME_TRY(state->makePipeline());
-    RAWFRAME_TRY_ASSIGN(
-        state->particles,
-        particles_gpu::Particles::create(device, particles_gpu::Target::Picture, limits.maximumParticles));
+    RAWFRAME_TRY_ASSIGN(state->particles, particles_gpu::Particles::create(device, particles_gpu::Target::Picture));
     return std::unique_ptr<CanvasRenderer>{new CanvasRenderer{std::move(state)}};
 }
 
@@ -746,6 +760,10 @@ void CanvasRenderer::prepare(const render_canvas::CanvasFrame* frame,
     state_->textures = std::move(textures);
     state_->region = region;
     state_->bars = bars;
+}
+
+void CanvasRenderer::plan(render::UploadBudget& uploads) {
+    state_->plan(uploads);
 }
 
 result::Status CanvasRenderer::declare(render::Frame& frame) {

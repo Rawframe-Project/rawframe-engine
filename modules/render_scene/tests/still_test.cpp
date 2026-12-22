@@ -18,7 +18,6 @@ SceneFrame aFrame(double seconds) {
     frame.time = {seconds, seconds - (1.0 / 60.0)};
     frame.eye = {0, 2, 5};
     frame.temporal.jitter = {0.25F * static_cast<float>(seconds), 0};
-    frame.particles.clock = static_cast<float>(seconds);
     frame.draws.push_back(SceneDraw{.mesh = 1, .material = 0});
     frame.materials.push_back(noMaterial());
     frame.programs.resize(1);
@@ -79,7 +78,7 @@ RAWFRAME_TEST(AnEditedWorldStandsWhileTimeAloneMovesIt) {
     for (int at = 2; at < 5; ++at) {
         SceneFrame later = frame;
         later.time = {static_cast<double>(at), at - (1.0 / 60.0)};
-        later.particles.clock = static_cast<float>(at);
+        later.particles.records.resize(static_cast<std::size_t>(at));
         RAWFRAME_EXPECT(stillness.still(later, true));
     }
     SceneFrame moved = frame;

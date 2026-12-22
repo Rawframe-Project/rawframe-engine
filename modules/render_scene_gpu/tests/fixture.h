@@ -134,6 +134,8 @@ inline std::optional<std::vector<std::byte>> drawn(render::Framer& framer,
         }
     }
     RAWFRAME_EXPECT(framer.finish(kFrameWait).has_value());
+    // Whatever a test draws, the view named all it wrote.
+    RAWFRAME_EXPECT(framer.statistics().mostUnnamedBytes == 0);
     return framer.pixels();
 }
 

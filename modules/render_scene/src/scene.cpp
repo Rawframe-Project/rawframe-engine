@@ -479,7 +479,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
                       .sees =
                           [&kAxes, &kView](const Vector& center, float radius) {
                               return !outsideView(kAxes, kView, center, radius);
-                          }},
+                          },
+                      .forward = kForward},
                      materials,
                      settings.limits.particles,
                      camera.elapsed);
@@ -728,10 +729,6 @@ void Scene::shownAt(double seconds) noexcept {
 
 const SceneFrame& Scene::queue(const SceneCamera& camera) {
     return state_->queue(camera);
-}
-
-void Scene::undrawn() noexcept {
-    state_->particles.undrawn();
 }
 
 void Scene::replaceMaterials(std::vector<SceneMaterial> materials,

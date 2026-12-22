@@ -89,6 +89,10 @@ public:
         grown_ = false;
     }
 
+    /// Alone in its frames, it shares them with nobody.
+    void plan(render::UploadBudget& /*uploads*/) override {
+    }
+
     result::Status declare(render::Frame& frame) override {
         mrhiDevice* native = device_->native();
         share_ = render::UploadShare{std::uint64_t{1} << 26U};

@@ -238,7 +238,11 @@ struct Framer::State {
         if (const mrhiResult kDeclared = mrhiDeclareTexture(native, &pictureDef, &picture); kDeclared != mrhi_success) {
             return drop({}, failed("the picture could not be declared", kDeclared).error());
         }
+        // What every recorder writes is known before any takes a share.
         uploads.begin(device->frameTransferBytes());
+        for (FrameRecorder* recorder : recorders) {
+            recorder->plan(uploads);
+        }
         Frame open{.device = device,
                    .uploads = &uploads,
                    .width = target.width,
@@ -580,7 +584,7 @@ struct Framer::State {
             return std::unexpected<result::Error>{
                 named(failed("the frame could not be submitted", kSubmitted).error())};
         }
-        uploads.submitted(measure());
+        statistics.mostUnnamedBytes = std::max(statistics.mostUnnamedBytes, uploads.unnamed(measure()));
         device->handedOver(kHanding);
         for (FrameRecorder* recorder : recorders) {
             recorder->ended(true);

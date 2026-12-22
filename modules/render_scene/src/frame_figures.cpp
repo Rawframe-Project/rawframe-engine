@@ -64,7 +64,7 @@ void describeFrame(const SceneFrame& frame,
     stepsOf("translucent", std::span{frame.draws}.subspan(kOpaque), steps, leftOut);
     stepOf({.pass = "decals", .instances = static_cast<std::uint32_t>(frame.decals.size())}, steps, leftOut);
     for (const particles::EmitterDraw& kEmitter : frame.particles.emitters) {
-        stepOf({.pass = "particles", .material = kEmitter.material, .instances = kEmitter.capacity}, steps, leftOut);
+        stepOf({.pass = "particles", .material = kEmitter.material, .instances = kEmitter.count}, steps, leftOut);
     }
     stepOf(
         {.pass = "ribbons", .instances = static_cast<std::uint32_t>(frame.particles.ribbons.size())}, steps, leftOut);
@@ -99,6 +99,7 @@ void describeFrame(const SceneFrame& frame,
         {.name = "decals_culled", .value = counted(frame.decalsCulled)},
         {.name = "decals_over_limit", .value = counted(frame.decalsOverLimit)},
         {.name = "emitters", .value = counted(frame.particles.emitters.size())},
+        {.name = "particles", .value = counted(frame.particles.records.size())},
         {.name = "emitters_left_out", .value = counted(frame.particles.emittersLeftOut)},
         {.name = "particles_left_out", .value = counted(frame.particles.particlesLeftOut)},
         {.name = "ribbons", .value = counted(frame.particles.ribbons.size())},

@@ -673,7 +673,7 @@ RAWFRAME_TEST(OpaqueModelsAreGroupedByTheirMaterialsTexture) {
 }
 
 RAWFRAME_TEST(AnEmitterEmitsTheWayItsPoseTurnsIt) {
-    // Far from the origin, so its anchor is placed relative to the eye.
+    // Far from the origin, so its particles are placed relative to the eye.
     constexpr double kX = 100000;
     Rig rig;
     const auto kPlace = [&rig](double z, std::array<float, 4> turn) {
@@ -689,51 +689,13 @@ RAWFRAME_TEST(AnEmitterEmitsTheWayItsPoseTurnsIt) {
     const float kHalfTurn = std::sqrt(0.5F);
     kPlace(-10, {0, 0, kHalfTurn, kHalfTurn});
     kPlace(30, {0, 0, 0, 1});
-    const SceneFrame& kFrame = rig.frame({.eye = {kX, 0, 0}, .fovY = 1.2F, .aspect = 1});
+    // Its first particle born at the frame's end.
+    const SceneFrame& kFrame = rig.frame({.eye = {kX, 0, 0}, .fovY = 1.2F, .aspect = 1, .elapsed = 0.1F});
     RAWFRAME_EXPECT(kFrame.particles.emitters.size() == 1 && kFrame.particles.emittersLeftOut == 0);
     if (kFrame.particles.emitters.size() == 1) {
-        const particles::EmitterDraw& kDrawn = kFrame.particles.emitters[0];
-        RAWFRAME_EXPECT(near(kDrawn.direction[0], -1) && near(kDrawn.direction[1], 0));
-        RAWFRAME_EXPECT(near(kDrawn.anchor[0], 0) && near(kDrawn.anchor[2], -10));
+        RAWFRAME_EXPECT(kFrame.particles.records.size() == 1);
+        const particles::ParticleRecord& kDrawn = kFrame.particles.records[0];
+        RAWFRAME_EXPECT(near(kDrawn.velocity[0], -1) && near(kDrawn.velocity[1], 0));
+        RAWFRAME_EXPECT(near(kDrawn.place[0], 0) && near(kDrawn.place[2], -10));
     }
-}
-
-RAWFRAME_TEST(AFrameNotDrawnOwesItsBurstsToTheNext) {
-    Rig rig;
-    // Steady too, so its ring holds the bursts a frame owes.
-    particles::ParticleEmitter emitter{.rate = 128, .lifetime = 1, .speed = 1, .sizeStart = 0.1F, .burstCount = 3};
-    const world::EntityHandle kSparks = *rig.world.create();
-    RAWFRAME_EXPECT(rig.world.insertErased(kSparks, *rig.schema->find(kEmitterId), &emitter).has_value());
-    RAWFRAME_EXPECT(rig.world.insert(kSparks, *rig.schema->key<physics3d::Pose3D>(), {.z = -10, .qw = 1}).has_value());
-    // Frames a hundred and twenty-eight a second, the sparks bursting
-    // each, those `dropped` says not drawn: what the frames drawn burst.
-    const auto kBurst = [&rig, kSparks](int frames, const auto& dropped) {
-        SceneCamera camera{.fovY = 1.2F, .aspect = 1};
-        static_cast<void>(rig.frame(camera));
-        camera.elapsed = 1.0F / 128;
-        std::uint32_t burst = 0;
-        for (int frame = 1; frame <= frames; ++frame) {
-            auto* sparks =
-                static_cast<particles::ParticleEmitter*>(rig.world.getErased(kSparks, *rig.schema->find(kEmitterId)));
-            RAWFRAME_EXPECT(sparks != nullptr);
-            if (sparks != nullptr) {
-                ++sparks->bursts;
-            }
-            const SceneFrame& kFrame = rig.frame(camera);
-            if (dropped(frame)) {
-                rig.scene->undrawn();
-            } else if (kFrame.particles.emitters.size() == 1) {
-                burst += kFrame.particles.emitters[0].spawned - kFrame.particles.emitters[0].steady;
-            }
-        }
-        return burst;
-    };
-    // Every other frame drawn, then twenty in a row not: each burst
-    // spawns once.
-    RAWFRAME_EXPECT(kBurst(40, [](int frame) {
-                        return frame % 2 == 1;
-                    }) == 40 * 3);
-    RAWFRAME_EXPECT(kBurst(40, [](int frame) {
-                        return frame > 10 && frame <= 30;
-                    }) == 40 * 3);
 }
