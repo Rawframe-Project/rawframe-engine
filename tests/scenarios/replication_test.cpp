@@ -310,8 +310,9 @@ RAWFRAME_TEST(APublishLargerThanAnAcknowledgementIsSentOnce) {
 
 RAWFRAME_TEST(WhatIsUnansweredIsNotSentWithoutEnd) {
     // A round trip of a second, with a budget that could send the whole World
-    // again every tick: it settles, and its two values each
-    // go little more than once.
+    // again every tick: every value goes once and it settles. Only the
+    // player's two go again before the answer, since the client's prediction
+    // waits for them.
     Scenario far{
         {.latency = MonotonicDuration::fromMilliseconds(500)},
         {.stateBytesPerPublish = std::size_t{1} << 20U, .admissionTimeout = MonotonicDuration::fromSeconds(5)}};
@@ -323,7 +324,9 @@ RAWFRAME_TEST(WhatIsUnansweredIsNotSentWithoutEnd) {
         return scenario.server->statistics().recordsSent;
     };
     const std::uint64_t kSettled = kStep(far, 480);
-    RAWFRAME_EXPECT(far.mirrored() == kProps + 1 && kSettled < 3 * (kProps + 1));
+    const std::uint64_t kAgain = far.server->statistics().recordsResent;
+    RAWFRAME_EXPECT(far.mirrored() == kProps + 1 && kSettled == (2 * (kProps + 1)) + kAgain);
+    RAWFRAME_EXPECT(kAgain >= 2 * 5 && kAgain <= 2 * 15);
     RAWFRAME_EXPECT(kStep(far, 60) == kSettled);
 
     // A client that takes its mappings and then answers nothing more: what

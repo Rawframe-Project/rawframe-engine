@@ -861,7 +861,10 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
             }
             playerPending += kPlayer ? 1 : 0;
             settled = false;
-            if (replica.sent && !replica.lost && tick.value - replica.sentAt < kWait &&
+            // The player's own do not wait for a far client's answer: until
+            // they arrive, nothing confirms what it predicts.
+            if (replica.sent && !replica.lost &&
+                tick.value - replica.sentAt < (kPlayer ? settings.resendAfter : kWait) &&
                 sameBytes(replica.lastSent.bytes(), kValue)) {
                 continue;
             }
