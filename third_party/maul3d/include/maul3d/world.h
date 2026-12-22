@@ -49,7 +49,11 @@ extern "C"
     /// both hooks null for serial execution. A range can run the
     /// narrow phase, whose deepest call, a height field pair's, keeps
     /// under 48 KiB on the stack: give the threads that run ranges at
-    /// least 64 KiB of stack.
+    /// least 64 KiB of stack. The solver's substeps are one task whose
+    /// ranges join in working through its stages in order; a range may
+    /// spin while other ranges finish a stage, but never waits for a
+    /// range that has not started, so any schedule finishes, the
+    /// ranges run inside enqueueTask or finishTask included.
     typedef void m3TaskFunction(int32_t startIndex, int32_t endIndex, void* taskContext);
     typedef void* m3EnqueueTaskFunction(m3TaskFunction* task, int32_t itemCount, int32_t minRange,
                                         void* taskContext, void* userContext);
@@ -412,8 +416,8 @@ extern "C"
     /// direction must be near-unit when speed is nonzero; speed is
     /// within 1e5 m/s, gustHertz within 1e5 and gustScale within 1e4,
     /// each non-negative, on the call and on replay alike. The wind
-    /// blows soft particles only; push rigid bodies with forces.
-    /// Journaled.
+    /// blows soft particles, and rigid bodies once m3World_SetWindDrag
+    /// gives it a drag. Journaled.
     /// A null world does nothing. A non-finite direction, a negative or NaN
     /// speed, gust frequency or gust scale, one past 1e5, 1e5 or 1e4 or
     /// infinite, or a direction whose squared length is outside [0.99, 1.01]
@@ -429,6 +433,59 @@ extern "C"
     /// Safe from any thread; a world is used by one thread at a time.
     M3_API void m3World_SetWind(m3World* world, m3Vec3 direction, float speed, float gustHertz,
                                 float gustScale);
+
+    /// The wind's pull on rigid bodies. While the wind blows, each awake
+    /// dynamic body's velocity is drawn toward the wind's velocity at a
+    /// rate of drag times the body's area over its mass, per second: a
+    /// light body with a broad face drifts sooner than a dense one. A
+    /// body's area is its shapes' volume over twice its reach from its
+    /// center, two thirds of a ball's disk. The wind wakes no sleeping
+    /// body. A drag of 0, the default, leaves rigid bodies alone.
+    /// Journaled.
+    /// A null world does nothing. A drag that is negative, not finite or
+    /// past 1e4, or a call from host code the world is running, changes
+    /// nothing, is not journaled and counts one misuse.
+    ///
+    /// @param world  The world.
+    /// @param drag   The pull, in kilograms per square meter per second.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time.
+    M3_API void m3World_SetWindDrag(m3World* world, float drag);
+
+    /// Returns the wind's pull on rigid bodies.
+    ///
+    /// @param world  The world.
+    /// @return The drag; 0 for a null world.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
+    M3_API float m3World_GetWindDrag(const m3World* world);
+
+    /// Reads the wind back as m3World_SetWind set it. Each out pointer may
+    /// be null; a null world writes zeros.
+    ///
+    /// @param world         The world.
+    /// @param directionOut  Receives the direction.
+    /// @param speedOut      Receives the speed, m/s.
+    /// @param gustHertzOut  Receives the gust frequency, hertz.
+    /// @param gustScaleOut  Receives the gust's share of the speed.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
+    M3_API void m3World_GetWind(const m3World* world, m3Vec3* directionOut, float* speedOut,
+                                float* gustHertzOut, float* gustScaleOut);
+
+    /// Returns the wind's velocity at the current step, the gust included:
+    /// what the next step blows soft particles and rigid bodies toward, so
+    /// foliage, cloth and particles can follow the same wave. Zero while the
+    /// wind does not blow.
+    ///
+    /// @param world  The world.
+    /// @return The velocity, m/s; zero for a null world.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time, or by
+    /// several readers at once.
+    M3_API m3Vec3 m3World_GetWindVelocity(const m3World* world);
 
     /// Advance the simulation: collide, then the Soft Step solver
     /// with the given substep count (1..256) over dt, 1e-4 to 10
@@ -797,6 +854,12 @@ extern "C"
         m3Pos3 point;   // the world hit point
         m3Vec3 normal;  // the world surface normal; zero on initial overlap
         float fraction; // the hit is origin + fraction * translation
+        /// The material group of the mesh triangle or height field cell
+        /// struck, as m3MeshShape_SetMaterials or
+        /// m3HeightFieldShape_SetMaterials painted it (0 when unpainted),
+        /// so a hit can tell grass from rock on one terrain; 0 on any
+        /// other shape.
+        int32_t material;
     } m3CastHit;
 
     /// The mover toolkit: pure queries and a pure plane

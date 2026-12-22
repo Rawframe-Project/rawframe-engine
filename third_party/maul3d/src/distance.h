@@ -89,4 +89,17 @@ typedef struct m3TOIOutput
 // reports overlapped.
 m3TOIOutput m3TimeOfImpact(const m3TOIInput* input);
 
+// Time of impact for sweeps that do not turn, as a shape cast's are: a
+// GJK ray cast (van den Bergen) of B's path against A's core grown by
+// the target distance. It keeps m3TimeOfImpact's target, tolerance and
+// stop rule and returns its states; a sweep that turns goes to
+// m3TimeOfImpact. boxA is m3ProxyIsBox(&input->proxyA), which a caller
+// that culls by the box has already worked out.
+m3TOIOutput m3CastTimeOfImpact(const m3TOIInput* input, bool boxA);
+
+// Whether a proxy is a box hull as m3BuildBoxHull lays it out: eight
+// corners at the signs of its half extents, in that order. The half
+// extents are its corner 6.
+M3_NODISCARD bool m3ProxyIsBox(const m3DistanceProxy* proxy);
+
 #endif // MAUL3D_SRC_DISTANCE_H

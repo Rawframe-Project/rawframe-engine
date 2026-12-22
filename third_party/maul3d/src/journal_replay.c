@@ -593,6 +593,22 @@ M3_NODISCARD static bool ApplySetWind(m3World* world, const m3ReplayRecord* r)
     return true;
 }
 
+M3_NODISCARD static bool ApplySetWindDrag(m3World* world, const m3ReplayRecord* r)
+{
+    float value;
+    if (r->bytes != (int32_t)sizeof(value))
+    {
+        return false;
+    }
+    memcpy(&value, r->payload, sizeof(value));
+    if (m3WindDragCheck(value) != m3_success)
+    {
+        return false; // hostile bytes fail loudly
+    }
+    m3SetWindDragInternal(world, value);
+    return true;
+}
+
 M3_NODISCARD static bool ApplySetHitEventThreshold(m3World* world, const m3ReplayRecord* r)
 {
     const uint8_t* payload = r->payload;
@@ -680,6 +696,7 @@ static const ReplayCommand s_commands[m3_opCount] = {
     [m3_opDestroyWaterVolume] = {m3ReplayDestroyWaterVolume},
     [m3_opRebuildBroadphase] = {ApplyRebuildBroadphase},
     [m3_opSetMeshMaterials] = {m3ReplaySetMeshMaterials},
+    [m3_opSetHeightFieldMaterials] = {m3ReplaySetHeightFieldMaterials},
     [m3_opMotorJointSetOffsets] = {m3ReplayMotorJointSetOffsets},
     [m3_opJointSetSteer] = {m3ReplayJointSetSteer},
     [m3_opSetShapeGeom] = {m3ReplaySetShapeGeom},
@@ -688,6 +705,7 @@ static const ReplayCommand s_commands[m3_opCount] = {
     [m3_opEnableSleep] = {ApplyWorldFlag},
     [m3_opEnableContinuous] = {ApplyWorldFlag},
     [m3_opSetWind] = {ApplySetWind},
+    [m3_opSetWindDrag] = {ApplySetWindDrag},
     [m3_opSetSurfaceVelocity] = {m3ReplaySetSurfaceVelocity},
     [m3_opSetFilter] = {m3ReplaySetFilter},
     [m3_opSetBodyParam] = {ApplyBodyParam},
@@ -698,6 +716,7 @@ static const ReplayCommand s_commands[m3_opCount] = {
     [m3_opDistanceJointSetLength] = {m3ReplayDistanceJointSetLength},
     [m3_opSphericalJointSetCone] = {m3ReplaySphericalJointSetCone},
     [m3_opGenericJointSetSpring] = {m3ReplayGenericJointSetSpring},
+    [m3_opGenericJointSetLimitSoftness] = {m3ReplayGenericJointSetLimitSoftness},
     [m3_opSetHitEventThreshold] = {ApplySetHitEventThreshold},
     [m3_opEnableShapeHitEvents] = {m3ReplayShapeFlag},
     [m3_opEnableShapePreSolve] = {m3ReplayShapeFlag},

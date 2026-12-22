@@ -13,7 +13,9 @@
 // double rotations. A move detaches a leaf and reattaches it through the
 // same descent, reusing its node and its old parent node, so a proxy id
 // never changes while the shape lives. A rebuild splits the leaves top
-// down at the median centroid along the widest axis.
+// down at the median centroid along the widest axis, and leaves the tree
+// unworn: the wear counts the leaf changes since, which the broadphase
+// rebuilds the tree after.
 //
 // Every decision is a comparison of double sums and products, so the
 // tree shape is a pure function of the operation history.
@@ -22,6 +24,7 @@
 
 #include "allocator.h"
 
+#include <float.h>
 #include <string.h>
 
 static void Union(const m3TreeNode* a, const double lo[3], const double hi[3], double outLo[3],
@@ -83,6 +86,14 @@ static void ResetNodes(m3Tree* tree)
     tree->freeList = tree->capacity > 0 ? 0 : M3_TREE_NULL;
     tree->root = M3_TREE_NULL;
     tree->nodeCount = 0;
+    tree->wear = 0;
+}
+
+// Each leaf change wears the tree: its boxes overlap more after every
+// greedy insertion, until a rebuild.
+static void Wear(m3Tree* tree)
+{
+    tree->wear += tree->wear < tree->capacity ? 1 : 0;
 }
 
 m3Tree m3TreeCreate(m3Heap* heap, int32_t capacity)
@@ -368,6 +379,7 @@ int32_t m3TreeInsert(m3Tree* tree, const double lo[3], const double hi[3], int32
     tree->nodes[leaf].height = 0;
     tree->nodes[leaf].mask = mask;
     Attach(tree, leaf, empty ? M3_TREE_NULL : TakeNode(tree));
+    Wear(tree);
     return leaf;
 }
 
@@ -380,6 +392,7 @@ void m3TreeRemove(m3Tree* tree, int32_t nodeId)
         GiveNode(tree, junction);
     }
     GiveNode(tree, nodeId);
+    Wear(tree);
 }
 
 void m3TreeMove(m3Tree* tree, int32_t nodeId, const double lo[3], const double hi[3])
@@ -388,6 +401,7 @@ void m3TreeMove(m3Tree* tree, int32_t nodeId, const double lo[3], const double h
     int32_t junction = Detach(tree, nodeId);
     SetBounds(tree->nodes + nodeId, lo, hi);
     Attach(tree, nodeId, junction);
+    Wear(tree);
 }
 
 void m3TreeSetMask(m3Tree* tree, int32_t nodeId, uint32_t mask)
@@ -444,6 +458,133 @@ void m3TreeQueryMask(const m3Tree* tree, const double lo[3], const double hi[3],
         M3_ASSERT(top + 2 <= M3_TREE_STACK_CAPACITY);
         stack[top++] = node->child2;
         stack[top++] = node->child1;
+    }
+}
+
+// A sweep's path, set up once so each node costs a few loads: the box
+// face it enters and leaves by on each axis it moves along, and the pad
+// folded into the origin. The rounding of the fold moves an entry by a
+// few ulps of a double, which m3SweepPad's margin covers.
+typedef struct SweepPath
+{
+    int32_t moving[3]; // the axes the path moves along
+    int32_t movingCount;
+    int32_t enterSide[3]; // 0 when it enters by the low face, 1 by the high
+    double enterFrom[3];  // the origin less or more the pad, by that face
+    double leaveFrom[3];
+    double inverse[3];
+    double lowest[3];  // a still axis' origin less the pad, else open
+    double highest[3]; // and more it
+} SweepPath;
+
+static SweepPath MakeSweepPath(const double origin[3], const double delta[3], double pad)
+{
+    SweepPath path;
+    memset(&path, 0, sizeof(path));
+    for (int32_t k = 0; k < 3; ++k)
+    {
+        double below = origin[k] - pad;
+        double above = origin[k] + pad;
+        path.lowest[k] = -DBL_MAX;
+        path.highest[k] = DBL_MAX;
+        if (delta[k] == 0.0)
+        {
+            path.lowest[k] = below;
+            path.highest[k] = above;
+            continue;
+        }
+        path.inverse[k] = 1.0 / delta[k];
+        path.enterSide[k] = delta[k] > 0.0 ? 0 : 1;
+        path.enterFrom[k] = delta[k] > 0.0 ? above : below;
+        path.leaveFrom[k] = delta[k] > 0.0 ? below : above;
+        path.moving[path.movingCount++] = k;
+    }
+    return path;
+}
+
+// The fraction in [0, limit] at which the path enters the node's box
+// grown by the pad, or a value past limit when it never does.
+static inline double SweepEntry(const m3TreeNode* node, const SweepPath* path, double limit)
+{
+    // The axes the path does not move along, unrolled; a moving axis'
+    // bounds are open, so it passes.
+    bool outside = (node->lo[0] > path->highest[0]) | (node->hi[0] < path->lowest[0]) |
+                   (node->lo[1] > path->highest[1]) | (node->hi[1] < path->lowest[1]) |
+                   (node->lo[2] > path->highest[2]) | (node->hi[2] < path->lowest[2]);
+    if (outside)
+    {
+        return limit + 1.0;
+    }
+    const double* faces[2] = {node->lo, node->hi};
+    double enter = 0.0;
+    double leave = limit;
+    for (int32_t i = 0; i < path->movingCount; ++i)
+    {
+        int32_t k = path->moving[i];
+        int32_t side = path->enterSide[k];
+        double near = (faces[side][k] - path->enterFrom[k]) * path->inverse[k];
+        double far = (faces[1 - side][k] - path->leaveFrom[k]) * path->inverse[k];
+        enter = near > enter ? near : enter;
+        leave = far < leave ? far : leave;
+    }
+    return enter <= leave ? enter : limit + 1.0;
+}
+
+typedef struct SweepItem
+{
+    int32_t node;
+    double entry;
+} SweepItem;
+
+void m3TreeSweep(const m3Tree* tree, const double origin[3], const double delta[3], double pad,
+                 float maxFraction, m3TreeSweepFunction fn, void* context)
+{
+    if (tree->root == M3_TREE_NULL)
+    {
+        return;
+    }
+    SweepPath path = MakeSweepPath(origin, delta, pad);
+    float fraction = maxFraction;
+    SweepItem stack[M3_TREE_STACK_CAPACITY];
+    int32_t top = 0;
+    const m3TreeNode* nodes = tree->nodes;
+    double rootEntry = SweepEntry(nodes + tree->root, &path, (double)fraction);
+    if (rootEntry <= (double)fraction)
+    {
+        stack[top++] = (SweepItem){tree->root, rootEntry};
+    }
+    while (top > 0)
+    {
+        SweepItem item = stack[--top];
+        double limit = (double)fraction;
+        if (item.entry > limit)
+        {
+            continue; // a nearer leaf has since cut the sweep short
+        }
+        const m3TreeNode* node = nodes + item.node;
+        if (node->height == 0)
+        {
+            fraction = fn(node->userData, context);
+            continue;
+        }
+        // The nearer child goes on top, so it is tested first.
+        SweepItem a = {node->child1, SweepEntry(nodes + node->child1, &path, limit)};
+        SweepItem b = {node->child2, SweepEntry(nodes + node->child2, &path, limit)};
+        if (b.entry < a.entry)
+        {
+            SweepItem swap = a;
+            a = b;
+            b = swap;
+        }
+        M3_ASSERT(top + 2 <= M3_TREE_STACK_CAPACITY);
+        if (b.entry <= limit)
+        {
+            stack[top++] = b;
+        }
+        if (a.entry <= limit)
+        {
+            stack[top++] = a;
+        }
     }
 }
 
