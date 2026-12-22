@@ -90,6 +90,8 @@ typedef struct {
     // one place where a name inside a shape can go unwritten while the shape
     // itself is held everywhere.
     bool named;
+    // `ok`: the case of a `failure` enum that says it worked.
+    bool ok;
 } KestVariantType;
 
 struct KestType {
@@ -147,6 +149,10 @@ struct KestType {
     uint32_t param_count;
     uint32_t type_param_count;
     uint32_t type_arg_count;
+    // Where two of them were found to compare, kept for the reason `writes` is:
+    // the program, or for a type with a name in it the first name of the
+    // generic it was asked in, since what a name can do is what that one says.
+    const void *compares_in;
     // How many slots a value of this type occupies. One for everything that
     // fits in a machine word, and the sum of its members for a struct.
     uint16_t slots;
@@ -155,6 +161,18 @@ struct KestType {
     // host already has.
     uint16_t byte_size;
     uint16_t byte_align;
+    // How many values and cases it is with every one of them written out, set
+    // with its size: nought until then, and for what is one word.
+    uint32_t spread;
+    // Whether the checker found that one is written in a hole: asked wherever
+    // a program does it, and answered by a walk of all it holds. Only a yes is
+    // kept, since a no says of what.
+    bool writes;
+    // Whether it was too big or held itself, and so holds nothing now.
+    bool refused;
+    // A copy of a shape only: something was wrong with it while nothing was
+    // said, so nobody was told.
+    bool unsaid;
     // INT and FLOAT.
     uint8_t width;
     // PARAM only: what the generic this one stands in for says it can do,
@@ -185,7 +203,82 @@ struct KestType {
     // STRUCT only: one of the language's own `vec2`, `vec3` and `vec4`, which
     // have operators a struct a program declares has not.
     bool vector;
+    // FN only: `-> bool fails`. Not a part of what the function is as a value
+    // -- two types apart only in this are one type -- because it says how a
+    // call's answer is read and not what the call does.
+    bool fails;
+    // ENUM only: `enum E failure`, and every copy of a shape marked so.
+    bool failure;
+    // How deep this type is, counted the first time it is asked and kept:
+    // nought until then. See `kest_type_depth`.
+    uint8_t depth;
+    // How many types it is written with, counted the first time it is asked
+    // and kept: nought until then. See `kest_type_size`.
+    uint16_t size;
 };
+
+// How deep the types a generic is copied for may be, a type one deep and
+// each type it is made of one more: `[[i32]]` is three. A generic that calls
+// itself with a bigger type than it was given, or a struct that holds a copy
+// of itself over a bigger type, asks for copies without end, and this is
+// where that stops (`K0375`).
+#define KEST_MOST_TYPE_DEPTH 32
+
+// How many types the types a generic is copied for may be written with, each
+// mention counted: `P<[i32], [i32]>` is five. Depth alone does not bound it:
+// a struct that holds a copy of itself over a pair of what it was given
+// doubles it at every step within the depth, and the name of the copy, which
+// is what a copy is found by, with it (`K0377`).
+#define KEST_MOST_TYPE_SIZE 4096
+
+// How many values and cases the types of a program may be together, each type
+// counted with every case of every enum in it written out: what laying them
+// out writes, forty bytes a value and eight a case.
+#define KEST_MOST_SPREAD 1048576u
+
+// How many copies of generics a program may make, functions and structs
+// together. Depth alone does not end a generic that asks for two bigger
+// copies of itself, `f([x])` and `f(o)` with `o: T?` inside `f<T>`: that is
+// two to the thirty-second copies, each within the depth (`K0376`). It is five
+// times what the largest program the compile benchmark writes makes, and low
+// enough that reaching it is quick in every build, the sanitised one too,
+// whose arena checks itself at every allocation.
+#define KEST_MOST_COPIES 16384u
+
+// What a value was found to be when it was asked without a word said: which
+// one, among which names, and with what wanted of it, which is NULL for
+// nothing.
+typedef struct {
+    const KestExpr *asked;
+    const KestType *wanted;
+    KestType *type;
+    uint32_t among;
+} KestAnswer;
+
+// Which of the ceilings on types has been said to be reached, each of which is
+// said once rather than at every call past it: one copy too many, and one over
+// a type too deep or written with too many. What was said while a question was
+// quiet was said to nobody, so whoever asks quietly puts back what stood here.
+typedef struct {
+    bool copies;
+    bool depth;
+    bool size;
+    // And on what the types of the program are together: the ones after the
+    // first that is refused are over it for what is left, which says nothing
+    // about them.
+    bool spread;
+} KestCeilings;
+
+// A set of names in scope, as the one it was made from and the name that was
+// added. A body read twice adds the same names to the same sets, and is among
+// the same ones both times.
+typedef struct {
+    const KestSource *source;
+    const KestType *type;
+    uint32_t from;
+    uint32_t offset;
+    uint32_t among;
+} KestScope;
 
 typedef struct KestInstance KestInstance;
 
@@ -284,6 +377,9 @@ typedef struct {
     // Primitives and structs, in declaration order.
     KestType **types;
     uint32_t type_count;
+    // How many of them there were when the first body was checked, and nought
+    // before: every one after those is a copy of a generic.
+    uint32_t declared_types;
     uint32_t type_capacity;
     // And where each of them is, by name, for the reason the globals below
     // have one. A program holds every file's types rather than one file's, so
@@ -368,6 +464,23 @@ typedef struct {
     // was.
     uint32_t *instances_by_use;
     uint32_t instances_by_use_slots;
+    // Copies of generic structs and enums made so far, which with
+    // `instance_count` is what `KEST_MOST_COPIES` holds.
+    uint32_t struct_copies;
+    // How many sets of names in scope there have been, and each with a name
+    // of its own in it. Tables with room for twice what they hold, whose empty
+    // places hold no set and nothing asked.
+    uint32_t scopes;
+    KestScope *scoped;
+    uint32_t scope_count;
+    uint32_t scope_room;
+    // What has been asked quietly.
+    KestAnswer *answers;
+    uint32_t answer_count;
+    uint32_t answer_room;
+    // Set when a copy was refused for being one too many.
+    bool copies_full;
+    KestCeilings said;
     // Where every name was written and what it named. Filled by the checker,
     // read by whatever asks about a place in a file.
     KestUse *uses;
@@ -415,6 +528,20 @@ typedef struct {
     // tree was countable because the parser makes nodes in three places, and
     // this is the same for the stage above it.
     uint32_t types_made;
+    // And what those of them that hold others are together, written out.
+    uint64_t spread;
+    // While the fields and cases of the program are read, and how many copies
+    // of shapes are having theirs filled in; and the types made meanwhile,
+    // which have no size until neither is going on.
+    bool reading;
+    uint32_t filling;
+    KestType **unsettled;
+    uint32_t unsettled_count;
+    uint32_t unsettled_capacity;
+    // How many errors had gone unheard when the first of those was begun, and
+    // how many copies are `unsaid`.
+    uint32_t heard;
+    uint32_t unsaid;
 } KestProgram;
 
 // A generic function with its type names bound. The symbol is what the copy
@@ -428,6 +555,9 @@ struct KestInstance {
     KestType **bindings;
     uint32_t count;
     bool checked;
+    // Whether something was wrong with what it takes and gives while nothing
+    // was said, as `unsaid` of a type.
+    bool unsaid;
     // The call that made this copy, and the file it is in. A mistake in a
     // generic body is a mistake in one of its copies, and which one is the
     // call that asked for it.
@@ -571,6 +701,24 @@ const KestSymbol *kest_first_under(KestProgram *program, const char *name,
 KestType *kest_struct_of(KestProgram *program, KestType *shape, KestType **args,
                          uint32_t count);
 
+// How deep `type` is: one, and one more than the deepest type it is made of --
+// what it holds, what it takes and gives, and what it is a copy over -- and
+// never more than one past `KEST_MOST_TYPE_DEPTH`. A struct's fields are not
+// what it is made of here, because a field may name the struct again.
+uint32_t kest_type_depth(KestType *type);
+
+// How many types `type` is written with: one, and every mention of each type
+// it is made of, counted the way `kest_type_depth` walks and never more than
+// one past `KEST_MOST_TYPE_SIZE`.
+uint32_t kest_type_size(KestType *type);
+
+// Whether `type` is an error or is made of one, read down what
+// `kest_type_depth` reads. An error type agrees with every type, so a copy
+// asked for over one would be found as whichever copy its slot reached first:
+// a copy is never made or found over one. Bounded by the depth, so it is asked
+// after the depth is.
+bool kest_type_mentions_error(const KestType *type);
+
 // Whether a type mentions a name that is standing for itself.
 bool kest_mentions_name(const KestType *type);
 
@@ -583,9 +731,12 @@ KestType *kest_substitute(KestProgram *program, KestType *type,
                           KestSpan span);
 
 // Works out what each type name has to stand for by putting a declared type
-// beside the one that was passed. False when two uses disagree.
-bool kest_unify(const KestType *declared, const KestType *given,
-                const char **names, KestType **bindings, uint32_t count);
+// beside the one that was passed. False when two uses disagree. A function
+// named where a value goes stands for its type and not for itself: a name
+// bound to it would be that one function everywhere the copy says the name.
+bool kest_unify(KestProgram *program, const KestType *declared,
+                const KestType *given, const char **names, KestType **bindings,
+                uint32_t count);
 
 // Binds the type names a generic declaration or instance brought into scope.
 // Anything resolved while they are bound sees them and nothing else does.
@@ -610,8 +761,20 @@ KestType *kest_resolve_type_ref(KestProgram *program, const KestTypeRef *ref);
 
 // Makes the type of an array holding this element, for a literal whose type
 // nobody wrote down.
+// Says what was wrong with a type, or one it is made of, that a quiet question
+// asked for first.
+void kest_say_unsaid(KestProgram *program, KestType *type);
+
+// In a build that checks itself, that every type has the size of what it
+// holds.
+void kest_types_hold_together(const KestProgram *program);
+
 KestType *kest_array_of(KestProgram *program, KestType *element);
-KestType *kest_optional_of(KestProgram *program, KestType *element);
+// What has no type because something was wrong with it. It is one word, so what
+// holds one has a size like any other.
+KestType *kest_error_type(KestProgram *program);
+KestType *kest_optional_of(KestProgram *program, KestType *element,
+                           const KestSource *where, KestSpan span);
 KestType *kest_ref_of(KestProgram *program, KestType *element);
 // That many of something, laid out where it stands rather than behind a
 // handle. Copying one copies all of it. One bigger than a value may be is
@@ -759,8 +922,28 @@ uint64_t kest_mix(uint64_t bits);
 // machine runs one of these for every `+`, `-` and `*` on a number narrower
 // than a slot, and a call across a file for a switch of six cases cost more
 // than the dispatch that reached it: a loop hop went from sixteen nanoseconds
-// to twelve when this stopped being a call.
-static inline int64_t kest_narrow_to(uint16_t scalar, int64_t value) {
+// to twelve when this stopped being a call. `inline` alone is a suggestion
+// the compiler declines inside the machine's loop, which is the one place it
+// matters, so where it can be told it is.
+//
+// And an `i32`, the width a whole number is unless it says otherwise, is asked
+// about before the switch and told to the compiler as the likely one: left in
+// the switch, every `i32` a program narrowed went through a table of jumps,
+// an indirect branch of its own beside the one that reached the instruction.
+// Out of it, an `i32` add checks in a compare and a sign extension, which was
+// a tenth of the instructions `bench/control.kest` runs.
+#if defined(__GNUC__)
+#define KEST_NARROW_INLINE __attribute__((always_inline))
+#define KEST_LIKELY(test) __builtin_expect(!!(test), 1)
+#else
+#define KEST_NARROW_INLINE
+#define KEST_LIKELY(test) (test)
+#endif
+static inline KEST_NARROW_INLINE int64_t kest_narrow_to(uint16_t scalar,
+                                                        int64_t value) {
+    if (KEST_LIKELY(scalar == KEST_L_I32)) {
+        return (int32_t)value;
+    }
     switch (scalar) {
     case KEST_L_I8:
         return (int8_t)value;
@@ -779,6 +962,143 @@ static inline int64_t kest_narrow_to(uint16_t scalar, int64_t value) {
         return value;
     }
 }
+
+// How many bits a whole number of this scalar has, which is as far as one
+// can be shifted.
+static inline KEST_NARROW_INLINE int64_t kest_scalar_bits(uint16_t scalar) {
+    switch (scalar) {
+    case KEST_L_I8:
+    case KEST_L_U8:
+    case KEST_L_FLAGS8:
+        return 8;
+    case KEST_L_I16:
+    case KEST_L_U16:
+    case KEST_L_FLAGS16:
+        return 16;
+    case KEST_L_I32:
+    case KEST_L_U32:
+    case KEST_L_FLAGS32:
+        return 32;
+    default:
+        return 64;
+    }
+}
+
+// Set on the width a narrowing names when what it narrows is a `u64`, whose
+// numbers past the top of an `i64` sit in a slot with the top bit set: read
+// as they are written, they would pass for negative numbers that fit.
+#define KEST_NARROW_FROM_U64 0x100u
+
+// Whether a number cut to a width is still the number, which is what makes
+// a narrowing an overflow: every integer narrower than a slot is worked out
+// in sixty-four bits, where its `+`, `-` and `*` cannot overflow, and is
+// then cut. At the two widths of a slot there is nothing to cut, and a
+// narrowing there is a change of sign: a `u64` fits when its top bit is
+// clear, as does an `i64` from a `u64`.
+static inline KEST_NARROW_INLINE bool kest_narrow_fits(uint16_t scalar,
+                                                       int64_t value) {
+    if (KEST_LIKELY(scalar == KEST_L_I32)) {
+        return (int32_t)value == value;
+    }
+    if ((scalar & KEST_NARROW_FROM_U64) != 0) {
+        if (value < 0) {
+            return false;
+        }
+        scalar = (uint16_t)(scalar & ~KEST_NARROW_FROM_U64);
+    }
+    switch (scalar) {
+    case KEST_L_I64:
+        return true;
+    case KEST_L_U64:
+        return value >= 0;
+    default:
+        return kest_narrow_to(scalar, value) == value;
+    }
+}
+
+// Which arithmetic `kest_arith_fits` works out.
+typedef enum {
+    KEST_ARITH_ADD,
+    KEST_ARITH_SUB,
+    KEST_ARITH_MUL,
+} KestArith;
+
+// `+`, `-` or `*` at a width, into `out`, and whether the answer is the
+// number: false where it overflows, and then `out` is what wrapping would
+// have left. The machine, the folder and the C this writes all ask this
+// one, so a program overflows at the same operation however it is run.
+static inline KEST_NARROW_INLINE bool kest_arith_fits(uint16_t scalar,
+                                                      KestArith arith,
+                                                      int64_t a, int64_t b,
+                                                      int64_t *out) {
+    uint64_t ua = (uint64_t)a;
+    uint64_t ub = (uint64_t)b;
+    if (KEST_LIKELY(scalar == KEST_L_I32)) {
+        uint64_t whole = arith == KEST_ARITH_ADD   ? ua + ub
+                         : arith == KEST_ARITH_SUB ? ua - ub
+                                                   : ua * ub;
+        *out = (int32_t)(int64_t)whole;
+        return *out == (int64_t)whole;
+    }
+    switch (scalar) {
+    case KEST_L_I64:
+#if defined(__GNUC__)
+        switch (arith) {
+        case KEST_ARITH_ADD:
+            return !__builtin_add_overflow(a, b, out);
+        case KEST_ARITH_SUB:
+            return !__builtin_sub_overflow(a, b, out);
+        case KEST_ARITH_MUL:
+            return !__builtin_mul_overflow(a, b, out);
+        }
+        return false;
+#else
+        switch (arith) {
+        case KEST_ARITH_ADD:
+            *out = (int64_t)(ua + ub);
+            return b >= 0 ? a <= INT64_MAX - b : a >= INT64_MIN - b;
+        case KEST_ARITH_SUB:
+            *out = (int64_t)(ua - ub);
+            return b >= 0 ? a >= INT64_MIN + b : a <= INT64_MAX + b;
+        case KEST_ARITH_MUL:
+            *out = (int64_t)(ua * ub);
+            if (a == 0 || b == 0) {
+                return true;
+            }
+            if (a > 0) {
+                return b > 0 ? a <= INT64_MAX / b : b >= INT64_MIN / a;
+            }
+            return b > 0 ? a >= INT64_MIN / b : a >= INT64_MAX / b;
+        }
+        return false;
+#endif
+    case KEST_L_U64:
+        switch (arith) {
+        case KEST_ARITH_ADD:
+            *out = (int64_t)(ua + ub);
+            return ua + ub >= ua;
+        case KEST_ARITH_SUB:
+            *out = (int64_t)(ua - ub);
+            return ua >= ub;
+        case KEST_ARITH_MUL:
+            *out = (int64_t)(ua * ub);
+            return ua == 0 || ub <= UINT64_MAX / ua;
+        }
+        return false;
+    default: {
+        // Narrower than a slot: worked out whole and then cut, and the cut
+        // is where it overflows. A product of two `u32`s reaches past
+        // `INT64_MAX`, which is why this is unsigned arithmetic.
+        uint64_t whole = arith == KEST_ARITH_ADD   ? ua + ub
+                         : arith == KEST_ARITH_SUB ? ua - ub
+                                                   : ua * ub;
+        *out = kest_narrow_to(scalar, (int64_t)whole);
+        return *out == (int64_t)whole;
+    }
+    }
+}
+
+// What a slot of this kind is called in a message.
 
 int64_t kest_real_to_int(uint16_t scalar, double value);
 
@@ -817,6 +1137,29 @@ bool kest_type_holds_own(const KestType *type, const KestType **what);
 
 // The spelling used in diagnostics: `i32`, `[Player]`, `ref<Npc>?`.
 const char *kest_type_name(KestArena *arena, const KestType *type);
+
+// The declared types a fold has met, in the order it met them, so that one met
+// again -- a struct holding an array of itself, or two fields of one shape --
+// is folded as which one it was rather than walked again. Start it zeroed;
+// `kest_type_walk_free` gives back what it grew.
+typedef struct {
+    const KestType **met;
+    size_t count;
+    size_t room;
+} KestTypeWalk;
+
+// Everything a type is made of folded into `*mark`: the whole graph reachable
+// from it, not only its name -- every field of a struct and its name, every
+// case of an enum or a set of bits with what each carries, the element of a
+// handle, and what a function type takes, gives and promises. A declared type
+// met before in the same walk is folded as its place in `walk`, so a type that
+// reaches itself is folded once and the fold ends. A layout's mark says how a
+// value is laid out and not what a handle in it points at or what a function
+// in it is, and a host holding two programs to one shape needs every bit of
+// it. False when there was no room to remember a type, and then `*mark` says
+// nothing.
+bool kest_type_mark(uint64_t *mark, const KestType *type, KestTypeWalk *walk);
+void kest_type_walk_free(KestTypeWalk *walk);
 // Whether a name it gave back is one: false for the one it gives when there was
 // no room to write it, which reads as `?` and is no type's.
 bool kest_type_named(const char *name);

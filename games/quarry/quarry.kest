@@ -13,6 +13,7 @@ import controls
 import rawframe.model
 import rawframe.random
 import rawframe.world
+import std.wrapping
 
 // The land is SIDE blocks each way; a column's ground is from LOWEST to
 // HIGHEST blocks deep, drawn between heights picked at every CELL-th
@@ -107,8 +108,9 @@ extern fn Terrain.entity(index: i32) -> world.Entity
 // machine: the point's coordinates and the seed mixed by multiplying and
 // shifting, all wrapping at 32 bits.
 fn mixed(x: u32, z: u32, seed: u32) -> u32 {
-    let h = x * u32(374761393) + z * u32(668265263) + seed * u32(2246822519)
-    h = (h ^ (h >> u32(13))) * u32(1274126177)
+    let h = wrapping.add(wrapping.mul(x, u32(374761393)), wrapping.mul(z, u32(668265263)))
+    h = wrapping.add(h, wrapping.mul(seed, u32(2246822519)))
+    h = wrapping.mul(h ^ (h >> u32(13)), u32(1274126177))
     return h ^ (h >> u32(16))
 }
 

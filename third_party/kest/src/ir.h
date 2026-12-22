@@ -254,6 +254,11 @@ typedef enum {
     KEST_IR_GO,
     KEST_IR_ASK,
     KEST_IR_GIVE,
+    // A contract that does not hold: the machine stops here and says which
+    // kind it was, `imm[0]` nought for a `requires` and one for an
+    // `ensures`. The place is the contract as written, which is what the
+    // refusal shows.
+    KEST_IR_BROKEN,
     // Where two ways of getting here meet. The arms of an `if` written as a
     // value and of a `match` each leave one behind them, and from here on it
     // is one value whichever arm ran. Nothing is emitted for it.
@@ -289,6 +294,12 @@ typedef struct {
     // which function. What each means is written beside the operation in the
     // list in `ir.c`.
     uint16_t imm[3];
+    // What the range walk proved: the question this operation asks of its
+    // numbers -- whether they fit, whether a divisor is nought, whether a
+    // shift is a count -- has the same answer every time it runs, and the
+    // answer is that it goes on. Read only by the C backend, which writes
+    // the arithmetic without the question; the machine asks it anyway.
+    bool proved;
     // Where a branch lands, as the operation it lands on. A body can hold
     // more operations than two bytes count, so this is not one of the three
     // above.
@@ -324,6 +335,9 @@ typedef struct {
     const KestSource *source;
     KestSpan declared;
     const KestType *signature;
+    // Which function of the module this is, as a call names it, or
+    // `KEST_IR_NONE`.
+    uint32_t function;
 
     KestIrOp *ops;
     uint32_t op_count;
@@ -416,10 +430,18 @@ typedef struct {
     // And what was done about it, which is not the same number: a shape that
     // is there is not always one that can be taken away.
     uint32_t copies_taken;
+    // The questions an operation asks of its numbers where the C backend
+    // writes one -- a fit, a divisor, a shift -- and how many of them the
+    // range walk proved always answer the same.
+    uint32_t checks;
+    uint32_t proved;
 } KestIrFound;
 
 typedef struct {
     KestArena *arena;
+    // Holds whole-program tables such as `gives_*` that must survive the
+    // rewind after each body without occupying the first block of `arena`.
+    KestArena *kept;
     // Where the arena was before this body. One body is alive at a time: it is
     // written, handed to the backend, and let go. What that saves is the peak,
     // and the peak is what a program compiled under a ceiling meets -- holding
@@ -446,6 +468,18 @@ typedef struct {
     uint64_t optimizing;
     uint64_t lowering;
     uint64_t copies;
+    // Whether a backend that reads `proved` is reading the bodies, and so
+    // whether the range walk is worth its time. The machine asks every
+    // question regardless, so a build only for it walks nothing.
+    bool proves;
+    // What each function of the module gives back, as far as the range walk
+    // proved it, for the calls in the bodies after it: the least and the
+    // most, and whether anything was proved. Held for the whole program and
+    // made before the first body, so the rewind after each body leaves it.
+    int64_t *gives_least;
+    int64_t *gives_most;
+    bool *gives_known;
+    uint32_t function_count;
 } KestIrProgram;
 
 // A reading of a clock that may not be there, and nought when it is not.
@@ -477,8 +511,15 @@ bool kest_ir_asked_off(const char *name, atomic_int *decided);
 // body is arena memory and none of it is freed on its own; what frees all of it
 // is the end of the body.
 void kest_ir_program_init(KestIrProgram *program, KestArena *arena,
-                          KestIrWritten written, void *backend);
+                          KestArena *kept, KestIrWritten written,
+                          void *backend);
 KestIrBody *kest_ir_body_begin(KestIrProgram *program);
+
+// Room for what each of `count` functions gives back, which the range walk
+// fills in as it goes. Called once, before the first body, and skipped when
+// nothing proves ranges. False when there was no room, which the build says
+// the way it says any other.
+bool kest_ir_program_functions(KestIrProgram *program, uint32_t count);
 bool kest_ir_body_end(KestIrProgram *program);
 
 uint32_t kest_ir_place_add(KestIrProgram *program, KestIrBody *body,

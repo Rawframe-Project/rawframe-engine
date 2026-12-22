@@ -89,6 +89,30 @@ static const uint32_t WIDTHS[] = {
 #define WIDTH_COUNT (sizeof(WIDTHS) / sizeof(WIDTHS[0]))
 #define WIDEST 131072u
 
+// Which of the widths a value of up to a kilobyte gets, by how many sixteens
+// it is: the values a program makes most are small, and walking the widths
+// from the narrowest was a loop at every one of them.
+#define SMALL_WIDEST 1024u
+static const uint8_t SMALL_WIDTH[SMALL_WIDEST / 16 + 1] = {
+    0,  0,  1,  2,  3,  4,  4,  5,  5,  6,  6,  6,  6,  7,  7,  7,  7,
+    8,  8,  8,  8,  8,  8,  8,  8,  9,  9,  9,  9,  9,  9,  9,  9,  10,
+    10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 11, 11,
+    11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11};
+_Static_assert(sizeof(SMALL_WIDTH) == SMALL_WIDEST / 16 + 1,
+               "a width for every sixteen bytes up to a kilobyte");
+
+// Which of the widths `bytes` gets, for one no wider than the widest of them.
+static size_t width_index(size_t bytes) {
+    if (bytes <= SMALL_WIDEST) {
+        return SMALL_WIDTH[(bytes + 15) / 16];
+    }
+    size_t which = 0;
+    while (WIDTHS[which] < bytes) {
+        which++;
+    }
+    return which;
+}
+
 // How many of one width a plot holds. A plot of one would be an allocation to
 // the host for every value, which is what the widths are here to avoid; a plot
 // of very many would make the first program to ask for one wide thing pay for
@@ -469,7 +493,8 @@ static Plot *plot_holding(const KestGround *ground, const void *at) {
 // handed out of them, and a machine given sixty-four kilobytes could hold
 // sixty-four kilobytes. It still can.
 static bool room_for(KestGround *ground, size_t width) {
-    if (ground->ceiling != 0 && ground->used + width > ground->ceiling) {
+    if (ground->ceiling != 0 && (ground->used > ground->ceiling ||
+                                 width > ground->ceiling - ground->used)) {
         ground->refused = width;
         ground->refused_by_ceiling = true;
         return false;
@@ -588,7 +613,8 @@ static void give_back(KestGround *ground, Plot *plot, uint32_t place) {
 }
 
 static void *room_in_a_plot(KestGround *ground, size_t bytes,
-                            KestGroundKind kind, Plot **held);
+                            KestGroundKind kind, Plot **held,
+                            uint32_t *held_at);
 
 // Writes down how much of a plain place was asked for, in the place: its last
 // byte is how many bytes short of the width that is, up to 255, and past that
@@ -639,11 +665,22 @@ static size_t asked_of(const Plot *plot, uint32_t place) {
     return plot->stride - short_by;
 }
 
+size_t kest_ground_width(size_t bytes) {
+    if (bytes == 0) {
+        return 0;
+    }
+    if (bytes > WIDEST) {
+        return bytes > SIZE_MAX / 2 ? bytes
+                                    : (bytes + PLOT - 1) & ~(size_t)(PLOT - 1);
+    }
+    return WIDTHS[width_index(bytes)];
+}
+
 void *kest_ground_take(KestGround *ground, size_t bytes, KestGroundKind kind) {
     Plot *plot = NULL;
-    void *at = room_in_a_plot(ground, bytes, kind, &plot);
+    uint32_t place = 0;
+    void *at = room_in_a_plot(ground, bytes, kind, &plot, &place);
     if (at != NULL) {
-        uint32_t place = place_of(plot, at);
         if (kind == KEST_GROUND_PLAIN) {
             say_asked(plot, place, bytes);
         } else {
@@ -660,25 +697,21 @@ void *kest_ground_take(KestGround *ground, size_t bytes, KestGroundKind kind) {
     return at;
 }
 
-KestGroundKind kest_ground_kind(const KestGround *ground, const void *at) {
-    if (ground == NULL) {
-        return KEST_GROUND_PLAIN;
-    }
-    const Plot *plot = plot_holding(ground, at);
-    if (plot == NULL) {
-        return KEST_GROUND_PLAIN;
-    }
-    return kind_of(plot, place_of(plot, at));
-}
-
 // A place of at least `bytes`, marked as holding `kind`, and the plot it is
 // in: the one asking has no need to look up what this has just chosen.
 static void *room_in_a_plot(KestGround *ground, size_t bytes,
-                            KestGroundKind kind, Plot **held) {
+                            KestGroundKind kind, Plot **held,
+                            uint32_t *held_at) {
     if (ground == NULL || bytes == 0) {
         return NULL;
     }
     if (bytes > WIDEST) {
+        // More than any block is: see `kest_room`.
+        if (bytes > SIZE_MAX / 2) {
+            ground->refused = bytes;
+            ground->refused_by_ceiling = false;
+            return NULL;
+        }
         size_t want = (bytes + PLOT - 1) & ~(size_t)(PLOT - 1);
         if (!room_for(ground, want)) {
             return NULL;
@@ -703,12 +736,10 @@ static void *room_in_a_plot(KestGround *ground, size_t bytes,
             return NULL;
         }
         *held = plot;
+        *held_at = 0;
         return plot->data;
     }
-    size_t which = 0;
-    while (WIDTHS[which] < bytes) {
-        which++;
-    }
+    size_t which = width_index(bytes);
     // Asked before a place is looked for rather than only where a plot is
     // made, because the place a full world has room for is one already
     // standing empty in a plot the host has already given.
@@ -774,6 +805,7 @@ static void *room_in_a_plot(KestGround *ground, size_t bytes,
         return NULL;
     }
     *held = plot;
+    *held_at = place;
     return at;
 }
 
@@ -785,7 +817,8 @@ void *kest_ground_grow(KestGround *ground, void *was, size_t had, size_t want) {
     if (plot == NULL) {
         return NULL;
     }
-    if (plot->data + (size_t)place_of(plot, was) * plot->stride != was) {
+    uint32_t place = place_of(plot, was);
+    if (plot->data + (size_t)place * plot->stride != was) {
         return NULL;
     }
     if (want > plot->stride) {
@@ -796,7 +829,6 @@ void *kest_ground_grow(KestGround *ground, void *was, size_t had, size_t want) {
     // value that used to be there left behind.
     OPEN((unsigned char *)was + had, want - had);
     memset((unsigned char *)was + had, 0, want - had);
-    uint32_t place = place_of(plot, was);
     if (kind_of(plot, place) == KEST_GROUND_PLAIN) {
         say_asked(plot, place, want);
     }

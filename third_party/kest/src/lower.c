@@ -46,6 +46,14 @@ struct KestLower {
     uint8_t earlier;
     uint32_t pointed_at;
 
+    // The write into an element whose run and index were left in the locals
+    // that hold them, and the slots those are, or no operation. How far below
+    // the reckoning the stack stays while its value is worked out is `left`.
+    uint32_t writes_at;
+    uint16_t writes_run;
+    uint16_t writes_index;
+    uint16_t left;
+
     bool out_of_memory;
     // What bodies carried into this one at their calls need of the frame: the
     // slots one of them takes, above the body's own, and how much deeper the
@@ -116,6 +124,18 @@ static void take_back(Lower *lower) {
         lower->last_op = KEST_OP_STOP;
         lower->last_at = lower->chunk->code_count;
     }
+}
+
+// Where the last instruction was written. An instruction that can refuse,
+// taken into the one after it, keeps its own origin: what the pair refuses
+// is said where it was written and not where its follower was, as the two
+// apart say it under `KEST_PLAIN` and in compiled C.
+static KestSpan written_last(const Lower *lower) {
+    KestSpan span = {0, 1};
+    if (lower->chunk->origin_count > 0) {
+        span.offset = lower->chunk->origins[lower->chunk->origin_count - 1];
+    }
+    return span;
 }
 
 // Whether the last thing written was `op` with one operand, nothing pointing
@@ -279,20 +299,22 @@ static void emit_store(Lower *lower, uint16_t slot, uint16_t size,
     uint16_t layout = 0;
     uint16_t read_from = 0;
     uint16_t read_at = 0;
-    if (size != 1 && fusing() &&
+    if (fusing() &&
         index_ll_before(lower, size, &read_from, &read_at, &layout)) {
+        KestSpan read = written_last(lower);
         take_back(lower);
-        emit(lower, KEST_OP_INDEX_TO_LL, origin);
-        emit_u16(lower, layout, origin);
-        emit_u16(lower, slot, origin);
-        emit_u16(lower, read_from, origin);
-        emit_u16(lower, read_at, origin);
+        emit(lower, KEST_OP_INDEX_TO_LL, read);
+        emit_u16(lower, layout, read);
+        emit_u16(lower, slot, read);
+        emit_u16(lower, read_from, read);
+        emit_u16(lower, read_at, read);
         if (size + 2u > lower->chunk->fused_slots) {
             lower->chunk->fused_slots = (uint16_t)(size + 2u);
         }
         return;
     }
     if (size != 1 && fusing() && index_before(lower, size, &layout)) {
+        KestSpan read = written_last(lower);
         take_back(lower);
         // And the run and the index it was read by, where both are locals
         // nothing points between: every `let one = world[at]`.
@@ -300,19 +322,19 @@ static void emit_store(Lower *lower, uint16_t slot, uint16_t size,
         uint16_t at = 0;
         if (two_locals_before(lower, &holds, &at)) {
             take_back(lower);
-            emit(lower, KEST_OP_INDEX_TO_LL, origin);
-            emit_u16(lower, layout, origin);
-            emit_u16(lower, slot, origin);
-            emit_u16(lower, holds, origin);
-            emit_u16(lower, at, origin);
+            emit(lower, KEST_OP_INDEX_TO_LL, read);
+            emit_u16(lower, layout, read);
+            emit_u16(lower, slot, read);
+            emit_u16(lower, holds, read);
+            emit_u16(lower, at, read);
             if (size + 2u > lower->chunk->fused_slots) {
                 lower->chunk->fused_slots = (uint16_t)(size + 2u);
             }
             return;
         }
-        emit(lower, KEST_OP_INDEX_TO, origin);
-        emit_u16(lower, layout, origin);
-        emit_u16(lower, slot, origin);
+        emit(lower, KEST_OP_INDEX_TO, read);
+        emit_u16(lower, layout, read);
+        emit_u16(lower, slot, read);
         if (size > lower->chunk->fused_slots) {
             lower->chunk->fused_slots = size;
         }
@@ -321,6 +343,10 @@ static void emit_store(Lower *lower, uint16_t slot, uint16_t size,
     uint16_t kind = 0;
     uint8_t made = size != 1 || !fusing() ? 0 : arithmetic_before(lower, &kind);
     if (made != 0) {
+        // Said where the arithmetic is written rather than where the store
+        // is, because the arithmetic is the half that can stop: `i = i + 1`
+        // fused said the column of `i` and unfused the column of `i + 1`.
+        KestSpan sum = written_last(lower);
         take_back(lower);
         // And the local and the constant it was made of, when the local is
         // the one being written: `x += k` as one instruction.
@@ -336,10 +362,10 @@ static void emit_store(Lower *lower, uint16_t slot, uint16_t size,
             emit(lower,
                  made == KEST_OP_ADD_I_NARROW_TO ? KEST_OP_ADD_K_SELF
                                                  : KEST_OP_SUB_K_SELF,
-                 origin);
-            emit_u16(lower, kind, origin);
-            emit_u16(lower, slot, origin);
-            emit_u16(lower, which, origin);
+                 sum);
+            emit_u16(lower, kind, sum);
+            emit_u16(lower, slot, sum);
+            emit_u16(lower, which, sum);
             return;
         }
         // And a float sum of two locals nothing points between, read where
@@ -354,18 +380,18 @@ static void emit_store(Lower *lower, uint16_t slot, uint16_t size,
             take_back(lower);
             emit(lower,
                  made == KEST_OP_ADD_F_TO ? KEST_OP_ADD_F_LL : KEST_OP_SUB_F_LL,
-                 origin);
-            emit_u16(lower, slot, origin);
-            emit_u16(lower, first, origin);
-            emit_u16(lower, second, origin);
+                 sum);
+            emit_u16(lower, slot, sum);
+            emit_u16(lower, first, sum);
+            emit_u16(lower, second, sum);
             return;
         }
-        emit(lower, made, origin);
+        emit(lower, made, sum);
         if (made == KEST_OP_ADD_I_NARROW_TO ||
             made == KEST_OP_SUB_I_NARROW_TO) {
-            emit_u16(lower, kind, origin);
+            emit_u16(lower, kind, sum);
         }
-        emit_u16(lower, slot, origin);
+        emit_u16(lower, slot, sum);
         return;
     }
     // A local moved by a constant and written back where it was read: made as
@@ -384,11 +410,12 @@ static void emit_store(Lower *lower, uint16_t slot, uint16_t size,
             uint8_t self = lower->last_op == KEST_OP_ADD_I_NARROW_K
                                ? KEST_OP_ADD_K_SELF
                                : KEST_OP_SUB_K_SELF;
+            KestSpan sum = written_last(lower);
             take_back(lower);
-            emit(lower, self, origin);
-            emit_u16(lower, cut_to, origin);
-            emit_u16(lower, slot, origin);
-            emit_u16(lower, which, origin);
+            emit(lower, self, sum);
+            emit_u16(lower, cut_to, sum);
+            emit_u16(lower, slot, sum);
+            emit_u16(lower, which, sum);
             return;
         }
     }
@@ -587,6 +614,60 @@ static uint8_t compares(uint16_t operation, const KestType *type) {
                               : COMPARISONS[i].whole;
     }
     return 0;
+}
+
+// The cut to a width after arithmetic, taken into the arithmetic where it
+// can be. `whole` is arithmetic at the width of a slot, where there is
+// nothing to cut and the cut is the operation itself, the one place its
+// overflow can be seen: it is taken in whether or not the fusions are on.
+static void cut_to(Lower *lower, uint16_t scalar, KestSpan span, bool whole) {
+    uint8_t does = KEST_OP_NARROW;
+    if ((whole || fusing()) && (scalar & KEST_NARROW_FROM_U64) == 0 &&
+        lower->last_at + 1 == lower->chunk->code_count &&
+        lower->last_at >= lower->pointed_at) {
+        does = fused_with_narrow(lower->last_op);
+        if (does != KEST_OP_NARROW) {
+            take_back(lower);
+            if (!fusing()) {
+                emit(lower, does, span);
+                emit_u16(lower, scalar, span);
+                return;
+            }
+            // And the constant the arithmetic had for its right side, of
+            // a local or of what is on the stack.
+            uint16_t slot = 0;
+            uint16_t which = 0;
+            if (local_and_constant_before(lower, &slot, &which)) {
+                if (lower->chunk->fused_slots < 2) {
+                    lower->chunk->fused_slots = 2;
+                }
+                take_back(lower);
+                emit(lower, by_a_constant(does, true), span);
+                emit_u16(lower, scalar, span);
+                emit_u16(lower, slot, span);
+                emit_u16(lower, which, span);
+                return;
+            }
+            if (one_operand_before(lower, KEST_OP_CONST, &which)) {
+                if (lower->chunk->fused_slots < 1) {
+                    lower->chunk->fused_slots = 1;
+                }
+                take_back(lower);
+                emit(lower, by_a_constant(does, false), span);
+                emit_u16(lower, scalar, span);
+                emit_u16(lower, which, span);
+                return;
+            }
+        }
+    }
+    if (whole && does == KEST_OP_NARROW) {
+        fault(lower, span,
+              "a whole number's arithmetic with nothing to ask "
+              "whether it fits");
+        return;
+    }
+    emit(lower, does, span);
+    emit_u16(lower, scalar, span);
 }
 
 // The arithmetic for an operation and what it is on. Which of the three
@@ -822,13 +903,20 @@ static bool local_and_constant_before(const Lower *lower, uint16_t *slot,
 // inside it land where they landed. What `rules` measured by writing three of
 // them out by hand was 8.8 per cent.
 //
-// What a carried body may hold is what cannot be refused, loop or call:
-// arithmetic that wraps, comparisons, constants, locals and jumps forward.
-// Nothing in one can stop the program, so no refusal is ever said from inside
-// a body that is not standing in a frame of its own, and nothing in one
-// spends a step of a budget, so what a budget bounds is what it bounded less
-// the calls. Everything else is the kind of operand a call site cannot know
-// how to move, and a body with one in it is called as it always was.
+// What a carried body may hold is what cannot loop or call: arithmetic,
+// comparisons, constants, locals and jumps forward. Nothing in one spends a
+// step of a budget, so what a budget bounds is what it bounded less the
+// calls. Everything else is the kind of operand a call site cannot know how
+// to move, and a body with one in it is called as it always was.
+//
+// Some of it can stop the program: a whole number that does not fit where
+// it is cut. Where one of those is carried, the body it is written into
+// keeps where, and a stop inside it is said the way the call would have said
+// it -- in the carried body's own words and place, with the call as one more
+// place on the way in -- so what a program prints does not depend on whether
+// a body was carried. `rules` and `agents` call five small bodies that work
+// a number out of a case's payload, and calling rather than carrying them
+// was eight per cent of what each runs.
 // A distance is how far forward a jump lands, counted from the end of the
 // jump, which is the one number the carrying can change: what a body ends
 // with is left out of it.
@@ -839,6 +927,22 @@ static const struct {
     Operand operands[3];
 } CARRIED[] = {
     {KEST_OP_CONST, {A_CONSTANT}},
+    {KEST_OP_WRAP, {A_NUMBER}},
+    {KEST_OP_NARROW, {A_NUMBER}},
+    {KEST_OP_ADD_I_NARROW, {A_NUMBER}},
+    {KEST_OP_SUB_I_NARROW, {A_NUMBER}},
+    {KEST_OP_MUL_I_NARROW, {A_NUMBER}},
+    {KEST_OP_NEG_I_NARROW, {A_NUMBER}},
+    {KEST_OP_ADD_I_NARROW_TO, {A_NUMBER, A_SLOT}},
+    {KEST_OP_SUB_I_NARROW_TO, {A_NUMBER, A_SLOT}},
+    {KEST_OP_ADD_I_NARROW_C, {A_NUMBER, A_CONSTANT}},
+    {KEST_OP_SUB_I_NARROW_C, {A_NUMBER, A_CONSTANT}},
+    {KEST_OP_MUL_I_NARROW_C, {A_NUMBER, A_CONSTANT}},
+    {KEST_OP_ADD_I_NARROW_K, {A_NUMBER, A_SLOT, A_CONSTANT}},
+    {KEST_OP_SUB_I_NARROW_K, {A_NUMBER, A_SLOT, A_CONSTANT}},
+    {KEST_OP_MUL_I_NARROW_K, {A_NUMBER, A_SLOT, A_CONSTANT}},
+    {KEST_OP_ADD_K_SELF, {A_NUMBER, A_SLOT, A_CONSTANT}},
+    {KEST_OP_SUB_K_SELF, {A_NUMBER, A_SLOT, A_CONSTANT}},
     {KEST_OP_CONST_RUN, {A_CONSTANT, A_NUMBER}},
     {KEST_OP_LOAD, {A_SLOT}},
     {KEST_OP_STORE, {A_SLOT}},
@@ -847,24 +951,10 @@ static const struct {
     {KEST_OP_LOAD2, {A_SLOT, A_SLOT}},
     {KEST_OP_LOADK, {A_SLOT, A_CONSTANT}},
     {KEST_OP_STORE_K, {A_SLOT, A_CONSTANT}},
-    {KEST_OP_ADD_K_SELF, {A_NUMBER, A_SLOT, A_CONSTANT}},
-    {KEST_OP_SUB_K_SELF, {A_NUMBER, A_SLOT, A_CONSTANT}},
-    {KEST_OP_ADD_I_NARROW_TO, {A_NUMBER, A_SLOT}},
-    {KEST_OP_SUB_I_NARROW_TO, {A_NUMBER, A_SLOT}},
     {KEST_OP_ADD_F_TO, {A_SLOT}},
     {KEST_OP_ADD_F_LL, {A_SLOT, A_SLOT, A_SLOT}},
     {KEST_OP_SUB_F_LL, {A_SLOT, A_SLOT, A_SLOT}},
     {KEST_OP_SUB_F_TO, {A_SLOT}},
-    {KEST_OP_NARROW, {A_NUMBER}},
-    {KEST_OP_ADD_I_NARROW, {A_NUMBER}},
-    {KEST_OP_SUB_I_NARROW, {A_NUMBER}},
-    {KEST_OP_MUL_I_NARROW, {A_NUMBER}},
-    {KEST_OP_ADD_I_NARROW_C, {A_NUMBER, A_CONSTANT}},
-    {KEST_OP_SUB_I_NARROW_C, {A_NUMBER, A_CONSTANT}},
-    {KEST_OP_MUL_I_NARROW_C, {A_NUMBER, A_CONSTANT}},
-    {KEST_OP_ADD_I_NARROW_K, {A_NUMBER, A_SLOT, A_CONSTANT}},
-    {KEST_OP_SUB_I_NARROW_K, {A_NUMBER, A_SLOT, A_CONSTANT}},
-    {KEST_OP_MUL_I_NARROW_K, {A_NUMBER, A_SLOT, A_CONSTANT}},
     {KEST_OP_ROTATE, {A_NUMBER}},
     {KEST_OP_POPN, {A_NUMBER}},
     {KEST_OP_POP, {NO_OPERAND}},
@@ -973,6 +1063,25 @@ static const struct {
     {KEST_OP_RETURN, {A_DISTANCE}},
 };
 
+// Which of those can stop the program: every one that cuts a whole number
+// and asks whether it fit.
+static const uint8_t STOPS[] = {
+    KEST_OP_NARROW,          KEST_OP_ADD_I_NARROW,   KEST_OP_SUB_I_NARROW,
+    KEST_OP_MUL_I_NARROW,    KEST_OP_NEG_I_NARROW,   KEST_OP_ADD_I_NARROW_TO,
+    KEST_OP_SUB_I_NARROW_TO, KEST_OP_ADD_I_NARROW_C, KEST_OP_SUB_I_NARROW_C,
+    KEST_OP_MUL_I_NARROW_C,  KEST_OP_ADD_I_NARROW_K, KEST_OP_SUB_I_NARROW_K,
+    KEST_OP_MUL_I_NARROW_K,  KEST_OP_ADD_K_SELF,     KEST_OP_SUB_K_SELF,
+};
+
+static bool among(const uint8_t *ops, size_t count, uint8_t op) {
+    for (size_t i = 0; i < count; i++) {
+        if (ops[i] == op) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // The operands of one of those, or NULL for an instruction a body carrying it
 // could not be moved with.
 static const Operand *carried_operands(const Lower *lower, uint8_t op) {
@@ -989,24 +1098,12 @@ static const Operand *carried_operands(const Lower *lower, uint8_t op) {
 // or so rather than thirty.
 #define MOST_CARRIED 256
 
-// Whether the function at `index` may be carried to a call of it from the
-// body being written: written already, by the same file, small, and made of
-// nothing but what `CARRIED` names.
-static uint16_t operand_at(const uint8_t *code, uint32_t at);
-
-// The instruction that answers a call of the function at `index` where the
-// machine has one -- the sine and the cosine, which `std.math` hands to
-// `std.fdlibm` -- and nought where it does not. A call of either was a call,
-// a call inside it and a hundred instructions of the library's walked a step
-// at a time; the machine answers the same bits in one. Off with the other
-// fusions, and for a build that is going to be profiled, which counts calls
-// as they were written.
-static uint8_t answered_here(const Lower *lower, uint16_t index) {
-    if (!fusing() || lower->module->carrying_off ||
-        index >= lower->module->count) {
+uint8_t kest_lower_answers(const KestModule *module, uint32_t index) {
+    if (!fusing() || module == NULL || module->carrying_off ||
+        index >= module->count) {
         return 0;
     }
-    const char *name = lower->module->functions[index]->name;
+    const char *name = module->functions[index]->name;
     if (strcmp(name, "std.fdlibm.sin#f64") == 0 ||
         strcmp(name, "std.math.sin#f64") == 0) {
         return KEST_OP_SIN_F;
@@ -1018,6 +1115,11 @@ static uint8_t answered_here(const Lower *lower, uint16_t index) {
     return 0;
 }
 
+// Whether the function at `index` may be carried to a call of it from the
+// body being written: written already, by the same file, small, and made of
+// nothing but what `CARRIED` names.
+static uint16_t operand_at(const uint8_t *code, uint32_t at);
+
 static bool may_carry(const Lower *lower, uint16_t index) {
     if (!fusing() || lower->module->carrying_off || index >= lower->next - 1 ||
         index >= lower->module->count) {
@@ -1027,6 +1129,12 @@ static bool may_carry(const Lower *lower, uint16_t index) {
     if (callee == NULL || callee->native != NULL || callee->code_count == 0 ||
         callee->code_count > MOST_CARRIED ||
         callee->source != lower->chunk->source || callee->origin_count == 0) {
+        return false;
+    }
+    // Nor one that something which can stop the program was carried into:
+    // a stop there would be two calls deep in a body that stands for one,
+    // and what is kept says one.
+    if (callee->stopping_count > 0) {
         return false;
     }
     // Nor one whose values would take this body's past what an instruction
@@ -1207,6 +1315,37 @@ static bool puts_one_slot(const KestIrBody *body, uint32_t at, uint16_t *slot) {
     return true;
 }
 
+// Where a carried body that can stop the program was written into this one.
+static void keep_stopping(Lower *lower, uint32_t from, uint16_t index,
+                          KestSpan call) {
+    KestChunk *into = lower->chunk;
+    if (into->stopping_count == into->stopping_room) {
+        if (into->stopping_room == UINT16_MAX) {
+            lower->out_of_memory = true;
+            return;
+        }
+        uint32_t wanted =
+            into->stopping_room == 0 ? 4u : into->stopping_room * 2u;
+        uint16_t room = wanted > UINT16_MAX ? UINT16_MAX : (uint16_t)wanted;
+        KestCarriedRange *grown =
+            KEST_ARENA_ARRAY(lower->module->arena, KestCarriedRange, room);
+        if (grown == NULL) {
+            lower->out_of_memory = true;
+            return;
+        }
+        for (uint16_t i = 0; i < into->stopping_count; i++) {
+            grown[i] = into->stopping[i];
+        }
+        into->stopping = grown;
+        into->stopping_room = room;
+    }
+    KestCarriedRange *kept = &into->stopping[into->stopping_count++];
+    kept->from = from;
+    kept->to = into->code_count;
+    kept->at = call.offset;
+    kept->callee = index;
+}
+
 // The function at `index`, written where it is called. The arguments are on
 // the stack where the call would have handed them over, so they are stored
 // into the slots the body calls its parameters, and the body runs above the
@@ -1317,7 +1456,10 @@ static void carry(Lower *lower, uint16_t index, uint16_t argument_slots,
         at += wide;
     }
     uint32_t moved_end = written;
+    uint32_t began = lower->chunk->code_count;
+    bool stopping = false;
     uint32_t which = 0;
+    uint32_t made = 0;
     for (uint32_t at = 0; at < end; which++) {
         uint8_t op = callee->code[at];
         uint32_t wide = kest_op_wide(op);
@@ -1348,6 +1490,18 @@ static void carry(Lower *lower, uint16_t index, uint16_t argument_slots,
             at += wide;
             continue;
         }
+        stopping = stopping || among(STOPS, sizeof STOPS, op);
+        // What the callee said it made here, it makes here too.
+        while (made < callee->made_count && callee->made[made].at < at) {
+            made++;
+        }
+        if (made < callee->made_count && callee->made[made].at == at &&
+            !kest_chunk_made(lower->module, lower->chunk,
+                             lower->chunk->code_count,
+                             callee->made[made].layout)) {
+            lower->out_of_memory = true;
+            return;
+        }
         emit(lower, op, where);
         uint32_t read = at + 1;
         for (int o = 0; o < 3 && operands[o] != NO_OPERAND; o++) {
@@ -1370,8 +1524,12 @@ static void carry(Lower *lower, uint16_t index, uint16_t argument_slots,
         at += wide;
     }
     // Nothing written after the carried body may be taken back into it: its
-    // end is where every one of its returns lands.
+    // end is where every one of its returns lands. So where it ends is
+    // where it ends, and a stop from anywhere in it is a stop in it.
     lower->pointed_at = lower->chunk->code_count;
+    if (stopping) {
+        keep_stopping(lower, began, index, span);
+    }
     uint16_t taken = (uint16_t)(callee->slot_count - aliased);
     if (taken > lower->carried_slots) {
         lower->carried_slots = taken;
@@ -1416,6 +1574,55 @@ static bool two_locals_before(const Lower *lower, uint16_t *first,
         }
         *second = (uint16_t)(*first + 1);
     }
+    return true;
+}
+
+// Whether what was written last reads a row out of a grid, both the grid and
+// the row's index in locals, and if so the element read at the slot `at` out of
+// that row written as one instruction with it. A grid loaded beside something
+// else, as `sum + cells[y][x]` loads it, leaves the other loaded alone. What
+// either refuses is said at one place, so the two are only taken together where
+// they were written at one, which is where the grid is named.
+static bool row_read_before(Lower *lower, uint16_t at, uint16_t layout,
+                            KestSpan origin) {
+    uint16_t holds = 0;
+    uint16_t row_at = 0;
+    uint16_t rows = 0;
+    if (written_last(lower).offset != origin.offset) {
+        return false;
+    }
+    if (index_ll_before(lower, 1, &holds, &row_at, &rows)) {
+        take_back(lower);
+    } else {
+        const uint8_t *code = lower->chunk->code + lower->last_at;
+        if (lower->last_op != KEST_OP_INDEX_L ||
+            lower->last_at < lower->pointed_at ||
+            lower->last_at + 5 != lower->chunk->code_count ||
+            lower->earlier == 0 ||
+            lower->earlier_op[lower->earlier - 1] != KEST_OP_LOAD2 ||
+            lower->earlier_at[lower->earlier - 1] < lower->pointed_at ||
+            lower->earlier_at[lower->earlier - 1] + 5 != lower->last_at) {
+            return false;
+        }
+        row_at = (uint16_t)(code[1] | ((uint16_t)code[2] << 8));
+        rows = (uint16_t)(code[3] | ((uint16_t)code[4] << 8));
+        take_back(lower);
+        uint16_t beside = 0;
+        KestSpan loaded = written_last(lower);
+        (void)two_locals_before(lower, &beside, &holds);
+        take_back(lower);
+        emit(lower, KEST_OP_LOAD, loaded);
+        emit_u16(lower, beside, loaded);
+    }
+    if (lower->chunk->fused_slots < 2) {
+        lower->chunk->fused_slots = 2;
+    }
+    emit(lower, KEST_OP_INDEX_LLL, origin);
+    emit_u16(lower, holds, origin);
+    emit_u16(lower, row_at, origin);
+    emit_u16(lower, at, origin);
+    emit_u16(lower, rows, origin);
+    emit_u16(lower, layout, origin);
     return true;
 }
 
@@ -1487,6 +1694,9 @@ static void read_place(Lower *lower, const KestIrOp *op) {
                     lower->chunk->fused_slots = 1;
                 }
                 take_back(lower);
+                if (row_read_before(lower, at, place->layout, op->span)) {
+                    return;
+                }
                 emit(lower, KEST_OP_INDEX_L, op->span);
                 emit_u16(lower, at, op->span);
                 emit_u16(lower, place->layout, op->span);
@@ -1512,6 +1722,11 @@ static void read_place(Lower *lower, const KestIrOp *op) {
         break;
     }
     fault(lower, op->span, "this reads a kind of place with no instruction");
+}
+
+// Whether this is the write whose run and index were left in their locals.
+static bool writes_here(const Lower *lower, const KestIrOp *op) {
+    return (size_t)(op - lower->body->ops) == lower->writes_at;
 }
 
 static void write_place(Lower *lower, const KestIrOp *op) {
@@ -1548,10 +1763,13 @@ static void write_place(Lower *lower, const KestIrOp *op) {
             uint16_t wide = lower->module->layouts[place->layout].slots;
             // And the run and the index, where both are locals nothing
             // points between: every `world[at] = one`.
-            uint16_t holds = 0;
-            uint16_t at = 0;
-            if (two_locals_before(lower, &holds, &at)) {
-                take_back(lower);
+            uint16_t holds = lower->writes_run;
+            uint16_t at = lower->writes_index;
+            bool left = writes_here(lower, op);
+            if (left || two_locals_before(lower, &holds, &at)) {
+                if (!left) {
+                    take_back(lower);
+                }
                 emit(lower, KEST_OP_ELEM_FROM_LL, op->span);
                 emit_u16(lower, place->offset, op->span);
                 emit_u16(lower, place->layout, op->span);
@@ -1570,6 +1788,14 @@ static void write_place(Lower *lower, const KestIrOp *op) {
             if (wide > lower->chunk->fused_slots) {
                 lower->chunk->fused_slots = wide;
             }
+            return;
+        }
+        if (writes_here(lower, op)) {
+            emit(lower, KEST_OP_STORE_ELEM_LL, op->span);
+            emit_u16(lower, place->offset, op->span);
+            emit_u16(lower, place->layout, op->span);
+            emit_u16(lower, lower->writes_run, op->span);
+            emit_u16(lower, lower->writes_index, op->span);
             return;
         }
         emit(lower, KEST_OP_STORE_ELEM, op->span);
@@ -1606,13 +1832,142 @@ static uint16_t leaves(const Lower *lower, KestIrRef ref) {
     return ref < lower->body->value_count ? lower->body->values[ref].slots : 0;
 }
 
+// That the instruction written at `at` finished making a value of `type`,
+// when it is an enum and the instruction is all of the value: the verifier is
+// told which enum, which nothing in the instruction says. Said only of a
+// `rotate` or a run of constants as wide as the enum, which is what the
+// verifier holds a claim to.
+static void made_here(Lower *lower, const KestType *type, uint16_t wide,
+                      uint32_t at) {
+    if (type == NULL || type->tag != KEST_T_ENUM || type->slots < 2 ||
+        wide != type->slots || at >= lower->chunk->code_count) {
+        return;
+    }
+    uint8_t written = lower->chunk->code[at];
+    if (written != KEST_OP_ROTATE && written != KEST_OP_CONST_RUN) {
+        return;
+    }
+    int32_t layout = kest_module_layout(lower->module, type);
+    if (layout < 0 || layout > UINT16_MAX ||
+        !kest_chunk_made(lower->module, lower->chunk, at, (uint16_t)layout)) {
+        lower->out_of_memory = true;
+    }
+}
+
+// The most operations working out what is written into an element, for the
+// run and the index it goes to to be looked for from where they are read.
+#define MOST_VALUED 32u
+
+// Whether an operation only works something out: it writes no slot and no
+// memory, calls nothing, and reads nothing that was left on the stack for
+// something after it.
+static bool only_works_out(const KestIrBody *body, const KestIrOp *op) {
+    switch ((KestIrKind)op->kind) {
+    case KEST_IR_CONST:
+    case KEST_IR_TRUE:
+    case KEST_IR_FALSE:
+    case KEST_IR_MAKE:
+    case KEST_IR_PART:
+    case KEST_IR_ADD:
+    case KEST_IR_SUB:
+    case KEST_IR_MUL:
+    case KEST_IR_DIV:
+    case KEST_IR_MOD:
+    case KEST_IR_NEG:
+    case KEST_IR_AND:
+    case KEST_IR_OR:
+    case KEST_IR_XOR:
+    case KEST_IR_FLIP:
+    case KEST_IR_SHL:
+    case KEST_IR_SHR:
+    case KEST_IR_NARROW:
+    case KEST_IR_TO_FLOAT:
+    case KEST_IR_TO_WHOLE:
+    case KEST_IR_BITS:
+    case KEST_IR_LT:
+    case KEST_IR_LE:
+    case KEST_IR_GT:
+    case KEST_IR_GE:
+    case KEST_IR_EQ:
+    case KEST_IR_NE:
+    case KEST_IR_NOT:
+    case KEST_IR_TEXT_LEN:
+    case KEST_IR_LEN:
+        return true;
+    case KEST_IR_LOAD: {
+        const KestIrPlace *place = &body->places[op->place];
+        return place->kind == KEST_IR_PLACE_SLOT ||
+               (place->kind == KEST_IR_PLACE_ELEM && place->count == 0 &&
+                op->arg_count == 2);
+    }
+    default:
+        return false;
+    }
+}
+
+// Whether the operation at `at` and the one after it read, out of a local each,
+// the run and the index a write further on goes to, with nothing between that
+// could change either local or be arrived at from elsewhere. The write then
+// reads the two where they are, and neither is put on the stack.
+static bool place_left_in_locals(Lower *lower, uint32_t at) {
+    const KestIrBody *body = lower->body;
+    if (!fusing() || at + 2 >= body->op_count || lower->landed_on[at + 1]) {
+        return false;
+    }
+    const KestIrPlace *read[2];
+    for (uint32_t k = 0; k < 2; k++) {
+        const KestIrOp *op = &body->ops[at + k];
+        if (op->kind != KEST_IR_LOAD) {
+            return false;
+        }
+        read[k] = &body->places[op->place];
+        if (read[k]->kind != KEST_IR_PLACE_SLOT || read[k]->slots != 1) {
+            return false;
+        }
+    }
+    const KestType *run = body->ops[at].type;
+    if (run == NULL || run->tag != KEST_T_ARRAY) {
+        return false;
+    }
+    for (uint32_t i = at + 2; i < body->op_count && i < at + 2 + MOST_VALUED;
+         i++) {
+        const KestIrOp *op = &body->ops[i];
+        if (lower->landed_on[i]) {
+            return false;
+        }
+        if (op->kind == KEST_IR_PUT) {
+            const KestIrPlace *into = &body->places[op->place];
+            if (into->kind != KEST_IR_PLACE_ELEM || into->count > 0 ||
+                op->arg_count != 3 ||
+                into->layout >= lower->module->layout_count ||
+                body->args[op->first_arg] != body->ops[at].dest ||
+                body->args[op->first_arg + 1] != body->ops[at + 1].dest) {
+                return false;
+            }
+            lower->writes_at = i;
+            lower->writes_run = read[0]->slot;
+            lower->writes_index = read[1]->slot;
+            lower->left = 2;
+            return true;
+        }
+        if (!only_works_out(body, op)) {
+            return false;
+        }
+    }
+    return false;
+}
+
 static void lower_op(Lower *lower, uint32_t index, const KestIrOp *op) {
     KestSpan span = op->span;
     (void)index;
     switch ((KestIrKind)op->kind) {
-    case KEST_IR_CONST:
+    case KEST_IR_CONST: {
+        // A case worked out where it is written is made here too.
+        uint32_t at = lower->chunk->code_count;
         emit_constant(lower, op->imm[0], op->imm[1], span);
+        made_here(lower, op->type, op->imm[1], at);
         return;
+    }
     case KEST_IR_CONST_AT: {
         // As in emit_constant: an empty run takes no offset from arrays a
         // body with no constants does not have.
@@ -1673,10 +2028,15 @@ static void lower_op(Lower *lower, uint32_t index, const KestIrOp *op) {
         emit_u16(lower, op->imm[1], span);
         emit_u16(lower, op->imm[2], span);
         return;
-    case KEST_IR_TURN:
+    case KEST_IR_TURN: {
+        // A case being made is finished here, with its tag turned to the
+        // front.
+        uint32_t at = lower->chunk->code_count;
         emit(lower, KEST_OP_ROTATE, span);
         emit_u16(lower, op->imm[0], span);
+        made_here(lower, op->type, op->imm[0], at);
         return;
+    }
     case KEST_IR_DROP: {
         uint16_t wide = leaves(lower, lower->body->args[op->first_arg]);
         if (wide == 1) {
@@ -1735,47 +2095,43 @@ static void lower_op(Lower *lower, uint32_t index, const KestIrOp *op) {
                 return;
             }
         }
-        emit(lower, does, span);
-        return;
-    }
-    case KEST_IR_NARROW: {
-        uint8_t does = KEST_OP_NARROW;
-        if (fusing() && lower->last_at + 1 == lower->chunk->code_count &&
-            lower->last_at >= lower->pointed_at) {
-            does = fused_with_narrow(lower->last_op);
-            if (does != KEST_OP_NARROW) {
-                take_back(lower);
-                // And the constant the arithmetic had for its right side, of
-                // a local or of what is on the stack.
-                uint16_t slot = 0;
-                uint16_t which = 0;
-                if (local_and_constant_before(lower, &slot, &which)) {
-                    if (lower->chunk->fused_slots < 2) {
-                        lower->chunk->fused_slots = 2;
-                    }
-                    take_back(lower);
-                    emit(lower, by_a_constant(does, true), span);
-                    emit_u16(lower, op->imm[0], span);
-                    emit_u16(lower, slot, span);
-                    emit_u16(lower, which, span);
-                    return;
-                }
-                if (one_operand_before(lower, KEST_OP_CONST, &which)) {
-                    if (lower->chunk->fused_slots < 1) {
-                        lower->chunk->fused_slots = 1;
-                    }
-                    take_back(lower);
-                    emit(lower, by_a_constant(does, false), span);
-                    emit_u16(lower, op->imm[0], span);
-                    emit_u16(lower, which, span);
-                    return;
-                }
+        // A shift says the width it shifts within, which is as far as it
+        // may go.
+        if (does == KEST_OP_SHL || does == KEST_OP_SHR_I ||
+            does == KEST_OP_SHR_U) {
+            emit(lower, does, span);
+            emit_u16(lower, kest_scalar_of(op->type), span);
+            return;
+        }
+        // A whole number as wide as a slot has no cut after it to see an
+        // overflow in, so its arithmetic is written as the cut at its own
+        // width, which works it out and asks.
+        if (op->type != NULL && op->type->tag == KEST_T_INT &&
+            op->type->width == 64) {
+            uint16_t whole = kest_scalar_of(op->type);
+            if (does == KEST_OP_NEG_I) {
+                emit(lower, KEST_OP_NEG_I_NARROW, span);
+                emit_u16(lower, whole, span);
+                return;
+            }
+            if (does == KEST_OP_ADD_I || does == KEST_OP_SUB_I ||
+                does == KEST_OP_MUL_I) {
+                emit(lower, does, span);
+                cut_to(lower, whole, span, true);
+                return;
             }
         }
         emit(lower, does, span);
-        emit_u16(lower, op->imm[0], span);
         return;
     }
+    case KEST_IR_NARROW:
+        if (op->imm[1] != 0) {
+            emit(lower, KEST_OP_WRAP, span);
+            emit_u16(lower, op->imm[0], span);
+            return;
+        }
+        cut_to(lower, op->imm[0], span, false);
+        return;
     case KEST_IR_IN_RUN:
         emit(lower, KEST_OP_IN_RUN, span);
         emit_u16(lower, op->imm[0], span);
@@ -1991,8 +2347,8 @@ static void lower_op(Lower *lower, uint32_t index, const KestIrOp *op) {
         return;
 
     case KEST_IR_CALL:
-        if (answered_here(lower, op->imm[0]) != 0) {
-            emit(lower, answered_here(lower, op->imm[0]), span);
+        if (kest_lower_answers(lower->module, op->imm[0]) != 0) {
+            emit(lower, kest_lower_answers(lower->module, op->imm[0]), span);
             return;
         }
         if (may_carry(lower, op->imm[0])) {
@@ -2007,11 +2363,20 @@ static void lower_op(Lower *lower, uint32_t index, const KestIrOp *op) {
         emit_u16(lower, op->imm[0], span);
         emit_u16(lower, op->imm[1], span);
         return;
-    case KEST_IR_CALL_VALUE:
+    // With the type it is called as, which is what the machine holds the
+    // function it finds to.
+    case KEST_IR_CALL_VALUE: {
+        int32_t as = kest_module_layout(lower->module, op->type);
+        if (as < 0 || as > UINT16_MAX) {
+            lower->out_of_memory = true;
+            return;
+        }
         emit(lower, KEST_OP_CALL_VALUE, span);
         emit_u16(lower, op->imm[0], span);
         emit_u16(lower, op->imm[1], span);
+        emit_u16(lower, (uint16_t)as, span);
         return;
+    }
     case KEST_IR_CALL_HOST:
         emit(lower, KEST_OP_CALL_HOST, span);
         emit_u16(lower, op->imm[0], span);
@@ -2109,6 +2474,10 @@ static void lower_op(Lower *lower, uint32_t index, const KestIrOp *op) {
         emit(lower, KEST_OP_RETURN, span);
         emit_u16(lower, op->imm[0], span);
         return;
+    case KEST_IR_BROKEN:
+        emit(lower, KEST_OP_BROKEN, span);
+        emit_u16(lower, op->imm[0], span);
+        return;
 
     case KEST_IR_OP_COUNT:
         break;
@@ -2160,6 +2529,8 @@ static bool lower_body(Lower *lower, const KestIrBody *body, KestChunk *chunk) {
     lower->last_op = 0;
     lower->last_at = 0;
     lower->pointed_at = 0;
+    lower->writes_at = UINT32_MAX;
+    lower->left = 0;
     lower->carried_slots = 0;
     lower->carried_stack = 0;
     lower->carried_slack = 0;
@@ -2208,6 +2579,11 @@ static bool lower_body(Lower *lower, const KestIrBody *body, KestChunk *chunk) {
         if (lower->landed_on[i]) {
             lower->pointed_at = chunk->code_count;
         }
+        if (place_left_in_locals(lower, i)) {
+            i++;
+            lower->at[i] = chunk->code_count;
+            continue;
+        }
         lower_op(lower, i, &body->ops[i]);
         if (lower->out_of_memory) {
             return false;
@@ -2224,6 +2600,10 @@ static bool lower_body(Lower *lower, const KestIrBody *body, KestChunk *chunk) {
     if (lower->carried_slack > chunk->fused_slots) {
         chunk->fused_slots = lower->carried_slack;
     }
+    // And the run and the index left in their locals, which were below
+    // whatever else was: the deepest there was is short of the reckoning by
+    // them and by what was fused above them both.
+    chunk->fused_slots = (uint16_t)(chunk->fused_slots + lower->left);
     chunk->folded = body->folded;
     chunk->folded_slots = body->folded_slots;
     return !lower->out_of_memory;

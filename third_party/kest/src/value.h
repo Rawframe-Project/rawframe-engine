@@ -69,9 +69,14 @@ typedef enum {
     KEST_OP_INDEX_LL, // u16 run's slot, u16 index's slot, u16 layout
     // And by an index a local holds out of a run on the stack, which is
     // what the second half of `cells[y][x]` is: `load` and then `index`.
-    KEST_OP_INDEX_L,  // u16 index's slot, u16 layout
-    KEST_OP_POP_LAST, // u16 layout, leaves an optional
-    KEST_OP_TAKE,     // u16 layout, shifts what is after it down
+    KEST_OP_INDEX_L, // u16 index's slot, u16 layout
+    // And both halves of `cells[y][x]` in one, where the grid and the two
+    // indexes are locals: the row's handle is read out of the grid and used
+    // where it is.
+    KEST_OP_INDEX_LLL, // u16 run's slot, u16 row's index's slot, u16 index's
+                       // slot, u16 row's layout, u16 layout
+    KEST_OP_POP_LAST,  // u16 layout, leaves an optional
+    KEST_OP_TAKE,      // u16 layout, shifts what is after it down
     KEST_OP_CLEAR,
     // The address of an element, so a path that reaches through an array can
     // be written to. The address lives for one statement, during which
@@ -161,6 +166,11 @@ typedef enum {
     // happens in between can move the block out from under it.
     KEST_OP_LOAD_ELEM,  // u16 offset, u16 layout; reads, leaves the place
     KEST_OP_STORE_ELEM, // u16 offset, u16 layout; writes, takes the place
+    // The same into a run a local holds at an index a local holds, which is
+    // most of what `xs[i] = v` writes: neither is put on the stack to wait
+    // there while the value is worked out.
+    KEST_OP_STORE_ELEM_LL, // u16 offset, u16 layout, u16 run's slot, u16
+                           // index's slot
     // One of a fixed run inside an element, or a field of one, at an index
     // worked out while running: the run's index is the third thing under what
     // is read or written.
@@ -222,13 +232,14 @@ typedef enum {
     KEST_OP_OR_I,
     KEST_OP_XOR_I,
     KEST_OP_NOT_I,
-    KEST_OP_SHL,
-    KEST_OP_SHR_I,
-    KEST_OP_SHR_U,
+    KEST_OP_SHL,   // u16 scalar kind
+    KEST_OP_SHR_I, // u16 scalar kind
+    KEST_OP_SHR_U, // u16 scalar kind
     // Cuts a result down to the width its type declares. A slot is sixty-four
     // bits and an `i8` is eight, and what the engine on the other side gets
     // is the eight.
     KEST_OP_NARROW, // u16 scalar kind
+    KEST_OP_WRAP,   // u16 scalar kind
     // The three that arrive with a cut behind them, in one instruction. Every
     // `+`, `-` and `*` on a whole number narrower than a slot is one of these
     // followed by a `narrow`, which is two dispatches for one piece of
@@ -239,6 +250,7 @@ typedef enum {
     KEST_OP_ADD_I_NARROW, // u16 scalar kind
     KEST_OP_SUB_I_NARROW, // u16 scalar kind
     KEST_OP_MUL_I_NARROW, // u16 scalar kind
+    KEST_OP_NEG_I_NARROW, // u16 scalar kind
     // Between the two families. Nothing crosses on its own, so each of these
     // is somewhere a type was named.
     KEST_OP_I2F,
@@ -449,6 +461,10 @@ typedef enum {
     // which is resolved by name before the program runs.
     KEST_OP_CALL_HOST, // u16 extern, u16 argument slots, u16 result slots
     KEST_OP_RETURN,    // u16 count
+    // A contract that does not hold, which stops the machine: nought for a
+    // `requires` and one for an `ensures`. Where it was written is where the
+    // instruction was, which is what the refusal shows.
+    KEST_OP_BROKEN, // u16 which
     // Where a debugger put one. Nothing compiles to this: `kest debug` writes
     // it over the first byte of an instruction, keeps the byte it wrote over,
     // and puts it back when the machine stops there -- which is how a
@@ -496,6 +512,32 @@ typedef struct {
 typedef bool (*KestNativeBody)(KestRuntime *runtime, KestValue *frame,
                                uint16_t *gave);
 
+// A body carried to its call that can stop the program, as the body it was
+// written into holds it: the code from `from` up to `to` is the function
+// `callee`, standing for a call written at source offset `at`.
+typedef struct {
+    uint32_t from;
+    uint32_t to;
+    uint32_t at;
+    uint16_t callee;
+} KestCarriedRange;
+
+// Where a value of an enum is finished being made, at the `rotate` that puts
+// its tag first, and which of the module's layouts it is. The machine never
+// reads it. The verifier holds the value to the layout there and reads it as
+// one from then on, so two ways that made two different cases still say,
+// where they meet, which case carries what. A claim it checks rather than
+// one it believes: an entry that names no such instruction is refused.
+typedef struct {
+    uint32_t at;
+    uint16_t layout;
+} KestMadeCase;
+
+typedef struct {
+    uint32_t first;
+    uint32_t last;
+} KestConstPlace;
+
 typedef struct {
     const char *name;
     // The same name as it was written, which is the name without what tells
@@ -532,8 +574,18 @@ typedef struct {
     uint32_t next_instruction;
     KestValue *constants;
     uint8_t *constant_classes;
+    // Open-addressed index keyed by each constant's class and raw bytes,
+    // holding the earliest and latest matching slot (`index + 1`) with
+    // `constant_next` chaining duplicates in ascending order. Allocated once a
+    // chunk outgrows a short scan, and falls back to a scan if allocation
+    // fails.
+    uint32_t *constant_next;
+    KestConstPlace *constant_places;
     uint32_t constant_count;
     uint32_t constant_capacity;
+    uint32_t constant_place_capacity;
+    uint32_t constant_distinct;
+    bool constant_index_off;
     // How many of this function's values were worked out where they stand
     // rather than built by instructions every time it runs: a case written in
     // a body, a hash of a piece of text, a run of numbers. It is the
@@ -593,11 +645,28 @@ typedef struct {
     uint16_t *carried;
     uint16_t carried_count;
     uint16_t carried_room;
+    // And where in this body's code each one that can stop the program was
+    // written, so that a stop inside it is said the way the call would have
+    // said it: from the body it was written in, with the call it stands for
+    // as one more place on the way in.
+    KestCarriedRange *stopping;
+    uint16_t stopping_count;
+    uint16_t stopping_room;
+    // Where values of an enum are made, in the order the code is.
+    KestMadeCase *made;
+    uint32_t made_count;
+    uint32_t made_room;
     // Whether anything in this program ever names this function as a value.
     // A call through a value enters one of these and nothing else, so it is
     // what a walk that meets one has to look at -- and a program that names
     // none of them can only be handed one by a host.
     bool as_value;
+    // Which type a call through a value may enter this as, shifted up past
+    // three bits of what it promises, a `KEST_KEEPS_` each: what the machine
+    // holds a number a host or a run wrote to before it enters anything, in
+    // one word so that holding it is one load. Given by
+    // `kest_module_type_calls`.
+    uint32_t called;
     // The deepest the machine ever got in this body, which only the build
     // that checks itself counts. It is what says the number above is not
     // merely enough but no more than enough.
@@ -729,7 +798,19 @@ typedef struct {
     // takes, so moving one is a walk of that rather than of its type or of its
     // pieces.
     const void *walk;
+    // How many words of eight bytes a value is when its walk is one run of
+    // them, from its first byte into its first slot and with no tag: then
+    // moving one is a copy of that many words and no walk at all. Nought for
+    // every other value.
+    uint16_t words;
+    // What the one piece a value is made of is read as, one more than its
+    // `KEST_L_`, for a value that is one piece with no tag at its first byte:
+    // a number, a handle, a piece of text. Nought for every other. It is asked
+    // of every element read and written, so it is worked out once.
+    uint8_t lone;
 } KestLaid;
+
+#define KEST_LONE(kind) ((uint8_t)((kind) + 1))
 
 _Static_assert(offsetof(KestLaid, seen) == 0 &&
                    offsetof(KestLaid, pieces) == offsetof(KestLayout, pieces) &&
@@ -803,8 +884,18 @@ typedef struct {
     bool carrying_off;
     KestLaid *layouts;
     const KestType **layout_types;
+    // For each layout that is a function type, the word a function has in
+    // `called`, for a call through a value made as that type: which type,
+    // and what the call is owed. Nought for every other layout. Beside the
+    // layouts rather than in them, so the call reads one word of a run.
+    uint32_t *called_as;
     uint32_t layout_count;
     uint32_t layout_capacity;
+    // Open-addressed index of `layout_types`, storing `index + 1` so nought
+    // marks an empty slot. Falls back to a linear scan if allocation fails.
+    uint32_t *layout_places;
+    uint32_t layout_place_capacity;
+    bool layout_index_off;
 } KestModule;
 
 // The least a machine can be given: the deepest run of frames any call can
@@ -1023,6 +1114,10 @@ static inline uint16_t kest_chunk_u16(const KestChunk *chunk, uint32_t offset) {
 // together, or every origin after a fused jump would name the instruction
 // after the one it is for.
 void kest_chunk_take_back(KestChunk *chunk, uint32_t to);
+// That a value of the enum laid out at `layout` is finished being made by the
+// instruction at `at`. False when there is no room for one more.
+bool kest_chunk_made(KestModule *module, KestChunk *chunk, uint32_t at,
+                     uint16_t layout);
 
 // Writes down that this body called a slot something. Quietly does nothing
 // when there is no room: a name a debugger cannot show is not worth refusing a
@@ -1056,6 +1151,29 @@ void kest_module_extern_shape(KestModule *module, uint32_t at, uint16_t *takes,
 // The layout of a type, built once and shared. Returns where it sits in the
 // module's table.
 int32_t kest_module_layout(KestModule *module, const KestType *type);
+
+// Where a type already laid out sits, or -1 when it is not: the lookup above
+// for a reader that may not add one.
+int32_t kest_module_laid_out(const KestModule *module, const KestType *type);
+
+// What a function or a function type promises, a bit each, so that a call
+// through a value asks all three in one.
+#define KEST_KEEPS_NO_ALLOC 1u
+#define KEST_KEEPS_NO_HOST 2u
+#define KEST_KEEPS_DETERMINISTIC 4u
+#define KEST_KEEPS_ALL 7u
+#define KEST_KEEPS_BITS 3u
+
+// Gives every function its `called` and every function type the module lays
+// out its `called_as`: one number for each way a call can be laid out, what
+// each argument and the result are, with a function type inside any of them
+// only a function, because a call through one asks again; and beside it what
+// each promises. A function is entered through a value only as a type of its
+// own number, so a number a host wrote or a run left cannot hand a body
+// anything it does not take. Run once every body is emitted and before the
+// module is proved; false when there was no room, which is said into
+// nothing.
+bool kest_module_type_calls(KestModule *module, KestArena *arena);
 // How many types of a written name the program lays out, filling `layout` when
 // there is exactly one. Nought is a name the program does not hold in an
 // array, which is the same as one it cannot lend, and more than one is a name
@@ -1148,6 +1266,10 @@ bool kest_module_needs_json(const KestModule *module, int32_t only, FILE *out);
 // when only where it was written does.
 uint64_t kest_module_mark(const KestModule *module);
 
+// That, and the text of every file a body of it was written in: what holds for
+// whoever keeps places in those files as well as what they compile to.
+uint64_t kest_module_text_mark(const KestModule *module);
+
 // False as the text form is.
 bool kest_module_disassemble_json(const KestModule *module,
                                   const char *const *entries, FILE *out);
@@ -1230,8 +1352,209 @@ typedef struct {
     KEST_STRUCT_C(KEST_CALL_FIELDS, KestCall)                                  \
     KEST_STRUCT_C(KEST_LEDGER_FIELDS, KestLedger)
 
+// `std.fdlibm`'s sine and cosine, from `lib/std/fdlibm.kest` a line at a time:
+// each expression here is the one written there, bracketed the way that one
+// parses, because a sum taken in another order is another rounding. The
+// library runs them and a generated file writes them out, so the two are one
+// text: called across a file, a sine was a call the host's compiler could not
+// see into, and a turn taking the sine and the cosine of one angle worked the
+// angle out twice. Each part is handed to `F` on its own.
+#define KEST_SINE_PARTS(F)                                                     \
+    F(static inline uint64_t bits_of(double value) {                           \
+        uint64_t bits;                                                         \
+        memcpy(&bits, &value, sizeof bits);                                    \
+        return bits;                                                           \
+    })                                                                         \
+    F(static inline double from_bits(uint64_t bits) {                          \
+        double value;                                                          \
+        memcpy(&value, &bits, sizeof value);                                   \
+        return value;                                                          \
+    })                                                                         \
+    F(static inline uint32_t high_word(double value) {                         \
+        return (uint32_t)(bits_of(value) >> 32);                               \
+    })                                                                         \
+    F(static inline double negated(double value) {                             \
+        return from_bits(bits_of(value) ^ UINT64_C(0x8000000000000000));       \
+    })                                                                         \
+    F(static inline double sine_kernel(double x, double y, bool with_tail) {   \
+        double s1 = from_bits(UINT64_C(0xBFC5555555555549));                   \
+        double s2 = from_bits(UINT64_C(0x3F8111111110F8A6));                   \
+        double s3 = from_bits(UINT64_C(0xBF2A01A019C161D5));                   \
+        double s4 = from_bits(UINT64_C(0x3EC71DE357B1FE7D));                   \
+        double s5 = from_bits(UINT64_C(0xBE5AE5E68A2B9CEB));                   \
+        double s6 = from_bits(UINT64_C(0x3DE5D93A5ACFD57C));                   \
+        double z = x * x;                                                      \
+        double w = z * z;                                                      \
+        double r = (s2 + z * (s3 + z * s4)) + (z * w) * (s5 + z * s6);         \
+        double v = z * x;                                                      \
+        if (!with_tail) {                                                      \
+            return x + v * (s1 + z * r);                                       \
+        }                                                                      \
+        return x - (((z * (0.5 * y - v * r)) - y) - v * s1);                   \
+    })                                                                         \
+    F(static inline double cosine_kernel(double x, double y) {                 \
+        double c1 = from_bits(UINT64_C(0x3FA555555555554C));                   \
+        double c2 = from_bits(UINT64_C(0xBF56C16C16C15177));                   \
+        double c3 = from_bits(UINT64_C(0x3EFA01A019CB1590));                   \
+        double c4 = from_bits(UINT64_C(0xBE927E4F809C52AD));                   \
+        double c5 = from_bits(UINT64_C(0x3E21EE9EBDB4B1C4));                   \
+        double c6 = from_bits(UINT64_C(0xBDA8FAE9BE8838D4));                   \
+        double z = x * x;                                                      \
+        double w = z * z;                                                      \
+        double r =                                                             \
+            z * (c1 + z * (c2 + z * c3)) + (w * w) * (c4 + z * (c5 + z * c6)); \
+        double hz = 0.5 * z;                                                   \
+        double v = 1.0 - hz;                                                   \
+        return v + (((1.0 - v) - hz) + (z * r - x * y));                       \
+    })                                                                         \
+    F(typedef struct {                                                         \
+        double head;                                                           \
+        double tail;                                                           \
+        int32_t quarter;                                                       \
+    } KestReduced;)                                                            \
+    F(static inline KestReduced reduced(double x) {                            \
+        double to_int = from_bits(UINT64_C(0x4338000000000000));               \
+        double inv_pio2 = from_bits(UINT64_C(0x3FE45F306DC9C883));             \
+        double pio2_1 = from_bits(UINT64_C(0x3FF921FB54400000));               \
+        double pio2_2 = from_bits(UINT64_C(0x3DD0B4611A600000));               \
+        double pio2_2t = from_bits(UINT64_C(0x3BA3198A2E037073));              \
+        double pio2_3 = from_bits(UINT64_C(0x3BA3198A2E000000));               \
+        double pio2_3t = from_bits(UINT64_C(0x397B839A252049C1));              \
+        double turns = (x * inv_pio2 + to_int) - to_int;                       \
+        int32_t quarter = (int32_t)((int64_t)turns & 3);                       \
+        double t = x - turns * pio2_1;                                         \
+        double w = turns * pio2_2;                                             \
+        double r = t - w;                                                      \
+        w = turns * pio2_2t - ((t - r) - w);                                   \
+        t = r;                                                                 \
+        w = turns * pio2_3;                                                    \
+        r = t - w;                                                             \
+        w = turns * pio2_3t - ((t - r) - w);                                   \
+        KestReduced out;                                                       \
+        out.head = r - w;                                                      \
+        out.tail = (r - out.head) - w;                                         \
+        out.quarter = quarter;                                                 \
+        return out;                                                            \
+    })                                                                         \
+    F(static inline KestReduced far_reduced(double x) {                        \
+        static const uint32_t two_over_pi[40] = {                              \
+            0x00000000, 0x00000000, 0xA2F9836E, 0x4E441529, 0xFC2757D1,        \
+            0xF534DDC0, 0xDB629599, 0x3C439041, 0xFE5163AB, 0xDEBBC561,        \
+            0xB7246E3A, 0x424DD2E0, 0x06492EEA, 0x09D1921C, 0xFE1DEB1C,        \
+            0xB129A73E, 0xE88235F5, 0x2EBB4484, 0xE99C7026, 0xB45F7E41,        \
+            0x3991D639, 0x835339F4, 0x9C845F8B, 0xBDF9283B, 0x1FF897FF,        \
+            0xDE05980F, 0xEF2F118B, 0x5A0A6D1F, 0x6D367ECF, 0x27CB09B7,        \
+            0x4F463F66, 0x9E5FEA2D, 0x7527BAC7, 0xEBE5F17B, 0x3D0739F7,        \
+            0x8A5292EA, 0x6BFB5FB1, 0x1F8D5D08, 0x56033046, 0xFC7B6BAB};       \
+        uint64_t raw = bits_of(x);                                             \
+        uint64_t whole =                                                       \
+            (raw & UINT64_C(0xFFFFFFFFFFFFF)) | UINT64_C(0x10000000000000);    \
+        uint64_t low = whole & 0xFFFFFFFFu;                                    \
+        uint64_t high = whole >> 32;                                           \
+        int32_t from = (int32_t)((raw >> 52) & 0x7ffu) - 1013;                 \
+        uint64_t product[6];                                                   \
+        uint64_t carry = 0;                                                    \
+        uint64_t under = 0;                                                    \
+        for (int32_t i = 0; i < 6; i++) {                                      \
+            int32_t at = from + 32 * (5 - i);                                  \
+            uint64_t two_words = ((uint64_t)two_over_pi[at >> 5] << 32) |      \
+                                 two_over_pi[(at >> 5) + 1];                   \
+            uint64_t word = (two_words >> (32 - (at & 31))) & 0xFFFFFFFFu;     \
+            uint64_t one = word * low;                                         \
+            uint64_t two = under * high;                                       \
+            uint64_t sum = carry + (one & 0xFFFFFFFFu) + (two & 0xFFFFFFFFu);  \
+            product[i] = sum & 0xFFFFFFFFu;                                    \
+            carry = (sum >> 32) + (one >> 32) + (two >> 32);                   \
+            under = word;                                                      \
+        }                                                                      \
+        int32_t quarter = (int32_t)(product[5] >> 30);                         \
+        uint64_t part = product[5] & 0x3FFFFFFFu;                              \
+        bool past = (part >> 29) == 1;                                         \
+        uint64_t turn = 0;                                                     \
+        if (past) {                                                            \
+            quarter += 1;                                                      \
+            part = 0x3FFFFFFFu - part;                                         \
+            turn = 0xFFFFFFFFu;                                                \
+        }                                                                      \
+        double scale = from_bits(UINT64_C(0x3E10000000000000));                \
+        double head = (double)part * scale;                                    \
+        double tail = 0.0;                                                     \
+        for (int32_t i = 1; i < 5; i++) {                                      \
+            scale *= from_bits(UINT64_C(0x3DF0000000000000));                  \
+            double more = (double)(product[5 - i] ^ turn) * scale;             \
+            double sum = head + more;                                          \
+            tail += more - (sum - head);                                       \
+            head = sum;                                                        \
+        }                                                                      \
+        double sum = head + tail;                                              \
+        tail -= sum - head;                                                    \
+        head = sum;                                                            \
+        double pio2 = from_bits(UINT64_C(0x3FF921FB54442D18));                 \
+        double pio2_head = from_bits(UINT64_C(0x3FF921FB00000000));            \
+        double pio2_rest = from_bits(UINT64_C(0x3E95110B46000000));            \
+        double pio2_tail = from_bits(UINT64_C(0x3C91A62633145C07));            \
+        double top = from_bits(bits_of(head) & UINT64_C(0xFFFFFFFF00000000));  \
+        double rest = head - top;                                              \
+        double first = top * pio2_head;                                        \
+        double second = (rest * pio2_head + top * pio2_rest) +                 \
+                        ((rest * pio2_rest + head * pio2_tail) + tail * pio2); \
+        double angle = first + second;                                         \
+        double over = (first - angle) + second;                                \
+        if ((raw >> 63) == 1) {                                                \
+            quarter = -quarter;                                                \
+            past = !past;                                                      \
+        }                                                                      \
+        KestReduced out;                                                       \
+        out.head = past ? negated(angle) : angle;                              \
+        out.tail = past ? negated(over) : over;                                \
+        out.quarter = quarter & 3;                                             \
+        return out;                                                            \
+    })
+#define KEST_SINE_CODE(F)                                                      \
+    F(static inline double sine_of(double value) {                             \
+        uint32_t high = high_word(value) & 0x7fffffffu;                        \
+        if (high <= 0x3fe921fbu) {                                             \
+            if (high < 0x3e500000u) {                                          \
+                return value;                                                  \
+            }                                                                  \
+            return sine_kernel(value, 0.0, false);                             \
+        }                                                                      \
+        if (high >= 0x7ff00000u) {                                             \
+            return value - value;                                              \
+        }                                                                      \
+        KestReduced r =                                                        \
+            high < 0x413921fbu ? reduced(value) : far_reduced(value);          \
+        return r.quarter == 0   ? sine_kernel(r.head, r.tail, true)            \
+               : r.quarter == 1 ? cosine_kernel(r.head, r.tail)                \
+               : r.quarter == 2 ? negated(sine_kernel(r.head, r.tail, true))   \
+                                : negated(cosine_kernel(r.head, r.tail));      \
+    })
+#define KEST_COSINE_CODE(F)                                                    \
+    F(static inline double cosine_of(double value) {                           \
+        uint32_t high = high_word(value) & 0x7fffffffu;                        \
+        if (high <= 0x3fe921fbu) {                                             \
+            if (high < 0x3e46a09eu) {                                          \
+                return 1.0;                                                    \
+            }                                                                  \
+            return cosine_kernel(value, 0.0);                                  \
+        }                                                                      \
+        if (high >= 0x7ff00000u) {                                             \
+            return value - value;                                              \
+        }                                                                      \
+        KestReduced r =                                                        \
+            high < 0x413921fbu ? reduced(value) : far_reduced(value);          \
+        return r.quarter == 0   ? cosine_kernel(r.head, r.tail)                \
+               : r.quarter == 1 ? negated(sine_kernel(r.head, r.tail, true))   \
+               : r.quarter == 2 ? negated(cosine_kernel(r.head, r.tail))       \
+                                : sine_kernel(r.head, r.tail, true);           \
+    })
+#define KEST_AS_CODE(...) __VA_ARGS__
+#define KEST_AS_TEXT(...) #__VA_ARGS__ "\n"
+
 // Which shapes of the three above, and of the doors in `vm.h` a generated file
-// calls, a file was written for. It moves whenever any of them changes.
-#define KEST_NATIVE_SHAPES 1u
+// calls, a file was written for. It moves whenever any of them changes, and
+// whenever where a file finds one of them does: the ledger is read as the
+// first thing a machine holds.
+#define KEST_NATIVE_SHAPES 4u
 
 #endif

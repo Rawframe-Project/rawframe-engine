@@ -176,15 +176,78 @@ static const char *kind_word(KestDeclKind kind) {
     return "fn";
 }
 
+// The opening brace of a function body, skipping line comments, string
+// literals (including holes that hold quotes of their own) and byte literals
+// so a brace inside any of them does not cut the signature short.
+static const char *find_open_brace(const char *text, size_t from,
+                                   size_t length) {
+    for (size_t at = from; at < length; at++) {
+        char c = text[at];
+        if (c == '{') {
+            return text + at;
+        }
+        if (c == '/' && at + 1 < length && text[at + 1] == '/') {
+            at += 2;
+            while (at < length && text[at] != '\n' && text[at] != '\r') {
+                at++;
+            }
+            continue;
+        }
+        if (c == '"') {
+            uint32_t depth = 0;
+            for (at++; at < length; at++) {
+                char inner = text[at];
+                if (inner == '\n' || inner == '\r') {
+                    break;
+                }
+                if (inner == '\\' && at + 1 < length && text[at + 1] != '\n' &&
+                    text[at + 1] != '\r') {
+                    at++;
+                } else if (inner == '{') {
+                    depth++;
+                } else if (inner == '}' && depth > 0) {
+                    depth--;
+                } else if (inner == '"' && depth == 0) {
+                    break;
+                }
+            }
+            continue;
+        }
+        if (c == '\'') {
+            for (at++; at < length; at++) {
+                char inner = text[at];
+                if (inner == '\n' || inner == '\r') {
+                    break;
+                }
+                if (inner == '\\' && at + 1 < length && text[at + 1] != '\n' &&
+                    text[at + 1] != '\r') {
+                    at++;
+                } else if (inner == '\'') {
+                    break;
+                }
+            }
+        }
+    }
+    return NULL;
+}
+
 // A declaration as it is written, which is the one form: the formatter has
 // already decided how it reads. A function stops where its body starts,
 // because what it does is the file's business and what it takes is the
-// caller's; nothing before a body can hold a brace.
+// caller's; comments and literals before a body may hold braces.
 static KestSpan written_part(const KestSource *source, const KestDecl *decl) {
     KestSpan span = decl->span;
     const char *text = kest_span_text(source, span);
     if (decl->kind == KEST_DECL_FN && !decl->function.is_extern) {
-        const char *body = memchr(text, '{', span.length);
+        // Past the last contract, which is a condition and may hold braces
+        // of its own: an `if` that gives a value has two.
+        uint32_t from = 0;
+        KestContracts held = kest_contracts(decl);
+        if (held.count > 0) {
+            KestSpan last = held.items[held.count - 1]->span;
+            from = last.offset + last.length - span.offset;
+        }
+        const char *body = find_open_brace(text, from, span.length);
         if (body != NULL) {
             span.length = (uint32_t)(body - text);
         }

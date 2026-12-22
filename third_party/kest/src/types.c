@@ -4,13 +4,14 @@
 // the number were two literals, and nothing but a reader held them together.
 #define MAX_ELEMENTS UINT16_MAX
 
+#include <assert.h>
 #include <stdlib.h>
 #include <string.h>
 
 static void *grow(KestArena *arena, void *items, uint32_t count,
                   uint32_t *capacity, size_t size) {
     uint32_t grown = *capacity == 0 ? 8 : *capacity * 2;
-    void *moved = kest_arena_alloc(arena, size * grown, 16);
+    void *moved = kest_arena_alloc(arena, kest_room(size, grown, 0), 16);
     if (moved == NULL) {
         return NULL;
     }
@@ -475,17 +476,26 @@ const KestSymbol *kest_first_under(KestProgram *program, const char *name,
 }
 
 bool kest_module_named(KestProgram *program, const char *name, size_t length) {
+    const char *module = kest_module_for(program, name, length);
+    if (module != NULL && module[0] != '\0') {
+        name = module;
+        length = strlen(module);
+    }
     for (uint32_t i = 0; i < program->global_count; i++) {
         const char *whole = program->globals[i].name;
-        if (under_module_of(program, whole, name, length) &&
+        if (kest_under_module(whole, name, length) &&
             !kest_needs_import(program, whole, strlen(whole))) {
             return true;
         }
     }
-    // A module may declare nothing but types, and a type is not a global.
-    for (uint32_t i = 0; i < program->type_count; i++) {
+    // A module may declare nothing but types, and a type is not a global. The
+    // copies made since are not walked: one lives where the generic does, and
+    // there may be thousands of them for every type that was declared.
+    uint32_t declared = program->declared_types != 0 ? program->declared_types
+                                                     : program->type_count;
+    for (uint32_t i = 0; i < declared; i++) {
         const char *whole = program->types[i]->name;
-        if (whole != NULL && under_module_of(program, whole, name, length) &&
+        if (whole != NULL && kest_under_module(whole, name, length) &&
             !kest_needs_import(program, whole, strlen(whole))) {
             return true;
         }
@@ -660,13 +670,13 @@ static bool add_primitive(KestProgram *program, const char *name,
     // A handle is a machine word. A piece of text is two of them where it is
     // laid out in memory, for the same reason it is two slots: what it is made
     // of, and how many bytes that is. A number is what it says it is.
-    type->byte_size = tag == KEST_T_VOID         ? 0
-                      : tag == KEST_T_TEXT       ? 16
+    // What gives nothing is no slot where it is given and a word where a type
+    // holds it, which a generic over a function that gives nothing does: see
+    // `taken_by`.
+    type->byte_size = tag == KEST_T_TEXT         ? 16
                       : width == 0 || width == 1 ? (tag == KEST_T_BOOL ? 1 : 8)
                                                  : (uint16_t)(width / 8);
-    type->byte_align = type->byte_size == 0 ? 1
-                       : tag == KEST_T_TEXT ? 8
-                                            : type->byte_size;
+    type->byte_align = tag == KEST_T_TEXT ? 8 : type->byte_size;
     type->width = width;
     type->is_signed = is_signed;
     return register_type(program, type, name);
@@ -709,6 +719,7 @@ static bool add_vector(KestProgram *program, const char *name, uint16_t count) {
     }
     type->member_count = count;
     type->slots = count;
+    type->spread = count;
     type->byte_size = (uint16_t)(count * 4);
     type->byte_align = 4;
     type->vector = true;
@@ -919,6 +930,21 @@ bool kest_is_a_run(const KestType *type) {
             type->tag == KEST_T_FIXED);
 }
 
+// Why a constant that overflowed its width is not one, in the words the
+// machine stops with.
+static const char *overflowed(const KestType *type) {
+    static const char *const SAID[] = {
+        "this does not fit in `i8`",  "this does not fit in `i16`",
+        "this does not fit in `i32`", "this does not fit in `i64`",
+        "this does not fit in `u8`",  "this does not fit in `u16`",
+        "this does not fit in `u32`", "this does not fit in `u64`"};
+    uint32_t at = type->width == 8    ? 0u
+                  : type->width == 16 ? 1u
+                  : type->width == 32 ? 2u
+                                      : 3u;
+    return SAID[(type->is_signed ? 0u : 4u) + at];
+}
+
 // What a constant is, worked out where it is written rather than where it is
 // used: one value, so it is the same value everywhere it appears and it costs
 // one instruction to push. The checker has already said the expression makes
@@ -1113,9 +1139,27 @@ static bool fold(KestProgram *program, const KestExpr *expr, KestValue *out,
         const KestType *from = expr->call.args[0]->type;
         bool from_real = from != NULL && from->tag == KEST_T_FLOAT;
         if (to->tag == KEST_T_INT) {
-            out->integer =
-                from_real ? kest_real_to_int(kest_scalar_of(to), held.real)
-                          : kest_narrow_to(kest_scalar_of(to), held.integer);
+            if (from_real) {
+                out->integer = kest_real_to_int(kest_scalar_of(to), held.real);
+                return true;
+            }
+            // A whole number into another fits where its value is one the
+            // other holds, asked as the machine asks it: a `u64` past the top
+            // of an `i64` is not a negative number however its bits read, and
+            // one into a `u64` is the one thing every `u64` holds.
+            bool from_signed =
+                from == NULL || from->tag != KEST_T_INT || from->is_signed;
+            uint16_t scalar = kest_scalar_of(to);
+            if (!from_signed && from->width == 64 && to->is_signed) {
+                scalar = (uint16_t)(scalar | KEST_NARROW_FROM_U64);
+            }
+            bool fits = (!from_signed && !to->is_signed && to->width == 64) ||
+                        kest_narrow_fits(scalar, held.integer);
+            if (!fits) {
+                *why = overflowed(to);
+                return false;
+            }
+            out->integer = held.integer;
             return true;
         }
         double as_real =
@@ -1161,10 +1205,15 @@ static bool fold(KestProgram *program, const KestExpr *expr, KestValue *out,
         case KEST_TOK_MINUS:
             if (real) {
                 out->real = -held.real;
-            } else {
-                // Unsigned, so that the smallest number negates to itself
-                // the way this language says it does rather than being
-                // undefined the way C says it is.
+            } else if (type != NULL && type->tag == KEST_T_INT &&
+                       !kest_arith_fits(kest_scalar_of(type), KEST_ARITH_SUB, 0,
+                                        held.integer, &out->integer)) {
+                // The least number has no negative at its width, and an
+                // unsigned one none but nought's: the machine stops there,
+                // and a constant is refused.
+                *why = overflowed(type);
+                return false;
+            } else if (type == NULL || type->tag != KEST_T_INT) {
                 out->integer = (int64_t)(0 - (uint64_t)held.integer);
             }
             return true;
@@ -1272,30 +1321,42 @@ static bool fold(KestProgram *program, const KestExpr *expr, KestValue *out,
         }
         int64_t a = left.integer;
         int64_t b = right.integer;
+        // What does not fit its width stops the program while running, so it
+        // is no constant: the arithmetic is the machine's own question.
+        bool whole = type != NULL && type->tag == KEST_T_INT;
+        KestArith arith = KEST_ARITH_ADD;
         switch (expr->binary.op) {
         case KEST_TOK_PLUS:
-            out->integer = (int64_t)((uint64_t)a + (uint64_t)b);
-            break;
         case KEST_TOK_MINUS:
-            out->integer = (int64_t)((uint64_t)a - (uint64_t)b);
-            break;
         case KEST_TOK_STAR:
-            out->integer = (int64_t)((uint64_t)a * (uint64_t)b);
+            arith = expr->binary.op == KEST_TOK_PLUS    ? KEST_ARITH_ADD
+                    : expr->binary.op == KEST_TOK_MINUS ? KEST_ARITH_SUB
+                                                        : KEST_ARITH_MUL;
+            if (whole) {
+                if (!kest_arith_fits(kest_scalar_of(type), arith, a, b,
+                                     &out->integer)) {
+                    *why = overflowed(type);
+                    return false;
+                }
+                return true;
+            }
+            out->integer = arith == KEST_ARITH_ADD
+                               ? (int64_t)((uint64_t)a + (uint64_t)b)
+                           : arith == KEST_ARITH_SUB
+                               ? (int64_t)((uint64_t)a - (uint64_t)b)
+                               : (int64_t)((uint64_t)a * (uint64_t)b);
             break;
         case KEST_TOK_SLASH:
             if (b == 0) {
                 *why = "this divides by nought";
                 return false;
             }
-            // The one pair whose quotient does not fit, which the reference
-            // says wraps to itself with nought left over and which C leaves
-            // undefined -- a trap on the machine this compiles on, so a
-            // constant written this way took the compiler down rather than
-            // being worked out. The machine has held this since it had a
-            // divide; this is the same guard on the other arithmetic.
+            // The one pair whose quotient does not fit, which the machine
+            // stops on and C leaves undefined -- a trap on the machine this
+            // compiles on, so it is asked before C is.
             if (!unsigned_ && a == INT64_MIN && b == -1) {
-                out->integer = INT64_MIN;
-                break;
+                *why = "this does not fit in `i64`";
+                return false;
             }
             out->integer =
                 unsigned_ ? (int64_t)((uint64_t)a / (uint64_t)b) : a / b;
@@ -1328,22 +1389,25 @@ static bool fold(KestProgram *program, const KestExpr *expr, KestValue *out,
         // sign a signed shift keeps shifting in. Refused for the first and
         // answered for the second, which is where these were one refusal.
         case KEST_TOK_LTLT:
-            if (b < 0) {
-                *why = "a shift of a count below nought is not a shift";
-                return false;
-            }
-            out->integer = b >= 64 ? 0 : (int64_t)((uint64_t)a << b);
-            break;
         case KEST_TOK_GTGT:
             if (b < 0) {
                 *why = "a shift of a count below nought is not a shift";
                 return false;
             }
-            if (b >= 64) {
-                out->integer = unsigned_ ? 0 : (a < 0 ? -1 : 0);
-                break;
+            if (whole && b >= kest_scalar_bits(kest_scalar_of(type))) {
+                *why = "a shift as far as the width of its type or further "
+                       "leaves nothing of the number";
+                return false;
             }
-            out->integer = unsigned_ ? (int64_t)((uint64_t)a >> b) : a >> b;
+            if (b >= 64) {
+                *why = "a shift as far as the width of its type or further "
+                       "leaves nothing of the number";
+                return false;
+            }
+            out->integer = expr->binary.op == KEST_TOK_LTLT
+                               ? (int64_t)((uint64_t)a << b)
+                           : unsigned_ ? (int64_t)((uint64_t)a >> b)
+                                       : a >> b;
             break;
         case KEST_TOK_LT:
             out->integer = unsigned_ ? (uint64_t)a < (uint64_t)b : a < b;
@@ -1370,6 +1434,14 @@ static bool fold(KestProgram *program, const KestExpr *expr, KestValue *out,
             out->integer = a || b;
             break;
         default:
+            return false;
+        }
+        // A quotient that left the width is an overflow, as it is while
+        // running; what a shift moved out of it is meant to go.
+        if (whole && type->width < 64 && expr->binary.op != KEST_TOK_LTLT &&
+            kest_narrow_to(kest_scalar_of(type), out->integer) !=
+                out->integer) {
+            *why = overflowed(type);
             return false;
         }
         // A narrower type wraps at its width, the same as it does while
@@ -2142,44 +2214,21 @@ static bool composed_room(KestProgram *program) {
     return true;
 }
 
-static bool sized_within(KestProgram *program, uint32_t bytes, uint32_t slots,
-                         const KestSource *where, KestSpan span,
-                         const char *what);
+static bool sized_within(KestProgram *program, KestType *type, uint64_t bytes,
+                         uint64_t slots, uint64_t spread,
+                         const KestSource *where, KestSpan span);
 
-// What an optional holds, then a byte saying whether it does, laid out the way
-// a C struct of the two would be, and held to being a value like anything
-// else. Worked out wide: a value of 65528 bytes or more is one, and the
-// optional of it is 65536, which wrapped to nought, so the machine wrote it
-// past the end of the element of an array it was put in. Too big, it is
-// refused at `where` and is one word from then on, as a struct too big is,
-// and one already refused is not said again where it is measured again: a
-// word over an element that has slots is no other optional's size.
-static void size_optional(KestProgram *program, KestType *type,
-                          const KestSource *where, KestSpan span) {
-    const KestType *element = type->element;
-    uint32_t align = element->byte_align == 0 ? 1 : element->byte_align;
-    uint32_t slots = (uint32_t)element->slots + 1;
-    uint32_t bytes =
-        ((uint32_t)element->byte_size + 1 + align - 1) / align * align;
-    bool said = type->slots == 1 && type->byte_size == 8 && element->slots > 0;
-    if ((bytes > UINT16_MAX || slots > UINT16_MAX) && said) {
-        return;
-    }
-    if (!sized_within(program, bytes, slots, where, span,
-                      kest_type_name(program->arena, type))) {
-        type->slots = 1;
-        type->byte_size = 8;
-        type->byte_align = 8;
-        return;
-    }
-    type->slots = (uint16_t)slots;
-    type->byte_align = element->byte_align;
-    type->byte_size = (uint16_t)bytes;
+// What a type is with every case of every enum in it written out, which is
+// what laying it out writes: one for what is a word, and for an enum one for
+// the tag, one for each case and what each case carries.
+static uint64_t spread_of(const KestType *type) {
+    return type == NULL || type->spread == 0 ? 1 : type->spread;
 }
 
-// Made where it was written, so an optional too big is said there; `where`
-// NULL is made by the compiler rather than written, and said where what it
-// holds was declared.
+static bool settle_later(KestProgram *program, KestType *type);
+static void settle_made(KestProgram *program);
+
+// Made where it was written, which is where one that is too big is refused.
 static KestType *compose_at(KestProgram *program, KestTypeTag tag,
                             KestType *element, uint32_t count,
                             const KestSource *where, KestSpan span) {
@@ -2220,10 +2269,13 @@ static KestType *compose_at(KestProgram *program, KestTypeTag tag,
     // nothing cost no allocation.
     // A reference is one slot: an index with the generation it was handed out
     // at packed above it, so a stale one is recognised rather than followed.
-    if (tag == KEST_T_OPTIONAL && element != NULL) {
-        size_optional(program, type,
-                      where != NULL ? where : element->declared_in,
-                      where != NULL ? span : element->span);
+    if (tag == KEST_T_OPTIONAL || tag == KEST_T_FIXED) {
+        type->declared_in = where;
+        type->span = span;
+        if (!settle_later(program, type)) {
+            return NULL;
+        }
+        settle_made(program);
     } else {
         type->slots = 1;
         type->byte_size = 8;
@@ -2246,8 +2298,16 @@ static bool is_a_function(const KestSymbol *symbol) {
     return symbol->type != NULL && symbol->type->tag == KEST_T_FN;
 }
 
-static KestType *error_type(KestProgram *program) {
-    return new_type(program, KEST_T_ERROR);
+// One word, as a type that is refused is, so that whatever holds one has a
+// size.
+KestType *kest_error_type(KestProgram *program) {
+    KestType *type = new_type(program, KEST_T_ERROR);
+    if (type != NULL) {
+        type->slots = 1;
+        type->byte_size = 8;
+        type->byte_align = 8;
+    }
+    return type;
 }
 
 KestType *kest_bound_type(KestProgram *program, const char *name,
@@ -2318,7 +2378,7 @@ static KestType *resolve_named(KestProgram *program, const KestTypeRef *ref) {
         wrong_type_count(program, ref->name, name, length,
                          type->type_param_count, 0, type,
                          type_names(program->arena, type));
-        return error_type(program);
+        return kest_error_type(program);
     }
     // The absence of a value is registered under a name so the compiler can
     // look it up, and that name is reachable to anybody who writes it. `fn f()
@@ -2330,7 +2390,37 @@ static KestType *resolve_named(KestProgram *program, const KestTypeRef *ref) {
         kest_diags_suggest(program->diags,
                            "a function that gives nothing back is written "
                            "with no `->`");
-        return error_type(program);
+        return kest_error_type(program);
+    }
+    // Written under more of its module than the last part. The table holds a
+    // type under the whole of its name, so the last place a lookup asks found
+    // it; but a file writes the last part, `stock.Crate`, as a value is
+    // written, and a value written whole is not reached at all. A type was,
+    // and a file that did not import its module was told to import the word
+    // before the first dot, which is nobody's module.
+    size_t dots = 0;
+    for (size_t at = 0; type != NULL && at < length; at++) {
+        dots += name[at] == '.';
+    }
+    if (dots > 1 && type->name != NULL) {
+        const char *last = strrchr(type->name, '.');
+        size_t module = last == NULL ? 0 : (size_t)(last - type->name);
+        bool imported = kest_import_by_path(program, type->name, module);
+        kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0301", ref->name,
+                       "unknown type `%.*s`", (int)length, name);
+        if (imported) {
+            kest_diags_suggest(program->diags,
+                               "a file writes the last part of a module's "
+                               "name: `%s`",
+                               kest_written_as(program, type->name));
+        } else {
+            kest_diags_suggest(program->diags,
+                               "a file writes the last part of a module's "
+                               "name: `%s`, with `import %.*s`",
+                               kest_written_as(program, type->name),
+                               (int)module, type->name);
+        }
+        return kest_error_type(program);
     }
     if (type != NULL) {
         kest_program_type_used(program, ref->name, type);
@@ -2374,7 +2464,7 @@ static KestType *resolve_named(KestProgram *program, const KestTypeRef *ref) {
             kest_diags_note(program->diags, held->source, held->span,
                             "declared here");
         }
-        return error_type(program);
+        return kest_error_type(program);
     }
 
     // A module written where a type goes. `io` is the half of `io.Colour`
@@ -2418,7 +2508,7 @@ static KestType *resolve_named(KestProgram *program, const KestTypeRef *ref) {
                                "`%s` is one of the names under it",
                                example);
         }
-        return error_type(program);
+        return kest_error_type(program);
     }
 
     // The module in front of the name was written to, whatever answers under
@@ -2437,7 +2527,7 @@ static KestType *resolve_named(KestProgram *program, const KestTypeRef *ref) {
                            length - (size_t)(dot_at - name) - 1);
     if (instead != NULL) {
         kest_diags_suggest(program->diags, "%s", instead);
-        return error_type(program);
+        return kest_error_type(program);
     }
     // And one this program has under a module this file has not asked for,
     // which is the same certainty a name of that kind is: not a spelling to
@@ -2468,7 +2558,7 @@ static KestType *resolve_named(KestProgram *program, const KestTypeRef *ref) {
             kest_diags_note(program->diags, other->declared_in, other->span,
                             "declared here");
         }
-        return error_type(program);
+        return kest_error_type(program);
     }
     // And a module the library has. Here the reader wrote the module in front
     // of the type -- `vec.Vec2` is the whole name -- so what is asked about is
@@ -2483,21 +2573,22 @@ static KestType *resolve_named(KestProgram *program, const KestTypeRef *ref) {
                            "`std.%.*s` is in the library, and this file does "
                            "not import it",
                            (int)(dot - name), name);
-        return error_type(program);
+        return kest_error_type(program);
     }
     const char *nearest = nearest_type(program, name, length);
     if (nearest != NULL) {
         kest_diags_suggest(program->diags, "did you mean `%s`?", nearest);
     }
-    return error_type(program);
+    return kest_error_type(program);
 }
 
 KestType *kest_array_of(KestProgram *program, KestType *element) {
     return compose(program, KEST_T_ARRAY, element, 0);
 }
 
-KestType *kest_optional_of(KestProgram *program, KestType *element) {
-    return compose(program, KEST_T_OPTIONAL, element, 0);
+KestType *kest_optional_of(KestProgram *program, KestType *element,
+                           const KestSource *where, KestSpan span) {
+    return compose_at(program, KEST_T_OPTIONAL, element, 0, where, span);
 }
 
 KestType *kest_ref_of(KestProgram *program, KestType *element) {
@@ -2507,12 +2598,8 @@ KestType *kest_ref_of(KestProgram *program, KestType *element) {
 // That many of something, laid out where it stands. Unlike an array it is a
 // value: copying one copies all of it, and a struct holding one holds the
 // whole thing rather than a handle to it.
-// Sized each time it is asked for, because what it holds may have been
-// measured since, and worked out wide: `[T; 2]` in a generic's signature is
-// sized only once `T` is known, and two of a value of 32768 bytes are 65536,
-// which wrapped to nought, so the machine wrote it past the end of the element
-// of an array it was put in. Too big, it is refused at `where`: where it was
-// written, the literal that made it, or the call that asked for a copy.
+// Too big, it is refused at `where`: where it was written, the literal that
+// made it, or the call that asked for a copy.
 KestType *kest_fixed_of(KestProgram *program, KestType *element, uint32_t count,
                         const KestSource *where, KestSpan span) {
     // Composed like an array or an optional, and like them not registered:
@@ -2522,26 +2609,9 @@ KestType *kest_fixed_of(KestProgram *program, KestType *element, uint32_t count,
     // type, the same way an array of one thing is. Asked through the same
     // lookup, which is why that one takes a count: everything else composed
     // here has none, and nought is what they all agree on.
-    KestType *type = compose(program, KEST_T_FIXED, element, count);
-    if (type == NULL) {
-        return error_type(program);
-    }
-    if (element == NULL) {
-        return type;
-    }
-    uint32_t slots = (uint32_t)element->slots * count;
-    uint32_t bytes = (uint32_t)element->byte_size * count;
-    if (!sized_within(program, bytes, slots, where, span,
-                      kest_type_name(program->arena, type))) {
-        type->slots = 1;
-        type->byte_size = 8;
-        type->byte_align = 8;
-        return error_type(program);
-    }
-    type->slots = (uint16_t)slots;
-    type->byte_size = (uint16_t)bytes;
-    type->byte_align = element->byte_align;
-    return type;
+    KestType *type =
+        compose_at(program, KEST_T_FIXED, element, count, where, span);
+    return type == NULL ? kest_error_type(program) : type;
 }
 
 // A function as a value. One slot holding which function it is, and what it
@@ -2575,13 +2645,129 @@ static KestType *fn_of(KestProgram *program, KestType **params, uint32_t count,
     return type;
 }
 
-static bool measure(KestProgram *program, KestType *type);
+// Kept on the type, because types share what they are made of: a pair of pairs
+// of pairs is a few types and, counted again at every mention, two to the
+// depth of them, which would be a hang of its own.
+uint32_t kest_type_depth(KestType *type) {
+    if (type == NULL) {
+        return 0;
+    }
+    if (type->depth != 0) {
+        return type->depth;
+    }
+    uint32_t deepest = 0;
+    KestType *under[2] = {type->element, type->result};
+    for (uint32_t i = 0; i < 2 && deepest <= KEST_MOST_TYPE_DEPTH; i++) {
+        uint32_t depth = kest_type_depth(under[i]);
+        deepest = depth > deepest ? depth : deepest;
+    }
+    for (uint32_t i = 0;
+         i < type->param_count && deepest <= KEST_MOST_TYPE_DEPTH; i++) {
+        uint32_t depth = kest_type_depth(type->params[i]);
+        deepest = depth > deepest ? depth : deepest;
+    }
+    for (uint32_t i = 0;
+         i < type->type_arg_count && deepest <= KEST_MOST_TYPE_DEPTH; i++) {
+        uint32_t depth = kest_type_depth(type->type_args[i]);
+        deepest = depth > deepest ? depth : deepest;
+    }
+    if (deepest > KEST_MOST_TYPE_DEPTH) {
+        deepest = KEST_MOST_TYPE_DEPTH;
+    }
+    type->depth = (uint8_t)(deepest + 1);
+    return type->depth;
+}
+
+// Kept on the type for the reason its depth is, and counted as written rather
+// than as kept: what it costs to name a type is how many mentions it has.
+uint32_t kest_type_size(KestType *type) {
+    if (type == NULL) {
+        return 0;
+    }
+    if (type->size != 0) {
+        return type->size;
+    }
+    const uint32_t most = KEST_MOST_TYPE_SIZE + 1u;
+    uint32_t size = 1;
+    bool whole = true;
+    KestType *under[2] = {type->element, type->result};
+    for (uint32_t i = 0; i < 2 && size < most; i++) {
+        size += kest_type_size(under[i]);
+    }
+    for (uint32_t i = 0; i < type->param_count && size < most; i++) {
+        whole = whole && type->params[i] != NULL;
+        size += kest_type_size(type->params[i]);
+    }
+    for (uint32_t i = 0; i < type->type_arg_count && size < most; i++) {
+        whole = whole && type->type_args[i] != NULL;
+        size += kest_type_size(type->type_args[i]);
+    }
+    if (size > most) {
+        size = most;
+    }
+    // A signature filled in one parameter at a time is counted again once it
+    // is whole; a count past the most stays past it.
+    if (whole || size == most) {
+        type->size = (uint16_t)size;
+    }
+    return size;
+}
+
+static bool mentions_tag(const KestType *type, KestTypeTag tag);
+static bool fill_copy(KestProgram *program, KestType *made);
+
+bool kest_type_mentions_error(const KestType *type) {
+    return mentions_tag(type, KEST_T_ERROR);
+}
 
 // One copy of a generic struct per set of types. The copy is a struct like any
 // other by the time anything else sees it: fields resolved, laid out, and
 // measured, so nothing downstream knows it came from a shape.
-KestType *kest_struct_of(KestProgram *program, KestType *shape, KestType **args,
+static KestType *copy_of(KestProgram *program, KestType *shape, KestType **args,
                          uint32_t count) {
+    // Before the name, which is the costly part: a struct that holds a copy of
+    // itself over a bigger type is a copy asked for by every copy, and nothing
+    // else here ends that.
+    for (uint32_t i = 0; i < count; i++) {
+        if (kest_type_depth(args[i]) > KEST_MOST_TYPE_DEPTH) {
+            if (!program->said.depth) {
+                program->said.depth = true;
+                kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0375",
+                               shape->span,
+                               "`%s` is copied here over a type more than %d "
+                               "deep, which is past the most a generic is "
+                               "copied over",
+                               shape->name, KEST_MOST_TYPE_DEPTH);
+                kest_diags_suggest(program->diags,
+                                   "a struct that holds a copy of itself over "
+                                   "a bigger type asks for copies without end");
+            }
+            return kest_error_type(program);
+        }
+        if (kest_type_size(args[i]) > KEST_MOST_TYPE_SIZE) {
+            if (!program->said.size) {
+                program->said.size = true;
+                kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0377",
+                               shape->span,
+                               "`%s` is copied here over a type written with "
+                               "more than %d types, which is past the most a "
+                               "generic is copied over",
+                               shape->name, KEST_MOST_TYPE_SIZE);
+                kest_diags_suggest(program->diags,
+                                   "a struct that holds a copy of itself over "
+                                   "a pair of what it was given doubles it at "
+                                   "every copy");
+            }
+            return kest_error_type(program);
+        }
+    }
+    // What has been refused has said so, and a copy over it would be one type
+    // agreeing with every other.
+    for (uint32_t i = 0; i < count; i++) {
+        if (kest_type_mentions_error(args[i])) {
+            return kest_error_type(program);
+        }
+    }
     // The name is what a copy is found by as well as what it is called, so a
     // name cut short is two copies being one type: `Box<...One>` and
     // `Box<...Two>` agreeing for two hundred and fifty-six bytes were one
@@ -2596,11 +2782,11 @@ KestType *kest_struct_of(KestProgram *program, KestType *shape, KestType **args,
     // that ask for twenty of them are a name of a million pieces, and the
     // time it took was two seconds nothing counted.
     if (!kest_diags_work(program->diags, room)) {
-        return error_type(program);
+        return kest_error_type(program);
     }
     char *written = kest_arena_alloc(program->arena, room, 1);
     if (written == NULL) {
-        return error_type(program);
+        return kest_error_type(program);
     }
     size_t used = kest_put(written, room, 0, "%s<", shape->name);
     for (uint32_t i = 0; i < count; i++) {
@@ -2633,15 +2819,40 @@ KestType *kest_struct_of(KestProgram *program, KestType *shape, KestType **args,
             kest_diags_fault(program->diags,
                              "a copy is found by a name built from what it "
                              "was given");
-            return error_type(program);
+            return kest_error_type(program);
+        }
+        // Made by a question nobody was told the answer of, and something was
+        // wrong with it: made again where it is asked for out loud, so that it
+        // is said there. Asked quietly again, whoever holds it has the same to
+        // say.
+        if (made->unsaid && program->diags->muted) {
+            program->diags->unheard++;
+        } else if (made->unsaid && !fill_copy(program, made)) {
+            return kest_error_type(program);
         }
         return made;
     }
 
+    if (program->instance_count + program->struct_copies >= KEST_MOST_COPIES) {
+        program->copies_full = true;
+        if (!program->said.copies) {
+            program->said.copies = true;
+            kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0376",
+                           shape->span,
+                           "`%s` would be one copy of a generic more than "
+                           "the %u a program may make",
+                           shape->name, KEST_MOST_COPIES);
+            kest_diags_suggest(program->diags,
+                               "a generic that asks for more than one bigger "
+                               "copy of itself asks for copies without end");
+        }
+        return kest_error_type(program);
+    }
+    program->struct_copies++;
     const char *name = written;
     made = new_type(program, shape->tag);
     if (name == NULL || made == NULL || !register_type(program, made, name)) {
-        return error_type(program);
+        return kest_error_type(program);
     }
     made->span = shape->span;
     made->declared_in = shape->declared_in;
@@ -2658,16 +2869,35 @@ KestType *kest_struct_of(KestProgram *program, KestType *shape, KestType **args,
     made->decl = shape->decl;
     made->unit = shape->unit;
     made->shape = shape;
+    made->failure = shape->failure;
     made->type_args =
         KEST_ARENA_ARRAY(program->arena, KestType *, count == 0 ? 1 : count);
     if (made->type_args == NULL) {
-        return error_type(program);
+        return kest_error_type(program);
     }
     for (uint32_t i = 0; i < count; i++) {
         made->type_args[i] = args[i];
     }
     made->type_arg_count = count;
+    return fill_copy(program, made) ? made : kest_error_type(program);
+}
 
+// What is wrong with a copy is said of the shape, in the file that is in.
+KestType *kest_struct_of(KestProgram *program, KestType *shape, KestType **args,
+                         uint32_t count) {
+    const KestSource *was = program->diags->source;
+    kest_diags_in(program->diags, shape->declared_in);
+    KestType *made = copy_of(program, shape, args, count);
+    kest_diags_in(program->diags, was);
+    return made;
+}
+
+// Puts what a copy of a shape holds into it, with the shape's names standing
+// for what it was made with.
+static bool filled(KestProgram *program, KestType *made) {
+    const KestType *shape = made->shape;
+    KestType **args = made->type_args;
+    uint32_t count = made->type_arg_count;
     const KestDecl *decl = shape->decl;
     const KestUnitInfo *was_unit = program->unit;
     const KestSource *was_source = program->source;
@@ -2680,7 +2910,7 @@ KestType *kest_struct_of(KestProgram *program, KestType *shape, KestType **args,
     KestType **bound =
         KEST_ARENA_ARRAY(program->arena, KestType *, count == 0 ? 1 : count);
     if (names == NULL || bound == NULL) {
-        return error_type(program);
+        return false;
     }
     for (uint32_t i = 0; i < count; i++) {
         names[i] = shape->type_param_names[i];
@@ -2694,7 +2924,7 @@ KestType *kest_struct_of(KestProgram *program, KestType *shape, KestType **args,
     KestType **was_types = KEST_ARENA_ARRAY(program->arena, KestType *,
                                             was_count == 0 ? 1 : was_count);
     if (was_names == NULL || was_types == NULL) {
-        return error_type(program);
+        return false;
     }
     for (uint32_t i = 0; i < was_count; i++) {
         was_names[i] = program->bound_names[i];
@@ -2712,13 +2942,14 @@ KestType *kest_struct_of(KestProgram *program, KestType *shape, KestType **args,
         KestVariantType *cases = KEST_ARENA_ARRAY(
             program->arena, KestVariantType, how_many == 0 ? 1 : how_many);
         if (cases == NULL) {
-            return error_type(program);
+            return false;
         }
         for (uint32_t c = 0; c < how_many && c < shape->case_count; c++) {
             const KestVariant *written_case = decl->choice.cases[c];
             uint32_t held = shape->cases[c].payload_count;
             cases[c].name = shape->cases[c].name;
             cases[c].span = shape->cases[c].span;
+            cases[c].ok = shape->cases[c].ok;
             cases[c].payload_count = held;
             cases[c].payload = KEST_ARENA_ARRAY(program->arena, KestType *,
                                                 held == 0 ? 1 : held);
@@ -2728,7 +2959,7 @@ KestType *kest_struct_of(KestProgram *program, KestType *shape, KestType **args,
                                                      held == 0 ? 1 : held);
             if (cases[c].payload == NULL || cases[c].offsets == NULL ||
                 cases[c].byte_offsets == NULL) {
-                return error_type(program);
+                return false;
             }
             for (uint32_t p = 0; p < held; p++) {
                 cases[c].payload[p] =
@@ -2742,7 +2973,7 @@ KestType *kest_struct_of(KestProgram *program, KestType *shape, KestType **args,
         KestMember *members = KEST_ARENA_ARRAY(program->arena, KestMember,
                                                fields == 0 ? 1 : fields);
         if (members == NULL) {
-            return error_type(program);
+            return false;
         }
         for (uint32_t f = 0; f < fields; f++) {
             members[f].name =
@@ -2761,14 +2992,56 @@ KestType *kest_struct_of(KestProgram *program, KestType *shape, KestType **args,
     program->source = was_source;
     program->alias = was_alias;
     program->module = was_module;
+    return true;
+}
 
-    measure(program, made);
-    return made;
+// The same, and its size once everything it holds has one. While the program is
+// read the shape may have no cases yet, so a copy made then is filled in after:
+// see `settle_read`. Whatever is wrong
+// with it is said while it is made and at no other time, so one that is made
+// while nothing is said is marked for it: see `kest_say_unsaid`.
+static bool fill_copy(KestProgram *program, KestType *made) {
+    if (program->reading) {
+        return settle_later(program, made);
+    }
+    if (program->filling++ == 0) {
+        program->heard = program->diags->unheard;
+    }
+    program->unsaid -= made->unsaid ? 1 : 0;
+    made->unsaid = false;
+    made->refused = false;
+    program->spread -= made->spread;
+    made->spread = 0;
+    made->slots = 0;
+    bool ok = filled(program, made) && settle_later(program, made);
+    program->filling--;
+    settle_made(program);
+    return ok;
+}
+
+// What was wrong with a copy that a quiet question made, said where a type it
+// is in is what something is, found out loud. A value handed on as the type
+// that was wanted asks for no copy, so nothing else would say it.
+void kest_say_unsaid(KestProgram *program, KestType *type) {
+    if (program->unsaid == 0 || type == NULL || program->diags->muted) {
+        return;
+    }
+    if (type->unsaid) {
+        fill_copy(program, type);
+    }
+    kest_say_unsaid(program, type->element);
+    kest_say_unsaid(program, type->result);
+    for (uint32_t i = 0; i < type->param_count; i++) {
+        kest_say_unsaid(program, type->params[i]);
+    }
+    for (uint32_t i = 0; i < type->type_arg_count; i++) {
+        kest_say_unsaid(program, type->type_args[i]);
+    }
 }
 
 KestType *kest_resolve_type_ref(KestProgram *program, const KestTypeRef *ref) {
     if (ref == NULL) {
-        return error_type(program);
+        return kest_error_type(program);
     }
     // Only the whole of what one parameter is, and nothing inside it.
     bool block_here = program->block_here;
@@ -2784,7 +3057,7 @@ KestType *kest_resolve_type_ref(KestProgram *program, const KestTypeRef *ref) {
             count <= 16 ? held
                         : KEST_ARENA_ARRAY(program->arena, KestType *, count);
         if (params == NULL) {
-            return error_type(program);
+            return kest_error_type(program);
         }
         for (uint32_t i = 0; i < count; i++) {
             params[i] = kest_resolve_type_ref(program, ref->args[i]);
@@ -2803,7 +3076,7 @@ KestType *kest_resolve_type_ref(KestProgram *program, const KestTypeRef *ref) {
             kest_diags_suggest(program->diags,
                                "a value that is a function is written "
                                "`fn(...)`");
-            return error_type(program);
+            return kest_error_type(program);
         }
         KestType *made = fn_of(program, params, count, result, ref->no_alloc,
                                ref->no_host, ref->deterministic);
@@ -2830,7 +3103,7 @@ KestType *kest_resolve_type_ref(KestProgram *program, const KestTypeRef *ref) {
                 KestType **args = KEST_ARENA_ARRAY(program->arena, KestType *,
                                                    count == 0 ? 1 : count);
                 if (args == NULL) {
-                    return error_type(program);
+                    return kest_error_type(program);
                 }
                 for (uint32_t i = 0; i < count; i++) {
                     args[i] = kest_resolve_type_ref(program, ref->args[i]);
@@ -2839,7 +3112,7 @@ KestType *kest_resolve_type_ref(KestProgram *program, const KestTypeRef *ref) {
                     wrong_type_count(program, ref->span, name, ref->name.length,
                                      shape->type_param_count, ref->arg_count,
                                      shape, type_names(program->arena, shape));
-                    return error_type(program);
+                    return kest_error_type(program);
                 }
                 return kest_struct_of(program, shape, args, count);
             }
@@ -2850,7 +3123,7 @@ KestType *kest_resolve_type_ref(KestProgram *program, const KestTypeRef *ref) {
             if (shape != NULL && shape->tag != KEST_T_ERROR) {
                 wrong_type_count(program, ref->span, name, ref->name.length, 0,
                                  ref->arg_count, shape, NULL);
-                return error_type(program);
+                return kest_error_type(program);
             }
             kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0302",
                            ref->name, "unknown generic type `%.*s`",
@@ -2868,12 +3141,12 @@ KestType *kest_resolve_type_ref(KestProgram *program, const KestTypeRef *ref) {
                                    "`struct %.*s<T> { }`",
                                    (int)ref->name.length, name);
             }
-            return error_type(program);
+            return kest_error_type(program);
         }
         if (ref->arg_count != 1) {
             wrong_type_count(program, ref->span, name, ref->name.length, 1,
                              ref->arg_count, NULL, "`T`");
-            return error_type(program);
+            return kest_error_type(program);
         }
         return compose(program, is_ref ? KEST_T_REF : KEST_T_STORE,
                        kest_resolve_type_ref(program, ref->args[0]), 0);
@@ -2955,7 +3228,7 @@ KestType *kest_resolve_type_ref(KestProgram *program, const KestTypeRef *ref) {
                                            "a count names a constant in this "
                                            "file or in a module the program "
                                            "reads");
-                        return error_type(program);
+                        return kest_error_type(program);
                     }
                     kest_diags_add(
                         program->diags, KEST_SEVERITY_ERROR, "K0326",
@@ -2966,7 +3239,7 @@ KestType *kest_resolve_type_ref(KestProgram *program, const KestTypeRef *ref) {
                                        "`const N: i32 = 16` there, and "
                                        "`[T; %.*s.N]` here",
                                        (int)named, digits);
-                    return error_type(program);
+                    return kest_error_type(program);
                 }
                 if (declared != NULL) {
                     kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0326",
@@ -2976,14 +3249,14 @@ KestType *kest_resolve_type_ref(KestProgram *program, const KestTypeRef *ref) {
                     kest_diags_suggest(program->diags,
                                        "a count is how many there are, so it "
                                        "is a whole number");
-                    return error_type(program);
+                    return kest_error_type(program);
                 }
                 kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0326",
                                ref->count,
                                "a count is a number or a constant that is one");
                 kest_diags_suggest(program->diags,
                                    "`const N: i32 = 16` and then `[T; N]`");
-                return error_type(program);
+                return kest_error_type(program);
             }
             uint32_t worked =
                 declared == NULL
@@ -3001,7 +3274,7 @@ KestType *kest_resolve_type_ref(KestProgram *program, const KestTypeRef *ref) {
                                                : "a constant is a number, a "
                                                  "truth or a piece of text, "
                                                  "and arithmetic on those");
-                return error_type(program);
+                return kest_error_type(program);
             }
             how_many = value.integer < 0 ? 0 : (uint64_t)value.integer;
         }
@@ -3014,11 +3287,8 @@ KestType *kest_resolve_type_ref(KestProgram *program, const KestTypeRef *ref) {
                                "between one and %u, and `[T]` for one that "
                                "grows",
                                MAX_ELEMENTS);
-            return error_type(program);
+            return kest_error_type(program);
         }
-        // What it holds may not be measured yet -- a struct is measured after
-        // the fields that name it are resolved -- and then this is sized again
-        // where it is held. Where it is already known, it is known here.
         return kest_fixed_of(program, element, (uint32_t)how_many,
                              program->source, ref->count);
     }
@@ -3028,7 +3298,7 @@ KestType *kest_resolve_type_ref(KestProgram *program, const KestTypeRef *ref) {
                           kest_resolve_type_ref(program, ref->element), 0,
                           program->source, ref->span);
     }
-    return error_type(program);
+    return kest_error_type(program);
 }
 
 // What a name comes back as when there was no room to write it, told apart
@@ -3039,6 +3309,116 @@ static const char UNNAMED[] = "?";
 
 bool kest_type_named(const char *name) {
     return name != UNNAMED;
+}
+
+void kest_type_walk_free(KestTypeWalk *walk) {
+    if (walk != NULL) {
+        free((void *)walk->met);
+        walk->met = NULL;
+        walk->count = 0;
+        walk->room = 0;
+    }
+}
+
+static uint64_t mark_text(uint64_t mark, const char *text) {
+    return text == NULL ? kest_mark_number(mark, 0, 1)
+                        : kest_mark_bytes(mark, text, strlen(text) + 1);
+}
+
+// What a fold says in place of a type: nothing there, or a declared type it
+// met before. Neither is a tag, so neither runs on into the fold of a type.
+enum { MARK_NONE = 0xF0, MARK_MET = 0xF1 };
+
+bool kest_type_mark(uint64_t *mark, const KestType *type, KestTypeWalk *walk) {
+    if (type == NULL) {
+        *mark = kest_mark_number(*mark, MARK_NONE, 1);
+        return true;
+    }
+    if (type->tag == KEST_T_STRUCT || type->tag == KEST_T_ENUM ||
+        type->tag == KEST_T_FLAGS) {
+        for (size_t i = 0; i < walk->count; i++) {
+            if (walk->met[i] == type) {
+                *mark = kest_mark_number(*mark, MARK_MET, 1);
+                *mark = kest_mark_number(*mark, i, 8);
+                return true;
+            }
+        }
+        if (walk->count == walk->room) {
+            size_t room = walk->room == 0 ? 16 : walk->room * 2;
+            const KestType **grown =
+                realloc((void *)walk->met, room * sizeof(*grown));
+            if (grown == NULL) {
+                return false;
+            }
+            walk->met = grown;
+            walk->room = room;
+        }
+        walk->met[walk->count++] = type;
+    }
+    *mark = kest_mark_number(*mark, (uint64_t)type->tag, 1);
+    *mark = mark_text(*mark, type->name);
+    *mark = kest_mark_number(*mark, type->width, 1);
+    *mark = kest_mark_number(*mark, type->is_signed ? 1u : 0u, 1);
+    switch (type->tag) {
+    case KEST_T_STRUCT:
+        *mark = kest_mark_number(*mark, type->member_count, 4);
+        for (uint32_t i = 0; i < type->member_count; i++) {
+            *mark = mark_text(*mark, type->members[i].name);
+            if (!kest_type_mark(mark, type->members[i].type, walk)) {
+                return false;
+            }
+        }
+        return true;
+    // A set of bits keeps its bits as cases that carry nothing.
+    case KEST_T_ENUM:
+    case KEST_T_FLAGS:
+        *mark = kest_mark_number(*mark, type->case_count, 4);
+        for (uint32_t c = 0; type->cases != NULL && c < type->case_count; c++) {
+            const KestVariantType *one = &type->cases[c];
+            *mark = mark_text(*mark, one->name);
+            *mark = kest_mark_number(*mark, one->payload_count, 4);
+            for (uint32_t p = 0; p < one->payload_count; p++) {
+                if (!kest_type_mark(mark, one->payload[p], walk)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    case KEST_T_FN:
+        *mark = kest_mark_number(
+            *mark,
+            (type->block ? 1u : 0u) | (type->no_alloc ? 2u : 0u) |
+                (type->no_host ? 4u : 0u) | (type->deterministic ? 8u : 0u),
+            1);
+        *mark = kest_mark_number(*mark, type->param_count, 4);
+        for (uint32_t i = 0; i < type->param_count; i++) {
+            if (!kest_type_mark(mark, type->params[i], walk)) {
+                return false;
+            }
+        }
+        return kest_type_mark(mark, type->result, walk);
+    case KEST_T_FIXED:
+        *mark = kest_mark_number(*mark, type->count, 4);
+        return kest_type_mark(mark, type->element, walk);
+    case KEST_T_ARRAY:
+    case KEST_T_REF:
+    case KEST_T_STORE:
+    case KEST_T_OPTIONAL:
+        return kest_type_mark(mark, type->element, walk);
+    // Made of nothing else: a scalar is its name, its width and whether it is
+    // signed, and text is its name. The last four are never a door's, and are
+    // here so that a tag added to the language is one this has to answer.
+    case KEST_T_INT:
+    case KEST_T_FLOAT:
+    case KEST_T_BOOL:
+    case KEST_T_TEXT:
+    case KEST_T_VOID:
+    case KEST_T_ERROR:
+    case KEST_T_MODULE:
+    case KEST_T_PARAM:
+        return true;
+    }
+    return true;
 }
 
 const char *kest_type_name(KestArena *arena, const KestType *type) {
@@ -3072,12 +3452,23 @@ const char *kest_type_name(KestArena *arena, const KestType *type) {
         }
         size_t room = strlen("block()") + strlen(" no.alloc") +
                       strlen(" no.host") + strlen(" deterministic") + 1;
+        // Each asked for once and kept, because a parameter may be a function
+        // that takes a function: asked for to measure it and again to write
+        // it, a name is worked out two to the depth of the type times.
+        const char *held[8];
+        const char **names =
+            type->param_count <= 8
+                ? held
+                : KEST_ARENA_ARRAY(arena, const char *, type->param_count);
+        if (names == NULL) {
+            return UNNAMED;
+        }
         for (uint32_t i = 0; i < type->param_count; i++) {
-            const char *one = kest_type_name(arena, type->params[i]);
-            if (one == UNNAMED) {
+            names[i] = kest_type_name(arena, type->params[i]);
+            if (names[i] == UNNAMED) {
                 return UNNAMED;
             }
-            room += strlen(one) + 2;
+            room += strlen(names[i]) + 2;
         }
         room += result == NULL ? 0 : strlen(result) + 4;
         char *written = kest_arena_alloc(arena, room, 1);
@@ -3088,12 +3479,8 @@ const char *kest_type_name(KestArena *arena, const KestType *type) {
         size_t used =
             kest_put(written, room, 0, type->block ? "block(" : "fn(");
         for (uint32_t i = 0; i < type->param_count; i++) {
-            const char *one = kest_type_name(arena, type->params[i]);
-            if (one == UNNAMED) {
-                return UNNAMED;
-            }
-            used =
-                kest_put(written, room, used, "%s%s", i == 0 ? "" : ", ", one);
+            used = kest_put(written, room, used, "%s%s", i == 0 ? "" : ", ",
+                            names[i]);
         }
         used = kest_put(written, room, used, ")");
         if (result != NULL) {
@@ -3921,188 +4308,224 @@ static const char *span_string(KestProgram *program, KestSpan span);
 static bool register_type(KestProgram *program, KestType *type,
                           const char *name);
 static KestType *new_type(KestProgram *program, KestTypeTag tag);
-static KestType *error_type(KestProgram *program);
 
-// A value is at most 65535 bytes and as many slots, because that is what a
-// layout says one is and a value is a frame's worth rather than a heap's. The
-// sentence is here and the place it is said about is the caller's, which is
-// either where the count was written or the struct that came out too big.
-static bool sized_within(KestProgram *program, uint32_t bytes, uint32_t slots,
-                         const KestSource *where, KestSpan span,
-                         const char *what) {
-    if (bytes <= UINT16_MAX && slots <= UINT16_MAX) {
+// What becomes of a type that has no size a value may have: one word, and
+// nothing known of what it was made of. The rest of the file is still checked
+// against it, and whatever walks a type walks what it holds, which here is what
+// was too much or is the type itself. So nothing is left there to walk, and no
+// walk has to know of this. A run or an optional is nothing without what it
+// holds; a struct and an enum keep the names of theirs, which a program that
+// builds one is still held to.
+static void refuse_type(KestProgram *program, KestType *type) {
+    program->spread -= type->spread;
+    type->spread = 0;
+    type->refused = true;
+    type->slots = 1;
+    type->byte_size = 8;
+    type->byte_align = 8;
+    if (type->tag == KEST_T_FIXED || type->tag == KEST_T_OPTIONAL) {
+        type->tag = KEST_T_ERROR;
+        return;
+    }
+    for (uint32_t i = 0; i < type->member_count; i++) {
+        type->members[i].type = kest_error_type(program);
+    }
+    for (uint32_t c = 0; c < type->case_count; c++) {
+        for (uint32_t p = 0; p < type->cases[c].payload_count; p++) {
+            type->cases[c].payload[p] = kest_error_type(program);
+        }
+    }
+}
+
+// Gives a type its size, where it is one a value may have. A value is at most
+// 65535 bytes and as many slots, because that is what a layout says one is and
+// a value is a frame's worth rather than a heap's. And the types of a program
+// are at most `KEST_MOST_SPREAD` values and cases, every one written out,
+// because that is what laying them out writes and what every walk of one goes
+// over: an enum with two cases that each hold the enum before it is twice that
+// one, so forty short declarations are a million million.
+//
+// The sums come in as wide as they were added, so that the one that crossed is
+// seen rather than wrapped. What is refused is one word from then on, and the
+// rest of the file is still checked against a type with a size. The place it
+// is said about is the caller's, which is either where the count was written
+// or the type that came out too big.
+static bool sized_within(KestProgram *program, KestType *type, uint64_t bytes,
+                         uint64_t slots, uint64_t spread,
+                         const KestSource *where, KestSpan span) {
+    uint64_t others = program->spread - type->spread;
+    bool fits = bytes <= UINT16_MAX && slots <= UINT16_MAX;
+    if (fits && spread <= KEST_MOST_SPREAD - others) {
+        program->spread = others + spread;
+        type->spread = (uint32_t)spread;
+        type->slots = (uint16_t)slots;
+        type->byte_size = (uint16_t)bytes;
         return true;
     }
+    // Named before it is refused, since what it holds is part of its name.
+    const char *what = type->name != NULL
+                           ? kest_type_name_read(program->arena, type)
+                           : kest_type_name(program->arena, type);
+    refuse_type(program, type);
+    if (fits && program->said.spread) {
+        return false;
+    }
+    program->said.spread = program->said.spread || fits;
     // Said about the file it was written in, and the file reports were going
     // to be said about afterwards is put back: the checker reports into the
     // one it was set to, and a copy asked for in one file is refused here
     // about another.
     const KestSource *was = program->diags->source;
     kest_diags_in(program->diags, where);
-    kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0327", span,
-                   "`%s` is %u bytes, and a value is at most %u", what, bytes,
-                   UINT16_MAX);
-    kest_diags_suggest(program->diags,
-                       "`[T]` holds that many on the heap and is a handle");
+    if (!fits) {
+        kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0327", span,
+                       "`%s` is %llu bytes, and a value is at most %u", what,
+                       (unsigned long long)bytes, UINT16_MAX);
+        kest_diags_suggest(program->diags,
+                           "`[T]` holds that many on the heap and is a handle");
+    } else {
+        kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0327", span,
+                       "`%s` is %llu values and cases with every one written "
+                       "out, which makes %llu in the types of this program, "
+                       "and they are at most %u",
+                       what, (unsigned long long)spread,
+                       (unsigned long long)(others + spread), KEST_MOST_SPREAD);
+        kest_diags_suggest(program->diags,
+                           "an enum two of whose cases hold another is twice "
+                           "that one, and a `[T; N]` is that many: hold it "
+                           "once, or as a `[T]` or a `ref<T>`, which is one");
+    }
     kest_diags_in(program->diags, was);
     return false;
 }
 
-static bool measure_held(KestProgram *program, KestType *type,
-                         const KestType *whole) {
+static bool settle(KestProgram *program, KestType *type);
+
+// What a type takes in a type that holds it, which is the one place that says
+// so: whatever is measured, and the check of what was, asks here. Every type
+// that can be held has these by the time it is asked but two, and each of
+// those is a word that nothing is ever put in, as every walk of a value has
+// it: no type at all, where there was no memory for one, and the type of what
+// gives nothing. A struct with no fields is a slot and a byte, and an enum with
+// no cases a slot and its tag.
+typedef struct {
+    uint64_t slots;
+    uint64_t bytes;
+    uint64_t align;
+    uint64_t spread;
+} Takes;
+
+static Takes taken_by(const KestType *type) {
     if (type == NULL) {
-        return true;
+        return (Takes){1, 8, 8, 1};
     }
-    // That many of something is sized from what it holds, and it is composed
-    // while fields are resolved -- before the structs among them are measured.
-    // So it is sized here, where what it holds has just been.
-    if (type->tag == KEST_T_FIXED) {
-        if (!measure_held(program, type->element, whole)) {
-            return false;
-        }
-        const KestType *element = type->element;
-        uint32_t one =
-            element == NULL || element->slots == 0 ? 1 : element->slots;
-        uint32_t bytes =
-            element == NULL || element->byte_size == 0 ? 8 : element->byte_size;
-        type->byte_align = element == NULL || element->byte_align == 0
-                               ? 8
-                               : element->byte_align;
-        if (!sized_within(program, bytes * type->count, one * type->count,
-                          whole == NULL ? NULL : whole->declared_in,
-                          whole == NULL ? type->span : whole->span,
-                          kest_type_name(program->arena, type))) {
-            type->slots = 1;
-            type->byte_size = 8;
-            type->byte_align = 8;
-            return true;
-        }
-        type->slots = (uint16_t)(one * type->count);
-        type->byte_size = (uint16_t)(bytes * type->count);
-        return true;
-    }
-    // And an optional, for the same reason: `Piece?` as a field is composed
-    // before `Piece` is measured, and was a tag beside nothing -- one slot and
-    // a byte -- for as long as the program was compiled, so reading the field
-    // read one slot where the type said three. Found by a game brought over
-    // from Lua, whose falling piece is exactly that.
-    if (type->tag == KEST_T_OPTIONAL) {
-        if (!measure_held(program, type->element, whole)) {
-            return false;
-        }
-        if (type->element != NULL) {
-            size_optional(program, type,
-                          whole == NULL ? NULL : whole->declared_in,
-                          whole == NULL ? type->span : whole->span);
-        }
-        return true;
-    }
-    if (type->tag != KEST_T_STRUCT && type->tag != KEST_T_ENUM) {
-        return true;
-    }
-    return measure(program, type);
+    return (Takes){type->slots == 0 ? 1u : type->slots, type->byte_size,
+                   type->byte_align, spread_of(type)};
 }
 
-static bool refuse_cycle(KestProgram *program, KestType *type) {
+static void refuse_cycle(KestProgram *program, KestType *type) {
+    const KestSource *was = program->diags->source;
     kest_diags_in(program->diags, type->declared_in);
     kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0319", type->span,
                    "`%s` contains itself, so it has no size", type->name);
     kest_diags_suggest(program->diags,
                        "hold it through `ref<%s>`, which is a handle",
                        type->name);
-    // One word, so the rest of the file is still checkable against a type
-    // that has a size even though it is the wrong one.
-    type->slots = 1;
-    type->byte_size = 8;
-    type->byte_align = 8;
-    type->sizing = false;
-    return false;
+    kest_diags_in(program->diags, was);
+    refuse_type(program, type);
 }
 
-// What a shape that came out bigger than a value may be is refused where it
-// is declared, and it is one word from then on, the way that many of something
-// too big is: the rest of the file is still checked against a type with a
-// size. The sums are taken wider than a layout says one is so that the one
-// that crossed is seen rather than wrapped: two fields of 64000 bytes each
-// were a struct of 62464, and eight shapes each holding two of the one before
-// were one that wrote its layout past the end of where it was being written.
-static bool within_a_value(KestProgram *program, KestType *type, uint32_t bytes,
-                           uint32_t slots) {
-    if (bytes <= UINT16_MAX && slots <= UINT16_MAX) {
-        return true;
+// An optional, which is what it holds and then a byte saying whether it does,
+// laid out the way a C struct of the two would be, or that many of something
+// one after another.
+static bool measure_run(KestProgram *program, KestType *type) {
+    if (!settle(program, type->element)) {
+        return false;
     }
-    if (sized_within(program, bytes, slots, type->declared_in, type->span,
-                     kest_type_name_read(program->arena, type))) {
-        return true;
+    Takes one = taken_by(type->element);
+    uint64_t many = type->tag == KEST_T_FIXED ? type->count : 1;
+    uint64_t slots = one.slots * many;
+    uint64_t bytes = one.bytes * many;
+    uint64_t spread = one.spread * many;
+    if (type->tag == KEST_T_OPTIONAL) {
+        slots += 1;
+        bytes = (bytes + 1 + one.align - 1) / one.align * one.align;
+        spread += 1;
     }
-    type->slots = 1;
-    type->byte_size = 8;
-    type->byte_align = 8;
-    return false;
+    // Where it was written is kept until here and no longer: a run and an
+    // optional are declared nowhere, which is what a note about one reads.
+    const KestSource *where = type->declared_in;
+    KestSpan span = type->span;
+    type->declared_in = NULL;
+    type->span = (KestSpan){0, 0};
+    if (sized_within(program, type, bytes, slots, spread, where, span)) {
+        type->byte_align = (uint16_t)one.align;
+    }
+    return true;
 }
 
 static bool measure_struct(KestProgram *program, KestType *type) {
-    uint32_t offset = 0;
-    uint32_t bytes = 0;
+    uint64_t offset = 0;
+    uint64_t bytes = 0;
+    uint64_t spread = 0;
     uint16_t align = 1;
 
     for (uint32_t i = 0; i < type->member_count; i++) {
         KestType *member = type->members[i].type;
-        if (!measure_held(program, member, type)) {
-            return refuse_cycle(program, type);
+        if (!settle(program, member)) {
+            refuse_cycle(program, type);
+            return false;
         }
-        type->members[i].offset = (uint16_t)offset;
-        offset += member == NULL ? 1 : member->slots;
-
         // The bytes are laid out the way a C compiler would, so an array of
         // these can be the array the host already has.
-        uint16_t member_size = member == NULL ? 8 : member->byte_size;
-        uint16_t member_align =
-            member == NULL || member->byte_align == 0 ? 8 : member->byte_align;
-        bytes = (bytes + member_align - 1) / member_align * member_align;
+        Takes held = taken_by(member);
+        bytes = (bytes + held.align - 1) / held.align * held.align;
+        type->members[i].offset = (uint16_t)offset;
         type->members[i].byte_offset = (uint16_t)bytes;
-        bytes += member_size;
-        if (member_align > align) {
-            align = member_align;
+        offset += held.slots;
+        bytes += held.bytes;
+        spread += held.spread;
+        if (held.align > align) {
+            align = (uint16_t)held.align;
         }
     }
 
-    uint32_t size = bytes == 0 ? 1 : (bytes + align - 1) / align * align;
-    if (!within_a_value(program, type, size, offset)) {
-        return true;
+    uint64_t size = bytes == 0 ? 1 : (bytes + align - 1) / align * align;
+    if (sized_within(program, type, size, offset == 0 ? 1 : offset, spread,
+                     type->declared_in, type->span)) {
+        type->byte_align = align;
     }
-    type->slots = (uint16_t)(offset == 0 ? 1 : offset);
-    type->byte_align = align;
-    type->byte_size = (uint16_t)size;
     return true;
 }
 
 // An enum is a tag and whichever case's payload is widest, which is what a
 // tagged union is and why every case can be read for its tag alone.
 static bool measure_enum(KestProgram *program, KestType *type) {
-    uint32_t payload_slots = 0;
-    uint32_t payload_bytes = 0;
+    uint64_t payload_slots = 0;
+    uint64_t payload_bytes = 0;
+    uint64_t spread = 1 + (uint64_t)type->case_count;
     uint16_t align = 4;
 
     for (uint32_t c = 0; c < type->case_count; c++) {
         KestVariantType *variant = &type->cases[c];
-        uint32_t slots = 0;
-        uint32_t bytes = 0;
+        uint64_t slots = 0;
+        uint64_t bytes = 0;
         for (uint32_t p = 0; p < variant->payload_count; p++) {
             KestType *held = variant->payload[p];
-            if (!measure_held(program, held, type)) {
-                return refuse_cycle(program, type);
+            if (!settle(program, held)) {
+                refuse_cycle(program, type);
+                return false;
             }
-            uint16_t held_align =
-                held == NULL || held->byte_align == 0 ? 8 : held->byte_align;
-            if (held_align > align) {
-                align = held_align;
-            }
+            Takes one = taken_by(held);
+            bytes = (bytes + one.align - 1) / one.align * one.align;
             variant->offsets[p] = (uint16_t)slots;
-            slots += held == NULL ? 1 : held->slots;
-            bytes = (bytes + held_align - 1) / held_align * held_align;
             variant->byte_offsets[p] = (uint16_t)bytes;
-            bytes += held == NULL ? 8 : held->byte_size;
+            slots += one.slots;
+            bytes += one.bytes;
+            spread += one.spread;
+            if (one.align > align) {
+                align = (uint16_t)one.align;
+            }
         }
         if (slots > payload_slots) {
             payload_slots = slots;
@@ -4115,9 +4538,10 @@ static bool measure_enum(KestProgram *program, KestType *type) {
     // The tag is a four byte integer, so the payload starts wherever its own
     // alignment puts it after that.
     uint16_t start = (uint16_t)((4 + align - 1) / align * align);
-    uint32_t whole = start + payload_bytes;
-    if (!within_a_value(program, type, (whole + align - 1) / align * align,
-                        payload_slots + 1)) {
+    uint64_t whole = start + payload_bytes;
+    if (!sized_within(program, type, (whole + align - 1) / align * align,
+                      payload_slots + 1, spread, type->declared_in,
+                      type->span)) {
         return true;
     }
     for (uint32_t c = 0; c < type->case_count; c++) {
@@ -4129,39 +4553,202 @@ static bool measure_enum(KestProgram *program, KestType *type) {
         }
     }
 
-    type->slots = (uint16_t)(payload_slots + 1);
     type->byte_align = align;
-    type->byte_size = (uint16_t)((whole + align - 1) / align * align);
     return true;
 }
 
-static bool measure(KestProgram *program, KestType *type) {
-    if (type->slots > 0) {
+// Gives a type its size, and first everything it holds. A type is given one
+// here and nowhere else, once, and never before all it holds is known: see
+// `settle_made`. Whether it could be, which it cannot while its own size is
+// being worked out.
+static bool settle(KestProgram *program, KestType *type) {
+    if (type == NULL || type->slots > 0 || type->type_param_count > 0) {
+        return true;
+    }
+    bool run = type->tag == KEST_T_FIXED || type->tag == KEST_T_OPTIONAL;
+    if (!run && type->tag != KEST_T_STRUCT && type->tag != KEST_T_ENUM) {
         return true;
     }
     if (type->sizing) {
         return false;
     }
     type->sizing = true;
-    bool ok = type->tag == KEST_T_ENUM ? measure_enum(program, type)
-                                       : measure_struct(program, type);
+    bool ok = run                        ? measure_run(program, type)
+              : type->tag == KEST_T_ENUM ? measure_enum(program, type)
+                                         : measure_struct(program, type);
     type->sizing = false;
     return ok;
 }
 
-static bool measure_all(KestProgram *program) {
-    for (uint32_t i = 0; i < program->type_count; i++) {
-        KestType *type = program->types[i];
-        if (type->type_param_count > 0) {
-            continue;
+static bool settle_later(KestProgram *program, KestType *type) {
+    if (program->unsettled_count == program->unsettled_capacity) {
+        void *moved =
+            grow(program->arena, program->unsettled, program->unsettled_count,
+                 &program->unsettled_capacity, sizeof(KestType *));
+        if (moved == NULL) {
+            return false;
         }
-        if (type->tag == KEST_T_STRUCT || type->tag == KEST_T_ENUM) {
-            const KestSource *was = program->source;
-            measure(program, type);
-            kest_diags_in(program->diags, was);
+        program->unsettled = moved;
+    }
+    program->unsettled[program->unsettled_count++] = type;
+    return true;
+}
+
+// Gives every type made since the last time its size, once nothing is being
+// filled in: while the fields and cases of the program are read, and while a
+// copy of a shape is made, what a type holds may be a type that is not whole
+// yet, however deep in it that is. Where nothing is, a type has its size as it
+// is made.
+static void settle_made(KestProgram *program) {
+    if (program->reading || program->filling > 0) {
+        return;
+    }
+    // The copies first, so that one that holds itself is refused before an
+    // optional or a run of it is asked for: neither has a size until what it
+    // holds has.
+    for (uint32_t i = 0; i < program->unsettled_count; i++) {
+        if (program->unsettled[i]->shape != NULL) {
+            settle(program, program->unsettled[i]);
         }
     }
+    for (uint32_t i = 0; i < program->unsettled_count; i++) {
+        settle(program, program->unsettled[i]);
+    }
+    // Which of the copies made together it was about is not told apart: one
+    // made again out loud with nothing wrong says nothing.
+    for (uint32_t i = 0; program->diags->unheard != program->heard &&
+                         i < program->unsettled_count;
+         i++) {
+        KestType *made = program->unsettled[i];
+        program->unsaid += made->shape != NULL && !made->unsaid ? 1 : 0;
+        made->unsaid = made->shape != NULL;
+    }
+    program->unsettled_count = 0;
+}
+
+// Ends the reading of what the types of the program hold: fills in the copies
+// made meanwhile, and the ones those ask for, and gives everything its size.
+static bool settle_read(KestProgram *program) {
+    for (uint32_t i = 0; i < program->unsettled_count; i++) {
+        KestType *made = program->unsettled[i];
+        if (made->shape != NULL) {
+            kest_diags_in(program->diags, made->declared_in);
+            if (!filled(program, made)) {
+                return false;
+            }
+        }
+    }
+    program->reading = false;
+    // The ones with names first, so that what is refused is said of what is
+    // declared before what is made of it.
+    for (uint32_t i = 0; i < program->type_count; i++) {
+        settle(program, program->types[i]);
+    }
+    settle_made(program);
     return true;
+}
+
+#if KEST_CHECKED
+// Puts one more after a row of them, and says whether it stands where it says
+// it does.
+static bool stands_next(Takes *row, const KestType *held, uint64_t offset,
+                        uint64_t byte_offset) {
+    Takes one = taken_by(held);
+    row->bytes = (row->bytes + one.align - 1) / one.align * one.align;
+    bool there = row->slots == offset && row->bytes == byte_offset;
+    row->slots += one.slots;
+    row->bytes += one.bytes;
+    row->spread += one.spread;
+    row->align = one.align > row->align ? one.align : row->align;
+    return there;
+}
+
+// Whether a type has the slots, the bytes and the count for the bound that
+// what it holds comes to now, and each part its place. It adds them by the
+// rule `settle` does, so it finds a size that was given before what it is of
+// was known, and says nothing about the rule.
+static bool holds_its_parts(const KestType *type) {
+    if (type->type_param_count > 0 || type->refused) {
+        return true;
+    }
+    Takes laid = {0, 0, 1, 0};
+    bool there = true;
+    switch (type->tag) {
+    case KEST_T_STRUCT:
+        for (uint32_t i = 0; i < type->member_count; i++) {
+            const KestMember *member = &type->members[i];
+            there = stands_next(&laid, member->type, member->offset,
+                                member->byte_offset) &&
+                    there;
+        }
+        laid.slots = laid.slots == 0 ? 1 : laid.slots;
+        laid.bytes = laid.bytes == 0 ? 1 : laid.bytes;
+        break;
+    case KEST_T_ENUM: {
+        // The tag, and then the widest case in slots and the widest in bytes.
+        uint64_t start = (4 + (uint64_t)type->byte_align - 1) /
+                         type->byte_align * type->byte_align;
+        Takes whole = {1, start, 4, 1 + (uint64_t)type->case_count};
+        for (uint32_t c = 0; c < type->case_count; c++) {
+            const KestVariantType *one = &type->cases[c];
+            laid = (Takes){1, start, whole.align, whole.spread};
+            for (uint32_t p = 0; p < one->payload_count; p++) {
+                there = stands_next(&laid, one->payload[p], one->offsets[p],
+                                    one->byte_offsets[p]) &&
+                        there;
+            }
+            whole.slots = laid.slots > whole.slots ? laid.slots : whole.slots;
+            whole.bytes = laid.bytes > whole.bytes ? laid.bytes : whole.bytes;
+            whole.spread = laid.spread;
+            whole.align = laid.align;
+        }
+        laid = whole;
+        break;
+    }
+    case KEST_T_FIXED:
+    case KEST_T_OPTIONAL:
+        stands_next(&laid, type->element, 0, 0);
+        if (type->tag == KEST_T_FIXED) {
+            laid.slots *= type->count;
+            laid.bytes *= type->count;
+            laid.spread *= type->count;
+        } else {
+            laid.slots += 1;
+            laid.bytes += 1;
+            laid.spread += 1;
+        }
+        break;
+    // The rest are sized as they are made, and what gives nothing is the one
+    // with no slot.
+    default:
+        return type->byte_size > 0 && type->byte_align > 0 &&
+               (type->slots > 0 || type->tag == KEST_T_VOID);
+    }
+    return there && type->byte_align == laid.align &&
+           type->slots == laid.slots &&
+           type->byte_size ==
+               (laid.bytes + laid.align - 1) / laid.align * laid.align &&
+           spread_of(type) == (laid.spread == 0 ? 1 : laid.spread);
+}
+#endif
+
+void kest_types_hold_together(const KestProgram *program) {
+#if KEST_CHECKED
+    // Where the memory ran out a type may have been left as it was.
+    if (kest_arena_refused_anywhere(program->arena)) {
+        return;
+    }
+    assert(!program->reading && program->filling == 0 &&
+           program->unsettled_count == 0);
+    for (uint32_t i = 0; i < program->type_count; i++) {
+        assert(holds_its_parts(program->types[i]));
+    }
+    for (uint32_t i = 0; i < program->composed_count; i++) {
+        assert(holds_its_parts(program->composed[i]));
+    }
+#else
+    (void)program;
+#endif
 }
 
 // One walk for the two shapes that are a name and a list of cases. An enum and
@@ -4193,6 +4780,14 @@ static bool declare_cased(KestProgram *program, const KestUnit *unit,
         type->span = decl->name;
         type->declared_in = program->source;
         type->unit = program->unit;
+        type->failure = wanted == KEST_DECL_ENUM && decl->choice.failure;
+        // A word until the width it sits over is read, and for good where that
+        // is refused.
+        if (tag == KEST_T_FLAGS) {
+            type->slots = 1;
+            type->byte_size = 8;
+            type->byte_align = 8;
+        }
 
         // An enum that takes types is not a type but the shape of one, the
         // same as a struct that does: `Answer<i32>` is a type and `Answer` on
@@ -4318,6 +4913,71 @@ static bool resolve_flags_cases(KestProgram *program, const KestUnit *unit) {
     return true;
 }
 
+// A `failure` enum has one case marked `ok`, carrying the one thing that
+// worked, which `try` opens. Every other case is a failure, which `try` hands
+// to the caller as it is, into the copy of the shape the caller gives back:
+// so what a failure carries cannot be one of the shape's own types, or it
+// would have to become another type on the way. An enum not marked `failure`
+// has no `ok` case, since nothing opens it.
+static void held_to_failure(KestProgram *program, const KestType *type,
+                            const char *name) {
+    KestDiags *diags = program->diags;
+    const KestVariantType *ok = NULL;
+    for (uint32_t c = 0; c < type->case_count; c++) {
+        const KestVariantType *one = &type->cases[c];
+        if (one->ok && !type->failure) {
+            kest_diags_add(diags, KEST_SEVERITY_ERROR, "K0374", one->span,
+                           "`ok` marks the case of a `failure` enum that "
+                           "says it worked, and `%s` is not one",
+                           name);
+            kest_diags_suggest(diags, "write `failure` after the enum's name, "
+                                      "or leave `ok` off");
+            continue;
+        }
+        if (!type->failure) {
+            continue;
+        }
+        if (one->ok) {
+            if (ok != NULL) {
+                kest_diags_add(diags, KEST_SEVERITY_ERROR, "K0374", one->span,
+                               "`%s` has a second case marked `ok`", name);
+                kest_diags_note(diags, NULL, ok->span, "the first one");
+                continue;
+            }
+            ok = one;
+            if (one->payload_count != 1) {
+                kest_diags_add(diags, KEST_SEVERITY_ERROR, "K0374", one->span,
+                               "the `ok` case carries the one thing that "
+                               "worked, and `%s` carries %u",
+                               one->name, one->payload_count);
+                kest_diags_suggest(diags,
+                                   "carry a struct that holds them, or `bool` "
+                                   "when nothing was made");
+            }
+            continue;
+        }
+        for (uint32_t p = 0; p < one->payload_count; p++) {
+            if (kest_mentions_name(one->payload[p])) {
+                kest_diags_add(diags, KEST_SEVERITY_ERROR, "K0374", one->span,
+                               "`try` hands `%s` to the caller as it is, so "
+                               "what it carries cannot be one of `%s`'s own "
+                               "types",
+                               one->name, name);
+                kest_diags_suggest(diags, "carry a type that does not depend "
+                                          "on what the enum was made with");
+                break;
+            }
+        }
+    }
+    if (type->failure && ok == NULL) {
+        kest_diags_add(diags, KEST_SEVERITY_ERROR, "K0374", type->span,
+                       "`%s` is marked `failure` and no case is marked `ok`",
+                       name);
+        kest_diags_suggest(diags, "write `ok` in front of the case that says "
+                                  "it worked: `ok Done(T)`");
+    }
+}
+
 static bool resolve_enum_cases(KestProgram *program, const KestUnit *unit) {
     for (uint32_t i = 0; i < unit->count; i++) {
         const KestDecl *decl = unit->items[i];
@@ -4394,6 +5054,7 @@ static bool resolve_enum_cases(KestProgram *program, const KestUnit *unit) {
             uint32_t held = written->payload_count;
             cases[used].name = case_name;
             cases[used].span = written->name;
+            cases[used].ok = written->ok;
             cases[used].payload_count = held;
             cases[used].payload = KEST_ARENA_ARRAY(program->arena, KestType *,
                                                    held == 0 ? 1 : held);
@@ -4413,6 +5074,7 @@ static bool resolve_enum_cases(KestProgram *program, const KestUnit *unit) {
         }
         type->cases = cases;
         type->case_count = used;
+        held_to_failure(program, type, name);
         kest_unbind_types(program);
     }
     return true;
@@ -4422,18 +5084,19 @@ static bool resolve_enum_cases(KestProgram *program, const KestUnit *unit) {
 // that mentions none is itself, so nothing is rebuilt for the common case.
 bool kest_mentions_name(const KestType *type);
 
-static bool mentions_param(const KestType *type) {
+// Whether a type is one of `tag` or is made of one: a type name, or an error.
+static bool mentions_tag(const KestType *type, KestTypeTag tag) {
     if (type == NULL) {
         return false;
     }
-    if (type->tag == KEST_T_PARAM) {
+    if (type->tag == tag) {
         return true;
     }
-    if (mentions_param(type->element) || mentions_param(type->result)) {
+    if (mentions_tag(type->element, tag) || mentions_tag(type->result, tag)) {
         return true;
     }
     for (uint32_t i = 0; i < type->param_count; i++) {
-        if (mentions_param(type->params[i])) {
+        if (mentions_tag(type->params[i], tag)) {
             return true;
         }
     }
@@ -4441,11 +5104,15 @@ static bool mentions_param(const KestType *type) {
     // about its fields: a struct that holds a reference to itself would have
     // no end.
     for (uint32_t i = 0; i < type->type_arg_count; i++) {
-        if (mentions_param(type->type_args[i])) {
+        if (mentions_tag(type->type_args[i], tag)) {
             return true;
         }
     }
     return false;
+}
+
+static bool mentions_param(const KestType *type) {
+    return mentions_tag(type, KEST_T_PARAM);
 }
 
 bool kest_mentions_name(const KestType *type) {
@@ -4475,7 +5142,8 @@ KestType *kest_substitute(KestProgram *program, KestType *type,
     case KEST_T_OPTIONAL:
         return kest_optional_of(program,
                                 kest_substitute(program, type->element, names,
-                                                bindings, count, where, span));
+                                                bindings, count, where, span),
+                                where, span);
     // And the same run, made again with what its element turned out to be.
     // How many there are is the type's and not the copy's.
     case KEST_T_FIXED:
@@ -4512,6 +5180,7 @@ KestType *kest_substitute(KestProgram *program, KestType *type,
                   type->no_alloc, type->no_host, type->deterministic);
         if (made != NULL) {
             made->block = type->block;
+            made->fails = type->fails;
         }
         return made;
     }
@@ -4555,11 +5224,23 @@ KestType *kest_substitute(KestProgram *program, KestType *type,
     return type;
 }
 
+// The type a value is held as. A declaration's type carries the symbol the
+// function was compiled under, which is which function it is, and whether it
+// `fails`; what holds one may hold any that fits, so its type has neither.
+static KestType *held_as(KestProgram *program, const KestType *given) {
+    if (given->tag != KEST_T_FN || given->symbol == NULL) {
+        return (KestType *)given;
+    }
+    return fn_of(program, given->params, given->param_count, given->result,
+                 given->no_alloc, given->no_host, given->deterministic);
+}
+
 // Works out what a type name has to stand for by putting the declared type
 // beside the one that was passed. Anything that does not mention a name is
 // checked later, against the instance, where a mismatch reports properly.
-bool kest_unify(const KestType *declared, const KestType *given,
-                const char **names, KestType **bindings, uint32_t count) {
+bool kest_unify(KestProgram *program, const KestType *declared,
+                const KestType *given, const char **names, KestType **bindings,
+                uint32_t count) {
     if (declared == NULL || given == NULL) {
         return true;
     }
@@ -4569,8 +5250,8 @@ bool kest_unify(const KestType *declared, const KestType *given,
                 continue;
             }
             if (bindings[i] == NULL) {
-                bindings[i] = (KestType *)given;
-                return true;
+                bindings[i] = held_as(program, given);
+                return bindings[i] != NULL;
             }
             return kest_type_equal(given, bindings[i]);
         }
@@ -4588,8 +5269,8 @@ bool kest_unify(const KestType *declared, const KestType *given,
         }
         for (uint32_t i = 0;
              i < declared->type_arg_count && i < given->type_arg_count; i++) {
-            if (!kest_unify(declared->type_args[i], given->type_args[i], names,
-                            bindings, count)) {
+            if (!kest_unify(program, declared->type_args[i],
+                            given->type_args[i], names, bindings, count)) {
                 return false;
             }
         }
@@ -4605,20 +5286,20 @@ bool kest_unify(const KestType *declared, const KestType *given,
     case KEST_T_OPTIONAL:
     case KEST_T_REF:
     case KEST_T_STORE:
-        return kest_unify(declared->element, given->element, names, bindings,
-                          count);
+        return kest_unify(program, declared->element, given->element, names,
+                          bindings, count);
     case KEST_T_FN: {
         if (declared->param_count != given->param_count) {
             return true;
         }
         for (uint32_t i = 0; i < declared->param_count; i++) {
-            if (!kest_unify(declared->params[i], given->params[i], names,
-                            bindings, count)) {
+            if (!kest_unify(program, declared->params[i], given->params[i],
+                            names, bindings, count)) {
                 return false;
             }
         }
-        return kest_unify(declared->result, given->result, names, bindings,
-                          count);
+        return kest_unify(program, declared->result, given->result, names,
+                          bindings, count);
     }
     // Everything left mentions no name, so there is nothing here to work out:
     // what a primitive or a declared type says about `T` is nothing, and a
@@ -4713,16 +5394,21 @@ static uint32_t binding_hash(const KestType *type) {
         hash =
             hash * 16777619u + kest_name_hash(type->name, strlen(type->name));
     }
-    // One step into what it holds, which is what tells `[i32]` from `[text]`.
-    // Not all the way down: a hash is a bucket and the comparison below is
-    // what decides.
-    if (type->element != NULL) {
-        hash = hash * 16777619u + (uint32_t)type->element->tag;
-        hash = hash * 16777619u + type->element->width;
-        if (type->element->name != NULL) {
+    // Down what it holds, which is what tells `[i32]` from `[text]`, and
+    // `[[i32]?]` from `[[i32?]]`: a generic that asks for copies of itself
+    // over `[T]` and `T?` makes thousands that differ only far down, and each
+    // is on a slot of its own rather than a walk past all the others. The walk
+    // ends, because a type a copy is asked for is no deeper than
+    // `KEST_MOST_TYPE_DEPTH`; the bound is there for any other.
+    uint32_t steps = 0;
+    for (const KestType *in = type->element;
+         in != NULL && steps <= KEST_MOST_TYPE_DEPTH; in = in->element) {
+        steps++;
+        hash = hash * 16777619u + (uint32_t)in->tag;
+        hash = hash * 16777619u + in->width;
+        if (in->name != NULL) {
             hash =
-                hash * 16777619u + kest_name_hash(type->element->name,
-                                                  strlen(type->element->name));
+                hash * 16777619u + kest_name_hash(in->name, strlen(in->name));
         }
     }
     return hash;
@@ -4800,6 +5486,10 @@ KestInstance *kest_instance_of(KestProgram *program, const KestDecl *decl,
     if (program->instances_by_use[slot] != 0) {
         return &program->instances[program->instances_by_use[slot] - 1u];
     }
+    if (program->instance_count + program->struct_copies >= KEST_MOST_COPIES) {
+        program->copies_full = true;
+        return NULL;
+    }
     if (program->instance_count == program->instance_capacity) {
         uint32_t capacity = program->instance_capacity == 0
                                 ? 8
@@ -4851,6 +5541,12 @@ static bool declare_functions(KestProgram *program, const KestUnit *unit) {
         if (type == NULL) {
             return false;
         }
+        // As a value it is one slot holding which function it is, the width
+        // of a function type written out. A copy of a generic or an optional
+        // made over a function named here is measured from this type.
+        type->slots = 1;
+        type->byte_size = 8;
+        type->byte_align = 8;
 
         // The signature of a generic function mentions names that stand for
         // themselves until a call says what they are.
@@ -4943,6 +5639,23 @@ static bool declare_functions(KestProgram *program, const KestUnit *unit) {
         type->no_host = decl->function.no_host;
         type->deterministic = decl->function.deterministic;
         type->is_foreign = decl->function.is_extern;
+        type->fails = decl->function.fails;
+        // Only a `bool` can be told apart this way: an optional and an enum
+        // marked `failure` say whether it worked already, and anything else
+        // says nothing about it.
+        if (decl->function.fails && type->result != NULL &&
+            type->result->tag != KEST_T_BOOL &&
+            type->result->tag != KEST_T_ERROR) {
+            kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0371",
+                           decl->name,
+                           "`fails` marks a `bool` saying whether the call "
+                           "worked, and this gives back `%s`",
+                           kest_type_name(program->arena, type->result));
+            kest_diags_suggest(program->diags,
+                               "an optional or an enum marked `failure` says "
+                               "whether it worked without it: leave `fails` "
+                               "off");
+        }
 
         // An extern function with a receiver is named for the host type it
         // belongs to, so `Clock.now` and `Timer.now` can both exist.
@@ -5289,6 +6002,7 @@ bool kest_check(KestArena *arena, KestDiags *diags, const KestUnits *units,
             return false;
         }
     }
+    program->reading = true;
     for (uint32_t i = 0; i < units->count; i++) {
         kest_program_in(program, &units->items[i]);
         kest_diags_in(diags, program->source);
@@ -5298,7 +6012,9 @@ bool kest_check(KestArena *arena, KestDiags *diags, const KestUnits *units,
             return false;
         }
     }
-    measure_all(program);
+    if (!settle_read(program)) {
+        return false;
+    }
     for (uint32_t i = 0; i < units->count; i++) {
         kest_program_in(program, &units->items[i]);
         kest_diags_in(diags, program->source);
@@ -5580,12 +6296,13 @@ bool kest_program_dump(const KestProgram *program, KestArena *arena,
         }
         if (type->tag == KEST_T_ENUM) {
             said++;
-            fprintf(out, "enum %s  %u slot%s, %u byte%s aligned %u\n",
-                    type->name, type->slots, type->slots == 1 ? "" : "s",
-                    type->byte_size, type->byte_size == 1 ? "" : "s",
-                    type->byte_align);
+            fprintf(out, "enum %s%s  %u slot%s, %u byte%s aligned %u\n",
+                    type->name, type->failure ? " failure" : "", type->slots,
+                    type->slots == 1 ? "" : "s", type->byte_size,
+                    type->byte_size == 1 ? "" : "s", type->byte_align);
             for (uint32_t c = 0; c < type->case_count; c++) {
-                fprintf(out, "  %u %s", c, type->cases[c].name);
+                fprintf(out, "  %u %s%s", c, type->cases[c].ok ? "ok " : "",
+                        type->cases[c].name);
                 for (uint32_t p = 0; p < type->cases[c].payload_count; p++) {
                     fprintf(
                         out, " slot +%u byte +%u %s", type->cases[c].offsets[p],
@@ -5669,9 +6386,9 @@ bool kest_program_dump(const KestProgram *program, KestArena *arena,
         // Written the way the file writes it: a function that gives nothing
         // back has no arrow, so this has none either.
         bool gives = type->result != NULL && type->result->tag != KEST_T_VOID;
-        fprintf(out, ")%s%s%s%s%s\n", gives ? " -> " : "",
+        fprintf(out, ")%s%s%s%s%s%s\n", gives ? " -> " : "",
                 gives ? listed_name(&whole, arena, type->result) : "",
-                type->no_alloc ? " no.alloc" : "",
+                type->fails ? " fails" : "", type->no_alloc ? " no.alloc" : "",
                 type->no_host ? " no.host" : "",
                 type->deterministic ? " deterministic" : "");
     }
@@ -5915,6 +6632,7 @@ bool kest_program_dump_json(const KestProgram *program, KestArena *arena,
             continue;
         }
         if (type->tag == KEST_T_ENUM) {
+            fprintf(out, ",\"failure\":%s", type->failure ? "true" : "false");
             // What a case carries and where each piece of it sits, which is
             // what a host laying one out beside its own needs.
             fputs(",\"cases\":[", out);
@@ -5922,8 +6640,9 @@ bool kest_program_dump_json(const KestProgram *program, KestArena *arena,
                 fputs(c == 0 ? "" : ",", out);
                 fputs("{\"name\":", out);
                 kest_json_text(type->cases[c].name, out);
-                fprintf(out, ",\"tag\":%u,\"named\":%s,\"carries\":[", c,
-                        type->cases[c].named ? "true" : "false");
+                fprintf(out, ",\"tag\":%u,\"named\":%s,\"ok\":%s,\"carries\":[",
+                        c, type->cases[c].named ? "true" : "false",
+                        type->cases[c].ok ? "true" : "false");
                 for (uint32_t p = 0; p < type->cases[c].payload_count; p++) {
                     fputs(p == 0 ? "" : ",", out);
                     fputs("{\"type\":", out);
@@ -6002,9 +6721,10 @@ bool kest_program_dump_json(const KestProgram *program, KestArena *arena,
         fputs("],\"gives\":", out);
         kest_json_text(listed_name(&whole, arena, symbol->type->result), out);
         fprintf(out,
-                ",\"noAlloc\":%s,\"noHost\":%s,"
+                ",\"fails\":%s,\"noAlloc\":%s,\"noHost\":%s,"
                 "\"deterministic\":%s,\"foreign\":%s,"
                 "\"named\":%s",
+                symbol->type->fails ? "true" : "false",
                 symbol->type->no_alloc ? "true" : "false",
                 symbol->type->no_host ? "true" : "false",
                 symbol->type->deterministic ? "true" : "false",
@@ -6075,6 +6795,12 @@ bool kest_program_dump_json(const KestProgram *program, KestArena *arena,
                             symbol->type->deterministic ? 'd' : '-',
                             symbol->type->is_foreign ? 'f' : '-'};
         stands_for = kest_mark_bytes(stands_for, promised, sizeof(promised));
+        // `fails` changes what a caller dropping the answer is told, so it is
+        // part of this; folded in only where it is written, so a function
+        // without it stands for what it stood for before there was one.
+        if (symbol->type->fails) {
+            stands_for = kest_mark_bytes(stands_for, "fails", 5);
+        }
         fprintf(out, ",\"signature\":\"%016llx\"",
                 (unsigned long long)stands_for);
         write_where(symbol->source, symbol->span, out);

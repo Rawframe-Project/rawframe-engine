@@ -4,6 +4,7 @@
 #include <float.h>
 #include <limits.h>
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -113,7 +114,7 @@ int kest_write_whole(char *buffer, uint64_t bits, bool is_signed) {
 static void *grow_from(KestArena *arena, void *items, uint32_t count,
                        uint32_t *capacity, size_t size, uint32_t floor) {
     uint32_t grown = *capacity == 0 ? (floor == 0 ? 1 : floor) : *capacity * 2;
-    void *moved = kest_arena_alloc(arena, size * grown, 16);
+    void *moved = kest_arena_alloc(arena, kest_room(size, grown, 0), 16);
     if (moved == NULL) {
         return NULL;
     }
@@ -149,6 +150,9 @@ void kest_module_init(KestModule *module, KestArena *arena) {
     module->layout_types = NULL;
     module->layout_count = 0;
     module->layout_capacity = 0;
+    module->layout_places = NULL;
+    module->layout_place_capacity = 0;
+    module->layout_index_off = false;
 }
 
 static uint32_t name_hash(const char *name) {
@@ -786,7 +790,7 @@ static uint16_t walked_slots(const KestType *type) {
 }
 
 // How many steps and how many case ranges a value's walk is, cases and all.
-static void walk_size(const KestType *type, uint32_t *steps, uint32_t *ranges) {
+static void walk_size(const KestType *type, uint64_t *steps, uint64_t *ranges) {
     if (type == NULL) {
         (*steps)++;
         return;
@@ -976,18 +980,19 @@ static void cases_last(KestMoveStep *steps, uint32_t first, uint32_t end) {
 // when the walk reaches them. NULL for no memory.
 // Whether a value of this type holds a piece whose bytes can spell what the
 // type has no value for, beside a tag, which every read of one looks at: a
-// truth is nought or one in a byte, and a set is the bits it has names for in
-// its width.
+// truth is nought or one in a byte, a set is the bits it has names for in
+// its width, and the byte that says whether an optional holds something is
+// nought or one as a truth is.
 static bool looked_at(const KestType *type) {
     if (type == NULL) {
         return false;
     }
     switch (type->tag) {
     case KEST_T_BOOL:
+    case KEST_T_OPTIONAL:
         return true;
     case KEST_T_FLAGS:
         return type->case_count < type->width;
-    case KEST_T_OPTIONAL:
     case KEST_T_FIXED:
         return looked_at(type->element);
     case KEST_T_STRUCT:
@@ -1012,9 +1017,14 @@ static bool looked_at(const KestType *type) {
 }
 
 static const KestMoving *walk_of(KestArena *arena, const KestType *type) {
-    uint32_t total = 0;
-    uint32_t ranges = 0;
+    uint64_t total = 0;
+    uint64_t ranges = 0;
     walk_size(type, &total, &ranges);
+    // Held where the type was declared, so never past it here: what is written
+    // below is what was counted, and this is where the room for it is made.
+    if (total + ranges > KEST_MOST_SPREAD) {
+        return NULL;
+    }
     KestMoving *walk = KEST_ARENA_NEW(arena, KestMoving);
     KestMoveStep *steps = KEST_ARENA_ARRAY(arena, KestMoveStep, total);
     KestMoveRun *runs =
@@ -1052,11 +1062,87 @@ static const KestMoving *walk_of(KestArena *arena, const KestType *type) {
     return walk;
 }
 
-int32_t kest_module_layout(KestModule *module, const KestType *type) {
-    for (uint32_t i = 0; i < module->layout_count; i++) {
-        if (module->layout_types[i] == type) {
-            return (int32_t)i;
+// Tiny lists finish faster with a linear scan and skip hashing or allocating
+// a lookup table for short modules and functions.
+#define LAYOUT_INDEX_AT 16
+
+static uint32_t mix_u64(uint64_t x) {
+    x ^= x >> 33;
+    x *= 0xff51afd7ed558ccdULL;
+    x ^= x >> 33;
+    x *= 0xc4ceb9fe1a85ec53ULL;
+    x ^= x >> 33;
+    return (uint32_t)x;
+}
+
+static uint32_t layout_place_of(const KestModule *module,
+                                const KestType *type) {
+    uint32_t mask = module->layout_place_capacity - 1;
+    uint32_t at = mix_u64((uint64_t)(uintptr_t)type) & mask;
+    while (module->layout_places[at] != 0 &&
+           module->layout_types[module->layout_places[at] - 1] != type) {
+        at = (at + 1) & mask;
+    }
+    return at;
+}
+
+static bool layout_places_grown(KestModule *module) {
+    if (module->layout_place_capacity > UINT32_MAX / 2) {
+        module->layout_places = NULL;
+        module->layout_place_capacity = 0;
+        module->layout_index_off = true;
+        return false;
+    }
+    uint32_t wanted = module->layout_place_capacity == 0
+                          ? 64
+                          : module->layout_place_capacity * 2;
+    while (wanted / 2 < module->layout_count) {
+        if (wanted > UINT32_MAX / 2) {
+            module->layout_places = NULL;
+            module->layout_place_capacity = 0;
+            module->layout_index_off = true;
+            return false;
         }
+        wanted *= 2;
+    }
+    uint32_t *places = KEST_ARENA_ARRAY(module->arena, uint32_t, wanted);
+    if (places == NULL) {
+        module->layout_places = NULL;
+        module->layout_place_capacity = 0;
+        module->layout_index_off = true;
+        return false;
+    }
+    memset(places, 0, sizeof(uint32_t) * wanted);
+    module->layout_places = places;
+    module->layout_place_capacity = wanted;
+    for (uint32_t i = 0; i < module->layout_count; i++) {
+        module
+            ->layout_places[layout_place_of(module, module->layout_types[i])] =
+            i + 1;
+    }
+    return true;
+}
+
+int32_t kest_module_laid_out(const KestModule *module, const KestType *type) {
+    if (module->layout_places != NULL) {
+        uint32_t slot = module->layout_places[layout_place_of(module, type)];
+        if (slot != 0) {
+            return (int32_t)(slot - 1);
+        }
+    } else {
+        for (uint32_t i = 0; i < module->layout_count; i++) {
+            if (module->layout_types[i] == type) {
+                return (int32_t)i;
+            }
+        }
+    }
+    return -1;
+}
+
+int32_t kest_module_layout(KestModule *module, const KestType *type) {
+    int32_t found = kest_module_laid_out(module, type);
+    if (found >= 0) {
+        return found;
     }
     if (module->layout_count == module->layout_capacity) {
         uint32_t capacity = module->layout_capacity;
@@ -1109,11 +1195,252 @@ int32_t kest_module_layout(KestModule *module, const KestType *type) {
     if (layout->walk == NULL) {
         return -1;
     }
+    const KestMoving *moving = layout->walk;
+    const KestMoveStep *first = moving->steps;
+    layout->words = !layout->tagged && moving->count == 1 &&
+                            first->kind == (KEST_MOVE_RUN | KEST_L_WORD) &&
+                            first->slot == 0 && first->byte == 0
+                        ? first->many
+                        : 0;
+    layout->lone =
+        !layout->tagged && layout->count == 1 && pieces[0].offset == 0
+            ? KEST_LONE(pieces[0].kind)
+            : 0;
     layout->size = type == NULL || type->byte_size == 0 ? 8 : type->byte_size;
     layout->align =
         type == NULL || type->byte_align == 0 ? 8 : type->byte_align;
     module->layout_types[module->layout_count] = type;
-    return (int32_t)module->layout_count++;
+    uint32_t index = module->layout_count++;
+    if (!module->layout_index_off) {
+        if (module->layout_places == NULL) {
+            if (module->layout_count >= LAYOUT_INDEX_AT) {
+                layout_places_grown(module);
+            }
+        } else if (module->layout_count > module->layout_place_capacity / 2) {
+            layout_places_grown(module);
+        } else {
+            module->layout_places[layout_place_of(module, type)] = index + 1;
+        }
+    }
+    return (int32_t)index;
+}
+
+// Whether a call laid out for one of these is laid out for the other. A
+// function type inside either is a function and nothing more: what it takes
+// is asked again where it is called. Everything else is what `kest_type_equal`
+// asks of it, so a function that fits a type a program calls it as is alike
+// to it, and two that are alike hold the same things in the same slots.
+static bool alike(const KestType *a, const KestType *b) {
+    bool a_none = a == NULL || a->tag == KEST_T_VOID;
+    bool b_none = b == NULL || b->tag == KEST_T_VOID;
+    if (a_none || b_none) {
+        return a_none == b_none;
+    }
+    if (a == b) {
+        return true;
+    }
+    if (a->tag != b->tag) {
+        return false;
+    }
+    switch (a->tag) {
+    case KEST_T_INT:
+        return a->width == b->width && a->is_signed == b->is_signed;
+    case KEST_T_FLOAT:
+        return a->width == b->width;
+    case KEST_T_ARRAY:
+    case KEST_T_REF:
+    case KEST_T_STORE:
+    case KEST_T_OPTIONAL:
+        return alike(a->element, b->element);
+    case KEST_T_FIXED:
+        return a->count == b->count && alike(a->element, b->element);
+    case KEST_T_FN:
+        return a->block == b->block;
+    case KEST_T_PARAM:
+        return a->name != NULL && b->name != NULL &&
+               strcmp(a->name, b->name) == 0;
+    // One object each, so two that are not the same pointer are two types.
+    case KEST_T_ERROR:
+    case KEST_T_VOID:
+    case KEST_T_BOOL:
+    case KEST_T_TEXT:
+    case KEST_T_ENUM:
+    case KEST_T_FLAGS:
+    case KEST_T_STRUCT:
+    case KEST_T_MODULE:
+        return false;
+    }
+    return false;
+}
+
+// A number that is the same for two types `alike` says are, which is all it
+// is for: where to look first. Which type is which is decided by `alike`.
+static uint64_t alike_mark(uint64_t mark, const KestType *type) {
+    while (type != NULL && type->tag != KEST_T_VOID) {
+        mark = kest_mark_number(mark, (uint64_t)type->tag, 1);
+        switch (type->tag) {
+        case KEST_T_INT:
+            return kest_mark_number(
+                mark, (uint64_t)type->width * 2u + (type->is_signed ? 1u : 0u),
+                4);
+        case KEST_T_FLOAT:
+            return kest_mark_number(mark, (uint64_t)type->width, 4);
+        case KEST_T_FIXED:
+            mark = kest_mark_number(mark, (uint64_t)type->count, 4);
+            type = type->element;
+            continue;
+        case KEST_T_ARRAY:
+        case KEST_T_REF:
+        case KEST_T_STORE:
+        case KEST_T_OPTIONAL:
+            type = type->element;
+            continue;
+        case KEST_T_FN:
+            return kest_mark_number(mark, type->block ? 1u : 0u, 1);
+        case KEST_T_PARAM:
+            for (const char *c = type->name; c != NULL && *c != '\0'; c++) {
+                mark = kest_mark_number(mark, (uint64_t)(unsigned char)*c, 1);
+            }
+            return mark;
+        case KEST_T_ERROR:
+        case KEST_T_VOID:
+        case KEST_T_BOOL:
+        case KEST_T_TEXT:
+        case KEST_T_ENUM:
+        case KEST_T_FLAGS:
+        case KEST_T_STRUCT:
+        case KEST_T_MODULE:
+            return kest_mark_number(mark, (uint64_t)(uintptr_t)type, 8);
+        }
+        return mark;
+    }
+    return kest_mark_number(mark, 0, 1);
+}
+
+// A function or a function type, read as the call laid out for it: what it
+// takes, one argument at a time, and what it gives.
+typedef struct {
+    const KestModule *module;
+    const KestChunk *chunk;
+    const KestType *type;
+    uint64_t mark;
+    uint32_t called;
+} Callable;
+
+static uint32_t callable_takes(const Callable *one) {
+    return one->chunk != NULL ? one->chunk->takes_count
+                              : one->type->param_count;
+}
+
+static const KestType *callable_taken(const Callable *one, uint32_t p) {
+    return one->chunk != NULL ? one->module->layout_types[one->chunk->takes[p]]
+                              : one->type->params[p];
+}
+
+static const KestType *callable_given(const Callable *one) {
+    if (one->chunk != NULL) {
+        return one->chunk->result_slots == 0
+                   ? NULL
+                   : one->module->layout_types[one->chunk->gives];
+    }
+    return one->type->result;
+}
+
+static bool callables_alike(const Callable *a, const Callable *b) {
+    uint32_t count = callable_takes(a);
+    if (count != callable_takes(b) ||
+        !alike(callable_given(a), callable_given(b))) {
+        return false;
+    }
+    for (uint32_t p = 0; p < count; p++) {
+        if (!alike(callable_taken(a, p), callable_taken(b, p))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The number of a callable among the ones seen, giving it the next one if it
+// is new. `seen` has room for every callable the module has and twice over,
+// so a look always ends on one that is empty.
+static uint32_t callable_number(Callable *seen, uint32_t room, uint32_t *next,
+                                Callable *one) {
+    uint64_t mark = alike_mark(KEST_MARK_START, callable_given(one));
+    uint32_t count = callable_takes(one);
+    for (uint32_t p = 0; p < count; p++) {
+        mark = alike_mark(mark, callable_taken(one, p));
+    }
+    mark = kest_mark_number(mark, count, 4);
+    uint32_t at = (uint32_t)(mark & (room - 1));
+    while (seen[at].called != 0) {
+        if (seen[at].mark == mark && callables_alike(&seen[at], one)) {
+            return seen[at].called;
+        }
+        at = (at + 1) & (room - 1);
+    }
+    one->mark = mark;
+    one->called = ++*next;
+    seen[at] = *one;
+    return one->called;
+}
+
+static uint8_t keeps(bool no_alloc, bool no_host, bool deterministic) {
+    return (uint8_t)((no_alloc ? KEST_KEEPS_NO_ALLOC : 0u) |
+                     (no_host ? KEST_KEEPS_NO_HOST : 0u) |
+                     (deterministic ? KEST_KEEPS_DETERMINISTIC : 0u));
+}
+
+bool kest_module_type_calls(KestModule *module, KestArena *arena) {
+    uint64_t want = (uint64_t)module->count + module->layout_count;
+    if (want >= ((uint64_t)1 << (32 - KEST_KEEPS_BITS))) {
+        return false;
+    }
+    uint32_t room = 16;
+    while (room < want * 2) {
+        if (room > UINT32_MAX / 2) {
+            return false;
+        }
+        room *= 2;
+    }
+    KestArena *scratch = kest_arena_new_under(arena);
+    Callable *seen =
+        scratch == NULL ? NULL : KEST_ARENA_ARRAY(scratch, Callable, room);
+    if (seen == NULL) {
+        kest_arena_free(scratch);
+        return false;
+    }
+    module->called_as =
+        KEST_ARENA_ARRAY(module->arena, uint32_t,
+                         module->layout_count == 0 ? 1 : module->layout_count);
+    if (module->called_as == NULL) {
+        kest_arena_free(scratch);
+        return false;
+    }
+    // Every number is shifted up past the promises, and there are fewer
+    // callables than a shifted number has room for, which is asked above.
+    uint32_t next = 0;
+    for (uint32_t i = 0; i < module->count; i++) {
+        KestChunk *chunk = module->functions[i];
+        Callable one = {module, chunk, NULL, 0, 0};
+        uint32_t number = callable_number(seen, room, &next, &one);
+        chunk->called =
+            number << KEST_KEEPS_BITS |
+            keeps(chunk->no_alloc, chunk->no_host, chunk->deterministic);
+    }
+    for (uint32_t i = 0; i < module->layout_count; i++) {
+        const KestType *type = module->layout_types[i];
+        module->called_as[i] = 0;
+        if (type == NULL || type->tag != KEST_T_FN || type->block) {
+            continue;
+        }
+        Callable one = {module, NULL, type, 0, 0};
+        uint32_t number = callable_number(seen, room, &next, &one);
+        module->called_as[i] =
+            number << KEST_KEEPS_BITS |
+            keeps(type->no_alloc, type->no_host, type->deterministic);
+    }
+    kest_arena_free(scratch);
+    return true;
 }
 
 // The machine's layout behind one a host hands back. Read through `own`
@@ -1226,9 +1553,40 @@ bool kest_chunk_emit(KestModule *module, KestChunk *chunk, uint8_t byte,
     return true;
 }
 
+bool kest_chunk_made(KestModule *module, KestChunk *chunk, uint32_t at,
+                     uint16_t layout) {
+    if (chunk->made_count == chunk->made_room) {
+        if (chunk->made_room > UINT32_MAX / 2) {
+            return false;
+        }
+        uint32_t room = chunk->made_room == 0 ? 8u : chunk->made_room * 2u;
+        KestMadeCase *grown =
+            KEST_ARENA_ARRAY(module->arena, KestMadeCase, room);
+        if (grown == NULL) {
+            return false;
+        }
+        if (chunk->made_count > 0) {
+            memcpy(grown, chunk->made,
+                   sizeof(KestMadeCase) * chunk->made_count);
+        }
+        chunk->made = grown;
+        chunk->made_room = room;
+    }
+    chunk->made[chunk->made_count].at = at;
+    chunk->made[chunk->made_count].layout = layout;
+    chunk->made_count++;
+    return true;
+}
+
 void kest_chunk_take_back(KestChunk *chunk, uint32_t to) {
     if (chunk == NULL || to > chunk->code_count) {
         return;
+    }
+    // A value said to be made by an instruction taken back is made by
+    // nothing.
+    while (chunk->made_count > 0 &&
+           chunk->made[chunk->made_count - 1].at >= to) {
+        chunk->made_count--;
     }
     // The instruction being taken back is one byte and started where the code
     // now ends, so what it wrote is one origin and one expectation. Both go
@@ -1334,23 +1692,167 @@ bool kest_chunk_emit_u16(KestModule *module, KestChunk *chunk, uint16_t value,
            kest_chunk_emit(module, chunk, (uint8_t)(value >> 8), origin);
 }
 
+_Static_assert(sizeof(KestValue) == 8,
+               "constant hashing reads all eight bytes of KestValue");
+
+// Tiny chunks finish faster with a linear scan and skip allocating a lookup
+// table for every short function.
+#define CONST_INDEX_AT 16
+#define CONST_PLACES_FLOOR 64
+
+static uint32_t const_hash(uint8_t kind, const KestValue *value) {
+    uint64_t x = 0;
+    memcpy(&x, value, sizeof x);
+    return mix_u64(x ^ ((uint64_t)kind * 0x9e3779b97f4a7c15ULL));
+}
+
+static inline bool const_same_at(const KestChunk *chunk, uint32_t index,
+                                 uint8_t kind, const KestValue *value) {
+    return chunk->constant_classes[index] == kind &&
+           memcmp(&chunk->constants[index], value, sizeof(KestValue)) == 0;
+}
+
+static uint32_t const_place_of(const KestChunk *chunk, uint8_t kind,
+                               const KestValue *value) {
+    uint32_t mask = chunk->constant_place_capacity - 1;
+    uint32_t at = const_hash(kind, value) & mask;
+    while (chunk->constant_places[at].first != 0 &&
+           !const_same_at(chunk, chunk->constant_places[at].first - 1, kind,
+                          value)) {
+        at = (at + 1) & mask;
+    }
+    return at;
+}
+
+static inline bool const_run_same(const KestChunk *chunk, uint32_t start,
+                                  const KestValue *values,
+                                  const uint8_t *classes, uint32_t count) {
+    if (count > chunk->constant_count ||
+        start > chunk->constant_count - count) {
+        return false;
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        if (!const_same_at(chunk, start + i, classes[i], &values[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void drop_const_index(KestChunk *chunk) {
+    chunk->constant_next = NULL;
+    chunk->constant_places = NULL;
+    chunk->constant_place_capacity = 0;
+    chunk->constant_distinct = 0;
+    chunk->constant_index_off = true;
+}
+
+static void const_places_insert(KestChunk *chunk, uint32_t index) {
+    uint32_t at = const_place_of(chunk, chunk->constant_classes[index],
+                                 &chunk->constants[index]);
+    KestConstPlace *place = &chunk->constant_places[at];
+    chunk->constant_next[index] = 0;
+    if (place->first == 0) {
+        place->first = index + 1;
+        place->last = index + 1;
+        chunk->constant_distinct++;
+    } else {
+        chunk->constant_next[place->last - 1] = index + 1;
+        place->last = index + 1;
+    }
+}
+
+static bool const_places_grown(KestModule *module, KestChunk *chunk,
+                               uint32_t existing) {
+    if (chunk->constant_place_capacity > UINT32_MAX / 2) {
+        return false;
+    }
+    uint32_t wanted = chunk->constant_place_capacity == 0
+                          ? CONST_PLACES_FLOOR
+                          : chunk->constant_place_capacity * 2;
+    if (chunk->constant_place_capacity == 0) {
+        while (wanted / 2 < existing) {
+            if (wanted > UINT32_MAX / 2) {
+                return false;
+            }
+            wanted *= 2;
+        }
+    }
+    KestConstPlace *places =
+        KEST_ARENA_ARRAY(module->arena, KestConstPlace, wanted);
+    if (places == NULL) {
+        return false;
+    }
+    memset(places, 0, sizeof(KestConstPlace) * wanted);
+    chunk->constant_places = places;
+    chunk->constant_place_capacity = wanted;
+    chunk->constant_distinct = 0;
+    for (uint32_t i = 0; i < existing; i++) {
+        const_places_insert(chunk, i);
+    }
+    return true;
+}
+
+static void const_index_append(KestModule *module, KestChunk *chunk,
+                               uint32_t index) {
+    if (chunk->constant_index_off) {
+        return;
+    }
+    if (chunk->constant_places == NULL) {
+        if (chunk->constant_count < CONST_INDEX_AT) {
+            return;
+        }
+        uint32_t *next =
+            KEST_ARENA_ARRAY(module->arena, uint32_t, chunk->constant_capacity);
+        if (next == NULL) {
+            drop_const_index(chunk);
+            return;
+        }
+        chunk->constant_next = next;
+        if (!const_places_grown(module, chunk, chunk->constant_count)) {
+            drop_const_index(chunk);
+        }
+        return;
+    }
+    if (chunk->constant_distinct >= chunk->constant_place_capacity / 2 &&
+        !const_places_grown(module, chunk, index)) {
+        drop_const_index(chunk);
+        return;
+    }
+    const_places_insert(chunk, index);
+}
+
 uint32_t kest_chunk_constant_run(KestModule *module, KestChunk *chunk,
                                  const KestValue *values,
                                  const uint8_t *classes, uint32_t count) {
+    if (count == 0) {
+        return 0;
+    }
     // Looked up as a run rather than a value at a time: the entries have to
     // be together and in order, so what is compared is the whole run. A table
     // read in ten places is stored once.
-    for (uint32_t start = 0; count <= chunk->constant_count &&
-                             start + count <= chunk->constant_count;
-         start++) {
-        bool same = true;
-        for (uint32_t i = 0; i < count && same; i++) {
-            same = chunk->constant_classes[start + i] == classes[i] &&
-                   memcmp(&chunk->constants[start + i], &values[i],
-                          sizeof(KestValue)) == 0;
+    if (chunk->constant_places != NULL) {
+        const KestConstPlace *place = &chunk->constant_places[const_place_of(
+            chunk, classes[0], &values[0])];
+        for (uint32_t cur = place->first; cur != 0;
+             cur = chunk->constant_next[cur - 1]) {
+            uint32_t start = cur - 1;
+            if (count > chunk->constant_count ||
+                start > chunk->constant_count - count) {
+                break;
+            }
+            if (count == 1 || const_run_same(chunk, start + 1, values + 1,
+                                             classes + 1, count - 1)) {
+                return start;
+            }
         }
-        if (same) {
-            return start;
+    } else {
+        for (uint32_t start = 0; count <= chunk->constant_count &&
+                                 start <= chunk->constant_count - count;
+             start++) {
+            if (const_run_same(chunk, start, values, classes, count)) {
+                return start;
+            }
         }
     }
 
@@ -1371,11 +1873,23 @@ uint32_t kest_chunk_constant_run(KestModule *module, KestChunk *chunk,
             }
             chunk->constants = held;
             chunk->constant_classes = kinds;
+            if (chunk->constant_places != NULL) {
+                uint32_t next_capacity = chunk->constant_capacity;
+                void *next = grow_from(module->arena, chunk->constant_next,
+                                       chunk->constant_count, &next_capacity,
+                                       sizeof(uint32_t), FLOOR_CONSTANTS);
+                if (next == NULL) {
+                    drop_const_index(chunk);
+                } else {
+                    chunk->constant_next = next;
+                }
+            }
             chunk->constant_capacity = capacity;
         }
-        chunk->constant_classes[chunk->constant_count] = classes[i];
-        chunk->constants[chunk->constant_count] = values[i];
-        chunk->constant_count++;
+        uint32_t index = chunk->constant_count++;
+        chunk->constant_classes[index] = classes[i];
+        chunk->constants[index] = values[i];
+        const_index_append(module, chunk, index);
     }
     return first;
 }
@@ -1440,6 +1954,7 @@ static const Instruction INSTRUCTIONS[] = {
     {"index", U16, {IS_LAYOUT}},
     {"index.ll", U16_U16_U16, {IS_SLOT, IS_SLOT, IS_LAYOUT}},
     {"index.l", U16_U16, {IS_SLOT, IS_LAYOUT}},
+    {"index.lll", U16_X5, {IS_SLOT, IS_SLOT, IS_SLOT, IS_LAYOUT, IS_LAYOUT}},
     {"pop.last", U16, {IS_LAYOUT}},
     {"take", U16, {IS_LAYOUT}},
     {"clear", NONE, {}},
@@ -1477,6 +1992,7 @@ static const Instruction INSTRUCTIONS[] = {
     {"new.store", U16_U16, {IS_NUMBER, IS_LAYOUT}},
     {"load.elem", U16_U16, {IS_NUMBER, IS_LAYOUT}},
     {"store.elem", U16_U16, {IS_NUMBER, IS_LAYOUT}},
+    {"store.elem.ll", U16_X4, {IS_NUMBER, IS_LAYOUT, IS_SLOT, IS_SLOT}},
     {"load.elem.run", U16_X4, {IS_NUMBER, IS_LAYOUT, IS_NUMBER, IS_NUMBER}},
     {"store.elem.run", U16_X4, {IS_NUMBER, IS_LAYOUT, IS_NUMBER, IS_NUMBER}},
     {"index.to", U16_U16, {IS_LAYOUT, IS_SLOT}},
@@ -1510,13 +2026,15 @@ static const Instruction INSTRUCTIONS[] = {
     {"or.i", NONE, {}},
     {"xor.i", NONE, {}},
     {"not.i", NONE, {}},
-    {"shl", NONE, {}},
-    {"shr.i", NONE, {}},
-    {"shr.u", NONE, {}},
+    {"shl", U16, {}},
+    {"shr.i", U16, {}},
+    {"shr.u", U16, {}},
     {"narrow", U16, {IS_NUMBER}},
+    {"wrap", U16, {IS_NUMBER}},
     {"add.i.narrow", U16, {IS_NUMBER}},
     {"sub.i.narrow", U16, {IS_NUMBER}},
     {"mul.i.narrow", U16, {IS_NUMBER}},
+    {"neg.i.narrow", U16, {IS_NUMBER}},
     {"i2f", NONE, {}},
     {"u2f", NONE, {}},
     {"f2i", U16, {IS_NUMBER}},
@@ -1654,9 +2172,10 @@ static const Instruction INSTRUCTIONS[] = {
     {"scratch", U16, {IS_SLOT}},
     {"unscratch", U16, {IS_SLOT}},
     {"call", U16_U16, {IS_FUNCTION, IS_NUMBER}},
-    {"call.value", U16_U16, {IS_NUMBER, IS_NUMBER}},
+    {"call.value", U16_U16_U16, {IS_NUMBER, IS_NUMBER, IS_LAYOUT}},
     {"call.host", U16_U16_U16, {IS_EXTERN, IS_NUMBER, IS_NUMBER}},
     {"return", U16, {IS_NUMBER}},
+    {"broken", U16, {IS_NUMBER}},
     {"stop", NONE, {}},
 };
 
@@ -2113,6 +2632,7 @@ bool kest_op_allocates(uint8_t op) {
     case KEST_OP_INDEX:
     case KEST_OP_INDEX_LL:
     case KEST_OP_INDEX_L:
+    case KEST_OP_INDEX_LLL:
     case KEST_OP_POP_LAST:
     case KEST_OP_TAKE:
     case KEST_OP_CLEAR:
@@ -2124,6 +2644,7 @@ bool kest_op_allocates(uint8_t op) {
     // and the block is the one the array already has.
     case KEST_OP_LOAD_ELEM:
     case KEST_OP_STORE_ELEM:
+    case KEST_OP_STORE_ELEM_LL:
     case KEST_OP_LOAD_ELEM_RUN:
     case KEST_OP_STORE_ELEM_RUN:
     case KEST_OP_INDEX_TO:
@@ -2189,6 +2710,7 @@ bool kest_op_allocates(uint8_t op) {
     case KEST_OP_DIV_U:
     case KEST_OP_MOD_U:
     case KEST_OP_NEG_I:
+    case KEST_OP_NEG_I_NARROW:
     case KEST_OP_AND_I:
     case KEST_OP_OR_I:
     case KEST_OP_XOR_I:
@@ -2197,6 +2719,7 @@ bool kest_op_allocates(uint8_t op) {
     case KEST_OP_SHR_I:
     case KEST_OP_SHR_U:
     case KEST_OP_NARROW:
+    case KEST_OP_WRAP:
     case KEST_OP_ADD_I_NARROW:
     case KEST_OP_SUB_I_NARROW:
     case KEST_OP_MUL_I_NARROW:
@@ -2310,6 +2833,7 @@ bool kest_op_allocates(uint8_t op) {
     case KEST_OP_CALL_VALUE:
     case KEST_OP_CALL_HOST:
     case KEST_OP_RETURN:
+    case KEST_OP_BROKEN:
     // Nothing compiles to this, so nothing this proof reads ever holds one.
     // It is here because the switch has no `default` and that is the point of
     // the switch: an instruction added to the language has to be decided
@@ -2482,6 +3006,9 @@ const char *kest_op_stack(const KestModule *module, const KestChunk *chunk,
         t = 1;
         g = LAID(1);
         break;
+    case KEST_OP_INDEX_LLL:
+        g = LAID(4);
+        break;
     case KEST_OP_POP_LAST:
         t = 1;
         g = LAID(0) + 1;
@@ -2548,6 +3075,9 @@ const char *kest_op_stack(const KestModule *module, const KestChunk *chunk,
     case KEST_OP_STORE_ELEM:
         t = 2 + LAID(1);
         break;
+    case KEST_OP_STORE_ELEM_LL:
+        t = LAID(1);
+        break;
     case KEST_OP_LOAD_ELEM_RUN:
         t = 3;
         g = 3 + LAID(1);
@@ -2561,8 +3091,10 @@ const char *kest_op_stack(const KestModule *module, const KestChunk *chunk,
     case KEST_OP_HASH_F:
     case KEST_OP_NEW_STORE:
     case KEST_OP_NEG_I:
+    case KEST_OP_NEG_I_NARROW:
     case KEST_OP_NOT_I:
     case KEST_OP_NARROW:
+    case KEST_OP_WRAP:
     case KEST_OP_IN_RUN:
     case KEST_OP_I2F:
     case KEST_OP_U2F:
@@ -2700,6 +3232,7 @@ const char *kest_op_stack(const KestModule *module, const KestChunk *chunk,
     case KEST_OP_NEXT_LESS_U:
     case KEST_OP_SCRATCH:
     case KEST_OP_UNSCRATCH:
+    case KEST_OP_BROKEN:
     case KEST_OP_STOP:
         break;
     case KEST_OP_CALL: {
@@ -2722,10 +3255,25 @@ const char *kest_op_stack(const KestModule *module, const KestChunk *chunk,
         t = u[0] + 1;
         g = u[1];
         break;
-    case KEST_OP_CALL_HOST:
+    case KEST_OP_CALL_HOST: {
+        // Held to the door's declaration for the reason a call is held to
+        // its callee's: the host is handed that many slots from the top, and
+        // a count that differs hands it the caller's values as arguments, or
+        // leaves what it gives where the caller does not look.
+        const KestExtern *door = &module->externs[u[0]];
+        uint32_t takes_slots = 0;
+        for (uint32_t p = 0; p < door->takes_count; p++) {
+            takes_slots += module->layouts[door->takes[p]].slots;
+        }
+        uint32_t gives_slots =
+            door->gives_value ? module->layouts[door->gives].slots : 0;
+        if (u[1] != takes_slots || u[2] != gives_slots) {
+            return "hands a door other than what it takes or gives";
+        }
         t = u[1];
         g = u[2];
         break;
+    }
     case KEST_OP_RETURN:
         t = u[0];
         break;
@@ -3374,6 +3922,18 @@ uint64_t kest_module_mark(const KestModule *module) {
     return mark;
 }
 
+uint64_t kest_module_text_mark(const KestModule *module) {
+    if (module == NULL) {
+        return 0;
+    }
+    uint64_t mark = kest_module_mark(module);
+    for (uint32_t at = 0; at < module->count; at++) {
+        const KestSource *source = module->functions[at]->source;
+        fold_number(&mark, source == NULL ? 0 : source->mark, 8);
+    }
+    return mark;
+}
+
 bool kest_module_disassemble_json(const KestModule *module,
                                   const char *const *entries, FILE *out) {
     bool whole = true;
@@ -3726,11 +4286,9 @@ bool kest_module_disassemble(const KestModule *module,
     return whole;
 }
 
-// `std.fdlibm`'s sine and cosine, from `lib/std/fdlibm.kest` a line at a time:
-// each expression here is the one written there, bracketed the way that one
-// parses, because a sum taken in another order is another rounding. A multiply
-// and an add stay two roundings however the host's compiler would have them,
-// as they are in the machine and in the C the other backend writes.
+// The sine and the cosine of `KEST_SINE_PARTS`. A multiply and an add stay two
+// roundings however the host's compiler would have them, as they are in the
+// machine and in the C the other backend writes.
 #if defined(__clang__)
 #pragma STDC FP_CONTRACT OFF
 #elif defined(__GNUC__)
@@ -3739,125 +4297,14 @@ bool kest_module_disassemble(const KestModule *module,
 #pragma fp_contract(off)
 #endif
 
-static uint64_t bits_of(double value) {
-    uint64_t bits;
-    memcpy(&bits, &value, sizeof bits);
-    return bits;
-}
-
-static double of_bits(uint64_t bits) {
-    double value;
-    memcpy(&value, &bits, sizeof value);
-    return value;
-}
-
-static uint32_t high_word(double value) {
-    return (uint32_t)(bits_of(value) >> 32);
-}
-
-static double negated(double value) {
-    return of_bits(bits_of(value) ^ UINT64_C(0x8000000000000000));
-}
-
-static double sine_kernel(double x, double y, bool with_tail) {
-    double s1 = of_bits(UINT64_C(0xBFC5555555555549));
-    double s2 = of_bits(UINT64_C(0x3F8111111110F8A6));
-    double s3 = of_bits(UINT64_C(0xBF2A01A019C161D5));
-    double s4 = of_bits(UINT64_C(0x3EC71DE357B1FE7D));
-    double s5 = of_bits(UINT64_C(0xBE5AE5E68A2B9CEB));
-    double s6 = of_bits(UINT64_C(0x3DE5D93A5ACFD57C));
-    double z = x * x;
-    double w = z * z;
-    double r = (s2 + z * (s3 + z * s4)) + (z * w) * (s5 + z * s6);
-    double v = z * x;
-    if (!with_tail) {
-        return x + v * (s1 + z * r);
-    }
-    return x - (((z * (0.5 * y - v * r)) - y) - v * s1);
-}
-
-static double cosine_kernel(double x, double y) {
-    double c1 = of_bits(UINT64_C(0x3FA555555555554C));
-    double c2 = of_bits(UINT64_C(0xBF56C16C16C15177));
-    double c3 = of_bits(UINT64_C(0x3EFA01A019CB1590));
-    double c4 = of_bits(UINT64_C(0xBE927E4F809C52AD));
-    double c5 = of_bits(UINT64_C(0x3E21EE9EBDB4B1C4));
-    double c6 = of_bits(UINT64_C(0xBDA8FAE9BE8838D4));
-    double z = x * x;
-    double w = z * z;
-    double r =
-        z * (c1 + z * (c2 + z * c3)) + (w * w) * (c4 + z * (c5 + z * c6));
-    double hz = 0.5 * z;
-    double v = 1.0 - hz;
-    return v + (((1.0 - v) - hz) + (z * r - x * y));
-}
-
-typedef struct {
-    double head;
-    double tail;
-    int32_t quarter;
-} Reduced;
-
-static Reduced reduced(double x) {
-    double to_int = of_bits(UINT64_C(0x4338000000000000));
-    double inv_pio2 = of_bits(UINT64_C(0x3FE45F306DC9C883));
-    double pio2_1 = of_bits(UINT64_C(0x3FF921FB54400000));
-    double pio2_2 = of_bits(UINT64_C(0x3DD0B4611A600000));
-    double pio2_2t = of_bits(UINT64_C(0x3BA3198A2E037073));
-    double pio2_3 = of_bits(UINT64_C(0x3BA3198A2E000000));
-    double pio2_3t = of_bits(UINT64_C(0x397B839A252049C1));
-    double turns = (x * inv_pio2 + to_int) - to_int;
-    int32_t quarter = 0;
-    if (of_bits(bits_of(turns) & UINT64_C(0x7FFFFFFFFFFFFFFF)) < 4.0e18) {
-        quarter = (int32_t)((int64_t)turns & 3);
-    }
-    double t = x - turns * pio2_1;
-    double w = turns * pio2_2;
-    double r = t - w;
-    w = turns * pio2_2t - ((t - r) - w);
-    t = r;
-    w = turns * pio2_3;
-    r = t - w;
-    w = turns * pio2_3t - ((t - r) - w);
-    Reduced out;
-    out.head = r - w;
-    out.tail = (r - out.head) - w;
-    out.quarter = quarter;
-    return out;
-}
+KEST_SINE_PARTS(KEST_AS_CODE)
+KEST_SINE_CODE(KEST_AS_CODE)
+KEST_COSINE_CODE(KEST_AS_CODE)
 
 double kest_fdlibm_sin(double value) {
-    uint32_t high = high_word(value) & 0x7fffffffu;
-    if (high <= 0x3fe921fbu) {
-        if (high < 0x3e500000u) {
-            return value;
-        }
-        return sine_kernel(value, 0.0, false);
-    }
-    if (high >= 0x7ff00000u) {
-        return value - value;
-    }
-    Reduced r = reduced(value);
-    return r.quarter == 0   ? sine_kernel(r.head, r.tail, true)
-           : r.quarter == 1 ? cosine_kernel(r.head, r.tail)
-           : r.quarter == 2 ? negated(sine_kernel(r.head, r.tail, true))
-                            : negated(cosine_kernel(r.head, r.tail));
+    return sine_of(value);
 }
 
 double kest_fdlibm_cos(double value) {
-    uint32_t high = high_word(value) & 0x7fffffffu;
-    if (high <= 0x3fe921fbu) {
-        if (high < 0x3e46a09eu) {
-            return 1.0;
-        }
-        return cosine_kernel(value, 0.0);
-    }
-    if (high >= 0x7ff00000u) {
-        return value - value;
-    }
-    Reduced r = reduced(value);
-    return r.quarter == 0   ? cosine_kernel(r.head, r.tail)
-           : r.quarter == 1 ? negated(sine_kernel(r.head, r.tail, true))
-           : r.quarter == 2 ? negated(cosine_kernel(r.head, r.tail))
-                            : sine_kernel(r.head, r.tail, true);
+    return cosine_of(value);
 }

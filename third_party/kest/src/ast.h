@@ -26,6 +26,8 @@ struct KestTypeRef {
     uint32_t arg_count;
     // ARRAY, OPTIONAL and FN only. NULL for a function that gives nothing.
     KestTypeRef *element;
+    // How many types deep it is written, itself among them.
+    uint32_t depth;
     // `[f32; 16]`. Zero is `[f32]`, which is a handle to something that can
     // grow; a count makes it that many, laid out where it stands.
     KestSpan count;
@@ -62,6 +64,9 @@ typedef enum {
     // `|x| x * 2` and `|x| { total += x }`: a body handed to a function that
     // takes a `block`, which runs where it was written.
     KEST_EXPR_BLOCK,
+    // `try e`: what `e` holds when it worked, and a return from the function
+    // when it did not. Kept in `unary`, whose operator is the word.
+    KEST_EXPR_TRY,
 } KestExprKind;
 
 typedef struct KestExpr KestExpr;
@@ -103,6 +108,9 @@ struct KestExpr {
     // Beside the kind rather than after the type, because a `bool` after two
     // words is seven bytes of padding on every node a program has.
     bool wrapped;
+    // Set by the checker on a call to a builtin whose `bool` says whether it
+    // worked, which has no declaration to say so with `fails`: `fit`.
+    bool fails;
     KestSpan span;
     KestType *type;
     union {
@@ -170,6 +178,11 @@ struct KestBranch {
     KestExpr *condition;
     KestExpr *then_value;
     KestBlock then_body;
+    // Just past the `}` that ends `then_body`, which is where `fmt` closes it
+    // when an `else` follows: closed at the end of the whole chain, it took
+    // every comment written in the arms after it. Nought for an `if` that
+    // gives a value.
+    uint32_t then_ends;
     KestExpr *else_value;
     KestBlock else_body;
     // An `else if`, which is another `if`.
@@ -212,6 +225,10 @@ struct KestArm {
     KestSpan span;
     KestExpr *value;
     KestBlock body;
+    // Just past the `}` that ends `body`, which is where `fmt` closes it:
+    // closed at the end of the whole `match`, it took every comment written
+    // in the arms after it. Nought for an arm that gives a value.
+    uint32_t body_ends;
 };
 
 typedef enum {
@@ -270,6 +287,9 @@ struct KestStmt {
     // Beside the kind for the reason the same bit is beside an expression's:
     // a `bool` after a span is padding on every statement a program has.
     bool passed_over;
+    // `defer let _ = f()`: a deferred call whose answer is dropped on
+    // purpose, which is the one `let` a `defer` takes.
+    bool drops;
     KestSpan span;
     union {
         struct {
@@ -338,6 +358,10 @@ typedef struct {
     KestSpan name;
     KestTypeRef **payload;
     uint32_t payload_count;
+    // `ok Held(T)`: the case of a `failure` enum that says it worked, which
+    // `try` opens. A word rather than a place among the cases, because a
+    // reader of one case can see it and reordering them changes nothing.
+    bool ok;
 } KestVariant;
 
 typedef enum {
@@ -385,6 +409,15 @@ const KestCapabilityName *kest_capability(uint32_t at);
 // Them written out for a message: "`compares`, `orders` and `hashes`".
 void kest_capability_list(char *out, size_t room);
 
+// `requires` and then `ensures`, each a condition: what a caller has to hand
+// over, and what the body gives back. The first `requires_count` are the
+// first kind and the rest the second.
+typedef struct {
+    KestExpr **items;
+    uint32_t requires_count;
+    uint32_t count;
+} KestContracts;
+
 typedef struct {
     KestDeclKind kind;
     // Beside the kind, because two four byte numbers together are eight bytes
@@ -417,6 +450,9 @@ typedef struct {
             // because it is what a host sees and a ninth flag must not change
             // it quietly.
             KestTypeRef *width;
+            // `enum Answer<T> failure`: a value of it says whether something
+            // worked, so a call giving one back is not one to drop unread.
+            bool failure;
         } choice;
         struct {
             // `Clock` in `extern fn Clock.now()`. Zero length when absent.
@@ -436,6 +472,11 @@ typedef struct {
             bool no_alloc;
             bool no_host;
             bool deterministic;
+            // `-> bool fails`: the `bool` says whether the call worked rather
+            // than answering a question, so it is not one to drop unread
+            // either. A plain `bool` cannot say which it is, and most are
+            // answers.
+            bool fails;
             // What the promise's proof found about this body, whether or not
             // it promises anything. The proof walks the call graph three
             // times -- once for the heap, once for the host, once for what is
@@ -447,10 +488,18 @@ typedef struct {
             bool reaches_heap;
             bool reaches_host;
             bool not_deterministic;
+            // NULL when it has none, which is almost every function: a
+            // record of its own rather than its three fields here, because a
+            // node widened is every node of every program widened. Read it
+            // with `kest_contracts`.
+            const KestContracts *contracts;
             KestBlock body;
         } function;
     };
 } KestDecl;
+
+// A function's contracts, none where it has no record of them.
+KestContracts kest_contracts(const KestDecl *decl);
 
 typedef struct {
     KestDecl **items;

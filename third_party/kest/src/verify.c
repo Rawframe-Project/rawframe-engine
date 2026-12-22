@@ -173,6 +173,15 @@ static const char *names_only_what_is_there(const KestModule *module,
             }
             uint32_t has = op == KEST_OP_CONST_AT ? chunk->constant_count
                                                   : chunk->slot_count;
+            // A run of no rows has nothing an index can name, so the machine
+            // refuses every index into one; and what the walk of kinds reads
+            // for it is the first row's width all the same. Nothing compiles
+            // to one, since a `[T; N]` holds at least one.
+            if (op != KEST_OP_CONST_AT && count == 0) {
+                snprintf(said, room, "`%s` at %u reads a run of no rows", name,
+                         at);
+                return "K0408";
+            }
             if (reach > has) {
                 snprintf(said, room,
                          "`%s` at %u reads to %u of the %u there are", name, at,
@@ -180,10 +189,10 @@ static const char *names_only_what_is_there(const KestModule *module,
                 return "K0408";
             }
         }
-        // Four write a value of a layout into the frame from a slot, and one
-        // reads a piece of text, which is two: what they reach is the slot
-        // and the width. The machine's own guard asks this only in the build
-        // that checks itself.
+        // Two read an element into the frame at a slot, two write one out of
+        // the frame from a slot, and one reads a piece of text, which is two:
+        // what they reach is the slot and the width. The machine's own guard
+        // asks this only in the build that checks itself.
         uint32_t into = UINT32_MAX;
         uint32_t width = 0;
         if (op == KEST_OP_INDEX_TO || op == KEST_OP_INDEX_TO_LL) {
@@ -287,7 +296,7 @@ static const char *stack_on_every_path(const KestModule *module,
                 }
                 break;
             }
-            if (op == KEST_OP_STOP) {
+            if (op == KEST_OP_STOP || op == KEST_OP_BROKEN) {
                 break;
             }
             // Where it may go besides the next instruction, and whether the
@@ -389,7 +398,33 @@ typedef uint64_t Kind;
 // cases a tag can be, which slot of a case -- are in the three bytes below.
 #define DEPTH_OF(kind) ((uint32_t)((kind) >> 56))
 #define BELOW_DEPTH(kind) (STEPPED(kind) & 0xFFFFFFu)
+// The cases a tag can be, one bit each up to the last, which stands for that
+// case and every case after it: a set is never narrowed past what it knows.
 #define ALL_CASES 0xFFFFFFu
+#define LAST_CASE 23u
+// A tag is laid as which enum it is, in the low nine bits (the verifier keeps
+// at most `MOST_ENUMS` of them), and above that one more than the case it is
+// exactly, or nought: what a test against a case past the last bit says on
+// the way it was equal, and what a value made with that case is, which the
+// set alone cannot say.
+#define MOST_ENUMS 256u
+_Static_assert(MOST_ENUMS < 0x200u, "an enum's number fits in nine bits");
+#define ENUM_OF(kind) (LAID_OF(kind) & 0x1FFu)
+#define EXACT_OF(kind) (LAID_OF(kind) >> 9)
+#define MOST_EXACT 0x7FFEu
+
+// The bit that says a tag can be case `c`.
+static uint32_t case_bit(uint32_t c) {
+    return 1u << (c < LAST_CASE ? c : LAST_CASE);
+}
+
+// A tag of the same enum as `tag`, as deep, that can be `cases` and is
+// exactly `exact`.
+static Kind tag_as(Kind tag, uint32_t cases, uint32_t exact) {
+    Kind kept = tag & ~((Kind)ALL_CASES << 32) & ~((Kind)0x7FFFu << 17);
+    return kept | ((Kind)(cases & ALL_CASES) << 32) |
+           ((Kind)(exact & 0x7FFFu) << 17);
+}
 // Where a piece of text is and how long it is, with `PAIRED` beside each where
 // the two are one piece's: the length in the slot after the text, both marked,
 // and marked only where both were made or moved together. A slot moved on its
@@ -417,6 +452,18 @@ typedef struct {
     KestDiags *diags;
 } Verifying;
 
+// Whether two types are one type. `kest_type_equal` asks whether the first
+// fits where the second is wanted, which is not the same thing for a function
+// type: one that promises more fits where one that promises less is wanted.
+// Where a type is the type of what a place holds -- the element of an array
+// or a store, an enum read by its cases, a layout found for a type -- it is
+// read and written both, as the checker holds element and type arguments, so
+// it is asked both ways round.
+static bool one_type(const KestType *a, const KestType *b) {
+    return a == b || (a != NULL && b != NULL && kest_type_equal(a, b) &&
+                      kest_type_equal(b, a));
+}
+
 // One more than the number of a type among the ones named so far, naming it
 // if it is new; nought when there is no more room, which reads what it holds
 // as one of several things.
@@ -427,7 +474,7 @@ static uint32_t enum_number(Verifying *v, const KestType *type) {
         }
     }
     for (uint32_t i = 0; i < v->enum_count; i++) {
-        if (kest_type_equal(v->enums[i], type)) {
+        if (one_type(v->enums[i], type)) {
             return i + 1;
         }
     }
@@ -455,8 +502,8 @@ static Kind deeper_of(Kind kind, uint32_t depth) {
 }
 
 static bool same_enum(const Verifying *v, uint32_t a, uint32_t b) {
-    return a == b || (a != 0 && b != 0 &&
-                      kest_type_equal(v->enums[a - 1], v->enums[b - 1]));
+    return a == b ||
+           (a != 0 && b != 0 && one_type(v->enums[a - 1], v->enums[b - 1]));
 }
 
 static const char *const HOLDS_NAMES[] = {
@@ -495,7 +542,10 @@ typedef struct {
 } Kinds;
 
 // Whether two layouts are one type. The same type is one layout; two copies of
-// a shape the compiler made separately are the same shape.
+// a shape the compiler made separately are the same shape. Asked both ways
+// round, as `one_type` says: an array of functions promising `deterministic`
+// is not an array of plain ones, or a body handed it could push a plain one
+// in.
 static bool same_laid(const KestModule *module, uint32_t a, uint32_t b) {
     if (a == b) {
         return true;
@@ -505,33 +555,31 @@ static bool same_laid(const KestModule *module, uint32_t a, uint32_t b) {
     }
     const KestType *one = module->layout_types[a - 1];
     const KestType *two = module->layout_types[b - 1];
-    return one != NULL && two != NULL && kest_type_equal(one, two);
+    return one_type(one, two);
 }
 
-// Whether two function types are called alike: the same things taken and the
-// same given back. What each promises is a question for the promises' own
-// proof, not for what a slot holds.
-static bool called_alike(const KestType *one, const KestType *two) {
-    if (one == NULL || two == NULL || one->tag != KEST_T_FN ||
-        two->tag != KEST_T_FN || one->param_count != two->param_count) {
-        return false;
-    }
-    for (uint32_t i = 0; i < one->param_count; i++) {
-        if (!kest_type_equal(one->params[i], two->params[i])) {
-            return false;
-        }
-    }
-    if (one->result == NULL || two->result == NULL) {
-        return one->result == two->result;
-    }
-    return kest_type_equal(one->result, two->result);
+// Whether a value of one function type may be held as another: called alike,
+// and promising at least what the other promises. It is the checker's own
+// question (`kest_type_equal` asks whether the first fits where the second is
+// wanted), so a slot is held to what the source was. A call through a value
+// is proved to keep its body's promises by the type it is called as, which
+// is only true if no function became a value of that type without them.
+static bool function_fits(const KestType *given, const KestType *wanted) {
+    return given != NULL && wanted != NULL && given->tag == KEST_T_FN &&
+           wanted->tag == KEST_T_FN && kest_type_equal(given, wanted);
 }
 
-// Whether a function of the program is called as a function type.
+// Whether a function of the program is called as a function type, and keeps
+// every promise the type makes.
 static bool chunk_called_as(const KestModule *module, const KestChunk *callee,
                             const KestType *type) {
     if (type == NULL || type->tag != KEST_T_FN ||
         type->param_count != callee->takes_count) {
+        return false;
+    }
+    if ((type->no_alloc && !callee->no_alloc) ||
+        (type->no_host && !callee->no_host) ||
+        (type->deterministic && !callee->deterministic)) {
         return false;
     }
     for (uint32_t p = 0; p < type->param_count; p++) {
@@ -543,7 +591,7 @@ static bool chunk_called_as(const KestModule *module, const KestChunk *callee,
     if (callee->result_slots > 0) {
         const KestType *given = module->layout_types[callee->gives];
         return type->result != NULL && given != NULL &&
-               kest_type_equal(type->result, given);
+               kest_type_equal(given, type->result);
     }
     return type->result == NULL || type->result->tag == KEST_T_VOID;
 }
@@ -572,23 +620,67 @@ static bool function_as(const Verifying *v, uint32_t of, const KestType *type) {
         return which < module->count &&
                chunk_called_as(module, module->functions[which], type);
     }
-    return called_alike(function_type(v, of), type);
+    return function_fits(function_type(v, of), type);
 }
 
-// Whether two functions of the program take and give the same.
-static bool chunks_alike(const KestModule *module, const KestChunk *one,
-                         const KestChunk *two) {
+// Whether a value of a function type may be held as one function of the
+// program: called alike, and promising at least what that function does. It is
+// `chunk_called_as` the other way round.
+static bool type_fits_chunk(const KestModule *module, const KestType *type,
+                            const KestChunk *callee) {
+    if (type == NULL || type->tag != KEST_T_FN ||
+        type->param_count != callee->takes_count) {
+        return false;
+    }
+    if ((callee->no_alloc && !type->no_alloc) ||
+        (callee->no_host && !type->no_host) ||
+        (callee->deterministic && !type->deterministic)) {
+        return false;
+    }
+    for (uint32_t p = 0; p < type->param_count; p++) {
+        const KestType *taken = module->layout_types[callee->takes[p]];
+        if (taken == NULL || !kest_type_equal(taken, type->params[p])) {
+            return false;
+        }
+    }
+    if (callee->result_slots > 0) {
+        const KestType *given = module->layout_types[callee->gives];
+        return type->result != NULL && given != NULL &&
+               kest_type_equal(type->result, given);
+    }
+    return type->result == NULL || type->result->tag == KEST_T_VOID;
+}
+
+// Whether one function of the program may be held as another: it keeps every
+// promise the other does, takes whatever the other takes, and gives what the
+// other gives. It is `function_fits` between two functions of the program, so
+// what a join of two of them is said to be is what the checker typed it as.
+// What fits differs only in the promises of a function type inside it, which
+// is a handle either way, so a call laid out for one is laid out for both.
+static bool chunk_fits(const KestModule *module, const KestChunk *one,
+                       const KestChunk *two) {
     if (one->takes_count != two->takes_count ||
         one->result_slots != two->result_slots) {
         return false;
     }
+    if ((two->no_alloc && !one->no_alloc) || (two->no_host && !one->no_host) ||
+        (two->deterministic && !one->deterministic)) {
+        return false;
+    }
     for (uint32_t p = 0; p < one->takes_count; p++) {
-        if (!same_laid(module, one->takes[p] + 1u, two->takes[p] + 1u)) {
+        const KestType *wanted = module->layout_types[two->takes[p]];
+        const KestType *taken = module->layout_types[one->takes[p]];
+        if (wanted == NULL || taken == NULL ||
+            !kest_type_equal(wanted, taken)) {
             return false;
         }
     }
-    return one->result_slots == 0 ||
-           same_laid(module, one->gives + 1u, two->gives + 1u);
+    if (one->result_slots == 0) {
+        return true;
+    }
+    const KestType *given = module->layout_types[one->gives];
+    const KestType *wanted = module->layout_types[two->gives];
+    return given != NULL && wanted != NULL && kest_type_equal(given, wanted);
 }
 
 // What two slots holding functions are between them: the one both are called
@@ -598,22 +690,56 @@ static uint32_t functions_joined(const Verifying *v, uint32_t a, uint32_t b) {
     if (a == b || a == 0 || b == 0) {
         return a == b ? a : 0;
     }
+    // Two functions where either may arrive are said to be the one that
+    // promises less, because a call is proved by what is said here: said to
+    // be the one that promises more, a call through the other was proved
+    // against promises it does not make. Two that each promise what the
+    // other does not are nothing a call can be made through.
+    // Two functions of the program are the one the other fits, which is the
+    // one that promises less and takes the least: a call proved for that one
+    // is proved for the other.
     if ((a & EXACTLY) && (b & EXACTLY)) {
         uint32_t one = a & ~EXACTLY;
         uint32_t two = b & ~EXACTLY;
-        return one < module->count && two < module->count &&
-                       chunks_alike(module, module->functions[one],
-                                    module->functions[two])
-                   ? a
+        if (one >= module->count || two >= module->count) {
+            return 0;
+        }
+        if (chunk_fits(module, module->functions[two],
+                       module->functions[one])) {
+            return a;
+        }
+        return chunk_fits(module, module->functions[one],
+                          module->functions[two])
+                   ? b
                    : 0;
     }
-    if (a & EXACTLY) {
-        return function_as(v, a, function_type(v, b)) ? b : 0;
+    // One function and a value of a type: the type, where the function
+    // fits it; and where the type fits the function instead, which is where
+    // the function promises less, the function. A call proved against that
+    // function's promises is proved for anything of the type, which makes
+    // all of them; and anything the function fits, a value that fits the
+    // function fits too. That is the checker's `if` again, typed as the arm
+    // that promises less.
+    if ((a & EXACTLY) || (b & EXACTLY)) {
+        uint32_t exact = (a & EXACTLY) ? a : b;
+        uint32_t typed = (a & EXACTLY) ? b : a;
+        uint32_t which = exact & ~EXACTLY;
+        if (function_as(v, exact, function_type(v, typed))) {
+            return typed;
+        }
+        return which < module->count &&
+                       type_fits_chunk(module, function_type(v, typed),
+                                       module->functions[which])
+                   ? exact
+                   : 0;
     }
-    if (b & EXACTLY) {
-        return function_as(v, b, function_type(v, a)) ? a : 0;
+    // Two types, the same way: the one the other fits, which is the one
+    // that promises less, as the checker types an `if` whose other arm fits
+    // the first.
+    if (function_fits(function_type(v, a), function_type(v, b))) {
+        return b;
     }
-    return called_alike(function_type(v, a), function_type(v, b)) ? a : 0;
+    return function_fits(function_type(v, b), function_type(v, a)) ? a : 0;
 }
 
 // One more than the layout of a type, or nought where the program laid none.
@@ -629,11 +755,73 @@ static uint32_t laid_for(const KestModule *module, const KestType *type) {
     }
     for (uint32_t i = 0; i < module->layout_count; i++) {
         const KestType *known = module->layout_types[i];
-        if (known != NULL && kest_type_equal(known, type)) {
+        if (known != NULL && one_type(known, type)) {
             return i + 1;
         }
     }
     return 0;
+}
+
+static Kind case_holds(Verifying *v, const KestType *type, uint32_t c,
+                       uint32_t k);
+
+// Whether nought in slot `k` of an enum is what that slot is read as through
+// any case: a number, text, a length, an array, a store, a function value or
+// a tag of an enum inside it are each nought; an address is none. Nought as a
+// function is the first function, which a call enters only if it is of the
+// type the call names.
+static bool zero_carried(Verifying *v, uint32_t laid, uint32_t k,
+                         uint32_t deep) {
+    const KestType *type =
+        laid == 0 || laid > v->enum_count ? NULL : v->enums[laid - 1];
+    if (type == NULL || deep == 0) {
+        return false;
+    }
+    for (uint32_t c = 0; c < type->case_count; c++) {
+        Kind one = case_holds(v, type, c, k);
+        Holds is = HOLDS_OF(one);
+        if (is == HOLDS_ADDRESS ||
+            (is == HOLDS_PAYLOAD &&
+             !zero_carried(v, ENUM_OF(one), BELOW_DEPTH(one), deep - 1))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Nought on one way and `other` on the other. Nought is case 0, the number
+// 0, a length of 0, an empty piece of text, array or store, and the first
+// function, so what `other` says beyond its kind is kept only where nought is
+// that too: a tag can be case 0 as well and is no case exactly, and a number
+// or a length keeps its value only where that is 0. A function keeps its
+// type, because a call enters the first function only if it is of the type
+// the call names, which is what an optional holding no function holds.
+static Kind joined_with_zero(Verifying *v, Kind other) {
+    switch (HOLDS_OF(other)) {
+    case HOLDS_ZERO:
+    case HOLDS_TEXT:
+    case HOLDS_ARRAY:
+    case HOLDS_STORE:
+    case HOLDS_FUNCTION:
+    case HOLDS_JUNK:
+        return other;
+    case HOLDS_TAG:
+        return tag_as(other, BELOW_DEPTH(other) | case_bit(0), 0);
+    case HOLDS_NUMBER:
+        return STEPPED(other) <= 1 ? other : HOLDS_NUMBER;
+    case HOLDS_LENGTH:
+        return BELOW_DEPTH(other) <= 1 ? other
+                                       : other & ~((Kind)ALL_CASES << 32);
+    case HOLDS_PAYLOAD:
+        return zero_carried(v, LAID_OF(other), BELOW_DEPTH(other), 8)
+                   ? other
+                   : KIND(HOLDS_ANY, 0);
+    // Nought is nowhere near an address.
+    case HOLDS_ADDRESS:
+    case HOLDS_ANY:
+        return KIND(HOLDS_ANY, 0);
+    }
+    return KIND(HOLDS_ANY, 0);
 }
 
 static Kind joined(Verifying *v, Kind a, Kind b) {
@@ -647,13 +835,7 @@ static Kind joined(Verifying *v, Kind a, Kind b) {
         return HOLDS_JUNK;
     }
     if (x == HOLDS_ZERO || y == HOLDS_ZERO) {
-        Kind other = x == HOLDS_ZERO ? b : a;
-        Holds is = HOLDS_OF(other);
-        // Nought is a function too -- the first one -- and nowhere near an
-        // address, so neither is read as one after this.
-        return is == HOLDS_ADDRESS || is == HOLDS_ANY || is == HOLDS_FUNCTION
-                   ? KIND(HOLDS_ANY, 0)
-                   : other;
+        return joined_with_zero(v, x == HOLDS_ZERO ? b : a);
     }
     if ((x == HOLDS_NUMBER && y == HOLDS_LENGTH) ||
         (x == HOLDS_LENGTH && y == HOLDS_NUMBER) ||
@@ -661,9 +843,10 @@ static Kind joined(Verifying *v, Kind a, Kind b) {
         return HOLDS_NUMBER;
     }
     if (x == HOLDS_TAG && y == HOLDS_TAG &&
-        same_enum(v, LAID_OF(a), LAID_OF(b))) {
-        return deeper_of(KIND(HOLDS_TAG, LAID_OF(a)) |
-                             ((Kind)(BELOW_DEPTH(a) | BELOW_DEPTH(b)) << 32),
+        same_enum(v, ENUM_OF(a), ENUM_OF(b))) {
+        uint32_t exact = EXACT_OF(a) == EXACT_OF(b) ? EXACT_OF(a) : 0u;
+        return deeper_of(tag_as(KIND(HOLDS_TAG, ENUM_OF(a)),
+                                BELOW_DEPTH(a) | BELOW_DEPTH(b), exact),
                          DEPTH_OF(a) > DEPTH_OF(b) ? DEPTH_OF(a) : DEPTH_OF(b));
     }
     // The same thing made at two depths is what was made deeper, and text
@@ -733,20 +916,13 @@ static void typed(Verifying *v, const KestType *type, Kind *into, uint32_t *at,
     case KEST_T_STORE:
         into[(*at)++] = KIND(HOLDS_STORE, laid_for(module, type->element));
         return;
-    case KEST_T_OPTIONAL: {
-        // What is not there is nought, which text and a handle read safely,
-        // so the value's slots are what the value's type says -- but for a
-        // function, whose nought is the first one there is.
-        uint32_t from = *at;
+    case KEST_T_OPTIONAL:
+        // What is not there is nought, which text, a handle and a function
+        // value read safely, so the value's slots are what the value's type
+        // says.
         typed(v, type->element, into, at, flat);
-        for (uint32_t s = from; s < *at; s++) {
-            if (HOLDS_OF(into[s]) == HOLDS_FUNCTION) {
-                into[s] = HOLDS_ANY;
-            }
-        }
         into[(*at)++] = HOLDS_NUMBER;
         return;
-    }
     case KEST_T_FN: {
         uint32_t laid = laid_for(module, type);
         if (laid == 0) {
@@ -834,14 +1010,20 @@ static uint32_t laid_out(Verifying *v, uint32_t which, Kind *into) {
 }
 
 // Whether a value of layout `field` sits at `offset` bytes into a value of
-// layout `whole`, which is what an instruction reading a field of an element
-// in place takes for granted.
+// layout `whole`, which is what an instruction reading or writing a field of an
+// element in place takes for granted. The two ask it opposite ways round: what
+// is read has to be what the memory holds, and what is written has to be
+// something the memory may hold. They differ for a function, whose type may
+// promise more than another it is called alike with: a read may take it as
+// promising less, and a write may not put one promising less where more was
+// promised.
 static bool field_of(const KestModule *module, const KestType *whole,
-                     uint32_t offset, const KestType *field) {
+                     uint32_t offset, const KestType *field, bool writing) {
     if (whole == NULL || field == NULL) {
         return false;
     }
-    if (offset == 0 && kest_type_equal(whole, field)) {
+    if (offset == 0 && (writing ? kest_type_equal(field, whole)
+                                : kest_type_equal(whole, field))) {
         return true;
     }
     if (whole->tag == KEST_T_STRUCT) {
@@ -851,7 +1033,7 @@ static bool field_of(const KestModule *module, const KestType *whole,
             if (offset >= member->byte_offset &&
                 offset < member->byte_offset + (size > 0 ? size : 1u)) {
                 return field_of(module, member->type,
-                                offset - member->byte_offset, field);
+                                offset - member->byte_offset, field, writing);
             }
         }
         return false;
@@ -859,15 +1041,25 @@ static bool field_of(const KestModule *module, const KestType *whole,
     if (whole->tag == KEST_T_FIXED && whole->element != NULL &&
         whole->element->byte_size > 0) {
         return field_of(module, whole->element,
-                        offset % whole->element->byte_size, field);
+                        offset % whole->element->byte_size, field, writing);
     }
     return false;
 }
 
-// Whether a tag that can be any of `cases` can be case `c`. Past the
-// twenty-fourth, only a tag that can be anything can be one.
+// Whether a tag that can be any of `cases` can be case `c`.
 static bool case_in(uint32_t cases, uint32_t c) {
-    return c >= 24 ? cases == ALL_CASES : ((cases >> c) & 1u) != 0;
+    return (cases & case_bit(c)) != 0;
+}
+
+// The same, of a tag that may also say exactly which case it is.
+static bool can_be(uint32_t cases, uint32_t exact, uint32_t c) {
+    return exact != 0 ? c + 1u == exact : case_in(cases, c);
+}
+
+// What `exact` is for case `c`: nought where the set says it already, or it
+// is past what the bits beside the enum's number hold.
+static uint32_t exact_case(uint32_t c) {
+    return c >= LAST_CASE && c < MOST_EXACT ? c + 1u : 0u;
 }
 
 // What each slot after an enum's tag holds where the tag says case `c`, into
@@ -905,10 +1097,15 @@ static Kind case_holds(Verifying *v, const KestType *type, uint32_t c,
 // What a slot of what a case carries is, read through the tag that many slots
 // before it: what every case the tag can be carries there. A slot whose tag
 // is not where it should be is any of them. What a case carries may be an
-// enum of its own, whose tag is read the same way, as deep as they go.
+// enum of its own, whose tag is read the same way, as deep as they go. When
+// `within` is non-zero, resolution stops once it reaches a payload slot whose
+// own tag lies within that many slots before `pos`, keeping an inner enum
+// tied to the tag that moved with it.
 static Kind resolved_as(Verifying *v, const Kind *now, uint32_t region,
-                        uint32_t pos, Kind kind, uint32_t deep) {
-    if (HOLDS_OF(kind) != HOLDS_PAYLOAD) {
+                        uint32_t pos, Kind kind, uint32_t deep,
+                        uint32_t within) {
+    if (HOLDS_OF(kind) != HOLDS_PAYLOAD ||
+        (within != 0 && BELOW_DEPTH(kind) <= within)) {
         return kind;
     }
     uint32_t laid = LAID_OF(kind);
@@ -919,16 +1116,19 @@ static Kind resolved_as(Verifying *v, const Kind *now, uint32_t region,
         return HOLDS_ANY;
     }
     uint32_t cases = ALL_CASES;
+    uint32_t exact = 0;
     if (pos >= region + k) {
-        Kind tag = resolved_as(v, now, region, pos - k, now[pos - k], deep - 1);
-        if (HOLDS_OF(tag) == HOLDS_TAG && same_enum(v, LAID_OF(tag), laid)) {
+        Kind tag =
+            resolved_as(v, now, region, pos - k, now[pos - k], deep - 1, 0);
+        if (HOLDS_OF(tag) == HOLDS_TAG && same_enum(v, ENUM_OF(tag), laid)) {
             cases = BELOW_DEPTH(tag);
+            exact = EXACT_OF(tag);
         }
     }
     Kind all = HOLDS_JUNK;
     bool first = true;
     for (uint32_t c = 0; c < type->case_count; c++) {
-        if (!case_in(cases, c)) {
+        if (!can_be(cases, exact, c)) {
             continue;
         }
         Kind one = case_holds(v, type, c, k);
@@ -940,12 +1140,12 @@ static Kind resolved_as(Verifying *v, const Kind *now, uint32_t region,
     }
     // What a case carries was made where the value it is part of was.
     all = deeper_of(all, DEPTH_OF(kind));
-    return resolved_as(v, now, region, pos, all, deep - 1);
+    return resolved_as(v, now, region, pos, all, deep - 1, within);
 }
 
 static Kind resolved(Verifying *v, const Kind *now, uint32_t region,
                      uint32_t pos) {
-    return resolved_as(v, now, region, pos, now[pos], 8);
+    return resolved_as(v, now, region, pos, now[pos], 8, 0);
 }
 
 // What a use asks of a slot.
@@ -993,9 +1193,13 @@ static bool will_do(const Verifying *v, Kind has, Needs wants, uint32_t of) {
     case NEEDS_ADDRESS:
         return is == HOLDS_ADDRESS &&
                (of == 0 || same_laid(module, LAID_OF(has), of));
+    // Nought where a function is written is the first function, which a
+    // call enters only as its own type.
     case NEEDS_FUNCTION:
-        return is == HOLDS_FUNCTION && LAID_OF(has) != 0 &&
-               (of == 0 || function_as(v, LAID_OF(has), function_type(v, of)));
+        return is == HOLDS_ZERO ||
+               (is == HOLDS_FUNCTION && LAID_OF(has) != 0 &&
+                (of == 0 ||
+                 function_as(v, LAID_OF(has), function_type(v, of))));
     case NEEDS_ANYTHING:
         return is != HOLDS_JUNK;
     }
@@ -1034,13 +1238,39 @@ static const char *not_one_piece(Kinds *w, uint32_t where) {
     return "K0411";
 }
 
-// A slot moved on its own is not half of a piece any more.
+// A slot moved on its own is not half of a piece any more. A tag moved on
+// its own is a number: what its cases carry is read through it by where it
+// stands, so a tag landing beside what another value of its enum carries
+// would say what that value is, and a test of it would read the other
+// value's text out of two numbers.
 static Kind alone(Kind kind) {
     Holds is = HOLDS_OF(kind);
     if (is == HOLDS_TEXT || is == HOLDS_LENGTH) {
         return kind & ~((Kind)PAIRED << 8);
     }
+    if (is == HOLDS_TAG) {
+        return HOLDS_NUMBER;
+    }
     return kind;
+}
+
+// A run of slots about to land somewhere together: a tag in it stays a tag
+// only where every slot of what its cases carry lands with it, over every
+// slot the value it lands on had there. Anywhere else it is a number, as a
+// tag moved alone is.
+static void tags_whole(const Verifying *v, Kind *run, uint32_t count) {
+    for (uint32_t i = 0; i < count; i++) {
+        if (HOLDS_OF(run[i]) != HOLDS_TAG) {
+            continue;
+        }
+        uint32_t laid = ENUM_OF(run[i]);
+        const KestType *type =
+            laid == 0 || laid > v->enum_count ? NULL : v->enums[laid - 1];
+        if (type == NULL || type->slots == 0 ||
+            i + (type->slots - 1u) >= count) {
+            run[i] = HOLDS_NUMBER;
+        }
+    }
 }
 
 static const char *needs_top_of(Kinds *w, uint32_t n, Needs wants,
@@ -1109,17 +1339,24 @@ static const char *fits_enum(Kinds *w, uint32_t laid, uint32_t pos) {
     Verifying *v = w->v;
     const KestType *type = v->enums[laid - 1];
     uint32_t region = w->chunk->slot_count;
-    Kind tag = w->now[pos];
+    Kind tag = resolved(v, w->now, region, pos);
     Holds is = HOLDS_OF(tag);
     uint32_t cases = ALL_CASES;
+    uint32_t exact = 0;
     bool whole = false;
-    if (is == HOLDS_TAG && same_enum(v, LAID_OF(tag), laid)) {
+    if (is == HOLDS_TAG && same_enum(v, ENUM_OF(tag), laid)) {
         cases = BELOW_DEPTH(tag);
+        exact = EXACT_OF(tag);
         whole = true;
     } else if (is == HOLDS_ZERO) {
         cases = 1u;
-    } else if (is == HOLDS_NUMBER && STEPPED(tag) != 0) {
-        uint32_t value = STEPPED(tag) - 1u;
+    } else if ((is == HOLDS_NUMBER && STEPPED(tag) != 0) ||
+               (is == HOLDS_LENGTH && BELOW_DEPTH(tag) != 0)) {
+        // A number keeps all of what it is in the top half; a length keeps
+        // it under the byte that says how deep it was made, and is never
+        // given one that does not fit there.
+        uint32_t value =
+            (is == HOLDS_NUMBER ? STEPPED(tag) : BELOW_DEPTH(tag)) - 1u;
         if (value >= type->case_count) {
             snprintf(w->said, w->room,
                      "`%s` at %u makes a value of an enum with case %u, "
@@ -1127,14 +1364,17 @@ static const char *fits_enum(Kinds *w, uint32_t laid, uint32_t pos) {
                      w->name, w->at, value);
             return "K0411";
         }
-        cases = value < 24 ? 1u << value : ALL_CASES;
+        cases = case_bit(value);
+        exact = exact_case(value);
     } else if (!will_do(v, tag, NEEDS_NUMBER, 0)) {
         return wrong_kind(w, "the tag at", pos, tag, NEEDS_NUMBER);
     }
-    // Moved as a whole with the tag it came with: read through it as it is.
+    // Moved as a whole with the tag it came with: read through it as it is,
+    // peeling an outer payload slot down to this enum when nested inside one.
     bool as_it_was = whole;
     for (uint32_t k = 1; as_it_was && k < type->slots; k++) {
-        Kind raw = w->now[pos + k];
+        Kind raw =
+            resolved_as(v, w->now, region, pos + k, w->now[pos + k], 8, k);
         as_it_was = HOLDS_OF(raw) == HOLDS_PAYLOAD && BELOW_DEPTH(raw) == k &&
                     same_enum(v, LAID_OF(raw), laid);
     }
@@ -1142,7 +1382,7 @@ static const char *fits_enum(Kinds *w, uint32_t laid, uint32_t pos) {
         return NULL;
     }
     for (uint32_t c = 0; c < type->case_count; c++) {
-        if (!case_in(cases, c)) {
+        if (!can_be(cases, exact, c)) {
             continue;
         }
         Kind carried[64];
@@ -1154,11 +1394,11 @@ static const char *fits_enum(Kinds *w, uint32_t laid, uint32_t pos) {
         for (uint32_t k = 1; k <= payload; k++) {
             Kind want = carried[k - 1];
             if (HOLDS_OF(want) == HOLDS_TAG) {
-                const char *wrong = fits_enum(w, LAID_OF(want), pos + k);
+                const char *wrong = fits_enum(w, ENUM_OF(want), pos + k);
                 if (wrong != NULL) {
                     return wrong;
                 }
-                k += v->enums[LAID_OF(want) - 1]->slots - 1u;
+                k += v->enums[ENUM_OF(want) - 1]->slots - 1u;
                 continue;
             }
             Kind has = resolved(v, w->now, region, pos + k);
@@ -1177,15 +1417,14 @@ static const char *fits_enum(Kinds *w, uint32_t laid, uint32_t pos) {
     return NULL;
 }
 
-// Whether the slots from `n_from_top` down to the top are a value of this
-// layout, which is what writing one into memory or handing it over asks.
-static const char *fits_top(Kinds *w, uint32_t which, uint32_t n_from_top) {
-    uint32_t slots = laid_out(w->v, which, w->laid);
+// Whether the slots from `n_from_top` down to the top match the `slots` kinds
+// already written into `w->laid`.
+static const char *fits_laid(Kinds *w, uint32_t slots, uint32_t n_from_top) {
     uint32_t base = w->chunk->slot_count + w->depth - n_from_top;
     for (uint32_t s = 0; s < slots; s++) {
         Kind laid = w->laid[s];
         if (HOLDS_OF(laid) == HOLDS_TAG) {
-            uint32_t of = LAID_OF(laid);
+            uint32_t of = ENUM_OF(laid);
             const char *wrong = fits_enum(w, of, base + s);
             if (wrong != NULL) {
                 return wrong;
@@ -1211,17 +1450,23 @@ static const char *fits_top(Kinds *w, uint32_t which, uint32_t n_from_top) {
     return NULL;
 }
 
+// Whether the slots from `n_from_top` down to the top are a value of this
+// layout, which is what writing one into memory or handing it over asks.
+static const char *fits_top(Kinds *w, uint32_t which, uint32_t n_from_top) {
+    uint32_t slots = laid_out(w->v, which, w->laid);
+    return fits_laid(w, slots, n_from_top);
+}
+
 // A run of `count` slots copied from `from` to `to`, either of which may be in
 // the frame or on the stack: what a case carries is still read through its
 // tag where the tag came along, and is what the tag said where it did not.
 static void carried_over(Kinds *w, uint32_t from, uint32_t from_region,
                          uint32_t to, uint32_t count) {
     for (uint32_t i = 0; i < count; i++) {
-        Kind kind = w->now[from + i];
-        w->spare[i] = HOLDS_OF(kind) == HOLDS_PAYLOAD && BELOW_DEPTH(kind) <= i
-                          ? kind
-                          : resolved(w->v, w->now, from_region, from + i);
+        w->spare[i] = resolved_as(w->v, w->now, from_region, from + i,
+                                  w->now[from + i], 8, i);
     }
+    tags_whole(w->v, w->spare, count);
     // Text whose length did not come along, and a length whose text did not,
     // are halves of nothing where they land.
     if (count > 0 && HOLDS_OF(w->spare[0]) == HOLDS_LENGTH) {
@@ -1248,6 +1493,59 @@ static void set_laid_at(Kinds *w, uint32_t which, uint32_t first,
     for (uint32_t s = 0; s < slots; s++) {
         SLOT(w, first + s) = deeper_of(w->laid[s], depth);
     }
+}
+
+// A value of the enum laid out at `which`, just made on top of the stack. It
+// is held to the layout as a `return` of it would be, and from here on read
+// as one read out of memory is: its tag the cases it can be, which is the one
+// it was made as, and what the cases carry read through the tag. Made where
+// it is written it was what each of its slots held, and two ways that made
+// two different cases met as a number and a slot that could be anything.
+static const char *made_case(Kinds *w, uint32_t which) {
+    uint32_t slots = laid_out(w->v, which, w->laid);
+    if (slots == 0 || slots > w->depth) {
+        return wrong_kind(w, "the value made at", w->chunk->slot_count,
+                          HOLDS_ANY, NEEDS_ANYTHING);
+    }
+    const char *wrong = fits_top(w, which, slots);
+    if (wrong != NULL) {
+        return wrong;
+    }
+    uint32_t region = w->chunk->slot_count;
+    uint32_t base = region + w->depth - slots;
+    Kind tag = resolved(w->v, w->now, region, base);
+    Holds is = HOLDS_OF(tag);
+    uint32_t cases = ALL_CASES;
+    uint32_t exact = 0;
+    uint32_t value = UINT32_MAX;
+    if (is == HOLDS_ZERO) {
+        value = 0;
+    } else if (is == HOLDS_NUMBER && STEPPED(tag) != 0) {
+        value = STEPPED(tag) - 1u;
+    } else if (is == HOLDS_LENGTH && BELOW_DEPTH(tag) != 0) {
+        value = BELOW_DEPTH(tag) - 1u;
+    } else if (is == HOLDS_TAG) {
+        cases = BELOW_DEPTH(tag);
+        exact = EXACT_OF(tag);
+    }
+    if (value != UINT32_MAX) {
+        cases = case_bit(value);
+        exact = exact_case(value);
+    }
+    // As deep as the deepest thing in it the heap made: the top byte of a
+    // number is part of the number.
+    uint32_t made = 0;
+    for (uint32_t s = 0; s < slots; s++) {
+        Kind one = resolved(w->v, w->now, region, base + s);
+        uint32_t deep = made_on_the_heap(HOLDS_OF(one)) ? DEPTH_OF(one) : 0u;
+        made = deep > made ? deep : made;
+    }
+    w->depth -= slots;
+    push_laid_at(w, which, made);
+    if (HOLDS_OF(w->now[base]) == HOLDS_TAG) {
+        w->now[base] = tag_as(w->now[base], cases, exact);
+    }
+    return NULL;
 }
 
 // What the heap hands out here: made as deep as the blocks of working memory
@@ -1292,6 +1590,37 @@ static const char *kept_in(Kinds *w, Kind container, uint32_t n,
     return NULL;
 }
 
+// Whether a payload slot of an enum could hold a container that keeps
+// something past a block of working memory.
+static bool payload_can_keep(Kinds *w, Kind raw, uint32_t deep) {
+    uint32_t laid = LAID_OF(raw);
+    uint32_t slot = BELOW_DEPTH(raw);
+    if (deep == 0 || laid == 0 || laid > w->v->enum_count) {
+        return true;
+    }
+    const KestType *type = w->v->enums[laid - 1];
+    if (type == NULL || type->tag != KEST_T_ENUM) {
+        return true;
+    }
+    for (uint32_t c = 0; c < type->case_count; c++) {
+        Kind carried[64];
+        uint32_t payload = case_payload(w->v, type, c, carried);
+        if (slot == 0 || slot > payload) {
+            continue;
+        }
+        Kind one = carried[slot - 1];
+        Holds is = HOLDS_OF(one);
+        if (is == HOLDS_ARRAY || is == HOLDS_STORE) {
+            if (LAID_OF(one) == 0 || can_keep(w, LAID_OF(one) - 1)) {
+                return true;
+            }
+        } else if (is == HOLDS_PAYLOAD && payload_can_keep(w, one, deep - 1)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Whether a call is handed something made in a block of working memory beside
 // something older that could keep it: what the body called does with what it
 // is handed is not this body's to know.
@@ -1299,9 +1628,14 @@ static const char *handed_to_keep(Kinds *w, uint32_t n) {
     uint32_t oldest_keeper = 0xFFu + 1u;
     uint32_t deepest = 0;
     for (uint32_t k = 1; k <= n; k++) {
-        Kind has = resolved(w->v, w->now, w->chunk->slot_count,
-                            w->chunk->slot_count + w->depth - k);
+        uint32_t pos = w->chunk->slot_count + w->depth - k;
+        Kind raw = w->now[pos];
+        Kind has = resolved(w->v, w->now, w->chunk->slot_count, pos);
         Holds is = HOLDS_OF(has);
+        if (HOLDS_OF(raw) == HOLDS_PAYLOAD && payload_can_keep(w, raw, 8) &&
+            DEPTH_OF(raw) < oldest_keeper) {
+            oldest_keeper = DEPTH_OF(raw);
+        }
         if (!made_on_the_heap(is)) {
             continue;
         }
@@ -1335,20 +1669,42 @@ static bool just_bytes(Kinds *w, uint32_t which) {
 // Whether an element of the array a slot holds has a field of layout `field`
 // at `offset` bytes.
 static const char *element_field(Kinds *w, Kind array, uint32_t offset,
-                                 uint32_t field) {
+                                 uint32_t field, bool writing) {
     uint32_t of = LAID_OF(array);
     if (HOLDS_OF(array) == HOLDS_ZERO) {
         return NULL;
     }
     if (of == 0 || !field_of(w->module, w->module->layout_types[of - 1], offset,
-                             w->module->layout_types[field])) {
+                             w->module->layout_types[field], writing)) {
         snprintf(w->said, w->room,
-                 "`%s` at %u reads layout %u at %u bytes into an element that "
+                 "`%s` at %u %s layout %u at %u bytes into an element that "
                  "has no such field there",
-                 w->name, w->at, field, offset);
+                 w->name, w->at, writing ? "writes" : "reads", field, offset);
         return "K0411";
     }
     return NULL;
+}
+
+// Whether the slots of the frame from `from` are a value of layout `field` that
+// may be written `offset` bytes into an element of the array a slot holds:
+// what a load of them and a write of what it left on the stack would ask.
+static const char *written_from(Kinds *w, Kind array, uint32_t offset,
+                                uint32_t field, uint32_t from) {
+    uint32_t slots = w->module->layouts[field].slots;
+    const char *wrong = NULL;
+    for (uint32_t s = 0; s < slots; s++) {
+        if ((wrong = needs_slot(w, from + s, NEEDS_ANYTHING)) != NULL) {
+            return wrong;
+        }
+    }
+    carried_over(w, from, 0, w->chunk->slot_count + w->depth, slots);
+    w->depth += slots;
+    if ((wrong = fits_top(w, field, slots)) == NULL &&
+        (wrong = element_field(w, array, offset, field, true)) == NULL) {
+        wrong = kept_in(w, array, slots, slots);
+    }
+    w->depth -= slots;
+    return wrong;
 }
 
 // Whether all of `whole` is a run of `count` things each `step` bytes wide
@@ -1359,26 +1715,28 @@ static const char *element_field(Kinds *w, Kind array, uint32_t offset,
 // nothing less: a run found inside one of them would be stepped along past its
 // end into the next.
 static bool all_a_run(const KestType *whole, uint32_t step, uint32_t count,
-                      uint32_t offset, const KestType *field) {
+                      uint32_t offset, const KestType *field, bool writing) {
     if (whole == NULL || whole->tag != KEST_T_FIXED || whole->element == NULL) {
         return false;
     }
     if (whole->count == count && whole->element->byte_size == step &&
-        offset < step && field_of(NULL, whole->element, offset, field)) {
+        offset < step &&
+        field_of(NULL, whole->element, offset, field, writing)) {
         return true;
     }
     return whole->count > 0 && count % whole->count == 0 &&
-           all_a_run(whole->element, step, count / whole->count, offset, field);
+           all_a_run(whole->element, step, count / whole->count, offset, field,
+                     writing);
 }
 
 // Whether `whole` holds, somewhere inside it, such a run: what an address
 // stepped along that run reads.
 static bool run_holds(const KestType *whole, uint32_t step, uint32_t count,
-                      uint32_t offset, const KestType *field) {
+                      uint32_t offset, const KestType *field, bool writing) {
     if (whole == NULL) {
         return false;
     }
-    if (all_a_run(whole, step, count, offset, field)) {
+    if (all_a_run(whole, step, count, offset, field, writing)) {
         return true;
     }
     if (whole->tag == KEST_T_STRUCT) {
@@ -1386,7 +1744,7 @@ static bool run_holds(const KestType *whole, uint32_t step, uint32_t count,
             const KestMember *member = &whole->members[i];
             if (offset >= member->byte_offset &&
                 run_holds(member->type, step, count,
-                          offset - member->byte_offset, field)) {
+                          offset - member->byte_offset, field, writing)) {
                 return true;
             }
         }
@@ -1396,7 +1754,7 @@ static bool run_holds(const KestType *whole, uint32_t step, uint32_t count,
     if (whole->tag == KEST_T_FIXED && whole->element != NULL &&
         whole->element->byte_size > 0 && offset < whole->byte_size &&
         run_holds(whole->element, step, count,
-                  offset % whole->element->byte_size, field)) {
+                  offset % whole->element->byte_size, field, writing)) {
         return true;
     }
     return false;
@@ -1406,18 +1764,20 @@ static bool run_holds(const KestType *whole, uint32_t step, uint32_t count,
 // worked out while running: `count` of them `step` bytes apart, with the
 // field `offset` bytes into the first.
 static const char *element_run(Kinds *w, Kind array, uint32_t offset,
-                               uint32_t field, uint32_t step, uint32_t count) {
+                               uint32_t field, uint32_t step, uint32_t count,
+                               bool writing) {
     uint32_t of = LAID_OF(array);
     if (HOLDS_OF(array) == HOLDS_ZERO) {
         return NULL;
     }
     if (of == 0 || count == 0 ||
         !run_holds(w->module->layout_types[of - 1], step, count, offset,
-                   w->module->layout_types[field])) {
+                   w->module->layout_types[field], writing)) {
         snprintf(w->said, w->room,
-                 "`%s` at %u reads %u of layout %u at %u bytes into an "
+                 "`%s` at %u %s %u of layout %u at %u bytes into an "
                  "element that has no such run there",
-                 w->name, w->at, count, field, offset);
+                 w->name, w->at, writing ? "writes" : "reads", count, field,
+                 offset);
         return "K0411";
     }
     return NULL;
@@ -1471,13 +1831,20 @@ static Kind constant_holds(const KestModule *module, const KestChunk *chunk,
     if (chunk->constants[which].integer == 0) {
         return HOLDS_ZERO;
     }
-    if (class == KEST_CONST_INT && which > 0 &&
-        chunk->constant_classes[which - 1] == KEST_CONST_TEXT) {
-        return HOLDS_LENGTH;
-    }
     // A small whole number keeps what it is, which is what says which case a
     // value being made is.
     int64_t value = chunk->constants[which].integer;
+    // The length of the text before it -- or a number of the same value,
+    // which is kept in the same place: a case's tag of two after `"hi"` is
+    // that one constant. Read as a length and nothing else, the tag said
+    // every case, and a value of the third case was held to carrying what
+    // the first one does.
+    if (class == KEST_CONST_INT && which > 0 &&
+        chunk->constant_classes[which - 1] == KEST_CONST_TEXT) {
+        return value > 0 && value < (int64_t)ALL_CASES
+                   ? HOLDS_LENGTH | ((Kind)(value + 1) << 32)
+                   : HOLDS_LENGTH;
+    }
     if (class == KEST_CONST_INT && value > 0 && value < 0x7FFFFFFE) {
         return KIND(HOLDS_NUMBER, 0) | ((Kind)(value + 1) << 32);
     }
@@ -1559,6 +1926,50 @@ static const char *simply(Kinds *w, const char *reads, const char *leaves) {
     return NULL;
 }
 
+// Whether a function value is called as keeping every promise of the body
+// that calls it. The proof over what each body reaches follows `call` and
+// cannot follow this: which function it enters is a number only a run knows.
+// What a walk does know is the type it is called as, and every function that
+// becomes a value of that type was held to it where it did, so a promise the
+// type carries is one the function keeps; or which function it is exactly,
+// whose own promises are proved on their own. `K0623` asks the same at the
+// call, of a number a host wrote.
+static const char *called_as_promised(Kinds *w, uint32_t of) {
+    const KestChunk *mine = w->chunk;
+    if (!mine->no_alloc && !mine->no_host && !mine->deterministic) {
+        return NULL;
+    }
+    bool no_alloc = false;
+    bool no_host = false;
+    bool deterministic = false;
+    if (of & EXACTLY) {
+        const KestChunk *callee = w->module->functions[of & ~EXACTLY];
+        no_alloc = callee->no_alloc;
+        no_host = callee->no_host;
+        deterministic = callee->deterministic;
+    } else {
+        const KestType *type = function_type(w->v, of);
+        if (type != NULL && type->tag == KEST_T_FN) {
+            no_alloc = type->no_alloc;
+            no_host = type->no_host;
+            deterministic = type->deterministic;
+        }
+    }
+    const char *broken = mine->no_alloc && !no_alloc ? "no.alloc"
+                         : mine->no_host && !no_host ? "no.host"
+                         : mine->deterministic && !deterministic
+                             ? "deterministic"
+                             : NULL;
+    if (broken == NULL) {
+        return NULL;
+    }
+    snprintf(w->said, w->room,
+             "`%s` at %u calls a function value that does not promise `%s`, "
+             "and `%s` promises it",
+             w->name, w->at, broken, w->name);
+    return "K0405";
+}
+
 // What one instruction does to what every slot holds, read off the machine's
 // handler for it the way `kest_op_stack` reads what it does to the depth.
 // Answers the refusal's code, with what was wrong in `said`, or NULL.
@@ -1608,10 +2019,14 @@ static const char *kinds_step(Kinds *w) {
             (wrong = needs_slot(w, u[1], NEEDS_ANYTHING)) != NULL) {
             return wrong;
         }
-        // Two slots side by side are what they were side by side.
+        // Two slots side by side are what they were side by side, and a tag
+        // among them is a tag only where all its enum carries came too.
         if (u[1] == u[0] + 1) {
-            push(w, resolved(v, w->now, 0, u[0]));
-            push(w, resolved(v, w->now, 0, u[1]));
+            Kind two[2] = {resolved(v, w->now, 0, u[0]),
+                           resolved(v, w->now, 0, u[1])};
+            tags_whole(v, two, 2);
+            push(w, two[0]);
+            push(w, two[1]);
         } else {
             push(w, alone(resolved(v, w->now, 0, u[0])));
             push(w, alone(resolved(v, w->now, 0, u[1])));
@@ -1802,7 +2217,8 @@ static const char *kinds_step(Kinds *w) {
     case KEST_OP_ELEM_AT: {
         if ((wrong = needs_top(w, 1, NEEDS_NUMBER)) != NULL ||
             (wrong = needs_top(w, 2, NEEDS_ARRAY)) != NULL ||
-            (wrong = element_field(w, FROM_TOP(w, 2), u[0], u[1])) != NULL) {
+            (wrong = element_field(w, FROM_TOP(w, 2), u[0], u[1], false)) !=
+                NULL) {
             return wrong;
         }
         uint32_t made = DEPTH_OF(FROM_TOP(w, 2));
@@ -1827,6 +2243,23 @@ static const char *kinds_step(Kinds *w) {
         push_laid_at(w, u[1], made);
         return NULL;
     }
+    // The two above, one after the other: the row the first leaves is what the
+    // second reads, so it is held to being an array of what is read out of it.
+    case KEST_OP_INDEX_LLL: {
+        if ((wrong = needs_slot_of(w, u[0], NEEDS_ARRAY, u[3] + 1)) != NULL ||
+            (wrong = needs_slot(w, u[1], NEEDS_NUMBER)) != NULL ||
+            (wrong = needs_slot(w, u[2], NEEDS_NUMBER)) != NULL) {
+            return wrong;
+        }
+        push_laid_at(w, u[3], DEPTH_OF(SLOT(w, u[0])));
+        if ((wrong = needs_top_of(w, 1, NEEDS_ARRAY, u[4] + 1)) != NULL) {
+            return wrong;
+        }
+        uint32_t made = DEPTH_OF(FROM_TOP(w, 1));
+        w->depth -= 1;
+        push_laid_at(w, u[4], made);
+        return NULL;
+    }
     case KEST_OP_INDEX_TO:
         if ((wrong = needs_top(w, 1, NEEDS_NUMBER)) != NULL ||
             (wrong = needs_top_of(w, 2, NEEDS_ARRAY, u[0] + 1)) != NULL) {
@@ -1848,23 +2281,18 @@ static const char *kinds_step(Kinds *w) {
     case KEST_OP_ELEM_FROM:
         if ((wrong = needs_top(w, 1, NEEDS_NUMBER)) != NULL ||
             (wrong = needs_top(w, 2, NEEDS_ARRAY)) != NULL ||
-            (wrong = element_field(w, FROM_TOP(w, 2), u[0], u[1])) != NULL) {
+            (wrong = written_from(w, FROM_TOP(w, 2), u[0], u[1], u[2])) !=
+                NULL) {
             return wrong;
         }
-        {
-            uint32_t made = DEPTH_OF(FROM_TOP(w, 2));
-            w->depth -= 2;
-            set_laid_at(w, u[1], u[2], made);
-        }
+        w->depth -= 2;
         return NULL;
     case KEST_OP_ELEM_FROM_LL:
         if ((wrong = needs_slot(w, u[3], NEEDS_ARRAY)) != NULL ||
-            (wrong = needs_slot(w, u[4], NEEDS_NUMBER)) != NULL ||
-            (wrong = element_field(w, SLOT(w, u[3]), u[0], u[1])) != NULL) {
+            (wrong = needs_slot(w, u[4], NEEDS_NUMBER)) != NULL) {
             return wrong;
         }
-        set_laid_at(w, u[1], u[2], DEPTH_OF(SLOT(w, u[3])));
-        return NULL;
+        return written_from(w, SLOT(w, u[3]), u[0], u[1], u[2]);
     case KEST_OP_POP_LAST: {
         if ((wrong = needs_top_of(w, 1, NEEDS_ARRAY, u[0] + 1)) != NULL) {
             return wrong;
@@ -1916,10 +2344,10 @@ static const char *kinds_step(Kinds *w) {
         uint32_t stepped = STEPPED(FROM_TOP(w, 1));
         if (of == 0 ||
             !(stepped == 0 ? field_of(module, module->layout_types[of - 1],
-                                      u[0], module->layout_types[u[1]])
+                                      u[0], module->layout_types[u[1]], false)
                            : run_holds(module->layout_types[of - 1],
                                        stepped >> 16, stepped & 0xFFFFu, u[0],
-                                       module->layout_types[u[1]]))) {
+                                       module->layout_types[u[1]], false))) {
             snprintf(w->said, w->room,
                      "`%s` at %u reads layout %u at %u bytes into what an "
                      "address is at, which has no such field there",
@@ -1933,7 +2361,8 @@ static const char *kinds_step(Kinds *w) {
     case KEST_OP_LOAD_ELEM:
         if ((wrong = needs_top(w, 1, NEEDS_NUMBER)) != NULL ||
             (wrong = needs_top(w, 2, NEEDS_ARRAY)) != NULL ||
-            (wrong = element_field(w, FROM_TOP(w, 2), u[0], u[1])) != NULL) {
+            (wrong = element_field(w, FROM_TOP(w, 2), u[0], u[1], false)) !=
+                NULL) {
             return wrong;
         }
         push_laid_at(w, u[1], DEPTH_OF(FROM_TOP(w, 2)));
@@ -1942,8 +2371,8 @@ static const char *kinds_step(Kinds *w) {
         if ((wrong = needs_top(w, 1, NEEDS_NUMBER)) != NULL ||
             (wrong = needs_top(w, 2, NEEDS_NUMBER)) != NULL ||
             (wrong = needs_top(w, 3, NEEDS_ARRAY)) != NULL ||
-            (wrong = element_run(w, FROM_TOP(w, 3), u[0], u[1], u[2], u[3])) !=
-                NULL) {
+            (wrong = element_run(w, FROM_TOP(w, 3), u[0], u[1], u[2], u[3],
+                                 false)) != NULL) {
             return wrong;
         }
         push_laid_at(w, u[1], DEPTH_OF(FROM_TOP(w, 3)));
@@ -1955,7 +2384,7 @@ static const char *kinds_step(Kinds *w) {
             (wrong = needs_top(w, slots + 2, NEEDS_NUMBER)) != NULL ||
             (wrong = needs_top(w, slots + 3, NEEDS_ARRAY)) != NULL ||
             (wrong = element_run(w, FROM_TOP(w, slots + 3), u[0], u[1], u[2],
-                                 u[3])) != NULL ||
+                                 u[3], true)) != NULL ||
             (wrong = kept_in(w, FROM_TOP(w, slots + 3), slots, slots)) !=
                 NULL) {
             return wrong;
@@ -1968,13 +2397,26 @@ static const char *kinds_step(Kinds *w) {
         if ((wrong = fits_top(w, u[1], slots)) != NULL ||
             (wrong = needs_top(w, slots + 1, NEEDS_NUMBER)) != NULL ||
             (wrong = needs_top(w, slots + 2, NEEDS_ARRAY)) != NULL ||
-            (wrong = element_field(w, FROM_TOP(w, slots + 2), u[0], u[1])) !=
-                NULL ||
+            (wrong = element_field(w, FROM_TOP(w, slots + 2), u[0], u[1],
+                                   true)) != NULL ||
             (wrong = kept_in(w, FROM_TOP(w, slots + 2), slots, slots)) !=
                 NULL) {
             return wrong;
         }
         w->depth -= slots + 2;
+        return NULL;
+    }
+    case KEST_OP_STORE_ELEM_LL: {
+        uint32_t slots = module->layouts[u[1]].slots;
+        if ((wrong = needs_slot(w, u[2], NEEDS_ARRAY)) != NULL ||
+            (wrong = needs_slot(w, u[3], NEEDS_NUMBER)) != NULL ||
+            (wrong = fits_top(w, u[1], slots)) != NULL ||
+            (wrong = element_field(w, SLOT(w, u[2]), u[0], u[1], true)) !=
+                NULL ||
+            (wrong = kept_in(w, SLOT(w, u[2]), slots, slots)) != NULL) {
+            return wrong;
+        }
+        w->depth -= slots;
         return NULL;
     }
     case KEST_OP_LOAD_SLOTS: {
@@ -1991,7 +2433,11 @@ static const char *kinds_step(Kinds *w) {
             if (!will_do(v, all, NEEDS_ANYTHING, 0)) {
                 return wrong_kind(w, "slot", u[0] + k, all, NEEDS_ANYTHING);
             }
-            push(w, all);
+            w->spare[k] = all;
+        }
+        tags_whole(v, w->spare, u[3]);
+        for (uint32_t k = 0; k < u[3]; k++) {
+            push(w, w->spare[k]);
         }
         return NULL;
     }
@@ -2006,13 +2452,15 @@ static const char *kinds_step(Kinds *w) {
         if ((wrong = needs_top(w, u[3] + 1, NEEDS_NUMBER)) != NULL) {
             return wrong;
         }
+        for (uint32_t k = 0; k < u[3]; k++) {
+            w->spare[k] = resolved(v, w->now, chunk->slot_count,
+                                   chunk->slot_count + w->depth - (u[3] - k));
+        }
+        tags_whole(v, w->spare, u[3]);
         for (uint32_t row = 0; row < u[2]; row++) {
             for (uint32_t k = 0; k < u[3]; k++) {
                 uint32_t s = u[0] + row * u[1] + k;
-                SLOT(w, s) =
-                    joined(v, resolved(v, w->now, 0, s),
-                           resolved(v, w->now, chunk->slot_count,
-                                    chunk->slot_count + w->depth - (u[3] - k)));
+                SLOT(w, s) = joined(v, resolved(v, w->now, 0, s), w->spare[k]);
             }
         }
         w->depth -= u[3] + 1;
@@ -2276,8 +2724,10 @@ static const char *kinds_step(Kinds *w) {
     case KEST_OP_NE_F:
         return simply(w, "nn", "n");
     case KEST_OP_NEG_I:
+    case KEST_OP_NEG_I_NARROW:
     case KEST_OP_NOT_I:
     case KEST_OP_NARROW:
+    case KEST_OP_WRAP:
     case KEST_OP_I2F:
     case KEST_OP_U2F:
     case KEST_OP_F2I:
@@ -2352,6 +2802,8 @@ static const char *kinds_step(Kinds *w) {
     case KEST_OP_JUMP:
     case KEST_OP_LOOP:
     case KEST_OP_STOP:
+    // Which kind of contract it says is a number it prints and nothing more.
+    case KEST_OP_BROKEN:
         return NULL;
     case KEST_OP_JUMP_FALSE:
     case KEST_OP_JUMP_TRUE:
@@ -2504,48 +2956,33 @@ static const char *kinds_step(Kinds *w) {
     }
     case KEST_OP_CALL_VALUE: {
         // Which function is a number a run knows, and the type it is called
-        // as is what every function that number can be was checked against
-        // where it became a value: what is handed over and what comes back
-        // are that type's.
+        // as is the one the instruction names: the machine enters nothing
+        // whose type is not that one, so what is handed over and what comes
+        // back are that type's. That holds where the slot says exactly which
+        // function it is too, since it may hold nought beside that one.
+        const KestType *type = module->layout_types[u[2]];
+        if (type == NULL || type->tag != KEST_T_FN || type->block ||
+            module->called_as == NULL || module->called_as[u[2]] == 0) {
+            snprintf(w->said, w->room,
+                     "`%s` at %u calls a function value as something that is "
+                     "not a function type",
+                     w->name, w->at);
+            return "K0411";
+        }
         if ((wrong = needs_top(w, 1, NEEDS_FUNCTION)) != NULL) {
             return wrong;
         }
-        uint32_t of = LAID_OF(FROM_TOP(w, 1));
-        if (of & EXACTLY) {
-            const KestChunk *callee = module->functions[of & ~EXACTLY];
-            uint32_t n = u[0] + 1;
-            if (u[0] != callee->param_slots || u[1] != callee->result_slots) {
-                snprintf(w->said, w->room,
-                         "`%s` at %u calls a function taking %u and giving %u "
-                         "as one taking %u and giving %u",
-                         w->name, w->at, callee->param_slots,
-                         callee->result_slots, u[0], u[1]);
-                return "K0411";
-            }
-            for (uint32_t p = 0; p < callee->takes_count; p++) {
-                if ((wrong = fits_top(w, callee->takes[p], n)) != NULL) {
-                    return wrong;
-                }
-                n -= module->layouts[callee->takes[p]].slots;
-            }
-            if ((wrong = handed_to_keep(w, u[0] + 1)) != NULL) {
-                return wrong;
-            }
-            bool handed = hands_over_a_handle(w, u[0] + 1);
-            w->depth -= u[0] + 1;
-            if (handed) {
-                forget_addresses(w);
-            }
-            if (callee->result_slots > 0) {
-                push_laid_at(w, callee->gives, w->region);
-            }
-            return NULL;
+        // Nought is whichever function is first, which the machine enters as
+        // the type named here or not at all.
+        Kind held = FROM_TOP(w, 1);
+        uint32_t of = HOLDS_OF(held) == HOLDS_ZERO ? u[2] + 1u : LAID_OF(held);
+        if ((wrong = called_as_promised(w, of)) != NULL) {
+            return wrong;
         }
-        const KestType *type = function_type(v, of);
         uint32_t n = u[0] + 1;
-        if (type == NULL || type->tag != KEST_T_FN) {
+        if (!function_as(v, of, type)) {
             snprintf(w->said, w->room,
-                     "`%s` at %u calls a function of a type it cannot say",
+                     "`%s` at %u calls a function value as a type it is not",
                      w->name, w->at);
             return "K0411";
         }
@@ -2565,12 +3002,15 @@ static const char *kinds_step(Kinds *w) {
         for (uint32_t p = 0; p < type->param_count; p++) {
             uint32_t at = 0;
             typed(v, type->params[p], w->laid, &at, false);
-            for (uint32_t s = 0; s < at; s++) {
-                uint32_t inside = 0;
-                Needs wants = wanted_by(w->laid[s], &inside);
-                if ((wrong = needs_top_of(w, n - s, wants, inside)) != NULL) {
-                    return wrong;
-                }
+            if (at >= n) {
+                snprintf(w->said, w->room,
+                         "`%s` at %u hands over %u slot(s) to a function that "
+                         "takes more",
+                         w->name, w->at, u[0]);
+                return "K0411";
+            }
+            if ((wrong = fits_laid(w, at, n)) != NULL) {
+                return wrong;
             }
             n -= at;
         }
@@ -2867,6 +3307,29 @@ static void tell_asked(Verifying *v, Asked *asked, const Kind *now,
     asked->seen = true;
 }
 
+// Whether what a chunk says it makes at `at` can be: a `rotate` of exactly
+// as many slots as a layout of an enum the module has. A claim the walk holds
+// the value to, never one it takes on trust.
+static const char *made_claim(Verifying *v, const KestChunk *chunk, uint32_t at,
+                              uint16_t layout, char *said, size_t room) {
+    const KestModule *module = v->module;
+    const KestType *type =
+        layout < module->layout_count ? module->layout_types[layout] : NULL;
+    uint8_t op = chunk->code[at];
+    uint32_t wide = op == KEST_OP_ROTATE      ? kest_chunk_u16(chunk, at + 1)
+                    : op == KEST_OP_CONST_RUN ? kest_chunk_u16(chunk, at + 3)
+                                              : 0;
+    if (type == NULL || type->tag != KEST_T_ENUM || type->slots < 2 ||
+        wide != type->slots) {
+        snprintf(said, room,
+                 "a value of an enum is said to be made at %u, where no "
+                 "`rotate` or run of constants as wide as one is",
+                 at);
+        return "K0411";
+    }
+    return NULL;
+}
+
 static const char *holds_on_every_path(Verifying *v, const KestChunk *chunk,
                                        const uint32_t *depth, Kind *laid,
                                        uint32_t laid_room, KestArena *scratch,
@@ -2877,23 +3340,39 @@ static const char *holds_on_every_path(Verifying *v, const KestChunk *chunk,
     KestMark mark = kest_arena_mark(scratch);
     Kind **kept = KEST_ARENA_ARRAY(scratch, Kind *, count + 1);
     uint8_t *lands = kest_arena_alloc(scratch, count + 1, 1);
+    // One more than the layout of the enum made at each place, or nought.
+    uint32_t *made = KEST_ARENA_ARRAY(scratch, uint32_t, count + 1);
     uint8_t *queued = kest_arena_alloc(scratch, count + 1, 1);
     uint32_t *work = KEST_ARENA_ARRAY(scratch, uint32_t, count + 1);
-    Kind *now = KEST_ARENA_ARRAY(scratch, Kind, wide);
-    Kind *spare = KEST_ARENA_ARRAY(scratch, Kind, wide);
+    // And room above them for one value of the widest layout: a write out of
+    // the frame is asked about as if what it writes had been loaded first.
+    Kind *now = KEST_ARENA_ARRAY(scratch, Kind, wide + laid_room);
+    Kind *spare = KEST_ARENA_ARRAY(scratch, Kind, wide + laid_room);
     // How many blocks of working memory are open at each place two ways meet,
     // which is one number or one way leaves a block the other never opened.
     uint8_t *opened = kest_arena_alloc(scratch, count + 1, 1);
     if (kept == NULL || lands == NULL || queued == NULL || work == NULL ||
-        now == NULL || spare == NULL || opened == NULL) {
+        now == NULL || spare == NULL || opened == NULL || made == NULL) {
         kest_arena_rewind(scratch, mark);
         snprintf(said, room, WANTED_ROOM);
         return "K0411";
     }
     lands[0] = 1;
+    memset(made, 0, sizeof(uint32_t) * (count + 1));
+    uint32_t claimed = 0;
     for (uint32_t at = 0; at < count; at += kest_op_wide(chunk->code[at])) {
         uint8_t op = chunk->code[at];
         uint32_t size = kest_op_wide(op);
+        if (claimed < chunk->made_count && chunk->made[claimed].at == at) {
+            const char *false_claim = made_claim(
+                v, chunk, at, chunk->made[claimed].layout, said, room);
+            if (false_claim != NULL) {
+                kest_arena_rewind(scratch, mark);
+                return false_claim;
+            }
+            made[at] = (uint32_t)chunk->made[claimed].layout + 1u;
+            claimed++;
+        }
         for (uint32_t k = 0; k < (size - 1) / 2; k++) {
             uint32_t value = kest_chunk_u16(chunk, at + 1 + 2 * k);
             KestOperand is = operand_of(op, k);
@@ -2903,6 +3382,15 @@ static const char *holds_on_every_path(Verifying *v, const KestChunk *chunk,
                 lands[at + size - value] = 1;
             }
         }
+    }
+    // One left over names no instruction, or is out of the code's order.
+    if (claimed < chunk->made_count) {
+        snprintf(said, room,
+                 "a value of an enum is said to be made at %u, where no "
+                 "instruction starts",
+                 chunk->made[claimed].at);
+        kest_arena_rewind(scratch, mark);
+        return "K0411";
     }
     // The arguments are what the declaration says; every other slot is what
     // the last frame to stand here left.
@@ -2968,14 +3456,21 @@ static const char *holds_on_every_path(Verifying *v, const KestChunk *chunk,
                 wrong = "K0411";
                 break;
             }
-            if (op == KEST_OP_RETURN || op == KEST_OP_STOP) {
+            if (op == KEST_OP_RETURN || op == KEST_OP_STOP ||
+                op == KEST_OP_BROKEN) {
+                break;
+            }
+            if (made[at] != 0 &&
+                (wrong = made_case(&w, made[at] - 1u)) != NULL) {
                 break;
             }
             // A tag weighed against a case is that case on the way it was
             // and every other on the way it was not.
             uint32_t tag_slot = UINT32_MAX;
-            uint32_t equal = 0;
-            uint32_t other = 0;
+            Kind on_equal = HOLDS_JUNK;
+            Kind on_other = HOLDS_JUNK;
+            bool equal_never = false;
+            bool other_never = false;
             uint32_t weighed = 0;
             int64_t against = 0;
             bool leaves_on_equal = false;
@@ -2984,18 +3479,37 @@ static const char *holds_on_every_path(Verifying *v, const KestChunk *chunk,
                 weighed < chunk->slot_count) {
                 Kind tag = resolved(v, now, 0, weighed);
                 if (HOLDS_OF(tag) == HOLDS_TAG && against >= 0 &&
-                    against < 24) {
+                    against <= UINT32_MAX - 1) {
+                    uint32_t c = (uint32_t)against;
+                    uint32_t cases = BELOW_DEPTH(tag);
+                    uint32_t exact = EXACT_OF(tag);
                     tag_slot = weighed;
-                    equal = BELOW_DEPTH(tag) & (1u << against);
-                    other = BELOW_DEPTH(tag) & ~(1u << against);
+                    if (exact != 0) {
+                        on_equal = tag;
+                        on_other = tag;
+                        equal_never = c + 1u != exact;
+                        other_never = c + 1u == exact;
+                    } else {
+                        uint32_t equal = cases & case_bit(c);
+                        // Not the last bit's case may still be one after it.
+                        uint32_t other =
+                            c < LAST_CASE ? cases & ~case_bit(c) : cases;
+                        on_equal = tag_as(tag, equal, exact_case(c));
+                        on_other = tag_as(tag, other, 0);
+                        equal_never = equal == 0;
+                        other_never = other == 0;
+                    }
                 }
             }
-            Kind weighed_tag = HOLDS_JUNK;
+            // A way the tag can be no case on is a way nothing takes, which
+            // is walked no further than code nothing jumps to: an arm for a
+            // case a value made where it is written was not made as.
+            bool jump_never = false;
+            bool next_never = false;
             if (tag_slot != UINT32_MAX) {
-                weighed_tag =
-                    resolved(v, now, 0, tag_slot) & ~((Kind)ALL_CASES << 32);
-                now[tag_slot] = weighed_tag |
-                                ((Kind)(leaves_on_equal ? equal : other) << 32);
+                now[tag_slot] = leaves_on_equal ? on_equal : on_other;
+                jump_never = leaves_on_equal ? equal_never : other_never;
+                next_never = leaves_on_equal ? other_never : equal_never;
             }
             for (uint32_t k = 0; k < (size - 1) / 2; k++) {
                 uint32_t value = kest_chunk_u16(chunk, at + 1 + 2 * k);
@@ -3004,6 +3518,9 @@ static const char *holds_on_every_path(Verifying *v, const KestChunk *chunk,
                                  : is == KEST_OPERAND_BACKWARD
                                      ? at + size - value
                                      : UINT32_MAX;
+                if (place != UINT32_MAX && jump_never) {
+                    continue;
+                }
                 if (place != UINT32_MAX &&
                     (wrong = same_blocks(opened, place, w.region, &w)) !=
                         NULL) {
@@ -3021,9 +3538,11 @@ static const char *holds_on_every_path(Verifying *v, const KestChunk *chunk,
             if (wrong != NULL || op == KEST_OP_JUMP || op == KEST_OP_LOOP) {
                 break;
             }
+            if (next_never) {
+                break;
+            }
             if (tag_slot != UINT32_MAX) {
-                now[tag_slot] = weighed_tag |
-                                ((Kind)(leaves_on_equal ? other : equal) << 32);
+                now[tag_slot] = leaves_on_equal ? on_other : on_equal;
             }
             uint32_t next = at + size;
             if (lands[next]) {
@@ -3103,8 +3622,9 @@ bool kest_module_prove(const KestModule *module, KestArena *arena,
         scratch == NULL ? NULL : KEST_ARENA_ARRAY(scratch, Kind, widest);
     Verifying verifying = {module, NULL, 0, 0, diags};
     if (scratch != NULL) {
-        verifying.enums = KEST_ARENA_ARRAY(scratch, const KestType *, 256);
-        verifying.enum_room = verifying.enums == NULL ? 0 : 256;
+        verifying.enums =
+            KEST_ARENA_ARRAY(scratch, const KestType *, MOST_ENUMS);
+        verifying.enum_room = verifying.enums == NULL ? 0 : MOST_ENUMS;
     }
 
     bool held = true;
@@ -3316,10 +3836,12 @@ KestProved kest_module_proved(const KestModule *module, uint32_t which,
     uint32_t *depth = KEST_ARENA_ARRAY(scratch, uint32_t, count);
     uint32_t *work = KEST_ARENA_ARRAY(scratch, uint32_t, count);
     Kind *laid = KEST_ARENA_ARRAY(scratch, Kind, widest);
-    const KestType **enums = KEST_ARENA_ARRAY(scratch, const KestType *, 256);
+    const KestType **enums =
+        KEST_ARENA_ARRAY(scratch, const KestType *, MOST_ENUMS);
     KestDiags diags;
     kest_diags_init(&diags, scratch);
-    Verifying verifying = {module, enums, 0, enums == NULL ? 0 : 256, &diags};
+    Verifying verifying = {module, enums, 0, enums == NULL ? 0 : MOST_ENUMS,
+                           &diags};
     Asked asked = {at, slot, {HOLDS_JUNK, HOLDS_JUNK}, false};
     char said[200];
     KestProved proved = KEST_PROVED_UNKNOWN;

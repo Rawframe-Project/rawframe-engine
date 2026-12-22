@@ -124,6 +124,10 @@ struct KestArena {
     // out of room is not this one running out.
     KestArena *watched_by;
     bool refused_anywhere;
+#if KEST_CHECKED
+    // How many allocations are left before its blocks are walked again.
+    size_t before_walk;
+#endif
 };
 
 // The four things this arena keeps rather than works out: the block it started
@@ -136,13 +140,20 @@ struct KestArena {
 // work of saying what it handed out. It is a walk of the blocks, which is
 // exactly the walk everything above is written to avoid, and that is why it is
 // here and not in a build anybody runs a frame in.
+//
+// After a block is taken, a reset or a rewind, always, and after an allocation
+// in the block there is once in as many as there are blocks: walked at each, a
+// run that fills its room with small things spends a thousand steps on every
+// one of a million, which is a fuzzer's input called a hang.
 #if KEST_CHECKED
-static void holds_together(const KestArena *arena, const char *after) {
+static void holds_together(KestArena *arena, const char *after) {
     bool listed = false;
     const Block *last = NULL;
     size_t given = 0;
+    arena->before_walk = 0;
     for (const Block *block = arena->head; block != NULL; block = block->next) {
         given += block->used;
+        arena->before_walk++;
         if (block == arena->recent) {
             listed = true;
         }
@@ -229,15 +240,21 @@ static size_t holding(const KestArena *arena) {
     return arena->handed + arena->also + arena->beneath;
 }
 
+// Whether that much more is past an arena's own ceiling, asked without adding
+// the two, which a 32-bit size may not hold.
+static bool past(const KestArena *arena, size_t taking) {
+    return arena->ceiling != 0 && (holding(arena) > arena->ceiling ||
+                                   taking > arena->ceiling - holding(arena));
+}
+
 // Whether handing out `taking` more crosses a ceiling: this arena's own, or,
 // for one taken under another, the other's with what everything under it
 // holds. Said as a refusal by the ceiling where it is, and where the other
 // one is too, because what a host reads is the build's.
 static bool crosses(KestArena *arena, size_t taking) {
-    bool over = arena->ceiling != 0 && holding(arena) + taking > arena->ceiling;
+    bool over = past(arena, taking);
     KestArena *under = arena->under;
-    if (!over && under != NULL && under->ceiling != 0 &&
-        holding(under) + taking > under->ceiling) {
+    if (!over && under != NULL && past(under, taking)) {
         under->refused = taking;
         under->refused_by_ceiling = true;
         under->refused_holding = holding(under);
@@ -526,6 +543,14 @@ bool kest_arena_refused_anywhere(const KestArena *arena) {
 }
 
 void *kest_arena_alloc(KestArena *arena, size_t size, size_t align) {
+    // More than any block is, and what `kest_room` answers where a size cannot
+    // say how much is wanted: added to an offset it would come out small.
+    if (size > SIZE_MAX / 2) {
+        arena->refused = size;
+        arena->refused_by_ceiling = false;
+        watcher(arena)->refused_anywhere = true;
+        return NULL;
+    }
     size_t offset = (arena->head->used + align - 1) & ~(align - 1);
     bool fresh = offset + size > arena->head->capacity;
     // What this costs, which is the padding as well as the size: a block that
@@ -581,7 +606,11 @@ void *kest_arena_alloc(KestArena *arena, size_t size, size_t align) {
     arena->allocations++;
     OPEN(result, size);
     arrives_as_nought(result, size, "an allocation");
-    holds_together(arena, "an allocation");
+#if KEST_CHECKED
+    if (fresh || --arena->before_walk == 0) {
+        holds_together(arena, "an allocation");
+    }
+#endif
     return result;
 }
 
@@ -747,10 +776,15 @@ KestSized kest_sized_read(void *into, size_t least, size_t known,
     if (size < least) {
         return KEST_SIZED_SHORT;
     }
+    // What this library knows is read before anything past it is refused, so
+    // that the refusal is said where the options say to say it: refused
+    // first, options far longer than a later header could make were read as
+    // none, and a build that had been handed somewhere to say why said
+    // nothing.
+    memcpy(into, given, size < known ? size : known);
     if (size > known && size - known > 4096) {
         return KEST_SIZED_ASKS_MORE;
     }
-    memcpy(into, given, size < known ? size : known);
     const unsigned char *bytes = given;
     for (size_t at = known; at < size; at++) {
         if (bytes[at] != 0) {

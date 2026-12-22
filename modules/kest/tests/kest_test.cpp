@@ -172,12 +172,13 @@ RAWFRAME_TEST(TheStandardLibraryIsHandedLikeAnyFile) {
         return rawframe::test::readFile(path);
     };
     const std::string kLibrary = RAWFRAME_KEST_LIBRARY;
-    const std::array<SourceFile, 3> kFiles = {
+    const std::array<SourceFile, 4> kFiles = {
         SourceFile{.path = "t.kest",
                    .text = "module t\n\nimport std.math\n\nfn larger(a: i32, b: i32) -> i32 {\n"
                            "    return math.max(a, b)\n}\n"},
         SourceFile{.path = kLibrary + "std/math.kest", .text = kRead(kLibrary + "std/math.kest")},
         SourceFile{.path = kLibrary + "std/fdlibm.kest", .text = kRead(kLibrary + "std/fdlibm.kest")},
+        SourceFile{.path = kLibrary + "std/wrapping.kest", .text = kRead(kLibrary + "std/wrapping.kest")},
     };
     std::string report;
     auto program = Program::compile(kFiles, {.library = kLibrary}, &report);

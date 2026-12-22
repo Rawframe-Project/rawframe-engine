@@ -59,6 +59,9 @@ typedef struct {
     // by name, and being handed to any other function, which is where this
     // stops being able to see. Any one of them and nothing is said.
     bool given_room;
+    // What was in scope before it, as `Checker.among` counts, which is what is
+    // again once it is dropped.
+    uint32_t among;
 } Local;
 
 typedef struct {
@@ -67,6 +70,9 @@ typedef struct {
     uint32_t local_count;
     uint32_t local_capacity;
     uint32_t depth;
+    // Which names are in scope, as a number no other set of them has in this
+    // program: what an argument is found to be holds among these and no others.
+    uint32_t among;
     // The current function's declared result, so `return` has something to be
     // measured against.
     KestType *result;
@@ -112,6 +118,11 @@ typedef struct {
     uint32_t *waited;
     uint32_t waits;
     uint32_t scratch_depth;
+    // The one expression a `try` may be written as here: the whole of what a
+    // statement works out. Anywhere inside one, something else is half worked
+    // out beneath it, and a function written into where it is called has no
+    // way to leave with that still there.
+    const KestExpr *may_try;
 } Checker;
 
 static KestType *check_expr(Checker *checker, KestExpr *expr,
@@ -128,13 +139,10 @@ static KestType *builtin(Checker *checker, const char *name) {
 }
 
 static KestType *error_type(Checker *checker) {
-    KestType *type = KEST_ARENA_NEW(checker->program->arena, KestType);
+    KestType *type = kest_error_type(checker->program);
     if (type == NULL) {
         checker->out_of_memory = true;
-        return NULL;
     }
-    type->tag = KEST_T_ERROR;
-    checker->program->types_made++;
     return type;
 }
 
@@ -179,6 +187,77 @@ static void suggest(Checker *checker, const char *format, ...) {
     va_start(args, format);
     kest_diags_suggestv(checker->program->diags, format, args);
     va_end(args);
+}
+
+// The last thing said is so only because nothing was wanted, if nothing was:
+// what a call that is refused leaves out of what its arguments say. A second
+// arm or element is asked with what the first one was, and where that was
+// refused for the same want, nothing was wanted of this one either.
+static void unless_wanted(Checker *checker, const KestType *expected) {
+    if (expected == NULL || expected->tag == KEST_T_ERROR) {
+        kest_diags_unwanted(checker->program->diags);
+    }
+}
+
+// A generic that calls itself over a bigger type than it was given asks, in
+// each copy, for one more: `boom([x])` inside `boom<T>` is `boom<[T]>`, which
+// asks for `boom<[[T]]>`. What ends that is how deep the types it is copied
+// for may be.
+static bool too_deep(Checker *checker, KestSpan where, KestType **bindings,
+                     uint32_t count) {
+    for (uint32_t i = 0; i < count; i++) {
+        if (kest_type_depth(bindings[i]) > KEST_MOST_TYPE_DEPTH) {
+            if (checker->program->said.depth) {
+                return true;
+            }
+            checker->program->said.depth = true;
+            report(checker, where, "K0375",
+                   "this copies a generic over a type more than %d deep, "
+                   "which is past the most a generic is copied over",
+                   KEST_MOST_TYPE_DEPTH);
+            suggest(checker, "a generic that calls itself over a bigger type "
+                             "than it was given asks for copies without end");
+            return true;
+        }
+        if (kest_type_size(bindings[i]) > KEST_MOST_TYPE_SIZE) {
+            if (checker->program->said.size) {
+                return true;
+            }
+            checker->program->said.size = true;
+            report(checker, where, "K0377",
+                   "this copies a generic over a type written with more than "
+                   "%d types, which is past the most a generic is copied over",
+                   KEST_MOST_TYPE_SIZE);
+            suggest(checker, "a generic that calls itself over a pair of what "
+                             "it was given doubles it at every copy");
+            return true;
+        }
+    }
+    // Over a type that is an error, or is made of one, which has said why:
+    // an error type agrees with every type, so the copy found would be
+    // whichever one its slot reached first.
+    for (uint32_t i = 0; i < count; i++) {
+        if (kest_type_mentions_error(bindings[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Said once: past the ceiling, every call that would make a copy is refused,
+// and one line says why.
+static void too_many(Checker *checker, KestSpan where) {
+    KestProgram *program = checker->program;
+    if (program->said.copies) {
+        return;
+    }
+    program->said.copies = true;
+    report(checker, where, "K0376",
+           "this would be one copy of a generic more than the %u a program "
+           "may make",
+           KEST_MOST_COPIES);
+    suggest(checker, "a generic that asks for more than one bigger copy of "
+                     "itself asks for copies without end");
 }
 
 // An optional is the one type in the language whose refusal has an answer that
@@ -233,6 +312,37 @@ static bool say_made_text(Checker *checker, const KestType *got,
     return true;
 }
 
+static const KestExpr *literals_only(const KestExpr *expr);
+static bool same_in_all(const KestType *a, const KestType *b);
+static KestType *asked_quietly(Checker *checker, KestExpr *expr,
+                               KestType *wanted);
+static KestType *check_block_argument(Checker *checker, KestExpr *argument,
+                                      const KestType *wanted);
+static Local *find_local(Checker *checker, const char *name, size_t length);
+
+// A number whose type nobody wrote, met where another width of its kind is
+// wanted. The mistake is the `let` that names it, which can be any number of
+// lines above the place that refuses it.
+static void say_unwritten(Checker *checker, KestSpan span, const KestType *got,
+                          const KestType *want) {
+    if (got == NULL || want == NULL || got->tag != want->tag ||
+        (got->tag != KEST_T_INT && got->tag != KEST_T_FLOAT)) {
+        return;
+    }
+    const Local *local =
+        find_local(checker, span_text(checker, span), span.length);
+    if (local == NULL || local->declared_by == NULL ||
+        local->declared_by->let.type != NULL ||
+        literals_only(local->declared_by->let.value) == NULL) {
+        return;
+    }
+    kest_diags_note(checker->program->diags, NULL, local->span,
+                    "`%s` is an `%s` because nothing says otherwise: "
+                    "`let %s: %s = ...`",
+                    local->name, type_name(checker, got), local->name,
+                    type_name(checker, want));
+}
+
 // Reports a mismatch in the one shape every mismatch is reported in, so a
 // reader learns to read it once.
 static void expected_but(Checker *checker, KestSpan span, const KestType *want,
@@ -242,6 +352,7 @@ static void expected_but(Checker *checker, KestSpan span, const KestType *want,
     if (!say_if_let(checker, got, want) && !say_made_text(checker, got, want)) {
         say_wrapped_once(checker, got, want);
     }
+    say_unwritten(checker, span, got, want);
 }
 
 // The same thing said with a name that is written down somewhere other than a
@@ -254,6 +365,7 @@ static void expected_called(Checker *checker, KestSpan span,
     if (!say_if_let(checker, got, want) && !say_made_text(checker, got, want)) {
         say_wrapped_once(checker, got, want);
     }
+    say_unwritten(checker, span, got, want);
 }
 
 // The same thing said with the name of what is being given to, which is worth
@@ -275,6 +387,7 @@ static void expected_for(Checker *checker, KestSpan span, const KestType *want,
     if (!say_if_let(checker, got, want) && !say_made_text(checker, got, want)) {
         say_wrapped_once(checker, got, want);
     }
+    say_unwritten(checker, span, got, want);
 }
 
 static Local *find_local(Checker *checker, const char *name, size_t length) {
@@ -302,6 +415,15 @@ static bool made_with_no_room(Checker *checker, const KestExpr *value) {
     const char *called = span_text(checker, value->call.callee->span);
     return value->call.callee->span.length == 5 &&
            strncmp(called, "array", 5) == 0;
+}
+
+// The names from `mark` on, gone, and what was in scope before them in scope
+// again.
+static void forget_from(Checker *checker, uint32_t mark) {
+    if (checker->local_count > mark) {
+        checker->among = checker->locals[mark].among;
+    }
+    checker->local_count = mark;
 }
 
 // `let` nothing reads is the one name in this language nobody at all can be
@@ -356,8 +478,11 @@ static void drop_locals(Checker *checker, uint32_t mark) {
                                "nobody asked for");
         }
     }
-    checker->local_count = mark;
+    forget_from(checker, mark);
 }
+
+static void declare_named(Checker *checker, const char *name, uint32_t length,
+                          KestSpan span, KestType *type);
 
 static void declare_local(Checker *checker, KestSpan span, KestType *type) {
     const char *name = kest_arena_strndup(
@@ -366,8 +491,62 @@ static void declare_local(Checker *checker, KestSpan span, KestType *type) {
         checker->out_of_memory = true;
         return;
     }
+    declare_named(checker, name, span.length, span, type);
+}
 
-    Local *existing = find_local(checker, name, span.length);
+// The same for a name the source does not spell where it stands, which is
+// `result` in an `ensures`: the span is what a refusal points at.
+static uint32_t place_in_scopes(const KestScope *scoped, uint32_t room,
+                                const KestScope *one) {
+    uint32_t at = one->from * 2654435761u ^ one->offset;
+    for (;; at++) {
+        at &= room - 1;
+        const KestScope *there = &scoped[at];
+        if (there->among == 0 ||
+            (there->from == one->from && there->offset == one->offset &&
+             there->source == one->source &&
+             same_in_all(there->type, one->type))) {
+            return at;
+        }
+    }
+}
+
+// The set of names `among` is with one more: the same one each time the same
+// name is added to it as the same type.
+static uint32_t with_name(Checker *checker, uint32_t among, KestSpan span,
+                          const KestType *type) {
+    KestProgram *program = checker->program;
+    if (program->scope_room / 2 <= program->scope_count) {
+        uint32_t room = program->scope_room == 0 ? 64 : program->scope_room * 2;
+        KestScope *moved = KEST_ARENA_ARRAY(program->arena, KestScope, room);
+        if (moved == NULL) {
+            checker->out_of_memory = true;
+            return ++program->scopes;
+        }
+        memset(moved, 0, sizeof(KestScope) * room);
+        for (uint32_t i = 0; i < program->scope_room; i++) {
+            const KestScope *held = &program->scoped[i];
+            if (held->among != 0) {
+                moved[place_in_scopes(moved, room, held)] = *held;
+            }
+        }
+        program->scoped = moved;
+        program->scope_room = room;
+    }
+    KestScope one = {program->source, type, among, span.offset, 0};
+    KestScope *there = &program->scoped[place_in_scopes(
+        program->scoped, program->scope_room, &one)];
+    if (there->among == 0) {
+        one.among = ++program->scopes;
+        *there = one;
+        program->scope_count++;
+    }
+    return there->among;
+}
+
+static void declare_named(Checker *checker, const char *name, uint32_t length,
+                          KestSpan span, KestType *type) {
+    Local *existing = find_local(checker, name, length);
     if (existing != NULL) {
         // Shadowing a visible local is refused: at any point in a body one
         // name means one thing. A sibling scope may reuse the name, because
@@ -394,6 +573,9 @@ static void declare_local(Checker *checker, KestSpan span, KestType *type) {
         checker->local_capacity = grown;
     }
 
+    uint32_t among = checker->among;
+    checker->among = with_name(checker, among, span, type);
+
     // Written whole rather than field by field. The array outlives the body it
     // was filled for -- a scope is dropped by rewinding a count, not by
     // clearing what is past it -- so a field this forgets is one the last name
@@ -401,7 +583,7 @@ static void declare_local(Checker *checker, KestSpan span, KestType *type) {
     Local *local = &checker->locals[checker->local_count++];
     Local fresh = {name,  type,  span,  checker->depth, false, false,
                    false, false, false, false,          false, false,
-                   NULL,  false, false, false};
+                   NULL,  false, false, false,          among};
     *local = fresh;
 }
 
@@ -513,6 +695,72 @@ static bool is_error(const KestType *type) {
     return type == NULL || type->tag == KEST_T_ERROR;
 }
 
+// Whether a `let` is `let _`, which throws its value away rather than naming
+// it.
+static bool let_discards(Checker *checker, const KestStmt *stmt) {
+    return stmt->let.name.length == 1 &&
+           span_text(checker, stmt->let.name)[0] == '_';
+}
+
+// Whether this is a call whose `bool` says whether it worked: one to `fit`,
+// or to a function marked `fails`.
+static bool says_it_worked(const KestExpr *value) {
+    if (value == NULL || value->kind != KEST_EXPR_CALL) {
+        return false;
+    }
+    const KestType *callee = value->call.callee->type;
+    return value->fails ||
+           (callee != NULL && callee->tag == KEST_T_FN && callee->fails);
+}
+
+// An answer that says whether it worked, written as a statement on its own,
+// which is the commonest way a failure goes unseen: an optional, an enum
+// marked `failure`, or a `bool` from a function marked `fails` or from `fit`.
+// Asked of the answer's type and not of what wrote it: a `try` opens one
+// answer and may give another, `try found(n)` on an `i32??` an `i32?`.
+// Only those, because most of what a call gives back is a thing worth
+// ignoring and a plain `bool` is mostly an answer to a question. Refused
+// rather than warned about, because a warning is what a failure going unseen
+// already looked like.
+static void dropped_failure(Checker *checker, const KestExpr *value,
+                            const KestType *made, bool deferred) {
+    if (value == NULL || is_error(made)) {
+        return;
+    }
+    bool failed = (made->tag == KEST_T_OPTIONAL) ||
+                  (made->tag == KEST_T_ENUM && made->failure) ||
+                  (made->tag == KEST_T_BOOL && says_it_worked(value));
+    if (failed && deferred) {
+        // Nothing runs after a deferred call to look at what it answers.
+        report(checker, value->span, "K0370",
+               "this runs on the way out and gives back whether it worked, "
+               "which nothing can look at");
+        suggest(checker, "write `defer let _ = ` to drop it on purpose, or "
+                         "defer a function of your own that looks");
+        return;
+    }
+    if (made->tag == KEST_T_OPTIONAL) {
+        report(checker, value->span, "K0370",
+               "this gives back `%s` and nothing looks at whether it is "
+               "`none`",
+               type_name(checker, made));
+        suggest(checker, "look with `if let` or `!= none`, or write `let _ = ` "
+                         "in front to drop it on purpose");
+    } else if (made->tag == KEST_T_ENUM && made->failure) {
+        report(checker, value->span, "K0370",
+               "this gives back `%s`, which says whether it worked, and "
+               "nothing looks at it",
+               type_name(checker, made));
+        suggest(checker, "look with `match`, or write `let _ = ` in front to "
+                         "drop it on purpose");
+    } else if (made->tag == KEST_T_BOOL && says_it_worked(value)) {
+        report(checker, value->span, "K0370",
+               "this gives back whether it worked, and nothing looks at it");
+        suggest(checker, "look with `if`, or write `let _ = ` in front to "
+                         "drop it on purpose");
+    }
+}
+
 // What `+`, `-`, `*` or `/` between these two gives when one of them is a
 // vector, and NULL when it gives nothing: a vector and one of its own width,
 // a component at a time, or a vector and an `f32` on either side of `*` and
@@ -556,6 +804,74 @@ static const KestExpr *literal_of(const KestExpr *expr) {
 // of them moves.
 static bool is_literal(const KestExpr *expr) {
     return literal_of(expr) != NULL;
+}
+
+// The first literal of a number written with nothing but literals, `1.0 / 60.0`
+// as much as `2.0`, or nothing. Neither has a type until its place gives one.
+static const KestExpr *literals_only(const KestExpr *expr) {
+    if (expr == NULL) {
+        return NULL;
+    }
+    if (expr->kind == KEST_EXPR_UNARY && expr->unary.op == KEST_TOK_MINUS) {
+        return literals_only(expr->unary.operand);
+    }
+    if (expr->kind != KEST_EXPR_BINARY) {
+        return literal_of(expr);
+    }
+    KestTokenKind op = expr->binary.op;
+    if (op != KEST_TOK_PLUS && op != KEST_TOK_MINUS && op != KEST_TOK_STAR &&
+        op != KEST_TOK_SLASH && op != KEST_TOK_PERCENT) {
+        return NULL;
+    }
+    const KestExpr *left = literals_only(expr->binary.left);
+    const KestExpr *right = literals_only(expr->binary.right);
+    return left != NULL && right != NULL && left->kind == right->kind ? left
+                                                                      : NULL;
+}
+
+// What a number written with nothing but literals comes to when every step of
+// it is made in `f32`, or in `f64`.
+static double worked_out(const Checker *checker, const KestExpr *expr,
+                         bool narrow) {
+    double value = 0.0;
+    if (expr->kind == KEST_EXPR_UNARY) {
+        value = -worked_out(checker, expr->unary.operand, narrow);
+    } else if (expr->kind != KEST_EXPR_BINARY) {
+        value = kest_literal_real(checker->program->source, expr->span);
+    } else {
+        double left = worked_out(checker, expr->binary.left, narrow);
+        double right = worked_out(checker, expr->binary.right, narrow);
+        KestTokenKind op = expr->binary.op;
+        value = op == KEST_TOK_PLUS      ? left + right
+                : op == KEST_TOK_MINUS   ? left - right
+                : op == KEST_TOK_STAR    ? left * right
+                : op == KEST_TOK_PERCENT ? kest_left_over(left, right)
+                : right == 0.0           ? 0.0
+                                         : left / right;
+    }
+    return narrow ? (double)(float)value : value;
+}
+
+// `f64(1.0 / 3.0)`, which divides in `f32` and widens what is left. The one
+// who wrote it asked for an `f64`, and nothing else says that is not what came
+// out. Not where the two come to the same number.
+static void say_worked_out_narrow(Checker *checker, const KestExpr *expr) {
+    const KestExpr *literal = literals_only(expr);
+    if (literal == NULL || literal->kind != KEST_EXPR_FLOAT) {
+        return;
+    }
+    // What is not a number in either is the same answer twice.
+    double narrow = worked_out(checker, expr, true);
+    double wide = worked_out(checker, expr, false);
+    if (narrow == wide || (narrow != narrow && wide != wide)) {
+        return;
+    }
+    kest_diags_add(checker->program->diags, KEST_SEVERITY_WARNING, "K0514",
+                   expr->span,
+                   "this is worked out in `f32` and only then made an `f64`");
+    kest_diags_suggest(checker->program->diags,
+                       "make one of its numbers an `f64`, or write the type "
+                       "where it is named: `let x: f64 = ...`");
 }
 
 // A float written down beside a vector is one of its components, which are
@@ -804,8 +1120,8 @@ static const char *nearest_name(Checker *checker, const char *name,
     return found.best;
 }
 
-static bool has_equality(const KestProgram *program, const KestType *type,
-                         const KestType **without);
+static bool comparing(Checker *checker, KestType *type,
+                      const KestType **without);
 
 // Whether a type has an order, which is the second of the two things a generic
 // may ask of what it is given. Numbers have one and text has one, by its
@@ -838,10 +1154,9 @@ static bool wants_met(Checker *checker, const KestType *callee, KestSpan named,
                 continue;
             }
             const KestType *without = NULL;
-            bool has =
-                kest_capability(at)->bit == KEST_WANTS_COMPARES
-                    ? has_equality(checker->program, bindings[g], &without)
-                    : has_order(checker->program, bindings[g]);
+            bool has = kest_capability(at)->bit == KEST_WANTS_COMPARES
+                           ? comparing(checker, bindings[g], &without)
+                           : has_order(checker->program, bindings[g]);
             if (has || is_error(bindings[g])) {
                 continue;
             }
@@ -1016,6 +1331,7 @@ static KestType *check_name(Checker *checker, KestExpr *expr,
             kest_diags_suggest(checker->program->diags,
                                "a copy exists per set of types it is called "
                                "with, and a value would be one of them");
+            unless_wanted(checker, expected);
             return error_type(checker);
         }
         return global->type;
@@ -1095,6 +1411,11 @@ static KestType *check_name(Checker *checker, KestExpr *expr,
 
     report(checker, expr->span, "K0306", "unknown name `%.*s`", (int)length,
            name);
+    // What it might have been is looked for among every name there is, which is
+    // too long to look while nobody is told.
+    if (checker->program->diags->muted) {
+        return error_type(checker);
+    }
     // Saying something is the host's to do, and it is the first thing anybody
     // reaches for, so the one place it lives is worth naming outright.
     if (kest_word_same("print", name, length) ||
@@ -1363,6 +1684,14 @@ static void refuse_own(Checker *checker, KestSpan where, const KestType *type,
 static KestType *check_construction(Checker *checker, KestExpr *expr,
                                     KestType *type) {
     expr->call.callee->type = type;
+    // A copy of a shape that was refused, which has said why: what it is
+    // given is still checked, and nothing is said about fields it never had.
+    if (type->tag == KEST_T_ERROR) {
+        for (uint32_t i = 0; i < expr->call.arg_count; i++) {
+            check_expr(checker, expr->call.args[i], NULL);
+        }
+        return type;
+    }
 
     // A shape holding one of those is built where it is declared: every field
     // is named by position, so building one anywhere else is naming them all.
@@ -1531,6 +1860,28 @@ static bool has_equality(const KestProgram *program, const KestType *type,
     return false;
 }
 
+// The same, walked once for a type however often a program compares two of it,
+// or once in each generic for one with a name in it.
+static bool comparing(Checker *checker, KestType *type,
+                      const KestType **without) {
+    KestProgram *program = checker->program;
+    if (type == NULL) {
+        return false;
+    }
+    const void *asking = program;
+    if (kest_mentions_name(type)) {
+        asking = program->bound_count == 0 ? NULL : program->bound_types[0];
+    }
+    if (type->compares_in != NULL && type->compares_in == asking) {
+        return true;
+    }
+    if (!has_equality(program, type, without)) {
+        return false;
+    }
+    type->compares_in = asking;
+    return true;
+}
+
 static bool is_builtin(Checker *checker, KestExpr *expr, KestSpan name,
                        const char *word) {
     size_t length = strlen(word);
@@ -1554,10 +1905,7 @@ static bool is_builtin(Checker *checker, KestExpr *expr, KestSpan name,
         return false;
     }
 
-    KestDiags *diags = checker->program->diags;
-    kest_diags_mute(diags, true);
-    KestType *first = check_expr(checker, expr->call.args[0], NULL);
-    kest_diags_mute(diags, false);
+    KestType *first = asked_quietly(checker, expr->call.args[0], NULL);
     for (uint32_t i = 0; i < count; i++) {
         const KestType *type = all[i]->type;
         // What it takes first is what says which of the two was meant. How
@@ -1675,6 +2023,7 @@ static KestType *check_builtin_here(Checker *checker, KestExpr *expr,
             kest_diags_suggest(checker->program->diags,
                                "write what it holds: "
                                "`let w: store<Npc> = store()`");
+            unless_wanted(checker, expected);
             return error_type(checker);
         }
         return (KestType *)expected;
@@ -1690,6 +2039,7 @@ static KestType *check_builtin_here(Checker *checker, KestExpr *expr,
                 kest_diags_suggest(checker->program->diags,
                                    "write what it holds: "
                                    "`let bytes: [u8] = array()`");
+                unless_wanted(checker, expected);
                 return error_type(checker);
             }
             return (KestType *)expected;
@@ -1772,6 +2122,9 @@ static KestType *check_builtin_here(Checker *checker, KestExpr *expr,
     // The same append with the growth taken out, which is what a body under a
     // promise can do: it answers whether it fitted rather than making room.
     if (is_builtin(checker, expr, name, "fit")) {
+        // It answers whether it fitted, which is the answer most often
+        // dropped of all.
+        expr->fails = true;
         // The name itself, so what this body did to it can be read where the
         // scope ends.
         if (expr->call.arg_count > 0 &&
@@ -1872,6 +2225,10 @@ static KestType *check_builtin_here(Checker *checker, KestExpr *expr,
         // A store answers `remove` too, and with a reference rather than a
         // position, so which one is meant is settled by what is handed in.
         if (taking && !is_error(array) && array->tag == KEST_T_STORE) {
+            // Whether the reference still named something: one that did not
+            // was stale, and dropping that is how a stale reference goes
+            // unseen.
+            expr->fails = true;
             check_ref_argument(checker, expr, 1, array);
             return builtin(checker, "bool");
         }
@@ -1901,7 +2258,8 @@ static KestType *check_builtin_here(Checker *checker, KestExpr *expr,
         // Taking a named position out is a position that is there; taking the
         // end off an array that may be empty is a lookup like any other.
         return taking ? array->element
-                      : kest_optional_of(checker->program, array->element);
+                      : kest_optional_of(checker->program, array->element,
+                                         checker->program->source, expr->span);
     }
 
     // Whether a piece of text sits at a place in another. Comparing two
@@ -2017,9 +2375,10 @@ static KestType *check_builtin_here(Checker *checker, KestExpr *expr,
         }
 
         // Finding something that is not there is a lookup like any other.
-        return slicing ? builtin(checker, "text")
-                       : kest_optional_of(checker->program,
-                                          builtin(checker, "i32"));
+        return slicing
+                   ? builtin(checker, "text")
+                   : kest_optional_of(checker->program, builtin(checker, "i32"),
+                                      checker->program->source, expr->span);
     }
 
     // A number standing for a value. It applies exactly where `==` does, and
@@ -2081,7 +2440,7 @@ static KestType *check_builtin_here(Checker *checker, KestExpr *expr,
             KestType *of = check_expr(checker, expr->call.args[i], NULL);
             const KestType *without = NULL;
             if (i == 0 && checked > 0 && !is_error(of) &&
-                !has_equality(checker->program, of, &without)) {
+                !comparing(checker, of, &without)) {
                 report(checker, expr->call.args[i]->span, "K0310",
                        "`hash` stands for what compares, and `%s` does not",
                        type_name(checker, of));
@@ -2149,7 +2508,8 @@ static KestType *check_builtin_here(Checker *checker, KestExpr *expr,
         check_ref_argument(checker, expr, 1, store);
         // Reading through a reference is a lookup that can fail, so what comes
         // back is an optional, and a lookup that finds nothing is a value.
-        return getting ? kest_optional_of(checker->program, store->element)
+        return getting ? kest_optional_of(checker->program, store->element,
+                                          checker->program->source, expr->span)
                        : builtin(checker, "bool");
     }
 
@@ -2173,6 +2533,8 @@ static KestType *check_builtin_here(Checker *checker, KestExpr *expr,
             expected_but(checker, expr->call.args[2]->span, store->element,
                          value, "this value");
         }
+        // As `remove`: a write through a stale reference writes nothing.
+        expr->fails = true;
         return builtin(checker, "bool");
     }
 
@@ -2306,7 +2668,7 @@ static KestType *literal_alone(Checker *checker, const KestExpr *literal) {
 
 static bool literal_suits(Checker *checker, const KestExpr *expr,
                           const KestType *want, bool exactly) {
-    const KestExpr *literal = literal_of(expr);
+    const KestExpr *literal = literals_only(expr);
     if (want == NULL) {
         return false;
     }
@@ -2316,6 +2678,149 @@ static bool literal_suits(Checker *checker, const KestExpr *expr,
         return want->tag == (integer ? KEST_T_INT : KEST_T_FLOAT);
     }
     return kest_type_equal((KestType *)want, literal_alone(checker, literal));
+}
+
+// Whether two types are the same one in everything, the function a function's
+// type may name included. Stricter than `kest_type_equal`, which asks whether
+// one may stand where the other is wanted: an answer kept for one is read as
+// the answer for the other.
+static bool same_in_all(const KestType *a, const KestType *b) {
+    if (a == b) {
+        return true;
+    }
+    if (a == NULL || b == NULL || a->tag != b->tag) {
+        return false;
+    }
+    if (a->tag == KEST_T_OPTIONAL || a->tag == KEST_T_ARRAY ||
+        a->tag == KEST_T_STORE || a->tag == KEST_T_REF) {
+        return a->count == b->count && a->name == b->name &&
+               same_in_all(a->element, b->element);
+    }
+    if (a->tag != KEST_T_FN || a->param_count != b->param_count ||
+        a->type_param_count != 0 || b->type_param_count != 0 ||
+        a->symbol != b->symbol || a->decl != b->decl || a->unit != b->unit ||
+        a->no_alloc != b->no_alloc || a->no_host != b->no_host ||
+        a->deterministic != b->deterministic || a->block != b->block ||
+        a->fails != b->fails || a->took != b->took ||
+        !same_in_all(a->result, b->result)) {
+        return false;
+    }
+    for (uint32_t i = 0; i < a->param_count; i++) {
+        if (!same_in_all(a->params[i], b->params[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static uint32_t place_of(const KestAnswer *answers, uint32_t room,
+                         const KestExpr *asked, uint32_t among,
+                         const KestType *wanted) {
+    uint32_t at = (uint32_t)((uintptr_t)asked >> 3) * 2654435761u ^ among;
+    for (;; at++) {
+        at &= room - 1;
+        if (answers[at].asked == NULL ||
+            (answers[at].asked == asked && answers[at].among == among &&
+             same_in_all(answers[at].wanted, wanted))) {
+            return at;
+        }
+    }
+}
+
+static bool keep_answer(Checker *checker, KestAnswer answer) {
+    KestProgram *program = checker->program;
+    if (program->answer_room / 2 <= program->answer_count) {
+        uint32_t room =
+            program->answer_room == 0 ? 64 : program->answer_room * 2;
+        KestAnswer *moved = KEST_ARENA_ARRAY(program->arena, KestAnswer, room);
+        if (moved == NULL) {
+            checker->out_of_memory = true;
+            return false;
+        }
+        memset(moved, 0, sizeof(KestAnswer) * room);
+        for (uint32_t i = 0; i < program->answer_room; i++) {
+            const KestAnswer *one = &program->answers[i];
+            if (one->asked != NULL) {
+                moved[place_of(moved, room, one->asked, one->among,
+                               one->wanted)] = *one;
+            }
+        }
+        program->answers = moved;
+        program->answer_room = room;
+    }
+    uint32_t at = place_of(program->answers, program->answer_room, answer.asked,
+                           answer.among, answer.wanted);
+    program->answer_count += program->answers[at].asked == NULL ? 1 : 0;
+    program->answers[at] = answer;
+    return true;
+}
+
+// What a value is, asked without a word said, to choose what it is handed to.
+// Asked once: it is checked again when that is chosen, and everything inside
+// it asks the same of what stands inside that, so asking anew each time is
+// twice as much for every call around it.
+static KestType *asked_quietly(Checker *checker, KestExpr *expr,
+                               KestType *wanted) {
+    KestProgram *program = checker->program;
+    // A name or a literal is quicker asked than looked for.
+    bool kept = expr->kind != KEST_EXPR_NAME && literal_of(expr) == NULL;
+    uint32_t among = checker->among;
+    if (kept && program->answer_room != 0) {
+        const KestAnswer *already = &program->answers[place_of(
+            program->answers, program->answer_room, expr, among, wanted)];
+        if (already->asked != NULL) {
+            return already->type;
+        }
+    }
+    KestCeilings said = program->said;
+    bool was_quiet = kest_diags_mute(program->diags, true);
+    KestType *type = check_expr(checker, expr, wanted);
+    kest_diags_mute(program->diags, was_quiet);
+    program->said = said;
+    if (kept && !checker->out_of_memory) {
+        keep_answer(checker, (KestAnswer){expr, wanted, type, among});
+    }
+    return type;
+}
+
+// What is wrong inside the arguments of a call that is refused before they are
+// checked against anything: asked quietly to choose it and never again, a name
+// nothing declares would be in a program nothing was said about.
+//
+// `takes` is what is called or built, where that is known, and `carried` the
+// case of it. An argument is asked with what its place wants where that names
+// no type of the generic's own. Any other is asked with nothing wanted, and
+// what it says only for that, a block or a `none`, is dropped where the refusal
+// or another argument has said something: `otherwise` is whether it has.
+static void say_inside(Checker *checker, KestExpr *expr, const KestType *takes,
+                       const KestVariantType *carried, bool otherwise) {
+    if (expr == NULL) {
+        return;
+    }
+    KestDiags *diags = checker->program->diags;
+    uint32_t from = diags->count;
+    bool was_handing = checker->handing_a_name_over;
+    checker->handing_a_name_over = true;
+    for (uint32_t i = 0; i < expr->call.arg_count; i++) {
+        const KestType *wanted = NULL;
+        if (carried != NULL) {
+            wanted = i < carried->payload_count ? carried->payload[i] : NULL;
+        } else if (takes != NULL && takes->tag == KEST_T_FN) {
+            wanted = i < takes->param_count ? takes->params[i] : NULL;
+        } else if (takes != NULL && takes->tag == KEST_T_STRUCT) {
+            wanted = i < takes->member_count ? takes->members[i].type : NULL;
+        }
+        if (wanted != NULL && kest_mentions_name(wanted)) {
+            wanted = NULL;
+        }
+        if (wanted != NULL && wanted->block) {
+            check_block_argument(checker, expr->call.args[i], wanted);
+        } else {
+            check_expr(checker, expr->call.args[i], wanted);
+        }
+    }
+    checker->handing_a_name_over = was_handing;
+    kest_diags_drop_unwanted(diags, from, otherwise);
 }
 
 // What each argument of a call is, found out rather than reported, because a
@@ -2333,13 +2838,38 @@ static KestType **found_out(Checker *checker, KestExpr *expr, KestType **held,
         checker->out_of_memory = true;
         return NULL;
     }
-    KestDiags *diags = checker->program->diags;
-    kest_diags_mute(diags, true);
     for (uint32_t i = 0; i < count; i++) {
-        given[i] = check_expr(checker, expr->call.args[i], NULL);
+        given[i] = asked_quietly(checker, expr->call.args[i], NULL);
     }
-    kest_diags_mute(diags, false);
     return given;
+}
+
+// Whether a function takes what a call passes. A literal takes the type of
+// where it is going, any of its kind or, `exactly`, the one it has alone; a
+// number made of nothing but literals does where it is `worked` out so.
+static bool takes_these(Checker *checker, KestExpr *expr, const KestType *type,
+                        KestType *const *given, bool exactly, bool worked) {
+    for (uint32_t i = 0; i < expr->call.arg_count; i++) {
+        KestExpr *passed = expr->call.args[i];
+        KestType *wanted = type->params[i];
+        bool fits = false;
+        if (worked ? literals_only(passed) != NULL : is_literal(passed)) {
+            fits = literal_suits(checker, passed, wanted, exactly);
+        } else if (given[i] != NULL && given[i]->tag == KEST_T_FN &&
+                   wanted != NULL && wanted->tag == KEST_T_FN) {
+            // A name that is several functions is like a literal: it takes the
+            // shape of the place it is going, so it is asked again with that
+            // shape in hand.
+            fits =
+                kest_type_equal(asked_quietly(checker, passed, wanted), wanted);
+        } else {
+            fits = kest_type_equal(given[i], wanted);
+        }
+        if (!fits) {
+            return false;
+        }
+    }
+    return true;
 }
 
 static KestType *check_overloaded(Checker *checker, KestExpr *expr,
@@ -2360,52 +2890,40 @@ static KestType *check_overloaded(Checker *checker, KestExpr *expr,
     // the family too, so a family pass that found nothing is an exact pass
     // that would find nothing, and it is asked only where the first left more
     // than one standing.
+    //
+    // And both again where nothing fitted, with a number made of nothing but
+    // literals taken for the literal it stands for: `1.0 / 60.0` fits an `f64`.
+    // Only there, so a call that finds its function without it finds the same
+    // one.
     KestSymbol *chosen = NULL;
     uint32_t matches = 0;
     uint32_t by_family = 0;
     bool fitted[16] = {false};
-    for (uint32_t pass = 0; pass < 2; pass++) {
-        chosen = NULL;
-        matches = 0;
-        for (uint32_t c = 0; c < count; c++) {
-            const KestType *type = candidates[c]->type;
-            if (type->param_count != expr->call.arg_count) {
-                continue;
-            }
-            bool fits = true;
-            for (uint32_t i = 0; i < argument_count && fits; i++) {
-                if (is_literal(expr->call.args[i])) {
-                    fits = literal_suits(checker, expr->call.args[i],
-                                         type->params[i], pass == 1);
-                } else if (given[i] != NULL && given[i]->tag == KEST_T_FN &&
-                           type->params[i] != NULL &&
-                           type->params[i]->tag == KEST_T_FN) {
-                    // A name that is several functions is like a literal: it
-                    // takes the shape of the place it is going, so it is
-                    // asked again with that shape in hand.
-                    kest_diags_mute(diags, true);
-                    fits =
-                        kest_type_equal(check_expr(checker, expr->call.args[i],
-                                                   type->params[i]),
-                                        type->params[i]);
-                    kest_diags_mute(diags, false);
-                } else {
-                    fits = kest_type_equal(given[i], type->params[i]);
+    for (uint32_t again = 0; again < 2 && by_family == 0; again++) {
+        bool worked = again == 1;
+        for (uint32_t pass = 0; pass < 2; pass++) {
+            chosen = NULL;
+            matches = 0;
+            for (uint32_t c = 0; c < count; c++) {
+                const KestType *type = candidates[c]->type;
+                if (type->param_count != expr->call.arg_count) {
+                    continue;
+                }
+                if (takes_these(checker, expr, type, given, pass == 1,
+                                worked)) {
+                    chosen = candidates[c];
+                    chosen->named = true;
+                    matches++;
+                    if (pass == 0 && c < 16) {
+                        fitted[c] = true;
+                    }
                 }
             }
-            if (fits) {
-                chosen = candidates[c];
-                chosen->named = true;
-                matches++;
-                if (pass == 0 && c < 16) {
-                    fitted[c] = true;
+            if (pass == 0) {
+                by_family = matches;
+                if (matches < 2) {
+                    break;
                 }
-            }
-        }
-        if (pass == 0) {
-            by_family = matches;
-            if (matches < 2) {
-                break;
             }
         }
     }
@@ -2422,7 +2940,7 @@ static KestType *check_overloaded(Checker *checker, KestExpr *expr,
             KEST_ARENA_ARRAY(checker->program->arena, const char *,
                              argument_count == 0 ? 1 : argument_count);
         for (uint32_t i = 0; passing != NULL && i < argument_count; i++) {
-            const KestExpr *literal = literal_of(expr->call.args[i]);
+            const KestExpr *literal = literals_only(expr->call.args[i]);
             // `none` is written as `none` and has no type of its own until
             // something says what it is the absence of, so it is said as
             // itself rather than as the `<unknown>` a nameless type answers
@@ -2549,6 +3067,42 @@ static const char *instance_symbol(KestProgram *program, const char *base,
     return written;
 }
 
+// Gives a copy of a function its signature, the first time it is asked for.
+// What is wrong with one is said as it is made, so one that was made while
+// nothing was said is made again where it is asked for out loud.
+static bool signed_as(Checker *checker, KestInstance *instance,
+                      const KestType *callee, KestSpan where) {
+    KestProgram *program = checker->program;
+    KestDiags *diags = program->diags;
+    if (instance->type != NULL && !instance->unsaid) {
+        return true;
+    }
+    if (instance->type != NULL && diags->muted) {
+        diags->unheard++;
+        return true;
+    }
+    uint32_t unheard = diags->unheard;
+    KestType *made = kest_substitute(program, (KestType *)callee,
+                                     instance->names, instance->bindings,
+                                     instance->count, program->source, where);
+    // A copy that could not be made is nothing to write a name into, and what
+    // comes after this reads it as a signature: `symbol` is sixty-four bytes
+    // into a type. Out of memory is a refusal like any other.
+    if (made == NULL) {
+        checker->out_of_memory = true;
+        return false;
+    }
+    instance->unsaid = diags->unheard != unheard;
+    if (instance->type == NULL) {
+        made->symbol = instance_symbol(program, callee->symbol,
+                                       instance->bindings, instance->count);
+        made->type_param_count = 0;
+        instance->type = made;
+        instance->symbol = made->symbol;
+    }
+    return true;
+}
+
 // A generic function named where a function type is wanted: the copy that
 // fits. A call settles what its type names are by what is passed; this
 // settles them by what is wanted, which is the same question from the other
@@ -2578,12 +3132,12 @@ static KestType *copy_for_shape(Checker *checker, const KestType *callee,
 
     bool agreed = true;
     for (uint32_t i = 0; i < callee->param_count; i++) {
-        agreed = kest_unify(callee->params[i], expected->params[i], names,
-                            bindings, generics) &&
+        agreed = kest_unify(checker->program, callee->params[i],
+                            expected->params[i], names, bindings, generics) &&
                  agreed;
     }
-    agreed = kest_unify(callee->result, expected->result, names, bindings,
-                        generics) &&
+    agreed = kest_unify(checker->program, callee->result, expected->result,
+                        names, bindings, generics) &&
              agreed;
     for (uint32_t g = 0; g < generics && agreed; g++) {
         agreed = bindings[g] != NULL;
@@ -2606,9 +3160,16 @@ static KestType *copy_for_shape(Checker *checker, const KestType *callee,
     if (shape != NULL) {
         return shape;
     }
+    if (too_deep(checker, where, bindings, generics)) {
+        return error_type(checker);
+    }
     KestInstance *instance = kest_instance_of(
         program, callee->decl, callee->unit, names, bindings, generics);
     if (instance == NULL) {
+        if (program->copies_full) {
+            too_many(checker, where);
+            return error_type(checker);
+        }
         checker->out_of_memory = true;
         return NULL;
     }
@@ -2618,22 +3179,8 @@ static KestType *copy_for_shape(Checker *checker, const KestType *callee,
         instance->site_source =
             inside ? checker->asking_source : program->source;
     }
-    if (instance->type == NULL) {
-        instance->type =
-            kest_substitute(program, (KestType *)callee, names, bindings,
-                            generics, program->source, where);
-        // A copy that could not be made is nothing to write a name into, and
-        // what is under this reads it as a signature: `symbol` is sixty-four
-        // bytes into a type, which is where a run with nothing left used to
-        // stop. Out of memory is a refusal like any other.
-        if (instance->type == NULL) {
-            checker->out_of_memory = true;
-            return error_type(checker);
-        }
-        instance->type->symbol =
-            instance_symbol(program, callee->symbol, bindings, generics);
-        instance->type->type_param_count = 0;
-        instance->symbol = instance->type->symbol;
+    if (!signed_as(checker, instance, callee, where)) {
+        return error_type(checker);
     }
     return instance->type;
 }
@@ -2647,7 +3194,7 @@ static KestType *copy_for_shape(Checker *checker, const KestType *callee,
 // two places is where the compiler looked, which is an argument rather than a
 // sentence.
 static void cannot_be_told(Checker *checker, KestSpan where, const char *name,
-                           const char *from) {
+                           const char *from, const KestType *expected) {
     report(checker, where, "K0343", "what `%s` is here cannot be told from %s",
            name, from);
     // And the rule, which is one rule and was said two ways: a builder was
@@ -2661,6 +3208,7 @@ static void cannot_be_told(Checker *checker, KestSpan where, const char *name,
                        "what tells `%s` is what is passed, or where the value "
                        "is going",
                        name);
+    unless_wanted(checker, expected);
 }
 
 // Which two, and what each of them makes it. A reader told only that two
@@ -2679,7 +3227,7 @@ static void told_two_ways(Checker *checker, KestExpr *expr, const char *what,
                           uint32_t generics, uint32_t at) {
     KestType *alone[16] = {0};
     uint32_t room = generics < 16 ? generics : 16;
-    kest_unify(wanted, given, names, alone, room);
+    kest_unify(checker->program, wanted, given, names, alone, room);
     for (uint32_t g = 0; g < room; g++) {
         if (was[g] == NULL || alone[g] == NULL || from[g] == 0 ||
             kest_type_equal(was[g], alone[g])) {
@@ -2755,8 +3303,8 @@ static KestType *copy_wanted(Checker *checker, KestExpr *expr, KestType *shape,
         for (uint32_t g = 0; g < generics && g < 16; g++) {
             was[g] = bindings[g];
         }
-        if (!kest_unify(shape->members[i].type, given[i], names, bindings,
-                        generics)) {
+        if (!kest_unify(checker->program, shape->members[i].type, given[i],
+                        names, bindings, generics)) {
             agreed = false;
             if (said == 0) {
                 told_two_ways(checker, expr, "field", shape->members[i].type,
@@ -2769,7 +3317,7 @@ static KestType *copy_wanted(Checker *checker, KestExpr *expr, KestType *shape,
     for (uint32_t g = 0; g < generics; g++) {
         if (bindings[g] == NULL) {
             cannot_be_told(checker, expr->span, names[g],
-                           "what this is built with");
+                           "what this is built with", expected);
             return NULL;
         }
     }
@@ -2777,6 +3325,17 @@ static KestType *copy_wanted(Checker *checker, KestExpr *expr, KestType *shape,
         return NULL;
     }
     return kest_struct_of(program, shape, bindings, generics);
+}
+
+static const KestVariantType *
+case_called(Checker *checker, const KestType *shape, KestSpan name) {
+    for (uint32_t c = 0; c < shape->case_count; c++) {
+        if (kest_word_same(shape->cases[c].name, span_text(checker, name),
+                           name.length)) {
+            return &shape->cases[c];
+        }
+    }
+    return NULL;
 }
 
 // Which copy of an enum shape a case is building. What it is built with says
@@ -2790,14 +3349,7 @@ static KestType *copy_of_case(Checker *checker, KestExpr *expr, KestType *shape,
         expected->decl == shape->decl && expected->type_param_count == 0) {
         return (KestType *)expected;
     }
-    const KestVariantType *one = NULL;
-    for (uint32_t c = 0; c < shape->case_count; c++) {
-        if (kest_word_same(shape->cases[c].name, span_text(checker, case_name),
-                           case_name.length)) {
-            one = &shape->cases[c];
-            break;
-        }
-    }
+    const KestVariantType *one = case_called(checker, shape, case_name);
     if (one == NULL) {
         // Not a case of this shape, which is what `check_case` says and says
         // better: it knows the ones there are.
@@ -2825,7 +3377,8 @@ static KestType *copy_of_case(Checker *checker, KestExpr *expr, KestType *shape,
         bindings[g] = NULL;
     }
     for (uint32_t i = 0; i < count && i < one->payload_count; i++) {
-        kest_unify(one->payload[i], given[i], names, bindings, generics);
+        kest_unify(checker->program, one->payload[i], given[i], names, bindings,
+                   generics);
     }
     // And what the case carries nothing of, from where the value is going.
     if (expected != NULL && expected->tag == KEST_T_ENUM &&
@@ -2839,7 +3392,7 @@ static KestType *copy_of_case(Checker *checker, KestExpr *expr, KestType *shape,
     for (uint32_t g = 0; g < generics; g++) {
         if (bindings[g] == NULL) {
             cannot_be_told(checker, expr == NULL ? case_name : expr->span,
-                           names[g], "what this is built with");
+                           names[g], "what this is built with", expected);
             return NULL;
         }
     }
@@ -2849,9 +3402,9 @@ static KestType *copy_of_case(Checker *checker, KestExpr *expr, KestType *shape,
 // A call to a generic function makes the copy it needs. What each type name
 // stands for is worked out from what was passed, and the copy is checked and
 // compiled as if it had been written out.
-static KestType *check_generic(Checker *checker, KestExpr *expr,
-                               const KestType *callee,
-                               const KestType *expected) {
+static KestType *called_as_copy(Checker *checker, KestExpr *expr,
+                                const KestType *callee,
+                                const KestType *expected, bool *asked) {
     KestProgram *program = checker->program;
     if (callee->decl == NULL || callee->unit == NULL) {
         // A copy asked for from somewhere its own source is not, which is
@@ -2867,7 +3420,6 @@ static KestType *check_generic(Checker *checker, KestExpr *expr,
 
     // What was passed: a mismatch is said once, against the copy, after the
     // names are known.
-    KestDiags *diags = program->diags;
     KestType *held[16];
     KestType **given = found_out(checker, expr, held, 16);
     if (given == NULL) {
@@ -2906,8 +3458,8 @@ static KestType *check_generic(Checker *checker, KestExpr *expr,
         for (uint32_t g = 0; g < generics && g < 16; g++) {
             was[g] = bindings[g];
         }
-        if (!kest_unify(callee->params[i], given[i], names, bindings,
-                        generics)) {
+        if (!kest_unify(checker->program, callee->params[i], given[i], names,
+                        bindings, generics)) {
             agreed = false;
             if (said == 0) {
                 told_two_ways(checker, expr, "argument", callee->params[i],
@@ -2924,15 +3476,13 @@ static KestType *check_generic(Checker *checker, KestExpr *expr,
         KestType *wanted =
             kest_substitute(program, callee->params[i], names, bindings,
                             generics, program->source, expr->span);
-        kest_diags_mute(diags, true);
-        given[i] = check_expr(checker, expr->call.args[i], wanted);
-        kest_diags_mute(diags, false);
+        given[i] = asked_quietly(checker, expr->call.args[i], wanted);
         KestType *was[16] = {0};
         for (uint32_t g = 0; g < generics && g < 16; g++) {
             was[g] = bindings[g];
         }
-        if (!kest_unify(callee->params[i], given[i], names, bindings,
-                        generics)) {
+        if (!kest_unify(checker->program, callee->params[i], given[i], names,
+                        bindings, generics)) {
             agreed = false;
             if (said == 0) {
                 told_two_ways(checker, expr, "argument", callee->params[i],
@@ -2948,14 +3498,16 @@ static KestType *check_generic(Checker *checker, KestExpr *expr,
     for (uint32_t g = 0; g < generics; g++) {
         wanting = wanting || bindings[g] == NULL;
     }
+    // One that disagrees with that is what where it is going answers, with both
+    // types to show.
     if (wanting && expected != NULL) {
-        agreed =
-            kest_unify(callee->result, expected, names, bindings, generics) &&
-            agreed;
+        kest_unify(checker->program, callee->result, expected, names, bindings,
+                   generics);
     }
     for (uint32_t g = 0; g < generics; g++) {
         if (bindings[g] == NULL) {
-            cannot_be_told(checker, expr->span, names[g], "what was passed");
+            cannot_be_told(checker, expr->span, names[g], "what was passed",
+                           expected);
             return error_type(checker);
         }
     }
@@ -2975,11 +3527,19 @@ static KestType *check_generic(Checker *checker, KestExpr *expr,
         shape_of_call(checker, callee, names, bindings, generics, expr->span);
     if (shape != NULL) {
         expr->call.callee->type = shape;
+        *asked = true;
         return check_arguments(checker, expr, shape);
+    }
+    if (too_deep(checker, expr->span, bindings, generics)) {
+        return error_type(checker);
     }
     KestInstance *instance = kest_instance_of(
         program, callee->decl, callee->unit, names, bindings, generics);
     if (instance == NULL) {
+        if (program->copies_full) {
+            too_many(checker, expr->span);
+            return error_type(checker);
+        }
         checker->out_of_memory = true;
         return error_type(checker);
     }
@@ -2992,24 +3552,27 @@ static KestType *check_generic(Checker *checker, KestExpr *expr,
         instance->site_source =
             inside ? checker->asking_source : program->source;
     }
-    if (instance->type == NULL) {
-        instance->type =
-            kest_substitute(program, (KestType *)callee, names, bindings,
-                            generics, program->source, expr->span);
-        // The same guard as the one above, at the other place a copy is made:
-        // a type that could not be made is read as a signature under this, and
-        // `symbol` is sixty-four bytes into one.
-        if (instance->type == NULL) {
-            checker->out_of_memory = true;
-            return error_type(checker);
-        }
-        instance->type->symbol =
-            instance_symbol(program, callee->symbol, bindings, generics);
-        instance->type->type_param_count = 0;
-        instance->symbol = instance->type->symbol;
+    if (!signed_as(checker, instance, callee, expr->span)) {
+        return error_type(checker);
     }
     expr->call.callee->type = instance->type;
+    *asked = true;
     return check_arguments(checker, expr, instance->type);
+}
+
+// And refused before there is a copy to check them against, what is wrong
+// inside the arguments is said all the same.
+static KestType *check_generic(Checker *checker, KestExpr *expr,
+                               const KestType *callee,
+                               const KestType *expected) {
+    uint32_t before = checker->program->diags->error_count;
+    bool asked = false;
+    KestType *type = called_as_copy(checker, expr, callee, expected, &asked);
+    if (!asked) {
+        say_inside(checker, expr, callee, NULL,
+                   checker->program->diags->error_count > before);
+    }
+    return type;
 }
 
 // `Doing` or `world.Doing`: a name for a type, written the way a file writes
@@ -3026,23 +3589,50 @@ static bool names_a_type(const KestExpr *expr) {
            expr->field.object->kind == KEST_EXPR_NAME;
 }
 
+static KestSymbol **methods_taking(Checker *checker, const KestType *object,
+                                   KestSpan name, uint32_t arguments,
+                                   KestSymbol **held, uint32_t room,
+                                   uint32_t *count, bool *from_type);
+
 // Whether `x.f(...)` is a function called on a value rather than a function
-// under a module, an extern under its host type or a case under its enum:
-// what the dotted chain starts from is a name this body holds, a constant, or
-// something worked out -- a call, an index -- and nothing that only names a
-// place. And not a field the value has, which is called as the value it is.
+// under a module, an extern under its host type or a case under its enum. What
+// the first word of the chain stands for settles it, and one word may stand
+// for several things. They are asked in this order, and the first there is is
+// the one:
+//
+//   1. a name this body holds, a parameter among them   a value
+//   2. a constant of the file's own                     a value
+//   3. a function of the file's own that some `f` takes a value
+//   4. an enum, a struct or a set of bits of the file's a case of it
+//   5. a host type of the file's                        an extern under it
+//   6. an imported module, or the file's own            what is under it
+//
+// Under a module, `parts.Kind.A(1)` is a case where `Kind` is a type there,
+// and `parts.NONE.f()` is called on a value where `NONE` is a constant and no
+// type. Beside a function of the word's name `parts.Kind.B.f()` is too. A
+// function no `f` takes is passed over only for something that is there, so
+// that `math.max(a, b)` beside a `fn math` is the module's and
+// `turned.nosuch()` is refused as the method it was written as. 4 to 6 are
+// settled where the name is looked up: here they are all no value.
+//
+// What does not start with a name, a call or an index, is worked out and is a
+// value. And a field the value has is called as the value it is.
+//
+// A program that was accepted keeps its meaning by this order: a table in
+// `tools/check-commands.sh` holds every two of these that may share a word.
 static bool is_method_call(Checker *checker, const KestExpr *expr) {
     const KestExpr *callee = expr->call.callee;
     if (callee->kind != KEST_EXPR_FIELD) {
         return false;
     }
     const KestExpr *root = callee->field.object;
+    const KestExpr *over = NULL;
     while (root->kind == KEST_EXPR_FIELD || root->kind == KEST_EXPR_INDEX) {
+        over = root;
         root = root->kind == KEST_EXPR_FIELD ? root->field.object
                                              : root->index.object;
     }
     if (root->kind != KEST_EXPR_NAME) {
-        // A call, a literal, anything worked out: a value.
         return true;
     }
     const char *text = span_text(checker, root->span);
@@ -3051,7 +3641,40 @@ static bool is_method_call(Checker *checker, const KestExpr *expr) {
     }
     const KestSymbol *global =
         kest_lookup_global(checker->program, text, root->span.length);
-    return global != NULL && global->is_const;
+    bool value = global != NULL && global->is_const;
+    bool function = value && global->type->tag == KEST_T_FN;
+    if (value && !function) {
+        return true;
+    }
+    if (function && over == NULL) {
+        KestSymbol *held[16];
+        uint32_t count = 0;
+        methods_taking(checker, global->type, callee->field.name,
+                       expr->call.arg_count + 1, held, 16, &count, NULL);
+        if (count > 0) {
+            return true;
+        }
+    }
+    // `parts.over`, `parts.NONE` and `parts.Kind`, which are each one name
+    // with a dot in it.
+    const KestExpr *dotted = over != NULL ? over : callee;
+    if (dotted->kind != KEST_EXPR_FIELD) {
+        return value;
+    }
+    const char *whole = span_text(checker, dotted->span);
+    size_t length = dotted->span.length;
+    bool names = kest_lookup_global(checker->program, whole, length) != NULL;
+    bool type = kest_lookup_type(checker->program, whole, length) != NULL;
+    if (over == NULL) {
+        const KestType *cases =
+            kest_lookup_type(checker->program, text, root->span.length);
+        bool made = cases != NULL && cases->tag == KEST_T_ENUM &&
+                    case_called(checker, cases, callee->field.name) != NULL;
+        return function && !names && !type && !made;
+    }
+    // Further along than the type itself is a case of it or a bit, a value.
+    bool direct = callee->field.object == over;
+    return function ? names || !type || !direct : names && !type;
 }
 
 // Whether the value has a field of that name, which is a function held in the
@@ -3060,10 +3683,7 @@ static bool is_method_call(Checker *checker, const KestExpr *expr) {
 // again on the way that is taken.
 static bool calls_a_field(Checker *checker, KestExpr *expr) {
     const KestExpr *callee = expr->call.callee;
-    KestDiags *diags = checker->program->diags;
-    kest_diags_mute(diags, true);
-    KestType *object = check_expr(checker, callee->field.object, NULL);
-    kest_diags_mute(diags, false);
+    KestType *object = asked_quietly(checker, callee->field.object, NULL);
     if (is_error(object) || object->tag != KEST_T_STRUCT) {
         return false;
     }
@@ -3113,6 +3733,99 @@ static size_t module_of(const KestType *type, const char **module) {
     return length - 1;
 }
 
+// Whether a function is declared in that module itself and not under one of
+// its host types or in a module below it.
+static bool declared_in(const char *function, const char *module,
+                        size_t length) {
+    return module != NULL && strncmp(function, module, length) == 0 &&
+           function[length] == '.' &&
+           strchr(function + length + 1, '.') == NULL;
+}
+
+// A function of that name that takes such a value first, under a module this
+// file imports, written the way the file writes it. Not the host's, which only
+// its own module calls, and not one of the file's own or of `from`, where the
+// type was declared: a method is looked for there, and it was refused. NULL
+// where there is none.
+static const char *imported_taking(Checker *checker, KestSpan name,
+                                   const KestType *first, const char *from,
+                                   size_t from_length) {
+    KestProgram *program = checker->program;
+    if (program->diags->muted) {
+        return NULL;
+    }
+    for (uint32_t i = 0; i < program->global_count; i++) {
+        const KestSymbol *one = &program->globals[i];
+        const char *dot = strrchr(one->name, '.');
+        if (dot != NULL && one->type != NULL && one->type->tag == KEST_T_FN &&
+            !one->type->is_foreign && one->type->param_count > 0 &&
+            !declared_in(one->name, program->module, strlen(program->module)) &&
+            !declared_in(one->name, from, from_length) &&
+            kest_word_same(dot + 1, span_text(checker, name), name.length) &&
+            could_take(first, one->type->params[0]) &&
+            !kest_needs_import(program, one->name, strlen(one->name))) {
+            return kest_written_as(program, one->name);
+        }
+    }
+    return NULL;
+}
+
+// The functions called `name` a method on such a value may be, which take it
+// first and as many arguments: the file's own, or where it has none those of
+// the module the type was declared in, which `from_type` says. NULL when there
+// is no memory to look with.
+static KestSymbol **methods_taking(Checker *checker, const KestType *object,
+                                   KestSpan name, uint32_t arguments,
+                                   KestSymbol **held, uint32_t room,
+                                   uint32_t *count, bool *from_type) {
+    const char *places[2] = {checker->program->module, NULL};
+    size_t lengths[2] = {strlen(checker->program->module), 0};
+    lengths[1] = module_of(object, &places[1]);
+    *count = 0;
+    for (int at = 0; at < 2; at++) {
+        // A file that names no module has its own functions under nothing.
+        if (places[at] == NULL || (at == 1 && lengths[1] == 0) ||
+            (at == 1 && lengths[1] == lengths[0] &&
+             strncmp(places[1], places[0], lengths[0]) == 0)) {
+            continue;
+        }
+        char stack[256];
+        size_t written = 0;
+        const char *joined = qualified(checker, places[at], lengths[at],
+                                       span_text(checker, name), name.length,
+                                       stack, sizeof stack, &written);
+        if (joined == NULL) {
+            continue;
+        }
+        uint32_t there = 0;
+        KestSymbol **found = kest_overloads(checker->program, joined, written,
+                                            held, room, &there);
+        if (found == NULL) {
+            checker->out_of_memory = true;
+            return NULL;
+        }
+        // The ones that take this first, kept in place: none is written past
+        // the one being read.
+        uint32_t kept = 0;
+        for (uint32_t i = 0; i < there; i++) {
+            const KestType *takes = found[i]->type;
+            if (takes != NULL && takes->tag == KEST_T_FN &&
+                takes->param_count == arguments &&
+                could_take(object, takes->params[0])) {
+                found[kept++] = found[i];
+            }
+        }
+        if (kept > 0) {
+            *count = kept;
+            if (from_type != NULL) {
+                *from_type = at == 1;
+            }
+            return found;
+        }
+    }
+    return held;
+}
+
 // `x.f(a)` read as `f(x, a)`. The function is looked for where the file's own
 // are and where `x`'s type was declared, and taken if the first thing it takes
 // could be `x`; the language's own come last, so a module's `get` is the one a
@@ -3141,9 +3854,11 @@ static KestType *check_method(Checker *checker, KestExpr *expr,
         expr->call.arg_count++;
         expr->call.method = true;
     }
-    KestType *object = check_expr(checker, expr->call.args[0], NULL);
+    // Said aloud where the arguments are, once the function is known, or here
+    // where there will be none.
+    KestType *object = asked_quietly(checker, expr->call.args[0], NULL);
     if (is_error(object)) {
-        for (uint32_t i = 1; i < expr->call.arg_count; i++) {
+        for (uint32_t i = 0; i < expr->call.arg_count; i++) {
             check_expr(checker, expr->call.args[i], NULL);
         }
         return error_type(checker);
@@ -3152,63 +3867,27 @@ static KestType *check_method(Checker *checker, KestExpr *expr,
     const char *text = span_text(checker, name);
 
     KestSymbol *held[16];
-    KestSymbol **candidates = held;
     uint32_t count = 0;
-    const char *places[2] = {checker->program->module, NULL};
-    size_t lengths[2] = {strlen(checker->program->module), 0};
-    lengths[1] = module_of(object, &places[1]);
-    for (int at = 0; at < 2; at++) {
-        // A file that names no module has its own functions under nothing.
-        if (places[at] == NULL || (at == 1 && lengths[1] == 0) ||
-            (at == 1 && lengths[1] == lengths[0] &&
-             strncmp(places[1], places[0], lengths[0]) == 0)) {
-            continue;
-        }
-        char stack[256];
-        size_t written = 0;
-        const char *joined =
-            qualified(checker, places[at], lengths[at], text, name.length,
-                      stack, sizeof stack, &written);
-        if (joined == NULL) {
-            continue;
-        }
-        uint32_t there = 0;
-        KestSymbol **found =
-            kest_overloads(checker->program, joined, written, held, 16, &there);
-        if (found == NULL) {
-            checker->out_of_memory = true;
-            return error_type(checker);
-        }
-        // The ones that take this first, kept in place: none is written past
-        // the one being read.
-        uint32_t kept = 0;
-        for (uint32_t i = 0; i < there; i++) {
-            const KestType *takes = found[i]->type;
-            if (takes != NULL && takes->tag == KEST_T_FN &&
-                takes->param_count == expr->call.arg_count &&
-                could_take(object, takes->params[0])) {
-                found[kept++] = found[i];
-            }
-        }
-        candidates = found;
-        count = kept;
-        if (count > 0 && at == 1) {
-            // Reached through the module the type came from, which the file
-            // has to have asked for like any other name under it.
-            if (!kest_import_by_path(checker->program, places[at],
-                                     lengths[at])) {
-                report(checker, name, "K0325",
-                       "this file does not import `%.*s`", (int)lengths[at],
-                       places[at]);
-                suggest(checker, "`%.*s` is where `%s` takes a `%s`",
-                        (int)lengths[at], places[at], joined,
-                        type_name(checker, object));
-                return error_type(checker);
-            }
-        }
-        if (count > 0) {
-            break;
-        }
+    bool from_type = false;
+    KestSymbol **candidates =
+        methods_taking(checker, object, name, expr->call.arg_count, held, 16,
+                       &count, &from_type);
+    if (candidates == NULL) {
+        return error_type(checker);
+    }
+    const char *place = NULL;
+    size_t place_length = module_of(object, &place);
+    if (from_type &&
+        !kest_import_by_path(checker->program, place, place_length)) {
+        // Reached through the module the type came from, which the file has
+        // to have asked for like any other name under it.
+        report(checker, name, "K0325", "this file does not import `%.*s`",
+               (int)place_length, place);
+        suggest(checker, "`%.*s` is where `%.*s.%.*s` takes a `%s`",
+                (int)place_length, place, (int)place_length, place,
+                (int)name.length, text, type_name(checker, object));
+        say_inside(checker, expr, NULL, NULL, true);
+        return error_type(checker);
     }
     if (count > 1) {
         return check_overloaded(checker, expr, candidates, count);
@@ -3230,25 +3909,33 @@ static KestType *check_method(Checker *checker, KestExpr *expr,
     }
     report(checker, name, "K0307", "nothing called `%.*s` takes a `%s` first",
            (int)name.length, text, type_name(checker, object));
-    // Where it would have been looked for, and whether that is a module this
-    // file reads at all: one it did not import is one nothing was looked for
-    // in.
-    if (lengths[1] == 0) {
+    // A module this file imports may have it, `math.abs` for a number, and is
+    // not looked in because no number was declared there. Where it would have
+    // been looked for otherwise, and whether that is a module this file reads
+    // at all: one it did not import is one nothing was looked for in.
+    const char *elsewhere =
+        imported_taking(checker, name, object, place, place_length);
+    if (elsewhere != NULL) {
+        suggest(checker,
+                "`%s(...)` takes one: `x.f(a)` looks in this file and where "
+                "the type of `x` was declared",
+                elsewhere);
+    } else if (place_length == 0) {
         suggest(checker, "`x.f(a)` is `f(x, a)` for a function this file "
                          "declares");
-    } else if (!kest_import_by_path(checker->program, places[1], lengths[1])) {
+    } else if (!kest_import_by_path(checker->program, place, place_length)) {
         suggest(checker,
                 "`x.f(a)` is `f(x, a)` for a function this file or "
                 "`%.*s` declares, and this file does not import "
                 "`%.*s`",
-                (int)lengths[1], places[1], (int)lengths[1], places[1]);
+                (int)place_length, place, (int)place_length, place);
     } else {
         suggest(checker,
                 "`x.f(a)` is `f(x, a)` for a function this file or "
                 "`%.*s` declares",
-                (int)lengths[1], places[1]);
+                (int)place_length, place);
     }
-    for (uint32_t i = 1; i < expr->call.arg_count; i++) {
+    for (uint32_t i = 0; i < expr->call.arg_count; i++) {
         check_expr(checker, expr->call.args[i], NULL);
     }
     return error_type(checker);
@@ -3324,9 +4011,14 @@ static KestType *check_call(Checker *checker, KestExpr *expr,
             report_unimported(checker, owner);
             kest_program_type_used(checker->program, owner, choice);
             if (choice->type_param_count > 0) {
-                choice = copy_of_case(checker, expr, choice,
-                                      expr->call.callee->field.name, expected);
+                uint32_t before = checker->program->diags->error_count;
+                KestSpan word = expr->call.callee->field.name;
+                const KestVariantType *carried =
+                    case_called(checker, choice, word);
+                choice = copy_of_case(checker, expr, choice, word, expected);
                 if (choice == NULL) {
+                    say_inside(checker, expr, NULL, carried,
+                               checker->program->diags->error_count > before);
                     return error_type(checker);
                 }
             }
@@ -3349,8 +4041,12 @@ static KestType *check_call(Checker *checker, KestExpr *expr,
             // A shape is not a type. Which copy is meant comes from what it
             // is built with, the same way a generic call works.
             if (type->type_param_count > 0) {
+                uint32_t before = checker->program->diags->error_count;
+                const KestType *shape = type;
                 type = copy_wanted(checker, expr, type, expected);
                 if (type == NULL) {
+                    say_inside(checker, expr, shape, NULL,
+                               checker->program->diags->error_count > before);
                     return error_type(checker);
                 }
             }
@@ -3403,6 +4099,10 @@ static KestType *check_call(Checker *checker, KestExpr *expr,
                                    type->tag == KEST_T_FLOAT));
                 KestType *from = check_expr(checker, expr->call.args[i],
                                             same_kind ? type : NULL);
+                if (literal == NULL && type->tag == KEST_T_FLOAT &&
+                    type->width == 64) {
+                    say_worked_out_narrow(checker, expr->call.args[i]);
+                }
                 // A flag set is bits over an integer, so a number of that
                 // width is what it already is. A narrower one would lose
                 // flags silently, which is what nothing here does.
@@ -3569,6 +4269,7 @@ static KestType *check_call(Checker *checker, KestExpr *expr,
                 }
             }
         }
+        say_inside(checker, expr, NULL, NULL, true);
         return error_type(checker);
     }
 
@@ -3942,6 +4643,7 @@ static KestType *check_field(Checker *checker, KestExpr *expr,
                                    "a copy exists per set of types it is "
                                    "called with, and a value would be one of "
                                    "them");
+                unless_wanted(checker, expected);
                 return error_type(checker);
             }
             return host->type;
@@ -4166,6 +4868,7 @@ static KestType *check_array(Checker *checker, KestExpr *expr,
                "an empty array has no element type here");
         kest_diags_suggest(checker->program->diags,
                            "write it down: `let a: [i32] = []`");
+        unless_wanted(checker, expected);
         return error_type(checker);
     }
     if (fixed) {
@@ -4256,7 +4959,10 @@ static bool is_comparison(KestTokenKind op) {
 }
 
 // Numbers have an order and so does text, by its bytes, and only the
-// comparisons use text's.
+// comparisons use text's. `/` and `%` go together, which is the rule the whole
+// numbers already keep, and a float keeps it too: `kest_left_over` answers for
+// every pair C has an answer for, and for the pair it has none for the answer
+// is what is not a number rather than a program that stops.
 static bool applies(const KestProgram *program, const KestType *type,
                     KestTokenKind op) {
     if (type == NULL) {
@@ -4380,6 +5086,8 @@ static KestType *check_binary(Checker *checker, KestExpr *expr,
                "`%s` needs both sides to have one type, found `%s` and `%s`",
                kest_token_bare(op, spelling, sizeof(spelling)),
                type_name(checker, left), type_name(checker, right));
+        say_unwritten(checker, expr->binary.left->span, left, right);
+        say_unwritten(checker, expr->binary.right->span, right, left);
         return logical ? builtin(checker, "bool") : error_type(checker);
     }
 
@@ -4408,8 +5116,7 @@ static KestType *check_binary(Checker *checker, KestExpr *expr,
         // arrays are equal when they hold the same things and comparing the
         // handles answers a different question.
         const KestType *without = NULL;
-        if (!is_error(left) &&
-            !has_equality(checker->program, left, &without)) {
+        if (!is_error(left) && !comparing(checker, left, &without)) {
             report(checker, expr->span, "K0314", "`%s` does not apply to `%s`",
                    kest_token_bare(op, spelling, sizeof(spelling)),
                    type_name(checker, left));
@@ -4482,28 +5189,31 @@ static KestType *check_binary(Checker *checker, KestExpr *expr,
         // one way and there is nothing for a program to decide; which
         // of them comes first is a choice, and there are as many orders as
         // fields. So this does not offer a default -- it says the choice is
-        // there and what shape the answer takes.
+        // there and what shape the answer takes. Only for a comparison: the
+        // four below are about an order, and arithmetic on a struct, a case,
+        // a run or a `bool` was told to write one.
         bool told = left != NULL &&
                     applies(checker->program, left->element, op) &&
                     say_if_let(checker, left, NULL);
+        bool order = is_comparison(op);
         if (told) {
             // An optional said the one thing there is to say about one.
-        } else if (left != NULL && left->tag == KEST_T_STRUCT) {
+        } else if (order && left != NULL && left->tag == KEST_T_STRUCT) {
             suggest(checker,
                     "there are as many orders as fields, so write the one you "
                     "mean: `fn(%s, %s) -> bool`, handed to what sorts",
                     type_name(checker, left), type_name(checker, left));
-        } else if (left != NULL && left->tag == KEST_T_ENUM) {
+        } else if (order && left != NULL && left->tag == KEST_T_ENUM) {
             kest_diags_suggest(checker->program->diags,
                                "a case is a name rather than a place in a "
                                "line; `match` on it, or carry the number you "
                                "mean");
-        } else if (left != NULL &&
+        } else if (order && left != NULL &&
                    (left->tag == KEST_T_ARRAY || left->tag == KEST_T_FIXED ||
                     left->tag == KEST_T_STORE)) {
             kest_diags_suggest(checker->program->diags,
                                "walk them and compare what they hold");
-        } else if (left != NULL && left->tag == KEST_T_BOOL) {
+        } else if (order && left != NULL && left->tag == KEST_T_BOOL) {
             kest_diags_suggest(checker->program->diags,
                                "one of two is not an order; `!a && b` is the "
                                "one somebody usually means");
@@ -4519,19 +5229,6 @@ static KestType *check_binary(Checker *checker, KestExpr *expr,
                                "`text.join` joins a run of them");
         }
         return logical ? builtin(checker, "bool") : error_type(checker);
-    }
-    // `/` and `%` go together, which is the rule the whole numbers already
-    // keep. A float keeps it too: `kest_left_over` answers for every pair C
-    // has an answer for, and for the pair it has none for the answer is what
-    // is not a number rather than a program that stops.
-    if (op == KEST_TOK_PERCENT && !is_error(left) && left->tag != KEST_T_INT &&
-        left->tag != KEST_T_FLOAT) {
-        report(checker, expr->span, "K0314", "`%%` does not apply to `%s`",
-               type_name(checker, left));
-        if (left->element != NULL && left->element->tag == KEST_T_INT) {
-            say_if_let(checker, left, NULL);
-        }
-        return error_type(checker);
     }
 
     return logical ? builtin(checker, "bool") : left;
@@ -4588,19 +5285,20 @@ static void check_literal_fits(Checker *checker, const KestExpr *expr,
                checker->negating ? "-" : "", (int)expr->span.length,
                span_text(checker, expr->span), type_name(checker, type));
         // The two questions that look like one: this says the number is one
-        // of these, and a conversion says to make one of these out of it. The
-        // second keeps what it has room for, which is a thing somebody may
-        // mean and has to write.
+        // of these, and cutting it to one keeps what it has room for, which
+        // is a thing somebody may mean and has to write -- through
+        // `std.wrapping`, since a conversion stops where the number does not
+        // fit.
         if (!overflow) {
             // No article in front of the type name: `a i8` and `an u8` are
             // both wrong, and which one a name wants is a question about how
             // it is said out loud.
+            const char *name = type_name(checker, type);
             kest_diags_suggest(checker->program->diags,
                                "a number written down as `%s` has to fit in "
-                               "one; `%s(n)` makes one out of any number, "
-                               "keeping what it has room for",
-                               type_name(checker, type),
-                               type_name(checker, type));
+                               "one; `wrapping.to%c%s(n)` from `std.wrapping` "
+                               "keeps what it has room for",
+                               name, name[0] == 'i' ? 'I' : 'U', name + 1);
         }
     }
 }
@@ -5005,9 +5703,105 @@ static int64_t byte_of(Checker *checker, KestSpan span) {
     return (unsigned char)inside[0];
 }
 
+// The case of a `failure` enum that says it worked, or NULL.
+static const KestVariantType *ok_case(const KestType *choice) {
+    for (uint32_t c = 0; c < choice->case_count; c++) {
+        if (choice->cases[c].ok) {
+            return &choice->cases[c];
+        }
+    }
+    return NULL;
+}
+
+// `try e`: what `e` holds when it worked, and the function left with the
+// failure when it did not. Which failure it leaves with is the function's
+// own shape, so the shape is checked here rather than where it returns.
+static KestType *check_try(Checker *checker, KestExpr *expr) {
+    bool placed = checker->may_try == expr;
+    KestExpr *operand = expr->unary.operand;
+    // `try try e` opens twice, and is still nothing but what the statement
+    // works out.
+    checker->may_try = placed ? operand : NULL;
+    // Nothing is wanted of it: a `T` where a `T?` is wanted becomes one, and
+    // `try` would then open a value that was never missing.
+    KestType *made = check_expr(checker, operand, NULL);
+    checker->may_try = NULL;
+    if (is_error(made)) {
+        return error_type(checker);
+    }
+    if (checker->in_a_block) {
+        report(checker, expr->span, "K0367",
+               "a block runs inside the function it is handed to, so `try` "
+               "has nowhere to return to");
+        suggest(checker, "look with `if let` or `if` inside the block");
+        return error_type(checker);
+    }
+    if (!placed) {
+        report(checker, expr->span, "K0372",
+               "`try` is written as the whole of a statement, a `let`'s value "
+               "or a `return`'s, and here something else is worked out "
+               "around it");
+        suggest(checker, "write `let x = try ...` on a line of its own, and "
+                         "use `x` here");
+    }
+    const KestType *gives = checker->result;
+    if (made->tag == KEST_T_OPTIONAL) {
+        if (gives == NULL || gives->tag != KEST_T_OPTIONAL) {
+            report(checker, expr->span, "K0373",
+                   "`try` on `%s` gives back `none` when there is none, and "
+                   "this function gives back `%s`",
+                   type_name(checker, made),
+                   gives == NULL ? "nothing" : type_name(checker, gives));
+            suggest(checker, "look with `if let`, or give back an optional");
+            return error_type(checker);
+        }
+        return made->element;
+    }
+    if (made->tag == KEST_T_ENUM && made->failure) {
+        const KestVariantType *ok = ok_case(made);
+        // Refused where the enum was declared.
+        if (ok == NULL || ok->payload_count != 1) {
+            return error_type(checker);
+        }
+        bool same = gives != NULL && gives->tag == KEST_T_ENUM &&
+                    (kest_type_equal(gives, made) ||
+                     (made->shape != NULL && gives->shape == made->shape));
+        if (!same) {
+            report(checker, expr->span, "K0373",
+                   "`try` on `%s` hands its failure to the caller as it is, "
+                   "and this function gives back `%s`",
+                   type_name(checker, made),
+                   gives == NULL ? "nothing" : type_name(checker, gives));
+            suggest(checker, "look with `match`, or give back the same enum");
+            return error_type(checker);
+        }
+        return ok->payload[0];
+    }
+    if (made->tag == KEST_T_BOOL && says_it_worked(operand)) {
+        const KestDecl *function = checker->function;
+        if (function == NULL || function->kind != KEST_DECL_FN ||
+            !function->function.fails) {
+            report(checker, expr->span, "K0373",
+                   "`try` on whether a call worked gives back `false` when "
+                   "it did not, and this function is not marked `fails`");
+            suggest(checker, "look with `if`, or give back `bool fails`");
+            return error_type(checker);
+        }
+        return builtin(checker, "void");
+    }
+    report(checker, expr->span, "K0373",
+           "`try` opens an optional, an enum marked `failure`, or the `bool` "
+           "of a call marked `fails`, and this is `%s`",
+           type_name(checker, made));
+    suggest(checker, "an answer that says whether it worked is one of those");
+    return error_type(checker);
+}
+
 static KestType *check_expr_kind(Checker *checker, KestExpr *expr,
                                  const KestType *expected) {
     switch (expr->kind) {
+    case KEST_EXPR_TRY:
+        return check_try(checker, expr);
     // A block is handed to what takes one, which checks it there; anywhere
     // else it is a value, which it is not.
     case KEST_EXPR_BLOCK:
@@ -5016,12 +5810,17 @@ static KestType *check_expr_kind(Checker *checker, KestExpr *expr,
                "nothing anywhere else");
         suggest(checker, "a function that takes one says so: `f: "
                          "block(i32) -> i32`");
+        unless_wanted(checker, expected);
         return error_type(checker);
     case KEST_EXPR_INT: {
         KestType *type = expected != NULL && expected->tag == KEST_T_INT
                              ? (KestType *)expected
                              : literal_alone(checker, expr);
+        uint32_t before = checker->program->diags->count;
         check_literal_fits(checker, expr, type);
+        if (checker->program->diags->count > before) {
+            unless_wanted(checker, expected);
+        }
         return type;
     }
 
@@ -5054,6 +5853,7 @@ static KestType *check_expr_kind(Checker *checker, KestExpr *expr,
             kest_diags_suggest(
                 checker->program->diags,
                 "write what it is missing: `let x: i32? = none`");
+            unless_wanted(checker, expected);
             return error_type(checker);
         }
         return (KestType *)expected;
@@ -5137,7 +5937,10 @@ static KestType *check_expr_kind(Checker *checker, KestExpr *expr,
             // the cases of an enum both have one now, and it is the same one
             // every other value has: the source that builds them.
             const KestType *without = NULL;
-            if (!is_error(type) && !kest_type_has_text(type, &without)) {
+            if (!is_error(type) && !type->writes) {
+                type->writes = kest_type_has_text(type, &without);
+            }
+            if (!is_error(type) && !type->writes) {
                 report(checker, hole->span, "K0324",
                        "there is no text for `%s`", type_name(checker, type));
                 if (without != NULL && without != type) {
@@ -5164,9 +5967,13 @@ static KestType *check_expr(Checker *checker, KestExpr *expr,
         return error_type(checker);
     }
     // Every copy of a generic is checked again, so what copies cost is
-    // counted here too.
-    kest_diags_work(checker->program->diags, 1);
+    // counted here too. Past what was given nothing more is walked: a ceiling
+    // the walk goes on under is no ceiling.
+    if (!kest_diags_work(checker->program->diags, 1)) {
+        return error_type(checker);
+    }
     KestType *type = check_expr_kind(checker, expr, expected);
+    kest_say_unsaid(checker->program, type);
 
     // A value standing where an optional is wanted becomes one. It is the
     // only conversion the language does, and it loses nothing.
@@ -5179,7 +5986,20 @@ static KestType *check_expr(Checker *checker, KestExpr *expr,
     if (expected != NULL && expected->tag == KEST_T_OPTIONAL && type != NULL &&
         type->tag != KEST_T_ERROR && kest_type_equal(type, expected->element)) {
         expr->wrapped = true;
-        type = (KestType *)expected;
+        // A function named here is an optional of that function's own type:
+        // its symbol is how the compiler finds which function it is, and the
+        // type wanted has none. The two are laid out alike and the function's
+        // fits wherever the one wanted does.
+        if (type->tag == KEST_T_FN && type->symbol != NULL) {
+            KestType *own = kest_optional_of(
+                checker->program, type, checker->program->source, expr->span);
+            if (own == NULL) {
+                checker->out_of_memory = true;
+            }
+            type = own != NULL ? own : (KestType *)expected;
+        } else {
+            type = (KestType *)expected;
+        }
     }
 
     expr->type = type;
@@ -5559,7 +6379,9 @@ static void check_fields_walk(Checker *checker, KestStmt *stmt) {
 }
 
 static void check_stmt(Checker *checker, KestStmt *stmt) {
-    kest_diags_work(checker->program->diags, 1);
+    if (!kest_diags_work(checker->program->diags, 1)) {
+        return;
+    }
     switch (stmt->kind) {
     case KEST_STMT_LET: {
         KestType *declared = NULL;
@@ -5567,6 +6389,7 @@ static void check_stmt(Checker *checker, KestStmt *stmt) {
             declared = kest_resolve_type_ref(checker->program, stmt->let.type);
         }
         uint32_t said = checker->program->diags->count;
+        checker->may_try = stmt->let.value;
         KestType *value = check_expr(checker, stmt->let.value, declared);
         if (declared != NULL && !kest_type_equal(value, declared)) {
             expected_but(checker, stmt->let.value->span, declared, value,
@@ -5590,6 +6413,12 @@ static void check_stmt(Checker *checker, KestStmt *stmt) {
         // type, so every reading of it is quiet. One mistake, one message.
         if (declared == NULL && value != NULL && value->tag == KEST_T_VOID) {
             value = error_type(checker);
+        }
+        // `let _ = f()` throws the value away on purpose: it names nothing,
+        // so it can be written twice in one scope, nothing is told it was
+        // not read, and a reading of `_` finds no name.
+        if (let_discards(checker, stmt)) {
+            break;
         }
         declare_local(checker, stmt->let.name,
                       declared != NULL ? declared : value);
@@ -5710,10 +6539,13 @@ static void check_stmt(Checker *checker, KestStmt *stmt) {
         if (vector_step) {
             as_component(checker, stmt->assign.value, &value);
         }
+        // What is written has to fit where it goes, and not the other way
+        // round: a function goes into a place only if it promises at least
+        // what the place does, since a call through the place counts on it.
         if (vector_step &&
             vector_answer(stmt->assign.op, target, value) == target) {
             // One of the four, with what it may take.
-        } else if (!kest_type_equal(target, value)) {
+        } else if (!kest_type_equal(value, target)) {
             expected_but(checker, stmt->assign.value->span, target, value,
                          "this assignment");
         }
@@ -5741,8 +6573,11 @@ static void check_stmt(Checker *checker, KestStmt *stmt) {
         // and leaves it lying there, which is `a == b` written where `a = b`
         // was meant, and every other slip of that shape.
         const KestExpr *value = stmt->value;
+        // A `try` does: it may leave, and what it opened is dropped the way a
+        // call's answer is.
         bool does_something =
             value == NULL || value->kind == KEST_EXPR_CALL ||
+            value->kind == KEST_EXPR_TRY ||
             (value->kind == KEST_EXPR_MATCH && !value->choose->gives) ||
             (value->kind == KEST_EXPR_IF && value->branch != NULL &&
              !value->branch->gives);
@@ -5752,17 +6587,29 @@ static void check_stmt(Checker *checker, KestStmt *stmt) {
         // than against nothing: `none` has a type there, and a reader who
         // forgot the word is not also told that the value they meant to give
         // back is not a value at all.
+        if (stmt->kind == KEST_STMT_EXPR) {
+            checker->may_try = stmt->value;
+        }
         KestType *made = check_expr(
             checker, stmt->value,
             !does_something && stmt->kind == KEST_STMT_EXPR ? checker->result
                                                             : NULL);
-        if (!does_something && !is_error(made) &&
-            (made == NULL || made->tag != KEST_T_VOID) && !stmt->passed_over) {
+        bool idle = !does_something && !is_error(made) &&
+                    (made == NULL || made->tag != KEST_T_VOID) &&
+                    !stmt->passed_over;
+        if (idle) {
             report(checker, stmt->span, "K0345",
                    "this works out a value and nothing takes it");
             kest_diags_suggest(checker->program->diags,
                                "give it a name with `let`, return it, or "
                                "write the call that does something");
+        }
+        // Said once: a value nothing takes is that already. A deferred call
+        // is held to it too: it runs on the way out, often the way out of a
+        // failure, which is where a second one hides best.
+        if (!idle && !stmt->drops && !stmt->passed_over) {
+            dropped_failure(checker, stmt->value, made,
+                            stmt->kind == KEST_STMT_DEFER);
         }
         break;
     }
@@ -5852,7 +6699,7 @@ static void check_stmt(Checker *checker, KestStmt *stmt) {
             // writes went somewhere else, so it counts as written.
             stmt->each->name_written = checker->local_count <= counted ||
                                        checker->locals[counted].written;
-            checker->local_count = counted;
+            forget_from(checker, counted);
             break;
         }
         KestType *sequence = check_expr(checker, stmt->each->sequence, NULL);
@@ -5942,6 +6789,7 @@ static void check_stmt(Checker *checker, KestStmt *stmt) {
             }
             break;
         }
+        checker->may_try = stmt->result;
         KestType *value = check_expr(checker, stmt->result, want);
         if (want != NULL && want->tag == KEST_T_VOID) {
             report(checker, stmt->result->span, "K0310",
@@ -6055,6 +6903,7 @@ static bool expr_leaves(const KestExpr *expr) {
     case KEST_EXPR_BLOCK:
         return false;
     case KEST_EXPR_UNARY:
+    case KEST_EXPR_TRY:
         return expr_leaves(expr->unary.operand);
     case KEST_EXPR_BINARY:
         return expr_leaves(expr->binary.left) ||
@@ -6256,12 +7105,51 @@ static const KestType *resumes_from(Checker *checker, const KestDecl *decl,
     return NULL;
 }
 
+// What a body is held to, each a condition over what it is handed. An
+// `ensures` reads what it gives back as `result`, a name that stands for that
+// only there: it is gone again before the body, which may name its own.
+static void check_contracts(Checker *checker, const KestDecl *decl,
+                            KestType *signature) {
+    KestContracts held = kest_contracts(decl);
+    uint32_t count = held.count;
+    for (uint32_t c = 0; c < held.requires_count; c++) {
+        check_condition(checker, held.items[c], "`requires`");
+    }
+    if (held.requires_count == count) {
+        return;
+    }
+    uint32_t before = checker->local_count;
+    const KestType *gives = signature->result;
+    if (gives != NULL && gives->tag != KEST_T_VOID) {
+        KestSpan first = held.items[held.requires_count]->span;
+        const Local *taken = find_local(checker, "result", 6);
+        if (taken != NULL) {
+            report(checker, taken->span, "K0318",
+                   "`result` is what `%.*s` gives, in an `ensures`, and a "
+                   "parameter has its name",
+                   (int)decl->name.length, span_text(checker, decl->name));
+            kest_diags_suggest(checker->program->diags,
+                               "call the parameter something else");
+            return;
+        }
+        declare_named(checker, "result", 6, first, (KestType *)gives);
+        if (checker->local_count > before) {
+            checker->locals[checker->local_count - 1].is_parameter = true;
+        }
+    }
+    for (uint32_t c = held.requires_count; c < count; c++) {
+        check_condition(checker, held.items[c], "`ensures`");
+    }
+    forget_from(checker, before);
+}
+
 // One body against one signature. A generic copy is the same thing with its
 // type names bound, which is what makes a copy not a special case.
 static bool check_function(KestProgram *program, Checker *checker,
                            const KestDecl *decl, KestType *signature) {
     const char *name = kest_span_text(program->source, decl->name);
     checker->local_count = 0;
+    checker->among = ++program->scopes;
     checker->depth = 0;
     checker->loop_depth = 0;
     checker->result = signature->result;
@@ -6277,6 +7165,7 @@ static bool check_function(KestProgram *program, Checker *checker,
     }
 
     uint32_t body = checker->local_count;
+    check_contracts(checker, decl, signature);
     checker->resume_cases = NULL;
     checker->waited = NULL;
     checker->waits = 0;
@@ -6510,12 +7399,14 @@ bool kest_retype_instance(KestProgram *program, KestInstance *instance) {
     }
     Checker checker = {0};
     checker.program = program;
-    kest_diags_mute(program->diags, true);
+    KestCeilings said = program->said;
+    bool was_quiet = kest_diags_mute(program->diags, true);
     kest_bind_types(program, instance->names, instance->bindings,
                     instance->count);
     bool ok = check_function(program, &checker, instance->decl, instance->type);
     kest_unbind_types(program);
-    kest_diags_mute(program->diags, false);
+    kest_diags_mute(program->diags, was_quiet);
+    program->said = said;
     return ok;
 }
 
@@ -6527,6 +7418,7 @@ static bool is_called(const KestSymbol *symbol, const char *name) {
 }
 
 bool kest_check_bodies(KestProgram *program, KestUnits *units) {
+    program->declared_types = program->type_count;
     // The file that was named, kept because `program->source` is whichever
     // unit was last worked on and the warnings at the end of this are about
     // the file somebody asked about. Everything else was reached from it.
@@ -6548,6 +7440,7 @@ bool kest_check_bodies(KestProgram *program, KestUnits *units) {
     // this runs until nothing new appears rather than once over a list.
     Checker checker = {0};
     checker.program = program;
+    KestSpoken spoken = {0};
     bool more = true;
     while (more) {
         more = false;
@@ -6572,6 +7465,9 @@ bool kest_check_bodies(KestProgram *program, KestUnits *units) {
             checker.asking.length = 0;
             checker.asking_source = NULL;
             kest_unbind_types(program);
+            // What the body says of itself is said once, however many copies
+            // of it there are.
+            kest_diags_once(program->diags, &spoken, before);
             // Everything this copy's body had to say is about this copy, so
             // each of them is told which copy and where it was asked for. A
             // body says more than one thing, which is why the note goes on

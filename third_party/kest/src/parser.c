@@ -287,6 +287,18 @@ static bool expect(Parser *parser, KestTokenKind kind) {
     KestToken found = peek(parser);
     error_at(parser, found.span, "K0201", "expected %s, found %s",
              kest_token_name(kind), kest_token_name(found.kind));
+    // A word of the language standing where a name goes. What follows says it
+    // was meant as one: before another name it begins something, and what is
+    // missing there is something else.
+    const char *word = span_text(parser, found.span);
+    bool letters = found.span.length > 0 && word[0] >= 'a' && word[0] <= 'z';
+    if (kind == KEST_TOK_IDENT && found.kind != KEST_TOK_IDENT && letters &&
+        peek_at(parser, 1).kind != KEST_TOK_IDENT) {
+        suggest(parser,
+                "`%.*s` is a word of the language, so nothing can be "
+                "named it",
+                (int)found.span.length, word);
+    }
     return false;
 }
 
@@ -454,6 +466,12 @@ static void end_statement(Parser *parser) {
     recover_statement(parser);
 }
 
+// Just past the token read last: where a block that was just read ends.
+static uint32_t past_last(const Parser *parser) {
+    KestSpan last = parser->tokens[parser->position - 1].span;
+    return last.offset + last.length;
+}
+
 static KestSpan span_between(KestSpan from, KestSpan to) {
     KestSpan span = {from.offset, to.offset + to.length - from.offset};
     return span;
@@ -616,7 +634,67 @@ static void close_generic(Parser *parser) {
     expect(parser, KEST_TOK_GT);
 }
 
+// How deep one expression or one type may be written inside another. A parser
+// of this shape follows nesting with the machine's own stack, and so does
+// everything that walks the tree after it -- so a program nested deeper than
+// the stack is tall is a crash rather than a refusal, and no amount of memory
+// makes it not one. The deepest expression anything in this tree writes is
+// seven.
+//
+// A number rather than a guard on the stack, because a stack that has run out
+// cannot be asked about portably and a program that is refused knows where it
+// stands.
+#define MAX_NESTING 128
+
+static void types_too_deep(Parser *parser, KestSpan where) {
+    if (!parser->recovering) {
+        error_at(parser, where, "K0215", "types nest more than %d deep",
+                 MAX_NESTING);
+        suggest(parser, "give a piece of it a name: a `struct` holds it and "
+                        "is one type");
+    }
+}
+
+// Whether a type is within that, counted from what it is made of. A `?` goes
+// round what is already read, so a run of them goes as deep as it is long and
+// the parser no deeper than it was.
+static bool type_nests(Parser *parser, KestTypeRef *type) {
+    uint32_t under = type->element == NULL ? 0 : type->element->depth;
+    for (uint32_t i = 0; i < type->arg_count; i++) {
+        if (type->args != NULL && type->args[i] != NULL &&
+            type->args[i]->depth > under) {
+            under = type->args[i]->depth;
+        }
+    }
+    type->depth = under + 1;
+    if (type->depth <= MAX_NESTING) {
+        return true;
+    }
+    types_too_deep(parser, type->span);
+    return false;
+}
+
+static KestTypeRef *type_within(Parser *parser);
+
 static KestTypeRef *parse_type(Parser *parser) {
+    if (parser->nesting >= MAX_NESTING) {
+        types_too_deep(parser, peek(parser).span);
+        // What opens the levels under it is read past: a `fn` left standing
+        // is where the next declaration would be looked for.
+        while (check(parser, KEST_TOK_FN) || check(parser, KEST_TOK_LPAREN) ||
+               check(parser, KEST_TOK_RPAREN) ||
+               check(parser, KEST_TOK_ARROW)) {
+            advance(parser);
+        }
+        return NULL;
+    }
+    parser->nesting++;
+    KestTypeRef *type = type_within(parser);
+    parser->nesting--;
+    return type;
+}
+
+static KestTypeRef *type_within(Parser *parser) {
     KestSpan start = current_span(parser);
     KestTypeRef *type = KEST_ARENA_NEW(parser->arena, KestTypeRef);
     if (type == NULL) {
@@ -662,7 +740,7 @@ static KestTypeRef *parse_type(Parser *parser) {
                        &type->deterministic);
         type->span =
             span_between(start, parser->tokens[parser->position - 1].span);
-        return type;
+        return type_nests(parser, type) ? type : NULL;
     }
 
     if (match(parser, KEST_TOK_LBRACKET)) {
@@ -735,6 +813,9 @@ static KestTypeRef *parse_type(Parser *parser) {
     }
 
     type->span = span_between(start, parser->tokens[parser->position - 1].span);
+    if (!type_nests(parser, type)) {
+        return NULL;
+    }
 
     while (check(parser, KEST_TOK_QUESTION)) {
         KestSpan mark = advance(parser).span;
@@ -747,6 +828,9 @@ static KestTypeRef *parse_type(Parser *parser) {
         optional->element = type;
         optional->span = span_between(start, mark);
         type = optional;
+        if (!type_nests(parser, type)) {
+            return NULL;
+        }
     }
     return type;
 }
@@ -1064,6 +1148,7 @@ static KestExpr *parse_match(Parser *parser) {
             if (!parse_block(parser, &arm->body)) {
                 return NULL;
             }
+            arm->body_ends = past_last(parser);
         } else if (parser->tokens[parser->position - 1].kind ==
                    KEST_TOK_ARROW) {
             gives = true;
@@ -1076,6 +1161,7 @@ static KestExpr *parse_match(Parser *parser) {
             if (!parse_block(parser, &arm->body)) {
                 return NULL;
             }
+            arm->body_ends = past_last(parser);
         }
         list_push(parser, &arms, arm);
         end_statement(parser);
@@ -1178,6 +1264,7 @@ static KestExpr *parse_if(Parser *parser) {
         if (!parse_block(parser, &branch.then_body)) {
             return NULL;
         }
+        branch.then_ends = past_last(parser);
     }
 
     // An `if` that gives a value is one expression and may be written over two
@@ -1366,6 +1453,7 @@ static bool part_of_a_type(KestTokenKind kind) {
     case KEST_TOK_DOT:
     case KEST_TOK_LT:
     case KEST_TOK_GT:
+    case KEST_TOK_GTGT:
         return true;
     default:
         return false;
@@ -1387,9 +1475,14 @@ static uint32_t type_arguments(Parser *parser, const KestExpr *name) {
         if (!part_of_a_type(kind)) {
             return 0;
         }
-        if (kind == KEST_TOK_LT) {
-            depth++;
-        } else if (kind == KEST_TOK_GT && --depth == 0) {
+        uint32_t closes = kind == KEST_TOK_GT     ? 1
+                          : kind == KEST_TOK_GTGT ? 2
+                                                  : 0;
+        if (closes > depth) {
+            return 0;
+        }
+        depth = kind == KEST_TOK_LT ? depth + 1 : depth - closes;
+        if (closes > 0 && depth == 0) {
             return peek_at(parser, ahead + 1).kind == KEST_TOK_LPAREN
                        ? ahead + 1
                        : 0;
@@ -1520,6 +1613,24 @@ static KestExpr *parse_unary(Parser *parser) {
         expr->unary.operand = operand;
         return expr;
     }
+    // `try e` binds as a sign does, so `try f() + 1` adds to what was opened,
+    // and is read here rather than as a statement because what it opens is a
+    // value the rest of the expression goes on with.
+    if (check(parser, KEST_TOK_TRY)) {
+        KestToken word = advance(parser);
+        KestExpr *operand = parse_unary(parser);
+        if (operand == NULL) {
+            return NULL;
+        }
+        KestExpr *expr = new_expr(parser, KEST_EXPR_TRY,
+                                  span_between(word.span, operand->span));
+        if (expr == NULL) {
+            return NULL;
+        }
+        expr->unary.op = word.kind;
+        expr->unary.operand = operand;
+        return expr;
+    }
     return parse_postfix(parser);
 }
 
@@ -1556,7 +1667,8 @@ int kest_binary_precedence(KestTokenKind kind) {
     case KEST_TOK_STAR:
     case KEST_TOK_SLASH:
     case KEST_TOK_PERCENT:
-        return 10;
+        // The tightest of them, and still looser than a unary operator.
+        return KEST_UNARY_PRECEDENCE - 1;
     default:
         return 0;
     }
@@ -1574,6 +1686,11 @@ static KestExpr *parse_binary(Parser *parser, int minimum) {
             return left;
         }
         KestToken op = advance(parser);
+        // A line goes on after a shift as it does after any operator, and the
+        // lexer ends it because two closers end one too.
+        if (op.kind == KEST_TOK_GTGT && check(parser, KEST_TOK_NEWLINE)) {
+            advance(parser);
+        }
         // Every operator is left associative, so the right side stops at the
         // first operator of equal precedence.
         KestExpr *right = parse_binary(parser, precedence + 1);
@@ -1591,17 +1708,6 @@ static KestExpr *parse_binary(Parser *parser, int minimum) {
         left = expr;
     }
 }
-
-// How deep one expression may be written inside another. A parser of this
-// shape follows nesting with the machine's own stack, and so does everything
-// that walks the tree after it -- so a program nested deeper than the stack is
-// tall is a crash rather than a refusal, and no amount of memory makes it not
-// one. The deepest expression anything in this tree writes is seven.
-//
-// A number rather than a guard on the stack, because a stack that has run out
-// cannot be asked about portably and a program that is refused knows where it
-// stands.
-#define MAX_NESTING 128
 
 static KestExpr *parse_expr(Parser *parser) {
     if (parser->nesting >= MAX_NESTING) {
@@ -1710,6 +1816,22 @@ static KestStmt *parse_statement(Parser *parser) {
             error_at(parser, current_span(parser), "K0210",
                      "a `defer` runs something, and this is not a call");
             return NULL;
+        }
+        // What a deferred call answers runs where nothing can look at it, so
+        // a failure it says is dropped on purpose or not at all.
+        if (match(parser, KEST_TOK_LET)) {
+            KestSpan name = current_span(parser);
+            if (!is_word(parser, 0, "_")) {
+                error_at(parser, name, "K0210",
+                         "a `defer` runs something and names nothing, so "
+                         "the one `let` it takes is `let _ = `");
+                return NULL;
+            }
+            advance(parser);
+            if (!expect(parser, KEST_TOK_EQ)) {
+                return NULL;
+            }
+            stmt->drops = true;
         }
         stmt->value = parse_expr(parser);
         if (stmt->value == NULL) {
@@ -1867,6 +1989,11 @@ static KestStmt *parse_statement(Parser *parser) {
             return NULL;
         }
         parse_block(parser, &stmt->block);
+        // To the brace that closes it, as a loop's is: what was written
+        // after the last statement inside is the block's, and a span that
+        // stopped at the word put it after the block.
+        stmt->span =
+            span_between(start, parser->tokens[parser->position - 1].span);
         return stmt;
     }
 
@@ -1876,6 +2003,8 @@ static KestStmt *parse_statement(Parser *parser) {
             return NULL;
         }
         parse_block(parser, &stmt->block);
+        stmt->span =
+            span_between(start, parser->tokens[parser->position - 1].span);
         return stmt;
     }
 
@@ -2191,6 +2320,13 @@ static KestDecl *parse_function(Parser *parser, KestSpan start,
     if (match(parser, KEST_TOK_ARROW)) {
         decl->function.result = parse_type(parser);
     }
+    // `fails` straight after what it gives back, which it is about. Read
+    // whatever was given back, so a `fails` on something other than a `bool`
+    // is told what it is on rather than that a body was expected.
+    if (is_word(parser, 0, "fails")) {
+        advance(parser);
+        decl->function.fails = true;
+    }
     // `resumes c.at` before the promises: a word, and one that means this
     // only here, where nothing else can stand.
     if (!is_extern && is_word(parser, 0, "resumes") &&
@@ -2209,6 +2345,60 @@ static KestDecl *parse_function(Parser *parser, KestSpan start,
     }
     match_promises(parser, &decl->function.no_alloc, &decl->function.no_host,
                    &decl->function.deterministic);
+    // Then what the body is held to, each a word and a condition, in any
+    // order. A word on its own is unambiguous here for the reason a promise
+    // is: what follows a signature is a promise, a contract or a body.
+    List requires = {0};
+    List ensures = {0};
+    for (;;) {
+        // Each may start a line of its own, which is how the formatter
+        // writes them.
+        uint32_t ahead = peek(parser).kind == KEST_TOK_NEWLINE ? 1 : 0;
+        bool is_requires = is_word(parser, ahead, "requires");
+        if (!is_requires && !is_word(parser, ahead, "ensures")) {
+            break;
+        }
+        parser->position += ahead;
+        KestSpan word = current_span(parser);
+        advance(parser);
+        KestExpr *condition = parse_expr(parser);
+        if (condition == NULL) {
+            return NULL;
+        }
+        if (is_extern) {
+            // The host's body is the host's: nothing here runs it, so a
+            // condition on it would be a promise nobody keeps.
+            error_at(parser, span_between(word, condition->span), "K0218",
+                     "an extern function has no body to hold to `%s`",
+                     is_requires ? "requires" : "ensures");
+            continue;
+        }
+        // One order, so a signature reads the way it runs: what is asked on
+        // the way in, then what is promised on the way out.
+        if (is_requires && ensures.count > 0) {
+            error_at(parser, word, "K0219",
+                     "a `requires` is written before every `ensures`");
+        }
+        list_push(parser, is_requires ? &requires : &ensures, condition);
+    }
+    uint32_t required = requires.count;
+    for (uint32_t i = 0; i < ensures.count; i++) {
+        list_push(parser, &requires, ensures.items[i]);
+    }
+    if (requires.count > 0) {
+        KestContracts *contracts = kest_arena_alloc(
+            parser->arena, sizeof *contracts, _Alignof(KestContracts));
+        if (contracts == NULL) {
+            parser->out_of_memory = true;
+        } else {
+            contracts->items = (KestExpr **)list_taken(parser, &requires);
+            // A list that could not be kept is kept as none, both counts
+            // with it.
+            contracts->count = requires.count;
+            contracts->requires_count = requires.count == 0 ? 0 : required;
+            decl->function.contracts = contracts;
+        }
+    }
 
     if (is_extern) {
         decl->span =
@@ -2339,8 +2529,16 @@ static KestDecl *parse_declaration(Parser *parser) {
         // An enum takes types the way a struct does, and for the same reason:
         // `Answer<T>` is one shape written once, and the language already has
         // the other half of it in `T?`.
-        if (!parse_type_params(parser, decl) ||
-            !expect(parser, KEST_TOK_LBRACE)) {
+        if (!parse_type_params(parser, decl)) {
+            return NULL;
+        }
+        // `failure` between the name and the cases, a word that means this
+        // only here, where nothing else can stand.
+        if (is_word(parser, 0, "failure")) {
+            advance(parser);
+            decl->choice.failure = true;
+        }
+        if (!expect(parser, KEST_TOK_LBRACE)) {
             return NULL;
         }
 
@@ -2352,6 +2550,13 @@ static KestDecl *parse_declaration(Parser *parser) {
             if (variant == NULL) {
                 parser->out_of_memory = true;
                 return NULL;
+            }
+            // `ok` is a word only in front of a case's name, so a case may
+            // still be called `ok`.
+            if (is_word(parser, 0, "ok") &&
+                peek_at(parser, 1).kind == KEST_TOK_IDENT) {
+                advance(parser);
+                variant->ok = true;
             }
             variant->name = current_span(parser);
             if (!expect(parser, KEST_TOK_IDENT)) {

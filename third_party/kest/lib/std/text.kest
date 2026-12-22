@@ -71,6 +71,8 @@ fn real(digits: text) -> f32? no.alloc no.host deterministic {
     let negative = false
     let seen = 0
     let whole: f64 = 0.0
+    let significant = 0
+    let droppedWhole = 0
     let after = false
     // How many digits came after the point and what the exponent says, which
     // are the same thing said twice: the value is the digits as a whole number
@@ -125,19 +127,34 @@ fn real(digits: text) -> f32? no.alloc no.host deterministic {
         if byte < '0' || byte > '9' {
             return none
         }
-        whole = whole * 10.0 + f64(i32(byte) - i32('0'))
-        if after {
-            afterCount += 1
+        // Past twenty significant digits an `f64` cannot tell the difference,
+        // and keeping more would overflow it to infinity before the exponent
+        // scales it back down. Leading noughts do not count as significant,
+        // though those after the point still shift where it sits; dropped
+        // whole digits shift the exponent up and dropped fraction digits do
+        // not.
+        let digit = i32(byte) - i32('0')
+        if significant < 20 {
+            if significant > 0 || digit != 0 {
+                whole = whole * 10.0 + f64(digit)
+                significant += 1
+            }
+            if after {
+                afterCount += 1
+            }
+        } else if !after {
+            droppedWhole += 1
         }
         seen += 1
     }
     if seen == 0 || inExponent && exponentSeen == 0 {
         return none
     }
-    // Where the point really is: what the exponent says, less the digits that
-    // came after the point.
+    // Where the point really is: what the exponent says, less the digits kept
+    // after the point, plus any whole digits dropped past the mantissa.
     let power = (if exponentNegative -> 0 - exponent else -> exponent) -
-        afterCount
+        afterCount +
+        droppedWhole
     // Beyond these the answer is the same as at them, and a loop that went
     // further would be a loop a frame pays for.
     if power > 400 {
@@ -492,14 +509,14 @@ fn append(out: [u8], piece: text) no.host deterministic {
 // all of it goes in or none of it does, because a piece half written is a
 // piece nobody can take back. It used to go in a byte at a time and leave what
 // fitted, which is what a loop can do and a move cannot.
-fn fitting(out: [u8], piece: text) -> bool no.alloc no.host deterministic {
+fn fitting(out: [u8], piece: text) -> bool fails no.alloc no.host deterministic {
     return fit(out, piece)
 }
 
 // And a whole number written into one the same way, most significant digit
 // first, without making any text on the way. It is the piece a tally line is
 // mostly made of.
-fn fittingNumber(out: [u8], value: i32) -> bool no.alloc no.host deterministic {
+fn fittingNumber(out: [u8], value: i32) -> bool fails no.alloc no.host deterministic {
     if value == 0 {
         return fit(out, 48)
     }

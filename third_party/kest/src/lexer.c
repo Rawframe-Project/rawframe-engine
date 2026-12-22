@@ -3,6 +3,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if KEST_CHECKED
+#include <assert.h>
+#endif
 
 typedef struct {
     const char *text;
@@ -30,24 +33,25 @@ static const Keyword KEYWORDS[] = {
     {"return", KEST_TOK_RETURN},
     {"struct", KEST_TOK_STRUCT},
     {"true", KEST_TOK_TRUE},
+    {"try", KEST_TOK_TRY},
     {"while", KEST_TOK_WHILE},
 };
 
 static const char *const TOKEN_NAMES[] = {
-    "end of file", "end of line",   "identifier", "integer",  "float",
-    "string",      "byte",          "`break`",    "`const`",  "`continue`",
-    "`defer`",     "`else`",        "`enum`",     "`extern`", "`false`",
-    "`fn`",        "`for`",         "`if`",       "`import`", "`in`",
-    "`let`",       "`match`",       "`module`",   "`none`",   "`return`",
-    "`struct`",    "`true`",        "`while`",    "`(`",      "`)`",
-    "`{`",         "`}`",           "`[`",        "`]`",      "`,`",
-    "`;`",         "`.`",           "`..`",       "`:`",      "`?`",
-    "`->`",        "`=`",           "`==`",       "`!=`",     "`<`",
-    "`<=`",        "`>`",           "`>=`",       "`+`",      "`-`",
-    "`*`",         "`/`",           "`%`",        "`!`",      "`&&`",
-    "`||`",        "`&`",           "`|`",        "`^`",      "`~`",
-    "`<<`",        "`>>`",          "`+=`",       "`-=`",     "`*=`",
-    "`/=`",        "invalid token",
+    "end of file", "end of line", "identifier",    "integer",  "float",
+    "string",      "byte",        "`break`",       "`const`",  "`continue`",
+    "`defer`",     "`else`",      "`enum`",        "`extern`", "`false`",
+    "`fn`",        "`for`",       "`if`",          "`import`", "`in`",
+    "`let`",       "`match`",     "`module`",      "`none`",   "`return`",
+    "`struct`",    "`true`",      "`try`",         "`while`",  "`(`",
+    "`)`",         "`{`",         "`}`",           "`[`",      "`]`",
+    "`,`",         "`;`",         "`.`",           "`..`",     "`:`",
+    "`?`",         "`->`",        "`=`",           "`==`",     "`!=`",
+    "`<`",         "`<=`",        "`>`",           "`>=`",     "`+`",
+    "`-`",         "`*`",         "`/`",           "`%`",      "`!`",
+    "`&&`",        "`||`",        "`&`",           "`|`",      "`^`",
+    "`~`",         "`<<`",        "`>>`",          "`+=`",     "`-=`",
+    "`*=`",        "`/=`",        "invalid token",
 };
 
 // What an escape is written as and what it stands for. One list: what a piece
@@ -523,6 +527,9 @@ bool kest_lexer_ends_statement(KestTokenKind kind) {
     // comparison written with its right side on the next line is the price,
     // and it is refused where it is written rather than read as two things.
     case KEST_TOK_GT:
+    // And `ref<Box<Npc>>` in this, which is a shift where a value goes on: the
+    // parser knows which it has, and reads past the line's end after a shift.
+    case KEST_TOK_GTGT:
         return true;
 
     // Everything else, written out rather than left to a `default`, because a
@@ -545,6 +552,7 @@ bool kest_lexer_ends_statement(KestTokenKind kind) {
     case KEST_TOK_MATCH:
     case KEST_TOK_MODULE:
     case KEST_TOK_STRUCT:
+    case KEST_TOK_TRY:
     case KEST_TOK_WHILE:
     case KEST_TOK_LPAREN:
     case KEST_TOK_LBRACE:
@@ -574,7 +582,6 @@ bool kest_lexer_ends_statement(KestTokenKind kind) {
     case KEST_TOK_CARET:
     case KEST_TOK_TILDE:
     case KEST_TOK_LTLT:
-    case KEST_TOK_GTGT:
     case KEST_TOK_PLUSEQ:
     case KEST_TOK_MINUSEQ:
     case KEST_TOK_STAREQ:
@@ -1103,6 +1110,19 @@ static void check_text(const KestSource *source, KestDiags *diags) {
     uint32_t at = 0;
     while (at < source->length) {
         unsigned char byte = (unsigned char)source->text[at];
+        // A printable byte, a tab or a line break: nearly every byte of a
+        // program is one, and no row of `UNSEEN` names any of them, so they
+        // go past the table rather than through it. The build that checks
+        // itself holds the table to that, so a row added for one of these
+        // stops it at the first file rather than being stepped over.
+        if ((byte >= 0x20 && byte < 0x7f) || byte == '\n' || byte == '\t' ||
+            byte == '\r') {
+#if KEST_CHECKED
+            assert(unseen_what(byte) == NULL);
+#endif
+            at++;
+            continue;
+        }
         if (byte < 0x80) {
             const char *control = unseen_what(byte);
             if (control != NULL) {
