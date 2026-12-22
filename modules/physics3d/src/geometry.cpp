@@ -57,6 +57,34 @@ void addPrism(StaticGeometry& into, const m3Transform& frame, double radius, dou
     }
 }
 
+/// A ground's height field: its samples, then the triangles of its cells but
+/// the holes, as the physics splits them.
+void addField(StaticGeometry& into, const m3Transform& frame, const PreparedMesh::Field& field) {
+    const auto kFirst = static_cast<std::int32_t>(into.vertices.size());
+    const auto kColumns = static_cast<std::uint32_t>(field.columns);
+    const auto kRows = static_cast<std::uint32_t>(field.rows);
+    for (std::uint32_t row = 0; row < kRows; ++row) {
+        for (std::uint32_t column = 0; column < kColumns; ++column) {
+            addPoint(into,
+                     frame,
+                     Turned{double{field.at.x} + (double{field.cell} * column),
+                            field.heights[(std::size_t{row} * kColumns) + column],
+                            double{field.at.z} + (double{field.cell} * row)});
+        }
+    }
+    for (std::uint32_t row = 0; row + 1 < kRows; ++row) {
+        for (std::uint32_t column = 0; column + 1 < kColumns; ++column) {
+            if (!field.cells.empty() &&
+                field.cells[(std::size_t{row} * (kColumns - 1)) + column] == M3_HEIGHTFIELD_HOLE) {
+                continue;
+            }
+            for (const std::uint32_t kCorner : terrain::cellCorners(column, row, kColumns)) {
+                into.indices.push_back(kFirst + static_cast<std::int32_t>((row * kColumns) + column + kCorner));
+            }
+        }
+    }
+}
+
 } // namespace
 
 void appendStatic(const std::map<world::EntityHandle, Mapped>& mapped,
@@ -88,6 +116,9 @@ void appendStatic(const std::map<world::EntityHandle, Mapped>& mapped,
             break;
         case Shape::Mesh:
             if (const auto kMesh = meshes.find(kMapped.mesh); kMesh != meshes.end()) {
+                for (const PreparedMesh::Field& kField : kMesh->second.fields) {
+                    addField(into, kFrame, kField);
+                }
                 for (const PreparedMesh::Piece& kPiece : kMesh->second.pieces) {
                     const auto kBase = static_cast<std::int32_t>(into.vertices.size());
                     for (const m3Vec3& kVertex : kPiece.vertices) {

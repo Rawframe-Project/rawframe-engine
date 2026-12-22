@@ -102,7 +102,7 @@ struct Physics3D::State {
         const PreparedMesh* kMesh = nullptr;
         if (body.shape == static_cast<std::uint8_t>(Shape::Mesh)) {
             const auto kFound = meshes.find(into.mesh);
-            kMesh = kFound != meshes.end() && !kFound->second.pieces.empty() ? &kFound->second : nullptr;
+            kMesh = kFound != meshes.end() && !kFound->second.empty() ? &kFound->second : nullptr;
             into.reach = kMesh != nullptr ? kMesh->reach : 0;
         }
         into.refused = !makeable(body, *row.pose, *row.velocity) || !kClass.has_value() ||
@@ -216,31 +216,46 @@ struct Physics3D::State {
         return true;
     }
 
-    /// A mesh body's shapes, one a piece. A mesh never triggers: it has no
-    /// twin.
+    /// A mesh body's shapes, one a height field and one a piece. A mesh never
+    /// triggers: it has no twin.
     [[nodiscard]] bool makeMesh(world::EntityHandle entity,
                                 const PreparedMesh& prepared,
                                 m3BodyId body,
                                 const m3ShapeDef& shape,
                                 Mapped& into) {
         std::vector<m3ShapeId> made;
-        for (const PreparedMesh::Piece& kPiece : prepared.pieces) {
-            m3ShapeId piece{};
-            if (m3CreateMeshShape(physics,
-                                  body,
-                                  &shape,
-                                  kPiece.vertices.data(),
-                                  static_cast<std::int32_t>(kPiece.vertices.size()),
-                                  kPiece.indices.data(),
-                                  static_cast<std::int32_t>(kPiece.indices.size() / 3),
-                                  &piece) != m3_success) {
-                // A body made a moment ago, with nothing joined to it yet.
-                static_cast<void>(m3DestroyBody(physics, body));
-                into.refused = true;
-                ++statistics.bodiesRefused;
-                return false;
+        bool whole = true;
+        for (const PreparedMesh::Field& kField : prepared.fields) {
+            m3ShapeDef placed = shape;
+            placed.localPosition = kField.at;
+            whole = whole && m3CreateHeightFieldShape(physics,
+                                                      body,
+                                                      &placed,
+                                                      kField.heights.data(),
+                                                      kField.columns,
+                                                      kField.rows,
+                                                      kField.cell,
+                                                      &made.emplace_back()) == m3_success;
+            if (whole && !kField.cells.empty()) {
+                m3HeightFieldShape_SetMaterials(physics, made.back(), nullptr, 0, kField.cells.data());
             }
-            made.push_back(piece);
+        }
+        for (const PreparedMesh::Piece& kPiece : prepared.pieces) {
+            whole = whole && m3CreateMeshShape(physics,
+                                               body,
+                                               &shape,
+                                               kPiece.vertices.data(),
+                                               static_cast<std::int32_t>(kPiece.vertices.size()),
+                                               kPiece.indices.data(),
+                                               static_cast<std::int32_t>(kPiece.indices.size() / 3),
+                                               &made.emplace_back()) == m3_success;
+        }
+        if (!whole) {
+            // A body made a moment ago, with nothing joined to it yet.
+            static_cast<void>(m3DestroyBody(physics, body));
+            into.refused = true;
+            ++statistics.bodiesRefused;
+            return false;
         }
         into.body = body;
         into.shape = made.front();
@@ -798,7 +813,7 @@ result::Result<std::unique_ptr<Physics3D>> Physics3D::create(const Physics3DSett
                           Physics3DError::InvalidSettings,
                           "physics settings: every mesh valid, each identity once and not nought");
         }
-        state->meshes.emplace(each.id, prepare(*each.mesh));
+        state->meshes.emplace(each.id, each.ground != nullptr ? prepare(*each.ground) : prepare(*each.mesh));
     }
     m3WorldDef definition = m3DefaultWorldDef();
     definition.gravity = m3Vec3{settings.gravityX, settings.gravityY, settings.gravityZ};

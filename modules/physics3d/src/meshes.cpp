@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 
 namespace rawframe::physics3d {
 
@@ -13,6 +14,21 @@ struct Vector {
     double y = 0;
     double z = 0;
 };
+
+double lengthOf(const mesh::Vector3& point) {
+    const double kX = point[0];
+    const double kY = point[1];
+    const double kZ = point[2];
+    return std::sqrt((kX * kX) + (kY * kY) + (kZ * kZ));
+}
+
+double reachOf(const mesh::Mesh& source) {
+    double reach = 0;
+    for (const mesh::Vector3& kPoint : source.positions) {
+        reach = std::max(reach, lengthOf(kPoint));
+    }
+    return reach;
+}
 
 } // namespace
 
@@ -59,11 +75,54 @@ PreparedMesh prepare(const mesh::Mesh& source) {
         }
     }
     kClose();
-    for (const mesh::Vector3& kPoint : source.positions) {
-        const double kX = kPoint[0];
-        const double kY = kPoint[1];
-        const double kZ = kPoint[2];
-        out.reach = std::max(out.reach, std::sqrt((kX * kX) + (kY * kY) + (kZ * kZ)));
+    out.reach = reachOf(source);
+    return out;
+}
+
+PreparedMesh prepare(const terrain::Ground& source) {
+    const terrain::Terrain& kTerrain = source.terrain;
+    PreparedMesh out;
+    const auto kPoint = [&kTerrain](std::uint32_t column, std::uint32_t row) {
+        return mesh::Vector3{
+            static_cast<float>(column * kTerrain.cell),
+            static_cast<float>(kTerrain.heights[(std::size_t{row} * kTerrain.columns) + column] / 1000.0),
+            static_cast<float>(row * kTerrain.cell)};
+    };
+    for (std::uint32_t row = 0; row + 1 < kTerrain.rows; row += kFieldCells) {
+        for (std::uint32_t column = 0; column + 1 < kTerrain.columns; column += kFieldCells) {
+            const std::uint32_t kColumns = std::min(kFieldCells, kTerrain.columns - 1 - column);
+            const std::uint32_t kRows = std::min(kFieldCells, kTerrain.rows - 1 - row);
+            PreparedMesh::Field field{.heights = {},
+                                      .cells = std::vector<std::uint8_t>(std::size_t{kColumns} * kRows, 0),
+                                      .columns = static_cast<std::int32_t>(kColumns + 1),
+                                      .rows = static_cast<std::int32_t>(kRows + 1),
+                                      .cell = static_cast<float>(kTerrain.cell),
+                                      .at = {kPoint(column, row)[0], 0, kPoint(column, row)[2]}};
+            field.heights.reserve(std::size_t{kColumns + 1} * (kRows + 1));
+            for (std::uint32_t z = 0; z <= kRows; ++z) {
+                for (std::uint32_t x = 0; x <= kColumns; ++x) {
+                    const mesh::Vector3 kSample = kPoint(column + x, row + z);
+                    field.heights.push_back(kSample[1]);
+                    out.reach = std::max(out.reach, lengthOf(kSample));
+                }
+            }
+            std::size_t holes = 0;
+            for (std::uint32_t z = 0; z < kRows; ++z) {
+                for (std::uint32_t x = 0; x < kColumns; ++x) {
+                    if (terrain::holeAt(kTerrain, column + x, row + z)) {
+                        field.cells[(std::size_t{z} * kColumns) + x] = M3_HEIGHTFIELD_HOLE;
+                        ++holes;
+                    }
+                }
+            }
+            if (holes == field.cells.size()) {
+                continue;
+            }
+            if (holes == 0) {
+                field.cells.clear();
+            }
+            out.fields.push_back(std::move(field));
+        }
     }
     return out;
 }
