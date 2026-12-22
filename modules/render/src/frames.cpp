@@ -31,6 +31,7 @@ namespace rawframe::render {
 namespace {
 
 constexpr diagnostics::EventIdentity kFrameSummary{"render", "frame_summary"};
+constexpr diagnostics::EventIdentity kFramesMade{"render", "frames_made"};
 constexpr diagnostics::EventIdentity kFailed{"render", "frame_failed"};
 #if RAWFRAME_FILE_SYSTEM
 constexpr diagnostics::EventIdentity kFrameShare{"render", "frame_share"};
@@ -135,6 +136,7 @@ public:
         width_ = static_cast<std::uint32_t>(kWidth);
         height_ = static_cast<std::uint32_t>(kHeight);
         RAWFRAME_TRY_ASSIGN(readEvery_, configuration.unsignedInteger("render.read_every", 60));
+        RAWFRAME_TRY_ASSIGN(tellFrames_, configuration.unsignedInteger("render.tell_frames", 0));
         RAWFRAME_TRY_ASSIGN(const std::uint64_t kFrameRate, configuration.unsignedInteger("render.frame_rate", 0));
         if (kFrameRate > 1000) {
             return badConfiguration("render.frame_rate is 0 for no limit, or 1 to 1000 frames a second");
@@ -202,6 +204,7 @@ public:
         made_ = false;
         ready_.clear();
         unchanged_.clear();
+        waiting_ = false;
         now_ = frame.now;
         if (devices_ == nullptr || failed_ || joined_.empty()) {
             return;
@@ -449,6 +452,10 @@ public:
         ready(recorder);
     }
 
+    void waiting() noexcept override {
+        waiting_ = true;
+    }
+
     void ready(FrameRecorder& recorder) noexcept override {
         if (!planned_.has_value() || made_ || failed_) {
             return;
@@ -480,6 +487,7 @@ public:
                 return unchanged_.contains(joined.recorder);
             })) {
             ++framesUnchanged_;
+            tellFrames();
             return;
         }
         std::vector<FrameRecorder*> recorders;
@@ -495,6 +503,7 @@ public:
         }
         if (*kMade) {
             ++submitted_;
+            tellFrames();
             lastShared_ = sharing_ && framer_->statistics().imagesPlaced > kPlacedBefore;
             shared_ += lastShared_ ? 1U : 0U;
             madeAt_ = now_;
@@ -554,6 +563,18 @@ private:
         headsetOpen_ = false;
         headset_->end(drawn);
         headsetFrames_ += drawn ? 1U : 0U;
+    }
+
+    /// Counts a frame made with all it was to show, or left as the last one
+    /// is, and says once that as many as asked for were.
+    void tellFrames() noexcept {
+        if (waiting_ || tellFrames_ == 0 || --tellFrames_ != 0) {
+            return;
+        }
+        emitter_.log(diagnostics::Severity::Info,
+                     kFramesMade,
+                     "as many frames were shown as were asked for",
+                     {diagnostics::field("frames", submitted_)});
     }
 
     /// The last frame submitted, found running or done: from its
@@ -717,6 +738,10 @@ private:
     std::uint32_t width_ = 1280;
     std::uint32_t height_ = 720;
     std::uint64_t readEvery_ = 60;
+    /// Of `render.tell_frames`, those still to be made; nought once said.
+    std::uint64_t tellFrames_ = 0;
+    /// Whether what this iteration's frame is to show is on its way.
+    bool waiting_ = false;
     std::optional<std::string> capture_;
     /// Where each picture read back is streamed, how many were, and how
     /// many could not be.

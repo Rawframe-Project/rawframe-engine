@@ -423,6 +423,10 @@ public:
         return queued_;
     }
 
+    bool seen() const noexcept override {
+        return seen_;
+    }
+
     std::span<const TextureFrame> textureFrames() const noexcept override {
         return textureViews_.frames();
     }
@@ -535,6 +539,7 @@ private:
         // preview looks; a played one once its player is there.
         const bool kNoPlayer = kView.owned.isNull() && !clients_->playerClient().has_value();
         const bool kSeen = kOwned || (kNoPlayer && preview_ != nullptr && preview_->looking().has_value());
+        seen_ = kSeen;
         // Seen from where the preview looks, exposed as the player's camera
         // says.
         // Lit, but where the preview draws otherwise while it looks.
@@ -966,6 +971,7 @@ private:
     std::size_t gameMeshes_ = 0;
     /// Frames seen through the player's own camera.
     std::uint64_t viewed_ = 0;
+    bool seen_ = false;
     /// Frames seen through a preview's camera.
     std::uint64_t previewed_ = 0;
     std::unique_ptr<Scene> scene_;

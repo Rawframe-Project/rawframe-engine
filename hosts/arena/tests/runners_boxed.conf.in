@@ -2,8 +2,11 @@
 # canvas is drawn on the one device into a 4:3 offscreen picture: runners
 # declares a 16:9 aspect, so its view is letterboxed, bars above and
 # below, slate. The last frame read back is written to a TGA image in the build
-# tree for runners_boxed.sh to look at. A software rasterizer may serve.
-host.maximum_iterations = 360
+# tree for boxed_seen.py to look at. A software rasterizer may serve.
+# The iterations only bound it: it is ended, seconds after it began, once
+# as many frames were made as are told of here (drawn.py), so what
+# is checked does not hang on how fast a loaded machine draws.
+host.maximum_iterations = 36000
 host.iteration_rate = 120
 world.tick_rate = 60
 kest.game = @PROJECT_SOURCE_DIR@/games/runners/runners.game
@@ -14,6 +17,7 @@ bots.count = 2
 bots.endpoint = arena
 render.device = any
 render.offscreen = true
+render.tell_frames = 16
 render.width = 640
 render.height = 480
 render.read_every = 8

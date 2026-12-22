@@ -11,14 +11,15 @@
 # times red: 1,500 to 3,200 from the sky alone, 9,500 to 18,200 with it),
 # and what the spot light and the glowing block make nearly white (about
 # 2,300 to 2,600). A machine with no adapter the configuration allows
-# skips, unless RAWFRAME_REQUIRE_GPU is set (as runners_drawn.sh).
+# skips, unless RAWFRAME_REQUIRE_GPU is set (as drawn.py).
 #
 # usage: lighting_seen.py <rawframe-arena> <configuration> <capture>
 
 import os
 import struct
-import subprocess
 import sys
+
+from drawn import FRAMES_MADE, drawn
 
 
 def counts(path):
@@ -48,13 +49,12 @@ def main():
     arena, configuration, capture = sys.argv[1:4]
     if os.path.exists(capture):
         os.remove(capture)
-    run = subprocess.run([arena, "--config", configuration], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    log = run.stdout.decode("utf-8", "replace")
-    if '"device_unavailable"' in log and not os.environ.get("RAWFRAME_REQUIRE_GPU"):
+    status, log = drawn(arena, configuration, FRAMES_MADE, 10)
+    if log is None:
         print("skip: no device")
         return 0
     print(log)
-    if run.returncode != 0 or not os.path.exists(capture):
+    if status != 0 or not os.path.exists(capture):
         print("the arena did not draw the fixture")
         return 1
     found = counts(capture)

@@ -4,7 +4,10 @@
 # under tools/xr_run.sh, a headless Monado of the test's own; run with no
 # runtime, the game is played flat, drawn offscreen. A software rasterizer
 # may serve.
-host.maximum_iterations = 240
+# The iterations only bound it: it is ended, seconds after it began, once
+# as many frames were made as are told of here (drawn.py), so what
+# is checked does not hang on how fast a loaded machine draws.
+host.maximum_iterations = 36000
 host.iteration_rate = 120
 world.tick_rate = 60
 kest.game = @PROJECT_SOURCE_DIR@/games/plaza/plaza.game
@@ -15,6 +18,7 @@ bots.count = 2
 bots.endpoint = arena
 render.device = any
 render.offscreen = true
+render.tell_frames = 4
 render.width = 320
 render.height = 180
 scene.shadow_side = 256

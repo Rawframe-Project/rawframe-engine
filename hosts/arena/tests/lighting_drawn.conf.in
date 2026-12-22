@@ -2,7 +2,10 @@
 # view is drawn offscreen and the last frame written to a TGA image, which
 # lighting_seen.py reads for each lamp's light. Ten seconds, as the
 # plaza's drawn run.
-host.maximum_iterations = 1200
+# The iterations only bound it: it is ended, seconds after it began, once
+# as many frames were made as are told of here (drawn.py), so what
+# is checked does not hang on how fast a loaded machine draws.
+host.maximum_iterations = 36000
 host.iteration_rate = 120
 world.tick_rate = 60
 kest.game = @PROJECT_SOURCE_DIR@/games/lighting/lighting.game
@@ -13,6 +16,7 @@ bots.count = 2
 bots.endpoint = arena
 render.device = any
 render.offscreen = true
+render.tell_frames = 16
 render.width = 640
 render.height = 360
 render.capture = @CAPTURE@
