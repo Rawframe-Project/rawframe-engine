@@ -73,6 +73,10 @@ public:
     /// Whether the open frame grows any.
     [[nodiscard]] bool enabled() const noexcept;
 
+    /// Whether the open frame goes without only because the pipelines are
+    /// still being made.
+    [[nodiscard]] bool waiting() const noexcept;
+
     /// The open frame's instances and arguments, for the draws' pass to
     /// declare, read as vertices and as an indirect draw's: range `n` draws
     /// from instance `Range::first`, by the arguments at `n` times

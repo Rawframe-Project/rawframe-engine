@@ -24,7 +24,8 @@
 namespace rawframe::render_scene {
 
 /// A path across the ground (x, z) as few straight pieces, none of its
-/// points further than a centimeter from them.
+/// points further than five centimeters from them, and none of the pieces
+/// for more than 64 of its points.
 [[nodiscard]] std::vector<std::array<double, 2>> straightened(const std::vector<spline::Point>& path);
 
 class CoverFeed {
@@ -34,17 +35,27 @@ public:
 
     /// The covers `world` shows and the splines it has now.
     void extract(world::World& world);
-    /// Those covers for a frame, their materials' places as `materials` has
-    /// them; how many of the materials it has not is added to `unknown`.
-    void into(const std::map<std::uint64_t, std::uint32_t>& materials,
-              std::vector<SceneCover>& covers,
-              std::size_t& unknown) const;
+    /// Those covers for `frame`, each document once and as thick as the
+    /// thickest entity shows it, their materials' places as `materials` has
+    /// them; of what they keep clear of, what reaches where they grow round
+    /// the frame's eye, the nearest first. What the game has not and what is
+    /// past `limits` is counted in the frame.
+    void
+    into(const std::map<std::uint64_t, std::uint32_t>& materials, const SceneLimits& limits, SceneFrame& frame) const;
 
 private:
+    /// A point as an entity gives it: two of one index in their entities'
+    /// order, as `GameSplines` takes them.
+    struct Bend {
+        std::uint32_t index = 0;
+        world::EntityHandle entity;
+        spline::Point at{};
+
+        friend bool operator==(const Bend&, const Bend&) = default;
+    };
     /// A spline's points next to one another, and the lines they make.
     struct Path {
-        std::vector<std::pair<std::uint32_t, spline::Point>> points;
-        bool closed = false;
+        std::vector<Bend> points;
         std::vector<std::vector<std::array<double, 2>>> lines;
     };
 

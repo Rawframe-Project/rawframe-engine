@@ -109,17 +109,17 @@ draw 1 77aa1c02be4d9f35 a1e844c906888b94
 |---|---|
 | `seed <whole number>` | Another seed, another field. |
 | `ring <m> <m> <m>` | At most one clump grows in a square cell of the first number's side. Between the other two, meters from the camera, the ring thins out and the next takes over; past the last nothing grows. 1 to 4 rings, near to far, each to at most 256 cells away, and a kind is drawn in each. |
-| `clear <component> <m>` | Nothing grows within that many meters, more than none, of a spline whose entity has this component of the game's. At most 8. The splines have to reach the client. |
+| `clear <component> <m>` | Nothing grows within that many meters, more than none, of a spline whose entity has this component of the game's. At most 8. The component and the game's `rawframe.spline.Point` have to be replicated, or the game is refused. A closed spline is clear along its points, not from the last back to the first: a client may not have them all. Give it a last point where the first is. |
 | `kind <name>` | Begins one thing that grows, at most 16. The lines below are its own. |
 | `on <layer> <share> <least m> <most m>` | It grows on this layer, in this share (past 0, up to 1) of the cells where the ground is only that layer, between so high and so high. Layers go by their names in the terrain documents. At most 16 a kind, and 64 for all kinds together. |
 | `bare <rise over run> <rise over run>` | It thins out from the first steepness and is gone at the second. |
 | `drift <m> <from> <to>` | It gathers in patches about so many meters wide: a smooth noise from nought to one, none below the first number and all of it above the second. |
 | `wide <least> <most>` | How many times as wide as its meshes a clump is, at random between the two, 0.01 to 10. Without it a clump is as wide as it is high beside the highest of its layer. |
-| `draw <ring> <mesh> <material>` | What a clump of it is drawn as in a ring, counted from nought, by the identities of the game's `mesh` and `material` lines. At most 4 a ring, drawn together, and 64 for all kinds; without one, the ring has none of it. |
+| `draw <ring> <mesh> <material>` | What a clump of it is drawn as in a ring, counted from nought, by the identities of the game's `mesh` and `material` lines. The game must have both, and the material must not blend. At most 4 a ring, drawn together, and 64 for all kinds; without one, the ring has none of it. |
 
-A mesh stands a meter high with its foot at its origin, and is drawn as high as the clump. Its width is as modelled for the highest clump of a layer and narrower for lower ones, or what the kind's `wide` says. Clumps receive shadows and cast none. Their material bends them in the wind, or turns blades to the camera, through its `position_offset`.
+A mesh stands a meter high with its foot at its origin, and is drawn as high as the clump. Its width is as modelled for the highest clump of a layer and narrower for lower ones, or what the kind's `wide` says. Clumps receive shadows and cast none. Their material bends them in the wind, or turns blades to the camera, through its `position_offset`. A clump is left out of view by its height and a cell of its ring round its foot, so a mesh wider than that may go at the edge of the picture.
 
-A frame draws at most 262,144 meshes of clumps; what does not fit is left out and counted (`clumpsLeftOut`).
+A frame shows at most 8 covers, one two entities show only once, on the 64 terrains in reach that are nearest, and keeps them clear of the 1,024 straight pieces of splines nearest the camera. It draws at most 262,144 meshes of clumps, the nearest. What does not fit is left out and counted (`covers_over_limit`, `cleared_over_limit`, `coverGroundsLeftOut`, `clumpsLeftOut`).
 
 ## Cooking
 

@@ -891,8 +891,15 @@ struct SceneFrame {
     /// those not listed for being turned or scaled, whose samples lie on no
     /// grid of the World's.
     std::vector<SceneGround> grounds;
-    std::vector<SceneCover> covers;
     std::size_t groundsAskew = 0;
+    /// The covers shown, by their documents' identities, at most the limit;
+    /// the entities that show one the game has not, the covers past the
+    /// limit, and the pieces of splines past theirs, which nothing keeps
+    /// clear of.
+    std::vector<SceneCover> covers;
+    std::size_t unknownCovers = 0;
+    std::size_t coversOverLimit = 0;
+    std::size_t clearedOverLimit = 0;
     /// Drawing nothing: mesh nought, alpha nought, or a scale of nought.
     std::size_t hidden = 0;
     /// A value not finite.
@@ -957,6 +964,10 @@ struct SceneLimits {
     std::size_t maximumProbesPerCluster = 8;
     /// The post processes a view runs.
     std::size_t maximumPostProcesses = 8;
+    /// The covers a view grows, each document once; and the straight pieces
+    /// of splines they keep clear of, the nearest to the eye.
+    std::size_t maximumCovers = 8;
+    std::size_t maximumClearedPieces = 1024;
     /// The particle, trail, and beam limit points.
     rawframe::particles::Limits particles;
     /// The joint matrices one frame's skinned models are drawn with.

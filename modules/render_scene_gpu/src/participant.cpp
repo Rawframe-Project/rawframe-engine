@@ -33,6 +33,7 @@ namespace {
 constexpr diagnostics::EventIdentity kDrawingSummary{"scene", "scene_drawing_summary"};
 constexpr diagnostics::EventIdentity kFailed{"scene", "scene_drawing_failed"};
 constexpr diagnostics::EventIdentity kTextureRefused{"scene", "scene_texture_refused"};
+constexpr diagnostics::EventIdentity kCoversSummary{"scene", "scene_covers_summary"};
 constexpr diagnostics::EventIdentity kEyesDrawingSummary{"scene", "scene_eyes_drawing_summary"};
 constexpr diagnostics::EventIdentity kOverlaySummary{"scene", "scene_overlay_summary"};
 constexpr diagnostics::EventIdentity kStatesRefused{"scene", "pipeline_states_refused"};
@@ -452,8 +453,6 @@ public:
                       diagnostics::field("models", statistics.models),
                       diagnostics::field("drawCalls", statistics.drawCalls),
                       diagnostics::field("modelsLeftOut", statistics.modelsLeftOut),
-                      diagnostics::field("clumpDraws", statistics.clumpDraws),
-                      diagnostics::field("clumpsLeftOut", statistics.clumpsLeftOut),
                       diagnostics::field("meshesUploaded", statistics.meshesUploaded),
                       diagnostics::field("texturesUploaded", statistics.texturesUploaded),
                       diagnostics::field("uploadBytes", statistics.uploadBytes),
@@ -481,6 +480,14 @@ public:
                       diagnostics::field("regionFrames", regionFrames),
                       diagnostics::field("modelsSkinned", statistics.modelsSkinned)});
         // Apart, as the eyes are: the summary above is at its fields' limit.
+        if (statistics.clumpDraws + statistics.clumpsLeftOut + statistics.coverGroundsLeftOut > 0) {
+            emitter_.log(diagnostics::Severity::Info,
+                         kCoversSummary,
+                         "what the device drew of what grows on one client's grounds",
+                         {diagnostics::field("clumpDraws", statistics.clumpDraws),
+                          diagnostics::field("clumpsLeftOut", statistics.clumpsLeftOut),
+                          diagnostics::field("coverGroundsLeftOut", statistics.coverGroundsLeftOut)});
+        }
         if (statistics.framesOverlaid > 0) {
             emitter_.log(diagnostics::Severity::Info,
                          kOverlaySummary,

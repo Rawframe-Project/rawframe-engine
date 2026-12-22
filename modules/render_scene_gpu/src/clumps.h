@@ -29,8 +29,9 @@ class Clumps {
 public:
     [[nodiscard]] static result::Result<Clumps> create(render::Device& device);
 
-    /// What `frame` grows, in at most `mostClumps`.
-    void plan(const render_scene::SceneFrame& frame, std::uint32_t mostClumps);
+    /// What `frame` grows, on at most `mostGrounds`, the nearest, and in at
+    /// most `mostClumps`.
+    void plan(const render_scene::SceneFrame& frame, std::uint32_t mostGrounds, std::uint32_t mostClumps);
     /// The bytes the frame uploads for it.
     [[nodiscard]] std::uint64_t uploads() const noexcept {
         return cover_gpu::uploadedBy(plan_);
@@ -51,13 +52,22 @@ public:
     result::Status
     addPasses(render::Frame& open, const render::DeviceTextures& textures, std::vector<mrhiAccess>& reads);
     result::Status record();
+    /// Whether the open frame goes without it only until its pipelines are
+    /// made.
+    [[nodiscard]] bool waiting() const noexcept {
+        return covers_->waiting();
+    }
 
-    /// Of the open frame: its draws, and the clumps there was no room for.
+    /// Of the open frame: its draws, the clumps there was no room for, and
+    /// the grounds in reach past the limit.
     [[nodiscard]] std::uint64_t drawn() const noexcept {
         return drawn_;
     }
     [[nodiscard]] std::uint64_t leftOut() const noexcept {
         return plan_.leftOut;
+    }
+    [[nodiscard]] std::uint64_t groundsLeftOut() const noexcept {
+        return groundsLeftOut_;
     }
 
 private:
@@ -68,6 +78,7 @@ private:
     std::vector<const render_scene::SceneGround*> grounds_;
     std::vector<std::uint8_t> usable_;
     std::uint64_t drawn_ = 0;
+    std::uint64_t groundsLeftOut_ = 0;
 };
 
 } // namespace rawframe::render_scene_gpu

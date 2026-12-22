@@ -39,11 +39,14 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         std::abort();
     }
     // A piece of no length, a long one, and one past the origin.
-    const std::vector<cover::Line> kLines(kRead->clears.size(), {{-5, 3}, {-5, 3}, {0, 0}, {40, 1e6}});
+    std::vector<cover::Cleared> lines;
+    for (const cover::Clear& kClear : kRead->clears) {
+        lines.push_back({.points = {{-5, 3}, {-5, 3}, {0, 0}, {40, 1e6}}, .meters = kClear.meters});
+    }
     constexpr std::int32_t kMost = std::numeric_limits<std::int32_t>::max();
     for (std::uint32_t ring = 0; ring < kRead->rings.size(); ++ring) {
         for (const std::int32_t kCell : {-kMost, -7, 0, 12, kMost}) {
-            const auto kClump = cover::clumpAt(*kRead, ring, kCell, -kCell, Whole{}, kLines);
+            const auto kClump = cover::clumpAt(*kRead, ring, kCell, -kCell, Whole{}, lines);
             if (kClump.has_value() &&
                 !(std::isfinite(kClump->x) && std::isfinite(kClump->height) && kClump->kind < kRead->kinds.size() &&
                   kClump->growth < kRead->kinds[kClump->kind].on.size())) {

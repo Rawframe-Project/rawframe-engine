@@ -365,7 +365,7 @@ struct SceneRenderer::State {
     void plan(render::UploadBudget& uploads) {
         needed = 0;
         if (frame != nullptr) {
-            clumps->plan(*frame, limits.maximumClumps);
+            clumps->plan(*frame, limits.maximumCoverGrounds, limits.maximumClumps);
             needed = writtenBytesOf(*frame) + clumps->uploads();
         }
         uploads.needs(needed);
@@ -419,6 +419,7 @@ struct SceneRenderer::State {
         texturesOf(*frame, share);
         now.placed = placeDraws(*frame, kUsable, statistics.modelsLeftOut);
         RAWFRAME_TRY(clumps->declare(*frame, kUsable, now.placed));
+        unfinished = unfinished || clumps->waiting();
         now.block = blockOf(*frame, open.width, open.height);
         now.lights = lightsOf(*frame);
         // The clusters, where the lights or the decals are clustered.
@@ -1050,6 +1051,7 @@ struct SceneRenderer::State {
             statistics.models += declared->placed.instances.size() * sizeof(float) / kInstanceBytes;
             statistics.clumpDraws += clumps->drawn();
             statistics.clumpsLeftOut += clumps->leftOut();
+            statistics.coverGroundsLeftOut += clumps->groundsLeftOut();
             statistics.drawCalls += declared->placed.runs.size() + declared->placed.maskedRuns.size() +
                                     declared->placed.translucentRuns.size();
         }

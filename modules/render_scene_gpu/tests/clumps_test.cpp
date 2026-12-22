@@ -89,8 +89,13 @@ RAWFRAME_TEST(WhatGrowsIsDrawnWithTheModels) {
     frame.grounds.push_back(kLawn.shown());
     frame.covers.push_back(hedges());
     frame.covers.back().materials = {{0xA1, 1}};
-    const auto kGrown = drawnWith(
-        **framer, **renderer, frame, kMeshes, &render_scene_gpu::RendererStatistics::clumpDraws, kLawn.textures());
+    std::optional<std::vector<std::byte>> grown;
+    for (int attempt = 0; attempt < 1000 && (*renderer)->statistics().clumpDraws == 0; ++attempt) {
+        grown = drawn(**framer, **renderer, frame, kMeshes, kLawn.textures());
+        // A still window must go on until they are there.
+        RAWFRAME_EXPECT((*renderer)->statistics().clumpDraws > 0 || !(*renderer)->settled());
+    }
+    const auto& kGrown = grown;
     RAWFRAME_EXPECT(kBare.has_value() && kGrown.has_value());
     if (!kBare.has_value() || !kGrown.has_value()) {
         return;

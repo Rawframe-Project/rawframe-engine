@@ -57,9 +57,12 @@ struct RendererLimits {
     /// the same frame (`render::UploadBudget`).
     std::uint64_t uploadBytesPerFrame = render::kFrameUploadBytes / 4 * 3;
     /// The clumps of its covers a view has room for, 152 bytes each on the
-    /// device for the frame; past them, the furthest rings go without
+    /// device for the frame; past them, the furthest blocks go without
     /// (`clumpsLeftOut`).
     std::uint32_t maximumClumps = 1U << 18U;
+    /// The grounds in reach a view grows them on, the nearest; the others go
+    /// without (`coverGroundsLeftOut`).
+    std::uint32_t maximumCoverGrounds = 64;
 };
 
 struct RendererStatistics {
@@ -79,6 +82,7 @@ struct RendererStatistics {
     /// the clumps there was no room for at most, summed over frames.
     std::uint64_t clumpDraws = 0;
     std::uint64_t clumpsLeftOut = 0;
+    std::uint64_t coverGroundsLeftOut = 0;
     /// Effects whose pipelines a prewarm asked for before a frame did.
     std::uint64_t effectsPrewarmed = 0;
     std::uint64_t meshesUploaded = 0;

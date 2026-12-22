@@ -148,6 +148,11 @@ RAWFRAME_TEST(PastTheRoomAFrameHasTheFurthestGoWithout) {
     // Room for none, and none is asked for.
     const Plan kNothing = planned(kShown, kGrounds, kView, {}, 10);
     RAWFRAME_EXPECT(kNothing.batches.empty() && kNothing.instances == 0 && kNothing.leftOut == kWhole.instances);
+    // Nor is more written than there may be words, whatever they keep clear
+    // of: here, each block of ten thousand lines past every one of them.
+    const std::vector<cover::Cleared> kLines(10000, {.points = {{-500, 64}, {-400, 64}}, .meters = 600});
+    const Plan kWordy = planned(std::array{Shown{.cover = &kCover, .lines = kLines}}, kGrounds, kView, {}, 1U << 20U);
+    RAWFRAME_EXPECT(kWordy.leftOut > 0 && kWordy.instances > 0 && kWordy.words.size() < kMostBlockWords + 1000);
     // Each range has its material's place among the frame's.
     RAWFRAME_EXPECT(std::bit_cast<float>(kTight.words[3]) == 3 && std::bit_cast<float>(kTight.words[7]) == 4);
     // Fewer clumps asked for take less room.

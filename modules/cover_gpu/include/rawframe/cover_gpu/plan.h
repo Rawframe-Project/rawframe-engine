@@ -82,14 +82,18 @@ struct Plan {
     /// The ranges' room, together.
     std::uint32_t instances = 0;
     /// The clumps, at most, of the blocks there was no room for.
-    std::uint32_t leftOut = 0;
+    std::uint64_t leftOut = 0;
 };
 
 /// A material's place among those the frame draws with.
 using MaterialPlace = std::function<std::uint32_t(std::uint64_t material)>;
 
+/// The words of a plan's blocks, at most, four megabytes: far more than a
+/// field of many small blocks takes.
+inline constexpr std::uint32_t kMostBlockWords = 1U << 20U;
+
 /// What `view` grows of `covers` on `grounds`, in at most `mostInstances`
-/// clumps: past them, the furthest blocks grow none.
+/// clumps and `kMostBlockWords`: past them, the furthest blocks grow none.
 [[nodiscard]] Plan planned(std::span<const Shown> covers,
                            std::span<const GroundAt> grounds,
                            const View& view,

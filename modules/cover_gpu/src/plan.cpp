@@ -197,11 +197,12 @@ std::uint32_t roomFor(float share) noexcept {
     return std::min(kCells, static_cast<std::uint32_t>(std::ceil(kMost)));
 }
 
-/// A block that grows something: how near it is, squared, and the room it
-/// asks for.
+/// A block that grows something: how near it is, squared, the room it asks
+/// for, and the words that say it.
 struct Found {
     double nearest = 0;
     std::uint32_t room = 0;
+    std::uint32_t words = 0;
 };
 
 struct Planner {
@@ -212,6 +213,7 @@ struct Planner {
     Plan plan;
     /// How near, squared, a block has to be to be taken.
     double cut = std::numeric_limits<double>::infinity();
+    std::uint64_t blockWords = 0;
     /// The room each range asks for, and every block's.
     std::vector<std::uint32_t> asked;
     std::vector<Found> found;
@@ -368,6 +370,7 @@ struct Planner {
                 for (std::size_t kind = 0; kind < cover.kinds.size(); ++kind) {
                     room += shares[kind] > 0 ? roomFor(shares[kind]) * here[kind].ranges : 0;
                 }
+                const std::size_t kBefore = plan.words.size();
                 found.push_back({.nearest = nearest, .room = room});
                 if (nearest >= cut) {
                     plan.leftOut += room;
@@ -389,6 +392,13 @@ struct Planner {
                 const auto kPieces = static_cast<std::uint32_t>(plan.words.size());
                 const std::uint32_t kCleared = writePieces(shown, kBlock.corner, kSide, plan.words);
                 const std::uint32_t kHoles = writeHoles(*ground.terrain, *kUnder, plan.words);
+                found.back().words = static_cast<std::uint32_t>(plan.words.size() - kBefore) + kBlockWords;
+                blockWords += found.back().words;
+                if (blockWords > kMostBlockWords) {
+                    // Too many: this plan is only counted, for the cut.
+                    plan.words.resize(kBefore);
+                    continue;
+                }
                 blocks.insert(blocks.end(),
                               {static_cast<std::uint32_t>(left),
                                static_cast<std::uint32_t>(top),
@@ -460,9 +470,11 @@ struct Planner {
 double cutFor(std::vector<Found> found, std::uint32_t most) {
     std::ranges::sort(found, {}, &Found::nearest);
     std::uint64_t room = 0;
+    std::uint64_t words = 0;
     for (const Found& each : found) {
         room += each.room;
-        if (room > most) {
+        words += each.words;
+        if (room > most || words > kMostBlockWords) {
             return each.nearest;
         }
     }

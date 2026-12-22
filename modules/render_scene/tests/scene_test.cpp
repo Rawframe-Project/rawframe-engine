@@ -356,10 +356,14 @@ RAWFRAME_TEST(WhatTheSkyGivesAndTheSunsDiscAreTheGames) {
 }
 
 RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
-    const auto kLoad = [](std::string_view kest, std::string_view gameLines) {
+    const auto kLoad = [](std::string_view kest, std::string_view gameLines, std::string_view meadow = {}) {
         std::vector<std::pair<std::string, std::string>> held;
         held.emplace_back("shown.kest", std::string{"module shown\n\nimport rawframe.model\n\n"} + std::string{kest});
         held.emplace_back("shown.game", std::string{"program shown.kest\n"} + std::string{gameLines});
+        held.emplace_back("meadow.cover", meadow);
+        held.emplace_back("meadow.cover.rfmeta",
+                          "{\n  \"schema\": 1,\n  \"resourceId\": \"f74744b34b06ca68df05dba0c8eb1972\",\n"
+                          "  \"importer\": \"rawframe.cover\"\n}\n");
         const auto kFiles = world_kest::GameFiles::fromHeld("shown.game", std::move(held));
         RAWFRAME_EXPECT(kFiles.has_value());
         std::string report;
@@ -451,6 +455,25 @@ RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
     const auto kOwn = kLoad("struct Model {\n    mesh: u64\n}\n\nfn show(models: [Model]) {\n}\n",
                             "component 3c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.look Model\n");
     RAWFRAME_EXPECT(!kOwn.has_value() && kOwn.error().code() == code(RenderSceneError::BadComponents));
+    // What a cover names is the game's, and reaches a client.
+    const std::string kGrows = kModel +
+                               "component ad8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.road rawframe.spline.Spline\n"
+                               "component bd8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.bend rawframe.spline.Point\ncover "
+                               "00000000000000e1 meadow.cover\n";
+    const std::string kPaths =
+        "import rawframe.spline\n\nfn pave(roads: [spline.Spline], bends: [spline.Point]) {\n}\n" + kUses;
+    const auto kMeadow = [&](std::string_view lines,
+                             std::string_view replicated = "replicate shown.road shown.bend\n") {
+        const auto kMade =
+            kLoad(kPaths, kGrows + std::string{replicated}, "cover 1\nring 0.5 20 30\n" + std::string{lines});
+        RAWFRAME_EXPECT(kMade.has_value() || kMade.error().code() == code(RenderSceneError::BadCover));
+        return kMade.has_value();
+    };
+    const std::string kKind = "kind grass\non turf 1 0.2 0.4\n";
+    RAWFRAME_EXPECT(kMeadow("clear shown.road 3\n" + kKind));
+    RAWFRAME_EXPECT(!kMeadow("clear shown.rood 3\n" + kKind) && !kMeadow("clear shown.look 3\n" + kKind));
+    RAWFRAME_EXPECT(!kMeadow("clear shown.road 3\n" + kKind, "replicate shown.road\n"));
+    RAWFRAME_EXPECT(!kMeadow(kKind + "draw 0 00000000000000aa 00000000000000bb\n"));
 }
 
 RAWFRAME_TEST(TheTemporalInputsFollowTheEyeAndTheModels) {

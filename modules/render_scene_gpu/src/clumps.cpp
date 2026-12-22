@@ -48,20 +48,45 @@ result::Result<Clumps> Clumps::create(render::Device& device) {
     return made;
 }
 
-void Clumps::plan(const render_scene::SceneFrame& frame, std::uint32_t mostClumps) {
+void Clumps::plan(const render_scene::SceneFrame& frame, std::uint32_t mostGrounds, std::uint32_t mostClumps) {
     plan_ = {};
     grounds_.clear();
     usable_.clear();
     drawn_ = 0;
+    groundsLeftOut_ = 0;
     if (frame.covers.empty() || frame.grounds.empty()) {
         return;
     }
-    std::vector<cover_gpu::GroundAt> grounds;
-    for (const render_scene::SceneGround& kGround : frame.grounds) {
-        if (kGround.ground != nullptr && kGround.weights[0] != 0) {
-            grounds_.push_back(&kGround);
-            grounds.push_back({.position = kGround.position, .terrain = &kGround.ground->terrain});
+    double reach = 0;
+    for (const render_scene::SceneCover& kCover : frame.covers) {
+        for (const cover::Ring& kRing : kCover.cover->rings) {
+            reach = std::max(reach, kRing.to);
         }
+    }
+    // The grounds in reach, the nearest first: a World may show any number.
+    std::vector<std::pair<double, const render_scene::SceneGround*>> near;
+    for (const render_scene::SceneGround& kGround : frame.grounds) {
+        if (kGround.ground == nullptr || kGround.weights[0] == 0) {
+            continue;
+        }
+        const auto kOff = [&](std::size_t axis, std::uint32_t samples) {
+            const double kFrom = kGround.position[axis] - frame.eye[axis];
+            return std::max({kFrom, -(kFrom + ((samples - 1) * kGround.cell)), 0.0});
+        };
+        const double kAway = std::hypot(kOff(0, kGround.columns), kOff(2, kGround.rows));
+        if (kAway <= reach) {
+            near.emplace_back(kAway, &kGround);
+        }
+    }
+    std::ranges::stable_sort(near, {}, &std::pair<double, const render_scene::SceneGround*>::first);
+    if (near.size() > mostGrounds) {
+        groundsLeftOut_ = near.size() - mostGrounds;
+        near.resize(mostGrounds);
+    }
+    std::vector<cover_gpu::GroundAt> grounds;
+    for (const auto& [kAway, kGround] : near) {
+        grounds_.push_back(kGround);
+        grounds.push_back({.position = kGround->position, .terrain = &kGround->ground->terrain});
     }
     std::vector<cover_gpu::Shown> covers;
     // The materials' places, the covers' together: an identity has one.

@@ -91,6 +91,7 @@ struct Covers::State {
     /// The open frame's: whether it grows any, what it writes, the batches
     /// it dispatches with their grounds' textures, and what it declared.
     bool enabled = false;
+    bool waiting = false;
     std::vector<std::uint32_t> words;
     std::vector<std::uint8_t> blocks;
     std::vector<std::uint32_t> arguments;
@@ -212,11 +213,13 @@ struct Covers::State {
 
     result::Status declare(const Plan& plan, std::span<const Indices> indices, std::span<const std::uint8_t> usable) {
         enabled = false;
+        waiting = false;
         if (plan.batches.empty() || plan.instances == 0) {
             return {};
         }
         RAWFRAME_TRY_ASSIGN(const bool kReady, ready());
         if (!kReady) {
+            waiting = true;
             return {};
         }
         // A ground whose textures are not there yet grows nothing.
@@ -361,6 +364,10 @@ result::Status Covers::record() {
 
 bool Covers::enabled() const noexcept {
     return state_->enabled;
+}
+
+bool Covers::waiting() const noexcept {
+    return state_->waiting;
 }
 
 std::uint64_t Covers::instances() const noexcept {

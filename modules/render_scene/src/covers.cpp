@@ -15,6 +15,10 @@ namespace {
 /// than plants show.
 constexpr double kStraight = 0.05;
 
+/// How many of a path's points one piece may stand for, so that a long
+/// straight one is not gone over again for each of them.
+constexpr std::size_t kTogether = 64;
+
 /// How far `at` is from the piece from `from` to `to`.
 double apart(const std::array<double, 2>& at, const std::array<double, 2>& from, const std::array<double, 2>& to) {
     const std::array<double, 2> kAlong = {to[0] - from[0], to[1] - from[1]};
@@ -39,7 +43,7 @@ std::vector<std::array<double, 2>> straightened(const std::vector<spline::Point>
     std::size_t from = 0;
     made.push_back(kFlat(0));
     for (std::size_t to = 2; to < path.size(); ++to) {
-        bool straight = true;
+        bool straight = to - from <= kTogether;
         for (std::size_t at = from + 1; straight && at < to; ++at) {
             straight = apart(kFlat(at), kFlat(from), kFlat(to)) <= kStraight;
         }
@@ -57,6 +61,20 @@ std::vector<std::array<double, 2>> straightened(const std::vector<spline::Point>
 result::Result<CoverFeed> CoverFeed::create(const schema::SchemaRegistry& registry, const SceneSettings& settings) {
     CoverFeed made;
     for (const SceneCoverDocument& kDocument : settings.coverDocuments) {
+        for (const cover::Kind& kKind : kDocument.cover->kinds) {
+            for (const cover::Draw& kDraw : kKind.draws) {
+                const auto kMaterial = std::ranges::find(settings.materials, kDraw.material, &SceneMaterial::id);
+                if (kMaterial != settings.materials.end() && kMaterial->translucent) {
+                    return std::unexpected<result::Error>{
+                        result::fail(result::ErrorClass::InvalidArgument,
+                                     kRenderSceneDomain,
+                                     code(RenderSceneError::BadCover),
+                                     "a cover's clumps are drawn solid or cut out, never blended")
+                            .error()
+                            .withContext("name", kKind.name)};
+                }
+            }
+        }
         made.documents_.insert_or_assign(kDocument.id, kDocument.cover);
     }
     if (settings.covers.empty()) {
@@ -112,7 +130,7 @@ void CoverFeed::extract(world::World& world) {
     if (shown_.empty()) {
         return;
     }
-    std::map<world::EntityHandle, std::vector<std::pair<std::uint32_t, spline::Point>>> found;
+    std::map<world::EntityHandle, std::vector<Bend>> found;
     for (world::ColumnQuery& query : points_) {
         query.forEachChunk(world, [&found](const world::ColumnChunk& chunk) {
             for (std::size_t row = 0; row < chunk.entities.size(); ++row) {
@@ -120,7 +138,10 @@ void CoverFeed::extract(world::World& world) {
                 physics3d::Pose3D pose;
                 std::memcpy(&point, chunk.columns[0] + (row * sizeof(SplinePoint)), sizeof(SplinePoint));
                 std::memcpy(&pose, chunk.columns[1] + (row * sizeof(physics3d::Pose3D)), sizeof(pose));
-                found[point.spline].emplace_back(point.index, spline::Point{pose.x, pose.y, pose.z});
+                if (std::isfinite(pose.x) && std::isfinite(pose.y) && std::isfinite(pose.z)) {
+                    found[point.spline].push_back(
+                        {.index = point.index, .entity = chunk.entities[row], .at = {pose.x, pose.y, pose.z}});
+                }
             }
         });
     }
@@ -128,31 +149,32 @@ void CoverFeed::extract(world::World& world) {
         return !found.contains(path.first);
     });
     for (auto& [kSpline, points] : found) {
-        bool closed = false;
         for (std::size_t at = 0; at < splines_.size(); ++at) {
-            if (const auto* made = static_cast<const bool*>(world.getErased(kSpline, splines_[at].second))) {
+            if (world.getErased(kSpline, splines_[at].second) != nullptr) {
                 named_[kSpline].push_back(at);
-                closed = closed || *made;
             }
         }
-        std::ranges::sort(points);
+        std::ranges::sort(points, {}, [](const Bend& bend) {
+            return std::pair{bend.index, bend.entity};
+        });
         Path& path = paths_[kSpline];
-        if (path.points == points && path.closed == closed) {
+        if (path.points == points) {
             continue;
         }
         path.points = std::move(points);
-        path.closed = closed;
         path.lines.clear();
         // A client may have only the points near it: those next to one
-        // another make a line, and nothing joins the rest.
+        // another make a line, and nothing joins the rest. Nor is a closed
+        // spline's last point joined to its first, since nothing here says
+        // whether these are all it has.
         for (std::size_t from = 0; from < path.points.size();) {
             std::size_t to = from + 1;
-            while (to < path.points.size() && path.points[to].first <= path.points[to - 1].first + 1) {
+            while (to < path.points.size() && path.points[to].index <= path.points[to - 1].index + 1) {
                 ++to;
             }
-            spline::Spline made{.points = {}, .closed = closed && from == 0 && to == path.points.size()};
+            spline::Spline made;
             for (std::size_t at = from; at < to; ++at) {
-                made.points.push_back(path.points[at].second);
+                made.points.push_back(path.points[at].at);
             }
             const spline::Walk kWalk = spline::walk(made);
             path.lines.push_back(straightened(kWalk.points.empty() ? made.points : kWalk.points));
@@ -162,17 +184,42 @@ void CoverFeed::extract(world::World& world) {
 }
 
 void CoverFeed::into(const std::map<std::uint64_t, std::uint32_t>& materials,
-                     std::vector<SceneCover>& covers,
-                     std::size_t& unknown) const {
+                     const SceneLimits& limits,
+                     SceneFrame& frame) const {
+    // By the documents' identities, so every client shows the same ones.
+    std::map<std::uint64_t, float> shown;
     for (const Cover& kShown : shown_) {
-        const auto kDocument = documents_.find(kShown.cover);
         const float kDensity = std::isfinite(kShown.thinned) ? 1 - std::clamp(kShown.thinned, 0.0F, 1.0F) : 0;
-        if (kDocument == documents_.end() || kDensity <= 0) {
+        if (kDensity <= 0 || kShown.cover == 0) {
             continue;
         }
-        SceneCover& made = covers.emplace_back();
-        made.cover = kDocument->second;
+        if (!documents_.contains(kShown.cover)) {
+            ++frame.unknownCovers;
+            continue;
+        }
+        float& density = shown[kShown.cover];
+        density = std::max(density, kDensity);
+    }
+    // A piece of a line that reaches where its cover grows.
+    struct Piece {
+        double away = 0;
+        const std::vector<std::array<double, 2>>* line = nullptr;
+        std::size_t from = 0;
+        double meters = 0;
+        std::size_t order = 0;
+        std::size_t cover = 0;
+    };
+    std::vector<Piece> pieces;
+    const std::array<double, 2> kEye = {frame.eye[0], frame.eye[2]};
+    for (const auto& [kIdentity, kDensity] : shown) {
+        if (frame.covers.size() == limits.maximumCovers) {
+            ++frame.coversOverLimit;
+            continue;
+        }
+        SceneCover& made = frame.covers.emplace_back();
+        made.cover = documents_.at(kIdentity);
         made.density = kDensity;
+        const double kGrows = made.cover->rings.empty() ? 0 : made.cover->rings.back().to;
         for (const cover::Clear& kClear : made.cover->clears) {
             for (const auto& [kSpline, kNames] : named_) {
                 if (std::ranges::none_of(kNames, [&](std::size_t at) {
@@ -181,7 +228,18 @@ void CoverFeed::into(const std::map<std::uint64_t, std::uint32_t>& materials,
                     continue;
                 }
                 for (const std::vector<std::array<double, 2>>& kLine : paths_.at(kSpline).lines) {
-                    made.clears.push_back({.points = kLine, .meters = kClear.meters});
+                    for (std::size_t from = 0; from == 0 || from + 1 < kLine.size(); ++from) {
+                        const double kAway =
+                            apart(kEye, kLine[from], kLine[std::min(from + 1, kLine.size() - 1)]) - kClear.meters;
+                        if (kAway <= kGrows) {
+                            pieces.push_back({.away = kAway,
+                                              .line = &kLine,
+                                              .from = from,
+                                              .meters = kClear.meters,
+                                              .order = pieces.size(),
+                                              .cover = frame.covers.size() - 1});
+                        }
+                    }
                 }
             }
         }
@@ -190,10 +248,31 @@ void CoverFeed::into(const std::map<std::uint64_t, std::uint32_t>& materials,
                 if (const auto kPlace = materials.find(kDraw.material); kPlace != materials.end()) {
                     made.materials.insert(*kPlace);
                 } else {
-                    ++unknown;
+                    ++frame.unknownMaterials;
                 }
             }
         }
+    }
+    if (pieces.size() > limits.maximumClearedPieces) {
+        frame.clearedOverLimit = pieces.size() - limits.maximumClearedPieces;
+        std::ranges::sort(pieces, {}, [](const Piece& piece) {
+            return std::pair{piece.away, piece.order};
+        });
+        pieces.resize(limits.maximumClearedPieces);
+        std::ranges::sort(pieces, {}, &Piece::order);
+    }
+    // Those that follow one another are one line again.
+    const Piece* before = nullptr;
+    for (const Piece& kPiece : pieces) {
+        std::vector<cover::Cleared>& clears = frame.covers[kPiece.cover].clears;
+        if (before == nullptr || before->order + 1 != kPiece.order || before->line != kPiece.line ||
+            before->cover != kPiece.cover || before->from + 1 != kPiece.from) {
+            clears.push_back({.points = {(*kPiece.line)[kPiece.from]}, .meters = kPiece.meters});
+        }
+        if (kPiece.from + 1 < kPiece.line->size()) {
+            clears.back().points.push_back((*kPiece.line)[kPiece.from + 1]);
+        }
+        before = &kPiece;
     }
 }
 

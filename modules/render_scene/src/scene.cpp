@@ -174,6 +174,9 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
     frame.grounds.clear();
     frame.groundsAskew = 0;
     frame.covers.clear();
+    frame.unknownCovers = 0;
+    frame.coversOverLimit = 0;
+    frame.clearedOverLimit = 0;
     frame.hidden = 0;
     frame.malformed = 0;
     frame.unknownMeshes = 0;
@@ -194,7 +197,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
         settings.lightShadows.side > 0 && std::ranges::any_of(punctual, [](const LightInstance& light) {
             return light.light.shadows && light.light.lumens > 0;
         });
-    covers.into(materials, frame.covers, frame.unknownMaterials);
+    covers.into(materials, settings.limits, frame);
     order.clear();
     for (const ModelInstance& instance : extracted) {
         order.push_back(&instance);
