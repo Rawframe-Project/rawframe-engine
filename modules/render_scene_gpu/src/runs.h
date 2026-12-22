@@ -8,10 +8,12 @@
 
 #include "meshes.h"
 #include "rawframe/render_scene/scene.h"
+#include "rawframe/result/result.h"
 
 #include <array>
 #include <cstdint>
 #include <map>
+#include <maul-rhi/frame.h>
 #include <maul-rhi/resources.h>
 #include <optional>
 #include <vector>
@@ -49,6 +51,12 @@ struct Run {
     std::optional<BufferFrom> arguments;
 };
 using Runs = std::vector<Run>;
+
+/// Draws `run`, its mesh bound before: from its own instances, or from the
+/// frame's placements, `shared`; bound again where `placed`, those bound
+/// last in the pass, are others.
+result::Status
+drawRun(mrhiDevice* native, mrhiPassId pass, const Run& run, mrhiResourceId shared, std::optional<BufferFrom>& placed);
 
 /// A shadow square's casters: the solid by mesh, the masked by mesh and
 /// texture, cut.

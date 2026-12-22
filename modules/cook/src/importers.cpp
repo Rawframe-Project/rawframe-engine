@@ -12,6 +12,7 @@
 #include "rawframe/cook/scatter.h"
 #include "rawframe/cook/scene.h"
 #include "rawframe/cook/sequence.h"
+#include "rawframe/cook/stand.h"
 #include "rawframe/cook/terrain.h"
 #include "rawframe/cook/text.h"
 #include "rawframe/cook/texture.h"
@@ -27,8 +28,9 @@ std::vector<Importer> engineImporters(std::optional<ShaderTools> tools) {
     return {animationImporter(), audioImporter(),    blockoutImporter(),    canvasImporter(),
             fontImporter(),      gameImporter(),     kestImporter(),        materialImporter(std::move(tools)),
             meshImporter(),      modImporter(),      postProcessImporter(), scatterImporter(),
-            sceneImporter(),     sequenceImporter(), coverImporter(),       terrainImporter(),
-            textImporter(),      textureImporter(),  tilemapImporter(),     vfxImporter()};
+            sceneImporter(),     sequenceImporter(), coverImporter(),       standImporter(),
+            terrainImporter(),   textImporter(),     textureImporter(),     tilemapImporter(),
+            vfxImporter()};
 }
 
 const Importer* importerNamed(std::span<const Importer> importers, std::string_view identity) noexcept {

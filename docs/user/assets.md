@@ -144,6 +144,29 @@ A mesh stands a meter high with its foot at its origin, and is drawn as high as 
 
 A frame shows at most 8 covers, one two entities show only once, on the 64 terrains in reach that are nearest, and keeps them clear of the 1,024 straight pieces of splines nearest the camera. It draws at most 262,144 meshes of clumps, the nearest. What does not fit is left out and counted (`covers_over_limit`, `cleared_over_limit`, `coverGroundsLeftOut`, `clumpsLeftOut`).
 
+## Stands
+
+A stand document puts many things of a few kinds at given places without making them entities: the trees of a wood, stones, reeds along a shore. A client draws each with a mesh for its distance; the server and the simulation never see it, so nothing a game decides can hang on it. The game's `stand` line names it, and an entity's `rawframe.model.Stand` shows it, at the entity's place.
+
+```
+stand 1
+kind oak 14 6.5
+level 52 6 b0c3f1a2d4e59687 a1e844c906888b94
+level 174 16 77aa1c02be4d9f35 a1e844c906888b94
+shadow 1 660
+plant oak 12.5 0.25 -340
+plant oak -3 0.1 -352 90 1.2 1.1 e0ffd0
+```
+
+| Line | Meaning |
+|---|---|
+| `kind <name> <height m> <reach m>` | Begins one kind, at most 64: how high its mesh stands and how far it reaches from its foot, at a plant's size of one. |
+| `level <to m> <margin m> <mesh> <material>` | What a plant of the kind is drawn as up to that distance in a view 60 degrees high, and as much further as a longer lens shows it larger, by the identities of the game's `mesh` and `material` lines. Over the margin before it, the next level takes over in a pattern of pixels. The game must have both, and the material must not blend. Near to far, at most 4 a kind, and 192 for all kinds together; past the last, the plant is not drawn. |
+| `shadow <level> <to m>` | The kind casts the sun's shadow up to that distance from the camera, with one of its levels, counted from nought. Without it the kind casts none. |
+| `plant <kind> <x> <y> <z> [<turn>] [<height>] [<width>] [<color>]` | One plant, after all the kinds: its foot in meters from the entity, its turn about +Y in degrees, from 0 to below 360, its height and width as times of its mesh's (0.01 to 15), and six hex digits its color is multiplied by. At most 1,048,576. |
+
+A view shows at most 8 stands, an entity each; the rest are left out and counted (`stands_over_limit`).
+
 ## Cooking
 
 ```sh

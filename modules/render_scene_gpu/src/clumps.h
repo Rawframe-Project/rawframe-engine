@@ -22,6 +22,11 @@
 
 namespace rawframe::render_scene_gpu {
 
+/// What `matrix`, from the eye (its columns one after another), has within
+/// its sides and past the plane of its row `behind`, from `eye`.
+[[nodiscard]] cover_gpu::View
+viewThrough(const std::array<float, 16>& matrix, const std::array<double, 3>& eye, std::size_t behind) noexcept;
+
 /// The view as `frame` sees it: the sides of it, and what is behind the eye.
 [[nodiscard]] cover_gpu::View coverViewOf(const render_scene::SceneFrame& frame) noexcept;
 

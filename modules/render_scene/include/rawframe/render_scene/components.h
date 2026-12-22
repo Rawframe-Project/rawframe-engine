@@ -251,6 +251,11 @@ struct Cover {
     float thinned = 0;
 };
 
+/// `rawframe.model.Stand` as C++ reads it.
+struct Stand {
+    std::uint64_t stand = 0;
+};
+
 /// `rawframe.spline.Point` as C++ reads it.
 struct SplinePoint {
     world::EntityHandle spline;

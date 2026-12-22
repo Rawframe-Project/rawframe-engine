@@ -189,6 +189,26 @@ RAWFRAME_TEST(ACookedGamesCoversKeepTheirBytes) {
     RAWFRAME_EXPECT(refused(kOver) && kOver.error().description().find("covers") != std::string_view::npos);
 }
 
+RAWFRAME_TEST(ACookedGamesStandsKeepTheirBytes) {
+    CookedGame wooded{.text = "stand 00000000000000e2 wood.stand\n"};
+    wooded.stands = {{.path = "wood.stand", .stand = {.high = 1, .low = 8}}};
+    const std::string kEntry = R"({"path":"wood.stand","stand":"00000000000000010000000000000008"})";
+    const std::string kBefore =
+        R"({"animators":[],"files":[],"fonts":[],"formatVersion":8,"kind":"game.description","materials":[],)"
+        R"("meshes":[],"programs":[],"scenes":[],"stands":[)";
+    const std::string kAfter = R"(],"text":"stand 00000000000000e2 wood.stand\n","texts":[],"textures":[]})";
+    const auto kWritten = writeCookedGame(wooded);
+    const auto kRead = readCookedGame(kBefore + kEntry + kAfter);
+    RAWFRAME_EXPECT(kWritten.has_value() && *kWritten == kBefore + kEntry + kAfter);
+    RAWFRAME_EXPECT(kRead.has_value() && kRead->stand("wood.stand") != nullptr &&
+                    kRead->stand("wood.stand")->stand.low == 8);
+    // Named twice, and more than a game may name.
+    RAWFRAME_EXPECT(refused(readCookedGame(kBefore + kEntry + "," + kEntry + kAfter)));
+    wooded.stands.resize(kMaximumCookedGameNames + 1);
+    const auto kOver = writeCookedGame(wooded);
+    RAWFRAME_EXPECT(refused(kOver) && kOver.error().description().find("stands") != std::string_view::npos);
+}
+
 RAWFRAME_TEST(ACookedGameIsRefusedInAnyOtherForm) {
     CookedGame twice = sample();
     twice.files.push_back(twice.files[0]);

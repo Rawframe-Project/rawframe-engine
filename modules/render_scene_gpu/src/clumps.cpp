@@ -9,22 +9,15 @@
 
 namespace rawframe::render_scene_gpu {
 
-cover_gpu::View coverViewOf(const render_scene::SceneFrame& frame) noexcept {
-    // The view's rows, from the eye: a place is in view where its x and y
-    // are within its w either way, and its w ahead of the eye.
-    std::array<std::array<float, 4>, 4> rows{};
-    for (std::size_t row = 0; row < 4; ++row) {
-        for (std::size_t column = 0; column < 4; ++column) {
-            for (std::size_t each = 0; each < 4; ++each) {
-                rows[row][column] += frame.projection[(each * 4) + row] * frame.view[(column * 4) + each];
-            }
-        }
-    }
-    cover_gpu::View made{.eye = frame.eye, .planes = {}, .planeCount = 0};
-    const auto kAdd = [&made, &rows](std::size_t row, float sign) {
-        std::array<float, 4> plane = rows[3];
-        for (std::size_t each = 0; sign != 0 && each < 4; ++each) {
-            plane[each] += sign * rows[row][each];
+cover_gpu::View
+viewThrough(const std::array<float, 16>& matrix, const std::array<double, 3>& eye, std::size_t behind) noexcept {
+    // A place is in view where its x and y are within its w either way, and
+    // the row `behind` of it is not below nought.
+    cover_gpu::View made{.eye = eye, .planes = {}, .planeCount = 0};
+    const auto kAdd = [&](std::size_t from, std::size_t row, float sign) {
+        std::array<float, 4> plane{};
+        for (std::size_t each = 0; each < 4; ++each) {
+            plane[each] = matrix[(each * 4) + from] + (sign * matrix[(each * 4) + row]);
         }
         const float kLength = std::hypot(plane[0], plane[1], plane[2]);
         if (kLength > 0) {
@@ -34,12 +27,24 @@ cover_gpu::View coverViewOf(const render_scene::SceneFrame& frame) noexcept {
             made.planes[made.planeCount++] = plane;
         }
     };
-    kAdd(0, 1);
-    kAdd(0, -1);
-    kAdd(1, 1);
-    kAdd(1, -1);
-    kAdd(0, 0);
+    for (const std::size_t kRow : {std::size_t{0}, std::size_t{1}}) {
+        kAdd(3, kRow, 1);
+        kAdd(3, kRow, -1);
+    }
+    kAdd(behind, behind, 0);
     return made;
+}
+
+cover_gpu::View coverViewOf(const render_scene::SceneFrame& frame) noexcept {
+    std::array<float, 16> matrix{};
+    for (std::size_t row = 0; row < 4; ++row) {
+        for (std::size_t column = 0; column < 4; ++column) {
+            for (std::size_t each = 0; each < 4; ++each) {
+                matrix[(column * 4) + row] += frame.projection[(each * 4) + row] * frame.view[(column * 4) + each];
+            }
+        }
+    }
+    return viewThrough(matrix, frame.eye, 3);
 }
 
 result::Result<Clumps> Clumps::create(render::Device& device) {

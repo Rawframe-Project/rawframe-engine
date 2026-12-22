@@ -13,6 +13,7 @@
 #include "rawframe/localization/table.h"
 #include "rawframe/scatter/scatter.h"
 #include "rawframe/sequence/sequence.h"
+#include "rawframe/stand/stand.h"
 #include "rawframe/terrain/ground.h"
 #include "rawframe/terrain/terrain.h"
 #include "rawframe/tilemap/tilemap.h"
@@ -183,6 +184,13 @@ result::Status readsSequence(std::string_view text) {
 result::Status readsCover(std::string_view text) {
     return readsAs("cover", [text]() -> result::Status {
         RAWFRAME_TRY(cover::parseCover(text));
+        return {};
+    });
+}
+
+result::Status readsStand(std::string_view text) {
+    return readsAs("stand", [text]() -> result::Status {
+        RAWFRAME_TRY(stand::parseStand(text));
         return {};
     });
 }

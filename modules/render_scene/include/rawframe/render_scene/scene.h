@@ -23,6 +23,7 @@
 #include "rawframe/render_scene/wind.h"
 #include "rawframe/result/result.h"
 #include "rawframe/schema/registry.h"
+#include "rawframe/stand/packed.h"
 #include "rawframe/terrain/ground.h"
 #include "rawframe/texture/texture.h"
 #include "rawframe/view/gizmo.h"
@@ -802,6 +803,16 @@ struct SceneCover {
     friend bool operator==(const SceneCover&, const SceneCover&) = default;
 };
 
+/// A stand a frame shows: its plants from where it is, and each of its
+/// materials' places among the frame's, those the game has not left out.
+struct SceneStand {
+    std::shared_ptr<const stand::Packed> stand;
+    std::array<double, 3> position{};
+    std::map<std::uint64_t, std::uint32_t> materials;
+
+    friend bool operator==(const SceneStand&, const SceneStand&) = default;
+};
+
 struct SceneFrame {
     /// World axes to the eye's, and the eye's to clip space (reversed-Z,
     /// infinite far).
@@ -904,6 +915,11 @@ struct SceneFrame {
     std::size_t unknownCovers = 0;
     std::size_t coversOverLimit = 0;
     std::size_t clearedOverLimit = 0;
+    /// The stands shown, at most the limit; the entities that show one the
+    /// game has not, and those past the limit.
+    std::vector<SceneStand> stands;
+    std::size_t unknownStands = 0;
+    std::size_t standsOverLimit = 0;
     /// Drawing nothing: mesh nought, alpha nought, or a scale of nought.
     std::size_t hidden = 0;
     /// A value not finite.
@@ -972,6 +988,8 @@ struct SceneLimits {
     /// of splines they keep clear of, the nearest to the eye.
     std::size_t maximumCovers = 8;
     std::size_t maximumClearedPieces = 1024;
+    /// The stands a view shows, an entity each.
+    std::size_t maximumStands = 8;
     /// The particle, trail, and beam limit points.
     rawframe::particles::Limits particles;
     /// The joint matrices one frame's skinned models are drawn with.
@@ -1032,6 +1050,12 @@ struct SceneCoverDocument {
     std::shared_ptr<const cover::Cover> cover;
 };
 
+/// A stand the game's description names, by its identity.
+struct SceneStandDocument {
+    std::uint64_t id = 0;
+    std::shared_ptr<const stand::Packed> stand;
+};
+
 struct SceneSettings {
     /// The game's components of `rawframe.model.Model`'s type, in its order:
     /// an entity may show one of each.
@@ -1078,6 +1102,9 @@ struct SceneSettings {
     std::vector<SceneCoverDocument> coverDocuments;
     std::vector<std::pair<std::string, schema::ComponentTypeId>> splines;
     std::vector<schema::ComponentTypeId> splinePoints;
+    /// The game's stand components, and its stands.
+    std::vector<schema::ComponentTypeId> stands;
+    std::vector<SceneStandDocument> standDocuments;
     /// The game's meshes, by their identities.
     std::vector<SceneMesh> meshes;
     /// The game's materials, by their identities.
@@ -1262,6 +1289,8 @@ struct GameScene {
     std::vector<SceneCoverDocument> coverDocuments;
     std::vector<std::pair<std::string, schema::ComponentTypeId>> splines;
     std::vector<schema::ComponentTypeId> splinePoints;
+    std::vector<schema::ComponentTypeId> stands;
+    std::vector<SceneStandDocument> standDocuments;
     std::vector<SceneMesh> meshes;
 };
 

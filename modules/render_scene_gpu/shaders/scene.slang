@@ -201,7 +201,9 @@ struct Corner
     [[vk::location(2)]] float3 placed;
     [[vk::location(3)]] float3 now;
     [[vk::location(4)]] float3 before;
-    // The model's material's place among the frame's materials.
+    // The model's material's place among the frame's materials
+    // (`placeOf`), and in the eight highest bits which of its pixels a level
+    // of a plant keeps, nought for all (`changedAway`).
     [[vk::location(5)]] nointerpolation uint material;
     [[vk::location(6)]] float2 uv;
     [[vk::location(7)]] float4 tangent;
@@ -209,6 +211,11 @@ struct Corner
     [[vk::location(8)]] nointerpolation float4 model0;
     [[vk::location(9)]] nointerpolation float4 model1;
     [[vk::location(10)]] nointerpolation float4 model2;
+}
+
+uint placeOf(Corner corner)
+{
+    return corner.material & 0xFFFFFFu;
 }
 
 // A mesh's vertex and its instance's rows.
@@ -292,7 +299,13 @@ Corner vs(Vertex vertex)
     const float3 was = stillThen + Material.offset(there);
     corner.now = mul(frame.unjittered, float4(placed, 1.0)).xyw;
     corner.before = mul(frame.previous, float4(was, 1.0)).xyw;
-    corner.material = uint(vertex.material);
+    // A plant that changes its level says in its place's fraction which
+    // pixels are this level's (cover_gpu's choose.slang).
+    corner.material = uint(vertex.material) | (uint(frac(vertex.material) * 128.0 + 0.5) << 24u);
+    // The next level lies the least bit deeper, so that where both have the
+    // same face the lit pass, which asks for the depth the prepass left,
+    // does not draw the one over the other's pixels.
+    corner.position.z *= corner.material >= (64u << 24u) ? 1.0 - 1.0 / 262144.0 : 1.0;
     corner.uv = vertex.uv;
     // A tangent turns with the model; a mirrored model flips its sign.
     const float3 turned = float3(dot(vertex.model0.xyz, vertex.tangent.xyz),
@@ -347,7 +360,7 @@ Point pointOf(Corner corner, bool front)
     point.normal = normalize(corner.normal);
     point.tangent = corner.tangent;
     point.color = corner.color;
-    point.material = corner.material;
+    point.material = placeOf(corner);
     point.position = corner.placed + frame.eye.xyz;
     point.time = frame.time.xy;
     point.wind = frame.wind;
@@ -359,12 +372,24 @@ Point pointOf(Corner corner, bool front)
     return point;
 }
 
+// Whether this pixel is the other level's of the two a plant is drawn with
+// while it changes: below 64 the number is how many of 64 are its own, and
+// from there on how many are not, so that each pixel is one level's alone.
+bool changedAway(Corner corner)
+{
+    const uint pixels = corner.material >> 24u;
+    // Jimenez's interleaved gradient noise, fixed to the picture's pixels.
+    const float noise = frac(52.9829189 * frac(dot(floor(corner.position.xy), float2(0.06711056, 0.00583715))));
+    const bool nearer = noise * 64.0 < float(pixels & 63u);
+    return pixels != 0u && nearer == (pixels >= 64u);
+}
+
 // Whether a masked model is cut away where its material gives `evaluated`:
 // where its opacity falls below its alpha cutoff, a declared state
-// every material's blob holds.
+// every material's blob holds, or where another level of a plant stands.
 bool cutAway(Corner corner, Evaluated evaluated)
 {
-    return evaluated.opacity < materials[blobOf(corner.material) + 3u].z;
+    return evaluated.opacity < materials[blobOf(placeOf(corner)) + 3u].z || changedAway(corner);
 }
 
 // Each point's mesh's normal in the World's axes, turned toward the eye, and
@@ -851,7 +876,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
     point.normal = normalize(corner.normal);
     point.tangent = corner.tangent;
     point.color = corner.color;
-    point.material = corner.material;
+    point.material = placeOf(corner);
     point.position = corner.placed + frame.eye.xyz;
     point.time = frame.time.xy;
     point.wind = frame.wind;

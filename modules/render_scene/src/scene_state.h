@@ -12,6 +12,7 @@
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/world/column_query.h"
 #include "skinning.h"
+#include "stands.h"
 
 #include <array>
 #include <cstdint>
@@ -50,6 +51,8 @@ struct Scene::State {
     std::vector<DecalInstance> decals;
     /// What grows.
     CoverFeed covers;
+    /// What stands at given places.
+    StandFeed stands;
     /// The particle emitters', trails', beams', and effects' queries, what the frame
     /// extracted, and the view's accounting of them from
     /// frame to frame.

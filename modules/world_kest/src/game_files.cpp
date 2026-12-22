@@ -830,6 +830,18 @@ result::Result<GameFiles> GameFiles::fromReader(std::string_view description,
         game.covers_.push_back(GameCoverResource{
             .id = each.id, .path = each.path, .cover = (*kSidecarRead)->id.value, .text = std::move(text)});
     }
+    // Each stand the same.
+    for (const GameStand& each : game.description_.stands) {
+        const auto kSidecarText = reader.read(each.path + std::string{content::kSidecarSuffix});
+        const auto kSidecarRead =
+            kSidecarText.has_value() ? std::optional{content::readSidecar(*kSidecarText)} : std::nullopt;
+        if (!kSidecarRead.has_value() || !kSidecarRead->has_value() || (*kSidecarRead)->importer != "rawframe.stand") {
+            return unreadable("a stand the game names has a sidecar naming rawframe.stand", each.path);
+        }
+        RAWFRAME_TRY_ASSIGN(std::string text, reader.read(each.path));
+        game.stands_.push_back(GameStandResource{
+            .id = each.id, .path = each.path, .stand = (*kSidecarRead)->id.value, .bytes = std::move(text)});
+    }
     // Each scatter placed from its text and the terrain it names, beside
     // it, as the cook places it.
     for (const std::string& path : game.description_.scatters) {
@@ -1126,6 +1138,27 @@ result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& cont
         }
         game.covers_.push_back(
             GameCoverResource{.id = each.id, .path = each.path, .cover = kCover->cover, .text = std::string{*bytes}});
+    }
+    // Each stand as cooked.
+    if (!game.description_.stands.empty()) {
+        const std::array<content::AdmittedRepresentation, 1> kStandAdmitted = {
+            content::AdmittedRepresentation{.type = content::ResourceTypeId{kStandType},
+                                            .representation = *content::RepresentationId::parse(kStandRepresentation)}};
+        RAWFRAME_TRY(content.admit(kStandAdmitted));
+    }
+    for (const GameStand& each : game.description_.stands) {
+        const CookedGameStand* const kStand = kCooked.stand(each.path);
+        if (kStand == nullptr) {
+            return invalid("the cooked description does not name the resource of a stand it names", each.path);
+        }
+        auto bytes = readResource(content.store(),
+                                  content::ResourceRef{.id = content::ResourceId{kStand->stand},
+                                                       .type = content::ResourceTypeId{kStandType}});
+        if (!bytes.has_value()) {
+            return std::unexpected<result::Error>{std::move(bytes).error().withContext("name", each.path)};
+        }
+        game.stands_.push_back(GameStandResource{
+            .id = each.id, .path = each.path, .stand = kStand->stand, .bytes = std::string{*bytes}, .cooked = true});
     }
     // Each scatter's placements as cooked.
     if (!game.description_.scatters.empty()) {

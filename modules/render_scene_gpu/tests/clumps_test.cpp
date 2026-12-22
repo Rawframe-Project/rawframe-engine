@@ -1,9 +1,11 @@
 // What grows on a ground, drawn: clumps where the cover puts them, with the
 // models, in depth and in light; and none without the ground's textures.
+// And a stand's plants, each with the mesh its distance asks for.
 
 #include "../src/clumps.h"
 #include "fixture.h"
 #include "rawframe/cover/cover.h"
+#include "rawframe/stand/stand.h"
 #include "rawframe/terrain/pictures.h"
 
 #include <algorithm>
@@ -115,4 +117,93 @@ RAWFRAME_TEST(WhatGrowsIsDrawnWithTheModels) {
     const auto kWithout = drawn(**framer, **renderer, frame, kMeshes, kLawn.textures());
     RAWFRAME_EXPECT(kWithout.has_value() && (*renderer)->statistics().clumpDraws == kBefore &&
                     at(*kWithout, 8, 44) == kNothing);
+}
+
+RAWFRAME_TEST(PlantsAreDrawnAsTheModelsTheyStandFor) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto framer = render::Framer::create(*kDevice);
+    auto renderer = render_scene_gpu::SceneRenderer::create(*kDevice);
+    // One before the change, green, and one past it, blue: at ten meters for a
+    // view 60 degrees high, so nearer than six in this wider one.
+    const auto kRead = stand::parseStand("stand 1\nkind stone 1 1\n"
+                                         "level 10 0 3ff8cd61f01cf46b 00000000000000a1\n"
+                                         "level 50 0 3ff8cd61f01cf46b 00000000000000a2\n"
+                                         "plant stone 0 0 -3 0 0.4 0.4\nplant stone 3 0 -8 0 1 1\n");
+    const auto kChanging = stand::parseStand("stand 1\nkind stone 1 1\n"
+                                             "level 10.4 10.4 3ff8cd61f01cf46b 00000000000000a1\n"
+                                             "level 50 0 3ff8cd61f01cf46b 00000000000000a2\n"
+                                             "plant stone 0 0 -3 0 0.4 0.4\n");
+    RAWFRAME_EXPECT(framer.has_value() && renderer.has_value() && kRead.has_value() && kChanging.has_value());
+    if (!framer.has_value() || !renderer.has_value() || !kRead.has_value() || !kChanging.has_value()) {
+        return;
+    }
+    const auto kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    render_scene::MaterialBlob green = render_scene::noMaterial();
+    green[0] = green[2] = 0;
+    render_scene::MaterialBlob blue = render_scene::noMaterial();
+    blue[0] = blue[1] = 0;
+    render_scene::SceneFrame models = looking();
+    models.materials = {render_scene::noMaterial(), green, blue};
+    models.textures.resize(3);
+    render_scene::SceneFrame plants = models;
+    models.draws = {box(3, 0.4F, {1, 1, 1, 1}), box(8, 1, {1, 1, 1, 1})};
+    models.draws[0].material = 1;
+    models.draws[1].material = 2;
+    models.draws[1].model[12] = 3;
+    plants.stands.push_back({.stand = std::make_shared<const stand::Packed>(stand::packed(*kRead)),
+                             .position = {},
+                             .materials = {{0xA1, 1}, {0xA2, 2}}});
+    const auto kModels = drawn(**framer, **renderer, models, kMeshes);
+    const auto kPlants =
+        drawnWith(**framer, **renderer, plants, kMeshes, &render_scene_gpu::RendererStatistics::plantDraws);
+    RAWFRAME_EXPECT(kModels.has_value() && kPlants.has_value());
+    if (!kModels.has_value() || !kPlants.has_value()) {
+        return;
+    }
+    // Those that change have a draw of each level, without a plant in it.
+    RAWFRAME_EXPECT((*renderer)->statistics().plantDraws >= 2);
+    std::size_t apart = 0;
+    for (std::uint32_t y = 0; y < kSide; ++y) {
+        for (std::uint32_t x = 0; x < kSide; ++x) {
+            const auto kModel = at(*kModels, x, y);
+            const auto kPlant = at(*kPlants, x, y);
+            for (std::size_t channel = 0; channel < 3; ++channel) {
+                apart += std::abs(kModel.at(channel) - kPlant.at(channel)) > 2 ? 1U : 0U;
+            }
+        }
+    }
+    RAWFRAME_EXPECT(apart == 0);
+    // With the near one in the middle of its margin, each of its pixels is
+    // one level's or the other's, about as many of each, and none is empty.
+    plants.stands[0].stand = std::make_shared<const stand::Packed>(stand::packed(*kChanging));
+    auto another = render_scene_gpu::SceneRenderer::create(*kDevice);
+    RAWFRAME_EXPECT(another.has_value());
+    if (!another.has_value()) {
+        return;
+    }
+    const auto kBoth =
+        drawnWith(**framer, **another, plants, kMeshes, &render_scene_gpu::RendererStatistics::plantDraws);
+    RAWFRAME_EXPECT(kBoth.has_value());
+    int greens = 0;
+    int blues = 0;
+    int others = 0;
+    for (std::uint32_t y = 0; kBoth.has_value() && y < kSide; ++y) {
+        for (std::uint32_t x = 0; x < kSide; ++x) {
+            const auto kModel = at(*kModels, x, y);
+            if (kModel[1] <= kModel[2] + 20) {
+                continue;
+            }
+            const auto kPlant = at(*kBoth, x, y);
+            greens += kPlant[1] > kPlant[2] + 20 ? 1 : 0;
+            blues += kPlant[2] > kPlant[1] + 20 ? 1 : 0;
+            others += std::abs(kPlant[1] - kPlant[2]) <= 20 ? 1 : 0;
+        }
+    }
+    std::printf("changing: %d green, %d blue, %d neither\n", greens, blues, others);
+    RAWFRAME_EXPECT(others == 0 && greens > 20 && blues > 20 && std::abs(greens - blues) < (greens + blues) / 3);
 }

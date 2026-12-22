@@ -107,6 +107,23 @@ struct GameCoverResource {
     std::string text;
 };
 
+/// The resource a stand is cooked into: its plants packed
+/// (rawframe/stand/packed.h).
+inline constexpr base::Bits128 kStandType = base::parseBits128Hex("5e0b7c41d29f4d6a93c8f10e64b7a25d").value;
+inline constexpr std::string_view kStandRepresentation = "rawframe.stand.packed";
+
+/// A stand a `stand` line names, by the identity the line gives it and the
+/// resource it is. The client's scene alone makes a stand of it, the same
+/// from either.
+struct GameStandResource {
+    std::uint64_t id = 0;
+    std::string path;
+    base::Bits128 stand{};
+    /// Its document's text in development, or its plants as cooked.
+    std::string bytes;
+    bool cooked = false;
+};
+
 /// A scatter a `scatter` line names and its copies' placements:
 /// computed from its sources in development, its terrain read beside it,
 /// and read as cooked from content, so both place them alike.
@@ -285,6 +302,10 @@ public:
     [[nodiscard]] const std::vector<GameCoverResource>& covers() const noexcept {
         return covers_;
     }
+    /// Every stand the description names, in the order of its lines.
+    [[nodiscard]] const std::vector<GameStandResource>& stands() const noexcept {
+        return stands_;
+    }
     /// Every scatter the description names, placed, in the order of its
     /// lines.
     [[nodiscard]] const std::vector<GameScatterResource>& scatters() const noexcept {
@@ -420,6 +441,7 @@ private:
     std::vector<GameSequenceResource> sequences_;
     std::vector<GameVfxResource> vfx_;
     std::vector<GameCoverResource> covers_;
+    std::vector<GameStandResource> stands_;
     std::vector<GameFontResource> fonts_;
     std::vector<content::BuildReference> modBuilds_;
     std::vector<SetAsideClaim> setAside_;

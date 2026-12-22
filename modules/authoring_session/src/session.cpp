@@ -90,7 +90,8 @@ public:
           terrains_(root_, ".terrain", "terrain", &readsTerrain, &rewritesTerrain),
           tilemaps_(root_, ".tilemap", "tilemap", &readsTilemap, &rewritesTilemap),
           scatters_(root_, ".scatter", "scatter", &readsScatter),
-          sequences_(root_, ".sequence", "sequence", &readsSequence), covers_(root_, ".cover", "cover", &readsCover) {
+          sequences_(root_, ".sequence", "sequence", &readsSequence), covers_(root_, ".cover", "cover", &readsCover),
+          stands_(root_, ".stand", "stand", &readsStand) {
         for (const DataKind& kKind : dataKinds()) {
             data_.emplace_back(root_, kKind.extension, kKind.called, kKind.reads);
         }
@@ -1127,7 +1128,7 @@ private:
     /// The game's descriptions, its settings, as line documents.
     Documents<authoring::AuthoredLines> games_;
     /// Its blockouts, terrains, tilemaps, scatters,
-    /// sequences and covers, line documents too, a terrain's brush
+    /// sequences, covers and stands, line documents too, a terrain's brush
     /// strokes and a tilemap's painted tiles made lines by their kinds.
     Documents<authoring::AuthoredLines> blockouts_;
     Documents<authoring::AuthoredLines> terrains_;
@@ -1135,6 +1136,7 @@ private:
     Documents<authoring::AuthoredLines> scatters_;
     Documents<authoring::AuthoredLines> sequences_;
     Documents<authoring::AuthoredLines> covers_;
+    Documents<authoring::AuthoredLines> stands_;
     /// The authors records have named, each by its place, the first the
     /// session's own, and the one the current record names.
     std::vector<std::string> authors_{std::string{}};
@@ -1285,7 +1287,7 @@ private:
             authors_.push_back(record.author);
         }
         author_ = static_cast<std::uint32_t>(std::ranges::find(authors_, record.author) - authors_.begin());
-        for (auto* each : {&games_, &blockouts_, &terrains_, &tilemaps_, &scatters_, &sequences_, &covers_}) {
+        for (auto* each : {&games_, &blockouts_, &terrains_, &tilemaps_, &scatters_, &sequences_, &covers_, &stands_}) {
             each->setAuthor(author_);
         }
         for (auto& each : data_) {
@@ -1299,7 +1301,7 @@ private:
 
     /// The line documents `name` is one of, if any.
     Documents<authoring::AuthoredLines>* linesOf(const std::string& name) {
-        for (auto* each : {&games_, &blockouts_, &terrains_, &tilemaps_, &scatters_, &sequences_, &covers_}) {
+        for (auto* each : {&games_, &blockouts_, &terrains_, &tilemaps_, &scatters_, &sequences_, &covers_, &stands_}) {
             if (each->names(name)) {
                 return each;
             }
