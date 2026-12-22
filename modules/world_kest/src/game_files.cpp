@@ -541,7 +541,8 @@ result::Status GameFiles::readMeshes(game_content::GameContent* content, const s
         if (!read.has_value()) {
             return std::unexpected<result::Error>{std::move(read).error().withContext("name", declared.path)};
         }
-        // A terrain is kept as the ground it is too, which it is drawn from.
+        // A terrain is kept as the ground it is too: a body collides with
+        // that, and what is drawn is made of it.
         std::shared_ptr<const terrain::Ground> ground;
         if (read->descriptor().representation.text() == terrain::kGroundRepresentation) {
             auto kept = terrain::decode(read->bytes());

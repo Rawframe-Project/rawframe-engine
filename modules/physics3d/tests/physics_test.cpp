@@ -1,3 +1,5 @@
+#include "rawframe/diagnostics/emitter.h"
+#include "rawframe/diagnostics/router.h"
 #include "rawframe/physics/errors.h"
 #include "rawframe/physics/ground.h"
 #include "rawframe/physics/joint.h"
@@ -818,46 +820,78 @@ world::EntityHandle meshBody(Scene& scene, const Pose3D& pose, std::uint64_t mes
     return kEntity;
 }
 
+/// A World's physics with the ground as its floor's mesh, one mesh shape at most.
+Physics3DSettings floorOf(const terrain::Ground& land) {
+    auto drawn = std::make_shared<const mesh::Mesh>(*terrain::meshOf(land));
+    return {.meshCapacity = 1,
+            .meshes = {{.id = kFloorMesh, .mesh = drawn, .ground = std::make_shared<const terrain::Ground>(land)}}};
+}
+
 } // namespace
 
 RAWFRAME_TEST(ATerrainIsMetWhereItIsSampled) {
-    // Every cell a saddle about a meter deep, its middle a meter off were it
-    // split the other way: a ray meets the ground where heightAt has it,
-    // in cells of both diagonals and off them.
-    terrain::Ground made;
-    made.terrain.columns = 5;
-    made.terrain.rows = 5;
-    made.terrain.cell = 4;
-    for (std::int32_t sample = 0; sample < 25; ++sample) {
-        made.terrain.heights.push_back((((sample % 5) + (sample / 5)) % 2 * 1000) + (sample * 37 % 200));
-    }
-    auto ground = terrain::meshOf(made);
-    RAWFRAME_EXPECT(ground.has_value());
-    if (!ground.has_value()) {
-        return;
-    }
-    Scene scene{{.meshes = {{.id = kFloorMesh, .mesh = std::make_shared<const mesh::Mesh>(std::move(*ground))}}}};
-    const world::EntityHandle kFloor = meshBody(scene, {}, kFloorMesh);
-    scene.run(1);
-    for (int cell = 0; cell < 16; ++cell) {
-        for (const auto& [kX, kZ] : {std::pair{2.0, 2.0}, std::pair{1.0, 2.5}, std::pair{3.25, 1.5}}) {
-            const double kAcross = ((cell % 4) * 4) + kX;
-            const double kAlong = ((cell / 4) * 4) + kZ;
-            const RayHit3D kDown = scene.physics->castRay(kAcross, 5, kAlong, 0, -10, 0, physics::kEveryClass);
-            const auto kHeight = terrain::heightAt(made.terrain, kAcross, kAlong);
-            RAWFRAME_EXPECT(kDown.hit && kDown.entity == kFloor && kHeight.has_value() &&
-                            std::abs(kDown.y - *kHeight) < 0.001);
+    // 301 by 151 samples, more along X than one height field takes, so rough
+    // that a cell split the other way would be centimeters off in its middle,
+    // with one hole; more triangles than one mesh shape may have.
+    terrain::Ground land;
+    land.terrain.columns = 301;
+    land.terrain.rows = 151;
+    for (std::uint32_t row = 0; row < 151; ++row) {
+        for (std::uint32_t column = 0; column < 301; ++column) {
+            land.terrain.heights.push_back(static_cast<std::int32_t>(((column * 7919U) + (row * 104729U)) % 1500U));
         }
     }
-    // Nor does a ray pass between two triangles, at whole meters, where
-    // things stand: every cell's edges, corners and diagonals.
+    land.terrain.holes.assign(std::size_t{300} * 150, 0);
+    land.terrain.holes[(std::size_t{20} * 300) + 280] = 1;
+    Scene scene{floorOf(land)};
+    const world::EntityHandle kFloor = meshBody(scene, {.x = 1000, .y = 5, .z = -40}, kFloorMesh);
+    scene.run(1);
+    const auto kDown = [&scene](double across, double along) {
+        return scene.physics->castRay(1000 + across, 10, -40 + along, 0, -10, 0, physics::kEveryClass);
+    };
+    // A ray meets the ground where heightAt has it, in cells of both
+    // diagonals and off them, on both sides of where the two fields meet.
     std::size_t missed = 0;
-    for (int along = 1; along < 16; ++along) {
-        for (int across = 1; across < 16; ++across) {
-            missed += scene.physics->castRay(across, 5, along, 0, -10, 0, physics::kEveryClass).hit ? 0 : 1;
+    for (std::uint32_t row = 0; row < 150; row += 3) {
+        for (std::uint32_t column = 1; column < 280; column += 3) {
+            for (const auto& [kX, kZ] : {std::pair{0.2, 0.7}, std::pair{0.7, 0.2}, std::pair{0.45, 0.5}}) {
+                const RayHit3D kHit = kDown(column + kX, row + kZ);
+                const auto kHeight = terrain::heightAt(land.terrain, column + kX, row + kZ);
+                missed += kHit.hit && kHit.entity == kFloor && kHeight.has_value() &&
+                                  std::abs(kHit.y - (5 + *kHeight)) < 0.002
+                              ? 0
+                              : 1;
+            }
+        }
+    }
+    // Nor does one pass between the cells or the fields at whole meters.
+    for (std::uint32_t row = 1; row < 150; ++row) {
+        for (std::uint32_t column = 1; column < 280; ++column) {
+            missed += kDown(column, row).hit && kDown(column, row + 0.35).hit && kDown(column + 0.35, row).hit ? 0 : 1;
         }
     }
     RAWFRAME_EXPECT(missed == 0);
+    RAWFRAME_EXPECT(!kDown(280.5, 20.5).hit && kDown(281.5, 20.5).hit);
+    // The navmesh bakes from the same triangles, the hole's two left out.
+    StaticGeometry geometry;
+    scene.physics->staticGeometry(geometry);
+    RAWFRAME_EXPECT(geometry.shapes.size() == 1 && geometry.indices.size() == ((std::size_t{300} * 150) - 1) * 6);
+}
+
+RAWFRAME_TEST(ATerrainOfTheWidestCellsIsMetToItsFarSide) {
+    // As many samples as a terrain's document may have, of the widest cells:
+    // 25.4 km, past where Maul3D places a second shape on the body.
+    terrain::Ground land{.terrain = {.columns = 255, .rows = 2, .cell = 100}};
+    land.terrain.heights.assign(510, 1000);
+    Scene scene{floorOf(land)};
+    const world::EntityHandle kFloor = meshBody(scene, {}, kFloorMesh);
+    scene.run(1);
+    RAWFRAME_EXPECT(scene.physics->castRay(25'350, 5, 50, 0, -10, 0, physics::kEveryClass).entity == kFloor);
+    // One that would need such a second shape is refused, not fallen through.
+    land.terrain.columns = 256;
+    land.terrain.heights.assign(512, 1000);
+    const auto kWider = Physics3D::create(floorOf(land));
+    RAWFRAME_EXPECT(!kWider.has_value() && kWider.error().code() == code(Physics3DError::InvalidSettings));
 }
 
 RAWFRAME_TEST(AMeshHoldsWhatFallsOnIt) {
@@ -929,7 +963,20 @@ RAWFRAME_TEST(AMeshBodyIsStaticAndNamesAKnownMesh) {
     static_cast<void>(meshBody(scene, {}, kFloorMesh, moving));
     const world::EntityHandle kUnknown = meshBody(scene, {}, 0xF2);
     static_cast<void>(scene.body(kMeshBody, {}));
-    scene.run(1);
+    // Each said in the log once, since what meets it passes through.
+    struct Told final : diagnostics::Sink {
+        std::size_t warnings = 0;
+        void accept(const diagnostics::Record& record) noexcept override {
+            warnings += record.severity == diagnostics::Severity::Warning ? 1 : 0;
+        }
+    } told;
+    diagnostics::Sink* const kSinks[] = {&told};
+    diagnostics::Router router{{}, kSinks};
+    for (int tick = 0; tick < 2; ++tick) {
+        RAWFRAME_EXPECT(
+            scene.schedule->runTick(scene.world, scene.tick, *world::TickRate::of(60), router.emitter()).has_value());
+    }
+    RAWFRAME_EXPECT(told.warnings == 3);
     RAWFRAME_EXPECT(scene.physics->statistics().bodiesRefused == 3 && scene.physics->statistics().bodiesMade == 0);
     // Named again, a mesh that is known: made.
     scene.world.get(kUnknown, *scene.schema->key<Mesh3D>())->mesh = kFloorMesh;
