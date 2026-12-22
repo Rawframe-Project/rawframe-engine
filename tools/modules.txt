@@ -28,6 +28,7 @@ blockout: mesh result base
 terrain: mesh result base
 tilemap: result base
 scatter: terrain mesh result base
+cover: result base
 spline: base
 sequence: result base
 mesh_import: mesh material animation_import animation graph document result base
