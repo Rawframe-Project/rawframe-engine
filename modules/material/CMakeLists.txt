@@ -54,6 +54,10 @@ if(TARGET rawframe_material_tests)
     rawframe_embedded_file(TARGET rawframe_material_tests
                            FILE "${PROJECT_SOURCE_DIR}/modules/render_scene_gpu/tests/materials/heights_graph.json"
                            HEADER "heights_bindings.h" SYMBOL "kHeightsBindings")
+    # What every scene container declares, which a material's adds to.
+    rawframe_embedded_file(TARGET rawframe_material_tests
+                           FILE "${PROJECT_SOURCE_DIR}/modules/render_scene_gpu/shaders/scene.json"
+                           HEADER "scene_interface.h" SYMBOL "kSceneInterface")
     # A graph whose color is its face's, and the Slang written from
     # it, which the scene's tests draw.
     rawframe_embedded_file(TARGET rawframe_material_tests FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/seeds/facing.material"

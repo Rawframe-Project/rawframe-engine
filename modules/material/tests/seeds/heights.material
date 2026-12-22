@@ -18,11 +18,16 @@
       "inputs": {}
     },
     "2f00000000000102": {
-      "type": "rawframe/sample_texture_2d@1",
+      "type": "rawframe/texel_2d@1",
       "params": {
         "texture": "00000000000000a3"
       },
-      "inputs": {}
+      "inputs": {
+        "at": [
+          0,
+          0
+        ]
+      }
     },
     "2f00000000000103": {
       "type": "rawframe/sample_texture_2d@1",

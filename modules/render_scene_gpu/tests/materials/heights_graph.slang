@@ -32,7 +32,8 @@ struct Generated : IMaterial
         const float4 v0 = baseTexture.Sample(baseSampler, point.uv);
         const float4 v1 = packedTexture.Sample(packedSampler, point.uv);
         const float3 v2 = v0.rgb * v1.rgb;
-        const float4 v3 = emissionTexture.Sample(emissionSampler, point.uv);
+        float2 v3Size;
+        const float4 v3 = rawframeTexel(emissionTexture, float2(0.0, 0.0), 0.0, true, v3Size);
         const float4 v4 = normalTexture.Sample(normalSampler, point.uv);
         const float3 v5 = v3.rgb * v4.rgb;
         const float3 v6 = v2 + v5;

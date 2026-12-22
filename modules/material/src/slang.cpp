@@ -98,24 +98,19 @@ std::size_t channelsOf(Carried carried) {
 }
 
 /// The scene's own material slots, by name: where the first textures the
-/// fragment stage samples are bound.
+/// fragment stage reads are bound.
 constexpr std::array<std::string_view, 4> kSlots = {"base", "packed", "emission", "normal"};
 
 /// The slots' first in the scene's table, a texture and its sampler each.
 constexpr std::uint32_t kFirstSlot = 10;
 
-/// A texture as the code names it: a slot of the scene's, or its place
+/// A texture as the code names it: one of the scene's slots, or its place
 /// among what its stage reads, which the material's own table holds.
 std::string nameOf(std::span<const ProgramTexture> textures, std::size_t at) {
-    std::size_t sampled = 0;
-    for (std::size_t each = 0; each < at; ++each) {
-        sampled += textures[each].read == TextureRead::Sampled ? 1 : 0;
-    }
     if (textures[at].stage == TextureStage::Vertex) {
         return "vertex" + std::to_string(at);
     }
-    return textures[at].read == TextureRead::Sampled && sampled < kSlots.size() ? std::string{kSlots.at(sampled)}
-                                                                                : "fragment" + std::to_string(at);
+    return at < kSlots.size() ? std::string{kSlots.at(at)} : "fragment" + std::to_string(at);
 }
 
 /// A texel read at whole numbers, held to a level there is and wrapped or
@@ -653,10 +648,8 @@ OwnTable ownTableOf(std::span<const ProgramTexture> fragment, std::span<const Pr
     OwnTable made;
     for (std::size_t at = 0; at < all.size(); ++at) {
         const TextureSlot& kPlace = kPlaces[at];
-        if (kPlace.table == 0) {
-            continue;
-        }
         const bool kVertex = at >= fragment.size();
+        const bool kExact = all[at].read == TextureRead::Texel;
         const std::string kName = kVertex ? nameOf(vertex, at - fragment.size()) : nameOf(fragment, at);
         const std::string kStage = kVertex ? "vertex" : "fragment";
         const auto kDeclare = [&](std::uint32_t slot, std::string_view type, std::string_view kind) {
@@ -664,14 +657,23 @@ OwnTable ownTableOf(std::span<const ProgramTexture> fragment, std::span<const Pr
                              std::string{kind} + ";\n";
         };
         const auto kBind = [&](std::uint32_t slot, std::string_view rest) {
-            made.bindings += (made.bindings.empty() ? "" : ",\n ") + std::string{R"({"table": 1, "slot": )"} +
-                             std::to_string(slot) + R"(, "stages": [")" + kStage + R"("], )" + std::string{rest} + "}";
+            made.bindings += (made.bindings.empty() ? "" : ",\n ") + std::string{R"({"table": )"} +
+                             std::to_string(kPlace.table) + R"(, "slot": )" + std::to_string(slot) +
+                             R"(, "stages": [")" + kStage + R"("], )" + std::string{rest} + "}";
         };
+        const std::string kTexture = std::string{R"("kind": "sampled_texture", "sample_type": ")"} +
+                                     (kExact ? "unfilterable_float" : "float") +
+                                     R"(", "view_dimension": "2d", "multisampled": false)";
+        if (kPlace.table == 0) {
+            // The scene's module declares it; a filter is asked of it unless
+            // it is read by the texel.
+            if (kExact) {
+                kBind(kPlace.slot, kTexture);
+            }
+            continue;
+        }
         kDeclare(kPlace.slot, "Texture2D", "Texture");
-        kBind(kPlace.slot,
-              std::string{R"("kind": "sampled_texture", "sample_type": ")"} +
-                  (kPlace.sampler ? "float" : "unfilterable_float") +
-                  R"(", "view_dimension": "2d", "multisampled": false)");
+        kBind(kPlace.slot, kTexture);
         if (kPlace.sampler) {
             kDeclare(kPlace.slot + 1, "SamplerState", "Sampler");
             kBind(kPlace.slot + 1, R"("kind": "sampler", "sampler": "filtering")");
@@ -690,7 +692,7 @@ std::vector<TextureSlot> textureSlots(std::span<const ProgramTexture> textures) 
     std::uint32_t own = 0;
     for (const ProgramTexture& kTexture : textures) {
         const bool kSampled = kTexture.read == TextureRead::Sampled;
-        if (kSampled && kTexture.stage == TextureStage::Fragment && shared < kSlots.size()) {
+        if (kTexture.stage == TextureStage::Fragment && shared < kSlots.size()) {
             made.push_back({.table = 0, .slot = kFirstSlot + (2 * shared++)});
             continue;
         }

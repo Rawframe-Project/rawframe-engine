@@ -14,8 +14,10 @@
 #include "generated/heights_material.h"
 #include "generated/rising_graph.h"
 #include "generated/rising_material.h"
+#include "generated/scene_interface.h"
 #include "generated/tinted_graph.h"
 #include "generated/tinted_material.h"
+#include "rawframe/document/json.h"
 #include "rawframe/material/errors.h"
 #include "rawframe/material/material.h"
 #include "rawframe/test/test.h"
@@ -25,6 +27,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -166,8 +169,8 @@ RAWFRAME_TEST(AGraphRisingWithTimeIsWrittenAsTheSlangTheScenesTestsDraw) {
 }
 
 RAWFRAME_TEST(AGraphReadingTexturesInBothStagesIsWrittenAsTheSlangTheScenesTestsDraw) {
-    // heights.material colors its model by six textures, five sampled and
-    // one read by the texel, and lifts it by two more: a texel's alpha, and
+    // heights.material colors its model by six textures, four sampled and
+    // two read by the texel, and lifts it by two more: a texel's alpha, and
     // the alpha of a level the graph names.
     const std::string_view kDocument{reinterpret_cast<const char*>(kHeightsMaterial.data()), kHeightsMaterial.size()};
     const auto kRead = readMaterial(kDocument);
@@ -239,6 +242,73 @@ RAWFRAME_TEST(AStageReadsNoMoreTexturesThanItMay) {
             const std::string kWhy{kOver.error().description()};
             RAWFRAME_EXPECT(kWhy.contains(std::to_string(kMost)) && kWhy.contains(std::to_string(kMost + 1)) &&
                             kWhy.contains(kVertex ? "vertex" : "fragment"));
+        }
+    }
+}
+
+RAWFRAME_TEST(AFullStageDeclaresNoMoreTexturesThanADeviceBinds) {
+    // A device counts what a container declares, not what its material reads:
+    // the scene's own textures and its four material slots, which every
+    // container has, with what the material's bindings add. Six textures in
+    // the fragment stage, of which the first `exact` or the last are read by
+    // the texel, and eight in the vertex stage.
+    const auto kDeclared = [](const document::Value& bindings, std::string_view stage, std::set<std::string>& slots) {
+        for (const document::Value& kEach : bindings.items()) {
+            const bool kTexture = *kEach.find("kind")->text() == "sampled_texture";
+            const bool kStage =
+                std::ranges::any_of(kEach.find("stages")->items(), [stage](const document::Value& each) {
+                    return *each.text() == stage;
+                });
+            if (kTexture && kStage) {
+                slots.insert(std::to_string(*kEach.find("table")->integer()) + ":" +
+                             std::to_string(*kEach.find("slot")->integer()));
+            }
+        }
+    };
+    const auto kScene = document::parse(
+        std::string_view{reinterpret_cast<const char*>(kSceneInterface.data()), kSceneInterface.size()});
+    RAWFRAME_EXPECT(kScene.has_value());
+    if (!kScene.has_value()) {
+        return;
+    }
+    for (std::size_t exact = 0; exact <= kFragmentTextures; ++exact) {
+        for (const bool kFirst : {true, false}) {
+            std::vector<graph::Node> nodes;
+            Value sum = Value::real(0);
+            for (std::size_t each = 0; each < kFragmentTextures + kVertexTextures; ++each) {
+                const bool kVertex = each >= kFragmentTextures;
+                const bool kExact = !kVertex && (kFirst ? each < exact : each >= kFragmentTextures - exact);
+                const graph::NodeId kId = 0x2f00000000000300ULL + (2 * each);
+                Value params =
+                    objectOf({{"texture", Value::string("00000000000000b" + std::string{"0123456789abcdef"[each]})}});
+                nodes.push_back(kExact ? nodeOf(kId, kTexel2dType, std::move(params), objectOf({{"at", pair(0, 0)}}))
+                                       : nodeOf(kId,
+                                                kSampleTexture2dType,
+                                                std::move(params),
+                                                kVertex ? objectOf({{"level", Value::real(0)}}) : Value::object()));
+                nodes.push_back(mathOf(kId + 1, kAddType, std::move(sum), from(kId, "alpha")));
+                sum = each + 1 == kFragmentTextures ? Value::real(0) : from(kId + 1, "out");
+            }
+            const graph::NodeId kUp = 0x2f00000000000400ULL;
+            nodes.push_back(combineOf(kUp, Value::real(0), std::move(sum), Value::real(0)));
+            const auto kWritten = generateSlang(surfaceOf(
+                objectOf({{"base_metalness", from(0x2f00000000000300ULL + (2 * kFragmentTextures) - 1, "out")},
+                          {"position_offset", from(kUp, "out")}}),
+                std::move(nodes)));
+            RAWFRAME_EXPECT(kWritten.has_value());
+            const auto kBindings = kWritten.has_value() ? document::parse(kWritten->bindings) : document::parse("[]");
+            RAWFRAME_EXPECT(kBindings.has_value());
+            if (!kWritten.has_value() || !kBindings.has_value()) {
+                return;
+            }
+            std::set<std::string> fragment;
+            std::set<std::string> vertex;
+            kDeclared(*kScene->find("bindings"), "fragment", fragment);
+            kDeclared(*kBindings, "fragment", fragment);
+            kDeclared(*kScene->find("bindings"), "vertex", vertex);
+            kDeclared(*kBindings, "vertex", vertex);
+            RAWFRAME_EXPECT(kWritten->textures.size() == kProgramTextures && fragment.size() == 16 &&
+                            vertex.size() == kVertexTextures);
         }
     }
 }

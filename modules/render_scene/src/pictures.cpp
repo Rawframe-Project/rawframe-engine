@@ -31,13 +31,9 @@ result::Status ScenePictures::read(composition::ParticipantContext& context,
     std::set<std::uint64_t> sampled;
     std::vector<std::pair<std::uint64_t, SceneTexture*>> named;
     for (SceneMaterial& each : materials) {
-        for (SceneTexture* texture :
-             {&each.textures.base, &each.textures.packed, &each.textures.emission, &each.textures.normal}) {
-            named.emplace_back(each.id, texture);
-        }
-        for (SceneTexture& texture : each.textures.own) {
+        each.textures.forEach([&named, &each](SceneTexture& texture) {
             named.emplace_back(each.id, &texture);
-        }
+        });
     }
     for (ScenePostProcessMaterial& each : postProcesses) {
         named.emplace_back(each.id, &each.texture);

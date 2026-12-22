@@ -212,9 +212,11 @@ struct TextureSlot {
     friend bool operator==(const TextureSlot&, const TextureSlot&) = default;
 };
 
-/// Each texture's slot, in order: the first four the fragment stage samples
-/// at the scene's own material slots (table 0, 10 to 17), every other in a
-/// table of the material's own (table 1), from nought.
+/// Each texture's slot, in order: the first four the fragment stage reads,
+/// either way, at the scene's own material slots (table 0, 10 to 17), which
+/// a container declares whether they are used or not, so a full stage has no
+/// slot to leave empty; every other in a table of the material's own (table
+/// 1), from nought.
 [[nodiscard]] std::vector<TextureSlot> textureSlots(std::span<const ProgramTexture> textures);
 
 /// The channel of a texture a number is read from; none for an input no
@@ -424,8 +426,10 @@ inline constexpr std::size_t kParameterFloats = 32;
 struct GeneratedSlang {
     std::string source;
     std::vector<ProgramTexture> textures;
-    /// The slots of the material's own table, as the shader toolchain reads
-    /// a container's bindings: a JSON array, empty for none.
+    /// What its container declares beside the scene's own slots, as the
+    /// shader toolchain reads bindings: the slots of the material's own
+    /// table, and the scene's material slots it reads by the texel, declared
+    /// anew as ones no filter is asked of. A JSON array, empty for none.
     std::string bindings;
     /// Whether its vertices move: its position offset is connected.
     bool moves = false;

@@ -112,16 +112,18 @@ struct SceneTextures {
                                                       });
     }
 
-    /// Calls `each` with every texture there is.
-    template <typename Each> void forEach(Each&& each) const {
-        for (const SceneTexture* kTexture : {&base, &packed, &emission, &normal}) {
-            if (kTexture->id != 0) {
-                each(*kTexture);
+    /// Calls `each` with every texture there is: what loads a material's
+    /// textures, follows them, and holds them on the device goes through it,
+    /// so none of the three can miss one.
+    template <typename Self, typename Each> void forEach(this Self& self, Each&& each) {
+        for (auto* texture : {&self.base, &self.packed, &self.emission, &self.normal}) {
+            if (texture->id != 0) {
+                each(*texture);
             }
         }
-        for (const SceneTexture& kTexture : own) {
-            if (kTexture.id != 0) {
-                each(kTexture);
+        for (auto& texture : self.own) {
+            if (texture.id != 0) {
+                each(texture);
             }
         }
     }

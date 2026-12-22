@@ -458,8 +458,8 @@ RAWFRAME_TEST(AMaterialReadsTexturesInBothStages) {
         return render_scene::engineMesh(id);
     };
     // The rising box's scene, its box drawn by heights.material: its red,
-    // green, and blue the products of two textures each, the last read by
-    // the texel past its texture's corner; its lift the sum of a texel's
+    // green, and blue the products of two textures each, one read by the
+    // texel at a slot of the scene's and one past its texture's corner; its lift the sum of a texel's
     // alpha, wrapped to the second of a half-float texture's two, and of a
     // coarser level's.
     SceneFrame frame = looking();
@@ -492,7 +492,7 @@ RAWFRAME_TEST(AMaterialReadsTexturesInBothStages) {
     using material::TextureStage;
     program.textures = {{.texture = {.id = 0xa1}},
                         {.texture = {.id = 0xa2}},
-                        {.texture = {.id = 0xa3}},
+                        {.texture = {.id = 0xa3}, .read = TextureRead::Texel},
                         {.texture = {.id = 0xa4}},
                         {.texture = {.id = 0xa5}},
                         {.texture = {.id = 0xa6}, .read = TextureRead::Texel},

@@ -477,9 +477,9 @@ def fetchSlang(folder):
 
 
 def reflectionOf(work, shaders, name, material):
-    """The file that tells a container's interface: `name`'s own, or, for a
-    material with a table of its own, a copy with the slots the JSON beside
-    the material tells added to the engine's."""
+    """The file that tells a container's interface: `name`'s own, or, where a
+    JSON array lies beside the material, a copy with the slots it tells: each
+    in place of the engine's of that table and slot, or added to them."""
     told = os.path.join(shaders, f"{name}.json")
     own = os.path.splitext(material)[0] + ".json" if material is not None else ""
     if not os.path.exists(own):
@@ -487,7 +487,10 @@ def reflectionOf(work, shaders, name, material):
     with open(told, encoding="utf-8") as file:
         interface = json.load(file)
     with open(own, encoding="utf-8") as file:
-        interface["bindings"] += json.load(file)
+        given = json.load(file)
+    taken = {(each["table"], each["slot"]) for each in given}
+    interface["bindings"] = [each for each in interface["bindings"]
+                             if (each["table"], each["slot"]) not in taken] + given
     made = os.path.join(work, f"{name}.own.json")
     with open(made, "w", encoding="utf-8", newline="\n") as file:
         json.dump(interface, file)
@@ -570,7 +573,8 @@ def main():
     # `--material <source> <directory>`: each linked container built with
     # that material, written to the directory, as the cook asks for a
     # material the blob cannot fold. A JSON array beside the source, of its
-    # name, adds the slots of the material's own table.
+    # name, tells the slots of the material's own table, and those of the
+    # engine's it reads another way.
     if len(sys.argv) == 4 and sys.argv[1] == "--material":
         shaders = os.path.join(ROOT, "modules", "render_scene_gpu", "shaders")
         with tempfile.TemporaryDirectory() as work:
