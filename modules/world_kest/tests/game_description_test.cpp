@@ -470,6 +470,39 @@ RAWFRAME_TEST(MaterialsAreDeclaredByLine) {
     }
 }
 
+RAWFRAME_TEST(AGameIsTheSameWhateverEndsItsLines) {
+    // Git may end a checkout's lines with CRLF on Windows: the game reads
+    // all the same, and a player of it joins a server of the other.
+    const auto kRead = [](std::string_view named, bool carriageReturns) {
+        const std::filesystem::path kDirectory = test::scratchDirectory(named);
+        std::filesystem::create_directories(kDirectory);
+        const auto kWrite = [&](std::string_view name, std::string_view text) {
+            std::string ended;
+            for (const char kEach : text) {
+                ended += kEach == '\n' && carriageReturns ? std::string{"\r\n"} : std::string{kEach};
+            }
+            std::FILE* file = std::fopen((kDirectory / name).string().c_str(), "wb");
+            std::fwrite(ended.data(), 1, ended.size(), file);
+            std::fclose(file);
+        };
+        kWrite("g.game", "program p.kest\nscene s.scene\n");
+        kWrite("p.kest", "module p\n\nfn main() {\n}\n");
+        kWrite("s.scene",
+               "{\n  \"kind\": \"rawframe.scene\",\n  \"formatVersion\": 1,\n  \"schema\": {},\n"
+               "  \"entities\": []\n}\n");
+        kWrite("s.scene.rfmeta",
+               "{\n  \"schema\": 1,\n  \"resourceId\": \"46837f0a03812629d3a7e3df63fa0906\",\n  \"importer\": "
+               "\"rawframe.scene\"\n}\n");
+        auto game = world_kest::GameFiles::fromDirectory(kDirectory / "g.game");
+        std::filesystem::remove_all(kDirectory);
+        return game;
+    };
+    const auto kLineFeeds = kRead("line_feeds", false);
+    const auto kCarriageReturns = kRead("carriage_returns", true);
+    RAWFRAME_EXPECT(kLineFeeds.has_value() && kCarriageReturns.has_value() &&
+                    kLineFeeds->digest() == kCarriageReturns->digest());
+}
+
 RAWFRAME_TEST(AGameReadsItsMeshesCooked) {
     const std::filesystem::path kDirectory = test::scratchDirectory("meshes");
     std::filesystem::create_directories(kDirectory);

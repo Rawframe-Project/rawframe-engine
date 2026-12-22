@@ -20,6 +20,14 @@ cp "$work/rig/raise_arm.rfanim.rfmeta" "$work/clip.first"
 "$tool" from-gltf "$source" "$work/rig" loop
 cmp "$work/rig/skeleton.rfanim.rfmeta" "$work/skeleton.first"
 cmp "$work/rig/raise_arm.rfanim.rfmeta" "$work/clip.first"
+# So they are where a checkout ends the sidecars' lines with CRLF.
+for each in "$work"/rig/*.rfmeta; do
+    awk '{ printf "%s\r\n", $0 }' "$each" >"$work/crlf"
+    mv "$work/crlf" "$each"
+done
+"$tool" from-gltf "$source" "$work/rig" loop
+cmp "$work/rig/skeleton.rfanim.rfmeta" "$work/skeleton.first"
+cmp "$work/rig/raise_arm.rfanim.rfmeta" "$work/clip.first"
 # The clip names the skeleton by the identity its sidecar gives it.
 grep -q "$(sed -n 's/.*"resourceId": "\([0-9a-f]*\)".*/\1/p' "$work/skeleton.first")" "$work/rig/raise_arm.rfanim"
 "$cook" "$work/rig" "$work/content" "$work/cache" | tail -1

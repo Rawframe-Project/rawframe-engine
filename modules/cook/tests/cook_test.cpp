@@ -630,6 +630,52 @@ RAWFRAME_TEST(AGameCooksWithEverythingItNames) {
     RAWFRAME_EXPECT(!kCook().failures.empty());
 }
 
+RAWFRAME_TEST(AGameCheckedOutWithCrlfCooksToTheSame) {
+    // Git may end a checkout's lines with CRLF on Windows. The game is the
+    // same game: every key is met again, so nothing is cooked, and what is
+    // published is the same byte for byte.
+    const Project kProject;
+    const fs::path kGame = kProject.sources / "runners";
+    fs::copy(fs::path{RAWFRAME_SAMPLE_GAMES} / "runners", kGame, fs::copy_options::recursive);
+    writeText(kGame / "runners.game.rfmeta", sidecar("000000000000000000000000000000a5", "", "rawframe.game"));
+    static const std::array<Importer, 9> kImporters = {animationImporter(),
+                                                       audioImporter(),
+                                                       canvasImporter(),
+                                                       fontImporter(),
+                                                       gameImporter(),
+                                                       kestImporter(),
+                                                       sceneImporter(),
+                                                       textImporter(),
+                                                       textureImporter()};
+    const auto kCook = [&kProject] {
+        auto report = cookSources(CookRequest{
+            .sources = kProject.sources, .output = kProject.output, .cache = kProject.cache, .importers = kImporters});
+        RAWFRAME_EXPECT(report.has_value() && report->failures.empty());
+        return report.has_value() ? std::move(*report) : CookReport{};
+    };
+    const CookReport kFirst = kCook();
+    const std::string kManifest = readText(kProject.output / "content.manifest");
+    RAWFRAME_EXPECT(kFirst.cooked > 0 && !kManifest.empty());
+    std::size_t changed = 0;
+    for (const auto& each : fs::recursive_directory_iterator{kGame}) {
+        const std::string kText = each.is_regular_file() ? readText(each.path()) : std::string{};
+        if (kText.empty() || kText.contains('\0')) {
+            continue;
+        }
+        std::string ended;
+        for (const char kEach : kText) {
+            ended += kEach == '\n' ? std::string{"\r\n"} : std::string{kEach};
+        }
+        writeText(each.path(), ended);
+        ++changed;
+    }
+    // Every source that is text, and every sidecar.
+    RAWFRAME_EXPECT(changed > kFirst.cooked);
+    const CookReport kAgain = kCook();
+    RAWFRAME_EXPECT(kAgain.cooked == 0 && kAgain.reused == kFirst.cooked + kFirst.reused);
+    RAWFRAME_EXPECT(readText(kProject.output / "content.manifest") == kManifest);
+}
+
 RAWFRAME_TEST(AModCooksWithTheScenesItContributes) {
     const Project kProject;
     const fs::path kMod = kProject.sources / "horde";

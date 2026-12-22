@@ -3,7 +3,7 @@
 # closure contains it.
 rawframe_host(NAME animation_tool OUTPUT rawframe-animation
     SOURCES src/main.cpp
-    DEPS animation_import animation content result base
+    DEPS animation_import animation content document result base
 )
 
 if(RAWFRAME_BUILD_TESTS)

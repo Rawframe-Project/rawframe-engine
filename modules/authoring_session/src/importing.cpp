@@ -1,6 +1,7 @@
 #include "importing.h"
 
 #include "rawframe/authoring/errors.h"
+#include "rawframe/authoring_session/game.h"
 #include "rawframe/base/bits128.h"
 #include "rawframe/base/secure_random.h"
 #include "rawframe/document/json.h"
@@ -98,20 +99,6 @@ result::Result<std::vector<std::string>> namedBy(const std::filesystem::path& gl
         }
     }
     return named;
-}
-
-/// The whole of a small text file; empty for none.
-std::string textOf(const std::filesystem::path& path) {
-    std::string text;
-    if (std::FILE* file = std::fopen(path.string().c_str(), "rb")) {
-        std::array<char, 4096> buffer{};
-        std::size_t got = 0;
-        while ((got = std::fread(buffer.data(), 1, buffer.size(), file)) > 0) {
-            text.append(buffer.data(), got);
-        }
-        std::fclose(file);
-    }
-    return text;
 }
 
 /// `id` as a game's description writes it: 16 hex digits.
@@ -231,7 +218,7 @@ result::Result<Imported> importAsset(const std::filesystem::path& game,
     }
     made.resource = content::ResourceId{
         .value = base::Bits128{.high = base::secureRandomWord() | 1U, .low = base::secureRandomWord()}};
-    const std::string kDescription = textOf(game);
+    const std::string kDescription = readFile(game).value_or(std::string{});
     do {
         made.id = base::secureRandomWord();
     } while (made.id == 0 || kDescription.find(hexOf(made.id)) != std::string::npos);

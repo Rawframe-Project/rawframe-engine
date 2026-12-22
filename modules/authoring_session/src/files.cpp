@@ -2,13 +2,13 @@
 
 #include "importing.h"
 #include "rawframe/authoring/errors.h"
+#include "rawframe/authoring_session/game.h"
 #include "rawframe/base/files.h"
 #include "rawframe/content/sidecar.h"
 
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <cstdio>
 #include <span>
 #include <system_error>
 
@@ -46,17 +46,11 @@ result::Error failure(authoring::AuthoringError error, result::ErrorClass kind, 
     return result::fail(kind, authoring::kAuthoringDomain, code(error), why).error();
 }
 
+/// A source of the game as the session reads one, its lines ended the one
+/// way: a line's last word is then the path a move looks for. Empty for one
+/// that does not read.
 std::string textOf(const std::filesystem::path& path) {
-    std::string text;
-    if (std::FILE* file = std::fopen(path.string().c_str(), "rb")) {
-        std::array<char, 4096> buffer{};
-        std::size_t got = 0;
-        while ((got = std::fread(buffer.data(), 1, buffer.size(), file)) > 0) {
-            text.append(buffer.data(), got);
-        }
-        std::fclose(file);
-    }
-    return text;
+    return readFile(path).value_or(std::string{});
 }
 
 bool hidden(const std::filesystem::path& relative) {
