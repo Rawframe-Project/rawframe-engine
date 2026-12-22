@@ -1,7 +1,7 @@
 #include "rawframe/cook/cook.h"
 
 #include "carried.h"
-#include "rawframe/base/secure_random.h"
+#include "put.h"
 #include "rawframe/base/threads.h"
 #include "rawframe/content/manifest.h"
 #include "rawframe/cook/errors.h"
@@ -72,33 +72,8 @@ std::optional<std::vector<std::byte>> readSource(const std::filesystem::path& pa
     return file;
 }
 
-/// Written beside its place and renamed into it, so a reader sees all of it
-/// or none. The part has a name no one can know before, so no other cook, on
-/// another thread or in another process, writes the same one, and none is
-/// written through a link the directory came with;
-/// not flushed, since a cook's output is made again from its sources.
-bool writeAtomically(const std::filesystem::path& path, std::span<const std::byte> bytes) {
-    std::error_code error;
-    std::filesystem::create_directories(path.parent_path(), error);
-    const std::filesystem::path kPart = path.string() + "." + std::to_string(base::secureRandomWord()) + ".part";
-    {
-        std::ofstream file{kPart, std::ios::binary | std::ios::trunc};
-        file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        if (!file) {
-            return false;
-        }
-    }
-    std::filesystem::rename(kPart, path, error);
-    if (error) {
-        std::error_code ignored;
-        std::filesystem::remove(kPart, ignored);
-        return false;
-    }
-    return true;
-}
-
 bool writeText(const std::filesystem::path& path, std::string_view text) {
-    return writeAtomically(path, std::as_bytes(std::span{text.data(), text.size()}));
+    return put(path, {std::as_bytes(std::span{text.data(), text.size()})});
 }
 
 /// A read as a cache record or a receipt writes it.
@@ -309,7 +284,7 @@ void toCache(const std::filesystem::path& cache,
         record.add("type", Value::string(hexOf(type.value)));
         record.add("representation", Value::string(std::string{representation.text()}));
         record.add("digest", Value::string(kDigest.text()));
-        return writeAtomically(cache / "objects" / hexOf(kDigest.bytes), bytes);
+        return put(cache / "objects" / hexOf(kDigest.bytes), {bytes});
     };
     Value record = Value::object();
     bool kept = kKept(record, artifact.type, artifact.representation, artifact.bytes);
@@ -328,6 +303,9 @@ void toCache(const std::filesystem::path& cache,
     }
 }
 
+/// What a cook keeps in its cache, a folder each.
+constexpr std::array<std::string_view, 4> kCacheFolders = {"keys", "objects", "programs", "toolchains"};
+
 /// Deletes what of the cache was used longest ago until it holds `most`
 /// bytes. What another cook reads or deletes meanwhile is a miss there, or
 /// is gone already here.
@@ -339,7 +317,7 @@ void boundCache(const std::filesystem::path& cache, std::uintmax_t most) {
     };
     std::vector<File> files;
     std::uintmax_t held = 0;
-    for (const std::string_view kFolder : {"keys", "objects", "programs", "toolchains"}) {
+    for (const std::string_view kFolder : kCacheFolders) {
         std::error_code ended;
         for (std::filesystem::directory_iterator each{cache / kFolder, ended};
              !ended && each != std::filesystem::directory_iterator{};
@@ -521,8 +499,15 @@ result::Status cookEach(const CookRequest& request,
             break;
         }
         lock.lock();
-        ++running;
         const std::size_t kIndex = begun++;
+        if (plan[kIndex].importer->onCallingThread) {
+            lock.unlock();
+            Done done = cookOne(request, sources, plan[kIndex]);
+            lock.lock();
+            held[kIndex] = std::move(done);
+            continue;
+        }
+        ++running;
         lock.unlock();
         RAWFRAME_TRY(executor.submit(kOwner, execution::Priority::Normal, [&kCook, kIndex] {
             kCook(kIndex);
@@ -732,6 +717,15 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
         }
     }
 
+    // What a cook that was ended left behind.
+    clearParts(kOutput);
+    clearParts(kOutput / "objects");
+    if (request.cache) {
+        for (const std::string_view kFolder : kCacheFolders) {
+            clearParts(*request.cache / kFolder);
+        }
+    }
+
     std::vector<content::ManifestEntry> entries;
     Value inputs = Value::array();
     Value artifacts = Value::array();
@@ -760,7 +754,7 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
             const auto kExisting = readFile(kOutput / kLocator);
             const bool kPresent =
                 kExisting.has_value() && content::sameDigest(content::ContentDigest::of(*kExisting), kDigest);
-            if (!kPresent && !writeAtomically(kOutput / kLocator, bytes)) {
+            if (!kPresent && !put(kOutput / kLocator, {bytes})) {
                 report.failures.push_back(failure(CookError::WriteFailed, "an artifact cannot be written", kLocator));
                 return false;
             }

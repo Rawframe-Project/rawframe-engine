@@ -174,6 +174,10 @@ struct Importer {
     /// The digest of the tools the importer runs besides this one, in its
     /// key (tool identity is always in the key); nought for none.
     base::Sha256Digest tools{};
+    /// Cooked on the thread that asked for the cook, never beside others: for
+    /// one that compiles Kest, whose compiler goes as deep into the stack as
+    /// a program nests, where some systems give any other thread a small one.
+    bool onCallingThread = false;
 };
 
 /// One source a cook is about to cook or reuse: its place among the

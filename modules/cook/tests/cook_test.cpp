@@ -169,6 +169,29 @@ RAWFRAME_TEST(ACacheIsHeldToItsBoundOldestUseFirst) {
     RAWFRAME_EXPECT(kCook(0).reused == 2 && kCook(held).cooked == 2);
 }
 
+RAWFRAME_TEST(NoPartOfAFileOutlivesItsCook) {
+    const Project kProject;
+    static_cast<void>(kProject.cook());
+    // One left by a cook that was ended goes; one of a cook at work stays.
+    const fs::path kObjects = kProject.output / "objects";
+    writeText(kObjects / "ended.1.part", "x");
+    fs::last_write_time(kObjects / "ended.1.part", fs::file_time_type::clock::now() - std::chrono::hours{2});
+    writeText(kObjects / "working.2.part", "x");
+    static_cast<void>(kProject.cook());
+    RAWFRAME_EXPECT(!fs::exists(kObjects / "ended.1.part") && fs::exists(kObjects / "working.2.part"));
+    fs::remove(kObjects / "working.2.part");
+    // Where a file cannot be put in its place, its part goes too.
+    for (const auto& each : fs::directory_iterator{kObjects}) {
+        const fs::path kArtifact = each.path();
+        fs::remove(kArtifact);
+        fs::create_directories(kArtifact / "in the way");
+    }
+    RAWFRAME_EXPECT(failedWith(kProject.cook(), CookError::WriteFailed));
+    RAWFRAME_EXPECT(std::ranges::none_of(fs::directory_iterator{kObjects}, [](const fs::directory_entry& each) {
+        return each.path().extension() == ".part";
+    }));
+}
+
 namespace {
 
 /// An importer whose source names a directory: it gathers every `.part`

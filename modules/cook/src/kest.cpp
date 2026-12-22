@@ -38,7 +38,8 @@ result::Result<Artifact> cookProject(std::span<const std::byte>, std::string_vie
 } // namespace
 
 Importer kestImporter() noexcept {
-    return Importer{.identity = "rawframe.kest", .normalize = &normalize, .cook = &cookProject};
+    return Importer{
+        .identity = "rawframe.kest", .normalize = &normalize, .cook = &cookProject, .onCallingThread = true};
 }
 
 } // namespace rawframe::cook

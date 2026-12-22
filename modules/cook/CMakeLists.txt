@@ -2,7 +2,7 @@
 # importers into content-addressed artifacts, a content manifest, and a
 # receipt. Import tooling only; no client or server closure may depend on it.
 rawframe_module(NAME cook
-    SOURCES src/animation.cpp src/audio.cpp src/blockout.cpp src/cook.cpp src/cover.cpp src/importers.cpp src/font.cpp src/game.cpp src/kest.cpp src/material.cpp src/mesh.cpp src/mod.cpp src/project.cpp src/scatter.cpp src/scene.cpp src/sequence.cpp src/vfx.cpp src/terrain.cpp
+    SOURCES src/animation.cpp src/audio.cpp src/blockout.cpp src/cook.cpp src/cover.cpp src/importers.cpp src/font.cpp src/game.cpp src/kest.cpp src/material.cpp src/mesh.cpp src/mod.cpp src/project.cpp src/put.cpp src/scatter.cpp src/scene.cpp src/sequence.cpp src/vfx.cpp src/terrain.cpp
             src/text.cpp src/texture.cpp src/tilemap.cpp
     DEPS blockout terrain tilemap scatter sequence vfx cover process localization animation material graph mesh_import mesh texture_import texture font_import ui scene world_kest input kest_library kest audio_import audio content document execution result base
 )

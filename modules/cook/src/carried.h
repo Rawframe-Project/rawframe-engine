@@ -2,8 +2,6 @@
 
 #include "rawframe/result/error.h"
 
-#include <filesystem>
-#include <system_error>
 #include <utility>
 
 namespace rawframe::cook {
@@ -17,13 +15,6 @@ namespace rawframe::cook {
         made = std::move(made).withContext(field.key, field.value);
     }
     return made;
-}
-
-/// Marks a file of the cache as used now: the cache drops first what was
-/// used longest ago.
-inline void markUsed(const std::filesystem::path& path) noexcept {
-    std::error_code ignored;
-    std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now(), ignored);
 }
 
 } // namespace rawframe::cook

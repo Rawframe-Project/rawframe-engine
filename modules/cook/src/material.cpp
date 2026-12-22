@@ -1,6 +1,7 @@
 #include "rawframe/cook/material.h"
 
 #include "carried.h"
+#include "put.h"
 #include "rawframe/base/secure_random.h"
 #include "rawframe/content/sidecar.h"
 #include "rawframe/cook/errors.h"
@@ -213,31 +214,14 @@ std::optional<Built> kept(const std::filesystem::path& path) {
     return Built{.scene = std::move(read->containers), .shadow = std::move(read->shadows)};
 }
 
-/// A cache is only ever a saving: failing to fill it fails nothing. Written
-/// under a name no other cook has, then renamed into its place.
+/// A cache is only ever a saving: failing to fill it fails nothing.
 void keep(const std::filesystem::path& path, const Built& built) {
     material::ProgramMaterial made;
     made.containers = built.scene;
     made.shadows = built.shadow;
     const std::vector<std::byte> kBytes = material::encodeProgram(made);
     const base::Sha256Digest kDigest = base::sha256(kBytes);
-    std::error_code error;
-    std::filesystem::create_directories(path.parent_path(), error);
-    const std::filesystem::path kPart = path.string() + "." + std::to_string(base::secureRandomWord()) + ".part";
-    {
-        std::ofstream file{kPart, std::ios::binary};
-        file.write(reinterpret_cast<const char*>(kDigest.data()), static_cast<std::streamsize>(kDigest.size()));
-        file.write(reinterpret_cast<const char*>(kBytes.data()), static_cast<std::streamsize>(kBytes.size()));
-        if (!file) {
-            error = std::make_error_code(std::errc::io_error);
-        }
-    }
-    if (!error) {
-        std::filesystem::rename(kPart, path, error);
-    }
-    if (error) {
-        std::filesystem::remove(kPart, error);
-    }
+    static_cast<void>(put(path, {kDigest, kBytes}));
 }
 
 /// The program's containers. One to be kept is built twice at once and kept

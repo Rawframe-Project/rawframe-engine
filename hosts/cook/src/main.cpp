@@ -253,10 +253,10 @@ std::optional<rawframe::cook::ShaderTools> shaderTools(const std::optional<std::
     // and time kept is missed, as a compiler cache misses it.
     const auto kStampOf = [](std::span<const fs::path> of) {
         rawframe::base::Sha256 stamped;
-        std::error_code failed;
+        std::error_code unread;
         for (const fs::path& kFile : of) {
-            const auto kSize = fs::file_size(kFile, failed);
-            const auto kWritten = fs::last_write_time(kFile, failed);
+            const auto kSize = fs::file_size(kFile, unread);
+            const auto kWritten = fs::last_write_time(kFile, unread);
             stamped.update(kFile.generic_string());
             stamped.update(std::to_string(kSize) + " " +
                            std::to_string(static_cast<long long>(kWritten.time_since_epoch().count())));
