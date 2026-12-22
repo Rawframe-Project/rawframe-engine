@@ -19,10 +19,12 @@
 # with 16-bit types for a module declaring Float16, to DIR/NAME.dxil without
 # reflection or debug data, and with the float math as the source writes it
 # (DXC_FLAGS). Loads a loop would read too late are copied first
-# (tools/spirv_loads.py). HLSL that reads a loop's variable after its continue
-# block has stepped it is refused (stale_reads). spirv-cross and dxc must be on
-# the path, each the one this release pins (tools/shader_tools.py), or the
-# script refuses to run.
+# (tools/spirv_loads.py), and a function of the shader's named like one of
+# HLSL's, which DXC would call in its place, gets another name, as does any
+# name that hides one its HLSL needs (tools/shader_names.py). HLSL that reads a
+# loop's variable after its continue block has stepped it is refused
+# (stale_reads). spirv-cross and dxc must be on the path, each the one this
+# release pins (tools/shader_tools.py), or the script refuses to run.
 #
 # usage: mrhi_dxil.py SPIRV REFLECTION DIR
 
@@ -193,6 +195,7 @@ def main():
         return 2
     spirv_path, reflection_path, folder = sys.argv[1:]
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import shader_names
     import shader_tools
     import spirv_loads
     shader_tools.refuse_unpinned("mrhi_dxil", shader_tools.CROSSING)
@@ -213,9 +216,6 @@ def main():
         return 1
     os.makedirs(folder, exist_ok=True)
     with tempfile.TemporaryDirectory() as work:
-        module = os.path.join(work, "placed.spv")
-        with open(module, "wb") as f:
-            f.write(placed)
         try:
             for entry in entries:
                 stage, profile = STAGES[entry["stage"]]
@@ -224,20 +224,22 @@ def main():
                 model = "6_1" if "view_index" in entry.get("builtins", []) else SHADER_MODEL
                 model = "6_2" if float16 else model
                 hlsl = os.path.join(work, entry["name"] + ".hlsl")
-                run(["spirv-cross", module, "--hlsl", "--shader-model", model.replace("_", ""),
-                     *(["--hlsl-enable-16bit-types"] if float16 else []),
-                     "--hlsl-support-nonzero-basevertex-baseinstance",
-                     "--hlsl-basevertex-baseinstance-binding", str(writer.D3D12_VERTEX_INFO),
-                     str(writer.D3D12_SPACE), "--entry", entry["name"], "--stage", stage,
-                     "--output", hlsl], f"spirv-cross on {entry['name']}")
-                with open(hlsl, encoding="utf-8") as f:
-                    source = f.read()
+                cross = shader_names.crossing(
+                    work, ["--hlsl", "--shader-model", model.replace("_", ""),
+                           *(["--hlsl-enable-16bit-types"] if float16 else []),
+                           "--hlsl-support-nonzero-basevertex-baseinstance",
+                           "--hlsl-basevertex-baseinstance-binding",
+                           str(writer.D3D12_VERTEX_INFO), str(writer.D3D12_SPACE),
+                           "--entry", entry["name"], "--stage", stage])
+                try:
+                    source, _ = shader_names.clear(placed, cross, shader_names.HLSL)
+                except (RuntimeError, ValueError) as error:
+                    raise RuntimeError(f"{entry['name']}: {error}") from error
                 stale = stale_reads(source)
                 if stale:
                     line, variable = stale[0]
                     raise RuntimeError(f"spirv-cross on {entry['name']} reads {variable} at line {line} "
                                        "after its loop stepped it; read it inside the loop's body")
-                # LF on every host, as spirv-cross writes it but on Windows.
                 with open(hlsl, "w", encoding="utf-8", newline="\n") as f:
                     f.write(declaration + source)
                 run(["dxc", "-T", f"{profile}_{model}", "-E", "main", *DXC_FLAGS,

@@ -18,6 +18,8 @@
 
 // The resource barriers gathered before they are recorded together.
 #define MRHI_D3D12_BARRIERS 64
+// The plan's states, which a texture's subresources are counted by.
+#define MRHI_D3D12_STATES (mrhi_stateSealed + 1)
 // The vertex buffers a pipeline reads at most.
 #define MRHI_D3D12_VERTEX_BUFFERS D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT
 
@@ -54,6 +56,19 @@ typedef struct mrhiD3d12Object
     D3D12_RESOURCE_STATES state[mrhiD3d12LaneCount];
     D3D12_RESOURCE_STATES initial;
     bool discard;
+    // Whether a transient's first use has an aliasing barrier before it,
+    // as its memory may have held another since its last; and, for a
+    // buffer that has, that use's pass, 0 until the passes have lanes.
+    bool activate;
+    uint32_t activatedBy;
+    // Whether a pass that may run off the direct queue is the first to use
+    // it, or a part of it.
+    bool startsAsync;
+    // Whether a transient texture's subresources are counted by the plan's
+    // state they are in, so that the frame's end knows whether it is one;
+    // every count is 0 until the first barrier.
+    bool counted;
+    uint32_t moved[MRHI_D3D12_STATES];
     // A shared texture's state so far, which begins and ends each frame
     // common (d3d12_barrier.c).
     D3D12_RESOURCE_STATES shared;
