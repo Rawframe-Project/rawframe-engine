@@ -22,6 +22,19 @@ struct Emitter {
     despawn: u8
 }
 
+// The values of the first parameters of the sounds an entity's emitters play
+// (a speed, how hard an engine works), as many of them as `given` says: the
+// rest, and all without this component, have the ones the sound document
+// gives them. The document's `drives` turn them into gain and pitch. A sound
+// that plays on follows them; a `cue` keeps those of the moment it was played.
+struct Parameters {
+    given: u32
+    first: f32
+    second: f32
+    third: f32
+    fourth: f32
+}
+
 // Who hears, from where its pose puts it and facing as the pose turns it.
 // Exactly one listener is active at a time; two is no listener at all.
 struct Listener {

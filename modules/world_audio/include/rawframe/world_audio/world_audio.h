@@ -62,6 +62,10 @@ struct Zone {
     std::int32_t priority = 0;
 };
 
+/// `rawframe.sound.Parameters`: the values of the first parameters of the
+/// sounds an entity's emitters play.
+using Parameters = audio::GivenParameters;
+
 /// The despawn policies' values in `Emitter::despawn`.
 inline constexpr std::uint8_t kStop = 0;
 inline constexpr std::uint8_t kFadeOut = 1;
@@ -91,6 +95,8 @@ struct WorldAudioSettings {
     std::optional<schema::ComponentTypeId> zone;
     audio::Snapshots* snapshots = nullptr;
     std::vector<std::pair<std::uint64_t, std::string>> snapshotNames;
+    /// Its parameters component, if it has one.
+    std::optional<schema::ComponentTypeId> parameters;
 };
 
 struct WorldAudioStatistics {
@@ -187,6 +193,8 @@ struct GameAudio {
     std::vector<audio::DeclaredMaterial> materials;
     /// Its `rawframe.sound.Zone` component, if it has one.
     std::optional<schema::ComponentTypeId> zone;
+    /// Its `rawframe.sound.Parameters` component, if it has one.
+    std::optional<schema::ComponentTypeId> parameters;
 };
 
 /// Reads the mixer layout and sound declarations the game's `mixer` and

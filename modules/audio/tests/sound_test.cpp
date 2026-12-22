@@ -10,6 +10,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -48,6 +49,46 @@ constexpr std::string_view kSound = R"({
     "minimum": 0.9375,
     "maximum": 1.0625
   },
+  "parameters": [
+    {
+      "name": "speed",
+      "value": 10
+    },
+    {
+      "name": "effort",
+      "value": 0
+    }
+  ],
+  "drives": [
+    {
+      "parameter": "speed",
+      "of": "gain",
+      "curve": [
+        {
+          "value": 0,
+          "result": 0
+        },
+        {
+          "value": 20,
+          "result": 1.5
+        }
+      ]
+    },
+    {
+      "parameter": "effort",
+      "of": "pitch",
+      "curve": [
+        {
+          "value": -1,
+          "result": 0.5
+        },
+        {
+          "value": 1,
+          "result": 2
+        }
+      ]
+    }
+  ],
   "loop": {
     "start": 0.5,
     "end": 1.25
@@ -104,6 +145,25 @@ RAWFRAME_TEST(ASoundDeclarationReads) {
     RAWFRAME_EXPECT(sound.selection == Selection::RandomNoImmediateRepeat && sound.volumeMinimum == -3 &&
                     sound.volumeMaximum == 0 && sound.pitchMinimum == 0.9375F && sound.pitchMaximum == 1.0625F);
     RAWFRAME_EXPECT(sound.loop && sound.loopStart == 0.5F && sound.loopEnd == 1.25F);
+    // Its drives turn its parameters into gain and pitch, straight from point
+    // to point, and hold their ends; what is not given, or no number, is as
+    // the sound says.
+    const float kNoNumber = std::numeric_limits<float>::quiet_NaN();
+    RAWFRAME_EXPECT(driven(sound, Driven::Gain, {}) == 0.75F && driven(sound, Driven::Pitch, {}) == 1.25F);
+    RAWFRAME_EXPECT(driven(sound, Driven::Gain, {.given = 1, .values = {90, -7}}) == 1.5F &&
+                    driven(sound, Driven::Pitch, {.given = 1, .values = {90, -7}}) == 1.25F &&
+                    driven(sound, Driven::Pitch, {.given = 9, .values = {90, -7}}) == 0.5F &&
+                    driven(sound, Driven::Gain, {.given = 2, .values = {kNoNumber, 0}}) == 0.75F);
+    // Points farther apart than a float holds, and drives that together pass
+    // what one may give, up and down.
+    SoundDeclaration far;
+    far.parameters = {{.name = "far", .value = 1e38F}};
+    far.drives = {{.curve = {{-3e38F, 0}, {3e38F, 3}}}};
+    RAWFRAME_EXPECT(std::abs(driven(far, Driven::Gain, {}) - 2) < 1e-5F);
+    for (const float kEach : {0.125F, 8.0F}) {
+        far.drives.assign(8, {.of = Driven::Pitch, .curve = {{0, kEach}, {1, kEach}}});
+        RAWFRAME_EXPECT(driven(far, Driven::Pitch, {}) == kEach);
+    }
     RAWFRAME_EXPECT(sound.bus == 1 && sound.concurrency == 0 && sound.priority == 5);
     RAWFRAME_EXPECT(sound.attenuation.has_value() && sound.attenuation->minimumDistance == 2 &&
                     sound.attenuation->falloff == Falloff::Linear &&
@@ -158,6 +218,12 @@ RAWFRAME_TEST(EverySoundRuleIsRefusedAtItsField) {
         {"\"minimum\": -3", "\"minimum\": 3", DocumentError::Invalid, "$.volume"},
         {"\"minimum\": -3", "\"minimum\": 0", DocumentError::NotCanonical, "$.volume"},
         {"\"minimum\": 0.9375", "\"minimum\": 0", DocumentError::Invalid, "$.pitch"},
+        {"\"name\": \"effort\"", "\"name\": \"speed\"", DocumentError::Invalid, "$.parameters[1].name"},
+        {"\"parameter\": \"speed\"", "\"parameter\": \"rain\"", DocumentError::Invalid, "$.drives[0].parameter"},
+        {"\"of\": \"gain\"", "\"of\": \"pan\"", DocumentError::Invalid, "$.drives[0].of"},
+        {"\"value\": 20", "\"value\": 0", DocumentError::Invalid, "$.drives[0].curve[1].value"},
+        {"\"result\": 1.5", "\"result\": 4.5", DocumentError::Invalid, "$.drives[0].curve[1].result"},
+        {"\"result\": 0.5", "\"result\": 0", DocumentError::Invalid, "$.drives[1].curve[0].result"},
         {"\"end\": 1.25", "\"end\": 0.25", DocumentError::Invalid, "$.loop"},
         {"\"00000000000000a2\"", "\"00000000000000a3\"", DocumentError::Invalid, "$.bus"},
         {"\"concurrency\": \"steps\"", "\"concurrency\": \"shots\"", DocumentError::Invalid, "$.concurrency"},
