@@ -288,3 +288,87 @@ RAWFRAME_TEST(UnreliableMessagesAndCommandsAreTakenOnceAndOrderedOnesNeverGoBack
     }
     RAWFRAME_EXPECT(scenario.server->statistics().strikes == kStrikes + 1);
 }
+
+RAWFRAME_TEST(ASessionAfterAnotherGoesAsTheFirstDid) {
+    // A client whose session is lost and that is admitted again, by the same
+    // server or by one that started again and counts from a low tick: its
+    // input moves its player, it hears what is sent unreliably, and it leads
+    // the server by as much, all from the second session's first second.
+    using world_replication::Delivery;
+    const std::vector<Delivery> kDeliveries = {Delivery::Unreliable, Delivery::UnreliableOrdered};
+    for (const bool kRestarted : {false, true}) {
+        Heard heard;
+        Scenario scenario{
+            {.latency = MonotonicDuration::fromMilliseconds(40)},
+            {.stepLength = MonotonicDuration{16'666'667}, .messages = &heard, .messageDeliveries = kDeliveries}};
+        scenario.tick.value = 216'000;
+        struct Second {
+            float moved = 0;
+            std::size_t heard = 0;
+            std::int64_t lead = 0;
+            bool operator==(const Second&) const = default;
+        };
+        // One second from admission, a message of each kind a step.
+        const auto kSecondOf = [&](network::ConnectionId connection) {
+            for (int step = 0; step < 60 && !scenario.client->admitted(); ++step) {
+                scenario.step(Steer{1, 0});
+            }
+            RAWFRAME_EXPECT(scenario.client->admitted());
+            const std::size_t kBefore = heard.values.size();
+            for (std::uint32_t step = 0; step < 60; ++step) {
+                const world::EntityHandle kPlayer = scenario.server->player(connection);
+                for (std::uint32_t kind = 0; kind < 2; ++kind) {
+                    std::vector<std::byte> value(sizeof step);
+                    std::memcpy(value.data(), &step, sizeof step);
+                    scenario.server->post(
+                        scenario.serverWorld,
+                        world_replication::PostedMessage{.player = kPlayer, .kind = kind, .value = std::move(value)});
+                }
+                scenario.step(Steer{1, 0});
+            }
+            const world::EntityHandle kPlayer = scenario.server->player(connection);
+            RAWFRAME_EXPECT(!kPlayer.isNull());
+            const Position* const kAt = scenario.serverWorld.get(kPlayer, *scenario.schema->key<Position>());
+            return Second{.moved = kAt != nullptr ? kAt->x : 0,
+                          .heard = heard.values.size() - kBefore,
+                          .lead = static_cast<std::int64_t>(scenario.client->nextInputTick()) -
+                                  static_cast<std::int64_t>(scenario.tick.value)};
+        };
+        const Second kFirst = kSecondOf(network::ConnectionId{1});
+        RAWFRAME_EXPECT(kFirst.moved > 30 && kFirst.heard > 80 && kFirst.lead > 0);
+        // Long enough for its counts to pass all of a second session's.
+        for (int more = 0; more < 5; ++more) {
+            static_cast<void>(kSecondOf(network::ConnectionId{1}));
+        }
+        scenario.serverSessions->close(network::ConnectionId{1});
+        // Nothing is sent meanwhile: the client hears of the end a while late.
+        for (int step = 0; step < 30 && !scenario.client->ended(); ++step) {
+            scenario.server->pump(scenario.serverWorld, scenario.tick);
+            scenario.betweenTicks(scenario.stepLength);
+        }
+        RAWFRAME_EXPECT(scenario.client->ended());
+        // The server paces its clients every few ticks: each session begins at
+        // the same one of them.
+        scenario.tick.value = kRestarted ? 60 : (scenario.tick.value / 60 + 1) * 60;
+        RAWFRAME_EXPECT(
+            scenario.client
+                ->connect(
+                    {"server"},
+                    network::Hello{.compatibility = compatibility(), .maximumDatagram = 1100, .maximumFrame = 4096})
+                .has_value());
+        const Second kAgain = kSecondOf(network::ConnectionId{2});
+        RAWFRAME_EXPECT(kAgain.moved == kFirst.moved);
+        RAWFRAME_EXPECT(kAgain.heard == kFirst.heard);
+        RAWFRAME_EXPECT(kAgain.lead == kFirst.lead);
+        if (!(kAgain == kFirst)) {
+            std::printf("restarted %d: moved %g then %g, heard %zu then %zu, lead %lld then %lld\n",
+                        kRestarted ? 1 : 0,
+                        static_cast<double>(kFirst.moved),
+                        static_cast<double>(kAgain.moved),
+                        kFirst.heard,
+                        kAgain.heard,
+                        static_cast<long long>(kFirst.lead),
+                        static_cast<long long>(kAgain.lead));
+        }
+    }
+}
