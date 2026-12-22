@@ -89,6 +89,9 @@ struct Reader {
     Cover made;
     std::size_t line = 0;
     bool seeded = false;
+    /// Of every kind so far.
+    std::size_t growths = 0;
+    std::size_t draws = 0;
 
     using Words = std::span<const std::string_view>;
 
@@ -127,9 +130,9 @@ struct Reader {
 
     result::Status clear(Words words) {
         const auto kMeters = words.size() == 3 ? within(words[2], 0, limits.mostMeters) : std::nullopt;
-        if (!kMeters.has_value() || !named(words[1]) || !made.kinds.empty() ||
+        if (!kMeters.has_value() || *kMeters == 0 || !named(words[1]) || !made.kinds.empty() ||
             std::ranges::contains(made.clears, words[1], &Clear::spline)) {
-            return refused(line, "a clear is a spline's name, each once, and meters, before the kinds");
+            return refused(line, "a clear is a spline's name, each once, and meters past nought, before the kinds");
         }
         if (made.clears.size() == limits.mostClears) {
             return refused(line, "a cover clears at most " + std::to_string(limits.mostClears) + " splines");
@@ -157,7 +160,8 @@ struct Reader {
         if (made.kinds.size() == limits.mostKinds) {
             return refused(line, "a cover has at most " + std::to_string(limits.mostKinds) + " kinds");
         }
-        made.kinds.push_back(Kind{.name = std::string{words[1]}, .on = {}, .bare = {}, .drift = {}, .draws = {}});
+        made.kinds.push_back(
+            Kind{.name = std::string{words[1]}, .on = {}, .bare = {}, .drift = {}, .wide = {}, .draws = {}});
         return {};
     }
 
@@ -166,15 +170,21 @@ struct Reader {
         const auto kShare = kWhole ? within(words[2], 0, 1) : std::nullopt;
         const auto kLeast = kWhole ? within(words[3], limits.leastHeight, limits.mostHeight) : std::nullopt;
         const auto kMost = kWhole ? within(words[4], limits.leastHeight, limits.mostHeight) : std::nullopt;
-        if (!kShare.has_value() || !kLeast.has_value() || !kMost.has_value() || *kMost < *kLeast || !named(words[1]) ||
-            std::ranges::contains(kind.on, words[1], &Growth::layer)) {
-            return refused(line,
-                           "what a kind grows on is a layer, each once, a share from 0 to 1, and its least and most "
-                           "height, from " +
-                               base::numberText(limits.leastHeight) + " meters");
+        if (!kShare.has_value() || *kShare == 0 || !kLeast.has_value() || !kMost.has_value() || *kMost < *kLeast ||
+            !named(words[1]) || std::ranges::contains(kind.on, words[1], &Growth::layer)) {
+            return refused(
+                line,
+                "what a kind grows on is a layer, each once, a share past 0 and up to 1, and its least and most "
+                "height, from " +
+                    base::numberText(limits.leastHeight) + " meters");
         }
         if (kind.on.size() == limits.mostGrowths) {
             return refused(line, "a kind grows on at most " + std::to_string(limits.mostGrowths) + " layers");
+        }
+        if (++growths > limits.mostGrowthsInAll) {
+            return refused(line,
+                           "a cover's kinds grow on at most " + std::to_string(limits.mostGrowthsInAll) +
+                               " layers, counted for each");
         }
         kind.on.push_back(Growth{.layer = std::string{words[1]}, .share = *kShare, .least = *kLeast, .most = *kMost});
         return {};
@@ -191,6 +201,10 @@ struct Reader {
         }
         if (static_cast<std::size_t>(std::ranges::count(kind.draws, *kRing, &Draw::ring)) == limits.mostDraws) {
             return refused(line, "a kind draws at most " + std::to_string(limits.mostDraws) + " meshes in a ring");
+        }
+        if (++draws > limits.mostDrawsInAll) {
+            return refused(line,
+                           "a cover's kinds draw at most " + std::to_string(limits.mostDrawsInAll) + " meshes in all");
         }
         kind.draws.push_back(Draw{.ring = *kRing, .mesh = *kMesh, .material = *kMaterial});
         return {};
@@ -240,8 +254,23 @@ struct Reader {
                 last.drift = Drift{.meters = *kMeters, .range = *kRange};
                 return {};
             }
+            if (kWord == "wide" && !last.wide.has_value()) {
+                const auto kLeast =
+                    words.size() == 3 ? within(words[1], limits.leastWidth, limits.mostWidth) : std::nullopt;
+                const auto kMost =
+                    words.size() == 3 ? within(words[2], limits.leastWidth, limits.mostWidth) : std::nullopt;
+                if (!kLeast.has_value() || !kMost.has_value() || *kMost < *kLeast) {
+                    return refused(line,
+                                   "wide is the least and the most times as wide as modelled, from " +
+                                       base::numberText(limits.leastWidth) + " to " +
+                                       base::numberText(limits.mostWidth));
+                }
+                last.wide = Range{.from = *kLeast, .to = *kMost};
+                return {};
+            }
         }
-        return refused(line, "a cover's lines are seed, ring, clear and kind, and a kind's on, bare, drift and draw");
+        return refused(line,
+                       "a cover's lines are seed, ring, clear and kind, and a kind's on, bare, drift, wide and draw");
     }
 };
 
@@ -265,6 +294,13 @@ result::Result<Cover> parseCover(std::string_view text, const CoverLimits& limit
     RAWFRAME_TRY(reader.finished());
     if (reader.made.kinds.empty()) {
         return refused(reader.line, "a cover has a ring and a kind at least");
+    }
+    for (std::uint32_t ring = 0; ring < reader.made.rings.size(); ++ring) {
+        if (std::ranges::none_of(reader.made.kinds, [ring](const Kind& kind) {
+                return std::ranges::contains(kind.draws, ring, &Draw::ring);
+            })) {
+            return refused(reader.line, "no kind is drawn in ring " + std::to_string(ring));
+        }
     }
     return std::move(reader.made);
 }
@@ -307,6 +343,12 @@ std::string writeCover(const Cover& cover) {
             kPut(made, kind.drift->meters);
             kPut(made, kind.drift->range.from);
             kPut(made, kind.drift->range.to);
+            made += '\n';
+        }
+        if (kind.wide.has_value()) {
+            made += "wide";
+            kPut(made, kind.wide->from);
+            kPut(made, kind.wide->to);
             made += '\n';
         }
         for (const Draw& draw : kind.draws) {

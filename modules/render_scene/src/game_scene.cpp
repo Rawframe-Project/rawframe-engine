@@ -81,6 +81,12 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
             loaded.probes.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.model.Decal")) {
             loaded.decals.push_back(component.id);
+        } else if (world_kest::ofEngineType(component, "rawframe.model.Cover")) {
+            loaded.covers.push_back(component.id);
+        } else if (world_kest::ofEngineType(component, "rawframe.spline.Spline")) {
+            loaded.splines.emplace_back(component.name, component.id);
+        } else if (world_kest::ofEngineType(component, "rawframe.spline.Point")) {
+            loaded.splinePoints.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.model.PostProcess")) {
             loaded.postProcesses.push_back(component.id);
         } else if (world_kest::ofEngineType(component, particles::kEmitterType)) {
@@ -299,6 +305,30 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
                           "rawframe.model.PostProcess",
                           sizeof(PostProcess),
                           {{"material", offsetof(PostProcess, material)}, {"weight", offsetof(PostProcess, weight)}}));
+    RAWFRAME_TRY(kLaidOut(!loaded.covers.empty(),
+                          "rawframe.model.Cover",
+                          sizeof(Cover),
+                          {{"cover", offsetof(Cover, cover)}, {"thinned", offsetof(Cover, thinned)}}));
+    if (loaded.covers.empty()) {
+        // Nothing asks where its splines are.
+        loaded.splines.clear();
+        loaded.splinePoints.clear();
+    }
+    RAWFRAME_TRY(kLaidOut(!loaded.splines.empty(), "rawframe.spline.Spline", sizeof(bool), {{"closed", 0}}));
+    RAWFRAME_TRY(kLaidOut(!loaded.splinePoints.empty(),
+                          "rawframe.spline.Point",
+                          sizeof(SplinePoint),
+                          {{"spline.slot", offsetof(SplinePoint, spline)},
+                           {"spline.generation", offsetof(SplinePoint, spline) + sizeof(std::uint32_t)},
+                           {"index", offsetof(SplinePoint, index)}}));
+    for (const world_kest::GameCoverResource& kCover : game.covers()) {
+        auto read = cover::parseCover(kCover.text);
+        if (!read.has_value()) {
+            return std::unexpected<result::Error>{std::move(read).error().withContext("name", kCover.path)};
+        }
+        loaded.coverDocuments.push_back(
+            {.id = kCover.id, .cover = std::make_shared<const cover::Cover>(*std::move(read))});
+    }
     // The particles' components as their own module reads them.
     for (const auto& [kDeclared, kType, kSize, kFields] :
          {std::tuple{

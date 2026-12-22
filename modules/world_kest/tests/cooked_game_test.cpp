@@ -169,6 +169,26 @@ RAWFRAME_TEST(ACookedGamesVisualEffectsAreWrittenOnlyWhereItHasAny) {
     RAWFRAME_EXPECT(refused(writeCookedGame(shown)));
 }
 
+RAWFRAME_TEST(ACookedGamesCoversKeepTheirBytes) {
+    CookedGame grown{.text = "cover 00000000000000e1 field.cover\n"};
+    grown.covers = {{.path = "field.cover", .cover = {.high = 1, .low = 7}}};
+    const std::string kEntry = R"({"cover":"00000000000000010000000000000007","path":"field.cover"})";
+    const std::string kBefore = R"({"animators":[],"covers":[)";
+    const std::string kAfter =
+        R"(],"files":[],"fonts":[],"formatVersion":8,"kind":"game.description","materials":[],"meshes":[],)"
+        R"("programs":[],"scenes":[],"text":"cover 00000000000000e1 field.cover\n","texts":[],"textures":[]})";
+    const auto kWritten = writeCookedGame(grown);
+    const auto kRead = readCookedGame(kBefore + kEntry + kAfter);
+    RAWFRAME_EXPECT(kWritten.has_value() && *kWritten == kBefore + kEntry + kAfter);
+    RAWFRAME_EXPECT(kRead.has_value() && kRead->cover("field.cover") != nullptr &&
+                    kRead->cover("field.cover")->cover.low == 7);
+    // Named twice, and more than a game may name.
+    RAWFRAME_EXPECT(refused(readCookedGame(kBefore + kEntry + "," + kEntry + kAfter)));
+    grown.covers.resize(kMaximumCookedGameNames + 1);
+    const auto kOver = writeCookedGame(grown);
+    RAWFRAME_EXPECT(refused(kOver) && kOver.error().description().find("covers") != std::string_view::npos);
+}
+
 RAWFRAME_TEST(ACookedGameIsRefusedInAnyOtherForm) {
     CookedGame twice = sample();
     twice.files.push_back(twice.files[0]);

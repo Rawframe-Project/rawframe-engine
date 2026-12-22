@@ -248,12 +248,13 @@ double insideOf(const View& view, const cover::Clump& clump, double cell) {
     double inside = 1e9;
     for (std::uint32_t plane = 0; plane < view.planeCount; ++plane) {
         const std::array<float, 4>& kPlane = view.planes.at(plane);
-        inside = std::min(inside,
-                          (static_cast<double>(kPlane[0]) * (clump.x - view.eye[0])) +
-                              (static_cast<double>(kPlane[1]) *
-                               (static_cast<double>(clump.y) + (static_cast<double>(clump.height) / 2) - view.eye[1])) +
-                              (static_cast<double>(kPlane[2]) * (clump.z - view.eye[2])) +
-                              static_cast<double>(kPlane[3]) + static_cast<double>(clump.height) + cell);
+        inside =
+            std::min(inside,
+                     (static_cast<double>(kPlane[0]) * (clump.x - view.eye[0])) +
+                         (static_cast<double>(kPlane[1]) *
+                          (static_cast<double>(clump.y) + (static_cast<double>(clump.height) / 2) - view.eye[1])) +
+                         (static_cast<double>(kPlane[2]) * (clump.z - view.eye[2])) + static_cast<double>(kPlane[3]) +
+                         static_cast<double>(clump.height) + (cell * std::max(1.0, static_cast<double>(clump.width))));
     }
     return inside;
 }
@@ -284,7 +285,8 @@ std::size_t holdToPlain(render::Device& device, const View& kView) {
                                                         terrain::picturesOf({.terrain = kTerrains[1], .seams = {}})};
     const std::array<GroundAt, 2> kGrounds = {GroundAt{.position = {12'000, 30, -40}, .terrain = &kTerrains[0]},
                                               GroundAt{.position = {12'064, 30, -40}, .terrain = &kTerrains[1]}};
-    const std::vector<cover::Line> kLines = {{{12'000, -20}, {12'050, -14}, {12'128, -20}}};
+    const std::vector<cover::Cleared> kLines = {
+        {.points = {{12'000, -20}, {12'050, -14}, {12'128, -20}}, .meters = 3.55}};
     const std::array<Shown, 1> kShown = {Shown{.cover = &kCover, .lines = kLines}};
     const Plan kPlan = planned(
         kShown,
@@ -359,8 +361,7 @@ std::size_t holdToPlain(render::Device& device, const View& kView) {
             }
             furthest = std::max({furthest, nearest, std::abs(same->y - kY)});
             // As high, and turned as the plain code turns it.
-            const auto kWide =
-                static_cast<double>(same->height / static_cast<float>(kCover.kinds[same->kind].on[same->growth].most));
+            const auto kWide = static_cast<double>(same->width);
             RAWFRAME_EXPECT(std::abs(instance[5] - same->height) < 0.001);
             RAWFRAME_EXPECT(std::abs(instance[0] - (std::cos(same->yaw) * kWide)) < 0.002 &&
                             std::abs(instance[2] - (std::sin(same->yaw) * kWide)) < 0.002);
@@ -412,16 +413,20 @@ RAWFRAME_TEST(ADrawIsHeldToItsRoomAndAGroundWithoutTexturesGrowsNothing) {
     const std::array<GroundAt, 1> kGrounds = {GroundAt{.terrain = &kHills}};
     const std::array<Shown, 1> kShown = {Shown{.cover = &kCover, .lines = {}}};
     const View kView{.eye = {64, 6, 64}};
-    const Plan kPlan = planned(kShown, kGrounds, kView, {}, 100);
-    RAWFRAME_EXPECT(kPlan.ranges[0].room == 100 && kPlan.ranges[1].room == 0);
+    // Less room than the plan gives, as chance might need once.
+    Plan plan = planned(kShown, kGrounds, kView, {}, 1U << 18U);
+    for (std::size_t range = 0; range < plan.ranges.size(); ++range) {
+        plan.ranges[range].room = range == 0 ? 100 : 0;
+        plan.words[(range * 4) + 1] = plan.ranges[range].room;
+    }
     auto framer = render::Framer::create(*kDevice);
     RAWFRAME_EXPECT(framer.has_value());
     Grower grower{*kDevice};
     grower.on(kPictures);
-    RAWFRAME_EXPECT(grown(**framer, grower, kPlan));
+    RAWFRAME_EXPECT(grown(**framer, grower, plan));
     const std::vector<std::uint32_t> kArguments = grower.arguments();
     RAWFRAME_EXPECT(kArguments[1] == 100 && kArguments[6] == 0 && kArguments[11] == 0);
     static_cast<void>(grower.instances());
     grower.on({});
-    RAWFRAME_EXPECT(!grown(**framer, grower, kPlan, 3));
+    RAWFRAME_EXPECT(!grown(**framer, grower, plan, 3));
 }

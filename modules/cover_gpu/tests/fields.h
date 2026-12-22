@@ -62,7 +62,7 @@ inline cover::Cover field() {
                                   "draw 0 0000000000000001 00000000000000a1\n"
                                   "draw 0 0000000000000002 00000000000000a2\n"
                                   "draw 1 0000000000000003 00000000000000a1\n"
-                                  "kind grass\non turf 0.7 0.2 0.5\ndrift 9 0.4 0.6\n"
+                                  "kind grass\non turf 0.7 0.2 0.5\ndrift 9 0.4 0.6\nwide 0.9 1.4\n"
                                   "draw 0 0000000000000004 00000000000000a2\n"
                                   "kind moss\non rock 0.5 0.1 0.2\ndraw 1 0000000000000005 00000000000000a2\n");
     RAWFRAME_EXPECT(made.has_value());

@@ -816,6 +816,19 @@ result::Result<GameFiles> GameFiles::fromReader(std::string_view description,
                                             .text = kText,
                                             .document = std::make_shared<const vfx::Vfx>(std::move(*read))});
     }
+    // Each cover, by the resource its sidecar names, read from its
+    // source.
+    for (const GameCover& each : game.description_.covers) {
+        const auto kSidecarText = reader.read(each.path + std::string{content::kSidecarSuffix});
+        const auto kSidecarRead =
+            kSidecarText.has_value() ? std::optional{content::readSidecar(*kSidecarText)} : std::nullopt;
+        if (!kSidecarRead.has_value() || !kSidecarRead->has_value() || (*kSidecarRead)->importer != "rawframe.cover") {
+            return unreadable("a cover the game names has a sidecar naming rawframe.cover", each.path);
+        }
+        RAWFRAME_TRY_ASSIGN(std::string text, reader.read(each.path));
+        game.covers_.push_back(GameCoverResource{
+            .id = each.id, .path = each.path, .cover = (*kSidecarRead)->id.value, .text = std::move(text)});
+    }
     // Each scatter placed from its text and the terrain it names, beside
     // it, as the cook places it.
     for (const std::string& path : game.description_.scatters) {
@@ -1091,6 +1104,27 @@ result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& cont
                                             .vfx = kVfx->vfx,
                                             .text = std::string{*bytes},
                                             .document = std::make_shared<const vfx::Vfx>(std::move(*read))});
+    }
+    // Each cover as cooked.
+    if (!game.description_.covers.empty()) {
+        const std::array<content::AdmittedRepresentation, 1> kCoverAdmitted = {
+            content::AdmittedRepresentation{.type = content::ResourceTypeId{kCoverType},
+                                            .representation = *content::RepresentationId::parse(kCoverRepresentation)}};
+        RAWFRAME_TRY(content.admit(kCoverAdmitted));
+    }
+    for (const GameCover& each : game.description_.covers) {
+        const CookedGameCover* const kCover = kCooked.cover(each.path);
+        if (kCover == nullptr) {
+            return invalid("the cooked description does not name the resource of a cover it names", each.path);
+        }
+        auto bytes = readResource(content.store(),
+                                  content::ResourceRef{.id = content::ResourceId{kCover->cover},
+                                                       .type = content::ResourceTypeId{kCoverType}});
+        if (!bytes.has_value()) {
+            return std::unexpected<result::Error>{std::move(bytes).error().withContext("name", each.path)};
+        }
+        game.covers_.push_back(
+            GameCoverResource{.id = each.id, .path = each.path, .cover = kCover->cover, .text = std::string{*bytes}});
     }
     // Each scatter's placements as cooked.
     if (!game.description_.scatters.empty()) {

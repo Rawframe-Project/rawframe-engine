@@ -5,6 +5,8 @@
 // its scene loads, which the scene's CPU half (scene.h) copies out of a
 // World.
 
+#include "rawframe/world/entity.h"
+
 #include <cstdint>
 
 namespace rawframe::render_scene {
@@ -232,6 +234,19 @@ struct ReflectionProbe {
     float intensity = 0;
     std::uint32_t priority = 0;
     std::uint64_t environment = 0;
+};
+
+/// `rawframe.model.Cover` as C++ reads it.
+struct Cover {
+    std::uint64_t cover = 0;
+    /// The share of its clumps left out.
+    float thinned = 0;
+};
+
+/// `rawframe.spline.Point` as C++ reads it.
+struct SplinePoint {
+    world::EntityHandle spline;
+    std::uint32_t index = 0;
 };
 
 /// `rawframe.model.PointLight` as C++ reads it.

@@ -116,6 +116,7 @@ Each names a source beside the description by the identity components use for it
 | `tilemap <16 hex digits> <file>` | A tilemap document. |
 | `sequence <16 hex digits> <file>` | A timeline a sequence player plays. |
 | `vfx <16 hex digits> <file>` | A [visual effect](assets.md#visual-effects) a `rawframe.model.Vfx` plays. |
+| `cover <16 hex digits> <file>` | What grows on the game's grounds, which a `rawframe.model.Cover` shows. |
 | `font <16 hex digits> <file>` | A TrueType or OpenType font for UI text. |
 | `mixer <file>` | The mixer layout ([audio](audio.md)). |
 | `sound <16 hex digits> <file>` | A sound declaration. Needs `mixer`. |

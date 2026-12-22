@@ -307,6 +307,7 @@ void Scene::extract(world::World& world, const world_animation::AnimationQueries
             }
         });
     }
+    state.covers.extract(world);
     state.decals.clear();
     for (world::ColumnQuery& query : state.decalQueries) {
         query.forEachChunk(world, [&](const world::ColumnChunk& chunk) {

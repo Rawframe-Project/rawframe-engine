@@ -11,6 +11,8 @@
 // The projection is reversed-Z with an infinite far plane: the
 // near plane maps to depth one, the horizon to nought.
 
+#include "rawframe/cover/cover.h"
+#include "rawframe/cover/placement.h"
 #include "rawframe/kest/program.h"
 #include "rawframe/material/material.h"
 #include "rawframe/material/post_process.h"
@@ -36,10 +38,13 @@
 #include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace rawframe::render_scene {
@@ -780,6 +785,19 @@ struct SceneGround {
     friend bool operator==(const SceneGround&, const SceneGround&) = default;
 };
 
+/// A cover a frame shows on every ground it has the layers of
+/// (`SceneFrame::grounds`): its document, the lines it keeps clear of, the
+/// share of its clumps shown, and each of its materials' places among the
+/// frame's, those the game has not left out.
+struct SceneCover {
+    std::shared_ptr<const cover::Cover> cover;
+    std::vector<cover::Cleared> clears;
+    float density = 1;
+    std::map<std::uint64_t, std::uint32_t> materials;
+
+    friend bool operator==(const SceneCover&, const SceneCover&) = default;
+};
+
 struct SceneFrame {
     /// World axes to the eye's, and the eye's to clip space (reversed-Z,
     /// infinite far).
@@ -873,6 +891,7 @@ struct SceneFrame {
     /// those not listed for being turned or scaled, whose samples lie on no
     /// grid of the World's.
     std::vector<SceneGround> grounds;
+    std::vector<SceneCover> covers;
     std::size_t groundsAskew = 0;
     /// Drawing nothing: mesh nought, alpha nought, or a scale of nought.
     std::size_t hidden = 0;
@@ -986,6 +1005,12 @@ inline constexpr std::uint32_t kDefaultMultisamples = 4;
 /// not reused.
 inline constexpr double kCutDistance = 10;
 
+/// A cover the game's description names, by its identity.
+struct SceneCoverDocument {
+    std::uint64_t id = 0;
+    std::shared_ptr<const cover::Cover> cover;
+};
+
 struct SceneSettings {
     /// The game's components of `rawframe.model.Model`'s type, in its order:
     /// an entity may show one of each.
@@ -1023,6 +1048,13 @@ struct SceneSettings {
     /// the identities its `vfx` lines give them.
     std::vector<schema::ComponentTypeId> effects;
     particles::Documents documents;
+    /// The game's cover components, and its covers; the components that make
+    /// an entity a spline, by their names, and those of a spline's points,
+    /// which a cover keeps clear of.
+    std::vector<schema::ComponentTypeId> covers;
+    std::vector<SceneCoverDocument> coverDocuments;
+    std::vector<std::pair<std::string, schema::ComponentTypeId>> splines;
+    std::vector<schema::ComponentTypeId> splinePoints;
     /// The game's meshes, by their identities.
     std::vector<SceneMesh> meshes;
     /// The game's materials, by their identities.
@@ -1196,6 +1228,10 @@ struct GameScene {
     /// The visual effects' components and documents.
     std::vector<schema::ComponentTypeId> effects;
     particles::Documents documents;
+    std::vector<schema::ComponentTypeId> covers;
+    std::vector<SceneCoverDocument> coverDocuments;
+    std::vector<std::pair<std::string, schema::ComponentTypeId>> splines;
+    std::vector<schema::ComponentTypeId> splinePoints;
     std::vector<SceneMesh> meshes;
 };
 

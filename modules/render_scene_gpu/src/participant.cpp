@@ -452,6 +452,8 @@ public:
                       diagnostics::field("models", statistics.models),
                       diagnostics::field("drawCalls", statistics.drawCalls),
                       diagnostics::field("modelsLeftOut", statistics.modelsLeftOut),
+                      diagnostics::field("clumpDraws", statistics.clumpDraws),
+                      diagnostics::field("clumpsLeftOut", statistics.clumpsLeftOut),
                       diagnostics::field("meshesUploaded", statistics.meshesUploaded),
                       diagnostics::field("texturesUploaded", statistics.texturesUploaded),
                       diagnostics::field("uploadBytes", statistics.uploadBytes),

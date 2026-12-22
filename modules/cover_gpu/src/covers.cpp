@@ -3,6 +3,7 @@
 #include "generated/grow_container.h"
 #include "rawframe/cover_gpu/errors.h"
 #include "rawframe/render/timing.h"
+#include "rawframe/render/uploads.h"
 
 #include <algorithm>
 #include <cstring>
@@ -325,6 +326,13 @@ struct Covers::State {
         return {};
     }
 };
+
+std::uint64_t uploadedBy(const Plan& plan) noexcept {
+    return plan.batches.empty() ? 0
+                                : render::bufferUploadBytes(plan.words.size() * 4) +
+                                      render::bufferUploadBytes((plan.batches.size() + 1) * kBlockStride) +
+                                      render::bufferUploadBytes(plan.ranges.size() * kArgumentBytes);
+}
 
 Covers::Covers(std::unique_ptr<State> state) noexcept : state_(std::move(state)) {
 }

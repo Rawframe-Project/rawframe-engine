@@ -44,6 +44,9 @@ struct Indices {
     std::uint32_t first = 0;
 };
 
+/// The bytes a frame uploads to grow `plan`.
+[[nodiscard]] std::uint64_t uploadedBy(const Plan& plan) noexcept;
+
 class Covers {
 public:
     /// On `device`, which must be ready and must outlive this.

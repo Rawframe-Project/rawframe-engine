@@ -233,10 +233,12 @@ result::Status ModelPasses::drawRuns(const Drawing& with,
     const mrhiGraphicsPipelineId kEngine = (samples_ > 1 ? many : single).pipeline;
     mrhiGraphicsPipelineId set = kEngine;
     if (mrhiResult outcome = mrhi_success;
-        (outcome = mrhiPass_SetGraphicsPipeline(native_, pass, set)) != mrhi_success ||
-        (outcome = mrhiPass_SetVertexBuffer(native_, pass, 1, with.instances, 0, MRHI_WHOLE_SIZE)) != mrhi_success) {
+        (outcome = mrhiPass_SetGraphicsPipeline(native_, pass, set)) != mrhi_success) {
         return failed("the models could not be set up", outcome);
     }
+    // The instances bound again where a run's are elsewhere than those of
+    // the one before.
+    std::optional<BufferFrom> placed;
     // The table set again where a run samples another texture than the one
     // before, white for none and for one not held this frame, or
     // where another pipeline is set.
@@ -278,8 +280,20 @@ result::Status ModelPasses::drawRuns(const Drawing& with,
         }
         RAWFRAME_TRY(with.held->bind(pass, *run.mesh, posedOf(with.skinning, run)));
         RAWFRAME_TRY(with.held->bindBefore(pass, *run.mesh, posedBeforeOf(with.skinning, run)));
+        const BufferFrom kFrom = run.instances.value_or(BufferFrom{.buffer = with.instances});
+        if (!placed.has_value() || placed->offset != kFrom.offset || placed->buffer.index1 != kFrom.buffer.index1 ||
+            placed->buffer.generation != kFrom.buffer.generation) {
+            if (const mrhiResult kOutcome =
+                    mrhiPass_SetVertexBuffer(native_, pass, 1, kFrom.buffer, kFrom.offset, MRHI_WHOLE_SIZE);
+                kOutcome != mrhi_success) {
+                return failed("a model's placements could not be bound", kOutcome);
+            }
+            placed = kFrom;
+        }
         if (const mrhiResult kOutcome =
-                mrhiPass_DrawIndexed(native_, pass, run.indexCount, run.count, run.firstIndex, 0, run.first);
+                run.arguments.has_value()
+                    ? mrhiPass_DrawIndexedIndirect(native_, pass, run.arguments->buffer, run.arguments->offset)
+                    : mrhiPass_DrawIndexed(native_, pass, run.indexCount, run.count, run.firstIndex, 0, run.first);
             kOutcome != mrhi_success) {
             return failed("a model could not be drawn", kOutcome);
         }

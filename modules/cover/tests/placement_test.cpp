@@ -51,7 +51,7 @@ Cover read(const std::string& text) {
 }
 
 /// How many of the hundred by hundred cells about the origin grow each kind.
-std::map<std::uint32_t, int> grown(const Cover& cover, const Ground& ground, std::span<const Line> lines = {}) {
+std::map<std::uint32_t, int> grown(const Cover& cover, const Ground& ground, std::span<const Cleared> lines = {}) {
     std::map<std::uint32_t, int> count;
     for (std::int32_t row = -50; row < 50; ++row) {
         for (std::int32_t column = -50; column < 50; ++column) {
@@ -117,11 +117,12 @@ RAWFRAME_TEST(EveryCameraSeesTheSameField) {
         const double kFromHere = std::hypot(each.x - 3, each.y - 4, each.z - 12'000);
         const auto kSame = seen.find({each.x, each.z});
         if (kSame != seen.end()) {
-            // As high too, but where an edge is taking it away.
+            // As high and wide too, but where an edge is taking it away.
             Clump same = *kSame->second;
             const double kFromThere = std::hypot(each.x - 8, each.y - 4, each.z - 12'003);
             RAWFRAME_EXPECT(std::max(kFromHere, kFromThere) > 10 || same.height == each.height);
             same.height = each.height;
+            same.width = each.width;
             RAWFRAME_EXPECT(same == each);
             ++both;
         }
@@ -157,7 +158,7 @@ RAWFRAME_TEST(ARingTakesOverWhereTheOneBeforeThinsOut) {
 RAWFRAME_TEST(NothingGrowsByAClearedLineOrOnASteepBank) {
     const std::string kLawn = "kind grass\non turf 1 0.2 0.4\n" + std::string{kDraws};
     const Cover kCover = read("cover 1\nring 0.5 20 30\nclear line 3.5\n" + kLawn);
-    const std::vector<Line> kLines = {{{-30, -30}, {0, 0}, {0, 0}, {30, 0}}};
+    const std::vector<Cleared> kLines = {{.points = {{-30, -30}, {0, 0}, {0, 0}, {30, 0}}, .meters = 3.5}};
     int near = 0;
     for (std::int32_t row = -50; row < 50; ++row) {
         for (std::int32_t column = -50; column < 50; ++column) {
@@ -235,7 +236,7 @@ RAWFRAME_TEST(ACellsClumpIsTheSameOnEveryMachine) {
     const Cover kCover = read("cover 1\nseed 7\nring 0.32 13 17.5\nclear line 3\nkind wheat\non wheat 1 0.76 0.92\n"
                               "drift 32 0.1 0.2\n" +
                               std::string{kDraws});
-    const std::vector<Line> kLines = {{{0, 0}, {0, 12'000}}};
+    const std::vector<Cleared> kLines = {{.points = {{0, 0}, {0, 12'000}}, .meters = 3}};
     const auto kAt = [&](std::int32_t column, std::int32_t row) {
         return clumpAt(kCover, 0, column, row, Flat{{1.0F}}, kLines);
     };

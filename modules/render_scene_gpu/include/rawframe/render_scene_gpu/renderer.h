@@ -56,6 +56,10 @@ struct RendererLimits {
     /// by default, and less where other views, the canvas or the UI draw in
     /// the same frame (`render::UploadBudget`).
     std::uint64_t uploadBytesPerFrame = render::kFrameUploadBytes / 4 * 3;
+    /// The clumps of its covers a view has room for, 152 bytes each on the
+    /// device for the frame; past them, the furthest rings go without
+    /// (`clumpsLeftOut`).
+    std::uint32_t maximumClumps = 1U << 18U;
 };
 
 struct RendererStatistics {
@@ -71,6 +75,10 @@ struct RendererStatistics {
     std::uint64_t modelsLeftOut = 0;
     /// Posed models whose vertices were skinned, summed over frames.
     std::uint64_t modelsSkinned = 0;
+    /// The draws covers' clumps took, one a mesh of a kind in a ring, and
+    /// the clumps there was no room for at most, summed over frames.
+    std::uint64_t clumpDraws = 0;
+    std::uint64_t clumpsLeftOut = 0;
     /// Effects whose pipelines a prewarm asked for before a frame did.
     std::uint64_t effectsPrewarmed = 0;
     std::uint64_t meshesUploaded = 0;

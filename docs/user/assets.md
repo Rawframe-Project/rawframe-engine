@@ -30,6 +30,7 @@ The resource's identity stays the same when the file is renamed or moved, so not
 | `*.scene` | `rawframe.scene` | A scene |
 | `*.terrain` | `rawframe.terrain` | A ground ([terrains](#terrains)), drawn and collided with as a mesh |
 | `*.rfvfx` | `rawframe.vfx` | A [visual effect](#visual-effects): emitters of particles played together |
+| `*.cover` | `rawframe.cover` | What grows on the grounds ([covers](#covers)), checked and kept as written |
 | blockouts, tilemaps, scatters, sequences | their own importers | Meshes, tiles, placements and timelines |
 | `*.strings`, `*.translations` | `rawframe.text` | String tables and translations |
 | `kest.project` and its `.kest` sources | `rawframe.kest` | The compiled program |
@@ -85,6 +86,40 @@ A document that begins `terrain 1` is no longer read. To write it again:
 4. Where cells of two such layers share a corner, only one of them can have `ff` there: the weights of one sample are at most `ff` together.
 
 With two layers the borders stay where they were, but for a cell of the first layer between two of the second's, which can change hands. With more, look at the borders again.
+
+## Covers
+
+A cover document says what grows on a game's terrains without being anyone's entity: crops, grass, flowers. A client grows it around its camera from the terrains' heights and weights; the server and the simulation never see it, so nothing a game decides can hang on it. The game's `cover` line names it, and an entity's `rawframe.model.Cover` shows it.
+
+```
+cover 1
+seed 7
+ring 0.32 13 17.5
+ring 0.64 43 52
+clear game.road 3.55
+kind wheat
+on wheat 1 0.76 0.92
+on stubble 0.6 0.14 0.2
+bare 0.52 0.8
+draw 0 b0c3f1a2d4e59687 a1e844c906888b94
+draw 1 77aa1c02be4d9f35 a1e844c906888b94
+```
+
+| Line | Meaning |
+|---|---|
+| `seed <whole number>` | Another seed, another field. |
+| `ring <m> <m> <m>` | At most one clump grows in a square cell of the first number's side. Between the other two, meters from the camera, the ring thins out and the next takes over; past the last nothing grows. 1 to 4 rings, near to far, each to at most 256 cells away, and a kind is drawn in each. |
+| `clear <component> <m>` | Nothing grows within that many meters, more than none, of a spline whose entity has this component of the game's. At most 8. The splines have to reach the client. |
+| `kind <name>` | Begins one thing that grows, at most 16. The lines below are its own. |
+| `on <layer> <share> <least m> <most m>` | It grows on this layer, in this share (past 0, up to 1) of the cells where the ground is only that layer, between so high and so high. Layers go by their names in the terrain documents. At most 16 a kind, and 64 for all kinds together. |
+| `bare <rise over run> <rise over run>` | It thins out from the first steepness and is gone at the second. |
+| `drift <m> <from> <to>` | It gathers in patches about so many meters wide: a smooth noise from nought to one, none below the first number and all of it above the second. |
+| `wide <least> <most>` | How many times as wide as its meshes a clump is, at random between the two, 0.01 to 10. Without it a clump is as wide as it is high beside the highest of its layer. |
+| `draw <ring> <mesh> <material>` | What a clump of it is drawn as in a ring, counted from nought, by the identities of the game's `mesh` and `material` lines. At most 4 a ring, drawn together, and 64 for all kinds; without one, the ring has none of it. |
+
+A mesh stands a meter high with its foot at its origin, and is drawn as high as the clump. Its width is as modelled for the highest clump of a layer and narrower for lower ones, or what the kind's `wide` says. Clumps receive shadows and cast none. Their material bends them in the wind, or turns blades to the camera, through its `position_offset`.
+
+A frame draws at most 262,144 meshes of clumps; what does not fit is left out and counted (`clumpsLeftOut`).
 
 ## Cooking
 
