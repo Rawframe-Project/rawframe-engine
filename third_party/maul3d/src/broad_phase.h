@@ -15,9 +15,36 @@
 void m3UpdatePairs(m3World* world);
 // The step scratch the pair update takes for a world of shapeCapacity
 // shapes.
-int64_t m3PairUpdateScratchBytes(int32_t shapeCapacity);
+int64_t m3PairUpdateScratchBytes(int32_t shapeCapacity, int32_t pairCapacity);
 
 void m3FreezeDiscoverPairs(m3World* world, int32_t body);
+
+// Pairs between shapes on static or sleeping bodies are cold: only the
+// frozen buffer carries them, which freezes fill and a restore rebuilds
+// from the world it restores. A change that makes or breaks such a pair
+// without a freeze must reach the buffer, or a restored world goes on
+// differently from the one it was taken of.
+//
+// m3WakeAroundShape wakes every sleeping dynamic body with a shape whose
+// bounds overlap the shape's (every one, for a plane), so that each pair
+// the shape makes or breaks is hot and found afresh. A static shape's
+// changes call it: its creation, a move, a new filter, its body enabled or
+// disabled or turned static. m3WakeAroundBody does it for each of a
+// body's shapes.
+void m3WakeAroundShape(m3World* world, int32_t shape);
+void m3WakeAroundBody(m3World* world, int32_t body);
+
+// A height field shapes the contacts of the fields it touches
+// (heightfield_window.c), so a change to it restarts the stillness of
+// their bodies, and the pairs that rest there rebuild once more.
+// m3WakeAroundShape does it for every change it is called for; a height
+// field that is destroyed, which wakes nothing, calls it alone.
+void m3RestartSeams(m3World* world, int32_t shape);
+
+// A new shape's cold pairs: around a static body's it wakes, and a
+// sleeping body's it files in the frozen buffer, as the body's freeze
+// would have.
+void m3ShapeJoinsColdPairs(m3World* world, int32_t shape);
 
 // A destroyed shape's pairs die with it: the manifold of each pair it is
 // in becomes a pair that never touched, and the next pair update drops
@@ -27,6 +54,9 @@ void m3FreezeDiscoverPairs(m3World* world, int32_t body);
 // It costs the shape's own pairs, and once after each change of the pair
 // list, a pass over the pairs and the shape slots.
 void m3ForgetShapePairs(m3World* world, int32_t shape);
+// Drops, at the next pair update, the keys the shape has in the frozen
+// buffer now, as a destroy does.
+void m3ForgetFrozenPairs(m3World* world, int32_t shape);
 
 // The 2a brute-force scan, kept as the referee: on any scene the tree
 // path must produce the identical pair list (a test gate).

@@ -29,6 +29,8 @@ add_library(rawframe_maul3d_vendor STATIC
     src/fpenv.c
     src/generic_joint_params.c
     src/hash.c
+    src/heightfield_paint.c
+    src/heightfield_window.c
     src/hull.c
     src/integrate.c
     src/island.c
@@ -54,6 +56,7 @@ add_library(rawframe_maul3d_vendor STATIC
     src/journal_replay_actors.c
     src/journal_replay_joints.c
     src/journal_replay_shapes.c
+    src/key_sort.c
     src/manifold.c
     src/manifold_mesh.c
     src/math_functions.c
@@ -70,6 +73,7 @@ add_library(rawframe_maul3d_vendor STATIC
     src/replay.c
     src/rigid_flow.c
     src/shape.c
+    src/shape_bounds.c
     src/shape_cast.c
     src/shape_create.c
     src/shape_data.c
@@ -91,6 +95,7 @@ add_library(rawframe_maul3d_vendor STATIC
     src/spherical_joint_params.c
     src/state_prefix.c
     src/step_scratch.c
+    src/tree_rebuild.c
     src/triangle_contact.c
     src/vehicle.c
     src/vehicle_drivetrain.c

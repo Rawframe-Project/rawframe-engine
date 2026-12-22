@@ -52,6 +52,12 @@ static uint64_t HashWorldHeader(const m3World* world, uint64_t h)
         h = m3Hash64(h, &world->windGustScale, 4);
         h = m3Hash64(h, &world->windPhase, 4);
     }
+    if (world->windDrag != 0.0f)
+    {
+        // The rigid bodies' drag folds in its own block, so a world that
+        // never sets it hashes as before.
+        h = m3Hash64(h, &world->windDrag, 4);
+    }
     return h;
 }
 
@@ -64,7 +70,9 @@ enum
     M3_HASH_KEY_MESH_PAINT = 3,
     M3_HASH_KEY_POOL_IDS = 4,
     M3_HASH_KEY_GENERIC_SPRINGS = 5,
-    M3_HASH_KEY_DOMINANCE = 6
+    M3_HASH_KEY_DOMINANCE = 6,
+    M3_HASH_KEY_GENERIC_LIMIT_SOFTNESS = 7,
+    M3_HASH_KEY_HEIGHT_FIELD_PAINT = 8
 };
 
 static uint64_t HashKey(uint64_t h, int32_t slot, uint8_t field)
@@ -92,6 +100,24 @@ static uint64_t HashGenericSprings(const m3World* world, int32_t slot, uint64_t 
     h = HashKey(h, slot, M3_HASH_KEY_GENERIC_SPRINGS);
     h = m3Hash64(h, &world->joints.jointGenSpringOn[slot], 1);
     return m3Hash64(h, springs, (int64_t)sizeof(m3GenericSprings));
+}
+
+// A generic joint's soft limits fold off their default (every limit rigid),
+// keyed by slot: the step reads them.
+static uint64_t HashGenericLimitSoftness(const m3World* world, int32_t slot, uint64_t h)
+{
+    const m3GenericLimitSoftness* soft = &world->joints.jointGenLimitSoft[slot];
+    bool set = false;
+    for (int32_t a = 0; a < 6 && !set; ++a)
+    {
+        set = soft->hertz[a] != 0.0f || soft->dampingRatio[a] != 0.0f;
+    }
+    if (!set)
+    {
+        return h;
+    }
+    h = HashKey(h, slot, M3_HASH_KEY_GENERIC_LIMIT_SOFTNESS);
+    return m3Hash64(h, soft, (int64_t)sizeof(m3GenericLimitSoftness));
 }
 
 // A pool's identity: which slots live, their generations, the free ring
@@ -531,6 +557,35 @@ static uint64_t HashMeshMaterials(const m3World* world, uint64_t h)
     return h;
 }
 
+// A height field's paint folds off its default (no materials and no
+// hole), keyed by slot: the step reads its holes and its groups.
+static uint64_t HashHeightFieldPaint(const m3World* world, uint64_t h)
+{
+    for (int32_t i = 0; i < world->heightFields.hfPool.maxIndex; ++i)
+    {
+        const m3HeightFieldData* hf = &world->heightFields.hfData[i];
+        int32_t cells = m3HeightFieldCellCount(hf);
+        if (world->heightFields.hfPool.alive[i] == 0 || cells == 0)
+        {
+            continue;
+        }
+        bool painted = hf->materialCount != 0;
+        for (int32_t c = 0; c < cells && !painted; ++c)
+        {
+            painted = hf->cellMaterials[c] != 0;
+        }
+        if (!painted)
+        {
+            continue;
+        }
+        h = HashKey(h, i, M3_HASH_KEY_HEIGHT_FIELD_PAINT);
+        h = m3Hash64(h, &hf->materialCount, 4);
+        h = m3Hash64(h, hf->materials, (int64_t)sizeof(hf->materials));
+        h = m3Hash64(h, hf->cellMaterials, cells);
+    }
+    return h;
+}
+
 static uint64_t HashJoints(const m3World* world, uint64_t h)
 {
     int32_t maxJoint = world->joints.jointPool.maxIndex;
@@ -598,6 +653,7 @@ static uint64_t HashJoints(const m3World* world, uint64_t h)
             h = m3Hash64(h, &world->joints.jointGenAngLower[i], (int64_t)sizeof(m3Vec3));
             h = m3Hash64(h, &world->joints.jointGenAngUpper[i], (int64_t)sizeof(m3Vec3));
             h = HashGenericSprings(world, i, h);
+            h = HashGenericLimitSoftness(world, i, h);
         }
         if (world->joints.jointType[i] == (uint8_t)m3_pulleyJoint)
         {
@@ -669,6 +725,7 @@ static M3_NOINLINE uint64_t WorldHashWorker(const m3World* world)
     h = HashVehicles(world, h);
     h = HashVoxels(world, h);
     h = HashMeshMaterials(world, h);
+    h = HashHeightFieldPaint(world, h);
     h = HashJoints(world, h);
     h = HashWater(world, h);
     h = HashContacts(world, h);

@@ -64,7 +64,8 @@ M3_NODISCARD static bool WorldValid(const m3Incoming* inc)
            m3InF32(M3_IN(hitEventThreshold), 0) >= 0.0f &&
            (m3WindCheck(windDir, m3InF32(M3_IN(windSpeed), 0), m3InF32(M3_IN(windGustHertz), 0),
                         m3InF32(M3_IN(windGustScale), 0)) == m3_success) &&
-           m3WithinF(m3InF32(M3_IN(windPhase), 0), 4.0f * M3_PI);
+           m3WithinF(m3InF32(M3_IN(windPhase), 0), 4.0f * M3_PI) &&
+           m3WindDragCheck(m3InF32(M3_IN(windDrag), 0)) == m3_success;
 }
 
 // --- Bodies and shapes ---------------------------------------------------------
@@ -267,6 +268,25 @@ M3_NODISCARD static bool GenericSpringsFit(const m3Incoming* inc, int32_t j, uin
     return zero;
 }
 
+// A generic joint's soft limits as its create and SetLimitSoftness keep
+// them, by the check both run; every other joint keeps them zero.
+M3_NODISCARD static bool GenericLimitSoftnessFits(const m3Incoming* inc, int32_t j, uint8_t type,
+                                                  uint16_t modes)
+{
+    m3GenericLimitSoftness soft;
+    memcpy(&soft, M3_IN(joints.jointGenLimitSoft) + (size_t)j * sizeof(soft), sizeof(soft));
+    if (type == (uint8_t)m3_genericJoint)
+    {
+        return m3GenericLimitSoftnessCheck(modes, &soft) == m3_success;
+    }
+    bool zero = true;
+    for (int32_t a = 0; a < 6 && zero; ++a)
+    {
+        zero = soft.hertz[a] == 0.0f && soft.dampingRatio[a] == 0.0f;
+    }
+    return zero;
+}
+
 // A joint's limits as its create and SetLimits keep them: ordered while
 // the limit is on, a spherical cone as its create and cone calls keep it,
 // and a pulley's rope constant, a sum of lengths, not negative. A
@@ -366,7 +386,8 @@ M3_NODISCARD static bool JointsValid(const m3Incoming* inc)
             !GenericRangesFit(m3InU16(modes, j), 6, InV3(angLower, j), InV3(angUpper, j)) ||
             !JointLimitsFit(f.types[j], f.flags[j], InV3(f.limits, j)) || !JointDriveValid(&f, j) ||
             !JointUnusedSlotsClear(&f, j, ranges) ||
-            !GenericSpringsFit(inc, j, f.types[j], m3InU16(modes, j)))
+            !GenericSpringsFit(inc, j, f.types[j], m3InU16(modes, j)) ||
+            !GenericLimitSoftnessFits(inc, j, f.types[j], m3InU16(modes, j)))
         {
             return false;
         }

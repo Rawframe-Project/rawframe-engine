@@ -16,6 +16,7 @@
 #include "misuse.h"
 #include "snapshot_walk.h"
 #include "step_scratch.h"
+#include "tree_rebuild.h"
 #include "world_internal.h"
 #include "world_state.h"
 
@@ -744,21 +745,86 @@ void m3World_SetWind(m3World* world, m3Vec3 direction, float speed, float gustHe
     m3FloatEnvLeave(env);
 }
 
-// The broadphase rebuild's scratch, taken whole before anything is
+m3Result m3WindDragCheck(float drag)
+{
+    return m3CheckNonNegative(drag, M3_RATIO_LIMIT);
+}
+
+void m3SetWindDragInternal(m3World* world, float drag)
+{
+    world->windDrag = drag;
+}
+
+static M3_NOINLINE void WorldSetWindDragWorker(m3World* world, float drag)
+{
+    if (m3WorldBusy(world))
+    {
+        m3Refuse(world, m3_errorBusy);
+        return;
+    }
+    if (world == NULL || m3WindDragCheck(drag) != m3_success)
+    {
+        m3Refuse(world, m3_errorInvalid);
+        return;
+    }
+    if (world->recorder.journalActive != 0)
+    {
+        m3JournalRecord(world, m3_opSetWindDrag, &drag, (int32_t)sizeof(drag));
+    }
+    m3SetWindDragInternal(world, drag);
+}
+
+void m3World_SetWindDrag(m3World* world, float drag)
+{
+    uint64_t env = m3FloatEnvEnter();
+    WorldSetWindDragWorker(world, drag);
+    m3FloatEnvLeave(env);
+}
+
+float m3World_GetWindDrag(const m3World* world)
+{
+    return world != NULL ? world->windDrag : 0.0f;
+}
+
+void m3World_GetWind(const m3World* world, m3Vec3* directionOut, float* speedOut,
+                     float* gustHertzOut, float* gustScaleOut)
+{
+    bool live = world != NULL;
+    if (directionOut != NULL)
+    {
+        *directionOut = live ? world->windDir : (m3Vec3){0.0f, 0.0f, 0.0f};
+    }
+    if (speedOut != NULL)
+    {
+        *speedOut = live ? world->windSpeed : 0.0f;
+    }
+    if (gustHertzOut != NULL)
+    {
+        *gustHertzOut = live ? world->windGustHertz : 0.0f;
+    }
+    if (gustScaleOut != NULL)
+    {
+        *gustScaleOut = live ? world->windGustScale : 0.0f;
+    }
+}
+
+static M3_NOINLINE m3Vec3 WorldGetWindVelocityWorker(const m3World* world)
+{
+    return world != NULL ? m3WindVelocity(world) : (m3Vec3){0.0f, 0.0f, 0.0f};
+}
+
+m3Vec3 m3World_GetWindVelocity(const m3World* world)
+{
+    uint64_t env = m3FloatEnvEnter();
+    m3Vec3 velocity = WorldGetWindVelocityWorker(world);
+    m3FloatEnvLeave(env);
+    return velocity;
+}
+
+// The broadphase rebuild's buffers, taken whole before anything is
 // recorded or changed, so a refusing allocator leaves the tape and the
 // tree as they were.
-typedef struct RebuildScratch
-{
-    int32_t count;
-    double (*los)[3];
-    double (*his)[3];
-    int32_t* uds;
-    uint32_t* masks;
-    int32_t* order; // the tree's sort buffer, twice count
-    int32_t* outNodes;
-} RebuildScratch;
-
-static void DropRebuildScratch(m3World* world, RebuildScratch* scratch)
+static void DropRebuildScratch(m3World* world, m3TreeRebuildBuffers* scratch)
 {
     m3Free(&world->heap, scratch->los);
     m3Free(&world->heap, scratch->his);
@@ -769,20 +835,12 @@ static void DropRebuildScratch(m3World* world, RebuildScratch* scratch)
     memset(scratch, 0, sizeof(*scratch));
 }
 
-// Takes the scratch for every live proxy. False, holding nothing, when
+// Takes the buffers for every live proxy. False, holding nothing, when
 // the allocator refuses; a world without proxies needs none.
-M3_NODISCARD static bool TakeRebuildScratch(m3World* world, RebuildScratch* scratch)
+M3_NODISCARD static bool TakeRebuildScratch(m3World* world, m3TreeRebuildBuffers* scratch)
 {
     memset(scratch, 0, sizeof(*scratch));
-    int32_t maxShape = world->shapes.shapePool.maxIndex;
-    int32_t count = 0;
-    for (int32_t s = 0; s < maxShape; ++s)
-    {
-        if (world->shapes.shapePool.alive[s] != 0 && world->broadphase.proxyIds[s] >= 0)
-        {
-            count += 1;
-        }
-    }
+    int32_t count = m3ProxyCount(world);
     if (count == 0)
     {
         return true;
@@ -803,48 +861,17 @@ M3_NODISCARD static bool TakeRebuildScratch(m3World* world, RebuildScratch* scra
     return true;
 }
 
-// Rebuilds the tree from the scratch's proxies; takes no memory.
-static void RebuildWithScratch(m3World* world, RebuildScratch* scratch)
+static void RebuildWithScratch(m3World* world, const m3TreeRebuildBuffers* scratch)
 {
-    if (scratch->count == 0)
+    if (scratch->count > 0)
     {
-        return;
-    }
-    // Collect the live proxies in shape-slot order (the canonical list)
-    // with their CURRENT fat bounds: fatness is state, and keeping it
-    // keeps every downstream pair decision exactly where it was.
-    int32_t maxShape = world->shapes.shapePool.maxIndex;
-    int32_t n = 0;
-    for (int32_t s = 0; s < maxShape; ++s)
-    {
-        if (world->shapes.shapePool.alive[s] == 0 || world->broadphase.proxyIds[s] < 0)
-        {
-            continue;
-        }
-        const m3TreeNode* leaf = &world->broadphase.tree.nodes[world->broadphase.proxyIds[s]];
-        for (int32_t k = 0; k < 3; ++k)
-        {
-            scratch->los[n][k] = leaf->lo[k];
-            scratch->his[n][k] = leaf->hi[k];
-        }
-        scratch->uds[n] = s;
-        scratch->masks[n] = leaf->mask;
-        n += 1;
-    }
-    // n leaves already sit in the tree, so it has the 2n - 1 nodes.
-    bool rebuilt = m3TreeRebuild(&world->broadphase.tree, scratch->los, scratch->his, scratch->uds,
-                                 scratch->masks, n, scratch->order, scratch->outNodes);
-    M3_ASSERT(rebuilt);
-    (void)rebuilt;
-    for (int32_t i = 0; i < n; ++i)
-    {
-        world->broadphase.proxyIds[scratch->uds[i]] = scratch->outNodes[i];
+        m3RebuildTreeWith(world, scratch);
     }
 }
 
 bool m3RebuildBroadphaseInternal(m3World* world)
 {
-    RebuildScratch scratch;
+    m3TreeRebuildBuffers scratch;
     if (!TakeRebuildScratch(world, &scratch))
     {
         return false;
@@ -866,7 +893,7 @@ static M3_NOINLINE m3Result WorldRebuildBroadphaseWorker(m3World* world)
     }
     // The scratch comes first: once the op is on the tape, the rebuild
     // must happen, or a replay with memory would rebuild alone.
-    RebuildScratch scratch;
+    m3TreeRebuildBuffers scratch;
     if (!TakeRebuildScratch(world, &scratch))
     {
         return m3_errorCapacity; // the tree and the tape stay as they were
