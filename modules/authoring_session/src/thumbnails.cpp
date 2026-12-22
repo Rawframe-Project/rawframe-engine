@@ -9,6 +9,7 @@
 #include "rawframe/material/material.h"
 #include "rawframe/mesh/mesh.h"
 #include "rawframe/process/child.h"
+#include "rawframe/terrain/ground.h"
 #include "rawframe/texture/texture.h"
 #include "rawframe/world_kest/game_files.h"
 
@@ -61,7 +62,7 @@ std::string planOf(const std::filesystem::path& game,
     for (const content::ManifestEntry& kEntry : entries) {
         const std::string kObject = objectOf(cooked, kEntry).string();
         if (kEntry.type == content::ResourceTypeId{mesh::kMeshType} && asked++ < kMostDrawn) {
-            plan += "mesh\t" + kObject + "\n";
+            plan += "mesh\t" + kObject + "\t" + std::string{kEntry.representation.text()} + "\n";
         } else if (kEntry.type == content::ResourceTypeId{material::kMaterialType} && asked++ < kMostDrawn) {
             plan += "material\t" + kObject + "\t" + hexOf(kEntry.id.value) + "\t" +
                     std::string{kEntry.representation.text()} + "\n";
@@ -270,7 +271,8 @@ result::Result<Value> meshBoundsOf(const std::filesystem::path& game,
     if (!kObject.has_value()) {
         return kNone();
     }
-    const auto kMesh = mesh::decode(std::as_bytes(std::span{kObject->data(), kObject->size()}));
+    const auto kMesh =
+        terrain::meshIn(kEntry->representation.text(), std::as_bytes(std::span{kObject->data(), kObject->size()}));
     if (!kMesh.has_value() || kMesh->positions.empty()) {
         return kNone();
     }

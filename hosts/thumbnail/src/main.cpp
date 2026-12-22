@@ -33,6 +33,7 @@
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/render_scene_gpu/renderer.h"
 #include "rawframe/schema/registry.h"
+#include "rawframe/terrain/ground.h"
 #include "rawframe/texture/texture.h"
 
 #include <algorithm>
@@ -231,8 +232,8 @@ std::optional<Plan> planOf(const std::filesystem::path& path) {
         if (kFields.empty() || kFields[0].empty()) {
             continue;
         }
-        if (kFields[0] == "mesh" && kFields.size() == 2) {
-            plan.asked.push_back({.mesh = true, .object = kFields[1]});
+        if (kFields[0] == "mesh" && kFields.size() == 3) {
+            plan.asked.push_back({.mesh = true, .object = kFields[1], .representation = kFields[2]});
         } else if (kFields[0] == "material" && kFields.size() == 4 && base::parseBits128Hex(kFields[2]).parsed) {
             plan.asked.push_back({.mesh = false,
                                   .object = kFields[1],
@@ -338,7 +339,7 @@ int main(int argc, char** argv) {
         std::shared_ptr<const mesh::Mesh> shown;
         bool program = false;
         if (kAsked.mesh) {
-            auto decoded = mesh::decode(kBytes.value_or(std::vector<std::byte>{}));
+            auto decoded = terrain::meshIn(kAsked.representation, kBytes.value_or(std::vector<std::byte>{}));
             if (!decoded.has_value() || decoded->positions.empty()) {
                 say("not a cooked mesh", kAsked.object.string());
                 ++failed;

@@ -11,6 +11,7 @@
 #include "rawframe/localization/table.h"
 #include "rawframe/scatter/scatter.h"
 #include "rawframe/sequence/sequence.h"
+#include "rawframe/terrain/ground.h"
 #include "rawframe/terrain/terrain.h"
 #include "rawframe/tilemap/tilemap.h"
 #include "rawframe/world_kest/game.h"
@@ -128,7 +129,7 @@ result::Status readsBlockout(std::string_view text) {
 result::Status readsTerrain(std::string_view text) {
     return readsAs("terrain", [text]() -> result::Status {
         RAWFRAME_TRY_ASSIGN(const terrain::Terrain kRead, terrain::parseTerrain(text));
-        RAWFRAME_TRY(terrain::meshOf(kRead));
+        RAWFRAME_TRY(terrain::meshOf(terrain::Ground{.terrain = kRead, .beyond = {}}));
         return {};
     });
 }

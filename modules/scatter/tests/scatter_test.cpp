@@ -100,9 +100,9 @@ RAWFRAME_TEST(ASpacingFarBelowTheAreaKeepsEveryDraw) {
 RAWFRAME_TEST(CopiesStandOnATerrainsGroundAndLayer) {
     // A ramp rising a meter a sample along X, its far half painted rock,
     // its origin one meter up and ten along X.
-    auto ground = terrain::parseTerrain("terrain 1\ngrid 5 2\ncell 1\nlayer grass 00000000000000a1\n"
+    auto ground = terrain::parseTerrain("terrain 2\ngrid 5 2\ncell 1\nlayer grass 00000000000000a1\n"
                                         "layer rock 00000000000000b2\nheights\n0 1 2 3 4\n0 1 2 3 4\n"
-                                        "layers\n0011\n");
+                                        "weights rock\n0000ffffff\n0000ffffff\n");
     RAWFRAME_EXPECT(ground.has_value());
     if (!ground.has_value()) {
         return;
@@ -119,7 +119,8 @@ RAWFRAME_TEST(CopiesStandOnATerrainsGroundAndLayer) {
     }
     onRamp.layer = "rock";
     for (const Placement& kEach : placed(onRamp, &*ground)) {
-        RAWFRAME_EXPECT(kEach.x >= 12);
+        // The rock comes in over the cell before its first sample.
+        RAWFRAME_EXPECT(kEach.x > 11.5);
     }
     onRamp.layer = "sand";
     const auto kUnknown = placements(onRamp, &*ground);
