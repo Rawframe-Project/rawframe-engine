@@ -12,6 +12,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 
@@ -78,6 +79,11 @@ public:
     /// iteration's `present` and kept as `textureFrames` is; none while no
     /// headset shows the game.
     [[nodiscard]] virtual std::span<const EyeFrame> eyeFrames() const noexcept = 0;
+    /// `resting` is asked in each Host iteration's `present`, before a frame
+    /// is queued: where it says yes the device draws none in it, so none is
+    /// queued, and the next covers the time since the last. Empty, every
+    /// iteration queues its frames.
+    virtual void restsWhen(std::function<bool(const composition::HostFrame&)> resting) = 0;
     /// A device took this Host iteration's frames to draw: `regionFrames`',
     /// `eyeFrames`' and `textureFrames`', besides those it said it `missed`,
     /// and `queued`'s or a tool's in its place. One whose picture stands, so

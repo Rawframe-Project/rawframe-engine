@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -51,6 +52,9 @@ public:
 
     render::Device* device() noexcept override {
         return device_;
+    }
+    bool resting(const composition::HostFrame& /*frame*/) noexcept override {
+        return false;
     }
     std::optional<std::pair<std::uint32_t, std::uint32_t>> planned() const noexcept override {
         return plans ? std::optional{std::pair{kSide, kSide}} : std::nullopt;
@@ -132,6 +136,8 @@ public:
     }
     std::span<const render_scene::EyeFrame> eyeFrames() const noexcept override {
         return {};
+    }
+    void restsWhen(std::function<bool(const composition::HostFrame&)> /*resting*/) override {
     }
     void taken() noexcept override {
         took = true;

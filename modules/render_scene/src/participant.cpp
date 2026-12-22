@@ -25,6 +25,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -258,6 +259,9 @@ public:
             extract();
         } else if (phase == composition::HostPhase::Present && extracted_) {
             extracted_ = false;
+            if (resting_ && resting_(frame)) {
+                return;
+            }
             camera_.aspect = static_cast<float>(width_) / static_cast<float>(height_);
             if (splits_ > 0) {
                 presentSplits(frame.now);
@@ -454,6 +458,10 @@ public:
 
     void missed(std::uint64_t id) noexcept override {
         textureViews_.missed(id);
+    }
+
+    void restsWhen(std::function<bool(const composition::HostFrame&)> resting) override {
+        resting_ = std::move(resting);
     }
 
     void taken() noexcept override {
@@ -1011,6 +1019,8 @@ private:
     /// The views into render textures.
     TextureViews textureViews_;
     std::optional<execution::MonotonicInstant> presented_;
+    /// Whether the device draws nothing in an iteration; empty for never.
+    std::function<bool(const composition::HostFrame&)> resting_;
     std::size_t gameMeshes_ = 0;
     /// Frames seen through the player's own camera.
     std::uint64_t viewed_ = 0;

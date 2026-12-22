@@ -191,6 +191,19 @@ RAWFRAME_TEST(AnEditorsWorldIsDrawnFromWherePreviewLooks) {
     clock.advance(execution::MonotonicDuration::fromMilliseconds(17));
     iterate(composition, iteration++, clock.now());
     RAWFRAME_EXPECT(frames->regionFrames().empty() || frames->regionFrames()[0].width == 0);
+    // An iteration that draws nothing queues no frame, and the next one
+    // does again.
+    RAWFRAME_EXPECT(frames->queued() != nullptr);
+    const std::uint64_t kRested = iteration;
+    frames->restsWhen([kRested](const composition::HostFrame& frame) {
+        return frame.iteration == kRested;
+    });
+    clock.advance(execution::MonotonicDuration::fromMilliseconds(17));
+    iterate(composition, iteration++, clock.now());
+    RAWFRAME_EXPECT(frames->queued() == nullptr);
+    clock.advance(execution::MonotonicDuration::fromMilliseconds(17));
+    iterate(composition, iteration++, clock.now());
+    RAWFRAME_EXPECT(frames->queued() != nullptr);
     composition.stop();
     frames = nullptr;
     std::filesystem::remove_all(kBase);
