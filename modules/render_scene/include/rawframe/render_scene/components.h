@@ -172,6 +172,12 @@ struct SkyLight {
     std::uint32_t below = 0xFFFFFFFF;
 };
 
+/// `rawframe.model.SkyChange` as C++ reads it.
+struct SkyChange {
+    std::uint64_t environment = 0;
+    float share = 0;
+};
+
 /// `rawframe.model.SunDisc` as C++ reads it.
 struct SunDisc {
     float luminance = 0;

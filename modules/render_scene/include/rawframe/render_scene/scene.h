@@ -339,6 +339,10 @@ struct SceneLights {
     /// light `sky` scales, in place of the sky's and the ground's; nought
     /// for none.
     std::uint64_t environment = 0;
+    /// The picture the sky changes to, nought for none, and how far it has
+    /// gone, from nought to one.
+    std::uint64_t nextEnvironment = 0;
+    float nextShare = 0;
     /// Whether a sky with no picture is drawn as a clear day's, deeper
     /// overhead and paler at the horizon, as an editor's view shows it;
     /// a game's own view draws its light flat.
@@ -967,11 +971,12 @@ struct SceneSettings {
     /// entity's models are drawn where the first one's hand is, where it
     /// is this frame, before any placement.
     std::vector<schema::ComponentTypeId> tracking;
-    /// The game's sun, sky, and fog components, what the sky gives and
-    /// the sun's disc, if it declares them.
+    /// The game's sun, sky, and fog components, what the sky gives,
+    /// changes to, and the sun's disc, if it declares them.
     std::optional<schema::ComponentTypeId> sun;
     std::optional<schema::ComponentTypeId> sky;
     std::optional<schema::ComponentTypeId> skyLight;
+    std::optional<schema::ComponentTypeId> skyChange;
     std::optional<schema::ComponentTypeId> sunDisc;
     std::optional<schema::ComponentTypeId> fog;
     /// The game's point and spot light components.
@@ -1139,6 +1144,7 @@ struct GameScene {
     std::optional<schema::ComponentTypeId> sun;
     std::optional<schema::ComponentTypeId> sky;
     std::optional<schema::ComponentTypeId> skyLight;
+    std::optional<schema::ComponentTypeId> skyChange;
     std::optional<schema::ComponentTypeId> sunDisc;
     std::optional<schema::ComponentTypeId> fog;
     std::vector<schema::ComponentTypeId> points;

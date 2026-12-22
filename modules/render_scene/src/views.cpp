@@ -155,6 +155,7 @@ void TextureViews::present(execution::MonotonicInstant now, ScenePictures& pictu
         each.presented = now;
         const SceneFrame& kFrame = each.scene->queue(each.camera);
         pictures.ask(kFrame.lights.environment);
+        pictures.ask(kFrame.lights.nextEnvironment);
         pictures.ask(kFrame.grading.table);
         frames_[at].frame = &kFrame;
         each.offered = &kFrame;

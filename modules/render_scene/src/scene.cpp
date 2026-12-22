@@ -136,6 +136,10 @@ void Scene::State::lights() {
             frame.lights.below[channel] = kBelow[channel] * kGiven;
         }
     }
+    if (skyChangeNow.has_value() && skyChangeNow->environment != 0) {
+        frame.lights.nextEnvironment = skyChangeNow->environment;
+        frame.lights.nextShare = std::min(kSound(skyChangeNow->share), 1.0F);
+    }
     if (sunDiscNow.has_value()) {
         const float kSpread = kSound(sunDiscNow->spread);
         for (std::size_t channel = 0; channel < 3; ++channel) {
@@ -642,6 +646,9 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
     }
     if (settings.skyLight.has_value()) {
         RAWFRAME_TRY_ASSIGN(state->skyLight, kQueryOf(*settings.skyLight, sizeof(SkyLight)));
+    }
+    if (settings.skyChange.has_value()) {
+        RAWFRAME_TRY_ASSIGN(state->skyChange, kQueryOf(*settings.skyChange, sizeof(SkyChange)));
     }
     if (settings.sunDisc.has_value()) {
         RAWFRAME_TRY_ASSIGN(state->sunDisc, kQueryOf(*settings.sunDisc, sizeof(SunDisc)));

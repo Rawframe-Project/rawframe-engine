@@ -30,6 +30,7 @@ struct Scene::State {
     std::optional<world::ColumnQuery> sun;
     std::optional<world::ColumnQuery> sky;
     std::optional<world::ColumnQuery> skyLight;
+    std::optional<world::ColumnQuery> skyChange;
     std::optional<world::ColumnQuery> sunDisc;
     std::optional<world::ColumnQuery> fog;
     /// The point lights' queries, then the spot lights'.
@@ -89,6 +90,7 @@ struct Scene::State {
     std::optional<Sun> sunNow;
     std::optional<Sky> skyNow;
     std::optional<SkyLight> skyLightNow;
+    std::optional<SkyChange> skyChangeNow;
     std::optional<SunDisc> sunDiscNow;
     std::optional<Fog> fogNow;
     /// Whether the sky is drawn graded.

@@ -305,6 +305,17 @@ struct SkyLight {
     below: u32
 }
 
+// A sky on its way to another, on any entity: `environment` is the picture
+// the `Sky`'s own changes to, and `share` how far it has gone, from nought
+// to one. What is seen, what lights the surfaces, what they reflect and the
+// air's color are all of the mix, so an evening made of a few pictures
+// passes without a step. The two should be cooked with as many levels. A
+// game declares at most one.
+struct SkyChange {
+    environment: u64
+    share: f32
+}
+
 // The sun as the sky shows it, on any entity: a disc where the `Sun`
 // stands, as wide as its `angle` and in its color, sharp whatever the
 // sky's picture is, which is too coarse to hold it. `luminance` is its

@@ -8,7 +8,8 @@
 // and the sky's where no probe holds it or the probe's picture is not held.
 // What the sky gives the surfaces is apart from how it looks; and the sun's
 // disc is as wide as its angle, wherever the sun stands, with its glow
-// round it.
+// round it. A sky between two pictures is seen, lights and is reflected as
+// their mix.
 
 #include "fixture.h"
 #include "rawframe/render/frame.h"
@@ -17,11 +18,16 @@
 #include "rawframe/texture/texture.h"
 
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
 #include <numbers>
+#include <thread>
+#include <utility>
 
 using namespace rawframe;
 using namespace rawframe::scene_fixture;
@@ -446,5 +452,102 @@ RAWFRAME_TEST(TheSunsDiscIsAsWideAsItsAngle) {
         // Behind the eye it is not seen.
         frame.lights.toSun = {0, 0, 1};
         RAWFRAME_EXPECT(kLook({20000, 0, 0}, {0, 0, 0}) == kBare);
+    }
+}
+
+RAWFRAME_TEST(ASkyBetweenTwoPicturesIsTheirMix) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    constexpr std::uint64_t kNext = 0x7d0be3f5a16c2948ULL;
+    // Each face its own light, so a face or a turn mixed up shows; the
+    // second twice as wide as the first and of more levels.
+    const std::array<std::array<float, 3>, 6> kFrom = {
+        {{0.8F, 0, 0}, {0.4F, 0, 0}, {0, 0.8F, 0}, {0, 0.4F, 0}, {0, 0, 0.8F}, {0, 0, 0.4F}}};
+    const std::array<std::array<float, 3>, 6> kTo = {
+        {{0, 0.4F, 0}, {0, 0.8F, 0}, {0.6F, 0, 0}, {0.2F, 0, 0}, {0.8F, 0.4F, 0}, {0.4F, 0.8F, 0}}};
+    const std::shared_ptr<const texture::Texture> kFirst = cubeOf(kFrom);
+    auto wider = std::make_shared<texture::Texture>(*cubeOf(kTo));
+    const texture::Level kSmall = wider->levels.front();
+    texture::Level wide{.width = 8, .height = 8};
+    for (std::size_t face = 0; face < 6; ++face) {
+        const auto kFace = kSmall.bytes.begin() + static_cast<std::ptrdiff_t>(face * 128);
+        for (std::size_t copies = 0; copies < 4; ++copies) {
+            wide.bytes.insert(wide.bytes.end(), kFace, kFace + 128);
+        }
+    }
+    wider->levels.insert(wider->levels.begin(), std::move(wide));
+    const std::shared_ptr<const texture::Texture> kSecond = wider;
+    const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) {
+        return id == kPicture ? kFirst : id == kNext ? kSecond : nullptr;
+    };
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    // The sky each way, and a white ball in it lit by it alone.
+    constexpr float kTurn = std::numbers::pi_v<float> / 2;
+    constexpr std::array<std::array<float, 2>, 6> kWays = {
+        {{-kTurn, 0}, {kTurn, 0}, {0, 1.5F}, {0, -1.5F}, {2 * kTurn, 0}, {0, 0}}};
+    const auto kLook = [&](std::size_t way, float share, bool ball) {
+        SceneFrame frame = facing(kWays[way][0], kWays[way][1]);
+        frame.tonemapper = render_scene::Tonemapper::Linear;
+        frame.dither = false;
+        frame.lights.nextEnvironment = kNext;
+        frame.lights.nextShare = share;
+        if (ball) {
+            frame.draws = {scene_fixture::box(3, 1.5F, {1, 1, 1, 1}, render_scene::kSphere)};
+        }
+        // The first frames may lack the skies' pipeline and show one
+        // picture alone.
+        auto pixels = drawn(**framer, **made, frame, kMeshes, kTextures);
+        for (int tries = 0; tries < 500 && !(*made)->settled(); ++tries) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            pixels = drawn(**framer, **made, frame, kMeshes, kTextures);
+        }
+        RAWFRAME_EXPECT(pixels.has_value());
+        return pixels.has_value() ? lightAt(*pixels, 32, 32) : std::array<float, 3>{};
+    };
+    for (std::size_t way = 0; way < kWays.size(); ++way) {
+        const std::array<float, 3> kHere = kLook(way, 0, false);
+        const std::array<float, 3> kThere = kLook(way, 1, false);
+        const std::array<float, 3> kBetween = kLook(way, 0.25F, false);
+        std::printf("way %zu: %.3f %.3f %.3f to %.3f %.3f %.3f, a quarter %.3f %.3f %.3f\n",
+                    way,
+                    kHere[0],
+                    kHere[1],
+                    kHere[2],
+                    kThere[0],
+                    kThere[1],
+                    kThere[2],
+                    kBetween[0],
+                    kBetween[1],
+                    kBetween[2]);
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            // The picture's own colors, by its light over the exposure's
+            // and the scale that puts middle grey where AgX does.
+            const float kUnit = 1.03614F * 20000 / (1.2F * 32768);
+            RAWFRAME_EXPECT(std::abs(kHere[channel] - (kFrom[way][channel] * kUnit)) < 0.01F &&
+                            std::abs(kThere[channel] - (kTo[way][channel] * kUnit)) < 0.01F);
+            RAWFRAME_EXPECT(std::abs(kBetween[channel] - std::lerp(kHere[channel], kThere[channel], 0.25F)) < 0.01F);
+        }
+    }
+    // A ball's light is the mix of its light in each; and the sky goes on
+    // from where it was, whichever share came before.
+    const std::array<float, 3> kLit = kLook(5, 0, true);
+    const std::array<float, 3> kLitThere = kLook(5, 1, true);
+    for (const float kShare : {0.75F, 0.25F}) {
+        const std::array<float, 3> kLitBetween = kLook(5, kShare, true);
+        std::printf("the ball: %.3f to %.3f, at %.2f %.3f\n", kLit[1], kLitThere[1], kShare, kLitBetween[1]);
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            RAWFRAME_EXPECT(std::abs(kLitBetween[channel] - std::lerp(kLit[channel], kLitThere[channel], kShare)) <
+                            0.01F);
+        }
     }
 }

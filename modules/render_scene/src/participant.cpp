@@ -187,6 +187,7 @@ public:
                                   .sun = game->sun,
                                   .sky = game->sky,
                                   .skyLight = game->skyLight,
+                                  .skyChange = game->skyChange,
                                   .sunDisc = game->sunDisc,
                                   .fog = game->fog,
                                   .points = std::move(game->points),

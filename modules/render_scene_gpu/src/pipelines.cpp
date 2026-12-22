@@ -17,6 +17,7 @@
 #include "generated/resolve_container.h"
 #include "generated/scene_container.h"
 #include "generated/shadow_container.h"
+#include "generated/skies_container.h"
 #include "generated/skin_container.h"
 #include "generated/sky_container.h"
 #include "generated/temporal_container.h"
@@ -72,6 +73,7 @@ Pipelines::~Pipelines() {
                          &maskedLitDecaled,
                          &glassDecaled,
                          &probeFill,
+                         &skyBlend,
                          &decalNormalFill,
                          &lit,
                          &maskedLit,
@@ -111,9 +113,9 @@ Pipelines::~Pipelines() {
         static_cast<void>(mrhiDestroySampler(native, kSampler));
     }
     for (const mrhiShaderId kShader :
-         {sceneShader, tonemapShader,   shadowShader,  temporalShader, skyShader,     meterShader,   skinShader,
-          fxaaShader,  occlusionShader, bloomShader,   reflectShader,  motionShader,  focusShader,   contactShader,
-          decalShader, probeShader,     resolveShader, postShader,     overlayShader, overlaidShader}) {
+         {sceneShader, tonemapShader,   shadowShader, temporalShader, skyShader,    meterShader,   skinShader,
+          fxaaShader,  occlusionShader, bloomShader,  reflectShader,  motionShader, focusShader,   contactShader,
+          decalShader, probeShader,     skiesShader,  resolveShader,  postShader,   overlayShader, overlaidShader}) {
         static_cast<void>(mrhiDestroyShader(native, kShader));
     }
     for (auto& [kProgram, shading] : programs) {
@@ -678,6 +680,22 @@ result::Status Pipelines::askFor(Effect effect) {
         def.colorTargets[0].format = kProbeFormat;
         return ask(def, probeFill);
     }
+    case Effect::Skies: {
+        // The sky between two pictures, one face of a level at a time.
+        RAWFRAME_TRY(makeShader(kSkiesContainer, skiesShader));
+        mrhiGraphicsPipelineDef def = mrhiDefaultGraphicsPipelineDef();
+        constexpr std::string_view kLabel = "rawframe.scene.skies.blend";
+        def.label = kLabel.data();
+        def.labelLength = kLabel.size();
+        def.shader = skiesShader;
+        def.vertexEntry = "vs";
+        def.vertexEntryLength = 2;
+        def.fragmentEntry = "blend";
+        def.fragmentEntryLength = 5;
+        def.colorTargetCount = 1;
+        def.colorTargets[0].format = kProbeFormat;
+        return ask(def, skyBlend);
+    }
     case Effect::PostProcess: {
         RAWFRAME_TRY(makeShader(kPostContainer, postShader));
         // A post process over the chain's light, or over the picture;
@@ -809,6 +827,8 @@ result::Result<bool> Pipelines::wanted(Effect effect) {
         return answered({&decalFill, &decalNormalFill, &litDecaled, &maskedLitDecaled, &glassDecaled});
     case Effect::Probes:
         return answered({&probeFill});
+    case Effect::Skies:
+        return answered({&skyBlend});
     case Effect::Multisampled: {
         Multisampled& sampled = multisampled;
         return answered({&sampled.depth,

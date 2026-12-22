@@ -6,6 +6,7 @@
 // levels are: mip m of the atlas's eight from the picture's level m
 // sevenths of the way to its last.
 
+import cube;
 import screen;
 
 [[vk::binding(0, 0)]] TextureCube source;
@@ -32,32 +33,7 @@ Face vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
 [shader("fragment")]
 float4 fill(Face face) : SV_Target0
 {
-    const uint side = face.at / 8u;
-    // The direction through the texel, s rightward and t downward, as
-    // Vulkan addresses a cube.
-    const float s = face.uv.x * 2.0 - 1.0;
-    const float t = face.uv.y * 2.0 - 1.0;
-    float3 toward = float3(-s, -t, -1.0);
-    if (side == 0u)
-    {
-        toward = float3(1.0, -t, -s);
-    }
-    else if (side == 1u)
-    {
-        toward = float3(-1.0, -t, s);
-    }
-    else if (side == 2u)
-    {
-        toward = float3(s, 1.0, t);
-    }
-    else if (side == 3u)
-    {
-        toward = float3(s, -1.0, -t);
-    }
-    else if (side == 4u)
-    {
-        toward = float3(s, -t, 1.0);
-    }
+    const float3 toward = towardFace(face.at / 8u, face.uv);
     uint width;
     uint height;
     uint levels;

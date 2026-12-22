@@ -61,6 +61,8 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
             RAWFRAME_TRY(kOne(loaded.sky, component.id, "a game has at most one sky"));
         } else if (world_kest::ofEngineType(component, "rawframe.model.SkyLight")) {
             RAWFRAME_TRY(kOne(loaded.skyLight, component.id, "a game has at most one sky light"));
+        } else if (world_kest::ofEngineType(component, "rawframe.model.SkyChange")) {
+            RAWFRAME_TRY(kOne(loaded.skyChange, component.id, "a game has at most one sky change"));
         } else if (world_kest::ofEngineType(component, "rawframe.model.SunDisc")) {
             RAWFRAME_TRY(kOne(loaded.sunDisc, component.id, "a game has at most one sun disc"));
         } else if (world_kest::ofEngineType(component, "rawframe.model.Fog")) {
@@ -226,6 +228,10 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
                            {"luminance", offsetof(SkyLight, luminance)},
                            {"above", offsetof(SkyLight, above)},
                            {"below", offsetof(SkyLight, below)}}));
+    RAWFRAME_TRY(kLaidOut(loaded.skyChange.has_value(),
+                          "rawframe.model.SkyChange",
+                          sizeof(SkyChange),
+                          {{"environment", offsetof(SkyChange, environment)}, {"share", offsetof(SkyChange, share)}}));
     RAWFRAME_TRY(kLaidOut(loaded.sunDisc.has_value(),
                           "rawframe.model.SunDisc",
                           sizeof(SunDisc),

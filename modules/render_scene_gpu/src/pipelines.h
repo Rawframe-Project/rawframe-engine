@@ -142,9 +142,10 @@ enum class Effect : std::uint8_t {
     Multisampled,
     PostProcess,
     Skinning,
-    Overlay
+    Overlay,
+    Skies
 };
-inline constexpr std::size_t kEffects = 14;
+inline constexpr std::size_t kEffects = 15;
 
 /// The scene's shaders, samplers, and pipelines: what every
 /// frame draws with asked of the device at once, each effect's when a view
@@ -169,6 +170,7 @@ struct Pipelines {
     mrhiShaderId contactShader{};
     mrhiShaderId decalShader{};
     mrhiShaderId probeShader{};
+    mrhiShaderId skiesShader{};
     mrhiShaderId resolveShader{};
     mrhiShaderId postShader{};
     mrhiShaderId overlayShader{};
@@ -221,6 +223,8 @@ struct Pipelines {
     Asked glassDecaled;
     /// A reflection probe's picture drawn into the atlas.
     Asked probeFill;
+    /// The sky between two pictures drawn into a cube.
+    Asked skyBlend;
     Asked lit;
     /// The masked models lit only where their depth is the prepass's.
     Asked maskedLit;
