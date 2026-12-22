@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <maul-rhi/device.h>
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/frame.h>
@@ -95,60 +96,71 @@ struct Framer::State {
     UploadBudget uploads;
     /// Made the first time a picture is shown.
     std::unique_ptr<Display> display;
-    /// The last frame submitted, and its readback, if it read one.
-    std::optional<std::uint64_t> frame;
-    bool frameDone = false;
-    std::optional<mrhiRequestId> readback;
-    std::size_t readbackBytes = 0;
-    std::optional<std::vector<std::byte>> pixels;
+    /// A frame submitted and not seen done: its token, the readbacks of its
+    /// picture and its passes' times, if it made them, the picture's size, and
+    /// the passes timed.
+    struct Running {
+        std::uint64_t token = 0;
+        std::optional<mrhiRequestId> readback;
+        std::uint32_t width = 0;
+        std::uint32_t height = 0;
+        std::optional<mrhiRequestId> timesRead;
+        std::vector<std::string> timesNamed;
+    };
+    /// The oldest first, `mostRunning` at a time.
+    std::deque<Running> running;
+    std::size_t mostRunning = 1;
+    /// The pictures read back and not taken, the oldest first.
+    std::deque<FramePicture> pictures;
     /// The passes' timestamps, made the first time a frame is timed, the
-    /// nanoseconds a tick of them takes, the last frame's readback of
-    /// them and the passes it timed, and the last times read.
+    /// nanoseconds a tick of them takes, and the last times read. The device
+    /// draws the frames in turn, each copying its times out as it ends, so
+    /// they share the one set.
     std::optional<mrhiQuerySetId> timestamps;
     double period = 1;
-    std::optional<mrhiRequestId> timesRead;
-    std::vector<std::string> timesNamed;
     std::vector<PassTime> passTimes;
 
-    /// Takes the last frame's answer, and its pixels once they are ready.
+    /// What a readback asked by `frame` holds, `bytes` of it, if it came.
+    [[nodiscard]] bool take(const mrhiRequestId& request, void* into, std::size_t bytes) {
+        const auto kAnswer = device->answer(requestKey(request.index1, request.generation));
+        std::size_t taken = 0;
+        return kAnswer.has_value() && kAnswer->has_value() &&
+               mrhiRequest_TakeReadback(native, request, into, bytes, &taken) == mrhi_success && taken == bytes;
+    }
+
+    /// Takes the answers of the frames done, with what each read back.
     void takeDone() {
-        if (!frame.has_value() || frameDone) {
+        if (running.empty()) {
             return;
         }
         device->pump();
-        if (const auto kAnswer = device->answer(*frame)) {
-            frameDone = true;
-        }
-        if (frameDone && readback.has_value()) {
-            if (const auto kAnswer = device->answer(requestKey(readback->index1, readback->generation));
-                kAnswer.has_value() && kAnswer->has_value()) {
-                std::vector<std::byte> bytes(readbackBytes);
-                std::size_t taken = 0;
-                if (mrhiRequest_TakeReadback(native, *readback, bytes.data(), bytes.size(), &taken) == mrhi_success &&
-                    taken == bytes.size()) {
-                    pixels = std::move(bytes);
+        while (!running.empty() && device->answer(running.front().token).has_value()) {
+            const Running kDone = std::move(running.front());
+            running.pop_front();
+            ++statistics.framesDone;
+            if (kDone.readback.has_value()) {
+                FramePicture picture{.width = kDone.width, .height = kDone.height};
+                picture.pixels.resize(std::size_t{kDone.width} * kDone.height * 4);
+                if (take(*kDone.readback, picture.pixels.data(), picture.pixels.size())) {
+                    pictures.push_back(std::move(picture));
                 }
-                readback.reset();
+                // One nobody took makes room for the newest.
+                if (pictures.size() > mostRunning) {
+                    pictures.pop_front();
+                }
             }
-        }
-        if (frameDone && timesRead.has_value()) {
-            if (const auto kAnswer = device->answer(requestKey(timesRead->index1, timesRead->generation));
-                kAnswer.has_value() && kAnswer->has_value()) {
-                std::vector<std::uint64_t> ticks(2 * timesNamed.size());
-                std::size_t taken = 0;
-                if (mrhiRequest_TakeReadback(native, *timesRead, ticks.data(), ticks.size() * 8, &taken) ==
-                        mrhi_success &&
-                    taken == ticks.size() * 8) {
+            if (kDone.timesRead.has_value()) {
+                std::vector<std::uint64_t> ticks(2 * kDone.timesNamed.size());
+                if (take(*kDone.timesRead, ticks.data(), ticks.size() * 8)) {
                     passTimes.clear();
-                    for (std::size_t at = 0; at < timesNamed.size(); ++at) {
+                    for (std::size_t at = 0; at < kDone.timesNamed.size(); ++at) {
                         const std::uint64_t kTicks =
                             ticks[2 * at + 1] >= ticks[2 * at] ? ticks[2 * at + 1] - ticks[2 * at] : 0;
                         passTimes.push_back(
-                            PassTime{.pass = timesNamed[at],
+                            PassTime{.pass = kDone.timesNamed[at],
                                      .nanoseconds = static_cast<std::uint64_t>(static_cast<double>(kTicks) * period)});
                     }
                 }
-                timesRead.reset();
             }
         }
     }
@@ -204,7 +216,8 @@ struct Framer::State {
         return std::unexpected<result::Error>{std::move(error)};
     }
 
-    result::Result<bool> make(std::span<FrameRecorder* const> recorders, const FrameTarget& target) {
+    result::Result<bool>
+    make(std::span<FrameRecorder* const> recorders, const FrameTarget& target, const std::function<void()>& handing) {
         if (target.width == 0 || target.height == 0 || target.width > kMaximumSide || target.height > kMaximumSide) {
             return refuse(
                 result::ErrorClass::OutOfRange, RenderError::OverLimit, "a picture's sides are from 1 to 8192");
@@ -214,7 +227,7 @@ struct Framer::State {
             return refuse(result::ErrorClass::Unavailable, RenderError::State, "the device was lost");
         }
         takeDone();
-        if (frame.has_value() && !frameDone) {
+        if (running.size() >= mostRunning) {
             ++statistics.framesBusy;
             return false;
         }
@@ -543,7 +556,7 @@ struct Framer::State {
                 return drop(recorders, std::move(recorded).error());
             }
         }
-        timesRead.reset();
+        Running submitted{.width = target.width, .height = target.height};
         if (times.has_value()) {
             const auto kCount = static_cast<std::uint32_t>(2 * open.timed.size());
             mrhiRequestId request{};
@@ -558,11 +571,9 @@ struct Framer::State {
                 (outcome = mrhiPass_End(native, *timesReading)) != mrhi_success) {
                 return drop(recorders, failed("the passes' times could not be read back", outcome).error());
             }
-            timesRead = request;
-            timesNamed = open.timed;
+            submitted.timesRead = request;
+            submitted.timesNamed = open.timed;
         }
-        readback.reset();
-        pixels.reset();
         if (reading.has_value()) {
             const mrhiTextureCopy kSource{.resource = picture};
             const mrhiExtent3d kExtent{.width = target.width, .height = target.height, .depthOrLayers = 1};
@@ -573,8 +584,10 @@ struct Framer::State {
                 (outcome = mrhiPass_End(native, *reading)) != mrhi_success) {
                 return drop(recorders, failed("the picture could not be read back", outcome).error());
             }
-            readback = request;
-            readbackBytes = std::size_t{target.width} * target.height * 4;
+            submitted.readback = request;
+        }
+        if (handing) {
+            handing();
         }
         mrhiRequestId token{};
         if (const mrhiResult kSubmitted = mrhiDevice_SubmitFrame(native, &token); kSubmitted != mrhi_success) {
@@ -589,8 +602,8 @@ struct Framer::State {
         for (FrameRecorder* recorder : recorders) {
             recorder->ended(true);
         }
-        frame = requestKey(token.index1, token.generation);
-        frameDone = false;
+        submitted.token = requestKey(token.index1, token.generation);
+        running.push_back(std::move(submitted));
         ++statistics.frames;
         if (target.surface.has_value()) {
             ++(displaying.has_value() ? statistics.framesShown : statistics.framesNotShown);
@@ -610,13 +623,14 @@ Framer::Framer(std::unique_ptr<State> state) noexcept : state_(std::move(state))
 
 Framer::~Framer() = default;
 
-result::Result<std::unique_ptr<Framer>> Framer::create(Device& device) {
+result::Result<std::unique_ptr<Framer>> Framer::create(Device& device, std::size_t most) {
     if (device.native() == nullptr) {
         return refuse(result::ErrorClass::FailedPrecondition, RenderError::State, "frames need a ready device");
     }
     auto state = std::make_unique<State>();
     state->device = &device;
     state->native = device.native();
+    state->mostRunning = std::clamp<std::size_t>(most, 1, kMostFramesRunning);
     if (mrhiDeviceBudgets budgets{}; mrhiDevice_GetBudgets(state->native, &budgets) == mrhi_success) {
         state->statistics.limits = FrameUsage{.resources = budgets.frameResources,
                                               .passes = budgets.framePasses,
@@ -629,21 +643,25 @@ result::Result<std::unique_ptr<Framer>> Framer::create(Device& device) {
     return std::unique_ptr<Framer>{new Framer{std::move(state)}};
 }
 
-result::Result<bool> Framer::make(std::span<FrameRecorder* const> recorders, const FrameTarget& target) {
-    return state_->make(recorders, target);
+result::Result<bool> Framer::make(std::span<FrameRecorder* const> recorders,
+                                  const FrameTarget& target,
+                                  const std::function<void()>& handing) {
+    return state_->make(recorders, target, handing);
 }
 
 result::Result<bool> Framer::done() {
     state_->takeDone();
-    return !state_->frame.has_value() || state_->frameDone;
+    return state_->running.size() < state_->mostRunning;
 }
 
 result::Status Framer::finish(std::uint64_t nanoseconds) {
-    if (!state_->frame.has_value() || state_->frameDone) {
+    if (state_->running.empty()) {
         return {};
     }
-    const mrhiRequestId kToken{.index1 = static_cast<std::uint32_t>(*state_->frame >> 32U),
-                               .generation = static_cast<std::uint32_t>(*state_->frame)};
+    // The last: the device draws them in turn.
+    const std::uint64_t kLast = state_->running.back().token;
+    const mrhiRequestId kToken{.index1 = static_cast<std::uint32_t>(kLast >> 32U),
+                               .generation = static_cast<std::uint32_t>(kLast)};
     if (const mrhiResult kWaited = mrhiRequest_WaitFrame(state_->native, kToken, nanoseconds);
         kWaited != mrhi_success) {
         return failed("the frame did not finish", kWaited);
@@ -653,8 +671,18 @@ result::Status Framer::finish(std::uint64_t nanoseconds) {
 }
 
 std::optional<std::vector<std::byte>> Framer::pixels() {
+    std::optional<FramePicture> taken = picture();
+    return taken.has_value() ? std::optional{std::move(taken->pixels)} : std::nullopt;
+}
+
+std::optional<FramePicture> Framer::picture() {
     state_->takeDone();
-    return std::exchange(state_->pixels, std::nullopt);
+    if (state_->pictures.empty()) {
+        return std::nullopt;
+    }
+    FramePicture oldest = std::move(state_->pictures.front());
+    state_->pictures.pop_front();
+    return oldest;
 }
 
 std::span<const PassTime> Framer::passTimes() const noexcept {

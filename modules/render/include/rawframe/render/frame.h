@@ -7,8 +7,9 @@
 // order (the per-view composition: the scene, then the canvas);
 // the picture is shown on a window's surface or read back; the frame
 // compiles, each recorder records what it declared, and the frame is
-// submitted. One frame is on the GPU at a time: a frame asked for while
-// the last still runs is not made.
+// submitted. The GPU has one frame at a time or two
+// (`render.frames_in_flight`): a frame asked for while as many as may be
+// still run is not made.
 
 #include "rawframe/composition/participant.h"
 #include "rawframe/render/device.h"
@@ -18,6 +19,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -185,6 +187,18 @@ struct FrameUsage {
     std::uint32_t indirectDraws = 0;
 };
 
+/// The most frames a device draws while more are made: one it draws and one
+/// that waits for it. As many as Maul RHI keeps upload memory for unless asked
+/// for more.
+inline constexpr std::size_t kMostFramesRunning = 2;
+
+/// A frame's picture read back: RGBA8 sRGB, rows top first.
+struct FramePicture {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::vector<std::byte> pixels;
+};
+
 struct FramerStatistics {
     /// The device's frame limits, and the most of each that any frame
     /// took, a refused one too.
@@ -193,9 +207,11 @@ struct FramerStatistics {
     /// Frames submitted, those shown on a surface and those that were to be
     /// and were not (no image, or its pipeline being made).
     std::uint64_t frames = 0;
+    /// Those of them seen done.
+    std::uint64_t framesDone = 0;
     std::uint64_t framesShown = 0;
     std::uint64_t framesNotShown = 0;
-    /// Frames asked for while the last was still on the GPU.
+    /// Frames asked for while as many as may be were still on the GPU.
     std::uint64_t framesBusy = 0;
     /// The most bytes a frame uploaded that no recorder had named
     /// (`FrameRecorder::plan`) or taken from its share: nought, unless one
@@ -211,26 +227,35 @@ struct FramerStatistics {
 /// so a test drives it.
 class Framer {
 public:
-    /// On a ready `device`, which must outlive it.
-    [[nodiscard]] static result::Result<std::unique_ptr<Framer>> create(Device& device);
+    /// On a ready `device`, which must outlive it, with at most `most` frames
+    /// on the GPU at a time, 1 to `kMostFramesRunning`.
+    [[nodiscard]] static result::Result<std::unique_ptr<Framer>> create(Device& device, std::size_t most = 1);
 
     Framer(const Framer&) = delete;
     Framer& operator=(const Framer&) = delete;
     ~Framer();
 
     /// One frame of `recorders`, in the order given, into `target`: true
-    /// once submitted, false while the last frame is still on the GPU.
-    /// Never waits.
-    [[nodiscard]] result::Result<bool> make(std::span<FrameRecorder* const> recorders, const FrameTarget& target);
+    /// once submitted, false while as many as may be are still on the GPU.
+    /// Never waits. `handing` is called once all of it is recorded, right
+    /// before it is submitted: whether the frame before still runs then says
+    /// whether the device had to wait for this one.
+    [[nodiscard]] result::Result<bool> make(std::span<FrameRecorder* const> recorders,
+                                            const FrameTarget& target,
+                                            const std::function<void()>& handing = {});
 
-    /// Whether the last frame submitted is done on the GPU, its pixels
-    /// ready if it read them back. Never waits.
+    /// Whether the GPU has room for another frame; with one at a time, whether
+    /// the last one is done, its pixels ready if it read them back. Never
+    /// waits.
     [[nodiscard]] result::Result<bool> done();
     /// Waits at most `nanoseconds` for the last frame submitted: for
     /// captures, tests, and stopping, never on a frame's path.
     [[nodiscard]] result::Status finish(std::uint64_t nanoseconds);
-    /// The last frame's pixels, RGBA8 sRGB, rows top first, once it is done;
-    /// each frame's are given once.
+    /// The picture of the oldest frame done that read it back and was not
+    /// taken; each is given once. As many are kept as frames may run.
+    [[nodiscard]] std::optional<FramePicture> picture();
+    /// The pixels alone of what `picture` gives, for a caller that has one
+    /// frame at a time and knows its size.
     [[nodiscard]] std::optional<std::vector<std::byte>> pixels();
     /// The passes of the last frame timed, as the GPU timed them, once it
     /// is done; those of the frame before until then, and none before the
@@ -265,14 +290,17 @@ inline constexpr bool kWindowsKeepTheirPictures = false;
 #endif
 
 /// How the last frame done kept up with the device, as the frames
-/// saw it from Host iterations: from its submission, it certainly took
-/// until the last iteration that found it running, and at most until the
-/// first that found it done. Its budget is `render.frame_rate`'s period, a
+/// saw it from Host iterations: from its submission, or from the end of the
+/// frame before it where that came later, it took at least until the last
+/// iteration that found it running, and at most until the first that found it
+/// done. Where the frame before it ended is known as roughly, and both bounds
+/// allow for it. Its budget is `render.frame_rate`'s period, a
 /// sixtieth of a second where there is no limit. `done` counts the frames
 /// found done, so a reader takes each once; `submitted` counts those handed
 /// to the device, the last at `submittedAt`, so a reader finds when the
 /// frame made after something it changed was submitted and when it was done
-/// (`doneAt`, the first iteration that found it so).
+/// (`doneAt`, the first iteration that found it so). With two frames on the
+/// device, `submittedAt` is that of a frame after the one last done.
 struct FramePace {
     std::uint64_t done = 0;
     execution::MonotonicDuration atLeast{};
@@ -293,7 +321,7 @@ public:
     /// The device frames are made on, ready; none while there is none.
     [[nodiscard]] virtual Device* device() noexcept = 0;
     /// The size of the frame this Host iteration makes; none when it makes
-    /// none (no device, the last frame still running, a window showing
+    /// none (no device, as many frames running as may be, a window showing
     /// nothing).
     [[nodiscard]] virtual std::optional<std::pair<std::uint32_t, std::uint32_t>> planned() const noexcept = 0;
     /// The size of the planned frame's panel, where it shows the UI apart

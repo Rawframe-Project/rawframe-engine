@@ -6,6 +6,7 @@
 #include "rawframe/render/capture.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render/headset.h"
+#include "rawframe/render/pace.h"
 #include "rawframe/render/registrar.h"
 #include "shared_ring.h"
 
@@ -141,6 +142,12 @@ public:
         if (kFrameRate > 1000) {
             return badConfiguration("render.frame_rate is 0 for no limit, or 1 to 1000 frames a second");
         }
+        RAWFRAME_TRY_ASSIGN(const std::uint64_t kRunning,
+                            configuration.unsignedInteger("render.frames_in_flight", kMostFramesRunning));
+        if (kRunning == 0 || kRunning > kMostFramesRunning) {
+            return badConfiguration("render.frames_in_flight is 1 or 2");
+        }
+        framesRunning_ = static_cast<std::size_t>(kRunning);
         if (kFrameRate != 0) {
             framePeriod_ = execution::MonotonicDuration{static_cast<std::int64_t>(1'000'000'000 / kFrameRate)};
         }
@@ -181,6 +188,12 @@ public:
             RAWFRAME_TRY_ASSIGN(windows_, context.capability(window::kSurfaces));
         } else if (kOffscreen != "true" && headset_ == nullptr) {
             return {};
+        }
+        // One at a time for a headset, whose runtime paces the frames; for a
+        // picture an editor holds in turns; and where every frame is read
+        // back, as the device keeps room for one picture.
+        if (headset_ != nullptr || kShare.has_value() || stream_.has_value() || readEvery_ == 1) {
+            framesRunning_ = 1;
         }
         RAWFRAME_TRY_ASSIGN(devices_, context.capability(kDevice));
         return {};
@@ -228,7 +241,7 @@ public:
             return;
         }
         if (framer_ == nullptr) {
-            auto made = Framer::create(*device);
+            auto made = Framer::create(*device, framesRunning_);
             if (!made.has_value()) {
                 fail(made.error());
                 return;
@@ -495,7 +508,11 @@ public:
             recorders.push_back(joined.recorder);
         }
         const std::uint64_t kPlacedBefore = framer_->statistics().imagesPlaced;
-        const auto kMade = framer_->make(recorders, target_);
+        // What the device idles while this one is made is not counted as the
+        // frame's: whether the one before still runs is seen at the last.
+        const auto kMade = framer_->make(recorders, target_, [this] {
+            watchPace();
+        });
         endHeadset(kMade.has_value() && *kMade);
         if (!kMade.has_value()) {
             fail(kMade.error());
@@ -511,19 +528,12 @@ public:
                 dueAt_ = dueAt_.has_value() && now_ - *dueAt_ < *framePeriod_ ? *dueAt_ + *framePeriod_
                                                                               : now_ + *framePeriod_;
             }
-            submittedAt_ = clock_.now();
-            pace_.submitted = submitted_;
-            pace_.submittedAt = submittedAt_;
-            runningAt_.reset();
+            pace_.submitted(clock_.now());
             lastWidth_ = target_.width;
             lastHeight_ = target_.height;
             lastAsides_.clear();
             for (const FrameTarget::Aside& kAside : target_.asides) {
                 lastAsides_.push_back({kAside.window, kAside.width, kAside.height});
-            }
-            if (target_.readBack) {
-                readWidth_ = target_.width;
-                readHeight_ = target_.height;
             }
         }
     }
@@ -543,7 +553,7 @@ private:
     }
 
     FramePace pace() const noexcept override {
-        return pace_;
+        return pace_.pace();
     }
 
     void timePasses(bool timed) noexcept override {
@@ -577,38 +587,31 @@ private:
                      {diagnostics::field("frames", submitted_)});
     }
 
-    /// The last frame submitted, found running or done: from its
+    /// The frames submitted, found running or done: from their
     /// submission on the clock, not the iteration's start, so what the
     /// iteration did before it is not counted as the device's.
     void watchPace() noexcept {
-        if (framer_ == nullptr || pace_.done == submitted_) {
+        if (framer_ == nullptr || pace_.pace().done == submitted_) {
             return;
         }
         // A failure is told where the frame is planned.
-        const auto kDone = framer_->done();
-        if (!kDone.has_value()) {
+        if (!framer_->done().has_value()) {
             return;
         }
-        const execution::MonotonicInstant kNow = clock_.now();
-        if (!*kDone) {
-            runningAt_ = kNow;
-            return;
-        }
-        pace_.done = submitted_;
-        pace_.atLeast = runningAt_.has_value() ? *runningAt_ - submittedAt_ : execution::MonotonicDuration{};
-        pace_.atMost = kNow - submittedAt_;
-        pace_.doneAt = kNow;
-        pace_.budget = framePeriod_.value_or(kSixtieth);
+        pace_.looked(clock_.now(), framer_->statistics().framesDone, framePeriod_.value_or(kSixtieth));
     }
 
     void takePixels() {
-        if (auto pixels = framer_->pixels()) {
+        while (std::optional<FramePicture> picture = framer_->picture()) {
+            std::vector<std::byte>& pixels = picture->pixels;
+            readWidth_ = picture->width;
+            readHeight_ = picture->height;
             ++readBacks_;
             // What a picture covers and its colors, for a run's records and
             // the capture; a picture read back only to be streamed, each
             // frame, is not scanned twice more over: its 33 MB at 4K.
             if (!stream_.has_value() || capture_.has_value() || readBacks_ % kScannedEvery == 1) {
-                const PictureScan kScan = scanOf(*pixels);
+                const PictureScan kScan = scanOf(pixels);
                 lastCovered_ = kScan.covered;
                 mostCovered_ = std::max(mostCovered_, lastCovered_);
                 lastColors_ = kScan.colors;
@@ -621,10 +624,10 @@ private:
             // put in the stream's place, so a reader never meets half of
             // one.
             if (stream_.has_value()) {
-                stream(*pixels);
+                stream(pixels);
             }
             if (capture_.has_value() && lastColors_ > 1) {
-                last_ = std::move(*pixels);
+                last_ = std::move(pixels);
                 capturedWidth_ = readWidth_;
                 capturedHeight_ = readHeight_;
             }
@@ -780,12 +783,11 @@ private:
     std::uint32_t capturedWidth_ = 0;
     std::uint32_t capturedHeight_ = 0;
     std::uint64_t submitted_ = 0;
-    /// When the last frame was submitted and last found running, on the
-    /// process's clock.
+    /// How the frames keep up, on the process's clock.
     execution::SteadyClock clock_;
-    execution::MonotonicInstant submittedAt_;
-    std::optional<execution::MonotonicInstant> runningAt_;
-    FramePace pace_;
+    PaceWatch pace_;
+    /// How many frames may be on the device at a time.
+    std::size_t framesRunning_ = kMostFramesRunning;
     std::uint64_t framesHidden_ = 0;
     std::uint64_t framesBusy_ = 0;
     std::uint64_t framesWithoutDevice_ = 0;
