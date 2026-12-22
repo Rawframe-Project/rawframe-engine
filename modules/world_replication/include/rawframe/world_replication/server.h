@@ -137,7 +137,10 @@ struct ServerReplicationSettings {
     /// included and the transport's own not. When more has changed than
     /// fits, what has waited longest goes first and the rest waits; the
     /// connection's own player always goes first. The default is 64 KiB/s
-    /// at 60 publishes a second.
+    /// at 60 publishes a second. A connection is sent less while what it
+    /// was sent and has not said it received fills its window: two seconds
+    /// of this budget, and no more than its transport holds unread beside
+    /// the mappings.
     std::size_t stateBytesPerPublish = 1092;
     /// Bytes of mapping retirements and declarations one connection is sent
     /// per publish, frames included, retirements first: mappings past it
@@ -151,8 +154,9 @@ struct ServerReplicationSettings {
     /// among them: what its client makes in one pump. 1 to
     /// kMostMappingsPerPublish.
     std::size_t mappingsPerPublish = kMappingsPerPublish;
-    /// Ticks after which a value sent and not acknowledged is sent again,
-    /// though it has not changed.
+    /// The least ticks after which a value sent and unanswered is sent again,
+    /// though it has not changed: longer where the connection's answers take
+    /// longer, at once where an acknowledgement shows that it was lost.
     std::uint64_t resendAfter = 6;
     /// Told of each player with an identity (a session asked for) as their
     /// entity is made and before it goes; none tells no one.
@@ -216,6 +220,13 @@ struct ServerReplicationStatistics {
     /// them, counted where its values were looked at.
     std::uint64_t recordsSent = 0;
     std::uint64_t recordsHeld = 0;
+    /// Of those sent, the ones sent before unchanged: lost on the way,
+    /// dropped where the client could not hold them, or unanswered for
+    /// longer than its answers take.
+    std::uint64_t recordsResent = 0;
+    /// Of those, the ones the first of which had arrived: its answer was
+    /// late, or the network turned the order around.
+    std::uint64_t recordsResentNeedlessly = 0;
     /// Values looked at to decide whether to send them: what changed, and
     /// what a client was not yet known to hold.
     std::uint64_t valuesLookedAt = 0;
@@ -278,6 +289,8 @@ struct ConnectionTraffic {
     std::uint64_t stateDatagrams = 0;
     std::uint64_t stateBytes = 0;
     std::uint64_t recordsSent = 0;
+    std::uint64_t recordsResent = 0;
+    std::uint64_t recordsResentNeedlessly = 0;
     std::uint64_t recordsDeferred = 0;
     std::uint64_t inputWindows = 0;
     std::uint64_t inputBytes = 0;

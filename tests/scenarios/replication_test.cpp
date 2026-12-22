@@ -271,6 +271,83 @@ RAWFRAME_TEST(ReplicationHoldsThroughLossAndReordering) {
     RAWFRAME_EXPECT(scenario.client->statistics().recordsStale > 0 || scenario.client->statistics().stateDatagrams > 0);
 }
 
+namespace {
+
+/// A World of still things, some 100 KB of state.
+constexpr int kProps = 4000;
+
+void fill(Scenario& scenario) {
+    const auto kPosition = *scenario.schema->key<Position>();
+    const auto kSteer = *scenario.schema->key<Steer>();
+    for (int index = 0; index < kProps; ++index) {
+        const world::EntityHandle kProp = *scenario.serverWorld.create();
+        RAWFRAME_EXPECT(
+            scenario.serverWorld.insert(kProp, kPosition, Position{static_cast<float>(index), 0}).has_value());
+        RAWFRAME_EXPECT(scenario.serverWorld.insert(kProp, kSteer, Steer{0, 0}).has_value());
+    }
+}
+
+} // namespace
+
+RAWFRAME_TEST(APublishLargerThanAnAcknowledgementIsSentOnce) {
+    // Everything in one publish: more datagrams than one acknowledgement
+    // reaches.
+    Scenario scenario{{.latency = MonotonicDuration::fromMilliseconds(20)},
+                      {.stateBytesPerPublish = std::size_t{1} << 20U}};
+    fill(scenario);
+    std::uint64_t most = 0;
+    for (int step = 0; step < 60; ++step) {
+        const std::uint64_t kBefore = scenario.server->statistics().stateBytes;
+        scenario.step(Steer{0, 0});
+        most = std::max(most, scenario.server->statistics().stateBytes - kBefore);
+    }
+    const auto kServer = scenario.server->statistics();
+    RAWFRAME_EXPECT(scenario.mirrored() == kProps + 1);
+    RAWFRAME_EXPECT(most > 65 * 1100 && most <= world_replication::kClientHolds);
+    // Both values of each and of the player, and none again.
+    RAWFRAME_EXPECT(kServer.recordsSent == 2 * (kProps + 1) && kServer.recordsResent == 0);
+}
+
+RAWFRAME_TEST(WhatIsUnansweredIsNotSentWithoutEnd) {
+    // A round trip of a second, with a budget that could send the whole World
+    // again every tick: it settles, and its two values each
+    // go little more than once.
+    Scenario far{
+        {.latency = MonotonicDuration::fromMilliseconds(500)},
+        {.stateBytesPerPublish = std::size_t{1} << 20U, .admissionTimeout = MonotonicDuration::fromSeconds(5)}};
+    fill(far);
+    const auto kStep = [](Scenario& scenario, int steps) {
+        for (int step = 0; step < steps; ++step) {
+            scenario.step(Steer{0, 0});
+        }
+        return scenario.server->statistics().recordsSent;
+    };
+    const std::uint64_t kSettled = kStep(far, 480);
+    RAWFRAME_EXPECT(far.mirrored() == kProps + 1 && kSettled < 3 * (kProps + 1));
+    RAWFRAME_EXPECT(kStep(far, 60) == kSettled);
+
+    // A client that takes its mappings and then answers nothing more: what
+    // the server sends it, and remembers of it, stays bounded.
+    Scenario silent{{}, {.stateBytesPerPublish = std::size_t{1} << 20U}};
+    fill(silent);
+    while (silent.server->statistics().stateDatagrams == 0 && silent.tick.value < 60) {
+        silent.step(Steer{0, 0});
+    }
+    constexpr std::size_t kPublishes = 600;
+    const auto kAlone = [&silent] {
+        for (std::size_t publish = 0; publish < kPublishes; ++publish) {
+            silent.clock.advance(silent.stepLength);
+            silent.server->pump(silent.serverWorld, silent.tick);
+            RAWFRAME_EXPECT(
+                silent.schedule->runTick(silent.serverWorld, silent.tick, *world::TickRate::of(60)).has_value());
+        }
+        return silent.server->heldBytes();
+    };
+    const std::size_t kHeld = kAlone();
+    RAWFRAME_EXPECT(kAlone() <= kHeld && silent.server->connections() == 1);
+    RAWFRAME_EXPECT(silent.server->statistics().stateBytes < world_replication::kClientHolds + (2 * kPublishes * 1100));
+}
+
 RAWFRAME_TEST(ANarrowBudgetSendsThePlayerFirstAndTheRestInTurn) {
     // Room for the header and two or three records a tick: far less than
     // twenty moving props need.

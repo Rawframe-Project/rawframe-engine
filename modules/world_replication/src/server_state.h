@@ -23,15 +23,29 @@
 
 namespace rawframe::world_replication {
 
-/// State datagrams remembered per connection for acknowledgement, at most:
-/// those an acknowledgement can no longer reach are forgotten as soon as a
-/// newer one arrives, so this bounds only a connection that stops
-/// acknowledging. One not acknowledged by the time it leaves was lost, as
-/// far as the server is concerned, and its values go again.
-inline constexpr std::size_t kSentWindow = 256;
+/// State datagrams remembered per connection for acknowledgement, at most.
+/// None is forgotten to make room, or an answer that takes longer than the
+/// room lasts would never find what it answers: past them a datagram goes
+/// out unremembered, and what it carried counts as unanswered. Room for a
+/// window of full ones, kAckOutOfOrder behind the newest heard, and a second
+/// of one a publish while nothing is heard.
+inline constexpr std::size_t kSentWindow = 512;
 
 /// A state acknowledgement covers its newest sequence and the 64 before it.
 inline constexpr std::uint64_t kAckBits = 64;
+/// How far behind the newest sequence heard a datagram is still waited for: a
+/// client says a large publish in several acknowledgements, and the network
+/// may turn their order around. No fewer than a window of full ones.
+inline constexpr std::uint64_t kAckOutOfOrder = 3 * kAckBits;
+/// One an acknowledgement leaves out is lost once it is this far behind the
+/// newest there: nearer, the network may only have turned their order around.
+inline constexpr std::uint64_t kReordered = 3;
+/// The seconds of its budget a connection may have under way unanswered.
+inline constexpr std::uint64_t kWindowSeconds = 2;
+/// The least a mapping budget leaves free of state in what a client holds.
+inline constexpr std::size_t kHeldForMappings = std::size_t{64} << 10U;
+/// The most ticks an unanswered value waits before it goes again.
+inline constexpr std::uint64_t kLongestWait = 128;
 
 /// What a connection's own player gains per tick: always more than anything
 /// else can have waited.
@@ -213,7 +227,7 @@ struct ReplicationServer::State {
     /// marked `markNow`, which counts connections through a tick.
     std::vector<std::uint64_t> heldMark;
     std::uint64_t markNow = 0;
-    std::vector<std::pair<std::uint32_t, std::size_t>> inDatagram;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> inDatagram;
     struct Candidate {
         std::uint64_t priority = 0;
         std::size_t present = 0;
@@ -243,6 +257,17 @@ struct ReplicationServer::State {
     void forget(world::World& world, std::map<std::uint64_t, Peer>::iterator peer);
 
     void onStateAck(Peer& peer, const network::SessionEvent& event);
+    /// Counts a remembered datagram as lost: its values may go again, and it
+    /// no longer fills the connection's window. A late answer still counts.
+    static void lose(Peer& peer, SentState& sent);
+    /// The state bytes the connection may be sent this publish: its budget,
+    /// or what is left of its window, but always a datagram's worth, so a
+    /// client that answers nothing for a while still has its player's state
+    /// the moment it is back.
+    [[nodiscard]] std::size_t allowed(const Peer& peer) const noexcept;
+    /// The ticks after which a value sent and unanswered goes again: as long
+    /// as this connection's answers take, by the usual smoothing.
+    [[nodiscard]] std::uint64_t waitOf(const Peer& peer) const noexcept;
 
     void onInput(Peer& peer, const network::SessionEvent& event);
 

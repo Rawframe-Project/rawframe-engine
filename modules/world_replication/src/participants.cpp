@@ -262,6 +262,8 @@ public:
                      {diagnostics::field("stateDatagrams", kStatistics.stateDatagrams),
                       diagnostics::field("stateBytes", kStatistics.stateBytes),
                       diagnostics::field("recordsSent", kStatistics.recordsSent),
+                      diagnostics::field("recordsResent", kStatistics.recordsResent),
+                      diagnostics::field("recordsResentNeedlessly", kStatistics.recordsResentNeedlessly),
                       diagnostics::field("recordsHeld", kStatistics.recordsHeld),
                       diagnostics::field("valuesLookedAt", kStatistics.valuesLookedAt),
                       diagnostics::field("recordsDeferred", kStatistics.recordsDeferred),
@@ -405,7 +407,7 @@ network::ProviderProfile providerProfile(std::size_t connections) {
                                     .maximumDatagram = 1200,
                                     .maximumQueuedEvents = 8192,
                                     // The ingress queued per connection.
-                                    .maximumQueuedBytes = std::size_t{256} << 10U};
+                                    .maximumQueuedBytes = kClientHolds};
 }
 
 /// What peers must agree on: the protocol, the game, its replicated

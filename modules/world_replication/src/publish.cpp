@@ -715,6 +715,7 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
     }
     if (declaring.has_value()) {
         peer.unacknowledged.push_back(*declaring);
+        peer.declaredAt = peer.declaredAt.value_or(tick.value);
         mappingBytes += sendDeclaration(peer, *declaring, ownedFirst);
     }
     peer.mapped.settle(kSettled);
@@ -726,6 +727,8 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
     std::uint64_t count = 0;
     std::size_t used = 0;
     std::size_t spent = 0;
+    const std::size_t kAllowed = allowed(peer);
+    const std::uint64_t kWait = waitOf(peer);
     inDatagram.clear();
     std::uint64_t flushed = 0;
     // Whether the client's player is mapped and acknowledged; how many of its
@@ -760,10 +763,12 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
                 statistics.stateBytes += writer.written().size();
                 ++peer.stateDatagrams;
                 peer.stateBytes += writer.written().size();
-                peer.sent.push_back(
-                    SentState{.sequence = peer.stateSequence, .tick = tick.value, .records = std::move(inDatagram)});
-                if (peer.sent.size() > kSentWindow) {
-                    peer.sent.pop_front();
+                if (peer.sent.size() < kSentWindow) {
+                    peer.unanswered += writer.written().size();
+                    peer.sent.push_back(SentState{.sequence = peer.stateSequence,
+                                                  .tick = tick.value,
+                                                  .bytes = writer.written().size(),
+                                                  .records = std::move(inDatagram)});
                 }
             }
         }
@@ -856,7 +861,7 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
             }
             playerPending += kPlayer ? 1 : 0;
             settled = false;
-            if (replica.sent && tick.value - replica.sentAt < settings.resendAfter &&
+            if (replica.sent && !replica.lost && tick.value - replica.sentAt < kWait &&
                 sameBytes(replica.lastSent.bytes(), kValue)) {
                 continue;
             }
@@ -890,8 +895,7 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
     };
     std::ranges::make_heap(candidates, kAfter);
     auto waiting = candidates.end();
-    while (waiting != candidates.begin() &&
-           spent + used + smallest + kStateHeaderRoom <= settings.stateBytesPerPublish) {
+    while (waiting != candidates.begin() && spent + used + smallest + kStateHeaderRoom <= kAllowed) {
         std::pop_heap(candidates.begin(), waiting, kAfter);
         --waiting;
         const Candidate& candidate = *waiting;
@@ -902,7 +906,7 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
         if (used + kRecord + kStateHeaderRoom > kRoom) {
             kFlush();
         }
-        if (spent + used + kRecord + kStateHeaderRoom > settings.stateBytesPerPublish) {
+        if (spent + used + kRecord + kStateHeaderRoom > kAllowed) {
             ++statistics.recordsDeferred;
             ++peer.recordsDeferred;
             continue;
@@ -922,11 +926,15 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
             replica.lastSent.assign(kValue);
             replica.changedAt = tick.value;
             replica.sent = true;
+        } else {
+            ++statistics.recordsResent;
+            ++peer.recordsResent;
         }
         replica.sentAt = tick.value;
+        replica.lost = false;
         replica.priority = 0;
         candidate.mapping->firstSent = candidate.mapping->firstSent.value_or(tick.value);
-        inDatagram.emplace_back(candidate.mapping->id.value, value.component);
+        inDatagram.emplace_back(candidate.mapping->id.value, static_cast<std::uint32_t>(value.component));
         playerWritten += value.entity == peer.player ? 1 : 0;
         used = recordWriter.written().size();
         ++count;

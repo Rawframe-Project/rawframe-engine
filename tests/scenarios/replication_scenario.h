@@ -159,6 +159,8 @@ inline network::Compatibility compatibility() {
 struct Options {
     std::uint32_t statePeriod = 1;
     std::size_t stateBytesPerPublish = 1092;
+    /// How long either side waits for the other to be let in.
+    MonotonicDuration admissionTimeout = kSessions.admissionTimeout;
     std::size_t mappingBytesPerPublish = world_replication::kMappingBytesPerPublish;
     std::size_t mappingsPerPublish = world_replication::kMappingsPerPublish;
     bool predicting = false;
@@ -187,6 +189,12 @@ struct Options {
     std::vector<world_replication::Delivery> messageDeliveries;
     std::vector<world_replication::Delivery> commandDeliveries;
 };
+
+inline network::SessionProfile sessionsFor(const Options& options) {
+    network::SessionProfile profile = kSessions;
+    profile.admissionTimeout = options.admissionTimeout;
+    return profile;
+}
 
 inline std::vector<network::EventLaneDeclaration> lanesFor(const Options& options) {
     std::vector<network::EventLaneDeclaration> lanes = {world_replication::engineLane()};
@@ -228,7 +236,7 @@ struct Scenario {
         serverSessions = *network::Sessions::server(
             *serverTransport,
             clock,
-            {.profile = kSessions, .expected = compatibility(), .lanes = lanesFor(options), .seed = 1});
+            {.profile = sessionsFor(options), .expected = compatibility(), .lanes = lanesFor(options), .seed = 1});
         RAWFRAME_EXPECT(serverSessions->listen({"server"}).has_value());
         server = *world_replication::ReplicationServer::create(
             *serverSessions,
@@ -256,7 +264,7 @@ struct Scenario {
         schedule.emplace(*world::Schedule::compile(declarations, *schema));
 
         clientSessions = *network::Sessions::client(
-            *clientTransport, clock, {.profile = kSessions, .lanes = lanesFor(options), .seed = 2});
+            *clientTransport, clock, {.profile = sessionsFor(options), .lanes = lanesFor(options), .seed = 2});
         client = *world_replication::ReplicationClient::create(
             *clientSessions,
             clientWorld,
