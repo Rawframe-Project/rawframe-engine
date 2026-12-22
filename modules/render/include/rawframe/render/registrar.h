@@ -62,6 +62,10 @@ namespace rawframe::render {
 ///                      shares textures; once the editor's note beside it
 ///                      says it took them, the picture is no longer read
 ///                      back for the stream
+///   render.tell_frames  after this many frames a record, `frames_made`, is
+///                      logged once, for what waits for them however fast
+///                      the machine draws; one left undrawn for showing
+///                      nothing new counts (0, none is logged)
 ///   render.frame_rate  the most frames made a second, as a game's frame
 ///                      limit (0, as many as the Host's iterations)
 void registerParticipants(composition::ParticipantRegistrar& registrar) noexcept;

@@ -3,7 +3,10 @@
 # above, its cursor's plot marked, and its coins in its HUD in the game's
 # font, read from Stalls' content cooked into the build tree. One frame in
 # eight is read back; the last is written to a TGA image in the build tree.
-host.maximum_iterations = 1200
+# The iterations only bound it: it is ended, seconds after it began, once
+# as many frames were made as are told of here (drawn.py), so what
+# is checked does not hang on how fast a loaded machine draws.
+host.maximum_iterations = 36000
 host.iteration_rate = 120
 world.tick_rate = 60
 kest.game = @PROJECT_SOURCE_DIR@/games/tycoon/tycoon.game
@@ -14,6 +17,7 @@ bots.count = 2
 bots.endpoint = arena
 render.device = any
 render.offscreen = true
+render.tell_frames = 24
 render.width = 640
 render.height = 360
 render.capture = @CAPTURE@

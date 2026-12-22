@@ -7,25 +7,46 @@
 # Run under an X server whose root window is black (Xvfb -br), from the
 # repository root.
 #
-# Its window is resized to 800 by 600 once the screen is lit.
+# Its window is resized to 800 by 600 once the screen is lit. The client is
+# asked to stop once it said it made the frames its settings name
+# (`render.tell_frames`), and has run five seconds at least: a loaded
+# machine takes longer over them, and its iterations only bound it.
 #
 # usage: drawn.sh <rawframe-server> <rawframe-client> <client settings>
-#                 [game] [server settings] [bots] [iterations]
+#                 [game] [server settings] [bots]
 #
 # [bots], none unless given, play beside the client's own player in its
-# process: flat players beside one on a headset. [iterations] are
-# the client's Host's, 480 unless given.
+# process: flat players beside one on a headset.
 set -uo pipefail
 
 here="$(dirname "$0")"
 log="$(mktemp)"
-trap 'rm -f "$log"' EXIT
-bash "$here/../../bots/tests/play.sh" "$1" "$2" "${6:-0}" 1 "${7:-480}" "${4:-games/runners/runners.game}" "${5:-/dev/null}" "$3" \
+work="$(mktemp -d)"
+trap 'rm -rf "$log" "$work"' EXIT
+RAWFRAME_PLAY_WORK="$work" bash "$here/../../bots/tests/play.sh" "$1" "$2" "${6:-0}" 1 36000 "${4:-games/runners/runners.game}" "${5:-/dev/null}" "$3" \
     >"$log" 2>&1 &
 play=$!
+(
+    began=""
+    while kill -0 "$play" 2>/dev/null; do
+        if [ -s "$work/bots-1.pid" ]; then
+            began="${began:-$SECONDS}"
+            # A machine with no device draws nothing to wait for.
+            if grep -qs '"device_unavailable"' "$work/bots-1.log" ||
+                { [ $((SECONDS - began)) -ge 5 ] && grep -qs '"code":"frames_made"' "$work/bots-1.log"; }; then
+                kill -INT "$(cat "$work/bots-1.pid")" 2>/dev/null
+                break
+            fi
+        fi
+        sleep 0.2
+    done
+) &
+watcher=$!
 python3 "$here/screen.py" "$play" "" 800x600
 wait "$play"
 status=$?
+kill "$watcher" 2>/dev/null
+wait "$watcher" 2>/dev/null
 if grep -q '"device_unavailable"' "$log" && [ -z "${RAWFRAME_REQUIRE_GPU:-}" ]; then
     echo "skip: no device"
     exit 0

@@ -31,6 +31,7 @@ namespace rawframe::render {
 namespace {
 
 constexpr diagnostics::EventIdentity kFrameSummary{"render", "frame_summary"};
+constexpr diagnostics::EventIdentity kFramesMade{"render", "frames_made"};
 constexpr diagnostics::EventIdentity kFailed{"render", "frame_failed"};
 #if RAWFRAME_FILE_SYSTEM
 constexpr diagnostics::EventIdentity kFrameShare{"render", "frame_share"};
@@ -135,6 +136,7 @@ public:
         width_ = static_cast<std::uint32_t>(kWidth);
         height_ = static_cast<std::uint32_t>(kHeight);
         RAWFRAME_TRY_ASSIGN(readEvery_, configuration.unsignedInteger("render.read_every", 60));
+        RAWFRAME_TRY_ASSIGN(tellFrames_, configuration.unsignedInteger("render.tell_frames", 0));
         RAWFRAME_TRY_ASSIGN(const std::uint64_t kFrameRate, configuration.unsignedInteger("render.frame_rate", 0));
         if (kFrameRate > 1000) {
             return badConfiguration("render.frame_rate is 0 for no limit, or 1 to 1000 frames a second");
@@ -480,6 +482,7 @@ public:
                 return unchanged_.contains(joined.recorder);
             })) {
             ++framesUnchanged_;
+            tellFrames();
             return;
         }
         std::vector<FrameRecorder*> recorders;
@@ -495,6 +498,7 @@ public:
         }
         if (*kMade) {
             ++submitted_;
+            tellFrames();
             lastShared_ = sharing_ && framer_->statistics().imagesPlaced > kPlacedBefore;
             shared_ += lastShared_ ? 1U : 0U;
             madeAt_ = now_;
@@ -554,6 +558,18 @@ private:
         headsetOpen_ = false;
         headset_->end(drawn);
         headsetFrames_ += drawn ? 1U : 0U;
+    }
+
+    /// Says once that as many frames as asked for were made.
+    void tellFrames() noexcept {
+        if (tellFrames_ == 0 || submitted_ + framesUnchanged_ < tellFrames_) {
+            return;
+        }
+        tellFrames_ = 0;
+        emitter_.log(diagnostics::Severity::Info,
+                     kFramesMade,
+                     "as many frames were made as were asked for",
+                     {diagnostics::field("frames", submitted_), diagnostics::field("unchanged", framesUnchanged_)});
     }
 
     /// The last frame submitted, found running or done: from its
@@ -717,6 +733,8 @@ private:
     std::uint32_t width_ = 1280;
     std::uint32_t height_ = 720;
     std::uint64_t readEvery_ = 60;
+    /// `render.tell_frames`; nought once said.
+    std::uint64_t tellFrames_ = 0;
     std::optional<std::string> capture_;
     /// Where each picture read back is streamed, how many were, and how
     /// many could not be.

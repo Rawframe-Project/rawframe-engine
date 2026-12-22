@@ -233,11 +233,13 @@ if(RAWFRAME_BUILD_TESTS)
     # built; a machine without an adapter skips unless the check requires
     # one.
     if(RAWFRAME_ARENA_DRAWS)
+        find_package(Python3 REQUIRED COMPONENTS Interpreter)
         set(CAPTURE ${CMAKE_CURRENT_BINARY_DIR}/runners_drawn.tga)
         configure_file(tests/runners_drawn.conf.in ${CMAKE_CURRENT_BINARY_DIR}/runners_drawn.conf @ONLY)
         add_test(NAME runners_drawn
-                 COMMAND ${RAWFRAME_SHELL} ${CMAKE_CURRENT_SOURCE_DIR}/tests/runners_drawn.sh
+                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/drawn.py
                          $<TARGET_FILE:rawframe_host_arena> ${CMAKE_CURRENT_BINARY_DIR}/runners_drawn.conf
+                         "\"code\":\"frames_made\"" 3
                  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
         set_tests_properties(runners_drawn PROPERTIES
                              FIXTURES_REQUIRED runners_content
@@ -250,8 +252,9 @@ if(RAWFRAME_BUILD_TESTS)
     if(RAWFRAME_ARENA_DRAWS)
         configure_file(tests/runners_large.conf.in ${CMAKE_CURRENT_BINARY_DIR}/runners_large.conf @ONLY)
         add_test(NAME runners_drawn_large
-                 COMMAND ${RAWFRAME_SHELL} ${CMAKE_CURRENT_SOURCE_DIR}/tests/runners_drawn.sh
+                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/drawn.py
                          $<TARGET_FILE:rawframe_host_arena> ${CMAKE_CURRENT_BINARY_DIR}/runners_large.conf
+                         "\"code\":\"frames_made\"" 2
                  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
         set_tests_properties(runners_drawn_large PROPERTIES
                              FIXTURES_REQUIRED runners_content
@@ -266,7 +269,7 @@ if(RAWFRAME_BUILD_TESTS)
         set(CAPTURE ${CMAKE_CURRENT_BINARY_DIR}/runners_boxed.tga)
         configure_file(tests/runners_boxed.conf.in ${CMAKE_CURRENT_BINARY_DIR}/runners_boxed.conf @ONLY)
         add_test(NAME runners_boxed
-                 COMMAND ${RAWFRAME_SHELL} ${CMAKE_CURRENT_SOURCE_DIR}/tests/runners_boxed.sh
+                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/boxed_seen.py
                          $<TARGET_FILE:rawframe_host_arena> ${CMAKE_CURRENT_BINARY_DIR}/runners_boxed.conf ${CAPTURE}
                  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
         set_tests_properties(runners_boxed PROPERTIES
@@ -401,8 +404,9 @@ if(RAWFRAME_BUILD_TESTS)
         set(CAPTURE ${CMAKE_CURRENT_BINARY_DIR}/plaza_drawn.tga)
         configure_file(tests/plaza_drawn.conf.in ${CMAKE_CURRENT_BINARY_DIR}/plaza_drawn.conf @ONLY)
         add_test(NAME plaza_drawn
-                 COMMAND ${RAWFRAME_SHELL} ${CMAKE_CURRENT_SOURCE_DIR}/tests/runners_drawn.sh
+                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/drawn.py
                          $<TARGET_FILE:rawframe_host_arena> ${CMAKE_CURRENT_BINARY_DIR}/plaza_drawn.conf
+                         "\"code\":\"frames_made\"" 10
                  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
         set_tests_properties(plaza_drawn PROPERTIES
                              FIXTURES_REQUIRED plaza_content
@@ -421,8 +425,9 @@ if(RAWFRAME_BUILD_TESTS)
             # few a loaded machine draws (nine in a check rebuilding every
             # tree).
             add_test(NAME plaza_headset_absent
-                     COMMAND ${RAWFRAME_SHELL} ${CMAKE_CURRENT_SOURCE_DIR}/tests/runners_drawn.sh
+                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/drawn.py
                              $<TARGET_FILE:rawframe_host_arena> ${CMAKE_CURRENT_BINARY_DIR}/plaza_headset_absent.conf
+                             "\"code\":\"frames_made\"" 2
                      WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
             # A runtime named by the environment is ignored and said to be;
             # the one the configuration names does not exist.
@@ -440,7 +445,7 @@ if(RAWFRAME_BUILD_TESTS)
         if(NOT APPLE)
             configure_file(tests/plaza_scaled.conf.in ${CMAKE_CURRENT_BINARY_DIR}/plaza_scaled.conf @ONLY)
             add_test(NAME plaza_scaled
-                     COMMAND ${RAWFRAME_SHELL} ${CMAKE_CURRENT_SOURCE_DIR}/tests/runners_drawn.sh
+                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/drawn.py
                              $<TARGET_FILE:rawframe_host_arena> ${CMAKE_CURRENT_BINARY_DIR}/plaza_scaled.conf
                              "\"code\":\"render_scale_changed\""
                      WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
@@ -458,8 +463,9 @@ if(RAWFRAME_BUILD_TESTS)
         set(CAPTURE ${CMAKE_CURRENT_BINARY_DIR}/tycoon_drawn.tga)
         configure_file(tests/tycoon_drawn.conf.in ${CMAKE_CURRENT_BINARY_DIR}/tycoon_drawn.conf @ONLY)
         add_test(NAME tycoon_drawn
-                 COMMAND ${RAWFRAME_SHELL} ${CMAKE_CURRENT_SOURCE_DIR}/tests/runners_drawn.sh
+                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/drawn.py
                          $<TARGET_FILE:rawframe_host_arena> ${CMAKE_CURRENT_BINARY_DIR}/tycoon_drawn.conf
+                         "\"code\":\"frames_made\"" 10
                  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
         set_tests_properties(tycoon_drawn PROPERTIES
                              FIXTURES_REQUIRED tycoon_content
@@ -484,7 +490,6 @@ if(RAWFRAME_BUILD_TESTS)
         set_tests_properties(lighting_cooked PROPERTIES FIXTURES_SETUP lighting_content PASS_REGULAR_EXPRESSION "failed 0")
         set(CAPTURE ${CMAKE_CURRENT_BINARY_DIR}/lighting_drawn.tga)
         configure_file(tests/lighting_drawn.conf.in ${CMAKE_CURRENT_BINARY_DIR}/lighting_drawn.conf @ONLY)
-        find_package(Python3 REQUIRED COMPONENTS Interpreter)
         add_test(NAME lighting_drawn
                  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/lighting_seen.py
                          $<TARGET_FILE:rawframe_host_arena> ${CMAKE_CURRENT_BINARY_DIR}/lighting_drawn.conf ${CAPTURE}
@@ -495,8 +500,9 @@ if(RAWFRAME_BUILD_TESTS)
                              PASS_REGULAR_EXPRESSION
                              "\"code\":\"scene_drawing_summary\"[^\n]*\"modelsLeftOut\":0,[^\n]*\"framesOccluded\":[1-9][0-9]*,\"framesBloomed\":[1-9][0-9]*,\"framesReflected\":[1-9][0-9]*,[^\n]*\"framesContactShadowed\":[1-9][0-9]*,[^\n]*\"probesDrawn\":[1-9][0-9]*,.*\"code\":\"scene_summary\"[^\n]*\"gameMaterials\":14,\"unknownMaterials\":0,[^\n]*\"picturesReady\":2,\"lightsLit\":[1-9][0-9]*,[^\n]*\"shadowSquares\":[1-9][0-9]*,.*lit by every lamp")
         add_test(NAME plaza_split
-                 COMMAND ${RAWFRAME_SHELL} ${CMAKE_CURRENT_SOURCE_DIR}/tests/runners_drawn.sh
+                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/drawn.py
                          $<TARGET_FILE:rawframe_host_arena> ${CMAKE_CURRENT_BINARY_DIR}/plaza_split.conf
+                         "\"code\":\"frames_made\"" 12
                  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
         set_tests_properties(plaza_split PROPERTIES
                              FIXTURES_REQUIRED plaza_content
