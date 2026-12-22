@@ -39,7 +39,8 @@ struct Listener {
 };
 
 /// How a playing instance was heard at the last update: its gain from
-/// distance and cone, its pan, and its pitch from Doppler.
+/// distance, cone and parameters, its pan, and its pitch from Doppler and
+/// parameters.
 struct Heard {
     float gain = 1;
     float pan = 0;
@@ -140,14 +141,20 @@ public:
     /// Plays sound `sound`, at `at` if it is spatial. Refuses a play its
     /// full concurrency set turns away, one without a voice that may not go
     /// virtual, and one of an on-demand sound before its variants are all
-    /// in (`NotLoaded`).
-    [[nodiscard]] result::Result<Instance>
-    play(std::size_t sound, std::optional<Position> at = std::nullopt, std::optional<Position> facing = std::nullopt);
+    /// in (`NotLoaded`). `given` are the values of its first
+    /// parameters; the others have the ones it gives them.
+    [[nodiscard]] result::Result<Instance> play(std::size_t sound,
+                                                std::optional<Position> at = std::nullopt,
+                                                std::optional<Position> facing = std::nullopt,
+                                                const GivenParameters& given = {});
     void stop(Instance instance, float fade = 0);
     /// Moves a spatial instance, and turns it to face `facing` (a direction,
     /// for its cone); its motion between updates is its velocity, for
     /// Doppler.
     void move(Instance instance, Position at, std::optional<Position> facing = std::nullopt);
+    /// Gives an instance the values of its sound's first parameters, from the
+    /// next update on.
+    void give(Instance instance, const GivenParameters& given);
     /// None: no one hears spatial sounds, which follow their declaration.
     void setListener(std::optional<Listener> listener);
     /// The acoustic scene whose walls hide the sounds that ask for occlusion,

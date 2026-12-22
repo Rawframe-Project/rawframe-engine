@@ -53,6 +53,18 @@ Each `sound <16 hex digits> <file>` line declares an `audio.sound` document: its
 }
 ```
 
+A sound's `parameters` let the game's own numbers move it while it plays: an engine that gets louder and higher with its speed, rain that follows how hard it rains. Each has a `name` and the `value` it has where the game gives none, and a sound has at most four. Its `drives`, at most eight, say what a `parameter` moves: the sound's `gain` (nought to 4, 1 as it is) or its `pitch` (0.125 to 8), by a curve of two to sixteen points that runs straight between them and holds its ends:
+
+```json
+"parameters": [ { "name": "speed", "value": 18 } ],
+"drives": [
+  { "parameter": "speed", "of": "gain", "curve": [ { "value": 0, "result": 0 }, { "value": 18, "result": 1 } ] },
+  { "parameter": "speed", "of": "pitch", "curve": [ { "value": 0, "result": 0.75 }, { "value": 18, "result": 1 } ] }
+]
+```
+
+Drives that move the same thing multiply, within what one may give, and all of it is on top of the `volume` and `pitch` a play drew.
+
 Clips are WAVE, Ogg Vorbis or MP3 files the cook turns into short clips or Opus, as each clip's sidecar `tier` says; long sounds stream.
 
 ## Walls
@@ -83,6 +95,7 @@ The cook keeps the document with the game and refuses one that does not read.
 ## Playing
 
 - An entity with a `rawframe.sound.Emitter` component plays its declared sounds from where its pose puts it, heard by the client's player. Present systems play sounds through emitters of their own, so a sound is presentation and never reaches the server.
+- An entity with a `rawframe.sound.Parameters { given: u32, first: f32, second: f32, third: f32, fourth: f32 }` beside its emitters gives the first `given` parameters of their sounds a value, in `first` to `fourth`: by their place in the document, not by their name, which only its own `drives` use. So the order of a sound's `parameters` is part of what the game's code relies on: two that change places there change what its numbers do, and nothing says so. The others, and all without the component, have the sound's own, and so has one given what is no number. A sound that plays on follows them from frame to frame; one a `cue` starts keeps those of that moment.
 - An entity with a `rawframe.sound.Zone { snapshot: u64, halfX: f32, halfY: f32, halfZ: f32, fade: f32, priority: i32 }` is an area that changes how the World sounds: while the client's listener is in it, the mixer's snapshot of `snapshotId` `snapshot` comes in over `fade` seconds (a reverb's tail, a cave's muffled mix), and it goes out over them when the listener leaves. The area is a box of half sides `halfX`, `halfY` and `halfZ` about the entity's 3D pose and turned with it, or a rectangle of the first two about its 2D pose; a zone without a pose is the whole World, a default under every other. Where zones lie in one another, the one of the highest `priority` is heard; snapshot nought is the mix of no zone, so a zone of it keeps the zones under it out. A zone naming a snapshot the mixer does not give counts as no zone. A snapshot a zone brings in is moved by present systems' `sound.snapshot` and `sound.release` too, the last sent winning.
 - A predicted effect may name a sound (`effect jump predicted sound <id>`), which the player hears at once and once.
 - A sound with no voice free goes virtual rather than silent, and comes back where it would be when one frees.

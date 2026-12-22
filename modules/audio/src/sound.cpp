@@ -16,12 +16,14 @@ using document::invalid;
 using document::Record;
 using document::Value;
 
-constexpr std::array<std::string_view, 14> kDocumentFields = {"kind",
+constexpr std::array<std::string_view, 16> kDocumentFields = {"kind",
                                                               "formatVersion",
                                                               "variants",
                                                               "selection",
                                                               "volume",
                                                               "pitch",
+                                                              "parameters",
+                                                              "drives",
                                                               "loop",
                                                               "bus",
                                                               "concurrency",
@@ -32,6 +34,9 @@ constexpr std::array<std::string_view, 14> kDocumentFields = {"kind",
                                                               "despawn"};
 constexpr std::array<std::string_view, 2> kVariantFields = {"resource", "weight"};
 constexpr std::array<std::string_view, 2> kRangeFields = {"minimum", "maximum"};
+constexpr std::array<std::string_view, 3> kDriveFields = {"parameter", "of", "curve"};
+constexpr std::array<std::string_view, 2> kParameterFields = {"name", "value"};
+constexpr std::array<std::string_view, 2> kDrivePointFields = {"value", "result"};
 constexpr std::array<std::string_view, 2> kLoopFields = {"start", "end"};
 constexpr std::array<std::string_view, 10> kAttenuationFields = {"minimumDistance",
                                                                  "maximumDistance",
@@ -80,6 +85,28 @@ constexpr std::array<std::pair<std::string_view, Despawn>, 3> kDespawns = {{
 
 /// The highest pitch ratio a play may draw: three octaves up.
 constexpr double kMaximumPitch = 8.0;
+/// The most a drive makes of a sound's gain: some twelve decibels.
+constexpr double kMaximumDrivenGain = 4.0;
+
+/// The result at `at` of a curve that runs straight from point to point,
+/// holding its first and last results beyond them.
+template <typename Point>
+float along(const std::vector<Point>& curve, float Point::* place, float Point::* result, float at) noexcept {
+    if (at <= curve.front().*place) {
+        return curve.front().*result;
+    }
+    for (std::size_t next = 1; next < curve.size(); ++next) {
+        const Point& kHigh = curve[next];
+        if (at <= kHigh.*place) {
+            const Point& kLow = curve[next - 1];
+            // In doubles: two places may lie farther apart than a float holds.
+            const double kFrom = kLow.*place;
+            return static_cast<float>(
+                std::lerp(double{kLow.*result}, double{kHigh.*result}, (at - kFrom) / (kHigh.*place - kFrom)));
+        }
+    }
+    return curve.back().*result;
+}
 
 /// A `{minimum, maximum}` range; absent, both are `fallback`, and present at
 /// that it is not canonical. `check` holds for each end.
@@ -102,6 +129,44 @@ range(const Record& record, std::string_view field, double fallback, Check check
         return invalid(record.pathOf(field), "a range's ends are in bounds and its minimum at most its maximum");
     }
     return std::pair{static_cast<float>(kMinimum), static_cast<float>(kMaximum)};
+}
+
+result::Result<Drive>
+readDrive(const Record& record, const std::vector<SoundParameter>& parameters, const SoundLimits& limits) {
+    Drive drive;
+    RAWFRAME_TRY_ASSIGN(const std::string_view kName, record.text("parameter"));
+    const auto kParameter = std::ranges::find(parameters, kName, &SoundParameter::name);
+    if (kParameter == parameters.end()) {
+        return invalid(record.pathOf("parameter"), "the sound has no parameter of that name");
+    }
+    drive.parameter = static_cast<std::size_t>(kParameter - parameters.begin());
+    RAWFRAME_TRY_ASSIGN(const std::string_view kOf, record.text("of"));
+    if (kOf != "gain" && kOf != "pitch") {
+        return invalid(record.pathOf("of"), "a drive moves the gain or the pitch");
+    }
+    drive.of = kOf == "gain" ? Driven::Gain : Driven::Pitch;
+    RAWFRAME_TRY_ASSIGN(const Value* curve, record.required("curve", Value::Kind::Array));
+    const std::string kCurvePath = record.pathOf("curve");
+    if (curve->items().size() < 2 || curve->items().size() > limits.maximumCurvePoints) {
+        return invalid(kCurvePath, "a curve has two points or more, within the limit");
+    }
+    for (std::size_t index = 0; index < curve->items().size(); ++index) {
+        const std::string kPath = kCurvePath + "[" + std::to_string(index) + "]";
+        RAWFRAME_TRY_ASSIGN(const Record kPoint, Record::of(curve->items()[index], kDrivePointFields, kPath));
+        RAWFRAME_TRY_ASSIGN(const Value* value, kPoint.required("value", Value::Kind::Number));
+        RAWFRAME_TRY_ASSIGN(const Value* result, kPoint.required("result", Value::Kind::Number));
+        const auto kAt = static_cast<float>(*value->real());
+        const double kResult = *result->real();
+        if (!std::isfinite(kAt) || (!drive.curve.empty() && !(kAt > drive.curve.back().value))) {
+            return invalid(kPoint.pathOf("value"), "a curve's values rise");
+        }
+        if (drive.of == Driven::Gain ? !(kResult >= 0 && kResult <= kMaximumDrivenGain)
+                                     : !(kResult >= 1 / kMaximumPitch && kResult <= kMaximumPitch)) {
+            return invalid(kPoint.pathOf("result"), "a driven gain is nought to 4, a driven pitch 0.125 to 8");
+        }
+        drive.curve.push_back({.value = kAt, .result = static_cast<float>(kResult)});
+    }
+    return drive;
 }
 
 } // namespace
@@ -153,6 +218,40 @@ result::Result<SoundDeclaration> readSound(std::string_view text, const Layout& 
                         }));
     sound.pitchMinimum = kPitch.first;
     sound.pitchMaximum = kPitch.second;
+
+    RAWFRAME_TRY_ASSIGN(const Value* parameters, kRecord.optional("parameters", Value::Kind::Array));
+    if (parameters != nullptr) {
+        if (parameters->items().empty() || parameters->items().size() > kMaximumSoundParameters) {
+            return invalid(kRecord.pathOf("parameters"), "a sound's parameters are one to four");
+        }
+        for (std::size_t index = 0; index < parameters->items().size(); ++index) {
+            const std::string kPath = kRecord.pathOf("parameters") + "[" + std::to_string(index) + "]";
+            RAWFRAME_TRY_ASSIGN(const Record kParameter,
+                                Record::of(parameters->items()[index], kParameterFields, kPath));
+            RAWFRAME_TRY_ASSIGN(const std::string_view kName, kParameter.text("name"));
+            RAWFRAME_TRY_ASSIGN(const Value* value, kParameter.required("value", Value::Kind::Number));
+            const auto kValue = static_cast<float>(*value->real());
+            if (kName.empty() || std::ranges::contains(sound.parameters, kName, &SoundParameter::name)) {
+                return invalid(kParameter.pathOf("name"), "a sound's parameters have names of their own");
+            }
+            if (!std::isfinite(kValue)) {
+                return invalid(kParameter.pathOf("value"), "a parameter's value is a number a float holds");
+            }
+            sound.parameters.push_back({.name = std::string{kName}, .value = kValue});
+        }
+    }
+    RAWFRAME_TRY_ASSIGN(const Value* drives, kRecord.optional("drives", Value::Kind::Array));
+    if (drives != nullptr) {
+        if (drives->items().empty() || drives->items().size() > limits.maximumDrives) {
+            return invalid(kRecord.pathOf("drives"), "a sound's drives are one or more, within the limit");
+        }
+        for (std::size_t index = 0; index < drives->items().size(); ++index) {
+            const std::string kPath = kRecord.pathOf("drives") + "[" + std::to_string(index) + "]";
+            RAWFRAME_TRY_ASSIGN(const Record kDrive, Record::of(drives->items()[index], kDriveFields, kPath));
+            RAWFRAME_TRY_ASSIGN(Drive drive, readDrive(kDrive, sound.parameters, limits));
+            sound.drives.push_back(std::move(drive));
+        }
+    }
 
     RAWFRAME_TRY_ASSIGN(const Value* loop, kRecord.optional("loop", Value::Kind::Object));
     if (loop != nullptr) {
@@ -330,26 +429,29 @@ float attenuate(const Attenuation& attenuation, float distance) noexcept {
         return 1.0F - ((distance - kMinimum) / (kMaximum - kMinimum));
     case Falloff::Logarithmic:
         return 1.0F - (std::log(distance / kMinimum) / std::log(kMaximum / kMinimum));
-    case Falloff::Curve: {
-        const std::vector<CurvePoint>& kCurve = attenuation.curve;
-        if (kCurve.empty()) {
-            return 0;
-        }
-        if (distance <= kCurve.front().distance) {
-            return kCurve.front().gain;
-        }
-        for (std::size_t at = 1; at < kCurve.size(); ++at) {
-            if (distance <= kCurve[at].distance) {
-                const CurvePoint& kLow = kCurve[at - 1];
-                const CurvePoint& kHigh = kCurve[at];
-                const float kAlong = (distance - kLow.distance) / (kHigh.distance - kLow.distance);
-                return kLow.gain + ((kHigh.gain - kLow.gain) * kAlong);
-            }
-        }
-        return kCurve.back().gain;
-    }
+    case Falloff::Curve:
+        return attenuation.curve.empty() ? 0
+                                         : along(attenuation.curve, &CurvePoint::distance, &CurvePoint::gain, distance);
     }
     return 0;
+}
+
+float driven(const SoundDeclaration& sound, Driven of, const GivenParameters& given) noexcept {
+    double product = 1;
+    for (const Drive& kDrive : sound.drives) {
+        if (kDrive.of != of) {
+            continue;
+        }
+        float value = sound.parameters[kDrive.parameter].value;
+        if (kDrive.parameter < std::min(std::size_t{given.given}, given.values.size()) &&
+            std::isfinite(given.values.at(kDrive.parameter))) {
+            value = given.values.at(kDrive.parameter);
+        }
+        product *= along(kDrive.curve, &DrivePoint::value, &DrivePoint::result, value);
+    }
+    // Eight drives together are held to what one is.
+    return static_cast<float>(of == Driven::Gain ? std::min(product, kMaximumDrivenGain)
+                                                 : std::clamp(product, 1 / kMaximumPitch, kMaximumPitch));
 }
 
 float coneGain(const Cone& cone, float degrees) noexcept {

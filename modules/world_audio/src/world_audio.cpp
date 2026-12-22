@@ -66,6 +66,7 @@ struct WorldAudio::State {
     std::optional<world::ColumnQuery> listeners;
     std::optional<schema::ComponentRuntimeId> pose2d;
     std::optional<schema::ComponentRuntimeId> pose3d;
+    std::optional<schema::ComponentRuntimeId> parameters;
     /// By entity and emitter component, its place in `emitters`.
     std::map<std::pair<world::EntityHandle, std::size_t>, Tracked> followed;
     std::optional<world::EntityHandle> bound;
@@ -311,8 +312,9 @@ struct WorldAudio::State {
               std::size_t sound,
               std::optional<audio::Position> at,
               std::optional<audio::Position> facing,
+              const Parameters& given,
               bool continuous) {
-        auto instance = sounds->play(sound, at, facing);
+        auto instance = sounds->play(sound, at, facing, given);
         if (!instance.has_value()) {
             ++statistics.refused;
             return;
@@ -387,6 +389,8 @@ struct WorldAudio::State {
             const std::optional<audio::Position> kAt =
                 kPlace ? std::optional{kPlace->position} : (heard ? std::optional{heard->position} : std::nullopt);
             const std::optional<audio::Position> kFacing = kPlace ? std::optional{kPlace->forward} : std::nullopt;
+            const void* const kSaid = parameters ? world.getErased(kEntity, *parameters) : nullptr;
+            const Parameters kGiven = kSaid != nullptr ? *static_cast<const Parameters*>(kSaid) : Parameters{};
             if (kCues != 0) {
                 if (sounds->declaration(*kSound)->loop) {
                     statistics.loopingCues += kCues;
@@ -394,7 +398,7 @@ struct WorldAudio::State {
                     for (std::uint32_t cue = 0; cue < std::min(kCues, kMaximumCuesPerUpdate); ++cue) {
                         ++statistics.cues;
                         ++statistics.emitterCues[kKey.second];
-                        play(follow, *kSound, kAt, kFacing, false);
+                        play(follow, *kSound, kAt, kFacing, kGiven, false);
                     }
                 }
             }
@@ -402,15 +406,18 @@ struct WorldAudio::State {
                 follow.continuous.reset();
             }
             if (kEmitter.playing && !follow.continuous) {
-                play(follow, *kSound, kAt, kFacing, true);
+                play(follow, *kSound, kAt, kFacing, kGiven, true);
                 if (follow.continuous) {
                     ++statistics.continuous;
                 }
             } else if (!kEmitter.playing && follow.continuous) {
                 sounds->stop(*follow.continuous, 0.05F);
                 follow.continuous.reset();
-            } else if (follow.continuous && kAt) {
-                sounds->move(*follow.continuous, *kAt, kFacing);
+            } else if (follow.continuous) {
+                if (kAt) {
+                    sounds->move(*follow.continuous, *kAt, kFacing);
+                }
+                sounds->give(*follow.continuous, kGiven);
             }
         }
 
@@ -488,6 +495,17 @@ WorldAudio::create(const schema::SchemaRegistry& registry, audio::Sounds& sounds
             zone = *kZone;
         }
     }
+    std::optional<schema::ComponentRuntimeId> parameters;
+    if (settings.parameters) {
+        if (const auto kParameters = registry.find(*settings.parameters)) {
+            if (registry.descriptor(*kParameters).size != sizeof(Parameters)) {
+                return refuse(result::ErrorClass::InvalidArgument,
+                              WorldAudioError::BadComponents,
+                              "a parameters component is not rawframe.sound's size");
+            }
+            parameters = *kParameters;
+        }
+    }
     if (settings.materials.size() > audio::kMaximumDeclaredMaterials) {
         return refuse(
             result::ErrorClass::InvalidArgument, WorldAudioError::BadComponents, "more materials than a scene holds");
@@ -501,6 +519,7 @@ WorldAudio::create(const schema::SchemaRegistry& registry, audio::Sounds& sounds
     auto state = std::make_unique<State>();
     state->sounds = &sounds;
     state->settings = std::move(settings);
+    state->parameters = parameters;
     state->statistics.emitterCues.assign(emitters.size(), 0);
     for (const schema::ComponentRuntimeId kEmitter : emitters) {
         const std::array<world::ColumnTerm, 1> kEmitters = {world::ColumnTerm{kEmitter, world::Access::Read}};
@@ -549,6 +568,7 @@ void WorldAudio::playOnce(const world::World& world, std::uint64_t sound, world:
                  *kSound,
                  kPlace ? std::optional{kPlace->position} : std::nullopt,
                  kPlace ? std::optional{kPlace->forward} : std::nullopt,
+                 {},
                  false);
 }
 
@@ -569,12 +589,14 @@ result::Result<GameAudio> loadGameAudio(const world_kest::GameFiles& game, const
         } else if (world_kest::ofEngineType(component, "rawframe.sound.Listener")) {
             listener = component.id;
         } else if (component.kestType == "rawframe.sound.Surface") {
-            // This and the next by their full names only: a navigating game's
-            // ground surfaces are a Surface too, and a game may well have a
-            // Zone of its own.
+            // This and the next two by their full names only: a navigating
+            // game's ground surfaces are a Surface too, and a game may well
+            // have a Zone or Parameters of its own.
             loaded.surface = component.id;
         } else if (component.kestType == "rawframe.sound.Zone") {
             loaded.zone = component.id;
+        } else if (component.kestType == "rawframe.sound.Parameters") {
+            loaded.parameters = component.id;
         }
     }
     if (loaded.emitters.empty()) {
@@ -603,7 +625,16 @@ result::Result<GameAudio> loadGameAudio(const world_kest::GameFiles& game, const
                                                 {"halfY", offsetof(Zone, halfY)},
                                                 {"halfZ", offsetof(Zone, halfZ)},
                                                 {"fade", offsetof(Zone, fade)},
-                                                {"priority", offsetof(Zone, priority)}}))) {
+                                                {"priority", offsetof(Zone, priority)}})) ||
+        (loaded.parameters &&
+         !world_kest::laidOutAs(program,
+                                "rawframe.sound.Parameters",
+                                sizeof(Parameters),
+                                {{"given", offsetof(Parameters, given)},
+                                 {"first", offsetof(Parameters, values)},
+                                 {"second", offsetof(Parameters, values) + sizeof(float)},
+                                 {"third", offsetof(Parameters, values) + (2 * sizeof(float))},
+                                 {"fourth", offsetof(Parameters, values) + (3 * sizeof(float))}}))) {
         return refuse(result::ErrorClass::InvalidArgument,
                       WorldAudioError::BadComponents,
                       "the program lays out rawframe.sound's types otherwise than this engine reads them");

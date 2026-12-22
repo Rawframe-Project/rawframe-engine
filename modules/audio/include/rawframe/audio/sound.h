@@ -10,6 +10,7 @@
 #include "rawframe/base/bits128.h"
 #include "rawframe/result/result.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -41,6 +42,45 @@ enum class Falloff : std::uint8_t {
 struct CurvePoint {
     float distance = 0;
     float gain = 1;
+};
+
+/// What a parameter moves of a playing sound.
+enum class Driven : std::uint8_t {
+    Gain,
+    Pitch
+};
+
+/// A point of a drive's curve: the gain or pitch ratio at a value.
+struct DrivePoint {
+    float value = 0;
+    float result = 1;
+};
+
+/// The most parameters a sound has: as many as an entity gives values.
+inline constexpr std::size_t kMaximumSoundParameters = 4;
+
+/// A number of the game's a sound follows, by its name, and its value where
+/// the game gives none.
+struct SoundParameter {
+    std::string name;
+    float value = 0;
+};
+
+/// The values an entity gives the first parameters of the sounds it plays,
+/// and how many of them it gives.
+struct GivenParameters {
+    std::uint32_t given = 0;
+    std::array<float, kMaximumSoundParameters> values{};
+};
+
+/// How a parameter moves a playing sound, on top of the volume and pitch it
+/// drew: by a curve that runs straight from point to point and holds its
+/// first and last results beyond them.
+struct Drive {
+    /// The parameter it follows, by its place among the sound's.
+    std::size_t parameter = 0;
+    Driven of = Driven::Gain;
+    std::vector<DrivePoint> curve;
 };
 
 /// How an acoustic scene hides a spatial sound: not at all; by the one line
@@ -144,6 +184,9 @@ struct SoundDeclaration {
     float volumeMaximum = 0;
     float pitchMinimum = 1;
     float pitchMaximum = 1;
+    std::vector<SoundParameter> parameters;
+    /// What its parameters move of it; those of one thing multiply.
+    std::vector<Drive> drives;
     bool loop = false;
     /// Loop points in seconds; both absent loops the whole variant.
     std::optional<float> loopStart;
@@ -163,6 +206,7 @@ struct SoundDeclaration {
 struct SoundLimits {
     std::size_t maximumVariants = 32;
     std::size_t maximumCurvePoints = 16;
+    std::size_t maximumDrives = 8;
     std::int32_t maximumPriority = 1000;
 };
 
@@ -177,5 +221,10 @@ readSound(std::string_view text, const Layout& layout, const SoundLimits& limits
 /// runs straight from point to point, holding its first point's gain before
 /// it and its last point's after.
 [[nodiscard]] float attenuate(const Attenuation& attenuation, float distance) noexcept;
+
+/// What a sound's drives make of `of`, its first parameters as `given`: the
+/// product of their results. One given what is no number, or not given, has
+/// the value the sound gives it.
+[[nodiscard]] float driven(const SoundDeclaration& sound, Driven of, const GivenParameters& given) noexcept;
 
 } // namespace rawframe::audio

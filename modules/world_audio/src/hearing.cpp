@@ -181,6 +181,7 @@ struct Hearing {
         settings.surface = game.surface;
         settings.materials = game.materials;
         settings.zone = game.zone;
+        settings.parameters = game.parameters;
         settings.snapshots = snapshots.get();
         for (const audio::Snapshot& snapshot : game.layout.snapshots) {
             if (snapshot.id != 0) {

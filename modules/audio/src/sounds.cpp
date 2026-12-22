@@ -79,13 +79,17 @@ struct Live {
     float doppler = 1;
     float gain = 1;
     float pitch = 1;
+    /// What its parameters make of its gain and pitch.
+    float drivenGain = 1;
+    float drivenPitch = 1;
     /// The order instances started in: lower is older.
     std::uint64_t started = 0;
     std::optional<Playback> playback;
     /// Where in its clip it is, in frames, kept by the owner so a virtual
     /// instance comes back where it would be.
     double frame = 0;
-    /// Its gain after distance, last update: what `stop_quietest` weighs.
+    /// Its gain after distance, last update: what `stop_quietest` weighs,
+    /// with what its parameters make of it.
     float audible = 1;
     /// Its source in the spatializer, for a sound with occlusion, and what
     /// the scene hid of it at the last step.
@@ -253,6 +257,13 @@ struct Sounds::State {
         return std::pair<std::uint64_t, std::uint32_t>{clip->frames(), clip->rate};
     }
 
+    /// Takes the values an instance's first parameters are given.
+    void give(Live& live, const GivenParameters& given) const noexcept {
+        const SoundDeclaration& declaration = sounds[live.sound].declaration;
+        live.drivenGain = driven(declaration, Driven::Gain, given);
+        live.drivenPitch = driven(declaration, Driven::Pitch, given);
+    }
+
     float draw(float minimum, float maximum) noexcept {
         return minimum + ((maximum - minimum) * random.nextFloat());
     }
@@ -350,8 +361,8 @@ struct Sounds::State {
         const LoadedSound& sound = sounds[live.sound];
         const SoundDeclaration& declaration = sound.declaration;
         PlayParameters parameters{.bus = declaration.bus,
-                                  .volume = 20.0F * std::log10(std::max(live.gain * audible, 1e-6F)),
-                                  .pitch = live.pitch * live.doppler,
+                                  .volume = 20.0F * std::log10(std::max(live.gain * live.drivenGain * audible, 1e-6F)),
+                                  .pitch = live.pitch * live.drivenPitch * live.doppler,
                                   .pan = pan,
                                   .airDistance = airOf(live),
                                   .occlusion = live.occlusion,
@@ -422,7 +433,7 @@ struct Sounds::State {
     bool advance(Live& live, float seconds) noexcept {
         const LoadedSound& sound = sounds[live.sound];
         const auto [kFrames, kRate] = lengths[live.sound][live.variant];
-        live.frame += static_cast<double>(seconds) * kRate * live.pitch;
+        live.frame += static_cast<double>(seconds) * kRate * live.pitch * live.drivenPitch;
         const auto kLength = static_cast<double>(kFrames);
         if (!sound.declaration.loop) {
             return live.frame < kLength;
@@ -437,7 +448,7 @@ struct Sounds::State {
 
     /// Makes room in a full concurrency set for a new play, by the set's
     /// rule; false when the newcomer is the one that yields.
-    bool makeRoom(std::size_t set, std::size_t sound, std::optional<Position> at) {
+    bool makeRoom(std::size_t set, std::size_t sound, std::optional<Position> at, const GivenParameters& given) {
         const ConcurrencySet& rule = layout.concurrency[set];
         std::vector<Live*> members;
         for (Live& live : instances) {
@@ -454,12 +465,13 @@ struct Sounds::State {
         // newest, so it yields only when strictly the largest).
         Live newcomer{.sound = sound, .at = at, .started = serial + 1};
         newcomer.audible = placement(newcomer).first;
+        give(newcomer, given);
         const auto kWeight = [this, &rule](const Live& live) -> double {
             switch (rule.resolution) {
             case Resolution::StopFarthestThenOldest:
                 return distanceOf(live);
             case Resolution::StopQuietest:
-                return -live.audible;
+                return -live.audible * live.drivenGain;
             case Resolution::StopLowestPriorityThenOldest:
                 return -static_cast<double>(sounds[live.sound].declaration.priority);
             case Resolution::StopOldest:
@@ -600,7 +612,10 @@ std::vector<std::size_t> Sounds::takeIdle() {
     return std::exchange(state_->idled, {});
 }
 
-result::Result<Instance> Sounds::play(std::size_t sound, std::optional<Position> at, std::optional<Position> facing) {
+result::Result<Instance> Sounds::play(std::size_t sound,
+                                      std::optional<Position> at,
+                                      std::optional<Position> facing,
+                                      const GivenParameters& given) {
     State& state = *state_;
     if (sound >= state.sounds.size()) {
         return refuse(result::ErrorClass::NotFound, AudioError::BadPlay, "no such sound");
@@ -616,7 +631,7 @@ result::Result<Instance> Sounds::play(std::size_t sound, std::optional<Position>
                       AudioError::NotLoaded,
                       "the on-demand sound's variants are not all in yet");
     }
-    if (declaration.concurrency && !state.makeRoom(*declaration.concurrency, sound, at)) {
+    if (declaration.concurrency && !state.makeRoom(*declaration.concurrency, sound, at, given)) {
         ++state.statistics.refusedByConcurrency;
         return refuse(result::ErrorClass::ResourceExhausted,
                       AudioError::Concurrency,
@@ -638,6 +653,7 @@ result::Result<Instance> Sounds::play(std::size_t sound, std::optional<Position>
                 .gain = gainOf(state.draw(declaration.volumeMinimum, declaration.volumeMaximum)),
                 .pitch = state.draw(declaration.pitchMinimum, declaration.pitchMaximum),
                 .started = ++state.serial};
+    state.give(live, given);
     state.idle[sound] = 0;
     state.addSource(live);
     if (live.source.index1 != 0) {
@@ -679,6 +695,12 @@ void Sounds::move(Instance instance, Position at, std::optional<Position> facing
         if (facing) {
             live->facing = facing;
         }
+    }
+}
+
+void Sounds::give(Instance instance, const GivenParameters& given) {
+    if (Live* live = state_->liveOf(instance)) {
+        state_->give(*live, given);
     }
 }
 
@@ -765,10 +787,11 @@ void Sounds::update(float seconds) {
                 state.virtualize(live);
             }
         } else if (live.state == InstanceState::Playing && live.playback) {
-            state.mixer->setVolume(*live.playback, 20.0F * std::log10(std::max(live.gain * kAudible, 1e-6F)));
+            state.mixer->setVolume(*live.playback,
+                                   20.0F * std::log10(std::max(live.gain * live.drivenGain * kAudible, 1e-6F)));
             state.mixer->setPan(*live.playback, kPan);
-            if (declaration.attenuation && declaration.attenuation->doppler > 0) {
-                state.mixer->setPitch(*live.playback, live.pitch * live.doppler);
+            if ((declaration.attenuation && declaration.attenuation->doppler > 0) || !declaration.drives.empty()) {
+                state.mixer->setPitch(*live.playback, live.pitch * live.drivenPitch * live.doppler);
             }
             if (declaration.attenuation && declaration.attenuation->air > 0) {
                 state.mixer->setAirDistance(*live.playback, state.airOf(live));
@@ -818,9 +841,9 @@ std::optional<Heard> Sounds::heardAs(Instance instance) const noexcept {
     }
     const Live& kLive = state.instances[instance.slot];
     const auto [kGain, kPan] = state.placement(kLive);
-    return Heard{.gain = kGain,
+    return Heard{.gain = kGain * kLive.drivenGain,
                  .pan = kPan,
-                 .pitch = kLive.doppler,
+                 .pitch = kLive.doppler * kLive.drivenPitch,
                  .airDistance = state.airOf(kLive),
                  .occlusion = kLive.occlusion};
 }

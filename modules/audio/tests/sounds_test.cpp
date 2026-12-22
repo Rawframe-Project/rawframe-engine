@@ -102,7 +102,11 @@ RAWFRAME_TEST(VariantsArePickedAsDeclared) {
 }
 
 RAWFRAME_TEST(AFullConcurrencySetFollowsItsRule) {
-    const auto kPlays = [](Resolution resolution, std::vector<std::int32_t> priorities, std::vector<float> distances) {
+    // Each as loud as its first parameter says, one where none is given.
+    const auto kPlays = [](Resolution resolution,
+                           std::vector<std::int32_t> priorities,
+                           std::vector<float> distances,
+                           std::vector<float> levels = {}) {
         auto mixer = *Mixer::create(layout(resolution), {});
         auto sounds = *Sounds::create(*mixer, layout(resolution), {});
         sounds->setListener(Listener{});
@@ -111,8 +115,11 @@ RAWFRAME_TEST(AFullConcurrencySetFollowsItsRule) {
         for (std::size_t index = 0; index < priorities.size(); ++index) {
             SoundDeclaration declaration{.bus = kSfx, .concurrency = 0, .priority = priorities[index]};
             declaration.attenuation = Attenuation{.minimumDistance = 1, .maximumDistance = 100};
+            declaration.parameters = {{.name = "level", .value = 1}};
+            declaration.drives = {{.parameter = 0, .of = Driven::Gain, .curve = {{0, 0}, {1, 1}}}};
             const std::size_t kSound = *sounds->add(declared({0.1F}, declaration));
-            const auto kPlay = sounds->play(kSound, Position{.x = distances[index]});
+            const GivenParameters kGiven = levels.empty() ? GivenParameters{} : GivenParameters{1, {levels[index]}};
+            const auto kPlay = sounds->play(kSound, Position{.x = distances[index]}, std::nullopt, kGiven);
             refused.push_back(!kPlay.has_value());
             made.push_back(kPlay.value_or(Instance{.slot = 999}));
         }
@@ -140,6 +147,10 @@ RAWFRAME_TEST(AFullConcurrencySetFollowsItsRule) {
     // The quietest out: the farther one here, as all fall the same way.
     RAWFRAME_EXPECT(kPlays(Resolution::StopQuietest, {0, 0, 0}, {40, 2, 20}).first ==
                     std::vector<bool>({false, true, true}));
+    // Or a near one its parameter has made silent, the newcomer too.
+    RAWFRAME_EXPECT(kPlays(Resolution::StopQuietest, {0, 0, 0}, {40, 2, 20}, {1, 0, 1}).first ==
+                    std::vector<bool>({true, false, true}));
+    RAWFRAME_EXPECT(kPlays(Resolution::StopQuietest, {0, 0, 0}, {40, 20, 2}, {1, 1, 0}).second[2]);
 }
 
 RAWFRAME_TEST(AConeAndDopplerShapeHowASpatialSoundIsHeard) {
