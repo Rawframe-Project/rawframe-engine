@@ -33,6 +33,11 @@ std::unexpected<result::Error> refuse(result::ErrorClass errorClass, Physics3DEr
     return result::fail(errorClass, kPhysics3DDomain, code(error), why);
 }
 
+constexpr diagnostics::EventIdentity kBodyRefused{"physics3d", "body_refused"};
+/// The refused bodies the log names; those after are only counted.
+constexpr std::uint64_t kRefusalsTold = 8;
+constexpr std::string_view kPastCapacity = "it needs more bodies, shapes or meshes than the World has room for";
+
 } // namespace
 
 struct Physics3D::State {
@@ -52,6 +57,8 @@ struct Physics3D::State {
     mutable std::vector<m3ShapeId> overlapShapes;
     m3World* physics = nullptr;
     Physics3DStatistics statistics;
+    /// The bodies refused and not yet told of, and why.
+    std::vector<std::pair<world::EntityHandle, std::string_view>> untold;
     std::map<world::EntityHandle, Mapped> mapped;
     std::optional<world::Query<world::Read<Body3D>, world::Write<Pose3D>, world::Write<Velocity3D>>> bodies;
     std::optional<schema::ComponentRuntimeId> impulse;
@@ -105,11 +112,10 @@ struct Physics3D::State {
             kMesh = kFound != meshes.end() && !kFound->second.empty() ? &kFound->second : nullptr;
             into.reach = kMesh != nullptr ? kMesh->reach : 0;
         }
-        into.refused = !makeable(body, *row.pose, *row.velocity) || !kClass.has_value() ||
-                       (body.shape == static_cast<std::uint8_t>(Shape::Mesh) && kMesh == nullptr);
-        if (into.refused) {
-            ++statistics.bodiesRefused;
-            return false;
+        into.refused = false;
+        if (!makeable(body, *row.pose, *row.velocity) || !kClass.has_value() ||
+            (body.shape == static_cast<std::uint8_t>(Shape::Mesh) && kMesh == nullptr)) {
+            return refuseBody(row.entity, into, "its shape, mesh, class, pose or velocity is none a body can have");
         }
         m3BodyDef definition = m3DefaultBodyDef();
         definition.type = body.motion;
@@ -129,9 +135,7 @@ struct Physics3D::State {
         definition.userData = (std::uint64_t{row.entity.slot} << 32U) | row.entity.generation;
         m3BodyId kBody{};
         if (m3CreateBody(physics, &definition, &kBody) != m3_success) {
-            into.refused = true;
-            ++statistics.bodiesRefused;
-            return false;
+            return refuseBody(row.entity, into, kPastCapacity);
         }
         if (body.motion == static_cast<std::uint8_t>(physics::Motion::Static)) {
             ++staticRevision;
@@ -201,9 +205,7 @@ struct Physics3D::State {
         if (kMade.index1 == 0 || (!body.sensor && filter.triggerMask != 0 && twin.index1 == 0)) {
             // A body made a moment ago, with nothing joined to it yet.
             static_cast<void>(m3DestroyBody(physics, kBody));
-            into.refused = true;
-            ++statistics.bodiesRefused;
-            return false;
+            return refuseBody(row.entity, into, kPastCapacity);
         }
         into.body = kBody;
         into.shape = kMade;
@@ -214,6 +216,27 @@ struct Physics3D::State {
         }
         ++statistics.bodiesMade;
         return true;
+    }
+
+    /// Leaves the body unmade until what it is made from changes.
+    bool refuseBody(world::EntityHandle entity, Mapped& into, std::string_view why) {
+        into.refused = true;
+        if (++statistics.bodiesRefused <= kRefusalsTold) {
+            untold.emplace_back(entity, why);
+        }
+        return false;
+    }
+
+    /// Says which bodies were refused: everything passes through them.
+    void tell(const diagnostics::Emitter& emitter) {
+        for (const auto& [kEntity, kWhy] : untold) {
+            emitter.log(
+                diagnostics::Severity::Warning,
+                kBodyRefused,
+                "a 3D body could not be made, and everything passes through it",
+                {diagnostics::field("entity", std::uint64_t{kEntity.slot}), diagnostics::field("reason", kWhy)});
+        }
+        untold.clear();
     }
 
     /// A mesh body's shapes, one a height field and one a piece. A mesh never
@@ -253,9 +276,7 @@ struct Physics3D::State {
         if (!whole) {
             // A body made a moment ago, with nothing joined to it yet.
             static_cast<void>(m3DestroyBody(physics, body));
-            into.refused = true;
-            ++statistics.bodiesRefused;
-            return false;
+            return refuseBody(entity, into, kPastCapacity);
         }
         into.body = body;
         into.shape = made.front();
@@ -748,7 +769,9 @@ public:
     explicit Step(Physics3D::State& state) noexcept : state_(&state) {
     }
     result::Status run(world::SystemContext& context) noexcept override {
-        return state_->step(context.world, context.rate, context.tick);
+        auto stepped = state_->step(context.world, context.rate, context.tick);
+        state_->tell(context.emitter);
+        return stepped;
     }
 
 private:
@@ -761,6 +784,7 @@ public:
     }
     result::Status run(world::SystemContext& context) noexcept override {
         state_->mirror(context.world, context.tick);
+        state_->tell(context.emitter);
         return {};
     }
 
@@ -813,7 +837,17 @@ result::Result<std::unique_ptr<Physics3D>> Physics3D::create(const Physics3DSett
                           Physics3DError::InvalidSettings,
                           "physics settings: every mesh valid, each identity once and not nought");
         }
-        state->meshes.emplace(each.id, each.ground != nullptr ? prepare(*each.ground) : prepare(*each.mesh));
+        const PreparedMesh& kMade =
+            state->meshes.emplace(each.id, each.ground != nullptr ? prepare(*each.ground) : prepare(*each.mesh))
+                .first->second;
+        if (std::ranges::any_of(kMade.fields, [](const PreparedMesh::Field& field) {
+                return field.at.x > M3_LOCAL_LIMIT || field.at.z > M3_LOCAL_LIMIT;
+            })) {
+            return refuse(
+                result::ErrorClass::InvalidArgument,
+                Physics3DError::InvalidSettings,
+                "physics settings: a ground past 254 cells a side needs a height field that starts past 10 km");
+        }
     }
     m3WorldDef definition = m3DefaultWorldDef();
     definition.gravity = m3Vec3{settings.gravityX, settings.gravityY, settings.gravityZ};

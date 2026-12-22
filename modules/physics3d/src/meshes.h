@@ -15,10 +15,10 @@ namespace rawframe::physics3d {
 /// The most vertices and triangles Maul3D takes in one mesh shape.
 inline constexpr std::size_t kPieceMost = 65'535;
 
-/// The most cells a side of a ground's height field: within the samples
-/// Maul3D takes in one, and even, so its cells split where the ground's do
-/// (terrain::splitsAcross).
-inline constexpr std::uint32_t kFieldCells = 128;
+/// The most cells a side of a ground's height field: what Maul3D takes in
+/// one, so a terrain's document is one field, and even, so its cells split
+/// where the ground's do (terrain::splitsAcross).
+inline constexpr std::uint32_t kFieldCells = 254;
 
 /// A mesh as Maul3D takes it: pieces of at most kPieceMost vertices and
 /// triangles, a ground's height fields, and how far from its origin any of

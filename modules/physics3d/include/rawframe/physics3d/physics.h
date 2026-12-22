@@ -48,7 +48,8 @@ namespace rawframe::physics3d {
 /// A mesh bodies may be made of: the identity a Mesh3D names it by, and its
 /// triangles, shared with whatever else reads them; and the ground they were
 /// made from where it is a terrain, which a body then collides as, the same
-/// triangles for less memory.
+/// triangles for less memory. One of more than 254 cells a side is made of
+/// several height fields, none of which may start past 10 km.
 struct BodyMesh {
     std::uint64_t id = 0;
     std::shared_ptr<const mesh::Mesh> mesh;
@@ -83,7 +84,8 @@ struct Physics3DStatistics {
     std::uint64_t bodiesMade = 0;
     std::uint64_t bodiesRemoved = 0;
     /// Bodies whose Body3D or Pose3D could not be made (a size that is not
-    /// positive, a value that is not finite), until either changes.
+    /// positive, a value that is not finite), or that found no room, until
+    /// either changes. The log names the first eight.
     std::uint64_t bodiesRefused = 0;
     std::uint64_t teleports = 0;
     std::uint64_t velocitiesSet = 0;
