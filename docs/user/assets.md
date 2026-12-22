@@ -44,7 +44,9 @@ A material that needs a shader of its own is compiled through the shader toolcha
 
 ## Meshes
 
-A glTF's default scene cooks into one mesh, a part a primitive. It keeps positions, `NORMAL` and `TEXCOORD_0` where every primitive has them (without normals the faces give them), one skin of four bones a vertex, and `COLOR_0`, linear and in steps of a 255th; a primitive without `COLOR_0` beside one that has it is white.
+A glTF's default scene cooks into one mesh, a part a primitive. It keeps positions, `NORMAL` and `TEXCOORD_0` where every primitive has them (without normals the faces give them), one skin of four bones a vertex, and `COLOR_0`; a primitive without `COLOR_0` beside one that has it is white.
+
+A glTF gives `COLOR_0` in linear light. The cook keeps it as sRGB bytes, as a color picker shows a color, so a picked one comes back exactly and dark ones do not band; opacity is kept as it is. A material reads it linear again. Numbers that are no color, such as masks, wetness or bending, belong in values of their own instead: in `COLOR_0` they stay in place but get coarser towards 1, in steps of almost a hundredth.
 
 Up to two attributes of the glTF's own, four numbers a vertex, come along when the sidecar names them. The first named is the mesh's first set of values, the second its second, and a primitive without one that is named is refused:
 

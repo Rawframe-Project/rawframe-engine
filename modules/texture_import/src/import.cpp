@@ -1,6 +1,7 @@
 #include "rawframe/texture_import/import.h"
 
 #include "phone_blocks.h"
+#include "rawframe/base/color.h"
 #include "rawframe/base/elementary.h"
 #include "rawframe/texture/errors.h"
 
@@ -55,12 +56,6 @@ std::byte byteOf(double value) noexcept {
     return static_cast<std::byte>(static_cast<int>(std::clamp(value, 0.0, 1.0) * 255.0 + 0.5));
 }
 
-/// A linear value as an sRGB byte.
-std::byte srgbByte(double linear) noexcept {
-    const double kClamped = std::clamp(linear, 0.0, 1.0);
-    return byteOf(kClamped <= 0.0031308 ? kClamped * 12.92 : (1.055 * base::pow(kClamped, 1.0 / 2.4)) - 0.055);
-}
-
 /// The image halved: each texel the alpha-weighted average of the up to
 /// four it covers (an odd last row or column is covered once more), color
 /// in linear light when it is sRGB.
@@ -96,7 +91,7 @@ Image halve(const Image& image, bool srgb) {
             for (std::uint32_t channel = 0; channel < 3; ++channel) {
                 // Fully transparent texels keep their plain average.
                 const double kValue = alpha > 0 ? weighted[channel] / alpha : plain[channel] / 4.0;
-                kOut[channel] = srgb ? srgbByte(kValue) : byteOf(kValue);
+                kOut[channel] = srgb ? std::byte{base::encodedOf(kValue)} : byteOf(kValue);
             }
             kOut[3] = byteOf(alpha / 4.0);
         }

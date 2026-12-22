@@ -2,6 +2,7 @@
 // what breaks the format's rules, arrives cut short, or arrives damaged is
 // refused without reading past the end.
 
+#include "rawframe/base/color.h"
 #include "rawframe/mesh/errors.h"
 #include "rawframe/mesh/mesh.h"
 #include "rawframe/mesh/shape.h"
@@ -80,7 +81,11 @@ RAWFRAME_TEST(AShapeIsWorkedOutAndPacked) {
     // The normal's length goes, and the tangent runs along u.
     RAWFRAME_EXPECT(near(normalOf(kMesh.shading[0]), {0, 1, 0}));
     RAWFRAME_EXPECT(near(tangentOf(kMesh.shading[0]), {1, 0, 0, 1}));
-    RAWFRAME_EXPECT(kMesh.colors[0] == 0xFF0080FFU && kMesh.colors[1] == 0x330000FFU);
+    RAWFRAME_EXPECT(kMesh.colors[0] == 0xFF00BCFFU && kMesh.colors[1] == 0x330000FFU);
+    // A picked color comes back to its very bytes, a dark one too.
+    Shape painted = whole();
+    painted.colors[2] = base::colorAndAlphaOf(0x102080FFU);
+    RAWFRAME_EXPECT(cooked(painted)->colors[2] == 0xFF802010U);
     RAWFRAME_EXPECT((kMesh.values[0][0] == Values{0x4500, 0x3C00, 0x3800, 0}) && kMesh.values[0][3][3] == 0x7BFF);
     // Two texture sides a meter; the sphere reaches the corners.
     RAWFRAME_EXPECT(kMesh.parts[1].uvPerMeter == 2.0F && kMesh.parts[1].material == 0x8c41d7e2a95b4f03ULL);
@@ -136,7 +141,7 @@ RAWFRAME_TEST(ACookedMeshHasFixedBytes) {
                     "0000000000000000000080bf00000000000080bf0000803f00000000000080bf0000803f00000000"
                     "0000803f000080bf000000000000803f0000ff7fff7f000000000000000000000000ff7fff7f0000"
                     "00008040000000000000ff7fff7f000000008040000080400000ff7fff7f00000000000000008040"
-                    "ff8000ffff000033ffffffff000000000045003c0038000000000000000000000000000000000000"
+                    "ffbc00ffff000033ffffffff000000000045003c0038000000000000000000000000000000000000"
                     "00c000000000ff7b000000000000003c000000000000000000000000000000000000000000000000"
                     "0000010002000000ffbf0040000000000100000000000000ffff0000000000000100000000000000"
                     "0080ff7f0000000000000100000000006666cd4c3333991900000000020000000100000000000000"

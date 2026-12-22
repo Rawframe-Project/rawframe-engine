@@ -369,7 +369,7 @@ result::Result<Mesh> decode(std::span<const std::byte> bytes, const MeshLimits& 
         return bad("not a cooked mesh");
     }
     if (std::to_integer<std::uint8_t>(bytes[4]) != kCookedMeshVersion) {
-        return bad("a cooked mesh of a version this engine does not read");
+        return bad("a cooked mesh of a version this engine does not read; cook the content again");
     }
     const std::uint8_t kAttributes = std::to_integer<std::uint8_t>(bytes[5]);
     if ((kAttributes & kSecondInfluences) != 0) {

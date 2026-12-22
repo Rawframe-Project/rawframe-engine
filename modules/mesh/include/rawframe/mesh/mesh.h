@@ -120,8 +120,10 @@ struct Joint {
 struct Mesh {
     std::vector<Vector3> positions;
     std::vector<Shading> shading;
-    /// Optional: a color, linear, eight bits a channel with red lowest, which
-    /// multiplies what the mesh is drawn with.
+    /// Optional: a color that multiplies what the mesh is drawn with, eight
+    /// bits a channel with red lowest: red, green and blue sRGB-encoded, so
+    /// that dark ones have steps enough, and alpha straight. It is decoded at
+    /// the vertex, since the way from one vertex to the next is linear.
     std::vector<std::uint32_t> colors;
     /// Optional, each by itself.
     std::array<std::vector<Values>, kValueSets> values;

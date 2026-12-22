@@ -1,5 +1,6 @@
 #include "rawframe/mesh/shape.h"
 
+#include "rawframe/base/color.h"
 #include "rawframe/base/half.h"
 #include "rawframe/mesh/errors.h"
 
@@ -191,10 +192,10 @@ float uvPerMeterOf(const Shape& shape, const ShapePart& part) noexcept {
 }
 
 std::uint32_t packedColor(const std::array<float, 4>& color) noexcept {
-    std::uint32_t made = 0;
-    for (std::size_t channel = 0; channel < 4; ++channel) {
-        const float kHeld = std::clamp(color[channel], 0.0F, 1.0F);
-        made |= static_cast<std::uint32_t>((double{kHeld} * 255) + 0.5) << (8 * channel);
+    const double kAlpha = std::clamp(color[3], 0.0F, 1.0F);
+    std::uint32_t made = static_cast<std::uint32_t>((kAlpha * 255) + 0.5) << 24U;
+    for (std::size_t channel = 0; channel < 3; ++channel) {
+        made |= std::uint32_t{base::encodedOf(color[channel])} << (8 * channel);
     }
     return made;
 }
