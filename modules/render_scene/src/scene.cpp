@@ -535,7 +535,16 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
                               return !outsideView(kAxes, kView, center, radius);
                           },
                       .forward = kForward,
-                      .wind = {}},
+                      .wind = {},
+                      .sun = frame.lights.toSun,
+                      // Light falls on what a game's material does not say
+                      // is unlit; one with no material is its color.
+                      .lit =
+                          [this](std::uint32_t material) {
+                              return material > 0 && material < frame.materials.size() &&
+                                     (static_cast<std::uint32_t>(frame.materials[material][kFlagsAt]) & kUnlitFlag) ==
+                                         0;
+                          }},
                      materials,
                      settings.limits.particles,
                      camera.elapsed);

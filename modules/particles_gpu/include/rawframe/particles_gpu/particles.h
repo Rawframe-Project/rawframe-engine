@@ -27,6 +27,22 @@
 
 namespace rawframe::particles_gpu {
 
+/// The light a lit particle takes, as the shaders read it (std140), in
+/// physical units: the way to the sun, and how many cascades its shadow map
+/// has (nought for no shadows); its illuminance, and how far its shadows go;
+/// the luminance from all around, what a surface takes whichever way it
+/// faces, and what one facing +X, +Y or +Z takes more; the eye's forward; each
+/// cascade's far end; and the cascades' projections (column-major).
+struct LightBlock {
+    std::array<float, 4> toSun{0, 1, 0, 0};
+    std::array<float, 4> sun{};
+    std::array<std::array<float, 4>, 4> around{};
+    std::array<float, 4> forward{};
+    std::array<float, 4> cascadeFar{};
+    std::array<std::array<float, 16>, 4> cascades{};
+};
+static_assert(sizeof(LightBlock) == 384, "the particles' shaders read the light as 384 bytes");
+
 /// The view as the shaders read it (std140): its projection of the
 /// World relative to the eye (column-major); the eye's right and up in the
 /// World's axes; and the near plane, and one where the view is flat, facing
@@ -38,8 +54,10 @@ struct ViewBlock {
     std::array<float, 4> lens{};
     /// The air the particles are seen through; none on a canvas.
     render::AirBlock air{};
+    /// The light on the emitters it falls on (`particles::EmitterDraw::lit`).
+    LightBlock light{};
 };
-static_assert(sizeof(ViewBlock) == 192, "the particles' shaders read the view as 192 bytes");
+static_assert(sizeof(ViewBlock) == 576, "the particles' shaders read the view as 576 bytes");
 
 /// A material as the shaders read it (std140): its color, a constant
 /// plus a constant times its texture's color (its alpha in the fourth);
@@ -52,16 +70,20 @@ struct MaterialBlock {
     std::array<float, 4> emissionTexture{};
     std::array<float, 4> baseMap{1, 1, 0, 0};
     std::array<float, 4> emissionMap{1, 1, 0, 0};
+    std::array<float, 4> normalMap{1, 1, 0, 0};
+    /// The flags, and the bits of how far its normal texture bends.
     std::array<std::uint32_t, 4> flags{};
 };
-static_assert(sizeof(MaterialBlock) == 112, "the particles' shaders read a material as 112 bytes");
+static_assert(sizeof(MaterialBlock) == 128, "the particles' shaders read a material as 128 bytes");
 
 /// A material's flags: its texture's alpha shapes it (else a particle is
 /// a soft disc, a ribbon soft along its sides); it multiplies what is
-/// behind; it is drawn over everything, nothing hiding it.
+/// behind; it is drawn over everything, nothing hiding it; its normal
+/// texture bends the light on a lit particle.
 inline constexpr std::uint32_t kShapedByTexture = 1;
 inline constexpr std::uint32_t kMultiplies = 2;
 inline constexpr std::uint32_t kOverEverything = 4;
+inline constexpr std::uint32_t kBentByTexture = 8;
 
 /// How a material blends over what is behind, as the canvas set
 /// has it: over it, its coverage hiding it; added to it; or multiplying
@@ -81,12 +103,14 @@ struct BoundTexture {
 };
 
 /// A material as the device draws it: its block, its blend, and its
-/// textures for its color and its emission.
+/// textures for its color, its emission and its normal (any texture where
+/// `kBentByTexture` is not set).
 struct Material {
     MaterialBlock block;
     Blend blend = Blend::Over;
     BoundTexture color;
     BoundTexture emission;
+    BoundTexture normal;
 };
 
 /// The picture the host draws into: the scene's light, in half floats, or
@@ -101,13 +125,15 @@ enum class Target : std::uint8_t {
 /// exposure (a buffer whose second number multiplies the emission), or
 /// none for one; and the depth they are hidden by and fade into
 /// (reversed-Z, its depth aspect sampled), or none for nought, hiding
-/// nothing; and the region of the picture they draw in, its left, top,
+/// nothing; the sun's shadow map (a depth, its cascades two by two), or
+/// none where `LightBlock` names no cascade; and the region of the picture they draw in, its left, top,
 /// width, and height in pixels (a local player's in split-screen),
 /// or none for the whole.
 struct Drawing {
     std::uint64_t picture = 0;
     std::optional<std::uint64_t> exposure;
     std::optional<std::uint64_t> depth;
+    std::optional<std::uint64_t> sunMap;
     std::optional<std::array<std::uint32_t, 4>> region;
     /// The most to upload of the emitters and ribbons (`uploadBytesOf`).
     std::uint64_t uploadBytes = std::numeric_limits<std::uint64_t>::max();

@@ -110,7 +110,7 @@ You rarely run the cook yourself: `rawframe-export` cooks, and in development a 
 
 ## Visual effects
 
-A visual effect, `*.rfvfx`, is a JSON document of emitters of particles that play together. An entity plays one with the component `rawframe.model.Vfx`, whose `vfx` names it and whose `first` to `fourth` are the values of its first four parameters. An effect is cosmetic: each client simulates its own. A particle is drawn unlit and upright for now: its `angle` and `turn` are read and not drawn yet, and a scene has no wind of its own for `game_wind`.
+A visual effect, `*.rfvfx`, is a JSON document of emitters of particles that play together. An entity plays one with the component `rawframe.model.Vfx`, whose `vfx` names it and whose `first` to `fourth` are the values of its first four parameters. An effect is cosmetic: each client simulates its own. In a scene, light falls on a particle whose material is lit: all that one entity's effect has in the air is lit as one body, by the sun, the sky and the shadows, and its material's normal texture gives each particle its folds. A scene has no wind of its own yet for `game_wind`.
 
 ```json
 {

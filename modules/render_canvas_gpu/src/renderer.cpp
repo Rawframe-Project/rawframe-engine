@@ -367,6 +367,7 @@ struct CanvasRenderer::State {
             particles_gpu::Material each = particleMaterialOf(kMaterial);
             each.color = kBound;
             each.emission = kBound;
+            each.normal = kBound;
             made.push_back(each);
         }
         return made;

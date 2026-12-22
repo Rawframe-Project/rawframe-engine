@@ -67,6 +67,8 @@ using MaterialBlob = std::array<float, material::kBlobFloats + material::kParame
 /// it (SceneMaterial's `translucent`), so a shadow is cut by what it covers:
 /// beside `material::blobOf`'s flags, in the same float.
 inline constexpr std::uint32_t kBlendsFlag = 32;
+/// The flag `material::blobOf` gives a material no light falls on.
+inline constexpr std::uint32_t kUnlitFlag = 1;
 inline constexpr std::size_t kFlagsAt = 15;
 
 /// A material's blob and its parameters as a device reads them.

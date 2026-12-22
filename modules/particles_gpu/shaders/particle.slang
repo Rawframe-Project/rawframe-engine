@@ -9,6 +9,22 @@
 import air;
 import light;
 
+// The light a lit particle takes, in physical units: the way to the sun, and
+// its shadows' cascades (nought where it casts none); the sun's illuminance,
+// and how far its shadows go; the luminance from all around, what a surface
+// takes whichever way it faces, and what one facing +X, +Y or +Z takes more;
+// the eye's forward; each cascade's far end; and what sees the World relative to
+// the eye through each.
+struct Light
+{
+    float4 toSun;
+    float4 sun;
+    float4 around[4];
+    float4 forward;
+    float4 cascadeFar;
+    float4x4 cascades[4];
+}
+
 // The view: its projection of the World relative to the eye;
 // the eye's right and up in the World's axes; and the near plane, and one
 // where the view is flat (a canvas's), facing straight down its forward.
@@ -20,19 +36,28 @@ struct View
     float4 lens;
     // The air the particles are seen through; none on a canvas.
     Air air;
+    // The light on those it falls on.
+    Light light;
 }
 
 // The emitter: the acceleration its particles have, and their drag; and
 // the seconds of a particle's past its streak shows (nought for none), the
-// fewest seconds one lives, and its flipbook's columns and rows.
+// fewest seconds one lives, and its flipbook's columns and rows; and one
+// where light falls on it.
 struct Emitter
 {
     float4 acceleration;
     float4 shown;
+    float4 lit;
 }
 
 // A particle: where it is relative to the eye, and its size; its color; its
-// velocity, and how far through its life it is; and its flipbook's cell.
+// velocity, and how far through its life it is; and its flipbook's cell,
+// with where it is across the body its emitter's particles make (three signed
+// bytes, one 1.25 times the body's edge), the shares of the sun's light and
+// of the light from above that the rest of the body leaves it (two bytes),
+// and, in the last word's low half, how far it is turned (radians, a half
+// float, counterclockwise as the eye sees it).
 struct Particle
 {
     float4 placeSize;
@@ -60,7 +85,8 @@ struct Point
 // emission, and what multiplies its emission texture's color; each
 // texture's scale and offset; and its flags: one where its texture's
 // alpha shapes it, two where it multiplies what is behind, four where it
-// is drawn over everything, nothing hiding it.
+// is drawn over everything, nothing hiding it, eight where its normal
+// texture bends a lit particle's, by the second word's float.
 struct Material
 {
     float4 color;
@@ -69,6 +95,7 @@ struct Material
     float4 emissionTexture;
     float4 baseMap;
     float4 emissionMap;
+    float4 normalMap;
     uint4 flags;
 }
 
@@ -93,6 +120,10 @@ struct Exposure
 [[vk::binding(7, 0)]] SamplerState baseSampler;
 [[vk::binding(8, 0)]] Texture2D emissionTexture;
 [[vk::binding(9, 0)]] SamplerState emissionSampler;
+// The sun's shadow map, its cascades two by two; any depth where it has none.
+[[vk::binding(10, 0)]] DepthTexture2D sunMap;
+[[vk::binding(11, 0)]] Texture2D normalTexture;
+[[vk::binding(12, 0)]] SamplerState normalSampler;
 
 struct Corner
 {
@@ -106,6 +137,15 @@ struct Corner
     [[vk::location(3)]] float2 shape;
     // Where it is, relative to the eye.
     [[vk::location(4)]] float3 placed;
+    // Of a lit particle: where it is across its body, out along that way,
+    // and where this is across the particle, one at its edge.
+    [[vk::location(5)]] float3 body;
+    [[vk::location(6)]] float3 across;
+    // The shares of the sun's light and of the light from above that reach
+    // it; and one where light falls on it.
+    [[vk::location(7)]] float3 lit;
+    // The cosine and the sine of its angle.
+    [[vk::location(8)]] float2 angled;
 }
 
 // The quads a streak is cut into.
@@ -133,6 +173,52 @@ float3 cameIn(float3 velocity, float back)
     return velocity * back - 0.5 * acceleration * back * back;
 }
 
+// How much of the sun reaches `placed` past the World's own shadows: its
+// cascade chosen by how far ahead it is, and the map's four texels about it
+// compared, nearer the sun being greater (reversed-Z), and blended. Past the
+// shadows' distance the sun reaches everything, fading in over its last
+// tenth, as it does for the models.
+float sunlit(float3 placed)
+{
+    const int count = int(view.light.toSun.w);
+    const float ahead = dot(placed, view.light.forward.xyz);
+    const float most = view.light.sun.w;
+    if (count == 0 || ahead > most)
+    {
+        return 1.0;
+    }
+    int at = 0;
+    while (at < count - 1 && ahead > view.light.cascadeFar[at])
+    {
+        at += 1;
+    }
+    const float4 clip = mul(view.light.cascades[at], float4(placed, 1.0));
+    uint width;
+    uint height;
+    sunMap.GetDimensions(width, height);
+    const float side = 0.5 * float(width);
+    const float2 inSquare =
+        clamp(float2(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5) * side - 0.5, float2(0.0), float2(side - 1.0));
+    const int2 corner = min(int2(inSquare), int2(int(side) - 2));
+    const float2 between = inSquare - float2(corner);
+    const int2 from = corner + int2(at % 2, at / 2) * int(side);
+    float2 rows[2];
+    for (int row = 0; row < 2; ++row)
+    {
+        rows[row] = float2(clip.z >= sunMap.Load(int3(from + int2(0, row), 0)) ? 1.0 : 0.0,
+                           clip.z >= sunMap.Load(int3(from + int2(1, row), 0)) ? 1.0 : 0.0);
+    }
+    const float2 columns = lerp(rows[0], rows[1], between.y);
+    const float reached = lerp(columns.x, columns.y, between.x);
+    return lerp(1.0, reached, clamp((most - ahead) / (0.1 * most), 0.0, 1.0));
+}
+
+// A signed byte of `word`, `at` bytes up, from minus one to one.
+float signedByte(uint word, uint at)
+{
+    return max(float(int(word << (24u - 8u * at)) >> 24) / 127.0, -1.0);
+}
+
 // A particle where the simulation put it, its flipbook's cell its own; or,
 // for an emitter with a streak, a ribbon through where it was over its last
 // moments.
@@ -146,6 +232,10 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
     Corner corner;
     corner.color = particle.color;
     corner.soft = max(0.5 * size, 1e-4);
+    corner.body = float3(0.0);
+    corner.across = float3(0.0);
+    corner.lit = float3(0.0);
+    corner.angled = float2(1.0, 0.0);
     const float streak = emitter.shown.x;
     if (streak > 0.0)
     {
@@ -174,7 +264,13 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
         return corner;
     }
     const float2 square = float2(float(at & 1u), float(at >> 1u));
-    const float3 placed = here + (view.right.xyz * (square.x - 0.5) + view.up.xyz * (square.y - 0.5)) * size;
+    // Turned about its middle, its texture and its soft edge with it.
+    const float angle = unpackHalf2x16ToFloat(particle.cell.w).x;
+    const float2 across = square - 0.5;
+    corner.angled = float2(cos(angle), sin(angle));
+    const float2 turned = float2(across.x * corner.angled.x - across.y * corner.angled.y,
+                                 across.x * corner.angled.y + across.y * corner.angled.x);
+    const float3 placed = here + (view.right.xyz * turned.x + view.up.xyz * turned.y) * size;
     // Its flipbook's cell, left to right and top to bottom; the whole
     // texture where it has none.
     const uint2 cells = max(uint2(emitter.shown.zw), uint2(1u));
@@ -184,6 +280,17 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
     corner.shape = square * 2.0 - 1.0;
     corner.placed = placed;
     corner.position = mul(view.viewProjection, float4(placed, 1.0));
+    if (emitter.lit.x > 0.5)
+    {
+        const uint body = particle.cell.y;
+        corner.body = 1.25 * float3(signedByte(body, 0u), signedByte(body, 1u), signedByte(body, 2u));
+        corner.across = 2.0 * (view.right.xyz * turned.x + view.up.xyz * turned.y);
+        // The shadow halfway out to each corner, so its edge crosses the
+        // particle softly.
+        corner.lit = float3(float(particle.cell.z & 0xFFu) / 255.0 * sunlit(lerp(here, placed, 0.5)),
+                            float((particle.cell.z >> 8u) & 0xFFu) / 255.0,
+                            1.0);
+    }
     return corner;
 }
 
@@ -214,10 +321,72 @@ Corner ribbon(uint vertex : SV_VulkanVertexID)
     corner.shape = float2(0.0, side * 2.0);
     corner.placed = node.placeWidth.xyz + across * (side * node.placeWidth.w);
     corner.position = mul(view.viewProjection, float4(corner.placed, 1.0));
+    corner.body = float3(0.0);
+    corner.across = float3(0.0);
+    corner.lit = float3(0.0);
+    corner.angled = float2(1.0, 0.0);
     return corner;
 }
 
-// Unlit, a particle's or a ribbon's color times its material's color, a
+// How much of its own roundness a lit particle shows beside its body's.
+static const float kOwnRound = 0.6;
+// How far past its edge the sun's light wraps a body: scattered on within it,
+// it comes out where a hard surface would be dark.
+static const float kWraps = 0.6;
+// How far ahead steam scatters light (Henyey and Greenstein's g), and how
+// much of the light that comes straight through it does.
+static const float kAheadWay = 0.5;
+static const float kAhead = 1.6;
+// What of a body's depth holds the light up, as `particles` measures it
+// (body.cpp's kHeldUp): the share that comes through it all, scattered about,
+// tells the depth, and by that what comes straight through.
+static const float kHeldUp = 0.18;
+// How deep a dense body is through its middle, as far as what comes straight
+// through is seen; and the share of the light scattered about in it that
+// comes out whichever way it faces.
+static const float kDeep = 4.0;
+static const float kWithin = 0.55;
+
+// The light a white particle gives back toward the eye, in physical units:
+// the sun's around its body's side and its own, what the body leaves of it,
+// and more of it through its thin parts where the sun is behind; and the sky's
+// and the ground's from all around. `bent` is the normal its material's
+// texture gives, in the particle's own axes (right, up, and toward the eye);
+// a ball's where it has none.
+float3 lightOn(Corner corner, float3 bent, float opacity)
+{
+    const float3 toEye = -normalize(corner.placed + float3(0.0, 0.0, 1e-9));
+    float3 round = corner.across + toEye * sqrt(max(1.0 - dot(corner.across, corner.across), 0.0));
+    if ((material.flags.x & 8u) != 0u)
+    {
+        const float3 right = view.right.xyz * corner.angled.x + view.up.xyz * corner.angled.y;
+        const float3 up = view.up.xyz * corner.angled.x - view.right.xyz * corner.angled.y;
+        round = normalize(right * bent.x + up * bent.y + toEye * bent.z);
+    }
+    const float3 faces = corner.body + kOwnRound * round;
+    const float3 normal = faces / max(length(faces), 1e-3);
+    const float3 toSun = view.light.toSun.xyz;
+    const float wrapped = clamp((dot(normal, toSun) + kWraps) / (1.0 + kWraps), 0.0, 1.0);
+    // Against the sun a body's thin edges shine and its middle does not:
+    // across the eye's way, how near the edge this is, the sun's side of it
+    // sooner; and no deeper than the light that reaches it says.
+    const float squared = kAheadWay * kAheadWay;
+    const float phase =
+        (1.0 - squared) / pow(max(1.0 + squared + 2.0 * kAheadWay * dot(toEye, toSun), 1e-3), 1.5);
+    const float3 from = corner.body + 0.35 * corner.across + 0.3 * toSun;
+    const float3 aside = from - toEye * dot(from, toEye);
+    const float depth = min(kDeep * sqrt(max(1.0 - dot(aside, aside), 0.0)), (1.0 / max(corner.lit.x, 1e-3) - 1.0) / kHeldUp);
+    const float ahead = kAhead * phase * exp(-depth) * (1.0 - 0.5 * opacity);
+    const float reached = clamp(corner.lit.x * 8.0, 0.0, 1.0);
+    const float3 sun = view.light.sun.rgb *
+                       ((lerp(wrapped, 1.0, kWithin) * corner.lit.x + ahead * reached) / 3.14159265);
+    const float3 around = max(view.light.around[0].rgb + view.light.around[1].rgb * normal.x +
+                                  view.light.around[2].rgb * normal.y + view.light.around[3].rgb * normal.z,
+                              float3(0.0));
+    return sun + around * corner.lit.y;
+}
+
+// A particle's or a ribbon's color times its material's color, a
 // constant plus a constant times its texture's, standing as it is whatever
 // the exposure, as an unlit model's does; soft at its edges (a particle a
 // disc, a ribbon along its sides) where the texture's alpha does not shape
@@ -235,6 +404,9 @@ float4 fs(Corner corner) : SV_Target0
     const float4 sampled = baseTexture.Sample(baseSampler, corner.uv * material.baseMap.xy + material.baseMap.zw);
     const float3 glowing =
         emissionTexture.Sample(emissionSampler, corner.uv * material.emissionMap.xy + material.emissionMap.zw).rgb;
+    float3 bent =
+        normalTexture.Sample(normalSampler, corner.uv * material.normalMap.xy + material.normalMap.zw).xyz * 2.0 - 1.0;
+    bent.xy *= asfloat(material.flags.y);
     // Behind the depth it is given (reversed-Z: nearer is greater), hidden,
     // once its textures are sampled; nearer, faded in over half its size.
     // The sky is never in front. Its texel, held to the depth's sides: a
@@ -256,8 +428,13 @@ float4 fs(Corner corner) : SV_Target0
     const bool shaped = (material.flags.x & 1u) != 0u;
     const float4 tinted = material.color + material.colorTexture * sampled;
     const float disc = shaped ? sampled.a : 1.0 - smoothstep(0.5, 1.0, length(corner.shape));
-    const float3 color = corner.color.rgb * tinted.rgb;
+    float3 color = corner.color.rgb * tinted.rgb;
     const float opacity = clamp(tinted.a * corner.color.a * (shaped ? 1.0 : disc) * fade, 0.0, 1.0);
+    // Where light falls on it, its color is what it gives back of it.
+    if (corner.lit.z > 0.5)
+    {
+        color = bounded(color * lightOn(corner, bent, opacity) * exposure[0].value.y);
+    }
     // Seen through the air: what arrives of it, and the air's own light
     // before what it covers. What multiplies does so less, for the air in
     // front of it is not multiplied.

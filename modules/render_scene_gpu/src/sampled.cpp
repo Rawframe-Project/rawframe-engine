@@ -4,7 +4,7 @@ namespace rawframe::render_scene_gpu {
 
 std::vector<std::uint64_t> sampledTexturesOf(const render_scene::SceneFrame& scene) {
     std::vector<std::uint64_t> ids;
-    // Each emitter's and ribbon's material's base and emission textures.
+    // Each emitter's and ribbon's material's textures but the packed one.
     std::vector<std::uint32_t> shown;
     for (const rawframe::particles::EmitterDraw& kEmitter : scene.particles.emitters) {
         shown.push_back(kEmitter.material);
@@ -17,7 +17,7 @@ std::vector<std::uint64_t> sampledTexturesOf(const render_scene::SceneFrame& sce
             continue;
         }
         const render_scene::SceneTextures& kTextures = scene.textures[kMaterial];
-        for (const std::uint64_t kId : {kTextures.base.id, kTextures.emission.id}) {
+        for (const std::uint64_t kId : {kTextures.base.id, kTextures.emission.id, kTextures.normal.id}) {
             if (kId != 0) {
                 ids.push_back(kId);
             }

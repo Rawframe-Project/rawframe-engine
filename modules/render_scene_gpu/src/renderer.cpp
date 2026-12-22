@@ -736,6 +736,7 @@ struct SceneRenderer::State {
                                         {.picture = kKey(models->scene()),
                                          .exposure = kKey(metering->exposure()),
                                          .depth = kKey(models->depth()),
+                                         .sunMap = kKey(shadows->sunMap()),
                                          .uploadBytes = kParticleBytes}));
         RAWFRAME_TRY(capturing->declare(models->scene(), open.width, open.height, now.block.exposure[0]));
         RAWFRAME_TRY(metering->addPasses(models->scene()));

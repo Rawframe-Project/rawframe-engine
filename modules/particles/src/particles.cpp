@@ -1,5 +1,6 @@
 #include "rawframe/particles/particles.h"
 
+#include "body.h"
 #include "playback.h"
 #include "simulation.h"
 
@@ -114,12 +115,57 @@ std::array<diagnostics::Field, 7> Tally::fields() const noexcept {
 }
 
 Particles::Particles(Documents documents)
-    : simulation_(std::make_unique<Simulation>()), playback_(std::make_unique<Playback>(std::move(documents))) {
+    : simulation_(std::make_unique<Simulation>()), playback_(std::make_unique<Playback>(std::move(documents))),
+      lighter_(std::make_unique<BodyLighter>()) {
 }
 
 Particles::Particles(Particles&&) noexcept = default;
 Particles& Particles::operator=(Particles&&) noexcept = default;
 Particles::~Particles() = default;
+
+void Particles::lightBodies(Frame& frame, std::span<Placed> drawn, const Viewer& viewer) {
+    if (!viewer.sun.has_value() || !viewer.lit) {
+        return;
+    }
+    std::vector<bool> done(drawn.size());
+    std::vector<std::size_t> parts;
+    std::vector<BodyPoint> points;
+    std::vector<BodyLight> made;
+    for (std::size_t first = 0; first < drawn.size(); ++first) {
+        // Every lit emitter of the same body.
+        parts.clear();
+        points.clear();
+        for (std::size_t at = first; at < drawn.size() && !done[first]; ++at) {
+            EmitterDraw& draw = drawn[at].draw;
+            if (drawn[at].body != drawn[first].body || !viewer.lit(draw.material)) {
+                continue;
+            }
+            draw.lit = true;
+            parts.push_back(at);
+            for (const ParticleRecord& kRecord : std::span{frame.records}.subspan(draw.first, draw.count)) {
+                points.push_back({.place = kRecord.place,
+                                  .radius = kRecord.size / 2,
+                                  .opacity = std::clamp(kRecord.color[3], 0.0F, 1.0F),
+                                  .age = kRecord.through * draw.lifetime});
+            }
+        }
+        lighter_->light(points, *viewer.sun, made);
+        auto light = made.cbegin();
+        for (const std::size_t kPart : parts) {
+            done[kPart] = true;
+            const EmitterDraw& kDraw = drawn[kPart].draw;
+            for (ParticleRecord& record : std::span{frame.records}.subspan(kDraw.first, kDraw.count)) {
+                for (std::size_t axis = 0; axis < 3; ++axis) {
+                    record.body.at(axis) = static_cast<std::int8_t>(
+                        std::lround(std::clamp(light->across.at(axis) / kFarthestAcross, -1.0F, 1.0F) * 127));
+                }
+                record.light[0] = static_cast<std::uint8_t>(std::lround(std::clamp(light->sun, 0.0F, 1.0F) * 255));
+                record.light[1] = static_cast<std::uint8_t>(std::lround(std::clamp(light->sky, 0.0F, 1.0F) * 255));
+                ++light;
+            }
+        }
+    }
+}
 
 void Particles::update(Frame& frame,
                        std::span<const EmitterInstance> emitters,
@@ -143,6 +189,7 @@ void Particles::update(Frame& frame,
     left.maximumParticles =
         playback_->update(frame, drawn, effects, viewer, materials, limits, simulation_->flying(), clock_, kElapsed);
     simulation_->update(frame, drawn, emitters, viewer, materials, left, clock_, kElapsed);
+    lightBodies(frame, drawn, viewer);
     std::ranges::stable_sort(drawn, std::ranges::greater{}, &Placed::distance);
     frame.emitters.reserve(drawn.size());
     std::ranges::transform(drawn, std::back_inserter(frame.emitters), &Placed::draw);

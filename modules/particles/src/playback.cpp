@@ -72,13 +72,14 @@ bool Particles::Playback::open(const Limits& limits) {
                                .srgb = false,
                                .offset = static_cast<std::uint32_t>(offset)};
     };
-    const std::array<mvfxLayoutField, 6> kFields = {
+    const std::array<mvfxLayoutField, 7> kFields = {
         kField(mvfx_recordPosition, mvfx_formatFloat32, 3, offsetof(ParticleRecord, place)),
         kField(mvfx_recordSize, mvfx_formatFloat32, 1, offsetof(ParticleRecord, size)),
         kField(mvfx_recordColor, mvfx_formatFloat32, 4, offsetof(ParticleRecord, color)),
         kField(mvfx_recordVelocity, mvfx_formatFloat32, 3, offsetof(ParticleRecord, velocity)),
         kField(mvfx_recordAge, mvfx_formatFloat32, 1, offsetof(ParticleRecord, through)),
-        kField(mvfx_recordFrame, mvfx_formatUint32, 1, offsetof(ParticleRecord, cell))};
+        kField(mvfx_recordFrame, mvfx_formatUint32, 1, offsetof(ParticleRecord, cell)),
+        kField(mvfx_recordAngle, mvfx_formatFloat16, 1, offsetof(ParticleRecord, turn))};
     mvfxLayoutDef layout = mvfxDefaultLayoutDef();
     layout.fields = kFields.data();
     layout.fieldCount = static_cast<std::int32_t>(kFields.size());
@@ -379,6 +380,7 @@ void Particles::Playback::draw(Frame& frame,
                 }
                 const auto kMaterial = materials.find(kEmitter.material);
                 drawn.push_back(Placed{.distance = std::hypot(middle[0], middle[1], middle[2]),
+                                       .body = bodyOf(kKept.instance->entity, kKept.instance->component, true),
                                        .draw = {.material = kMaterial != materials.end() ? kMaterial->second : 0,
                                                 .first = static_cast<std::uint32_t>(kFirst),
                                                 .count = static_cast<std::uint32_t>(kCount),

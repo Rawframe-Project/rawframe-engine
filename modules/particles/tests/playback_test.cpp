@@ -55,7 +55,9 @@ struct Rig {
                           return center[2] < radius;
                       },
                   .forward = Vector{0, 0, -1},
-                  .wind = {}};
+                  .wind = {},
+                  .sun = std::nullopt,
+                  .lit = {}};
 
     explicit Rig(vfx::Vfx effect, Limits held = {})
         : particles(Documents{{1, std::make_shared<const vfx::Vfx>(std::move(effect))}}), limits(held) {
@@ -299,6 +301,19 @@ RAWFRAME_TEST(WhatAnEffectHasInTheAirStaysWhenANearerOneStarts) {
     RAWFRAME_EXPECT(kFar() == 0 && kNear() > 0 && !overlapped && rig.frame.emittersLeftOut == 1);
 }
 
+RAWFRAME_TEST(AnEffectsParticlesAreTurned) {
+    vfx::Emitter turned = steam();
+    turned.angle = {.minimum = 1, .maximum = 1, .parameter = std::nullopt};
+    Rig rig{effectOf({turned})};
+    static_cast<void>(rig.place(-5));
+    static_cast<void>(rig.run(8, 0.125F));
+    RAWFRAME_EXPECT(!rig.frame.records.empty());
+    // One radian, as a half float.
+    for (const ParticleRecord& kRecord : rig.frame.records) {
+        RAWFRAME_EXPECT(kRecord.turn[0] == 0x3C00);
+    }
+}
+
 RAWFRAME_TEST(AFlipbookThatNeverRunsKeepsEachParticlesCell) {
     vfx::Emitter still = steam();
     still.columns = 4;
@@ -503,4 +518,46 @@ RAWFRAME_TEST(AnEffectThatCannotPlayIsLeftOut) {
     rig.effects.resize(1);
     rig.effects[0].player.vfx = 0;
     RAWFRAME_EXPECT(rig.update(0.125F).emittersLeftOut == 0);
+}
+
+RAWFRAME_TEST(ALitEffectKnowsItsBody) {
+    // Two emitters of one effect, the second beside the first toward the
+    // sun, and an entity's own emitter, with a material no light falls on.
+    vfx::Emitter behind = steam();
+    behind.angle = {.minimum = 1, .maximum = 1, .parameter = std::nullopt};
+    // Thin steam: what stands behind it is dimmed, not black.
+    behind.color = 0xFFFFFF30;
+    behind.material = 5;
+    vfx::Emitter toward = behind;
+    toward.name = "toward";
+    toward.shape.at = {1, 0, 0};
+    Rig rig{effectOf({behind, toward})};
+    static_cast<void>(rig.place(-5));
+    rig.emitters.push_back({.entity = {.slot = 90, .generation = 1},
+                            .emitter = {.rate = 64, .lifetime = 1, .speed = 2, .sizeStart = 1, .sizeEnd = 1},
+                            .position = {0, 0, -20}});
+    rig.materials = {{5, 1}};
+    rig.viewer.sun = Vector{1, 0, 0};
+    rig.viewer.lit = [](std::uint32_t material) {
+        return material == 1;
+    };
+    static_cast<void>(rig.run(12, 0.125F));
+    RAWFRAME_EXPECT(rig.frame.emitters.size() == 3);
+    float sunToward = 0;
+    float sunBehind = 0;
+    for (const EmitterDraw& kDraw : rig.frame.emitters) {
+        RAWFRAME_EXPECT(kDraw.lit == (kDraw.material == 1));
+        for (const ParticleRecord& kRecord : std::span{rig.frame.records}.subspan(kDraw.first, kDraw.count)) {
+            if (!kDraw.lit) {
+                RAWFRAME_EXPECT(kRecord.light[0] == 255 && kRecord.body[0] == 0);
+                continue;
+            }
+            const bool kToward = kRecord.place[0] > 0.5F;
+            (kToward ? sunToward : sunBehind) += kRecord.light[0];
+            RAWFRAME_EXPECT(kToward ? kRecord.body[0] > 40 : kRecord.body[0] < -40);
+            // One radian, a half.
+            RAWFRAME_EXPECT(kRecord.turn[0] == 0x3C00);
+        }
+    }
+    RAWFRAME_EXPECT(sunToward > sunBehind * 1.2F);
 }

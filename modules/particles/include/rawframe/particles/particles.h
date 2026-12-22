@@ -145,7 +145,11 @@ using Documents = std::map<std::uint64_t, std::shared_ptr<const vfx::Vfx>>;
 /// A particle a frame draws, as the device reads it: where it is relative
 /// to the eye and its size (meters); its color and alpha (linear); its
 /// velocity (meters a second) and how far through its life it is, nought to
-/// one; and its flipbook's cell.
+/// one; its flipbook's cell; where it is across the body its emitter's
+/// particles make, for a lit one, each axis from minus one to one of 127ths,
+/// 1.25 times its edge; the shares of the sun's light and of the light from
+/// above that reach it, of 255ths; and its turn about the eye's way
+/// (radians, a half).
 struct ParticleRecord {
     std::array<float, 3> place{};
     float size = 0;
@@ -153,7 +157,9 @@ struct ParticleRecord {
     std::array<float, 3> velocity{};
     float through = 0;
     std::uint32_t cell = 0;
-    std::array<std::uint32_t, 3> unused{};
+    std::array<std::int8_t, 4> body{};
+    std::array<std::uint8_t, 4> light{255, 255, 0, 0};
+    std::array<std::uint16_t, 2> turn{};
 
     friend bool operator==(const ParticleRecord&, const ParticleRecord&) = default;
 };
@@ -177,6 +183,9 @@ struct EmitterDraw {
     float lifetime = 0;
     std::array<float, 3> acceleration{};
     float drag = 0;
+    /// Whether light falls on it: its particles know their body and what
+    /// light is left them.
+    bool lit = false;
 
     friend bool operator==(const EmitterDraw&, const EmitterDraw&) = default;
 };
@@ -291,7 +300,15 @@ struct Viewer {
     /// The wind at a place in the World, meters a second along its axes, for
     /// the effects whose emitters feel it; none where there is none.
     std::function<Vector(const std::array<double, 3>& place)> wind;
+    /// The unit way to the sun; and whether light falls on what is drawn
+    /// with a material, by its place among the view's. Without either,
+    /// nothing is lit.
+    std::optional<Vector> sun;
+    std::function<bool(std::uint32_t material)> lit;
 };
+
+class BodyLighter;
+struct Placed;
 
 /// One view's particles from frame to frame, simulated by Maul VFX on the
 /// client's clock, which the Host's timeline moves, whether or not a device
@@ -342,6 +359,8 @@ private:
     /// components of its kind it is.
     using Key = std::pair<world::EntityHandle, std::uint32_t>;
 
+    /// The lit emitters' particles given their light, body by body.
+    void lightBodies(Frame& frame, std::span<Placed> drawn, const Viewer& viewer);
     void makeRibbons(Frame& frame,
                      std::span<const TrailInstance> trails,
                      std::span<const BeamInstance> beams,
@@ -354,6 +373,7 @@ private:
     std::unique_ptr<Simulation> simulation_;
     class Playback;
     std::unique_ptr<Playback> playback_;
+    std::unique_ptr<BodyLighter> lighter_;
     double clock_ = 0;
     std::map<Key, std::deque<TrailPoint>> trails_;
 };
