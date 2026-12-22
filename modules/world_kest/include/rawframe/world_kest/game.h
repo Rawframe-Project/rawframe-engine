@@ -148,8 +148,9 @@
 
 namespace rawframe::world_kest {
 
-/// The most lines a game description may have.
-inline constexpr std::size_t kMaximumGameLines = 4096;
+/// The most lines a game description may have: enough to name as many of
+/// two kinds as a cooked game may, with what else it says.
+inline constexpr std::size_t kMaximumGameLines = 64 * 1024;
 /// The most entities one spawn line may create.
 inline constexpr std::uint32_t kMaximumSpawnCount = 1U << 20U;
 /// The `extension_points_per_game_max`.

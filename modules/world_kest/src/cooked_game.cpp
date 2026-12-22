@@ -5,7 +5,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace rawframe::world_kest {
 
@@ -24,66 +28,76 @@ std::string hexOf(base::Bits128 value) {
     return std::string{digits.data(), digits.size()};
 }
 
-/// Paths present, strictly increasing, and not too many.
-template <typename Named> bool ordered(const std::vector<Named>& named) {
+/// Whether a kind's names are what a cooked game holds: not too many, each
+/// with a path, no path twice, in path order, and each with the resource
+/// it is. Refused with the kind, and too many with their count.
+template <typename Named, typename Whole>
+result::Status wellFormedNames(std::string_view kind, const std::vector<Named>& named, const Whole& whole) {
     if (named.size() > kMaximumCookedGameNames) {
-        return false;
+        return std::unexpected<result::Error>{
+            invalid("a cooked game names at most " + std::to_string(kMaximumCookedGameNames) + " " + std::string{kind} +
+                    ", and this one names " + std::to_string(named.size()))};
     }
     for (std::size_t at = 0; at < named.size(); ++at) {
-        if (named[at].path.empty() || (at > 0 && !(named[at - 1].path < named[at].path))) {
-            return false;
+        if (named[at].path.empty() || (at > 0 && !(named[at - 1].path < named[at].path)) || !whole(named[at])) {
+            return std::unexpected<result::Error>{invalid("a cooked game's " + std::string{kind} +
+                                                          " each have a path and what it names, no path twice, " +
+                                                          "in path order")
+                                                      .withContext("name", named[at].path)};
         }
     }
-    return true;
+    return {};
 }
 
-bool wellFormed(const CookedGame& game) {
-    return ordered(game.animators) && ordered(game.files) && ordered(game.fonts) && ordered(game.meshes) &&
-           ordered(game.programs) && ordered(game.scenes) && ordered(game.texts) && ordered(game.textures) &&
-           ordered(game.materials) && ordered(game.tilemaps) && ordered(game.scatters) && ordered(game.sequences) &&
-           std::ranges::all_of(game.tilemaps,
-                               [](const CookedGameTilemap& tilemap) {
-                                   return tilemap.tilemap != base::Bits128{};
-                               }) &&
-           std::ranges::all_of(game.scatters,
-                               [](const CookedGameScatter& scatter) {
-                                   return scatter.placed != base::Bits128{};
-                               }) &&
-           std::ranges::all_of(game.sequences,
-                               [](const CookedGameSequence& sequence) {
-                                   return sequence.sequence != base::Bits128{};
-                               }) &&
-           std::ranges::all_of(game.materials,
-                               [](const CookedGameMaterial& material) {
-                                   return material.material != base::Bits128{};
-                               }) &&
-           std::ranges::all_of(game.texts,
-                               [](const CookedGameText& text) {
-                                   return text.document != base::Bits128{};
-                               }) &&
-           std::ranges::all_of(game.animators,
-                               [](const CookedGameAnimator& animator) {
-                                   return animator.graph != base::Bits128{};
-                               }) &&
-           std::ranges::all_of(game.programs,
-                               [](const CookedGameProgram& program) {
-                                   return !program.entry.empty() && program.sources != base::Bits128{};
-                               }) &&
-           std::ranges::all_of(game.scenes,
-                               [](const CookedGameScene& scene) {
-                                   return scene.scene != base::Bits128{};
-                               }) &&
-           std::ranges::all_of(game.meshes,
-                               [](const CookedGameMesh& mesh) {
-                                   return mesh.mesh != base::Bits128{};
-                               }) &&
-           std::ranges::all_of(game.textures,
-                               [](const CookedGameTexture& texture) {
-                                   return texture.texture != base::Bits128{};
-                               }) &&
-           std::ranges::all_of(game.fonts, [](const CookedGameFont& font) {
-               return font.font != base::Bits128{};
-           });
+result::Status wellFormed(const CookedGame& game) {
+    static constexpr base::Bits128 kNone{};
+    RAWFRAME_TRY(wellFormedNames("animators", game.animators, [](const CookedGameAnimator& animator) {
+        return animator.graph != kNone;
+    }));
+    RAWFRAME_TRY(wellFormedNames("files", game.files, [](const CookedGameFile&) {
+        return true;
+    }));
+    RAWFRAME_TRY(wellFormedNames("fonts", game.fonts, [](const CookedGameFont& font) {
+        return font.font != kNone;
+    }));
+    RAWFRAME_TRY(wellFormedNames("materials", game.materials, [](const CookedGameMaterial& material) {
+        return material.material != kNone;
+    }));
+    RAWFRAME_TRY(wellFormedNames("meshes", game.meshes, [](const CookedGameMesh& mesh) {
+        return mesh.mesh != kNone;
+    }));
+    RAWFRAME_TRY(wellFormedNames("programs", game.programs, [](const CookedGameProgram& program) {
+        return !program.entry.empty() && program.sources != kNone;
+    }));
+    RAWFRAME_TRY(wellFormedNames("scatters", game.scatters, [](const CookedGameScatter& scatter) {
+        return scatter.placed != kNone;
+    }));
+    RAWFRAME_TRY(wellFormedNames("scenes", game.scenes, [](const CookedGameScene& scene) {
+        return scene.scene != kNone;
+    }));
+    RAWFRAME_TRY(wellFormedNames("sequences", game.sequences, [](const CookedGameSequence& sequence) {
+        return sequence.sequence != kNone;
+    }));
+    RAWFRAME_TRY(wellFormedNames("texts", game.texts, [](const CookedGameText& text) {
+        return text.document != kNone;
+    }));
+    RAWFRAME_TRY(wellFormedNames("textures", game.textures, [](const CookedGameTexture& texture) {
+        return texture.texture != kNone;
+    }));
+    RAWFRAME_TRY(wellFormedNames("tilemaps", game.tilemaps, [](const CookedGameTilemap& tilemap) {
+        return tilemap.tilemap != kNone;
+    }));
+    return {};
+}
+
+/// The one of a kind's names whose path is `path`, or none: searched by
+/// halves, since a cooked game holds them in path order, once for each
+/// line of its description.
+template <typename Named> const Named* found(const std::vector<Named>& named, std::string_view path) noexcept {
+    const auto kFound = std::ranges::lower_bound(named, path, {}, [](const Named& each) {
+        return std::string_view{each.path};
+    });
+    return kFound == named.end() || kFound->path != path ? nullptr : &*kFound;
 }
 
 /// A resource identity as 32 lowercase hex digits, not nought.
@@ -108,63 +122,51 @@ const std::string* textOf(const Value& object, std::size_t members, std::string_
 } // namespace
 
 const CookedGameFile* CookedGame::file(std::string_view path) const noexcept {
-    const auto kFound = std::ranges::find(files, path, &CookedGameFile::path);
-    return kFound == files.end() ? nullptr : &*kFound;
+    return found(files, path);
 }
 
 const CookedGameProgram* CookedGame::program(std::string_view path) const noexcept {
-    const auto kFound = std::ranges::find(programs, path, &CookedGameProgram::path);
-    return kFound == programs.end() ? nullptr : &*kFound;
+    return found(programs, path);
 }
 
 const CookedGameScene* CookedGame::scene(std::string_view path) const noexcept {
-    const auto kFound = std::ranges::find(scenes, path, &CookedGameScene::path);
-    return kFound == scenes.end() ? nullptr : &*kFound;
+    return found(scenes, path);
 }
 
 const CookedGameMesh* CookedGame::mesh(std::string_view path) const noexcept {
-    const auto kFound = std::ranges::find(meshes, path, &CookedGameMesh::path);
-    return kFound == meshes.end() ? nullptr : &*kFound;
+    return found(meshes, path);
 }
 
 const CookedGameMaterial* CookedGame::material(std::string_view path) const noexcept {
-    const auto kFound = std::ranges::find(materials, path, &CookedGameMaterial::path);
-    return kFound == materials.end() ? nullptr : &*kFound;
+    return found(materials, path);
 }
 
 const CookedGameTilemap* CookedGame::tilemap(std::string_view path) const noexcept {
-    const auto kFound = std::ranges::find(tilemaps, path, &CookedGameTilemap::path);
-    return kFound == tilemaps.end() ? nullptr : &*kFound;
+    return found(tilemaps, path);
 }
 
 const CookedGameScatter* CookedGame::scatter(std::string_view path) const noexcept {
-    const auto kFound = std::ranges::find(scatters, path, &CookedGameScatter::path);
-    return kFound == scatters.end() ? nullptr : &*kFound;
+    return found(scatters, path);
 }
 
 const CookedGameSequence* CookedGame::sequence(std::string_view path) const noexcept {
-    const auto kFound = std::ranges::find(sequences, path, &CookedGameSequence::path);
-    return kFound == sequences.end() ? nullptr : &*kFound;
+    return found(sequences, path);
 }
 
 const CookedGameTexture* CookedGame::texture(std::string_view path) const noexcept {
-    const auto kFound = std::ranges::find(textures, path, &CookedGameTexture::path);
-    return kFound == textures.end() ? nullptr : &*kFound;
+    return found(textures, path);
 }
 
 const CookedGameFont* CookedGame::font(std::string_view path) const noexcept {
-    const auto kFound = std::ranges::find(fonts, path, &CookedGameFont::path);
-    return kFound == fonts.end() ? nullptr : &*kFound;
+    return found(fonts, path);
 }
 
 const CookedGameText* CookedGame::textDocument(std::string_view path) const noexcept {
-    const auto kFound = std::ranges::find(texts, path, &CookedGameText::path);
-    return kFound == texts.end() ? nullptr : &*kFound;
+    return found(texts, path);
 }
 
 const CookedGameAnimator* CookedGame::animator(std::string_view path) const noexcept {
-    const auto kFound = std::ranges::find(animators, path, &CookedGameAnimator::path);
-    return kFound == animators.end() ? nullptr : &*kFound;
+    return found(animators, path);
 }
 
 result::Result<std::string> writeCookedGame(const CookedGame& game) {
@@ -181,10 +183,7 @@ result::Result<std::string> writeCookedGame(const CookedGame& game) {
     std::ranges::sort(sorted.tilemaps, {}, &CookedGameTilemap::path);
     std::ranges::sort(sorted.scatters, {}, &CookedGameScatter::path);
     std::ranges::sort(sorted.sequences, {}, &CookedGameSequence::path);
-    if (!wellFormed(sorted)) {
-        return std::unexpected<result::Error>{
-            invalid("a cooked game names each path once, each program's sources and entry, and not too many")};
-    }
+    RAWFRAME_TRY(wellFormed(sorted));
     Value files = Value::array();
     for (CookedGameFile& file : sorted.files) {
         Value each = Value::object();
@@ -320,8 +319,9 @@ result::Result<CookedGame> readCookedGame(std::string_view bytes) {
     const Value* scatters = parsed->find("scatters");
     // Sequences the same.
     const Value* sequences = parsed->find("sequences");
-    const std::string* text =
-        textOf(*parsed, 12 + (tilemaps != nullptr ? 1 : 0) + (scatters != nullptr ? 1 : 0), "text");
+    const std::size_t kMembers =
+        12 + (tilemaps != nullptr ? 1U : 0U) + (scatters != nullptr ? 1U : 0U) + (sequences != nullptr ? 1U : 0U);
+    const std::string* text = textOf(*parsed, kMembers, "text");
     if (kind == nullptr || kind->text() == nullptr || *kind->text() != "game.description" || version == nullptr ||
         version->integer() != 8 || files == nullptr || files->kind() != Value::Kind::Array || programs == nullptr ||
         programs->kind() != Value::Kind::Array || scenes == nullptr || scenes->kind() != Value::Kind::Array ||
@@ -330,7 +330,8 @@ result::Result<CookedGame> readCookedGame(std::string_view bytes) {
         textures == nullptr || textures->kind() != Value::Kind::Array || materials == nullptr ||
         materials->kind() != Value::Kind::Array || fonts == nullptr || fonts->kind() != Value::Kind::Array ||
         text == nullptr || (tilemaps != nullptr && tilemaps->kind() != Value::Kind::Array) ||
-        (scatters != nullptr && scatters->kind() != Value::Kind::Array)) {
+        (scatters != nullptr && scatters->kind() != Value::Kind::Array) ||
+        (sequences != nullptr && sequences->kind() != Value::Kind::Array)) {
         return std::unexpected<result::Error>{invalid("a cooked game is game.description, format 8, and its parts")};
     }
     CookedGame game{.text = *text};
@@ -431,9 +432,7 @@ result::Result<CookedGame> readCookedGame(std::string_view bytes) {
         }
         game.sequences.push_back(CookedGameSequence{.path = *path, .sequence = *kSequence});
     }
-    if (!wellFormed(game)) {
-        return std::unexpected<result::Error>{invalid("a cooked game names each path once, in order, fully")};
-    }
+    RAWFRAME_TRY(wellFormed(game));
     return game;
 }
 

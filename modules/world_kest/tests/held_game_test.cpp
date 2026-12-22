@@ -95,6 +95,18 @@ RAWFRAME_TEST(AHeldGameRefusesWhatIsNotHeldOrTooLarge) {
     std::string game = test::readFile(std::string{RAWFRAME_WORLD_KEST_GAMES} + "movers.game");
     files.emplace_back("unheld.game", game + "scene nowhere.scene\n");
     RAWFRAME_EXPECT(!world_kest::GameFiles::fromHeld("unheld.game", files).has_value());
+    // A description may be larger than its documents: 8 MiB, and no more.
+    const auto kPadded = [&](std::size_t bytes) {
+        Held held = files;
+        std::erase_if(held, [](const auto& file) {
+            return file.first == "movers.game";
+        });
+        // A comment, its last line, no longer than it is.
+        held.emplace_back("movers.game", game + "#" + std::string(bytes - game.size() - 2, 'x') + "\n");
+        return world_kest::GameFiles::fromHeld("movers.game", held).has_value();
+    };
+    RAWFRAME_EXPECT(kPadded((std::size_t{1} << 20U) + 1) && kPadded(std::size_t{8} << 20U));
+    RAWFRAME_EXPECT(!kPadded((std::size_t{8} << 20U) + 1));
     // A Kest file over 1 MiB, as from a directory.
     files.emplace_back("large.kest", std::string((std::size_t{1} << 20U) + 1, ' '));
     RAWFRAME_EXPECT(!world_kest::GameFiles::fromHeld("movers.game", files).has_value());
