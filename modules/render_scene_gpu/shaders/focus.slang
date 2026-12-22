@@ -53,7 +53,7 @@ float4 prefilter(Bare bare) : SV_Target0
         for (int x = 0; x < 2; ++x)
         {
             const int2 at = min(first + int2(x, y), size - 1);
-            light += scene.Load(int3(at, 0)).rgb;
+            light += spreadable(scene.Load(int3(at, 0)).rgb);
             nearest = max(nearest, depth.Load(int3(at, 0)));
         }
     }

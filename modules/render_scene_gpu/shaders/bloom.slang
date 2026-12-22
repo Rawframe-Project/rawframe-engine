@@ -24,6 +24,13 @@ float weightOf(float3 light)
     return 1.0 / (1.0 + dot(light, float3(0.2126, 0.7152, 0.0722)));
 }
 
+// The scene's light there, as `at` reads the chain's own. The sampler
+// blends four texels, so one not to be spread takes its neighbors' place.
+float3 sceneAt(float2 uv, float x, float y)
+{
+    return spreadable(at(uv, x, y));
+}
+
 [shader("vertex")]
 Screen vs(uint vertex : SV_VulkanVertexID)
 {
@@ -37,19 +44,19 @@ Screen vs(uint vertex : SV_VulkanVertexID)
 float4 first(Screen screen) : SV_Target0
 {
     const float2 uv = screen.uv;
-    const float3 a = at(uv, -4.0, -4.0);
-    const float3 b = at(uv, 0.0, -4.0);
-    const float3 c = at(uv, 4.0, -4.0);
-    const float3 d = at(uv, -4.0, 0.0);
-    const float3 e = at(uv, 0.0, 0.0);
-    const float3 f = at(uv, 4.0, 0.0);
-    const float3 g = at(uv, -4.0, 4.0);
-    const float3 h = at(uv, 0.0, 4.0);
-    const float3 i = at(uv, 4.0, 4.0);
-    const float3 j = at(uv, -2.0, -2.0);
-    const float3 k = at(uv, 2.0, -2.0);
-    const float3 l = at(uv, -2.0, 2.0);
-    const float3 m = at(uv, 2.0, 2.0);
+    const float3 a = sceneAt(uv, -4.0, -4.0);
+    const float3 b = sceneAt(uv, 0.0, -4.0);
+    const float3 c = sceneAt(uv, 4.0, -4.0);
+    const float3 d = sceneAt(uv, -4.0, 0.0);
+    const float3 e = sceneAt(uv, 0.0, 0.0);
+    const float3 f = sceneAt(uv, 4.0, 0.0);
+    const float3 g = sceneAt(uv, -4.0, 4.0);
+    const float3 h = sceneAt(uv, 0.0, 4.0);
+    const float3 i = sceneAt(uv, 4.0, 4.0);
+    const float3 j = sceneAt(uv, -2.0, -2.0);
+    const float3 k = sceneAt(uv, 2.0, -2.0);
+    const float3 l = sceneAt(uv, -2.0, 2.0);
+    const float3 m = sceneAt(uv, 2.0, 2.0);
     const float3 boxes[5] = { (j + k + l + m) * 0.25,
                               (a + b + d + e) * 0.25,
                               (b + c + e + f) * 0.25,
