@@ -35,7 +35,11 @@ Result<std::unique_ptr<int>> boxed() {
 }
 
 Status twoTries(bool secondOk) {
-    RAWFRAME_TRY(succeed());
+    // One within the other's expression, which gcc's -Wshadow holds apart.
+    RAWFRAME_TRY([]() -> Status {
+        RAWFRAME_TRY(succeed());
+        return {};
+    }());
     RAWFRAME_TRY(secondOk ? succeed() : refuse());
     return {};
 }

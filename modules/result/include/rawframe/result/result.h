@@ -29,15 +29,18 @@ using Status = std::expected<void, Error>;
 
 #define RAWFRAME_RESULT_CONCAT_INNER(a, b) a##b
 #define RAWFRAME_RESULT_CONCAT(a, b) RAWFRAME_RESULT_CONCAT_INNER(a, b)
-#define RAWFRAME_RESULT_UNIQUE(prefix) RAWFRAME_RESULT_CONCAT(prefix, __LINE__)
+// A name of its own for each use, also where one stands in a lambda within
+// another's expression, on the same line or not.
+#define RAWFRAME_RESULT_UNIQUE(prefix) RAWFRAME_RESULT_CONCAT(prefix, __COUNTER__)
 
 /// Evaluates a Status-returning expression once and returns its Error from the
 /// enclosing function if it failed. Adds nothing to the Error and emits nothing.
-#define RAWFRAME_TRY(expression)                                                                                       \
+#define RAWFRAME_TRY(expression) RAWFRAME_RESULT_TRY(RAWFRAME_RESULT_UNIQUE(rawframeTry), expression)
+#define RAWFRAME_RESULT_TRY(made, expression)                                                                          \
     do {                                                                                                               \
-        auto&& rawframeTryResult = (expression);                                                                       \
-        if (!rawframeTryResult.has_value()) {                                                                          \
-            return ::std::unexpected<::rawframe::result::Error>{::std::move(rawframeTryResult).error()};               \
+        auto&& made = (expression);                                                                                    \
+        if (!made.has_value()) {                                                                                       \
+            return ::std::unexpected<::rawframe::result::Error>{::std::move(made).error()};                            \
         }                                                                                                              \
     } while (false)
 
@@ -45,9 +48,10 @@ using Status = std::expected<void, Error>;
 /// from the enclosing function; on success initializes `declaration` from the
 /// moved-out value, which stays in scope for the statements that follow.
 #define RAWFRAME_TRY_ASSIGN(declaration, expression)                                                                   \
-    auto&& RAWFRAME_RESULT_UNIQUE(rawframeTryAssign) = (expression);                                                   \
-    if (!RAWFRAME_RESULT_UNIQUE(rawframeTryAssign).has_value()) {                                                      \
-        return ::std::unexpected<::rawframe::result::Error>{                                                           \
-            ::std::move(RAWFRAME_RESULT_UNIQUE(rawframeTryAssign)).error()};                                           \
+    RAWFRAME_RESULT_TRY_ASSIGN(RAWFRAME_RESULT_UNIQUE(rawframeTryAssign), declaration, expression)
+#define RAWFRAME_RESULT_TRY_ASSIGN(made, declaration, expression)                                                      \
+    auto&& made = (expression);                                                                                        \
+    if (!made.has_value()) {                                                                                           \
+        return ::std::unexpected<::rawframe::result::Error>{::std::move(made).error()};                                \
     }                                                                                                                  \
-    declaration = ::std::move(*RAWFRAME_RESULT_UNIQUE(rawframeTryAssign))
+    declaration = ::std::move(*made)
