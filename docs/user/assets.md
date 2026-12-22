@@ -32,7 +32,7 @@ The resource's identity stays the same when the file is renamed or moved, so not
 | `*.rfmaterial` | `rawframe.material` | A material ([materials](../internals/materials.md)) |
 | `*.rfanim` | `rawframe.animation` | A skeleton, clip, graph or mask |
 | `*.scene` | `rawframe.scene` | A scene |
-| `*.terrain` | `rawframe.terrain` | A ground ([terrains](#terrains)), drawn and collided with as a mesh |
+| `*.terrain` | `rawframe.terrain` | A ground ([terrains](#terrains)), drawn as a mesh and collided with as a height field of the same triangles |
 | `*.rfvfx` | `rawframe.vfx` | A [visual effect](#visual-effects): emitters of particles played together |
 | `*.cover` | `rawframe.cover` | What grows on the grounds ([covers](#covers)), checked and kept as written |
 | blockouts, tilemaps, scatters, sequences | their own importers | Meshes, tiles, placements and timelines |

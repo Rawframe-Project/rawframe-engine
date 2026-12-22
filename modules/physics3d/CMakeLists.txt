@@ -10,4 +10,4 @@ rawframe_module(NAME physics3d
 )
 target_link_libraries(rawframe_physics3d PRIVATE maul3d::maul3d)
 
-rawframe_module_tests(NAME physics3d SOURCES tests/physics_test.cpp)
+rawframe_module_tests(NAME physics3d SOURCES tests/character_test.cpp tests/physics_test.cpp)
