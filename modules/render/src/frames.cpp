@@ -507,10 +507,12 @@ public:
         for (const Joined& joined : joined_) {
             recorders.push_back(joined.recorder);
         }
-        // Whether the frame before still runs as this one is handed over.
-        watchPace();
         const std::uint64_t kPlacedBefore = framer_->statistics().imagesPlaced;
-        const auto kMade = framer_->make(recorders, target_);
+        // What the device idles while this one is made is not counted as the
+        // frame's: whether the one before still runs is seen at the last.
+        const auto kMade = framer_->make(recorders, target_, [this] {
+            watchPace();
+        });
         endHeadset(kMade.has_value() && *kMade);
         if (!kMade.has_value()) {
             fail(kMade.error());

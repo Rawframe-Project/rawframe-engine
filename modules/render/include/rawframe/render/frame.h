@@ -19,6 +19,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -236,8 +237,12 @@ public:
 
     /// One frame of `recorders`, in the order given, into `target`: true
     /// once submitted, false while as many as may be are still on the GPU.
-    /// Never waits.
-    [[nodiscard]] result::Result<bool> make(std::span<FrameRecorder* const> recorders, const FrameTarget& target);
+    /// Never waits. `handing` is called once all of it is recorded, right
+    /// before it is submitted: whether the frame before still runs then says
+    /// whether the device had to wait for this one.
+    [[nodiscard]] result::Result<bool> make(std::span<FrameRecorder* const> recorders,
+                                            const FrameTarget& target,
+                                            const std::function<void()>& handing = {});
 
     /// Whether the GPU has room for another frame; with one at a time, whether
     /// the last one is done, its pixels ready if it read them back. Never

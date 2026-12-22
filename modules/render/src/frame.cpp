@@ -216,7 +216,8 @@ struct Framer::State {
         return std::unexpected<result::Error>{std::move(error)};
     }
 
-    result::Result<bool> make(std::span<FrameRecorder* const> recorders, const FrameTarget& target) {
+    result::Result<bool>
+    make(std::span<FrameRecorder* const> recorders, const FrameTarget& target, const std::function<void()>& handing) {
         if (target.width == 0 || target.height == 0 || target.width > kMaximumSide || target.height > kMaximumSide) {
             return refuse(
                 result::ErrorClass::OutOfRange, RenderError::OverLimit, "a picture's sides are from 1 to 8192");
@@ -585,6 +586,9 @@ struct Framer::State {
             }
             submitted.readback = request;
         }
+        if (handing) {
+            handing();
+        }
         mrhiRequestId token{};
         if (const mrhiResult kSubmitted = mrhiDevice_SubmitFrame(native, &token); kSubmitted != mrhi_success) {
             for (FrameRecorder* recorder : recorders) {
@@ -639,8 +643,10 @@ result::Result<std::unique_ptr<Framer>> Framer::create(Device& device, std::size
     return std::unique_ptr<Framer>{new Framer{std::move(state)}};
 }
 
-result::Result<bool> Framer::make(std::span<FrameRecorder* const> recorders, const FrameTarget& target) {
-    return state_->make(recorders, target);
+result::Result<bool> Framer::make(std::span<FrameRecorder* const> recorders,
+                                  const FrameTarget& target,
+                                  const std::function<void()>& handing) {
+    return state_->make(recorders, target, handing);
 }
 
 result::Result<bool> Framer::done() {
