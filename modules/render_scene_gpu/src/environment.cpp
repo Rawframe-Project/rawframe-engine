@@ -1,5 +1,7 @@
 #include "environment.h"
 
+#include "rawframe/texture/environment.h"
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -7,38 +9,6 @@
 namespace rawframe::render_scene_gpu {
 
 namespace {
-
-/// The direction through a face's point, `s` rightward and `t` downward
-/// from -1 to 1, as Vulkan addresses a cube, unnormalized.
-std::array<double, 3> directionOf(std::uint32_t face, double s, double t) noexcept {
-    switch (face) {
-    case 0:
-        return {1, -t, -s};
-    case 1:
-        return {-1, -t, s};
-    case 2:
-        return {s, 1, t};
-    case 3:
-        return {s, -1, -t};
-    case 4:
-        return {s, -t, 1};
-    default:
-        return {-s, -t, -1};
-    }
-}
-
-/// A texel's three channels, nought for one that is not a finite light.
-std::array<float, 3> texelOf(const texture::Level& level, std::uint32_t face, std::uint32_t x, std::uint32_t y) {
-    const std::size_t kAt = ((std::size_t{face} * level.width + y) * level.width + x) * 8;
-    std::array<float, 3> light{};
-    for (std::size_t channel = 0; channel < 3; ++channel) {
-        const auto kLow = std::to_integer<std::uint16_t>(level.bytes[kAt + (channel * 2)]);
-        const auto kHigh = std::to_integer<std::uint16_t>(level.bytes[kAt + (channel * 2) + 1]);
-        const float kLight = texture::floatOf(static_cast<std::uint16_t>(kLow | (kHigh << 8U)));
-        light[channel] = std::isfinite(kLight) ? kLight : 0;
-    }
-    return light;
-}
 
 /// The texel of a level nought of a cube seen along (`x`, `y`, `z`), the
 /// other way about from `directionOf`.
@@ -64,7 +34,7 @@ std::array<float, 3> seenAlong(const texture::Level& level, double x, double y, 
         const double kPlace = ((along / kFar) + 1) * 0.5 * level.width;
         return static_cast<std::uint32_t>(std::clamp(kPlace, 0.0, static_cast<double>(level.width - 1)));
     };
-    return texelOf(level, kFace, kTexel(s), kTexel(t));
+    return texture::lightOf(level, kFace, kTexel(s), kTexel(t));
 }
 
 } // namespace
@@ -82,69 +52,10 @@ std::shared_ptr<const texture::Texture> darkCube() {
     return std::make_shared<const texture::Texture>(std::move(made));
 }
 
-bool isEnvironment(const texture::Texture& texture) noexcept {
-    return texture.faces == 6 && texture.format == texture::Format::Rgba16Float && !texture.levels.empty();
-}
-
-std::array<std::array<float, 4>, 9> irradianceOf(const texture::Texture& cube) noexcept {
-    std::array<std::array<double, 3>, 9> sums{};
-    double angles = 0;
-    if (!isEnvironment(cube)) {
-        return {};
-    }
-    const texture::Level& kLevel = cube.levels.front();
-    const std::uint32_t kSide = kLevel.width;
-    if (kLevel.bytes.size() != std::size_t{6} * kSide * kSide * 8) {
-        return {};
-    }
-    for (std::uint32_t face = 0; face < 6; ++face) {
-        for (std::uint32_t y = 0; y < kSide; ++y) {
-            for (std::uint32_t x = 0; x < kSide; ++x) {
-                const double kS = (2.0 * (x + 0.5) / kSide) - 1;
-                const double kT = (2.0 * (y + 0.5) / kSide) - 1;
-                const std::array<double, 3> kToward = directionOf(face, kS, kT);
-                const double kLength = std::hypot(kToward[0], kToward[1], kToward[2]);
-                const double kX = kToward[0] / kLength;
-                const double kY = kToward[1] / kLength;
-                const double kZ = kToward[2] / kLength;
-                // A texel's solid angle: its area on the face over the cube
-                // of its distance.
-                const double kAngle = 4.0 / (static_cast<double>(kSide) * kSide * kLength * kLength * kLength);
-                const std::array<double, 9> kBasis = {0.282095,
-                                                      0.488603 * kY,
-                                                      0.488603 * kZ,
-                                                      0.488603 * kX,
-                                                      1.092548 * kX * kY,
-                                                      1.092548 * kY * kZ,
-                                                      0.315392 * ((3 * kZ * kZ) - 1),
-                                                      1.092548 * kX * kZ,
-                                                      0.546274 * ((kX * kX) - (kY * kY))};
-                const std::array<float, 3> kLight = texelOf(kLevel, face, x, y);
-                for (std::size_t channel = 0; channel < 3; ++channel) {
-                    for (std::size_t term = 0; term < 9; ++term) {
-                        sums[term][channel] += kLight[channel] * kBasis[term] * kAngle;
-                    }
-                }
-                angles += kAngle;
-            }
-        }
-    }
-    // The texels' angles, which approximate, made to cover the sphere; the
-    // cosine lobe's bands, π, 2π/3, and π/4, over π.
-    const double kCover = 4 * std::numbers::pi / angles;
-    std::array<std::array<float, 4>, 9> made{};
-    for (std::size_t term = 0; term < 9; ++term) {
-        const double kBand = term == 0 ? 1.0 : (term < 4 ? 2.0 / 3.0 : 0.25);
-        for (std::size_t channel = 0; channel < 3; ++channel) {
-            made[term][channel] = static_cast<float>(sums[term][channel] * kCover * kBand);
-        }
-    }
-    return made;
-}
-
 Horizon horizonOf(const texture::Texture& cube, const std::array<float, 3>& toSun, float glow) noexcept {
-    if (!isEnvironment(cube) || cube.levels.front().bytes.size() !=
-                                    std::size_t{6} * cube.levels.front().width * cube.levels.front().width * 8) {
+    if (!texture::isEnvironment(cube) || cube.levels.front().bytes.size() != std::size_t{6} *
+                                                                                 cube.levels.front().width *
+                                                                                 cube.levels.front().width * 8) {
         return {};
     }
     const texture::Level& kLevel = cube.levels.front();

@@ -12,6 +12,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -72,6 +73,13 @@ struct Level {
     friend bool operator==(const Level&, const Level&) noexcept = default;
 };
 
+/// The irradiance over π a surface facing each way takes from a cube, per
+/// unit of its light: nine coefficients a channel, over the real spherical
+/// harmonics to the second band (y, z, x; xy, yz, 3z² - 1, xz, x² - y²),
+/// each already times its band's share of the cosine lobe (Ramamoorthi and
+/// Hanrahan).
+using Irradiance = std::array<std::array<float, 4>, 9>;
+
 /// Level nought is the image; each next one halves both sides, rounding
 /// down and never below one, and the last may be any of them. A cube
 /// has six square faces, +X, -X, +Y, -Y, +Z, -Z, as Vulkan's layers
@@ -83,6 +91,9 @@ struct Texture {
     std::vector<Level> levels;
     std::uint32_t faces = 1;
     std::uint32_t depth = 1;
+    /// An environment's irradiance, where whoever read it took it
+    /// (`irradianceOf`); not a part of the cooked form.
+    std::optional<Irradiance> irradiance;
     friend bool operator==(const Texture&, const Texture&) noexcept = default;
 };
 

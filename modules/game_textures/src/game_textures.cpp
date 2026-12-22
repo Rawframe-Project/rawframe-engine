@@ -1,5 +1,7 @@
 #include "rawframe/game_textures/game_textures.h"
 
+#include "rawframe/texture/environment.h"
+
 #include <algorithm>
 
 namespace rawframe::game_textures {
@@ -9,9 +11,13 @@ namespace {
 constexpr content::ResourceTypeId kTextureType{texture::kTextureType};
 
 /// The cooked bytes read as the texture they are: every level checked, as
-/// hostile input is.
+/// hostile input is. An environment's irradiance is taken here too, on the
+/// executor, so the frame it is first drawn in does not wait for it.
 result::Result<assets::DecodedForm> decodeTexture(const content::VerifiedContent& content) {
     RAWFRAME_TRY_ASSIGN(texture::Texture decoded, texture::decode(content.bytes()));
+    if (texture::isEnvironment(decoded)) {
+        decoded.irradiance = texture::irradianceOf(decoded);
+    }
     std::uint64_t bytes = 0;
     for (const texture::Level& level : decoded.levels) {
         bytes += level.bytes.size();
