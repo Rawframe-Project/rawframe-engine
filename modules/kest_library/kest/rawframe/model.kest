@@ -90,7 +90,8 @@ const GRID: u64 = 0x69141af91800441e
 // unbounded. `exposure` is the camera's EV100: 15 for a sunny
 // day, lower for dimmer scenes. `tonemapper` maps its light for display:
 // AGX (nought, the default), PBR_NEUTRAL for
-// colours reproduced as authored, or LINEAR for measuring; each keeps
+// colours reproduced as authored, ACES for a film's stronger contrast and
+// color, as many games are graded for, or LINEAR for measuring; each keeps
 // middle grey where AgX puts it, and another value is AgX. A camera with a
 // field of view not above nought draws nothing. Without one, a client's
 // view looks at its player from behind and above.
@@ -127,6 +128,7 @@ struct View {
 const AGX: u32 = 0
 const PBR_NEUTRAL: u32 = 1
 const LINEAR: u32 = 2
+const ACES: u32 = 3
 
 // Where a camera's offsets are from: its entity's pose (FOLLOW,
 // nought, the default) or the World's origin (FIXED).

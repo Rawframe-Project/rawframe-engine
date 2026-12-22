@@ -190,7 +190,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
     frame.motionBlur = motionBlurOf(camera.motionBlur);
     frame.depthOfField = depthOfFieldOf(camera.depthOfField);
     frame.contactShadows = contactShadowsOf(camera.contactShadows);
-    frame.tonemapper = camera.tonemapper <= static_cast<std::uint32_t>(Tonemapper::Linear)
+    frame.tonemapper = camera.tonemapper <= static_cast<std::uint32_t>(Tonemapper::Aces)
                            ? static_cast<Tonemapper>(camera.tonemapper)
                            : Tonemapper::Agx;
     frame.forward = kForward;
