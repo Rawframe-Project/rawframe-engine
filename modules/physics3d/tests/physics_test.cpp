@@ -507,11 +507,16 @@ RAWFRAME_TEST(AMeshBodyIsStaticAndNamesAKnownMesh) {
     static_cast<void>(meshBody(scene, {}, kFloorMesh, moving));
     const world::EntityHandle kUnknown = meshBody(scene, {}, 0xF2);
     static_cast<void>(scene.body(kMeshBody, {}));
-    // Each said in the log once, since what meets it passes through.
+    static_cast<void>(scene.body(Body3D{.width = 20'000, .height = 1, .depth = 1}, {}));
+    // Each said in the log once, since what meets it passes through, and for
+    // what it is where Maul3D refused it, like the one of 20 km, not for
+    // want of room.
     struct Told final : diagnostics::Sink {
         std::size_t warnings = 0;
+        std::size_t own = 0;
         void accept(const diagnostics::Record& record) noexcept override {
             warnings += record.severity == diagnostics::Severity::Warning ? 1 : 0;
+            own += record.fields.back().value.text.contains("none a body can have") ? 1 : 0;
         }
     } told;
     diagnostics::Sink* const kSinks[] = {&told};
@@ -520,8 +525,8 @@ RAWFRAME_TEST(AMeshBodyIsStaticAndNamesAKnownMesh) {
         RAWFRAME_EXPECT(
             scene.schedule->runTick(scene.world, scene.tick, *world::TickRate::of(60), router.emitter()).has_value());
     }
-    RAWFRAME_EXPECT(told.warnings == 3);
-    RAWFRAME_EXPECT(scene.physics->statistics().bodiesRefused == 3 && scene.physics->statistics().bodiesMade == 0);
+    RAWFRAME_EXPECT(told.warnings == 4 && told.own == 4);
+    RAWFRAME_EXPECT(scene.physics->statistics().bodiesRefused == 4 && scene.physics->statistics().bodiesMade == 0);
     // Named again, a mesh that is known: made.
     scene.world.get(kUnknown, *scene.schema->key<Mesh3D>())->mesh = kFloorMesh;
     scene.run(1);

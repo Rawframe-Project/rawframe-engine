@@ -36,7 +36,13 @@ std::unexpected<result::Error> refuse(result::ErrorClass errorClass, Physics3DEr
 constexpr diagnostics::EventIdentity kBodyRefused{"physics3d", "body_refused"};
 /// The refused bodies the log names; those after are only counted.
 constexpr std::uint64_t kRefusalsTold = 8;
-constexpr std::string_view kPastCapacity = "it needs more bodies, shapes or meshes than the World has room for";
+
+/// Why a body was refused: for room, or for what it is, which the body has to
+/// change and no setting does.
+std::string_view reasonOf(m3Result outcome) noexcept {
+    return outcome == m3_errorCapacity ? "it needs more bodies, shapes or meshes than the World has room for"
+                                       : "its shape, mesh, class, mass, pose or velocity is none a body can have";
+}
 
 } // namespace
 
@@ -115,7 +121,7 @@ struct Physics3D::State {
         into.refused = false;
         if (!makeable(body, *row.pose, *row.velocity) || !kClass.has_value() ||
             (body.shape == static_cast<std::uint8_t>(Shape::Mesh) && kMesh == nullptr)) {
-            return refuseBody(row.entity, into, "its shape, mesh, class, pose or velocity is none a body can have");
+            return refuseBody(row.entity, into, reasonOf(m3_errorInvalid));
         }
         m3BodyDef definition = m3DefaultBodyDef();
         definition.type = body.motion;
@@ -134,8 +140,8 @@ struct Physics3D::State {
         }
         definition.userData = (std::uint64_t{row.entity.slot} << 32U) | row.entity.generation;
         m3BodyId kBody{};
-        if (m3CreateBody(physics, &definition, &kBody) != m3_success) {
-            return refuseBody(row.entity, into, kPastCapacity);
+        if (const m3Result kOutcome = m3CreateBody(physics, &definition, &kBody); kOutcome != m3_success) {
+            return refuseBody(row.entity, into, reasonOf(kOutcome));
         }
         if (body.motion == static_cast<std::uint8_t>(physics::Motion::Static)) {
             ++staticRevision;
@@ -156,10 +162,11 @@ struct Physics3D::State {
         if (into.character) {
             shape.maskBits &= ~physics::kCharacterQuery;
         }
-        // The shape made, or the null shape where Maul3D refused it.
+        // The shape made, or the null shape where Maul3D refused it, and why.
+        m3Result result = m3_success;
         const auto kShape = [&](const m3ShapeDef& definitionOf) {
             m3ShapeId made{};
-            m3Result result = m3_errorInvalid;
+            result = m3_errorInvalid;
             switch (static_cast<Shape>(body.shape)) {
             case Shape::Sphere: {
                 const m3Sphere kSphere{.center = {0, 0, 0}, .radius = body.width};
@@ -205,7 +212,7 @@ struct Physics3D::State {
         if (kMade.index1 == 0 || (!body.sensor && filter.triggerMask != 0 && twin.index1 == 0)) {
             // A body made a moment ago, with nothing joined to it yet.
             static_cast<void>(m3DestroyBody(physics, kBody));
-            return refuseBody(row.entity, into, kPastCapacity);
+            return refuseBody(row.entity, into, reasonOf(result));
         }
         into.body = kBody;
         into.shape = kMade;
@@ -247,36 +254,42 @@ struct Physics3D::State {
                                 const m3ShapeDef& shape,
                                 Mapped& into) {
         std::vector<m3ShapeId> made;
-        bool whole = true;
+        m3Result outcome = m3_success;
         for (const PreparedMesh::Field& kField : prepared.fields) {
+            if (outcome != m3_success) {
+                break;
+            }
             m3ShapeDef placed = shape;
             placed.localPosition = kField.at;
-            whole = whole && m3CreateHeightFieldShape(physics,
-                                                      body,
-                                                      &placed,
-                                                      kField.heights.data(),
-                                                      kField.columns,
-                                                      kField.rows,
-                                                      kField.cell,
-                                                      &made.emplace_back()) == m3_success;
-            if (whole && !kField.cells.empty()) {
+            outcome = m3CreateHeightFieldShape(physics,
+                                               body,
+                                               &placed,
+                                               kField.heights.data(),
+                                               kField.columns,
+                                               kField.rows,
+                                               kField.cell,
+                                               &made.emplace_back());
+            if (outcome == m3_success && !kField.cells.empty()) {
                 m3HeightFieldShape_SetMaterials(physics, made.back(), nullptr, 0, kField.cells.data());
             }
         }
         for (const PreparedMesh::Piece& kPiece : prepared.pieces) {
-            whole = whole && m3CreateMeshShape(physics,
-                                               body,
-                                               &shape,
-                                               kPiece.vertices.data(),
-                                               static_cast<std::int32_t>(kPiece.vertices.size()),
-                                               kPiece.indices.data(),
-                                               static_cast<std::int32_t>(kPiece.indices.size() / 3),
-                                               &made.emplace_back()) == m3_success;
+            if (outcome != m3_success) {
+                break;
+            }
+            outcome = m3CreateMeshShape(physics,
+                                        body,
+                                        &shape,
+                                        kPiece.vertices.data(),
+                                        static_cast<std::int32_t>(kPiece.vertices.size()),
+                                        kPiece.indices.data(),
+                                        static_cast<std::int32_t>(kPiece.indices.size() / 3),
+                                        &made.emplace_back());
         }
-        if (!whole) {
+        if (outcome != m3_success) {
             // A body made a moment ago, with nothing joined to it yet.
             static_cast<void>(m3DestroyBody(physics, body));
-            return refuseBody(entity, into, kPastCapacity);
+            return refuseBody(entity, into, reasonOf(outcome));
         }
         into.body = body;
         into.shape = made.front();
