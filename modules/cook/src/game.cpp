@@ -202,6 +202,19 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
         }
         game.sequences.push_back(world_kest::CookedGameSequence{.path = sequence.path, .sequence = kSidecar.id.value});
     }
+    // Each visual effect: the resource its sidecar names, cooked by
+    // rawframe.vfx.
+    for (const world_kest::GameVfx& vfx : kDescription.vfx) {
+        auto sidecarBytes = reads.file(vfx.path + std::string{content::kSidecarSuffix});
+        if (!sidecarBytes.has_value()) {
+            return refuse("a visual effect the description names has a sidecar", vfx.path);
+        }
+        RAWFRAME_TRY_ASSIGN(const content::Sidecar kSidecar, content::readSidecar(textOf(*sidecarBytes)));
+        if (kSidecar.importer != "rawframe.vfx") {
+            return refuse("a visual effect the description names is cooked by rawframe.vfx", vfx.path);
+        }
+        game.vfx.push_back(world_kest::CookedGameVfx{.path = vfx.path, .vfx = kSidecar.id.value});
+    }
 
     // Each material: the resource its sidecar names, cooked by
     // rawframe.material, or by rawframe.postprocess or

@@ -53,6 +53,7 @@ The words the code and these pages use, with one meaning each.
 - **Prediction:** a client running its player's predicted systems ahead of the server and comparing.
 - **Confirmed tick:** an input tick whose predicted state equals the server's.
 - **Effect:** a presentation event a predicted system emits, delivered once.
+- **Visual effect:** a document of particle emitters a client plays for an entity (`vfx`). Not an effect.
 - **Perception:** the moment a player saw when giving a command, for lag-compensated queries.
 - **Tooling endpoint:** a running program's own protocol for inspecting, previewing and debugging it.
 

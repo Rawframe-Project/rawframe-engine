@@ -98,7 +98,7 @@ DETERMINISTIC = {
     "animation", "animation_import", "audio_import", "blockout", "build", "content", "cook", "font_import",
     "game_content", "kest", "material", "mesh", "mesh_import", "navigation", "physics", "physics2d", "physics3d",
     "scatter", "scene", "scene_bake", "sequence", "spline", "terrain", "texture", "texture_import", "tilemap",
-    "input_kest", "world", "world_animation", "world_kest", "world_replication", "world_runtime", "world_save",
+    "input_kest", "vfx", "world", "world_animation", "world_kest", "world_replication", "world_runtime", "world_save",
     "world_snapshot",
 }
 # A call of one of the C library's transcendentals, qualified by std::, by

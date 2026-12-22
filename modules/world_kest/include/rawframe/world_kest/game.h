@@ -488,6 +488,14 @@ struct GameSequence {
     std::string path;
 };
 
+/// A visual effect, by the identity the game's components name it by. Its
+/// source beside the description is a `particles.vfx` document
+/// the cook keeps as a resource (`rawframe.vfx`).
+struct GameVfx {
+    std::uint64_t id = 0;
+    std::string path;
+};
+
 /// A font UI text is shown in, by the identity a `rawframe.ui.Node`'s
 /// `font` names it by. Its source beside the description is a TrueType or
 /// OpenType font the cook rebuilds through its sanitizer (`rawframe.font`).
@@ -716,6 +724,8 @@ struct GameDescription {
     std::vector<GameTilemap> tilemaps;
     /// From `sequence <16 hex digits> <file>` lines.
     std::vector<GameSequence> sequences;
+    /// From `vfx <16 hex digits> <file>` lines.
+    std::vector<GameVfx> vfx;
     /// From `rendertexture <16 hex digits> <width> <height> [every_frame |
     /// on_demand]` lines.
     std::vector<GameRenderTexture> renderTextures;
