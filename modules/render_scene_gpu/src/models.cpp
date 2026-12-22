@@ -20,10 +20,16 @@ constexpr std::uint32_t kMostBehindLevels = 7;
 
 } // namespace
 
-result::Status ModelPasses::declare(
-    std::uint32_t width, std::uint32_t height, std::uint32_t samples, bool surfaced, bool transmits, bool blurred) {
+result::Status ModelPasses::declare(std::uint32_t width,
+                                    std::uint32_t height,
+                                    std::uint32_t samples,
+                                    bool surfaced,
+                                    bool bends,
+                                    bool transmits,
+                                    bool blurred) {
     samples_ = samples;
     surfaced_ = surfaced;
+    bends_ = surfaced && bends && samples == 1;
     transmits_ = transmits;
     width_ = width;
     height_ = height;
@@ -38,6 +44,7 @@ result::Status ModelPasses::declare(
         ++behindLevels_;
     }
     surfaces_ = {};
+    bent_ = {};
     sampledScene_ = {};
     sampledMotion_ = {};
     sampledDepth_ = {};
@@ -50,6 +57,7 @@ result::Status ModelPasses::declare(
           std::tuple{kMotionFormat, &motion_, 1U, true},
           std::tuple{kDepthFormat, &depth_, 1U, true},
           std::tuple{kSurfaceFormat, &surfaces_, 1U, surfaced},
+          std::tuple{kBentFormat, &bent_, 1U, bends_},
           std::tuple{kSceneFormat, &sampledScene_, samples, samples > 1},
           std::tuple{kMotionFormat, &sampledMotion_, samples, samples > 1},
           std::tuple{kDepthFormat, &sampledDepth_, samples, samples > 1},
@@ -107,6 +115,10 @@ result::Status ModelPasses::addPrepass(const std::vector<mrhiAccess>& reads) {
     if (surfaced_) {
         target(def.colorTargets[0], sampledSurfaces_, surfaces_, {.red = 0, .green = 1, .blue = 0, .alpha = 1});
         def.colorTargetCount = 1;
+    }
+    if (bends_) {
+        target(def.colorTargets[1], {}, bent_, {.red = 0, .green = 0, .blue = 0, .alpha = 1});
+        def.colorTargetCount = 2;
     }
     def.depthTarget = depthTarget();
     if (timer_ != nullptr) {
@@ -319,10 +331,10 @@ result::Status ModelPasses::recordPrepass(const Drawing& with) {
     RAWFRAME_TRY(surfaced_ ? drawRuns(with,
                                       table,
                                       prepass_,
-                                      pipelines.surfaces,
+                                      bends_ ? pipelines.bentSurfaces : pipelines.surfaces,
                                       kMany.surfaces,
                                       with.placed->runs,
-                                      Shaded{.shade = Shade::Surfaces})
+                                      Shaded{.shade = bends_ ? Shade::BentSurfaces : Shade::Surfaces})
                            : drawRuns(with,
                                       table,
                                       prepass_,
@@ -333,10 +345,10 @@ result::Status ModelPasses::recordPrepass(const Drawing& with) {
     RAWFRAME_TRY(surfaced_ ? drawRuns(with,
                                       table,
                                       prepass_,
-                                      pipelines.cutSurfaces,
+                                      bends_ ? pipelines.cutBentSurfaces : pipelines.cutSurfaces,
                                       kMany.cutSurfaces,
                                       with.placed->maskedRuns,
-                                      Shaded{.shade = Shade::CutSurfaces})
+                                      Shaded{.shade = bends_ ? Shade::CutBentSurfaces : Shade::CutSurfaces})
                            : drawRuns(with,
                                       table,
                                       prepass_,
@@ -466,6 +478,10 @@ mrhiResourceId ModelPasses::depth() const noexcept {
 
 mrhiResourceId ModelPasses::surfaces() const noexcept {
     return surfaces_;
+}
+
+mrhiResourceId ModelPasses::bent() const noexcept {
+    return bent_;
 }
 
 std::uint32_t ModelPasses::samples() const noexcept {

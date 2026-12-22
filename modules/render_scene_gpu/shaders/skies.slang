@@ -44,10 +44,10 @@ Face vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
 float4 blend(Face face) : SV_Target0
 {
     const float3 toward = towardFace(face.at % 8u, face.uv);
-    const float level = float((face.at / 8u) % 32u);
+    const float rung = float((face.at / 8u) % 32u);
     const float share = float(face.at / 256u) / 256.0;
-    const float down = level / float(max(levelsOf(from), 2u) - 1u);
-    return lerp(from.SampleLevel(blended, toward, level),
+    const float down = rung / float(max(levelsOf(from), 2u) - 1u);
+    return lerp(from.SampleLevel(blended, toward, rung),
                 to.SampleLevel(blended, toward, down * float(levelsOf(to) - 1u)),
                 share);
 }

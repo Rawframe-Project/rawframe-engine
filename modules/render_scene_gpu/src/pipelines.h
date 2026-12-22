@@ -30,6 +30,8 @@ constexpr mrhiFormat kDepthFormat = mrhi_formatDepth32Float;
 /// Each point's normal and roughness, the prepass's auxiliary target when
 /// a screen-space effect asks for it.
 constexpr mrhiFormat kSurfaceFormat = mrhi_formatRgba16Float;
+/// The normal each point's material bends, folded onto an octahedron.
+constexpr mrhiFormat kBentFormat = mrhi_formatRg16Float;
 /// What of the light from all around reaches each point.
 constexpr mrhiFormat kAmbientFormat = mrhi_formatR8Unorm;
 /// What each point reflects of the picture before, and how much.
@@ -72,7 +74,8 @@ struct Multisampled {
 /// The models' pipelines a material's program draws with, by what they
 /// draw: lit, the opaque, the masked, and the translucent;
 /// in the prepass, the masked cut, and each point's surface, whole and
-/// masked; the masked casters into the shadow maps;
+/// masked, alone and with the normal its material bends beside it; the
+/// masked casters into the shadow maps;
 /// and, for a material that moves its vertices, the opaque models'
 /// depth and the solid casters, which run no other material's code.
 enum class Shade : std::uint8_t {
@@ -84,7 +87,9 @@ enum class Shade : std::uint8_t {
     CutSurfaces,
     CutCasting,
     Depth,
-    Casting
+    Casting,
+    BentSurfaces,
+    CutBentSurfaces
 };
 
 /// A material's own program's pipelines: the engine's own
@@ -97,8 +102,8 @@ struct ProgramShading {
     mrhiShaderId shader{};
     /// The shadow's shader, which its masked casters are cut by.
     mrhiShaderId shadowShader{};
-    std::array<Asked, 22> variants{};
-    std::array<bool, 22> asked{};
+    std::array<Asked, 24> variants{};
+    std::array<bool, 24> asked{};
     bool refused = false;
     /// What refused it, as the device said.
     std::string refusal;
@@ -107,7 +112,8 @@ struct ProgramShading {
 /// Where a program's pipeline for `shade` lies among its variants: the lit
 /// twelve, then the prepass's six, which no decal changes, then the masked
 /// casters', which no view multisamples; then a moving material's depth,
-/// single and multisampled, and its solid casters'.
+/// single and multisampled, and its solid casters'; then the surfaces with
+/// the bent normals, whole and masked, which no multisampled view has.
 [[nodiscard]] constexpr std::size_t variantOf(Shade shade, bool decaled, bool multisampled) noexcept {
     const auto kShade = static_cast<std::size_t>(shade);
     if (shade == Shade::CutCasting) {
@@ -119,6 +125,9 @@ struct ProgramShading {
     if (shade == Shade::Casting) {
         return 21;
     }
+    if (shade == Shade::BentSurfaces || shade == Shade::CutBentSurfaces) {
+        return shade == Shade::CutBentSurfaces ? 23 : 22;
+    }
     if (kShade >= 3) {
         return 12U + (kShade - 3U) + (multisampled ? 3U : 0U);
     }
@@ -127,7 +136,8 @@ struct ProgramShading {
 
 /// The optional effects whose pipelines are asked for only when a view
 /// first wants them: the prepass's surfaces target, which the
-/// ambient occlusion and the reflections read, and each effect.
+/// ambient occlusion reads, and each effect; the reflections' with a prepass
+/// of their own, which leaves the bent normals too.
 enum class Effect : std::uint8_t {
     Surfaces,
     Occlusion,
@@ -199,6 +209,9 @@ struct Pipelines {
     /// occlusion, whole and masked.
     Asked surfaces;
     Asked cutSurfaces;
+    /// Those with the bent normals beside them, for the reflections.
+    Asked bentSurfaces;
+    Asked cutBentSurfaces;
     /// The ambient occlusion, and its blur.
     Asked occlude;
     Asked blurOcclusion;
@@ -360,6 +373,9 @@ std::unexpected<result::Error> failed(std::string_view why, mrhiResult outcome);
 
 /// A lit pipeline's twin under the decals.
 [[nodiscard]] mrhiGraphicsPipelineDef decaledOf(mrhiGraphicsPipelineDef def, std::string_view label);
+
+/// A prepass leaving surfaces, with the bent normals beside them.
+[[nodiscard]] mrhiGraphicsPipelineDef bentOf(mrhiGraphicsPipelineDef def, std::string_view label);
 
 /// The prepass also leaving each point's surface, whole and
 /// masked, from the prepass's pipeline.

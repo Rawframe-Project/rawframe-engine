@@ -59,6 +59,8 @@ Pipelines::~Pipelines() {
                          &cutout,
                          &surfaces,
                          &cutSurfaces,
+                         &bentSurfaces,
+                         &cutBentSurfaces,
                          &occlude,
                          &blurOcclusion,
                          &march,
@@ -429,6 +431,14 @@ std::array<mrhiGraphicsPipelineDef, 2> surfacing(const mrhiGraphicsPipelineDef& 
     return {surfacesDef, cutSurfacesDef};
 }
 
+mrhiGraphicsPipelineDef bentOf(mrhiGraphicsPipelineDef def, std::string_view label) {
+    def.label = label.data();
+    def.labelLength = label.size();
+    def.colorTargetCount = 2;
+    def.colorTargets[1].format = kBentFormat;
+    return def;
+}
+
 mrhiGraphicsPipelineDef decaledOf(mrhiGraphicsPipelineDef def, std::string_view label) {
     def.label = label.data();
     def.labelLength = label.size();
@@ -441,7 +451,7 @@ result::Status Pipelines::askFor(Effect effect) {
     switch (effect) {
     case Effect::Surfaces: {
         // The prepass also leaving each point's surface, for the ambient
-        // occlusion and the reflections: whole, and masked.
+        // occlusion: whole, and masked.
         const auto [kSurfacesDef, kCutSurfacesDef] = surfacing(prepass_);
         RAWFRAME_TRY(ask(kSurfacesDef, surfaces));
         return ask(kCutSurfacesDef, cutSurfaces);
@@ -508,6 +518,11 @@ result::Status Pipelines::askFor(Effect effect) {
         return {};
     }
     case Effect::Reflections: {
+        // The prepass leaving each point's surface and the normal its
+        // material bends: whole, and masked.
+        const auto [kSurfacesDef, kCutSurfacesDef] = surfacing(prepass_);
+        RAWFRAME_TRY(ask(bentOf(kSurfacesDef, "rawframe.scene.depth.surfaces.bent"), bentSurfaces));
+        RAWFRAME_TRY(ask(bentOf(kCutSurfacesDef, "rawframe.scene.depth.surfaces.bent.masked"), cutBentSurfaces));
         RAWFRAME_TRY(makeShader(kReflectContainer, reflectShader));
         // The screen-space reflections from the prepass's depth and surfaces
         // and the picture before, a triangle over the target.
@@ -809,7 +824,7 @@ result::Result<bool> Pipelines::wanted(Effect effect) {
     case Effect::Occlusion:
         return answered({&occlude, &blurOcclusion});
     case Effect::Reflections:
-        return answered({&march});
+        return answered({&march, &bentSurfaces, &cutBentSurfaces});
     case Effect::MotionBlur:
         return answered({&motionTiles, &motionNeighbors, &motionGather});
     case Effect::DepthOfField:

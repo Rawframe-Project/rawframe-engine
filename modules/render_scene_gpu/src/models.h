@@ -46,11 +46,17 @@ public:
     explicit ModelPasses(mrhiDevice* native) noexcept;
 
     /// The targets declared for a frame of `width` by `height`, taking
-    /// `samples` a pixel, with surfaces when `surfaced`, and the copy of
+    /// `samples` a pixel, with surfaces when `surfaced` and the normals the
+    /// materials bent when it also `bends`, one sample a pixel, and the copy of
     /// what the opaque models made when one of its models `transmits`,
     /// halved into its levels when `blurred`.
-    result::Status declare(
-        std::uint32_t width, std::uint32_t height, std::uint32_t samples, bool surfaced, bool transmits, bool blurred);
+    result::Status declare(std::uint32_t width,
+                           std::uint32_t height,
+                           std::uint32_t samples,
+                           bool surfaced,
+                           bool bends,
+                           bool transmits,
+                           bool blurred);
 
     /// The prepass and the depth's resolve, the prepass reading `reads`.
     result::Status addPrepass(const std::vector<mrhiAccess>& reads);
@@ -73,6 +79,8 @@ public:
     [[nodiscard]] mrhiResourceId motion() const noexcept;
     [[nodiscard]] mrhiResourceId depth() const noexcept;
     [[nodiscard]] mrhiResourceId surfaces() const noexcept;
+    /// Beside the surfaces, the normals their materials bent.
+    [[nodiscard]] mrhiResourceId bent() const noexcept;
     [[nodiscard]] std::uint32_t samples() const noexcept;
     [[nodiscard]] bool surfaced() const noexcept;
 
@@ -106,10 +114,12 @@ private:
     mrhiDevice* native_ = nullptr;
     std::uint32_t samples_ = 1;
     bool surfaced_ = false;
+    bool bends_ = false;
     mrhiResourceId scene_{};
     mrhiResourceId motion_{};
     mrhiResourceId depth_{};
     mrhiResourceId surfaces_{};
+    mrhiResourceId bent_{};
     mrhiResourceId sampledScene_{};
     mrhiResourceId sampledMotion_{};
     mrhiResourceId sampledDepth_{};

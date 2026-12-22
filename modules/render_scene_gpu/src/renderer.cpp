@@ -553,10 +553,17 @@ struct SceneRenderer::State {
         // picture before into the other kept picture.
         RAWFRAME_TRY(temporal->declare(*frame, open.width, open.height, writes));
         // Each effect the view wants, once its pipelines are made.
-        RAWFRAME_TRY_ASSIGN(const bool kSurfaces,
-                            made(frame->occlusion.enabled || frame->reflections.enabled, Effect::Surfaces));
         RAWFRAME_TRY_ASSIGN(const bool kOccluding, made(frame->occlusion.enabled, Effect::Occlusion));
-        RAWFRAME_TRY_ASSIGN(const bool kReflecting, made(frame->reflections.enabled, Effect::Reflections));
+        // The reflections read the picture before, which only a view
+        // antialiased over time keeps.
+        RAWFRAME_TRY_ASSIGN(
+            const bool kReflecting,
+            made(frame->reflections.enabled && frame->temporal.enabled && frame->samples == 1, Effect::Reflections));
+        // The prepass's surfaces: with the bent normals beside them, a part of
+        // the reflections' effect, or for the occlusion alone; also while the
+        // reflections' own are being made, so the occlusion does not go out.
+        RAWFRAME_TRY_ASSIGN(const bool kPlain, made(frame->occlusion.enabled && !kReflecting, Effect::Surfaces));
+        const bool kSurfaces = kPlain || kReflecting;
         RAWFRAME_TRY_ASSIGN(const bool kBlurring, made(frame->motionBlur.enabled, Effect::MotionBlur));
         RAWFRAME_TRY_ASSIGN(const bool kFocusing, made(frame->depthOfField.enabled, Effect::DepthOfField));
         RAWFRAME_TRY_ASSIGN(const bool kBlooming, made(frame->bloom.enabled, Effect::Bloom));
@@ -581,7 +588,7 @@ struct SceneRenderer::State {
         // reused.
         RAWFRAME_TRY(
             reflecting->declare(*frame,
-                                kSurfaces && kReflecting,
+                                kReflecting,
                                 now.block,
                                 temporal->enabled() && temporal->reused() ? temporal->before() : mrhiResourceId{},
                                 open.width,
@@ -612,6 +619,7 @@ struct SceneRenderer::State {
                                      open.height,
                                      kSampling ? frame->samples : 1,
                                      occlusion->enabled() || reflecting->enabled(),
+                                     kReflecting,
                                      kTransmits,
                                      kHalving));
         // Each material's own program's pipelines, as this frame draws its
@@ -636,11 +644,13 @@ struct SceneRenderer::State {
                 // any: an opaque model's depth only where it moves its
                 // vertices.
                 const bool kMoves = kRun.program->moves;
-                const std::optional<Shade> kPrepass = kMasked
-                                                          ? std::optional{kSurfaced ? Shade::CutSurfaces : Shade::Cut}
-                                                      : kOpaque && kSurfaced ? std::optional{Shade::Surfaces}
-                                                      : kOpaque && kMoves    ? std::optional{Shade::Depth}
-                                                                             : std::nullopt;
+                const std::optional<Shade> kPrepass =
+                    kMasked                ? std::optional{!kSurfaced    ? Shade::Cut
+                                                           : kReflecting ? Shade::CutBentSurfaces
+                                                                         : Shade::CutSurfaces}
+                    : kOpaque && kSurfaced ? std::optional{kReflecting ? Shade::BentSurfaces : Shade::Surfaces}
+                    : kOpaque && kMoves    ? std::optional{Shade::Depth}
+                                           : std::nullopt;
                 // A masked model casting shadows is cut by its program there
                 // too, as is a translucent one by what it covers,
                 // and a moving one is moved there.
@@ -726,7 +736,7 @@ struct SceneRenderer::State {
         shadows->readBy(reads);
         RAWFRAME_TRY(models->addPrepass(reads));
         RAWFRAME_TRY(occlusion->addPasses(models->depth(), models->surfaces()));
-        RAWFRAME_TRY(reflecting->addPasses(models->depth(), models->surfaces()));
+        RAWFRAME_TRY(reflecting->addPasses(models->depth(), models->surfaces(), models->bent()));
         RAWFRAME_TRY(contact->addPasses(models->depth()));
         // The models, then the sky where none lies, drawn with the exposure
         // the device holds, reading what the occlusion found and

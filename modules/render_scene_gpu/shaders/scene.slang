@@ -367,12 +367,37 @@ bool cutAway(Corner corner, Evaluated evaluated)
     return evaluated.opacity < materials[blobOf(corner.material) + 3u].z;
 }
 
-// Each point's normal in the World's axes, turned toward the eye, and the
-// roughness its material gives.
-float4 surfaceOf(Corner corner, Evaluated evaluated)
+// Each point's mesh's normal in the World's axes, turned toward the eye, and
+// the roughness its material gives; and the normal its material bends that
+// to, folded onto an octahedron. The ambient occlusion takes the mesh's: by
+// the bent one a flat wall would hide itself where its normal map leans, a
+// sixth of the light on a bed of gravel. The reflections take the bent one.
+struct Left
+{
+    float4 surface : SV_Target0;
+    float2 bent : SV_Target1;
+}
+
+// A direction folded onto an octahedron whose middle is up, so that half
+// floats hold each of the World's axes as it is; reflect.slang unfolds it.
+float2 folded(float3 direction)
+{
+    const float3 on = direction / (abs(direction.x) + abs(direction.y) + abs(direction.z));
+    const float2 sides = select(on.xz >= float2(0.0), float2(1.0), float2(-1.0));
+    return select(on.y >= 0.0, on.xz, (1.0 - abs(on.zx)) * sides);
+}
+
+Left surfaceOf(Corner corner, Evaluated evaluated)
 {
     const float3 normal = normalize(corner.normal);
-    return float4(dot(normal, corner.placed) > 0.0 ? -normal : normal, evaluated.roughness);
+    const float side = dot(normal, corner.placed) > 0.0 ? -1.0 : 1.0;
+    Left left;
+    left.surface = float4(normal * side, evaluated.roughness);
+    // A graph's normal is what is connected: of any length, or none.
+    const float square = dot(evaluated.normal, evaluated.normal);
+    const float3 bent = square > 1e-12 && square < 1e12 ? evaluated.normal / sqrt(square) : normal;
+    left.bent = folded(bent * side);
+    return left;
 }
 
 // The masked models in the depth prepass: where the material's
@@ -395,9 +420,9 @@ void cut(Corner corner, bool front: SV_IsFrontFace)
 }
 
 // The models in the depth prepass when a screen-space effect asks for
-// their surfaces, into the normal-roughness target.
+// their surfaces, into the normal-roughness target and the bent normals'.
 [shader("fragment")]
-float4 normal(Corner corner, bool front: SV_IsFrontFace) : SV_Target0
+Left normal(Corner corner, bool front: SV_IsFrontFace)
 {
     const Evaluated evaluated = Material.evaluate(pointOf(corner, front));
     if (unreadable(corner))
@@ -409,9 +434,9 @@ float4 normal(Corner corner, bool front: SV_IsFrontFace) : SV_Target0
 
 // The masked models in the depth prepass when a screen-space effect asks
 // for their surfaces: cut as "cut" cuts them, and where they
-// stand, their normal and roughness as "normal" gives them.
+// stand, their normals and roughness as "normal" gives them.
 [shader("fragment")]
-float4 cutNormal(Corner corner, bool front: SV_IsFrontFace) : SV_Target0
+Left cutNormal(Corner corner, bool front: SV_IsFrontFace)
 {
     const Evaluated evaluated = Material.evaluate(pointOf(corner, front));
     const bool away = cutAway(corner, evaluated);
