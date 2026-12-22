@@ -78,7 +78,7 @@ static float PairSpeed(const mvfxPairContact* c, const mvfxBody* a, const mvfxBo
 static void AddPair(const mvfxRigidSolve* s, int32_t a, int32_t b, const mvfxBodyContacts* list)
 {
     mvfxEmitterState* state = &s->instance->emitters[s->emitter];
-    int64_t room = (int64_t)s->rigid->bodyContacts * state->count;
+    int64_t room = (int64_t)s->rigid->maxBodyContacts * state->count;
     mvfxBody bodyA = mvfxLoadBody(s, a);
     mvfxBody bodyB = mvfxLoadBody(s, b);
     for (int32_t i = 0; i < list->count; ++i)
@@ -352,7 +352,7 @@ void mvfxFindBodyPairs(const mvfxRigidSolve* s, int32_t count)
 {
     mvfxEmitterState* state = &s->instance->emitters[s->emitter];
     state->rigidPairCount = 0;
-    if (s->rigid->bodyContacts == 0 || count < 2)
+    if (s->rigid->maxBodyContacts == 0 || count < 2)
     {
         return;
     }
@@ -371,7 +371,7 @@ bool mvfxWakeTouching(const mvfxRigidSolve* s, int32_t count)
     {
         asleep += mvfxBodyAsleep(s, i) ? 1 : 0;
     }
-    if (s->rigid->bodyContacts == 0 || asleep == 0 || asleep == count)
+    if (s->rigid->maxBodyContacts == 0 || asleep == 0 || asleep == count)
     {
         return false;
     }

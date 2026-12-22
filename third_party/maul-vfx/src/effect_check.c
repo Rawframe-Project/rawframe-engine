@@ -137,7 +137,7 @@ static mvfxResult CheckMotion(const mvfxFieldPath* at, const mvfxMotion* motion)
 
 // The field of an emitter def out of a range that no named bound covers,
 // 0 for none.
-static uint32_t RefusedEmitterField(const mvfxEmitterDef* def)
+static uint32_t RefusedEmitterField(const mvfxEmitterDef* def, int32_t parameterCount)
 {
     if (def->capacity < 1)
     {
@@ -164,16 +164,21 @@ static uint32_t RefusedEmitterField(const mvfxEmitterDef* def)
     {
         return MVFX_TAG_EMITTER_DEF_HOST_SPAWN_CAPACITY;
     }
+    if (def->rateParameter < -1 || def->rateParameter >= parameterCount)
+    {
+        return MVFX_TAG_EMITTER_DEF_RATE_PARAMETER;
+    }
     return def->rateCurve.keyCount < 0 ? MVFX_TAG_EMITTER_DEF_RATE_CURVE : 0;
 }
 
-static mvfxResult CheckEmitterDef(const mvfxFieldPath* at, const mvfxEmitterDef* def)
+static mvfxResult CheckEmitterDef(const mvfxFieldPath* at, const mvfxEmitterDef* def,
+                                  int32_t parameterCount)
 {
     if (def->cookie != MVFX_EMITTER_DEF_COOKIE)
     {
         return mvfxRefuseHere(at, mvfx_errorInvalid);
     }
-    uint32_t refused = RefusedEmitterField(def);
+    uint32_t refused = RefusedEmitterField(def, parameterCount);
     if (refused != 0)
     {
         return mvfxRefuseField(at, refused, mvfx_errorInvalid);
@@ -216,7 +221,9 @@ static mvfxResult CheckEmitterDef(const mvfxFieldPath* at, const mvfxEmitterDef*
     mvfxFieldPath shape = mvfxFieldIn(at, MVFX_TAG_EMITTER_DEF_SHAPE, -1);
     valid = valid != mvfx_success ? valid : mvfxCheckShape(&shape, &def->shape);
     mvfxFieldPath velocity = mvfxFieldIn(at, MVFX_TAG_EMITTER_DEF_VELOCITY, -1);
-    return valid != mvfx_success ? valid : mvfxCheckVelocity(&velocity, &def->velocity);
+    return valid != mvfx_success
+               ? valid
+               : mvfxCheckVelocity(&velocity, &def->velocity, def->duration > 0.0f, parameterCount);
 }
 
 // Whether a lifetime is valid: required, and a range of lives above 0
@@ -879,7 +886,7 @@ static mvfxResult CheckEmitter(const mvfxFieldPath* root, const mvfxEffectDef* d
     const mvfxEmitterDef* emitter = &def->emitters[i];
     mvfxFieldPath at = mvfxFieldIn(root, MVFX_TAG_EFFECT_DEF_EMITTERS, i);
     mvfxFieldPath water = mvfxFieldIn(&at, MVFX_TAG_EMITTER_DEF_WATER, -1);
-    mvfxResult checked = CheckEmitterDef(&at, emitter);
+    mvfxResult checked = CheckEmitterDef(&at, emitter, def->parameterCount);
     checked = checked != mvfx_success ? checked : CheckValues(&at, emitter, def->parameterCount);
     checked = checked != mvfx_success ? checked : CheckEventSpawn(&at, def, i);
     checked = checked != mvfx_success ? checked : CheckNeighborSource(&at, def, i);

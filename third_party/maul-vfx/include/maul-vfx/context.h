@@ -145,14 +145,15 @@ extern "C"
     MVFX_API uint64_t mvfxContext_GetMisuse(const mvfxContext* context);
 
     /// Returns the particles the context's instances hold against its
-    /// budget: the sum of their emitters' capacities at their quality
-    /// levels.
+    /// budget (mvfxContextLimits.particles): the sum of their emitters'
+    /// capacities at their quality levels, not the particles alive
+    /// (mvfxEmitterStats.live).
     ///
     /// @param context  The context.
     /// @return The particles held now; 0 for a NULL context.
     /// @par Thread safety
     /// Safe from any thread; the context is used by one thread at a time.
-    MVFX_API int64_t mvfxContext_GetParticles(const mvfxContext* context);
+    MVFX_API int64_t mvfxContext_GetHeldParticles(const mvfxContext* context);
 
     /// Sets the host's wind: the velocity, in the world's space, that the
     /// host winds (mvfx_forceHostWind) of every instance pull toward. A step

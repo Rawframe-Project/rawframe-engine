@@ -266,7 +266,7 @@ MVFX_NODISCARD static bool Holds(const mvfxGasSource* source, const float local[
         square += d[k] * d[k];
         inside = inside && fabsf(d[k]) <= source->halfExtents[k];
     }
-    return source->shape == mvfx_gasSphere ? square <= source->radius * source->radius : inside;
+    return source->shape == mvfx_volumeSphere ? square <= source->radius * source->radius : inside;
 }
 
 // A point's place in the box's frame, a cell's center or (across axis) a
@@ -291,7 +291,7 @@ static void Reach(const mvfxGasSource* source, const mvfxGasLattice* l, int32_t 
     mvfxGasPoints(l, axis, m);
     for (int32_t k = 0; k < 3; ++k)
     {
-        float extent = source->shape == mvfx_gasSphere ? source->radius : source->halfExtents[k];
+        float extent = source->shape == mvfx_volumeSphere ? source->radius : source->halfExtents[k];
         float offset = 0.5f * (float)l->n[k] - (k == axis ? 0.0f : 0.5f);
         float low = (source->center[k] - extent) / l->cell + offset;
         float high = (source->center[k] + extent) / l->cell + offset;

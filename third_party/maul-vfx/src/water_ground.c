@@ -172,7 +172,8 @@ MVFX_NODISCARD static bool Covers(const mvfxWaterSource* source, float x, float 
 {
     float dx = x - source->center[0];
     float dz = z - source->center[2];
-    return source->shape != mvfx_gasSphere || dx * dx + dz * dz <= source->radius * source->radius;
+    return source->shape != mvfx_volumeSphere ||
+           dx * dx + dz * dz <= source->radius * source->radius;
 }
 
 void mvfxPourWaterSources(mvfxInstance* instance, int32_t w, double seconds)
@@ -185,7 +186,7 @@ void mvfxPourWaterSources(mvfxInstance* instance, int32_t w, double seconds)
     for (int32_t s = 0; s < water->def.sourceCount; ++s)
     {
         const mvfxWaterSource* source = &water->sources[s];
-        bool sphere = source->shape == mvfx_gasSphere;
+        bool sphere = source->shape == mvfx_volumeSphere;
         float reach[2] = {sphere ? source->radius : source->halfExtents[0],
                           sphere ? source->radius : source->halfExtents[2]};
         int32_t xs[2];

@@ -301,13 +301,13 @@ extern "C"
         // The turbulence's noise.
         mvfxNoise noise;
         // The vector field's grid, of three components (it may not be
-        // destroyed while the effect is alive), and its box: the size along
-        // each axis (above 0 and at most MVFX_MAX_EXTENT) and how it is
-        // turned (a unit quaternion, its length within 0.001 of 1), the grid's
-        // points spread over it from face to face (one point a cell more
-        // with the repeat border), and the vectors turning with it.
+        // destroyed while the effect is alive), and its box about point: the
+        // half extents, each above 0 and at most MVFX_MAX_EXTENT, and how it
+        // is turned (a unit quaternion, its length within 0.001 of 1), the
+        // grid's points spread over it from face to face (one point a cell
+        // more with the repeat border), and the vectors turning with it.
         mvfxGridId grid;
-        float boxSize[3];
+        float halfExtents[3];
         float boxRotation[4];
         mvfxGridBorder border;
         // The gas a gas force follows: its index in the effect's def.
@@ -584,7 +584,7 @@ extern "C"
         // neighbors are left to their constraints). A point's candidates are
         // found once a step, those within the thickness plus twice the
         // farthest a point goes in the step at its speed and gravity, at most
-        // selfContacts of them (1 to MVFX_MAX_NEIGHBORS; a point with more is
+        // maxSelfContacts of them (1 to MVFX_MAX_NEIGHBORS; a point with more is
         // counted, mvfxEmitterStats.selfContactCappedPointCount); in each substep
         // after the constraints, each pair closer than the thickness is
         // parted and its sliding over the substep slowed by up to
@@ -592,7 +592,7 @@ extern "C"
         // places, each point moved by its pairs' mean.
         float selfThickness;
         float selfFriction;
-        int32_t selfContacts;
+        int32_t maxSelfContacts;
         // How far a stretch constraint (between neighbors across or down) may
         // stretch before it tears for good: it tears when, after a substep's
         // projections, it is longer than its rest times 1 + tearStrain. A
@@ -775,7 +775,7 @@ extern "C"
         // it (0.5 mm at 27); the heavier landing presses it further for the
         // impact's substeps (dropped 2 m, 1.2 mm at 8, 9 mm at 16, 22 mm at
         // 27), pushed back out after.
-        int32_t bodyContacts;
+        int32_t maxBodyContacts;
         // A hull's mesh, its hull that of the positions the mesh was
         // created with: mvfxMesh_SetPositions moves no hull, before the
         // effect is created or after. A hull kept out of a box meets the
@@ -1128,6 +1128,16 @@ extern "C"
         // all; a step owing more than its capacity (a long jump) drops the
         // rest.
         float ratePerDistance;
+        // The parameter whose x multiplies rate and ratePerDistance, an
+        // index below the effect's count; -1 for none. Each step reads it
+        // at its start and holds it over the step, below 0 as 0, and what
+        // the emitter owed by then stays owed, so a rate that changes loses
+        // and repeats no birth, and steps of any length give the same
+        // births between two changes. A value taking either rate past its
+        // limit is refused as a source's past its cap is
+        // (mvfxInstance_SetParameter). While its rate may rise from 0, an
+        // emitter still counts as spawning.
+        int32_t rateParameter;
         // The share of the instance's velocity its particles set off with,
         // from -10 to 10; only in world space.
         float inheritVelocity;

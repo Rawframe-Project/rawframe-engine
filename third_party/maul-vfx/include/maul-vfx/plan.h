@@ -377,7 +377,10 @@ extern "C"
         const mvfxPlannedBirth* births;
         int32_t birthCount;
         uint64_t birthsDropped;
-        // The host's particles its births name, staying as the births do.
+        // The host's particles, which the plan's first births are in the
+        // same order, staying as the births do. One the host gave no
+        // place is the emitter's own: its birth names none and its entry
+        // here is zeroed.
         const mvfxPlannedHostBirth* hostBirths;
         int32_t hostBirthCount;
         // For units held to the host's frames, the frames the host set
@@ -646,6 +649,25 @@ extern "C"
         float arcSpeed;
     } mvfxShapeView;
 
+    // A value source as compiled, for a GPU part to draw as the CPU path
+    // does: its kind, whether one draw serves every component, its
+    // components, its bounds, the instance parameter it reads, and its
+    // baked curve (MVFX_CURVE_SAMPLES samples, then the domain's start
+    // and the factor to a sample position) or gradient (MVFX_CURVE_SAMPLES
+    // linear RGBA samples), each NULL where it has none, staying while the
+    // effect does.
+    typedef struct mvfxSourceView
+    {
+        mvfxSourceKind kind;
+        bool uniform;
+        int32_t components;
+        float min[4];
+        float max[4];
+        int32_t parameter;
+        const float* curve;
+        const float* gradient;
+    } mvfxSourceView;
+
     // A velocity as compiled: its axis's two tangents and its cone's
     // cosine added to its def.
     typedef struct mvfxVelocityView
@@ -656,8 +678,7 @@ extern "C"
         float tangentB[3];
         float coneCosine;
         float randomize;
-        float speedMin;
-        float speedMax;
+        mvfxSourceView speed;
     } mvfxVelocityView;
 
     // Where an emitter's particles keep their values, as the CPU path
@@ -715,25 +736,6 @@ extern "C"
         int16_t affine;
         int32_t count;
     } mvfxAttributeArrays;
-
-    // A value source as compiled, for a GPU part to draw as the CPU path
-    // does: its kind, whether one draw serves every component, its
-    // components, its bounds, the instance parameter it reads, and its
-    // baked curve (MVFX_CURVE_SAMPLES samples, then the domain's start
-    // and the factor to a sample position) or gradient (MVFX_CURVE_SAMPLES
-    // linear RGBA samples), each NULL where it has none, staying while the
-    // effect does.
-    typedef struct mvfxSourceView
-    {
-        mvfxSourceKind kind;
-        bool uniform;
-        int32_t components;
-        float min[4];
-        float max[4];
-        int32_t parameter;
-        const float* curve;
-        const float* gradient;
-    } mvfxSourceView;
 
     // A value over a particle's life as compiled: its value times its
     // curve's baked samples (MVFX_CURVE_SAMPLES, then the domain's start

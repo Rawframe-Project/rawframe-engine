@@ -72,10 +72,29 @@ MVFX_NODISCARD static bool IsWhite(const mvfxGradient* gradient)
     return gradient->colorKeyCount == 0 && gradient->alphaKeyCount == 0;
 }
 
+// Raises the reach of the parameter scaling the emitter's rates to the
+// larger share either rate, at its curve's highest, takes of its limit.
+static void RateParameterReach(const mvfxEmitterDef* def, double reach[MVFX_MAX_PARAMETERS][4])
+{
+    if (def->rateParameter < 0 || def->rateParameter >= MVFX_MAX_PARAMETERS)
+    {
+        return;
+    }
+    // The curve's own largest sample, found without a table: the check and
+    // the compile call this deep in a stack that may have 64 KB.
+    double highest =
+        def->rateCurve.keyCount > 0 ? mvfxCurveLargest(&def->rateCurve, 0.0f, 1.0f) : 1.0;
+    double* held = &reach[def->rateParameter][0];
+    *held = fmax(*held, (double)def->rate * highest / (double)MVFX_MAX_SPAWN_RATE);
+    *held = fmax(*held, (double)def->ratePerDistance / (double)MVFX_MAX_DISTANCE_RATE);
+}
+
 void mvfxAddParameterReach(const mvfxEmitterDef* def, double reach[MVFX_MAX_PARAMETERS][4])
 {
     mvfxSourceCaps caps;
     mvfxSourceCapsOf(&def->overLife, def->custom, def->customCount, &caps);
+    mvfxScalarParameterReach(&def->velocity.speed, MVFX_MAX_EXTENT, reach);
+    RateParameterReach(def, reach);
     const mvfxScalarSource* scalars[4] = {&def->lifetime, &def->angle, &def->spin,
                                           &def->motion.dragScale};
     const float scalarCaps[4] = {MVFX_MAX_DRAW, MVFX_MAX_DRAW, caps.stored.spin, MVFX_MAX_DRAW};
@@ -205,6 +224,7 @@ static void CountTables(const mvfxEmitterDef* def, int32_t* curves, int32_t* gra
                                           &def->angularVelocity};
     *curves += mvfxScalarCurves(&def->lifetime) + mvfxScalarCurves(&def->angle) +
                mvfxScalarCurves(&def->spin) + mvfxScalarCurves(&def->motion.dragScale) +
+               mvfxScalarCurves(&def->velocity.speed) +
                mvfxVelocityModuleCurves(&def->velocityModules);
     for (int32_t v = 0; v < 4; ++v)
     {
@@ -376,13 +396,14 @@ static void CompileEmitter(const mvfxEmitterDef* source, struct mvfxMesh* mesh,
         .plan = PlanAttributes(source),
         .space = source->space,
         .ratePerDistance = source->ratePerDistance,
+        .rateParameter = source->rateParameter,
         .inheritVelocity = source->inheritVelocity,
         .hostSpawnCapacity = source->hostSpawnCapacity,
     };
     space->nextBurst += source->burstCount;
     CompileValues(source, &space->values, out);
     mvfxCompileShape(&source->shape, mesh, &out->shape);
-    mvfxCompileVelocity(&source->velocity, &out->velocity);
+    mvfxCompileVelocity(&source->velocity, source->duration > 0.0f, &space->values, &out->velocity);
     double seconds = (double)out->duration / (double)MVFX_TICKS_PER_SECOND;
     out->loopIntegral = curve != nullptr
                             ? seconds * curve->integral.cumulative[MVFX_CURVE_SAMPLES - 1]

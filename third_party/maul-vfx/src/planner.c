@@ -186,6 +186,14 @@ static void PlanHostBirths(mvfxInstance* instance, int32_t emitter)
         const mvfxHostBirth* host = &state->hostQueue[h];
         uint64_t serial = state->owed + (uint64_t)h;
         mvfxPlannedHostBirth* out = &state->planHosts[state->planHostCount];
+        if (host->batchCount > 0)
+        {
+            // One of the emitter's own, among the host's: nothing given.
+            *out = (mvfxPlannedHostBirth){0};
+            state->planHostCount += 1;
+            Write(instance, emitter, serial, start, host->batchIndex, host->batchCount, UINT32_MAX);
+            continue;
+        }
         *out =
             (mvfxPlannedHostBirth){.given = GivenOf(instance, emitter, host), .frame = host->frame};
         for (int32_t k = 0; k < 3; ++k)
@@ -295,6 +303,7 @@ void mvfxPlanEmitter(mvfxInstance* instance, int32_t emitter)
         state->hostCount = 0;
         return;
     }
+    mvfxScaleRate(instance, emitter);
     mvfxPlanDistance(instance, emitter);
     // The forces and colliders of the step, held over the plan.
     mvfxResolveEmitter(instance, emitter);

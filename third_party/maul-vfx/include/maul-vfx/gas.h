@@ -101,16 +101,16 @@ extern "C"
         mvfx_gasSurface = 2,
     };
 
-    // Where a gas's box is.
-    typedef int32_t mvfxGasSpace;
+    // Where the box of a gas or of a water surface is.
+    typedef int32_t mvfxVolumeSpace;
     enum
     {
-        // In the instance's frame: the box moves with the instance, and its
-        // gas with it (a torch's flame).
-        mvfx_gasLocal = 0,
-        // Where the instance was created: the box stays, and the gas is
+        // In the instance's frame: the box moves with the instance, and what
+        // it holds with it (a torch's flame).
+        mvfx_volumeLocal = 0,
+        // Where the instance was created: the box stays, and what it holds is
         // left behind as the instance moves (smoke).
-        mvfx_gasWorld = 1,
+        mvfx_volumeWorld = 1,
     };
 
     // A gas's fields.
@@ -144,12 +144,12 @@ extern "C"
         mvfx_gasMacCormack = 1,
     };
 
-    // A source's shape.
-    typedef int32_t mvfxGasShape;
+    // The shape of a gas's or a water surface's source.
+    typedef int32_t mvfxVolumeShape;
     enum
     {
-        mvfx_gasSphere = 0,
-        mvfx_gasBox = 1,
+        mvfx_volumeSphere = 0,
+        mvfx_volumeBox = 1,
     };
 
     // A source: a sphere or a box in the gas's box frame (from its
@@ -160,7 +160,7 @@ extern "C"
     // MVFX_MAX_EXTENT in size.
     typedef struct mvfxGasSource
     {
-        mvfxGasShape shape;
+        mvfxVolumeShape shape;
         float center[3];
         // A sphere's radius, a box's half sizes, each above 0 and at most
         // MVFX_MAX_EXTENT.
@@ -224,7 +224,7 @@ extern "C"
         // The box's center in the instance's frame, each component finite
         // and at most MVFX_MAX_EXTENT in size.
         float center[3];
-        mvfxGasSpace space;
+        mvfxVolumeSpace space;
         // Smoke (the default) or a liquid's grid.
         mvfxGasKind kind;
         // A liquid gas's: the time over which a cell filled past full grows
@@ -272,11 +272,11 @@ extern "C"
         // heatLift temperature), its temperature the excess over the
         // surroundings (so dense smoke sinks and heat rises), each weight
         // from 0 to MVFX_MAX_EXTENT. gravity, each component finite and at
-        // most MVFX_MAX_EXTENT in size, is in gravitySpace: mvfx_gasWorld
+        // most MVFX_MAX_EXTENT in size, is in gravitySpace: mvfx_volumeWorld
         // for the world's, turned into the box's frame as the box turns, or
-        // mvfx_gasLocal for the box's own.
+        // mvfx_volumeLocal for the box's own.
         float gravity[3];
-        mvfxGasSpace gravitySpace;
+        mvfxVolumeSpace gravitySpace;
         float densityWeight;
         float heatLift;
         // Vorticity confinement's strength a second, from 0 to

@@ -205,6 +205,8 @@ typedef struct mvfxCompiledEmitter
     double loopIntegral;
     mvfxSimulationSpace space;
     float ratePerDistance;
+    // The parameter scaling both rates, -1 for none.
+    int32_t rateParameter;
     float inheritVelocity;
     int32_t hostSpawnCapacity;
     mvfxCompiledScalar lifetime;
