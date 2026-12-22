@@ -20,12 +20,13 @@ The node library is closed and versioned. Standard subgraphs (the functions in `
 The cook compiles a surface material one of two ways:
 
 - **Blob.** Most graphs fold into a compiled parameter blob, little-endian, that the scene's shaders read without the document. Drawing a blob material needs no shader of its own, so it costs no compile and runs on every backend at once.
-- **Program.** A graph the blob cannot fold (a coat, anisotropy, moving vertices, inline Slang, more texture logic than the blob holds) is written as Slang implementing the scene's `IMaterial` interface and linked with the scene's containers through the pinned shader toolchain, one container per backend, plus the shadow pass's. A program material that moves its vertices places them in every pass, the depth prepass and shadows included; one that transmits is drawn after the opaque models, reading a copy of what they made.
+- **Program.** A graph the blob cannot fold (a coat, anisotropy, moving vertices, inline Slang, more texture logic than the blob holds) is written as Slang implementing the scene's `IMaterial` interface and linked with the scene's containers through the pinned shader toolchain, one container per backend, plus the shadow pass's. The first four textures it reads in the fragment stage take the scene's own material slots; the rest are bound in a table of the material's own, which only its containers declare. A program material that moves its vertices places them in every pass, the depth prepass and shadows included; one that transmits is drawn after the opaque models, reading a copy of what they made.
 
 Without the shader toolchain, a program material is refused by the cook and everything else cooks as before. At run time nothing compiles a shader.
 
 ## Traps
 
 - An unconnected input at its default is left out of the document; writing the default is refused, so a document has one form.
-- A program material may have at most four textures, and may not sample a texture, a normal map or a tangent in the vertex stage.
+- A program material reads at most six textures in the fragment stage and eight in the vertex stage; one read in both counts in each. A device lets a stage bind sixteen; the scene's fragment stage binds ten of its own and declares its four material slots in every container, used or not, so the six fill those four first.
+- In the vertex stage a texture is sampled only at a level the graph names (`sample_texture_2d`'s `level`), or read by the texel (`texel_2d`): no pixel's size picks a level there. A normal map and a tangent are refused in it.
 - A material input left unread by a fragment entry is dropped by Slang, which is why the check refuses fragment inputs that are never read.

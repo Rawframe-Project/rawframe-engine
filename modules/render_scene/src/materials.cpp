@@ -7,6 +7,7 @@
 #include <array>
 #include <span>
 #include <utility>
+#include <vector>
 
 namespace rawframe::render_scene {
 
@@ -15,6 +16,20 @@ SceneTexture sceneTextureOf(const material::SampledTexture& texture) noexcept {
 }
 
 namespace {
+
+/// Where a program's textures lie among a material's: the scene's own slots
+/// at the first four, then the material's own table's, in order.
+std::vector<SceneTexture*> placesOf(const material::ProgramMaterial& program, SceneTextures& textures) {
+    const std::array<SceneTexture*, 4> kShared = {
+        &textures.base, &textures.packed, &textures.emission, &textures.normal};
+    std::vector<SceneTexture*> made;
+    std::size_t shared = 0;
+    std::size_t own = 0;
+    for (const material::TextureSlot& kSlot : material::textureSlots(program.textures)) {
+        made.push_back(kSlot.table == 0 ? kShared.at(shared++) : &textures.own.at(own++));
+    }
+    return made;
+}
 
 result::Result<SceneMaterial> readSurface(std::uint64_t identity,
                                           base::Bits128 id,
@@ -39,11 +54,12 @@ result::Result<SceneMaterial> readSurface(std::uint64_t identity,
         std::ranges::copy(kInstance.parameters, made.blob.begin() + material::kBlobFloats);
         // The textures its texture inputs' overrides give, each at its
         // base's slot, its sampler state the base's.
-        const std::array<SceneTexture*, 4> kSlots = {
-            &made.textures.base, &made.textures.packed, &made.textures.emission, &made.textures.normal};
-        for (std::size_t slot = 0; slot < kSlots.size(); ++slot) {
-            if (kInstance.textures.at(slot) != 0) {
-                kSlots.at(slot)->id = kInstance.textures.at(slot);
+        if (made.program != nullptr) {
+            const std::vector<SceneTexture*> kPlaces = placesOf(*made.program, made.textures);
+            for (std::size_t slot = 0; slot < kPlaces.size(); ++slot) {
+                if (kInstance.textures.at(slot) != 0) {
+                    kPlaces[slot]->id = kInstance.textures.at(slot);
+                }
             }
         }
         return made;
@@ -60,18 +76,18 @@ result::Result<SceneMaterial> readSurface(std::uint64_t identity,
                                          .blend = program->blend,
                                          .alphaCutoff = program->alphaCutoff,
                                          .doubleSided = program->doubleSided};
-        std::array<SceneTexture, 4> slots{};
-        for (std::size_t at = 0; at < program->textures.size(); ++at) {
-            slots.at(at) = sceneTextureOf(program->textures[at]);
+        SceneTextures textures;
+        const std::vector<SceneTexture*> kPlaces = placesOf(*program, textures);
+        for (std::size_t at = 0; at < kPlaces.size(); ++at) {
+            *kPlaces[at] = sceneTextureOf(program->textures[at].texture);
         }
-        return SceneMaterial{
-            .id = identity,
-            .blob = sceneBlobOf(material::blobOf(kStates), program->parameters),
-            // A transmitting model is drawn after the opaque, over a copy of
-            // what they made, as the translucent are.
-            .translucent = program->blend == material::Blend::Translucent || program->transmits,
-            .textures = {.base = slots[0], .packed = slots[1], .emission = slots[2], .normal = slots[3]},
-            .program = program};
+        return SceneMaterial{.id = identity,
+                             .blob = sceneBlobOf(material::blobOf(kStates), program->parameters),
+                             // A transmitting model is drawn after the opaque, over a copy of
+                             // what they made, as the translucent are.
+                             .translucent = program->blend == material::Blend::Translucent || program->transmits,
+                             .textures = textures,
+                             .program = program};
     }
     RAWFRAME_TRY_ASSIGN(const material::Qualities kQualities, material::decode(kBytes));
     const material::Material& kMaterial = kQualities.at(static_cast<std::size_t>(quality));

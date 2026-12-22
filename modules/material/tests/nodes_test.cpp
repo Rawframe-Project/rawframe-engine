@@ -9,17 +9,25 @@
 #include "generated/arithmetic_material.h"
 #include "generated/facing_graph.h"
 #include "generated/facing_material.h"
+#include "generated/heights_bindings.h"
+#include "generated/heights_graph.h"
+#include "generated/heights_material.h"
 #include "generated/rising_graph.h"
 #include "generated/rising_material.h"
+#include "generated/scene_interface.h"
 #include "generated/tinted_graph.h"
 #include "generated/tinted_material.h"
+#include "rawframe/document/json.h"
 #include "rawframe/material/errors.h"
 #include "rawframe/material/material.h"
 #include "rawframe/test/test.h"
 #include "surface_documents.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -104,8 +112,8 @@ RAWFRAME_TEST(AMaterialMovesItsVerticesAtThePresentedWorldsTime) {
     RAWFRAME_EXPECT(kStill.has_value() && !kStill->moves &&
                     kStill->source.contains("static float3 offset(Placed placed)\n    {\n        return float3(0.0);"));
     // The timeline is the simulation's, named; the offset connected; a
-    // combine3 of floats; a normalized vec3; no texture in the vertex
-    // stage.
+    // combine3 of floats; a normalized vec3; no texture sampled in the
+    // vertex stage without its level.
     for (const Value& kTimeline : {Value{}, Value::string("frame"), Value::real(1)}) {
         graph::Document wrong = kWaved;
         wrong.nodes[1] = timeOf(kTimeline);
@@ -158,6 +166,182 @@ RAWFRAME_TEST(AGraphRisingWithTimeIsWrittenAsTheSlangTheScenesTestsDraw) {
     const auto kWritten = generateSlang(*kRead);
     const std::string_view kGolden{reinterpret_cast<const char*>(kRisingGraph.data()), kRisingGraph.size()};
     RAWFRAME_EXPECT(kWritten.has_value() && kWritten->moves && kWritten->source == kGolden);
+}
+
+RAWFRAME_TEST(AGraphReadingTexturesInBothStagesIsWrittenAsTheSlangTheScenesTestsDraw) {
+    // heights.material colors its model by six textures, four sampled and
+    // two read by the texel, and lifts it by two more: a texel's alpha, and
+    // the alpha of a level the graph names.
+    const std::string_view kDocument{reinterpret_cast<const char*>(kHeightsMaterial.data()), kHeightsMaterial.size()};
+    const auto kRead = readMaterial(kDocument);
+    RAWFRAME_EXPECT(kRead.has_value());
+    if (!kRead.has_value()) {
+        return;
+    }
+    const auto kWritten = generateSlang(*kRead);
+    RAWFRAME_EXPECT(kWritten.has_value());
+    if (!kWritten.has_value()) {
+        std::printf("%s\n", std::string{kWritten.error().description()}.c_str());
+        return;
+    }
+    const std::string_view kGolden{reinterpret_cast<const char*>(kHeightsGraph.data()), kHeightsGraph.size()};
+    const std::string_view kBindings{reinterpret_cast<const char*>(kHeightsBindings.data()), kHeightsBindings.size()};
+    RAWFRAME_EXPECT(kWritten->moves && kWritten->source == kGolden && kWritten->bindings == kBindings);
+    if (kWritten->source != kGolden || kWritten->bindings != kBindings) {
+        std::printf("%s\n%s", kWritten->source.c_str(), kWritten->bindings.c_str());
+    }
+    std::vector<std::uint64_t> ids;
+    for (const ProgramTexture& kTexture : kWritten->textures) {
+        ids.push_back(kTexture.texture.id);
+    }
+    RAWFRAME_EXPECT(ids == (std::vector<std::uint64_t>{0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xb1, 0xb2}));
+    // The scene's own four slots, then the material's table: a sampler
+    // beside each sampled texture alone.
+    const std::vector<TextureSlot> kSlots = textureSlots(kWritten->textures);
+    RAWFRAME_EXPECT(kSlots == (std::vector<TextureSlot>{{.table = 0, .slot = 10},
+                                                        {.table = 0, .slot = 12},
+                                                        {.table = 0, .slot = 14},
+                                                        {.table = 0, .slot = 16},
+                                                        {.table = 1, .slot = 0},
+                                                        {.table = 1, .slot = 2, .sampler = false},
+                                                        {.table = 1, .slot = 3, .sampler = false},
+                                                        {.table = 1, .slot = 4}}));
+    // No blob samples at a level or reads a texel.
+    RAWFRAME_EXPECT(refusedWith(compileQualities(*kRead), MaterialError::Unsupported));
+}
+
+RAWFRAME_TEST(AStageReadsNoMoreTexturesThanItMay) {
+    // `count` textures' alphas added up, in the vertex stage or in the
+    // fragment stage, each read by the texel.
+    const auto kReading = [](std::size_t count, bool vertex) {
+        std::vector<graph::Node> nodes;
+        Value sum = Value::real(0);
+        for (std::size_t each = 0; each < count; ++each) {
+            const graph::NodeId kTexel = 0x2f00000000000200ULL + (2 * each);
+            const std::string kDigits = "00000000000000a" + std::to_string(each);
+            nodes.push_back(nodeOf(
+                kTexel, kTexel2dType, objectOf({{"texture", Value::string(kDigits)}}), objectOf({{"at", pair(0, 0)}})));
+            nodes.push_back(mathOf(kTexel + 1, kAddType, std::move(sum), from(kTexel, "alpha")));
+            sum = from(kTexel + 1, "out");
+        }
+        if (!vertex) {
+            return surfaceOf(objectOf({{"base_metalness", std::move(sum)}}), std::move(nodes));
+        }
+        const graph::NodeId kUp = 0x2f00000000000200ULL + (2 * count);
+        nodes.push_back(combineOf(kUp, Value::real(0), std::move(sum), Value::real(0)));
+        return surfaceOf(objectOf({{"position_offset", from(kUp, "out")}}), std::move(nodes));
+    };
+    for (const bool kVertex : {false, true}) {
+        const std::size_t kMost = kVertex ? kVertexTextures : kFragmentTextures;
+        const auto kFull = generateSlang(kReading(kMost, kVertex));
+        RAWFRAME_EXPECT(kFull.has_value() && kFull->textures.size() == kMost);
+        // The refusal names the limit and the count.
+        const auto kOver = generateSlang(kReading(kMost + 1, kVertex));
+        RAWFRAME_EXPECT(refusedWith(kOver, MaterialError::Unsupported));
+        if (!kOver.has_value()) {
+            const std::string kWhy{kOver.error().description()};
+            RAWFRAME_EXPECT(kWhy.contains(std::to_string(kMost)) && kWhy.contains(std::to_string(kMost + 1)) &&
+                            kWhy.contains(kVertex ? "vertex" : "fragment"));
+        }
+    }
+}
+
+RAWFRAME_TEST(AFullStageDeclaresNoMoreTexturesThanADeviceBinds) {
+    // A device counts what a container declares, not what its material reads:
+    // the scene's own textures and its four material slots, which every
+    // container has, with what the material's bindings add. Six textures in
+    // the fragment stage, of which the first `exact` or the last are read by
+    // the texel, and eight in the vertex stage.
+    const auto kDeclared = [](const document::Value& bindings, std::string_view stage, std::set<std::string>& slots) {
+        for (const document::Value& kEach : bindings.items()) {
+            const bool kTexture = *kEach.find("kind")->text() == "sampled_texture";
+            const bool kStage =
+                std::ranges::any_of(kEach.find("stages")->items(), [stage](const document::Value& each) {
+                    return *each.text() == stage;
+                });
+            if (kTexture && kStage) {
+                slots.insert(std::to_string(*kEach.find("table")->integer()) + ":" +
+                             std::to_string(*kEach.find("slot")->integer()));
+            }
+        }
+    };
+    const auto kScene = document::parse(
+        std::string_view{reinterpret_cast<const char*>(kSceneInterface.data()), kSceneInterface.size()});
+    RAWFRAME_EXPECT(kScene.has_value());
+    if (!kScene.has_value()) {
+        return;
+    }
+    for (std::size_t exact = 0; exact <= kFragmentTextures; ++exact) {
+        for (const bool kFirst : {true, false}) {
+            std::vector<graph::Node> nodes;
+            Value sum = Value::real(0);
+            for (std::size_t each = 0; each < kFragmentTextures + kVertexTextures; ++each) {
+                const bool kVertex = each >= kFragmentTextures;
+                const bool kExact = !kVertex && (kFirst ? each < exact : each >= kFragmentTextures - exact);
+                const graph::NodeId kId = 0x2f00000000000300ULL + (2 * each);
+                Value params =
+                    objectOf({{"texture", Value::string("00000000000000b" + std::string{"0123456789abcdef"[each]})}});
+                nodes.push_back(kExact ? nodeOf(kId, kTexel2dType, std::move(params), objectOf({{"at", pair(0, 0)}}))
+                                       : nodeOf(kId,
+                                                kSampleTexture2dType,
+                                                std::move(params),
+                                                kVertex ? objectOf({{"level", Value::real(0)}}) : Value::object()));
+                nodes.push_back(mathOf(kId + 1, kAddType, std::move(sum), from(kId, "alpha")));
+                sum = each + 1 == kFragmentTextures ? Value::real(0) : from(kId + 1, "out");
+            }
+            const graph::NodeId kUp = 0x2f00000000000400ULL;
+            nodes.push_back(combineOf(kUp, Value::real(0), std::move(sum), Value::real(0)));
+            const auto kWritten = generateSlang(surfaceOf(
+                objectOf({{"base_metalness", from(0x2f00000000000300ULL + (2 * kFragmentTextures) - 1, "out")},
+                          {"position_offset", from(kUp, "out")}}),
+                std::move(nodes)));
+            RAWFRAME_EXPECT(kWritten.has_value());
+            const auto kBindings = kWritten.has_value() ? document::parse(kWritten->bindings) : document::parse("[]");
+            RAWFRAME_EXPECT(kBindings.has_value());
+            if (!kWritten.has_value() || !kBindings.has_value()) {
+                return;
+            }
+            std::set<std::string> fragment;
+            std::set<std::string> vertex;
+            kDeclared(*kScene->find("bindings"), "fragment", fragment);
+            kDeclared(*kBindings, "fragment", fragment);
+            kDeclared(*kScene->find("bindings"), "vertex", vertex);
+            kDeclared(*kBindings, "vertex", vertex);
+            RAWFRAME_EXPECT(kWritten->textures.size() == kProgramTextures && fragment.size() == 16 &&
+                            vertex.size() == kVertexTextures);
+        }
+    }
+}
+
+RAWFRAME_TEST(ATexelsNodeSaysWhichTexelOfWhichTexture) {
+    const auto kRefused = [](Value params, Value inputs) {
+        return refusedWith(
+            validateSurface(surfaceOf(objectOf({{"base_color", from(kPhase, "color")}}),
+                                      {nodeOf(kPhase, kTexel2dType, std::move(params), std::move(inputs))})),
+            MaterialError::Invalid);
+    };
+    const auto kStone = [] {
+        return objectOf({{"texture", Value::string("a44ecb4a39ac5cc8")}});
+    };
+    RAWFRAME_EXPECT(!kRefused(kStone(), objectOf({{"at", pair(3, 1)}})));
+    RAWFRAME_EXPECT(!kRefused(kStone(), objectOf({{"at", pair(3, 1)}, {"level", Value::real(2)}})));
+    // No place; a place that is a number; a level that is a pair or below
+    // nought; a filter, which no texel has; and no texture.
+    RAWFRAME_EXPECT(kRefused(kStone(), Value::object()));
+    RAWFRAME_EXPECT(kRefused(kStone(), objectOf({{"at", Value::real(3)}})));
+    RAWFRAME_EXPECT(kRefused(kStone(), objectOf({{"at", pair(3, 1)}, {"level", pair(1, 1)}})));
+    RAWFRAME_EXPECT(kRefused(kStone(), objectOf({{"at", pair(3, 1)}, {"level", Value::real(-1)}})));
+    RAWFRAME_EXPECT(
+        kRefused(objectOf({{"filter", Value::string("nearest")}, {"texture", Value::string("a44ecb4a39ac5cc8")}}),
+                 objectOf({{"at", pair(3, 1)}})));
+    RAWFRAME_EXPECT(kRefused(Value::object(), objectOf({{"at", pair(3, 1)}})));
+    // Its size is a vec2, its color a color3, its alpha a number.
+    const auto kRead =
+        surfaceOf(objectOf({{"base_metalness", from(kAxes, "x")}}),
+                  {nodeOf(kWorld, kTexel2dType, kStone(), objectOf({{"at", pair(0, 0)}})),
+                   nodeOf(kAxes, kSeparate2Type, Value::object(), objectOf({{"in", from(kWorld, "size")}}))});
+    const auto kSize = generateSlang(kRead);
+    RAWFRAME_EXPECT(kSize.has_value() && kSize->source.contains("Size"));
 }
 
 RAWFRAME_TEST(EveryMathNodeOfTheCoreIsWrittenAndTyped) {
@@ -607,9 +791,9 @@ RAWFRAME_TEST(ATextureInputGivesWhatASampledTextureSamples) {
     RAWFRAME_EXPECT(refusedWith(compileQualities(kMade), MaterialError::Unsupported));
     const auto kWritten = generateSlang(kMade);
     RAWFRAME_EXPECT(kWritten.has_value() && kWritten->textures.size() == 2 &&
-                    kWritten->textures[0].id == 0xa44ecb4a39ac5cc8ULL &&
-                    kWritten->textures[1].id == 0xa44ecb4a39ac5cc8ULL && kWritten->textureInputs[0] == 1 &&
-                    kWritten->textureInputs[1] == 0);
+                    kWritten->textures[0].texture.id == 0xa44ecb4a39ac5cc8ULL &&
+                    kWritten->textures[1].texture.id == 0xa44ecb4a39ac5cc8ULL && kWritten->textures[0].input == 1 &&
+                    kWritten->textures[1].input == 0);
     // A sampled texture with both a texture param and input, or neither; a
     // texture input read by a parameter node, multiplied, or swizzled.
     RAWFRAME_EXPECT(refusedWith(validateSurface(kStone(objectOf({{"texture", from(kTime, "texture")}}),
@@ -654,7 +838,7 @@ RAWFRAME_TEST(EachNodeTypesMembersAreListedInNameOrder) {
     // function's interface inputs.
     RAWFRAME_EXPECT(kOf(kUvType).params == Words{"channel"} && kOf(kUvType).inputs.empty());
     RAWFRAME_EXPECT(kOf(kSampleTexture2dType).params == (Words{"address", "filter", "texture"}) &&
-                    kOf(kSampleTexture2dType).inputs == (Words{"texture", "uv"}));
+                    kOf(kSampleTexture2dType).inputs == (Words{"level", "texture", "uv"}));
     RAWFRAME_EXPECT(kOf("rawframe/clamp@1").inputs == (Words{"high", "in", "low"}) &&
                     kOf("rawframe/clamp@1").outputs == Words{"out"});
     RAWFRAME_EXPECT(kOf("rawframe/triplanar_projection@1").inputs ==

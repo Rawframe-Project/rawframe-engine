@@ -13,6 +13,8 @@
 #include "generated/faded_graph_shadow_container.h"
 #include "generated/faded_scene_container.h"
 #include "generated/faded_shadow_container.h"
+#include "generated/heights_graph_scene_container.h"
+#include "generated/heights_graph_shadow_container.h"
 #include "generated/rising_graph_scene_container.h"
 #include "generated/rising_graph_shadow_container.h"
 #include "generated/spaced_graph_scene_container.h"
@@ -33,6 +35,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <map>
 #include <memory>
 #include <span>
 #include <utility>
@@ -437,6 +441,183 @@ RAWFRAME_TEST(AMovingMaterialRisesWithThePresentedWorldsTimeAndItsShadowWithIt) 
     RAWFRAME_EXPECT(kRow(*kNow) > 0 && kRow(*kLater) > 0 && kRow(*kLater) + 3 < kRow(*kNow));
     RAWFRAME_EXPECT(kRow(*kAbove) < 0 && kShade(*kNow) + 200 < kShade(*kAbove));
     RAWFRAME_EXPECT(kStatistics.programsRefused == 0);
+}
+
+RAWFRAME_TEST(AMaterialReadsTexturesInBothStages) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    // The rising box's scene, its box drawn by heights.material: its red,
+    // green, and blue the products of two textures each, one read by the
+    // texel at a slot of the scene's and one past its texture's corner; its lift the sum of a texel's
+    // alpha, wrapped to the second of a half-float texture's two, and of a
+    // coarser level's.
+    SceneFrame frame = looking();
+    SceneDraw floor = box(8, 1, {1, 1, 1, 1});
+    floor.model[0] = 10;
+    floor.model[5] = 0.1F;
+    floor.model[10] = 10;
+    floor.normal[0] = 0.1F;
+    floor.normal[5] = 10;
+    floor.normal[10] = 0.1F;
+    floor.model[13] = -2;
+    SceneDraw cube = box(8, 0.5F, {1, 1, 1, 1});
+    cube.material = 1;
+    frame.draws = {floor, cube};
+    frame.shadows.casters = frame.draws;
+    for (std::size_t at = 0; at < frame.shadows.count; ++at) {
+        frame.shadows.cascades[at].firstCaster = 0;
+        frame.shadows.cascades[at].casterCount = 2;
+    }
+    frame.materials = {render_scene::noMaterial(), render_scene::noMaterial()};
+    frame.textures = {{},
+                      {.base = {.id = 0xa1},
+                       .packed = {.id = 0xa2},
+                       .emission = {.id = 0xa3},
+                       .normal = {.id = 0xa4},
+                       .own = {{{.id = 0xa5}, {.id = 0xa6}, {.id = 0xb1}, {.id = 0xb2}}}}};
+    material::ProgramMaterial program = *programOf(kHeightsGraphScene, kHeightsGraphShadow, material::Shading::Lit);
+    program.moves = true;
+    using material::TextureRead;
+    using material::TextureStage;
+    program.textures = {{.texture = {.id = 0xa1}},
+                        {.texture = {.id = 0xa2}},
+                        {.texture = {.id = 0xa3}, .read = TextureRead::Texel},
+                        {.texture = {.id = 0xa4}},
+                        {.texture = {.id = 0xa5}},
+                        {.texture = {.id = 0xa6}, .read = TextureRead::Texel},
+                        {.texture = {.id = 0xb1}, .stage = TextureStage::Vertex, .read = TextureRead::Texel},
+                        {.texture = {.id = 0xb2}, .stage = TextureStage::Vertex}};
+    frame.programs = {nullptr, std::make_shared<const material::ProgramMaterial>(std::move(program))};
+    // Each texture by its identity, `black` in place of one's, the box
+    // lifted `lift` meters by the half-float texture, as a half's bits, and
+    // `coarse` by the coarser level.
+    struct Shown {
+        std::uint64_t black = 0;
+        std::uint16_t lift = 0;
+        bool coarse = false;
+    };
+    const auto kDrawn = [&](const Shown& shown) {
+        std::map<std::uint64_t, std::shared_ptr<const texture::Texture>> held;
+        const auto kHold = [&held](std::uint64_t id, texture::Texture texture) {
+            held[id] = std::make_shared<const texture::Texture>(std::move(texture));
+        };
+        const auto kPlain = [](std::array<int, 4> texel) {
+            texture::Texture plain{.format = texture::Format::Rgba8};
+            plain.levels.push_back({.width = 1, .height = 1, .bytes = {}});
+            for (const int kChannel : texel) {
+                plain.levels[0].bytes.push_back(static_cast<std::byte>(kChannel));
+            }
+            return plain;
+        };
+        const std::array<std::pair<std::uint64_t, std::array<int, 4>>, 6> kColors = {{{0xa1, {255, 0, 0, 255}},
+                                                                                      {0xa2, {255, 255, 255, 255}},
+                                                                                      {0xa3, {0, 255, 0, 255}},
+                                                                                      {0xa4, {255, 255, 255, 255}},
+                                                                                      {0xa5, {0, 0, 255, 255}},
+                                                                                      {0xa6, {255, 255, 255, 255}}}};
+        for (const auto& [kId, kColor] : kColors) {
+            kHold(kId, kPlain(kId == shown.black ? std::array<int, 4>{0, 0, 0, 255} : kColor));
+        }
+        texture::Texture heights{.format = texture::Format::Rgba16Float};
+        heights.levels.push_back({.width = 2, .height = 1, .bytes = std::vector<std::byte>(16)});
+        heights.levels[0].bytes[14] = static_cast<std::byte>(shown.lift & 0xffU);
+        heights.levels[0].bytes[15] = static_cast<std::byte>(shown.lift >> 8U);
+        kHold(0xb1, std::move(heights));
+        texture::Texture levels{.format = texture::Format::Rgba8};
+        levels.levels.push_back({.width = 2, .height = 2, .bytes = std::vector<std::byte>(16)});
+        levels.levels.push_back({.width = 1,
+                                 .height = 1,
+                                 .bytes = std::vector<std::byte>(4, shown.coarse ? std::byte{255} : std::byte{0})});
+        kHold(0xb2, std::move(levels));
+        const render_scene_gpu::TextureSource kTextures = [&held](std::uint64_t id) {
+            const auto kFound = held.find(id);
+            return kFound == held.end() ? nullptr : kFound->second;
+        };
+        // A renderer of its own, which holds no texture of the one before.
+        auto own = render_scene_gpu::SceneRenderer::create(*kDevice);
+        RAWFRAME_EXPECT(own.has_value());
+        auto pixels = drawnWith(
+            **framer, **own, frame, kMeshes, &render_scene_gpu::RendererStatistics::programModelsDrawn, kTextures);
+        RAWFRAME_EXPECT(pixels.has_value() && (*own)->statistics().programsRefused == 0);
+        if ((*own)->statistics().programsRefused != 0) {
+            std::printf("refused: %s\n", (*own)->statistics().programRefusal.c_str());
+        }
+        return pixels.has_value() ? *std::move(pixels) : std::vector<std::byte>(64 * 64 * 4);
+    };
+    // The box's front, four pixels a side about the picture's middle.
+    const auto kFront = [](const std::vector<std::byte>& pixels) {
+        std::array<int, 3> sums{};
+        for (std::uint32_t y = 31; y < 33; ++y) {
+            for (std::uint32_t x = 31; x < 33; ++x) {
+                for (std::size_t channel = 0; channel < 3; ++channel) {
+                    sums.at(channel) += at(pixels, x, y).at(channel);
+                }
+            }
+        }
+        return sums;
+    };
+    // Without its color a channel keeps the white of the surface's
+    // reflection, about half of what is shown.
+    const std::vector<std::byte> kWhole = kDrawn({});
+    const std::array<int, 3> kWhite = kFront(kWhole);
+    for (std::uint64_t id = 0xa1; id <= 0xa6; ++id) {
+        const std::array<int, 3> kWithout = kFront(kDrawn({.black = id}));
+        const auto kChannel = static_cast<std::size_t>((id - 0xa1) / 2);
+        std::printf("texture %llx black: %d %d %d of %d %d %d\n",
+                    static_cast<unsigned long long>(id),
+                    kWithout[0],
+                    kWithout[1],
+                    kWithout[2],
+                    kWhite[0],
+                    kWhite[1],
+                    kWhite[2]);
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            RAWFRAME_EXPECT(channel == kChannel ? kWithout.at(channel) + 200 < kWhite.at(channel)
+                                                : std::abs(kWithout.at(channel) - kWhite.at(channel)) < 24);
+        }
+    }
+    // The top row the box covers: the first, from above, that lifting it
+    // forty meters away changes. A meter by either texture is the same
+    // picture.
+    const std::vector<std::byte> kGone = kDrawn({.lift = 0x5100});
+    const auto kTop = [&kGone](const std::vector<std::byte>& pixels) {
+        for (std::uint32_t y = 0; y < 64; ++y) {
+            if (at(pixels, 32, y) != at(kGone, 32, y)) {
+                return static_cast<int>(y);
+            }
+        }
+        return 64;
+    };
+    const std::vector<std::byte> kByTexel = kDrawn({.lift = 0x3c00});
+    const std::vector<std::byte> kByLevel = kDrawn({.coarse = true});
+    const auto kShade = [](const std::vector<std::byte>& pixels) {
+        int sum = 0;
+        for (std::uint32_t y = 38; y < 41; ++y) {
+            for (std::uint32_t x = 28; x < 32; ++x) {
+                sum += at(pixels, x, y)[0];
+            }
+        }
+        return sum;
+    };
+    std::printf("the box's top row %d, a meter up %d by a texel and %d by a level; its shadow's window %d, gone %d\n",
+                kTop(kWhole),
+                kTop(kByTexel),
+                kTop(kByLevel),
+                kShade(kWhole),
+                kShade(kGone));
+    RAWFRAME_EXPECT(kTop(kByTexel) + 3 < kTop(kWhole) && kByTexel == kByLevel);
+    RAWFRAME_EXPECT(kShade(kWhole) + 200 < kShade(kGone));
 }
 
 RAWFRAME_TEST(AMaterialKnowsTheFaceItIsDrawnOn) {

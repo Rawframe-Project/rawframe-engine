@@ -28,7 +28,9 @@
 #include "rawframe/world_animation/animation.h"
 #include "rawframe/world_kest/game_files.h"
 
+#include <algorithm>
 #include <array>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -85,17 +87,45 @@ struct SceneTexture {
 };
 
 /// A material's textures: its base, packed, emission, and
-/// normal textures, each none when its identity is nought.
+/// normal textures, each none when its identity is nought; and those a
+/// program material's own table holds, in its slots' order.
 struct SceneTextures {
     SceneTexture base;
     SceneTexture packed;
     SceneTexture emission;
     SceneTexture normal;
+    std::array<SceneTexture, material::kProgramTextures> own{};
 
     friend bool operator==(const SceneTextures&, const SceneTextures&) = default;
     friend auto operator<=>(const SceneTextures& left, const SceneTextures& right) noexcept {
-        return std::tuple{left.base.id, left.packed.id, left.emission.id, left.normal.id} <=>
-               std::tuple{right.base.id, right.packed.id, right.emission.id, right.normal.id};
+        if (const auto kFirst = std::tuple{left.base.id, left.packed.id, left.emission.id, left.normal.id} <=>
+                                std::tuple{right.base.id, right.packed.id, right.emission.id, right.normal.id};
+            kFirst != 0) {
+            return kFirst;
+        }
+        return std::lexicographical_compare_three_way(left.own.begin(),
+                                                      left.own.end(),
+                                                      right.own.begin(),
+                                                      right.own.end(),
+                                                      [](const SceneTexture& one, const SceneTexture& other) {
+                                                          return one.id <=> other.id;
+                                                      });
+    }
+
+    /// Calls `each` with every texture there is: what loads a material's
+    /// textures, follows them, and holds them on the device goes through it,
+    /// so none of the three can miss one.
+    template <typename Self, typename Each> void forEach(this Self& self, Each&& each) {
+        for (auto* texture : {&self.base, &self.packed, &self.emission, &self.normal}) {
+            if (texture->id != 0) {
+                each(*texture);
+            }
+        }
+        for (auto& texture : self.own) {
+            if (texture.id != 0) {
+                each(texture);
+            }
+        }
     }
 };
 

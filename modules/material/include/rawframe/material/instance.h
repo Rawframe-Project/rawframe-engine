@@ -49,7 +49,7 @@ struct InstanceDocument {
 /// override of a texture input changes it, nought where not.
 struct InstanceValues {
     std::array<float, kParameterFloats> parameters{};
-    std::array<std::uint64_t, 4> textures{};
+    std::array<std::uint64_t, kProgramTextures> textures{};
 };
 
 /// An instance's overrides made into its base's values: each names one of
@@ -73,7 +73,7 @@ struct InstanceValues {
 struct MaterialInstance {
     base::Bits128 base;
     std::array<float, kParameterFloats> parameters{};
-    std::array<std::uint64_t, 4> textures{};
+    std::array<std::uint64_t, kProgramTextures> textures{};
 
     friend bool operator==(const MaterialInstance&, const MaterialInstance&) = default;
 };

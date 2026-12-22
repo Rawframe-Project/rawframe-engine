@@ -45,6 +45,19 @@ if(TARGET rawframe_material_tests)
     rawframe_embedded_file(TARGET rawframe_material_tests
                            FILE "${PROJECT_SOURCE_DIR}/modules/render_scene_gpu/tests/materials/rising_graph.slang"
                            HEADER "rising_graph.h" SYMBOL "kRisingGraph")
+    # A graph reading textures in both stages, and its Slang.
+    rawframe_embedded_file(TARGET rawframe_material_tests FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/seeds/heights.material"
+                           HEADER "heights_material.h" SYMBOL "kHeightsMaterial")
+    rawframe_embedded_file(TARGET rawframe_material_tests
+                           FILE "${PROJECT_SOURCE_DIR}/modules/render_scene_gpu/tests/materials/heights_graph.slang"
+                           HEADER "heights_graph.h" SYMBOL "kHeightsGraph")
+    rawframe_embedded_file(TARGET rawframe_material_tests
+                           FILE "${PROJECT_SOURCE_DIR}/modules/render_scene_gpu/tests/materials/heights_graph.json"
+                           HEADER "heights_bindings.h" SYMBOL "kHeightsBindings")
+    # What every scene container declares, which a material's adds to.
+    rawframe_embedded_file(TARGET rawframe_material_tests
+                           FILE "${PROJECT_SOURCE_DIR}/modules/render_scene_gpu/shaders/scene.json"
+                           HEADER "scene_interface.h" SYMBOL "kSceneInterface")
     # A graph whose color is its face's, and the Slang written from
     # it, which the scene's tests draw.
     rawframe_embedded_file(TARGET rawframe_material_tests FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/seeds/facing.material"

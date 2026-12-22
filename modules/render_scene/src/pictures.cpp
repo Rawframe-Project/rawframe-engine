@@ -31,10 +31,9 @@ result::Status ScenePictures::read(composition::ParticipantContext& context,
     std::set<std::uint64_t> sampled;
     std::vector<std::pair<std::uint64_t, SceneTexture*>> named;
     for (SceneMaterial& each : materials) {
-        for (SceneTexture* texture :
-             {&each.textures.base, &each.textures.packed, &each.textures.emission, &each.textures.normal}) {
-            named.emplace_back(each.id, texture);
-        }
+        each.textures.forEach([&named, &each](SceneTexture& texture) {
+            named.emplace_back(each.id, &texture);
+        });
     }
     for (ScenePostProcessMaterial& each : postProcesses) {
         named.emplace_back(each.id, &each.texture);
@@ -121,12 +120,9 @@ void ScenePictures::follow(const world_kest::GameFiles& files,
                            const std::vector<ScenePostProcessMaterial>& postProcesses) noexcept {
     std::vector<std::uint64_t> sampled;
     for (const SceneMaterial& kMaterial : materials) {
-        for (const SceneTexture* kTexture : {&kMaterial.textures.base,
-                                             &kMaterial.textures.packed,
-                                             &kMaterial.textures.emission,
-                                             &kMaterial.textures.normal}) {
-            sampled.push_back(kTexture->id);
-        }
+        kMaterial.textures.forEach([&sampled](const SceneTexture& texture) {
+            sampled.push_back(texture.id);
+        });
     }
     for (const ScenePostProcessMaterial& kPost : postProcesses) {
         sampled.push_back(kPost.texture.id);

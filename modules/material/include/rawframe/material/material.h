@@ -68,8 +68,18 @@
 // coordinates of its `uv` input, a mesh's first set when it is left out.
 // Its other params are the declared sampler state, each left out at its
 // default: `address` `repeat` or `clamp`, `filter` `linear` or `nearest`.
+// Its `level` input (a float), where it is given, is the level of detail it
+// is sampled at, nought the finest, in place of the one the pixel's size
+// picks; the vertex stage, which has no pixels, asks for it. A graph with a
+// `level` is a program material's.
 // Its outputs are `color` (color3) and `alpha` (float); the texture's own
-// format says whether its texels are sRGB, so color is pipeline-owned. `uv` gives a mesh's texture coordinates, the set
+// format says whether its texels are sRGB, so color is pipeline-owned.
+// `texel_2d` reads one texel of a texture, filtered by nothing: `texture`
+// and `address` as above; its `at` input (vec2) the texel, whole numbers
+// from the texture's top left, wrapped or held to its edge as `address`
+// says; its `level` input (a float), nought unless given, held to the
+// levels there are. Its outputs are `color`, `alpha`, and `size` (vec2), the
+// level's width and height in texels. It is a program material's. `uv` gives a mesh's texture coordinates, the set
 // its `channel` names (0 to 7, left out at 0); its output is `uv` (vec2). `multiply` and `add` take inputs `a` and `b`,
 // each connected or a literal: a number (float), two (vec2), or three (color3); their output `out` is of their inputs'
 // type, or of the one that is not a float when the other is (broadcast). `separate3` takes a color3 `in` and gives its
@@ -158,6 +168,57 @@ struct SampledTexture {
     friend bool operator==(const SampledTexture&, const SampledTexture&) = default;
 };
 
+/// The stages a program material reads textures in: the fragment stage's
+/// surface and the vertex stage's position offset.
+enum class TextureStage : std::uint8_t {
+    Fragment,
+    Vertex
+};
+
+/// How a program material reads a texture: sampled, filtered as its
+/// sampler state says, or one exact texel, which needs no filtering of the
+/// texture's format.
+enum class TextureRead : std::uint8_t {
+    Sampled,
+    Texel
+};
+
+/// A texture a program material reads: in one stage, one that both read
+/// being bound for each; and the interface input giving it, one more than
+/// its slot, nought for a fixed texture.
+struct ProgramTexture {
+    SampledTexture texture;
+    TextureStage stage = TextureStage::Fragment;
+    TextureRead read = TextureRead::Sampled;
+    std::uint8_t input = 0;
+
+    friend bool operator==(const ProgramTexture&, const ProgramTexture&) = default;
+};
+
+/// The most textures a program material reads in each stage. WebGPU lets a
+/// stage bind sixteen by default: the scene's fragment stage takes ten for
+/// itself, and may take the last of them; its vertex stage takes none.
+inline constexpr std::size_t kFragmentTextures = 6;
+inline constexpr std::size_t kVertexTextures = 8;
+inline constexpr std::size_t kProgramTextures = kFragmentTextures + kVertexTextures;
+
+/// Where a program material's texture is bound: its table, its slot, and
+/// whether its sampler lies in the slot after.
+struct TextureSlot {
+    std::uint32_t table = 0;
+    std::uint32_t slot = 0;
+    bool sampler = true;
+
+    friend bool operator==(const TextureSlot&, const TextureSlot&) = default;
+};
+
+/// Each texture's slot, in order: the first four the fragment stage reads,
+/// either way, at the scene's own material slots (table 0, 10 to 17), which
+/// a container declares whether they are used or not, so a full stage has no
+/// slot to leave empty; every other in a table of the material's own (table
+/// 1), from nought.
+[[nodiscard]] std::vector<TextureSlot> textureSlots(std::span<const ProgramTexture> textures);
+
 /// The channel of a texture a number is read from; none for an input no
 /// texture feeds.
 enum class Channel : std::uint8_t {
@@ -243,6 +304,7 @@ struct NodeSignature {
 /// types this family knows.
 inline constexpr std::string_view kSurfaceType = "rawframe/surface@1";
 inline constexpr std::string_view kSampleTexture2dType = "rawframe/sample_texture_2d@1";
+inline constexpr std::string_view kTexel2dType = "rawframe/texel_2d@1";
 inline constexpr std::string_view kUvType = "rawframe/uv@1";
 inline constexpr std::string_view kMultiplyType = "rawframe/multiply@1";
 inline constexpr std::string_view kAddType = "rawframe/add@1";
@@ -358,12 +420,17 @@ inline constexpr std::size_t kParameterFloats = 32;
 /// A surface material written as Slang: a module
 /// importing the scene's `material` module and exporting `Material`, a
 /// struct meeting its `IMaterial`, which the scene is linked with in place
-/// of the blob's. Each node output is computed once, in graph order; a
-/// texture is bound at the slots in the order it is first sampled, base,
-/// packed, emission, and normal, `textures` naming them.
+/// of the blob's. Each node output is computed once, in graph order; its
+/// textures are bound where `textureSlots` puts them, the fragment stage's
+/// first, each stage's in the order it first reads them.
 struct GeneratedSlang {
     std::string source;
-    std::vector<SampledTexture> textures;
+    std::vector<ProgramTexture> textures;
+    /// What its container declares beside the scene's own slots, as the
+    /// shader toolchain reads bindings: the slots of the material's own
+    /// table, and the scene's material slots it reads by the texel, declared
+    /// anew as ones no filter is asked of. A JSON array, empty for none.
+    std::string bindings;
     /// Whether its vertices move: its position offset is connected.
     bool moves = false;
     /// Whether it transmits what is behind it: its transmission weight is
@@ -376,15 +443,13 @@ struct GeneratedSlang {
     bool doubleSided = false;
     /// Its interface inputs' defaults.
     std::array<float, kParameterFloats> parameters{};
-    /// Which interface input gives each texture slot's texture, one more
-    /// than the input's slot, nought for a fixed texture.
-    std::array<std::uint8_t, 4> textureInputs{};
 };
 
 /// The surface written as Slang at a quality, for a graph the blob cannot
 /// fold. Refuses (`Unsupported`) a node of a type this family does not
-/// know, a mesh's coordinates past its first, more than four textures, and
-/// a texture, a normal map, or a tangent in the vertex stage;
+/// know, a mesh's coordinates past its first, more textures in a stage
+/// than it may read, and in the vertex stage a texture sampled at no level,
+/// a normal map, or a tangent;
 /// (`Invalid`) what `validateSurface` refuses.
 [[nodiscard]] result::Result<GeneratedSlang> generateSlang(const graph::Document& surface,
                                                            Quality quality = Quality::High);
@@ -410,30 +475,30 @@ struct ProgramMaterial {
     bool transmits = false;
     /// Its interface inputs' values, which an instance overrides.
     std::array<float, kParameterFloats> parameters{};
-    std::vector<SampledTexture> textures;
-    /// Which interface input gives each texture's, as GeneratedSlang's:
-    /// an instance's override of that input replaces it.
-    std::array<std::uint8_t, 4> textureInputs{};
+    /// An instance's override of a texture's input replaces it.
+    std::vector<ProgramTexture> textures;
     std::array<std::vector<std::byte>, kProgramContainers> containers;
     std::array<std::vector<std::byte>, kProgramContainers> shadows;
 
     friend bool operator==(const ProgramMaterial&, const ProgramMaterial&) = default;
 };
 
-/// A program material's bytes: `RFMP`, format 5;
+/// A program material's bytes: `RFMP`, format 6;
 /// its states (shading, blend, double sided, a byte each, and its flags,
 /// one where its vertices move, two where it transmits) and alpha
 /// cutoff; its parameters' numbers; the count of its textures, then each
 /// one's identity (low word first), filter, address, the interface input
-/// giving it (one more than its slot, nought for none), and a byte of
-/// nought; then each scene container's length and bytes, then each shadow
-/// container's. Little-endian. Formats 1 to 4, which carried no shadow's,
-/// no parameters, no texture inputs, or no flag of transmission, are read
-/// no more: a cook's key changes with its toolchain, so what was cooked so
+/// giving it (one more than its slot, nought for none), and a byte, one
+/// where the vertex stage reads it and two where it is read by the texel;
+/// then each scene container's length and bytes, then each shadow
+/// container's. Little-endian. Formats 1 to 5, which carried no shadow's,
+/// no parameters, no texture inputs, no flag of transmission, or no
+/// texture's stage, are read no more: a cook's key changes with its toolchain, so what was cooked so
 /// is cooked again.
 [[nodiscard]] std::vector<std::byte> encodeProgram(const ProgramMaterial& made);
 /// Refuses (`Invalid`) bytes `encodeProgram` would not write: states out of
-/// their sets, more than four textures or one naming none, a container
+/// their sets, more textures in a stage than it may read, one naming none
+/// or a fragment stage's after a vertex stage's, a container
 /// empty or not a Maul RHI container (`MRSC`), or bytes left over.
 [[nodiscard]] result::Result<ProgramMaterial> decodeProgram(std::span<const std::byte> bytes);
 

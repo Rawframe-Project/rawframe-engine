@@ -267,6 +267,13 @@ result::Status ModelPasses::drawRuns(const Drawing& with,
                 kOutcome != mrhi_success) {
                 return failed("a material's texture could not be bound", kOutcome);
             }
+            if (wanted.index1 != kEngine.index1 || wanted.generation != kEngine.generation) {
+                if (const mrhiResult kOutcome =
+                        bindOwnTable(native_, pass, *with.textures, *with.pipelines, *run.program, run.texture);
+                    kOutcome != mrhi_success) {
+                    return failed("a material's own textures could not be bound", kOutcome);
+                }
+            }
             bound = run.texture;
         }
         RAWFRAME_TRY(with.held->bind(pass, *run.mesh, posedOf(with.skinning, run)));
