@@ -43,7 +43,7 @@ struct Triangles {
 Triangles trianglesOf(const Chunk& chunk, std::size_t firstPart, std::size_t partCount) {
     Triangles made;
     for (std::size_t part = firstPart; part < firstPart + partCount; ++part) {
-        const mesh::Part& kPart = chunk.mesh.parts[part];
+        const mesh::ShapePart& kPart = chunk.mesh.parts[part];
         for (std::size_t at = kPart.firstIndex; at < kPart.firstIndex + kPart.indexCount; at += 3) {
             const auto& kA = chunk.mesh.positions[chunk.mesh.indices[at]];
             const auto& kB = chunk.mesh.positions[chunk.mesh.indices[at + 1]];
@@ -70,7 +70,7 @@ struct Apart {
 Apart apart(const Ground& ground, const Chunk& chunk, const ChunkLevel& level) {
     Apart most;
     for (std::size_t part = level.firstPart; part < level.firstPart + level.groundCount; ++part) {
-        const mesh::Part& kPart = chunk.mesh.parts[part];
+        const mesh::ShapePart& kPart = chunk.mesh.parts[part];
         for (std::size_t at = kPart.firstIndex; at < kPart.firstIndex + kPart.indexCount; at += 3) {
             const auto& kA = chunk.mesh.positions[chunk.mesh.indices[at]];
             const auto& kB = chunk.mesh.positions[chunk.mesh.indices[at + 1]];
@@ -110,7 +110,7 @@ Apart apart(const Ground& ground, const Chunk& chunk, const ChunkLevel& level) {
 /// How high a level's edge along `x` is at `z`; none where it has none.
 std::optional<double> edgeAt(const Chunk& chunk, const ChunkLevel& level, float x, float z) {
     for (std::size_t part = level.firstPart; part < level.firstPart + level.groundCount; ++part) {
-        const mesh::Part& kPart = chunk.mesh.parts[part];
+        const mesh::ShapePart& kPart = chunk.mesh.parts[part];
         for (std::size_t at = kPart.firstIndex; at < kPart.firstIndex + kPart.indexCount; ++at) {
             const std::size_t kNext = at % 3 == 2 ? at - 2 : at + 1;
             const auto& kA = chunk.mesh.positions[chunk.mesh.indices[at]];
@@ -128,7 +128,7 @@ std::optional<double> edgeAt(const Chunk& chunk, const ChunkLevel& level, float 
 double hungAt(const Chunk& chunk, const ChunkLevel& level, float x, float z) {
     double deep = 0;
     for (std::size_t part = level.firstPart + level.groundCount; part < level.firstPart + level.partCount; ++part) {
-        const mesh::Part& kPart = chunk.mesh.parts[part];
+        const mesh::ShapePart& kPart = chunk.mesh.parts[part];
         for (std::size_t at = kPart.firstIndex; at < kPart.firstIndex + kPart.indexCount; at += 6) {
             const auto& kA = chunk.mesh.positions[chunk.mesh.indices[at]];
             const auto& kB = chunk.mesh.positions[chunk.mesh.indices[at + 1]];

@@ -7,6 +7,7 @@
 // Skips where no adapter answers, unless RAWFRAME_REQUIRE_GPU is set.
 
 #include "fixture.h"
+#include "rawframe/base/half.h"
 #include "rawframe/render/device.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render_scene_gpu/renderer.h"
@@ -118,7 +119,7 @@ varied(texture::Format format, std::uint32_t side, std::uint8_t faces, std::uint
         if (format == texture::Format::Rgba16Float) {
             for (std::uint32_t at = 0; at < each * each * faces * depth * 4; ++at) {
                 mixed = (mixed * 1664525U) + 1013904223U;
-                const std::uint16_t kHalf = texture::halfOf(static_cast<float>(mixed >> 24U) / 255);
+                const std::uint16_t kHalf = base::halfOf(static_cast<float>(mixed >> 24U) / 255);
                 level.bytes.push_back(static_cast<std::byte>(kHalf & 0xFFU));
                 level.bytes.push_back(static_cast<std::byte>(kHalf >> 8U));
             }

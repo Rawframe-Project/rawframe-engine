@@ -67,7 +67,7 @@ RAWFRAME_TEST(TheEnginesMeshesAreClosedAndFaceOut) {
         RAWFRAME_EXPECT(kHeld > 0.97F * kVolume && kHeld <= kVolume * 1.0001F);
         // Every normal is a unit, and none points inward.
         for (std::size_t vertex = 0; vertex < kMesh->positions.size(); ++vertex) {
-            const mesh::Vector3& kNormal = kMesh->normals[vertex];
+            const mesh::Vector3 kNormal = mesh::normalOf(kMesh->shading[vertex]);
             const mesh::Vector3& kAt = kMesh->positions[vertex];
             RAWFRAME_EXPECT(near((kNormal[0] * kNormal[0]) + (kNormal[1] * kNormal[1]) + (kNormal[2] * kNormal[2]), 1));
             RAWFRAME_EXPECT((kNormal[0] * kAt[0]) + (kNormal[1] * kAt[1]) + (kNormal[2] * kAt[2]) > 0);
@@ -92,7 +92,7 @@ RAWFRAME_TEST(TheEnginesGridIsAFlatSquareFacingUp) {
     for (std::size_t vertex = 0; vertex < kGridMesh->positions.size(); ++vertex) {
         const mesh::Vector3& kAt = kGridMesh->positions[vertex];
         RAWFRAME_EXPECT(kAt[1] == 0 && std::abs(kAt[0]) <= 1 && std::abs(kAt[2]) <= 1 &&
-                        (kGridMesh->normals[vertex] == mesh::Vector3{0, 1, 0}));
+                        (mesh::normalOf(kGridMesh->shading[vertex]) == mesh::Vector3{0, 1, 0}));
     }
     RAWFRAME_EXPECT((kGridMesh->positions.front() == mesh::Vector3{-1, 0, -1}) &&
                     (kGridMesh->positions.back() == mesh::Vector3{1, 0, 1}));

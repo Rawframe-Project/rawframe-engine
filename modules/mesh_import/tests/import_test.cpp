@@ -7,6 +7,7 @@
 
 #include "rawframe/animation/skeleton.h"
 #include "rawframe/mesh/errors.h"
+#include "rawframe/mesh/shape.h"
 #include "rawframe/mesh_import/import.h"
 #include "rawframe/test/test.h"
 
@@ -158,11 +159,11 @@ result::Result<mesh::Mesh> importText(const std::string& text, Files& files, con
     return std::move(imported.mesh);
 }
 
-const mesh::Mesh kTriangle{.positions = {{0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F}},
-                           .normals = {{0.0F, 0.0F, 1.0F}, {0.0F, 0.0F, 1.0F}, {0.0F, 0.0F, 1.0F}},
-                           .uvs = {{0.0F, 1.0F}, {1.0F, 1.0F}, {0.0F, 0.0F}},
-                           .indices = {0, 1, 2},
-                           .parts = {{.firstIndex = 0, .indexCount = 3}}};
+const mesh::Mesh kTriangle = *mesh::cooked({.positions = {{0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F}},
+                                            .normals = {{0.0F, 0.0F, 1.0F}, {0.0F, 0.0F, 1.0F}, {0.0F, 0.0F, 1.0F}},
+                                            .uvs = {{0.0F, 1.0F}, {1.0F, 1.0F}, {0.0F, 0.0F}},
+                                            .indices = {0, 1, 2},
+                                            .parts = {{.firstIndex = 0, .indexCount = 3}}});
 
 } // namespace
 
@@ -196,7 +197,7 @@ RAWFRAME_TEST(NodesPlaceMeshesAndMirrorsKeepFaces) {
     // Mirrored, the triangle would face -Z; its order turns so it faces +Z,
     // as its normals, which a mirror in X leaves alone, say.
     RAWFRAME_EXPECT(kPlaced->indices == (std::vector<std::uint32_t>{0, 2, 1}));
-    RAWFRAME_EXPECT(kPlaced->normals == kTriangle.normals);
+    RAWFRAME_EXPECT(kPlaced->shading[0].normal == kTriangle.shading[0].normal);
 }
 
 RAWFRAME_TEST(StripsAndFansBecomeLists) {
@@ -219,7 +220,9 @@ RAWFRAME_TEST(AnAttributeMissingAnywhereIsDroppedEverywhere) {
     Shape bare;
     bare.attributes = R"("POSITION": 0)";
     const auto kBare = importText(gltf(bare), files);
-    RAWFRAME_EXPECT(kBare.has_value() && kBare->normals.empty() && kBare->uvs.empty());
+    // Then its face gives the normal, and every vertex is at the corner.
+    RAWFRAME_EXPECT(kBare.has_value() && kBare->shading[1].normal == kTriangle.shading[1].normal &&
+                    (kBare->shading[1].uv == mesh::Vector2{}));
     RAWFRAME_EXPECT(kBare.has_value() && kBare->positions == kTriangle.positions);
 }
 
@@ -510,7 +513,7 @@ std::string leg(const Leg& shape) {
            R"({"bufferView": 4, "componentType": 5123, "count": 3, "type": "SCALAR"}]})";
 }
 
-result::Result<Imported> importedLeg(const Leg& shape) {
+result::Result<Imported> importedLeg(const Leg& shape, std::span<const std::string_view> values = {}) {
     const std::string kText = leg(shape);
     const std::vector<std::byte> kBytes = bytesOf(kText);
     const ReadFile kNothing = [](std::string_view) -> result::Result<std::span<const std::byte>> {
@@ -519,7 +522,7 @@ result::Result<Imported> importedLeg(const Leg& shape) {
     const Identify kIdentity = [](std::string_view) {
         return std::uint64_t{1};
     };
-    return importGltf(kBytes, kNothing, kIdentity, {});
+    return importGltf(kBytes, kNothing, kIdentity, {}, values);
 }
 
 } // namespace
@@ -536,14 +539,32 @@ RAWFRAME_TEST(ASkinnedMeshKeepsItsSpaceAndNamesItsJointsBones) {
     // In the skin's order, each joint names the bone the skeleton has for it.
     const std::array<std::string_view, 2> kKnee = {"hip", "knee"};
     const std::array<std::string_view, 1> kHip = {"hip"};
-    RAWFRAME_EXPECT(kMesh.skin.joints.size() == 2 && kMesh.skin.joints[0].bone == animation::targetIdOf(kKnee) &&
-                    kMesh.skin.joints[1].bone == animation::targetIdOf(kHip));
-    RAWFRAME_EXPECT(kMesh.skin.joints[0].inverseBind[13] == 1.0F && kMesh.skin.joints[1].inverseBind[13] == 0.0F);
+    RAWFRAME_EXPECT(kMesh.joints.size() == 2 && kMesh.joints[0].bone == animation::targetIdOf(kKnee) &&
+                    kMesh.joints[1].bone == animation::targetIdOf(kHip));
+    RAWFRAME_EXPECT(kMesh.joints[0].inverseBind[13] == 1.0F && kMesh.joints[1].inverseBind[13] == 0.0F);
     // Weights made to sum to one; a joint with none named as the first.
-    RAWFRAME_EXPECT(kMesh.skin.weights[0] == (std::array<float, 4>{0.5F, 0.5F, 0.0F, 0.0F}));
-    RAWFRAME_EXPECT(kMesh.skin.influences[0] == (std::array<std::uint16_t, 4>{0, 1, 0, 0}) &&
-                    kMesh.skin.influences[2] == (std::array<std::uint16_t, 4>{0, 0, 0, 0}));
-    RAWFRAME_EXPECT(mesh::encode(kMesh).has_value());
+    RAWFRAME_EXPECT((kMesh.influences[0] == mesh::Influence{.joints = {0, 1, 0, 0}, .weights = {32768, 32767, 0, 0}}));
+    RAWFRAME_EXPECT((kMesh.influences[2].joints == std::array<std::uint16_t, 4>{}));
+}
+
+RAWFRAME_TEST(ColorsAndNamedAttributesComeAlong) {
+    // Two primitives, the first alone colored; the weights stand in for the
+    // numbers of both.
+    Leg colored;
+    colored.attributes = R"("POSITION": 0, "JOINTS_0": 1, "WEIGHTS_0": 2, "COLOR_0": 2, "_LIGHT": 2}, "indices": 4}, )"
+                         R"({"attributes": {"POSITION": 0, "JOINTS_0": 1, "WEIGHTS_0": 2, "_LIGHT": 2)";
+    constexpr std::array<std::string_view, 1> kLight = {"_LIGHT"};
+    const auto kImported = importedLeg(colored, kLight);
+    RAWFRAME_EXPECT(kImported.has_value());
+    if (kImported.has_value()) {
+        const mesh::Mesh& kMesh = kImported->mesh;
+        RAWFRAME_EXPECT((kMesh.colors == std::vector<std::uint32_t>{0x0000FFFF, 0xFF, 0xFF, ~0U, ~0U, ~0U}));
+        RAWFRAME_EXPECT(kMesh.values[0].size() == 6 && (kMesh.values[0][3] == mesh::Values{0x4000, 0x4000, 0, 0}) &&
+                        kMesh.values[1].empty());
+    }
+    // One asked for that a primitive lacks.
+    constexpr std::array<std::string_view, 2> kBoth = {"_LIGHT", "_WIND"};
+    RAWFRAME_EXPECT(refusedWith(importedLeg(colored, kBoth), MeshError::BadSource));
 }
 
 RAWFRAME_TEST(SkinsAMeshCannotFollowAreRefused) {

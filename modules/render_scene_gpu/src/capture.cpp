@@ -1,6 +1,7 @@
 #include "capture.h"
 
 #include "pipelines.h"
+#include "rawframe/base/half.h"
 #include "rawframe/texture/texture.h"
 
 #include <cstring>
@@ -106,7 +107,7 @@ std::optional<LightCapture> LightCapturing::taken() {
         for (std::size_t channel = 0; channel < 3; ++channel) {
             std::uint16_t half = 0;
             std::memcpy(&half, bytes.data() + (pixel * 8) + (channel * 2), sizeof(half));
-            made.light.push_back(texture::floatOf(half) / exposure_);
+            made.light.push_back(base::floatOf(half) / exposure_);
         }
     }
     return made;

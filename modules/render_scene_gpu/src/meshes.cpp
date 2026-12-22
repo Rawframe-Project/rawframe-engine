@@ -52,7 +52,7 @@ const HeldMesh* DeviceMeshes::choose(std::uint64_t id, const MeshSource& given, 
             return nullptr;
         }
         // A skinned mesh's vertices are read by skinning too.
-        const bool kSkinned = !source->skin.joints.empty();
+        const bool kSkinned = !source->joints.empty();
         mrhiBufferDef vertexDef = mrhiDefaultBufferDef();
         vertexDef.size = std::uint64_t{source->positions.size()} * kVertexBytes;
         vertexDef.usage = mrhi_bufferVertex | mrhi_bufferCopyDestination;

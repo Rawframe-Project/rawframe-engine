@@ -1,3 +1,4 @@
+#include "rawframe/base/half.h"
 #include "rawframe/texture/errors.h"
 #include "rawframe/texture_import/import.h"
 
@@ -114,13 +115,13 @@ result::Result<texture::Texture> decodeGrading(std::span<const std::byte> source
         if (side == 0 || kWords.size() != 3 || entries == std::size_t{side} * side * side) {
             return badSource("a grading table's entries are three numbers each, as many as its size cubed");
         }
-        std::array<std::uint16_t, 4> texel{0, 0, 0, texture::halfOf(1)};
+        std::array<std::uint16_t, 4> texel{0, 0, 0, base::halfOf(1)};
         for (std::size_t channel = 0; channel < 3; ++channel) {
             const std::optional<float> kValue = floatOf(kWords[channel]);
             if (!kValue.has_value()) {
                 return badSource("a grading table's entry is not three finite numbers");
             }
-            texel[channel] = texture::halfOf(*kValue);
+            texel[channel] = base::halfOf(*kValue);
         }
         std::byte* written = table.levels[0].bytes.data() + (entries * 8);
         for (const std::uint16_t kHalf : texel) {

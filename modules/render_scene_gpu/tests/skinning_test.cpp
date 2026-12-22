@@ -30,9 +30,8 @@ constexpr std::uint64_t kSkinnedBox = 0x5c1;
 /// The engine's box, every vertex following one joint bound where it lies.
 std::shared_ptr<const mesh::Mesh> skinnedBox() {
     mesh::Mesh made = *render_scene::engineMesh(render_scene::kBox);
-    made.skin.joints = {{.bone = {1, 1}, .inverseBind = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}}};
-    made.skin.influences.assign(made.positions.size(), {0, 0, 0, 0});
-    made.skin.weights.assign(made.positions.size(), {1, 0, 0, 0});
+    made.joints = {{.bone = {1, 1}, .inverseBind = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}}};
+    made.influences.assign(made.positions.size(), {.joints = {}, .weights = {65535, 0, 0, 0}});
     return std::make_shared<const mesh::Mesh>(std::move(made));
 }
 

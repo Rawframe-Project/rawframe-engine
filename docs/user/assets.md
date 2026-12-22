@@ -11,9 +11,13 @@ Every source file has a sidecar, `<file>.rfmeta`, naming the resource it becomes
   "schema": 1,
   "resourceId": "2cf4e6afa86830492ee14a9e8067986a",
   "importer": "rawframe.texture",
-  "settings": { "exact": true }
+  "settings": {
+    "exact": true
+  }
 }
 ```
+
+A sidecar has one written form, as above: two spaces a level, a field or a list's entry a line. Any other is refused.
 
 The resource's identity stays the same when the file is renamed or moved, so nothing that names it breaks. A file that holds several things (the meshes and materials of a glTF, the clips of an animation) maps each to a resource of its own; `rawframe-cook --map <sources> [<source>]` gives every unmapped one a new identity and writes the sidecar. Never copy a sidecar to a new file without giving it a new identity: two sidecars claiming one resource are an error.
 
@@ -22,7 +26,7 @@ The resource's identity stays the same when the file is renamed or moved, so not
 | Source | Importer | Becomes |
 |---|---|---|
 | PNG, JPEG, BMP, TGA, Radiance `.hdr` | `rawframe.texture` | A texture in linear light, kept exact (`exact`) or block-compressed for the cook's target (below), with its smaller levels |
-| glTF (`.gltf`, `.glb`) | `rawframe.mesh` | Meshes, with skins; `rawframe-animation from-gltf` writes its animations as documents |
+| glTF (`.gltf`, `.glb`) | `rawframe.mesh` | [Meshes](#meshes), with skins; `rawframe-animation from-gltf` writes its animations as documents |
 | WAVE, Ogg Vorbis, MP3 | `rawframe.audio` | A short-form clip or Opus, as the sidecar's `tier` says |
 | TrueType, OpenType | `rawframe.font` | The font, rebuilt by the OpenType Sanitizer; WOFF is refused |
 | `*.rfmaterial` | `rawframe.material` | A material ([materials](../internals/materials.md)) |
@@ -37,6 +41,23 @@ The resource's identity stays the same when the file is renamed or moved, so not
 | `*.game` | `rawframe.game` | The game, with everything it names |
 
 A material that needs a shader of its own is compiled through the shader toolchain (see [development setup](../operations/development.md#toolchain)); without it, that material is refused and everything else cooks.
+
+## Meshes
+
+A glTF's default scene cooks into one mesh, a part a primitive. It keeps positions, `NORMAL` and `TEXCOORD_0` where every primitive has them (without normals the faces give them), one skin of four bones a vertex, and `COLOR_0`, linear and in steps of a 255th; a primitive without `COLOR_0` beside one that has it is white.
+
+Up to two attributes of the glTF's own, four numbers a vertex, come along when the sidecar names them. The first named is the mesh's first set of values, the second its second, and a primitive without one that is named is refused:
+
+```json
+  "settings": {
+    "values": [
+      "_LIGHT",
+      "_WIND"
+    ]
+  }
+```
+
+Each number is kept as a 16-bit float: exact to about one part in two thousand, 65,504 at most.
 
 ## Terrains
 

@@ -3,6 +3,7 @@
 // The scene tests' rig: a registry of the scene's components, a stand-in
 // mesh, a World and a Scene over it, and a float's nearness.
 
+#include "rawframe/mesh/shape.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/test/test.h"
@@ -70,12 +71,17 @@ inline std::shared_ptr<const schema::SchemaRegistry> registry() {
     return *builder.freeze();
 }
 
-/// A tetrahedron about the origin, standing in for a game's mesh.
-inline std::shared_ptr<const mesh::Mesh> rock() {
-    mesh::Mesh made{.positions = {{0, 1, 0}, {1, -1, 1}, {-1, -1, 1}, {0, -1, -1}},
-                    .indices = {0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3}};
+/// A tetrahedron about the origin.
+inline mesh::Shape rockShape() {
+    mesh::Shape made{.positions = {{0, 1, 0}, {1, -1, 1}, {-1, -1, 1}, {0, -1, -1}},
+                     .indices = {0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3}};
     made.parts.push_back({.firstIndex = 0, .indexCount = 12});
-    return std::make_shared<const mesh::Mesh>(std::move(made));
+    return made;
+}
+
+/// It, standing in for a game's mesh.
+inline std::shared_ptr<const mesh::Mesh> rock() {
+    return std::make_shared<const mesh::Mesh>(*mesh::cooked(rockShape()));
 }
 
 struct Rig {

@@ -10,6 +10,9 @@
 
 #include <algorithm>
 #include <array>
+#include <ranges>
+#include <string>
+#include <vector>
 
 namespace rawframe::cook {
 
@@ -18,17 +21,57 @@ namespace {
 using document::Record;
 using document::Value;
 
-constexpr std::array<std::string_view, 1> kSettingsFields = {"exact"};
+constexpr std::array<std::string_view, 2> kSettingsFields = {"exact", "values"};
+constexpr std::string_view kValues = " values=";
+constexpr std::size_t kLongestAttribute = 64;
+
+std::unexpected<result::Error> badValues() {
+    return std::unexpected<result::Error>{
+        result::fail(result::ErrorClass::InvalidArgument,
+                     kCookDomain,
+                     code(CookError::BadSidecar),
+                     "$.settings.values is one or two of the glTF's own attributes, each once: "
+                     "an underscore, then capitals, digits and underscores")
+            .error()};
+}
+
+/// The attributes as glTF has the application's own named.
+result::Result<std::string> namesOf(const Value& listed) {
+    std::string names;
+    std::vector<std::string_view> seen;
+    for (const Value& kEach : listed.items()) {
+        const std::string* const kName = kEach.text();
+        if (kName == nullptr || kName->size() < 2 || kName->size() > kLongestAttribute || kName->front() != '_' ||
+            std::ranges::contains(seen, *kName) || !std::ranges::all_of(*kName, [](char letter) {
+                return letter == '_' || (letter >= 'A' && letter <= 'Z') || (letter >= '0' && letter <= '9');
+            })) {
+            return badValues();
+        }
+        names += std::string{seen.empty() ? "" : ","} + *kName;
+        seen.emplace_back(*kName);
+    }
+    if (seen.empty() || seen.size() > mesh::kValueSets) {
+        return badValues();
+    }
+    return names;
+}
 
 /// `exact=0|1`: whether the textures its materials sample are kept exact,
-/// as a texture's own setting keeps it.
+/// as a texture's own setting keeps it. Then ` values=`, where it has any,
+/// and the attributes that become its values a vertex.
 result::Result<std::string> normalize(const Value* settings) {
     bool exact = false;
+    std::string values;
     if (settings != nullptr) {
         RAWFRAME_TRY_ASSIGN(const Record kRecord, Record::of(*settings, kSettingsFields, "$.settings"));
         RAWFRAME_TRY_ASSIGN(exact, kRecord.truth("exact", false));
+        RAWFRAME_TRY_ASSIGN(const Value* kListed, kRecord.optional("values", Value::Kind::Array));
+        if (kListed != nullptr) {
+            RAWFRAME_TRY_ASSIGN(const std::string kNames, namesOf(*kListed));
+            values = std::string{kValues} + kNames;
+        }
     }
-    return std::string{"exact="} + (exact ? "1" : "0");
+    return std::string{"exact="} + (exact ? "1" : "0") + values;
 }
 
 /// The mesh, and each material its primitives draw with and each image
@@ -51,7 +94,14 @@ result::Result<Artifact> cookMesh(std::span<const std::byte> source, std::string
         }
         return kId.value.high;
     };
-    RAWFRAME_TRY_ASSIGN(const mesh_import::Imported kImported, mesh_import::importGltf(source, kRead, kIdentify));
+    std::vector<std::string_view> values;
+    if (const std::size_t kAt = settings.find(kValues); kAt != std::string_view::npos) {
+        for (const auto kName : std::views::split(settings.substr(kAt + kValues.size()), ',')) {
+            values.emplace_back(kName.begin(), kName.end());
+        }
+    }
+    RAWFRAME_TRY_ASSIGN(const mesh_import::Imported kImported,
+                        mesh_import::importGltf(source, kRead, kIdentify, {}, values));
     RAWFRAME_TRY_ASSIGN(std::vector<std::byte> bytes, mesh::encode(kImported.mesh));
     Artifact made{.type = content::ResourceTypeId{mesh::kMeshType},
                   .representation = *content::RepresentationId::parse(mesh::kMeshRepresentation),

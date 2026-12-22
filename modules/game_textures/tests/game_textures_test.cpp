@@ -5,6 +5,7 @@
 // and textures asked for one by one are read on their first asking, one the
 // game does not declare said once.
 
+#include "rawframe/base/half.h"
 #include "rawframe/game_textures/asked.h"
 #include "rawframe/game_textures/game_textures.h"
 #include "rawframe/test/test.h"
@@ -51,7 +52,7 @@ struct Content {
         texture::Texture cube{.format = texture::Format::Rgba16Float, .faces = 6};
         texture::Level level{.width = 4, .height = 4};
         for (std::uint32_t face = 0; face < 6; ++face) {
-            const std::uint16_t kLight = texture::halfOf(face == 2 ? 0.5F : 1.0F);
+            const std::uint16_t kLight = base::halfOf(face == 2 ? 0.5F : 1.0F);
             for (std::uint32_t half = 0; half < 64; ++half) {
                 level.bytes.push_back(static_cast<std::byte>(kLight & 0xFFU));
                 level.bytes.push_back(static_cast<std::byte>(kLight >> 8U));

@@ -1,5 +1,6 @@
 #include "rawframe/diagnostics/emitter.h"
 #include "rawframe/diagnostics/router.h"
+#include "rawframe/mesh/shape.h"
 #include "rawframe/physics/errors.h"
 #include "rawframe/physics/ground.h"
 #include "rawframe/physics/joint.h"
@@ -786,10 +787,9 @@ RAWFRAME_TEST(ASphereSweptAndASphereOverlappedFindTheirBodies) {
 
 namespace {
 
-/// A flat square `size` meters across on y = 0, of `cells` by `cells`
-/// quads, facing up.
+/// A flat square `size` meters across on y = 0, of `cells` by `cells` quads, facing up.
 std::shared_ptr<const mesh::Mesh> grid(std::uint32_t cells, float size) {
-    mesh::Mesh out;
+    mesh::Shape out;
     const float kStep = size / static_cast<float>(cells);
     for (std::uint32_t z = 0; z <= cells; ++z) {
         for (std::uint32_t x = 0; x <= cells; ++x) {
@@ -805,7 +805,7 @@ std::shared_ptr<const mesh::Mesh> grid(std::uint32_t cells, float size) {
         }
     }
     out.parts.push_back({.firstIndex = 0, .indexCount = static_cast<std::uint32_t>(out.indices.size())});
-    return std::make_shared<const mesh::Mesh>(std::move(out));
+    return std::make_shared<const mesh::Mesh>(*mesh::cooked(out));
 }
 
 constexpr std::uint64_t kFloorMesh = 0xF1;

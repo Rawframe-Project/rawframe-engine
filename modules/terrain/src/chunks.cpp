@@ -216,7 +216,7 @@ result::Result<std::optional<Chunk>> chunkOf(const Ground& ground, const Square&
         return std::optional<Chunk>{};
     }
     Chunk made;
-    mesh::Mesh& mesh = made.mesh;
+    mesh::Shape& mesh = made.mesh;
     for (std::uint32_t row = 0; row <= square.rows; ++row) {
         for (std::uint32_t column = 0; column <= square.columns; ++column) {
             addSample(mesh, ground, square.column + column, square.row + row);
@@ -361,16 +361,15 @@ result::Result<std::optional<Chunk>> chunkOf(const Ground& ground, const Square&
                 continue;
             }
             mesh.parts.push_back(
-                mesh::Part{.firstIndex = static_cast<std::uint32_t>(mesh.indices.size()),
-                           .indexCount = static_cast<std::uint32_t>(layers[layer].size()),
-                           .material = kTerrain.layers.empty() ? 0 : kTerrain.layers[layer % kLayers].material});
+                mesh::ShapePart{.firstIndex = static_cast<std::uint32_t>(mesh.indices.size()),
+                                .indexCount = static_cast<std::uint32_t>(layers[layer].size()),
+                                .material = kTerrain.layers.empty() ? 0 : kTerrain.layers[layer % kLayers].material});
             made.levels[level].groundCount += layer < kLayers ? 1 : 0;
             mesh.indices.insert(mesh.indices.end(), layers[layer].begin(), layers[layer].end());
             layers[layer].clear();
         }
         made.levels[level].partCount = mesh.parts.size() - made.levels[level].firstPart;
     }
-    RAWFRAME_TRY(mesh::validate(mesh));
     return std::optional{std::move(made)};
 }
 

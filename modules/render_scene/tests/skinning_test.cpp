@@ -29,14 +29,14 @@ constexpr base::Bits128 kKnee{2, 2};
 /// The rig's rock skinned to a hip and a knee, the knee's bind a meter up;
 /// every vertex follows the hip.
 std::shared_ptr<const mesh::Mesh> leg() {
-    mesh::Mesh made = *rock();
+    mesh::Shape made = rockShape();
     constexpr std::array<float, 16> kIdentity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     std::array<float, 16> lowered = kIdentity;
     lowered[13] = -1;
     made.skin.joints = {{.bone = kHip, .inverseBind = kIdentity}, {.bone = kKnee, .inverseBind = lowered}};
     made.skin.influences.assign(made.positions.size(), {0, 1, 0, 0});
     made.skin.weights.assign(made.positions.size(), {1, 0, 0, 0});
-    return std::make_shared<const mesh::Mesh>(std::move(made));
+    return std::make_shared<const mesh::Mesh>(*mesh::cooked(made));
 }
 
 /// Poses as an animation would leave them, for the entities given one.

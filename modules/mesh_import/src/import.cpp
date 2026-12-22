@@ -3,7 +3,9 @@
 #include "materials.h"
 #include "rawframe/animation_import/import.h"
 #include "rawframe/mesh/errors.h"
+#include "rawframe/mesh/shape.h"
 
+#include <algorithm>
 #include <array>
 #include <cgltf.h>
 #include <cmath>
@@ -213,7 +215,7 @@ mesh::Vector3 turn(const Placement& placement, const mesh::Vector3& normal) noex
 /// The mesh being gathered, and whether every primitive so far had each
 /// optional attribute.
 struct Gathered {
-    mesh::Mesh mesh;
+    mesh::Shape mesh;
     bool normals = true;
     bool uvs = true;
 };
@@ -261,7 +263,7 @@ result::Result<std::vector<mesh::Joint>> jointsOf(const cgltf_skin& skin, const 
 /// A skinned primitive's influences and weights, its weights made to sum
 /// to one.
 result::Status
-influencesOf(const cgltf_primitive& primitive, std::size_t vertices, std::size_t joints, mesh::Skin& skin) {
+influencesOf(const cgltf_primitive& primitive, std::size_t vertices, std::size_t joints, mesh::ShapeSkin& skin) {
     const cgltf_accessor* kJoints = attribute(primitive, cgltf_attribute_type_joints);
     const cgltf_accessor* kWeights = attribute(primitive, cgltf_attribute_type_weights);
     if (kJoints == nullptr || kWeights == nullptr || kJoints->count != vertices || kWeights->count != vertices ||
@@ -303,7 +305,54 @@ influencesOf(const cgltf_primitive& primitive, std::size_t vertices, std::size_t
     return {};
 }
 
+/// The primitive's colors after those gathered, white where it has none:
+/// a mesh none of whose primitives has any holds none.
+result::Status colorsOf(const cgltf_primitive& primitive, std::size_t vertices, mesh::Shape& into) {
+    constexpr std::array<float, 4> kWhite = {1.0F, 1.0F, 1.0F, 1.0F};
+    const std::size_t kBefore = into.positions.size() - vertices;
+    const cgltf_accessor* kColors = attribute(primitive, cgltf_attribute_type_color);
+    if (kColors == nullptr) {
+        into.colors.resize(into.colors.empty() ? 0 : into.positions.size(), kWhite);
+        return {};
+    }
+    if (kColors->count != vertices) {
+        return badSource("a primitive's COLOR_0 that is not one per vertex");
+    }
+    into.colors.resize(kBefore, kWhite);
+    if (kColors->type == cgltf_type_vec3) {
+        RAWFRAME_TRY_ASSIGN(const auto kOpaque, unpack<3>(*kColors, cgltf_type_vec3));
+        for (const auto& [kRed, kGreen, kBlue] : kOpaque) {
+            into.colors.push_back({kRed, kGreen, kBlue, 1.0F});
+        }
+        return {};
+    }
+    RAWFRAME_TRY_ASSIGN(const auto kValues, unpack<4>(*kColors, cgltf_type_vec4));
+    into.colors.insert(into.colors.end(), kValues.begin(), kValues.end());
+    return {};
+}
+
+/// The attributes asked for by name, the first into the first set.
+result::Status valuesOf(const cgltf_primitive& primitive,
+                        std::span<const std::string_view> names,
+                        std::size_t vertices,
+                        mesh::Shape& into) {
+    const std::span kAttributes{primitive.attributes, primitive.attributes_count};
+    for (std::size_t set = 0; set < names.size(); ++set) {
+        const auto kFound = std::ranges::find_if(kAttributes, [&](const cgltf_attribute& each) {
+            return each.type == cgltf_attribute_type_custom && each.name != nullptr && each.name == names[set];
+        });
+        if (kFound == kAttributes.end() || kFound->data->count != vertices) {
+            return badSource("a primitive without " + std::string{names[set]} +
+                             " for every vertex, which the sidecar's values name");
+        }
+        RAWFRAME_TRY_ASSIGN(const auto kValues, unpack<4>(*kFound->data, cgltf_type_vec4));
+        into.values[set].insert(into.values[set].end(), kValues.begin(), kValues.end());
+    }
+    return {};
+}
+
 result::Status gather(const cgltf_primitive& primitive,
+                      std::span<const std::string_view> values,
                       const Placement& placement,
                       const ImportLimits& limits,
                       MaterialMaker& materials,
@@ -355,6 +404,8 @@ result::Status gather(const cgltf_primitive& primitive,
         RAWFRAME_TRY_ASSIGN(const std::vector<mesh::Vector2> kValues, unpack<2>(*kUvs, cgltf_type_vec2));
         gathered.mesh.uvs.insert(gathered.mesh.uvs.end(), kValues.begin(), kValues.end());
     }
+    RAWFRAME_TRY(colorsOf(primitive, kVertices, gathered.mesh));
+    RAWFRAME_TRY(valuesOf(primitive, values, kVertices, gathered.mesh));
     for (std::size_t i = 0; i < order.size(); i += 3) {
         const std::uint32_t kB = order[i + 1];
         const std::uint32_t kC = order[i + 2];
@@ -397,7 +448,11 @@ std::span<const std::string_view> supportedExtensions() noexcept {
 result::Result<Imported> importGltf(std::span<const std::byte> source,
                                     const ReadFile& read,
                                     const Identify& identify,
-                                    const ImportLimits& limits) {
+                                    const ImportLimits& limits,
+                                    std::span<const std::string_view> values) {
+    if (values.size() > mesh::kValueSets) {
+        return overLimit("a mesh holds no more than two sets of values a vertex");
+    }
     if (source.size() > limits.maximumBytes) {
         return overLimit("a glTF larger than its limits allow");
     }
@@ -470,7 +525,7 @@ result::Result<Imported> importGltf(std::span<const std::byte> source,
                                 .normal = {{{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}}}
                     : placement(*kNode);
             for (cgltf_size i = 0; i < kNode->mesh->primitives_count; ++i) {
-                RAWFRAME_TRY(gather(kNode->mesh->primitives[i], kPlacement, limits, materials, gathered));
+                RAWFRAME_TRY(gather(kNode->mesh->primitives[i], values, kPlacement, limits, materials, gathered));
             }
         }
         for (cgltf_size i = kNode->children_count; i > 0; --i) {
@@ -492,9 +547,9 @@ result::Result<Imported> importGltf(std::span<const std::byte> source,
                             mesh::code(MeshError::UnsupportedMaterial),
                             "textured materials on a mesh without TEXCOORD_0 on every primitive");
     }
-    RAWFRAME_TRY(mesh::validate(gathered.mesh, limits.mesh));
+    RAWFRAME_TRY_ASSIGN(mesh::Mesh made, mesh::cooked(gathered.mesh, limits.mesh));
     return Imported{
-        .mesh = std::move(gathered.mesh), .materials = materials.takeMaterials(), .textures = materials.takeTextures()};
+        .mesh = std::move(made), .materials = materials.takeMaterials(), .textures = materials.takeTextures()};
 }
 
 } // namespace rawframe::mesh_import

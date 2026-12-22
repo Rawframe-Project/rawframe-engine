@@ -19,6 +19,7 @@
 #include "generated/leaf_graph_scene_container.h"
 #include "generated/leaf_graph_shadow_container.h"
 #include "programs.h"
+#include "rawframe/base/half.h"
 #include "rawframe/material/material.h"
 #include "rawframe/mesh/mesh.h"
 #include "rawframe/render/device.h"
@@ -357,7 +358,7 @@ RAWFRAME_TEST(ACoatReflectsTheProbesThatHoldIt) {
         texture::Level level{.width = 4, .height = 4};
         for (std::uint32_t texel = 0; texel < 6 * 16; ++texel) {
             for (const float kChannel : {red, green, 0.0F, 1.0F}) {
-                const std::uint16_t kHalf = texture::halfOf(kChannel);
+                const std::uint16_t kHalf = base::halfOf(kChannel);
                 level.bytes.push_back(static_cast<std::byte>(kHalf & 0xFFU));
                 level.bytes.push_back(static_cast<std::byte>(kHalf >> 8U));
             }

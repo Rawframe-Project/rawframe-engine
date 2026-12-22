@@ -4,6 +4,7 @@
 // it and its parts joined into runs of one material.
 
 #include "rawframe/mesh/mesh.h"
+#include "rawframe/mesh/shape.h"
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/terrain/chunks.h"
 #include "rawframe/texture/texture.h"
@@ -89,6 +90,6 @@ struct GroundCut {
 
 /// `chunk` added to the end of `pack`, the scene's mesh `mesh`, and what
 /// draws it from there.
-[[nodiscard]] Chunked packed(const terrain::Chunk& chunk, mesh::Mesh& pack, std::uint64_t mesh);
+[[nodiscard]] Chunked packed(const terrain::Chunk& chunk, mesh::Shape& pack, std::uint64_t mesh);
 
 } // namespace rawframe::render_scene

@@ -383,7 +383,7 @@ Footprint footprintOf(const Solid& solid) {
     return made;
 }
 
-result::Result<mesh::Mesh> meshOf(const Blockout& blockout, const BlockoutLimits& limits) {
+result::Result<mesh::Shape> meshOf(const Blockout& blockout, const BlockoutLimits& limits) {
     // Each solid's faces; a cut takes itself out of every solid above it.
     std::vector<std::vector<Polygon>> kept;
     for (const Solid& kSolid : blockout.solids) {
@@ -408,7 +408,7 @@ result::Result<mesh::Mesh> meshOf(const Blockout& blockout, const BlockoutLimits
     }
     // Each face fanned into triangles, its corners its own so its normal is
     // flat, its coordinates taken on the axis it faces most.
-    mesh::Mesh made;
+    mesh::Shape made;
     const auto kVertex = [&made](const Point& at, const Point& normal) {
         const double kX = std::abs(normal[0]);
         const double kY = std::abs(normal[1]);
@@ -433,7 +433,9 @@ result::Result<mesh::Mesh> meshOf(const Blockout& blockout, const BlockoutLimits
             }
         }
     }
-    made.parts.push_back(mesh::Part{.indexCount = static_cast<std::uint32_t>(made.indices.size())});
+    if (!made.indices.empty()) {
+        made.parts.push_back({.indexCount = static_cast<std::uint32_t>(made.indices.size())});
+    }
     return made;
 }
 

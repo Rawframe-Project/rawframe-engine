@@ -333,7 +333,7 @@ result::Result<Ground> join(const Terrain& terrain, const Beside& beside) {
     return made;
 }
 
-void addSample(mesh::Mesh& into, const Ground& ground, std::uint32_t column, std::uint32_t row) {
+void addSample(mesh::Shape& into, const Ground& ground, std::uint32_t column, std::uint32_t row) {
     const Terrain& kTerrain = ground.terrain;
     const auto kHeight = [&kTerrain](std::uint32_t at, std::uint32_t along) {
         return static_cast<double>(kTerrain.heights[(static_cast<std::size_t>(along) * kTerrain.columns) + at]) / 1000;
@@ -381,7 +381,7 @@ void addSample(mesh::Mesh& into, const Ground& ground, std::uint32_t column, std
 
 result::Result<mesh::Mesh> meshOf(const Ground& ground) {
     const Terrain& kTerrain = ground.terrain;
-    mesh::Mesh made;
+    mesh::Shape made;
     for (std::uint32_t row = 0; row < kTerrain.rows; ++row) {
         for (std::uint32_t column = 0; column < kTerrain.columns; ++column) {
             addSample(made, ground, column, row);
@@ -407,13 +407,12 @@ result::Result<mesh::Mesh> meshOf(const Ground& ground) {
         const auto kCount = static_cast<std::uint32_t>(made.indices.size()) - kFirst;
         if (kCount != 0) {
             made.parts.push_back(
-                mesh::Part{.firstIndex = kFirst,
-                           .indexCount = kCount,
-                           .material = layer < kTerrain.layers.size() ? kTerrain.layers[layer].material : 0});
+                mesh::ShapePart{.firstIndex = kFirst,
+                                .indexCount = kCount,
+                                .material = layer < kTerrain.layers.size() ? kTerrain.layers[layer].material : 0});
         }
     }
-    RAWFRAME_TRY(mesh::validate(made));
-    return made;
+    return mesh::cooked(made);
 }
 
 std::vector<std::byte> encode(const Ground& ground) {

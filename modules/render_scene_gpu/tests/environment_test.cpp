@@ -12,6 +12,7 @@
 // their mix.
 
 #include "fixture.h"
+#include "rawframe/base/half.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render_scene_gpu/renderer.h"
 #include "rawframe/test/test.h"
@@ -42,7 +43,7 @@ std::shared_ptr<const texture::Texture> cubeOf(const std::array<std::array<float
     for (const std::array<float, 3>& kFace : faces) {
         for (std::uint32_t texel = 0; texel < 16; ++texel) {
             for (const float kChannel : {kFace[0], kFace[1], kFace[2], 1.0F}) {
-                const std::uint16_t kHalf = texture::halfOf(kChannel);
+                const std::uint16_t kHalf = base::halfOf(kChannel);
                 level.bytes.push_back(static_cast<std::byte>(kHalf & 0xFFU));
                 level.bytes.push_back(static_cast<std::byte>(kHalf >> 8U));
             }
@@ -550,7 +551,7 @@ RAWFRAME_TEST(AChangedPictureOfASkyBetweenTwoIsMixedAgainOnceItIsHeld) {
         texture::Texture picture{.format = texture::Format::Rgba16Float, .faces = 6};
         texture::Level level{.width = kPictureSide, .height = kPictureSide};
         level.bytes.assign(std::size_t{kPictureSide} * kPictureSide * 6 * 8, std::byte{0});
-        const std::uint16_t kOne = texture::halfOf(1);
+        const std::uint16_t kOne = base::halfOf(1);
         for (std::size_t at = channel * 2; at < level.bytes.size(); at += 8) {
             level.bytes[at] = static_cast<std::byte>(kOne & 0xFFU);
             level.bytes[at + 1] = static_cast<std::byte>(kOne >> 8U);
