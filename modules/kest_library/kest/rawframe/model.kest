@@ -349,7 +349,8 @@ struct SkyChange {
 // `distance` of hundreds. A system may change both as the eye goes indoors.
 // A game declares at most one; without one, or with a distance not above
 // nought, the client's settings say (`scene.shadow_distance`). How many maps
-// there are and how many texels they have is always the client's.
+// there are and how many texels they have is the client's; a `first` at or
+// past `distance` leaves one map for all of it.
 struct SunShadows {
     distance: f32
     first: f32
