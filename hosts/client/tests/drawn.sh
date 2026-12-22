@@ -31,8 +31,9 @@ play=$!
     while kill -0 "$play" 2>/dev/null; do
         if [ -s "$work/bots-1.pid" ]; then
             began="${began:-$SECONDS}"
-            # A machine with no device draws nothing to wait for.
-            if grep -qs '"device_unavailable"' "$work/bots-1.log" ||
+            # Without a device, or after a frame that failed, nothing more
+            # is drawn to wait for.
+            if grep -qsE '"device_unavailable"|"code":"(frame|scene_drawing)_failed"' "$work/bots-1.log" ||
                 { [ $((SECONDS - began)) -ge 5 ] && grep -qs '"code":"frames_made"' "$work/bots-1.log"; }; then
                 kill -INT "$(cat "$work/bots-1.pid")" 2>/dev/null
                 break

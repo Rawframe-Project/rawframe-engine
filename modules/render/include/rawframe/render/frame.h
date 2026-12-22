@@ -320,6 +320,10 @@ public:
     /// least every `kLongestUnchanged`, so what a window lost while covered
     /// is drawn.
     virtual void unchanged(FrameRecorder& recorder) noexcept = 0;
+    /// Said before a recorder is ready: what it is there to show is still
+    /// on its way (a World whose player is not there yet), so this frame is
+    /// not one `render.tell_frames` counts.
+    virtual void waiting() noexcept = 0;
     /// How the last frame done kept up with the device.
     [[nodiscard]] virtual FramePace pace() const noexcept = 0;
     /// Times the passes of every frame from the next on, or no longer:

@@ -10,7 +10,8 @@ one record ends when the record is there, not when the configuration's
 iterations are. Given seconds too, it is not asked sooner. So a run whose
 configuration says `render.tell_frames` ends once those frames are made: a
 game drawn fast still plays that long, and one drawn slowly goes on until
-there is something to check.
+there is something to check. A run that will draw nothing more, for want of
+a device or after a frame that failed, is asked at once.
 
 It is Python and not a shell script, whose kill cannot send the Ctrl+Break
 that asks a program of Windows to stop.
@@ -26,6 +27,7 @@ import time
 
 WINDOWS = os.name == "nt"
 FRAMES_MADE = '"code":"frames_made"'
+ENDED = (b'"device_unavailable"', b'"code":"frame_failed"', b'"code":"scene_drawing_failed"')
 
 
 def drawn(program, configuration, text=None, seconds=0.0):
@@ -39,13 +41,14 @@ def drawn(program, configuration, text=None, seconds=0.0):
             with open(path, "rb") as log:
                 # What was read of a line not yet whole is kept for its end.
                 held = b""
+                found = False
                 while text is not None and run.poll() is None:
                     held += log.read()
-                    if text.encode() in held and time.monotonic() - began >= seconds:
+                    found = found or text.encode() in held
+                    if (found and time.monotonic() - began >= seconds) or any(each in held for each in ENDED):
                         run.send_signal(signal.CTRL_BREAK_EVENT if WINDOWS else signal.SIGINT)
                         break
-                    if text.encode() not in held:
-                        held = held[held.rfind(b"\n") + 1:]
+                    held = held[held.rfind(b"\n") + 1:]
                     time.sleep(0.1)
             status = run.wait()
         with open(path, encoding="utf-8", errors="replace") as log:

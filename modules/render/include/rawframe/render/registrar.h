@@ -64,8 +64,8 @@ namespace rawframe::render {
 ///                      back for the stream
 ///   render.tell_frames  after this many frames a record, `frames_made`, is
 ///                      logged once, for what waits for them however fast
-///                      the machine draws; one left undrawn for showing
-///                      nothing new counts (0, none is logged)
+///                      the machine draws, counted once a scene drawn has
+///                      its player to see from (0, none is logged)
 ///   render.frame_rate  the most frames made a second, as a game's frame
 ///                      limit (0, as many as the Host's iterations)
 void registerParticipants(composition::ParticipantRegistrar& registrar) noexcept;

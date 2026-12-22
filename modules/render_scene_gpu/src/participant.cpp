@@ -171,6 +171,9 @@ public:
             dropViews();
             return;
         }
+        if (!scene_->seen() || !drawn()) {
+            frames_->waiting();
+        }
         // The view follows the frame from the next one.
         scene_->resize(kPlanned->first, kPlanned->second);
         if (capturing_.has_value()) {
@@ -301,6 +304,16 @@ public:
         }
         frames_->ready(*renderer_);
         frames_->ready(renderer_->composed());
+    }
+
+    /// Whether the scene has been drawn, its pipelines made, or there is
+    /// none to draw.
+    [[nodiscard]] bool drawn() const noexcept {
+        const auto kDrew = [](const auto& view) {
+            return view->statistics().frames != 0;
+        };
+        return scene_->queued() == nullptr || kDrew(renderer_) || std::ranges::any_of(regions_, kDrew) ||
+               std::ranges::any_of(eyes_, kDrew);
     }
 
     /// A headset's eyes: each eye's view drawn apart, at its own

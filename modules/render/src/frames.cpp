@@ -204,6 +204,7 @@ public:
         made_ = false;
         ready_.clear();
         unchanged_.clear();
+        waiting_ = false;
         now_ = frame.now;
         if (devices_ == nullptr || failed_ || joined_.empty()) {
             return;
@@ -451,6 +452,10 @@ public:
         ready(recorder);
     }
 
+    void waiting() noexcept override {
+        waiting_ = true;
+    }
+
     void ready(FrameRecorder& recorder) noexcept override {
         if (!planned_.has_value() || made_ || failed_) {
             return;
@@ -482,7 +487,6 @@ public:
                 return unchanged_.contains(joined.recorder);
             })) {
             ++framesUnchanged_;
-            tellFrames();
             return;
         }
         std::vector<FrameRecorder*> recorders;
@@ -560,16 +564,16 @@ private:
         headsetFrames_ += drawn ? 1U : 0U;
     }
 
-    /// Says once that as many frames as asked for were made.
+    /// Counts a frame made with all it was to show, and says once that as
+    /// many as asked for were.
     void tellFrames() noexcept {
-        if (tellFrames_ == 0 || submitted_ + framesUnchanged_ < tellFrames_) {
+        if (waiting_ || tellFrames_ == 0 || --tellFrames_ != 0) {
             return;
         }
-        tellFrames_ = 0;
         emitter_.log(diagnostics::Severity::Info,
                      kFramesMade,
                      "as many frames were made as were asked for",
-                     {diagnostics::field("frames", submitted_), diagnostics::field("unchanged", framesUnchanged_)});
+                     {diagnostics::field("frames", submitted_)});
     }
 
     /// The last frame submitted, found running or done: from its
@@ -733,8 +737,10 @@ private:
     std::uint32_t width_ = 1280;
     std::uint32_t height_ = 720;
     std::uint64_t readEvery_ = 60;
-    /// `render.tell_frames`; nought once said.
+    /// Of `render.tell_frames`, those still to be made; nought once said.
     std::uint64_t tellFrames_ = 0;
+    /// Whether what this iteration's frame is to show is on its way.
+    bool waiting_ = false;
     std::optional<std::string> capture_;
     /// Where each picture read back is streamed, how many were, and how
     /// many could not be.

@@ -74,6 +74,9 @@ public:
     void unchanged(render::FrameRecorder& /*recorder*/) noexcept override {
         ++stood;
     }
+    void waiting() noexcept override {
+        ++waited;
+    }
     render::FramePace pace() const noexcept override {
         return {};
     }
@@ -85,6 +88,7 @@ public:
 
     bool plans = true;
     std::uint64_t stood = 0;
+    std::uint64_t waited = 0;
 
 private:
     render::Device* device_;
@@ -116,6 +120,9 @@ public:
 
     const render_scene::SceneFrame* queued() const noexcept override {
         return &still_;
+    }
+    bool seen() const noexcept override {
+        return hasPlayer;
     }
     std::span<const render_scene::TextureFrame> textureFrames() const noexcept override {
         return textures_;
@@ -163,6 +170,7 @@ public:
     }
 
     std::vector<particles::EmitterInstance> emitters;
+    bool hasPlayer = true;
     /// Whether this iteration's frames were taken.
     bool took = false;
 
@@ -262,6 +270,13 @@ RAWFRAME_TEST(AStandingViewsFramesAreTakenSoATexturesBurstSpawnsOnce) {
         RAWFRAME_EXPECT(kRun(1).second);
     }
     RAWFRAME_EXPECT(kRun(8) == (std::pair{std::size_t{0}, true}) && planned.stood > 0);
+    // The frames before the scene was drawn waited for it, none since; and
+    // each does whose World is not seen.
+    const std::uint64_t kWaited = planned.waited;
+    RAWFRAME_EXPECT(kWaited > 0 && kRun(8).second && planned.waited == kWaited);
+    scene.hasPlayer = false;
+    RAWFRAME_EXPECT(kRun(3).second && planned.waited == kWaited + 3);
+    scene.hasPlayer = true;
     ++scene.emitters[0].emitter.bursts;
     RAWFRAME_EXPECT(kRun(8) == (std::pair{std::size_t{10}, true}));
     // No frame planned: not taken, and the burst is in the next that is.
