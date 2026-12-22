@@ -15,12 +15,14 @@
 #include "fpenv.h"
 #include "journal.h"
 #include "misuse.h"
+#include "mover.h"
 #include "query.h"
 #include "raycast.h"
 #include "shape.h"
 #include "solver_math.h"
 #include "world_internal.h"
 
+#include <math.h>
 #include <string.h>
 
 #define M3_CHARACTER_COOKIE ((int32_t)(M3_COOKIE ^ ((int32_t)sizeof(m3CharacterDef) << 8) ^ 7))
@@ -150,18 +152,33 @@ void m3DestroyCharacterInternal(m3World* world, int32_t slot)
     m3IdPoolFree(&world->characters.charPool, slot);
 }
 
-// The floor classifier: a ray straight down the capsule
-// axis. Capsule casts landing on a stair edge report the CORNER
-// normal, which reads as unwalkable; the surface under the axis is
-// the truth a walker cares about. The ray starts inside our own
-// capsule, and the ray contract (start-inside misses) filters self
-// for free.
+// How deep in a surface a cast may stop.
+static const float s_castDepth = 0.005f;
+
+// How far before a cast's hit a move ends: a skin, and for a skin thinner
+// than two of those depths enough to end outside the surface.
+static float CastSkin(const m3World* world, int32_t slot)
+{
+    float skin = world->characters.charSkin[slot];
+    return m3MaxF(skin, m3MinF(skin, s_castDepth) + s_castDepth);
+}
+
+// The nearest thing below a place, but for sensors and the character's own
+// capsule.
+static m3CastResult RayDown(m3World* world, int32_t slot, m3Pos3 from, float depth)
+{
+    return m3RayClosestExcept(world, from, (m3Vec3){0.0f, -depth, 0.0f},
+                              world->characters.charBody[slot]);
+}
+
+// The floor under the axis, by a ray. A capsule cast that lands on a stair's
+// edge has the edge's normal, which reads as a wall.
 M3_NODISCARD static bool WalkableBelow(m3World* world, int32_t slot, m3Pos3 center, float reach,
                                        m3CastResult* outHit)
 {
     float depth = world->characters.charHalfHeight[slot] + world->characters.charRadius[slot] +
                   reach + world->characters.charSkin[slot];
-    m3CastResult hit = m3RayClosestInternal(world, center, (m3Vec3){0.0f, -depth, 0.0f});
+    m3CastResult hit = RayDown(world, slot, center, depth);
     if (hit.hit && hit.normal.y >= world->characters.charCosSlope[slot])
     {
         *outHit = hit;
@@ -201,16 +218,311 @@ static m3CastResult CharacterCast(m3World* world, int32_t slot, m3Pos3 center, m
                                  translation, world->characters.charBody[slot]);
 }
 
+// Casts a move of length len a little further than it goes, and tells how
+// much of it is free: a skin is left off the surface it meets. The skin is
+// measured off the surface, as along the way a flat angle would leave next
+// to none, so a surface can stop a move that ends short of it.
+static float FreeWay(m3World* world, int32_t slot, m3Pos3 pos, m3Vec3 way, float len,
+                     m3CastResult* hit)
+{
+    float skin = CastSkin(world, slot);
+    float reach = len + 10.0f * skin;
+    *hit = CharacterCast(world, slot, pos, m3MulSV3(reach / len, way));
+    if (!hit->hit)
+    {
+        return len;
+    }
+    float into = -m3Dot3(way, hit->normal) / len;
+    float free = into > 0.0f ? hit->fraction * reach - skin / into : 0.0f;
+    hit->hit = free < len;
+    return m3ClampF(free, 0.0f, len);
+}
+
+// The floor at the place nearest the lower end of a capsule at center, gap
+// away along the normal n: asked for from above, just past that place, on the far side
+// of an edge the round end may lie on, so neither the low ground before a
+// wall nor a steep face counts. False for none it can stand on.
+M3_NODISCARD static bool FloorPast(m3World* world, int32_t slot, m3Pos3 center, m3Vec3 n, float gap,
+                                   m3CastResult* floor)
+{
+    float skin = world->characters.charSkin[slot];
+    float reach = world->characters.charRadius[slot] + gap;
+    float lean = sqrtf(n.x * n.x + n.z * n.z);
+    float past = lean > 0.05f ? 0.25f * skin / lean : 0.0f;
+    double low = center.y - (double)world->characters.charHalfHeight[slot];
+    m3Pos3 above = {center.x - (double)((past + reach) * n.x),
+                    low + (double)(skin + s_castDepth - reach * n.y),
+                    center.z - (double)((past + reach) * n.z)};
+    *floor = RayDown(world, slot, above, 2.0f * skin + s_castDepth);
+    return floor->hit && floor->normal.y >= world->characters.charCosSlope[slot];
+}
+
+// The floor the capsule comes to stand on when let down from center by at
+// most reach.
+M3_NODISCARD static bool FloorTouched(m3World* world, int32_t slot, m3Pos3 center, float reach,
+                                      m3CastResult* floor)
+{
+    m3CastResult land = CharacterCast(world, slot, center, (m3Vec3){0.0f, -reach, 0.0f});
+    // The cast's point is where the capsule's center stops.
+    return land.hit && FloorPast(world, slot, land.point, land.normal, 0.0f, floor);
+}
+
+// Whether a step from pos may end on floor: above the ground under the axis,
+// or it would be no step, and at most stepHeight above the floor the capsule
+// stands on now, so no row of moves gains more than one step from any floor.
+M3_NODISCARD static bool StepReaches(m3World* world, int32_t slot, m3Pos3 pos,
+                                     const m3CastResult* floor)
+{
+    float skin = world->characters.charSkin[slot];
+    float stepHeight = world->characters.charStepHeight[slot];
+    double under = pos.y - (double)(world->characters.charHalfHeight[slot] +
+                                    world->characters.charRadius[slot] + skin);
+    double stood = under;
+    m3CastResult hit;
+    if (FloorTouched(world, slot, pos, 2.0f * (skin + s_castDepth), &hit))
+    {
+        stood = hit.point.y;
+    }
+    if (WalkableBelow(world, slot, pos, stepHeight, &hit))
+    {
+        under = hit.point.y;
+    }
+    double slack = 0.05 * (double)skin;
+    return floor->point.y > under + slack && floor->point.y <= stood + (double)stepHeight + slack;
+}
+
+// How much of the way back off a surface at gap there is room for: all of
+// it, or between two surfaces nearer than two skins the part that makes both
+// gaps alike. It never leads into the second one, where a later move would
+// begin and every cast end at once. No way is longer than half the way to
+// the axis, so the second surface cannot come to lie behind it.
+static float RoomBack(const m3World* world, m3MoverProbe probe, m3Vec3 back, float gap)
+{
+    enum
+    {
+        HALVINGS = 6
+    };
+    m3Pos3 from = probe.center;
+    float lost = probe.skin - gap;
+    float most = m3MinF(1.0f, 0.5f * (probe.radius + gap) / m3Length3(back));
+    float room = 0.0f;
+    float share = most;
+    probe.toward = back;
+    probe.dynamicWalls = true; // a cast begins in one as in any other
+    for (int32_t k = 0; k <= HALVINGS && room < most; ++k)
+    {
+        probe.center =
+            (m3Pos3){from.x + (double)(share * back.x), from.y + (double)(share * back.y),
+                     from.z + (double)(share * back.z)};
+        m3MoverPlane other;
+        bool free = !m3TightestMoverPlane(world, &probe, &other) ||
+                    other.separation >= m3MaxF(gap + share * lost, 0.0f);
+        room = free ? share : room;
+        share = room + most / (float)(2 << k);
+    }
+    return room;
+}
+
+// Whether the surface near a capsule at pos is the edge of a tread it may
+// step on.
+M3_NODISCARD static bool OnTreadEdge(m3World* world, int32_t slot, m3Pos3 pos,
+                                     const m3MoverPlane* near)
+{
+    m3CastResult floor;
+    return FloorPast(world, slot, pos, near->normal, near->separation, &floor) &&
+           StepReaches(world, slot, pos, &floor);
+}
+
+// Gives back the skin a move took: a move that ends just short of a surface
+// meets nothing, and without its skin a later one would begin on the
+// surface, where every cast ends at once. Off a floor the way back is up
+// and off a wall sideways, so that no wall is climbed. A character on a
+// step's edge stands above it, and is not sent back off it, nor is one that climbs it. One that
+// something came into, deeper than a move ends, stays where it is.
+static m3Pos3 KeepSkin(m3World* world, int32_t slot, m3Pos3 pos, bool stepped)
+{
+    m3MoverProbe probe = {.halfHeight = world->characters.charHalfHeight[slot],
+                          .radius = world->characters.charRadius[slot],
+                          .skin = world->characters.charSkin[slot],
+                          .cosSlope = world->characters.charCosSlope[slot],
+                          .ignoreBody = world->characters.charBody[slot]};
+    for (int32_t round = 0; round < M3_CHARACTER_SLIDE_ITERATIONS; ++round)
+    {
+        probe.center = pos;
+        m3MoverPlane near;
+        if (!m3TightestMoverPlane(world, &probe, &near))
+        {
+            break;
+        }
+        float lost = probe.skin - near.separation;
+        m3Vec3 n = near.normal;
+        if (lost <= 0.01f * probe.skin || near.separation < -s_castDepth ||
+            (n.y > 0.0f && n.y < probe.cosSlope &&
+             (stepped || OnTreadEdge(world, slot, pos, &near))))
+        {
+            break;
+        }
+        float level = sqrtf(n.x * n.x + n.z * n.z);
+        m3Vec3 back = m3MulSV3(lost, n);
+        if (n.y >= probe.cosSlope)
+        {
+            back = (m3Vec3){0.0f, lost / n.y, 0.0f};
+        }
+        else if (n.y > 0.0f && level > 0.1f)
+        {
+            back = (m3Vec3){lost * n.x / (level * level), 0.0f, lost * n.z / (level * level)};
+        }
+        float room = RoomBack(world, probe, back, near.separation);
+        pos.x += (double)(room * back.x);
+        pos.y += (double)(room * back.y);
+        pos.z += (double)(room * back.z);
+        if (room * m3Length3(back) <= 0.01f * probe.skin)
+        {
+            // No room beside: the floor still gets its skin.
+            if (probe.toward.y < 0.0f)
+            {
+                break;
+            }
+            probe.toward = (m3Vec3){0.0f, -1.0f, 0.0f};
+        }
+    }
+    return pos;
+}
+
+// The push: a blocked move shoves a dynamic body with impulse = mass *
+// blocked displacement into the surface. Per tick that displacement IS the
+// walker's velocity in tick units, so the momentum flux comes out mass *
+// speed with no dt anywhere. Walkable floors are standing, not pushing
+// (weight is not modeled), and bodies heavier than pushMaxMassRatio * mass
+// are walls by contract.
+static void PushBody(m3World* world, int32_t slot, const m3CastResult* hit, m3Vec3 way, float len,
+                     float advance)
+{
+    int32_t body = world->shapes.shapeBody[hit->shapeId.index1 - 1];
+    m3Vec3 n = hit->normal;
+    float mass = world->characters.charMass[slot];
+    float blocked = len - advance;
+    float into = -m3Dot3(way, n) * (1.0f / len);
+    if (world->bodies.types[body] != (uint8_t)m3_dynamicBody ||
+        n.y >= world->characters.charCosSlope[slot] || !(world->bodies.invMass[body] > 0.0f) ||
+        !(world->characters.charPushMax[slot] > 0.0f) ||
+        !(1.0f <= world->characters.charPushMax[slot] * mass * world->bodies.invMass[body]) ||
+        !(blocked > 0.0f) || !(into > 0.0f))
+    {
+        return;
+    }
+    const m3Transform* xf = &world->bodies.transforms[body];
+    m3Vec3 rlc = m3RotateVec3(xf->q, world->bodies.localCenters[body]);
+    m3Vec3 arm = {(float)(hit->point.x - xf->p.x) - rlc.x, (float)(hit->point.y - xf->p.y) - rlc.y,
+                  (float)(hit->point.z - xf->p.z) - rlc.z};
+    m3PushHeld(world, body, -mass * blocked * into, n, arm);
+    world->bodies.awake[body] = 1;
+    world->bodies.sleepTimes[body] = 0.0f;
+}
+
+// The step maneuver: lift, advance, land. The advance is tried far enough
+// to come over the edge the walker was stopped a skin before, so a slow one
+// climbs too; it goes only as far as its move. The capsule rises along the
+// edge from move to move.
+M3_NODISCARD static bool StepUp(m3World* world, int32_t slot, const m3CastResult* hit, m3Pos3* pos,
+                                m3Vec3* remaining)
+{
+    float stepHeight = world->characters.charStepHeight[slot];
+    float skin = world->characters.charSkin[slot];
+    m3Vec3 level = {remaining->x, 0.0f, remaining->z};
+    float len = m3Length3(level);
+    if (!(stepHeight > 0.0f) || !(len > 1.0e-5f))
+    {
+        return false;
+    }
+    m3Vec3 forward = m3MulSV3(1.0f / len, level);
+    float most = stepHeight + skin;
+    m3CastResult up = CharacterCast(world, slot, *pos, (m3Vec3){0.0f, most, 0.0f});
+    float lift = up.hit ? m3MaxF(up.fraction * most - CastSkin(world, slot), 0.0f) : most;
+    m3Pos3 lifted = {pos->x, pos->y + (double)lift, pos->z};
+    float across = sqrtf(hit->normal.x * hit->normal.x + hit->normal.z * hit->normal.z);
+    float past = len + (1.5f * skin + 2.0f * s_castDepth) / m3MaxF(across, 0.25f);
+    m3CastResult ahead;
+    float free = FreeWay(world, slot, lifted, m3MulSV3(past, forward), past, &ahead);
+    m3Pos3 over = {lifted.x + (double)(free * forward.x), lifted.y,
+                   lifted.z + (double)(free * forward.z)};
+    m3CastResult floor;
+    if (!(free > skin) || !FloorTouched(world, slot, over, lift, &floor) ||
+        !StepReaches(world, slot, *pos, &floor))
+    {
+        return false;
+    }
+    float go = m3MinF(free, len);
+    m3Pos3 advanced = {lifted.x + (double)(go * forward.x), lifted.y,
+                       lifted.z + (double)(go * forward.z)};
+    float reach = lift + CastSkin(world, slot);
+    m3CastResult land = CharacterCast(world, slot, advanced, (m3Vec3){0.0f, -reach, 0.0f});
+    float drop =
+        land.hit ? m3ClampF(land.fraction * reach - CastSkin(world, slot), 0.0f, lift) : lift;
+    *pos = (m3Pos3){advanced.x, advanced.y - (double)drop, advanced.z};
+    RecordGround(world, slot, &floor);
+    // The horizontal budget is spent; vertical intent (host gravity)
+    // dissolves into the landing.
+    *remaining = m3MulSV3(1.0f - go / len, level);
+    return true;
+}
+
+// What is left of a move after a hit on n: everything not traveled, minus
+// its part into the surface. Ground it can stand on carries the downward
+// part, so nothing slides down such ground or back off a step's edge. A way
+// that leads back into the surface hit before goes along the crease between
+// the two, or a gutter of steep faces would hold a walker.
+static m3Vec3 SlideAlong(m3Vec3 left, m3Vec3 n, m3Vec3 before, float cosSlope)
+{
+    if (n.y >= cosSlope && left.y < 0.0f)
+    {
+        left.y = 0.0f;
+    }
+    m3Vec3 slide = m3Sub3(left, m3MulSV3(m3MinF(m3Dot3(left, n), 0.0f), n));
+    if (m3Dot3(slide, before) < 0.0f)
+    {
+        m3Vec3 crease = m3Cross3(before, n);
+        float size2 = m3Dot3(crease, crease);
+        slide = size2 > 1.0e-6f ? m3MulSV3(m3Dot3(left, crease) / size2, crease)
+                                : (m3Vec3){0.0f, 0.0f, 0.0f};
+    }
+    return slide;
+}
+
+// The normal to slide along after a hit. A way that only brushes past an
+// edge meets it with a normal square to the way, and a slide along that
+// would leave the way as it is and the character where it is. There it goes
+// around the nearest surface the way leads to.
+static m3Vec3 SlideNormal(const m3World* world, int32_t slot, m3Pos3 pos, m3Vec3 way, float len,
+                          m3Vec3 n)
+{
+    if (m3Dot3(way, n) < -0.05f * len)
+    {
+        return n;
+    }
+    m3MoverProbe probe = {.center = pos,
+                          .halfHeight = world->characters.charHalfHeight[slot],
+                          .radius = world->characters.charRadius[slot],
+                          .skin = world->characters.charSkin[slot] + len,
+                          .cosSlope = world->characters.charCosSlope[slot],
+                          .dynamicWalls = true,
+                          .ignoreBody = world->characters.charBody[slot],
+                          .toward = way};
+    m3MoverPlane near;
+    return m3TightestMoverPlane(world, &probe, &near) ? near.normal : n;
+}
+
 void m3CharacterMoveInternal(m3World* world, int32_t slot, m3Vec3 translation)
 {
     int32_t body = world->characters.charBody[slot];
     m3Pos3 pos = world->bodies.transforms[body].p;
     m3Vec3 remaining = translation;
-    float skin = world->characters.charSkin[slot];
     float cosSlope = world->characters.charCosSlope[slot];
-    float stepHeight = world->characters.charStepHeight[slot];
     int wasDescending = translation.y < 0.0f;
     int wasGrounded = world->characters.charGrounded[slot] != 0;
+    bool stepped = false;
+    bool moved = false;
+    m3Vec3 before = {0.0f, 0.0f, 0.0f}; // the surface hit last
     ClearGround(world, slot);
 
     for (int32_t iteration = 0; iteration < M3_CHARACTER_SLIDE_ITERATIONS; ++iteration)
@@ -220,7 +532,10 @@ void m3CharacterMoveInternal(m3World* world, int32_t slot, m3Vec3 translation)
         {
             break;
         }
-        m3CastResult hit = CharacterCast(world, slot, pos, remaining);
+        moved = true;
+        float len = sqrtf(len2);
+        m3CastResult hit;
+        float advance = FreeWay(world, slot, pos, remaining, len, &hit);
         if (!hit.hit)
         {
             pos.x += (double)remaining.x;
@@ -228,73 +543,18 @@ void m3CharacterMoveInternal(m3World* world, int32_t slot, m3Vec3 translation)
             pos.z += (double)remaining.z;
             break;
         }
-        // The stair maneuver: a grounded walker blocked by a
-        // steep face tries the classic lift, advance, land triple.
-        // Accept only a walkable landing that clears no more than
-        // one step height; otherwise the face is a wall and the
-        // slide below owns it.
-        if (wasGrounded && stepHeight > 0.0f && hit.normal.y < cosSlope &&
-            (remaining.x != 0.0f || remaining.z != 0.0f))
+        // A grounded walker blocked by a steep face tries to step up it;
+        // otherwise the face is a wall and the slide below owns it.
+        if (wasGrounded && hit.normal.y < cosSlope && StepUp(world, slot, &hit, &pos, &remaining))
         {
-            m3CastResult up = CharacterCast(world, slot, pos, (m3Vec3){0.0f, stepHeight, 0.0f});
-            float lift = up.hit ? m3MaxF(up.fraction * stepHeight - skin, 0.0f) : stepHeight;
-            m3Pos3 lifted = {pos.x, pos.y + (double)lift, pos.z};
-            m3Vec3 horizontal = {remaining.x, 0.0f, remaining.z};
-            float hLen2 = m3Dot3(horizontal, horizontal);
-            m3CastResult fwd = CharacterCast(world, slot, lifted, horizontal);
-            float hLen = sqrtf(hLen2);
-            float go = fwd.hit ? m3MaxF(fwd.fraction * hLen - skin, 0.0f) : hLen;
-            if (go > skin)
-            {
-                float invH = hLen > 0.0f ? 1.0f / hLen : 0.0f;
-                m3Pos3 advanced = {lifted.x + (double)(horizontal.x * invH * go), lifted.y,
-                                   lifted.z + (double)(horizontal.z * invH * go)};
-                float reach = lift + stepHeight;
-                m3CastResult land =
-                    CharacterCast(world, slot, advanced, (m3Vec3){0.0f, -reach, 0.0f});
-                m3CastResult floorHit = {0};
-                // Acceptance is the RAY'S alone, and the ray probes
-                // HALF A RADIUS AHEAD of the landing axis. A steep
-                // ramp rising out of a walkable floor blocks the
-                // capsule surface while the axis still hangs over
-                // the flat ground behind the crease; an axis ray
-                // would bless that landing forever, one step height
-                // per tick (the sixty-degree ramp taught this). The
-                // forward probe lets the steep face shadow the low
-                // floor, so the ramp refuses while stair landings,
-                // whose treads carry the probe, keep answering yes.
-                // The probe start stays strictly inside our capsule,
-                // so the ray's start-inside contract still filters
-                // self. And the net rise must fit one step height.
-                float probeAhead = 0.5f * world->characters.charRadius[slot];
-                m3Pos3 probe = {advanced.x + (double)(horizontal.x * invH * probeAhead), advanced.y,
-                                advanced.z + (double)(horizontal.z * invH * probeAhead)};
-                float drop = land.hit ? m3MaxF(land.fraction * reach - skin, 0.0f) : 0.0f;
-                double landedY = advanced.y - (double)drop;
-                if (land.hit && WalkableBelow(world, slot, probe, reach, &floorHit) &&
-                    landedY - pos.y <= (double)(stepHeight + skin))
-                {
-                    pos = (m3Pos3){advanced.x, landedY, advanced.z};
-                    RecordGround(world, slot, &floorHit);
-                    // The horizontal budget is spent; vertical intent
-                    // (host gravity) dissolves into the landing.
-                    float spent = hLen > 0.0f ? go * invH : 1.0f;
-                    remaining = m3MulSV3(1.0f - spent, horizontal);
-                    continue;
-                }
-            }
+            stepped = true;
+            continue;
         }
-        // Advance to the hit, keeping the skin along the direction
-        // of travel (never park flush: the next cast would start
-        // overlapped and report zero forever). The skin retreat is
-        // NOT lost: it returns to the slide budget, or a hundred
-        // grounded ticks would each quietly eat a skin of distance.
-        float len = sqrtf(len2);
-        float advance = hit.fraction * len - skin;
-        if (advance < 0.0f)
-        {
-            advance = 0.0f;
-        }
+        // Advance to the hit, keeping the skin (never park flush: the
+        // next cast would start overlapped and report zero forever).
+        // The skin retreat is NOT lost: it returns to the slide
+        // budget, or a hundred grounded ticks would each quietly eat
+        // a skin of distance.
         float inv = 1.0f / len;
         pos.x += (double)(remaining.x * inv * advance);
         pos.y += (double)(remaining.y * inv * advance);
@@ -304,43 +564,13 @@ void m3CharacterMoveInternal(m3World* world, int32_t slot, m3Vec3 translation)
         {
             RecordGround(world, slot, &hit);
         }
-        // The push: a blocked move shoves a dynamic body with
-        // impulse = mass * blocked displacement into the surface.
-        // Per tick that displacement IS the walker's velocity in
-        // tick units, so the momentum flux comes out mass * speed
-        // with no dt anywhere. Walkable floors are standing, not
-        // pushing (weight is not modeled), and bodies heavier than
-        // pushMaxMassRatio * mass are walls by contract.
-        {
-            int32_t hitShape = hit.shapeId.index1 - 1;
-            int32_t hitBody = world->shapes.shapeBody[hitShape];
-            float blocked = len - advance;
-            float into = -m3Dot3(remaining, n) * inv;
-            if (world->bodies.types[hitBody] == (uint8_t)m3_dynamicBody && n.y < cosSlope &&
-                world->bodies.invMass[hitBody] > 0.0f &&
-                world->characters.charPushMax[slot] > 0.0f &&
-                1.0f <= world->characters.charPushMax[slot] * world->characters.charMass[slot] *
-                            world->bodies.invMass[hitBody] &&
-                blocked > 0.0f && into > 0.0f)
-            {
-                m3Vec3 rlc = m3RotateVec3(world->bodies.transforms[hitBody].q,
-                                          world->bodies.localCenters[hitBody]);
-                m3Vec3 arm = {(float)(hit.point.x - world->bodies.transforms[hitBody].p.x) - rlc.x,
-                              (float)(hit.point.y - world->bodies.transforms[hitBody].p.y) - rlc.y,
-                              (float)(hit.point.z - world->bodies.transforms[hitBody].p.z) - rlc.z};
-                float mass = world->characters.charMass[slot];
-                m3PushHeld(world, hitBody, -mass * blocked * into, n, arm);
-                world->bodies.awake[hitBody] = 1;
-                world->bodies.sleepTimes[hitBody] = 0.0f;
-            }
-        }
-        // Slide: everything not actually traveled stays in the
-        // budget, minus its component into the surface. A steep
-        // face is a WALL: the slide may never mint upward motion
-        // out of horizontal intent, or walkers would creep up
-        // cliffs one skin at a time.
-        m3Vec3 leftover = m3MulSV3(1.0f - advance * inv, remaining);
-        remaining = m3Sub3(leftover, m3MulSV3(m3Dot3(leftover, n), n));
+        PushBody(world, slot, &hit, remaining, len, advance);
+        // A steep face is a WALL: the slide may never mint upward motion
+        // out of horizontal intent, or walkers would creep up cliffs one
+        // skin at a time.
+        n = SlideNormal(world, slot, pos, remaining, len, n);
+        remaining = SlideAlong(m3MulSV3(1.0f - advance * inv, remaining), n, before, cosSlope);
+        before = n;
         if (n.y < cosSlope && remaining.y > 0.0f && translation.y <= 0.0f)
         {
             remaining.y = 0.0f;
@@ -360,7 +590,7 @@ void m3CharacterMoveInternal(m3World* world, int32_t slot, m3Vec3 translation)
             (down.normal.y >= cosSlope ||
              WalkableBelow(world, slot, pos, world->characters.charSnap[slot], &floorHit)))
         {
-            float drop = down.fraction * world->characters.charSnap[slot] - skin;
+            float drop = down.fraction * world->characters.charSnap[slot] - CastSkin(world, slot);
             if (drop > 0.0f)
             {
                 pos.y -= (double)drop;
@@ -380,6 +610,10 @@ void m3CharacterMoveInternal(m3World* world, int32_t slot, m3Vec3 translation)
         }
     }
 
+    if (moved)
+    {
+        pos = KeepSkin(world, slot, pos, stepped);
+    }
     // Write the kinematic body's new pose (rotation stays identity:
     // characters translate; facing is the host's render concern).
     world->bodies.transforms[body].p = m3HoldPosition(pos);
