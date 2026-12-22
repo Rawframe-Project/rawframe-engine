@@ -128,14 +128,17 @@ mrhiResult mrhiD3d12CreateSampler(mrhiD3d12Objects* objects, const mrhiSamplerDe
                                   uint64_t* handleOut);
 mrhiResult mrhiD3d12CreateQuerySet(mrhiD3d12Objects* objects, const mrhiQuerySetDef* def,
                                    uint64_t* handleOut);
-// A frame's transient, committed, or placed in a heap at an offset, in
-// the common state without a table slot: nullptr when D3D12 makes none.
+// What D3D12 makes a buffer or a texture from.
+D3D12_RESOURCE_DESC mrhiD3d12DescribeBuffer(const mrhiBufferDef* def);
+D3D12_RESOURCE_DESC mrhiD3d12DescribeTexture(const mrhiTextureDef* def);
+// A frame's transient, placed in a heap at an offset, or committed, and
+// a committed buffer of the driver's own, each in the common state
+// without a table slot: nullptr when D3D12 makes none.
+ID3D12Resource* mrhiD3d12PlaceTransient(const mrhiD3d12Objects* objects, ID3D12Heap* heap,
+                                        const D3D12_RESOURCE_DESC* desc, uint64_t offset);
+ID3D12Resource* mrhiD3d12CommitTransient(const mrhiD3d12Objects* objects,
+                                         const D3D12_RESOURCE_DESC* desc);
 ID3D12Resource* mrhiD3d12CommitBuffer(const mrhiD3d12Objects* objects, const mrhiBufferDef* def);
-ID3D12Resource* mrhiD3d12CommitTexture(const mrhiD3d12Objects* objects, const mrhiTextureDef* def);
-ID3D12Resource* mrhiD3d12PlaceBuffer(const mrhiD3d12Objects* objects, ID3D12Heap* heap,
-                                     uint64_t offset, const mrhiBufferDef* def);
-ID3D12Resource* mrhiD3d12PlaceTexture(const mrhiD3d12Objects* objects, ID3D12Heap* heap,
-                                      uint64_t offset, const mrhiTextureDef* def);
 void mrhiD3d12ReleaseObject(mrhiD3d12Objects* objects, mrhiD3d12Kind kind, uint64_t handle);
 
 // Fills a texture's slot with a resource and its def, and a shared

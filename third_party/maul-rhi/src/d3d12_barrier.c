@@ -64,6 +64,11 @@ D3D12_RESOURCE_STATES mrhiD3d12TextureState(mrhiResourceState state)
     }
 }
 
+bool mrhiD3d12ComputeTakes(D3D12_RESOURCE_STATES state)
+{
+    return (state & ~MRHI_D3D12_COMPUTE_STATES) == 0;
+}
+
 void mrhiD3d12FlushBarriers(mrhiD3d12Recorder* recorder)
 {
     if (recorder->barrierCount > 0)
@@ -157,6 +162,22 @@ static uint32_t PlanesOf(const mrhiTextureDef* def, mrhiTextureAspect aspect, ui
     return both ? 2 : 1;
 }
 
+// Counts subresources moved from one of the plan's states to another. The
+// first move finds every one in the undefined state.
+static void CountMoved(mrhiD3d12Object* object, const mrhiBarrier* barrier, uint32_t moved,
+                       uint32_t all)
+{
+    uint32_t counted = 0;
+    for (uint32_t s = 0; s < MRHI_D3D12_STATES; ++s)
+    {
+        counted += object->moved[s];
+    }
+    object->moved[mrhi_stateUndefined] += all - counted;
+    MRHI_ASSERT(object->moved[barrier->before] >= moved);
+    object->moved[barrier->before] -= moved;
+    object->moved[barrier->after] += moved;
+}
+
 // Queues a texture's transitions over a range, the whole texture at
 // once when the range covers it.
 static void TextureBarrier(mrhiD3d12Recorder* recorder, mrhiD3d12Object* object,
@@ -186,6 +207,12 @@ static void TextureBarrier(mrhiD3d12Recorder* recorder, mrhiD3d12Object* object,
     uint32_t allPlanes = PlanesOf(def, range->aspect, &firstPlane, &planes);
     bool whole = range->baseMip == 0 && range->mipCount == def->mipLevels &&
                  range->baseLayer == 0 && range->layerCount >= layers && planes == allPlanes;
+    uint32_t all = def->mipLevels * layers * allPlanes;
+    if (object->counted)
+    {
+        CountMoved(object, barrier, whole ? all : range->mipCount * range->layerCount * planes,
+                   all);
+    }
     if (whole)
     {
         mrhiD3d12Transition(recorder, object->resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
@@ -234,9 +261,10 @@ void mrhiD3d12RecordBarriers(mrhiD3d12Recorder* recorder, mrhiPassId pass)
         {
             continue;
         }
-        if (barrier->aliasing)
+        if (barrier->aliasing || object->activate)
         {
             QueueAliasing(recorder, object->resource);
+            object->activate = false;
         }
         if (object->texture != nullptr)
         {
@@ -339,6 +367,13 @@ void mrhiD3d12UseDeclared(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pas
         {
             MoveShared(recorder, object, access->state);
             continue;
+        }
+        // The plan has no barrier before a buffer's first use, unless the
+        // frame itself shares its memory.
+        if (object->activate && object->texture == nullptr)
+        {
+            QueueAliasing(recorder, object->resource);
+            object->activate = false;
         }
         D3D12_RESOURCE_STATES state = mrhiD3d12BufferState(access->state);
         if (object->resource != nullptr && object->texture == nullptr &&

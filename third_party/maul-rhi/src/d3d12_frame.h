@@ -19,6 +19,7 @@
 #include "d3d12_pipeline.h"
 #include "d3d12_state.h"
 #include "d3d12_swapchain.h"
+#include "d3d12_transient.h"
 
 #include "maul-rhi/device.h"
 
@@ -53,14 +54,7 @@ typedef struct mrhiD3d12Slot
     // Where indirect draws setting the vertex information copy their
     // arguments; made at its first use.
     ID3D12Resource* scratch;
-    // The heap its transients are placed in, kept while large enough,
-    // with its bytes and whether it takes multisampled textures.
-    ID3D12Heap* heap;
-    uint64_t heapBytes;
-    bool heapSamples;
-    // The frame's transients by frame slot, null where it has none.
-    ID3D12Resource** transients;
-    uint32_t transientCount;
+    mrhiD3d12Transients transients;
     // The core's ring and the ranges of it the frame fills.
     uint8_t* ring;
     mrhiD3d12Range* readbacks;
@@ -186,8 +180,8 @@ mrhiResult mrhiD3d12Submit(mrhiD3d12Frames* frames, const mrhiDriverFrame* frame
                            mrhiDiagnosticCode* budgetOut);
 
 // Moves up to capacity finished frames into events, in order, their
-// readbacks filled and their transients and the objects they retire
-// gone; or reports the device's loss with tag 0.
+// readbacks filled, their transients kept for the slot's next frame and
+// the objects they retire gone; or reports the device's loss with tag 0.
 size_t mrhiD3d12PollFrames(mrhiD3d12Frames* frames, mrhiDriverEvent* events, size_t capacity);
 
 // Waits for every frame submitted to finish, or the device to be lost.

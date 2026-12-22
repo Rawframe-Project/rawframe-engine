@@ -24,9 +24,10 @@
 # itself after its eight sets, so the script then gives each of those
 # parameters its index in the map: the heaps theirs, the root block 0 and the
 # buffer sizes the first index after the heaps. Loads a loop would read too
-# late are copied before crossing (tools/spirv_loads.py). spirv-cross must be
-# on the path, the one this release pins (tools/shader_tools.py), or the
-# script refuses to run.
+# late are copied before crossing (tools/spirv_loads.py), and a name of the
+# shader's that hides one of Metal's its MSL needs is replaced
+# (tools/shader_names.py). spirv-cross must be on the path, the one this
+# release pins (tools/shader_tools.py), or the script refuses to run.
 #
 # Every entry's MSL opens with FP_CONTRACT. Metal's compiler otherwise fuses
 # a * b + c into one rounding, under MTLMathModeSafe too, so Metal would
@@ -55,8 +56,7 @@ RESOURCE_SET = 6
 SAMPLER_SET = 7
 SET_NAME = "spvDescriptorSet{}"
 SIZES_NAME = "spvBufferSizeConstants"
-# SPIR-V: OpName, OpVariable and the push constant storage class.
-OP_NAME = 5
+# SPIR-V: OpVariable and the push constant storage class.
 OP_VARIABLE = 59
 STORAGE_PUSH_CONSTANT = 9
 STAGES = {"vertex": "vert", "fragment": "frag", "compute": "comp"}
@@ -95,7 +95,7 @@ def load_writer():
 def remap(writer, code, bindings):
     """The SPIR-V with each binding's set 0 and its Metal index as its
     binding number, each heap at binding 0 of its own set, and the root
-    block's name."""
+    block's id."""
     indices = writer.metal_indices(bindings)
     places = {(b["table"], b["slot"]): (0, i) for b, i in zip(bindings, indices)}
     places[(writer.HEAP_SET, writer.RESOURCE_HEAP)] = (RESOURCE_SET, 0)
@@ -104,7 +104,6 @@ def remap(writer, code, bindings):
     words = list(struct.unpack(f"<{len(code) // 4}I", code))
     writer.need(words[0] == writer.SPIRV_MAGIC, "SPIR-V: not little-endian SPIR-V")
     decorations = {}
-    names = {}
     root = None
     at = 5
     while at < len(words):
@@ -115,9 +114,6 @@ def remap(writer, code, bindings):
             target, decoration = words[at + 1], words[at + 2]
             if decoration in (writer.DECORATION_SET, writer.DECORATION_BINDING):
                 decorations.setdefault(target, {})[decoration] = at + 3
-        elif opcode == OP_NAME and count >= 3:
-            text = struct.pack(f"<{count - 2}I", *words[at + 2:at + count])
-            names[words[at + 1]] = text.split(b"\0", 1)[0].decode("utf-8", "replace")
         elif opcode == OP_VARIABLE and count >= 4 and words[at + 3] == STORAGE_PUSH_CONSTANT:
             root = words[at + 2]
         at += count
@@ -133,8 +129,7 @@ def remap(writer, code, bindings):
         else:
             writer.need(places[key][0] == 0, "SPIR-V: a heap without its set")
         words[slot_at] = places[key][1]
-    root_name = None if root is None else names.get(root) or f"_{root}"
-    return struct.pack(f"<{len(words)}I", *words), root_name
+    return struct.pack(f"<{len(words)}I", *words), root
 
 
 def renumber(writer, text, entry, numbers):
@@ -147,13 +142,12 @@ def renumber(writer, text, entry, numbers):
     return text
 
 
-def heap_numbers(writer, bindings, entries, root_name):
+def heap_numbers(writer, bindings, entries):
     """Each parameter SPIRV-Cross numbers in a container reading the heaps,
-    by its name, and the index the map gives it."""
+    by its name, and the index the map gives it, but for the root block,
+    whose name is each text's."""
     resources, samplers = writer.metal_heaps(bindings, entries)
     numbers = {}
-    if root_name is not None:
-        numbers[root_name] = writer.METAL_ROOT
     taken = {writer.METAL_ROOT}
     taken |= {i for b, i in zip(bindings, writer.metal_indices(bindings))
               if writer.metal_class(b["kind"]) == "buffer"}
@@ -171,6 +165,7 @@ def main():
         return 2
     spirv_path, reflection_path, folder = sys.argv[1:]
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import shader_names
     import shader_tools
     import spirv_loads
     shader_tools.refuse_unpinned("mrhi_msl", ("spirv-cross",))
@@ -182,18 +177,15 @@ def main():
             reflection = json.load(f)
         entries = reflection["entries"]
         bindings = reflection.get("bindings", [])
-        remapped, root_name = remap(writer, code, bindings)
+        remapped, root = remap(writer, code, bindings)
         remapped, _ = spirv_loads.copy_loop_loads(remapped)
         heaps = any(e.get("heap_uses") for e in entries)
-        numbers = heap_numbers(writer, bindings, entries, root_name) if heaps else {}
+        numbers = heap_numbers(writer, bindings, entries) if heaps else {}
     except (OSError, ValueError, KeyError, TypeError, writer.ContainerError) as error:
         print(f"mrhi_msl: {error}", file=sys.stderr)
         return 1
     os.makedirs(folder, exist_ok=True)
     with tempfile.TemporaryDirectory() as work:
-        module = os.path.join(work, "remapped.spv")
-        with open(module, "wb") as f:
-            f.write(remapped)
         for entry in entries:
             options = ["--msl-version", MSL_VERSION]
             if entry.get("heap_uses"):
@@ -201,32 +193,29 @@ def main():
                            "--msl-argument-buffer-tier", "1", "--msl-discrete-descriptor-set",
                            "0", "--msl-device-argument-buffer", str(RESOURCE_SET),
                            "--msl-device-argument-buffer", str(SAMPLER_SET)]
-            result = subprocess.run(["spirv-cross", module, "--msl", *options,
-                                     "--msl-decoration-binding", "--entry", entry["name"],
-                                     "--stage", STAGES[entry["stage"]], "--output",
-                                     os.path.join(folder, entry["name"] + ".metal")],
-                                    capture_output=True, text=True)
-            if result.returncode != 0:
-                print(f"mrhi_msl: spirv-cross failed on {entry['name']}:\n{result.stdout}"
-                      f"{result.stderr}", file=sys.stderr)
-                return 1
-            # spirv-cross on Windows ends its lines with CRLF; every host's
-            # MSL ends them with LF, so that a container's bytes are the
-            # same wherever it is cooked.
-            path = os.path.join(folder, entry["name"] + ".metal")
+            cross = shader_names.crossing(work, ["--msl", *options, "--msl-decoration-binding",
+                                                 "--entry", entry["name"], "--stage",
+                                                 STAGES[entry["stage"]]])
             try:
-                with open(path, encoding="utf-8") as f:
-                    text = f.read()
+                made, marks = shader_names.clear(remapped, cross, shader_names.METAL,
+                                                 entry["name"])
+                text = made
                 if "view_index" in entry.get("builtins", []):
                     text = read_view_index(writer, text, entry)
                 if numbers:
-                    text = renumber(writer, text, entry, numbers)
-            except writer.ContainerError as error:
-                print(f"mrhi_msl: {error}", file=sys.stderr)
+                    own = {}
+                    if root is not None:
+                        name = shader_names.written(made, marks, root) or f"_{root}"
+                        own = {name: writer.METAL_ROOT}
+                    text = renumber(writer, text, entry, {**own, **numbers})
+            except (RuntimeError, ValueError, writer.ContainerError) as error:
+                print(f"mrhi_msl: {entry['name']}: {error}", file=sys.stderr)
                 return 1
+            path = os.path.join(folder, entry["name"] + ".metal")
             with open(path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(FP_CONTRACT + text)
     return 0
+
 
 if __name__ == "__main__":
     sys.exit(main())

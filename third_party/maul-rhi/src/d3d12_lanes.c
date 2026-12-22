@@ -15,11 +15,7 @@
 #include "d3d12_shared.h"
 #include "invariant.h"
 
-// The states a compute list takes, and a copy list.
-#define COMPUTE_STATES                                                                             \
-    (D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_UNORDERED_ACCESS |     \
-     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT |     \
-     D3D12_RESOURCE_STATE_COPY_DEST | D3D12_RESOURCE_STATE_COPY_SOURCE)
+// The states a copy list takes.
 #define COPY_STATES (D3D12_RESOURCE_STATE_COPY_DEST | D3D12_RESOURCE_STATE_COPY_SOURCE)
 
 D3D12_COMMAND_LIST_TYPE mrhiD3d12ListType(mrhiD3d12Lane lane)
@@ -38,7 +34,7 @@ static D3D12_RESOURCE_STATES StatesOf(mrhiD3d12Lane lane)
     switch (lane)
     {
     case mrhiD3d12LaneCompute:
-        return COMPUTE_STATES;
+        return MRHI_D3D12_COMPUTE_STATES;
     case mrhiD3d12LaneCopy:
         return COPY_STATES;
     default:
@@ -100,11 +96,6 @@ static mrhiD3d12Lane ClearLane(const mrhiD3d12Recorder* recorder, const mrhiDriv
     return lane;
 }
 
-MRHI_NODISCARD static bool ComputeTakes(D3D12_RESOURCE_STATES state)
-{
-    return (state & ~COMPUTE_STATES) == 0;
-}
-
 // Places each pass on its class's lane, or an earlier one where its
 // clears, its textures, their barriers or an aliasing barrier ask it. A placed
 // target's first use discards it in a target state.
@@ -130,11 +121,16 @@ static void Place(mrhiD3d12Lanes* lanes)
         }
         for (uint32_t i = 0; i < pass->accessCount; ++i)
         {
-            const mrhiD3d12Object* object = &recorder->table[pass->accesses[i].resource - 1];
+            mrhiD3d12Object* object = &recorder->table[pass->accesses[i].resource - 1];
+            if (object->activate && object->texture == nullptr && object->activatedBy == 0)
+            {
+                object->activatedBy = pass->id.index1;
+                Lower(lanes, pass->id, mrhiD3d12LaneCompute);
+            }
             if (object->resource != nullptr && object->texture != nullptr)
             {
                 Lower(lanes, pass->id, mrhiD3d12LaneCompute);
-                if (!ComputeTakes(mrhiD3d12TextureState(pass->accesses[i].state)))
+                if (!mrhiD3d12ComputeTakes(mrhiD3d12TextureState(pass->accesses[i].state)))
                 {
                     Lower(lanes, pass->id, mrhiD3d12LaneDirect);
                 }
@@ -162,9 +158,9 @@ static void Place(mrhiD3d12Lanes* lanes)
             continue;
         }
         bool takes = barrier->before == mrhi_stateUndefined
-                         ? !object->discard && ComputeTakes(object->initial)
-                         : ComputeTakes(mrhiD3d12TextureState(barrier->before));
-        if (!takes || !ComputeTakes(mrhiD3d12TextureState(barrier->after)))
+                         ? !object->discard && mrhiD3d12ComputeTakes(object->initial)
+                         : mrhiD3d12ComputeTakes(mrhiD3d12TextureState(barrier->before));
+        if (!takes || !mrhiD3d12ComputeTakes(mrhiD3d12TextureState(barrier->after)))
         {
             Lower(lanes, barrier->pass, mrhiD3d12LaneDirect);
         }

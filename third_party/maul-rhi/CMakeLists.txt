@@ -224,7 +224,8 @@ if(MAUL_RHI_D3D12_DRIVER)
                                    src/d3d12_graphics.c src/d3d12_frame.c src/d3d12_lanes.c
                                    src/d3d12_record.c src/d3d12_barrier.c src/d3d12_copy.c
                                    src/d3d12_bind.c src/d3d12_draw.c src/d3d12_heap.c
-                                   src/d3d12_surface.c src/d3d12_swapchain.c src/d3d12_timing.c)
+                                   src/d3d12_surface.c src/d3d12_swapchain.c src/d3d12_timing.c
+                                   src/d3d12_transient.c)
     target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_D3D12_DRIVER)
     # The DirectX headers, kept as published (directx/README.md).
     target_include_directories(maul-rhi SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/directx)
@@ -285,10 +286,11 @@ if(MAUL_RHI_BUILD_TESTS)
         endforeach()
     endif()
     if(MAUL_RHI_D3D12_DRIVER)
-        # A native pass on D3D12, and the queues a frame's passes run on,
-        # seen through the runtime's tables the suite wraps: under the
-        # debug layer and the Agility SDK each exe exports.
-        foreach(test d3d12_native d3d12_queues)
+        # A native pass on D3D12, the queues a frame's passes run on, and
+        # the transients a frame finds kept, seen through the runtime's
+        # tables the suite wraps: under the debug layer and the Agility
+        # SDK each exe exports.
+        foreach(test d3d12_native d3d12_queues d3d12_transients)
             maul_add_test(${test})
             target_sources(test_${test} PRIVATE test/d3d12_debug.c)
             target_include_directories(test_${test} SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/directx)

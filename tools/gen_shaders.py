@@ -56,7 +56,8 @@
 # any is not its pin: Slang's compiler, the SPIR-V tools this runs, and the
 # spirv-cross and DXC of the Vulkan SDK Maul RHI pins
 # (third_party/maul-rhi/tools/shader_tools.py). Studio's package bundles
-# those tools only (tools/package_studio.sh). `--fetch-slang` installs the
+# those tools only (tools/package_studio.sh). A cook of the engine's own
+# containers asks the same first and stops where one is not its pin. `--fetch-slang` installs the
 # pinned Slang compiler for this host in the directory given, for one user,
 # from its release archive checked against the SHA-256 kept here, and
 # prints the RAWFRAME_SLANGC that names it.
@@ -612,25 +613,21 @@ def checkSlang():
 
 
 def tools():
-    """Each tool a cook runs, installed beside pinned, and whether all are
-    their pins."""
+    """What says of each tool a cook runs which is installed and which is
+    pinned, and whether all are their pins."""
     sys.path.insert(0, os.path.dirname(WRITER))
     import shader_tools
 
     found = shader_tools.identities(shader_tools.CROSSING)
-    for name in shader_tools.CROSSING:
-        print(f"{name}: installed {found[name]}, pinned {shader_tools.PINNED[name]}")
+    lines = [(name, found[name], shader_tools.PINNED[name]) for name in shader_tools.CROSSING]
     # Maul RHI decides whether its own tools match their pins, as its
     # cooks will.
     pinned = not shader_tools.unpinned(found, shader_tools.CROSSING)
-    lines = []
-    for tool in SPIRV_TOOLS:
-        identity = " ".join(shader_tools.output(tool, "--version").split()[:2])
-        lines.append((tool, identity or "not found", shader_tools.PINNED["SPIRV-Tools"]))
-    lines.append(("slangc", slangVersion() or "not found", SLANG_VERSION))
-    for name, identity, pin in lines:
-        print(f"{name}: installed {identity}, pinned {pin}")
-    return 0 if pinned and all(identity == pin for _, identity, pin in lines) else 1
+    own = [(tool, " ".join(shader_tools.output(tool, "--version").split()[:2]) or "not found",
+            shader_tools.PINNED["SPIRV-Tools"]) for tool in SPIRV_TOOLS]
+    own.append(("slangc", slangVersion() or "not found", SLANG_VERSION))
+    told = "\n".join(f"{name}: installed {identity}, pinned {pin}" for name, identity, pin in lines + own)
+    return told, pinned and all(identity == pin for _, identity, pin in own)
 
 
 def fetchSlang(folder):
@@ -773,7 +770,9 @@ def main():
     if len(sys.argv) in (2, 3) and sys.argv[1] == "--check":
         sys.exit(check(os.path.abspath(sys.argv[2]) if len(sys.argv) == 3 else ROOT))
     if sys.argv[1:] == ["--tools"]:
-        sys.exit(tools())
+        told, pinned = tools()
+        print(told)
+        sys.exit(0 if pinned else 1)
     if len(sys.argv) == 3 and sys.argv[1] == "--fetch-slang":
         fetchSlang(os.path.abspath(sys.argv[2]))
         return
@@ -792,6 +791,12 @@ def main():
                     with open(os.path.join(sys.argv[3], f"{name}{suffix}.mrsc"), "wb") as file:
                         file.write(data)
         return
+    # The engine's own containers, committed with a stamp that says the
+    # pinned tools made them: spirv-dis and spirv-as write a part of the
+    # scene's too. A game's material takes a distribution's.
+    told, pinned = tools()
+    if not pinned:
+        sys.exit(f"the engine's containers are cooked by the pinned tools alone:\n{told}")
     with tempfile.TemporaryDirectory() as work:
         for module, name in TEST_MATERIALS:
             tests = os.path.join(ROOT, "modules", module, "tests")

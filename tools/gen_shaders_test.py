@@ -180,7 +180,7 @@ class Stamp(unittest.TestCase):
         # A tool of Maul RHI's, a value of its contract the writer reads, this
         # script's pin of Slang, and an option it passes.
         own = Path("tools/gen_shaders.py")
-        for path, of, to in ((RHI_TOOLS / "mrhi_msl.py", "import ", "import  "),
+        for path, of, to in ((RHI_TOOLS / "shader_words.py", "BFLT_DIG ", ""),
                              (CONTRACT, '"name": "stage_vertex"', '"name": "stage_vertices"'),
                              (own, 'SLANG_VERSION = "', 'SLANG_VERSION = "1'),
                              (own, '"-profile", "spirv_1_6"', '"-profile", "spirv_1_5"')):
@@ -245,7 +245,7 @@ class Tools(unittest.TestCase):
     def setUp(self):
         self.work = tempfile.TemporaryDirectory()
         self.copy = Path(self.work.name)
-        for path in (Path("tools/gen_shaders.py"), PINS):
+        for path in (Path("tools/gen_shaders.py"), PINS, DXIL):
             (self.copy / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / path, self.copy / path)
         sys.path.insert(0, str(ROOT / PINS.parent))
@@ -302,6 +302,11 @@ class Tools(unittest.TestCase):
                                 capture_output=True, text=True, env={**os.environ, "PATH": str(self.copy / "bin")})
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("spirv-dis: installed not found", result.stdout)
+        # A cook of the engine's own containers asks the same first.
+        result = subprocess.run([sys.executable, "-B", str(self.copy / "tools/gen_shaders.py")],
+                                capture_output=True, text=True, env={**os.environ, "PATH": str(self.copy / "bin")})
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("spirv-dis: installed not found", result.stderr)
 
 
 if __name__ == "__main__":

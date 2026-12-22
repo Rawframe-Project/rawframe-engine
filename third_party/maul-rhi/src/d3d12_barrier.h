@@ -18,6 +18,13 @@ D3D12_RESOURCE_STATES mrhiD3d12TextureState(mrhiResourceState state);
 // for one no buffer is in. A sealed buffer is in every read it allows.
 D3D12_RESOURCE_STATES mrhiD3d12BufferState(mrhiResourceState state);
 
+// The states a compute list takes, and whether it takes one.
+#define MRHI_D3D12_COMPUTE_STATES                                                                  \
+    (D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_UNORDERED_ACCESS |     \
+     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT |     \
+     D3D12_RESOURCE_STATE_COPY_DEST | D3D12_RESOURCE_STATE_COPY_SOURCE)
+MRHI_NODISCARD bool mrhiD3d12ComputeTakes(D3D12_RESOURCE_STATES state);
+
 // Moves the buffers a pass declares to the states it declares them in,
 // since a heap may reach them unbound, and the shared textures, which
 // rest in the common state, and records the moves.

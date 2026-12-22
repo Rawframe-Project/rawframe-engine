@@ -126,7 +126,7 @@ static ID3D12Resource* Commit(const mrhiD3d12Objects* objects, const D3D12_RESOU
     return CommitIn(objects, desc, D3D12_HEAP_FLAG_NONE, label, labelLength);
 }
 
-static D3D12_RESOURCE_DESC DescribeBuffer(const mrhiBufferDef* def)
+D3D12_RESOURCE_DESC mrhiD3d12DescribeBuffer(const mrhiBufferDef* def)
 {
     uint64_t size = (def->size + CONSTANT_BYTES - 1) & ~(uint64_t)(CONSTANT_BYTES - 1);
     return (D3D12_RESOURCE_DESC){
@@ -151,7 +151,7 @@ mrhiResult mrhiD3d12CreateBuffer(mrhiD3d12Objects* objects, const mrhiBufferDef*
     {
         return mrhi_errorCapacity;
     }
-    D3D12_RESOURCE_DESC desc = DescribeBuffer(def);
+    D3D12_RESOURCE_DESC desc = mrhiD3d12DescribeBuffer(def);
     ID3D12Resource* resource = Commit(objects, &desc, def->label, def->labelLength);
     if (resource == nullptr)
     {
@@ -168,7 +168,7 @@ MRHI_NODISCARD static bool IsDepth(mrhiFormat format)
     return format == mrhi_formatDepth32Float || format == mrhi_formatDepthStencil;
 }
 
-static D3D12_RESOURCE_DESC DescribeTexture(const mrhiTextureDef* def)
+D3D12_RESOURCE_DESC mrhiD3d12DescribeTexture(const mrhiTextureDef* def)
 {
     bool depth = IsDepth(def->format);
     bool views = false;
@@ -215,7 +215,7 @@ mrhiResult mrhiD3d12CreateTexture(mrhiD3d12Objects* objects, const mrhiTextureDe
     // A shared texture is made in a shared heap, with a shared fence for
     // its timeline, which starts at 0, the maker's first turn.
     bool shared = (def->usage & mrhi_textureShared) != 0;
-    D3D12_RESOURCE_DESC desc = DescribeTexture(def);
+    D3D12_RESOURCE_DESC desc = mrhiD3d12DescribeTexture(def);
     ID3D12Resource* resource =
         CommitIn(objects, &desc, shared ? D3D12_HEAP_FLAG_SHARED : D3D12_HEAP_FLAG_NONE, def->label,
                  def->labelLength);
@@ -246,45 +246,26 @@ uint32_t mrhiD3d12HoldTexture(mrhiD3d12Objects* objects, uint32_t handle, ID3D12
     return handle;
 }
 
-// A resource placed in a heap at an offset: nullptr when D3D12 makes
-// none.
-static ID3D12Resource* Place(const mrhiD3d12Objects* objects, ID3D12Heap* heap, uint64_t offset,
-                             const D3D12_RESOURCE_DESC* desc, const char* label, size_t labelLength)
+ID3D12Resource* mrhiD3d12PlaceTransient(const mrhiD3d12Objects* objects, ID3D12Heap* heap,
+                                        const D3D12_RESOURCE_DESC* desc, uint64_t offset)
 {
     ID3D12Resource* resource = nullptr;
-    if (FAILED(ID3D12Device_CreatePlacedResource(objects->device, heap, offset, desc,
-                                                 D3D12_RESOURCE_STATE_COMMON, nullptr,
-                                                 &IID_ID3D12Resource, (void**)&resource)))
-    {
-        return nullptr;
-    }
-    mrhiD3d12Label((ID3D12Object*)resource, label, labelLength);
-    return resource;
+    return SUCCEEDED(ID3D12Device_CreatePlacedResource(objects->device, heap, offset, desc,
+                                                       D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                                       &IID_ID3D12Resource, (void**)&resource))
+               ? resource
+               : nullptr;
 }
 
-ID3D12Resource* mrhiD3d12PlaceBuffer(const mrhiD3d12Objects* objects, ID3D12Heap* heap,
-                                     uint64_t offset, const mrhiBufferDef* def)
+ID3D12Resource* mrhiD3d12CommitTransient(const mrhiD3d12Objects* objects,
+                                         const D3D12_RESOURCE_DESC* desc)
 {
-    D3D12_RESOURCE_DESC desc = DescribeBuffer(def);
-    return Place(objects, heap, offset, &desc, def->label, def->labelLength);
-}
-
-ID3D12Resource* mrhiD3d12PlaceTexture(const mrhiD3d12Objects* objects, ID3D12Heap* heap,
-                                      uint64_t offset, const mrhiTextureDef* def)
-{
-    D3D12_RESOURCE_DESC desc = DescribeTexture(def);
-    return Place(objects, heap, offset, &desc, def->label, def->labelLength);
+    return Commit(objects, desc, nullptr, 0);
 }
 
 ID3D12Resource* mrhiD3d12CommitBuffer(const mrhiD3d12Objects* objects, const mrhiBufferDef* def)
 {
-    D3D12_RESOURCE_DESC desc = DescribeBuffer(def);
-    return Commit(objects, &desc, def->label, def->labelLength);
-}
-
-ID3D12Resource* mrhiD3d12CommitTexture(const mrhiD3d12Objects* objects, const mrhiTextureDef* def)
-{
-    D3D12_RESOURCE_DESC desc = DescribeTexture(def);
+    D3D12_RESOURCE_DESC desc = mrhiD3d12DescribeBuffer(def);
     return Commit(objects, &desc, def->label, def->labelLength);
 }
 
@@ -380,13 +361,13 @@ static void MemoryOf(const mrhiD3d12Objects* objects, const D3D12_RESOURCE_DESC*
 void mrhiD3d12TextureMemory(const mrhiD3d12Objects* objects, const mrhiTextureDef* def,
                             uint64_t* bytesOut, uint64_t* alignmentOut)
 {
-    D3D12_RESOURCE_DESC desc = DescribeTexture(def);
+    D3D12_RESOURCE_DESC desc = mrhiD3d12DescribeTexture(def);
     MemoryOf(objects, &desc, bytesOut, alignmentOut);
 }
 
 void mrhiD3d12BufferMemory(const mrhiD3d12Objects* objects, const mrhiBufferDef* def,
                            uint64_t* bytesOut, uint64_t* alignmentOut)
 {
-    D3D12_RESOURCE_DESC desc = DescribeBuffer(def);
+    D3D12_RESOURCE_DESC desc = mrhiD3d12DescribeBuffer(def);
     MemoryOf(objects, &desc, bytesOut, alignmentOut);
 }

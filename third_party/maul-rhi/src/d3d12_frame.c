@@ -7,10 +7,11 @@
 // poll reads one counter to know every frame finished, and a slot is
 // reused only once the core has been told its frame finished. A frame is
 // recorded whole before any of it runs, so one that fails runs nothing. A frame's
-// transients are made at its submit and released when it finishes:
-// placed where the core put them in the slot's heap, which grows as
-// frames need, or committed on their own where the heap's tier cannot
-// mix buffers and textures, or D3D12 makes no heap.
+// transients are taken at its submit and kept when it finishes
+// (d3d12_transient.h): placed where the core put them in the slot's heap,
+// which grows as frames need, or committed on their own, and released at
+// its end, where the heap's tier cannot mix buffers and textures, or
+// D3D12 makes no heap.
 
 #include "d3d12_frame.h"
 
@@ -133,8 +134,10 @@ mrhiD3d12FrameRoom mrhiD3d12PlanFrames(mrhiLayout* layout, const mrhiDeviceBudge
     room.followed = mrhiLayoutAdd(layout, passes, sizeof(bool), alignof(bool));
     room.table = mrhiLayoutAdd(layout, limits->frameResources, sizeof(mrhiD3d12Object),
                                alignof(mrhiD3d12Object));
-    room.transients = mrhiLayoutAdd(layout, mrhiLayoutTimes(layout, slots, limits->frameResources),
-                                    sizeof(ID3D12Resource*), alignof(ID3D12Resource*));
+    // Each slot's used and kept transients.
+    room.transients = mrhiLayoutAdd(
+        layout, mrhiLayoutTimes(layout, mrhiLayoutTimes(layout, slots, 2), limits->frameResources),
+        sizeof(mrhiD3d12Transient), alignof(mrhiD3d12Transient));
     room.readbacks = mrhiLayoutAdd(layout, mrhiLayoutTimes(layout, slots, limits->readbacks),
                                    sizeof(mrhiD3d12Range), alignof(mrhiD3d12Range));
     uint64_t retirees = (uint64_t)limits->buffers + limits->textures + limits->views +
@@ -192,7 +195,7 @@ void mrhiD3d12LayFrames(mrhiD3d12Frames* frames, unsigned char* block,
     lanes->passLanes = (mrhiD3d12Lane*)(block + room->passLanes);
     lanes->passBatches = (uint32_t*)(block + room->passBatches);
     lanes->followed = (bool*)(block + room->followed);
-    ID3D12Resource** transients = (ID3D12Resource**)(block + room->transients);
+    mrhiD3d12Transient* transients = (mrhiD3d12Transient*)(block + room->transients);
     mrhiD3d12Range* readbacks = (mrhiD3d12Range*)(block + room->readbacks);
     ID3D12GraphicsCommandList** lists = (ID3D12GraphicsCommandList**)(block + room->lists);
     ID3D12CommandList** runs = (ID3D12CommandList**)(block + room->runs);
@@ -203,7 +206,9 @@ void mrhiD3d12LayFrames(mrhiD3d12Frames* frames, unsigned char* block,
         *slot = (mrhiD3d12Slot){
             .lanes = {.runs = runs + (size_t)i * lanes->runLimit,
                       .batches = batches + (size_t)i * lanes->batchLimit},
-            .transients = transients + (size_t)i * limits->frameResources,
+            .transients = {.used = transients + (size_t)i * 2 * limits->frameResources,
+                           .kept = transients + ((size_t)i * 2 + 1) * limits->frameResources,
+                           .limit = limits->frameResources},
             .readbacks = readbacks + (size_t)i * limits->readbacks,
         };
         // A list not made yet is null: the block comes from the
@@ -394,20 +399,6 @@ mrhiResult mrhiD3d12OpenFrames(mrhiD3d12Frames* frames)
     return made ? mrhi_success : mrhi_errorCapacity;
 }
 
-// Releases a slot's transients.
-static void DropTransients(mrhiD3d12Slot* slot)
-{
-    for (uint32_t i = 0; i < slot->transientCount; ++i)
-    {
-        if (slot->transients[i] != nullptr)
-        {
-            ID3D12Resource_Release(slot->transients[i]);
-            slot->transients[i] = nullptr;
-        }
-    }
-    slot->transientCount = 0;
-}
-
 static void Retire(mrhiD3d12Frames* frames, const mrhiD3d12Retiree* retiree)
 {
     if (retiree->kind == mrhiD3d12KindPipeline)
@@ -511,8 +502,7 @@ void mrhiD3d12CloseFrames(mrhiD3d12Frames* frames)
     for (uint32_t i = 0; i < frames->slotCount; ++i)
     {
         mrhiD3d12Slot* slot = &frames->slots[i];
-        DropTransients(slot);
-        Drop(slot->heap);
+        mrhiD3d12CloseTransients(&slot->transients);
         Drop(slot->scratch);
         Drop(slot->staging);
         Drop(slot->targetHeap);
@@ -554,83 +544,20 @@ void mrhiD3d12CloseFrames(mrhiD3d12Frames* frames)
     Drop(frames->fence);
 }
 
-// The slot's heap, made anew for a frame whose placed transients need
-// more bytes or take multisampled textures: nullptr when there is none.
-static ID3D12Heap* Reserve(const mrhiD3d12Frames* frames, mrhiD3d12Slot* slot,
-                           const mrhiDriverFrame* frame)
-{
-    bool samples = false;
-    for (uint32_t i = 0; i < frame->resourceCount; ++i)
-    {
-        const mrhiDriverResource* resource = &frame->resources[i];
-        samples = samples || (resource->kind == mrhiDriverTransientTexture && resource->needed &&
-                              resource->memoryBytes > 0 && resource->texture->sampleCount > 1);
-    }
-    if (slot->heap != nullptr && slot->heapBytes >= frame->memoryBytes &&
-        (slot->heapSamples || !samples))
-    {
-        return slot->heap;
-    }
-    Drop(slot->heap);
-    slot->heap = nullptr;
-    slot->heapBytes = 0;
-    uint64_t alignment = samples ? D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT
-                                 : D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
-    const D3D12_HEAP_DESC desc = {
-        .SizeInBytes = (frame->memoryBytes + alignment - 1) & ~(alignment - 1),
-        .Properties = {.Type = D3D12_HEAP_TYPE_DEFAULT},
-        .Alignment = alignment,
-    };
-    if (SUCCEEDED(
-            ID3D12Device_CreateHeap(frames->device, &desc, &IID_ID3D12Heap, (void**)&slot->heap)))
-    {
-        slot->heapBytes = desc.SizeInBytes;
-        slot->heapSamples = samples;
-    }
-    return slot->heap;
-}
-
-// Makes a transient, placed in the heap where the core put it when
-// there is one, else committed.
-static void MakeTransient(const mrhiD3d12Frames* frames, ID3D12Heap* heap,
-                          const mrhiDriverResource* resource, mrhiD3d12Object* object)
-{
-    bool placed = heap != nullptr && resource->memoryBytes > 0;
-    if (resource->kind == mrhiDriverTransientBuffer)
-    {
-        const mrhiBufferDef def = {.size = resource->size, .usage = resource->usage};
-        object->resource =
-            placed ? mrhiD3d12PlaceBuffer(frames->objects, heap, resource->memoryOffset, &def)
-                   : mrhiD3d12CommitBuffer(frames->objects, &def);
-        return;
-    }
-    mrhiTextureDef def = *resource->texture;
-    def.usage = resource->usage;
-    object->resource =
-        placed ? mrhiD3d12PlaceTexture(frames->objects, heap, resource->memoryOffset, &def)
-               : mrhiD3d12CommitTexture(frames->objects, &def);
-    object->texture = resource->texture;
-    object->discard = placed && (resource->usage & mrhi_textureRenderTarget) != 0;
-}
-
-// Makes a frame's transients in its slot and fills the frame's table:
-// whether D3D12 made them all.
+// Fills the frame's table, its transients taken in the slot: whether
+// D3D12 made them all.
 MRHI_NODISCARD static bool TakeObjects(const mrhiD3d12Frames* frames, mrhiD3d12Slot* slot,
                                        const mrhiDriverFrame* frame)
 {
     MRHI_ASSERT(frame->resourceCount <= frames->resourceLimit);
-    ID3D12Heap* heap =
-        frames->placing && frame->memoryBytes > 0 ? Reserve(frames, slot, frame) : nullptr;
-    slot->transientCount = frame->resourceCount;
-    bool made = true;
+    bool found = true;
     for (uint32_t i = 0; i < frame->resourceCount; ++i)
     {
         const mrhiDriverResource* resource = &frame->resources[i];
         mrhiD3d12Object* object = &frames->table[i];
         // Every lane's state is the common one, 0.
         *object = (mrhiD3d12Object){.initial = D3D12_RESOURCE_STATE_COMMON};
-        slot->transients[i] = nullptr;
-        if (!resource->needed || !made)
+        if (!resource->needed)
         {
             continue;
         }
@@ -638,9 +565,7 @@ MRHI_NODISCARD static bool TakeObjects(const mrhiD3d12Frames* frames, mrhiD3d12S
         {
         case mrhiDriverTransientTexture:
         case mrhiDriverTransientBuffer:
-            MakeTransient(frames, heap, resource, object);
-            slot->transients[i] = object->resource;
-            break;
+            continue;
         case mrhiDriverDeviceTexture:
         {
             const mrhiD3d12Texture* texture = &frames->objects->textures[resource->handle - 1];
@@ -658,9 +583,10 @@ MRHI_NODISCARD static bool TakeObjects(const mrhiD3d12Frames* frames, mrhiD3d12S
             object->texture = resource->texture;
             break;
         }
-        made = object->resource != nullptr;
+        found = found && object->resource != nullptr;
     }
-    return made;
+    return found && mrhiD3d12TakeTransients(&slot->transients, frames->objects, frame,
+                                            frames->placing, frames->table);
 }
 
 static mrhiD3d12Ring RingOf(ID3D12Device* device, ID3D12DescriptorHeap* heap,
@@ -821,7 +747,7 @@ mrhiResult mrhiD3d12Submit(mrhiD3d12Frames* frames, const mrhiDriverFrame* frame
     MRHI_ASSERT(slot->tag == 0 && tag != 0);
     if (!TakeObjects(frames, slot, frame))
     {
-        DropTransients(slot);
+        mrhiD3d12DropTransients(&slot->transients);
         bool removed = Removed(frames);
         *budgetOut = removed ? 0 : mrhi_diagnosticSubmitMemory;
         return removed ? mrhi_errorDeviceLost : mrhi_errorCapacity;
@@ -853,7 +779,7 @@ mrhiResult mrhiD3d12Submit(mrhiD3d12Frames* frames, const mrhiDriverFrame* frame
         {
             Drain(frames);
         }
-        DropTransients(slot);
+        mrhiD3d12DropTransients(&slot->transients);
         slot->readbackCount = 0;
         if (status == mrhi_errorDeviceLost)
         {
@@ -865,6 +791,7 @@ mrhiResult mrhiD3d12Submit(mrhiD3d12Frames* frames, const mrhiDriverFrame* frame
         *budgetOut = status == mrhi_errorCapacity ? frames->recorder.budget : 0;
         return status;
     }
+    mrhiD3d12NoteTransients(&slot->transients, frames->table);
     ++frames->submitted;
     slot->serial = frames->submitted;
     slot->tag = tag;
@@ -901,7 +828,7 @@ size_t mrhiD3d12PollFrames(mrhiD3d12Frames* frames, mrhiDriverEvent* events, siz
     {
         mrhiD3d12Slot* slot = &frames->slots[frames->finished % frames->slotCount];
         FillReadbacks(frames, slot);
-        DropTransients(slot);
+        mrhiD3d12KeepTransients(&slot->transients);
         RetireUpTo(frames, slot->serial);
         events[moved++] = (mrhiDriverEvent){.tag = slot->tag, .outcome = mrhi_success};
         slot->tag = 0;
