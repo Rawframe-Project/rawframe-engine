@@ -27,6 +27,11 @@ fn create() -> Entity {
 // client the tick it predicts, run again as often as it is. Time a
 // system makes of it, such as a wave's phase, is the same wherever the
 // tick is simulated, where a count kept in a component lags on a client.
+// In a present system it is the server's tick the client is shown, so
+// several runs may read the same one, or skip some. It never goes back while
+// the player stays admitted, and is nought until the World's first state is
+// heard, which an admitted player waits some frames for; one admitted again
+// reads the new session's, lower if the server started again.
 fn tick() -> u64 {
     return World.tick()
 }

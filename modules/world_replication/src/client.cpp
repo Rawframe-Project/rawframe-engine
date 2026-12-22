@@ -96,6 +96,7 @@ struct ReplicationClient::State {
     /// The latest checksum records sent, for a development capture.
     std::deque<ChecksumCapture> captures;
     std::uint64_t serverTick = 0;
+    std::uint64_t shownTick = 0;
     std::uint64_t stateSequence = 0;
     std::uint64_t consumedInputTick = 0;
     /// State datagrams received, for the next acknowledgement.
@@ -716,6 +717,9 @@ void ReplicationClient::pump() {
         switch (event.kind) {
         case network::SessionEventKind::Admitted:
             state.accept = event.accept;
+            // A server that started again counts from nought.
+            state.serverTick = 0;
+            state.shownTick = 0;
             state.consumedInputTick = event.accept.tickOrigin;
             state.nextInputTick = event.accept.tickOrigin + 1;
             if (state.interpolation) {
@@ -784,6 +788,13 @@ void ReplicationClient::pump() {
     if (state.accept && state.tickBlend) {
         state.tickBlend->show(*state.world, state.mirrored, state.table);
     }
+    if (state.accept) {
+        std::uint64_t shown = state.serverTick;
+        if (const auto kPerceived = perceivedTick(); kPerceived.has_value()) {
+            shown = std::min(shown, static_cast<std::uint64_t>(std::max(*kPerceived, 0.0)));
+        }
+        state.shownTick = std::max(state.shownTick, shown);
+    }
 }
 
 bool ReplicationClient::admitted() const noexcept {
@@ -816,6 +827,10 @@ world::EntityHandle ReplicationClient::owned() const noexcept {
 
 std::uint64_t ReplicationClient::serverTick() const noexcept {
     return state_->serverTick;
+}
+
+std::uint64_t ReplicationClient::shownTick() const noexcept {
+    return state_->shownTick;
 }
 
 result::Status ReplicationClient::sendCommand(const PostedCommand& command) {

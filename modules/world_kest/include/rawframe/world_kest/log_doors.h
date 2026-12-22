@@ -21,6 +21,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -58,6 +59,11 @@ public:
     /// Adds `Log.write`, `Log.about` and `Io.write`, answered by this log.
     [[nodiscard]] result::Status addDoors(kest::DoorTable& doors);
 
+    /// The tick its records name from the next run on, in place of the
+    /// schedule's: a client's present systems name the server's tick their
+    /// World is shown at.
+    void showTick(std::uint64_t tick) noexcept;
+
     void begin(world::SystemContext& context) noexcept override;
     void end(bool kept) noexcept override;
 
@@ -86,6 +92,7 @@ private:
     LogSettings settings_;
     std::string system_;
     std::uint64_t tick_ = 0;
+    std::optional<std::uint64_t> shownTick_;
     bool muted_ = false;
     std::size_t runRecords_ = 0;
     std::size_t runHeld_ = 0;

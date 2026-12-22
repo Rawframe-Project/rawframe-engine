@@ -175,12 +175,17 @@ public:
         }
         const ReplicationClient& kClient = *bots_[index].client;
         std::optional<double> seconds;
+        std::optional<std::uint64_t> tick;
+        if (kClient.accept().has_value()) {
+            tick = kClient.shownTick();
+        }
         if (kClient.accept().has_value() && kClient.accept()->tickRateTicks != 0) {
             const double kTick = kClient.perceivedTick().value_or(static_cast<double>(kClient.serverTick()));
             seconds = kTick * static_cast<double>(kClient.accept()->tickRateSeconds) /
                       static_cast<double>(kClient.accept()->tickRateTicks);
         }
-        return ClientView{.world = bots_[index].world.get(), .owned = kClient.owned(), .seconds = seconds};
+        return ClientView{
+            .world = bots_[index].world.get(), .owned = kClient.owned(), .seconds = seconds, .tick = tick};
     }
 
     std::uint64_t readEffects(std::size_t index, std::uint64_t seen, std::vector<EffectEvent>& into) noexcept override {

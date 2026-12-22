@@ -110,6 +110,11 @@ public:
     [[nodiscard]] world::EntityHandle owned() const noexcept;
     /// The newest server tick applied.
     [[nodiscard]] std::uint64_t serverTick() const noexcept;
+    /// The server tick the World is shown at, as of the last pump: the one
+    /// remote entities are shown at with interpolation, or the newest
+    /// applied. Never past the newest applied, as when a paused server sends
+    /// none, and never back within a session; nought before the first.
+    [[nodiscard]] std::uint64_t shownTick() const noexcept;
 
     /// The tick the next input sampled is for.
     [[nodiscard]] std::uint64_t nextInputTick() const noexcept;
