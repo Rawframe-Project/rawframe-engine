@@ -485,7 +485,7 @@ struct Device::State {
         // draws them declares each again. Maul RHI's defaults, 1,024 and
         // 4,096, refuse the frame of a scene with some hundreds of them;
         // these hold a scene's most, 4,096 textures and 1,024 meshes of
-        // three buffers, in the passes of two views, and take some 15 MB of
+        // three buffers, in the passes of two views, and take some 18 MB of
         // memory.
         def.budgets.frameResources = 8192;
         def.budgets.frameAccesses = 262144;

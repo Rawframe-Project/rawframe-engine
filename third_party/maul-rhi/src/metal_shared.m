@@ -6,7 +6,8 @@
 // surface kept as the texture's associated object, so that it lives as
 // long as the texture. An opened surface is checked against the
 // description before a texture is made on it: its size, its pixel
-// format's bytes per element, and the bytes it takes.
+// format and that format's bytes per element, its one plane, rows Metal
+// can use, and the bytes it takes.
 
 #include "metal_shared.h"
 
@@ -171,15 +172,23 @@ static IOSurfaceRef Lookup(uint64_t port)
     return port <= UINT32_MAX ? IOSurfaceLookupFromMachPort((mach_port_t)port) : nullptr;
 }
 
-// Whether a surface is the texture the description and the def say.
-MRHI_NODISCARD static bool IsDescribed(IOSurfaceRef surface, const mrhiSharedTexture* shared,
-                                       const mrhiTextureDef* def)
+// Whether a surface is the texture the description and the def say, of
+// one plane in the maker's pixel format, with rows Metal makes a texture
+// on: Metal aborts the process, validation layer or not, on rows not
+// aligned to its linear texture alignment.
+MRHI_NODISCARD static bool IsDescribed(id<MTLDevice> device, IOSurfaceRef surface,
+                                       const mrhiSharedTexture* shared, const mrhiTextureDef* def)
 {
     uint32_t pixel = 0;
     uint32_t bytes = 0;
     SurfaceFormatOf(def->format, &pixel, &bytes);
+    size_t row = IOSurfaceGetBytesPerRow(surface);
+    NSUInteger alignment =
+        [device minimumLinearTextureAlignmentForPixelFormat:mrhiMetalFormat(def->format)];
     return IOSurfaceGetWidth(surface) == def->width && IOSurfaceGetHeight(surface) == def->height &&
            IOSurfaceGetBytesPerElement(surface) == bytes &&
+           IOSurfaceGetPixelFormat(surface) == pixel && IOSurfaceGetPlaneCount(surface) == 0 &&
+           row >= (size_t)def->width * bytes && alignment != 0 && row % alignment == 0 &&
            IOSurfaceGetAllocSize(surface) == shared->bytes;
 }
 
@@ -202,14 +211,16 @@ mrhiResult mrhiMetalImportShared(id<MTLDevice> device, const mrhiSharedTexture* 
         {
             status = mrhi_errorInvalid;
         }
-        else if (!IsDescribed(surface, shared, def) || IOSurfaceGetAllocSize(timeline) < 8)
+        else if (!IsDescribed(device, surface, shared, def) || IOSurfaceGetAllocSize(timeline) < 8)
         {
             status = mrhi_errorPlatform;
         }
         else
         {
+            // A surface Metal makes no texture on is memory other than
+            // described, not a reached limit.
             *handleOut = Hold(device, def, surface, timeline);
-            status = *handleOut != 0 ? mrhi_success : mrhi_errorCapacity;
+            status = *handleOut != 0 ? mrhi_success : mrhi_errorPlatform;
         }
         if (timeline != nullptr)
         {

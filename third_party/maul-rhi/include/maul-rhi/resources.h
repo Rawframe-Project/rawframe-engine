@@ -408,7 +408,10 @@ extern "C"
     // program's own, made by each export: it moves them into one other process
     // (DuplicateHandle, SCM_RIGHTS, a mach message), which opens the export
     // once, and closes them after the import. Every field is hostile input to
-    // mrhiImportSharedTexture.
+    // mrhiImportSharedTexture, except that on Vulkan the two handles must come
+    // from a process the program trusts: Vulkan imports them as opaque handles,
+    // and no Vulkan call checks what one names before the import. D3D12 and
+    // Metal check what their handles name themselves.
     typedef struct mrhiSharedTexture
     {
         // The exporting device's driver; the importing device's must be the

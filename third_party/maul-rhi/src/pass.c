@@ -469,27 +469,84 @@ MRHI_NODISCARD static bool Conflicts(const mrhiDevice* device, const mrhiFrameUs
     return Meet(a, b) && (a->writes || b->writes || (texture && a->state != b->state));
 }
 
-// Whether the pass's uses keep WebGPU's usage scopes, and read declared
-// resources only after a pass wrote them.
-MRHI_NODISCARD static bool AreUsesValid(const mrhiDevice* device, const mrhiFrameUse* uses,
-                                        uint32_t count)
+// Whether a use of a pass conflicts with none of the pass's uses of its
+// resource before it, linked to it by next. Where those only read in one
+// state, a read in that state is compared with none of them; a buffer's
+// uses all meet, so the one before it speaks for them all. Only a texture
+// used in several states, or written, has its parts compared one by one.
+MRHI_NODISCARD static bool Fits(const mrhiDevice* device, mrhiFrameUse* use)
 {
-    for (uint32_t i = 0; i < count; ++i)
+    use->shares = !use->writes;
+    if (use->next == 0)
     {
-        const mrhiFrameResource* resource = &device->frameResources[uses[i].resource - 1];
-        if (uses[i].reads && !mrhiIsImported(resource) && !resource->written)
+        return true;
+    }
+    const mrhiFrameUse* before = &device->frameUses[use->next - 1];
+    use->shares = before->shares && !use->writes && use->state == before->state;
+    if (use->shares)
+    {
+        return true;
+    }
+    if (IsBuffer(&device->frameResources[use->resource - 1]))
+    {
+        return !Conflicts(device, before, use);
+    }
+    for (uint32_t at = use->next; at != 0; at = device->frameUses[at - 1].next)
+    {
+        if (Conflicts(device, &device->frameUses[at - 1], use))
         {
             return false;
         }
-        for (uint32_t j = i + 1; j < count; ++j)
+    }
+    return true;
+}
+
+// Whether the uses a pass made at the end of the use table keep WebGPU's
+// usage scopes, and read declared resources only after a pass wrote them.
+// Only uses of one resource can conflict, so each is compared with those
+// alone, found from the resource.
+MRHI_NODISCARD static bool AreUsesValid(mrhiDevice* device, uint32_t count)
+{
+    uint32_t first = device->frameUseCount;
+    for (uint32_t i = first; i < first + count; ++i)
+    {
+        mrhiFrameUse* use = &device->frameUses[i];
+        mrhiFrameResource* resource = &device->frameResources[use->resource - 1];
+        if (use->reads && !mrhiIsImported(resource) && !resource->written)
         {
-            if (Conflicts(device, &uses[i], &uses[j]))
-            {
-                return false;
-            }
+            return false;
+        }
+        // What the resource names may be of an earlier pass, or of one that
+        // was refused: it is of this pass only among the uses checked so
+        // far, all of which are, and only when it is of this resource.
+        uint32_t before = resource->checkedUse;
+        bool met = before > first && before <= i &&
+                   device->frameUses[before - 1].resource == use->resource;
+        use->next = met ? before : 0;
+        resource->checkedUse = i + 1;
+        if (!Fits(device, use))
+        {
+            return false;
         }
     }
     return true;
+}
+
+void mrhiLinkUse(mrhiDevice* device, uint32_t index, uint32_t pass)
+{
+    mrhiFrameUse* use = &device->frameUses[index];
+    mrhiFrameResource* resource = &device->frameResources[use->resource - 1];
+    use->pass = pass;
+    use->next = 0;
+    if (resource->lastUse == 0)
+    {
+        resource->firstUse = index + 1;
+    }
+    else
+    {
+        device->frameUses[resource->lastUse - 1].next = index + 1;
+    }
+    resource->lastUse = index + 1;
 }
 
 // Makes the uses of a pass's color targets: how many, with the refusal in
@@ -522,7 +579,7 @@ static uint32_t UsesOfColors(const mrhiDevice* device, const mrhiPassDef* def, T
 
 // Makes the uses of a pass at the end of the frame's use table: how many,
 // or 0 with the refusal in statusOut.
-static uint32_t MakeUses(const mrhiDevice* device, const mrhiPassDef* def, mrhiResult* statusOut)
+static uint32_t MakeUses(mrhiDevice* device, const mrhiPassDef* def, mrhiResult* statusOut)
 {
     mrhiFrameUse* uses = &device->frameUses[device->frameUseCount];
     uint32_t count = 0;
@@ -556,7 +613,7 @@ static uint32_t MakeUses(const mrhiDevice* device, const mrhiPassDef* def, mrhiR
         }
         ++count;
     }
-    if (*statusOut == mrhi_success && !AreUsesValid(device, uses, count))
+    if (*statusOut == mrhi_success && !AreUsesValid(device, count))
     {
         *statusOut = mrhi_errorInvalid;
     }
@@ -781,6 +838,7 @@ mrhiResult mrhiAddPass(mrhiDevice* device, const mrhiPassDef* def, mrhiPassId* p
     for (uint32_t i = 0; i < count; ++i)
     {
         device->frameResources[uses[i].resource - 1].written |= uses[i].writes;
+        mrhiLinkUse(device, device->frameUseCount + i, device->framePassCount);
     }
     mrhiFramePass* pass = &device->framePasses[device->framePassCount++];
     *pass = (mrhiFramePass){

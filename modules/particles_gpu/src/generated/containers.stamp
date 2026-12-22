@@ -1,7 +1,7 @@
 # Written by tools/gen_shaders.py and read by its --check: the Maul RHI
 # release whose tools cooked these containers, the flags its DXC
 # compiles passed, and each container's SHA-256, then that of its sources.
-maul-rhi 0.39.0
+maul-rhi 0.39.2
 dxc-flags -Gis -Qstrip_reflect -Qstrip_debug
 container particle.d3d12.mrsc d874de3039d471691b7cab3da2f2cb54b0a69a622c9f68ee0d1f5f8433a1ec6c 9a1275e6fc874bec84375a21baaab11b99a3b99abe1ea44c2aaedca7b934c8f2
 container particle.metal.mrsc 81839a8cbd23a70f148ea9e0e27d5c35d3375489ee6bedd887bfef141324b965 9a1275e6fc874bec84375a21baaab11b99a3b99abe1ea44c2aaedca7b934c8f2

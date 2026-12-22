@@ -47,10 +47,25 @@ static mrhiFramePass* Find(mrhiDevice* device, mrhiPassId id, mrhiResult* status
 bool mrhiPassDeclares(const mrhiDevice* device, const mrhiFramePass* pass, uint32_t object,
                       uint32_t kinds, const mrhiFrameUse* part)
 {
-    for (uint32_t i = pass->firstUse; i < pass->firstUse + pass->useCount; ++i)
+    // The pass's uses by resource, as the compile ordered them: the first
+    // of the object's, then those after it.
+    const mrhiFrameUse* uses = &device->frameUses[pass->firstUse];
+    uint32_t first = 0;
+    for (uint32_t end = pass->useCount; first < end;)
     {
-        const mrhiFrameUse* use = &device->frameUses[i];
-        if (use->resource != object || (kinds & MRHI_KIND(use->use)) == 0)
+        uint32_t middle = first + (end - first) / 2;
+        bool before = uses[uses[middle].byResource].resource < object;
+        first = before ? middle + 1 : first;
+        end = before ? end : middle;
+    }
+    for (uint32_t i = first; i < pass->useCount; ++i)
+    {
+        const mrhiFrameUse* use = &uses[uses[i].byResource];
+        if (use->resource != object)
+        {
+            return false;
+        }
+        if ((kinds & MRHI_KIND(use->use)) == 0)
         {
             continue;
         }

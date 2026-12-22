@@ -99,15 +99,20 @@ static mrhiResult Refused(HRESULT result)
 }
 
 // Whether an opened resource is the texture the description and the def
-// say.
+// say, in the layout a maker's shared texture has and with no flag it
+// lacks: other memory, such as a row-major texture shared across
+// adapters, would be sampled as if it were one of this device's own.
 MRHI_NODISCARD static bool IsDescribed(ID3D12Device* device, ID3D12Resource* resource,
                                        const mrhiSharedTexture* shared, const mrhiTextureDef* def)
 {
+    const D3D12_RESOURCE_FLAGS made =
+        D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
     D3D12_RESOURCE_DESC desc = {0};
     (void)ID3D12Resource_GetDesc(resource, &desc);
     return desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && desc.Width == def->width &&
            desc.Height == def->height && desc.DepthOrArraySize == 1 && desc.MipLevels == 1 &&
            desc.SampleDesc.Count == 1 && desc.Format == mrhiD3d12Format(def->format) &&
+           desc.Layout == D3D12_TEXTURE_LAYOUT_UNKNOWN && (desc.Flags & ~made) == 0 &&
            BytesOf(device, &desc) == shared->bytes;
 }
 
