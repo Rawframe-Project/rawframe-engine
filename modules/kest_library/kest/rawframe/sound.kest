@@ -95,3 +95,53 @@ fn snapshot(name: text, seconds: f32) {
 fn release(name: text, seconds: f32) {
     Sound.release(name, seconds)
 }
+
+extern fn Sound.music(name: text, from: u64)
+extern fn Sound.silence(seconds: f32)
+extern fn Sound.stem(name: text, decibels: f32, seconds: f32)
+
+// Goes to the clip or playlist `name` of the game's music document, by its
+// transitions: on the next beat, bar or clip end, through a clip on the
+// way, as the document says. Its grid of bars begins at World tick `from`:
+// from silence the music begins on the next bar of that grid at the tick
+// the client shows, so what is heard keeps the beat `beatAt` gives from the
+// same tick. Asked again the same, it changes nothing. A client's present
+// systems send it; in every simulation it does nothing.
+fn music(name: text, from: u64) {
+    Sound.music(name, from)
+}
+
+// Fades the music out over `seconds`.
+fn silence(seconds: f32) {
+    Sound.silence(seconds)
+}
+
+// Every stem named `name`, now and in clips to come, moves to `decibels`
+// (at most +24; -80 and below is silence) over `seconds`: layers brought
+// in and out as the play heats up.
+fn stem(name: text, decibels: f32, seconds: f32) {
+    Sound.stem(name, decibels, seconds)
+}
+
+// Where a grid of bars is: the bar from nought, the beat in the bar from
+// nought, and how far into that beat, nought to one.
+struct Beat {
+    bar: u64
+    beat: u32
+    fraction: f64
+}
+
+// Where music at `tempo` beats a minute, `beatsPerBar` to the bar, whose
+// grid began at World tick `from`, is at tick `tick`, the World ticking
+// `ticksPerSecond` times a second (its `world.tick_rate`). Made of ticks
+// alone, it is the same wherever the tick is simulated: gameplay on the
+// beat. Before `from`, and for a rate, tempo or bar of nought, it is at
+// the start.
+fn beatAt(tick: u64, from: u64, ticksPerSecond: u32, tempo: f64, beatsPerBar: u32) -> Beat {
+    if tick <= from || ticksPerSecond == u32(0) || beatsPerBar == u32(0) || !(tempo > 0.0) {
+        return Beat(u64(0), u32(0), 0.0)
+    }
+    let beats = f64(tick - from) * tempo / (f64(ticksPerSecond) * 60.0)
+    let whole = u64(beats)
+    return Beat(whole / u64(beatsPerBar), u32(whole % u64(beatsPerBar)), beats - f64(whole))
+}

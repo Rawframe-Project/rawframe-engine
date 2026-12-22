@@ -632,6 +632,25 @@ result::Result<GameAudio> loadGameAudio(const world_kest::GameFiles& game, const
         }
         loaded.materials = std::move(*materials);
     }
+    if (!kDescription.audio->music.empty()) {
+        RAWFRAME_TRY_ASSIGN(const std::string_view kMusic, game.document(kDescription.audio->music));
+        auto music = audio::readMusic(kMusic);
+        if (!music.has_value()) {
+            return std::unexpected<result::Error>{
+                std::move(music).error().withContext("name", kDescription.audio->music)};
+        }
+        for (const audio::MusicClip& clip : music->clips) {
+            for (const audio::MusicStem& stem : clip.stems) {
+                if (!std::ranges::contains(
+                        loaded.sounds, stem.sound, &std::pair<std::uint64_t, audio::SoundDeclaration>::first)) {
+                    return refuse(result::ErrorClass::InvalidArgument,
+                                  WorldAudioError::BadComponents,
+                                  "a music stem names a sound the game does not declare");
+                }
+            }
+        }
+        loaded.music = std::move(*music);
+    }
     return loaded;
 }
 

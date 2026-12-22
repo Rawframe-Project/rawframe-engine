@@ -5,6 +5,7 @@
 #include "rawframe/animation/resources.h"
 #include "rawframe/audio/acoustics.h"
 #include "rawframe/audio/layout.h"
+#include "rawframe/audio/music.h"
 #include "rawframe/audio/sound.h"
 #include "rawframe/cook/errors.h"
 #include "rawframe/input/actions.h"
@@ -307,6 +308,21 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
             RAWFRAME_TRY_ASSIGN(const std::string_view kAcoustics, keep(reads, game, kDescription.audio->acoustics));
             if (const auto kRead = audio::readAcoustics(kAcoustics); !kRead.has_value()) {
                 return unreadable("an acoustics document does not read", kDescription.audio->acoustics, kRead.error());
+            }
+        }
+        if (!kDescription.audio->music.empty()) {
+            RAWFRAME_TRY_ASSIGN(const std::string_view kMusic, keep(reads, game, kDescription.audio->music));
+            const auto kRead = audio::readMusic(kMusic);
+            if (!kRead.has_value()) {
+                return unreadable("a music document does not read", kDescription.audio->music, kRead.error());
+            }
+            for (const audio::MusicClip& clip : kRead->clips) {
+                for (const audio::MusicStem& stem : clip.stems) {
+                    if (!std::ranges::contains(kDescription.audio->sounds, stem.sound, &world_kest::GameSound::id)) {
+                        return refuse("a music stem names a sound the game does not declare",
+                                      kDescription.audio->music);
+                    }
+                }
             }
         }
     }

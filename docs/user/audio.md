@@ -55,6 +55,50 @@ Each `sound <16 hex digits> <file>` line declares an `audio.sound` document: its
 
 Clips are WAVE, Ogg Vorbis or MP3 files the cook turns into short clips or Opus, as each clip's sidecar `tier` says; long sounds stream.
 
+## Music
+
+A game's `music <file>` line names an `audio.music` document: the clips its music is made of, the playlists that play clips in turn, and the transitions between them.
+
+- A **clip** has a `name`, a `tempo` (20 to 400 beats a minute), `beatsPerBar` (1 to 32, four by default) and a length in `bars` (1 to 1,024). Its one to eight `stems` play together, each a `name` used once in the clip, a `sound` the game declares by its identity, and a `volume` in decibels (-80 to +24, nought by default). A stem's sound is one with no `attenuation`: music is heard at the listener, not placed in the World. A stem whose sound loops keeps playing to the clip's end; one that does not plays once.
+- A **playlist** has a `name` and one to 64 clips by name, played in turn and round again; `shuffle` plays each round in a new order.
+- A **transition** goes `to` a clip or a playlist, `from` a clip, or from any clip when `from` is left out. It lands `on` the next `beat`, `bar` or the clip's `end`, or `now` (the default); the clip it leaves fades out over `fadeOut` seconds and the new one fades in over `fadeIn` (each nought to 60); `through` plays a clip on the way, a sting, before the new one begins.
+
+Names are a lowercase letter, then letters, digits or underscores, each used once among the clips and the playlists. At most 64 clips, 32 playlists and 256 transitions.
+
+```json
+{
+  "kind": "audio.music",
+  "formatVersion": 1,
+  "clips": [
+    {
+      "name": "calm",
+      "tempo": 120,
+      "bars": 8,
+      "stems": [
+        { "name": "pads", "sound": "00000000000000a1" },
+        { "name": "drums", "sound": "00000000000000a2", "volume": -6 }
+      ]
+    },
+    {
+      "name": "chase",
+      "tempo": 120,
+      "bars": 4,
+      "stems": [ { "name": "drums", "sound": "00000000000000b1" } ]
+    }
+  ],
+  "transitions": [
+    { "from": "calm", "to": "chase", "on": "bar", "fadeOut": 0.5 },
+    { "to": "calm", "on": "end", "fadeIn": 1 }
+  ]
+}
+```
+
+A client's present systems pick the music. `sound.music(name, from)` goes to a clip or a playlist by the first transition from the clip playing to it, or the first from any clip; with no transition, at once. Its grid of bars begins at World tick `from`: music that starts from silence begins on the next bar of that grid as the client shows the World, so what is heard keeps the beat gameplay counts from the same tick. Asked again the same, it changes nothing, so a present system may ask each tick. `sound.silence(seconds)` fades the music out. `sound.stem(name, decibels, seconds)` moves every stem of that name, playing now and in clips to come, to a level over seconds: layers brought in and out as play heats up.
+
+`sound.beatAt(tick, from, ticksPerSecond, tempo, beatsPerBar)` gives the `Beat` (its `bar` and `beat` from nought, and the `fraction` of that beat) a grid begun at tick `from` is at on `tick`. It is made of ticks alone, so a system gives the same beat on the server and on every client: gameplay on the beat. `ticksPerSecond` is the game's `world.tick_rate`.
+
+The mixer starts and ends each clip on its frame, whatever the size of the blocks it renders. The cook refuses a music document that does not read or names a sound the game does not declare.
+
 ## Walls
 
 A client's acoustic scene is its level's static 3D bodies, as its prediction steps the player among them: a game whose client predicts with 3D physics hears its sounds through them, and a game without client 3D physics has no occlusion. The scene is made again when a static body or a surface changes.

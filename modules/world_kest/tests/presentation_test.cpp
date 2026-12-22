@@ -381,6 +381,140 @@ fn quiet(count: i32, views: [canvas.Camera]) {
     RAWFRAME_EXPECT(volumes.revision == 3);
 }
 
+namespace {
+
+/// What a present system `entry` of `source`, run one tick, asked of the
+/// player's sound; none if the game does not compile or present.
+std::optional<PresentedVolumes> heardOnce(std::string_view source) {
+    const auto kFiles =
+        GameFiles::fromHeld("heard.game",
+                            {{"heard.game",
+                              "program heard.kest\n"
+                              "component 51a3c0de-3333-4a2b-8c3d-4e5f60718293 shown.view rawframe.canvas.Camera\n"
+                              "presentation shown.view on player\n"
+                              "present heard.heard heard write shown.view\n"},
+                             {"heard.kest", std::string{source}}});
+    if (!kFiles.has_value()) {
+        return std::nullopt;
+    }
+    std::string report;
+    const auto kCompiled = kFiles->compile("heard.kest", {}, &report);
+    if (!kCompiled.has_value()) {
+        std::fprintf(stderr, "%s\n", report.c_str());
+        return std::nullopt;
+    }
+    const std::vector<schema::ComponentDescriptor> kDescriptors = {
+        {.id = kViewId, .name = "shown.view", .size = sizeof(Camera), .alignment = alignof(Camera), .plainData = true}};
+    auto presentation = ClientPresentation::create(
+        PresentationSettings{.program = *kCompiled,
+                             .game = &kFiles->description(),
+                             .descriptors = kDescriptors,
+                             .limits = {.heapBytes = std::size_t{1} << 20U, .fuelPerCall = 100'000}});
+    if (!presentation.has_value() || *presentation == nullptr) {
+        return std::nullopt;
+    }
+    PresentedVolumes volumes;
+    (*presentation)->setVolumesIn(&volumes);
+    schema::RegistryBuilder builder;
+    builder.add(kDescriptors[0]);
+    const auto kRegistry = *builder.freeze();
+    world::World mirror{kRegistry};
+    const world::EntityHandle kPlayer = *mirror.create();
+    if (!(*presentation)->present(mirror, kPlayer, {}, *world::TickRate::of(60)).has_value()) {
+        return std::nullopt;
+    }
+    return volumes;
+}
+
+const PresentedStem* stemOf(const PresentedVolumes& volumes, std::string_view name) {
+    const auto kFound = std::ranges::find(volumes.stems, name, &PresentedStem::name);
+    return kFound != volumes.stems.end() ? &*kFound : nullptr;
+}
+
+} // namespace
+
+RAWFRAME_TEST(APresentSystemPicksTheMusicAndItsStems) {
+    // Calm asked twice, its grid from tick 10; the drums set, set again
+    // the same, then set otherwise; a stem with no name or over negative
+    // time changing nothing.
+    const auto kPlayed = heardOnce(R"(module heard
+
+import rawframe.canvas
+import rawframe.sound
+
+fn heard(count: i32, views: [canvas.Camera]) {
+    sound.music("chase", u64(3))
+    sound.music("calm", u64(10))
+    sound.music("calm", u64(10))
+    sound.music("", u64(10))
+    sound.stem("drums", -6.0, 0.5)
+    sound.stem("drums", -6.0, 0.5)
+    sound.stem("drums", -3.0, 0.25)
+    sound.stem("", -3.0, 0.25)
+    sound.stem("pads", -3.0, -1.0)
+}
+)");
+    RAWFRAME_EXPECT(kPlayed.has_value());
+    if (kPlayed.has_value()) {
+        RAWFRAME_EXPECT(kPlayed->music.name == "calm" && kPlayed->music.from == 10 && kPlayed->music.revision == 2);
+        const PresentedStem* const kDrums = stemOf(*kPlayed, "drums");
+        RAWFRAME_EXPECT(kDrums != nullptr && kDrums->decibels == -3.0F && kDrums->seconds == 0.25F &&
+                        kDrums->revision == 4);
+        RAWFRAME_EXPECT(kPlayed->stems.size() == 1 && kPlayed->revision == 4);
+    }
+
+    // Silence over two seconds, then again: the second changes nothing.
+    const auto kSilent = heardOnce(R"(module heard
+
+import rawframe.canvas
+import rawframe.sound
+
+fn heard(count: i32, views: [canvas.Camera]) {
+    sound.music("calm", u64(0))
+    sound.silence(2.0)
+    sound.silence(3.0)
+    sound.silence(-1.0)
+}
+)");
+    RAWFRAME_EXPECT(kSilent.has_value() && kSilent->music.name.empty() && kSilent->music.seconds == 2.0F &&
+                    kSilent->music.revision == 2 && kSilent->revision == 2);
+}
+
+RAWFRAME_TEST(BeatAtCountsBarsFromTicks) {
+    // At 120 beats a minute, four to the bar, 60 ticks a second, from tick
+    // 10: tick 225 is 7 1/6 beats on, bar 1, beat 3; before the grid and
+    // with no tempo, the start. Each read back through a stem's level.
+    const auto kBeat = heardOnce(R"(module heard
+
+import rawframe.canvas
+import rawframe.sound
+
+fn heard(count: i32, views: [canvas.Camera]) {
+    let on = sound.beatAt(u64(225), u64(10), u32(60), 120.0, u32(4))
+    sound.stem("bar", f32(on.bar), 0.0)
+    sound.stem("beat", f32(on.beat), 0.0)
+    sound.stem("fraction", f32(on.fraction), 0.0)
+    let early = sound.beatAt(u64(5), u64(10), u32(60), 120.0, u32(4))
+    sound.stem("early", f32(early.bar) + f32(early.beat) + f32(early.fraction) + 1.0, 0.0)
+    let still = sound.beatAt(u64(225), u64(10), u32(60), 0.0, u32(4))
+    sound.stem("still", f32(still.bar) + f32(still.beat) + f32(still.fraction) + 1.0, 0.0)
+}
+)");
+    RAWFRAME_EXPECT(kBeat.has_value());
+    if (kBeat.has_value()) {
+        const PresentedStem* const kBar = stemOf(*kBeat, "bar");
+        const PresentedStem* const kOn = stemOf(*kBeat, "beat");
+        const PresentedStem* const kFraction = stemOf(*kBeat, "fraction");
+        RAWFRAME_EXPECT(kBar != nullptr && kBar->decibels == 1.0F);
+        RAWFRAME_EXPECT(kOn != nullptr && kOn->decibels == 3.0F);
+        RAWFRAME_EXPECT(kFraction != nullptr && kFraction->decibels > 0.1666F && kFraction->decibels < 0.1667F);
+        const PresentedStem* const kEarly = stemOf(*kBeat, "early");
+        const PresentedStem* const kStill = stemOf(*kBeat, "still");
+        RAWFRAME_EXPECT(kEarly != nullptr && kEarly->decibels == 1.0F);
+        RAWFRAME_EXPECT(kStill != nullptr && kStill->decibels == 1.0F);
+    }
+}
+
 RAWFRAME_TEST(APresentSystemDrawsToDebugTheGame) {
     // Each tick: a line for that tick, a box until cleared, and a sphere
     // for a twentieth of a second; on its fourth tick the boxes cleared,

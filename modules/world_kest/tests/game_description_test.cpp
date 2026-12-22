@@ -187,6 +187,16 @@ RAWFRAME_TEST(AudioIsDeclaredByLine) {
     RAWFRAME_EXPECT(kNamed("program p.kest\nacoustics a.acoustics\n", "2", "a.acoustics"));
     RAWFRAME_EXPECT(refusedAt("program p.kest\nmixer m\nacoustics\n", WorldKestError::BadGameLine, "3"));
     RAWFRAME_EXPECT(refusedAt("program p.kest\nmixer m\nacoustics a b\n", WorldKestError::BadGameLine, "3"));
+
+    // A music document is named once, with a mixer.
+    auto scored = parseGame("program p.kest\nmusic game.music\nmixer game.mixer\n");
+    RAWFRAME_EXPECT(scored.has_value() && scored->audio.has_value() && scored->audio->music == "game.music");
+    RAWFRAME_EXPECT(parseGame("program p.kest\nmixer m\n")->audio->music.empty());
+    RAWFRAME_EXPECT(
+        refusedAt("program p.kest\nmixer m\nmusic a.music\nmusic b.music\n", WorldKestError::BadGameLine, "4"));
+    RAWFRAME_EXPECT(refusedAt("program p.kest\nmusic a.music\n", WorldKestError::BadGameLine, "2"));
+    RAWFRAME_EXPECT(refusedAt("program p.kest\nmixer m\nmusic\n", WorldKestError::BadGameLine, "3"));
+    RAWFRAME_EXPECT(refusedAt("program p.kest\nmixer m\nmusic a b\n", WorldKestError::BadGameLine, "3"));
 }
 
 RAWFRAME_TEST(InterestIsDeclaredByLine) {
