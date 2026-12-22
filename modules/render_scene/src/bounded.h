@@ -34,6 +34,8 @@ inline constexpr float kChunkLines = 1080;
 struct Chunked {
     struct Level {
         std::vector<Run> runs;
+        /// Those of them that cast: the ground without its skirt.
+        std::vector<Run> casts;
         float error = 0;
     };
     std::uint64_t mesh = 0;

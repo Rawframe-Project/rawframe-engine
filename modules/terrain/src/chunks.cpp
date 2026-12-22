@@ -174,7 +174,9 @@ result::Result<std::optional<Chunk>> chunkOf(const Ground& ground, const Square&
     const auto kPlaceIn = [&](std::uint32_t vertex) {
         return static_cast<std::uint32_t>(std::ranges::find(border, vertex) - border.begin());
     };
-    std::vector<std::vector<std::uint32_t>> layers(std::max<std::size_t>(kTerrain.layers.size(), 1));
+    // Each layer's triangles of the ground, and then each's of the skirt.
+    const std::size_t kLayers = std::max<std::size_t>(kTerrain.layers.size(), 1);
+    std::vector<std::vector<std::uint32_t>> layers(2 * kLayers);
     for (std::uint32_t level = 0; level < levels; ++level) {
         const std::vector<std::uint32_t>& kColumns = columns[level];
         const std::vector<std::uint32_t>& kRows = rows[level];
@@ -193,8 +195,10 @@ result::Result<std::optional<Chunk>> chunkOf(const Ground& ground, const Square&
                     return (std::size_t{square.row + (vertex / kAcross)} * kTerrain.columns) + square.column +
                            (vertex % kAcross);
                 };
-                std::vector<std::uint32_t>& into =
-                    layers[layerOf(kTerrain, {kSampleOf(kA), kSampleOf(kB), kSampleOf(kC), kSampleOf(kD)})];
+                const std::size_t kLayer =
+                    layerOf(kTerrain, {kSampleOf(kA), kSampleOf(kB), kSampleOf(kC), kSampleOf(kD)});
+                std::vector<std::uint32_t>& into = layers[kLayer];
+                std::vector<std::uint32_t>& skirt = layers[kLayers + kLayer];
                 // A chunk begins on an even sample, so its first level's
                 // cells split as the ground's.
                 if (splitsAcross(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z))) {
@@ -207,7 +211,7 @@ result::Result<std::optional<Chunk>> chunkOf(const Ground& ground, const Square&
                 const auto kHangFrom = [&](std::uint32_t first, std::uint32_t second) {
                     const std::uint32_t kFirst = kHung + kPlaceIn(first);
                     const std::uint32_t kSecond = kHung + kPlaceIn(second);
-                    into.insert(into.end(), {first, second, kSecond, first, kSecond, kFirst});
+                    skirt.insert(skirt.end(), {first, second, kSecond, first, kSecond, kFirst});
                 };
                 if (z == 0) {
                     kHangFrom(kA, kB);
@@ -231,7 +235,8 @@ result::Result<std::optional<Chunk>> chunkOf(const Ground& ground, const Square&
             mesh.parts.push_back(
                 mesh::Part{.firstIndex = static_cast<std::uint32_t>(mesh.indices.size()),
                            .indexCount = static_cast<std::uint32_t>(layers[layer].size()),
-                           .material = layer < kTerrain.layers.size() ? kTerrain.layers[layer].material : 0});
+                           .material = kTerrain.layers.empty() ? 0 : kTerrain.layers[layer % kLayers].material});
+            made.levels[level].groundCount += layer < kLayers ? 1 : 0;
             mesh.indices.insert(mesh.indices.end(), layers[layer].begin(), layers[layer].end());
             layers[layer].clear();
         }

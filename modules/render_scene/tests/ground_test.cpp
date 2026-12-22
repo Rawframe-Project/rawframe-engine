@@ -98,6 +98,35 @@ RAWFRAME_TEST(ATerrainIsDrawnInChunksByHowFarTheyAre) {
     RAWFRAME_EXPECT(kAway.drawn == 0 && kAway.culled == 1 && kAway.chunks == 0 && kAway.draws.empty());
 }
 
+RAWFRAME_TEST(ATerrainCastsWithoutItsSkirts) {
+    // Upright under the ground, a skirt cast with it is before sloping
+    // ground a shadow map set back from a low sun: a dark line at each seam.
+    Rig rig;
+    const auto kGround = hills();
+    rig.scene = *Scene::create(*rig.schema,
+                               {.models = {kModelId},
+                                .sun = kSunId,
+                                .meshes = {{.id = kLand,
+                                            .mesh = std::make_shared<const mesh::Mesh>(*terrain::meshOf(*kGround)),
+                                            .ground = kGround}}});
+    rig.spawn(Model{.mesh = kLand}, physics3d::Pose3D{.x = -96, .z = -96});
+    const SceneFrame& kFrame = rig.frame({.eye = {0, 20, 0}, .pitch = -1.57F, .fovY = 1.4F, .aspect = 1});
+    RAWFRAME_EXPECT(!kFrame.shadows.casters.empty() && !kFrame.draws.empty());
+    for (const SceneDraw& kDraw : kFrame.draws) {
+        const auto kCast = std::ranges::find_if(kFrame.shadows.casters, [&kDraw](const SceneDraw& each) {
+            return each.mesh == kDraw.mesh && each.firstIndex == kDraw.firstIndex;
+        });
+        RAWFRAME_EXPECT(kCast != kFrame.shadows.casters.end());
+        if (kCast != kFrame.shadows.casters.end()) {
+            // Two triangles a cell, and two more for each on the border: of
+            // a square of `side` cells, 2 * side of 2 * side + 8.
+            const std::size_t kSide = kCast->indexCount == 0 ? 0 : std::lround(std::sqrt(kCast->indexCount / 6.0));
+            RAWFRAME_EXPECT(kCast->indexCount == 6 * kSide * kSide &&
+                            kDraw.indexCount == kCast->indexCount + (6 * 4 * kSide));
+        }
+    }
+}
+
 RAWFRAME_TEST(AFrameListsTheGroundsItShowsWithTheirTextures) {
     Rig rig;
     terrain::Ground made = *hills();

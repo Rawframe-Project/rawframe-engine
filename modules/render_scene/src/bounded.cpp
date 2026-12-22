@@ -73,11 +73,15 @@ Chunked packed(const terrain::Chunk& chunk, mesh::Mesh& pack, std::uint64_t mesh
     }
     Chunked made{.mesh = mesh, .center = kCenter, .radius = kRadius, .levels = {}};
     for (const terrain::ChunkLevel& kLevel : chunk.levels) {
-        std::vector<Run> runs = runsOf(std::span{chunk.mesh.parts}.subspan(kLevel.firstPart, kLevel.partCount));
-        for (Run& run : runs) {
-            run.firstIndex += kFirstIndex;
-        }
-        made.levels.push_back({.runs = std::move(runs), .error = kLevel.error});
+        const auto kRuns = [&](std::size_t count) {
+            std::vector<Run> runs = runsOf(std::span{chunk.mesh.parts}.subspan(kLevel.firstPart, count));
+            for (Run& run : runs) {
+                run.firstIndex += kFirstIndex;
+            }
+            return runs;
+        };
+        made.levels.push_back(
+            {.runs = kRuns(kLevel.partCount), .casts = kRuns(kLevel.groundCount), .error = kLevel.error});
     }
     return made;
 }

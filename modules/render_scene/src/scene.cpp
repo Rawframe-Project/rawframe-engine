@@ -338,25 +338,44 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
         }
         seen.clear();
         const std::uint32_t kOwn = kPlaceOf(kModel.material);
-        // Draws `runs` of what lies within a sphere: into the shadows
-        // whether seen or not, and among what is seen where it is in view.
-        const auto kDraw = [&](std::span<const Run> runs, const Vector& center, float radius) {
-            const std::size_t kFirst = seen.size();
+        // A draw of each of `runs` at the end of `into`, the next joined to
+        // one of the same material.
+        const auto kJoin = [&](std::span<const Run> runs, std::vector<SceneDraw>& into) {
+            const std::size_t kFirst = into.size();
             for (const Run& kRun : runs) {
                 const std::uint32_t kAt = kModel.material != 0 ? kOwn : kPlaceOf(kRun.material);
-                if (seen.size() > kFirst && seen.back().material == kAt) {
-                    seen.back().indexCount += kRun.indexCount;
+                if (into.size() > kFirst && into.back().material == kAt) {
+                    into.back().indexCount += kRun.indexCount;
                     continue;
                 }
                 draw.firstIndex = kRun.firstIndex;
                 draw.indexCount = kRun.indexCount;
                 draw.material = kAt;
-                seen.push_back(draw);
+                into.push_back(draw);
+            }
+        };
+        // Draws `runs` of what lies within a sphere: into the shadows
+        // whether seen or not, or `casts` in their place where given, and
+        // among what is seen where it is in view.
+        const auto kDraw = [&](std::span<const Run> runs,
+                               std::span<const Run> casts,
+                               const Vector& center,
+                               float radius) {
+            const std::size_t kFirst = seen.size();
+            kJoin(runs, seen);
+            std::span<const SceneDraw> casters = std::span{seen}.subspan(kFirst);
+            if (!casts.empty()) {
+                // A material no one knows was counted among the runs.
+                const std::size_t kUnknown = frame.unknownMaterials;
+                casting.clear();
+                kJoin(casts, casting);
+                frame.unknownMaterials = kUnknown;
+                casters = casting;
             }
             // A model near enough casts into the shadows, seen or not: a
             // caster behind the eye still shades what is before it.
             const float kAway = std::sqrt((center[0] * center[0]) + (center[1] * center[1]) + (center[2] * center[2]));
-            for (const SceneDraw& kRun : std::span{seen}.subspan(kFirst)) {
+            for (const SceneDraw& kRun : casters) {
                 if (kLightShadows) {
                     candidates.push_back({.draw = kRun, .center = center, .radius = radius});
                 }
@@ -381,6 +400,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
             // A posed mesh may reach past its bind's bounds: twice as far
             // holds a limb swung about its middle.
             static_cast<void>(kDraw(kBounds.runs,
+                                    {},
                                     kPlaced(kBounds.center),
                                     kBounds.radius * (instance->joints != 0 ? 2.0F : 1.0F) * kLargest));
         }
@@ -388,7 +408,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
             const Vector kCenter = kPlaced(kChunk.center);
             const float kRadius = kChunk.radius * kLargest;
             draw.mesh = kChunk.mesh;
-            const bool kIn = kDraw(levelSeen(kChunk, kCenter, kRadius, kLargest, kHalf).runs, kCenter, kRadius);
+            const Chunked::Level& kLevel = levelSeen(kChunk, kCenter, kRadius, kLargest, kHalf);
+            const bool kIn = kDraw(kLevel.runs, kLevel.casts, kCenter, kRadius);
             chunks += kIn ? 1 : 0;
             frame.chunksCulled += kIn ? 0 : 1;
         }

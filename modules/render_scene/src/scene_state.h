@@ -74,6 +74,8 @@ struct Scene::State {
     std::vector<std::shared_ptr<const texture::Texture>> groundTextures;
     /// The draws of the model being placed that are in view.
     std::vector<SceneDraw> seen;
+    /// What a chunk of it casts, where that is not all it draws.
+    std::vector<SceneDraw> casting;
     /// Each game material's place in the frame's materials, and whether
     /// the material at each place is translucent.
     std::map<std::uint64_t, std::uint32_t> materials;

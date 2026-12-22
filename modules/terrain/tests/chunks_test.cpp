@@ -36,9 +36,9 @@ struct Triangles {
     std::size_t down = 0;
 };
 
-Triangles trianglesOf(const Chunk& chunk, const ChunkLevel& level) {
+Triangles trianglesOf(const Chunk& chunk, std::size_t firstPart, std::size_t partCount) {
     Triangles made;
-    for (std::size_t part = level.firstPart; part < level.firstPart + level.partCount; ++part) {
+    for (std::size_t part = firstPart; part < firstPart + partCount; ++part) {
         const mesh::Part& kPart = chunk.mesh.parts[part];
         for (std::size_t at = kPart.firstIndex; at < kPart.firstIndex + kPart.indexCount; at += 3) {
             const auto& kA = chunk.mesh.positions[chunk.mesh.indices[at]];
@@ -49,6 +49,10 @@ Triangles trianglesOf(const Chunk& chunk, const ChunkLevel& level) {
         }
     }
     return made;
+}
+
+Triangles trianglesOf(const Chunk& chunk, const ChunkLevel& level) {
+    return trianglesOf(chunk, level.firstPart, level.partCount);
 }
 
 } // namespace
@@ -73,6 +77,9 @@ RAWFRAME_TEST(AGroundsChunksCoarsenWithinTheirError) {
             RAWFRAME_EXPECT(kMade.down == 0 && kMade.up < before && kMade.standing > 0 && kLevel.error >= error);
             before = kMade.up;
             error = kLevel.error;
+            // The ground's parts, which cast, hold none of the skirt.
+            const Triangles kCast = trianglesOf(kChunk, kLevel.firstPart, kLevel.groundCount);
+            RAWFRAME_EXPECT(kCast.up == kMade.up && kCast.standing == 0);
         }
         RAWFRAME_EXPECT(error > 0 && error < 3);
     }
@@ -133,8 +140,11 @@ RAWFRAME_TEST(AChunksCellsAreTheirStrongestLayers) {
     const Chunk& kChunk = kChunks->front();
     RAWFRAME_EXPECT(kChunk.levels.size() == 3);
     for (const ChunkLevel& kLevel : kChunk.levels) {
-        RAWFRAME_EXPECT(kLevel.partCount == 2 && kChunk.mesh.parts[kLevel.firstPart].material == 0xa1 &&
-                        kChunk.mesh.parts[kLevel.firstPart + 1].material == 0xb2);
+        // And the skirt below each in its layer.
+        RAWFRAME_EXPECT(kLevel.partCount == 4 && kLevel.groundCount == 2);
+        for (std::size_t part = 0; part < kLevel.partCount; ++part) {
+            RAWFRAME_EXPECT(kChunk.mesh.parts[kLevel.firstPart + part].material == (part % 2 == 0 ? 0xa1U : 0xb2U));
+        }
     }
     // The line between the two may move by a level's cell, which counts as
     // an error, so near the eye the paint keeps its shape on level ground;
