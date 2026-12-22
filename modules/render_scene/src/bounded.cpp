@@ -1,7 +1,10 @@
 #include "bounded.h"
 
+#include "rawframe/terrain/pictures.h"
+
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <utility>
 
 namespace rawframe::render_scene {
@@ -32,6 +35,9 @@ std::vector<Run> runsOf(std::span<const mesh::Part> parts) {
 }
 
 namespace {
+
+/// The chunks one of a ground's meshes holds.
+constexpr std::size_t kPackedChunks = 16;
 
 /// The sphere round `positions`, one at least: its center and its radius.
 std::pair<Vector, float> sphereOf(std::span<const mesh::Vector3> positions) {
@@ -84,6 +90,28 @@ Chunked packed(const terrain::Chunk& chunk, mesh::Mesh& pack, std::uint64_t mesh
             {.runs = kRuns(kLevel.partCount), .casts = kRuns(kLevel.groundCount), .error = kLevel.error});
     }
     return made;
+}
+
+result::Result<std::shared_ptr<const GroundCut>> cutOf(const terrain::Ground& ground) {
+    RAWFRAME_TRY_ASSIGN(const std::vector<terrain::Chunk> kMade, terrain::chunksOf(ground));
+    auto cut = std::make_shared<GroundCut>();
+    for (std::size_t first = 0; first < kMade.size(); first += kPackedChunks) {
+        mesh::Mesh pack;
+        for (const terrain::Chunk& kChunk :
+             std::span{kMade}.subspan(first, std::min(kPackedChunks, kMade.size() - first))) {
+            cut->chunks.push_back(packed(kChunk, pack, cut->packs.size()));
+        }
+        cut->packs.push_back(bounded(std::make_shared<const mesh::Mesh>(std::move(pack))));
+    }
+    terrain::Pictures pictures = terrain::picturesOf(ground);
+    cut->columns = pictures.columns;
+    cut->rows = pictures.rows;
+    cut->cell = pictures.cell;
+    cut->height = std::make_shared<const texture::Texture>(std::move(pictures.height));
+    for (texture::Texture& four : pictures.weights) {
+        cut->weights.push_back(std::make_shared<const texture::Texture>(std::move(four)));
+    }
+    return cut;
 }
 
 } // namespace rawframe::render_scene

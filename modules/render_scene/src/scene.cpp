@@ -11,8 +11,6 @@
 #include "rawframe/material/material.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/render_scene/errors.h"
-#include "rawframe/terrain/chunks.h"
-#include "rawframe/terrain/pictures.h"
 #include "rawframe/world/column_query.h"
 #include "rawframe/world/layer.h"
 #include "rawframe/world_kest/game.h"
@@ -56,10 +54,6 @@ constexpr std::uint64_t kFirstChunk = 0xC400'0000'0000'0000;
 /// Where the identities of the grounds' textures begin, apart from any a
 /// game gives.
 constexpr std::uint64_t kFirstGroundTexture = 0xC401'0000'0000'0000;
-/// The chunks one mesh holds: a device holds a mesh whole, uploads it in one
-/// frame, and holds so many meshes, so a ground is neither a mesh a chunk nor,
-/// however large, a single one.
-constexpr std::size_t kPackedChunks = 16;
 
 /// Whether an instance's values are all ones it can be drawn with.
 bool wellFormed(const ModelInstance& instance) noexcept {
@@ -716,38 +710,39 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
             state->meshes.insert_or_assign(kMesh.id, bounded(kMesh.mesh));
         }
     }
-    // A ground's chunks after every mesh a game names, kPackedChunks to a
-    // mesh of the scene's by an identity none of those has.
+    // A ground's chunks after every mesh a game names, each of its meshes by
+    // an identity none of those has.
     std::uint64_t free = kFirstChunk;
     for (const SceneMesh& kMesh : settings.meshes) {
         if (kMesh.ground == nullptr || !state->meshes.contains(kMesh.id)) {
             continue;
         }
-        RAWFRAME_TRY_ASSIGN(const std::vector<terrain::Chunk> kMade, terrain::chunksOf(*kMesh.ground));
-        std::vector<Chunked> chunks;
-        for (std::size_t first = 0; first < kMade.size(); first += kPackedChunks) {
+        std::shared_ptr<const GroundCut> cut = kMesh.cut;
+        if (cut == nullptr) {
+            RAWFRAME_TRY_ASSIGN(cut, cutOf(*kMesh.ground));
+        }
+        std::vector<std::uint64_t> ids;
+        for (const Bounded& kPack : cut->packs) {
             while (state->meshes.contains(free)) {
                 ++free;
             }
-            mesh::Mesh pack;
-            for (const terrain::Chunk& kChunk :
-                 std::span{kMade}.subspan(first, std::min(kPackedChunks, kMade.size() - first))) {
-                chunks.push_back(packed(kChunk, pack, free));
-            }
-            state->meshes.emplace(free, bounded(std::make_shared<const mesh::Mesh>(std::move(pack))));
+            ids.push_back(free);
+            state->meshes.emplace(free, kPack);
+        }
+        std::vector<Chunked> chunks = cut->chunks;
+        for (Chunked& chunk : chunks) {
+            chunk.mesh = ids.at(chunk.mesh);
         }
         state->meshes.at(kMesh.id).chunks = std::move(chunks);
-        terrain::Pictures pictures = terrain::picturesOf(*kMesh.ground);
-        const auto kHold = [&state](texture::Texture&& picture) {
+        const auto kHold = [&state](const std::shared_ptr<const texture::Texture>& picture) {
             const std::uint64_t kId = kFirstGroundTexture + state->groundTextures.size();
-            state->groundTextures.push_back(std::make_shared<const texture::Texture>(std::move(picture)));
+            state->groundTextures.push_back(picture);
             return kId;
         };
-        SceneGround ground{
-            .columns = pictures.columns, .rows = pictures.rows, .cell = pictures.cell, .ground = kMesh.ground};
-        ground.height = kHold(std::move(pictures.height));
-        for (std::size_t four = 0; four < std::min(pictures.weights.size(), ground.weights.size()); ++four) {
-            ground.weights[four] = kHold(std::move(pictures.weights[four]));
+        SceneGround ground{.columns = cut->columns, .rows = cut->rows, .cell = cut->cell, .ground = kMesh.ground};
+        ground.height = kHold(cut->height);
+        for (std::size_t four = 0; four < std::min(cut->weights.size(), ground.weights.size()); ++four) {
+            ground.weights[four] = kHold(cut->weights[four]);
         }
         state->meshes.at(kMesh.id).ground = ground;
     }

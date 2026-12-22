@@ -6,6 +6,7 @@
 #include "rawframe/mesh/mesh.h"
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/terrain/chunks.h"
+#include "rawframe/texture/texture.h"
 #include "space.h"
 
 #include <cstdint>
@@ -63,6 +64,21 @@ struct Bounded {
     std::vector<Chunked> chunks;
     /// And what a frame lists it as, its entity and place left to that.
     std::optional<SceneGround> ground;
+};
+
+/// A ground's chunks and pictures, shared by the scenes that show it.
+/// Each chunk names its mesh by its place among `packs`: a device
+/// holds a mesh whole and holds so many of them, so a ground is neither a
+/// mesh a chunk nor, however large, a single one. The pictures are what
+/// reads the ground by place (`SceneGround`).
+struct GroundCut {
+    std::vector<Chunked> chunks;
+    std::vector<Bounded> packs;
+    std::uint32_t columns = 0;
+    std::uint32_t rows = 0;
+    float cell = 1;
+    std::shared_ptr<const texture::Texture> height;
+    std::vector<std::shared_ptr<const texture::Texture>> weights;
 };
 
 /// A mesh's parts, the next joined to one of the same material.
