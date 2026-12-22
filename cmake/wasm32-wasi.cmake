@@ -5,6 +5,10 @@
 set(CMAKE_SYSTEM_NAME WASI)
 # cmake/Platform/WASI.cmake, since CMake 3.28 has none of its own.
 list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_LIST_DIR})
+# Programs are .wasm files. Said by language, which the platform's file,
+# read after this one, leaves alone: CMake's own names no suffix.
+set(CMAKE_EXECUTABLE_SUFFIX_C ".wasm")
+set(CMAKE_EXECUTABLE_SUFFIX_CXX ".wasm")
 set(CMAKE_SYSTEM_PROCESSOR wasm32)
 set(CMAKE_C_COMPILER clang-20)
 set(CMAKE_CXX_COMPILER clang++-20)

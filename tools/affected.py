@@ -24,9 +24,9 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
-# Read by no test: the full check, run by the runner after every push,
+# Read by no test: the full check, which CI runs after every merge,
 # covers them.
-UNREAD = re.compile(r"^(tools/(check\.sh|bench\.sh|web_budget\.sh|soak\.sh|affected\.py|package_studio\.sh)"
+UNREAD = re.compile(r"^(tools/(check\.sh|bench\.sh|web_budget\.sh|soak\.sh|setup_ci\.sh|affected\.py|package_studio\.sh)"
                     r"|tools/hooks/|\.github/|bench/|README\.md|CHANGELOG\.md|.*\.md$)")
 
 

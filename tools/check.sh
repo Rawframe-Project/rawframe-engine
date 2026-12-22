@@ -10,9 +10,9 @@
 #   tools/check.sh pr        what the pull request check runs: every rule on
 #                            every file, clang-development and clang-sanitize
 #                            built, the reached tests in both trees,
-#                            wasm-development built, and the integration
-#                            tests the change reaches in clang-development, a
-#                            few at a time.
+#                            gcc-debug and wasm-development built, and the
+#                            integration tests the change reaches in
+#                            clang-development, a few at a time.
 #   tools/check.sh full      what main runs after a merge: every test in
 #                            clang-sanitize, gcc-debug and clang-thread, the
 #                            web build and its tests, the web page against the
@@ -23,6 +23,13 @@
 #                            the elementary functions' errors against long
 #                            double, and the tests labeled quarantined.
 #
+#   tools/check.sh <pr|full|nightly> <part>
+#                            one part of a tier, as CI runs them, each on a
+#                            machine of its own: rules, a preset (its tree
+#                            built and the tier's tests of it, the browsers
+#                            with wasm-development), integration, and in
+#                            nightly tick-budget and web-budget.
+#
 # The builds are the presets of CMakePresets.json, in out/<preset>, reused
 # from run to run. Each tree's logs sit beside it. JOBS (default 8) bounds
 # the jobs of the whole check, split between the trees that build at once.
@@ -32,7 +39,20 @@ tier=${1:-changed}
 case "$tier" in
 quick | changed | pr | full | nightly) ;;
 *)
-    echo "usage: tools/check.sh [quick|changed|pr|full|nightly]" >&2
+    echo "usage: tools/check.sh [quick|changed|pr|full|nightly] [part]" >&2
+    exit 2
+    ;;
+esac
+part=${2:-}
+case "$tier $part" in
+*' ' | pr' 'rules | full' 'rules | nightly' 'rules) ;;
+pr' 'clang-development | pr' 'clang-sanitize | pr' 'gcc-debug | pr' 'wasm-development | pr' 'integration) ;;
+full' 'clang-development | full' 'clang-sanitize | full' 'clang-thread | full' 'gcc-debug) ;;
+full' 'wasm-development | full' 'integration) ;;
+nightly' 'clang-development | nightly' 'clang-sanitize | nightly' 'clang-thread | nightly' 'gcc-debug) ;;
+nightly' 'wasm-development | nightly' 'integration | nightly' 'tick-budget | nightly' 'web-budget) ;;
+*)
+    echo "check.sh: the $tier tier has no part \"$part\"" >&2
     exit 2
     ;;
 esac
@@ -139,9 +159,12 @@ format() {
 
 # Builds one preset and runs its tests. `select` is reached (the tests the
 # change can reach), all, or none; `labels` is unit (every test but the
-# integration ones), integration (those alone), or every.
+# integration ones), integration (those alone), or every. Any targets named
+# after the jobs are built in place of the whole tree.
 build_and_test() {
     local preset=$1 select=$2 labels=$3 run_jobs=$4
+    local targets=()
+    [ "$#" -gt 4 ] && targets=(--target "${@:5}")
     step "$preset"
     if ! cmake --preset "$preset" >"out/$preset.configure.log" 2>&1; then
         # A tree whose cache no longer fits its preset (a compiler moved) is
@@ -155,7 +178,7 @@ build_and_test() {
     fi
     local began built
     began=$(date +%s)
-    if ! cmake --build "out/$preset" -j "$run_jobs" >"out/$preset.build.log" 2>&1; then
+    if ! cmake --build "out/$preset" -j "$run_jobs" "${targets[@]}" >"out/$preset.build.log" 2>&1; then
         grep -E 'error|FAILED' "out/$preset.build.log" | head -20
         fail "$preset build"
         return
@@ -192,6 +215,10 @@ build_and_test() {
         -j "$test_jobs" >"out/$preset.$labels.log" 2>&1; then
         printf '   %s: built in %ss, %s tests in %ss: %s\n' "$preset" "$((built - began))" "$labels" \
             "$(($(date +%s) - built))" "$(grep -E '^[0-9]+% tests passed' "out/$preset.$labels.log" || echo none)"
+        # A case that skips itself passes, so each reason is said: what a
+        # machine lacks shows here, not as a check that ran.
+        grep -hoE '^ *skip(ped)?: .*' "out/$preset/Testing/Temporary/LastTest.log" | sed 's/^ *//' | sort | uniq -c |
+            sed 's/^ */   skipped inside a test: /' || true
     elif grep -q 'No tests were found' "out/$preset.$labels.log"; then
         printf '   %s: built in %ss, no %s test selected\n' "$preset" "$((built - began))" "$labels"
     else
@@ -321,50 +348,107 @@ web_plays() {
     done
 }
 
-rules
-format
+tick_budget() {
+    build_and_test clang-shipping none every "$jobs"
+    [ "$failures" -eq 0 ] || return 0
+    step "tick budget"
+    tools/bench.sh check || fail "tick budget"
+}
 
-case "$tier" in
-quick) ;; # The rules and the format alone.
-changed)
-    build_and_test clang-development reached unit "$jobs"
-    ;;
-pr)
-    # The web closure is built too, its tests left to full: what the web
-    # build alone refuses (a header another library brings in natively, a
-    # constant only the native trees use) then never reaches main. The
-    # weights are the trees' measured work: the sanitize tree's build and
-    # tests the longest, the web tree's build alone the shortest (#561).
-    in_parallel "clang-development reached unit 2" "clang-sanitize reached unit 3" "wasm-development none every 1"
-    [ "$failures" -eq 0 ] && build_and_test clang-development reached integration "$jobs"
-    ;;
-full | nightly)
-    # Slowest first, as in_parallel hands out the jobs.
-    in_parallel "clang-thread all unit" "clang-sanitize all unit" "gcc-debug all unit" \
-        "clang-development all unit" "wasm-development all every"
-    if [ "$failures" -eq 0 ]; then
-        web_steps
-        web_plays
-        build_and_test clang-development all integration "$jobs"
-    fi
-    if [ "$tier" = nightly ] && [ "$failures" -eq 0 ]; then
-        in_parallel "clang-shipping none every" "wasm-shipping none every"
-        if [ "$failures" -eq 0 ]; then
-            step "tick budget"
-            tools/bench.sh check || fail "tick budget"
-            step "web budget"
-            tools/web_budget.sh check || fail "web budget"
+web_budget() {
+    build_and_test wasm-shipping none every "$jobs"
+    [ "$failures" -eq 0 ] || return 0
+    step "web budget"
+    tools/web_budget.sh check || fail "web budget"
+}
+
+elementary_error() {
+    step "elementary error"
+    out/clang-development/modules/base/rawframe_elementary_ulps || fail "elementary error"
+}
+
+# One part of a tier alone, for a machine that runs no other.
+run_part() {
+    local select=all
+    [ "$tier" = pr ] && select=reached
+    case "$part" in
+    rules)
+        rules
+        format
+        ;;
+    integration) build_and_test clang-development "$select" integration "$jobs" ;;
+    gcc-debug)
+        [ "$tier" = pr ] && select=none
+        build_and_test gcc-debug "$select" unit "$jobs"
+        ;;
+    wasm-development)
+        [ "$tier" = pr ] && select=none
+        build_and_test wasm-development "$select" every "$jobs"
+        if [ "$tier" != pr ] && [ "$failures" -eq 0 ]; then
+            # The native programs the pages play against.
+            build_and_test clang-development none every "$jobs" rawframe-server rawframe-export rawframe-cook \
+                rawframe-build rawframe-bots
+            [ "$failures" -eq 0 ] || return 0
+            web_steps
+            web_plays
         fi
-        step "elementary error"
-        out/clang-development/modules/base/rawframe_elementary_ulps || fail "elementary error"
-    fi
-    ;;
-esac
+        ;;
+    tick-budget) tick_budget ;;
+    web-budget) web_budget ;;
+    *)
+        build_and_test "$part" "$select" unit "$jobs"
+        if [ "$tier $part" = "nightly clang-development" ] && [ "$failures" -eq 0 ]; then
+            elementary_error
+        fi
+        ;;
+    esac
+}
+
+run_tier() {
+    rules
+    format
+    case "$tier" in
+    quick) ;; # The rules and the format alone.
+    changed)
+        build_and_test clang-development reached unit "$jobs"
+        ;;
+    pr)
+        # The web closure and gcc's tree are built too, their tests left to
+        # full: what the web build alone refuses (a header another library
+        # brings in natively, a constant only the native trees use) and what
+        # gcc alone warns of then never reach main. The weights are the
+        # trees' measured work: the sanitize tree's build and tests the
+        # longest, the web tree's build alone the shortest.
+        in_parallel "clang-development reached unit 2" "clang-sanitize reached unit 3" "gcc-debug none unit 1" \
+            "wasm-development none every 1"
+        if [ "$failures" -eq 0 ]; then
+            build_and_test clang-development reached integration "$jobs"
+        fi
+        ;;
+    full | nightly)
+        # Slowest first, as in_parallel hands out the jobs.
+        in_parallel "clang-thread all unit" "clang-sanitize all unit" "gcc-debug all unit" \
+            "clang-development all unit" "wasm-development all every"
+        if [ "$failures" -eq 0 ]; then
+            web_steps
+            web_plays
+            build_and_test clang-development all integration "$jobs"
+        fi
+        if [ "$tier" = nightly ] && [ "$failures" -eq 0 ]; then
+            tick_budget
+            web_budget
+            elementary_error
+        fi
+        ;;
+    esac
+}
+
+if [ -n "$part" ]; then run_part; else run_tier; fi
 
 elapsed=$(($(date +%s) - start))
 if [ "$failures" -eq 0 ]; then
-    printf '\ncheck %s passed in %ss\n' "$tier" "$elapsed"
+    printf '\ncheck %s passed in %ss\n' "$tier${part:+ $part}" "$elapsed"
 else
-    printf '\ncheck %s FAILED (%s) in %ss\n' "$tier" "$failures" "$elapsed"
+    printf '\ncheck %s FAILED (%s) in %ss\n' "$tier${part:+ $part}" "$failures" "$elapsed"
     exit 1
 fi

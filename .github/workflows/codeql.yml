@@ -1,7 +1,6 @@
 # CodeQL on every pull request and on main. An advanced setup without a
-# build (build-mode none): the engine's build needs toolchains only the
-# self-hosted runner has, and that runner never runs a fork's code, so the
-# analysis reads the sources on a hosted runner instead.
+# build (build-mode none): the analysis reads the sources, so it needs none
+# of the toolchains the engine's build does.
 name: codeql
 
 on:
