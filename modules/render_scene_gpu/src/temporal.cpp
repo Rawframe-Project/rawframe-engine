@@ -102,11 +102,19 @@ mrhiResourceId TemporalPass::shown(mrhiResourceId scene) const noexcept {
     return enabled_ ? resolved_ : scene;
 }
 
-result::Status TemporalPass::addPass(mrhiResourceId scene, mrhiResourceId motion) {
+result::Status TemporalPass::addPass(mrhiResourceId scene, mrhiResourceId motion, mrhiResourceId depth) {
     if (!enabled_) {
         return {};
     }
-    const std::array<mrhiAccess, 4> kReads = {wholeOf(scene, mrhi_accessSampled),
+    depth_ = depth;
+    const std::array<mrhiAccess, 5> kReads = {mrhiAccess{.resource = depth_,
+                                                         .kind = mrhi_accessSampled,
+                                                         .range = {.baseMip = 0,
+                                                                   .mipCount = MRHI_REMAINING,
+                                                                   .baseLayer = 0,
+                                                                   .layerCount = 1,
+                                                                   .aspect = mrhi_aspectDepthOnly}},
+                                              wholeOf(scene, mrhi_accessSampled),
                                               wholeOf(before_, mrhi_accessSampled),
                                               wholeOf(motion, mrhi_accessSampled),
                                               wholeOf(state_, mrhi_accessUniform)};
@@ -117,6 +125,9 @@ result::Status TemporalPass::addPass(mrhiResourceId scene, mrhiResourceId motion
     def.colorTargetCount = 1;
     def.accesses = kReads.data();
     def.accessCount = static_cast<std::uint32_t>(kReads.size());
+    if (timer_ != nullptr) {
+        timer_->time(def, "temporal");
+    }
     if (const mrhiResult kAdded = mrhiAddPass(native_, &def, &pass_); kAdded != mrhi_success) {
         return failed("the temporal pass could not be added", kAdded);
     }
@@ -136,11 +147,12 @@ result::Status TemporalPass::record(const Pipelines& pipelines, mrhiResourceId s
     if (!enabled_) {
         return {};
     }
-    const std::array<mrhiBinding, 5> kBindings = {textureAt(0, scene),
+    const std::array<mrhiBinding, 6> kBindings = {textureAt(0, scene),
                                                   textureAt(1, before_),
                                                   textureAt(2, motion),
                                                   samplerAt(3, pipelines.filteredSampler),
-                                                  bufferAt(4, state_, sizeof(TemporalBlock))};
+                                                  bufferAt(4, state_, sizeof(TemporalBlock)),
+                                                  depthAt(5, depth_)};
     if (mrhiResult outcome = mrhi_success;
         (outcome = mrhiPass_Begin(native_, pass_)) != mrhi_success ||
         (outcome = mrhiPass_SetGraphicsPipeline(native_, pass_, pipelines.temporal.pipeline)) != mrhi_success ||

@@ -56,6 +56,10 @@ SceneFrame hall(bool reflecting,
     if (reflecting) {
         made.reflections = {.enabled = true, .distance = 20};
     }
+    // Nothing moves.
+    for (render_scene::SceneDraw& draw : made.draws) {
+        draw.previous = draw.model;
+    }
     return made;
 }
 
@@ -276,7 +280,7 @@ RAWFRAME_TEST(ALeaningNormalMapTurnsWhatAFloorMirrorsAndDoesNotDarkenIt) {
                 kBefore[1],
                 kAfter[1],
                 static_cast<unsigned long long>((*made)->statistics().framesOccluded));
-    RAWFRAME_EXPECT(kRed(*kBent) + 4 < kRed(*kFlat));
+    RAWFRAME_EXPECT(kRed(*kBent) * 2 < kRed(*kFlat));
     RAWFRAME_EXPECT((*made)->statistics().framesOccluded > 0 && kBefore[1] > 60 &&
                     std::abs(kAfter[1] - kBefore[1]) <= 2);
 }

@@ -769,7 +769,7 @@ struct SceneRenderer::State {
                                          .uploadBytes = kParticleBytes}));
         RAWFRAME_TRY(capturing->declare(models->scene(), open.width, open.height, now.block.exposure[0]));
         RAWFRAME_TRY(metering->addPasses(models->scene()));
-        RAWFRAME_TRY(temporal->addPass(models->scene(), models->motion()));
+        RAWFRAME_TRY(temporal->addPass(models->scene(), models->motion(), models->depth()));
         // The post chain in the order: the temporal slot, the post
         // processes after it, the motion blur, the depth of field, the
         // bloom, then the picture.
@@ -1132,6 +1132,7 @@ SceneRenderer::made(render::Device& device, RendererLimits limits, const SceneRe
     RAWFRAME_TRY_ASSIGN(state->clumps, Clumps::create(device));
     RAWFRAME_TRY_ASSIGN(state->stood, Stood::create(device));
     state->temporal.emplace(device.native());
+    state->temporal->timeBy(state->timer);
     state->capturing.emplace(device);
     state->occlusion.emplace(device.native());
     state->occlusion->timeBy(state->timer);

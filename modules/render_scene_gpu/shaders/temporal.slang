@@ -2,9 +2,12 @@
 // the frame's pre-exposed light blended with the picture before,
 // read where the texel's motion says it was and kept within the colors
 // around the texel now (in YCoCg), so what was not there before does not
-// ghost. A tenth of each frame is kept, the brighter weighted less, so a
-// lone bright texel does not flicker. Without a picture before, or where
-// the texel was off it, the frame alone.
+// ghost. The motion is that of the nearest of the nine texels about it, so
+// an edge or a wire before a still sky goes along whole. A tenth of each
+// frame is kept, the brighter weighted less, so a lone bright texel does not
+// flicker; and up to three tenths where the picture before is read between
+// its texels, which softens it a little each time. Without a picture before,
+// or where the texel was off it, the frame alone.
 
 import light;
 import screen;
@@ -20,6 +23,7 @@ struct Temporal
 [[vk::binding(2, 0)]] Texture2D motion;
 [[vk::binding(3, 0)]] SamplerState blended;
 [[vk::binding(4, 0)]] ConstantBuffer<Temporal> temporal;
+[[vk::binding(5, 0)]] DepthTexture2D depth;
 
 float3 ycocgOf(float3 color)
 {
@@ -44,6 +48,30 @@ Screen vs(uint vertex : SV_VulkanVertexID)
     return screenOf(vertex);
 }
 
+// The picture before at `was`, by Catmull and Rom's cubic: sharper than the
+// blend of four texels, which blurs again in every frame that moves. Its
+// sixteen texels in five blended reads, the four corners' small shares left
+// out.
+float3 cubic(float2 was, float2 size)
+{
+    const float2 at = was * size;
+    const float2 middle = floor(at - 0.5) + 0.5;
+    const float2 past = at - middle;
+    const float2 first = past * (-0.5 + past * (1.0 - 0.5 * past));
+    const float2 last = past * past * (-0.5 + 0.5 * past);
+    const float2 second = past * (0.5 + past * (2.0 - 1.5 * past));
+    const float2 both = 1.0 - first - last;
+    const float2 low = (middle - 1.0) / size;
+    const float2 mid = (middle + second / both) / size;
+    const float2 high = (middle + 2.0) / size;
+    float4 sum = float4(history.SampleLevel(blended, mid, 0.0).rgb, 1.0) * both.x * both.y;
+    sum += float4(history.SampleLevel(blended, float2(low.x, mid.y), 0.0).rgb, 1.0) * first.x * both.y;
+    sum += float4(history.SampleLevel(blended, float2(high.x, mid.y), 0.0).rgb, 1.0) * last.x * both.y;
+    sum += float4(history.SampleLevel(blended, float2(mid.x, low.y), 0.0).rgb, 1.0) * both.x * first.y;
+    sum += float4(history.SampleLevel(blended, float2(mid.x, high.y), 0.0).rgb, 1.0) * both.x * last.y;
+    return max(sum.rgb / sum.a, float3(0.0));
+}
+
 [shader("fragment")]
 float4 fs(Screen screen) : SV_Target0
 {
@@ -55,23 +83,37 @@ float4 fs(Screen screen) : SV_Target0
     const float3 now = bounded(scene.Load(int3(texel, 0)).rgb);
     float3 lowest = ycocgOf(now);
     float3 highest = lowest;
+    int2 nearest = texel;
+    float front = -1.0;
     for (int y = -1; y <= 1; ++y)
     {
         for (int x = -1; x <= 1; ++x)
         {
-            const float3 around = ycocgOf(bounded(scene.Load(int3(clamp(texel + int2(x, y), int2(0), size - 1), 0)).rgb));
+            const int2 there = clamp(texel + int2(x, y), int2(0), size - 1);
+            const float3 around = ycocgOf(bounded(scene.Load(int3(there, 0)).rgb));
             lowest = min(lowest, around);
             highest = max(highest, around);
+            const float ahead = depth.Load(int3(there, 0));
+            if (ahead > front)
+            {
+                front = ahead;
+                nearest = there;
+            }
         }
     }
-    const float2 was = (float2(texel) + 0.5) / float2(size) - motion.Load(int3(texel, 0)).xy;
-    const float3 before = history.SampleLevel(blended, was, 0.0).rgb;
-    if (temporal.state.x == 0.0 || any(was < float2(0.0)) || any(was > float2(1.0)))
+    const float2 went = motion.Load(int3(nearest, 0)).xy;
+    const float2 was = (float2(texel) + 0.5) / float2(size) - went;
+    // What stood at the eye itself has no place there, and no number either.
+    if (temporal.state.x == 0.0 || !(all(was >= float2(0.0)) && all(was <= float2(1.0))))
     {
         return float4(now, 1.0);
     }
-    const float3 kept = rgbOf(clamp(ycocgOf(before), lowest, highest));
-    const float nowWeight = 0.1 / (1.0 + lumaOf(now));
-    const float keptWeight = 0.9 / (1.0 + lumaOf(kept));
+    const float3 kept = max(rgbOf(clamp(ycocgOf(cubic(was, float2(size))), lowest, highest)), float3(0.0));
+    // How far between two texels it was, one for halfway.
+    const float2 moved = went * float2(size);
+    const float2 between = abs(moved - round(moved)) * 2.0;
+    const float weight = lerp(0.1, 0.3, max(between.x, between.y));
+    const float nowWeight = weight / (1.0 + lumaOf(now));
+    const float keptWeight = (1.0 - weight) / (1.0 + lumaOf(kept));
     return float4((now * nowWeight + kept * keptWeight) / (nowWeight + keptWeight), 1.0);
 }
