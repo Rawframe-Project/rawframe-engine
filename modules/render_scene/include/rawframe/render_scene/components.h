@@ -90,6 +90,7 @@ struct AmbientOcclusion {
 /// `rawframe.model.Bloom` as C++ reads it.
 struct Bloom {
     float intensity = 0;
+    float threshold = 0;
 };
 
 /// `rawframe.model.ScreenSpaceReflections` as C++ reads it.

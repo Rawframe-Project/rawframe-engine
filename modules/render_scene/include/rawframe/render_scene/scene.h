@@ -653,17 +653,20 @@ struct SceneOcclusion {
 /// above nought.
 [[nodiscard]] SceneOcclusion occlusionOf(const std::optional<AmbientOcclusion>& asked) noexcept;
 
-/// The bloom: whether the view has it, and how much of the
-/// spread light is mixed with the light as it is (up to one).
+/// The bloom: whether the view has it, how much of the
+/// spread light is mixed with the light as it is (up to one), and how
+/// bright light must be to spread, as the exposure scales it: nought for
+/// all, and above that what spreads is added.
 struct SceneBloom {
     bool enabled = false;
     float intensity = 0;
+    float threshold = 0;
 
     friend bool operator==(const SceneBloom&, const SceneBloom&) = default;
 };
 
 /// The bloom a camera's `Bloom` asks for, made sound: none for an
-/// intensity not finite or not above nought.
+/// intensity not finite or not above nought, or a threshold not finite.
 [[nodiscard]] SceneBloom bloomOf(const std::optional<Bloom>& asked) noexcept;
 
 /// The screen-space reflections: whether the view has them,

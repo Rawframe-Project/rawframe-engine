@@ -88,6 +88,20 @@ RAWFRAME_TEST(ABrightGlowSpreadsWithTheBloom) {
     RAWFRAME_EXPECT(middle[0][0] > 200 && beside[0][0] < 3);
     RAWFRAME_EXPECT(beside[1][0] > beside[0][0] + 10 && beside[2][0] > beside[1][0] + 10);
     RAWFRAME_EXPECT(middle[2][0] > 150);
+    // Over a threshold it is added; and what is under one does not spread.
+    for (const float kThreshold : {1.0F, 1e9F}) {
+        SceneFrame frame = glowing(0.4F);
+        frame.bloom.threshold = kThreshold;
+        const auto kPixels =
+            drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::framesBloomed);
+        RAWFRAME_EXPECT(kPixels.has_value());
+        if (!kPixels.has_value()) {
+            return;
+        }
+        const int kBeside = at(*kPixels, kSide / 2 + 8, kSide / 2)[0];
+        RAWFRAME_EXPECT(at(*kPixels, kSide / 2, kSide / 2)[0] >= middle[0][0]);
+        RAWFRAME_EXPECT(kThreshold > 1 ? kBeside == beside[0][0] : kBeside > beside[0][0] + 10);
+    }
 }
 
 namespace {

@@ -164,6 +164,7 @@ struct Pipelines {
     mrhiShaderId fxaaShader{};
     mrhiShaderId occlusionShader{};
     mrhiShaderId bloomShader{};
+    mrhiShaderId gatherShader{};
     mrhiShaderId reflectShader{};
     mrhiShaderId motionShader{};
     mrhiShaderId focusShader{};

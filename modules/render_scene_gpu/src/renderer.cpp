@@ -657,7 +657,7 @@ struct SceneRenderer::State {
         }
         RAWFRAME_TRY(motionBlur->declare(*frame, kBlurring, open.width, open.height, writes));
         RAWFRAME_TRY(focus->declare(*frame, kFocusing, open.width, open.height, writes));
-        RAWFRAME_TRY(bloom->declare(*frame, kBlooming, open.width, open.height));
+        RAWFRAME_TRY(bloom->declare(*frame, kBlooming, open.width, open.height, writes));
         RAWFRAME_TRY_ASSIGN(const bool kPosting, made(!frame->postProcesses.empty(), Effect::PostProcess));
         RAWFRAME_TRY(post->declare(*frame, kPosting, *textures, writes));
         const std::uint64_t kTable = frame->grading.table;
@@ -913,6 +913,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(decalAtlas->write(now.upload));
         RAWFRAME_TRY(probeAtlas->write(now.upload));
         RAWFRAME_TRY(motionBlur->write(now.upload));
+        RAWFRAME_TRY(bloom->write(now.upload));
         RAWFRAME_TRY(focus->write(now.upload));
         RAWFRAME_TRY(post->write(now.upload));
         RAWFRAME_TRY(shadows->write(now.upload));
