@@ -150,7 +150,7 @@ RAWFRAME_TEST(WhatIsLargerThanAFramesUploadsIsDrawnOnceWhole) {
     if (!framer.has_value()) {
         return;
     }
-    const std::shared_ptr<const mesh::Mesh> kBall = render_scene::engineMesh(render_scene::kSphere);
+    const std::shared_ptr<const mesh::PackedMesh> kBall = render_scene::engineMesh(render_scene::kSphere);
     const render_scene_gpu::MeshSource kMeshes = [&](std::uint64_t) {
         return kBall;
     };
@@ -221,7 +221,7 @@ RAWFRAME_TEST(AFrameHasNotSettledWhereSomethingItDrawsArrives) {
         return;
     }
     // A box and its texture, neither there at first.
-    std::shared_ptr<const mesh::Mesh> mesh;
+    std::shared_ptr<const mesh::PackedMesh> mesh;
     std::shared_ptr<const texture::Texture> color;
     const render_scene_gpu::MeshSource kMeshes = [&](std::uint64_t) {
         return mesh;

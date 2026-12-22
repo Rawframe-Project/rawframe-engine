@@ -336,7 +336,7 @@ int main(int argc, char** argv) {
         render_scene::SceneFrame frame =
             (*scene)->queue({.fovY = std::numbers::pi_v<float> / 4, .near = 0.05F, .exposure = 15, .aspect = 1});
         frame.temporal.enabled = false;
-        std::shared_ptr<const mesh::Mesh> shown;
+        std::shared_ptr<const mesh::PackedMesh> shown;
         bool program = false;
         if (kAsked.mesh) {
             auto decoded = terrain::meshIn(kAsked.representation, kBytes.value_or(std::vector<std::byte>{}));
@@ -345,10 +345,10 @@ int main(int argc, char** argv) {
                 ++failed;
                 continue;
             }
-            shown = std::make_shared<const mesh::Mesh>(std::move(*decoded));
+            shown = std::make_shared<const mesh::PackedMesh>(mesh::pack(*decoded));
             // Each mesh its own identity: the renderer keeps a mesh it was
             // given by its identity, and would draw the first again.
-            frame.draws.push_back(placed(*shown, ++meshId));
+            frame.draws.push_back(placed(*decoded, ++meshId));
         } else {
             auto made = render_scene::sceneMaterialOf(
                 1,

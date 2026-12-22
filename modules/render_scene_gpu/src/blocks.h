@@ -1,6 +1,6 @@
 #pragma once
 
-#include "rawframe/mesh/mesh.h"
+#include "rawframe/mesh/packed.h"
 #include "rawframe/render/air.h"
 #include "rawframe/render_scene/scene.h"
 
@@ -13,13 +13,10 @@ namespace rawframe::render_scene_gpu {
 /// One column-major matrix, as a cascade's view is written.
 using Matrix4 = std::array<float, 16>;
 
-/// A vertex as the scene pipeline reads it: its position, its normal, its
-/// texture coordinates, nought for a mesh without them, then its
-/// tangent and the bitangent's sign.
-constexpr std::uint32_t kVertexBytes = 48;
-/// A skinned vertex's influences as skinning reads them: its four
-/// joints two to a word, low half first, then its four weights' bits.
-constexpr std::uint32_t kInfluenceWords = 6;
+/// A vertex as the scene pipeline reads it, and a skinned one's influences as
+/// skinning reads them: a mesh is packed so where it is read.
+using mesh::kInfluenceWords;
+using mesh::kVertexBytes;
 
 /// The frame's view and light as the scene's shaders read them (std140).
 struct FrameBlock {
@@ -214,24 +211,5 @@ std::vector<LightBlock> lightsOf(const render_scene::SceneFrame& frame);
 /// The frame's squares of the punctual shadows' atlas as the shaders read
 /// them, never none.
 std::vector<SlotBlock> slotsOf(const render_scene::SceneFrame& frame);
-
-/// A mesh's vertices as the pipeline reads them, its normals made from its
-/// faces where it has none, its texture coordinates nought where it has
-/// none, and its tangents made from its faces' coordinates.
-std::vector<float> verticesOf(const mesh::Mesh& made);
-
-/// Each vertex's tangent, the direction its texture coordinates' u rises
-/// across its normal, and the sign that makes the bitangent the normal
-/// crossed with it point up the image (glTF's convention): Lengyel's
-/// per-face accumulation, not MikkTSpace. Any direction across the
-/// normal, and a sign of one, where the mesh has no coordinates.
-std::vector<std::array<float, 4>> tangentsOf(const mesh::Mesh& made, std::span<const mesh::Vector3> normals);
-
-/// A skinned mesh's influences, kInfluenceWords a vertex; none unskinned.
-std::vector<std::uint32_t> influencesOf(const mesh::Mesh& made);
-
-/// The bytes a mesh takes on the device: its vertices and indices, and a
-/// skinned one's influences.
-std::uint64_t bytesOf(const mesh::Mesh& made) noexcept;
 
 } // namespace rawframe::render_scene_gpu

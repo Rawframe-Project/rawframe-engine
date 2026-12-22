@@ -674,8 +674,8 @@ RAWFRAME_TEST(AMirroredModelsFrontCastsTheShadowItsDrawnFrontShould) {
     // A leaf lying over a floor, its front up to the eye and the sun, masked
     // at a half by a program whose fronts alone are opaque: drawn and
     // casting, mirrored or not, the same picture.
-    const std::array<std::shared_ptr<const mesh::Mesh>, 2> kHeld = {render_scene::engineMesh(render_scene::kBox),
-                                                                    leaf(1)};
+    const std::array<std::shared_ptr<const mesh::PackedMesh>, 2> kHeld = {render_scene::engineMesh(render_scene::kBox),
+                                                                          leaf(1)};
     const render_scene_gpu::MeshSource kMeshes = [&kHeld](std::uint64_t id) {
         return id == render_scene::kBox ? kHeld[0] : kHeld[1];
     };

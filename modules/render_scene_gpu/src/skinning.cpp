@@ -50,7 +50,7 @@ result::Status DeviceSkinning::declare(const render_scene::SceneFrame& frame,
         const auto kMesh = usable.find(draw.mesh);
         if (draw.joints == 0 || kMesh == usable.end() || kMesh->second->influences.index1 == 0 ||
             palette + std::uint64_t{draw.joints} > frame.palette.size() ||
-            draw.joints != kMesh->second->source->skin.joints.size() || found_.contains({kMesh->second, palette})) {
+            draw.joints != kMesh->second->source->joints || found_.contains({kMesh->second, palette})) {
             return;
         }
         found_.emplace(std::pair{kMesh->second, palette}, 0);
@@ -78,7 +78,7 @@ result::Status DeviceSkinning::declare(const render_scene::SceneFrame& frame,
             found_[{kMesh, kPalette}] = jobs_.size();
             jobs_.push_back({.mesh = kMesh, .palette = kPalette, .first = static_cast<std::uint32_t>(vertices_)});
             table_.insert(table_.end(), {kPalette, static_cast<std::uint32_t>(vertices_), 0, 0});
-            vertices_ += kMesh->source->positions.size();
+            vertices_ += kMesh->source->vertexCount();
         }
     }
     if (jobs_.empty()) {
@@ -90,7 +90,7 @@ result::Status DeviceSkinning::declare(const render_scene::SceneFrame& frame,
     }
     blocks_.assign(meshed_.size() * kBlockWords, 0);
     for (std::size_t at = 0; at < meshed_.size(); ++at) {
-        blocks_[at * kBlockWords] = static_cast<std::uint32_t>(meshed_[at].mesh->source->positions.size());
+        blocks_[at * kBlockWords] = static_cast<std::uint32_t>(meshed_[at].mesh->source->vertexCount());
         blocks_[(at * kBlockWords) + 1] = meshed_[at].firstJob;
     }
     for (const auto& [kBytes, kMade] : {std::pair{std::uint64_t{palette_.size()} * 4, &paletteResource_},
@@ -161,7 +161,7 @@ result::Status DeviceSkinning::record(const Pipelines& pipelines, const DeviceMe
     for (std::size_t at = 0; at < meshed_.size(); ++at) {
         const Meshed& kMeshed = meshed_[at];
         const FrameMesh& kMade = meshes.frameMeshOf(*kMeshed.mesh);
-        const std::uint64_t kVertices = kMeshed.mesh->source->positions.size();
+        const std::uint64_t kVertices = kMeshed.mesh->source->vertexCount();
         mrhiBinding block = bufferAt(4, blocksResource_, kBlockBytes);
         block.offset = std::uint64_t{at} * kBlockBytes;
         const std::array<mrhiBinding, 6> kBindings = {bufferAt(0, kMade.vertices, kVertices * kVertexBytes),

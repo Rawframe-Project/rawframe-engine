@@ -4,6 +4,7 @@
 
 #include "rawframe/mesh/errors.h"
 #include "rawframe/mesh/mesh.h"
+#include "rawframe/mesh/packed.h"
 #include "rawframe/test/test.h"
 
 #include <cstdint>
@@ -194,4 +195,35 @@ RAWFRAME_TEST(DamagedCookedMeshesAreRefused) {
     std::vector<std::byte> many = *kSkinned;
     many[kPlain->size() + 1] = std::byte{0x01};
     RAWFRAME_EXPECT(refusedWith(decode(many), MeshError::OverLimit));
+}
+
+RAWFRAME_TEST(AMeshIsPackedAsItsVerticesOneAfterAnother) {
+    // A square of two faces facing +Z, u rising along +X and v down the
+    // image: its tangent is +X, the bitangent up the image +Y. It has no
+    // normals of its own, so its faces' are taken.
+    Mesh made{.positions = {{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}},
+              .normals = {},
+              .uvs = {{0, 1}, {1, 1}, {1, 0}, {0, 0}},
+              .indices = {0, 1, 2, 0, 2, 3},
+              .parts = {{.firstIndex = 0, .indexCount = 6}}};
+    const PackedMesh kPlain = pack(made);
+    RAWFRAME_EXPECT(kPlain.vertexCount() == 4 && kPlain.indices == made.indices && kPlain.influences.empty() &&
+                    kPlain.joints == 0 && kPlain.bytes() == (4 * kVertexBytes) + (6 * 4));
+    for (std::size_t at = 0; at < 4; ++at) {
+        const std::vector<float> kVertex(kPlain.vertices.begin() + static_cast<std::ptrdiff_t>(at * 12),
+                                         kPlain.vertices.begin() + static_cast<std::ptrdiff_t>((at + 1) * 12));
+        // The normal is as long as the faces it was made from are large.
+        RAWFRAME_EXPECT(kVertex[0] == made.positions[at][0] && kVertex[1] == made.positions[at][1] && kVertex[3] == 0 &&
+                        kVertex[4] == 0 && kVertex[5] > 0 && kVertex[6] == made.uvs[at][0] &&
+                        kVertex[7] == made.uvs[at][1] && kVertex[8] == 1 && kVertex[9] == 0 && kVertex[10] == 0 &&
+                        kVertex[11] == 1);
+    }
+    // Skinned, each vertex's joints two to a word, then its weights.
+    made.skin.joints.resize(3);
+    made.skin.influences.assign(4, {2, 1, 0, 0});
+    made.skin.weights.assign(4, {0.75F, 0.25F, 0, 0});
+    const PackedMesh kSkinned = pack(made);
+    RAWFRAME_EXPECT(kSkinned.joints == 3 && kSkinned.influences.size() == 4 * std::size_t{kInfluenceWords} &&
+                    kSkinned.influences[0] == 0x00010002U && kSkinned.influences[1] == 0 &&
+                    kSkinned.influences[2] == 0x3F400000U && kSkinned.vertices == kPlain.vertices);
 }

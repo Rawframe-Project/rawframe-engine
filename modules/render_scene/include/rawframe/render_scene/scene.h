@@ -14,7 +14,7 @@
 #include "rawframe/kest/program.h"
 #include "rawframe/material/material.h"
 #include "rawframe/material/post_process.h"
-#include "rawframe/mesh/mesh.h"
+#include "rawframe/mesh/packed.h"
 #include "rawframe/particles/particles.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/render_scene/components.h"
@@ -55,7 +55,9 @@ inline constexpr std::uint64_t kGrid = 0x69141af91800441eULL;
 inline constexpr std::uint32_t kGridCells = 128;
 
 /// One of the engine's own meshes, made anew; none for another identity.
-[[nodiscard]] std::shared_ptr<const mesh::Mesh> engineMesh(std::uint64_t id);
+[[nodiscard]] std::optional<mesh::Mesh> engineShape(std::uint64_t id);
+/// The same, packed as a device takes it.
+[[nodiscard]] std::shared_ptr<const mesh::PackedMesh> engineMesh(std::uint64_t id);
 
 /// A mesh the scene may draw, by the identity a Model names it by.
 /// A compiled material as a device reads it (`material::blobOf`),
@@ -1093,7 +1095,7 @@ public:
 
     /// The mesh a Model names by `id`: the game's or the engine's; none for
     /// another.
-    [[nodiscard]] std::shared_ptr<const mesh::Mesh> mesh(std::uint64_t id) const;
+    [[nodiscard]] std::shared_ptr<const mesh::PackedMesh> mesh(std::uint64_t id) const;
     /// A texture a SceneGround names by `id`; none for another.
     [[nodiscard]] std::shared_ptr<const texture::Texture> texture(std::uint64_t id) const;
 

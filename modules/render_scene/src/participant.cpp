@@ -495,7 +495,7 @@ public:
         return scene_ != nullptr ? scene_->extractedProbes() : std::span<const ProbeInstance>{};
     }
 
-    std::shared_ptr<const mesh::Mesh> mesh(std::uint64_t id) const override {
+    std::shared_ptr<const mesh::PackedMesh> mesh(std::uint64_t id) const override {
         return scene_ != nullptr ? scene_->mesh(id) : nullptr;
     }
 

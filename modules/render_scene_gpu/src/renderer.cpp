@@ -125,6 +125,9 @@ struct SceneRenderer::State {
     Composed composed;
     bool composing = false;
     std::optional<DeviceMeshes> held;
+    std::size_t maximumMeshes = 0;
+    std::optional<MeshesPast> past;
+    bool saidPast = false;
     /// The materials' textures, and the white one a material
     /// sampling none samples, held as texture nought.
     std::unique_ptr<render::DeviceTextures> textures;
@@ -184,7 +187,7 @@ struct SceneRenderer::State {
     meshesOf(const render_scene::SceneFrame& scene, const MeshSource& given, render::UploadShare& share) {
         held->begin(share);
         const MeshSource kNoted = [&](std::uint64_t id) {
-            std::shared_ptr<const mesh::Mesh> made = given ? given(id) : nullptr;
+            std::shared_ptr<const mesh::PackedMesh> made = given ? given(id) : nullptr;
             givenMeshes.push_back({.id = id, .what = made, .none = made == nullptr});
             return made;
         };
@@ -201,6 +204,10 @@ struct SceneRenderer::State {
             }
         }
         unfinished = unfinished || statistics.uploadsDeferred != kDeferred;
+        if (!held->past().empty() && !saidPast) {
+            saidPast = true;
+            past = MeshesPast{.mesh = *held->past().begin(), .count = held->past().size(), .held = maximumMeshes};
+        }
         return usable;
     }
 
@@ -982,6 +989,7 @@ SceneRenderer::made(render::Device& device, RendererLimits limits, const SceneRe
     state->native = device.native();
     state->limits = limits;
     state->held.emplace(device.native(), limits.maximumMeshes);
+    state->maximumMeshes = limits.maximumMeshes;
     RAWFRAME_TRY_ASSIGN(state->textures,
                         render::DeviceTextures::create(device, {.maximumTextures = limits.maximumTextures + 3}));
     texture::Texture white{.format = texture::Format::Rgba8Srgb};
@@ -1079,6 +1087,10 @@ bool SceneRenderer::settled() const {
 
 const RendererStatistics& SceneRenderer::statistics() const noexcept {
     return state_->statistics;
+}
+
+std::optional<MeshesPast> SceneRenderer::meshesPast() noexcept {
+    return std::exchange(state_->past, std::nullopt);
 }
 
 std::vector<render::RefusedTexture> SceneRenderer::refusedTextures() {

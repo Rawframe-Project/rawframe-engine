@@ -1,6 +1,6 @@
 #pragma once
 
-#include "rawframe/mesh/mesh.h"
+#include "rawframe/mesh/packed.h"
 #include "rawframe/render/uploads.h"
 #include "rawframe/render_scene_gpu/renderer.h"
 #include "rawframe/result/result.h"
@@ -11,29 +11,24 @@
 #include <maul-rhi/resources.h>
 #include <memory>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
 namespace rawframe::render_scene_gpu {
-
-/// A mesh's bytes as the device takes them, kept while they are uploaded:
-/// its vertices, and a skinned one's influences.
-struct PackedMesh {
-    std::vector<float> vertices;
-    std::vector<std::uint32_t> influences;
-};
 
 /// A mesh held on the device: the mesh it was made from, and how many of
 /// its bytes are there yet, its vertices, then its indices, then a skinned
 /// one's influences; drawn once all are. A skinned one's vertices are read
 /// by skinning as well as by drawing.
 struct HeldMesh {
-    std::shared_ptr<const mesh::Mesh> source;
+    std::shared_ptr<const mesh::PackedMesh> source;
     mrhiBufferId vertices{};
     mrhiBufferId indices{};
     mrhiBufferId influences{};
-    std::unique_ptr<PackedMesh> packed;
     std::uint64_t written = 0;
+    /// The last frame that asked for it.
+    std::uint64_t asked = 0;
 };
 
 /// The bytes of a mesh one frame uploads, from one to before another.
@@ -60,13 +55,20 @@ struct VerticesAt {
 /// The meshes held on the device: each made once from the mesh the
 /// first draw naming it gives, its vertices and indices uploaded within the
 /// scene's share of a frame's; one that would pass it has what is left of it,
-/// and the rest in later frames, and is drawn once it is whole.
+/// and the rest in later frames, and is drawn once it is whole. Where there
+/// is no room for another, the one longest not asked for goes, never one
+/// this frame asked for.
 class DeviceMeshes {
 public:
     DeviceMeshes(mrhiDevice* native, std::size_t maximum) noexcept;
     DeviceMeshes(const DeviceMeshes&) = delete;
     DeviceMeshes& operator=(const DeviceMeshes&) = delete;
     ~DeviceMeshes();
+
+    /// The meshes the frame being declared asks for past the room there is.
+    [[nodiscard]] const std::set<std::uint64_t>& past() const noexcept {
+        return past_;
+    }
 
     /// Starts choosing what the frame being declared draws, uploading
     /// within `share`, which outlives the choosing.
@@ -95,6 +97,9 @@ public:
     void ended(bool submitted, RendererStatistics& statistics) noexcept;
 
 private:
+    /// Room for one more, letting one go if it must; false where this frame
+    /// asked for all that are held.
+    bool makeRoom(RendererStatistics& statistics);
     /// Brings `mesh`'s buffers into the open frame.
     result::Result<FrameMesh> imported(const HeldMesh& mesh) const;
 
@@ -105,6 +110,8 @@ private:
     std::vector<MeshUpload> uploads_;
     std::map<const HeldMesh*, FrameMesh> imported_;
     render::UploadShare* share_ = nullptr;
+    std::uint64_t frame_ = 0;
+    std::set<std::uint64_t> past_;
 };
 
 } // namespace rawframe::render_scene_gpu

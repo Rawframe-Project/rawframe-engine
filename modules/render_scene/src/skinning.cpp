@@ -54,7 +54,7 @@ bool paletteInto(std::span<const Matrix> now,
 }
 
 bool Skinning::pose(std::uint64_t mesh,
-                    const mesh::Skin& skin,
+                    std::span<const mesh::Joint> joints,
                     std::span<const base::Bits128> bones,
                     const animation::Pose& pose,
                     std::vector<Matrix>& palette) {
@@ -67,11 +67,11 @@ bool Skinning::pose(std::uint64_t mesh,
     const std::pair kKey{mesh, bones.data()};
     auto found = joints_.find(kKey);
     const auto kStill = [&](const std::vector<std::uint32_t>& each) {
-        if (each.size() != skin.joints.size()) {
+        if (each.size() != joints.size()) {
             return false;
         }
         for (std::size_t joint = 0; joint < each.size(); ++joint) {
-            if (each[joint] >= bones.size() || bones[each[joint]] != skin.joints[joint].bone) {
+            if (each[joint] >= bones.size() || bones[each[joint]] != joints[joint].bone) {
                 return false;
             }
         }
@@ -82,8 +82,8 @@ bool Skinning::pose(std::uint64_t mesh,
             joints_.clear();
         }
         std::vector<std::uint32_t> made;
-        made.reserve(skin.joints.size());
-        for (const mesh::Joint& kJoint : skin.joints) {
+        made.reserve(joints.size());
+        for (const mesh::Joint& kJoint : joints) {
             const auto kBone = std::ranges::find(bones, kJoint.bone);
             made.push_back(static_cast<std::uint32_t>(kBone - bones.begin()));
         }
@@ -95,9 +95,9 @@ bool Skinning::pose(std::uint64_t mesh,
         })) {
         return false;
     }
-    for (std::size_t joint = 0; joint < skin.joints.size(); ++joint) {
+    for (std::size_t joint = 0; joint < joints.size(); ++joint) {
         const Matrix kPosed = matrixOf(pose.bones[kBones[joint]]);
-        const std::array<float, 16>& kInverse = skin.joints[joint].inverseBind;
+        const std::array<float, 16>& kInverse = joints[joint].inverseBind;
         Matrix made{};
         for (std::size_t column = 0; column < 4; ++column) {
             for (std::size_t row = 0; row < 4; ++row) {

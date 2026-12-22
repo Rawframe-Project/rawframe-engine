@@ -716,7 +716,7 @@ RAWFRAME_TEST(ALeafBetweenTheEyeAndALightIsLitThroughInItsOwnColor) {
     if (!made.has_value() || !framer.has_value()) {
         return;
     }
-    const std::shared_ptr<const mesh::Mesh> kLeaf = leaf(1);
+    const std::shared_ptr<const mesh::PackedMesh> kLeaf = leaf(1);
     const render_scene_gpu::MeshSource kMeshes = [&kLeaf](std::uint64_t id) {
         return id == 1 ? kLeaf : render_scene::engineMesh(id);
     };
@@ -785,7 +785,7 @@ RAWFRAME_TEST(ALeafOverheadIsLitThroughByTheSunAndTheSkyUnlessInShadow) {
     if (!made.has_value() || !framer.has_value()) {
         return;
     }
-    const std::shared_ptr<const mesh::Mesh> kLeaf = leaf(1);
+    const std::shared_ptr<const mesh::PackedMesh> kLeaf = leaf(1);
     const render_scene_gpu::MeshSource kMeshes = [&kLeaf](std::uint64_t id) {
         return id == 1 ? kLeaf : render_scene::engineMesh(id);
     };

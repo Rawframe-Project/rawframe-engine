@@ -33,13 +33,13 @@ bool paletteInto(std::span<const Matrix> now,
 
 class Skinning {
 public:
-    /// Appends `skin`'s palette posed by `pose`, whose bones are `bones` in
+    /// Appends `joints`' palette posed by `pose`, whose bones are `bones` in
     /// order, to `palette`; false, appending nothing, where a joint names a
     /// bone not among them or the pose is not one transform a bone.
-    /// `mesh` names the skin, so which bone each joint is is found once
+    /// `mesh` names the mesh they are of, so which bone each joint is is found once
     /// for a mesh and a skeleton's bones.
     bool pose(std::uint64_t mesh,
-              const mesh::Skin& skin,
+              std::span<const mesh::Joint> joints,
               std::span<const base::Bits128> bones,
               const animation::Pose& pose,
               std::vector<Matrix>& palette);

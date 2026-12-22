@@ -649,12 +649,12 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
         state->beamQueries.push_back(std::move(query));
     }
     for (const std::uint64_t kId : {kBox, kSphere, kCylinder, kCapsule, kGrid}) {
-        state->meshes.emplace(kId, bounded(engineMesh(kId)));
+        state->meshes.emplace(kId, bounded(*engineShape(kId)));
     }
     // A game's mesh of an engine mesh's identity is the game's.
     for (const SceneMesh& kMesh : settings.meshes) {
         if (kMesh.mesh != nullptr && !kMesh.mesh->positions.empty()) {
-            state->meshes.insert_or_assign(kMesh.id, bounded(kMesh.mesh));
+            state->meshes.insert_or_assign(kMesh.id, bounded(*kMesh.mesh));
         }
     }
     for (const SceneMesh& kMesh : settings.meshes) {
@@ -675,6 +675,8 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
         }
         state->meshes.at(kMesh.id).ground = ground;
     }
+    // Packed now, and not kept as they were read.
+    settings.meshes.clear();
     placeMaterials(*state, settings.materials);
     state->settings = std::move(settings);
     if (const auto kPose = registry.find(physics3d::Pose3D::kComponentTypeId)) {
@@ -742,9 +744,9 @@ std::shared_ptr<const texture::Texture> Scene::texture(std::uint64_t id) const {
     return id >= kFirstGroundTexture && kAt < state_->groundTextures.size() ? state_->groundTextures[kAt] : nullptr;
 }
 
-std::shared_ptr<const mesh::Mesh> Scene::mesh(std::uint64_t id) const {
+std::shared_ptr<const mesh::PackedMesh> Scene::mesh(std::uint64_t id) const {
     const auto kFound = state_->meshes.find(id);
-    return kFound != state_->meshes.end() ? kFound->second.mesh : nullptr;
+    return kFound != state_->meshes.end() ? kFound->second.packed : nullptr;
 }
 
 } // namespace rawframe::render_scene

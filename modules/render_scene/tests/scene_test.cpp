@@ -57,9 +57,9 @@ RAWFRAME_TEST(TheEnginesMeshesAreClosedAndFaceOut) {
     const std::vector<std::pair<std::uint64_t, float>> kVolumes = {
         {kBox, 8}, {kSphere, 4 * kPi / 3}, {kCylinder, 2 * kPi}, {kCapsule, (4 * kPi / 3) + (2 * kPi)}};
     for (const auto& [kId, kVolume] : kVolumes) {
-        const auto kMesh = engineMesh(kId);
-        RAWFRAME_EXPECT(kMesh != nullptr && mesh::validate(*kMesh).has_value());
-        if (kMesh == nullptr) {
+        const auto kMesh = engineShape(kId);
+        RAWFRAME_EXPECT(kMesh.has_value() && mesh::validate(*kMesh).has_value());
+        if (!kMesh.has_value()) {
             continue;
         }
         const float kHeld = volumeOf(*kMesh);
@@ -72,7 +72,7 @@ RAWFRAME_TEST(TheEnginesMeshesAreClosedAndFaceOut) {
             RAWFRAME_EXPECT((kNormal[0] * kAt[0]) + (kNormal[1] * kAt[1]) + (kNormal[2] * kAt[2]) > 0);
         }
     }
-    RAWFRAME_EXPECT(engineMesh(kRock) == nullptr);
+    RAWFRAME_EXPECT(!engineShape(kRock).has_value() && engineMesh(kRock) == nullptr);
     // Each is made anew: nothing is kept between calls.
     RAWFRAME_EXPECT(engineMesh(kBox) != engineMesh(kBox) && *engineMesh(kBox) == *engineMesh(kBox));
 }
@@ -80,9 +80,9 @@ RAWFRAME_TEST(TheEnginesMeshesAreClosedAndFaceOut) {
 RAWFRAME_TEST(TheEnginesGridIsAFlatSquareFacingUp) {
     // For a surface its material moves: every vertex on the square
     // of half sides one, a cell a 128th of its side, every face up.
-    const auto kGridMesh = engineMesh(kGrid);
-    RAWFRAME_EXPECT(kGridMesh != nullptr && mesh::validate(*kGridMesh).has_value());
-    if (kGridMesh == nullptr) {
+    const auto kGridMesh = engineShape(kGrid);
+    RAWFRAME_EXPECT(kGridMesh.has_value() && mesh::validate(*kGridMesh).has_value());
+    if (!kGridMesh.has_value()) {
         return;
     }
     constexpr std::size_t kAcross = kGridCells + 1;
@@ -507,7 +507,7 @@ RAWFRAME_TEST(AModelsMaterialIsFoundByItsIdentity) {
 
 RAWFRAME_TEST(AMeshsPartsDrawWithTheirOwnMaterials) {
     // Four parts: two of the brass, then one of none, then one of the stone.
-    auto crate = std::make_shared<mesh::Mesh>(*engineMesh(kBox));
+    auto crate = std::make_shared<mesh::Mesh>(*engineShape(kBox));
     const auto kThird = static_cast<std::uint32_t>(crate->indices.size() / 3);
     const auto kSixth = kThird / 2;
     crate->parts = {{.firstIndex = 0, .indexCount = kSixth, .material = 0xa1},

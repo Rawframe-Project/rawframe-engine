@@ -3,7 +3,7 @@
 // What the scene's GPU tests share: the device opened, a view as
 // the queue stage makes it, boxes, and a frame drawn and read back.
 
-#include "rawframe/mesh/mesh.h"
+#include "rawframe/mesh/packed.h"
 #include "rawframe/render/device.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render_scene_gpu/renderer.h"
@@ -82,14 +82,14 @@ box(float z, float half, std::array<float, 4> color, std::uint64_t mesh = render
 
 /// A leaf two meters wide, its one face and its normals toward `z`, one for
 /// the eye and minus one away from it.
-inline std::shared_ptr<const mesh::Mesh> leaf(float z) {
+inline std::shared_ptr<const mesh::PackedMesh> leaf(float z) {
     mesh::Mesh made;
     made.positions = {{-z, -1, 0}, {z, -1, 0}, {z, 1, 0}, {-z, 1, 0}};
     made.normals.assign(4, {0, 0, z});
     made.uvs = {{0, 1}, {1, 1}, {1, 0}, {0, 0}};
     made.indices = {0, 1, 2, 0, 2, 3};
     made.parts = {{.firstIndex = 0, .indexCount = 6}};
-    return std::make_shared<const mesh::Mesh>(std::move(made));
+    return std::make_shared<const mesh::PackedMesh>(mesh::pack(made));
 }
 
 /// A pixel's red, green, and blue.

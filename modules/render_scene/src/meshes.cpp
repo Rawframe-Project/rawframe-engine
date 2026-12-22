@@ -195,14 +195,14 @@ mesh::Mesh grid() {
     return made;
 }
 
-std::shared_ptr<const mesh::Mesh> finished(mesh::Mesh made) {
+mesh::Mesh finished(mesh::Mesh made) {
     made.parts.push_back({.firstIndex = 0, .indexCount = static_cast<std::uint32_t>(made.indices.size())});
-    return std::make_shared<const mesh::Mesh>(std::move(made));
+    return made;
 }
 
 } // namespace
 
-std::shared_ptr<const mesh::Mesh> engineMesh(std::uint64_t id) {
+std::optional<mesh::Mesh> engineShape(std::uint64_t id) {
     switch (id) {
     case kBox:
         return finished(box());
@@ -215,8 +215,13 @@ std::shared_ptr<const mesh::Mesh> engineMesh(std::uint64_t id) {
     case kGrid:
         return finished(grid());
     default:
-        return nullptr;
+        return std::nullopt;
     }
+}
+
+std::shared_ptr<const mesh::PackedMesh> engineMesh(std::uint64_t id) {
+    const std::optional<mesh::Mesh> kShape = engineShape(id);
+    return kShape.has_value() ? std::make_shared<const mesh::PackedMesh>(mesh::pack(*kShape)) : nullptr;
 }
 
 } // namespace rawframe::render_scene

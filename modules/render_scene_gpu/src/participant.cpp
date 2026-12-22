@@ -33,6 +33,7 @@ namespace {
 constexpr diagnostics::EventIdentity kDrawingSummary{"scene", "scene_drawing_summary"};
 constexpr diagnostics::EventIdentity kFailed{"scene", "scene_drawing_failed"};
 constexpr diagnostics::EventIdentity kTextureRefused{"scene", "scene_texture_refused"};
+constexpr diagnostics::EventIdentity kMeshesPast{"scene", "scene_meshes_past"};
 constexpr diagnostics::EventIdentity kEyesDrawingSummary{"scene", "scene_eyes_drawing_summary"};
 constexpr diagnostics::EventIdentity kOverlaySummary{"scene", "scene_overlay_summary"};
 constexpr diagnostics::EventIdentity kStatesRefused{"scene", "pipeline_states_refused"};
@@ -203,6 +204,17 @@ public:
                         : "a texture's format is one this device cannot sample: cook it for this target",
                     {diagnostics::field("texture", std::string_view{id}),
                      diagnostics::field("format", texture::nameOf(kRefused.format))});
+            }
+            if (const std::optional<MeshesPast> kPast = renderer_->meshesPast()) {
+                char id[17];
+                std::snprintf(id, sizeof id, "%016llx", static_cast<unsigned long long>(kPast->mesh));
+                emitter_.log(diagnostics::Severity::Error,
+                             kMeshesPast,
+                             "a frame draws more meshes than are held at once: the models of those past them are not "
+                             "drawn",
+                             {diagnostics::field("mesh", std::string_view{id}),
+                              diagnostics::field("leftOut", kPast->count),
+                              diagnostics::field("held", kPast->held)});
             }
         }
         const std::span<const render_scene::TextureFrame> kTextures = scene_->textureFrames();
@@ -453,6 +465,7 @@ public:
                       diagnostics::field("drawCalls", statistics.drawCalls),
                       diagnostics::field("modelsLeftOut", statistics.modelsLeftOut),
                       diagnostics::field("meshesUploaded", statistics.meshesUploaded),
+                      diagnostics::field("meshesLetGo", statistics.meshesLetGo),
                       diagnostics::field("texturesUploaded", statistics.texturesUploaded),
                       diagnostics::field("uploadBytes", statistics.uploadBytes),
                       diagnostics::field("uploadsDeferred", statistics.uploadsDeferred),

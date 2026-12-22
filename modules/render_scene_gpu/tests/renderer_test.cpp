@@ -1054,3 +1054,48 @@ RAWFRAME_TEST(AMaskedCasterCastsOnlyWhatIsLeftOfIt) {
     std::printf("left of the box: opaque %d, clear %d\n", kShadowed, kLit);
     RAWFRAME_EXPECT(kLit > 60 && kShadowed < kLit / 3);
 }
+
+RAWFRAME_TEST(TheMeshLongestNotDrawnGoesForAnothersRoom) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    // Room for two. Every mesh is the engine's box, by another identity.
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice, {.maximumMeshes = 2});
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    render_scene_gpu::SceneRenderer& renderer = **made;
+    const auto kBoxMesh = render_scene::engineMesh(render_scene::kBox);
+    const render_scene_gpu::MeshSource kMeshes = [&](std::uint64_t) {
+        return kBoxMesh;
+    };
+    const auto kDraws = [&](std::initializer_list<std::uint64_t> meshes) {
+        SceneFrame frame = looking();
+        for (const std::uint64_t kMesh : meshes) {
+            SceneDraw one = box(4, 1, {1, 1, 1, 1});
+            one.mesh = kMesh;
+            frame.draws.push_back(one);
+        }
+        const std::uint64_t kLeftOut = renderer.statistics().modelsLeftOut;
+        RAWFRAME_EXPECT(drawn(**framer, renderer, frame, kMeshes).has_value());
+        return renderer.statistics().modelsLeftOut - kLeftOut;
+    };
+    // The third takes the room of the first, not of the second, drawn since.
+    static_cast<void>(kDraws({1, 2}));
+    RAWFRAME_EXPECT(kDraws({1, 2}) == 0 && kDraws({2}) == 0 && renderer.statistics().meshesUploaded == 2);
+    RAWFRAME_EXPECT(kDraws({3}) == 0 && kDraws({2, 3}) == 0);
+    RAWFRAME_EXPECT(renderer.statistics().meshesUploaded == 3 && renderer.statistics().meshesLetGo == 1);
+    // Come back, it is uploaded again.
+    RAWFRAME_EXPECT(kDraws({1}) == 0 && renderer.statistics().meshesUploaded == 4);
+    RAWFRAME_EXPECT(!renderer.meshesPast().has_value());
+    // More than there is room for in one frame: those past it are left out,
+    // and it is said once.
+    RAWFRAME_EXPECT(kDraws({4, 5, 6, 7}) == 2);
+    const auto kPast = renderer.meshesPast();
+    RAWFRAME_EXPECT(kPast.has_value() && kPast->mesh == 6 && kPast->count == 2 && kPast->held == 2);
+    static_cast<void>(kDraws({4, 5, 6, 7}));
+    RAWFRAME_EXPECT(!renderer.meshesPast().has_value());
+}

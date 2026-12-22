@@ -28,12 +28,12 @@ namespace {
 constexpr std::uint64_t kSkinnedBox = 0x5c1;
 
 /// The engine's box, every vertex following one joint bound where it lies.
-std::shared_ptr<const mesh::Mesh> skinnedBox() {
-    mesh::Mesh made = *render_scene::engineMesh(render_scene::kBox);
+std::shared_ptr<const mesh::PackedMesh> skinnedBox() {
+    mesh::Mesh made = *render_scene::engineShape(render_scene::kBox);
     made.skin.joints = {{.bone = {1, 1}, .inverseBind = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}}};
     made.skin.influences.assign(made.positions.size(), {0, 0, 0, 0});
     made.skin.weights.assign(made.positions.size(), {1, 0, 0, 0});
-    return std::make_shared<const mesh::Mesh>(std::move(made));
+    return std::make_shared<const mesh::PackedMesh>(mesh::pack(made));
 }
 
 /// The red pixels' middle along the target's middle row; none if none is.
@@ -93,7 +93,7 @@ RAWFRAME_TEST(APosedModelIsDrawnWhereItsJointsPutIt) {
         return;
     }
     render_scene_gpu::SceneRenderer& renderer = **made;
-    const std::shared_ptr<const mesh::Mesh> kMesh = skinnedBox();
+    const std::shared_ptr<const mesh::PackedMesh> kMesh = skinnedBox();
     const render_scene_gpu::MeshSource kMeshes = [&](std::uint64_t id) {
         return id == kSkinnedBox ? kMesh : render_scene::engineMesh(id);
     };
@@ -143,7 +143,7 @@ RAWFRAME_TEST(APosedModelsMotionIsItsJointsSinceTheFrameBefore) {
     if (!made.has_value() || !framer.has_value()) {
         return;
     }
-    const std::shared_ptr<const mesh::Mesh> kMesh = skinnedBox();
+    const std::shared_ptr<const mesh::PackedMesh> kMesh = skinnedBox();
     const render_scene_gpu::MeshSource kMeshes = [&](std::uint64_t id) {
         return id == kSkinnedBox ? kMesh : render_scene::engineMesh(id);
     };

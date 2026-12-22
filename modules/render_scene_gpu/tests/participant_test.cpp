@@ -160,7 +160,7 @@ public:
     std::span<const render_scene::ProbeInstance> probes() const noexcept override {
         return {};
     }
-    std::shared_ptr<const mesh::Mesh> mesh(std::uint64_t id) const override {
+    std::shared_ptr<const mesh::PackedMesh> mesh(std::uint64_t id) const override {
         return render_scene::engineMesh(id);
     }
     std::shared_ptr<const texture::Texture> texture(std::uint64_t /*id*/) const override {

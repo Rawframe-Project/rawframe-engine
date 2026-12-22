@@ -3,7 +3,7 @@
 // A scene's meshes as it culls and draws them: each with the sphere around
 // it and its parts joined into runs of one material.
 
-#include "rawframe/mesh/mesh.h"
+#include "rawframe/mesh/packed.h"
 #include "rawframe/render_scene/scene.h"
 #include "space.h"
 
@@ -22,9 +22,11 @@ struct Run {
     std::uint64_t material = 0;
 };
 
-/// A mesh with the sphere around it, in its own space.
+/// A mesh as it is drawn, with the sphere around it in its own space.
 struct Bounded {
-    std::shared_ptr<const mesh::Mesh> mesh;
+    std::shared_ptr<const mesh::PackedMesh> packed;
+    /// The joints its vertices follow, by which it is posed; none unskinned.
+    std::vector<mesh::Joint> joints;
     Vector center{};
     float radius = 0;
     /// Its parts, the next joined to one of the same material.
@@ -34,7 +36,7 @@ struct Bounded {
     std::optional<SceneGround> ground;
 };
 
-/// `made` bounded, its runs joined.
-[[nodiscard]] Bounded bounded(std::shared_ptr<const mesh::Mesh> made);
+/// `made` packed and bounded, its runs joined.
+[[nodiscard]] Bounded bounded(const mesh::Mesh& made);
 
 } // namespace rawframe::render_scene

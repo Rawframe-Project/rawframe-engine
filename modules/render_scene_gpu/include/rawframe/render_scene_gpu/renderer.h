@@ -13,7 +13,7 @@
 // Its own module, apart from the CPU half, as the canvas's is: the
 // device is not on every client yet. Client only.
 
-#include "rawframe/mesh/mesh.h"
+#include "rawframe/mesh/packed.h"
 #include "rawframe/render/device.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render/textures.h"
@@ -35,15 +35,16 @@
 namespace rawframe::render_scene_gpu {
 
 /// The mesh a draw names; none for one that cannot be drawn.
-using MeshSource = std::function<std::shared_ptr<const mesh::Mesh>(std::uint64_t id)>;
+using MeshSource = std::function<std::shared_ptr<const mesh::PackedMesh>(std::uint64_t id)>;
 /// The texture a material samples, decoded; none while it is not ready.
 using TextureSource = std::function<std::shared_ptr<const texture::Texture>(std::uint64_t id)>;
 
 /// The limit points as the scene's GPU half has them.
 struct RendererLimits {
-    /// Meshes held on the device at once; a draw naming one past them is
-    /// left out.
-    std::size_t maximumMeshes = 1024;
+    /// Meshes held on the device at once: where a frame draws one more, the
+    /// one longest not drawn goes. A frame that draws more than these leaves
+    /// out those past them, and `meshesPast` says so.
+    std::size_t maximumMeshes = 4096;
     /// Textures held at once; a material sampling one past them samples
     /// white, and `refusedTextures` names it. What they take is bounded
     /// where they are read.
@@ -62,6 +63,14 @@ struct RendererLimits {
     std::uint32_t maximumParticles = 65536;
 };
 
+/// A frame's meshes left out for want of room: how many, one of them, and how
+/// many are held at once.
+struct MeshesPast {
+    std::uint64_t mesh = 0;
+    std::size_t count = 0;
+    std::size_t held = 0;
+};
+
 struct RendererStatistics {
     /// Frames it drew in, submitted.
     std::uint64_t frames = 0;
@@ -78,6 +87,8 @@ struct RendererStatistics {
     /// Effects whose pipelines a prewarm asked for before a frame did.
     std::uint64_t effectsPrewarmed = 0;
     std::uint64_t meshesUploaded = 0;
+    /// Meshes let go for another's room.
+    std::uint64_t meshesLetGo = 0;
     /// The materials' textures uploaded, and their bytes, apart
     /// from the meshes'.
     std::uint64_t texturesUploaded = 0;
@@ -195,6 +206,9 @@ public:
     /// The scene's textures refused since this was last asked for a format
     /// the device does not sample, each once (`DeviceTextures::refused`).
     [[nodiscard]] std::vector<render::RefusedTexture> refusedTextures();
+    /// The first frame's that drew more meshes than are held at once
+    /// (`RendererLimits::maximumMeshes`); none again after it is taken.
+    [[nodiscard]] std::optional<MeshesPast> meshesPast() noexcept;
 
     /// What the scene draws over the composed picture (`final_output` post
     /// processes): a recorder of its own, to be recorded after every

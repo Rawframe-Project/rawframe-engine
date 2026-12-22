@@ -18,19 +18,23 @@ mrhiAccess wholeOf(mrhiResourceId resource, mrhiAccessKind kind) noexcept {
         .range = {.baseMip = 0, .mipCount = MRHI_REMAINING, .baseLayer = 0, .layerCount = 1, .aspect = {}}};
 }
 
+void destroy(mrhiDevice* native, const HeldMesh& mesh) noexcept {
+    // Maul RHI retires what a frame still uses once the frame is done.
+    static_cast<void>(mrhiDestroyBuffer(native, mesh.vertices));
+    static_cast<void>(mrhiDestroyBuffer(native, mesh.indices));
+    if (mesh.influences.index1 != 0) {
+        static_cast<void>(mrhiDestroyBuffer(native, mesh.influences));
+    }
+}
+
 } // namespace
 
 DeviceMeshes::DeviceMeshes(mrhiDevice* native, std::size_t maximum) noexcept : native_(native), maximum_(maximum) {
 }
 
 DeviceMeshes::~DeviceMeshes() {
-    // Maul RHI retires what a frame still uses once the frame is done.
-    for (auto& [id, made] : held_) {
-        static_cast<void>(mrhiDestroyBuffer(native_, made.vertices));
-        static_cast<void>(mrhiDestroyBuffer(native_, made.indices));
-        if (made.influences.index1 != 0) {
-            static_cast<void>(mrhiDestroyBuffer(native_, made.influences));
-        }
+    for (const auto& [id, made] : held_) {
+        destroy(native_, made);
     }
 }
 
@@ -39,6 +43,24 @@ void DeviceMeshes::begin(render::UploadShare& share) noexcept {
     uploads_.clear();
     imported_.clear();
     share_ = &share;
+    past_.clear();
+    ++frame_;
+}
+
+bool DeviceMeshes::makeRoom(RendererStatistics& statistics) {
+    if (held_.size() < maximum_) {
+        return true;
+    }
+    const auto kOldest = std::ranges::min_element(held_, {}, [](const auto& each) {
+        return each.second.asked;
+    });
+    if (kOldest == held_.end() || kOldest->second.asked == frame_) {
+        return false;
+    }
+    destroy(native_, kOldest->second);
+    held_.erase(kOldest);
+    ++statistics.meshesLetGo;
+    return true;
 }
 
 const HeldMesh* DeviceMeshes::choose(std::uint64_t id, const MeshSource& given, RendererStatistics& statistics) {
@@ -47,14 +69,18 @@ const HeldMesh* DeviceMeshes::choose(std::uint64_t id, const MeshSource& given, 
     }
     auto found = held_.find(id);
     if (found == held_.end()) {
-        std::shared_ptr<const mesh::Mesh> source = given ? given(id) : nullptr;
-        if (source == nullptr || source->positions.empty() || source->indices.empty() || held_.size() >= maximum_) {
+        std::shared_ptr<const mesh::PackedMesh> source = given ? given(id) : nullptr;
+        if (source == nullptr || source->vertices.empty() || source->indices.empty()) {
+            return nullptr;
+        }
+        if (!makeRoom(statistics)) {
+            past_.insert(id);
             return nullptr;
         }
         // A skinned mesh's vertices are read by skinning too.
-        const bool kSkinned = !source->skin.joints.empty();
+        const bool kSkinned = !source->influences.empty();
         mrhiBufferDef vertexDef = mrhiDefaultBufferDef();
-        vertexDef.size = std::uint64_t{source->positions.size()} * kVertexBytes;
+        vertexDef.size = std::uint64_t{source->vertices.size()} * 4;
         vertexDef.usage = mrhi_bufferVertex | mrhi_bufferCopyDestination;
         if (kSkinned) {
             vertexDef.usage |= mrhi_bufferStorage;
@@ -72,7 +98,7 @@ const HeldMesh* DeviceMeshes::choose(std::uint64_t id, const MeshSource& given, 
         }
         if (kSkinned) {
             mrhiBufferDef influenceDef = mrhiDefaultBufferDef();
-            influenceDef.size = std::uint64_t{made.source->positions.size()} * kInfluenceWords * 4;
+            influenceDef.size = std::uint64_t{made.source->influences.size()} * 4;
             influenceDef.usage = mrhi_bufferStorage | mrhi_bufferCopyDestination;
             if (mrhiCreateBuffer(native_, &influenceDef, &made.influences) != mrhi_success) {
                 static_cast<void>(mrhiDestroyBuffer(native_, made.vertices));
@@ -83,7 +109,8 @@ const HeldMesh* DeviceMeshes::choose(std::uint64_t id, const MeshSource& given, 
         found = held_.emplace(id, std::move(made)).first;
     }
     HeldMesh& mesh = found->second;
-    if (const std::uint64_t kBytes = bytesOf(*mesh.source); mesh.written < kBytes) {
+    mesh.asked = frame_;
+    if (const std::uint64_t kBytes = mesh.source->bytes(); mesh.written < kBytes) {
         // What the share has room for, in whole words: the rest in later
         // frames, so a mesh larger than any frame's uploads is drawn too.
         // Its buffers are up to three writes, each begun at a boundary.
@@ -93,10 +120,6 @@ const HeldMesh* DeviceMeshes::choose(std::uint64_t id, const MeshSource& given, 
         const std::uint64_t kEnds = kWrites * render::bufferUploadBytes(1);
         const std::uint64_t kTaken = std::min(kRest, (kLeft - std::min(kLeft, kEnds)) / 4 * 4);
         if (kTaken > 0) {
-            if (mesh.packed == nullptr) {
-                mesh.packed = std::make_unique<PackedMesh>(
-                    PackedMesh{.vertices = verticesOf(*mesh.source), .influences = influencesOf(*mesh.source)});
-            }
             share_->take(std::min(kLeft, kTaken + kEnds));
             uploads_.push_back(MeshUpload{.mesh = &mesh, .from = mesh.written, .to = mesh.written + kTaken});
         }
@@ -151,13 +174,13 @@ result::Status DeviceMeshes::import(std::vector<mrhiAccess>& writes, std::vector
 result::Status DeviceMeshes::write(mrhiPassId upload) const {
     for (const MeshUpload& kUpload : uploads_) {
         const FrameMesh& kMade = imported_.at(kUpload.mesh);
-        const PackedMesh& kPacked = *kUpload.mesh->packed;
+        const mesh::PackedMesh& kPacked = *kUpload.mesh->source;
         // The mesh's bytes one buffer after another, each written what of
         // it lies between the upload's ends.
         std::uint64_t start = 0;
         for (const auto& [kBuffer, kBytes] :
              {std::pair{kMade.vertices, std::as_bytes(std::span{kPacked.vertices})},
-              std::pair{kMade.indices, std::as_bytes(std::span{kUpload.mesh->source->indices})},
+              std::pair{kMade.indices, std::as_bytes(std::span{kPacked.indices})},
               std::pair{kMade.influences, std::as_bytes(std::span{kPacked.influences})}}) {
             const std::uint64_t kFrom = std::max(kUpload.from, start);
             const std::uint64_t kTo = std::min(kUpload.to, start + kBytes.size());
@@ -214,8 +237,7 @@ void DeviceMeshes::ended(bool submitted, RendererStatistics& statistics) noexcep
         for (const MeshUpload& kUpload : uploads_) {
             kUpload.mesh->written = kUpload.to;
             statistics.uploadBytes += kUpload.to - kUpload.from;
-            if (kUpload.to == bytesOf(*kUpload.mesh->source)) {
-                kUpload.mesh->packed.reset();
+            if (kUpload.to == kUpload.mesh->source->bytes()) {
                 ++statistics.meshesUploaded;
             }
         }
