@@ -22,6 +22,7 @@
 #include "rawframe/particles_gpu/particles.h"
 #include "rawframe/render/textures.h"
 #include "rawframe/render_scene_gpu/errors.h"
+#include "rawframe/texture/environment.h"
 #include "reflection.h"
 #include "runs.h"
 #include "sampled.h"
@@ -223,14 +224,14 @@ struct SceneRenderer::State {
             return;
         }
         const std::shared_ptr<const texture::Texture> kGiven = textureGiven(id);
-        if (kGiven == nullptr || !isEnvironment(*kGiven)) {
+        if (kGiven == nullptr || !texture::isEnvironment(*kGiven)) {
             return;
         }
         static_cast<void>(textures->choose(id, kGiven));
         // What the device draws it from, which another image may still be on
         // its way to replace: the light goes with the picture seen.
         const std::shared_ptr<const texture::Texture> kPicture = textures->image(id);
-        if (kPicture == nullptr || !isEnvironment(*kPicture)) {
+        if (kPicture == nullptr || !texture::isEnvironment(*kPicture)) {
             return;
         }
         auto place = std::ranges::find(skyPictures, id, &SkyPicture::id);
@@ -238,8 +239,11 @@ struct SceneRenderer::State {
             place = skyPictures.begin() + (skyPictures.front().id == other ? 1 : 0);
         }
         if (place->id != id || place->texture != kPicture) {
-            *place =
-                SkyPicture{.id = id, .texture = kPicture, .irradiance = irradianceOf(*kPicture), .read = ++skyReadings};
+            *place = SkyPicture{.id = id,
+                                .texture = kPicture,
+                                .irradiance = kPicture->irradiance.has_value() ? *kPicture->irradiance
+                                                                               : texture::irradianceOf(*kPicture),
+                                .read = ++skyReadings};
         }
     }
 
@@ -277,7 +281,7 @@ struct SceneRenderer::State {
                 continue;
             }
             const std::shared_ptr<const texture::Texture> kPicture = textureGiven(kProbe.environment);
-            if (kPicture != nullptr && isEnvironment(*kPicture)) {
+            if (kPicture != nullptr && texture::isEnvironment(*kPicture)) {
                 static_cast<void>(textures->choose(kProbe.environment, kPicture));
                 probePictures.insert(kProbe.environment);
             }

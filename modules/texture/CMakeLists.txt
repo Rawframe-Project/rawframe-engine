@@ -2,7 +2,7 @@
 # takes as they are, in a KTX 2.0 container, written by import tooling and
 # read by the runtime. No renderer in it.
 rawframe_module(NAME texture
-    SOURCES src/texture.cpp
+    SOURCES src/texture.cpp src/environment.cpp
     DEPS result base
 )
 
