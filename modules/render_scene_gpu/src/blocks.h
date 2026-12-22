@@ -13,13 +13,11 @@ namespace rawframe::render_scene_gpu {
 /// One column-major matrix, as a cascade's view is written.
 using Matrix4 = std::array<float, 16>;
 
-/// A vertex as the scene pipeline reads it: its position, its normal, its
-/// texture coordinates, nought for a mesh without them, then its
-/// tangent and the bitangent's sign.
-constexpr std::uint32_t kVertexBytes = 48;
-/// A skinned vertex's influences as skinning reads them: its four
-/// joints two to a word, low half first, then its four weights' bits.
-constexpr std::uint32_t kInfluenceWords = 6;
+/// A vertex as the scene's pipelines read it, in the two streams a cooked
+/// mesh has them in: its position; and its normal and tangent, folded, with
+/// its texture coordinates.
+constexpr std::uint32_t kPositionBytes = sizeof(mesh::Vector3);
+constexpr std::uint32_t kShadingBytes = sizeof(mesh::Shading);
 
 /// The frame's view and light as the scene's shaders read them (std140).
 struct FrameBlock {
@@ -238,15 +236,12 @@ std::vector<LightBlock> lightsOf(const render_scene::SceneFrame& frame);
 /// them, never none.
 std::vector<SlotBlock> slotsOf(const render_scene::SceneFrame& frame);
 
-/// A mesh's vertices as the pipeline reads them: normals and tangents
-/// unpacked.
-std::vector<float> verticesOf(const mesh::Mesh& made);
+/// The bytes of a mesh's color and values as the vertex stage reads them
+/// (painted.slang); nought for a mesh with neither.
+std::uint64_t paintBytesOf(const mesh::Mesh& made) noexcept;
 
-/// A skinned mesh's influences, kInfluenceWords a vertex; none unskinned.
-std::vector<std::uint32_t> influencesOf(const mesh::Mesh& made);
-
-/// The bytes a mesh takes on the device: its vertices and indices, and a
-/// skinned one's influences.
-std::uint64_t bytesOf(const mesh::Mesh& made) noexcept;
+/// They themselves: which of them it has, then each vertex's, one after
+/// another.
+std::vector<std::uint32_t> paintOf(const mesh::Mesh& made);
 
 } // namespace rawframe::render_scene_gpu

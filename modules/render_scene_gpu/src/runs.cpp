@@ -30,15 +30,10 @@ void append(std::span<const render_scene::SceneDraw> draws,
             modelsLeftOut += counted ? 1 : 0;
             continue;
         }
-        // The model's rows, then the normals' columns, then the color.
+        // The model's rows, then the color.
         for (std::size_t row = 0; row < 3; ++row) {
             for (std::size_t column = 0; column < 4; ++column) {
                 placed.instances.push_back(draw.model[(column * 4) + row]);
-            }
-        }
-        for (std::size_t column = 0; column < 3; ++column) {
-            for (std::size_t row = 0; row < 3; ++row) {
-                placed.instances.push_back(draw.normal[(column * 4) + row]);
             }
         }
         placed.instances.insert(placed.instances.end(), draw.color.begin(), draw.color.end());

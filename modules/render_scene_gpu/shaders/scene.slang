@@ -35,6 +35,8 @@ import air;
 import light;
 import lighting;
 import material;
+import mesh;
+import painted;
 
 // The material the scene is linked with: the blob's for the
 // containers the engine ships, or one compiled for a game.
@@ -215,6 +217,13 @@ struct Corner
     [[vk::location(8)]] nointerpolation float4 model0;
     [[vk::location(9)]] nointerpolation float4 model1;
     [[vk::location(10)]] nointerpolation float4 model2;
+#if RAWFRAME_VALUES & 1
+    // The mesh's values, where the material reads them there.
+    [[vk::location(11)]] float4 values0;
+#endif
+#if RAWFRAME_VALUES & 2
+    [[vk::location(12)]] float4 values1;
+#endif
 }
 
 uint placeOf(Corner corner)
@@ -226,13 +235,11 @@ uint placeOf(Corner corner)
 struct Vertex
 {
     [[vk::location(0)]] float3 position;
-    [[vk::location(1)]] float3 normal;
+    // Its normal, and its tangent with the bitangent's side, folded.
+    [[vk::location(1)]] uint2 shading;
     [[vk::location(2)]] float4 model0;
     [[vk::location(3)]] float4 model1;
     [[vk::location(4)]] float4 model2;
-    [[vk::location(5)]] float3 normal0;
-    [[vk::location(6)]] float3 normal1;
-    [[vk::location(7)]] float3 normal2;
     [[vk::location(8)]] float4 color;
     [[vk::location(9)]] float4 previous0;
     [[vk::location(10)]] float4 previous1;
@@ -240,8 +247,6 @@ struct Vertex
     [[vk::location(12)]] float material;
     // The vertex's texture coordinates, the mesh's first set.
     [[vk::location(13)]] float2 uv;
-    // The vertex's tangent and the bitangent's sign.
-    [[vk::location(14)]] float4 tangent;
     // Where the vertex was in its model's space the frame before.
     [[vk::location(15)]] float3 before;
 }
@@ -261,12 +266,12 @@ Spaces spacesOf(float4 model0, float4 model1, float4 model2)
 }
 
 [shader("vertex")]
-Corner vs(Vertex vertex)
+Corner vs(Vertex vertex, uint which : SV_VulkanVertexID)
 {
     const float4 at = float4(vertex.position, 1.0);
-    // The normal's rows, written as GLSL's columns, so it multiplies them
-    // from the left.
-    const float3 normal = mul(vertex.normal, float3x3(vertex.normal0, vertex.normal1, vertex.normal2));
+    const float3 normal = normalBy(vertex.model0, vertex.model1, vertex.model2, unfolded(vertex.shading.x));
+    // The model's color times the mesh's own, as glTF asks.
+    const float4 color = vertex.color * colorAt(which);
     // Moved as the material moves it, now and the frame before: it
     // reads the World's axes, and its offset is added where the vertex is
     // placed relative to the eye, so a material moving none changes no bit.
@@ -275,7 +280,9 @@ Corner vs(Vertex vertex)
     here.position = still + frame.eye.xyz;
     here.normal = normalize(normal);
     here.uv = vertex.uv;
-    here.color = vertex.color;
+    here.color = color;
+    here.values0 = valuesAt(which, 0u);
+    here.values1 = valuesAt(which, 1u);
     here.time = frame.time.xy;
     here.wind = frame.wind;
     here.drift = frame.drift.xy;
@@ -286,7 +293,7 @@ Corner vs(Vertex vertex)
     Corner corner;
     corner.position = mul(frame.viewProjection, float4(placed, 1.0));
     corner.normal = normal;
-    corner.color = vertex.color;
+    corner.color = color;
     corner.placed = placed;
     const float4 then = float4(vertex.before, 1.0);
     const float3 stillThen = float3(dot(vertex.previous0, then), dot(vertex.previous1, then), dot(vertex.previous2, then));
@@ -312,14 +319,21 @@ Corner vs(Vertex vertex)
     corner.position.z *= corner.material >= (64u << 24u) ? 1.0 - 1.0 / 262144.0 : 1.0;
     corner.uv = vertex.uv;
     // A tangent turns with the model; a mirrored model flips its sign.
-    const float3 turned = float3(dot(vertex.model0.xyz, vertex.tangent.xyz),
-                                 dot(vertex.model1.xyz, vertex.tangent.xyz),
-                                 dot(vertex.model2.xyz, vertex.tangent.xyz));
+    const float4 tangent = tangentOf(vertex.shading.y);
+    const float3 turned = float3(dot(vertex.model0.xyz, tangent.xyz),
+                                 dot(vertex.model1.xyz, tangent.xyz),
+                                 dot(vertex.model2.xyz, tangent.xyz));
     const float mirror = dot(vertex.model0.xyz, cross(vertex.model1.xyz, vertex.model2.xyz)) < 0.0 ? -1.0 : 1.0;
-    corner.tangent = float4(turned, vertex.tangent.w * mirror);
+    corner.tangent = float4(turned, tangent.w * mirror);
     corner.model0 = vertex.model0;
     corner.model1 = vertex.model1;
     corner.model2 = vertex.model2;
+#if RAWFRAME_VALUES & 1
+    corner.values0 = here.values0;
+#endif
+#if RAWFRAME_VALUES & 2
+    corner.values1 = here.values1;
+#endif
     return corner;
 }
 
@@ -329,9 +343,30 @@ Corner vs(Vertex vertex)
 // A point whose inputs are not numbers is dropped; a mesh's never are.
 bool unreadable(Corner corner)
 {
-    return isnan(corner.normal.x + corner.color.x + corner.placed.x + corner.now.x + corner.before.x +
+    float read = corner.normal.x + corner.color.x + corner.placed.x + corner.now.x + corner.before.x +
                  float(corner.material) + corner.uv.x + corner.tangent.x + corner.model0.x + corner.model1.x +
-                 corner.model2.x);
+                 corner.model2.x;
+#if RAWFRAME_VALUES & 1
+    read += corner.values0.x;
+#endif
+#if RAWFRAME_VALUES & 2
+    read += corner.values1.x;
+#endif
+    return isnan(read);
+}
+
+// The mesh's values, for a material that reads them where it is evaluated;
+// noughts for one that does not.
+void carry(Corner corner, inout Point point)
+{
+    point.values0 = float4(0.0);
+    point.values1 = float4(0.0);
+#if RAWFRAME_VALUES & 1
+    point.values0 = corner.values0;
+#endif
+#if RAWFRAME_VALUES & 2
+    point.values1 = corner.values1;
+#endif
 }
 
 // Whether the face seen is its model's front: a mirrored model's faces wind
@@ -364,6 +399,7 @@ Point pointOf(Corner corner, bool front)
     point.normal = normalize(corner.normal);
     point.tangent = corner.tangent;
     point.color = corner.color;
+    carry(corner, point);
     point.material = placeOf(corner);
     point.position = corner.placed + frame.eye.xyz;
     point.time = frame.time.xy;
@@ -924,6 +960,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
     point.normal = normalize(corner.normal);
     point.tangent = corner.tangent;
     point.color = corner.color;
+    carry(corner, point);
     point.material = placeOf(corner);
     point.position = corner.placed + frame.eye.xyz;
     point.time = frame.time.xy;

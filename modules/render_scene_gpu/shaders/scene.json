@@ -3,20 +3,16 @@
   "entries": [
     {"name": "vs", "stage": "vertex",
      "inputs": [{"location": 0, "type": "float32", "components": 3},
-                {"location": 1, "type": "float32", "components": 3},
+                {"location": 1, "type": "uint32", "components": 2},
                 {"location": 2, "type": "float32", "components": 4},
                 {"location": 3, "type": "float32", "components": 4},
                 {"location": 4, "type": "float32", "components": 4},
-                {"location": 5, "type": "float32", "components": 3},
-                {"location": 6, "type": "float32", "components": 3},
-                {"location": 7, "type": "float32", "components": 3},
                 {"location": 8, "type": "float32", "components": 4},
                 {"location": 9, "type": "float32", "components": 4},
                 {"location": 10, "type": "float32", "components": 4},
                 {"location": 11, "type": "float32", "components": 4},
                 {"location": 12, "type": "float32", "components": 1},
-                {"location": 13, "type": "float32", "components": 2},
-                {"location": 14, "type": "float32", "components": 4}],
+                {"location": 13, "type": "float32", "components": 2}],
      "variables": [{"location": 0, "type": "float32", "components": 3},
                    {"location": 1, "type": "float32", "components": 4},
                    {"location": 2, "type": "float32", "components": 3},
@@ -141,7 +137,8 @@
     {"table": 0, "slot": 27, "kind": "sampled_texture", "stages": ["fragment"],
      "sample_type": "float", "view_dimension": "2d_array", "multisampled": false},
     {"table": 0, "slot": 28, "kind": "sampled_texture", "stages": ["fragment"],
-     "sample_type": "float", "view_dimension": "2d", "multisampled": false}
+     "sample_type": "float", "view_dimension": "2d", "multisampled": false},
+    {"table": 0, "slot": 29, "kind": "read_only_storage_buffer", "stages": ["vertex"], "min_size": 4}
   ],
   "constants": []
 }

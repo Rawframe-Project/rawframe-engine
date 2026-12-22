@@ -351,7 +351,7 @@ RAWFRAME_TEST(TheDeviceChoosesThePlantsThePlainCodeDoes) {
                     return static_cast<std::uint32_t>(std::lround(kWritten * 255));
                 };
                 const std::uint32_t kColor =
-                    (kByte(instance[21]) << 16U) | (kByte(instance[22]) << 8U) | kByte(instance[23]);
+                    (kByte(instance[12]) << 16U) | (kByte(instance[13]) << 8U) | kByte(instance[14]);
                 const auto kSame = kExpected.find(kColor);
                 RAWFRAME_EXPECT(kSame != kExpected.end());
                 if (kSame == kExpected.end()) {
@@ -361,9 +361,9 @@ RAWFRAME_TEST(TheDeviceChoosesThePlantsThePlainCodeDoes) {
                 const Expected& kOf = kSame->second;
                 const auto kMesh = kOf.meshes.find(kRange.mesh);
                 const float kPixels = kMesh == kOf.meshes.end() ? -1 : kMesh->second;
-                const float kPlace = std::floor(instance[37]);
+                const float kPlace = std::floor(instance[28]);
                 RAWFRAME_EXPECT(kOf.edge ||
-                                (kPixels == (instance[37] - kPlace) * 128 && kRange.shared == (kPixels > 0)));
+                                (kPixels == (instance[28] - kPlace) * 128 && kRange.shared == (kPixels > 0)));
                 furthest = std::max({furthest,
                                      std::abs(static_cast<double>(instance[3]) - kOf.at[0]),
                                      std::abs(static_cast<double>(instance[7]) - kOf.at[1]),
@@ -372,7 +372,7 @@ RAWFRAME_TEST(TheDeviceChoosesThePlantsThePlainCodeDoes) {
                 RAWFRAME_EXPECT(std::abs(instance[0] - (std::cos(kStanding.turn) * kStanding.wide)) < 0.001F &&
                                 std::abs(instance[2] - (std::sin(kStanding.turn) * kStanding.wide)) < 0.001F &&
                                 std::abs(instance[5] - kStanding.high) < 0.001F);
-                RAWFRAME_EXPECT(std::abs(instance[23] - linear(kColor & 0xFFU)) < 0.001F &&
+                RAWFRAME_EXPECT(std::abs(instance[14] - linear(kColor & 0xFFU)) < 0.001F &&
                                 kPlace == (kRange.material == 0xA1 ? 5.0F : 6.0F));
             }
         }

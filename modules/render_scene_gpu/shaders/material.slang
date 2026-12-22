@@ -203,7 +203,8 @@ public float2 windAt(float4 wind, float2 drift, float2 place)
 // Where a material is evaluated: the mesh's texture coordinates and their
 // derivatives across the pixel, taken before anything branches; the
 // surface's normal, normalized, and its tangent with the bitangent's sign;
-// the model's color; the draw's material among the frame's; the point in
+// the model's color times the mesh's own there; the mesh's two sets of
+// values, noughts where it has none; the draw's material among the frame's; the point in
 // the World's axes, and the presented World's time in seconds, its
 // whole seconds and the fraction left; the way to the eye from it,
 // a unit vector; whether the face drawn is its front; the
@@ -217,6 +218,8 @@ public struct Point
     public float3 normal;
     public float4 tangent;
     public float4 color;
+    public float4 values0;
+    public float4 values1;
     public uint material;
     public float3 position;
     public float2 time;
@@ -229,7 +232,8 @@ public struct Point
 
 // Where a material moves a vertex: the
 // vertex placed by its model in the World's axes, its normal there, its
-// texture coordinates, the model's color, the presented World's time in
+// texture coordinates, the model's color times the mesh's own, the mesh's two
+// sets of values, the presented World's time in
 // seconds, now or the frame before, its whole seconds and the fraction left,
 // the way to the eye, a unit vector, the draw's material
 // among the frame's, whose parameters it reads, the spaces a
@@ -241,6 +245,8 @@ public struct Placed
     public float3 normal;
     public float2 uv;
     public float4 color;
+    public float4 values0;
+    public float4 values1;
     public float2 time;
     public float3 view;
     public uint material;

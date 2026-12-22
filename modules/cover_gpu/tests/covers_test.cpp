@@ -259,22 +259,6 @@ double insideOf(const View& view, const cover::Clump& clump, double cell) {
     return inside;
 }
 
-/// The model's rows undone by the normals': their product is one.
-bool undoes(const float* instance) {
-    for (std::size_t row = 0; row < 3; ++row) {
-        for (std::size_t column = 0; column < 3; ++column) {
-            float made = 0;
-            for (std::size_t each = 0; each < 3; ++each) {
-                made += instance[12 + (row * 3) + each] * instance[(each * 4) + column];
-            }
-            if (std::abs(made - (row == column ? 1.0F : 0.0F)) > 0.001F) {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
 /// Grows the fixture's field as `kView` sees it, and holds every clump of
 /// every draw to the plain code's; how many were out of view.
 std::size_t holdToPlain(render::Device& device, const View& kView) {
@@ -365,13 +349,12 @@ std::size_t holdToPlain(render::Device& device, const View& kView) {
             RAWFRAME_EXPECT(std::abs(instance[5] - same->height) < 0.001);
             RAWFRAME_EXPECT(std::abs(instance[0] - (std::cos(same->yaw) * kWide)) < 0.002 &&
                             std::abs(instance[2] - (std::sin(same->yaw) * kWide)) < 0.002);
-            RAWFRAME_EXPECT(instance[37] == kOf[range].material && instance[21] == 1 && instance[25] == instance[0] &&
-                            instance[36] == instance[11]);
+            RAWFRAME_EXPECT(instance[28] == kOf[range].material && instance[12] == 1 && instance[16] == instance[0] &&
+                            instance[27] == instance[11]);
             // Slid along the ground, by its height and not its width.
             const std::array<double, 2> kSlope = kGround.slopeAt(same->x, same->z);
             RAWFRAME_EXPECT(std::abs(instance[4] - ((kSlope[0] * instance[0]) + (kSlope[1] * instance[8]))) < 0.001 &&
-                            std::abs(instance[6] - ((kSlope[0] * instance[2]) + (kSlope[1] * instance[10]))) < 0.001 &&
-                            undoes(instance));
+                            std::abs(instance[6] - ((kSlope[0] * instance[2]) + (kSlope[1] * instance[10]))) < 0.001);
         }
         std::printf("range %zu: %u grown, %zu expected, %d strays, %.6f m off at most\n",
                     range,

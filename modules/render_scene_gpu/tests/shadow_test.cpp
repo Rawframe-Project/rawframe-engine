@@ -33,9 +33,6 @@ SceneFrame yard(render_scene::ShadowFilter filter) {
     floor.model[0] = 10;
     floor.model[5] = 0.1F;
     floor.model[10] = 10;
-    floor.normal[0] = 0.1F;
-    floor.normal[5] = 10;
-    floor.normal[10] = 0.1F;
     floor.model[13] = -2;
     made.draws = {floor, box(8, 1, {1, 1, 1, 1})};
     made.shadows.casters = made.draws;
@@ -60,10 +57,8 @@ SceneFrame wall(render_scene::ShadowFilter filter) {
     made.lights.ground = {0, 0, 0};
     SceneDraw back = box(6.5F, 8, {1, 1, 1, 1});
     back.model[10] = 0.5F;
-    back.normal[10] = 2;
     SceneDraw rod = box(5.25F, 0.15F, {1, 1, 1, 1});
     rod.model[10] = 0.75F;
-    rod.normal[10] = 1 / 0.75F;
     made.draws = {back, rod};
     made.shadows.casters = made.draws;
     for (std::size_t at = 0; at < made.shadows.count; ++at) {

@@ -57,6 +57,13 @@ if(TARGET rawframe_render_scene_gpu_tests)
     rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
                            FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/windy_graph.shadow${RAWFRAME_SHADER_SUFFIX}.mrsc"
                            HEADER "windy_graph_shadow_container.h" SYMBOL "kWindyGraphShadow")
+    # A graph's material colored and lifted by its mesh's own values.
+    rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
+                           FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/valued_graph.scene${RAWFRAME_SHADER_SUFFIX}.mrsc"
+                           HEADER "valued_graph_scene_container.h" SYMBOL "kValuedGraphScene")
+    rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
+                           FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/valued_graph.shadow${RAWFRAME_SHADER_SUFFIX}.mrsc"
+                           HEADER "valued_graph_shadow_container.h" SYMBOL "kValuedGraphShadow")
     # A graph's material reading textures in both stages.
     rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
                            FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/heights_graph.scene${RAWFRAME_SHADER_SUFFIX}.mrsc"

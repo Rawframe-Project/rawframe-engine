@@ -12,6 +12,8 @@
 // remainder and what it transmits, which the shadows' filter spreads into
 // a partial shadow.
 import material;
+import mesh;
+import painted;
 
 extern struct Material : IMaterial;
 
@@ -36,13 +38,10 @@ struct Cascade
 struct Caster
 {
     [[vk::location(0)]] float3 position;
-    [[vk::location(1)]] float3 normal;
+    [[vk::location(1)]] uint2 shading;
     [[vk::location(2)]] float4 model0;
     [[vk::location(3)]] float4 model1;
     [[vk::location(4)]] float4 model2;
-    [[vk::location(5)]] float3 normal0;
-    [[vk::location(6)]] float3 normal1;
-    [[vk::location(7)]] float3 normal2;
     [[vk::location(8)]] float4 color;
     // The model's material's place among the frame's materials, which a
     // masked caster is cut by.
@@ -62,15 +61,18 @@ Spaces spacesOf(float4 model0, float4 model1, float4 model2)
     return spaces;
 }
 
-float4 placed(Caster caster)
+float4 placed(Caster caster, uint which)
 {
     const float4 vertex = float4(caster.position, 1.0);
     const float3 there = float3(dot(caster.model0, vertex), dot(caster.model1, vertex), dot(caster.model2, vertex));
     Placed here;
     here.position = there + cascade.eye.xyz;
-    here.normal = normalize(mul(caster.normal, float3x3(caster.normal0, caster.normal1, caster.normal2)));
+    here.normal =
+        normalize(normalBy(caster.model0, caster.model1, caster.model2, unfolded(caster.shading.x)));
     here.uv = caster.uv;
-    here.color = caster.color;
+    here.color = caster.color * colorAt(which);
+    here.values0 = valuesAt(which, 0u);
+    here.values1 = valuesAt(which, 1u);
     here.time = cascade.time.xy;
     here.wind = cascade.wind;
     here.drift = cascade.drift.xy;
@@ -86,10 +88,10 @@ struct Bare
 }
 
 [shader("vertex")]
-Bare vs(Caster caster)
+Bare vs(Caster caster, uint which : SV_VulkanVertexID)
 {
     Bare bare;
-    bare.position = placed(caster);
+    bare.position = placed(caster, which);
     return bare;
 }
 
@@ -103,17 +105,30 @@ struct Cut
     [[vk::location(5)]] nointerpolation uint material;
     [[vk::location(6)]] float2 uv;
     [[vk::location(7)]] nointerpolation uint mirrored;
+#if RAWFRAME_VALUES & 1
+    // The mesh's values, where the material reads them there.
+    [[vk::location(11)]] float4 values0;
+#endif
+#if RAWFRAME_VALUES & 2
+    [[vk::location(12)]] float4 values1;
+#endif
 }
 
 [shader("vertex")]
-Cut vsCut(Caster caster)
+Cut vsCut(Caster caster, uint which : SV_VulkanVertexID)
 {
     Cut cut;
-    cut.position = placed(caster);
-    cut.color = caster.color;
+    cut.position = placed(caster, which);
+    cut.color = caster.color * colorAt(which);
     cut.material = uint(caster.material);
     cut.uv = caster.uv;
     cut.mirrored = dot(caster.model0.xyz, cross(caster.model1.xyz, caster.model2.xyz)) < 0.0 ? 1u : 0u;
+#if RAWFRAME_VALUES & 1
+    cut.values0 = valuesAt(which, 0u);
+#endif
+#if RAWFRAME_VALUES & 2
+    cut.values1 = valuesAt(which, 1u);
+#endif
     return cut;
 }
 
@@ -131,6 +146,17 @@ void cut(Cut cut, bool front: SV_IsFrontFace)
     point.normal = float3(0.0, 0.0, 1.0);
     point.tangent = float4(1.0, 0.0, 0.0, 1.0);
     point.color = cut.color;
+    point.values0 = float4(0.0);
+    point.values1 = float4(0.0);
+    float read = cut.color.x + float(cut.material) + cut.uv.x + float(cut.mirrored);
+#if RAWFRAME_VALUES & 1
+    point.values0 = cut.values0;
+    read += cut.values0.x;
+#endif
+#if RAWFRAME_VALUES & 2
+    point.values1 = cut.values1;
+    read += cut.values1.x;
+#endif
     point.material = cut.material;
     point.position = float3(0.0);
     point.time = cascade.time.xy;
@@ -151,7 +177,7 @@ void cut(Cut cut, bool front: SV_IsFrontFace)
     // Every input read whatever the material reads, as the scene's are: an
     // input left unread is dropped from the entry, and D3D12 refuses a
     // pixel shader whose inputs are not its vertex shader's outputs.
-    const bool unreadable = isnan(cut.color.x + float(cut.material) + cut.uv.x + float(cut.mirrored));
+    const bool unreadable = isnan(read);
     if (evaluated.opacity < states.z || noise >= covers || unreadable)
     {
         discard;

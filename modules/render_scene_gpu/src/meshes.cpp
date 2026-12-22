@@ -2,9 +2,12 @@
 
 #include "blocks.h"
 #include "pipelines.h"
+#include "tables.h"
 
 #include <algorithm>
+#include <array>
 #include <maul-rhi/encoder.h>
+#include <numeric>
 #include <span>
 
 namespace rawframe::render_scene_gpu {
@@ -18,6 +21,46 @@ mrhiAccess wholeOf(mrhiResourceId resource, mrhiAccessKind kind) noexcept {
         .range = {.baseMip = 0, .mipCount = MRHI_REMAINING, .baseLayer = 0, .layerCount = 1, .aspect = {}}};
 }
 
+/// The bytes that say a mesh has no color and no values.
+constexpr std::array<std::uint32_t, 4> kBare{};
+
+/// Where a storage binding may begin on every device.
+constexpr std::uint64_t kStreamAlignment = 256;
+
+/// Each stream's bytes, in their order; its paint's once it is packed.
+std::array<std::span<const std::byte>, kStreams> bytesOf(const HeldMesh& mesh) noexcept {
+    return {std::as_bytes(std::span{mesh.source->positions}),
+            std::as_bytes(std::span{mesh.source->shading}),
+            std::as_bytes(std::span{mesh.source->influences}),
+            std::as_bytes(std::span{mesh.source->indices}),
+            std::as_bytes(std::span{mesh.paint})};
+}
+
+/// How many bytes each takes on the device.
+std::array<std::uint64_t, kStreams> sizesOf(const mesh::Mesh& mesh) noexcept {
+    return {std::uint64_t{mesh.positions.size()} * kPositionBytes,
+            std::uint64_t{mesh.shading.size()} * kShadingBytes,
+            std::uint64_t{mesh.influences.size()} * sizeof(mesh::Influence),
+            std::uint64_t{mesh.indices.size()} * sizeof(std::uint32_t),
+            paintBytesOf(mesh)};
+}
+
+std::uint64_t wholeSizeOf(const HeldMesh& mesh) noexcept {
+    return std::accumulate(mesh.sizes.begin(), mesh.sizes.end(), std::uint64_t{0});
+}
+
+/// What each buffer is read as where the mesh is drawn.
+constexpr std::array<mrhiBufferUsage, kMeshBuffers> kUsages = {mrhi_bufferVertex, mrhi_bufferIndex, mrhi_bufferStorage};
+constexpr std::array<mrhiAccessKind, kMeshBuffers> kReads = {
+    mrhi_accessVertex, mrhi_accessIndex, mrhi_accessStorageRead};
+
+/// A mesh's own vertices, as it is drawn unposed.
+VerticesAt verticesOf(const FrameMesh& mesh) noexcept {
+    return {.buffer = mesh.at(Stream::Positions).buffer,
+            .positions = mesh.at(Stream::Positions).offset,
+            .shading = mesh.at(Stream::Shading).offset};
+}
+
 } // namespace
 
 DeviceMeshes::DeviceMeshes(mrhiDevice* native, std::size_t maximum) noexcept : native_(native), maximum_(maximum) {
@@ -26,11 +69,14 @@ DeviceMeshes::DeviceMeshes(mrhiDevice* native, std::size_t maximum) noexcept : n
 DeviceMeshes::~DeviceMeshes() {
     // Maul RHI retires what a frame still uses once the frame is done.
     for (auto& [id, made] : held_) {
-        static_cast<void>(mrhiDestroyBuffer(native_, made.vertices));
-        static_cast<void>(mrhiDestroyBuffer(native_, made.indices));
-        if (made.influences.index1 != 0) {
-            static_cast<void>(mrhiDestroyBuffer(native_, made.influences));
+        for (const mrhiBufferId kBuffer : made.buffers) {
+            if (kBuffer.index1 != 0) {
+                static_cast<void>(mrhiDestroyBuffer(native_, kBuffer));
+            }
         }
+    }
+    if (bare_.index1 != 0) {
+        static_cast<void>(mrhiDestroyBuffer(native_, bare_));
     }
 }
 
@@ -51,51 +97,52 @@ const HeldMesh* DeviceMeshes::choose(std::uint64_t id, const MeshSource& given, 
         if (source == nullptr || source->positions.empty() || source->indices.empty() || held_.size() >= maximum_) {
             return nullptr;
         }
+        const std::array<std::uint64_t, kStreams> kSizes = sizesOf(*source);
         // A skinned mesh's vertices are read by skinning too.
         const bool kSkinned = !source->joints.empty();
-        mrhiBufferDef vertexDef = mrhiDefaultBufferDef();
-        vertexDef.size = std::uint64_t{source->positions.size()} * kVertexBytes;
-        vertexDef.usage = mrhi_bufferVertex | mrhi_bufferCopyDestination;
-        if (kSkinned) {
-            vertexDef.usage |= mrhi_bufferStorage;
+        HeldMesh made{.source = std::move(source), .sizes = kSizes};
+        std::array<std::uint64_t, kMeshBuffers> bytes{};
+        for (std::size_t at = 0; at < kStreams; ++at) {
+            std::uint64_t& end = bytes.at(kBufferOf.at(at));
+            if (kSizes.at(at) != 0) {
+                made.offsets.at(at) = (end + kStreamAlignment - 1) / kStreamAlignment * kStreamAlignment;
+                end = made.offsets.at(at) + kSizes.at(at);
+            }
         }
-        mrhiBufferDef indexDef = mrhiDefaultBufferDef();
-        indexDef.size = std::uint64_t{source->indices.size()} * 4;
-        indexDef.usage = mrhi_bufferIndex | mrhi_bufferCopyDestination;
-        HeldMesh made{.source = std::move(source)};
-        if (mrhiCreateBuffer(native_, &vertexDef, &made.vertices) != mrhi_success) {
-            return nullptr;
-        }
-        if (mrhiCreateBuffer(native_, &indexDef, &made.indices) != mrhi_success) {
-            static_cast<void>(mrhiDestroyBuffer(native_, made.vertices));
-            return nullptr;
-        }
-        if (kSkinned) {
-            mrhiBufferDef influenceDef = mrhiDefaultBufferDef();
-            influenceDef.size = std::uint64_t{made.source->positions.size()} * kInfluenceWords * 4;
-            influenceDef.usage = mrhi_bufferStorage | mrhi_bufferCopyDestination;
-            if (mrhiCreateBuffer(native_, &influenceDef, &made.influences) != mrhi_success) {
-                static_cast<void>(mrhiDestroyBuffer(native_, made.vertices));
-                static_cast<void>(mrhiDestroyBuffer(native_, made.indices));
+        for (std::size_t at = 0; at < kMeshBuffers; ++at) {
+            if (bytes.at(at) == 0) {
+                continue;
+            }
+            mrhiBufferDef def = mrhiDefaultBufferDef();
+            def.size = bytes.at(at);
+            def.usage = kUsages.at(at) | mrhi_bufferCopyDestination;
+            if (kSkinned && kUsages.at(at) == mrhi_bufferVertex) {
+                def.usage |= mrhi_bufferStorage;
+            }
+            if (mrhiCreateBuffer(native_, &def, &made.buffers.at(at)) != mrhi_success) {
+                for (const mrhiBufferId kBuffer : std::span{made.buffers}.first(at)) {
+                    if (kBuffer.index1 != 0) {
+                        static_cast<void>(mrhiDestroyBuffer(native_, kBuffer));
+                    }
+                }
                 return nullptr;
             }
         }
         found = held_.emplace(id, std::move(made)).first;
     }
     HeldMesh& mesh = found->second;
-    if (const std::uint64_t kBytes = bytesOf(*mesh.source); mesh.written < kBytes) {
+    if (const std::uint64_t kBytes = wholeSizeOf(mesh); mesh.written < kBytes) {
         // What the share has room for, in whole words: the rest in later
         // frames, so a mesh larger than any frame's uploads is drawn too.
-        // Its buffers are up to three writes, each begun at a boundary.
-        constexpr std::uint64_t kWrites = 3;
+        // Each stream is a write of its own, begun at a boundary.
+        constexpr std::uint64_t kWrites = kStreams;
         const std::uint64_t kRest = kBytes - mesh.written;
         const std::uint64_t kLeft = share_->left();
         const std::uint64_t kEnds = kWrites * render::bufferUploadBytes(1);
         const std::uint64_t kTaken = std::min(kRest, (kLeft - std::min(kLeft, kEnds)) / 4 * 4);
         if (kTaken > 0) {
-            if (mesh.packed == nullptr) {
-                mesh.packed = std::make_unique<PackedMesh>(
-                    PackedMesh{.vertices = verticesOf(*mesh.source), .influences = influencesOf(*mesh.source)});
+            if (mesh.has(Stream::Paint) && mesh.paint.empty()) {
+                mesh.paint = paintOf(*mesh.source);
             }
             share_->take(std::min(kLeft, kTaken + kEnds));
             uploads_.push_back(MeshUpload{.mesh = &mesh, .from = mesh.written, .to = mesh.written + kTaken});
@@ -111,14 +158,13 @@ const HeldMesh* DeviceMeshes::choose(std::uint64_t id, const MeshSource& given, 
 }
 
 result::Result<FrameMesh> DeviceMeshes::imported(const HeldMesh& mesh) const {
-    FrameMesh made;
-    for (const auto& [kBuffer, resource] : {std::pair{mesh.vertices, &made.vertices},
-                                            std::pair{mesh.indices, &made.indices},
-                                            std::pair{mesh.influences, &made.influences}}) {
-        if (kBuffer.index1 == 0) {
+    FrameMesh made{.offsets = mesh.offsets};
+    for (std::size_t at = 0; at < kMeshBuffers; ++at) {
+        if (mesh.buffers.at(at).index1 == 0) {
             continue;
         }
-        if (const mrhiResult kImported = mrhiImportBuffer(native_, kBuffer, resource); kImported != mrhi_success) {
+        if (const mrhiResult kImported = mrhiImportBuffer(native_, mesh.buffers.at(at), &made.buffers.at(at));
+            kImported != mrhi_success) {
             return failed("a mesh could not join the frame", kImported);
         }
     }
@@ -126,11 +172,32 @@ result::Result<FrameMesh> DeviceMeshes::imported(const HeldMesh& mesh) const {
 }
 
 result::Status DeviceMeshes::import(std::vector<mrhiAccess>& writes, std::vector<mrhiAccess>& reads) {
+    bareResource_ = {};
+    if (!chosen_.empty()) {
+        if (bare_.index1 == 0) {
+            mrhiBufferDef def = mrhiDefaultBufferDef();
+            def.size = sizeof(kBare);
+            def.usage = mrhi_bufferStorage | mrhi_bufferCopyDestination;
+            if (const mrhiResult kMade = mrhiCreateBuffer(native_, &def, &bare_); kMade != mrhi_success) {
+                return failed("what unpainted meshes are drawn with could not be made", kMade);
+            }
+        }
+        if (const mrhiResult kImported = mrhiImportBuffer(native_, bare_, &bareResource_); kImported != mrhi_success) {
+            return failed("a mesh could not join the frame", kImported);
+        }
+        if (!bareWritten_) {
+            writes.push_back(wholeOf(bareResource_, mrhi_accessCopyDestination));
+        }
+        reads.push_back(wholeOf(bareResource_, mrhi_accessStorageRead));
+    }
     for (const auto& [id, mesh] : chosen_) {
         RAWFRAME_TRY_ASSIGN(const FrameMesh kMade, imported(*mesh));
         imported_.emplace(mesh, kMade);
-        reads.push_back(wholeOf(kMade.vertices, mrhi_accessVertex));
-        reads.push_back(wholeOf(kMade.indices, mrhi_accessIndex));
+        for (std::size_t at = 0; at < kMeshBuffers; ++at) {
+            if (kMade.buffers.at(at).index1 != 0) {
+                reads.push_back(wholeOf(kMade.buffers.at(at), kReads.at(at)));
+            }
+        }
     }
     for (const MeshUpload& kUpload : uploads_) {
         // One uploaded in part is written and not drawn.
@@ -139,32 +206,38 @@ result::Status DeviceMeshes::import(std::vector<mrhiAccess>& writes, std::vector
             imported_.emplace(kUpload.mesh, kMade);
         }
         const FrameMesh& kMade = imported_.at(kUpload.mesh);
-        writes.push_back(wholeOf(kMade.vertices, mrhi_accessCopyDestination));
-        writes.push_back(wholeOf(kMade.indices, mrhi_accessCopyDestination));
-        if (kMade.influences.index1 != 0) {
-            writes.push_back(wholeOf(kMade.influences, mrhi_accessCopyDestination));
+        for (const mrhiResourceId kBuffer : kMade.buffers) {
+            if (kBuffer.index1 != 0) {
+                writes.push_back(wholeOf(kBuffer, mrhi_accessCopyDestination));
+            }
         }
     }
     return {};
 }
 
 result::Status DeviceMeshes::write(mrhiPassId upload) const {
+    if (bareResource_.index1 != 0 && !bareWritten_) {
+        if (const mrhiResult kOutcome =
+                mrhiPass_WriteBuffer(native_, upload, bareResource_, 0, kBare.data(), sizeof(kBare));
+            kOutcome != mrhi_success) {
+            return failed("a mesh could not be written", kOutcome);
+        }
+    }
     for (const MeshUpload& kUpload : uploads_) {
         const FrameMesh& kMade = imported_.at(kUpload.mesh);
-        const PackedMesh& kPacked = *kUpload.mesh->packed;
-        // The mesh's bytes one buffer after another, each written what of
+        // The mesh's bytes one stream after another, each written what of
         // it lies between the upload's ends.
+        const std::array<std::span<const std::byte>, kStreams> kStreamed = bytesOf(*kUpload.mesh);
         std::uint64_t start = 0;
-        for (const auto& [kBuffer, kBytes] :
-             {std::pair{kMade.vertices, std::as_bytes(std::span{kPacked.vertices})},
-              std::pair{kMade.indices, std::as_bytes(std::span{kUpload.mesh->source->indices})},
-              std::pair{kMade.influences, std::as_bytes(std::span{kPacked.influences})}}) {
+        for (std::size_t at = 0; at < kStreams; ++at) {
+            const std::span<const std::byte> kBytes = kStreamed.at(at);
             const std::uint64_t kFrom = std::max(kUpload.from, start);
             const std::uint64_t kTo = std::min(kUpload.to, start + kBytes.size());
             if (kFrom < kTo) {
                 const std::span<const std::byte> kPart = kBytes.subspan(kFrom - start, kTo - kFrom);
-                if (const mrhiResult kOutcome =
-                        mrhiPass_WriteBuffer(native_, upload, kBuffer, kFrom - start, kPart.data(), kPart.size());
+                const StreamAt kInto = kMade.at(static_cast<Stream>(at));
+                if (const mrhiResult kOutcome = mrhiPass_WriteBuffer(
+                        native_, upload, kInto.buffer, kInto.offset + (kFrom - start), kPart.data(), kPart.size());
                     kOutcome != mrhi_success) {
                     return failed("a mesh could not be written", kOutcome);
                 }
@@ -184,38 +257,48 @@ result::Status DeviceMeshes::bind(mrhiPassId pass, const HeldMesh& mesh, std::op
     // draw reads only its own, and lavapipe leaks a vertex buffer bound at
     // an offset with a size.
     const FrameMesh& kMade = imported_.at(&mesh);
-    const mrhiResourceId kVertices = posed.has_value() ? posed->buffer : kMade.vertices;
+    const VerticesAt kFrom = posed.value_or(verticesOf(kMade));
     if (mrhiResult outcome = mrhi_success;
-        (outcome = mrhiPass_SetVertexBuffer(
-             native_, pass, 0, kVertices, posed.has_value() ? posed->offset : 0, MRHI_WHOLE_SIZE)) != mrhi_success ||
-        (outcome = mrhiPass_SetIndexBuffer(native_, pass, kMade.indices, mrhi_indexUint32, 0, MRHI_WHOLE_SIZE)) !=
-            mrhi_success) {
+        (outcome = mrhiPass_SetVertexBuffer(native_, pass, 0, kFrom.buffer, kFrom.positions, MRHI_WHOLE_SIZE)) !=
+            mrhi_success ||
+        (outcome = mrhiPass_SetVertexBuffer(native_, pass, 2, kFrom.buffer, kFrom.shading, MRHI_WHOLE_SIZE)) !=
+            mrhi_success ||
+        (outcome = mrhiPass_SetIndexBuffer(
+             native_, pass, kMade.at(Stream::Indices).buffer, mrhi_indexUint32, 0, MRHI_WHOLE_SIZE)) != mrhi_success) {
         return failed("a mesh could not be set to draw from", outcome);
     }
     return {};
 }
 
 result::Status DeviceMeshes::bindBefore(mrhiPassId pass, const HeldMesh& mesh, std::optional<VerticesAt> before) const {
-    const FrameMesh& kMade = imported_.at(&mesh);
-    if (const mrhiResult kOutcome = mrhiPass_SetVertexBuffer(native_,
-                                                             pass,
-                                                             2,
-                                                             before.has_value() ? before->buffer : kMade.vertices,
-                                                             before.has_value() ? before->offset : 0,
-                                                             MRHI_WHOLE_SIZE);
+    const VerticesAt kFrom = before.value_or(verticesOf(imported_.at(&mesh)));
+    if (const mrhiResult kOutcome =
+            mrhiPass_SetVertexBuffer(native_, pass, 3, kFrom.buffer, kFrom.positions, MRHI_WHOLE_SIZE);
         kOutcome != mrhi_success) {
         return failed("a mesh could not be set to draw from", kOutcome);
     }
     return {};
 }
 
+bool DeviceMeshes::bindPaint(const HeldMesh& mesh, mrhiBinding& binding) const {
+    const bool kPainted = mesh.has(Stream::Paint);
+    const mrhiResourceId kPaint = kPainted ? imported_.at(&mesh).at(Stream::Paint).buffer : bareResource_;
+    if (kPaint.index1 == binding.resource.index1 && kPaint.generation == binding.resource.generation) {
+        return false;
+    }
+    binding =
+        bufferAt(kPaintSlot, kPaint, kPainted ? mesh.sizes.at(static_cast<std::size_t>(Stream::Paint)) : sizeof(kBare));
+    return true;
+}
+
 void DeviceMeshes::ended(bool submitted, RendererStatistics& statistics) noexcept {
     if (submitted) {
+        bareWritten_ = bareWritten_ || bareResource_.index1 != 0;
         for (const MeshUpload& kUpload : uploads_) {
             kUpload.mesh->written = kUpload.to;
             statistics.uploadBytes += kUpload.to - kUpload.from;
-            if (kUpload.to == bytesOf(*kUpload.mesh->source)) {
-                kUpload.mesh->packed.reset();
+            if (kUpload.to == wholeSizeOf(*kUpload.mesh)) {
+                kUpload.mesh->paint = {};
                 ++statistics.meshesUploaded;
             }
         }

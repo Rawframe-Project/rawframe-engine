@@ -124,7 +124,11 @@ INVARIANT = ("scene",)
 # the module that exports it, the blob's for the containers the engine
 # ships, beside the module of what a material is, and the scene's also with
 # its lighting model and the air it is seen through.
-LINKED = {"scene": ("blob_material", "material", "light", "lighting", "air"), "shadow": ("blob_material", "material")}
+LINKED = {"scene": ("blob_material", "material", "light", "lighting", "air", "mesh", "painted"),
+          "shadow": ("blob_material", "material", "mesh", "painted")}
+# Where each of a mesh's two sets of values is handed to a linked container's
+# fragment entries, for a material that reads it there.
+VALUES_AT = (11, 12)
 # Each linked container's vertex entry and the fragment entries drawn with
 # it, whose inputs D3D12 asks be exactly its outputs: a material may leave
 # an input unread, which Slang drops from the entry.
@@ -139,7 +143,7 @@ TEST_MATERIALS = (("render_scene_gpu", "checker"), ("render_scene_gpu", "faded")
                   ("render_scene_gpu", "tinted_graph"), ("render_scene_gpu", "spaced_graph"),
                   ("render_scene_gpu", "coated_graph"), ("render_scene_gpu", "brushed_graph"),
                   ("render_scene_gpu", "glass_graph"), ("render_scene_gpu", "frosted_graph"),
-                  ("render_scene_gpu", "leaf_graph"))
+                  ("render_scene_gpu", "leaf_graph"), ("render_scene_gpu", "valued_graph"))
 # Each container: its module and its name.
 CONTAINERS = (
     ("render", "display"),
@@ -668,21 +672,37 @@ def fetchSlang(folder):
     print(f"RAWFRAME_SLANGC={SLANGC}")
 
 
-def reflectionOf(work, shaders, name, material):
-    """The file that tells a container's interface: `name`'s own, or, where a
-    JSON array lies beside the material, a copy with the slots it tells: each
-    in place of the engine's of that table and slot, or added to them."""
-    told = os.path.join(shaders, f"{name}.json")
+def ownOf(material):
+    """What a material says of itself, in a JSON array beside its source: the
+    slots it declares, and, as {"values": 0} and {"values": 1}, which of a
+    mesh's two sets of values it reads where it is evaluated."""
     own = os.path.splitext(material)[0] + ".json" if material is not None else ""
-    if not os.path.exists(own):
+    given = []
+    if os.path.exists(own):
+        with open(own, encoding="utf-8") as file:
+            given = json.load(file)
+    return [each for each in given if "slot" in each], [each["values"] for each in given if "values" in each]
+
+
+def reflectionOf(work, shaders, name, material):
+    """The file that tells a container's interface: `name`'s own, or, where
+    the material says something of itself, a copy with it: each of its slots
+    in place of the engine's of that table and slot, or added to them, and
+    each set of values it reads among what the vertex entries hand on."""
+    told = os.path.join(shaders, f"{name}.json")
+    given, values = ownOf(material)
+    if not given and not values:
         return told
     with open(told, encoding="utf-8") as file:
         interface = json.load(file)
-    with open(own, encoding="utf-8") as file:
-        given = json.load(file)
     taken = {(each["table"], each["slot"]) for each in given}
     interface["bindings"] = [each for each in interface["bindings"]
                              if (each["table"], each["slot"]) not in taken] + given
+    for entry in interface["entries"]:
+        # The solid casters' entry hands nothing on.
+        if entry["variables"]:
+            entry["variables"] += [{"location": VALUES_AT[each], "type": "float32", "components": 4}
+                                   for each in values]
     made = os.path.join(work, f"{name}.own.json")
     with open(made, "w", encoding="utf-8", newline="\n") as file:
         json.dump(interface, file)
@@ -703,7 +723,10 @@ def build(work, shaders, name, material=None):
     # entries, so Slang's overlap warning (39001) is no fault. A source
     # imports the modules beside it (screen.slang), and those every
     # rendering module shares, the render module's (air.slang, light.slang).
-    quiet = ("-warnings-disable", "39001", "-I", shaders, "-I", SHARED)
+    # The sets of values handed to the fragment entries, one bit each: only
+    # those the material reads, so no other pays for them.
+    carried = sum(1 << each for each in ownOf(material)[1])
+    quiet = ("-warnings-disable", "39001", "-I", shaders, "-I", SHARED, f"-DRAWFRAME_VALUES={carried}")
     inputs = (source,)
     if name in LINKED:
         # Each module compiled alone, then linked: two sources on one

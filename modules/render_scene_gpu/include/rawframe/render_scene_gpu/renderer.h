@@ -56,7 +56,7 @@ struct RendererLimits {
     /// by default, and less where other views, the canvas or the UI draw in
     /// the same frame (`render::UploadBudget`).
     std::uint64_t uploadBytesPerFrame = render::kFrameUploadBytes / 4 * 3;
-    /// The clumps of its covers a view has room for, 152 bytes each on the
+    /// The clumps of its covers a view has room for, 116 bytes each on the
     /// device for the frame; past them, the furthest blocks go without
     /// (`clumpsLeftOut`).
     std::uint32_t maximumClumps = 1U << 18U;
@@ -154,9 +154,8 @@ struct RendererStatistics {
 };
 
 /// The bytes of one draw's placement as the scene pipeline reads it: the
-/// model's rows, the normals' columns, the color, the model's rows the
-/// frame before, and its material's place among the frame's.
-inline constexpr std::uint32_t kInstanceBytes = 152;
+/// model's rows, the color, the model's rows the frame before, and its material's place among the frame's.
+inline constexpr std::uint32_t kInstanceBytes = 116;
 
 /// A frame's light as its scene target held it before the tonemapper:
 /// linear Rec. 709 in candela per square meter, red, green, and

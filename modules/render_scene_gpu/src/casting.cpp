@@ -27,7 +27,7 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
         // The cascade's square, then the material's bindings, as the
         // material module puts them.
         const mrhiResourceId kWhite = resourceOf(with.textures->resource(0));
-        std::array<mrhiBinding, 10> binding = {bufferAt(0, kSquare.view, sizeof(CasterBlock)),
+        std::array<mrhiBinding, 11> binding = {bufferAt(0, kSquare.view, sizeof(CasterBlock)),
                                                bufferAt(9, with.materials, with.materialsBytes),
                                                textureAt(10, kWhite),
                                                samplerAt(11, pipelines.materialSamplers[0]),
@@ -36,13 +36,16 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
                                                textureAt(14, kWhite),
                                                samplerAt(15, pipelines.materialSamplers[0]),
                                                textureAt(16, kWhite),
-                                               samplerAt(17, pipelines.materialSamplers[0])};
+                                               samplerAt(17, pipelines.materialSamplers[0]),
+                                               bufferAt(kPaintSlot, {}, 0)};
+        mrhiBinding& paint = binding.back();
         if (const mrhiResult kOutcome = mrhiPass_SetViewport(native, pass, &kSquare.viewport);
             kOutcome != mrhi_success) {
             return failed("a shadow square could not be set up", kOutcome);
         }
         if (!kSquare.casters->solid.empty()) {
             mrhiGraphicsPipelineId set = pipelines.casting.pipeline;
+            with.held->bindPaint(*kSquare.casters->solid.front().mesh, paint);
             if (mrhiResult outcome = mrhi_success;
                 (outcome = mrhiPass_SetGraphicsPipeline(native, pass, set)) != mrhi_success ||
                 (outcome = mrhiPass_SetBindings(native, pass, 0, binding.data(), binding.size())) != mrhi_success) {
@@ -61,7 +64,11 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
                     kOwn != nullptr) {
                     wanted = kOwn->pipeline;
                 }
-                if (wanted.index1 != set.index1 || wanted.generation != set.generation) {
+                // The engine's own reads no color of a solid caster.
+                const bool kOwned = wanted.index1 != pipelines.casting.pipeline.index1 ||
+                                    wanted.generation != pipelines.casting.pipeline.generation;
+                const bool kPainted = kOwned && with.held->bindPaint(*run.mesh, paint);
+                if (kPainted || wanted.index1 != set.index1 || wanted.generation != set.generation) {
                     if (mrhiResult outcome = mrhi_success;
                         (outcome = mrhiPass_SetGraphicsPipeline(native, pass, wanted)) != mrhi_success ||
                         (outcome = mrhiPass_SetBindings(native, pass, 0, binding.data(), binding.size())) !=
@@ -71,9 +78,7 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
                     set = wanted;
                     bound = nullptr;
                 }
-                if ((wanted.index1 != pipelines.casting.pipeline.index1 ||
-                     wanted.generation != pipelines.casting.pipeline.generation) &&
-                    (bound == nullptr || *bound != run.texture)) {
+                if (kOwned && (bound == nullptr || *bound != run.texture)) {
                     if (const mrhiResult kOutcome =
                             bindOwnTable(native, pass, *with.textures, pipelines, *run.program, run.texture);
                         kOutcome != mrhi_success) {
@@ -108,6 +113,9 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
                     return failed("a material's program could not be set", kOutcome);
                 }
                 set = wanted;
+                bound.reset();
+            }
+            if (with.held->bindPaint(*run.mesh, paint)) {
                 bound.reset();
             }
             if (bound != run.texture) {

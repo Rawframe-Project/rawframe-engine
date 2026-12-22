@@ -327,7 +327,6 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
         for (std::size_t column = 0; column < 3; ++column) {
             for (std::size_t row = 0; row < 3; ++row) {
                 draw.model[(column * 4) + row] = kTurn[column][row] * kScale[column];
-                draw.normal[(column * 4) + row] = kTurn[column][row] / kScale[column];
             }
         }
         draw.model[12] = kPlace[0];

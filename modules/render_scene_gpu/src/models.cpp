@@ -272,6 +272,10 @@ result::Status ModelPasses::drawRuns(const Drawing& with,
             set = wanted;
             bound.reset();
         }
+        // The mesh's color and values, or that it has none.
+        if (with.held->bindPaint(*run.mesh, table[kPaintSlot])) {
+            bound.reset();
+        }
         if (bound != run.texture) {
             bindTexture(*with.textures, *with.pipelines, table[10], table[11], run.texture.base);
             bindTexture(*with.textures, *with.pipelines, table[12], table[13], run.texture.packed);

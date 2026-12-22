@@ -108,6 +108,10 @@ ownPartsOf(const graph::Node& node);
 /// What a `uv` node's params say: the channel.
 [[nodiscard]] result::Result<std::uint32_t> uvIn(const graph::Node& node);
 
+/// Which of its mesh's two sets of values a `vertex_values` node reads,
+/// checked: nought or one.
+[[nodiscard]] result::Result<std::uint32_t> valuesIn(const graph::Node& node);
+
 /// An input of `multiply` or `add`: connected, or a literal, and
 /// what it carries when that is known.
 struct Operand {

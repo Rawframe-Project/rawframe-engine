@@ -327,11 +327,16 @@ inline constexpr std::string_view kSinType = "rawframe/sin@1";
 inline constexpr std::string_view kCosType = "rawframe/cos@1";
 inline constexpr std::string_view kNormalizeType = "rawframe/normalize@1";
 inline constexpr std::string_view kCombine3Type = "rawframe/combine3@1";
-/// The rest of the channel nodes and the vertex's color stream.
+/// The rest of the channel nodes, and what a vertex is painted with: its
+/// `color` and `alpha`, the model's times its mesh's own; and one of its
+/// mesh's two sets of four `values`, the second where its `set` param is one,
+/// and their first three as a `color` in linear light; noughts of a mesh
+/// without them.
 inline constexpr std::string_view kCombine2Type = "rawframe/combine2@1";
 inline constexpr std::string_view kSeparate2Type = "rawframe/separate2@1";
 inline constexpr std::string_view kSwizzleType = "rawframe/swizzle@1";
 inline constexpr std::string_view kVertexColorType = "rawframe/vertex_color@1";
+inline constexpr std::string_view kVertexValuesType = "rawframe/vertex_values@1";
 /// The way to the eye, a unit vector, and the surface's tangent in the
 /// World's axes, the fragment stage's alone.
 inline constexpr std::string_view kViewDirectionType = "rawframe/view_direction@1";
@@ -433,7 +438,9 @@ struct GeneratedSlang {
     /// What its container declares beside the scene's own slots, as the
     /// shader toolchain reads bindings: the slots of the material's own
     /// table, and the scene's material slots it reads by the texel, declared
-    /// anew as ones no filter is asked of. A JSON array, empty for none.
+    /// anew as ones no filter is asked of; and the sets of the mesh's
+    /// values it reads in the fragment stage, which its container hands
+    /// there. A JSON array, empty for none.
     std::string bindings;
     /// Whether its vertices move: its position offset is connected.
     bool moves = false;

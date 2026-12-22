@@ -1,7 +1,9 @@
 #include "blocks.h"
 
+#include "rawframe/base/color.h"
+
 #include <algorithm>
-#include <bit>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <numbers>
@@ -243,39 +245,40 @@ std::vector<SlotBlock> slotsOf(const render_scene::SceneFrame& frame) {
     return made;
 }
 
-std::vector<float> verticesOf(const mesh::Mesh& made) {
-    std::vector<float> vertices;
-    vertices.reserve(made.positions.size() * (kVertexBytes / sizeof(float)));
-    for (std::size_t at = 0; at < made.positions.size(); ++at) {
-        const mesh::Shading& kShading = made.shading[at];
-        const mesh::Vector3 kNormal = mesh::normalOf(kShading);
-        const std::array<float, 4> kTangent = mesh::tangentOf(kShading);
-        vertices.insert(vertices.end(), made.positions[at].begin(), made.positions[at].end());
-        vertices.insert(vertices.end(), kNormal.begin(), kNormal.end());
-        vertices.insert(vertices.end(), kShading.uv.begin(), kShading.uv.end());
-        vertices.insert(vertices.end(), kTangent.begin(), kTangent.end());
+std::uint64_t paintBytesOf(const mesh::Mesh& made) noexcept {
+    std::uint64_t words = made.colors.empty() ? 0 : 2;
+    for (const std::vector<mesh::Values>& kSet : made.values) {
+        words += kSet.empty() ? 0 : 2;
     }
-    return vertices;
+    return words == 0 ? 0 : (1 + (words * made.positions.size())) * sizeof(std::uint32_t);
 }
 
-std::vector<std::uint32_t> influencesOf(const mesh::Mesh& made) {
+std::vector<std::uint32_t> paintOf(const mesh::Mesh& made) {
     std::vector<std::uint32_t> words;
-    words.reserve(made.influences.size() * kInfluenceWords);
-    for (const mesh::Influence& kInfluence : made.influences) {
-        const auto& [kJoints, kWeights] = kInfluence;
-        words.push_back(std::uint32_t{kJoints[0]} | (std::uint32_t{kJoints[1]} << 16U));
-        words.push_back(std::uint32_t{kJoints[2]} | (std::uint32_t{kJoints[3]} << 16U));
-        for (const std::uint16_t kWeight : kWeights) {
-            words.push_back(std::bit_cast<std::uint32_t>(static_cast<float>(kWeight) / 65535.0F));
+    words.reserve(paintBytesOf(made) / sizeof(std::uint32_t));
+    words.push_back((made.colors.empty() ? 0U : 2U) | (made.values[0].empty() ? 0U : 4U) |
+                    (made.values[1].empty() ? 0U : 8U));
+    // Each of a color's bytes as sixteen bits of linear light.
+    std::array<std::uint32_t, 256> linear{};
+    for (std::uint32_t byte = 0; byte < linear.size(); ++byte) {
+        linear.at(byte) = static_cast<std::uint32_t>((base::linearOf(byte, 0) * 65535.0F) + 0.5F);
+    }
+    for (std::size_t at = 0; at < made.positions.size(); ++at) {
+        if (!made.colors.empty()) {
+            // Red in the lowest byte; the alpha is as it was given.
+            const std::uint32_t kColor = made.colors[at];
+            words.push_back(linear.at(kColor & 0xFFU) | (linear.at((kColor >> 8U) & 0xFFU) << 16U));
+            words.push_back(linear.at((kColor >> 16U) & 0xFFU) | (((kColor >> 24U) * 0x101U) << 16U));
+        }
+        for (const std::vector<mesh::Values>& kSet : made.values) {
+            if (!kSet.empty()) {
+                const mesh::Values& kGiven = kSet[at];
+                words.push_back(std::uint32_t{kGiven[0]} | (std::uint32_t{kGiven[1]} << 16U));
+                words.push_back(std::uint32_t{kGiven[2]} | (std::uint32_t{kGiven[3]} << 16U));
+            }
         }
     }
     return words;
-}
-
-std::uint64_t bytesOf(const mesh::Mesh& made) noexcept {
-    const std::uint64_t kInfluences = std::uint64_t{made.influences.size()} * kInfluenceWords * 4;
-    return (std::uint64_t{made.positions.size()} * kVertexBytes) + (std::uint64_t{made.indices.size()} * 4) +
-           kInfluences;
 }
 
 } // namespace rawframe::render_scene_gpu

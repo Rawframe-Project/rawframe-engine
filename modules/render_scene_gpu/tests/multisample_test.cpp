@@ -43,10 +43,6 @@ RAWFRAME_TEST(MultisamplingSoftensAnEdge) {
     turned.model[1] = kSin;
     turned.model[4] = -kSin;
     turned.model[5] = kCos;
-    turned.normal[0] = kCos;
-    turned.normal[1] = kSin;
-    turned.normal[4] = -kSin;
-    turned.normal[5] = kCos;
     turned.material = 1;
     frame.draws = {turned};
     render_scene::MaterialBlob unlit = render_scene::noMaterial();

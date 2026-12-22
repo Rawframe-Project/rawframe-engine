@@ -1,0 +1,48 @@
+{
+  "formatVersion": 1,
+  "kind": "surface",
+  "interface": {},
+  "graph": {
+    "2f00000000000091": {
+      "type": "rawframe/vertex_values@1",
+      "params": {},
+      "inputs": {}
+    },
+    "2f00000000000093": {
+      "type": "rawframe/vertex_values@1",
+      "params": {
+        "set": 1
+      },
+      "inputs": {}
+    },
+    "2f00000000000094": {
+      "type": "rawframe/swizzle@1",
+      "params": {
+        "pattern": "xyz"
+      },
+      "inputs": {
+        "in": {
+          "node": "2f00000000000093",
+          "output": "values"
+        }
+      }
+    },
+    "2f00000000000095": {
+      "type": "rawframe/surface@1",
+      "params": {},
+      "inputs": {
+        "base_color": {
+          "node": "2f00000000000091",
+          "output": "color"
+        },
+        "position_offset": {
+          "node": "2f00000000000094",
+          "output": "out"
+        }
+      }
+    }
+  },
+  "states": {
+    "shading": "unlit"
+  }
+}

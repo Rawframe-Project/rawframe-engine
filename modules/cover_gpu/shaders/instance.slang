@@ -3,9 +3,8 @@
 module instance;
 
 // The words of an instance: the model's rows relative to the eye, the
-// normals' columns, the color, the model's rows the frame before (the same:
-// a plant stands), and its material's place among the frame's.
-public static const uint kInstanceWords = 38;
+// color, the model's rows the frame before (the same: a plant stands), and its material's place among the frame's.
+public static const uint kInstanceWords = 29;
 
 // A plant as it stands: where its foot is from the eye, the cosine and the
 // sine of its turn, how many times as wide and as high as its mesh, and the
@@ -43,18 +42,9 @@ public void place(RWStructuredBuffer<float> instances, uint slot, Placed placed)
     write(instances, first, row0);
     write(instances, first + 4, row1);
     write(instances, first + 8, row2);
-    instances[first + 12] = placed.cosine / placed.wide;
-    instances[first + 13] = 0.0;
-    instances[first + 14] = -placed.sine / placed.wide;
-    instances[first + 15] = -placed.slope.x / placed.tall;
-    instances[first + 16] = 1.0 / placed.tall;
-    instances[first + 17] = -placed.slope.y / placed.tall;
-    instances[first + 18] = placed.sine / placed.wide;
-    instances[first + 19] = 0.0;
-    instances[first + 20] = placed.cosine / placed.wide;
-    write(instances, first + 21, float4(placed.color, 1.0));
-    write(instances, first + 25, row0);
-    write(instances, first + 29, row1);
-    write(instances, first + 33, row2);
-    instances[first + 37] = placed.material;
+    write(instances, first + 12, float4(placed.color, 1.0));
+    write(instances, first + 16, row0);
+    write(instances, first + 20, row1);
+    write(instances, first + 24, row2);
+    instances[first + 28] = placed.material;
 }
