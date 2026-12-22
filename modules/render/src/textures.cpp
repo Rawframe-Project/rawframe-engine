@@ -389,7 +389,11 @@ bool chosenOf(DeviceTextures::State& state,
             }
             coming = state.coming.emplace(id, *std::move(made)).first;
         }
-        static_cast<void>(state.upload(id, coming->second));
+        if (state.upload(id, coming->second)) {
+            // Whole by the end of this frame, which draws the one before:
+            // the frame after is still to come.
+            ++state.statistics.uploadsDeferred;
+        }
         return true;
     }
     // A new revision of the same shape: written into the texture held, as

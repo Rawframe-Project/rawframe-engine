@@ -46,6 +46,8 @@ struct RefusedTexture {
 struct TextureStatistics {
     std::uint64_t texturesUploaded = 0;
     std::uint64_t uploadBytes = 0;
+    /// Times a frame drew without all it asked for, which a later frame
+    /// has: what no room was left for, or is only now whole.
     std::uint64_t uploadsDeferred = 0;
     /// Textures made again for a new revision of another shape.
     std::uint64_t texturesReplaced = 0;
