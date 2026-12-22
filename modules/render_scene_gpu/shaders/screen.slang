@@ -5,6 +5,8 @@
 
 module screen;
 
+import lighting;
+
 public struct Screen
 {
     public float4 position : SV_Position;
@@ -38,4 +40,13 @@ public Bare bareOf(uint vertex)
     Bare bare;
     bare.position = float4(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 0.0, 1.0);
     return bare;
+}
+
+// The light of one of the scene's texels, for a pass that spreads it over
+// others. What is drawn over it blended can add up past what the target
+// holds, which counts as the most it does, and what is not a number as
+// none: either would take every texel it is spread to with it.
+public float3 spreadable(float3 light)
+{
+    return any(isnan(light)) ? float3(0.0) : min(light, float3(kMostLight));
 }

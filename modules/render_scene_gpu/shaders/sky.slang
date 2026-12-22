@@ -6,6 +6,8 @@
 // light the way each point looks, and how far that way moved on the target
 // since the frame before, for the temporal pass.
 
+import lighting;
+
 struct Sky
 {
     float4 light;
@@ -83,7 +85,7 @@ Written fs(Corner corner)
     else
     {
         const float3 picture = environmentTexture.SampleLevel(environmentSampler, toward, 0.0).rgb;
-        written.color = float4(picture * sky.light.rgb * exposure[0].value.y, 1.0);
+        written.color = float4(min(picture * sky.light.rgb * exposure[0].value.y, float3(kMostLight)), 1.0);
     }
     const float4 now = mul(sky.unjittered, float4(toward, 0.0));
     const float4 before = mul(sky.previous, float4(toward, 0.0));

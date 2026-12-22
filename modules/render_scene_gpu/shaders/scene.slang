@@ -907,7 +907,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
     const float nv = max(dot(normal, toEye), 0.0);
     const float3 sheen =
         surface.headOn +
-        (max((1.0 - surface.roughness) * surface.grazing, surface.headOn) - surface.headOn) * pow(1.0 - nv, 5.0);
+        (max((1.0 - surface.roughness) * surface.grazing, surface.headOn) - surface.headOn) * fifth(nv);
     // An anisotropic surface reflects about a normal bent toward the
     // stretch, as KHR_materials_anisotropy's sample renderer bends it.
     float3 mirrored = reflect(-toEye, normal);
@@ -972,7 +972,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
     if (surface.coat > 0.0)
     {
         const float coatNv = max(dot(surface.coatNormal, toEye), 0.0);
-        const float coatFresnel = kCoatHeadOn + (1.0 - kCoatHeadOn) * pow(1.0 - coatNv, 5.0);
+        const float coatFresnel = kCoatHeadOn + (1.0 - kCoatHeadOn) * fifth(coatNv);
         const float2 coatBias = environmentBrdf(surface.coatRoughness, coatNv);
         const float3 coatMirrored = reflect(-toEye, surface.coatNormal);
         float3 coatSky = lerp(frame.ground.rgb, frame.sky.rgb, 0.5 + 0.5 * coatMirrored.y);
@@ -988,7 +988,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
         sky = sky * (1.0 - surface.coat * coatFresnel) +
               occlusion * reaches * surface.coat * (kCoatHeadOn * coatBias.x + coatBias.y) * coatSky;
     }
-    lit.color = float4((direct + sky + glowing) * exposure[0].value.y, opacity);
+    lit.color = float4(min((direct + sky + glowing) * exposure[0].value.y, float3(kMostLight)), opacity);
     return lit;
 }
 
