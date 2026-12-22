@@ -203,6 +203,9 @@ private:
     document::Value lastDragging_;
     /// Where the preview marks, while it shows a mark.
     std::optional<Point> mark_;
+    /// The entity it stands for, which its handles move, where its author
+    /// said; else the scene's first chosen.
+    std::optional<base::Bits128> markSource_;
     /// The preview's wheel and right-drag totals as last read.
     ViewMotion motionRead_;
     /// How many times the preview had flown its own camera when last read.
@@ -212,9 +215,17 @@ private:
     /// Whether the preview was told to draw an entity a drag holds and not
     /// yet to let go of it.
     bool holding_ = false;
-    /// The newest press and the way its ray went, until it is let go: a
-    /// box drawn from it to where it is let go chooses what it holds.
-    std::optional<std::pair<std::int64_t, Point>> boxFrom_;
+    /// The newest press, until it is let go: a box drawn from it to where
+    /// it is let go chooses what it holds. Its count, the way its ray
+    /// went, whether it met an entity or a part of the mark, and the keys
+    /// it held, so a tool's drag that grabbed nothing draws a box too.
+    struct BoxFrom {
+        std::int64_t count = 0;
+        Point toward{};
+        bool met = false;
+        std::int64_t modifiers = 0;
+    };
+    std::optional<BoxFrom> boxFrom_;
     /// The tool whose gizmo it shows, and whose parts are grabbed, as the
     /// author's tool asks.
     view::GizmoTool tool_ = view::GizmoTool::Move;

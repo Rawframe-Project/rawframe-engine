@@ -174,16 +174,25 @@ struct Heard {
 /// `authoring.mark` for `scene`: the point its preview marks, or
 /// none, and the tool whose gizmo it shows by name (none, move, rotate,
 /// scale), Move's unless named; with `held`, what a drag holds there (a
-/// source and a turn) or null to let go of it.
+/// source and a turn) or null to let go of it. `source` is the entity the
+/// mark stands for, which its gizmo moves; the scene's first chosen where
+/// it is empty.
 [[nodiscard]] Value markRecord(std::int64_t id,
                                std::string_view scene,
                                const std::optional<std::array<double, 3>>& at,
                                std::string_view tool = "move",
-                               const Value* held = nullptr);
+                               const Value* held = nullptr,
+                               std::string_view source = {});
+/// The gizmo the toolbar's tool shows, by name: none for Select, which only
+/// chooses, then Move's, Rotate's and Scale's, in the toolbar's order.
+[[nodiscard]] std::string_view markTool(std::uint8_t tool) noexcept;
 /// How many presses the preview has had, as a pick's answer says; none
 /// where it says none yet, as a preview in another process may not have
 /// answered since the last pick.
 [[nodiscard]] std::optional<std::int64_t> clicksIn(std::string_view reply);
+/// The press that last ended with no place it was let go, as a pick's
+/// answer says; none before any.
+[[nodiscard]] std::optional<std::int64_t> calledOffIn(std::string_view reply);
 /// `authoring.preview_input`: what landed on the viewport, for the
 /// game played there.
 [[nodiscard]] Value previewInputRecord(std::int64_t id, std::string_view scene, Value events);
@@ -192,10 +201,17 @@ struct Heard {
 [[nodiscard]] std::optional<std::string> pickedIn(std::string_view reply, std::string_view scene);
 /// Where the ray of a pick met what it picked, if it met something.
 [[nodiscard]] std::optional<std::array<double, 3>> pickedPointIn(std::string_view reply);
-/// The ways a press's ray went where it went down and where it was let
-/// go, as a pick's answer gives them once it is let go; none
-/// before.
-[[nodiscard]] std::optional<std::array<std::array<double, 3>, 2>> boxIn(std::string_view reply);
+/// A press let go, as a pick's answer gives it once: the ways its ray went
+/// where it went down and where it came up, whether the press met an
+/// entity or a part of the mark, and the keys it held (Shift 1,
+/// Control 2).
+struct Boxed {
+    std::array<std::array<double, 3>, 2> ways{};
+    bool met = false;
+    std::int64_t modifiers = 0;
+};
+/// The press let go in a pick's answer; none before it is let go.
+[[nodiscard]] std::optional<Boxed> boxIn(std::string_view reply);
 
 /// The part of the preview's mark a pick's answer says the pointer has
 /// lit: x, y, z, or ring; empty for none.

@@ -90,6 +90,7 @@ std::optional<world_tooling::Clicked> PreviewTooling::clicked() const {
         made.pointToward = {
             kPointing->direction[0] * kReach, kPointing->direction[1] * kReach, kPointing->direction[2] * kReach};
     }
+    made.calledOff = camera.calledOff();
     if (const std::optional<Ray>& kRelease = camera.lastRelease(); kRelease.has_value()) {
         made.released = camera.releases();
         made.releaseOrigin = kRelease->origin;

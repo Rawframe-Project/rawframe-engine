@@ -227,6 +227,13 @@ std::optional<world_tooling::WindowInput> previewInputOf(const window::Event& ev
                                           .y = event.pointer.position.y,
                                           .modifiers = event.pointer.modifiers};
     case window::EventKind::CursorLeft:
+        // X11 and macOS say the pointer left while a button held keeps it
+        // the window's: its moves and its release still come, so nothing
+        // held ends here.
+        if (event.pointer.buttons != 0) {
+            return std::nullopt;
+        }
+        return world_tooling::WindowInput{.kind = Kind::Leave};
     case window::EventKind::FocusLost:
         return world_tooling::WindowInput{.kind = Kind::Leave};
     case window::EventKind::Wheel:
@@ -395,6 +402,17 @@ bool WindowHost::forwarded(const window::Event& event) {
         }
         return false;
     }
+    case window::EventKind::FocusLost:
+        // Another window took the pointer, as an alt-tab or a system menu
+        // does during a drag: the platform lets the press go without a
+        // release. The viewport is told the pointer left, so the editor
+        // calls off what the press held, and what moves after is no longer
+        // its. The window still hears it lost focus.
+        if (std::exchange(forwardedPress_, false)) {
+            forwardedOver_ = false;
+            forwarding_.give({.kind = world_tooling::WindowInput::Kind::Leave});
+        }
+        return false;
     case window::EventKind::Wheel:
         if (!forwardedOver_) {
             return false;
@@ -759,6 +777,12 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
         if (typed.has_value() && !typing_.editing() && typed->kind == view::Typing::Kind::Key &&
             typed->key == view::TypingKey::Dismiss) {
             typed = view::Typing{.kind = view::Typing::Kind::Chord, .text = "Escape"};
+        }
+        // And Control-A, an editor's Select All, which stays the field's
+        // while one holds focus.
+        if (typed.has_value() && !typing_.editing() && typed->kind == view::Typing::Kind::Key &&
+            typed->key == view::TypingKey::SelectAll) {
+            typed = view::Typing{.kind = view::Typing::Kind::Chord, .text = "Ctrl+A"};
         }
         if (!typed.has_value() && !typing_.editing()) {
             typed = letterOf(*event);

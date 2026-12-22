@@ -496,6 +496,10 @@ void ShellParticipant::pressOn(ui::Node node, bool moving) {
             // Its input is pressed next.
             connecting_ = chosen(Listed::Graph) ? kConnecting : std::nullopt;
         }
+    } else if (node == entitiesColumn_ && pointerPress_ && !documentChosen() && !live_.on && !moving) {
+        // The Hierarchy's own space below its entities chooses none, as
+        // the large editors do.
+        choose({}, std::nullopt);
     } else if (const auto kFieldAt = std::ranges::find(fields_, node, &FieldRow::value); kFieldAt != fields_.end()) {
         if (kConnecting.has_value() && kFieldAt->role == FieldRow::Role::GraphInput) {
             endEdit();
@@ -597,13 +601,16 @@ void ShellParticipant::take(const view::Typing& typing) {
     }
     if (typing.kind == view::Typing::Kind::Chord && typing.text == "Escape") {
         // What is open over the frame closed, as an editor's Escape does:
-        // a menu, the export dialog, the preferences.
+        // a menu, the export dialog, the preferences; with none open,
+        // and no field holding the keyboard, what is chosen let go.
         const bool kOpen = popup_.has_value() || held_.exportDialog.has_value() || dialog_.has_value();
         closePopup();
         closeExport();
         closePreferences();
         if (kOpen) {
             say("closed");
+        } else if (!editing_.has_value() && !documentChosen() && !live_.on) {
+            choose({}, std::nullopt);
         }
         return;
     }

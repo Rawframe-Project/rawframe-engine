@@ -2,6 +2,7 @@
 
 #include "hints.h"
 #include "rawframe/base/secure_random.h"
+#include "rawframe/view/gizmo.h"
 
 #include <algorithm>
 #include <array>
@@ -487,17 +488,25 @@ Value pickRecord(std::int64_t id, std::string_view scene) {
     return recordOf("authoring.pick", id, scene);
 }
 
+std::string_view markTool(std::uint8_t tool) noexcept {
+    return view::gizmoToolName(static_cast<view::GizmoTool>(std::min<std::uint8_t>(tool, 3)));
+}
+
 Value markRecord(std::int64_t id,
                  std::string_view scene,
                  const std::optional<std::array<double, 3>>& at,
                  std::string_view tool,
-                 const Value* held) {
+                 const Value* held,
+                 std::string_view source) {
     Value made = recordOf("authoring.mark", id, scene);
     if (tool != "move") {
         made.add("tool", Value::string(std::string{tool}));
     }
     if (held != nullptr) {
         made.add("held", *held);
+    }
+    if (at.has_value() && !source.empty()) {
+        made.add("source", Value::string(std::string{source}));
     }
     Value point;
     if (at.has_value()) {
@@ -545,6 +554,13 @@ std::optional<std::int64_t> clicksIn(std::string_view reply) {
     return clicks != nullptr ? clicks->integer() : std::nullopt;
 }
 
+std::optional<std::int64_t> calledOffIn(std::string_view reply) {
+    const auto kParsed = document::parse(reply);
+    const Value* answer = kParsed.has_value() ? kParsed->find("answer") : nullptr;
+    const Value* press = answer != nullptr ? answer->find("calledOff") : nullptr;
+    return press != nullptr ? press->integer() : std::nullopt;
+}
+
 std::optional<std::array<double, 3>> pickedPointIn(std::string_view reply) {
     const auto kParsed = document::parse(reply);
     const Value* answer = kParsed.has_value() ? kParsed->find("answer") : nullptr;
@@ -563,14 +579,14 @@ std::optional<std::array<double, 3>> pickedPointIn(std::string_view reply) {
     return at;
 }
 
-std::optional<std::array<std::array<double, 3>, 2>> boxIn(std::string_view reply) {
+std::optional<Boxed> boxIn(std::string_view reply) {
     const auto kParsed = document::parse(reply);
     const Value* answer = kParsed.has_value() ? kParsed->find("answer") : nullptr;
     const Value* box = answer != nullptr ? answer->find("box") : nullptr;
     if (box == nullptr || box->kind() != Value::Kind::Object) {
         return std::nullopt;
     }
-    std::array<std::array<double, 3>, 2> ways{};
+    Boxed made;
     for (std::size_t corner = 0; corner < 2; ++corner) {
         const Value* kWay = box->find(corner == 0 ? "from" : "to");
         if (kWay == nullptr || kWay->kind() != Value::Kind::Array || kWay->items().size() != 3) {
@@ -581,10 +597,14 @@ std::optional<std::array<std::array<double, 3>, 2>> boxIn(std::string_view reply
             if (!kNumber.has_value()) {
                 return std::nullopt;
             }
-            ways[corner][axis] = *kNumber;
+            made.ways[corner][axis] = *kNumber;
         }
     }
-    return ways;
+    const Value* kMet = box->find("met");
+    const Value* kModifiers = box->find("modifiers");
+    made.met = kMet != nullptr && kMet->truth().value_or(false);
+    made.modifiers = kModifiers != nullptr ? kModifiers->integer().value_or(0) : 0;
+    return made;
 }
 
 Search searchOf(std::string_view text) {

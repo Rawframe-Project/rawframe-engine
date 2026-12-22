@@ -7,6 +7,7 @@
 #include "../src/records.h"
 #include "rawframe/studio/errors.h"
 #include "rawframe/test/test.h"
+#include "rawframe/view/gizmo.h"
 
 #include <array>
 #include <chrono>
@@ -20,6 +21,7 @@
 
 using namespace rawframe::studio;
 namespace document = rawframe::document;
+namespace view = rawframe::view;
 
 namespace {
 
@@ -108,6 +110,8 @@ RAWFRAME_TEST(APickNamesTheEntityTheChosenSceneBrought) {
     RAWFRAME_EXPECT(clicksIn(kPicked) == 2);
     RAWFRAME_EXPECT(!clicksIn(R"({"answer":{"kind":"authoring.picked","clicks":null}})").has_value());
     RAWFRAME_EXPECT(!clicksIn(R"({"error":{"message":"no"}})").has_value());
+    RAWFRAME_EXPECT(calledOffIn(R"({"answer":{"kind":"authoring.picked","clicks":3,"calledOff":3}})") == 3);
+    RAWFRAME_EXPECT(!calledOffIn(R"({"answer":{"kind":"authoring.picked","clicks":3,"calledOff":null}})").has_value());
     // A preview with its game's server names it for picking.
     const Preview kPreview{.endpoint = "127.0.0.1:2",
                            .pinFile = "c",
@@ -187,6 +191,17 @@ RAWFRAME_TEST(AMarkNamesAPointOrNone) {
                     R"({"kind":"authoring.mark","id":4,"scene":"gate.scene","at":[-30,0,-30]})");
     RAWFRAME_EXPECT(document::writeCompact(markRecord(5, "gate.scene", std::nullopt)) ==
                     R"({"kind":"authoring.mark","id":5,"scene":"gate.scene","at":null})");
+    // With the entity it stands for, and with none where it is nowhere.
+    RAWFRAME_EXPECT(document::writeCompact(
+                        markRecord(6, "gate.scene", std::array<double, 3>{1, 0, 2}, "rotate", nullptr, "gate")) ==
+                    R"({"kind":"authoring.mark","id":6,"scene":"gate.scene","tool":"rotate","source":"gate",)"
+                    R"("at":[1,0,2]})");
+    RAWFRAME_EXPECT(document::writeCompact(markRecord(7, "gate.scene", std::nullopt, "move", nullptr, "gate")) ==
+                    R"({"kind":"authoring.mark","id":7,"scene":"gate.scene","at":null})");
+    // Every tool of the toolbar names its gizmo.
+    for (std::uint8_t tool = 0; tool < 4; ++tool) {
+        RAWFRAME_EXPECT(view::gizmoToolNamed(markTool(tool)) == static_cast<view::GizmoTool>(tool));
+    }
 }
 
 RAWFRAME_TEST(AHistoryIsReadEntryByEntry) {

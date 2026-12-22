@@ -366,6 +366,18 @@ public:
     [[nodiscard]] const std::optional<Ray>& lastRelease() const noexcept {
         return lastRelease_;
     }
+    /// The press held ended with no place it was let go: the window lost
+    /// it, or it came up outside the view. It moves and chooses nothing.
+    /// Nothing while none is held.
+    void callOff() noexcept {
+        if (clicks_ != releases_) {
+            calledOff_ = clicks_;
+        }
+    }
+    /// Which press was last called off (its count); none before.
+    [[nodiscard]] std::uint64_t calledOff() const noexcept {
+        return calledOff_;
+    }
 
     /// The scene renderer's description of the frame it last drew from
     /// this preview: its figures and its steps, at most
@@ -430,6 +442,7 @@ private:
     double fly_ = 0;
     std::optional<Ray> lastRelease_;
     std::uint64_t releases_ = 0;
+    std::uint64_t calledOff_ = 0;
     std::vector<std::uint32_t> hidden_;
     std::optional<HeldPose> held_;
     std::uint64_t holds_ = 0;
