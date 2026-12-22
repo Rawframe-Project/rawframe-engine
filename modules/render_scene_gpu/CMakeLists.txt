@@ -106,4 +106,11 @@ if(TARGET rawframe_render_scene_gpu_tests)
     rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
                            FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/frosted_graph.shadow${RAWFRAME_SHADER_SUFFIX}.mrsc"
                            HEADER "frosted_graph_shadow_container.h" SYMBOL "kFrostedGraphShadow")
+    # A leaf light shines through.
+    rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
+                           FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/leaf_graph.scene${RAWFRAME_SHADER_SUFFIX}.mrsc"
+                           HEADER "leaf_graph_scene_container.h" SYMBOL "kLeafGraphScene")
+    rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
+                           FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/leaf_graph.shadow${RAWFRAME_SHADER_SUFFIX}.mrsc"
+                           HEADER "leaf_graph_shadow_container.h" SYMBOL "kLeafGraphShadow")
 endif()

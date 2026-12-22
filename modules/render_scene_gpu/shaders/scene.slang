@@ -621,6 +621,14 @@ uint4 clusterOf(float3 placed)
     return ranges[(slice * grid.y + y) * grid.x + x];
 }
 
+// The side of a surface the light from `toward` falls on, its normal: its
+// own, or, for a thin wall that scatters what falls on its far side
+// through, that side's, so the wall is not found in its own shadow.
+float3 litSide(Surface surface, float3 normal, float3 toward)
+{
+    return surface.scatters && dot(normal, toward) < 0.0 ? -normal : normal;
+}
+
 // The illuminance the point and spot lights of the cluster `range` give
 // `placed`: each light's inverse square windowed to nought at its range, a
 // spot's also faded across its cone's edge.
@@ -660,10 +668,11 @@ float3 punctual(uint4 range, float3 placed, float3 normal, Surface surface, floa
                             : axes.y >= axes.z                   ? (toLight.y <= 0.0 ? 2u : 3u)
                                                                  : (toLight.z <= 0.0 ? 4u : 5u);
                 }
-                falloff *= lightShadow(slots[slot], placed, normal);
+                falloff *= lightShadow(slots[slot], placed, litSide(surface, normal, toward));
             }
             sum += light.intensity.rgb * falloff *
-                   (reflected(surface, normal, toEye, toward) + passed(surface, normal, toEye, toward));
+                   (reflected(surface, normal, toEye, toward) + passed(surface, normal, toEye, toward) +
+                    scattered(surface, normal, toEye, toward));
         }
     }
     return sum;
@@ -899,6 +908,19 @@ Lit shaded(Corner corner, bool decaled, bool front)
         surface.along = normalize(turned - normal * dot(normal, turned));
         surface.across = cross(normal, surface.along);
     }
+    // A thin wall scatters some of its diffuse light within it, and what is
+    // scattered leaves by both its sides, more by the far one the more
+    // forward it scatters.
+    surface.scatters = evaluated.subsurface > 0.0 && evaluated.thinWalled;
+    surface.beyond = float3(0.0);
+    if (surface.scatters)
+    {
+        const float3 within =
+            evaluated.subsurface * evaluated.subsurfaceColor * ((1.0 - metalness) * (1.0 - transmission));
+        surface.diffuse = surface.diffuse * (1.0 - evaluated.subsurface) +
+                          within * (0.5 - 0.5 * evaluated.subsurfaceAnisotropy);
+        surface.beyond = within * (0.5 + 0.5 * evaluated.subsurfaceAnisotropy);
+    }
     surface.transmission = transmission;
     surface.tint = color * through;
     surface.ior = evaluated.ior;
@@ -907,10 +929,17 @@ Lit shaded(Corner corner, bool decaled, bool front)
     // an opaque model the prepass saw, which a transmitting one is not.
     const bool prepassed = opacity >= 0.999 && transmission <= 0.0;
     const float contact = frame.contact.x > 0.5 && prepassed ? contactTexture.Load(int3(texel, 0)).r : 1.0;
-    const float3 direct = frame.sun.rgb * sunlit(corner.placed, normal, pixel) * contact *
-                              (reflected(surface, normal, toEye, frame.toSun.xyz) +
-                               passed(surface, normal, toEye, frame.toSun.xyz)) +
-                          punctual(range, corner.placed, normal, surface, toEye);
+    const float3 sun = frame.sun.rgb * sunlit(corner.placed, litSide(surface, normal, frame.toSun.xyz), pixel);
+    float3 direct = sun * contact *
+                        (reflected(surface, normal, toEye, frame.toSun.xyz) +
+                         passed(surface, normal, toEye, frame.toSun.xyz)) +
+                    punctual(range, corner.placed, normal, surface, toEye);
+    // The contact shadows march from the side the eye sees, where a wall lit
+    // from behind stands between the two.
+    if (surface.scatters)
+    {
+        direct += sun * scattered(surface, normal, toEye, frame.toSun.xyz);
+    }
     // The sky above and the ground below: their light across the
     // normal's side, diffused, and along the reflection, the Fresnel of a
     // rough surface; what the material occludes of both.
@@ -933,6 +962,14 @@ Lit shaded(Corner corner, bool decaled, bool front)
     if (frame.environment.w > 0.5)
     {
         around = frame.sky.rgb * irradianceAt(normal);
+    }
+    // And what a thin wall scatters through of what is behind it.
+    float3 scatteredAround = float3(0.0);
+    if (surface.scatters)
+    {
+        scatteredAround = surface.beyond * (frame.environment.w > 0.5
+                                                ? frame.sky.rgb * irradianceAt(-normal)
+                                                : lerp(frame.ground.rgb, frame.sky.rgb, 0.5 - 0.5 * normal.y));
     }
     // Along the reflection, the cluster's probes that hold the point,
     // weighed by the split sum.
@@ -973,6 +1010,10 @@ Lit shaded(Corner corner, bool decaled, bool front)
     float3 sky = occlusion * reaches * ((1.0 - sheen) * surface.diffuse * around + alongReflection);
     // What it lets through, under the reflection's Fresnel.
     sky += (1.0 - sheen) * transmission * transmitted;
+    if (surface.scatters)
+    {
+        sky += occlusion * reaches * (1.0 - sheen) * scatteredAround;
+    }
     // Under a coat: what it lets through of that by its Fresnel to
     // the eye, and what it reflects along its own normal's reflection at
     // its roughness, by the split sum: the probes that hold the point,

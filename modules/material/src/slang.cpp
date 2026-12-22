@@ -733,6 +733,10 @@ result::Result<GeneratedSlang> generateSlang(const graph::Document& document, Qu
     inputs.emplace("transmission_depth", "0.0");
     inputs.emplace("geometry_thickness", "0.0");
     inputs.emplace("geometry_thin_walled", "false");
+    // The subsurface's: none, OpenPBR's gray, as much back as through.
+    inputs.emplace("subsurface_weight", "0.0");
+    inputs.emplace("subsurface_color", "float3(0.8, 0.8, 0.8)");
+    inputs.emplace("subsurface_scatter_anisotropy", "0.0");
     std::string coatNormal = "point.normal";
     for (std::size_t at = 0; at < kInputs.names().size(); ++at) {
         const std::string& kName = kInputs.names()[at];
@@ -820,6 +824,9 @@ result::Result<GeneratedSlang> generateSlang(const graph::Document& document, Qu
                   ";\n        made.transmissionDepth = " + inputs.at("transmission_depth") +
                   ";\n        made.thickness = " + inputs.at("geometry_thickness") +
                   ";\n        made.thinWalled = " + inputs.at("geometry_thin_walled") +
+                  ";\n        made.subsurface = " + inputs.at("subsurface_weight") +
+                  ";\n        made.subsurfaceColor = " + inputs.at("subsurface_color") +
+                  ";\n        made.subsurfaceAnisotropy = " + inputs.at("subsurface_scatter_anisotropy") +
                   ";\n        made.unlit = " + (kStates.shading == Shading::Unlit ? "true" : "false") +
                   ";\n"
                   "        return made;\n"

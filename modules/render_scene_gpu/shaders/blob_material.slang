@@ -88,6 +88,10 @@ struct BlobMaterial : IMaterial
         made.transmissionDepth = 0.0;
         made.thickness = 0.0;
         made.thinWalled = false;
+        // Nor any subsurface.
+        made.subsurface = 0.0;
+        made.subsurfaceColor = float3(0.8, 0.8, 0.8);
+        made.subsurfaceAnisotropy = 0.0;
         // Unlit (KHR_materials_unlit).
         made.unlit = (flags & 1u) != 0u;
         return made;

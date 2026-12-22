@@ -20,7 +20,8 @@
 #
 # Each directory of containers has a stamp, containers.stamp: the Maul RHI
 # release whose tools cooked them, the flags its DXC compiles passed, and
-# each container's SHA-256. The container format has no place for them,
+# each container's SHA-256 beside that of the sources it was built from, the
+# modules it imports among them. The container format has no place for them,
 # and DXIL compiled without -Gis cannot be told apart by its bytes. DXC
 # without -Gis marks every float operation fast and folds the math, so
 # D3D12 would compute other than the source and the other APIs; this
@@ -28,8 +29,8 @@
 # passes no -Gis. `--check`, which the check runs and which needs no
 # tool, refuses a stamp without -Gis or with other flags than the
 # vendored mrhi_dxil.py passes, one of another Maul RHI release than the
-# vendored one, and a container that is missing, unstamped or not the
-# bytes stamped. It also refuses a container in a module's generated
+# vendored one, and a container that is missing, unstamped, not the
+# bytes stamped, or built from sources that have changed since. It also refuses a container in a module's generated
 # directory that no source gives, and a name a module's CMake files
 # embed that this does not make. A move of Maul RHI therefore cooks the
 # containers again.
@@ -123,7 +124,8 @@ TEST_MATERIALS = (("render_scene_gpu", "checker"), ("render_scene_gpu", "faded")
                   ("render_scene_gpu", "heights_graph"),
                   ("render_scene_gpu", "tinted_graph"), ("render_scene_gpu", "spaced_graph"),
                   ("render_scene_gpu", "coated_graph"), ("render_scene_gpu", "brushed_graph"),
-                  ("render_scene_gpu", "glass_graph"), ("render_scene_gpu", "frosted_graph"))
+                  ("render_scene_gpu", "glass_graph"), ("render_scene_gpu", "frosted_graph"),
+                  ("render_scene_gpu", "leaf_graph"))
 # Each container: its module and its name.
 CONTAINERS = (
     ("render", "display"),
@@ -208,6 +210,61 @@ def containers(root):
     return held
 
 
+def sourcesOf(root):
+    """The files each container is built from, by its directory and its name
+    less its suffix: its source, its interface, what it is linked with, and
+    every module any of them imports, however deep."""
+    def withImports(shaders, first):
+        files, left = set(), list(first)
+        while left:
+            path = left.pop()
+            if path in files or not os.path.isfile(path):
+                continue
+            files.add(path)
+            if path.endswith(".slang"):
+                with open(path, encoding="utf-8") as file:
+                    # A module of Slang's own (glsl) is none of these files.
+                    left += [os.path.join(shaders, f"{name}.slang")
+                             for name in re.findall(r"^\s*(?:__exported\s+)?import\s+(\w+)\s*;", file.read(), re.M)]
+        return files
+
+    made = {}
+    for module, name in CONTAINERS:
+        shaders = os.path.join(root, "modules", module, "shaders")
+        first = [os.path.join(shaders, f"{name}.json")]
+        first += [os.path.join(shaders, f"{each}.slang") for each in (name, *LINKED.get(name, ()))]
+        made[(os.path.join(root, "modules", module, "src", "generated"), name)] = withImports(shaders, first)
+    shaders = os.path.join(root, "modules", "render_scene_gpu", "shaders")
+    for module, name in TEST_MATERIALS:
+        tests = os.path.join(root, "modules", module, "tests")
+        given = os.path.join(tests, "materials", name)
+        for linked in LINKED:
+            # The material stands in place of the engine's own.
+            first = [f"{given}.slang", f"{given}.json", os.path.join(shaders, f"{linked}.json")]
+            first += [os.path.join(shaders, f"{each}.slang") for each in (linked, *LINKED[linked][1:])]
+            made[(os.path.join(tests, "generated"), f"{name}.{linked}")] = withImports(shaders, first)
+    return made
+
+
+def digestOfSources(root, files):
+    """One digest of the files' names and texts, whatever a checkout ends
+    their lines with."""
+    whole = hashlib.sha256()
+    for path in sorted(files):
+        with open(path, "rb") as file:
+            text = file.read().replace(b"\r\n", b"\n")
+        whole.update(f"{os.path.relpath(path, root).replace(os.sep, '/')} {len(text)}\n".encode())
+        whole.update(text)
+    return whole.hexdigest()
+
+
+def sourceDigests(root, directory):
+    """By container in the directory, the digest of what it is built from."""
+    return {f"{name}{suffix}.mrsc": told
+            for (held, name), files in sourcesOf(root).items() if held == directory
+            for told in (digestOfSources(root, files),) for suffix in SUFFIXES}
+
+
 def digest(path):
     with open(path, "rb") as file:
         return hashlib.sha256(file.read()).hexdigest()
@@ -217,11 +274,12 @@ def stamp(directory, names, flags):
     lines = [
         "# Written by tools/gen_shaders.py and read by its --check: the Maul RHI",
         "# release whose tools cooked these containers, the flags its DXC",
-        "# compiles passed, and each container's SHA-256.",
+        "# compiles passed, and each container's SHA-256, then that of its sources.",
         f"maul-rhi {rhiRelease(ROOT)}",
         f"dxc-flags {' '.join(flags)}",
     ]
-    lines += [f"container {name} {digest(os.path.join(directory, name))}" for name in sorted(names)]
+    sources = sourceDigests(ROOT, directory)
+    lines += [f"container {name} {digest(os.path.join(directory, name))} {sources[name]}" for name in sorted(names)]
     with open(os.path.join(directory, STAMP), "w", encoding="utf-8", newline="\n") as file:
         file.write("\n".join(lines) + "\n")
 
@@ -274,7 +332,10 @@ def problems(root):
         elif flags is None or cooked.group(1) != " ".join(flags):
             found.append(f"{shown}: its DXIL was compiled with {cooked.group(1)}, the vendored mrhi_dxil.py "
                          f"passes {' '.join(flags) if flags else 'no flags it states'}")
-        hashes = dict(re.findall(r"^container (\S+) ([0-9a-f]{64})$", text, re.M))
+        told = re.findall(r"^container (\S+) ([0-9a-f]{64}) ([0-9a-f]{64})$", text, re.M)
+        hashes = {name: made for name, made, _ in told}
+        cookedFrom = {name: sources for name, _, sources in told}
+        current = sourceDigests(root, directory)
         for name in names:
             held = os.path.join(directory, name)
             if not os.path.isfile(held):
@@ -283,6 +344,9 @@ def problems(root):
                 found.append(f"{os.path.relpath(held, root)}: not in {STAMP}")
             elif hashes[name] != digest(held):
                 found.append(f"{os.path.relpath(held, root)}: not the bytes {STAMP} names")
+            elif cookedFrom[name] != current[name]:
+                found.append(f"{os.path.relpath(held, root)}: its sources have changed since it was cooked; "
+                             f"run tools/gen_shaders.py")
         for name in sorted(set(hashes) - set(names)):
             found.append(f"{shown}: names {name}, which no source gives")
     # A container on disk that no source gives is stamped by nothing; the

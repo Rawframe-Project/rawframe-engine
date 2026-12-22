@@ -11,6 +11,8 @@
 #include "generated/frosted_material.h"
 #include "generated/glass_graph.h"
 #include "generated/glass_material.h"
+#include "generated/leaf_graph.h"
+#include "generated/leaf_material.h"
 #include "rawframe/material/errors.h"
 #include "rawframe/material/material.h"
 #include "rawframe/test/test.h"
@@ -167,4 +169,51 @@ RAWFRAME_TEST(AGlassIsWrittenAsTheSlangTheScenesTestsDraw) {
     const auto kRoughWritten = generateSlang(*kRough);
     const std::string_view kRoughGolden{reinterpret_cast<const char*>(kFrostedGraph.data()), kFrostedGraph.size()};
     RAWFRAME_EXPECT(kRoughWritten.has_value() && kRoughWritten->transmits && kRoughWritten->source == kRoughGolden);
+}
+
+RAWFRAME_TEST(ALeafIsWrittenAsTheSlangTheScenesTestsDraw) {
+    // leaf.material is a thin wall, half of whose light goes through it in a
+    // color of its own; the scene's tests draw what it is written as,
+    // leaf_graph.slang, word for word.
+    const std::string_view kDocument{reinterpret_cast<const char*>(kLeafMaterial.data()), kLeafMaterial.size()};
+    const auto kRead = readMaterial(kDocument);
+    RAWFRAME_EXPECT(kRead.has_value());
+    if (!kRead.has_value()) {
+        return;
+    }
+    RAWFRAME_EXPECT(refusedWith(compile(*kRead), MaterialError::Unsupported));
+    const auto kWritten = generateSlang(*kRead);
+    const std::string_view kGolden{reinterpret_cast<const char*>(kLeafGraph.data()), kLeafGraph.size()};
+    // It is not see-through: drawn with the opaque, it casts and is cut.
+    RAWFRAME_EXPECT(kWritten.has_value() && kWritten->source == kGolden && !kWritten->transmits &&
+                    kWritten->doubleSided);
+    if (kWritten.has_value() && kWritten->source != kGolden) {
+        std::printf("%s", kWritten->source.c_str());
+    }
+}
+
+RAWFRAME_TEST(ASubsurfaceIsAThinWalls) {
+    const Value kThin = Value::boolean(true);
+    const auto kColor = [](double red) {
+        return Value::array({Value::real(red), Value::real(0.8), Value::real(0.8)});
+    };
+    const auto kValid = [](Value inputs) {
+        return validateSurface(coated(std::move(inputs))).has_value();
+    };
+    RAWFRAME_EXPECT(kValid(objectOf({{"geometry_thin_walled", kThin},
+                                     {"subsurface_color", kColor(0.5)},
+                                     {"subsurface_scatter_anisotropy", Value::real(-1)},
+                                     {"subsurface_weight", Value::real(0.5)}})));
+    // White is not its default, OpenPBR's gray is.
+    RAWFRAME_EXPECT(kValid(objectOf({{"geometry_thin_walled", kThin}, {"subsurface_color", kColor(1)}})));
+    RAWFRAME_EXPECT(!kValid(objectOf({{"geometry_thin_walled", kThin}, {"subsurface_color", kColor(0.8)}})));
+    // Which way it scatters lies from minus one to one, nought left out.
+    for (const double kPast : {-1.5, 0.0, 1.5}) {
+        RAWFRAME_EXPECT(!kValid(
+            objectOf({{"geometry_thin_walled", kThin}, {"subsurface_scatter_anisotropy", Value::real(kPast)}})));
+    }
+    RAWFRAME_EXPECT(!kValid(objectOf({{"geometry_thin_walled", kThin}, {"subsurface_weight", Value::real(-0.5)}})));
+    // Of a volume, not yet.
+    RAWFRAME_EXPECT(refusedWith(validateSurface(coated(objectOf({{"subsurface_weight", Value::real(0.5)}}))),
+                                MaterialError::Unsupported));
 }
