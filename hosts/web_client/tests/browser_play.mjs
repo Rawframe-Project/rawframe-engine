@@ -49,7 +49,6 @@
 //                         <rawframe-web-client.wasm> <maul-window.mjs> <maul-rhi.mjs> <maul-ui.mjs> <repository>
 //                         [game]
 import { execFileSync, spawn } from 'node:child_process';
-import { createSocket } from 'node:dgram';
 import { existsSync } from 'node:fs';
 import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -86,14 +85,9 @@ if (!existsSync(browserPath)) {
 const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const work = await mkdtemp(join(tmpdir(), 'rawframe-play-'));
 
-/** A UDP port nothing holds right now. */
-const port = await new Promise((resolve) => {
-    const socket = createSocket('udp4');
-    socket.bind(0, '127.0.0.1', () => {
-        const { port: found } = socket.address();
-        socket.close(() => resolve(found));
-    });
-});
+/** A UDP port nothing else is given until the server has it: it is claimed
+ * for ten minutes, and node_page.sh ends this after two. */
+const port = Number(execFileSync('python3', [join(repository, 'tools/free_port.py')], { encoding: 'utf8' }));
 
 // The game exported for the web: the site and its server.
 const exported = join(work, 'exported');

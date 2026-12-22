@@ -14,7 +14,6 @@ import os
 import pathlib
 import re
 import signal
-import socket
 import subprocess
 import sys
 import tempfile
@@ -49,10 +48,9 @@ def main(server, bots):
     here = pathlib.Path.cwd().as_posix()
     with tempfile.TemporaryDirectory() as directory:
         work = pathlib.Path(directory)
-        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-        probe.close()
+        # One nothing else is given until the server has it.
+        port = subprocess.run([sys.executable, "tools/free_port.py"], check=True, capture_output=True,
+                              text=True).stdout.strip()
         fingerprint = (work / "fingerprint").as_posix()
         (work / "server.conf").write_text(
             "host.iteration_rate = 120\n"

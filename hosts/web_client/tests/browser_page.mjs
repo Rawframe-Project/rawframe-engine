@@ -8,10 +8,9 @@
 // runs.
 //
 // usage: browser_page.mjs <rawframe-server> <rawframe-web-client.wasm> <repository>
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { webcrypto } from 'node:crypto';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { createSocket } from 'node:dgram';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { argv } from 'node:process';
@@ -27,14 +26,8 @@ const [serverPath, wasmPath, repository] = argv.slice(2);
 const work = await mkdtemp(join(tmpdir(), 'rawframe-page-'));
 const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
-/** A UDP port nothing holds right now. */
-const port = await new Promise((resolve) => {
-    const socket = createSocket('udp4');
-    socket.bind(0, '127.0.0.1', () => {
-        const { port: found } = socket.address();
-        socket.close(() => resolve(found));
-    });
-});
+/** A UDP port nothing else is given until the server has it. */
+const port = Number(execFileSync('python3', [join(repository, 'tools/free_port.py')], { encoding: 'utf8' }));
 
 await writeFile(join(work, 'server.conf'), [
     'host.iteration_rate = 120',
