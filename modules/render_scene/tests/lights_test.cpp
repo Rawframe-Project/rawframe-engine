@@ -98,6 +98,29 @@ RAWFRAME_TEST(TheSunsCascadesCoverTheViewAndHoldStill) {
     const float kSecond = kTexelPart(rig.frame(moved), moved.eye);
     RAWFRAME_EXPECT(std::abs(kFirst - kSecond) < 0.02F || std::abs(std::abs(kFirst - kSecond) - 1) < 0.02F);
 
+    // A game says how far they reach, and how far the first does: ten times
+    // from one to the next here. What is no distance leaves the client's.
+    SunShadows asked{.distance = 5000, .first = 5};
+    const world::EntityHandle kSunny = *rig.world.create();
+    RAWFRAME_EXPECT(rig.world.insertErased(kSunny, *rig.schema->find(kSunShadowsId), &asked).has_value());
+    const SceneShadows& kReaching = rig.frame(kCamera).shadows;
+    RAWFRAME_EXPECT(near(kReaching.distance, 5000) && near(kReaching.cascades[0].far, 5) &&
+                    near(kReaching.cascades[1].far, 50, 0.1F) && near(kReaching.cascades[3].far, 5000, 1));
+    RAWFRAME_EXPECT(shadowsOf(SunShadows{.distance = std::nanf(""), .first = 5}, {}).distance == 100);
+    // A first cascade as long as they reach is the only one, and one a hair
+    // shorter leaves the others no length: numbers all the same.
+    for (const float kFirstEnds : {100.0F, std::nextafter(100.0F, 0.0F)}) {
+        SunShadows covering{.distance = 100, .first = kFirstEnds};
+        RAWFRAME_EXPECT(rig.world.insertErased(kSunny, *rig.schema->find(kSunShadowsId), &covering).has_value());
+        const SceneShadows& kLong = rig.frame(kCamera).shadows;
+        RAWFRAME_EXPECT(kLong.count == (kFirstEnds == 100 ? 1 : 4));
+        for (std::size_t at = 0; at < kLong.count; ++at) {
+            RAWFRAME_EXPECT(near(kLong.cascades[at].far, 100, 0.01F) &&
+                            std::ranges::all_of(kLong.cascades[at].viewProjection, [](float each) {
+                                return std::isfinite(each);
+                            }));
+        }
+    }
     // Without the sun's light, no shadows.
     const world::EntityHandle kLight = *rig.world.create();
     Sun dark{.illuminance = 0};

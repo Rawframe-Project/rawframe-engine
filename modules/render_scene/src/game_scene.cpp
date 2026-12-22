@@ -112,6 +112,9 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
             RAWFRAME_TRY(kOne(loaded.skyChange, component.id, "a game has at most one sky change"));
         } else if (world_kest::ofEngineType(component, "rawframe.model.SunDisc")) {
             RAWFRAME_TRY(kOne(loaded.sunDisc, component.id, "a game has at most one sun disc"));
+        } else if (world_kest::ofEngineType(component, "rawframe.model.SunShadows")) {
+            RAWFRAME_TRY(
+                kOne(loaded.sunShadows, component.id, "a game says at most once how far the sun's shadows reach"));
         } else if (world_kest::ofEngineType(component, "rawframe.model.Fog")) {
             RAWFRAME_TRY(kOne(loaded.fog, component.id, "a game has at most one fog"));
         } else if (world_kest::ofEngineType(component, "rawframe.model.Wind")) {
@@ -297,6 +300,10 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
                           {{"luminance", offsetof(SunDisc, luminance)},
                            {"halo", offsetof(SunDisc, halo)},
                            {"spread", offsetof(SunDisc, spread)}}));
+    RAWFRAME_TRY(kLaidOut(loaded.sunShadows.has_value(),
+                          "rawframe.model.SunShadows",
+                          sizeof(SunShadows),
+                          {{"distance", offsetof(SunShadows, distance)}, {"first", offsetof(SunShadows, first)}}));
     RAWFRAME_TRY(kLaidOut(loaded.fog.has_value(),
                           "rawframe.model.Fog",
                           sizeof(Fog),
@@ -306,6 +313,7 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
                            {"mistDepth", offsetof(Fog, mistDepth)},
                            {"height", offsetof(Fog, height)},
                            {"start", offsetof(Fog, start)},
+                           {"ease", offsetof(Fog, ease)},
                            {"color", offsetof(Fog, color)},
                            {"glow", offsetof(Fog, glow)}}));
     RAWFRAME_TRY(kLaidOut(loaded.wind.has_value(),

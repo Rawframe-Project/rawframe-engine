@@ -255,18 +255,11 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
                            ? static_cast<Tonemapper>(camera.tonemapper)
                            : Tonemapper::Agx;
     frame.forward = kForward;
-    const bool kShadows = kSees && settings.shadows.cascades > 0 && settings.shadows.side > 0 &&
-                          settings.shadows.distance > kNear &&
+    const ShadowSettings kAsked = shadowsOf(sunShadowsNow, settings.shadows);
+    const bool kShadows = kSees && kAsked.cascades > 0 && kAsked.side > 0 && kAsked.distance > kNear &&
                           (frame.lights.sun[0] > 0 || frame.lights.sun[1] > 0 || frame.lights.sun[2] > 0);
     if (kShadows) {
-        fitCascades(settings.shadows,
-                    frame.lights.toSun,
-                    camera,
-                    {kRight, kUp, kForward},
-                    kHalf,
-                    kAspect,
-                    kNear,
-                    frame.shadows);
+        fitCascades(kAsked, frame.lights.toSun, camera, {kRight, kUp, kForward}, kHalf, kAspect, kNear, frame.shadows);
     }
     // The view's side planes in the eye's axes, each normal pointing
     // out: what lies past one by more than its radius is out of view.
@@ -728,6 +721,9 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
     }
     if (settings.sunDisc.has_value()) {
         RAWFRAME_TRY_ASSIGN(state->sunDisc, kQueryOf(*settings.sunDisc, sizeof(SunDisc)));
+    }
+    if (settings.sunShadows.has_value()) {
+        RAWFRAME_TRY_ASSIGN(state->sunShadows, kQueryOf(*settings.sunShadows, sizeof(SunShadows)));
     }
     if (settings.fog.has_value()) {
         RAWFRAME_TRY_ASSIGN(state->fog, kQueryOf(*settings.fog, sizeof(Fog)));

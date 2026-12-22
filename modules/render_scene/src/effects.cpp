@@ -28,6 +28,7 @@ SceneAir airOf(const std::optional<Fog>& asked, double eyeHeight) noexcept {
         // take across it stays a number.
         .above = static_cast<float>(std::clamp(eyeHeight - static_cast<double>(kFinite(asked->height)), -1e6, 1e6)),
         .start = std::max(kFinite(asked->start), 0.0F),
+        .ease = std::max(kFinite(asked->ease), 0.0F),
         .albedo = colorOf(asked->color),
         .glow = std::clamp(kFinite(asked->glow), 0.0F, 0.95F)};
     made.enabled = (made.extinction[0] > 0 || made.extinction[1] > 0) && std::isfinite(made.above);
@@ -42,6 +43,17 @@ SceneOcclusion occlusionOf(const std::optional<AmbientOcclusion>& asked) noexcep
     return SceneOcclusion{.enabled = true,
                           .radius = std::clamp(asked->radius, 0.01F, 10.0F),
                           .intensity = std::min(asked->intensity, 4.0F)};
+}
+
+ShadowSettings shadowsOf(const std::optional<SunShadows>& asked, const ShadowSettings& settings) noexcept {
+    ShadowSettings made = settings;
+    if (!asked.has_value() || !std::isfinite(asked->distance) || asked->distance <= 0) {
+        return made;
+    }
+    // As far as the client's own setting may say.
+    made.distance = std::clamp(asked->distance, 1.0F, 10000.0F);
+    made.first = std::isfinite(asked->first) ? std::clamp(asked->first, 0.0F, made.distance) : 0.0F;
+    return made;
 }
 
 SceneBloom bloomOf(const std::optional<Bloom>& asked) noexcept {

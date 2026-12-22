@@ -341,6 +341,21 @@ struct SkyChange {
     share: f32
 }
 
+// How far the sun's shadows reach, on any entity: `distance` meters ahead of
+// the eye, past which nothing is shaded, and `first`, the meters the first
+// and sharpest of their maps covers; the others share the way from there,
+// each as many times longer. A map is as fine as what it covers is small: a
+// room asks for a `first` of a few meters, open land for ten or twenty and a
+// `distance` of hundreds. A system may change both as the eye goes indoors.
+// A game declares at most one; without one, or with a distance not above
+// nought, the client's settings say (`scene.shadow_distance`). How many maps
+// there are and how many texels they have is the client's; a `first` at or
+// past `distance` leaves one map for all of it.
+struct SunShadows {
+    distance: f32
+    first: f32
+}
+
 // The sun as the sky shows it, on any entity: a disc where the `Sun`
 // stands, as wide as its `angle` and in its color, sharp whatever the
 // sky's picture is, which is too coarse to hold it. `luminance` is its
@@ -364,7 +379,9 @@ struct SunDisc {
 // (meters up the World's Y) as lets one see `visibility` and `mist` meters
 // far, where a fiftieth of a thing's contrast is left; nought is none.
 // Upward each thins to 1/e every `depth` and `mistDepth` meters; nought
-// never thins, and hides the sky. It begins `start` meters from the eye.
+// never thins, and hides the sky. It begins `start` meters from the eye and
+// comes in softly over the next `ease` meters, past which it is as thick as
+// with none; nought is there at once.
 // `color` is the share of the light it scatters that it does not take in
 // (0xRRGGBBAA, sRGB; alpha unused; clean air's is white), and `glow` how
 // much of the sun's light goes on ahead rather than every way alike, from
@@ -382,6 +399,7 @@ struct Fog {
     mistDepth: f32
     height: f32
     start: f32
+    ease: f32
     color: u32
     glow: f32
 }

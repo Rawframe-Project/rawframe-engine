@@ -110,6 +110,14 @@ RAWFRAME_TEST(WhatIsFarFadesIntoTheSkyBehindIt) {
     const float kAsked = 1 - std::pow(50.0F, -0.1F * kWay);
     std::printf("bare %.3f, near %.3f of the sky, asked %.3f\n", kBare, kNear, kAsked);
     RAWFRAME_EXPECT(kBare < 0.01F && std::abs(kNear - kAsked) < 0.02F);
+    // Coming in over 100 m from the 50th, half way there it is half as thick.
+    frame.air = render_scene::airOf(render_scene::Fog{.visibility = 1000, .start = 50, .ease = 100}, 0);
+    const float kSoft = lightOf(drawing.pixel(frame, 32, 40)[1]) / kSky;
+    const float kWithin = kWay - 0.5F;
+    const float kSoftAsked = 1 - std::pow(50.0F, -0.1F * kWithin * kWithin * kWithin * (3 - 2 * kWithin));
+    std::printf("soft %.3f, asked %.3f\n", kSoft, kSoftAsked);
+    RAWFRAME_EXPECT(std::abs(kSoft - kSoftAsked) < 0.02F);
+    frame.air = render_scene::airOf(render_scene::Fog{.visibility = 1000}, 0);
     // At three times the visibility, no eye tells it from the sky.
     frame.draws = {wall(3000)};
     const std::array<int, 3> kFar = drawing.pixel(frame, 32, 40);

@@ -8,13 +8,14 @@ namespace {
 
 /// The engine's types that light a scene and set how it looks: a sun and
 /// a sky with
-/// what it gives and the sun's disc, a fog, a wind, reflection probes, and the post-process passes of
-/// rawframe/model.kest.
-constexpr std::array<std::string_view, 17> kEnvironment = {"Sun",
+/// what it gives, the sun's disc and its shadows' reach, a fog, a wind, reflection probes, and the post-process passes
+/// of rawframe/model.kest.
+constexpr std::array<std::string_view, 18> kEnvironment = {"Sun",
                                                            "Sky",
                                                            "SkyLight",
                                                            "SkyChange",
                                                            "SunDisc",
+                                                           "SunShadows",
                                                            "Fog",
                                                            "Wind",
                                                            "ReflectionProbe",

@@ -23,6 +23,7 @@ inline constexpr auto kSunId = schema::ComponentTypeId::fromText("5c8e1f52-7d04-
 inline constexpr auto kSkyId = schema::ComponentTypeId::fromText("6c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
 inline constexpr auto kSkyLightId = schema::ComponentTypeId::fromText("8c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
 inline constexpr auto kSunDiscId = schema::ComponentTypeId::fromText("ae8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
+inline constexpr auto kSunShadowsId = schema::ComponentTypeId::fromText("ce8e1f52-7d04-4a2b-9e61-0f5a2c7d3b19");
 inline constexpr auto kSkyChangeId = schema::ComponentTypeId::fromText("be8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
 inline constexpr auto kPointId = schema::ComponentTypeId::fromText("9c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
 inline constexpr auto kSpotId = schema::ComponentTypeId::fromText("ac8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
@@ -51,6 +52,7 @@ inline std::shared_ptr<const schema::SchemaRegistry> registry() {
     builder.add(plain<Sky>(kSkyId, "test.sky"));
     builder.add(plain<SkyLight>(kSkyLightId, "test.sky_light"));
     builder.add(plain<SunDisc>(kSunDiscId, "test.sun_disc"));
+    builder.add(plain<SunShadows>(kSunShadowsId, "test.sun_shadows"));
     builder.add(plain<SkyChange>(kSkyChangeId, "test.sky_change"));
     builder.add(plain<Wind>(kWindId, "test.wind"));
     builder.add(plain<PointLight>(kPointId, "test.lamp"));
@@ -91,6 +93,7 @@ struct Rig {
                                 .skyLight = kSkyLightId,
                                 .skyChange = kSkyChangeId,
                                 .sunDisc = kSunDiscId,
+                                .sunShadows = kSunShadowsId,
                                 .wind = kWindId,
                                 .points = {kPointId},
                                 .spots = {kSpotId},

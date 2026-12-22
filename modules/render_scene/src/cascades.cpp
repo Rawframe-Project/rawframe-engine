@@ -14,6 +14,10 @@ void fitCascades(const ShadowSettings& settings,
                  float near,
                  SceneShadows& shadows) {
     shadows.count = std::min<std::size_t>(settings.cascades, shadows.cascades.size());
+    // A first cascade as long as the shadows reach leaves the others nothing.
+    if (settings.first >= settings.distance) {
+        shadows.count = std::min<std::size_t>(shadows.count, 1);
+    }
     shadows.side = settings.side;
     shadows.distance = settings.distance;
     // The sun's axes: across its square, then along its light.
@@ -33,15 +37,25 @@ void fitCascades(const ShadowSettings& settings,
         const float kPart = static_cast<float>(at + 1) / static_cast<float>(shadows.count);
         const float kUniform = near + ((settings.distance - near) * kPart);
         const float kLogarithmic = near * std::pow(settings.distance / near, kPart);
-        const float kEnd = (settings.logarithmicBlend * kLogarithmic) + ((1 - settings.logarithmicBlend) * kUniform);
+        // From a first cascade the game asks for, each as many times longer.
+        const float kAfter = shadows.count > 1 ? static_cast<float>(at) / static_cast<float>(shadows.count - 1) : 1;
+        const float kAsked =
+            settings.first > near
+                ? settings.first * std::pow(settings.distance / settings.first, kAfter)
+                : (settings.logarithmicBlend * kLogarithmic) + ((1 - settings.logarithmicBlend) * kUniform);
+        // Never before the cascade's own start, where rounding may put it.
+        const float kEnd = std::max(kAsked, start);
         // The slice's bounding sphere: its center on the view's axis,
         // where it is nearest all eight corners.
         const float kNearHalf = start * kTan;
         const float kFarHalf = kEnd * kTan;
         const float kNearCorner = kNearHalf * kNearHalf * (1 + (aspect * aspect));
         const float kFarCorner = kFarHalf * kFarHalf * (1 + (aspect * aspect));
-        const float kMiddle = std::clamp(
-            ((kEnd * kEnd) - (start * start) + kFarCorner - kNearCorner) / (2 * (kEnd - start)), start, kEnd);
+        const float kMiddle =
+            kEnd > start
+                ? std::clamp(
+                      ((kEnd * kEnd) - (start * start) + kFarCorner - kNearCorner) / (2 * (kEnd - start)), start, kEnd)
+                : kEnd;
         const float kRadiusRaw = std::sqrt(std::max(((kEnd - kMiddle) * (kEnd - kMiddle)) + kFarCorner,
                                                     ((kMiddle - start) * (kMiddle - start)) + kNearCorner));
         // Rounded up to a sixteenth of a meter, so it is the same frame
