@@ -15,6 +15,13 @@
 
 namespace rawframe::render_scene_gpu {
 
+/// The light from all around as a lit particle takes it, `scale` times what
+/// an environment's `irradiance` over π holds of it: what one gets whichever
+/// way it faces, and how much more one that faces +X, +Y or +Z does. Steam
+/// scatters the finer harmonics away.
+[[nodiscard]] std::array<std::array<float, 4>, 4> aroundOf(const std::array<std::array<float, 4>, 9>& irradiance,
+                                                           const std::array<float, 3>& scale) noexcept;
+
 /// The view as `frame` sees it through `block`'s projection.
 [[nodiscard]] particles_gpu::ViewBlock particleViewOf(const render_scene::SceneFrame& frame,
                                                       const FrameBlock& block) noexcept;

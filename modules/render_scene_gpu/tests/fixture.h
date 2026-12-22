@@ -3,12 +3,14 @@
 // What the scene's GPU tests share: the device opened, a view as
 // the queue stage makes it, boxes, and a frame drawn and read back.
 
+#include "rawframe/base/half.h"
 #include "rawframe/mesh/mesh.h"
 #include "rawframe/mesh/shape.h"
 #include "rawframe/render/device.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render_scene_gpu/renderer.h"
 #include "rawframe/test/test.h"
+#include "rawframe/texture/texture.h"
 
 #include <array>
 #include <cmath>
@@ -18,6 +20,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace rawframe::scene_fixture {
@@ -100,6 +103,23 @@ inline std::array<int, 3> at(const std::vector<std::byte>& pixels, std::uint32_t
     return {std::to_integer<int>(pixels[kAt]),
             std::to_integer<int>(pixels[kAt + 1]),
             std::to_integer<int>(pixels[kAt + 2])};
+}
+
+/// A cube of one level, each face one light: +X, -X, +Y, -Y, +Z, -Z.
+inline std::shared_ptr<const texture::Texture> cubeOf(const std::array<std::array<float, 3>, 6>& faces) {
+    texture::Texture made{.format = texture::Format::Rgba16Float, .faces = 6};
+    texture::Level level{.width = 4, .height = 4};
+    for (const std::array<float, 3>& kFace : faces) {
+        for (std::uint32_t texel = 0; texel < 16; ++texel) {
+            for (const float kChannel : {kFace[0], kFace[1], kFace[2], 1.0F}) {
+                const std::uint16_t kHalf = base::halfOf(kChannel);
+                level.bytes.push_back(static_cast<std::byte>(kHalf & 0xFFU));
+                level.bytes.push_back(static_cast<std::byte>(kHalf >> 8U));
+            }
+        }
+    }
+    made.levels.push_back(std::move(level));
+    return std::make_shared<const texture::Texture>(std::move(made));
 }
 
 /// The light a pixel's sRGB bytes stand for, of one, a channel each.

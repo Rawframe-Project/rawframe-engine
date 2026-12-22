@@ -1,6 +1,7 @@
 #include "probes.h"
 
 #include "environment.h"
+#include "particles.h"
 #include "rawframe/texture/environment.h"
 #include "tables.h"
 
@@ -211,6 +212,32 @@ void ProbeAtlas::giveRooms(render::AirBlock& air,
         air.balls[at] = given[at].ball;
     }
     air.eye[2] = static_cast<float>(given.size());
+}
+
+void ProbeAtlas::giveRooms(particles_gpu::LightBlock& light, const render_scene::SceneFrame& frame) const {
+    std::size_t given = 0;
+    for (std::size_t at = 0; at < frame.probes.size() && given < light.rooms.size(); ++at) {
+        const ProbeBlock& kProbe = blocks_[at];
+        if (kProbe.extent[3] < 0.5F) {
+            continue;
+        }
+        particles_gpu::RoomBlock& room = light.rooms[given++];
+        room.place = {kProbe.place[0], kProbe.place[1], kProbe.place[2], 0};
+        room.extent = kProbe.extent;
+        room.turn = kProbe.turn;
+        room.around = aroundOf(kProbe.irradiance, {kProbe.light[0], kProbe.light[1], kProbe.light[2]});
+        // What comes from one side turns with the room.
+        const std::array<std::array<float, 3>, 3> kAxes = render_scene::axesOf(frame.probes[at]);
+        const std::array<std::array<float, 4>, 4> kOwn = room.around;
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            for (std::size_t channel = 0; channel < 3; ++channel) {
+                room.around[axis + 1][channel] = (kAxes[0][axis] * kOwn[1][channel]) +
+                                                 (kAxes[1][axis] * kOwn[2][channel]) +
+                                                 (kAxes[2][axis] * kOwn[3][channel]);
+            }
+        }
+    }
+    light.around[0][3] = static_cast<float>(given);
 }
 
 std::size_t ProbeAtlas::drawn() const noexcept {

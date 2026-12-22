@@ -25,8 +25,12 @@ std::array<float, 4> unitOf(std::array<float, 4> rotation) noexcept {
 
 } // namespace
 
+std::array<std::array<float, 3>, 3> axesOf(const SceneProbe& probe) noexcept {
+    return turnOf(probe.turn);
+}
+
 std::array<float, 3> eyeIn(const SceneProbe& probe) noexcept {
-    const std::array<Vector, 3> kAxes = turnOf(probe.turn);
+    const std::array<Vector, 3> kAxes = axesOf(probe);
     std::array<float, 3> eye{};
     for (std::size_t axis = 0; axis < 3; ++axis) {
         eye[axis] = -((kAxes[axis][0] * probe.position[0]) + (kAxes[axis][1] * probe.position[1]) +

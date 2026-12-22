@@ -468,6 +468,8 @@ struct SceneProbe {
     friend bool operator==(const SceneProbe&, const SceneProbe&) = default;
 };
 
+/// The way each axis of `probe`'s box runs in the World.
+[[nodiscard]] std::array<std::array<float, 3>, 3> axesOf(const SceneProbe& probe) noexcept;
 /// Where the eye is from the middle of `probe`'s box, along the box's axes.
 [[nodiscard]] std::array<float, 3> eyeIn(const SceneProbe& probe) noexcept;
 /// How far the eye is from `probe`'s box; nought within it.

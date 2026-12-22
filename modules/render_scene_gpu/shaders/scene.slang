@@ -840,10 +840,14 @@ float3 probedAround(uint4 range, float3 placed, float3 normal, out float left)
     float3 around = float3(0.0);
     float open = 1.0;
     const uint firstProbe = range.x + range.y + range.z;
-    for (uint each = 0u; each < range.w; ++each)
+    for (uint each = 0u; each < range.w && open > 0.0; ++each)
     {
         const Probe probe = probes[indices[firstProbe + each]];
         const float holds = open * heldBy(probe, placed);
+        if (holds <= 0.0)
+        {
+            continue;
+        }
         around += holds * probe.light.rgb * irradianceOf(probe.irradiance, unturned(probe.turn, normal));
         open -= holds;
     }

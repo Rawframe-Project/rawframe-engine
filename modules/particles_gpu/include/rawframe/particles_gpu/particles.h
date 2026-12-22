@@ -27,12 +27,26 @@
 
 namespace rawframe::particles_gpu {
 
+/// A room of its own light, as the shaders read it (std140): its box's middle
+/// relative to the eye, its half sides, and its turn; and the light in it, as
+/// `LightBlock::around` has the open's.
+struct RoomBlock {
+    std::array<float, 4> place{};
+    std::array<float, 4> extent{};
+    std::array<float, 4> turn{0, 0, 0, 1};
+    std::array<std::array<float, 4>, 4> around{};
+};
+static_assert(sizeof(RoomBlock) == 112, "the particles' shaders read a room as 112 bytes");
+
 /// The light a lit particle takes, as the shaders read it (std140), in
 /// physical units: the way to the sun, and how many cascades its shadow map
 /// has (nought for no shadows); its illuminance, and how far its shadows go;
 /// the luminance from all around, what a surface takes whichever way it
 /// faces, and what one facing +X, +Y or +Z takes more; the eye's forward; each
-/// cascade's far end; and the cascades' projections (column-major).
+/// cascade's far end; the cascades' projections (column-major); and the
+/// rooms with a light of their own in place of that from all around, in the
+/// order a point takes them, as many as the first of `around` has in its
+/// fourth.
 struct LightBlock {
     std::array<float, 4> toSun{0, 1, 0, 0};
     std::array<float, 4> sun{};
@@ -40,8 +54,9 @@ struct LightBlock {
     std::array<float, 4> forward{};
     std::array<float, 4> cascadeFar{};
     std::array<std::array<float, 16>, 4> cascades{};
+    std::array<RoomBlock, 32> rooms{};
 };
-static_assert(sizeof(LightBlock) == 384, "the particles' shaders read the light as 384 bytes");
+static_assert(sizeof(LightBlock) == 3968, "the particles' shaders read the light as 3968 bytes");
 
 /// The view as the shaders read it (std140): its projection of the
 /// World relative to the eye (column-major); the eye's right and up in the
@@ -57,7 +72,7 @@ struct ViewBlock {
     /// The light on the emitters it falls on (`particles::EmitterDraw::lit`).
     LightBlock light{};
 };
-static_assert(sizeof(ViewBlock) == 3136, "the particles' shaders read the view as 3136 bytes");
+static_assert(sizeof(ViewBlock) == 6720, "the particles' shaders read the view as 6720 bytes");
 
 /// A material as the shaders read it (std140): its color, a constant
 /// plus a constant times its texture's color (its alpha in the fourth);
