@@ -1,0 +1,20 @@
+# A herd on a floor walled from its south side fourteen meters in, each
+# asking its way east past the wall by the flow field toward one goal; the
+# first also asks for twenty goals more, past the fields a tick builds. A
+# scout asks for a goal of its own before the step, ahead of the bake.
+program herd.kest
+physics3d gravity 0 -10 0
+navigation radius 0.3 cell 0.25
+
+component 29cdd574-324f-41fe-af0c-3de108c08acb herd.ask herd.Ask
+component 6f1d3b0c-8a57-4e92-9c44-d2b7a1e05f38 herd.scout herd.Scout
+
+system herd.scout simulation scout write herd.scout before rawframe.physics3d.step
+system herd.ask simulation ask write herd.ask after rawframe.navigation.bake
+
+spawn 1 rawframe.physics3d.body motion=0 shape=1 width=10 height=0.5 depth=10 rawframe.physics3d.pose x=10 y=-0.5 z=10 rawframe.physics3d.velocity
+spawn 1 rawframe.physics3d.body motion=0 shape=1 width=2 height=1 depth=7 rawframe.physics3d.pose x=10 y=1 z=7 rawframe.physics3d.velocity
+spawn 1 herd.ask fromX=2 fromZ=2
+spawn 1 herd.ask fromX=2 fromZ=10
+spawn 1 herd.ask fromX=6 fromZ=16
+spawn 1 herd.scout

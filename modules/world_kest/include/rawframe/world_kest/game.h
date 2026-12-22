@@ -338,10 +338,6 @@ struct GamePhysics {
     std::uint32_t substeps = 4;
 };
 
-/// From a `navigation [radius <m>] [height <m>] [step <m>] [slope <degrees>]
-/// [cell <m>]` line, which needs a `physics3d` line: one navmesh for
-/// one agent, baked on the server from the static bodies, each value the
-/// agent's or a cell's side on the ground.
 /// A kind of ground an `area <name> <per meter> [enter <cost>]` line
 /// names: what a meter of it costs a path, and what stepping into it from
 /// another costs. Its number is its place among the area lines from 2;
@@ -355,6 +351,11 @@ struct GameArea {
 /// The most area lines a game has: Maul Nav's areas 2 to 63.
 inline constexpr std::size_t kMaximumGameAreas = 62;
 
+/// From a `navigation [radius <m>] [height <m>] [step <m>] [slope <degrees>]
+/// [cell <m>] [nodes <count>] [length <m>]` line, which needs a `physics3d`
+/// line: one navmesh for one agent, baked on the server from the static
+/// bodies, with the agent's size, a cell's side on the ground and how far one
+/// search goes.
 struct GameNavigation {
     double radius = 0.4;
     double height = 1.8;

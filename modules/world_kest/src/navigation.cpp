@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -13,6 +14,7 @@ namespace rawframe::world_kest {
 namespace {
 
 constexpr diagnostics::EventIdentity kNavigationSummary{"world_kest", "navigation_summary"};
+constexpr diagnostics::EventIdentity kNavigationGridSummary{"world_kest", "navigation_grid_summary"};
 
 /// A tile's side, in cells.
 constexpr std::int32_t kTileCells = 64;
@@ -71,6 +73,26 @@ void nextWithinDoor(kest::DoorCall& call, void* context) noexcept {
     answerNext(call, kOwner, &costs);
 }
 
+/// `Navigation.flow(fromX, fromY, fromZ, toX, toY, toZ)`.
+void flowDoor(kest::DoorCall& call, void* context) noexcept {
+    auto* const kOwner = static_cast<GameNavmesh*>(context);
+    const navigation::Point kFrom{call.real(0), call.real(1), call.real(2)};
+    const navigation::Point kTo{call.real(3), call.real(4), call.real(5)};
+    Step step{.x = kFrom[0], .y = kFrom[1], .z = kFrom[2]};
+    if (kOwner != nullptr) {
+        if (const auto kFlow = kOwner->flow(kFrom, kTo); kFlow.has_value() && kFlow->found) {
+            step = Step{.x = kFlow->toward[0],
+                        .y = kFlow->toward[1],
+                        .z = kFlow->toward[2],
+                        .remaining = static_cast<float>(kFlow->remaining),
+                        .found = true};
+        }
+    }
+    if (!call.answerValue(std::as_bytes(std::span{&step, 1}))) {
+        call.fail("the program's Step is not the engine's");
+    }
+}
+
 /// `Navigation.area(name)`.
 void areaDoor(kest::DoorCall& call, void* context) noexcept {
     const auto* const kAreas = static_cast<const std::vector<GameArea>*>(context);
@@ -112,6 +134,23 @@ void gridNextDoor(kest::DoorCall& call, void* context) noexcept {
                                                             call.real(3),
                                                             call.real(4),
                                                             call.boolean(5))
+                                             : GridStep{.x = kFromX, .y = kFromY};
+    if (!call.answerValue(std::as_bytes(std::span{&kStep, 1}))) {
+        call.fail("the program's GridStep is not the engine's");
+    }
+}
+
+/// `Navigation.gridFlow(tilemap, fromX, fromY, toX, toY, diagonal)`.
+void gridFlowDoor(kest::DoorCall& call, void* context) noexcept {
+    auto* const kGrids = static_cast<GameGrids*>(context);
+    const double kFromX = call.real(1);
+    const double kFromY = call.real(2);
+    const GridStep kStep = kGrids != nullptr ? kGrids->flowStep(static_cast<std::uint64_t>(call.integer(0)),
+                                                                kFromX,
+                                                                kFromY,
+                                                                call.real(3),
+                                                                call.real(4),
+                                                                call.boolean(5))
                                              : GridStep{.x = kFromX, .y = kFromY};
     if (!call.answerValue(std::as_bytes(std::span{&kStep, 1}))) {
         call.fail("the program's GridStep is not the engine's");
@@ -347,6 +386,7 @@ result::Status GameNavmesh::declareSystems(const schema::SchemaRegistry& registr
     RAWFRAME_TRY_ASSIGN(obstacleQuery_, ObstacleQuery::resolve(registry));
     RAWFRAME_TRY_ASSIGN(movingObstacleQuery_, MovingObstacleQuery::resolve(registry));
     RAWFRAME_TRY_ASSIGN(avoidance_, navigation::Avoidance::create({}));
+    avoidingRoom_ = navigation::AvoidanceSettings{}.maximumAgents;
     avoidWrites_ = agentQuery_->writes();
     avoidReads_.clear();
     addEach(avoidReads_, agentQuery_->reads());
@@ -365,6 +405,70 @@ result::Status GameNavmesh::declareSystems(const schema::SchemaRegistry& registr
                                                .before = kBeforeTheStep,
                                                .system = avoidSystem_.get()});
     return {};
+}
+
+void GameNavmesh::beginTick() noexcept {
+    flowGoals_.clear();
+}
+
+std::optional<navigation::FlowStep> GameNavmesh::flow(const navigation::Point& from, const navigation::Point& goal) {
+    const auto kFinite = [](const navigation::Point& point) {
+        return std::isfinite(point[0]) && std::isfinite(point[1]) && std::isfinite(point[2]);
+    };
+    if (navmesh_ == nullptr || !kFinite(from) || !kFinite(goal)) {
+        return std::nullopt;
+    }
+    auto asked = std::ranges::find(flowGoals_, goal, &AskedGoal::goal);
+    if (asked == flowGoals_.end()) {
+        if (flowGoals_.size() >= kFlowGoalsPerTick) {
+            ++flowsSpent_;
+            return std::nullopt;
+        }
+        asked = flowGoals_.insert(flowGoals_.end(), AskedGoal{.goal = goal});
+    }
+    if (asked->refused) {
+        return std::nullopt;
+    }
+    const auto kRefuse = [this, asked]() -> std::optional<navigation::FlowStep> {
+        asked->refused = true;
+        ++flowsRefused_;
+        return std::nullopt;
+    };
+    ++flowAskings_;
+    auto kept = std::ranges::find(flows_, goal, &KeptFlow::goal);
+    if (kept == flows_.end() || kept->field == nullptr || !kept->field->current(*navmesh_)) {
+        if (kept == flows_.end()) {
+            if (flows_.size() < kFlowGoalsPerTick) {
+                kept = flows_.emplace(flows_.end());
+            } else {
+                kept = std::ranges::min_element(flows_, {}, &KeptFlow::asked);
+            }
+        }
+        kept->goal = goal;
+        // Room for all the navmesh holds, made again larger when it grew.
+        const navigation::FlowSettings kRoom = navmesh_->flowRoom();
+        if (kept->field == nullptr || kept->room.polygons < kRoom.polygons || kept->room.tiles < kRoom.tiles ||
+            kept->room.links < kRoom.links) {
+            auto made = navigation::NavmeshFlow::create(kRoom);
+            if (!made.has_value()) {
+                kept->field = nullptr;
+                return kRefuse();
+            }
+            kept->field = std::move(*made);
+            kept->room = kRoom;
+        }
+        const std::array<navigation::Point, 1> kGoals = {goal};
+        if (!navmesh_->buildFlow(*kept->field, kGoals, 2, &costs_).has_value()) {
+            return kRefuse();
+        }
+        ++flowBuilds_;
+    }
+    kept->asked = flowAskings_;
+    auto step = navmesh_->flowStep(*kept->field, from, 2);
+    if (!step.has_value()) {
+        return std::nullopt;
+    }
+    return *step;
 }
 
 result::Status GameNavmesh::avoid(world::World& world, double seconds) {
@@ -415,6 +519,12 @@ result::Status GameNavmesh::avoid(world::World& world, double seconds) {
                                                     .ignores = row.layers.ignores});
     }
     velocities_.resize(agents_.size());
+    // More agents than it has room for: made again larger.
+    if (agents_.size() > avoidingRoom_) {
+        const std::size_t kRoom = std::bit_ceil(agents_.size());
+        RAWFRAME_TRY_ASSIGN(avoidance_, navigation::Avoidance::create({.maximumAgents = kRoom}));
+        avoidingRoom_ = kRoom;
+    }
     RAWFRAME_TRY(avoidance_->avoid(agents_,
                                    seconds,
                                    velocities_,
@@ -719,7 +829,10 @@ GameNavmeshStatistics GameNavmesh::statistics() const noexcept {
     GameNavmeshStatistics statistics{.avoided = avoided_,
                                      .obstacles = obstaclesAvoided_,
                                      .obstaclesLeftOut = obstaclesLeftOut_,
-                                     .bakesRefused = refused_};
+                                     .bakesRefused = refused_,
+                                     .flowBuilds = flowBuilds_,
+                                     .flowsSpent = flowsSpent_,
+                                     .flowsRefused = flowsRefused_};
     if (navmesh_ != nullptr) {
         const navigation::NavmeshStatistics& kBaked = navmesh_->statistics();
         statistics.bakes = kBaked.bakes;
@@ -750,6 +863,9 @@ void GameNavmesh::report(diagnostics::Emitter& emitter) const {
                  diagnostics::field("avoided", kNavigation.avoided),
                  diagnostics::field("obstacles", kNavigation.obstacles),
                  diagnostics::field("obstaclesLeftOut", kNavigation.obstaclesLeftOut),
+                 diagnostics::field("flowBuilds", kNavigation.flowBuilds),
+                 diagnostics::field("flowsSpent", kNavigation.flowsSpent),
+                 diagnostics::field("flowsRefused", kNavigation.flowsRefused),
                  diagnostics::field("fingerprint", std::string_view{fingerprint.data(), fingerprint.size()})});
 }
 
@@ -823,12 +939,101 @@ GridStep GameGrids::step(std::uint64_t id, double fromX, double fromY, double to
                     .found = kReached};
 }
 
+void GameGrids::beginTick() noexcept {
+    flowGoals_.clear();
+}
+
+void GameGrids::report(diagnostics::Emitter& emitter) const {
+    if (flowAskings_ == 0) {
+        return;
+    }
+    emitter.log(diagnostics::Severity::Info,
+                kNavigationGridSummary,
+                "the flow fields built across tilemaps",
+                {diagnostics::field("flowBuilds", flowBuilds_), diagnostics::field("flowsSpent", flowsSpent_)});
+}
+
+void NavigationTicks::begin(world::SystemContext& context) noexcept {
+    if (tick_ == context.tick.value) {
+        return;
+    }
+    tick_ = context.tick.value;
+    if (navmesh_ != nullptr) {
+        navmesh_->beginTick();
+    }
+    if (grids_ != nullptr) {
+        grids_->beginTick();
+    }
+}
+
+GridStep GameGrids::flowStep(std::uint64_t id, double fromX, double fromY, double toX, double toY, bool diagonal) {
+    GridStep made{.x = fromX, .y = fromY};
+    navigation::Grid* const kGrid = grid(id);
+    if (kGrid == nullptr || static_cast<std::size_t>(kGrid->columns()) * static_cast<std::size_t>(kGrid->rows()) >
+                                kMostGridFlowCellsAsked) {
+        return made;
+    }
+    const double kCell = cell(id);
+    const auto kFrom = cellAt(*kGrid, kCell, fromX, fromY);
+    const auto kTo = cellAt(*kGrid, kCell, toX, toY);
+    if (!kFrom.has_value() || !kTo.has_value()) {
+        return made;
+    }
+    const GridGoal kGoal{.id = id, .cell = *kTo, .diagonal = diagonal};
+    if (!std::ranges::contains(flowGoals_, kGoal)) {
+        if (flowGoals_.size() >= kGridFlowGoalsPerTick) {
+            ++flowsSpent_;
+            return made;
+        }
+        flowGoals_.push_back(kGoal);
+    }
+    ++flowAskings_;
+    auto kept = std::ranges::find(flows_, kGoal, &KeptGridFlow::goal);
+    if (kept == flows_.end()) {
+        kept = flows_.size() < kGridFlowGoalsPerTick ? flows_.emplace(flows_.end())
+                                                     : std::ranges::min_element(flows_, {}, &KeptGridFlow::asked);
+        *kept = KeptGridFlow{.goal = kGoal};
+        auto field = navigation::GridFlow::create(kMostGridFlowCellsAsked);
+        const std::array<navigation::GridCell, 1> kGoals = {*kTo};
+        // One refused stays kept with no field, and is not tried again
+        // while it is kept.
+        if (field.has_value() &&
+            kGrid->buildFlow(**field, kGoals, diagonal ? navigation::GridMoves::Eight : navigation::GridMoves::Four)
+                .has_value()) {
+            kept->field = std::move(*field);
+            ++flowBuilds_;
+        }
+    }
+    if (kept->field == nullptr) {
+        return made;
+    }
+    kept->asked = flowAskings_;
+    const auto kStep = kGrid->flowStep(*kept->field, *kFrom);
+    if (!kStep.has_value() || !kStep->found) {
+        return made;
+    }
+    // In the goal's cell, the goal itself; else the next cell's middle.
+    if (kStep->arrived) {
+        return GridStep{.x = toX, .y = toY, .remaining = static_cast<float>(kStep->cost), .found = true};
+    }
+    return GridStep{.x = (kStep->next.column + 0.5) * kCell,
+                    .y = -(kStep->next.row + 0.5) * kCell,
+                    .remaining = static_cast<float>(kStep->cost),
+                    .found = true};
+}
+
 double GameGrids::cell(std::uint64_t id) const noexcept {
     const auto kTilemap = std::ranges::find(tilemaps_, id, &GameTilemapResource::id);
     return kTilemap != tilemaps_.end() && kTilemap->map != nullptr ? kTilemap->map->cell : 0;
 }
 
 result::Status addGridDoors(kest::DoorTable& doors, GameGrids* grids) {
+    RAWFRAME_TRY(doors.add(kest::Door{.name = "Navigation.gridFlow",
+                                      .function = &gridFlowDoor,
+                                      .context = grids,
+                                      .takes = kGridTakes,
+                                      .gives = kGridGives,
+                                      .safeForUntrusted = true}));
     return doors.add(kest::Door{.name = "Navigation.gridNext",
                                 .function = &gridNextDoor,
                                 .context = grids,
@@ -840,6 +1045,14 @@ result::Status addGridDoors(kest::DoorTable& doors, GameGrids* grids) {
 result::Status addNavigationDoors(kest::DoorTable& doors, GameNavmesh* navmesh, const std::vector<GameArea>* areas) {
     RAWFRAME_TRY(doors.add(kest::Door{.name = "Navigation.next",
                                       .function = &nextDoor,
+                                      .context = navmesh,
+                                      .takes = kNextTakes,
+                                      .gives = kNextGives,
+                                      .safeForUntrusted = true}));
+    // A new goal builds a field over the whole navmesh, but a tick asks for
+    // no more than kFlowGoalsPerTick goals.
+    RAWFRAME_TRY(doors.add(kest::Door{.name = "Navigation.flow",
+                                      .function = &flowDoor,
                                       .context = navmesh,
                                       .takes = kNextTakes,
                                       .gives = kNextGives,

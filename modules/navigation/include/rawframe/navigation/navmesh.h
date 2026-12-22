@@ -124,14 +124,128 @@ enum class PathEnd : std::uint8_t {
     OffMesh
 };
 
+/// How an agent crosses a link, Maul Nav's kinds; a game names its own from
+/// kFirstGameLinkKind to kLinkKinds - 1.
+enum class LinkKind : std::uint8_t {
+    Jump = 0,
+    Drop = 1,
+    Climb = 2,
+    Ladder = 3,
+    Door = 4,
+    Teleport = 5,
+};
+inline constexpr std::uint8_t kFirstGameLinkKind = 6;
+inline constexpr std::uint8_t kLinkKinds = 64;
+
+/// A way from one point to another the ground does not make: a jump, a
+/// drop, a ladder, a door. Each end snaps, at every bake and commit, to the
+/// navmesh's nearest ground within `radius` meters (0 to 100) and the
+/// agent's step in height; a link whose ends do not both snap is not
+/// crossed. Crossing it costs `cost` (0 to a billion) on top of the way's
+/// meters. One-way from start to end unless `twoWay`. A `width` above
+/// nought (up to 100 m) makes the ends the middles of two edges that wide,
+/// crossed at points no farther apart than the agent's radius, each
+/// crossing taking one of the navmesh's links.
+struct Link {
+    Point start{};
+    Point end{};
+    double radius = 0.5;
+    double cost = 0;
+    std::uint8_t kind = 0;
+    bool twoWay = false;
+    double width = 0;
+};
+
+/// A link added to a navmesh: valid until it is removed.
+struct LinkId {
+    std::uint32_t slot = 0;
+    std::uint32_t generation = 0;
+
+    [[nodiscard]] bool operator==(const LinkId&) const noexcept = default;
+};
+
+/// A link as the last commit left it: whether both its ends snapped to the
+/// ground, and whether it may be crossed.
+struct LinkState {
+    bool attached = false;
+    bool enabled = false;
+};
+
+/// A link a path crosses: which, its kind, and the index in the path's
+/// points of where it is taken; where it lands is the next point.
+struct PathLink {
+    LinkId link;
+    std::uint8_t kind = 0;
+    std::size_t point = 0;
+};
+
+/// How links are made from a baked navmesh's open edges: an edge sampled
+/// every `spacing` meters (at least a cell), a drop to ground at most
+/// `dropMax` below and a jump across a gap at most `jumpMax` wide (each 0
+/// to 100, nought for none), a drop no deeper than `climbMax` both ways, a
+/// link left out where the ground already walks there within `detour`
+/// times as far (1 to a million, or nought to keep all) or where an earlier
+/// link's ends lie within `filterDistance` of both of its, and each made
+/// with `radius`, its kind's cost and kind.
+struct LinkGeneration {
+    double spacing = 1;
+    double dropMax = 3;
+    double jumpMax = 2;
+    double climbMax = 0.5;
+    double detour = 3;
+    double filterDistance = 1;
+    double radius = 0.5;
+    double dropCost = 2;
+    double jumpCost = 4;
+    std::uint8_t dropKind = static_cast<std::uint8_t>(LinkKind::Drop);
+    std::uint8_t jumpKind = static_cast<std::uint8_t>(LinkKind::Jump);
+};
+
+/// The most links one generation gives.
+inline constexpr std::size_t kMaximumGeneratedLinks = 4096;
+
 /// A path: how it ended, its corners from the start point on, the corridor
 /// pulled tight, and last the end point (or, short of it, the place
-/// reached); and its length in meters.
+/// reached); the links it crosses, in order; and its length in meters, a
+/// link's straight across.
 struct Path {
     PathEnd end = PathEnd::OffMesh;
     std::vector<Point> points;
+    std::vector<PathLink> links;
     double length = 0;
 };
+
+/// The most goals one flow field is built toward.
+inline constexpr std::size_t kMaximumFlowGoals = 64;
+
+/// What a flow field holds room for: polygons, tile slots and links, each
+/// at least the navmesh's for a build to succeed (Navmesh::flowRoom).
+struct FlowSettings {
+    /// 1 to 16,777,216.
+    std::size_t polygons = 65536;
+    /// 1 to 1,048,576.
+    std::size_t tiles = 4096;
+    /// 1 to 1,048,576.
+    std::size_t links = 4096;
+};
+
+/// The way on from a point by a flow field: whether a goal is reached from
+/// there (`found`), and whether the point is on a goal's polygon
+/// (`arrived`); where to head, the nearest point of the way into the next
+/// polygon, a link's takeoff point, or on a goal's polygon the goal; the
+/// link taken there, if it is one's takeoff; and what the way costs from
+/// the point, its meters weighed by the areas they cross, about. Off the
+/// navmesh or where no goal is reached, nothing is found and `toward` is
+/// the point.
+struct FlowStep {
+    bool found = false;
+    bool arrived = false;
+    Point toward{};
+    std::optional<LinkId> link;
+    double remaining = 0;
+};
+
+class NavmeshFlow;
 
 /// What a navmesh holds and what its bakes did.
 struct NavmeshStatistics {
@@ -172,8 +286,56 @@ public:
     /// The navmesh's nearest point to `point` within `reach`, none off it.
     [[nodiscard]] std::optional<Point> nearest(const Point& point, double reach = 2) const;
 
+    /// Adds `link`, crossed from the next bake or commit on, enabled.
+    /// Refused (`Invalid`) for a point not finite or past where the
+    /// navmesh's ground may lie, a radius, cost or width out of its bounds,
+    /// a kind of kLinkKinds or more, or edge ends at one place; `Limit` for
+    /// more crossings than the navmesh has room for.
+    /// The order links are added in breaks ties: of two links that make
+    /// ways of one cost, which is taken can change with it, so links that
+    /// are to give one way on every machine are added in one order.
+    [[nodiscard]] result::Result<LinkId> addLink(const Link& link);
+    /// Removes a link from the next commit on; refused for one not there.
+    [[nodiscard]] result::Status removeLink(LinkId link);
+    /// Lets a link be crossed or not from the next commit on, as a door is
+    /// unlocked and locked; refused for one not there.
+    [[nodiscard]] result::Status enableLink(LinkId link, bool enabled);
+    /// Commits the links added, removed, enabled and disabled since the
+    /// last bake or commit, snapping every link's ends again.
+    [[nodiscard]] result::Status commit();
+    /// A committed link's state; none for one not committed or removed.
+    [[nodiscard]] std::optional<LinkState> link(LinkId link) const;
+    /// The links `generation` makes from every open edge of the committed
+    /// navmesh, in tile, polygon, edge and sample order: the same navmesh
+    /// gives the same links. Refused for a value out of its bounds, and
+    /// (`Limit`) past kMaximumGeneratedLinks.
+    [[nodiscard]] result::Result<std::vector<Link>> generateLinks(const LinkGeneration& generation);
+
+    /// Room for a flow field over the navmesh as it now is, and as it may
+    /// grow before a power of two of polygons or tile slots is passed.
+    [[nodiscard]] FlowSettings flowRoom() const noexcept;
+    /// Builds `flow` over the committed navmesh: every polygon's cheapest
+    /// way on to the nearest of `goals` under `costs` (every area costing
+    /// one a meter without), each goal moved to the navmesh's nearest point
+    /// within `reach` as a path's ends are, and left out off it. A thousand
+    /// agents going to one place read one field instead of searching a
+    /// thousand times. The same calls in the same order give the same field
+    /// on every platform; of ways that cost the same, the one taken hangs on
+    /// the order tiles and links were added in. Refused (`Invalid`) for a goal or reach not finite,
+    /// a cost out of its bounds or more than kMaximumFlowGoals goals, and
+    /// (`Limit`) for a navmesh of more polygons, tile slots or links than
+    /// the field holds room for.
+    [[nodiscard]] result::Status
+    buildFlow(NavmeshFlow& flow, std::span<const Point> goals, double reach = 2, const PathCosts* costs = nullptr);
+    /// The way on from `from`, moved to the navmesh's nearest point within
+    /// `reach`, by `flow`. Refused (`Invalid`) for a point or reach not
+    /// finite, or a field not built on this navmesh as it now is (see
+    /// NavmeshFlow::current).
+    [[nodiscard]] result::Result<FlowStep> flowStep(const NavmeshFlow& flow, const Point& from, double reach = 2) const;
+
     /// A hash of every tile's bytes in place order (x, then z): equal
-    /// navmeshes give equal fingerprints on every platform.
+    /// navmeshes give equal fingerprints on every platform. Links are not
+    /// in it; whoever adds them folds them in.
     [[nodiscard]] std::uint64_t fingerprint() const noexcept;
 
     [[nodiscard]] const NavmeshStatistics& statistics() const noexcept;
@@ -181,7 +343,33 @@ public:
     struct State;
 
 private:
+    friend class NavmeshFlow;
     explicit Navmesh(std::unique_ptr<State> state) noexcept;
+    std::unique_ptr<State> state_;
+};
+
+/// A flow field over a navmesh: every polygon's way on toward goals, built
+/// by Navmesh::buildFlow and read by Navmesh::flowStep until the navmesh
+/// is baked or committed again.
+class NavmeshFlow {
+public:
+    /// A field with room `settings` gives; refused (`Invalid`) for a room
+    /// out of its bounds, and (`Limit`) when memory runs out.
+    [[nodiscard]] static result::Result<std::unique_ptr<NavmeshFlow>> create(const FlowSettings& settings = {});
+
+    NavmeshFlow(const NavmeshFlow&) = delete;
+    NavmeshFlow& operator=(const NavmeshFlow&) = delete;
+    ~NavmeshFlow();
+
+    /// Whether the field was built on `navmesh` as it now is: not since
+    /// baked or committed.
+    [[nodiscard]] bool current(const Navmesh& navmesh) const noexcept;
+
+    struct State;
+
+private:
+    friend class Navmesh;
+    explicit NavmeshFlow(std::unique_ptr<State> state) noexcept;
     std::unique_ptr<State> state_;
 };
 

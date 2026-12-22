@@ -6,6 +6,8 @@
 #include "rawframe/navigation/grid.h"
 #include "rawframe/test/test.h"
 
+#include <array>
+#include <cmath>
 #include <cstdlib>
 #include <memory>
 #include <string_view>
@@ -124,4 +126,84 @@ RAWFRAME_TEST(WhatIsNotAGridIsRefused) {
     RAWFRAME_EXPECT(Grid::create(many).has_value());
     many.costs.back() = 100;
     RAWFRAME_EXPECT(refused(many));
+}
+
+RAWFRAME_TEST(AGridFlowFieldLeadsEveryCellToItsNearestGoal) {
+    // A wall with its gap at the bottom, and dear cells beside it.
+    const std::unique_ptr<Grid> kGrid = grid({
+        ".....#....",
+        ".....#....",
+        ".....#....",
+        "..99.#....",
+        "..99......",
+    });
+    auto made = GridFlow::create(64);
+    RAWFRAME_EXPECT(kGrid != nullptr && made.has_value());
+    if (kGrid == nullptr || !made.has_value()) {
+        return;
+    }
+    GridFlow& flow = **made;
+    // Not built yet: refused.
+    RAWFRAME_EXPECT(!kGrid->flowStep(flow, {.column = 0, .row = 0}).has_value());
+    const std::array<GridCell, 1> kCorner = {GridCell{.column = 9, .row = 0}};
+    RAWFRAME_EXPECT(kGrid->buildFlow(flow, kCorner, GridMoves::Eight).has_value());
+    // From the far corner, cell by cell to the goal, at what the cheapest
+    // path costs.
+    for (const GridCell kStart : {GridCell{.column = 0, .row = 0}, GridCell{.column = 2, .row = 4}}) {
+        const auto kPath = kGrid->path(kStart, kCorner[0], GridMoves::Eight);
+        const auto kFirst = kGrid->flowStep(flow, kStart);
+        RAWFRAME_EXPECT(kPath.has_value() && kFirst.has_value());
+        if (!kPath.has_value() || !kFirst.has_value()) {
+            continue;
+        }
+        RAWFRAME_EXPECT(kFirst->found && !kFirst->arrived && std::abs(kFirst->cost - kPath->cost) < 1e-9);
+        GridCell at = kStart;
+        bool arrived = false;
+        for (int step = 0; step < 50 && !arrived; ++step) {
+            const auto kStep = kGrid->flowStep(flow, at);
+            if (!kStep.has_value() || !kStep->found) {
+                break;
+            }
+            arrived = kStep->arrived;
+            // Each step one cell, never into a closed one.
+            RAWFRAME_EXPECT(std::abs(kStep->next.column - at.column) <= 1 && std::abs(kStep->next.row - at.row) <= 1);
+            at = kStep->next;
+        }
+        RAWFRAME_EXPECT(arrived && at == kCorner[0]);
+    }
+    // From a closed cell, nothing.
+    const auto kClosed = kGrid->flowStep(flow, {.column = 5, .row = 0});
+    RAWFRAME_EXPECT(kClosed.has_value() && !kClosed->found);
+    // Of two goals, the nearer.
+    const std::array<GridCell, 2> kTwo = {GridCell{.column = 9, .row = 0}, GridCell{.column = 0, .row = 1}};
+    RAWFRAME_EXPECT(kGrid->buildFlow(flow, kTwo, GridMoves::Four).has_value());
+    const auto kNear = kGrid->flowStep(flow, {.column = 0, .row = 3});
+    RAWFRAME_EXPECT(kNear.has_value() && kNear->found && kNear->cost == 2 &&
+                    (kNear->next == GridCell{.column = 0, .row = 2}));
+    // Refused: a goal off the grid, a step off it, a field another grid
+    // built, one too small, and one of no room.
+    const std::array<GridCell, 1> kOff = {GridCell{.column = 10, .row = 0}};
+    RAWFRAME_EXPECT(!kGrid->buildFlow(flow, kOff, GridMoves::Eight).has_value());
+    RAWFRAME_EXPECT(kGrid->buildFlow(flow, kCorner, GridMoves::Eight).has_value());
+    RAWFRAME_EXPECT(!kGrid->flowStep(flow, {.column = -1, .row = 0}).has_value());
+    const std::unique_ptr<Grid> kOther = grid({"..", ".."});
+    RAWFRAME_EXPECT(kOther != nullptr && !kOther->flowStep(flow, {.column = 0, .row = 0}).has_value());
+    auto small = GridFlow::create(8);
+    RAWFRAME_EXPECT(small.has_value());
+    if (small.has_value()) {
+        const auto kCramped = kGrid->buildFlow(**small, kCorner, GridMoves::Eight);
+        RAWFRAME_EXPECT(!kCramped.has_value() && kCramped.error().code() == code(NavigationError::Limit));
+    }
+    const auto kNoRoom = GridFlow::create(0);
+    RAWFRAME_EXPECT(!kNoRoom.has_value() && kNoRoom.error().code() == code(NavigationError::Invalid));
+}
+
+RAWFRAME_TEST(AGridPathIsBoundedByItsCellsNotItsMeters) {
+    // Thirty cells of a hundred meters in a row.
+    auto made = Grid::create({.columns = 30, .rows = 1, .cellSize = 100, .costs = std::vector<double>(30, 1.0)});
+    RAWFRAME_EXPECT(made.has_value());
+    if (made.has_value()) {
+        const auto kPath = (*made)->path({.column = 0, .row = 0}, {.column = 29, .row = 0}, GridMoves::Four);
+        RAWFRAME_EXPECT(kPath.has_value() && kPath->end == PathEnd::Reached && kPath->length == 2900);
+    }
 }
