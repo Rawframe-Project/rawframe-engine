@@ -194,6 +194,7 @@ jobs:
 
       - name: Install the tools
         id: install
+        timeout-minutes: 12
         env:
           PART: ${{ matrix.part }}
         run: tools/setup_ci.sh "$PART"
