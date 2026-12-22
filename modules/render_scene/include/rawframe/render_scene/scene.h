@@ -351,6 +351,9 @@ struct SceneLights {
     /// reflect; and what reaches them besides from straight up and from
     /// straight down, in candela per square meter.
     float skyShare = 1;
+    /// How much of its look the sky is drawn with: all of it, but in a
+    /// probe's picture the share the surfaces reflect.
+    float skyShown = 1;
     std::array<float, 3> above{0, 0, 0};
     std::array<float, 3> below{0, 0, 0};
     /// The sun's disc in the sky: its middle's luminance and its glow's,
@@ -891,6 +894,12 @@ struct SceneFrame {
 /// `frame` without its reflection probes, in its list or its clusters: as
 /// a probe's own bake sees the scene.
 void withoutProbes(SceneFrame& frame) noexcept;
+
+/// The frame as a reflection probe's picture holds it: no probe's old
+/// picture in it, nothing that needs the frames before, the sky at the share
+/// the surfaces reflect of it, and no sun's disc or glow, whose reflection
+/// is each surface's highlight.
+void asReflected(SceneFrame& frame) noexcept;
 
 /// The limit points for the scene: the models one frame queues
 /// (the `recorded_commands_per_frame`, one draw each). Models past

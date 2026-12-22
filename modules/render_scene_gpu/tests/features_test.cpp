@@ -792,8 +792,10 @@ RAWFRAME_TEST(ALeafOverheadIsLitThroughByTheSunAndTheSkyUnlessInShadow) {
     // A leaf lying flat a meter and a half over the eye, its face down: the
     // sun and the sky are above it, and nothing below. In the second frame
     // a slab stands over it.
-    const auto kSeen = [&](bool sun, bool sky, bool shadows, bool covered) {
+    const auto kSeen = [&](bool sun, bool sky, bool shadows, bool covered, float above = 0, float below = 0) {
         SceneFrame frame = looking();
+        frame.lights.above = {above, above, above};
+        frame.lights.below = {below, below, below};
         if (!shadows) {
             frame.shadows.count = 0;
         }
@@ -842,4 +844,12 @@ RAWFRAME_TEST(ALeafOverheadIsLitThroughByTheSunAndTheSkyUnlessInShadow) {
     // The sky alone comes through too.
     const std::array<int, 3> kSky = kSeen(false, true, false, false);
     RAWFRAME_EXPECT(kSky[0] > 30 && kSky[0] > kSky[1] && kSky[1] > kSky[2]);
+    // And so does a light a game gives from above: the leaf is as bright by
+    // it as by a sky of the same light. What comes from below lights the
+    // face seen.
+    const std::array<int, 3> kAbove = kSeen(false, false, false, false, 20000);
+    RAWFRAME_EXPECT(std::abs(kAbove[0] - kSky[0]) <= 2 && std::abs(kAbove[1] - kSky[1]) <= 2 &&
+                    std::abs(kAbove[2] - kSky[2]) <= 2);
+    const std::array<int, 3> kBelow = kSeen(false, false, false, false, 0, 20000);
+    RAWFRAME_EXPECT(kBelow[1] > 30 && kBelow != kAbove);
 }

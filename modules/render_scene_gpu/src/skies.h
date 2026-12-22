@@ -11,7 +11,7 @@
 namespace rawframe::render_scene_gpu {
 
 /// What a sky between two pictures is mixed from: the pictures' ids and
-/// which reading of each it is, the first's side and levels, which the mix
+/// which image each is drawn from, the first's side and levels, which the mix
 /// takes, and how far it has gone from the first to the second in 256ths.
 struct SkyMixture {
     std::uint64_t from = 0;
@@ -53,9 +53,14 @@ public:
 private:
     mrhiDevice* native_ = nullptr;
     mrhiTextureId texture_{};
-    /// What the cube holds, nothing before it is drawn; and whether the
-    /// open frame draws it.
+    /// What the cube holds, nothing before it is drawn, and noted only once
+    /// a frame that drew it was submitted; what the open frame asks for;
+    /// and whether it draws it.
     SkyMixture held_;
+    SkyMixture asked_;
+    /// The cube's own side and levels.
+    std::uint32_t side_ = 0;
+    std::uint32_t levels_ = 0;
     bool draws_ = false;
     mrhiResourceId cube_{};
     mrhiResourceId from_{};

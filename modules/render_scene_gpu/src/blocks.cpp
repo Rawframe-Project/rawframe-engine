@@ -172,9 +172,13 @@ SkyBlock skyOf(const render_scene::SceneFrame& frame, const FrameBlock& block, c
         return light[0] > 0 || light[1] > 0 || light[2] > 0;
     };
     const bool kShows = kLit(kLights.disc) || kLit(kLights.halo);
-    return SkyBlock{.light = {kLights.sky[0], kLights.sky[1], kLights.sky[2], 0},
+    const float kShown = kLights.skyShown;
+    return SkyBlock{.light = {kLights.sky[0] * kShown, kLights.sky[1] * kShown, kLights.sky[2] * kShown, 0},
                     .environment = block.environment,
-                    .ground = {kLights.ground[0], kLights.ground[1], kLights.ground[2], kLights.graded ? 1.0F : 0.0F},
+                    .ground = {kLights.ground[0] * kShown,
+                               kLights.ground[1] * kShown,
+                               kLights.ground[2] * kShown,
+                               kLights.graded ? 1.0F : 0.0F},
                     .toDirection = toDirection,
                     .unjittered = block.unjittered,
                     .previous = block.previous,

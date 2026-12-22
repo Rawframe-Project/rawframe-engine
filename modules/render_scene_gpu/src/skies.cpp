@@ -36,7 +36,7 @@ result::Status SkyMix::declare(const SkyMixture* asked, mrhiResourceId from, mrh
     if (asked == nullptr) {
         return {};
     }
-    if (asked->side != held_.side || asked->levels != held_.levels) {
+    if (asked->side != side_ || asked->levels != levels_) {
         if (texture_.index1 != 0) {
             static_cast<void>(mrhiDestroyTexture(native_, texture_));
             texture_ = {};
@@ -51,14 +51,17 @@ result::Status SkyMix::declare(const SkyMixture* asked, mrhiResourceId from, mrh
         def.mipLevels = asked->levels;
         def.usage = mrhi_textureSampled | mrhi_textureRenderTarget;
         if (const mrhiResult kMade = mrhiCreateTexture(native_, &def, &texture_); kMade != mrhi_success) {
+            side_ = 0;
             return failed("the sky between two pictures could not be made", kMade);
         }
+        side_ = asked->side;
+        levels_ = asked->levels;
     }
     if (const mrhiResult kImported = mrhiImportTexture(native_, texture_, &cube_); kImported != mrhi_success) {
         return failed("the sky between two pictures could not join the frame", kImported);
     }
     draws_ = *asked != held_;
-    held_ = *asked;
+    asked_ = *asked;
     from_ = from;
     to_ = to;
     return {};
@@ -73,7 +76,7 @@ result::Status SkyMix::addPasses() {
         return {};
     }
     const std::array<mrhiAccess, 2> kSources = {wholeOf(from_, mrhi_accessSampled), wholeOf(to_, mrhi_accessSampled)};
-    for (std::uint32_t level = 0; level < held_.levels; ++level) {
+    for (std::uint32_t level = 0; level < asked_.levels; ++level) {
         for (std::uint32_t face = 0; face < 6; ++face) {
             mrhiPassDef def = mrhiDefaultPassDef();
             def.colorTargets[0].resource = cube_;
@@ -101,7 +104,7 @@ result::Status SkyMix::record(const Pipelines& pipelines) {
         const mrhiPassId kPass = passes_[at];
         // The share, the level and the face, as the shader reads its first
         // instance.
-        const std::uint32_t kInstance = (held_.share * 256) + (at / 6 * 8) + (at % 6);
+        const std::uint32_t kInstance = (asked_.share * 256) + (at / 6 * 8) + (at % 6);
         if (mrhiResult outcome = mrhi_success;
             (outcome = mrhiPass_Begin(native_, kPass)) != mrhi_success ||
             (outcome = mrhiPass_SetGraphicsPipeline(native_, kPass, pipelines.skyBlend.pipeline)) != mrhi_success ||
@@ -115,10 +118,8 @@ result::Status SkyMix::record(const Pipelines& pipelines) {
 }
 
 void SkyMix::ended(bool submitted) noexcept {
-    // The cube stays the size it is; what it holds is not known.
-    if (!submitted && draws_) {
-        held_.from = 0;
-        held_.to = 0;
+    if (draws_) {
+        held_ = submitted ? asked_ : SkyMixture{};
     }
     draws_ = false;
     passes_.clear();

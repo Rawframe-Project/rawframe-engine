@@ -105,6 +105,10 @@ public:
     /// levels are block-compressed; 0 and false for one not chosen.
     [[nodiscard]] std::uint64_t resource(std::uint64_t id) const noexcept;
     [[nodiscard]] bool compressed(std::uint64_t id) const noexcept;
+    /// What the chosen texture `id` is drawn from in the open frame: the
+    /// image it was chosen with, or the one before while that one is still
+    /// on its way; none for one not chosen.
+    [[nodiscard]] std::shared_ptr<const texture::Texture> image(std::uint64_t id) const noexcept;
     /// Whether the chosen texture `id` is a cube, bound as one.
     [[nodiscard]] bool cube(std::uint64_t id) const noexcept;
     /// Whether the chosen texture `id` is a volume, bound as one.

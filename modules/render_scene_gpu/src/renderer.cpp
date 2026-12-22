@@ -222,11 +222,17 @@ struct SceneRenderer::State {
         if (id == 0 || !sampled) {
             return;
         }
-        const std::shared_ptr<const texture::Texture> kPicture = textureGiven(id);
+        const std::shared_ptr<const texture::Texture> kGiven = textureGiven(id);
+        if (kGiven == nullptr || !isEnvironment(*kGiven)) {
+            return;
+        }
+        static_cast<void>(textures->choose(id, kGiven));
+        // What the device draws it from, which another image may still be on
+        // its way to replace: the light goes with the picture seen.
+        const std::shared_ptr<const texture::Texture> kPicture = textures->image(id);
         if (kPicture == nullptr || !isEnvironment(*kPicture)) {
             return;
         }
-        static_cast<void>(textures->choose(id, kPicture));
         auto place = std::ranges::find(skyPictures, id, &SkyPicture::id);
         if (place == skyPictures.end()) {
             place = skyPictures.begin() + (skyPictures.front().id == other ? 1 : 0);

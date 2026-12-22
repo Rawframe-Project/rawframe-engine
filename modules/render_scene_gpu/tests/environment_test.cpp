@@ -532,3 +532,101 @@ RAWFRAME_TEST(ASkyBetweenTwoPicturesIsTheirMix) {
         }
     }
 }
+
+RAWFRAME_TEST(AChangedPictureOfASkyBetweenTwoIsMixedAgainOnceItIsHeld) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    // Pictures too big for the uploads of one frame, of one color each.
+    const auto kBig = [](std::size_t channel) {
+        constexpr std::uint32_t kPictureSide = 704;
+        texture::Texture picture{.format = texture::Format::Rgba16Float, .faces = 6};
+        texture::Level level{.width = kPictureSide, .height = kPictureSide};
+        level.bytes.assign(std::size_t{kPictureSide} * kPictureSide * 6 * 8, std::byte{0});
+        const std::uint16_t kOne = texture::halfOf(1);
+        for (std::size_t at = channel * 2; at < level.bytes.size(); at += 8) {
+            level.bytes[at] = static_cast<std::byte>(kOne & 0xFFU);
+            level.bytes[at + 1] = static_cast<std::byte>(kOne >> 8U);
+        }
+        picture.levels.push_back(std::move(level));
+        return std::make_shared<const texture::Texture>(std::move(picture));
+    };
+    constexpr std::uint64_t kNext = 0x51c0ffee00000002ULL;
+    const std::shared_ptr<const texture::Texture> kRed = kBig(0);
+    std::shared_ptr<const texture::Texture> next = kBig(1);
+    const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) -> std::shared_ptr<const texture::Texture> {
+        return id == kPicture ? kRed : id == kNext ? next : nullptr;
+    };
+    SceneFrame frame = facing(0, 0);
+    frame.tonemapper = render_scene::Tonemapper::Linear;
+    frame.dither = false;
+    frame.lights.nextEnvironment = kNext;
+    frame.lights.nextShare = 0.5F;
+    const auto kSettled = [&] {
+        auto pixels = drawn(**framer, **made, frame, {}, kTextures);
+        std::uint32_t frames = 1;
+        for (; frames < 1000 && !(*made)->settled(); ++frames) {
+            pixels = drawn(**framer, **made, frame, {}, kTextures);
+        }
+        const std::array<float, 3> kSeen = pixels.has_value() ? lightAt(*pixels, 32, 32) : std::array<float, 3>{};
+        std::printf("after %u frames %.3f %.3f %.3f\n", frames, kSeen[0], kSeen[1], kSeen[2]);
+        return kSeen;
+    };
+    const std::array<float, 3> kGreen = kSettled();
+    RAWFRAME_EXPECT(kGreen[0] > 0.1F && std::abs(kGreen[0] - kGreen[1]) < 0.01F && kGreen[2] < 0.01F);
+    // The second picture changes and takes some frames to arrive.
+    next = kBig(2);
+    const std::array<float, 3> kBlue = kSettled();
+    RAWFRAME_EXPECT(kBlue[0] > 0.1F && std::abs(kBlue[0] - kBlue[2]) < 0.01F && kBlue[1] < 0.01F);
+}
+
+RAWFRAME_TEST(AProbesPictureHoldsTheSkyAsSurfacesReflectIt) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const std::shared_ptr<const texture::Texture> kCube =
+        cubeOf({{{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}});
+    const render_scene_gpu::TextureSource kTextures = [&kCube](std::uint64_t id) {
+        return id == kPicture ? kCube : nullptr;
+    };
+    for (const std::uint64_t kSky : {kPicture, std::uint64_t{0}}) {
+        SceneFrame frame = facing(0, 0);
+        frame.tonemapper = render_scene::Tonemapper::Linear;
+        frame.dither = false;
+        frame.lights.environment = kSky;
+        frame.lights.sky = {16000, 16000, 16000};
+        const auto kLook = [&](const SceneFrame& seen) {
+            const auto kPixels = drawn(**framer, **made, seen, {}, kTextures);
+            RAWFRAME_EXPECT(kPixels.has_value());
+            return kPixels.has_value() ? lightAt(*kPixels, 32, 32)[1] : 0.0F;
+        };
+        const float kBare = kLook(frame);
+        // With a sun in the middle of the view, and half of the sky's light
+        // for the surfaces.
+        frame.lights.skyShare = 0.5F;
+        frame.lights.toSun = {0, 0, -1};
+        frame.lights.sunWidth = 0.1F;
+        frame.lights.disc = {30000, 30000, 30000};
+        frame.lights.halo = {30000, 30000, 30000};
+        frame.lights.haloSpread = 0.2F;
+        const float kSeen = kLook(frame);
+        render_scene::asReflected(frame);
+        const float kReflected = kLook(frame);
+        std::printf("the sky %.3f, with a sun %.3f, in a probe's picture %.3f\n", kBare, kSeen, kReflected);
+        RAWFRAME_EXPECT(kBare > 0.2F && kSeen > kBare * 1.5F && std::abs(kReflected - (0.5F * kBare)) < 0.01F);
+    }
+}

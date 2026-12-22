@@ -501,6 +501,11 @@ std::uint64_t DeviceTextures::resource(std::uint64_t id) const noexcept {
     return 0;
 }
 
+std::shared_ptr<const texture::Texture> DeviceTextures::image(std::uint64_t id) const noexcept {
+    const auto kFound = state_->chosen.find(id);
+    return kFound != state_->chosen.end() ? kFound->second->source : nullptr;
+}
+
 bool DeviceTextures::cube(std::uint64_t id) const noexcept {
     const auto kFound = state_->chosen.find(id);
     return kFound != state_->chosen.end() && kFound->second->source->faces == 6;
