@@ -189,6 +189,12 @@ struct SkyChange {
     float share = 0;
 };
 
+/// `rawframe.model.SunShadows` as C++ reads it.
+struct SunShadows {
+    float distance = 0;
+    float first = 0;
+};
+
 /// `rawframe.model.SunDisc` as C++ reads it.
 struct SunDisc {
     float luminance = 0;

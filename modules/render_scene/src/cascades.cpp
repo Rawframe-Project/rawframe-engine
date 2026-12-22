@@ -33,7 +33,11 @@ void fitCascades(const ShadowSettings& settings,
         const float kPart = static_cast<float>(at + 1) / static_cast<float>(shadows.count);
         const float kUniform = near + ((settings.distance - near) * kPart);
         const float kLogarithmic = near * std::pow(settings.distance / near, kPart);
-        const float kEnd = (settings.logarithmicBlend * kLogarithmic) + ((1 - settings.logarithmicBlend) * kUniform);
+        // From a first cascade the game asks for, each as many times longer.
+        const float kAfter = shadows.count > 1 ? static_cast<float>(at) / static_cast<float>(shadows.count - 1) : 1;
+        const float kEnd = settings.first > near ? settings.first * std::pow(settings.distance / settings.first, kAfter)
+                                                 : (settings.logarithmicBlend * kLogarithmic) +
+                                                       ((1 - settings.logarithmicBlend) * kUniform);
         // The slice's bounding sphere: its center on the view's axis,
         // where it is nearest all eight corners.
         const float kNearHalf = start * kTan;

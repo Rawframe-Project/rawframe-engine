@@ -341,6 +341,20 @@ struct SkyChange {
     share: f32
 }
 
+// How far the sun's shadows reach, on any entity: `distance` meters ahead of
+// the eye, past which nothing is shaded, and `first`, the meters the first
+// and sharpest of their maps covers; the others share the way from there,
+// each as many times longer. A map is as fine as what it covers is small: a
+// room asks for a `first` of a few meters, open land for ten or twenty and a
+// `distance` of hundreds. A system may change both as the eye goes indoors.
+// A game declares at most one; without one, or with a distance not above
+// nought, the client's settings say (`scene.shadow_distance`). How many maps
+// there are and how many texels they have is always the client's.
+struct SunShadows {
+    distance: f32
+    first: f32
+}
+
 // The sun as the sky shows it, on any entity: a disc where the `Sun`
 // stands, as wide as its `angle` and in its color, sharp whatever the
 // sky's picture is, which is too coarse to hold it. `luminance` is its

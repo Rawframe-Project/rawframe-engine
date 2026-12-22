@@ -989,17 +989,23 @@ struct LightShadowSettings {
 };
 
 /// The typed cascade configuration, a profile's values: how many
-/// cascades, how far shadows reach, how the splits blend a logarithmic
+/// cascades, how far shadows reach, how far the first cascade does, nought
+/// for splits that blend a logarithmic
 /// scheme (one) with a uniform one (nought), and each cascade's side in
 /// texels. Cascades of nought draw no shadows.
 struct ShadowSettings {
     std::uint32_t cascades = 4;
     float distance = 100;
+    float first = 0;
     float logarithmicBlend = 0.8F;
     std::uint32_t side = 1024;
     /// For the sun's cascades and the punctual lights' atlas alike.
     ShadowFilter filter = ShadowFilter::Soft;
 };
+
+/// `settings` with the reach a game's `SunShadows` asks for, made sound:
+/// unchanged for a distance not finite or not above nought.
+[[nodiscard]] ShadowSettings shadowsOf(const std::optional<SunShadows>& asked, const ShadowSettings& settings) noexcept;
 
 /// The closed set of anti-aliasing methods: none, the first-party
 /// temporal one, the default, FXAA, the cheap one, run on the
@@ -1038,12 +1044,14 @@ struct SceneSettings {
     /// is this frame, before any placement.
     std::vector<schema::ComponentTypeId> tracking;
     /// The game's sun, sky, and fog components, what the sky gives,
-    /// changes to, and the sun's disc, if it declares them.
+    /// changes to, the sun's disc and its shadows' reach, if it declares
+    /// them.
     std::optional<schema::ComponentTypeId> sun;
     std::optional<schema::ComponentTypeId> sky;
     std::optional<schema::ComponentTypeId> skyLight;
     std::optional<schema::ComponentTypeId> skyChange;
     std::optional<schema::ComponentTypeId> sunDisc;
+    std::optional<schema::ComponentTypeId> sunShadows;
     std::optional<schema::ComponentTypeId> fog;
     /// The game's wind component, if it declares one.
     std::optional<schema::ComponentTypeId> wind;
@@ -1232,6 +1240,7 @@ struct GameScene {
     std::optional<schema::ComponentTypeId> skyLight;
     std::optional<schema::ComponentTypeId> skyChange;
     std::optional<schema::ComponentTypeId> sunDisc;
+    std::optional<schema::ComponentTypeId> sunShadows;
     std::optional<schema::ComponentTypeId> fog;
     std::optional<schema::ComponentTypeId> wind;
     std::vector<schema::ComponentTypeId> points;

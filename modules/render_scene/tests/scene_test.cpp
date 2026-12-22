@@ -388,13 +388,15 @@ RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
         "        focuses: [model.DepthOfField], contacts: [model.ContactShadows], marks: [model.Decal],\n"
         "        processes: [model.PostProcess], fountains: [model.ParticleEmitter], trails: [model.Trail],\n"
         "        beams: [model.Beam], fogs: [model.Fog],\n"
-        "        gifts: [model.SkyLight], discs: [model.SunDisc], turns: [model.SkyChange]) {\n}\n";
+        "        gifts: [model.SkyLight], discs: [model.SunDisc], turns: [model.SkyChange],\n"
+        "        reaches: [model.SunShadows]) {\n}\n";
     const std::string kModel = "component 3c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.look rawframe.model.Model\n";
     const std::string kLights = "component 5c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.sun rawframe.model.Sun\n"
                                 "component 6c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.sky rawframe.model.Sky\n"
                                 "component 4c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.fog rawframe.model.Fog\n"
                                 "component 8c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.gift rawframe.model.SkyLight\n"
                                 "component ae8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.disc rawframe.model.SunDisc\n"
+                                "component ce8e1f52-7d04-4a2b-9e61-0f5a2c7d3b19 shown.reach rawframe.model.SunShadows\n"
                                 "component be8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.turn rawframe.model.SkyChange\n";
     const std::string kLamps = "component 9c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.lamp rawframe.model.PointLight\n"
                                "component ac8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.torch rawframe.model.SpotLight\n"
@@ -423,7 +425,8 @@ RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
     RAWFRAME_EXPECT(
         kLoaded.has_value() && kLoaded->models == (std::vector<schema::ComponentTypeId>{kModelId}) &&
         kLoaded->sun == kSunId && kLoaded->sky == kSkyId && kLoaded->fog.has_value() &&
-        kLoaded->skyLight == kSkyLightId && kLoaded->sunDisc == kSunDiscId && kLoaded->skyChange == kSkyChangeId &&
+        kLoaded->skyLight == kSkyLightId && kLoaded->sunDisc == kSunDiscId && kLoaded->sunShadows == kSunShadowsId &&
+        kLoaded->skyChange == kSkyChangeId &&
         kLoaded->cameras == (std::vector<schema::ComponentTypeId>{
                                 schema::ComponentTypeId::fromText("7c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18"),
                                 schema::ComponentTypeId::fromText("7f8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18")}) &&

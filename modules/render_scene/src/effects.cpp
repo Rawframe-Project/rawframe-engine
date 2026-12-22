@@ -45,6 +45,17 @@ SceneOcclusion occlusionOf(const std::optional<AmbientOcclusion>& asked) noexcep
                           .intensity = std::min(asked->intensity, 4.0F)};
 }
 
+ShadowSettings shadowsOf(const std::optional<SunShadows>& asked, const ShadowSettings& settings) noexcept {
+    ShadowSettings made = settings;
+    if (!asked.has_value() || !std::isfinite(asked->distance) || asked->distance <= 0) {
+        return made;
+    }
+    // As far as the client's own setting may say.
+    made.distance = std::clamp(asked->distance, 1.0F, 10000.0F);
+    made.first = std::isfinite(asked->first) ? std::clamp(asked->first, 0.0F, made.distance) : 0.0F;
+    return made;
+}
+
 SceneBloom bloomOf(const std::optional<Bloom>& asked) noexcept {
     // A threshold that is no number is none that light can pass, and not the
     // nought that spreads it all.
