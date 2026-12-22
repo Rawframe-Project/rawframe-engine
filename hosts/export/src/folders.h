@@ -34,7 +34,7 @@ struct Exported {
     std::string channel;
     std::string gameResource;
     std::string port;
-    /// The client window's title.
+    /// The client window's title, or the page's.
     std::string title;
     /// The programs' suffix on this system (`.exe` on Windows).
     std::string suffix;

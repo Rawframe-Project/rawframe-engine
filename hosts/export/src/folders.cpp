@@ -257,6 +257,7 @@ bool writeWeb(const Exported& exported, const WebFiles& from, std::vector<std::s
                                      "\ncontent.library = library\nkest.plan_only = true\n"));
     play.add("files", std::move(files));
     play.add("port", document::Value::integer(std::stoll(exported.port)));
+    play.add("title", document::Value::string(exported.title));
     const auto kPlay = document::writeCanonicalRecord(play);
     const std::string kServer = "# The game's dedicated server, on every address, for browsers over\n"
                                 "# WebTransport, with an identity made as it starts, whose fingerprint the\n"

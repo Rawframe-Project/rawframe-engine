@@ -99,7 +99,7 @@ const port = await new Promise((resolve) => {
 const exported = join(work, 'exported');
 const site = join(exported, 'web');
 execFileSync(exportPath, [join(repository, 'games', name), exported, '--target', 'web', '--port', String(port),
-                          '--cook', cookPath, '--build', buildPath, '--server', serverPath, '--web-client', wasmPath,
+                          '--title', `${name}, in a browser`, '--cook', cookPath, '--build', buildPath, '--server', serverPath, '--web-client', wasmPath,
                           '--maul-window', windowPath, '--maul-rhi', devicePath, '--maul-ui', uiPath, '--page',
                           join(repository, 'hosts/web_client/page')],
              { stdio: ['ignore', 'inherit', 'inherit'] });
@@ -183,8 +183,7 @@ await new Promise((resolve) => http.listen(0, '127.0.0.1', resolve));
 // ships, which presents to a canvas, as Maul RHI's web runner does.
 const swiftShader = join(dirname(browserPath), 'vk_swiftshader_icd.json');
 const browser = await puppeteer.launch({
-    args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required', '--enable-unsafe-webgpu',
-           '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-angle=vulkan'],
+    args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-angle=vulkan'],
     env: Object.assign({}, env, { VK_ICD_FILENAMES: swiftShader, VK_DRIVER_FILES: swiftShader }),
 });
 
@@ -293,16 +292,29 @@ try {
     });
     await tab.goto(`http://127.0.0.1:${http.address().port}/`);
     await until(/page: play 0/, 30000);
-    // A 3D game's scene is drawn by a software rasterizer here: its canvas
-    // is made a quarter of the size, which the client follows as a window
-    // resized, so the page's drawing leaves its game time to play.
-    if (scened) {
-        await tab.evaluate(() => {
-            const canvas = document.querySelector('canvas');
-            canvas.style.width = '640px';
-            canvas.style.height = '360px';
-        });
-    }
+    // The canvas is as large as the page, whatever the page's size and the
+    // screen's pixels to a unit, and is drawn at the pixels it covers.
+    const fills = [];
+    const fill = async (width, height, deviceScaleFactor) => {
+        await tab.setViewport({ width, height, deviceScaleFactor });
+        const wanted = [width, height, width * deviceScaleFactor, height * deviceScaleFactor].join(' ');
+        let measured = '';
+        for (let waited = 0; waited < 5000 && measured !== wanted; waited += 100) {
+            await sleep(100);
+            measured = await tab.evaluate(() => {
+                const canvas = document.querySelector('canvas');
+                const box = canvas.getBoundingClientRect();
+                return [box.width, box.height, canvas.width, canvas.height].join(' ');
+            });
+        }
+        console.log(`page: a page of ${width} by ${height} at ${deviceScaleFactor} has a canvas of ${measured}`);
+        fills.push(measured === wanted);
+    };
+    // A 3D game's scene is drawn by a software rasterizer here: its page is
+    // small, so the drawing leaves its game time to play.
+    await (scened ? fill(480, 270, 2) : fill(900, 500, 2));
+    await (scened ? fill(640, 360, 1) : fill(1280, 720, 1));
+    const title = await tab.title();
     await until(/"code":"bots_admitted"/, 30000);
     // Runners' HUD, or Stalls', read by a screen reader: nothing but the
     // hidden button until it is pressed, then the HUD.
@@ -414,6 +426,11 @@ try {
         lit: shown > 1000,
         noGpuErrors: gpuErrors.length === 0,
         drawsAsExported,
+        fills: fills.every(Boolean),
+        titled: title === `${name}, in a browser`,
+        // The browser says so for each sound asked of it too early: once as
+        // the page opens its sound, never for the game's.
+        soundWaits: (clientLog.match(/AudioContext was not allowed to start/g) ?? []).length <= 1,
         hostable: readme.includes('--config server/server.conf') && readme.includes(`UDP port ${port}`),
     };
     if (!stalls && !quarry && !lighting) {
