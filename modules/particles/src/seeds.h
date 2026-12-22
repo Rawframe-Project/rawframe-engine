@@ -9,6 +9,13 @@
 
 namespace rawframe::particles {
 
+/// The body an entity's component makes, one no other makes: an effect's
+/// or an emitter's.
+[[nodiscard]] inline std::uint64_t bodyOf(world::EntityHandle entity, std::uint32_t component, bool effect) noexcept {
+    return (std::uint64_t{entity.slot} << 32U) | ((std::uint64_t{entity.generation} & 0x7FFFFFU) << 9U) |
+           ((component & 0xFFU) << 1U) | (effect ? 1U : 0U);
+}
+
 /// An emitter's seed when it names none: its identity, mixed.
 [[nodiscard]] inline std::uint32_t seedOf(world::EntityHandle entity, std::uint32_t component) noexcept {
     const std::uint64_t kKey = (std::uint64_t{entity.slot} << 32U) |

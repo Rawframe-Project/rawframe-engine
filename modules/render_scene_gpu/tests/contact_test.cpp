@@ -1,7 +1,9 @@
 // The contact shadows on lavapipe: with the shadow maps off and the
 // sun low on the left, the floor just right of a block standing on it is
 // darker with the contact shadows than without, and the floor far from
-// the block is as lit.
+// the block is as lit. A body of steam between the sun and the near floor
+// shades that and not the floor by the block, and its view asks for no
+// contact shadows.
 
 #include "fixture.h"
 #include "rawframe/render/frame.h"
@@ -50,6 +52,24 @@ SceneFrame yard(bool contacted) {
     return made;
 }
 
+/// The yard with a body before the sun, whose shadow falls within two meters
+/// of the eye.
+SceneFrame steamed() {
+    SceneFrame made = yard(false);
+    const auto& [kX, kY, kZ] = made.lights.toSun;
+    // Its map stands three meters toward the sun from the floor at the left
+    // of the picture's foot, ten meters along the sun's height and four deep.
+    made.particles.shadows = {{.corner = {-2.2F + (3 * kX) - (5 * kY), -2.25F + (3 * kY) + (5 * kX), -2},
+                               .edgeX = {0, 0, 4},
+                               .edgeY = {10 * kY, -10 * kX, 0},
+                               .away = {-2 * kX, -2 * kY, 0},
+                               .first = 0,
+                               .size = 4}};
+    // Four deep, standing halfway along on the mean.
+    made.particles.shadowCells.assign(16, {0x4400, 0x4000});
+    return made;
+}
+
 bool red(const std::array<int, 3>& pixel) {
     return pixel[0] > pixel[1] + 40;
 }
@@ -73,8 +93,10 @@ RAWFRAME_TEST(TheFloorBesideABlockIsShadedByContactShadows) {
     const auto kPlain = drawn(**framer, **made, yard(false), kMeshes);
     const auto kShaded =
         drawnWith(**framer, **made, yard(true), kMeshes, &render_scene_gpu::RendererStatistics::framesContactShadowed);
-    RAWFRAME_EXPECT(kPlain.has_value() && kShaded.has_value());
-    if (!kPlain.has_value() || !kShaded.has_value()) {
+    const auto kSteamed =
+        drawnWith(**framer, **made, steamed(), kMeshes, &render_scene_gpu::RendererStatistics::framesContactShadowed);
+    RAWFRAME_EXPECT(kPlain.has_value() && kShaded.has_value() && kSteamed.has_value());
+    if (!kPlain.has_value() || !kShaded.has_value() || !kSteamed.has_value()) {
         return;
     }
     // The block's foot, the lowest red pixel down the middle, and its right
@@ -101,5 +123,12 @@ RAWFRAME_TEST(TheFloorBesideABlockIsShadedByContactShadows) {
                 kBesideShaded[1],
                 kFarLit[1],
                 kFarShaded[1]);
+    const std::array<int, 3> kBesideSteamed = at(*kSteamed, right + 3, foot - 2);
+    const std::array<int, 3> kFarSteamed = at(*kSteamed, 3, kSide - 3);
+    std::printf("in the steam's shadow %d, beside the block %d\n", kFarSteamed[1], kBesideSteamed[1]);
+    // However deep, a body leaves a fifth of the sun: not as dark as where
+    // none of it comes.
+    RAWFRAME_EXPECT(kFarSteamed[1] + 20 < kFarLit[1] && kFarSteamed[1] > kBesideShaded[1] + 6);
+    RAWFRAME_EXPECT(std::abs(kBesideSteamed[1] - kBesideLit[1]) <= 3);
     RAWFRAME_EXPECT(kBesideShaded[1] + 30 < kBesideLit[1] && std::abs(kFarShaded[1] - kFarLit[1]) <= 3);
 }

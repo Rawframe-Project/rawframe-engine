@@ -69,7 +69,7 @@ uint64_t mvfxFeaturesOf(const mvfxCompiledEmitter* e)
         If(e->events != 0, MVFX_FEATURE_EVENTS) | If(e->plexus.enable, MVFX_FEATURE_PLEXUS) |
         If(e->ribbonIds != mvfx_ribbonNone, MVFX_FEATURE_RIBBON) |
         If(e->beam.enable, MVFX_FEATURE_BEAM) | If(e->unitPoints > 1, MVFX_FEATURE_UNITS) |
-        If(e->light.enable, MVFX_FEATURE_LIGHT) |
+        If(e->light.enable, MVFX_FEATURE_LIGHT) | If(e->covers != 0, MVFX_FEATURE_COVER) |
         If(e->sortMode != mvfx_sortNone, MVFX_FEATURE_SORT);
     return spawning | StoredFeatures(e) | MotionFeatures(e) | output;
 }

@@ -286,7 +286,9 @@ struct Vfx {
 /// (a curve's, a parameter's) is within its limit times the largest of it,
 /// so what is read here plays: every limit is at most Maul VFX's own.
 struct VfxLimits {
-    std::size_t parameters = 16;
+    /// Of the sixteen Maul VFX has, three are the ways to the
+    /// lights its particles hide from one another.
+    std::size_t parameters = 13;
     std::size_t emitters = 16;
     std::size_t bursts = 16;
     std::size_t forces = 8;

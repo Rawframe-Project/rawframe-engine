@@ -1,5 +1,6 @@
 #include "rawframe/particles/particles.h"
 
+#include "body.h"
 #include "playback.h"
 #include "simulation.h"
 
@@ -91,6 +92,15 @@ void Tally::add(const Frame& frame, const diagnostics::Emitter& emitter) noexcep
     ribbonsDrawn_ += frame.ribbons.size();
     ribbonsLeftOut_ += frame.ribbonsLeftOut;
     ribbonsHeld_ += frame.ribbonsHeld;
+    bodiesUncovered_ += frame.bodiesUncovered;
+    if (frame.bodiesUncovered > 0 && !uncoveredTold_) {
+        uncoveredTold_ = true;
+        emitter.log(diagnostics::Severity::Info,
+                    diagnostics::EventIdentity{"particles", "particles_unshaded"},
+                    "a view's lit effects ask for more shade than a frame may work out: the smallest "
+                    "as seen are lit without their particles hiding the light from one another",
+                    {diagnostics::field("effects", static_cast<std::uint64_t>(frame.bodiesUncovered))});
+    }
     if (frame.emittersLeftOut + frame.emittersHeld + frame.particlesLeftOut + frame.ribbonsLeftOut + frame.ribbonsHeld >
         0) {
         emitter.log(diagnostics::Severity::Warning,
@@ -104,14 +114,15 @@ void Tally::add(const Frame& frame, const diagnostics::Emitter& emitter) noexcep
     }
 }
 
-std::array<diagnostics::Field, 7> Tally::fields() const noexcept {
+std::array<diagnostics::Field, 8> Tally::fields() const noexcept {
     return {diagnostics::field("particleEmitters", emittersDrawn_),
             diagnostics::field("particleEmittersLeftOut", emittersLeftOut_),
             diagnostics::field("particleEmittersHeld", emittersHeld_),
             diagnostics::field("particlesLeftOut", particlesLeftOut_),
             diagnostics::field("ribbons", ribbonsDrawn_),
             diagnostics::field("ribbonsLeftOut", ribbonsLeftOut_),
-            diagnostics::field("ribbonsHeld", ribbonsHeld_)};
+            diagnostics::field("ribbonsHeld", ribbonsHeld_),
+            diagnostics::field("particleEffectsUnshaded", bodiesUncovered_)};
 }
 
 float secondsOn(const std::optional<double>& before, const std::optional<double>& shown, float elapsed) noexcept {
@@ -129,6 +140,48 @@ Particles::Particles(Particles&&) noexcept = default;
 Particles& Particles::operator=(Particles&&) noexcept = default;
 Particles::~Particles() = default;
 
+void Particles::lightBodies(Frame& frame, std::span<Placed> drawn, const Viewer& viewer) {
+    if (!viewer.sun.has_value() || !viewer.lit) {
+        return;
+    }
+    std::vector<bool> done(drawn.size());
+    std::vector<std::size_t> parts;
+    std::vector<BodyPoint> points;
+    std::vector<Vector> made;
+    for (std::size_t first = 0; first < drawn.size(); ++first) {
+        // Every lit emitter of the same body.
+        parts.clear();
+        points.clear();
+        for (std::size_t at = first; at < drawn.size() && !done[first]; ++at) {
+            EmitterDraw& draw = drawn[at].draw;
+            if (drawn[at].body != drawn[first].body || !viewer.lit(draw.material)) {
+                continue;
+            }
+            draw.lit = true;
+            parts.push_back(at);
+            for (const ParticleRecord& kRecord : std::span{frame.records}.subspan(draw.first, draw.count)) {
+                points.push_back({.place = kRecord.place,
+                                  .radius = kRecord.size / 2,
+                                  .opacity = std::clamp(kRecord.color[3], 0.0F, 1.0F),
+                                  .age = kRecord.through * draw.lifetime});
+            }
+        }
+        placeInBody(points, made);
+        auto across = made.cbegin();
+        for (const std::size_t kPart : parts) {
+            done[kPart] = true;
+            const EmitterDraw& kDraw = drawn[kPart].draw;
+            for (ParticleRecord& record : std::span{frame.records}.subspan(kDraw.first, kDraw.count)) {
+                for (std::size_t axis = 0; axis < 3; ++axis) {
+                    record.body.at(axis) = static_cast<std::int8_t>(
+                        std::lround(std::clamp(across->at(axis) / kFarthestAcross, -1.0F, 1.0F) * 127));
+                }
+                ++across;
+            }
+        }
+    }
+}
+
 void Particles::update(Frame& frame,
                        std::span<const EmitterInstance> emitters,
                        std::span<const TrailInstance> trails,
@@ -142,15 +195,19 @@ void Particles::update(Frame& frame,
     clock_ += kElapsed;
     frame.emitters.clear();
     frame.records.clear();
+    frame.shadows.clear();
+    frame.shadowCells.clear();
     frame.emittersLeftOut = 0;
     frame.emittersHeld = 0;
     frame.particlesLeftOut = 0;
+    frame.bodiesUncovered = 0;
     // The effects first, and the emitters in the room they leave.
     std::vector<Placed> drawn;
     Limits left = limits;
     left.maximumParticles =
         playback_->update(frame, drawn, effects, viewer, materials, limits, simulation_->flying(), clock_, kElapsed);
     simulation_->update(frame, drawn, emitters, viewer, materials, left, clock_, kElapsed);
+    lightBodies(frame, drawn, viewer);
     std::ranges::stable_sort(drawn, std::ranges::greater{}, &Placed::distance);
     frame.emitters.reserve(drawn.size());
     std::ranges::transform(drawn, std::back_inserter(frame.emitters), &Placed::draw);

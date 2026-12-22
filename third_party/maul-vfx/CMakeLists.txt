@@ -111,6 +111,9 @@ add_library(maul-vfx ${MAUL_LIBRARY_KIND}
     src/gas_liquid.c
     src/box.c
     src/read_format.c
+    src/cover.c
+    src/cover_step.c
+    src/cover_read.c
     src/water.c
     src/water_api.c
     src/water_step.c
@@ -224,6 +227,7 @@ if(MAUL_VFX_BUILD_TESTS)
     maul_add_test(gas_surface)
     maul_add_test(surface_mesh WHITEBOX)
     maul_add_test(gas_read WHITEBOX)
+    maul_add_test(cover WHITEBOX)
     maul_add_test(water)
     maul_add_test(water_shallow WHITEBOX)
     maul_add_test(water_couple WHITEBOX)

@@ -5,6 +5,7 @@
 // started one. An instance goes once its last particle has died, and what
 // an effect left in the air stays while its entity moves on.
 
+#include "effect.h"
 #include "placed.h"
 #include "rawframe/particles/particles.h"
 
@@ -50,12 +51,17 @@ private:
         bool made = false;
         std::uint32_t capacity = 0;
         std::size_t players = 0;
+        /// What its covers cost at the most, by its shading.
+        std::array<std::uint64_t, 3> cells{};
+        /// How far it reaches, by its document.
+        double reach = 1;
     };
-    using EffectKey = std::pair<Document, bool>;
+    using EffectKey = std::pair<Document, Seen>;
     using Effects = std::map<EffectKey, Effect>;
     struct Stage {
         mvfxInstanceId instance{};
         Effects::iterator effect;
+        Shade shade;
     };
     /// An entity's effect: its instances, only the last still emitting and
     /// that while `playing`.
@@ -82,6 +88,8 @@ private:
         std::array<float, 4> rotation{0, 0, 0, 1};
         /// How far it counts as, nearer than it is while it plays.
         float distance = 0;
+        /// How far it is.
+        double away = 0;
         Player* player = nullptr;
         bool jumped = false;
         /// What it names; whether it is to play that now; and whether it is
@@ -96,12 +104,12 @@ private:
     [[nodiscard]] Document documentOf(std::uint64_t id) const;
     /// The effect of a document, made the first time; none where it is
     /// refused.
-    Effects::iterator effectOf(const Document& document, bool sorted);
+    Effects::iterator effectOf(const Document& document);
     /// The values an entity gives the first parameters of what it plays.
     void giveParameters(mvfxInstanceId playing, const VfxInstance& instance, const vfx::Vfx& effect);
     void end(const Stage& stage);
     void end(Player& player);
-    void start(Player& player, const VfxInstance& instance, const Document& document, bool sorted);
+    void start(Player& player, const VfxInstance& instance, const Document& document);
     /// The effects that can play, nearest first, those the view has room for
     /// in the long run said so.
     [[nodiscard]] std::vector<Kept>
@@ -115,7 +123,17 @@ private:
                                          const Limits& limits,
                                          double elapsed,
                                          std::uint32_t& room);
-    void step(std::span<const Kept> kept, const Viewer& viewer, double through, std::int64_t ticks);
+    /// How `document` is seen by the view of the frame.
+    [[nodiscard]] Seen seenOf(const vfx::Vfx& document) const;
+    /// Gives the lit effects the view's shade (`giveShades`), and lets those
+    /// in view, or given another cover, take the steps that follow. The
+    /// answer is whether there are any lit ones: only a frame that also steps
+    /// may ask.
+    bool shade(Frame& frame, std::span<const Kept> kept, const Viewer& viewer, const Limits& limits, double elapsed);
+    /// One step of a frame; its last one works the covers out.
+    void step(std::span<const Kept> kept, const Viewer& viewer, double through, std::int64_t ticks, bool last);
+    /// The shadows the lit effects cast.
+    void cast(Frame& frame, std::span<const Kept> kept, const Viewer& viewer) const;
     void draw(Frame& frame,
               std::vector<Placed>& drawn,
               std::span<const Kept> kept,
@@ -129,6 +147,9 @@ private:
     Effects effects_;
     std::map<Key, Player> players_;
     std::vector<std::uint32_t> scratch_;
+    /// The frame's view and its materials' places, while it is updated.
+    const Viewer* viewer_ = nullptr;
+    const std::map<std::uint64_t, std::uint32_t>* materials_ = nullptr;
 };
 
 } // namespace rawframe::particles

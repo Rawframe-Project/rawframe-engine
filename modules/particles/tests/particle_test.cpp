@@ -668,5 +668,5 @@ RAWFRAME_TEST(AFrameHoldingParticlesIsTold) {
     tally.add(rig.update(0.1F), router.emitter());
     RAWFRAME_EXPECT(counted.held == 1);
     const auto kFields = tally.fields();
-    RAWFRAME_EXPECT(kFields.size() == 7);
+    RAWFRAME_EXPECT(kFields.size() == 8);
 }

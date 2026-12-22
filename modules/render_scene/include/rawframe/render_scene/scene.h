@@ -74,6 +74,8 @@ using MaterialBlob = std::array<float, material::kBlobFloats + material::kParame
 /// it (SceneMaterial's `translucent`), so a shadow is cut by what it covers:
 /// beside `material::blobOf`'s flags, in the same float.
 inline constexpr std::uint32_t kBlendsFlag = 32;
+/// The flag `material::blobOf` gives a material no light falls on.
+inline constexpr std::uint32_t kUnlitFlag = 1;
 inline constexpr std::size_t kFlagsAt = 15;
 
 /// A material's blob and its parameters as a device reads them.
@@ -216,6 +218,9 @@ struct ModelInstance {
 /// and lens, and the view's aspect.
 struct SceneCamera {
     std::array<double, 3> eye{0, 0, 0};
+    /// Between a headset's eyes, where this is one of them: what a limit
+    /// gives by distance goes by it, so both are given alike.
+    std::optional<std::array<double, 3>> head;
     /// Radians about +Y (nought looks along -Z), and above the ground.
     float yaw = 0;
     float pitch = 0;

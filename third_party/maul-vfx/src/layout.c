@@ -31,18 +31,17 @@ static uint32_t FormatBytes(mvfxFormat format)
 // The components a field may have, from low to high.
 static void ComponentRange(mvfxRecordField field, uint8_t* low, uint8_t* high)
 {
-    static const uint8_t lows[22] = {1, 1, 1, 1, 4, 1, 1, 1, 1, 1, 1,
-                                     1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1};
-    static const uint8_t highs[22] = {3, 3, 4, 1, 4, 3, 1, 1, 4, 1, 1,
-                                      3, 1, 1, 1, 1, 3, 3, 2, 1, 3, 3};
+    static const uint8_t lows[23] = {1, 1, 1, 1, 4, 1, 1, 1, 1, 1, 1, 1,
+                                     1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1};
+    static const uint8_t highs[23] = {3, 3, 4, 1, 4, 3, 1, 1, 4, 1, 1, 3,
+                                      1, 1, 1, 1, 3, 3, 2, 1, 3, 3, 4};
     *low = lows[field];
     *high = highs[field];
 }
 
 MVFX_NODISCARD static bool IsFieldValid(const mvfxLayoutField* f, uint32_t stride)
 {
-    if (!mvfxIsKind(f->field, mvfx_recordNeighborVelocity) ||
-        !mvfxIsKind(f->format, mvfx_formatUint32))
+    if (!mvfxIsKind(f->field, mvfx_recordCover) || !mvfxIsKind(f->format, mvfx_formatUint32))
     {
         return false;
     }

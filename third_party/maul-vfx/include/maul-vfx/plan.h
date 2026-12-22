@@ -628,6 +628,7 @@ extern "C"
 #define MVFX_FEATURE_SORT             (1ull << 31)
 #define MVFX_FEATURE_MESH_INDEX       (1ull << 32)
 #define MVFX_FEATURE_FRAME            (1ull << 33)
+#define MVFX_FEATURE_COVER            (1ull << 34)
 
     // A shape as compiled: its def's kind and numbers, its rotation made a
     // row-major matrix; a mesh shape's mode (its mesh by

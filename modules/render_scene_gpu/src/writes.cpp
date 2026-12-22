@@ -64,6 +64,8 @@ std::uint64_t writtenBytesOf(const render_scene::SceneFrame& frame) noexcept {
     bytes += (frame.postProcesses.size() + 1) * written(1, sizeof(PostBlock));
     bytes += written(1, sizeof(OverlayBlock)) + written(1, sizeof(GroundBlock)) +
              written(frame.overlay.size(), sizeof(PieceBlock));
+    bytes += written(frame.particles.shadows.size(), sizeof(particles::BodyShadow)) +
+             written(frame.particles.shadowCells.size(), sizeof(particles::ShadowCell));
     bytes += particles_gpu::besideBytesOf(frame.particles, frame.materials.size());
     return bytes;
 }

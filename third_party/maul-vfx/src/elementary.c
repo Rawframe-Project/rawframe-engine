@@ -252,6 +252,11 @@ static double LogDouble(double x)
     return (double)exponent * LN2 + 2.0 * s * p;
 }
 
+double mvfxLogDouble(double x)
+{
+    return LogDouble(x);
+}
+
 float mvfxPow(float x, float y)
 {
     if (y == 0.0f)

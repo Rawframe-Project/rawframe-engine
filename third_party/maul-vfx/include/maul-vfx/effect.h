@@ -9,6 +9,7 @@
 #define MAUL_VFX_EFFECT_H
 
 #include "maul-vfx/context.h"
+#include "maul-vfx/cover.h"
 #include "maul-vfx/curve.h"
 #include "maul-vfx/gas.h"
 #include "maul-vfx/grid.h"
@@ -1091,6 +1092,21 @@ extern "C"
         float drag;
     } mvfxWaterCoupling;
 
+    // An emitter's particles in its effect's covers (cover.h): each adds
+    // what it hides of the light to every cover it is in and gets its
+    // mvfx_recordCover from it. Particles alone may be, not units, rigid
+    // bodies, ribbons nor a beam's points. A def in none is not read.
+    typedef struct mvfxCoverCoupling
+    {
+        // The covers, bit c for mvfxEffectDef.covers[c]; 0 for none.
+        uint32_t covers;
+        // A particle hides this much (0 to 1; 1 in the default emitter def)
+        // times its alpha of the light at its middle, at most 0.99, falling
+        // to nothing at the edge of a disc as wide as the mean of its width
+        // and height.
+        float opacity;
+    } mvfxCoverCoupling;
+
     typedef struct mvfxEmitterDef
     {
         uint32_t cookie;
@@ -1260,6 +1276,8 @@ extern "C"
         // one to four components; NULL when customCount is 0.
         const mvfxCustomAttribute* custom;
         int32_t customCount;
+        // The cover its particles shade each other in.
+        mvfxCoverCoupling cover;
     } mvfxEmitterDef;
 
 // The cookie of an emitter def, which its default sets and the effect's
@@ -1311,6 +1329,11 @@ extern "C"
         // them.
         const mvfxWaterDef* waters;
         int32_t waterCount;
+        // Its covers, from 0 to MVFX_MAX_COVERS, each from
+        // mvfxDefaultCoverDef, NULL when coverCount is 0. The emitters
+        // naming one shade each other in it. The effect copies them.
+        const mvfxCoverDef* covers;
+        int32_t coverCount;
     } mvfxEffectDef;
 
 // The cookie of an effect def, which its default sets and

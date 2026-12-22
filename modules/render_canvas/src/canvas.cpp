@@ -254,7 +254,9 @@ struct Canvas::State {
                             std::abs(center[1]) - radius <= kHalfHeight;
                  },
              .forward = std::nullopt,
-             .wind = {}},
+             .wind = {},
+             .sun = std::nullopt,
+             .lit = {}},
             materialPlaces,
             settings.limits.particles,
             camera.elapsed);

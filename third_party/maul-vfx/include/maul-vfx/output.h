@@ -114,6 +114,11 @@ extern "C"
         // The offset from its velocity to its neighbors' mean velocity in
         // the world, 1 to 3 (0 where none).
         mvfx_recordNeighborVelocity = 21,
+        // The optical depth of its covers' particles between it and their
+        // lights as the last step left them, 1 to 4 (cover.h): component c
+        // is the effect's cover c's, exp(-depth) of whose light reaches it
+        // (0 where its emitter is not in that cover).
+        mvfx_recordCover = 22,
     };
 
     // How a field's components are written.
@@ -956,6 +961,89 @@ extern "C"
         mvfxContext* context, mvfxInstanceId instance, int32_t gas, const double origin[3],
         float level, const mvfxSurfaceMeshBuffers* buffers, int64_t* vertexCountOut,
         int64_t* indexCountOut);
+
+// The most optical depth a cover is read out with: past any that lets a
+// trace of light through, and within what a half float holds finely.
+#define MVFX_MAX_COVER_DEPTH 32.0f
+
+    // Where a cover's map lies in the world: its corner, the plane through
+    // it facing the light being at the nearest particle; its two edges,
+    // whole sides of it at right angles; and the way from the nearest
+    // particle to the farthest, straight away from the light. Texel (x, y)
+    // of size along each edge is about corner + edgeX (x + 1/2) / size +
+    // edgeY (y + 1/2) / size. A cell's size changes only in steps of
+    // 2^(1/4) and the corner only by whole cells, so a slowly moving body's
+    // shadow does not swim.
+    typedef struct mvfxCoverInfo
+    {
+        double corner[3];
+        float edgeX[3];
+        float edgeY[3];
+        float away[3];
+        int32_t size;
+        // Whether it holds a body: false with no particle living, before
+        // the first step and without a light, the frame then 0.
+        bool filled;
+    } mvfxCoverInfo;
+
+    /// Gives where a cover's map lies in the world, as the last step left
+    /// it.
+    ///
+    /// @param context   The context that owns the instance.
+    /// @param instance  The instance.
+    /// @param cover     The cover's index in its effect's def.
+    /// @param infoOut   Receives the map's place; zeroed on failure.
+    /// @return `mvfx_success`; `mvfx_errorStale` for an id that names no
+    ///         live instance; `mvfx_errorInvalid` for a NULL argument or a
+    ///         cover index out of range, which counts as misuse when the
+    ///         context is given; `mvfx_errorUnsupported` for a planned
+    ///         instance.
+    /// @par Thread safety
+    /// Safe from any thread; the context is used by one thread at a time,
+    /// except that outputs may run on several threads at once.
+    MVFX_NODISCARD MVFX_API mvfxResult mvfxInstance_GetCoverInfo(const mvfxContext* context,
+                                                                 mvfxInstanceId instance,
+                                                                 int32_t cover,
+                                                                 mvfxCoverInfo* infoOut);
+
+    // How a cover is read: float32 or float16, a row of cells from rowBytes
+    // to the next (0 for packed, else at least the packed size).
+    typedef struct mvfxCoverRead
+    {
+        mvfxFormat format;
+        uint32_t rowBytes;
+    } mvfxCoverRead;
+
+    /// Writes what a cover's whole body leaves of the light behind it, for
+    /// its shadow on the ground: size by size cells, along edgeX, then
+    /// edgeY, two values each. The first is the body's optical depth, at
+    /// most MVFX_MAX_COVER_DEPTH; the second is that depth times the body's
+    /// mean distance from the map's plane as a share of `away`, so that both
+    /// may be filtered and the mean had by dividing after. The outermost
+    /// cells are 0. A place on the ground beyond the body keeps
+    /// exp(-depth) of the light; one no farther than the mean lies within it
+    /// or in front.
+    ///
+    /// @param context    The context that owns the instance.
+    /// @param instance   The instance.
+    /// @param cover      The cover's index in its effect's def.
+    /// @param read       How to read it.
+    /// @param valuesOut  Receives the values, 0 with no body; its bytes
+    ///                   zeroed on failure.
+    /// @param bytes      valuesOut's size in bytes: at least the last value's end.
+    /// @return `mvfx_success`; `mvfx_errorStale` for an id that names no
+    ///         live instance; `mvfx_errorInvalid` for a NULL argument, a
+    ///         cover index, format or pitch out of range, or bytes too few,
+    ///         which counts as misuse when the context is given;
+    ///         `mvfx_errorUnsupported` for a planned instance.
+    /// @par Thread safety
+    /// Safe from any thread; the context is used by one thread at a time,
+    /// except that outputs may run on several threads at once.
+    MVFX_NODISCARD MVFX_API mvfxResult mvfxInstance_ReadCover(const mvfxContext* context,
+                                                              mvfxInstanceId instance,
+                                                              int32_t cover,
+                                                              const mvfxCoverRead* read,
+                                                              void* valuesOut, int64_t bytes);
 
 #ifdef __cplusplus
 }

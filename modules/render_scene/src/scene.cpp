@@ -548,12 +548,26 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
                      beams,
                      effects,
                      {.eye = camera.eye,
+                      .head = camera.head,
                       .sees =
                           [&kAxes, &kView](const Vector& center, float radius) {
                               return !outsideView(kAxes, kView, center, radius);
                           },
                       .forward = kForward,
-                      .wind = {}},
+                      .wind =
+                          [this](const std::array<double, 3>& place) {
+                              const std::array<float, 2> kWind = windAt(blowing, place[0], place[2]);
+                              return Vector{kWind[0], 0, kWind[1]};
+                          },
+                      .sun = frame.lights.toSun,
+                      // Light falls on what a game's material does not say
+                      // is unlit; one with no material is its color.
+                      .lit =
+                          [this](std::uint32_t material) {
+                              return material > 0 && material < frame.materials.size() &&
+                                     (static_cast<std::uint32_t>(frame.materials[material][kFlagsAt]) & kUnlitFlag) ==
+                                         0;
+                          }},
                      materials,
                      settings.limits.particles,
                      particles::secondsOn(flownTo, running, camera.elapsed));
@@ -833,6 +847,7 @@ void Scene::shownAt(double seconds, bool stands) noexcept {
         // Another time may run after this one.
         state_->flownTo.reset();
         state_->latest.seconds.reset();
+        state_->before.seconds.reset();
     }
 }
 

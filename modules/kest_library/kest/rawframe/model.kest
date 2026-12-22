@@ -508,8 +508,8 @@ struct PostProcess {
 // A particle emitter, on any entity, at its pose:
 // particles drawn as quads facing the eye, of the game's surface material
 // of the identity its `material` line gives it (nought for none: white),
-// its base color and texture times their color, its emission added,
-// unlit, laid over what is behind by their alpha, each a soft disc unless
+// its base color and texture times their color, its emission added, lit by
+// the scene unless the material is unlit, laid over what is behind by their alpha, each a soft disc unless
 // the texture's alpha shapes it, and faded where it meets what is behind.
 // `rate` a second, each living `lifetime` seconds, leaving at
 // `speed` meters a second along the pose's +Y, within `spread` radians of
@@ -561,7 +561,7 @@ struct ParticleEmitter {
 }
 
 // A trail, on any entity: a ribbon left behind its pose
-// as it moves, facing the eye, drawn as an emitter's particles are, of the
+// as it moves, facing the eye, unlit, laid over what is behind, of the
 // game's surface material of the identity `material` gives it (nought:
 // white). A point is left each time the pose has gone `spacing` meters
 // from the last (nought: every frame it moves), each lasting `lifetime`
@@ -583,7 +583,7 @@ struct Trail {
 // A beam, on any entity: a ribbon from its pose to its
 // far end `to` meters away (World axes), facing the eye, its middle bent
 // `bend` meters (World axes) on a quadratic curve cut into `segments`
-// pieces (nought: one), drawn as an emitter's particles are, of the game's
+// pieces (nought: one), unlit, laid over what is behind, of the game's
 // surface material of the identity `material` gives it (nought: white);
 // `widthStart` meters across at its pose and `widthEnd` at its far end,
 // `colorStart` to `colorEnd` (0xRRGGBBAA, sRGB) likewise; its texture

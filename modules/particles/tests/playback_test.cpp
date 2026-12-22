@@ -55,7 +55,9 @@ struct Rig {
                           return center[2] < radius;
                       },
                   .forward = Vector{0, 0, -1},
-                  .wind = {}};
+                  .wind = {},
+                  .sun = std::nullopt,
+                  .lit = {}};
 
     explicit Rig(vfx::Vfx effect, Limits held = {})
         : particles(Documents{{1, std::make_shared<const vfx::Vfx>(std::move(effect))}}), limits(held) {
@@ -534,4 +536,111 @@ RAWFRAME_TEST(AnEffectThatCannotPlayIsLeftOut) {
     rig.effects[0].player.vfx = 0;
     static_cast<void>(rig.run(4, 0.125F));
     RAWFRAME_EXPECT(rig.frame.records.size() >= 30 && rig.frame.records.size() <= 34 && rig.frame.emittersLeftOut == 0);
+}
+
+RAWFRAME_TEST(ALitEffectKnowsItsBody) {
+    // Two emitters of one effect, the second beside the first toward the
+    // sun, and an entity's own emitter, with a material no light falls on.
+    vfx::Emitter behind = steam();
+    behind.angle = {.minimum = 1, .maximum = 1, .parameter = std::nullopt};
+    // Thin steam: what stands behind it is dimmed, not black.
+    behind.color = 0xFFFFFF30;
+    behind.material = 5;
+    vfx::Emitter toward = behind;
+    toward.name = "toward";
+    toward.shape.at = {1, 0, 0};
+    Rig rig{effectOf({behind, toward})};
+    static_cast<void>(rig.place(-5));
+    rig.emitters.push_back({.entity = {.slot = 90, .generation = 1},
+                            .emitter = {.rate = 64, .lifetime = 1, .speed = 2, .sizeStart = 1, .sizeEnd = 1},
+                            .position = {0, 0, -20}});
+    rig.materials = {{5, 1}};
+    rig.viewer.sun = Vector{1, 0, 0};
+    rig.viewer.lit = [](std::uint32_t material) {
+        return material == 1;
+    };
+    static_cast<void>(rig.run(12, 0.125F));
+    RAWFRAME_EXPECT(rig.frame.emitters.size() == 3);
+    // How deep each stands in the shade, as halves, which rise as they do.
+    std::uint16_t deepToward = 0;
+    std::uint16_t deepBehind = 0;
+    std::uint16_t deepestSky = 0;
+    for (const EmitterDraw& kDraw : rig.frame.emitters) {
+        RAWFRAME_EXPECT(kDraw.lit == (kDraw.material == 1));
+        for (const ParticleRecord& kRecord : std::span{rig.frame.records}.subspan(kDraw.first, kDraw.count)) {
+            if (!kDraw.lit) {
+                RAWFRAME_EXPECT(kRecord.cover[0] == 0 && kRecord.body[0] == 0);
+                continue;
+            }
+            const bool kToward = kRecord.place[0] > 0.5F;
+            (kToward ? deepToward : deepBehind) = std::max(kToward ? deepToward : deepBehind, kRecord.cover[0]);
+            deepestSky = std::max(deepestSky, kRecord.cover[1]);
+            RAWFRAME_EXPECT(kToward ? kRecord.body[0] > 40 : kRecord.body[0] < -40);
+            // One radian, a half.
+            RAWFRAME_EXPECT(kRecord.angle == 0x3C00);
+        }
+    }
+    // Those behind twice as deep, one in a half's exponent; and the lower
+    // beneath the upper.
+    RAWFRAME_EXPECT(deepBehind > deepToward + 0x200 && deepestSky > 0x3000);
+    // The two cast one shadow away from the sun, not the entity's own emitter.
+    RAWFRAME_EXPECT(rig.frame.shadows.size() == 1 && rig.frame.shadows[0].away[0] < 0 &&
+                    rig.frame.shadowCells.size() ==
+                        std::size_t{rig.frame.shadows[0].size} * rig.frame.shadows[0].size &&
+                    std::ranges::any_of(
+                        rig.frame.shadowCells,
+                        [](const ShadowCell& cell) {
+                            return cell[0] > 0x3000;
+                        }));
+}
+
+RAWFRAME_TEST(APausedWorldIsShadedForTheEyeItIsSeenBy) {
+    vfx::Emitter thin = steam();
+    thin.color = 0xFFFFFF30;
+    // Cells for the coarse cover of one alone.
+    Rig rig{effectOf({thin}), {.maximumCoverCells = 400'000}};
+    static_cast<void>(rig.place(-5));
+    static_cast<void>(rig.place(-50));
+    rig.viewer.sun = Vector{0, 1, 0};
+    rig.viewer.lit = [](std::uint32_t) {
+        return true;
+    };
+    // Only what stands before the eye is seen.
+    rig.viewer.sees = [](const Vector& center, float radius) {
+        return center[2] < radius && center[2] > -20;
+    };
+    static_cast<void>(rig.run(32, 1.0F / 16));
+    // Where the particles of the one in view are in the World, along the way
+    // up, in order; and whether they hide the sun from one another.
+    const auto kSeen = [&rig] {
+        std::vector<float> places;
+        for (const ParticleRecord& kRecord : rig.frame.records) {
+            places.push_back(kRecord.place[1]);
+        }
+        std::ranges::sort(places);
+        return places;
+    };
+    const auto kShaded = [&rig] {
+        return std::ranges::any_of(rig.frame.records, [](const ParticleRecord& record) {
+            return record.cover[2] > 0;
+        });
+    };
+    const std::vector<float> kNear = kSeen();
+    RAWFRAME_EXPECT(kNear.size() > 60 && kShaded() && rig.frame.bodiesUncovered == 1);
+    // No time goes by for a thousand frames, while the eye cuts from one to
+    // the other and back: whichever it sees is shaded in that very frame,
+    // nothing is born, and nothing moves.
+    std::vector<float> far;
+    for (int at = 0; at < 1000; ++at) {
+        const bool kFar = at / 5 % 2 == 0;
+        rig.viewer.eye[2] = kFar ? -45 : 0;
+        static_cast<void>(rig.update(0));
+        far = kFar && far.empty() ? kSeen() : far;
+        RAWFRAME_EXPECT(kShaded() && rig.frame.shadows.size() == 1 && kSeen() == (kFar ? far : kNear));
+    }
+    // With cells for all, both are shaded; with none, neither.
+    rig.limits.maximumCoverCells = Limits{}.maximumCoverCells;
+    RAWFRAME_EXPECT(rig.update(0).bodiesUncovered == 0 && rig.frame.shadows.size() == 2);
+    rig.limits.maximumCoverCells = 0;
+    RAWFRAME_EXPECT(rig.update(0).bodiesUncovered == 2 && rig.frame.shadows.empty() && !kShaded());
 }

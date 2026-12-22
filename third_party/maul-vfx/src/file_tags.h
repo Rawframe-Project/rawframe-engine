@@ -413,6 +413,10 @@
 #define MVFX_TAG_CUSTOM_ATTRIBUTE_SCALED_OVER_LIFE 3u
 #define MVFX_TAG_CUSTOM_ATTRIBUTE_OVER_LIFE        4u
 
+// mvfxCoverCoupling
+#define MVFX_TAG_COVER_COUPLING_OPACITY 3u
+#define MVFX_TAG_COVER_COUPLING_COVERS  4u
+
 // mvfxEmitterDef
 #define MVFX_TAG_EMITTER_DEF_CAPACITY            1u
 #define MVFX_TAG_EMITTER_DEF_RATE                2u
@@ -470,6 +474,7 @@
 #define MVFX_TAG_EMITTER_DEF_SORT_MEASURE        59u
 #define MVFX_TAG_EMITTER_DEF_ORIENTATION_MODE    60u
 #define MVFX_TAG_EMITTER_DEF_RATE_PARAMETER      61u
+#define MVFX_TAG_EMITTER_DEF_COVER               62u
 
 // mvfxQualityLevel
 #define MVFX_TAG_QUALITY_LEVEL_CAPACITY_SCALE 1u
@@ -551,11 +556,18 @@
 #define MVFX_TAG_WATER_DEF_CLOSED_WALLS   17u
 #define MVFX_TAG_WATER_DEF_MODEL          18u
 
+// mvfxCoverDef
+#define MVFX_TAG_COVER_DEF_DIRECTION           1u
+#define MVFX_TAG_COVER_DEF_DIRECTION_PARAMETER 2u
+#define MVFX_TAG_COVER_DEF_SIZE                3u
+#define MVFX_TAG_COVER_DEF_SLICES              4u
+
 // mvfxEffectDef
 #define MVFX_TAG_EFFECT_DEF_EMITTERS       1u
 #define MVFX_TAG_EFFECT_DEF_PARAMETERS     2u
 #define MVFX_TAG_EFFECT_DEF_QUALITY_LEVELS 3u
 #define MVFX_TAG_EFFECT_DEF_GASES          4u
 #define MVFX_TAG_EFFECT_DEF_WATERS         5u
+#define MVFX_TAG_EFFECT_DEF_COVERS         6u
 
 #endif

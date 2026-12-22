@@ -1,7 +1,8 @@
 // Particles on lavapipe: a frame's particles are drawn where they are, in
 // their colors, and those a frame does not hold are not; a streak is drawn
 // back through where drag let its particle come from; one behind a model is
-// hidden; an emitting material with no opacity adds its light over what is
+// hidden; the sun, the sky, and a shadow fall on a lit one; an emitting
+// material with no opacity adds its light over what is
 // behind; a frame uploads what it may of every view's, the nearest first; a
 // ribbon is drawn across its points, its width about them; and light that
 // adds up past what the scene's target holds is drawn white, not black.
@@ -433,6 +434,123 @@ RAWFRAME_TEST(ARibbonIsDrawnAcrossItsPoints) {
         RAWFRAME_EXPECT(at(*kCrossed, 16, 31)[0] == 255 && at(*kCrossed, 40, 34)[0] == 255);
         RAWFRAME_EXPECT(at(*kCrossed, 32, 20) == at(*kSky, 32, 20));
     }
+}
+
+RAWFRAME_TEST(LightFallsOnALitParticle) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    material::Material grey;
+    grey.surface.baseColor = {0.5F, 0.5F, 0.5F};
+    // The sun level and to the right, a dim sky, no light from the ground.
+    SceneFrame frame = seen(render_scene::sceneBlobOf(material::blobOf(grey)), 0, 3);
+    frame.shadows.count = 0;
+    frame.lights.toSun = {1, 0, 0};
+    frame.lights.sun = {60000, 60000, 60000};
+    frame.lights.sky = {4000, 4000, 4000};
+    frame.lights.ground = {0, 0, 0};
+    frame.particles.emitters[0].lit = true;
+    // Its middle's red, or minus one.
+    const auto kShown = [&](const SceneFrame& given) {
+        const auto kPixels =
+            drawnWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
+        return kPixels.has_value() ? at(*kPixels, 32, 32)[0] : -1;
+    };
+    // At its body's side toward the sun, its middle, and the side away; and
+    // on the last, eight deep in the shade of the rest, dimmer and not black.
+    const auto kFacing = [&](std::int8_t across, std::uint16_t deep) {
+        SceneFrame given = frame;
+        given.particles.records[0].body = {across, 0, 0, 0};
+        given.particles.records[0].cover = {deep, deep};
+        return kShown(given);
+    };
+    const int kToward = kFacing(100, 0);
+    const int kBetween = kFacing(0, 0);
+    const int kAway = kFacing(-100, 0);
+    const int kBuried = kFacing(-100, 0x4800);
+    std::printf("lit: toward the sun %d, between %d, away %d, buried %d\n", kToward, kBetween, kAway, kBuried);
+    RAWFRAME_EXPECT(kToward > kBetween + 10 && kBetween > kAway + 10 && kAway > kBuried + 5 && kBuried > 0);
+    // In a wall's shadow, darker, and as bright as before past where the
+    // shadows go.
+    frame.lights = looking().lights;
+    frame.shadows = looking().shadows;
+    RAWFRAME_EXPECT(frame.shadows.count == 4);
+    render_scene::SceneDraw wall = box(5, 1, {1, 1, 1, 1});
+    // Toward the sun from the particle, out of the eye's sight of it.
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        wall.model[12 + axis] += frame.lights.toSun[axis] * 4;
+    }
+    const int kOpen = kShown(frame);
+    frame.shadows.casters = {wall};
+    for (std::size_t at = 0; at < frame.shadows.count; ++at) {
+        frame.shadows.cascades[at].firstCaster = 0;
+        frame.shadows.cascades[at].casterCount = 1;
+    }
+    const int kShaded = kShown(frame);
+    std::printf("in the open %d, in a shadow %d\n", kOpen, kShaded);
+    RAWFRAME_EXPECT(kOpen > kShaded + 10 && kShaded > 0);
+}
+
+RAWFRAME_TEST(ALitParticlesNormalTextureTurnsWithIt) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    // A texture that leans to the right everywhere.
+    texture::Texture leaning{.format = texture::Format::Rgba8};
+    leaning.levels.push_back(
+        {.width = 1, .height = 1, .bytes = {std::byte{230}, std::byte{128}, std::byte{204}, std::byte{255}}});
+    const auto kLeaning = std::make_shared<const texture::Texture>(std::move(leaning));
+    const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) {
+        return id == 0xb1 ? kLeaning : nullptr;
+    };
+    material::Material grey;
+    grey.surface.baseColor = {0.5F, 0.5F, 0.5F};
+    grey.textures.normal.id = 0xb1;
+    // The sun level and to the right.
+    SceneFrame frame = seen(render_scene::sceneBlobOf(material::blobOf(grey)), 0, 3);
+    frame.textures = {render_scene::SceneTextures{}};
+    frame.textures[0].normal.id = 0xb1;
+    frame.shadows.count = 0;
+    frame.lights.toSun = {1, 0, 0};
+    frame.lights.sun = {60000, 60000, 60000};
+    frame.lights.sky = {4000, 4000, 4000};
+    frame.particles.emitters[0].lit = true;
+    // At an angle, as a half float.
+    const auto kShown = [&](std::uint16_t angle) {
+        frame.particles.records[0].angle = angle;
+        for (int attempt = 0; attempt < 1000 && !(**made).settled(); ++attempt) {
+            static_cast<void>(drawn(**framer, **made, frame, kMeshes, kTextures));
+        }
+        const auto kPixels = drawn(**framer, **made, frame, kMeshes, kTextures);
+        return kPixels.has_value() ? at(*kPixels, 32, 32)[0] : -1;
+    };
+    static_cast<void>(
+        drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn, kTextures));
+    const int kToward = kShown(0);
+    const int kUp = kShown(0x3E48);
+    const int kAway = kShown(0x4248);
+    std::printf("leaning toward the sun %d, up %d, away %d\n", kToward, kUp, kAway);
+    RAWFRAME_EXPECT(kToward > kUp + 10 && kUp > kAway + 10 && kAway > 0);
 }
 
 RAWFRAME_TEST(ALineIsDrawnInItsOwnColor) {

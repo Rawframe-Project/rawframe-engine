@@ -9,6 +9,7 @@
 #ifndef MAUL_VFX_SRC_EFFECT_H
 #define MAUL_VFX_SRC_EFFECT_H
 
+#include "cover.h"
 #include "curve.h"
 #include "curve_integral.h"
 #include "gas.h"
@@ -112,10 +113,14 @@ enum
     // the particles' space: the rise of its velocity's X along X, Y and Z,
     // then its Y's, then its Z's.
     mvfx_attributeAffine = 94,
+    // The optical depth between a particle and the light of each cover it
+    // is in, one for each of the effect's covers, as the step's end found
+    // it.
+    mvfx_attributeCover = 103,
 };
 
 // How many attributes exist.
-#define MVFX_ATTRIBUTE_COUNT (mvfx_attributeAffine + 9)
+#define MVFX_ATTRIBUTE_COUNT (mvfx_attributeCover + MVFX_MAX_COVERS)
 
 // A sleeping body's still time: before and after its first sleeping
 // substep.
@@ -306,7 +311,17 @@ typedef struct mvfxCompiledEmitter
     // How its particles pour into a gas, and meet a water surface.
     mvfxGasSplat gasSplat;
     mvfxWaterCoupling water;
+    // The covers its particles are in, a bit each, and how much one hides
+    // at its middle, times its alpha.
+    uint32_t covers;
+    float coverOpacity;
 } mvfxCompiledEmitter;
+
+// Whether an emitter's particles are in cover c.
+MVFX_NODISCARD static inline bool mvfxIsInCover(const mvfxCompiledEmitter* emitter, int32_t c)
+{
+    return (emitter->covers >> (uint32_t)c & 1u) != 0;
+}
 
 // A compiled effect, in one block: this header, its emitters, their rate
 // curves and their bursts, its gases and its water surfaces.
@@ -338,6 +353,8 @@ typedef struct mvfxEffect
     int32_t gasCount;
     mvfxCompiledWater* waters;
     int32_t waterCount;
+    mvfxCoverDef covers[MVFX_MAX_COVERS];
+    int32_t coverCount;
 } mvfxEffect;
 
 // Bakes a rate curve over a loop's normalized age, its samples times rate.

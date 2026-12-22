@@ -147,7 +147,12 @@ using Documents = std::map<std::uint64_t, std::shared_ptr<const vfx::Vfx>>;
 /// A particle a frame draws, as the device reads it: where it is relative
 /// to the eye and its size (meters); its color and alpha (linear); its
 /// velocity (meters a second) and how far through its life it is, nought to
-/// one; and its flipbook's cell.
+/// one; its flipbook's cell; where it is across the body its emitter's
+/// particles make, for a lit one, each axis from minus one to one of 127ths,
+/// 1.25 times its edge; how deep in it the sun and the sky above are hidden
+/// from it, as optical depths (halves), the sun by a finer or a coarser map,
+/// the third, whose other is nought, and all nought for an unlit one; and its
+/// turn about the eye's way (radians, a half).
 struct ParticleRecord {
     std::array<float, 3> place{};
     float size = 0;
@@ -155,7 +160,9 @@ struct ParticleRecord {
     std::array<float, 3> velocity{};
     float through = 0;
     std::uint32_t cell = 0;
-    std::array<std::uint32_t, 3> unused{};
+    std::array<std::int8_t, 4> body{};
+    std::array<std::uint16_t, 3> cover{};
+    std::uint16_t angle = 0;
 
     friend bool operator==(const ParticleRecord&, const ParticleRecord&) = default;
 };
@@ -179,6 +186,9 @@ struct EmitterDraw {
     float lifetime = 0;
     std::array<float, 3> acceleration{};
     float drag = 0;
+    /// Whether light falls on it: its particles know their body and what
+    /// light is left them.
+    bool lit = false;
 
     friend bool operator==(const EmitterDraw&, const EmitterDraw&) = default;
 };
@@ -225,7 +235,36 @@ struct Limits {
     std::uint32_t maximumTrailPoints = 256;
     std::uint32_t maximumBeamSegments = 64;
     float maximumInheritedSpeed = 100;
+    /// What the lit effects of a view may spend a frame on their particles
+    /// hiding the light from one another, in cells of their covers: at the
+    /// very most some three and a half milliseconds of a desktop's processor.
+    std::uint64_t maximumCoverCells = 4'194'304;
 };
+
+/// The shadow the body of an effect's lit particles casts, as the device
+/// reads it: a square map facing the sun, its corner relative to the eye at
+/// the body's part nearest the sun, its two edges, and the way from there to
+/// the farthest part; and its first cell among the frame's, and its cells a
+/// side, along the first edge and then the second.
+struct BodyShadow {
+    std::array<float, 4> corner{};
+    std::array<float, 4> edgeX{};
+    std::array<float, 4> edgeY{};
+    std::array<float, 4> away{};
+    std::uint32_t first = 0;
+    std::uint32_t size = 0;
+    std::array<std::uint32_t, 2> none{};
+
+    friend bool operator==(const BodyShadow&, const BodyShadow&) = default;
+};
+static_assert(sizeof(BodyShadow) == 80, "the shader that casts a body's shadow reads it as 80 bytes");
+
+/// The body's optical depth at a cell of its shadow, and that times how far
+/// along its way it stands on the mean, nought to one (halves).
+using ShadowCell = std::array<std::uint16_t, 2>;
+
+/// The most bodies of a view that cast a shadow.
+inline constexpr std::size_t kMostBodyShadows = 8;
 
 /// What a view's frame draws of them: the emitters with particles that
 /// reach the view, at most the limit and as many past it that spawn no more,
@@ -247,6 +286,10 @@ struct Limits {
 struct Frame {
     std::vector<EmitterDraw> emitters;
     std::vector<ParticleRecord> records;
+    /// The shadows of the lit bodies that are largest as seen, in view or
+    /// not, and their cells.
+    std::vector<BodyShadow> shadows;
+    std::vector<ShadowCell> shadowCells;
     std::size_t emittersLeftOut = 0;
     std::size_t emittersHeld = 0;
     std::size_t particlesLeftOut = 0;
@@ -254,6 +297,9 @@ struct Frame {
     std::vector<RibbonPoint> ribbonPoints;
     std::size_t ribbonsLeftOut = 0;
     std::size_t ribbonsHeld = 0;
+    /// The lit effects whose particles hide no light from one another, as
+    /// the view's cover cells went to ones larger as seen.
+    std::size_t bodiesUncovered = 0;
 
     friend bool operator==(const Frame&, const Frame&) = default;
 };
@@ -270,7 +316,7 @@ public:
     void add(const Frame& frame, const diagnostics::Emitter& emitter) noexcept;
 
     /// Its counts as a summary's fields.
-    [[nodiscard]] std::array<diagnostics::Field, 7> fields() const noexcept;
+    [[nodiscard]] std::array<diagnostics::Field, 8> fields() const noexcept;
 
 private:
     std::uint64_t emittersDrawn_ = 0;
@@ -280,13 +326,16 @@ private:
     std::uint64_t ribbonsDrawn_ = 0;
     std::uint64_t ribbonsLeftOut_ = 0;
     std::uint64_t ribbonsHeld_ = 0;
+    std::uint64_t bodiesUncovered_ = 0;
+    bool uncoveredTold_ = false;
 };
 
 /// The seconds a view's particles go on for in a frame: as far as the
 /// presented World's time went, from `before` to `shown`, so what flies keeps
 /// with what moves where the World is late; nought for the first, where it
-/// went back, and where `elapsed` is, as in a view shown again. Where the World has no time that runs, as an edited
-/// one, `shown` is none and it is the Host's `elapsed`.
+/// went back, and where `elapsed` is, as in a view shown again. Where the
+/// World has no time that runs, as an edited one, `shown` is none and it is
+/// the Host's `elapsed`.
 [[nodiscard]] float
 secondsOn(const std::optional<double>& before, const std::optional<double>& shown, float elapsed) noexcept;
 
@@ -296,12 +345,22 @@ secondsOn(const std::optional<double>& before, const std::optional<double>& show
 /// where no particle is behind another.
 struct Viewer {
     std::array<double, 3> eye{};
+    /// Where it is measured from how far the effects are, where that is not
+    /// the eye: between a headset's two, so both are given alike.
+    std::optional<std::array<double, 3>> head;
     std::function<bool(const Vector& center, float radius)> sees;
     std::optional<Vector> forward;
     /// The wind at a place in the World, meters a second along its axes, for
     /// the effects whose emitters feel it; none where there is none.
     std::function<Vector(const std::array<double, 3>& place)> wind;
+    /// The unit way to the sun; and whether light falls on what is drawn
+    /// with a material, by its place among the view's. Without either,
+    /// nothing is lit.
+    std::optional<Vector> sun;
+    std::function<bool(std::uint32_t material)> lit;
 };
+
+struct Placed;
 
 /// One view's particles from frame to frame, simulated by Maul VFX on the
 /// client's clock, which the Host's timeline moves, whether or not a device
@@ -352,6 +411,8 @@ private:
     /// components of its kind it is.
     using Key = std::pair<world::EntityHandle, std::uint32_t>;
 
+    /// The lit emitters' particles given their light, body by body.
+    void lightBodies(Frame& frame, std::span<Placed> drawn, const Viewer& viewer);
     void makeRibbons(Frame& frame,
                      std::span<const TrailInstance> trails,
                      std::span<const BeamInstance> beams,

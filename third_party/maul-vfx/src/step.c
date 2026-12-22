@@ -6,6 +6,7 @@
 #include "step.h"
 
 #include "context.h"
+#include "cover_step.h"
 #include "emitter_step.h"
 #include "event.h"
 #include "force.h"
@@ -244,6 +245,10 @@ void mvfxStepInstance(mvfxInstance* instance, int64_t ticks)
     if (instance->stepped)
     {
         mvfxEndPlanStep(instance);
+    }
+    if (!instance->planned)
+    {
+        mvfxStepCovers(instance);
     }
     instance->gasesDue = !finished && instance->effect->gasCount + instance->effect->waterCount > 0;
     EndStep(instance);

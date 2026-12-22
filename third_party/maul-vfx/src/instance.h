@@ -404,10 +404,11 @@ typedef struct mvfxInstance
     // which the context steps once every instance's task has finished.
     bool gasesDue;
     mvfxEmitterState* emitters;
-    // Its gases' states and its water surfaces', one for each of its
-    // effect's, in its block with their fields and buffers.
+    // Its gases' states and its water surfaces' and its covers', one for each
+    // of its effect's, in its block with their fields and buffers.
     mvfxGasState* gases;
     mvfxWaterState* waters;
+    mvfxCoverState* covers;
     // Scratch for a step that may reach an emitter's capacity, sized for
     // the largest emitter: its death ticks, and the particles it accepts
     // that live past the step.
