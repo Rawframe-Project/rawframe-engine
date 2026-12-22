@@ -498,12 +498,22 @@ result::Status GameFiles::readMeshes(game_content::GameContent* content, const s
         if (!read.has_value()) {
             return std::unexpected<result::Error>{std::move(read).error().withContext("name", declared.path)};
         }
-        auto decoded = terrain::meshIn(read->descriptor().representation.text(), read->bytes());
+        // A terrain is kept as the ground it is too, which it is drawn from.
+        std::shared_ptr<const terrain::Ground> ground;
+        if (read->descriptor().representation.text() == terrain::kGroundRepresentation) {
+            auto kept = terrain::decode(read->bytes());
+            if (!kept.has_value()) {
+                return std::unexpected<result::Error>{std::move(kept).error().withContext("name", declared.path)};
+            }
+            ground = std::make_shared<const terrain::Ground>(std::move(*kept));
+        }
+        auto decoded = ground != nullptr ? terrain::meshOf(*ground) : mesh::decode(read->bytes());
         if (!decoded.has_value()) {
             return std::unexpected<result::Error>{std::move(decoded).error().withContext("name", declared.path)};
         }
-        meshes_.push_back(
-            physics3d::BodyMesh{.id = declared.id, .mesh = std::make_shared<const mesh::Mesh>(std::move(*decoded))});
+        meshes_.push_back(physics3d::BodyMesh{.id = declared.id,
+                                              .mesh = std::make_shared<const mesh::Mesh>(std::move(*decoded)),
+                                              .ground = std::move(ground)});
         meshDigests_.push_back(base::sha256(read->bytes()));
     }
     return {};

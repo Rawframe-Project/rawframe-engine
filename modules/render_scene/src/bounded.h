@@ -4,10 +4,12 @@
 // it and its parts joined into runs of one material.
 
 #include "rawframe/mesh/mesh.h"
+#include "rawframe/render_scene/scene.h"
 #include "space.h"
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace rawframe::render_scene {
@@ -27,6 +29,9 @@ struct Bounded {
     float radius = 0;
     /// Its parts, the next joined to one of the same material.
     std::vector<Run> runs;
+    /// What a frame lists it as where it is a ground, its entity and place
+    /// left to that.
+    std::optional<SceneGround> ground;
 };
 
 /// `made` bounded, its runs joined.

@@ -50,6 +50,8 @@ mrhiFormat formatOf(texture::Format format) noexcept {
         return mrhi_formatEtc2Rgba8Unorm;
     case texture::Format::Etc2Rgba8Srgb:
         return mrhi_formatEtc2Rgba8UnormSrgb;
+    case texture::Format::R32Float:
+        return mrhi_formatR32Float;
     }
     return mrhi_formatRgba8Unorm;
 }
@@ -313,6 +315,7 @@ bool samples(const AdapterDescription& adapter, texture::Format format) noexcept
     case texture::Format::Rgba8Srgb:
     case texture::Format::Rgba16Float:
     case texture::Format::R8:
+    case texture::Format::R32Float:
         return true;
     }
     return false;

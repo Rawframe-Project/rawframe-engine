@@ -20,6 +20,8 @@
 #include "rawframe/render_scene/components.h"
 #include "rawframe/result/result.h"
 #include "rawframe/schema/registry.h"
+#include "rawframe/terrain/ground.h"
+#include "rawframe/texture/texture.h"
 #include "rawframe/view/gizmo.h"
 #include "rawframe/view/headset.h"
 #include "rawframe/view/preview.h"
@@ -163,9 +165,12 @@ struct ScenePostProcess {
     friend bool operator==(const ScenePostProcess&, const ScenePostProcess&) = default;
 };
 
+/// A mesh models may name; the ground it was made from too where it is a
+/// terrain, which a frame then lists.
 struct SceneMesh {
     std::uint64_t id = 0;
     std::shared_ptr<const mesh::Mesh> mesh;
+    std::shared_ptr<const terrain::Ground> ground;
 };
 
 /// A model as the extract stage copies it out of the World: owned values,
@@ -724,6 +729,28 @@ inline constexpr std::size_t kMostOverlayPieces = 2048;
 /// as the large editors draw theirs.
 inline constexpr float kOverlayBehind = 1.0F;
 
+/// A terrain a model shows, for what reads the ground by place instead of
+/// drawing it (what grows on it, what its hills shade): sample (column, row)
+/// is at `position` plus (column * cell, its height, row * cell) in the
+/// World, and texel (column, row) of its textures, which `Scene::texture`
+/// gives by these identities. `height` is one level of 32-bit floats, in
+/// meters, to be read exactly; `weights` hold four layers each, filtered
+/// (terrain::Pictures), nought past the last. `ground` is what they were
+/// made of: its layers' names, in the textures' order, and its samples for
+/// the CPU (`terrain::heightAt`).
+struct SceneGround {
+    world::EntityHandle entity;
+    std::array<double, 3> position{0, 0, 0};
+    std::uint32_t columns = 0;
+    std::uint32_t rows = 0;
+    float cell = 1;
+    std::uint64_t height = 0;
+    std::array<std::uint64_t, 4> weights{};
+    std::shared_ptr<const terrain::Ground> ground;
+
+    friend bool operator==(const SceneGround&, const SceneGround&) = default;
+};
+
 struct SceneFrame {
     /// World axes to the eye's, and the eye's to clip space (reversed-Z,
     /// infinite far).
@@ -807,6 +834,11 @@ struct SceneFrame {
     std::size_t tracked = 0;
     /// Outside the view.
     std::size_t culled = 0;
+    /// Every terrain shown, in view or not, by mesh and then entity; and
+    /// those not listed for being turned or scaled, whose samples lie on no
+    /// grid of the World's.
+    std::vector<SceneGround> grounds;
+    std::size_t groundsAskew = 0;
     /// Drawing nothing: mesh nought, alpha nought, or a scale of nought.
     std::size_t hidden = 0;
     /// A value not finite.
@@ -1062,6 +1094,8 @@ public:
     /// The mesh a Model names by `id`: the game's or the engine's; none for
     /// another.
     [[nodiscard]] std::shared_ptr<const mesh::Mesh> mesh(std::uint64_t id) const;
+    /// A texture a SceneGround names by `id`; none for another.
+    [[nodiscard]] std::shared_ptr<const texture::Texture> texture(std::uint64_t id) const;
 
     struct State;
 

@@ -141,6 +141,24 @@ std::size_t smooth(Terrain& terrain, const Brush& brush, double strength);
 /// edge, the other layers giving way each by its share; how many changed.
 std::size_t paint(Terrain& terrain, const Brush& brush, std::uint8_t layer);
 
+/// Whether the cell's two triangles meet along the line from its first
+/// sample to the one across from it (columns and rows both one on), or along
+/// the other: in turn, as the squares of a chessboard, which is how Maul3D
+/// splits a height field's. What is drawn, stood on and
+/// sampled all ask here.
+[[nodiscard]] constexpr bool splitsAcross(std::uint32_t column, std::uint32_t row) noexcept {
+    return (column + row) % 2 == 0;
+}
+
+/// The cell's two triangles, counter-clockwise from above, as places from
+/// its first sample in a grid of `columns` samples a row.
+[[nodiscard]] constexpr std::array<std::uint32_t, 6>
+cellCorners(std::uint32_t column, std::uint32_t row, std::uint32_t columns) noexcept {
+    const std::uint32_t kAcross = columns + 1;
+    return splitsAcross(column, row) ? std::array<std::uint32_t, 6>{0, kAcross, 1, 0, columns, kAcross}
+                                     : std::array<std::uint32_t, 6>{1, 0, columns, 1, columns, kAcross};
+}
+
 /// The ground's height in meters at `x` `z` from the terrain's origin, on
 /// the two triangles of the cell there that its mesh is made of, so what
 /// stands there stands on what is drawn and collided with; none off

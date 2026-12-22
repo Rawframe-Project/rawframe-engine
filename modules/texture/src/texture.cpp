@@ -47,6 +47,7 @@ bool compressed(Format format) noexcept {
     return isBlockCompressed(format);
 }
 
+/// The formats a cooked texture may be in.
 constexpr std::array<Format, 10> kFormats = {Format::Rgba8,
                                              Format::Rgba8Srgb,
                                              Format::Bc7,
@@ -80,6 +81,8 @@ std::uint32_t vulkanFormat(Format format) noexcept {
         return 151; // VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK
     case Format::Etc2Rgba8Srgb:
         return 152; // VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK
+    case Format::R32Float:
+        break; // never cooked
     }
     return 0;
 }
@@ -314,6 +317,8 @@ std::string_view nameOf(Format format) noexcept {
         return "etc2_rgba8";
     case Format::Etc2Rgba8Srgb:
         return "etc2_rgba8_srgb";
+    case Format::R32Float:
+        return "r32f";
     }
     return "unknown";
 }
@@ -431,6 +436,9 @@ Layout layoutOf(const Texture& texture) {
 
 result::Result<std::vector<std::byte>> encode(const Texture& texture, const TextureLimits& limits) {
     RAWFRAME_TRY(validate(texture, limits));
+    if (texture.format == Format::R32Float) {
+        return bad("a texture of 32-bit floats is made as a game loads, not cooked");
+    }
     Layout layout = layoutOf(texture);
     std::vector<std::byte> out = std::move(layout.head);
     out.reserve(layout.end);

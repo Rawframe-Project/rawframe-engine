@@ -32,6 +32,7 @@
 #include "rawframe/physics/rewind.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/result/result.h"
+#include "rawframe/terrain/ground.h"
 #include "rawframe/world/schedule.h"
 #include "rawframe/world_runtime/simulation.h"
 
@@ -45,10 +46,12 @@
 namespace rawframe::physics3d {
 
 /// A mesh bodies may be made of: the identity a Mesh3D names it by, and its
-/// triangles, shared with whatever else reads them.
+/// triangles, shared with whatever else reads them; and the ground they were
+/// made from where it is a terrain, for what draws it.
 struct BodyMesh {
     std::uint64_t id = 0;
     std::shared_ptr<const mesh::Mesh> mesh;
+    std::shared_ptr<const terrain::Ground> ground;
 };
 
 struct Physics3DSettings {
