@@ -1,6 +1,7 @@
 #include "rawframe/terrain/ground.h"
 
 #include "rawframe/mesh/errors.h"
+#include "samples.h"
 
 #include <algorithm>
 #include <bit>
@@ -332,60 +333,58 @@ result::Result<Ground> join(const Terrain& terrain, const Beside& beside) {
     return made;
 }
 
-result::Result<mesh::Mesh> meshOf(const Ground& ground) {
+void addSample(mesh::Mesh& into, const Ground& ground, std::uint32_t column, std::uint32_t row) {
     const Terrain& kTerrain = ground.terrain;
-    mesh::Mesh made;
-    const auto kHeight = [&kTerrain](std::uint32_t column, std::uint32_t row) {
-        return static_cast<double>(kTerrain.heights[(static_cast<std::size_t>(row) * kTerrain.columns) + column]) /
-               1000;
+    const auto kHeight = [&kTerrain](std::uint32_t at, std::uint32_t along) {
+        return static_cast<double>(kTerrain.heights[(static_cast<std::size_t>(along) * kTerrain.columns) + at]) / 1000;
     };
-    // The slope at a sample along one axis, from the samples either side of
-    // it, or at an edge the one.
-    const auto kSlope = [&](std::uint32_t at, std::uint32_t samples, const auto& height) {
+    into.positions.push_back({static_cast<float>(column * kTerrain.cell),
+                              static_cast<float>(kHeight(column, row)),
+                              static_cast<float>(row * kTerrain.cell)});
+    into.uvs.push_back({static_cast<float>(column) / static_cast<float>(kTerrain.columns - 1),
+                        static_cast<float>(row) / static_cast<float>(kTerrain.rows - 1)});
+    // On a seam it faces the way the seam does.
+    const auto kSeam = [&ground](Side side, bool on, std::uint32_t along) -> const Facing* {
+        const std::vector<Facing>& kSide = ground.seams[static_cast<std::size_t>(side)];
+        return on && !kSide.empty() ? &kSide[along] : nullptr;
+    };
+    for (const Facing* const kFaces : {kSeam(Side::West, column == 0, row),
+                                       kSeam(Side::East, column + 1 == kTerrain.columns, row),
+                                       kSeam(Side::North, row == 0, column),
+                                       kSeam(Side::South, row + 1 == kTerrain.rows, column)}) {
+        if (kFaces != nullptr) {
+            const double kX = static_cast<double>(kFaces->x) / kFacingOne;
+            const double kZ = static_cast<double>(kFaces->z) / kFacingOne;
+            const double kY = std::sqrt(std::max(1 - (kX * kX) - (kZ * kZ), 0.0));
+            into.normals.push_back({static_cast<float>(kX), static_cast<float>(kY), static_cast<float>(kZ)});
+            return;
+        }
+    }
+    // The slope along one axis, from the samples either side of it, or at an
+    // edge the one.
+    const auto kSlope = [&kTerrain](std::uint32_t at, std::uint32_t samples, const auto& height) {
         const std::uint32_t kBefore = at > 0 ? at - 1 : at;
         const std::uint32_t kAfter = at + 1 < samples ? at + 1 : at;
         return (height(kAfter) - height(kBefore)) / (kTerrain.cell * (kAfter - kBefore));
     };
-    // The way a sample faces where it is on a seam.
-    const auto kSeam = [&ground, &kTerrain](std::uint32_t column, std::uint32_t row) -> const Facing* {
-        const auto kOn = [&ground](Side side, bool at, std::uint32_t along) -> const Facing* {
-            const std::vector<Facing>& kSide = ground.seams[static_cast<std::size_t>(side)];
-            return at && !kSide.empty() ? &kSide[along] : nullptr;
-        };
-        for (const Facing* const kEach : {kOn(Side::West, column == 0, row),
-                                          kOn(Side::East, column + 1 == kTerrain.columns, row),
-                                          kOn(Side::North, row == 0, column),
-                                          kOn(Side::South, row + 1 == kTerrain.rows, column)}) {
-            if (kEach != nullptr) {
-                return kEach;
-            }
-        }
-        return nullptr;
-    };
+    const double kAcross = kSlope(column, kTerrain.columns, [&](std::uint32_t at) {
+        return kHeight(at, row);
+    });
+    const double kAlong = kSlope(row, kTerrain.rows, [&](std::uint32_t at) {
+        return kHeight(column, at);
+    });
+    const double kLength = std::sqrt((kAcross * kAcross) + 1 + (kAlong * kAlong));
+    into.normals.push_back({static_cast<float>(-kAcross / kLength),
+                            static_cast<float>(1 / kLength),
+                            static_cast<float>(-kAlong / kLength)});
+}
+
+result::Result<mesh::Mesh> meshOf(const Ground& ground) {
+    const Terrain& kTerrain = ground.terrain;
+    mesh::Mesh made;
     for (std::uint32_t row = 0; row < kTerrain.rows; ++row) {
         for (std::uint32_t column = 0; column < kTerrain.columns; ++column) {
-            made.positions.push_back({static_cast<float>(column * kTerrain.cell),
-                                      static_cast<float>(kHeight(column, row)),
-                                      static_cast<float>(row * kTerrain.cell)});
-            made.uvs.push_back({static_cast<float>(column) / static_cast<float>(kTerrain.columns - 1),
-                                static_cast<float>(row) / static_cast<float>(kTerrain.rows - 1)});
-            if (const Facing* const kFaces = kSeam(column, row); kFaces != nullptr) {
-                const double kX = static_cast<double>(kFaces->x) / kFacingOne;
-                const double kZ = static_cast<double>(kFaces->z) / kFacingOne;
-                const double kY = std::sqrt(std::max(1 - (kX * kX) - (kZ * kZ), 0.0));
-                made.normals.push_back({static_cast<float>(kX), static_cast<float>(kY), static_cast<float>(kZ)});
-                continue;
-            }
-            const double kAcross = kSlope(column, kTerrain.columns, [&](std::uint32_t at) {
-                return kHeight(at, row);
-            });
-            const double kAlong = kSlope(row, kTerrain.rows, [&](std::uint32_t at) {
-                return kHeight(column, at);
-            });
-            const double kLength = std::sqrt((kAcross * kAcross) + 1 + (kAlong * kAlong));
-            made.normals.push_back({static_cast<float>(-kAcross / kLength),
-                                    static_cast<float>(1 / kLength),
-                                    static_cast<float>(-kAlong / kLength)});
+            addSample(made, ground, column, row);
         }
     }
     // Each layer's cells together, facing +Y: counter-clockwise from above.

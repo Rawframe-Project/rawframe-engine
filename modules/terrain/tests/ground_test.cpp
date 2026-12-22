@@ -248,6 +248,21 @@ RAWFRAME_TEST(GroundsThatMeetAtACornerFaceOneWayThere) {
     RAWFRAME_EXPECT(kThree.normal("a", 1, 0) == kThree.normal("b", 0, 0));
 }
 
+RAWFRAME_TEST(GroundsOfTwoCellsThatMeetAtACornerFaceOneWayThere) {
+    // Two of one meter and two of two, corner to corner round a point two
+    // meters up: each measured one meter to every side.
+    Map map;
+    map.put("a", "terrain 2\ngrid 3 3\nbeside east b\nbeside south c\nheights\n0 0.5 1\n0 1 1.5\n0.5 1.25 2\n");
+    map.put("b", "terrain 2\ngrid 2 2\ncell 2\nbeside west a\nbeside south d\nheights\n1 0\n2 3\n");
+    map.put("c", "terrain 2\ngrid 2 2\ncell 2\nbeside north a\nbeside east d\nheights\n0.5 2\n0 1.5\n");
+    map.put("d", "terrain 2\ngrid 3 3\nbeside north b\nbeside west c\nheights\n2 2.5 3\n1.75 0 0\n1.5 0 0\n");
+    const mesh::Vector3 kFace = map.normal("a", 2, 2);
+    // From 1.25 m to 2.5 across it, and from 1.5 to 1.75 along.
+    RAWFRAME_EXPECT(std::abs((kFace[0] / kFace[1]) + 0.625F) < 1e-3F &&
+                    std::abs((kFace[2] / kFace[1]) + 0.125F) < 1e-3F);
+    RAWFRAME_EXPECT(map.normal("b", 0, 1) == kFace && map.normal("c", 1, 0) == kFace && map.normal("d", 0, 0) == kFace);
+}
+
 RAWFRAME_TEST(BytesThatAreNoGroundAreRefused) {
     const std::vector<std::byte> kBytes = encode(grounded(kSlope));
     // Cut anywhere, or longer than it says.

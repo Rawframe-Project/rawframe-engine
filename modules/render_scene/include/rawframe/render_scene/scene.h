@@ -166,7 +166,8 @@ struct ScenePostProcess {
 };
 
 /// A mesh models may name; the ground it was made from too where it is a
-/// terrain, which a frame then lists.
+/// terrain, which is then drawn in chunks, each culled alone and in the
+/// coarsest of its levels that is within a pixel of the ground.
 struct SceneMesh {
     std::uint64_t id = 0;
     std::shared_ptr<const mesh::Mesh> mesh;
@@ -834,6 +835,9 @@ struct SceneFrame {
     std::size_t tracked = 0;
     /// Outside the view.
     std::size_t culled = 0;
+    /// Terrain's chunks among what is drawn, and those out of view.
+    std::size_t chunks = 0;
+    std::size_t chunksCulled = 0;
     /// Every terrain shown, in view or not, by mesh and then entity; and
     /// those not listed for being turned or scaled, whose samples lie on no
     /// grid of the World's.

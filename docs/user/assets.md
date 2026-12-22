@@ -70,7 +70,11 @@ holes
 | `weights <layer>` | How much of each sample the layer covers, two hex digits a sample, `ff` for all of it. For any layer but the first, in the layers' order; the first covers what the others leave. |
 | `holes` | A row of digits for each row of cells: `1` leaves the cell open, `0` is ground. |
 
+A static body of shape Mesh that names the terrain collides with the same ground that is drawn, holes included.
+
 Today a cell is drawn with the one layer that covers most of it; the weights are not blended in the picture yet. A ground larger than one grid is several terrains side by side, each on an entity of its own.
+
+A grid of heights holds no sheer cut: between two samples the ground slopes. Where one is needed, as round a tunnel's mouth, leave the cells open with `holes` and set a mesh in them.
 
 A document that begins `terrain 1` is no longer read. To write it again:
 

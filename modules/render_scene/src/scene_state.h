@@ -72,6 +72,8 @@ struct Scene::State {
     std::map<std::uint64_t, Bounded> meshes;
     /// The grounds' textures, each by its place from the first identity.
     std::vector<std::shared_ptr<const texture::Texture>> groundTextures;
+    /// The draws of the model being placed that are in view.
+    std::vector<SceneDraw> seen;
     /// Each game material's place in the frame's materials, and whether
     /// the material at each place is translucent.
     std::map<std::uint64_t, std::uint32_t> materials;

@@ -11,6 +11,7 @@
 #include "rawframe/material/material.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/render_scene/errors.h"
+#include "rawframe/terrain/chunks.h"
 #include "rawframe/terrain/pictures.h"
 #include "rawframe/world/column_query.h"
 #include "rawframe/world/layer.h"
@@ -25,6 +26,7 @@
 #include <map>
 #include <numbers>
 #include <optional>
+#include <span>
 #include <tuple>
 
 namespace rawframe::render_scene {
@@ -48,9 +50,16 @@ constexpr std::uint32_t kGround = 0x7C7C7CFF;
 constexpr float kSunAngle = 0.0093F;
 constexpr float kMostSunAngle = 0.35F;
 
+/// Where the identities a ground's chunks take begin: far from those the
+/// engine's meshes have, and stepped past any a game gives.
+constexpr std::uint64_t kFirstChunk = 0xC400'0000'0000'0000;
 /// Where the identities of the grounds' textures begin, apart from any a
 /// game gives.
 constexpr std::uint64_t kFirstGroundTexture = 0xC401'0000'0000'0000;
+/// The chunks one mesh holds: a device holds a mesh whole, uploads it in one
+/// frame, and holds so many meshes, so a ground is neither a mesh a chunk nor,
+/// however large, a single one.
+constexpr std::size_t kPackedChunks = 16;
 
 /// Whether an instance's values are all ones it can be drawn with.
 bool wellFormed(const ModelInstance& instance) noexcept {
@@ -137,6 +146,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
     frame.placed = 0;
     frame.tracked = 0;
     frame.culled = 0;
+    frame.chunks = 0;
+    frame.chunksCulled = 0;
     frame.grounds.clear();
     frame.groundsAskew = 0;
     frame.hidden = 0;
@@ -262,16 +273,17 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
                 ++frame.groundsAskew;
             }
         }
-        Vector center = kPlace;
-        for (std::size_t column = 0; column < 3; ++column) {
-            for (std::size_t row = 0; row < 3; ++row) {
-                center[row] += kTurn[column][row] * kScale[column] * kBounds.center[column];
+        const float kLargest = std::max({std::abs(kScale[0]), std::abs(kScale[1]), std::abs(kScale[2])});
+        // Where a point of the mesh's space is, relative to the eye.
+        const auto kPlaced = [&](const Vector& point) {
+            Vector at = kPlace;
+            for (std::size_t column = 0; column < 3; ++column) {
+                for (std::size_t row = 0; row < 3; ++row) {
+                    at[row] += kTurn[column][row] * kScale[column] * point[column];
+                }
             }
-        }
-        // A posed mesh may reach past its bind's bounds: twice as far
-        // holds a limb swung about its middle.
-        const float kRadius = kBounds.radius * (instance->joints != 0 ? 2.0F : 1.0F) *
-                              std::max({std::abs(kScale[0]), std::abs(kScale[1]), std::abs(kScale[2])});
+            return at;
+        };
         SceneDraw draw{.mesh = kModel.mesh, .entity = instance->entity};
         for (std::size_t column = 0; column < 3; ++column) {
             for (std::size_t row = 0; row < 3; ++row) {
@@ -324,38 +336,63 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
                          draw)) {
             ++frame.paletteOverLimit;
         }
-        std::vector<SceneDraw> runs;
+        seen.clear();
         const std::uint32_t kOwn = kPlaceOf(kModel.material);
-        for (const Run& kRun : kBounds.runs) {
-            const std::uint32_t kAt = kModel.material != 0 ? kOwn : kPlaceOf(kRun.material);
-            if (!runs.empty() && runs.back().material == kAt) {
-                runs.back().indexCount += kRun.indexCount;
-                continue;
+        // Draws `runs` of what lies within a sphere: into the shadows
+        // whether seen or not, and among what is seen where it is in view.
+        const auto kDraw = [&](std::span<const Run> runs, const Vector& center, float radius) {
+            const std::size_t kFirst = seen.size();
+            for (const Run& kRun : runs) {
+                const std::uint32_t kAt = kModel.material != 0 ? kOwn : kPlaceOf(kRun.material);
+                if (seen.size() > kFirst && seen.back().material == kAt) {
+                    seen.back().indexCount += kRun.indexCount;
+                    continue;
+                }
+                draw.firstIndex = kRun.firstIndex;
+                draw.indexCount = kRun.indexCount;
+                draw.material = kAt;
+                seen.push_back(draw);
             }
-            draw.firstIndex = kRun.firstIndex;
-            draw.indexCount = kRun.indexCount;
-            draw.material = kAt;
-            runs.push_back(draw);
-        }
-        // A model near enough casts into the shadows, seen or not: a
-        // caster behind the eye still shades what is before it.
-        const float kAway = std::sqrt((center[0] * center[0]) + (center[1] * center[1]) + (center[2] * center[2]));
-        for (const SceneDraw& kRun : runs) {
-            if (kLightShadows) {
-                candidates.push_back({.draw = kRun, .center = center, .radius = kRadius});
+            // A model near enough casts into the shadows, seen or not: a
+            // caster behind the eye still shades what is before it.
+            const float kAway = std::sqrt((center[0] * center[0]) + (center[1] * center[1]) + (center[2] * center[2]));
+            for (const SceneDraw& kRun : std::span{seen}.subspan(kFirst)) {
+                if (kLightShadows) {
+                    candidates.push_back({.draw = kRun, .center = center, .radius = radius});
+                }
+                if (frame.shadows.count > 0 && kAway - radius <= frame.shadows.distance) {
+                    sunCandidates.push_back({.draw = kRun, .center = center, .radius = radius});
+                }
             }
-            if (frame.shadows.count > 0 && kAway - kRadius <= frame.shadows.distance) {
-                sunCandidates.push_back({.draw = kRun, .center = center, .radius = kRadius});
+            const Vector kSeen = {(kRight[0] * center[0]) + (kRight[1] * center[1]) + (kRight[2] * center[2]),
+                                  (kUp[0] * center[0]) + (kUp[1] * center[1]) + (kUp[2] * center[2]),
+                                  -((kForward[0] * center[0]) + (kForward[1] * center[1]) + (kForward[2] * center[2]))};
+            bool outside = !kSees || kSeen[2] - radius > -kNear;
+            for (const Vector& kPlane : kPlanes) {
+                outside = outside || (kPlane[0] * kSeen[0]) + (kPlane[1] * kSeen[1]) + (kPlane[2] * kSeen[2]) > radius;
             }
+            if (outside) {
+                seen.resize(kFirst);
+            }
+            return !outside;
+        };
+        std::size_t chunks = 0;
+        if (kBounds.chunks.empty()) {
+            // A posed mesh may reach past its bind's bounds: twice as far
+            // holds a limb swung about its middle.
+            static_cast<void>(kDraw(kBounds.runs,
+                                    kPlaced(kBounds.center),
+                                    kBounds.radius * (instance->joints != 0 ? 2.0F : 1.0F) * kLargest));
         }
-        const Vector kSeen = {(kRight[0] * center[0]) + (kRight[1] * center[1]) + (kRight[2] * center[2]),
-                              (kUp[0] * center[0]) + (kUp[1] * center[1]) + (kUp[2] * center[2]),
-                              -((kForward[0] * center[0]) + (kForward[1] * center[1]) + (kForward[2] * center[2]))};
-        bool outside = !kSees || kSeen[2] - kRadius > -kNear;
-        for (const Vector& kPlane : kPlanes) {
-            outside = outside || (kPlane[0] * kSeen[0]) + (kPlane[1] * kSeen[1]) + (kPlane[2] * kSeen[2]) > kRadius;
+        for (const Chunked& kChunk : kBounds.chunks) {
+            const Vector kCenter = kPlaced(kChunk.center);
+            const float kRadius = kChunk.radius * kLargest;
+            draw.mesh = kChunk.mesh;
+            const bool kIn = kDraw(levelSeen(kChunk, kCenter, kRadius, kLargest, kHalf).runs, kCenter, kRadius);
+            chunks += kIn ? 1 : 0;
+            frame.chunksCulled += kIn ? 0 : 1;
         }
-        if (outside) {
+        if (seen.empty()) {
             ++frame.culled;
             continue;
         }
@@ -375,7 +412,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
         now.position = instance->position;
         now.palette.assign(frame.palette.begin() + draw.palette, frame.palette.begin() + draw.palette + draw.joints);
         frame.skinned += draw.joints != 0 ? 1 : 0;
-        frame.draws.insert(frame.draws.end(), runs.begin(), runs.end());
+        frame.draws.insert(frame.draws.end(), seen.begin(), seen.end());
+        frame.chunks += chunks;
         ++frame.drawn;
         frame.placed += instance->placed ? 1 : 0;
         frame.tracked += instance->tracked ? 1 : 0;
@@ -657,10 +695,27 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
             state->meshes.insert_or_assign(kMesh.id, bounded(kMesh.mesh));
         }
     }
+    // A ground's chunks after every mesh a game names, kPackedChunks to a
+    // mesh of the scene's by an identity none of those has.
+    std::uint64_t free = kFirstChunk;
     for (const SceneMesh& kMesh : settings.meshes) {
         if (kMesh.ground == nullptr || !state->meshes.contains(kMesh.id)) {
             continue;
         }
+        RAWFRAME_TRY_ASSIGN(const std::vector<terrain::Chunk> kMade, terrain::chunksOf(*kMesh.ground));
+        std::vector<Chunked> chunks;
+        for (std::size_t first = 0; first < kMade.size(); first += kPackedChunks) {
+            while (state->meshes.contains(free)) {
+                ++free;
+            }
+            mesh::Mesh pack;
+            for (const terrain::Chunk& kChunk :
+                 std::span{kMade}.subspan(first, std::min(kPackedChunks, kMade.size() - first))) {
+                chunks.push_back(packed(kChunk, pack, free));
+            }
+            state->meshes.emplace(free, bounded(std::make_shared<const mesh::Mesh>(std::move(pack))));
+        }
+        state->meshes.at(kMesh.id).chunks = std::move(chunks);
         terrain::Pictures pictures = terrain::picturesOf(*kMesh.ground);
         const auto kHold = [&state](texture::Texture&& picture) {
             const std::uint64_t kId = kFirstGroundTexture + state->groundTextures.size();
