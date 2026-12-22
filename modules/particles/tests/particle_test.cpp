@@ -2,7 +2,8 @@
 // at its rate, evenly across a frame and along the way it went, and a burst
 // at the frame's end each time its count moves; its particles move with
 // drag and acceleration as the closed form says; values that change every
-// frame keep its rate; what a game changes of its look shows at once; a
+// frame keep its rate, and its limit and the view's; what a game changes
+// of its look shows at once; a
 // long frame ages its particles by all of it; emitters are kept by the
 // view, or by the particles they left in it, up to the limits, and drawn
 // farthest first, as their particles are; an emitter gone keeps nothing;
@@ -266,6 +267,75 @@ RAWFRAME_TEST(AViewsParticlesGoToTheNearestEmittersFirst) {
     static_cast<void>(rig.update(0.1F));
     RAWFRAME_EXPECT(rig.frame.emitters.size() == 2 && rig.of(0).size() == 4 && rig.of(1).size() == 10 &&
                     rig.frame.particlesLeftOut == 6);
+}
+
+RAWFRAME_TEST(AnEmittersLimitHoldsWhateverChanges) {
+    // Its speed another every frame and a burst of all it may hold in each,
+    // living past them all: it holds its limit, the newest of them.
+    Rig rig;
+    ParticleEmitter emitter = sparks(5000);
+    emitter.rate = 100;
+    emitter.lifetime = 5;
+    const std::size_t kSparks = rig.place(emitter, -5);
+    static_cast<void>(rig.update(0));
+    for (int frame = 1; frame <= 60; ++frame) {
+        rig.emitters[kSparks].emitter.speed = static_cast<float>(frame) / 60;
+        ++rig.emitters[kSparks].emitter.bursts;
+        static_cast<void>(rig.update(1.0F / 60));
+        // All that is simulated is drawn: what the burst asked past the
+        // limit is the only thing left out.
+        RAWFRAME_EXPECT(rig.of(0).size() == 4096 && rig.frame.particlesLeftOut == 5000 - 4096);
+    }
+    // Small bursts at one value: the oldest go, and as many stay.
+    rig.emitters[kSparks].emitter.burstCount = 100;
+    for (int frame = 0; frame < 120; ++frame) {
+        ++rig.emitters[kSparks].emitter.bursts;
+        static_cast<void>(rig.update(1.0F / 60));
+        RAWFRAME_EXPECT(rig.of(0).size() <= 4096 && rig.frame.particlesLeftOut == 0);
+    }
+    RAWFRAME_EXPECT(rig.of(0).size() >= 100);
+}
+
+RAWFRAME_TEST(AViewSimulatesNoMoreThanItsLimit) {
+    // Eight emitters that would each hold their limit, in a view with room
+    // for four and a half: the nearest whole, the next thinned, the rest
+    // left out, and nothing simulated that is not drawn.
+    Rig rig({.maximumParticles = 1152, .maximumParticlesPerEmitter = 256});
+    ParticleEmitter emitter = fountain();
+    emitter.rate = 200;
+    for (int at = 0; at < 8; ++at) {
+        rig.place(emitter, -20.0 - at);
+    }
+    for (int frame = 0; frame < 120; ++frame) {
+        if (frame >= 60) {
+            for (EmitterInstance& each : rig.emitters) {
+                each.emitter.speed = 1 + (static_cast<float>(frame) / 60);
+            }
+        }
+        static_cast<void>(rig.update(1.0F / 60));
+        RAWFRAME_EXPECT(rig.frame.records.size() <= 1152 && rig.frame.particlesLeftOut == 0);
+    }
+    RAWFRAME_EXPECT(rig.frame.emitters.size() >= 5 && rig.frame.emittersLeftOut + rig.frame.emitters.size() == 8);
+    RAWFRAME_EXPECT(rig.frame.records.size() > 900 && rig.frame.emittersHeld > 0);
+    const std::size_t kLast = rig.frame.emitters.size() - 1;
+    RAWFRAME_EXPECT(near(rig.of(kLast)[0].place[2], -20, 5) && rig.of(kLast).size() >= 199);
+}
+
+RAWFRAME_TEST(ValuesThatSettleHaveAllTheirRoom) {
+    // Once its values stand again, an emitter comes to hold as many as one
+    // whose values never changed.
+    Rig rig;
+    ParticleEmitter emitter = fountain();
+    emitter.rate = 512;
+    const std::size_t kFountain = rig.place(emitter, -5);
+    for (int frame = 0; frame < 64; ++frame) {
+        rig.emitters[kFountain].emitter.speed = 1 + (static_cast<float>(frame) / 64);
+        static_cast<void>(rig.update(1.0F / 64));
+    }
+    for (int frame = 0; frame < 128; ++frame) {
+        static_cast<void>(rig.update(1.0F / 64));
+        RAWFRAME_EXPECT(rig.of(0).size() >= 511 && rig.of(0).size() <= 513);
+    }
 }
 
 RAWFRAME_TEST(ParticlesAreDrawnFarthestFirst) {

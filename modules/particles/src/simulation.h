@@ -89,19 +89,33 @@ private:
         bool jumped = false;
         bool held = false;
         Emitter* emitter = nullptr;
+        /// The most it may hold alive, of its own limit and the view's;
+        /// what it bursts and what may be born in all this frame; and what
+        /// is drawn of it.
+        std::uint32_t room = 0;
         std::uint32_t burst = 0;
+        std::uint32_t births = 0;
         std::uint32_t count = 0;
     };
 
-    bool open();
+    bool open(const Limits& limits);
     [[nodiscard]] std::vector<Kept> keep(Frame& frame,
                                          std::span<const EmitterInstance> emitters,
                                          const Viewer& viewer,
                                          const Limits& limits,
                                          double elapsed);
     [[nodiscard]] bool showsParticles(const Emitter& emitter, float widest, const Viewer& viewer);
-    bool start(Emitter& emitter, const Motion& motion, const Kept& kept, const std::array<double, 3>& at);
+    /// The view's particles given to its emitters, `kept` nearest first:
+    /// what each may hold, its rate and its bursts held to that; one with
+    /// nothing left for it goes.
+    void share(Frame& frame, std::vector<Kept>& kept, const Limits& limits, double elapsed);
+    /// Whether a stage plays `motion`, whatever it has room for.
+    [[nodiscard]] static bool plays(const Stage& stage, const Motion& motion);
+    /// A stage begun for a kept emitter, `at` a place; the one before it
+    /// spawns no more.
+    bool start(const Kept& kept, const std::array<double, 3>& at);
     void end(const Stage& stage);
+    /// An emitter's oldest stages ended until it holds `room` at most.
     void trim(Emitter& emitter, std::uint32_t room);
     void prepare(Frame& frame, std::vector<Kept>& kept);
     /// Where a kept emitter is `through` of the way it went this frame.
@@ -110,13 +124,14 @@ private:
     /// the end of a step of `ticks`.
     void step(std::span<const Kept> kept, double through, std::int64_t ticks);
     /// A kept emitter's burst queued, `through` of the way it went.
-    void burst(Frame& frame, const Kept& kept, const Limits& limits, double through);
+    void burst(Frame& frame, const Kept& kept, double through);
     void draw(Frame& frame,
               std::span<Kept> kept,
               const Viewer& viewer,
               const std::map<std::uint64_t, std::uint32_t>& materials,
               const Limits& limits);
     [[nodiscard]] std::uint32_t alive(const Stage& stage);
+    [[nodiscard]] std::uint32_t alive(const Emitter& emitter);
 
     mvfxContext* context_ = nullptr;
     mvfxLayoutId layout_{};

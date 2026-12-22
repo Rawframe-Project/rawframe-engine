@@ -202,8 +202,10 @@ struct Limits {
 /// emitter's farthest first (oldest first in a flat view); the emitters
 /// left out (not sound, or past the limit), those held to a limit point
 /// (their rate, life, particles, or speed), and the particles left out:
-/// a burst past what its emitter holds, or a view's past the limit, which
-/// the nearest emitters are given first.
+/// a burst past what its emitter may hold. An emitter holds its limit over
+/// every value it had, the newest staying, and a view's limit is what it
+/// simulates: the nearest emitters are given theirs first, one with less
+/// left than it needs is thinned, and one with nothing left is left out.
 /// Then the trails and beams that reach the view as ribbons, farthest
 /// first, at most the limit, and their points; those left out (not sound,
 /// or past the limit); and those held to a limit point (a trail's points,
