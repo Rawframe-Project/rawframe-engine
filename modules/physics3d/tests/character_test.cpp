@@ -158,7 +158,7 @@ RAWFRAME_TEST(CharactersPassThroughEachOther) {
 RAWFRAME_TEST(ACharacterClimbsAStepButNotAWallOrARamp) {
     // A riser 0.2 high from x = 1, a wall 0.5 high from x = 1: a
     // character climbing 0.3 walks up the one and stops at the other.
-    const auto kRun = [](float riser, float stepHeight) {
+    const auto kRun = [](float riser, float stepHeight, float speed = 3) {
         Scene scene;
         scene.body(kGround, {});
         scene.body(Body3D{.motion = static_cast<std::uint8_t>(Motion::Static),
@@ -169,13 +169,15 @@ RAWFRAME_TEST(ACharacterClimbsAStepButNotAWallOrARamp) {
                    {.x = 3, .y = 0.5 + (riser / 2)});
         const world::EntityHandle kRunner =
             scene.character({.y = 1.2}, Character3D{.groundNormal = 0.7F, .snap = 0.1F, .stepHeight = stepHeight});
-        for (int tick = 0; tick < 90; ++tick) {
-            scene.walk(kRunner, 3);
+        for (int tick = 0; static_cast<float>(tick) * speed < 270; ++tick) {
+            scene.walk(kRunner, speed);
         }
         return scene.pose(kRunner);
     };
     const Pose3D kClimbed = kRun(0.2F, 0.3F);
     RAWFRAME_EXPECT(kClimbed.x > 3 && std::abs(kClimbed.y - 1.4) < 0.03);
+    // As high a riser as it may, however slowly, and none a centimeter higher.
+    RAWFRAME_EXPECT(kRun(0.3F, 0.3F, 0.1F).x > 3 && kRun(0.3F, 0.3F, 0.5F).x > 3 && kRun(0.31F, 0.3F).x < 0.72);
     const Pose3D kStopped = kRun(0.2F, 0);
     RAWFRAME_EXPECT(std::abs(kStopped.x - 0.72) < 0.02 && std::abs(kStopped.y - 1.2) < 0.03);
     const Pose3D kWalled = kRun(0.5F, 0.3F);

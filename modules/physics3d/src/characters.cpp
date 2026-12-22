@@ -150,55 +150,92 @@ slide(const m3World* world, const CharacterShape& shape, float groundNormal, m3P
     return (moved.x * toward.x) + (moved.z * toward.z);
 }
 
+/// Whether a riser stands before the character at `at`, `toward` where it
+/// walks: something too steep to walk on.
+[[nodiscard]] bool walled(const m3World* world,
+                          const CharacterShape& shape,
+                          const Character3D& character,
+                          m3Pos3 at,
+                          m3Vec3 toward) noexcept {
+    Planes planes{};
+    const std::int32_t kCount = collide(world, shape, at, planes);
+    return std::any_of(planes.begin(), planes.begin() + kCount, [&](const m3MoverPlane& plane) {
+        return plane.separation <= kTouching && plane.normal.y < character.groundNormal &&
+               dot(plane.normal, toward) < 0;
+    });
+}
+
+/// The step a character climbs: no higher than it is tall.
+[[nodiscard]] float stepOf(const CharacterShape& shape, const Character3D& character) noexcept {
+    return std::min(character.stepHeight, 2 * (shape.halfHeight + shape.radius));
+}
+
+/// The tread of a step the character stands on the edge of, where its own
+/// contact is the edge's slanted normal: what a ray down just past the
+/// capsule's front meets, if that is walkable ground no lower than its feet
+/// at `at` and no higher than the step above where they were at `from`. A
+/// steep ramp's face is what the ray meets there, so a ramp is never climbed
+/// a step at a time, and the top of a wall is too high.
+[[nodiscard]] CastResult treadAt(const m3World* world,
+                                 const CharacterShape& shape,
+                                 const Character3D& character,
+                                 m3Pos3 at,
+                                 m3Vec3 toward,
+                                 m3Pos3 from) noexcept {
+    const float kProbe = shape.radius + kTouching;
+    const m3Pos3 kOrigin{
+        at.x + static_cast<double>(toward.x * kProbe), at.y, at.z + static_cast<double>(toward.z * kProbe)};
+    const float kDepth = shape.halfHeight + shape.radius + kTouching;
+    CastResult floor = closestRay(world, kOrigin, m3Vec3{0, -kDepth, 0}, shape.filter);
+    const double kBelow = static_cast<double>(shape.halfHeight + shape.radius);
+    floor.hit = floor.hit && floor.normal.y >= character.groundNormal &&
+                floor.point.y >= at.y - kBelow - static_cast<double>(2 * kTouching) &&
+                floor.point.y <= from.y - kBelow + static_cast<double>(stepOf(shape, character) + kSkin);
+    return floor;
+}
+
 /// Walked into something with its `stepHeight` to climb: up, along the
 /// horizontal wish, and back down onto ground. Where it lands, if it lands
-/// on ground no higher than the step and gets further than `progress` did.
-/// The ground is told by a ray down just past the capsule's front, which
-/// must meet walkable ground no lower than its feet and no higher above
-/// where they started than the step: the tread of a step it stands on the
-/// edge of, where a capsule's own contact is the edge's slanted normal. A
-/// steep ramp's face is what that ray meets there, so a ramp is never
-/// climbed a step at a time, and the top of a wall is too high.
+/// on such a tread and gets further than `progress` did. A slow walk that
+/// `stopped` at a riser gets over its edge by less than a sweep feels: there
+/// it goes on at the height it had, until the edge is felt.
 [[nodiscard]] bool climb(const m3World* world,
                          const CharacterShape& shape,
                          const Character3D& character,
                          m3Pos3 from,
                          m3Vec3 wish,
                          float progress,
+                         m3Pos3 stopped,
                          m3Pos3& landed,
                          CastResult& tread) noexcept {
     const float kAcross = std::sqrt((wish.x * wish.x) + (wish.z * wish.z));
     const m3Vec3 kToward{wish.x / kAcross, 0, wish.z / kAcross};
-    // No higher than the character is tall.
-    const float kStep = std::min(character.stepHeight, 2 * (shape.halfHeight + shape.radius));
+    const float kStep = stepOf(shape, character);
     m3Pos3 at = from;
     const m3Vec3 kUp{0, kStep, 0};
     const float kLift = kStep * clearPart(world, shape, at, kUp);
     shift(at, m3Vec3{0, kLift, 0});
     const m3Vec3 kAhead = slide(world, shape, character.groundNormal, at, m3Vec3{wish.x, 0, wish.z});
-    const float kFurther = progressOf(kAhead, kToward);
-    if (!(kFurther > progress + kStill)) {
+    if (!(progressOf(kAhead, kToward) > progress + kStill)) {
         return false;
     }
     const float kReach = kLift + kSkin;
     const CastResult kLand = cast(world, shape, at, m3Vec3{0, -kReach, 0});
-    if (!kLand.hit || (kLand.normal.x == 0 && kLand.normal.y == 0 && kLand.normal.z == 0)) {
+    if (kLand.hit) {
+        if (kLand.normal.x == 0 && kLand.normal.y == 0 && kLand.normal.z == 0) {
+            return false;
+        }
+        shift(at, m3Vec3{0, -std::max(0.0F, (kLand.fraction * kReach) - kSkin), 0});
+    } else if (walled(world, shape, character, stopped, kToward)) {
+        at.y = from.y;
+    } else {
         return false;
     }
-    shift(at, m3Vec3{0, -std::max(0.0F, (kLand.fraction * kReach) - kSkin), 0});
-    const float kProbe = shape.radius + kTouching;
-    const m3Pos3 kOrigin{
-        at.x + static_cast<double>(kToward.x * kProbe), at.y, at.z + static_cast<double>(kToward.z * kProbe)};
-    const float kDepth = shape.halfHeight + shape.radius + kTouching;
-    const CastResult kFloor = closestRay(world, kOrigin, m3Vec3{0, -kDepth, 0}, shape.filter);
-    const double kBelow = static_cast<double>(shape.halfHeight + shape.radius);
-    if (!kFloor.hit || kFloor.normal.y < character.groundNormal ||
-        kFloor.point.y < at.y - kBelow - static_cast<double>(2 * kTouching) ||
-        kFloor.point.y > from.y - kBelow + static_cast<double>(kStep + kTouching)) {
+    tread = treadAt(world, shape, character, at, kToward, from);
+    if (!tread.hit) {
         return false;
     }
     landed = at;
-    tread = kFloor;
     return true;
 }
 
@@ -303,11 +340,12 @@ CharacterMove moveCharacter(const m3World* world,
     bool climbed = false;
     CastResult tread{};
     const float kAcross = std::sqrt((wish.x * wish.x) + (wish.z * wish.z));
-    if (wasGrounded && character.stepHeight > 0 && wish.y <= 0 && kAcross > kStill) {
+    const bool kMayClimb = wasGrounded && character.stepHeight > 0 && wish.y <= 0 && kAcross > kStill;
+    if (kMayClimb) {
         const m3Vec3 kToward{wish.x / kAcross, 0, wish.z / kAcross};
         const float kProgress = progressOf(moved, kToward);
         m3Pos3 landed{};
-        if (kProgress < kAcross - kStill && climb(world, shape, character, from, wish, kProgress, landed, tread)) {
+        if (kProgress < kAcross - kStill && climb(world, shape, character, from, wish, kProgress, at, landed, tread)) {
             at = landed;
             moved = m3Vec3{static_cast<float>(at.x - from.x),
                            static_cast<float>(at.y - from.y),
@@ -321,8 +359,13 @@ CharacterMove moveCharacter(const m3World* world,
     std::int32_t count = 0;
     CharacterMove on = classify(world, shape, character, at, planes, count);
     // Up a step it may rest on the step's edge, whose slanted normal is no
-    // ground: what it stands on is the tread the climb found.
-    if (climbed && on.ground != physics::Ground::Grounded) {
+    // ground: what it stands on is the tread the climb found, or on its way
+    // over the edge since, the tread still before it.
+    if (!climbed && kMayClimb && on.ground == physics::Ground::Sliding &&
+        (on.normal.x * wish.x) + (on.normal.z * wish.z) < 0) {
+        tread = treadAt(world, shape, character, at, m3Vec3{wish.x / kAcross, 0, wish.z / kAcross}, at);
+    }
+    if (tread.hit && on.ground != physics::Ground::Grounded) {
         on.ground = physics::Ground::Grounded;
         on.normal = tread.normal;
         on.groundShape = tread.shapeId;
