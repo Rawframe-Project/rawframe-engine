@@ -21,6 +21,7 @@
 #include "rawframe/animation_import/import.h"
 #include "rawframe/base/secure_random.h"
 #include "rawframe/content/sidecar.h"
+#include "rawframe/document/source_text.h"
 
 #include <array>
 #include <cstdio>
@@ -67,10 +68,12 @@ std::vector<std::byte> readBytes(const fs::path& path, bool& read) {
 /// The identity the sidecar beside `document` gives it, or a new random one.
 rawframe::base::Bits128 identityFor(const fs::path& document) {
     bool read = false;
-    const std::vector<std::byte> kText = readBytes(fs::path{document.string() + ".rfmeta"}, read);
+    std::vector<std::byte> text = readBytes(fs::path{document.string() + ".rfmeta"}, read);
+    // A source of the game, whose checkout may end its lines with CRLF.
+    rawframe::document::endLinesWithLineFeeds(text);
     if (read) {
         const auto kSidecar =
-            rawframe::content::readSidecar(std::string_view{reinterpret_cast<const char*>(kText.data()), kText.size()});
+            rawframe::content::readSidecar(std::string_view{reinterpret_cast<const char*>(text.data()), text.size()});
         if (kSidecar.has_value() && kSidecar->importer == "rawframe.animation") {
             return kSidecar->id.value;
         }

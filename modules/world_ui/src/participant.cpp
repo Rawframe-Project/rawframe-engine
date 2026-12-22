@@ -2,6 +2,7 @@
 #include "keeper.h"
 #include "rawframe/assets/assets.h"
 #include "rawframe/composition/composition.h"
+#include "rawframe/document/source_text.h"
 #include "rawframe/game_content/game_content.h"
 #include "rawframe/game_textures/asked.h"
 #include "rawframe/graph/graph.h"
@@ -57,6 +58,17 @@ constexpr diagnostics::EventIdentity kRearranged{"ui", "ui_rearranged"};
 constexpr diagnostics::EventIdentity kDocumentUnread{"ui", "ui_document_unread"};
 /// A styles or UI document's most bytes read again as an author edits it.
 constexpr std::size_t kMostDocumentBytes = std::size_t{4} * 1024 * 1024;
+
+/// A styles or UI document as it is now, its lines ended the one way
+/// whatever the checkout ends them with; nothing for one that cannot be
+/// read.
+std::optional<std::string> sourceText(const std::filesystem::path& path) {
+    std::optional<std::string> text = fileText(path, kMostDocumentBytes);
+    if (text.has_value()) {
+        document::endLinesWithLineFeeds(*text);
+    }
+    return text;
+}
 #endif
 /// The decoded levels each image may hold.
 constexpr std::uint64_t kImageBudgetBytes = std::uint64_t{64} * 1024 * 1024;
@@ -151,13 +163,13 @@ public:
         if (kReloadEvery != 0 && files->directory().has_value() && !files->description().styles.empty()) {
             reloadEvery_ = kReloadEvery;
             stylesPath_ = *files->directory() / files->description().styles;
-            stylesText_ = fileText(stylesPath_, kMostDocumentBytes).value_or(std::string{});
+            stylesText_ = sourceText(stylesPath_).value_or(std::string{});
         }
         // And to its UI document, likewise.
         if (kReloadEvery != 0 && files->directory().has_value() && !files->description().ui.empty()) {
             reloadEvery_ = kReloadEvery;
             documentPath_ = *files->directory() / files->description().ui;
-            documentText_ = fileText(documentPath_, kMostDocumentBytes).value_or(std::string{});
+            documentText_ = sourceText(documentPath_).value_or(std::string{});
             files_ = files;
             program_ = *program;
         }
@@ -703,7 +715,7 @@ private:
         if (reloadEvery_ == 0 || stylesPath_.empty() || iteration % reloadEvery_ != 0) {
             return;
         }
-        std::optional<std::string> text = fileText(stylesPath_, kMostDocumentBytes);
+        std::optional<std::string> text = sourceText(stylesPath_);
         if (!text.has_value() || *text == stylesText_) {
             return;
         }
@@ -738,7 +750,7 @@ private:
         if (reloadEvery_ == 0 || documentPath_.empty() || iteration % reloadEvery_ != 0) {
             return;
         }
-        std::optional<std::string> text = fileText(documentPath_, kMostDocumentBytes);
+        std::optional<std::string> text = sourceText(documentPath_);
         if (!text.has_value() || *text == documentText_) {
             return;
         }

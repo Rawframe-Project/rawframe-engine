@@ -31,6 +31,12 @@ cp "$work/plaza/paving.png" "$work/plaza/spare.png"
 sed 's/"resourceId": *"[0-9a-f]\{32\}"/"resourceId": "5bae0000000000000000000000000001"/' \
     "$work/plaza/paving.png.rfmeta" >"$work/plaza/spare.png.rfmeta"
 echo "texture 5bae000000000001 spare.png" >>"$work/plaza/plaza.game"
+# As a checkout on Windows may have them, their lines ended with CRLF: a
+# line is found by its last word all the same.
+for text in plaza.game paving.png.rfmeta; do
+    awk '{ printf "%s\r\n", $0 }' "$work/plaza/$text" >"$work/crlf"
+    mv "$work/crlf" "$work/plaza/$text"
+done
 # A link in the game to a folder outside it, which nothing moves or
 # removes through (where the system makes links).
 mkdir -p "$work/elsewhere"
@@ -96,6 +102,8 @@ if [ -L "$work/plaza/elsewhere" ]; then
     reply 20 | grep -q '"code":"validation_failed"'
     [[ -f "$work/elsewhere/kept.txt" && -L "$work/plaza/elsewhere" ]]
 fi
+# The description written again has the one ending.
+if grep -q $'\r' "$game"; then false; fi
 # The game cooks from where its files are now.
 reply 17 | grep -q '"answer":{"kind":"authoring.cooked"'
 grep -q 'textures/paving.png' "$work/content/cook.receipt"

@@ -28,6 +28,11 @@ rm -rf "$out" "$out.keys" "$out.game"
 mkdir -p "$out.game"
 cp -R "$7" "$out.game/Stalls_Market"
 cp games/plaza/crate.png "$out.game/Stalls_Market/icon.png"
+# Its description and controls as a checkout on Windows may have them.
+for each in "$out.game"/Stalls_Market/*.game "$out.game"/Stalls_Market/*.actions; do
+    awk '{ printf "%s\r\n", $0 }' "$each" >"$out.game/crlf"
+    mv "$out.game/crlf" "$each"
+done
 # The studio's key, made apart from the folder.
 kid="$("$3" key studio "$out.keys" | cut -d' ' -f2)"
 # A port nothing holds right now.
