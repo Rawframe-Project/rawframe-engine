@@ -208,6 +208,11 @@ compare(const Hello& hello, const Compatibility& expected, std::uint64_t serverF
     if (hello.generation != kProtocolGeneration || hello.compatibility.protocol != expected.protocol) {
         return RejectReason::ProtocolMismatch;
     }
+    // Before the game: another engine's cook makes other content of the same
+    // game, and the engine is what to update.
+    if (hello.compatibility.profile != expected.profile) {
+        return RejectReason::ProfileMismatch;
+    }
     if (hello.compatibility.game != expected.game) {
         return RejectReason::GameMismatch;
     }
@@ -216,9 +221,6 @@ compare(const Hello& hello, const Compatibility& expected, std::uint64_t serverF
     }
     if (hello.compatibility.schema != expected.schema) {
         return RejectReason::SchemaMismatch;
-    }
-    if (hello.compatibility.profile != expected.profile) {
-        return RejectReason::ProfileMismatch;
     }
     if ((hello.requiredFeatures & ~serverFeatures) != 0) {
         return RejectReason::FeatureMissing;

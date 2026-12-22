@@ -217,6 +217,7 @@ RAWFRAME_TEST(CompatibilityIsExactWithNoDowngrade) {
                     }) == RejectReason::SchemaMismatch);
     RAWFRAME_EXPECT(kWith([](Hello& h) {
                         h.compatibility.profile = filled(9);
+                        h.compatibility.game = filled(9);
                     }) == RejectReason::ProfileMismatch);
     // The profile is the engine's version, a patch of it too.
     RAWFRAME_EXPECT(engineFingerprint() == engineFingerprint(engineVersion()) &&
