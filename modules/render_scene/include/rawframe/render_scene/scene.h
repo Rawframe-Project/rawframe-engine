@@ -343,6 +343,17 @@ struct SceneLights {
     /// overhead and paler at the horizon, as an editor's view shows it;
     /// a game's own view draws its light flat.
     bool graded = false;
+    /// The share of the sky's and the ground's light the surfaces take and
+    /// reflect; and what reaches them besides from straight up and from
+    /// straight down, in candela per square meter.
+    float skyShare = 1;
+    std::array<float, 3> above{0, 0, 0};
+    std::array<float, 3> below{0, 0, 0};
+    /// The sun's disc in the sky: its middle's luminance and its glow's,
+    /// nought for none, and the radians the glow falls to 1/e across.
+    std::array<float, 3> disc{0, 0, 0};
+    std::array<float, 3> halo{0, 0, 0};
+    float haloSpread = 0;
 
     friend bool operator==(const SceneLights&, const SceneLights&) = default;
 };
@@ -956,9 +967,12 @@ struct SceneSettings {
     /// entity's models are drawn where the first one's hand is, where it
     /// is this frame, before any placement.
     std::vector<schema::ComponentTypeId> tracking;
-    /// The game's sun, sky, and fog components, if it declares them.
+    /// The game's sun, sky, and fog components, what the sky gives and
+    /// the sun's disc, if it declares them.
     std::optional<schema::ComponentTypeId> sun;
     std::optional<schema::ComponentTypeId> sky;
+    std::optional<schema::ComponentTypeId> skyLight;
+    std::optional<schema::ComponentTypeId> sunDisc;
     std::optional<schema::ComponentTypeId> fog;
     /// The game's point and spot light components.
     std::vector<schema::ComponentTypeId> points;
@@ -1124,6 +1138,8 @@ struct GameScene {
     std::optional<schema::ComponentTypeId> contactShadows;
     std::optional<schema::ComponentTypeId> sun;
     std::optional<schema::ComponentTypeId> sky;
+    std::optional<schema::ComponentTypeId> skyLight;
+    std::optional<schema::ComponentTypeId> sunDisc;
     std::optional<schema::ComponentTypeId> fog;
     std::vector<schema::ComponentTypeId> points;
     std::vector<schema::ComponentTypeId> spots;

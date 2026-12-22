@@ -4,7 +4,8 @@
 // plane; what is off the view, draws nothing, is malformed, or names an
 // unknown mesh is left out and counted; models draw in the order of their
 // meshes, then entities, and the limit leaves out a suffix of it; the sun
-// and sky light in linear physical units; a model's material is found by
+// and sky light in linear physical units, with what the sky gives and the
+// sun's disc as the game asks; a model's material is found by
 // its identity, read again in place of those it was made with,
 // and translucent ones come last; an emitter emits the way
 // its pose turns it, placed relative to the eye, and what a frame not
@@ -296,6 +297,37 @@ RAWFRAME_TEST(TheSunAndSkyLightInPhysicalUnits) {
     RAWFRAME_EXPECT(rig.frame({}).lights.sunWidth == 0);
 }
 
+RAWFRAME_TEST(WhatTheSkyGivesAndTheSunsDiscAreTheGames) {
+    Rig rig;
+    // Without them, all of the sky's light, nothing besides, and no disc.
+    const SceneLights kBare = rig.frame({}).lights;
+    const std::array<float, 3> kNone{0, 0, 0};
+    RAWFRAME_EXPECT(kBare.skyShare == 1 && kBare.above == kNone && kBare.below == kNone && kBare.disc == kNone &&
+                    kBare.halo == kNone);
+    const world::EntityHandle kLight = *rig.world.create();
+    const Sun kSun{.directionY = -1, .illuminance = 1000, .color = 0xFF0000FF, .angle = 0.01F};
+    SkyLight given{.share = 0.5F, .luminance = 300, .above = 0x0000FFFF, .below = 0x00FF00FF};
+    SunDisc disc{.luminance = 4000, .halo = 500, .spread = 0.02F};
+    const auto kFrame = [&]() -> const SceneLights& {
+        RAWFRAME_EXPECT(rig.world.insertErased(kLight, *rig.schema->find(kSunId), &kSun).has_value() &&
+                        rig.world.insertErased(kLight, *rig.schema->find(kSkyLightId), &given).has_value() &&
+                        rig.world.insertErased(kLight, *rig.schema->find(kSunDiscId), &disc).has_value());
+        return rig.frame({}).lights;
+    };
+    const SceneLights kGiven = kFrame();
+    // The sky as it looks stays; the disc is in the sun's color.
+    RAWFRAME_EXPECT(
+        kGiven.skyShare == 0.5F && kGiven.sky == kBare.sky && kGiven.above == (std::array<float, 3>{0, 0, 300}) &&
+        kGiven.below == (std::array<float, 3>{0, 300, 0}) && kGiven.disc == (std::array<float, 3>{4000, 0, 0}) &&
+        kGiven.halo == (std::array<float, 3>{500, 0, 0}) && kGiven.haloSpread == 0.02F);
+    // What is not finite or below nought is none; a glow of no width too.
+    given = {.share = -1, .luminance = std::numeric_limits<float>::infinity()};
+    disc = {.luminance = std::numeric_limits<float>::quiet_NaN(), .halo = 500, .spread = 0};
+    const SceneLights kBroken = kFrame();
+    RAWFRAME_EXPECT(kBroken.skyShare == 0 && kBroken.above == kNone && kBroken.below == kNone &&
+                    kBroken.disc == kNone && kBroken.halo == kNone);
+}
+
 RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
     const auto kLoad = [](std::string_view kest, std::string_view gameLines) {
         std::vector<std::pair<std::string, std::string>> held;
@@ -319,11 +351,14 @@ RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
         "        blooms: [model.Bloom], mirrors: [model.ScreenSpaceReflections], blurs: [model.MotionBlur],\n"
         "        focuses: [model.DepthOfField], contacts: [model.ContactShadows], marks: [model.Decal],\n"
         "        processes: [model.PostProcess], fountains: [model.ParticleEmitter], trails: [model.Trail],\n"
-        "        beams: [model.Beam], fogs: [model.Fog]) {\n}\n";
+        "        beams: [model.Beam], fogs: [model.Fog],\n"
+        "        gifts: [model.SkyLight], discs: [model.SunDisc]) {\n}\n";
     const std::string kModel = "component 3c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.look rawframe.model.Model\n";
     const std::string kLights = "component 5c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.sun rawframe.model.Sun\n"
                                 "component 6c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.sky rawframe.model.Sky\n"
-                                "component 4c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.fog rawframe.model.Fog\n";
+                                "component 4c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.fog rawframe.model.Fog\n"
+                                "component 8c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.gift rawframe.model.SkyLight\n"
+                                "component ae8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.disc rawframe.model.SunDisc\n";
     const std::string kLamps = "component 9c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.lamp rawframe.model.PointLight\n"
                                "component ac8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.torch rawframe.model.SpotLight\n"
                                "component dc8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.probe "
@@ -351,6 +386,7 @@ RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
     RAWFRAME_EXPECT(
         kLoaded.has_value() && kLoaded->models == (std::vector<schema::ComponentTypeId>{kModelId}) &&
         kLoaded->sun == kSunId && kLoaded->sky == kSkyId && kLoaded->fog.has_value() &&
+        kLoaded->skyLight == kSkyLightId && kLoaded->sunDisc == kSunDiscId &&
         kLoaded->cameras == (std::vector<schema::ComponentTypeId>{
                                 schema::ComponentTypeId::fromText("7c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18"),
                                 schema::ComponentTypeId::fromText("7f8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18")}) &&

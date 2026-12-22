@@ -402,13 +402,8 @@ struct SceneRenderer::State {
                        now.block,
                        kPictured && frame->air.enabled ? horizonOf(*environment, frame->lights.toSun, frame->air.glow)
                                                        : Horizon{});
-        now.sky = SkyBlock{.light = now.block.sky,
-                           .environment = now.block.environment,
-                           .ground = now.block.ground,
-                           .toDirection = inverseOf(now.block.viewProjection),
-                           .unjittered = now.block.unjittered,
-                           .previous = now.block.previous,
-                           .air = skyAirOf(now.block.air, kPictured)};
+        now.sky = skyOf(*frame, now.block, inverseOf(now.block.viewProjection));
+        now.sky.air = skyAirOf(now.block.air, kPictured);
         mrhiBufferDef skyDef = mrhiDefaultBufferDef();
         skyDef.size = sizeof(SkyBlock);
         if (const mrhiResult kOutcome = mrhiDeclareBuffer(native, &skyDef, &now.skyResource);

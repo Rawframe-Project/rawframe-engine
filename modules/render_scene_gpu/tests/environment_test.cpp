@@ -6,6 +6,9 @@
 // reflection probe of its cluster holds reflects the probe's picture,
 // projected onto its box, the first of those holding it that a point takes,
 // and the sky's where no probe holds it or the probe's picture is not held.
+// What the sky gives the surfaces is apart from how it looks; and the sun's
+// disc is as wide as its angle, wherever the sun stands, with its glow
+// round it.
 
 #include "fixture.h"
 #include "rawframe/render/frame.h"
@@ -14,6 +17,7 @@
 #include "rawframe/texture/texture.h"
 
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -300,4 +304,147 @@ RAWFRAME_TEST(APointReflectsTheProbesThatHoldIt) {
     print("away", kAway);
     print("sky in its place", kSky);
     RAWFRAME_EXPECT(kYellow(kAway) && kYellow(kSky));
+}
+
+namespace {
+
+/// The light an sRGB byte stands for, of one.
+float lightOf(int byte) {
+    const float kShare = static_cast<float>(byte) / 255;
+    return kShare <= 0.04045F ? kShare / 12.92F : std::pow((kShare + 0.055F) / 1.055F, 2.4F);
+}
+
+/// The light at a pixel, a channel each.
+std::array<float, 3> lightAt(const std::vector<std::byte>& pixels, std::uint32_t x, std::uint32_t y) {
+    const std::array<int, 3> kAt = at(pixels, x, y);
+    return {lightOf(kAt[0]), lightOf(kAt[1]), lightOf(kAt[2])};
+}
+
+} // namespace
+
+RAWFRAME_TEST(WhatTheSkyGivesIsApartFromHowItLooks) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    const std::shared_ptr<const texture::Texture> kCube =
+        cubeOf({{{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}});
+    const render_scene_gpu::TextureSource kTextures = [&kCube](std::uint64_t id) {
+        return id == kPicture ? kCube : nullptr;
+    };
+    // A white box below the middle: its top faces up, its front the eye.
+    SceneFrame frame = facing(0, 0);
+    frame.tonemapper = render_scene::Tonemapper::Linear;
+    frame.dither = false;
+    frame.lights.sky = {16000, 16000, 16000};
+    frame.lights.ground = {16000, 16000, 16000};
+    render_scene::SceneDraw box = scene_fixture::box(3, 1, {1, 1, 1, 1});
+    box.model[13] = -2;
+    frame.draws = {box};
+    // The same with the sky's picture and without.
+    for (const std::uint64_t kSky : {kPicture, std::uint64_t{0}}) {
+        frame.lights.environment = kSky;
+        const auto kLook = [&](float share, std::array<float, 3> above, std::array<float, 3> below) {
+            frame.lights.skyShare = share;
+            frame.lights.above = above;
+            frame.lights.below = below;
+            const auto kPixels = drawn(**framer, **made, frame, kMeshes, kTextures);
+            RAWFRAME_EXPECT(kPixels.has_value());
+            return std::array{kPixels.has_value() ? lightAt(*kPixels, 32, 8) : std::array<float, 3>{},
+                              kPixels.has_value() ? lightAt(*kPixels, 32, 44) : std::array<float, 3>{},
+                              kPixels.has_value() ? lightAt(*kPixels, 32, 56) : std::array<float, 3>{}};
+        };
+        const auto kWhole = kLook(1, {0, 0, 0}, {0, 0, 0});
+        const auto kHalf = kLook(0.5F, {0, 0, 0}, {0, 0, 0});
+        // Red from above, blue from below, and nothing of the sky's.
+        const auto kGiven = kLook(0, {16000, 0, 0}, {0, 0, 16000});
+        std::printf("sky %.3f, %.3f at half; top %.3f, %.3f; given: top %.3f %.3f %.3f, front %.3f %.3f %.3f\n",
+                    kWhole[0][1],
+                    kHalf[0][1],
+                    kWhole[1][1],
+                    kHalf[1][1],
+                    kGiven[1][0],
+                    kGiven[1][1],
+                    kGiven[1][2],
+                    kGiven[2][0],
+                    kGiven[2][1],
+                    kGiven[2][2]);
+        RAWFRAME_EXPECT(kWhole[0] == kHalf[0] && kWhole[0] == kGiven[0]);
+        RAWFRAME_EXPECT(kWhole[1][1] > 0.2F && std::abs(kHalf[1][1] - (0.5F * kWhole[1][1])) < 0.01F);
+        // The top takes all of what is above; the front half of each.
+        RAWFRAME_EXPECT(kGiven[1][0] > 0.2F && kGiven[1][1] < 0.01F && kGiven[1][2] < 0.01F);
+        RAWFRAME_EXPECT(std::abs(kGiven[2][0] - (0.5F * kGiven[1][0])) < 0.02F &&
+                        std::abs(kGiven[2][0] - kGiven[2][2]) < 0.01F);
+    }
+}
+
+RAWFRAME_TEST(TheSunsDiscIsAsWideAsItsAngle) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const std::shared_ptr<const texture::Texture> kCube =
+        cubeOf({{{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}});
+    const render_scene_gpu::TextureSource kTextures = [&kCube](std::uint64_t id) {
+        return id == kPicture ? kCube : nullptr;
+    };
+    SceneFrame frame = facing(0, 0);
+    frame.tonemapper = render_scene::Tonemapper::Linear;
+    frame.dither = false;
+    frame.lights.sky = {2000, 2000, 2000};
+    // Twenty degrees across, the most a sun is: 5.7 pixels from its middle
+    // to its edge.
+    frame.lights.sunWidth = 2 * std::tan(0.175F);
+    frame.lights.toSun = {0, 0, -1};
+    for (const std::uint64_t kSky : {kPicture, std::uint64_t{0}}) {
+        frame.lights.environment = kSky;
+        const auto kLook = [&](std::array<float, 3> disc, std::array<float, 3> halo) {
+            frame.lights.disc = disc;
+            frame.lights.halo = halo;
+            frame.lights.haloSpread = 0.2F;
+            const auto kPixels = drawn(**framer, **made, frame, {}, kTextures);
+            RAWFRAME_EXPECT(kPixels.has_value());
+            return kPixels.value_or(std::vector<std::byte>(std::size_t{kSide} * kSide * 4));
+        };
+        frame.lights.toSun = {0, 0, -1};
+        const auto kBare = kLook({0, 0, 0}, {0, 0, 0});
+        const auto kDisc = kLook({20000, 0, 0}, {0, 0, 0});
+        const auto kGlow = kLook({0, 0, 0}, {0, 20000, 0});
+        const float kMiddle = lightAt(kDisc, 32, 32)[0];
+        const float kInside = lightAt(kDisc, 36, 32)[0];
+        // A pixel's light over the bare sky's, and the glow's by its angle.
+        const float kSeen = lightAt(kGlow, 42, 32)[1] - lightAt(kBare, 42, 32)[1];
+        const float kAngle = std::atan(std::hypot(10.5F, 0.5F) / 32);
+        const float kAsked = (lightAt(kGlow, 32, 32)[1] - lightAt(kBare, 32, 32)[1]) *
+                             std::exp(-(2 * std::sin(kAngle / 2)) / 0.2F) / std::exp(-0.0221F / 0.2F);
+        std::printf("disc: middle %.3f, inside %.3f, outside %d of %d; glow %.3f, asked %.3f\n",
+                    kMiddle,
+                    kInside,
+                    at(kDisc, 40, 32)[0],
+                    at(kBare, 40, 32)[0],
+                    kSeen,
+                    kAsked);
+        // Dimmer to its edge, then nothing at once.
+        RAWFRAME_EXPECT(kMiddle > 0.4F && kInside < kMiddle * 0.9F && kInside > kMiddle * 0.5F);
+        RAWFRAME_EXPECT(at(kDisc, 40, 32) == at(kBare, 40, 32) && at(kDisc, 32, 24) == at(kBare, 32, 24));
+        RAWFRAME_EXPECT(std::abs(kSeen - kAsked) < 0.01F);
+        // Behind the eye it is not seen.
+        frame.lights.toSun = {0, 0, 1};
+        RAWFRAME_EXPECT(kLook({20000, 0, 0}, {0, 0, 0}) == kBare);
+    }
 }
