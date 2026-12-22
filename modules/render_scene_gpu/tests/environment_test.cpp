@@ -312,22 +312,6 @@ RAWFRAME_TEST(APointReflectsTheProbesThatHoldIt) {
     RAWFRAME_EXPECT(kYellow(kAway) && kYellow(kSky));
 }
 
-namespace {
-
-/// The light an sRGB byte stands for, of one.
-float lightOf(int byte) {
-    const float kShare = static_cast<float>(byte) / 255;
-    return kShare <= 0.04045F ? kShare / 12.92F : std::pow((kShare + 0.055F) / 1.055F, 2.4F);
-}
-
-/// The light at a pixel, a channel each.
-std::array<float, 3> lightAt(const std::vector<std::byte>& pixels, std::uint32_t x, std::uint32_t y) {
-    const std::array<int, 3> kAt = at(pixels, x, y);
-    return {lightOf(kAt[0]), lightOf(kAt[1]), lightOf(kAt[2])};
-}
-
-} // namespace
-
 RAWFRAME_TEST(WhatTheSkyGivesIsApartFromHowItLooks) {
     const auto kDevice = opened();
     if (kDevice == nullptr) {

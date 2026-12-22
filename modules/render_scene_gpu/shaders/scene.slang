@@ -1006,7 +1006,15 @@ Lit shaded(Corner corner, bool decaled, bool front)
     {
         const float4 met = reflectionTexture.Load(int3(texel, 0));
         const float3 weight = left < 1.0 || frame.environment.w > 0.5 ? split : sheen;
-        alongReflection = lerp(alongReflection, weight * met.rgb / max(exposure[0].value.y, 1e-12), met.a);
+        float3 shown = met.rgb / max(exposure[0].value.y, 1e-12);
+        // What it met has the air of its own way to the eye, as long as the
+        // way over this point, and what is before the point comes over it
+        // again.
+        if (frame.air.around.w > 0.5)
+        {
+            shown = airOff(frame.air, corner.placed, shown);
+        }
+        alongReflection = lerp(alongReflection, weight * shown, met.a);
     }
     // What of it reaches the point: for an opaque model, what the
     // ambient occlusion found; a translucent one the prepass never saw
