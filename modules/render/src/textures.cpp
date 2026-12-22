@@ -3,6 +3,7 @@
 #include "rawframe/render/errors.h"
 
 #include <algorithm>
+#include <limits>
 #include <map>
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/frame.h>
@@ -96,6 +97,8 @@ struct Piece {
     std::uint32_t rows = 0;
     std::uint64_t offset = 0;
     std::uint64_t bytes = 0;
+    /// What the write takes of the frame's uploads.
+    std::uint64_t staged = 0;
 };
 
 /// A level's rows, of texels or of blocks, and the bytes of each.
@@ -112,8 +115,19 @@ Rows rowsOf(const texture::Texture& image, const texture::Level& level) noexcept
             .bytes = level.width * static_cast<std::uint32_t>(texture::levelBytes(image.format, 1, 1))};
 }
 
-/// The pieces of `image` past its first `from` bytes that `budget` has room
-/// for, each face written whole where it is taken whole.
+/// What uploading all of `image` takes of a frame's uploads.
+std::uint64_t stagedBytesOf(const texture::Texture& image) noexcept {
+    std::uint64_t bytes = 0;
+    for (const texture::Level& kLevel : image.levels) {
+        const Rows kRows = rowsOf(image, kLevel);
+        bytes += image.faces * textureUploadBytes(kRows.bytes, std::uint64_t{kRows.count} * image.depth);
+    }
+    return bytes;
+}
+
+/// The pieces of `image` past its first `from` bytes that `budget` bytes of
+/// a frame's uploads have room for, each face written whole where it is
+/// taken whole.
 std::vector<Piece> piecesOf(const texture::Texture& image, std::uint64_t from, std::uint64_t budget) {
     std::vector<Piece> pieces;
     std::uint64_t start = 0;
@@ -127,22 +141,24 @@ std::vector<Piece> piecesOf(const texture::Texture& image, std::uint64_t from, s
                 continue;
             }
             const std::uint64_t kInFace = face * kFace;
-            if (from == start && kFace <= budget) {
+            const std::uint64_t kStaged = textureUploadBytes(kRows.bytes, std::uint64_t{kRows.count} * image.depth);
+            if (from == start && kStaged <= budget) {
                 pieces.push_back(Piece{.mip = mip,
                                        .face = face,
                                        .slices = image.depth,
                                        .rows = kRows.count,
                                        .offset = kInFace,
-                                       .bytes = kFace});
+                                       .bytes = kFace,
+                                       .staged = kStaged});
                 from += kFace;
-                budget -= kFace;
+                budget -= kStaged;
                 continue;
             }
             while (from < start + kFace) {
                 const std::uint64_t kWithin = from - start;
                 const auto kFirst = static_cast<std::uint32_t>(kWithin % kSlice / kRows.bytes);
-                const auto kTaken =
-                    static_cast<std::uint32_t>(std::min<std::uint64_t>(kRows.count - kFirst, budget / kRows.bytes));
+                const auto kTaken = static_cast<std::uint32_t>(
+                    std::min<std::uint64_t>(kRows.count - kFirst, rowsUploadedIn(budget, kRows.bytes)));
                 if (kTaken == 0) {
                     return pieces;
                 }
@@ -153,9 +169,10 @@ std::vector<Piece> piecesOf(const texture::Texture& image, std::uint64_t from, s
                                        .firstRow = kFirst,
                                        .rows = kTaken,
                                        .offset = kInFace + kWithin,
-                                       .bytes = kBytes});
+                                       .bytes = kBytes,
+                                       .staged = textureUploadBytes(kRows.bytes, kTaken)});
                 from += kBytes;
-                budget -= kBytes;
+                budget -= pieces.back().staged;
             }
         }
     }
@@ -180,18 +197,18 @@ struct DeviceTextures::State {
     TextureLimits limits;
     TextureStatistics statistics;
     std::map<std::uint64_t, Held> held;
-    /// The new revisions larger than a frame's budget, each beside the one
+    /// The new revisions larger than a frame's share, each beside the one
     /// held, which is drawn until this one is whole and takes its place.
     std::map<std::uint64_t, Held> coming;
-    /// What the frame being declared chose, the budget it was given, and
-    /// what is left of it.
+    /// What the frame being declared chose, the share of its uploads it was
+    /// given, and what that held at first.
     std::map<std::uint64_t, Held*> chosen;
     std::map<std::uint64_t, mrhiResourceId> imported;
     /// Textures lent for the frame being declared, by identity.
     std::map<std::uint64_t, mrhiResourceId> lent;
     std::vector<Upload> uploads;
+    UploadShare* share = nullptr;
     std::uint64_t given = 0;
-    std::uint64_t budget = 0;
     /// Refused for their format or for want of room: every one, so each is
     /// said once, and those not yet asked for.
     std::vector<RefusedTexture> refusedEver;
@@ -252,22 +269,31 @@ struct DeviceTextures::State {
         }
     }
 
-    /// Has the frame upload what its budget has room for of what is left of
-    /// `texture`. Whether that makes it whole.
-    bool upload(std::uint64_t id, Held& texture) {
+    /// Something waits for a later frame's uploads.
+    void defer() noexcept {
+        ++statistics.uploadsDeferred;
+        share->waits();
+    }
+
+    /// Has the frame upload what its share has room for of what is left of
+    /// `texture`, or all of it where `always`. Whether that makes it whole.
+    bool upload(std::uint64_t id, Held& texture, bool always = false) {
         if (texture.whole()) {
             return true;
         }
-        Upload made{.id = id, .texture = &texture, .pieces = piecesOf(*texture.source, texture.written, budget)};
+        const std::uint64_t kRoom = always ? std::numeric_limits<std::uint64_t>::max() : share->left();
+        Upload made{.id = id, .texture = &texture, .pieces = piecesOf(*texture.source, texture.written, kRoom)};
         for (const Piece& kPiece : made.pieces) {
             made.bytes += kPiece.bytes;
+            share->take(kPiece.staged);
         }
         const bool kWhole = texture.written + made.bytes == bytesOf(*texture.source);
-        budget -= made.bytes;
         if (made.bytes > 0) {
             uploads.push_back(std::move(made));
         }
-        statistics.uploadsDeferred += kWhole ? 0 : 1;
+        if (!kWhole) {
+            defer();
+        }
         return kWhole;
     }
 };
@@ -308,17 +334,22 @@ result::Result<std::unique_ptr<DeviceTextures>> DeviceTextures::create(Device& d
     return std::unique_ptr<DeviceTextures>{new DeviceTextures{std::move(state)}};
 }
 
-void DeviceTextures::begin(std::uint64_t budget) noexcept {
+void DeviceTextures::begin(UploadShare& share) noexcept {
     state_->chosen.clear();
     state_->imported.clear();
     state_->lent.clear();
     state_->uploads.clear();
-    state_->given = budget;
-    state_->budget = budget;
+    state_->share = &share;
+    state_->given = share.left();
 }
 
-bool DeviceTextures::choose(std::uint64_t id, const std::shared_ptr<const texture::Texture>& image) {
-    State& state = *state_;
+namespace {
+
+/// `DeviceTextures::choose`, whatever is left of the share where `always`.
+bool chosenOf(DeviceTextures::State& state,
+              std::uint64_t id,
+              const std::shared_ptr<const texture::Texture>& image,
+              bool always) {
     if (state.chosen.contains(id)) {
         return true;
     }
@@ -333,16 +364,16 @@ bool DeviceTextures::choose(std::uint64_t id, const std::shared_ptr<const textur
     auto found = state.held.find(id);
     const bool kNewRevision =
         found != state.held.end() && found->second.source != image && sameShape(*found->second.source, *image);
-    if (kNewRevision && found->second.whole() && bytesOf(*image) > state.budget) {
-        // Past what is left of the budget: the one held is drawn a frame
+    if (kNewRevision && found->second.whole() && stagedBytesOf(*image) > state.share->left()) {
+        // Past what is left of the share: the one held is drawn a frame
         // longer. It was destroyed first, and nothing was drawn: an
         // editor's viewport, streamed a picture a frame, went black
         // whenever a changed glyph atlas took the frame's uploads first.
         Held& held = found->second;
         state.chosen.emplace(id, &held);
         auto coming = state.coming.find(id);
-        if (coming == state.coming.end() && bytesOf(*image) <= state.given) {
-            ++state.statistics.uploadsDeferred;
+        if (coming == state.coming.end() && stagedBytesOf(*image) <= state.given) {
+            state.defer();
             return true;
         }
         // Past the whole of it: uploaded beside the one held, over several
@@ -388,13 +419,23 @@ bool DeviceTextures::choose(std::uint64_t id, const std::shared_ptr<const textur
         }
         found = state.held.emplace(id, *std::move(made)).first;
     }
-    if (!state.upload(id, found->second)) {
+    if (!state.upload(id, found->second, always)) {
         return false;
     }
     // A revision still coming is of an image given up since.
     state.drop(id);
     state.chosen.emplace(id, &found->second);
     return true;
+}
+
+} // namespace
+
+bool DeviceTextures::choose(std::uint64_t id, const std::shared_ptr<const texture::Texture>& image) {
+    return chosenOf(*state_, id, image, false);
+}
+
+bool DeviceTextures::chooseAlways(std::uint64_t id, const std::shared_ptr<const texture::Texture>& image) {
+    return chosenOf(*state_, id, image, true);
 }
 
 result::Status DeviceTextures::import() {

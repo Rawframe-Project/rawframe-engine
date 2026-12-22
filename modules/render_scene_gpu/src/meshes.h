@@ -1,6 +1,7 @@
 #pragma once
 
 #include "rawframe/mesh/mesh.h"
+#include "rawframe/render/uploads.h"
 #include "rawframe/render_scene_gpu/renderer.h"
 #include "rawframe/result/result.h"
 
@@ -58,7 +59,7 @@ struct VerticesAt {
 
 /// The meshes held on the device: each made once from the mesh the
 /// first draw naming it gives, its vertices and indices uploaded within the
-/// frame's budget; one that would pass the budget has what is left of it,
+/// scene's share of a frame's; one that would pass it has what is left of it,
 /// and the rest in later frames, and is drawn once it is whole.
 class DeviceMeshes {
 public:
@@ -67,13 +68,9 @@ public:
     DeviceMeshes& operator=(const DeviceMeshes&) = delete;
     ~DeviceMeshes();
 
-    /// Starts choosing what the frame being declared draws, within
-    /// `budget` bytes of uploads.
-    void begin(std::uint64_t budget) noexcept;
-    /// What is left of the budget once the frame's meshes are chosen.
-    [[nodiscard]] std::uint64_t left() const noexcept {
-        return budget_;
-    }
+    /// Starts choosing what the frame being declared draws, uploading
+    /// within `share`, which outlives the choosing.
+    void begin(render::UploadShare& share) noexcept;
     /// The mesh `id` for the frame, made from what `given` gives if it is
     /// not held; none while the frame cannot draw it.
     const HeldMesh* choose(std::uint64_t id, const MeshSource& given, RendererStatistics& statistics);
@@ -107,7 +104,7 @@ private:
     std::map<std::uint64_t, HeldMesh*> chosen_;
     std::vector<MeshUpload> uploads_;
     std::map<const HeldMesh*, FrameMesh> imported_;
-    std::uint64_t budget_ = 0;
+    render::UploadShare* share_ = nullptr;
 };
 
 } // namespace rawframe::render_scene_gpu

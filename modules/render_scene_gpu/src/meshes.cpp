@@ -34,11 +34,11 @@ DeviceMeshes::~DeviceMeshes() {
     }
 }
 
-void DeviceMeshes::begin(std::uint64_t budget) noexcept {
+void DeviceMeshes::begin(render::UploadShare& share) noexcept {
     chosen_.clear();
     uploads_.clear();
     imported_.clear();
-    budget_ = budget;
+    share_ = &share;
 }
 
 const HeldMesh* DeviceMeshes::choose(std::uint64_t id, const MeshSource& given, RendererStatistics& statistics) {
@@ -84,21 +84,25 @@ const HeldMesh* DeviceMeshes::choose(std::uint64_t id, const MeshSource& given, 
     }
     HeldMesh& mesh = found->second;
     if (const std::uint64_t kBytes = bytesOf(*mesh.source); mesh.written < kBytes) {
-        // What the budget has room for, in whole words: the rest in later
-        // frames, so a mesh larger than any frame's budget is drawn too.
-        // One taken in part leaves less than a word, so nothing after it is
-        // uploaded this frame, nor it again.
-        const std::uint64_t kTaken = std::min(kBytes - mesh.written, budget_ / 4 * 4);
+        // What the share has room for, in whole words: the rest in later
+        // frames, so a mesh larger than any frame's uploads is drawn too.
+        // Its buffers are up to three writes, each begun at a boundary.
+        constexpr std::uint64_t kWrites = 3;
+        const std::uint64_t kRest = kBytes - mesh.written;
+        const std::uint64_t kLeft = share_->left();
+        const std::uint64_t kEnds = kWrites * render::bufferUploadBytes(1);
+        const std::uint64_t kTaken = std::min(kRest, (kLeft - std::min(kLeft, kEnds)) / 4 * 4);
         if (kTaken > 0) {
             if (mesh.packed == nullptr) {
                 mesh.packed = std::make_unique<PackedMesh>(
                     PackedMesh{.vertices = verticesOf(*mesh.source), .influences = influencesOf(*mesh.source)});
             }
-            budget_ -= kTaken;
+            share_->take(std::min(kLeft, kTaken + kEnds));
             uploads_.push_back(MeshUpload{.mesh = &mesh, .from = mesh.written, .to = mesh.written + kTaken});
         }
         if (kTaken < kBytes - mesh.written) {
             ++statistics.uploadsDeferred;
+            share_->waits();
             return nullptr;
         }
     }

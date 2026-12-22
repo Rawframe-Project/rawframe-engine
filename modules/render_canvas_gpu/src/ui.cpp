@@ -384,10 +384,11 @@ struct UiRenderer::State {
     }
 
     /// Chooses the images this frame draws: each held, or none.
-    void choose() {
+    void choose(render::UploadBudget& uploads) {
         // The UI's share of the frame's uploads, for its images.
-        held->begin(render::uiImageUploadBytes(*device));
-        static_cast<void>(held->choose(0, clear));
+        render::UploadShare share = uploads.share(this, render::uiImageUploadBytes(*device));
+        held->begin(share);
+        static_cast<void>(held->chooseAlways(0, clear));
         // The glyph atlas, a new texture whenever its coverage changed.
         atlasHeld = false;
         const ui::GlyphAtlas* kAtlas = list->atlas;
@@ -533,7 +534,7 @@ struct UiRenderer::State {
             const std::array<float, kShadowFloats> kBlock = shadowBlockOf(shadow, list->scale);
             shadowBlocks.insert(shadowBlocks.end(), kBlock.begin(), kBlock.end());
         }
-        choose();
+        choose(*open.uploads);
         RAWFRAME_TRY(held->import());
         // A buffer bound holds one block at least.
         if (blocks.empty()) {

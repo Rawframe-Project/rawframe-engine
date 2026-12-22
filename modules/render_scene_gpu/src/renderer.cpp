@@ -179,11 +179,10 @@ struct SceneRenderer::State {
     /// The render textures' views this one samples.
     std::vector<TextureView*> views;
 
-    /// The meshes this frame draws, chosen within the frame's upload
-    /// budget. A draw whose mesh is not chosen is left out.
+    /// The meshes this frame draws, uploading within the scene's share. A draw whose mesh is not chosen is left out.
     std::map<std::uint64_t, const HeldMesh*>
-    meshesOf(const render_scene::SceneFrame& scene, const MeshSource& given, std::uint64_t budget) {
-        held->begin(budget);
+    meshesOf(const render_scene::SceneFrame& scene, const MeshSource& given, render::UploadShare& share) {
+        held->begin(share);
         const MeshSource kNoted = [&](std::uint64_t id) {
             std::shared_ptr<const mesh::Mesh> made = given ? given(id) : nullptr;
             givenMeshes.push_back({.id = id, .what = made, .none = made == nullptr});
@@ -206,14 +205,15 @@ struct SceneRenderer::State {
     }
 
     /// The textures this frame's materials sample, white first, chosen
-    /// within `budget`; a material whose texture is not chosen samples
+    /// within `share`; a material whose texture is not chosen samples
     /// white.
-    void texturesOf(const render_scene::SceneFrame& scene, std::uint64_t budget) {
+    void texturesOf(const render_scene::SceneFrame& scene, render::UploadShare& share) {
         const std::uint64_t kDeferred = textures->statistics().uploadsDeferred;
-        textures->begin(budget);
-        static_cast<void>(textures->choose(0, white));
-        static_cast<void>(textures->choose(kNoEnvironment, dark));
-        static_cast<void>(textures->choose(kNoTable, plain));
+        textures->begin(share);
+        // A few bytes each, which every frame samples.
+        static_cast<void>(textures->chooseAlways(0, white));
+        static_cast<void>(textures->chooseAlways(kNoEnvironment, dark));
+        static_cast<void>(textures->chooseAlways(kNoTable, plain));
         // The grading table, if the grade has one.
         if (const std::uint64_t kTable = scene.grading.table; kTable != 0 && sampled) {
             static_cast<void>(textures->choose(kTable, textureGiven(kTable)));
@@ -335,22 +335,19 @@ struct SceneRenderer::State {
         unfinished = false;
         Declared now;
         // The placements and lights come first in the frame's uploads; the
-        // meshes share what is left.
+        // meshes, then the textures, take from this scene's share of what is
+        // left.
         const std::uint64_t kPlacementBytes =
             (std::uint64_t{frame->draws.size()} * kInstanceBytes) +
             (std::uint64_t{frame->lights3d.size()} * sizeof(LightBlock)) +
             (std::uint64_t{frame->lightShadows.slots.size()} * (sizeof(SlotBlock) + sizeof(Matrix4))) +
             ((std::uint64_t{frame->clusters.ranges.size()} + frame->clusters.indices.size()) * sizeof(std::uint32_t)) +
             ((std::uint64_t{frame->probes.size()} + 1) * sizeof(ProbeBlock));
-        const std::uint64_t kBudget =
-            kPlacementBytes < limits.uploadBytesPerFrame ? limits.uploadBytesPerFrame - kPlacementBytes : 0;
-        // White's four bytes, the dark cube's 48, and the plain table's 64
-        // are kept aside, so they are always there: past the budget where
-        // the placements took all of it, since every frame samples them.
-        constexpr std::uint64_t kWhite = 4 + 48 + 64;
-        const std::map<std::uint64_t, const HeldMesh*> kUsable =
-            meshesOf(*frame, meshes, kBudget - std::min(kBudget, kWhite));
-        texturesOf(*frame, held->left() + kWhite);
+        open.uploads->needs(kPlacementBytes);
+        render::UploadShare share = open.uploads->share(
+            this, limits.uploadBytesPerFrame - std::min(limits.uploadBytesPerFrame, kPlacementBytes));
+        const std::map<std::uint64_t, const HeldMesh*> kUsable = meshesOf(*frame, meshes, share);
+        texturesOf(*frame, share);
         now.placed = placeDraws(*frame, kUsable, statistics.modelsLeftOut);
         now.block = blockOf(*frame, open.width, open.height);
         now.lights = lightsOf(*frame);

@@ -65,30 +65,36 @@ RAWFRAME_TEST(ANewRevisionPastTheBudgetLeavesTheOneHeldDrawn) {
         return;
     }
     render::DeviceTextures& held = **textures;
+    render::UploadShare share{0};
     constexpr std::uint64_t kPicture = 7;
     // A picture streamed a frame: the first uploaded.
-    held.begin(std::uint64_t{1} << 20U);
+    share = render::UploadShare{std::uint64_t{1} << 20U};
+    held.begin(share);
     RAWFRAME_EXPECT(held.choose(kPicture, picture(64, std::byte{1})));
     held.ended(true);
     // The next one comes in a frame whose uploads went elsewhere: the one
     // held is drawn, not nothing, and the new one waits.
     const auto kNext = picture(64, std::byte{2});
-    held.begin(1000);
+    share = render::UploadShare{1000};
+    held.begin(share);
     RAWFRAME_EXPECT(held.choose(kPicture, kNext));
     RAWFRAME_EXPECT(held.statistics().uploadsDeferred == 1 && held.statistics().texturesReplaced == 0);
     held.ended(true);
     // With room again it is written into the texture held, not a new one.
-    held.begin(std::uint64_t{1} << 20U);
+    share = render::UploadShare{std::uint64_t{1} << 20U};
+    held.begin(share);
     RAWFRAME_EXPECT(held.choose(kPicture, kNext));
     RAWFRAME_EXPECT(held.statistics().texturesRewritten == 1 && held.statistics().texturesReplaced == 0);
     held.ended(true);
     // One of another size with room is a texture made anew.
-    held.begin(std::uint64_t{1} << 20U);
+    share = render::UploadShare{std::uint64_t{1} << 20U};
+    held.begin(share);
     RAWFRAME_EXPECT(held.choose(kPicture, picture(32, std::byte{4})));
     RAWFRAME_EXPECT(held.statistics().texturesReplaced == 1);
     held.ended(true);
     // One of another size cannot be drawn from the one held: it waits.
-    held.begin(1000);
+    share = render::UploadShare{1000};
+    held.begin(share);
     RAWFRAME_EXPECT(!held.choose(kPicture, picture(16, std::byte{3})));
 }
 
@@ -103,13 +109,16 @@ RAWFRAME_TEST(ATextureLargerThanAnyFramesBudgetIsUploadedOverSeveral) {
         return;
     }
     render::DeviceTextures& held = **textures;
+    render::UploadShare share{0};
     constexpr std::uint64_t kPicture = 7;
-    // Sixty-four rows of 256 bytes, nineteen of them a frame.
+    // Sixty-four rows of 256 bytes, eighteen of them a frame, since a write
+    // takes whole pieces of 512.
     constexpr std::uint64_t kBudget = 5000;
-    const auto kFramesUntil = [&held](const auto& image, const auto& done) {
+    const auto kFramesUntil = [&](const auto& image, const auto& done) {
         int frames = 0;
         while (frames < 20 && !done()) {
-            held.begin(kBudget);
+            share = render::UploadShare{kBudget};
+            held.begin(share);
             static_cast<void>(held.choose(kPicture, image(frames)));
             held.ended(true);
             ++frames;
@@ -118,7 +127,8 @@ RAWFRAME_TEST(ATextureLargerThanAnyFramesBudgetIsUploadedOverSeveral) {
     };
     const auto kFirst = picture(64, std::byte{1});
     // A frame not submitted uploaded nothing.
-    held.begin(kBudget);
+    share = render::UploadShare{kBudget};
+    held.begin(share);
     RAWFRAME_EXPECT(!held.choose(kPicture, kFirst) && !held.choose(kPicture, kFirst));
     held.ended(false);
     RAWFRAME_EXPECT(held.statistics().uploadBytes == 0);
@@ -130,7 +140,8 @@ RAWFRAME_TEST(ATextureLargerThanAnyFramesBudgetIsUploadedOverSeveral) {
                             return held.statistics().texturesUploaded == 1;
                         }) == 4);
     RAWFRAME_EXPECT(held.statistics().uploadBytes == std::uint64_t{64} * 64 * 4);
-    held.begin(kBudget);
+    share = render::UploadShare{kBudget};
+    held.begin(share);
     RAWFRAME_EXPECT(held.choose(kPicture, kFirst) && held.uploading().empty());
     held.ended(true);
     // A new revision each frame: the one held stays drawn, and one of them
@@ -176,11 +187,13 @@ RAWFRAME_TEST(ATextureThereIsNoRoomForIsRefusedOnce) {
         return;
     }
     render::DeviceTextures& held = **textures;
+    render::UploadShare share{0};
     texture::Texture made{.format = texture::Format::Rgba8};
     made.levels.push_back(texture::Level{.width = 1, .height = 1, .bytes = std::vector<std::byte>(4)});
     const auto kImage = std::make_shared<const texture::Texture>(std::move(made));
     for (int frame = 0; frame < 2; ++frame) {
-        held.begin(std::uint64_t{1} << 20U);
+        share = render::UploadShare{std::uint64_t{1} << 20U};
+        held.begin(share);
         RAWFRAME_EXPECT(held.choose(1, kImage) && !held.choose(2, kImage));
         const std::vector<render::RefusedTexture> kSaid = held.refused();
         RAWFRAME_EXPECT(frame > 0 ? kSaid.empty()
@@ -203,6 +216,7 @@ RAWFRAME_TEST(ATextureInAFormatTheDeviceCannotSampleIsRefusedOnce) {
         return;
     }
     render::DeviceTextures& held = **textures;
+    render::UploadShare share{0};
     std::uint64_t id = 100;
     std::uint64_t refused = 0;
     for (const texture::Format kFormat : {texture::Format::Bc7,
@@ -214,7 +228,8 @@ RAWFRAME_TEST(ATextureInAFormatTheDeviceCannotSampleIsRefusedOnce) {
         made.levels.push_back(texture::Level{.width = 8, .height = 8, .bytes = std::vector<std::byte>(4 * 16)});
         const auto kImage = std::make_shared<const texture::Texture>(std::move(made));
         const bool kSampled = render::samples(*kDevice->adapter(), kFormat);
-        held.begin(std::uint64_t{1} << 20U);
+        share = render::UploadShare{std::uint64_t{1} << 20U};
+        held.begin(share);
         RAWFRAME_EXPECT(held.choose(id, kImage) == kSampled);
         // Asked again, it is not said again.
         RAWFRAME_EXPECT(held.choose(id, kImage) == kSampled);
@@ -232,4 +247,73 @@ RAWFRAME_TEST(ATextureInAFormatTheDeviceCannotSampleIsRefusedOnce) {
                 static_cast<int>(kDevice->adapter()->astc),
                 static_cast<int>(kDevice->adapter()->etc2),
                 static_cast<int>(kDevice->adapter()->sharedTextures));
+}
+
+RAWFRAME_TEST(AWriteIsCountedAsTheDeviceTakesIt) {
+    // A buffer's at a boundary of 512 bytes, a texture's rows at a pitch of
+    // 256: a small picture takes more than it holds.
+    RAWFRAME_EXPECT(render::bufferUploadBytes(0) == 0 && render::bufferUploadBytes(1) == 512 &&
+                    render::bufferUploadBytes(512) == 512 && render::bufferUploadBytes(513) == 1024);
+    RAWFRAME_EXPECT(render::textureUploadBytes(256, 64) == std::uint64_t{64} * 256 &&
+                    render::textureUploadBytes(4, 1) == 512 && render::textureUploadBytes(260, 3) == 1536);
+    std::uint64_t taken = 0;
+    for (std::uint32_t side = 64; side > 0; side /= 2) {
+        taken += render::textureUploadBytes(std::uint64_t{side} * 4, side);
+    }
+    RAWFRAME_EXPECT(taken == 32768);
+    // And as many rows as fit take no more than there is.
+    for (const std::uint64_t kBytes :
+         {std::uint64_t{0}, std::uint64_t{511}, std::uint64_t{5000}, std::uint64_t{70000}}) {
+        for (const std::uint64_t kRow : {std::uint64_t{4}, std::uint64_t{256}, std::uint64_t{1000}}) {
+            const std::uint64_t kRows = render::rowsUploadedIn(kBytes, kRow);
+            RAWFRAME_EXPECT((kRows == 0 || render::textureUploadBytes(kRow, kRows) <= kBytes) &&
+                            render::textureUploadBytes(kRow, kRows + 2) > kBytes);
+        }
+    }
+}
+
+RAWFRAME_TEST(ThoseWhoDrawInAFrameShareItsUploads) {
+    constexpr std::uint64_t kTotal = 16000;
+    render::UploadBudget budget;
+    int first = 0;
+    int second = 0;
+    int third = 0;
+    // A quarter is kept for what the frame writes besides; the first to ask
+    // has the rest, and one that finds none waits.
+    budget.begin(kTotal);
+    render::UploadShare one = budget.share(&first);
+    RAWFRAME_EXPECT(one.left() == 12000);
+    one.take(12000);
+    one.waits();
+    render::UploadShare two = budget.share(&second);
+    RAWFRAME_EXPECT(one.left() == 0 && two.left() == 0);
+    two.waits();
+    budget.submitted(13000);
+    // In the next frame the two that wait have a half each, and what the
+    // first leaves is the second's.
+    budget.begin(kTotal);
+    one = budget.share(&first);
+    RAWFRAME_EXPECT(one.left() == 6000);
+    one.take(1000);
+    two = budget.share(&second);
+    RAWFRAME_EXPECT(two.left() == 11000);
+    // One with a limit of its own has no more than that.
+    two.take(500);
+    RAWFRAME_EXPECT(budget.share(&third, 2000).left() == 2000);
+    budget.submitted(9500);
+    // The frame before wrote 8,000 besides: a quarter more is kept.
+    budget.begin(kTotal);
+    RAWFRAME_EXPECT(budget.share(&first).left() == kTotal - 10000);
+    budget.submitted(0);
+    // What a frame must write is counted before the shares, and what can be
+    // left out only up to a quarter of the frame.
+    budget.begin(kTotal);
+    budget.needs(3000);
+    RAWFRAME_EXPECT(budget.needsLeft() == 1000);
+    budget.needs(5000);
+    RAWFRAME_EXPECT(budget.needsLeft() == 0);
+    RAWFRAME_EXPECT(budget.share(&first).left() == kTotal - 8000 - (kTotal / 8));
+    // Past everything there is nothing left, and no more is taken from it.
+    budget.needs(kTotal);
+    RAWFRAME_EXPECT(budget.share(&first).left() == 0);
 }

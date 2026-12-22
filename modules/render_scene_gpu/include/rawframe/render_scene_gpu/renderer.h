@@ -52,7 +52,9 @@ struct RendererLimits {
     /// then meshes, then the materials' textures; one that would pass it
     /// has what is left of it and the rest in later frames (`deferred`), a
     /// mesh's draws left out and a texture sampled as white until it is
-    /// whole. Three quarters of what the device uploads in a frame.
+    /// whole. At most three quarters of what the device uploads in a frame
+    /// by default, and less where other views, the canvas or the UI draw in
+    /// the same frame (`render::UploadBudget`).
     std::uint64_t uploadBytesPerFrame = render::kFrameUploadBytes / 4 * 3;
     /// The live particles a view holds: the pool every
     /// emitter's ring is found in, 48 bytes a particle; an emitter whose

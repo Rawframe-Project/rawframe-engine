@@ -2,7 +2,8 @@
 // lavapipe: its parameters, translucency blending over what is behind, its
 // textures coloring and cutting it, and its packed, emission, and normal
 // textures; its texture stays sharp at a grazing angle; and what is larger
-// than a frame's uploads is drawn once whole, as it would have been in one.
+// than a frame's uploads is drawn once whole, as it would have been in one,
+// also where two views take from the same frame.
 // Skips where no adapter answers, unless RAWFRAME_REQUIRE_GPU is set.
 
 #include "fixture.h"
@@ -14,11 +15,14 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
 #include <numbers>
 #include <optional>
+#include <string>
 
 using namespace rawframe;
 using render_scene::SceneDraw;
@@ -272,6 +276,75 @@ RAWFRAME_TEST(AFrameWhosePlacementsTakeItsWholeBudgetIsStillDrawn) {
         return render_scene::engineMesh(id);
     });
     RAWFRAME_EXPECT(kPixels.has_value() && (**made).statistics().meshesUploaded == 0);
+}
+
+RAWFRAME_TEST(ViewsOfOneFrameShareItsUploads) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto framer = render::Framer::create(*kDevice);
+    auto left = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto right = render_scene_gpu::SceneRenderer::create(*kDevice);
+    RAWFRAME_EXPECT(framer.has_value() && left.has_value() && right.has_value());
+    if (!framer.has_value() || !left.has_value() || !right.has_value()) {
+        return;
+    }
+    // A texture four times what a frame uploads, and six hundred small
+    // ones, whose rows take more of a frame than they hold: each view's own.
+    constexpr std::size_t kSmall = 600;
+    const auto kPicture = [](std::uint32_t side) {
+        texture::Texture made{.format = texture::Format::Rgba8Srgb};
+        for (std::uint32_t at = side; at > 0; at /= 2) {
+            made.levels.push_back(
+                {.width = at, .height = at, .bytes = std::vector<std::byte>(std::size_t{at} * at * 4, std::byte{200})});
+        }
+        return std::make_shared<const texture::Texture>(std::move(made));
+    };
+    const std::shared_ptr<const texture::Texture> kLargeOne = kPicture(4096);
+    const std::shared_ptr<const texture::Texture> kSmallOne = kPicture(64);
+    const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) {
+        return id == 1 ? kLargeOne : kSmallOne;
+    };
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    SceneFrame frame = looking();
+    frame.materials.assign(kSmall + 1, render_scene::noMaterial());
+    frame.textures.assign(kSmall + 1, {});
+    for (std::size_t at = 0; at <= kSmall; ++at) {
+        frame.materials[at][15] = 2;
+        frame.textures[at] = {.base = {.id = at + 1, .filter = material::Filter::Linear}};
+        SceneDraw one = box(6, 1, {1, 1, 1, 1});
+        one.material = static_cast<std::uint32_t>(at);
+        frame.draws.push_back(one);
+    }
+    const std::array<render::FrameRecorder*, 2> kViews = {left->get(), right->get()};
+    int frames = 0;
+    while (frames < 200 && !((*left)->settled() && (*right)->settled())) {
+        (*left)->prepare(&frame, kMeshes, kTextures);
+        (*right)->prepare(&frame, kMeshes, kTextures);
+        const auto kMade = (*framer)->make(kViews, {.width = kSide, .height = kSide});
+        RAWFRAME_EXPECT(kMade.has_value());
+        if (!kMade.has_value()) {
+            for (const auto& each : kMade.error().context()) {
+                std::printf("%s: %s\n", std::string{each.key}.c_str(), std::string{each.value}.c_str());
+            }
+            return;
+        }
+        RAWFRAME_EXPECT((*framer)->finish(5'000'000'000).has_value());
+        ++frames;
+    }
+    const render::FramerStatistics& kUsed = (*framer)->statistics();
+    std::printf("both whole after %d frames, at most %u of %u bytes in one, %u resources, %u accesses, %u barriers\n",
+                frames,
+                kUsed.mostUsed.uploadBytes,
+                kUsed.limits.uploadBytes,
+                kUsed.mostUsed.resources,
+                kUsed.mostUsed.accesses,
+                kUsed.mostUsed.barriers);
+    RAWFRAME_EXPECT((*left)->settled() && (*right)->settled());
+    RAWFRAME_EXPECT(kUsed.mostUsed.uploadBytes <= kUsed.limits.uploadBytes);
 }
 
 RAWFRAME_TEST(AFloorsStripesStaySharpAtAGrazingAngle) {

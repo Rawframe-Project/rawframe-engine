@@ -40,8 +40,9 @@ struct RendererLimits {
     std::size_t maximumTextures = 256;
     /// The `upload_bytes_per_frame`: a texture that would pass it has what
     /// is left of it and the rest in later frames (`deferred`), its draws
-    /// left out until it is whole. Three quarters of what the device
-    /// uploads in a frame, the rest kept for the frame's corners.
+    /// left out until it is whole. At most three quarters of what the
+    /// device uploads in a frame by default, and less where others draw in
+    /// the same frame (`render::UploadBudget`).
     std::uint64_t uploadBytesPerFrame = render::kFrameUploadBytes / 4 * 3;
     /// The particles alive at once across every emitter: an
     /// emitter whose ring would pass it is left out.

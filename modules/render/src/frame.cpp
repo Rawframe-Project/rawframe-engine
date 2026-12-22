@@ -91,6 +91,8 @@ struct Framer::State {
     Device* device = nullptr;
     mrhiDevice* native = nullptr;
     FramerStatistics statistics;
+    /// What the open frame may upload.
+    UploadBudget uploads;
     /// Made the first time a picture is shown.
     std::unique_ptr<Display> display;
     /// The last frame submitted, and its readback, if it read one.
@@ -165,11 +167,11 @@ struct Framer::State {
     }
 
     /// What the frame begun last took of each limit, kept where it is the
-    /// most yet.
-    void measure() noexcept {
+    /// most yet; the bytes it uploaded.
+    std::uint64_t measure() noexcept {
         mrhiFrameUsage usage{};
         if (mrhiDevice_GetFrameUsage(native, &usage) != mrhi_success) {
-            return;
+            return 0;
         }
         FrameUsage& most = statistics.mostUsed;
         most.resources = std::max(most.resources, usage.frameResourceCount);
@@ -179,12 +181,13 @@ struct Framer::State {
         most.commandBytes = std::max(most.commandBytes, usage.frameCommandBytes);
         most.uploadBytes = std::max(most.uploadBytes, usage.frameUploadBytes);
         most.indirectDraws = std::max(most.indirectDraws, usage.frameIndirectDrawCount);
+        return usage.frameUploadBytes;
     }
 
     /// `error`, which a frame call's refusal led to, with the limit the
     /// device named for it, whoever made the call.
     result::Error named(result::Error error) noexcept {
-        measure();
+        static_cast<void>(measure());
         if (const std::optional<std::string_view> kLimit = takeLimit(); kLimit.has_value()) {
             return std::move(error).withContext("limit", std::string{*kLimit});
         }
@@ -235,7 +238,9 @@ struct Framer::State {
         if (const mrhiResult kDeclared = mrhiDeclareTexture(native, &pictureDef, &picture); kDeclared != mrhi_success) {
             return drop({}, failed("the picture could not be declared", kDeclared).error());
         }
+        uploads.begin(device->frameTransferBytes());
         Frame open{.device = device,
+                   .uploads = &uploads,
                    .width = target.width,
                    .height = target.height,
                    .picture = requestKey(picture.index1, picture.generation)};
@@ -575,7 +580,7 @@ struct Framer::State {
             return std::unexpected<result::Error>{
                 named(failed("the frame could not be submitted", kSubmitted).error())};
         }
-        measure();
+        uploads.submitted(measure());
         device->handedOver(kHanding);
         for (FrameRecorder* recorder : recorders) {
             recorder->ended(true);

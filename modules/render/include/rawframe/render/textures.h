@@ -9,6 +9,7 @@
 // `requestKey` names them.
 
 #include "rawframe/render/device.h"
+#include "rawframe/render/uploads.h"
 #include "rawframe/result/result.h"
 #include "rawframe/texture/texture.h"
 
@@ -65,18 +66,21 @@ public:
     DeviceTextures& operator=(const DeviceTextures&) = delete;
     ~DeviceTextures();
 
-    /// Starts choosing what the frame being declared draws from, within
-    /// `budget` bytes of uploads (the drawer's share of
-    /// `upload_bytes_per_frame`). A texture past what is left of it is
-    /// uploaded over several frames, row by row; one past the whole of it
-    /// that replaces a texture of its shape is made beside that one, which
-    /// is drawn until the new one is whole.
-    void begin(std::uint64_t budget) noexcept;
+    /// Starts choosing what the frame being declared draws from, uploading
+    /// within `share`, the drawer's of the frame's uploads, which outlives
+    /// the choosing. A texture past what is left of it is uploaded over
+    /// several frames, row by row; one past the whole of it that replaces a
+    /// texture of its shape is made beside that one, which is drawn until
+    /// the new one is whole.
+    void begin(UploadShare& share) noexcept;
     /// Chooses the texture the drawer names `id`, decoded as `image`: made
     /// on the device if it is not held, or held from another image. Whether
     /// the frame can draw from it: not for no image, a format the device
     /// does not take, one past the textures held, or one deferred.
     bool choose(std::uint64_t id, const std::shared_ptr<const texture::Texture>& image);
+    /// The same for one of a few bytes that every frame samples, uploaded
+    /// whatever is left of the share.
+    bool chooseAlways(std::uint64_t id, const std::shared_ptr<const texture::Texture>& image);
     /// The textures `choose` refused since this was last asked, for a
     /// format the device does not sample or for want of room, each once:
     /// drawn as nothing, never as garbage, for the drawer to say which.
