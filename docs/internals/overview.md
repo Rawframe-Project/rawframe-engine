@@ -48,7 +48,7 @@ Code lives in modules under `modules/<name>/`, each with `include/rawframe/<name
 | Authored worlds | `scene`, `scene_bake`, `blockout`, `terrain`, `tilemap`, `scatter`, `cover`, `spline`, `sequence` |
 | Authoring | `authoring`, `authoring_session`, `studio` |
 
-A module's public headers are its API; everything under `src/` is private to it. Vendored libraries stay behind the module that owns them: no public header includes one, and only the owning module may include it (Maul RHI in the rendering modules, Maul Window in `window`, Maul UI in `ui`, Maul Nav in `navigation`, Maul Audio in `audio`).
+A module's public headers are its API; everything under `src/` is private to it. Vendored libraries stay behind the module that owns them: no public header includes one, and only the owning module may include it (Maul RHI in the rendering modules, Maul Window in `window`, Maul UI in `ui`, Maul Nav in `navigation`, Maul Audio in `audio`, Maul VFX in `particles`).
 
 ## Programs
 
