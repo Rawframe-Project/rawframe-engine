@@ -213,6 +213,16 @@ RAWFRAME_TEST(ASubsurfaceIsAThinWalls) {
             objectOf({{"geometry_thin_walled", kThin}, {"subsurface_scatter_anisotropy", Value::real(kPast)}})));
     }
     RAWFRAME_EXPECT(!kValid(objectOf({{"geometry_thin_walled", kThin}, {"subsurface_weight", Value::real(-0.5)}})));
+    // What a graph computes is held to the ranges its literals keep.
+    const auto kComputed = generateSlang(coated(objectOf({{"geometry_thin_walled", kThin},
+                                                          {"subsurface_color", from(kWorn, "color")},
+                                                          {"subsurface_scatter_anisotropy", from(kWorn, "alpha")},
+                                                          {"subsurface_weight", from(kWorn, "alpha")}}),
+                                                {nodeOf(kWorn, kVertexColorType, Value::object(), Value::object())}));
+    RAWFRAME_EXPECT(kComputed.has_value() && kComputed->source.contains("made.subsurface = saturate(") &&
+                    kComputed->source.contains("made.subsurfaceColor = saturate(") &&
+                    kComputed->source.contains("made.subsurfaceAnisotropy = clamp(") &&
+                    kComputed->source.contains(", -1.0, 1.0);"));
     // Of a volume, not yet.
     RAWFRAME_EXPECT(refusedWith(validateSurface(coated(objectOf({{"subsurface_weight", Value::real(0.5)}}))),
                                 MaterialError::Unsupported));

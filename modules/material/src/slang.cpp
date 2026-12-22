@@ -748,6 +748,12 @@ result::Result<GeneratedSlang> generateSlang(const graph::Document& document, Qu
         }
         if (const std::optional<graph::Connection> kFrom = graph::connectionOf(kValue); kFrom.has_value()) {
             RAWFRAME_TRY_ASSIGN(expression, writer.outputOf(*kFrom));
+            // A literal is in its range; what a graph computes is held to it,
+            // or a thin wall would give back more light than falls on it.
+            if (kName.starts_with("subsurface_")) {
+                expression = kName == "subsurface_scatter_anisotropy" ? "clamp(" + expression + ", -1.0, 1.0)"
+                                                                      : "saturate(" + expression + ")";
+            }
         } else if (const GroupInput* kGroup = groupInputNamed(kName); kGroup != nullptr) {
             expression =
                 kGroup->kind == GroupKind::Flag ? std::string{"true"}

@@ -213,36 +213,40 @@ def containers(root):
 def sourcesOf(root):
     """The files each container is built from, by its directory and its name
     less its suffix: its source, its interface, what it is linked with, and
-    every module any of them imports, however deep."""
-    def withImports(shaders, first):
-        files, left = set(), list(first)
+    every module any of them imports, however deep. Ends at a module that is
+    nowhere a build looks: left out, a change of it would pass unseen."""
+    shared = os.path.join(root, "modules", "render", "shaders")
+
+    def withImports(shaders, sources, interfaces):
+        files, left = set(), list(sources)
         while left:
             path = left.pop()
-            if path in files or not os.path.isfile(path):
+            if path in files:
                 continue
+            if not os.path.isfile(path):
+                sys.exit(f"gen_shaders: {os.path.relpath(path, root)} is built or imported, and is not there")
             files.add(path)
-            if path.endswith(".slang"):
-                with open(path, encoding="utf-8") as file:
-                    # A module of Slang's own (glsl) is none of these files.
-                    left += [os.path.join(shaders, f"{name}.slang")
-                             for name in re.findall(r"^\s*(?:__exported\s+)?import\s+(\w+)\s*;", file.read(), re.M)]
-        return files
+            with open(path, encoding="utf-8") as file:
+                left += [moduleOf(shaders, name, shared)
+                         for name in re.findall(r"^\s*(?:__exported\s+)?import\s+(\w+)\s*;", file.read(), re.M)]
+        # A container may have no interface of its own.
+        return files | {path for path in interfaces if os.path.isfile(path)}
 
     made = {}
     for module, name in CONTAINERS:
         shaders = os.path.join(root, "modules", module, "shaders")
-        first = [os.path.join(shaders, f"{name}.json")]
-        first += [os.path.join(shaders, f"{each}.slang") for each in (name, *LINKED.get(name, ()))]
-        made[(os.path.join(root, "modules", module, "src", "generated"), name)] = withImports(shaders, first)
+        sources = [moduleOf(shaders, each, shared) for each in (name, *LINKED.get(name, ()))]
+        made[(os.path.join(root, "modules", module, "src", "generated"), name)] = withImports(
+            shaders, sources, [os.path.join(shaders, f"{name}.json")])
     shaders = os.path.join(root, "modules", "render_scene_gpu", "shaders")
     for module, name in TEST_MATERIALS:
         tests = os.path.join(root, "modules", module, "tests")
         given = os.path.join(tests, "materials", name)
         for linked in LINKED:
             # The material stands in place of the engine's own.
-            first = [f"{given}.slang", f"{given}.json", os.path.join(shaders, f"{linked}.json")]
-            first += [os.path.join(shaders, f"{each}.slang") for each in (linked, *LINKED[linked][1:])]
-            made[(os.path.join(tests, "generated"), f"{name}.{linked}")] = withImports(shaders, first)
+            sources = [f"{given}.slang", *(moduleOf(shaders, each, shared) for each in (linked, *LINKED[linked][1:]))]
+            made[(os.path.join(tests, "generated"), f"{name}.{linked}")] = withImports(
+                shaders, sources, [f"{given}.json", os.path.join(shaders, f"{linked}.json")])
     return made
 
 
@@ -562,10 +566,10 @@ def reflectionOf(work, shaders, name, material):
     return made
 
 
-def moduleOf(shaders, name):
+def moduleOf(shaders, name, shared=SHARED):
     """A Slang module's source: beside the container's, or the render module's, which every rendering module shares."""
     beside = os.path.join(shaders, f"{name}.slang")
-    return beside if os.path.exists(beside) else os.path.join(SHARED, f"{name}.slang")
+    return beside if os.path.exists(beside) else os.path.join(shared, f"{name}.slang")
 
 
 def build(work, shaders, name, material=None):

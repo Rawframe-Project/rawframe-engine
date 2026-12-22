@@ -87,6 +87,9 @@ class Stamp(unittest.TestCase):
                                   (scene / "scene.json", "render_scene_gpu/src/generated/scene.d3d12.mrsc"),
                                   (scene / "screen.slang", "render_scene_gpu/src/generated/contact.mrsc"),
                                   (scene / "lighting.slang", "tests/generated/heights_graph.scene.metal.mrsc"),
+                                  (Path("modules/render/shaders/air.slang"), "render_scene_gpu/src/generated/sky.mrsc"),
+                                  (Path("modules/render/shaders/light.slang"),
+                                   "tests/generated/heights_graph.scene.mrsc"),
                                   (materials / "heights_graph.json", "tests/generated/heights_graph.shadow.mrsc")):
             with self.subTest(source=str(source)):
                 self.assertRefused(self.changed(source, edited), f"{Path(container)}: its sources have changed")
@@ -94,6 +97,11 @@ class Stamp(unittest.TestCase):
         result = self.changed(scene / "lighting.slang", edited)
         self.assertNotIn("display.mrsc", result.stdout)
         self.assertNotIn("heights_graph.shadow", result.stdout)
+
+    def test_a_module_that_is_nowhere_is_refused(self):
+        result = self.changed(Path("modules/render/shaders/air.slang"), os.remove)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("air.slang is built or imported, and is not there", result.stderr)
 
     def test_a_checkouts_line_endings_change_no_source(self):
         def ended(target):
