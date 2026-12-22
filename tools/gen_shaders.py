@@ -153,7 +153,6 @@ CONTAINERS = (
     ("render_scene_gpu", "tonemap"),
     ("render_scene_gpu", "post"),
     ("cover_gpu", "grow"),
-    ("particles_gpu", "spawn"),
     ("particles_gpu", "particle"),
 )
 

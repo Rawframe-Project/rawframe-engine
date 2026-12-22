@@ -224,19 +224,10 @@ public:
             return;
         }
         if (phase == composition::HostPhase::PresentationExtract) {
-            // Frames a device did not take owe what their particles spawned
-            // to the next.
             if (!taken_) {
-                for (Scene* each : queuedScenes_) {
-                    each->undrawn();
-                }
                 textureViews_.undrawn();
-                notTaken_ += queuedScenes_.empty() ? 0 : 1;
-            } else if (!queuedTaken_ && queued_ != nullptr) {
-                // A tool's frame was drawn in place of the view's alone.
-                scene_->undrawn();
+                notTaken_ += queued_ != nullptr ? 1 : 0;
             }
-            queuedScenes_.clear();
             taken_ = false;
             queued_ = nullptr;
             textureViews_.forget();
@@ -284,7 +275,6 @@ public:
             presented_ = frame.now;
             textureViews_.present(frame.now, pictures_);
             const SceneFrame& kFrame = scene_->queue(camera_);
-            queuedScenes_.push_back(scene_.get());
             pictures_.askAll(kFrame);
             queued_ = &kFrame;
             // What it drew, for the editor whose preview this is.
@@ -431,9 +421,8 @@ public:
         textureViews_.missed(id);
     }
 
-    void taken(bool shown) noexcept override {
+    void taken() noexcept override {
         taken_ = true;
-        queuedTaken_ = shown;
     }
 
     float renderScale() const noexcept override {
@@ -483,14 +472,7 @@ public:
         if (scene_ == nullptr) {
             return nullptr;
         }
-        // The frame it replaces is not drawn.
-        if (queued_ != nullptr) {
-            scene_->undrawn();
-        }
         queued_ = &scene_->queue(camera);
-        if (std::ranges::find(queuedScenes_, scene_.get()) == queuedScenes_.end()) {
-            queuedScenes_.push_back(scene_.get());
-        }
         return queued_;
     }
 
@@ -681,15 +663,10 @@ private:
         for (const view::HeadsetEye& kEye : eyes_->eyes()) {
             const std::optional<EyeView> kView = eyeViewOf(camera_, kEye);
             if (!kView.has_value()) {
-                // The eyes queued are not drawn.
-                for (std::size_t at = 0; at < eyeFrames_.size(); ++at) {
-                    eyeScenes_[at]->undrawn();
-                }
                 eyeFrames_.clear();
                 return;
             }
             const SceneFrame& kFrame = eyeScenes_[eyeFrames_.size()]->queue(kView->camera);
-            queuedScenes_.push_back(eyeScenes_[eyeFrames_.size()].get());
             pictures_.askAll(kFrame);
             eyeFrames_.push_back(EyeFrame{
                 .width = kView->width, .height = kView->height, .viewport = kView->viewport, .frame = &kFrame});
@@ -801,7 +778,6 @@ private:
             camera.aspect = static_cast<float>(region.width) / static_cast<float>(region.height);
             camera.elapsed = presented_.has_value() ? static_cast<float>((now - *presented_).nanoseconds) / 1e9F : 0.0F;
             const SceneFrame& kFrame = splitScenes_[at]->queue(camera);
-            queuedScenes_.push_back(splitScenes_[at].get());
             pictures_.askAll(kFrame);
             region.frame = &kFrame;
             ++splitFrames_;
@@ -835,7 +811,6 @@ private:
                 each.presented.has_value() ? static_cast<float>((now - *each.presented).nanoseconds) / 1e9F : 0.0F;
             each.presented = now;
             const SceneFrame& kFrame = each.scene->queue(each.camera);
-            queuedScenes_.push_back(each.scene.get());
             pictures_.askAll(kFrame);
             region.frame = &kFrame;
             ++playerFrames_;
@@ -995,12 +970,9 @@ private:
     std::uint64_t debugLeftOut_ = 0;
     bool extracted_ = false;
     const SceneFrame* queued_ = nullptr;
-    /// The scenes that queued this iteration's frames, whether a device
-    /// took them, `queued_` among them, and how many iterations' it did
-    /// not.
-    std::vector<Scene*> queuedScenes_;
+    /// Whether a device took this iteration's frames, and how many
+    /// iterations' it did not.
     bool taken_ = false;
-    bool queuedTaken_ = false;
     std::uint64_t notTaken_ = 0;
     std::uint32_t width_ = 1280;
     std::uint32_t height_ = 720;

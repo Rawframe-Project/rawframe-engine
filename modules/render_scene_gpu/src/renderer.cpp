@@ -1011,8 +1011,7 @@ struct SceneRenderer::State {
             statistics.postProcessesRun += post->run();
             statistics.postProcessesLeftOut += post->leftOut();
             statistics.emittersDrawn += particles->emittersDrawn();
-            statistics.emittersLeftOut += particles->emittersLeftOut();
-            statistics.particlesSpawned += particles->spawned();
+            statistics.particlesDrawn += particles->particlesDrawn();
             statistics.ribbonsDrawn += particles->ribbonsDrawn();
             if (temporal->enabled()) {
                 ++statistics.framesResolved;
@@ -1023,7 +1022,6 @@ struct SceneRenderer::State {
                                     declared->placed.translucentRuns.size();
         }
         temporal->ended(submitted);
-        particles->ended(submitted);
         decalAtlas->ended(submitted);
         probeAtlas->ended(submitted);
         skyMix->ended(submitted);
@@ -1116,13 +1114,9 @@ SceneRenderer::made(render::Device& device, RendererLimits limits, const SceneRe
     state->overlay.emplace(device.native(), state->pipelines->overlaySamples);
     state->overlay->timeBy(state->timer);
     if (sharing != nullptr) {
-        RAWFRAME_TRY_ASSIGN(
-            state->particles,
-            particles_gpu::Particles::create(device, *sharing->state_->particles, limits.maximumParticles));
+        RAWFRAME_TRY_ASSIGN(state->particles, particles_gpu::Particles::create(device, *sharing->state_->particles));
     } else {
-        RAWFRAME_TRY_ASSIGN(
-            state->particles,
-            particles_gpu::Particles::create(device, particles_gpu::Target::Light, limits.maximumParticles));
+        RAWFRAME_TRY_ASSIGN(state->particles, particles_gpu::Particles::create(device, particles_gpu::Target::Light));
     }
     state->composed.state = state.get();
     RAWFRAME_TRY(state->metering->make());

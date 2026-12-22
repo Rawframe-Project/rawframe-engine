@@ -1083,10 +1083,6 @@ public:
     /// of their meshes, then of their entities, then of their components.
     const SceneFrame& queue(const SceneCamera& camera);
 
-    /// The frame last queued was not drawn: the next queues what its
-    /// particles spawned again (`particles::Particles::undrawn`).
-    void undrawn() noexcept;
-
     /// The lines each frame from the next draws, in place of those
     /// before, at most `kMostSceneLines`.
     void show(std::span<const SceneLine> lines);

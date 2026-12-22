@@ -292,7 +292,7 @@ public:
         // All are taken, a picture that stands too: a capture draws its own
         // frame in place of the one queued alone, which a region still
         // shows.
-        scene_->taken(!capturing_.has_value() || kSplit);
+        scene_->taken();
         if (!capturing_.has_value() && !kSplit && eyes_.empty() && kQueued != nullptr &&
             stillness_.still(*kQueued, renderer_->settled())) {
             frames_->unchanged(*renderer_);
@@ -472,8 +472,7 @@ public:
                       diagnostics::field("postProcessesRun", statistics.postProcessesRun),
                       diagnostics::field("postProcessesLeftOut", statistics.postProcessesLeftOut),
                       diagnostics::field("emittersDrawn", statistics.emittersDrawn),
-                      diagnostics::field("emittersLeftOut", statistics.emittersLeftOut),
-                      diagnostics::field("particlesSpawned", statistics.particlesSpawned),
+                      diagnostics::field("particlesDrawn", statistics.particlesDrawn),
                       diagnostics::field("ribbonsDrawn", statistics.ribbonsDrawn),
                       diagnostics::field("viewFrames", viewFrames),
                       diagnostics::field("regionFrames", regionFrames),

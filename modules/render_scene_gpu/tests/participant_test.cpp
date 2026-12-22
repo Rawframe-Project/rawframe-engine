@@ -1,8 +1,8 @@
 // rawframe.render_scene_gpu.drawing composed over a scene and frames of
 // the test's own: it takes every iteration's frames while the view's
-// picture stands, so a burst in a render texture spawns once; one whose
-// frame was not planned is owed to the next; and a tool's frame drawn in
-// place of the view's leaves the view's alone not taken. Skips where no
+// picture stands, so a burst in a render texture is drawn once; one whose
+// frame was not planned is in the next; and so while a tool's frame is drawn in
+// place of the view's. Skips where no
 // adapter answers, unless RAWFRAME_REQUIRE_GPU is set.
 
 #include "fixture.h"
@@ -93,16 +93,12 @@ private:
 };
 
 /// A view that shows nothing moving, and a render texture whose view sees
-/// an emitter, its particles owed as the scene owes them.
+/// an emitter.
 class StillScene final : public render_scene::SceneFrames {
 public:
     /// The next iteration's frames.
     void queue() {
-        if (!taken_) {
-            particles_.undrawn();
-        }
-        shown.reset();
-        taken_ = false;
+        took = false;
         particles_.update(seen_.particles,
                           emitters,
                           {},
@@ -114,7 +110,6 @@ public:
                           {},
                           {},
                           1.0F / 128);
-        spawned = seen_.particles.emitters.empty() ? 0 : seen_.particles.emitters[0].spawned;
         textures_[0].frame = &seen_;
     }
 
@@ -130,9 +125,8 @@ public:
     std::span<const render_scene::EyeFrame> eyeFrames() const noexcept override {
         return {};
     }
-    void taken(bool shownToo) noexcept override {
-        taken_ = true;
-        shown = shownToo;
+    void taken() noexcept override {
+        took = true;
     }
     std::array<std::uint8_t, 3> bars() const noexcept override {
         return {};
@@ -168,10 +162,13 @@ public:
     }
 
     std::vector<particles::EmitterInstance> emitters;
-    /// What this iteration's frame of the render texture spawns, and what
-    /// `taken` said of it; none where it was not called.
-    std::uint32_t spawned = 0;
-    std::optional<bool> shown;
+    /// Whether this iteration's frames were taken.
+    bool took = false;
+
+    /// The particles this iteration's frame of the render texture holds.
+    [[nodiscard]] std::size_t held() const noexcept {
+        return seen_.particles.records.size();
+    }
 
 private:
     particles::Particles particles_;
@@ -179,7 +176,6 @@ private:
     render_scene::SceneFrame seen_ = looking();
     std::array<render_scene::TextureFrame, 1> textures_ = {
         render_scene::TextureFrame{.id = 0xd1, .width = 32, .height = 32}};
-    bool taken_ = true;
 };
 
 /// The participant's captures, found through one of the test's own.
@@ -245,42 +241,38 @@ RAWFRAME_TEST(AStandingViewsFramesAreTakenSoATexturesBurstSpawnsOnce) {
                                                                    .lent = kLending}};
     RAWFRAME_EXPECT(composition.start().has_value() && captures != nullptr);
     std::uint64_t iteration = 0;
-    // What the device took of the render texture's bursts over `frames`
-    // iterations.
+    // The particles in the last of `frames` iterations' frames, and whether
+    // the device took every one.
     const auto kRun = [&](int frames) {
-        std::uint32_t took = 0;
+        bool took = true;
         for (int frame = 0; frame < frames; ++frame) {
             scene.queue();
             composition.runHostPhase(composition::HostPhase::Present, composition::HostFrame{.iteration = ++iteration});
-            took += planned.plans ? scene.spawned : 0;
+            took = took && scene.took;
             if (planned.plans) {
                 planned.draw();
             }
         }
-        return took;
+        return std::pair{scene.held(), took};
     };
     // Drawn until its pipelines are made, the view's picture stands: taken
     // all the same.
-    std::uint32_t took = 0;
     for (int frame = 0; frame < 1000 && planned.stood == 0; ++frame) {
-        took += kRun(1);
+        RAWFRAME_EXPECT(kRun(1).second);
     }
-    RAWFRAME_EXPECT(took + kRun(8) == 0 && planned.stood > 0);
-    RAWFRAME_EXPECT(scene.shown == std::optional{true});
+    RAWFRAME_EXPECT(kRun(8) == (std::pair{std::size_t{0}, true}) && planned.stood > 0);
     ++scene.emitters[0].emitter.bursts;
-    RAWFRAME_EXPECT(kRun(8) == 10);
-    // No frame planned: not taken, and the burst is owed to the next one
-    // that is.
+    RAWFRAME_EXPECT(kRun(8) == (std::pair{std::size_t{10}, true}));
+    // No frame planned: not taken, and the burst is in the next that is.
     planned.plans = false;
     ++scene.emitters[0].emitter.bursts;
-    RAWFRAME_EXPECT(kRun(3) == 0 && !scene.shown.has_value());
+    RAWFRAME_EXPECT(!kRun(3).second);
     planned.plans = true;
-    RAWFRAME_EXPECT(kRun(4) == 10);
-    // A tool's frame in place of the view's: the render texture's is taken,
-    // the view's is not.
+    RAWFRAME_EXPECT(kRun(4) == (std::pair{std::size_t{20}, true}));
+    // A tool's frame in place of the view's: the render texture's is taken.
     RAWFRAME_EXPECT(captures != nullptr && captures->capture(looking()));
     ++scene.emitters[0].emitter.bursts;
-    RAWFRAME_EXPECT(kRun(4) == 10 && scene.shown == std::optional{false});
+    RAWFRAME_EXPECT(kRun(4) == (std::pair{std::size_t{30}, true}));
     composition.stop();
     captures = nullptr;
 }

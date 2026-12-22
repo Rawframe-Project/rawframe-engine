@@ -1,11 +1,10 @@
-// Particles on lavapipe: a burst is born into its emitter's ring
-// and drawn where it starts, stays drawn the frames after with nothing
-// spawned, and is gone past its life; a particle moving with drag is
-// drawn where the closed form puts it; one behind a model is hidden; an
-// emitting material with no opacity adds its light over what is behind;
-// an emitter whose ring the pool cannot hold is left out and counted; a
-// ribbon is drawn across its points, its width about them; and light that
-// adds up past what the scene's target holds is drawn white, not black.
+// Particles on lavapipe: a frame's particles are drawn where they are, in
+// their colors, and those a frame does not hold are not; a streak is drawn
+// back through where drag let its particle come from; one behind a model is
+// hidden; an emitting material with no opacity adds its light over what is
+// behind; a ribbon is drawn across its points, its width about them; and
+// light that adds up past what the scene's target holds is drawn white, not
+// black.
 
 #include "fixture.h"
 #include "rawframe/material/material.h"
@@ -18,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 
 using namespace rawframe;
@@ -42,34 +42,28 @@ render_scene::MaterialBlob glowing() {
     return render_scene::sceneBlobOf(material::blobOf(made));
 }
 
-/// An emitter five meters ahead, its ring of `capacity`, spawning `spawned`
-/// at once at the clock's now, a meter across, living two seconds.
-particles::EmitterDraw emitterOf(std::uint32_t capacity, std::uint32_t spawned) {
-    return particles::EmitterDraw{.key = 7,
-                                  .anchor = {0, 0, -5},
-                                  .lifetime = 2,
-                                  .sizeStart = 1,
-                                  .sizeEnd = 1,
-                                  .capacity = capacity,
-                                  .spawned = spawned,
-                                  .seed = 99};
-}
-
-/// The view of the sky through a linear tonemapper, with `emitter` drawn
-/// with `material` at the particle clock `clock`.
-SceneFrame seen(const particles::EmitterDraw& emitter, render_scene::MaterialBlob material, float clock) {
+/// A white particle of the first material five meters ahead, `right` of the
+/// middle, `size` across.
+SceneFrame seen(render_scene::MaterialBlob material, float right, float size) {
     SceneFrame made = looking();
     made.tonemapper = render_scene::Tonemapper::Linear;
     made.materials = {material};
     made.textures = {render_scene::SceneTextures{}};
-    made.particles.emitters = {emitter};
-    made.particles.clock = clock;
+    made.particles.records = {particles::ParticleRecord{.place = {right, 0, -5}, .size = size}};
+    made.particles.emitters = {particles::EmitterDraw{.first = 0, .count = 1, .lifetime = 2}};
+    return made;
+}
+
+/// The view with no particles.
+SceneFrame empty(render_scene::MaterialBlob material) {
+    SceneFrame made = seen(material, 0, 1);
+    made.particles = {};
     return made;
 }
 
 } // namespace
 
-RAWFRAME_TEST(ParticlesAreBornDrawnAndGone) {
+RAWFRAME_TEST(ParticlesAreDrawnWhereTheyAre) {
     const auto kDevice = opened();
     if (kDevice == nullptr) {
         return;
@@ -83,7 +77,7 @@ RAWFRAME_TEST(ParticlesAreBornDrawnAndGone) {
     const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
         return render_scene::engineMesh(id);
     };
-    const auto kSky = drawn(**framer, **made, seen({}, red(), 0), kMeshes);
+    const auto kSky = drawn(**framer, **made, empty(red()), kMeshes);
     RAWFRAME_EXPECT(kSky.has_value());
     if (!kSky.has_value()) {
         return;
@@ -91,70 +85,36 @@ RAWFRAME_TEST(ParticlesAreBornDrawnAndGone) {
     const auto kBlue = at(*kSky, 32, 32);
     std::printf("sky: %d %d %d\n", kBlue[0], kBlue[1], kBlue[2]);
 
-    // A burst of ten at the clock's now: red where they start, the sky
-    // beside them.
-    const auto kBorn = drawnWith(**framer,
-                                 **made,
-                                 seen(emitterOf(16, 10), red(), 100),
-                                 kMeshes,
-                                 &render_scene_gpu::RendererStatistics::emittersDrawn);
-    RAWFRAME_EXPECT(kBorn.has_value() && (*made)->statistics().particlesSpawned >= 10);
-    if (kBorn.has_value()) {
-        const auto kMiddle = at(*kBorn, 32, 32);
-        std::printf("born: %d %d %d, beside %d\n", kMiddle[0], kMiddle[1], kMiddle[2], at(*kBorn, 50, 32)[0]);
-        RAWFRAME_EXPECT(kMiddle[0] == 255 && kMiddle[1] == 0 && kMiddle[2] == 0);
-        RAWFRAME_EXPECT(at(*kBorn, 50, 32) == at(*kSky, 50, 32));
+    // Red in the middle, the sky beside it.
+    const auto kMiddle =
+        drawnWith(**framer, **made, seen(red(), 0, 1), kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
+    RAWFRAME_EXPECT(kMiddle.has_value() && (*made)->statistics().particlesDrawn >= 1);
+    if (kMiddle.has_value()) {
+        const auto kThere = at(*kMiddle, 32, 32);
+        std::printf("middle: %d %d %d, beside %d\n", kThere[0], kThere[1], kThere[2], at(*kMiddle, 50, 32)[0]);
+        RAWFRAME_EXPECT(kThere[0] == 255 && kThere[1] == 0 && kThere[2] == 0);
+        RAWFRAME_EXPECT(at(*kMiddle, 50, 32) == at(*kSky, 50, 32));
     }
-    // A second on, nothing spawned: still drawn from the ring.
-    const auto kKept = drawn(**framer, **made, seen(emitterOf(16, 0), red(), 101), kMeshes);
-    RAWFRAME_EXPECT(kKept.has_value());
-    if (kKept.has_value()) {
-        RAWFRAME_EXPECT(at(*kKept, 32, 32)[0] == 255);
-    }
-    // Past their two seconds' life: gone.
-    const auto kGone = drawn(**framer, **made, seen(emitterOf(16, 0), red(), 102.5F), kMeshes);
-    RAWFRAME_EXPECT(kGone.has_value());
-    if (kGone.has_value()) {
-        RAWFRAME_EXPECT(at(*kGone, 32, 32) == kBlue);
-    }
-
-    // Born a second ago heading right at two meters a second, slowed by a
-    // drag of one: 2 (1 - 1/e) = 1.26 meters right, eight pixels at five
-    // meters ahead (a quarter turn high over 64 pixels), small enough to
-    // leave the middle.
-    particles::EmitterDraw moving = emitterOf(16, 1);
-    moving.key = 8;
-    moving.ring = 1;
-    moving.direction = {1, 0, 0};
-    moving.speed = 2;
-    moving.drag = 1;
-    moving.sizeStart = 0.6F;
-    moving.sizeEnd = 0.6F;
-    moving.born = 199;
-    moving.steady = 1;
-    moving.step = 0;
-    const auto kMoving = drawnWith(
-        **framer, **made, seen(moving, red(), 200), kMeshes, &render_scene_gpu::RendererStatistics::particlesSpawned);
-    RAWFRAME_EXPECT(kMoving.has_value());
-    if (kMoving.has_value()) {
-        const float kPixels = 2 * (1 - std::exp(-1.0F)) / 10 * 64;
-        const auto kThere = at(*kMoving, 32 + static_cast<std::uint32_t>(std::lround(kPixels)), 31);
-        std::printf("moved %.2f pixels: %d %d %d, middle %d\n",
-                    kPixels,
-                    kThere[0],
-                    kThere[1],
-                    kThere[2],
-                    at(*kMoving, 32, 31)[0]);
-        RAWFRAME_EXPECT(kThere[0] == 255 && kThere[1] == 0);
-        RAWFRAME_EXPECT(at(*kMoving, 32, 31) == at(*kSky, 32, 31));
+    // Two emitters' particles, the second's 1.26 meters right: eight
+    // pixels at five meters ahead (a quarter turn high over 64 pixels).
+    // An emitter naming particles the frame does not hold draws none.
+    SceneFrame two = seen(red(), -1.26F, 0.6F);
+    two.particles.records.push_back(particles::ParticleRecord{.place = {1.26F, 0, -5}, .size = 0.6F});
+    two.particles.emitters.push_back(particles::EmitterDraw{.first = 1, .count = 1});
+    two.particles.emitters.push_back(particles::EmitterDraw{.first = 1, .count = 5});
+    const std::uint64_t kBefore = (*made)->statistics().particlesDrawn;
+    const auto kTwo = drawn(**framer, **made, two, kMeshes);
+    RAWFRAME_EXPECT(kTwo.has_value() && ((*made)->statistics().particlesDrawn - kBefore) % 2 == 0);
+    if (kTwo.has_value()) {
+        RAWFRAME_EXPECT(at(*kTwo, 24, 31)[0] == 255 && at(*kTwo, 40, 31)[0] == 255);
+        RAWFRAME_EXPECT(at(*kTwo, 32, 31) == at(*kSky, 32, 31));
     }
 
     // Behind a grey box between it and the eye: hidden.
-    SceneFrame hidden = seen(emitterOf(16, 10), red(), 300);
-    hidden.particles.emitters[0].key = 9;
+    SceneFrame hidden = seen(red(), 0, 1);
     hidden.draws = {box(3, 0.5F, {0.5F, 0.5F, 0.5F, 1})};
     const auto kHidden = drawn(**framer, **made, hidden, kMeshes);
-    hidden.particles.emitters.clear();
+    hidden.particles = {};
     const auto kBox = drawn(**framer, **made, hidden, kMeshes);
     RAWFRAME_EXPECT(kHidden.has_value() && kBox.has_value());
     if (kHidden.has_value() && kBox.has_value()) {
@@ -163,9 +123,7 @@ RAWFRAME_TEST(ParticlesAreBornDrawnAndGone) {
 
     // Emitting with no opacity: its green added over the sky, the sky's
     // red and blue kept.
-    particles::EmitterDraw glow = emitterOf(16, 10);
-    glow.key = 10;
-    const auto kGlow = drawn(**framer, **made, seen(glow, glowing(), 400), kMeshes);
+    const auto kGlow = drawn(**framer, **made, seen(glowing(), 0, 1), kMeshes);
     RAWFRAME_EXPECT(kGlow.has_value());
     if (kGlow.has_value()) {
         const auto kAdded = at(*kGlow, 32, 32);
@@ -175,12 +133,12 @@ RAWFRAME_TEST(ParticlesAreBornDrawnAndGone) {
     }
 }
 
-RAWFRAME_TEST(AnEmitterThePoolCannotHoldIsLeftOut) {
+RAWFRAME_TEST(AStreakGoesBackAsDragLetItsParticleCome) {
     const auto kDevice = opened();
     if (kDevice == nullptr) {
         return;
     }
-    auto made = render_scene_gpu::SceneRenderer::create(*kDevice, {.maximumParticles = 100});
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
     auto framer = render::Framer::create(*kDevice);
     RAWFRAME_EXPECT(made.has_value() && framer.has_value());
     if (!made.has_value() || !framer.has_value()) {
@@ -189,17 +147,29 @@ RAWFRAME_TEST(AnEmitterThePoolCannotHoldIsLeftOut) {
     const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
         return render_scene::engineMesh(id);
     };
-    // Sixty, then a second emitter's sixty more: the second left out.
-    particles::EmitterDraw second = emitterOf(60, 10);
-    second.key = 2;
-    SceneFrame both = seen(emitterOf(60, 10), red(), 10);
-    both.particles.emitters.push_back(second);
-    const auto kDrawn =
-        drawnWith(**framer, **made, both, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
-    RAWFRAME_EXPECT(kDrawn.has_value());
-    const render_scene_gpu::RendererStatistics& kCounted = (*made)->statistics();
-    RAWFRAME_EXPECT(kCounted.emittersLeftOut >= 1 && kCounted.emittersDrawn >= 1);
-    RAWFRAME_EXPECT(kCounted.emittersDrawn == kCounted.emittersLeftOut);
+    const auto kSky = drawn(**framer, **made, empty(red()), kMeshes);
+    // Two meters right of the middle, going right, slowed to a third by a
+    // drag of one over its second: at 1.1 meters a second now, it came
+    // 1.89 meters. A streak of the whole second starts by the middle; one
+    // whose particle is half as old, halfway through a life half as long,
+    // goes no farther back than its birth: 0.71 meters.
+    SceneFrame streaked = seen(red(), 2, 1.5F);
+    streaked.particles.records[0].velocity = {1.1F, 0, 0};
+    streaked.particles.records[0].through = 0.5F;
+    streaked.particles.emitters[0].streak = 1;
+    streaked.particles.emitters[0].drag = 1;
+    const auto kLong = drawn(**framer, **made, streaked, kMeshes);
+    streaked.particles.emitters[0].lifetime = 1;
+    const auto kShort = drawn(**framer, **made, streaked, kMeshes);
+    RAWFRAME_EXPECT(kSky.has_value() && kLong.has_value() && kShort.has_value());
+    if (kSky.has_value() && kLong.has_value() && kShort.has_value()) {
+        // 0.8 meters right, past the short one's end; and behind both.
+        std::printf(
+            "streak: long %d, short %d, sky %d\n", at(*kLong, 37, 31)[0], at(*kShort, 37, 31)[0], at(*kSky, 37, 31)[0]);
+        RAWFRAME_EXPECT(at(*kLong, 37, 31)[0] > at(*kSky, 37, 31)[0] + 40);
+        RAWFRAME_EXPECT(at(*kShort, 37, 31) == at(*kSky, 37, 31) && at(*kLong, 28, 31) == at(*kSky, 28, 31));
+        RAWFRAME_EXPECT(at(*kShort, 43, 31)[0] > at(*kSky, 43, 31)[0] + 40);
+    }
 }
 
 RAWFRAME_TEST(ARibbonIsDrawnAcrossItsPoints) {
@@ -216,12 +186,11 @@ RAWFRAME_TEST(ARibbonIsDrawnAcrossItsPoints) {
     const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
         return render_scene::engineMesh(id);
     };
-    const auto kSky = drawn(**framer, **made, seen({}, red(), 0), kMeshes);
+    const auto kSky = drawn(**framer, **made, empty(red()), kMeshes);
     // Across the view five meters ahead, bending down at its right, red
     // and a meter wide: three pixels either side of its line, joined where
     // it bends.
-    SceneFrame crossing = seen({}, red(), 0);
-    crossing.particles.emitters.clear();
+    SceneFrame crossing = empty(red());
     crossing.particles.ribbonPoints = {
         {.place = {-3, 0, -5}, .width = 1}, {.place = {0, 0, -5}, .width = 1}, {.place = {3, -1, -5}, .width = 1}};
     crossing.particles.ribbons = {{.material = 0, .first = 0, .count = 3}};
@@ -261,8 +230,7 @@ RAWFRAME_TEST(ALineIsDrawnInItsOwnColor) {
     // A line across the view five meters ahead, green, on the
     // material after the frame's one, which the renderer makes: its color
     // stands as it is.
-    SceneFrame lined = seen({}, red(), 0);
-    lined.particles.emitters.clear();
+    SceneFrame lined = empty(red());
     lined.particles.ribbonPoints = {{.place = {-3, 0, -5}, .width = 0.5F, .color = {0, 1, 0, 1}},
                                     {.place = {3, 0, -5}, .width = 0.5F, .color = {0, 1, 0, 1}, .along = 1}};
     lined.particles.ribbons = {{.material = 1, .first = 0, .count = 2}};
@@ -322,7 +290,9 @@ RAWFRAME_TEST(LightAddedPastWhatTheTargetHoldsIsWhite) {
             if (!made.has_value()) {
                 return;
             }
-            SceneFrame frame = seen(emitterOf(16, 10), kBright, 100);
+            SceneFrame frame = seen(kBright, 0, 100);
+            frame.particles.records.resize(10, frame.particles.records[0]);
+            frame.particles.emitters[0].count = 10;
             frame.tonemapper = kTonemapper;
             frame.shadows.count = 0;
             if (kPass == 1) {
@@ -336,8 +306,7 @@ RAWFRAME_TEST(LightAddedPastWhatTheTargetHoldsIsWhite) {
             const auto kBorn =
                 drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
             RAWFRAME_EXPECT(kBorn.has_value());
-            // Drawn again from the ring once the pass's pipelines are there.
-            frame.particles.emitters[0].spawned = 0;
+            // Drawn again once the pass's pipelines are there.
             const std::array kCounted = {&render_scene_gpu::RendererStatistics::frames,
                                          &render_scene_gpu::RendererStatistics::framesFocused,
                                          &render_scene_gpu::RendererStatistics::framesMotionBlurred};

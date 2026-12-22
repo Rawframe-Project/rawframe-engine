@@ -152,8 +152,7 @@ public:
                       diagnostics::field("texturesReplaced", statistics.texturesReplaced),
                       diagnostics::field("texturesRewritten", statistics.texturesRewritten),
                       diagnostics::field("emittersDrawn", statistics.emittersDrawn),
-                      diagnostics::field("emittersLeftOut", statistics.emittersLeftOut),
-                      diagnostics::field("particlesSpawned", statistics.particlesSpawned),
+                      diagnostics::field("particlesDrawn", statistics.particlesDrawn),
                       diagnostics::field("ribbonsDrawn", statistics.ribbonsDrawn),
                       diagnostics::field("playerFrames", playerFrames)});
     }

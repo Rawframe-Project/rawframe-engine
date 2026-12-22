@@ -431,7 +431,7 @@ RAWFRAME_TEST(SpritesDrawByTheirMaterials) {
 }
 
 RAWFRAME_TEST(ParticlesSitInTheCanvasPlane) {
-    // Far along the plane, so the anchors are placed relative to the eye.
+    // Far along the plane, so the particles are placed relative to the eye.
     constexpr double kX = 100000;
     Rig rig;
     // Glowing sparks above the view's middle, turned a quarter so their up
@@ -454,11 +454,13 @@ RAWFRAME_TEST(ParticlesSitInTheCanvasPlane) {
     RAWFRAME_EXPECT(near(kFrame.extent[0], 5) && near(kFrame.extent[1], 5));
     RAWFRAME_EXPECT(kFrame.particles.emitters.size() == 1 && kFrame.particles.emittersLeftOut == 0);
     if (kFrame.particles.emitters.size() == 1) {
-        const particles::EmitterDraw& kDrawn = kFrame.particles.emitters[0];
-        RAWFRAME_EXPECT(near(kDrawn.anchor[0], 0) && near(kDrawn.anchor[1], 3) && near(kDrawn.anchor[2], 0));
-        RAWFRAME_EXPECT(near(kDrawn.direction[0], -1) && near(kDrawn.direction[1], 0));
+        // Two born a tenth of a second apart, the first gone that far.
+        RAWFRAME_EXPECT(kFrame.particles.records.size() == 2);
+        const particles::ParticleRecord& kDrawn = kFrame.particles.records[0];
+        RAWFRAME_EXPECT(near(kDrawn.place[0], -0.1F) && near(kDrawn.place[1], 3) && near(kDrawn.place[2], 0));
+        RAWFRAME_EXPECT(near(kDrawn.velocity[0], -1) && near(kDrawn.velocity[1], 0));
         // Its material by its place among the frame's: the glow's.
-        RAWFRAME_EXPECT(kDrawn.material == 1 && kDrawn.spawned == 1);
+        RAWFRAME_EXPECT(kFrame.particles.emitters[0].material == 1);
     }
     RAWFRAME_EXPECT(kFrame.particles.ribbons.size() == 1 && kFrame.particles.ribbonPoints.size() == 2);
     if (kFrame.particles.ribbonPoints.size() == 2) {
@@ -533,45 +535,4 @@ RAWFRAME_TEST(TheGridIsBoundedWhateverTheCameraSays) {
     RAWFRAME_EXPECT(gridLines({.height = std::numeric_limits<float>::infinity(), .aspect = 1}).empty());
     RAWFRAME_EXPECT(gridLines({.x = std::numeric_limits<double>::quiet_NaN(), .height = 10, .aspect = 1}).empty());
     RAWFRAME_EXPECT(gridLines({.x = 1e300, .y = -1e300, .height = 10, .aspect = 1}).size() <= kMostCanvasLines);
-}
-
-RAWFRAME_TEST(AFrameNotDrawnOwesItsBurstsToTheNext) {
-    Rig rig;
-    // Steady too, so its ring holds the bursts a frame owes.
-    const world::EntityHandle kSparks =
-        rig.place(kSparksId,
-                  particles::ParticleEmitter{
-                      .rate = 128, .lifetime = 1, .speed = 1, .sizeStart = 0.2F, .sizeEnd = 0.2F, .burstCount = 3},
-                  {.c = 1});
-    // Frames a hundred and twenty-eight a second, the sparks bursting
-    // each, those `dropped` says not drawn: what the frames drawn burst.
-    const auto kBurst = [&rig, kSparks](int frames, const auto& dropped) {
-        CanvasCamera camera{.height = 10, .aspect = 1};
-        static_cast<void>(rig.frame(camera));
-        camera.elapsed = 1.0F / 128;
-        std::uint32_t burst = 0;
-        for (int frame = 1; frame <= frames; ++frame) {
-            auto* sparks =
-                static_cast<particles::ParticleEmitter*>(rig.world.getErased(kSparks, *rig.schema->find(kSparksId)));
-            RAWFRAME_EXPECT(sparks != nullptr);
-            if (sparks != nullptr) {
-                ++sparks->bursts;
-            }
-            const CanvasFrame& kFrame = rig.frame(camera);
-            if (dropped(frame)) {
-                rig.canvas->undrawn();
-            } else if (kFrame.particles.emitters.size() == 1) {
-                burst += kFrame.particles.emitters[0].spawned - kFrame.particles.emitters[0].steady;
-            }
-        }
-        return burst;
-    };
-    // Every other frame drawn, then twenty in a row not: each burst
-    // spawns once.
-    RAWFRAME_EXPECT(kBurst(40, [](int frame) {
-                        return frame % 2 == 1;
-                    }) == 40 * 3);
-    RAWFRAME_EXPECT(kBurst(40, [](int frame) {
-                        return frame > 10 && frame <= 30;
-                    }) == 40 * 3);
 }

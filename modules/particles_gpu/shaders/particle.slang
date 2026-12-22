@@ -1,8 +1,8 @@
 // The particles and ribbons, in Slang,
 // from which the SPIR-V and the WGSL are compiled.
 //
-// Vertex entry "vs": one square facing the eye for each slot of an
-// emitter's ring, drawn as its instance, where its age puts it. Vertex
+// Vertex entry "vs": one square facing the eye for each of an emitter's
+// particles, drawn as its instance, where the simulation put it. Vertex
 // entry "ribbon": a trail's or a beam's points joined by quads facing the
 // eye. Fragment entry "fs", the fragments of both.
 
@@ -10,9 +10,8 @@ import air;
 import light;
 
 // The view: its projection of the World relative to the eye;
-// the eye's right and up in the World's axes, and the particle clock now
-// and its period; and the near plane, and one where the view is flat (a
-// canvas's), facing straight down its forward.
+// the eye's right and up in the World's axes; and the near plane, and one
+// where the view is flat (a canvas's), facing straight down its forward.
 struct View
 {
     float4x4 viewProjection;
@@ -23,27 +22,23 @@ struct View
     Air air;
 }
 
-// The emitter, as the spawn reads it.
+// The emitter: the acceleration its particles have, and their drag; and
+// the seconds of a particle's past its streak shows (nought for none), the
+// fewest seconds one lives, and its flipbook's columns and rows.
 struct Emitter
 {
-    float4 anchor;
-    float4 origin;
-    float4 direction;
-    float4 motion;
     float4 acceleration;
-    float4 sizes;
-    float4 colorStart;
-    float4 colorEnd;
-    uint4 ring;
-    uint4 more;
-    float4 inherited;
+    float4 shown;
 }
 
+// A particle: where it is relative to the eye, and its size; its color; its
+// velocity, and how far through its life it is; and its flipbook's cell.
 struct Particle
 {
-    float4 start;
-    float4 velocity;
-    float4 extra;
+    float4 placeSize;
+    float4 color;
+    float4 velocityThrough;
+    uint4 cell;
 }
 
 // The ribbon: its first point among the frame's, and how many.
@@ -84,8 +79,9 @@ struct Exposure
 }
 
 [[vk::binding(0, 0)]] ConstantBuffer<View> view;
-// Slots 1 and 2 are a particle's emitter and pool for "vs", and a ribbon's
-// range and points for "ribbon": each pipeline holds one of the two.
+// Slots 1 and 2 are a particle's emitter and the frame's particles for "vs",
+// and a ribbon's range and points for "ribbon": each pipeline holds one of
+// the two.
 [[vk::binding(1, 0)]] ConstantBuffer<Emitter> emitter;
 [[vk::binding(1, 0)]] ConstantBuffer<Ribbon> drawnRibbon;
 [[vk::binding(2, 0)]] StructuredBuffer<Particle> particles;
@@ -112,8 +108,6 @@ struct Corner
     [[vk::location(4)]] float3 placed;
 }
 
-static const float kPeriod = 4096.0;
-
 // The quads a streak is cut into.
 static const uint kStreakSegments = 8u;
 
@@ -121,84 +115,72 @@ static const uint kStreakSegments = 8u;
 // (1,1).
 static const uint kCorners[6] = { 0u, 1u, 2u, 2u, 1u, 3u };
 
-// Where x'' = a - k x' takes a particle from rest at its start by `age`:
-// in closed form with drag, uniformly accelerated without.
-float3 movedAt(Particle particle, float age)
+// The farthest back a streak goes, in times its drag slows a particle by e:
+// past it the way back grows from the rounding of the velocity.
+static const float kMostSlowed = 8.0;
+
+// How far a particle went in the `back` seconds before now, where
+// x'' = a - k x': its velocity taken back in closed form.
+float3 cameIn(float3 velocity, float back)
 {
-    const float drag = emitter.motion.z;
+    const float drag = emitter.acceleration.w;
     const float3 acceleration = emitter.acceleration.xyz;
-    if (drag > 1e-4)
+    if (drag > 1e-3)
     {
-        const float slowed = (1.0 - exp(-drag * age)) / drag;
-        return particle.velocity.xyz * slowed + acceleration * (age - slowed) / drag;
+        const float3 settled = acceleration / drag;
+        return (velocity - settled) * ((exp(drag * back) - 1.0) / drag) + settled * back;
     }
-    return particle.velocity.xyz * age + 0.5 * acceleration * age * age;
+    return velocity * back - 0.5 * acceleration * back * back;
 }
 
-// A particle where its age puts it: from where it started, its velocity
-// slowed by its drag and turned by its acceleration in closed form, its
-// size and color between its birth's and its death's, and its flipbook's
-// cell by its age; or, for an emitter with a streak, a ribbon
-// through where it was over its last moments; none for a slot whose
-// particle is dead or was never born.
+// A particle where the simulation put it, its flipbook's cell its own; or,
+// for an emitter with a streak, a ribbon through where it was over its last
+// moments.
 [shader("vertex")]
 Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
 {
     const Particle particle = particles[instance];
-    // A remainder toward minus infinity, as GLSL's mod (fmod truncates).
-    const float since = view.right.w - particle.start.w + kPeriod;
-    const float age = since - kPeriod * floor(since / kPeriod);
-    const float life = particle.velocity.w;
-    Corner corner;
-    if (life <= 0.0 || age >= life)
-    {
-        corner.uv = float2(0.0);
-        corner.color = float4(0.0);
-        corner.soft = 1.0;
-        corner.shape = float2(0.0);
-        corner.placed = float3(0.0);
-        corner.position = float4(2.0, 2.0, 2.0, 1.0);
-        return corner;
-    }
-    const float through = age / life;
-    const float size = lerp(emitter.sizes.x, emitter.sizes.y, through) * particle.extra.x;
-    const float3 start = emitter.anchor.xyz + particle.start.xyz;
+    const float3 here = particle.placeSize.xyz;
+    const float size = particle.placeSize.w;
     const uint at = kCorners[vertex % 6];
-    corner.color = lerp(emitter.colorStart, emitter.colorEnd, through);
+    Corner corner;
+    corner.color = particle.color;
     corner.soft = max(0.5 * size, 1e-4);
-    const float streak = emitter.inherited.w;
+    const float streak = emitter.shown.x;
     if (streak > 0.0)
     {
         // A streak: its segments through where it was over its last
         // `streak` seconds (none before its birth), facing the eye, its
         // size across at its head narrowing to nothing.
+        const float3 velocity = particle.velocityThrough.xyz;
+        // How long ago it was born, at least.
+        float past = particle.velocityThrough.w * emitter.shown.y;
+        past = min(past, kMostSlowed / max(emitter.acceleration.w, 1e-3));
         const uint joint = vertex / 6u + (at >> 1u);
         const float step = streak / float(kStreakSegments);
         const float back = step * float(joint);
-        const float3 here = start + movedAt(particle, max(age - back, 0.0));
-        const float3 runs =
-            movedAt(particle, max(age - back + step, 0.0)) - movedAt(particle, max(age - back - step, 0.0));
-        const float3 toEye = view.lens.y > 0.5 ? cross(view.right.xyz, view.up.xyz) : -here;
+        const float3 there = here - cameIn(velocity, min(back, past));
+        // The way it ran there; at its head, where it goes next.
+        const float3 runs = cameIn(velocity, min(back + step, past)) - cameIn(velocity, min(back - step, past));
+        const float3 toEye = view.lens.y > 0.5 ? cross(view.right.xyz, view.up.xyz) : -there;
         float3 across = cross(runs, toEye);
         across = dot(across, across) > 1e-12 ? normalize(across) : view.up.xyz;
         const float side = float(at & 1u) - 0.5;
         const float width = size * (1.0 - float(joint) / float(kStreakSegments));
         corner.uv = float2(float(joint) / float(kStreakSegments), float(at & 1u));
         corner.shape = float2(0.0, side * 2.0);
-        corner.placed = here + across * (side * width);
+        corner.placed = there + across * (side * width);
         corner.position = mul(view.viewProjection, float4(corner.placed, 1.0));
         return corner;
     }
     const float2 square = float2(float(at & 1u), float(at >> 1u));
-    const float3 placed = start + movedAt(particle, age) +
-                          (view.right.xyz * (square.x - 0.5) + view.up.xyz * (square.y - 0.5)) * size;
-    // Its flipbook's cell, stepped over its life, left to right and
-    // top to bottom; the whole texture where it has none.
-    const uint2 cells = uint2(emitter.more.w & 0xFFFFu, emitter.more.w >> 16u);
-    const uint frames = max(cells.x * cells.y, 1u);
-    const uint frame = min(uint(through * float(frames)), frames - 1u);
-    const float2 cell = float2(float(frame % max(cells.x, 1u)), float(frame / max(cells.x, 1u)));
-    corner.uv = (cell + float2(square.x, 1.0 - square.y)) / float2(max(cells, uint2(1u)));
+    const float3 placed = here + (view.right.xyz * (square.x - 0.5) + view.up.xyz * (square.y - 0.5)) * size;
+    // Its flipbook's cell, left to right and top to bottom; the whole
+    // texture where it has none.
+    const uint2 cells = max(uint2(emitter.shown.zw), uint2(1u));
+    const uint frame = particle.cell.x;
+    const float2 cell = float2(float(frame % cells.x), float(frame / cells.x));
+    corner.uv = (cell + float2(square.x, 1.0 - square.y)) / float2(cells);
     corner.shape = square * 2.0 - 1.0;
     corner.placed = placed;
     corner.position = mul(view.viewProjection, float4(placed, 1.0));
