@@ -39,9 +39,9 @@ namespace rawframe::world_kest {
 /// representation.
 inline constexpr base::Bits128 kCookedGameType = base::parseBits128Hex("94011cff710065644e0f466b35941608").value;
 inline constexpr std::string_view kCookedGameRepresentation = "rawframe.game.description";
-/// The most animators, files, meshes, programs, scenes, texts, or textures
-/// one names.
-inline constexpr std::size_t kMaximumCookedGameNames = 1024;
+/// The most of each kind one names: a streamed world names its chunks'
+/// meshes by the thousand.
+inline constexpr std::size_t kMaximumCookedGameNames = 16 * 1024;
 
 /// A document the description names, by the name it uses.
 struct CookedGameFile {

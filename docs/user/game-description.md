@@ -1,6 +1,6 @@
 # The game description
 
-A game is a Kest program and a game description, `<name>.game`: lines the engine parses and never executes, saying what Kest cannot say yet. Paths are relative to the description. A `#` starts a comment that runs to the end of its line. The parser's own documentation, with every rule, is in `modules/world_kest/include/rawframe/world_kest/game.h`.
+A game is a Kest program and a game description, `<name>.game`: lines the engine parses and never executes, saying what Kest cannot say yet. Paths are relative to the description. A `#` starts a comment that runs to the end of its line. A description has at most 65,536 lines, and a cooked game names at most 16,384 files of each kind (meshes, textures, materials and the rest). The parser's own documentation, with every rule, is in `modules/world_kest/include/rawframe/world_kest/game.h`.
 
 ## Contents
 
