@@ -68,63 +68,7 @@ float smooth(const Range& range, float value) noexcept {
     return kAt * kAt * (3.0F - (2.0F * kAt));
 }
 
-/// Cells are worked out by blocks of so many a side, fixed to the World:
-/// what is far from the origin is told for a block's corner alone, in
-/// doubles, and floats measure from there.
-constexpr std::int32_t kBlock = 32;
-
-/// The corner of the block `cell` is in, along one axis.
-constexpr std::int32_t cornerOf(std::int32_t cell) noexcept {
-    return cell & ~(kBlock - 1);
-}
-
 using Flat = std::array<float, 2>;
-
-/// Where a block's corner is in a drift's noise: the square, and how far
-/// into it.
-struct Square {
-    std::array<std::int32_t, 2> whole{};
-    Flat inside{};
-    /// Squares to a meter.
-    float scale = 0;
-};
-
-/// What a block's cells share: all of a cover's World they need.
-struct Block {
-    std::int32_t column = 0;
-    std::int32_t row = 0;
-    std::array<double, 2> corner{};
-    /// The cleared lines, from the corner.
-    std::vector<std::vector<Flat>> lines;
-    /// One a kind; a kind that does not drift asks for none.
-    std::vector<Square> squares;
-};
-
-Block blockOf(
-    const Cover& cover, std::uint32_t ring, std::int32_t column, std::int32_t row, std::span<const Line> lines) {
-    Block block{.column = cornerOf(column), .row = cornerOf(row), .corner = {}, .lines = {}, .squares = {}};
-    block.corner = {block.column * cover.rings[ring].cell, block.row * cover.rings[ring].cell};
-    for (std::size_t each = 0; each < std::min(cover.clears.size(), lines.size()); ++each) {
-        std::vector<Flat>& line = block.lines.emplace_back();
-        for (const std::array<double, 2>& point : lines[each]) {
-            line.push_back(
-                {static_cast<float>(point[0] - block.corner[0]), static_cast<float>(point[1] - block.corner[1])});
-        }
-    }
-    for (const Kind& kind : cover.kinds) {
-        Square& square = block.squares.emplace_back();
-        if (!kind.drift.has_value()) {
-            continue;
-        }
-        square.scale = static_cast<float>(1 / kind.drift->meters);
-        for (std::size_t axis = 0; axis < 2; ++axis) {
-            const double kAt = block.corner[axis] / kind.drift->meters;
-            square.whole[axis] = wholeBelow(kAt);
-            square.inside[axis] = static_cast<float>(std::clamp(kAt - square.whole[axis], 0.0, 1.0));
-        }
-    }
-    return block;
-}
 
 /// A smooth noise from nought to one: a number at each corner of a square,
 /// from the seed and `salt`, blended across it. `at` is meters from the
@@ -240,6 +184,32 @@ std::optional<Clump> clumpIn(const Cover& cover,
 
 } // namespace
 
+Block blockOf(
+    const Cover& cover, std::uint32_t ring, std::int32_t column, std::int32_t row, std::span<const Line> lines) {
+    Block block{.column = cornerOf(column), .row = cornerOf(row), .corner = {}, .lines = {}, .squares = {}};
+    block.corner = {block.column * cover.rings[ring].cell, block.row * cover.rings[ring].cell};
+    for (std::size_t each = 0; each < std::min(cover.clears.size(), lines.size()); ++each) {
+        std::vector<Flat>& line = block.lines.emplace_back();
+        for (const std::array<double, 2>& point : lines[each]) {
+            line.push_back(
+                {static_cast<float>(point[0] - block.corner[0]), static_cast<float>(point[1] - block.corner[1])});
+        }
+    }
+    for (const Kind& kind : cover.kinds) {
+        Square& square = block.squares.emplace_back();
+        if (!kind.drift.has_value()) {
+            continue;
+        }
+        square.scale = static_cast<float>(1 / kind.drift->meters);
+        for (std::size_t axis = 0; axis < 2; ++axis) {
+            const double kAt = block.corner[axis] / kind.drift->meters;
+            square.whole[axis] = wholeBelow(kAt);
+            square.inside[axis] = static_cast<float>(std::clamp(kAt - square.whole[axis], 0.0, 1.0));
+        }
+    }
+    return block;
+}
+
 std::vector<std::string_view> layersOf(const Cover& cover) {
     std::vector<std::string_view> layers;
     for (const Kind& kind : cover.kinds) {
@@ -302,8 +272,10 @@ std::vector<Clump> clumpsAround(const Cover& cover,
             return smooth(Range{.from = of.from, .to = of.to}, kApart);
         };
         const float kIn = ring == 0 ? 1.0F : kGone(cover.rings[ring - 1]);
-        if (kDraws(Asked::Thinning) < (1.0F - kGone(kRing)) * kIn) {
+        const float kKept = (((1.0F - kGone(kRing)) * kIn * (1.0F + kFade)) - kDraws(Asked::Thinning)) / kFade;
+        if (kKept > 0.0F) {
             shown.push_back(*kClump);
+            shown.back().height *= std::min(kKept, 1.0F);
         }
     };
     for (std::int32_t top = cornerOf(kRow - kReach); top <= kRow + kReach; top += kBlock) {

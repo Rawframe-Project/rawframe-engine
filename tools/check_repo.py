@@ -123,14 +123,14 @@ PROVIDER_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"](miniaudio\.h|opus\.h|opus
 # window module alone, Maul UI by the UI module, Maul Nav by the
 # navigation module, and Maul Audio by the audio module:
 # anywhere else, including one is refused.
-CLUSTERS = {"maul-rhi/": {"render", "render_canvas", "render_canvas_gpu", "render_scene", "render_scene_gpu", "particles_gpu"}, "maul-window/": {"window"}, "maul-ui/": {"ui"}, "maul-nav/": {"navigation"}, "maul-audio/": {"audio"}}
+CLUSTERS = {"maul-rhi/": {"render", "render_canvas", "render_canvas_gpu", "render_scene", "render_scene_gpu", "particles_gpu", "cover_gpu"}, "maul-window/": {"window"}, "maul-ui/": {"ui"}, "maul-nav/": {"navigation"}, "maul-audio/": {"audio"}}
 CLUSTER_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"](maul-rhi/|maul-window/|maul-ui/|maul-nav/|maul-audio/)', re.MULTILINE)
 SERVER = "dedicated_server"
 NOT_IN_SERVER = {
     "audio", "world_audio", "localization", "world_localization", "authoring",
     "input", "input_kest", "network_loopback", "network_web", "window", "input_window", "window_host",
     "cook", "audio_import", "mesh_import", "animation_import", "texture_import", "font_import", "build", "render_canvas",
-    "render", "render_canvas_gpu", "render_scene", "render_scene_gpu", "cover", "particles", "particles_gpu", "view", "ui", "world_ui",
+    "render", "render_canvas_gpu", "render_scene", "render_scene_gpu", "cover", "cover_gpu", "particles", "particles_gpu", "view", "ui", "world_ui",
     "xr",
 }
 # Source formats are decoded in import tooling only: no process
