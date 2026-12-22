@@ -14,7 +14,8 @@ namespace rawframe::render_scene_gpu {
 
 /// What the contact shadows' pass reads (std140): the jittered
 /// view's inverse, from clip space to the eye-relative World, and the view
-/// itself; the direction toward the sun; the length and the near plane.
+/// itself; the direction toward the sun; the length (nought where the view
+/// asks for none), the near plane, and how many bodies cast a shadow.
 struct ContactBlock {
     Matrix4 toPoint{};
     Matrix4 viewProjection{};
@@ -26,10 +27,14 @@ static_assert(sizeof(ContactBlock) == 160, "the contact shadows' shader reads it
 /// The screen-space contact shadows, when the view asks: a
 /// pass after the prepass follows each point toward the sun through the
 /// prepass's depth, and the lit pass shades the sun's light by what it
-/// found. Its target is the frame's own.
+/// found, and by what the bodies of lit particles between it and the sun,
+/// steam and smoke, leave of it. Its target is the frame's own.
 class ContactPass {
 public:
     explicit ContactPass(mrhiDevice* native) noexcept;
+
+    /// Whether `frame` needs it: its view asks, or a body casts a shadow.
+    [[nodiscard]] static bool asked(const render_scene::SceneFrame& frame) noexcept;
 
     /// Joins the open frame if its view asks and `made`, its pipeline is
     /// made, at `width` by `height`, seen through `block`'s view: its
@@ -56,10 +61,17 @@ public:
     result::Status record(const Pipelines& pipelines);
 
 private:
+    [[nodiscard]] std::uint64_t shadowBytes() const noexcept;
+    [[nodiscard]] std::uint64_t cellBytes() const noexcept;
+
     mrhiDevice* native_ = nullptr;
     bool enabled_ = false;
     ContactBlock block_;
+    /// The frame's bodies, until they are written.
+    const particles::Frame* bodies_ = nullptr;
     mrhiResourceId blockResource_{};
+    mrhiResourceId shadowsResource_{};
+    mrhiResourceId cellsResource_{};
     mrhiResourceId depth_{};
     mrhiResourceId lit_{};
     mrhiPassId pass_{};

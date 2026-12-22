@@ -122,6 +122,14 @@ public:
             return invalid(kRecord.pathOf("kind"), "the kind is particles.vfx");
         }
         RAWFRAME_TRY(real(vfx_.warmup, kRecord, "warmup", 0, limits_.warmup));
+        RAWFRAME_TRY_ASSIGN(const Value* parameters, kRecord.optional("parameters", Value::Kind::Array));
+        if (parameters != nullptr && parameters->items().size() > limits_.parameters) {
+            return invalid(
+                kRecord.pathOf("parameters"),
+                "an effect has at most " + std::to_string(limits_.parameters) +
+                    " parameters: one no entity gives a value, as those past the fourth, may be written as a "
+                    "number where it is named");
+        }
         RAWFRAME_TRY(each(kRecord, "parameters", limits_.parameters, [&](const Value& value, std::string path) {
             return parameter(value, std::move(path));
         }));

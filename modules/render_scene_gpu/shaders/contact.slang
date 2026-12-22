@@ -5,12 +5,14 @@
 // taken to be at least as thick), something stands between the point and
 // the sun, and the point is shaded from it, less so the farther along the
 // meeting is. The first step is jittered per pixel, which the temporal
-// pass averages away.
+// pass averages away. And the shadows of the bodies of lit particles, steam
+// and smoke: what of the sun's light the ones between it and the point leave.
 
 import screen;
 
 // The jittered view's inverse, from clip space to the eye-relative World;
-// the view; the direction toward the sun; the length and the near plane.
+// the view; the direction toward the sun; the length (nought for none), the
+// near plane, and how many bodies there are.
 struct Contact
 {
     float4x4 toPoint;
@@ -20,7 +22,63 @@ struct Contact
 }
 
 [[vk::binding(0, 0)]] DepthTexture2D depth;
+// A body's shadow: its map's corner, relative to the eye, on the side of the
+// sun; its two edges; the way from there to the body's farthest part; and its
+// first cell and its cells a side.
+struct Body
+{
+    float4 corner;
+    float4 edgeX;
+    float4 edgeY;
+    float4 away;
+    uint4 cells;
+}
+
 [[vk::binding(1, 0)]] ConstantBuffer<Contact> contact;
+[[vk::binding(2, 0)]] StructuredBuffer<Body> bodies;
+// The optical depth at each, and that times how far along the body's way it
+// stands on the mean (halves).
+[[vk::binding(3, 0)]] StructuredBuffer<uint> cells;
+
+// The least of the sun's light a body leaves, however deep: what it scatters
+// on, as its own particles have it (particles_gpu's particle.slang).
+static const float kLeast = 0.2;
+
+// How much of the sun's light the bodies before `place` leave it.
+float passedBodies(float3 place)
+{
+    float passed = 1.0;
+    const uint count = uint(contact.settings.z);
+    for (uint index = 0u; index < count; ++index)
+    {
+        const Body body = bodies[index];
+        const float3 from = place - body.corner.xyz;
+        const float2 across = float2(dot(from, body.edgeX.xyz) / dot(body.edgeX.xyz, body.edgeX.xyz),
+                                     dot(from, body.edgeY.xyz) / dot(body.edgeY.xyz, body.edgeY.xyz));
+        const float along = dot(from, body.away.xyz) / max(dot(body.away.xyz, body.away.xyz), 1e-6);
+        if (along <= 0.0 || any(across <= float2(0.0)) || any(across >= float2(1.0)))
+        {
+            continue;
+        }
+        const int side = int(body.cells.y);
+        const float2 at = clamp(across * float(side) - 0.5, float2(0.0), float2(float(side) - 1.001));
+        const int2 cell = int2(at);
+        const float2 between = at - float2(cell);
+        float2 value = float2(0.0);
+        for (int corner = 0; corner < 4; ++corner)
+        {
+            const int2 which = int2(corner & 1, corner >> 1);
+            const float2 share = lerp(1.0 - between, between, float2(which));
+            const int2 there = cell + which;
+            value += share.x * share.y * unpackHalf2x16ToFloat(cells[body.cells.x + uint(there.y * side + there.x)]);
+        }
+        // All of it behind the body; within it, what is before.
+        const float mean = value.y / max(value.x, 1e-4);
+        const float before = value.x * clamp(along / max(mean, 1e-3), 0.0, 1.0);
+        passed *= lerp(kLeast, 1.0, exp(-before));
+    }
+    return passed;
+}
 
 static const int kSteps = 16;
 
@@ -55,7 +113,12 @@ float shade(Bare bare) : SV_Target0
     const float2 middle = (float2(at) + 0.5) / size;
     const float4 seen = mul(contact.toPoint, float4(middle.x * 2.0 - 1.0, 1.0 - middle.y * 2.0, here, 1.0));
     const float3 place = seen.xyz / seen.w;
+    const float passed = passedBodies(place);
     const float reach = contact.settings.x;
+    if (reach <= 0.0)
+    {
+        return passed;
+    }
     const float near = contact.settings.y;
     const float step = reach / float(kSteps);
     const float thickness = reach;
@@ -67,7 +130,7 @@ float shade(Bare bare) : SV_Target0
         const float3 on = seenAt(place + contact.toSun.xyz * along);
         if (on.z <= near || any(on.xy < float2(0.0)) || any(on.xy >= float2(1.0)))
         {
-            return 1.0;
+            return passed;
         }
         const float there = depth.Load(int3(int2(on.xy * size), 0));
         if (there <= 0.0)
@@ -77,8 +140,8 @@ float shade(Bare bare) : SV_Target0
         const float behind = on.z - near / there;
         if (behind > 0.002 * on.z && behind < thickness)
         {
-            return smoothstep(0.5, 1.0, along / reach);
+            return passed * smoothstep(0.5, 1.0, along / reach);
         }
     }
-    return 1.0;
+    return passed;
 }

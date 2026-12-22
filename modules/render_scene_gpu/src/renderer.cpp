@@ -569,7 +569,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY_ASSIGN(const bool kBlooming, made(frame->bloom.enabled, Effect::Bloom));
         RAWFRAME_TRY_ASSIGN(const bool kSmoothing, made(frame->fxaa, Effect::Fxaa));
         RAWFRAME_TRY_ASSIGN(const bool kOverlaying, made(!frame->overlay.empty() || frame->ground, Effect::Overlay));
-        RAWFRAME_TRY_ASSIGN(const bool kContacting, made(frame->contactShadows.enabled, Effect::ContactShadows));
+        RAWFRAME_TRY_ASSIGN(const bool kContacting, made(ContactPass::asked(*frame), Effect::ContactShadows));
         RAWFRAME_TRY_ASSIGN(const bool kDecaling, made(!frame->decals.empty(), Effect::Decals));
         RAWFRAME_TRY(decalAtlas->declare(*frame, kDecaling, *textures, writes));
         now.block.decals = {decalAtlas->drawn() > 0 ? 1.0F : 0.0F, 0, 0, 0};
@@ -764,6 +764,7 @@ struct SceneRenderer::State {
                                         {.picture = kKey(models->scene()),
                                          .exposure = kKey(metering->exposure()),
                                          .depth = kKey(models->depth()),
+                                         .sunMap = kKey(shadows->sunMap()),
                                          .uploadBytes = kParticleBytes}));
         RAWFRAME_TRY(capturing->declare(models->scene(), open.width, open.height, now.block.exposure[0]));
         RAWFRAME_TRY(metering->addPasses(models->scene()));

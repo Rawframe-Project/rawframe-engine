@@ -97,13 +97,15 @@ bool Particles::Playback::open(const Limits& limits) {
                                .srgb = false,
                                .offset = static_cast<std::uint32_t>(offset)};
     };
-    const std::array<mvfxLayoutField, 6> kFields = {
+    const std::array<mvfxLayoutField, 8> kFields = {
         kField(mvfx_recordPosition, mvfx_formatFloat32, 3, offsetof(ParticleRecord, place)),
         kField(mvfx_recordSize, mvfx_formatFloat32, 1, offsetof(ParticleRecord, size)),
         kField(mvfx_recordColor, mvfx_formatFloat32, 4, offsetof(ParticleRecord, color)),
         kField(mvfx_recordVelocity, mvfx_formatFloat32, 3, offsetof(ParticleRecord, velocity)),
         kField(mvfx_recordAge, mvfx_formatFloat32, 1, offsetof(ParticleRecord, through)),
-        kField(mvfx_recordFrame, mvfx_formatUint32, 1, offsetof(ParticleRecord, cell))};
+        kField(mvfx_recordFrame, mvfx_formatUint32, 1, offsetof(ParticleRecord, cell)),
+        kField(mvfx_recordAngle, mvfx_formatFloat16, 1, offsetof(ParticleRecord, angle)),
+        kField(mvfx_recordCover, mvfx_formatFloat16, 3, offsetof(ParticleRecord, cover))};
     mvfxLayoutDef layout = mvfxDefaultLayoutDef();
     layout.fields = kFields.data();
     layout.fieldCount = static_cast<std::int32_t>(kFields.size());
@@ -121,14 +123,31 @@ Particles::Playback::Document Particles::Playback::documentOf(std::uint64_t id) 
     return kFound != documents_.end() ? kFound->second : nullptr;
 }
 
-Particles::Playback::Effects::iterator Particles::Playback::effectOf(const Document& document, bool sorted) {
-    const auto [kAt, kNew] = effects_.try_emplace(EffectKey{document, sorted});
+Seen Particles::Playback::seenOf(const vfx::Vfx& document) const {
+    Seen seen{.sorted = viewer_->forward.has_value()};
+    if (viewer_->sun.has_value() && viewer_->lit) {
+        for (std::size_t at = 0; at < document.emitters.size(); ++at) {
+            const auto kMaterial = materials_->find(document.emitters[at].material);
+            const bool kLit = viewer_->lit(kMaterial != materials_->end() ? kMaterial->second : 0);
+            seen.lit |= std::uint64_t{kLit ? 1U : 0U} << at;
+        }
+    }
+    return seen;
+}
+
+Particles::Playback::Effects::iterator Particles::Playback::effectOf(const Document& document) {
+    const Seen kSeen = seenOf(*document);
+    const auto [kAt, kNew] = effects_.try_emplace(EffectKey{document, kSeen});
     if (kNew) {
         mvfxEffectRefusal refusal{};
-        kAt->second.made = createEffect(context_, *document, sorted, kAt->second.id, refusal) == mvfx_success;
+        kAt->second.made = createEffect(context_, *document, kSeen, kAt->second.id, refusal) == mvfx_success;
         for (const vfx::Emitter& kEmitter : document->emitters) {
             kAt->second.capacity += kEmitter.capacity;
         }
+        for (const Shading kShading : {Shading::Coarse, Shading::Fine}) {
+            kAt->second.cells.at(static_cast<std::size_t>(kShading)) = cellsOf(*document, kSeen, kShading);
+        }
+        kAt->second.reach = reachOf(*document, kSeen);
     }
     return kAt;
 }
@@ -158,8 +177,8 @@ void Particles::Playback::giveParameters(mvfxInstanceId playing, const VfxInstan
     }
 }
 
-void Particles::Playback::start(Player& player, const VfxInstance& instance, const Document& document, bool sorted) {
-    const Effects::iterator kEffect = effectOf(document, sorted);
+void Particles::Playback::start(Player& player, const VfxInstance& instance, const Document& document) {
+    const Effects::iterator kEffect = effectOf(document);
     if (!kEffect->second.made) {
         return;
     }
@@ -221,8 +240,9 @@ std::vector<Particles::Playback::Kept> Particles::Playback::choose(Frame& frame,
                   .rotation = kSound ? turnOf(kInstance) : kPlayer->rotation,
                   .player = kPlayer,
                   .document = kDocument};
-        each.distance = static_cast<float>(std::hypot(
-            each.position[0] - viewer.eye[0], each.position[1] - viewer.eye[1], each.position[2] - viewer.eye[2]));
+        const std::array<double, 3>& kHead = viewer.head ? *viewer.head : viewer.eye;
+        each.away = std::hypot(each.position[0] - kHead[0], each.position[1] - kHead[1], each.position[2] - kHead[2]);
+        each.distance = static_cast<float>(each.away);
         if (kPlayer != nullptr) {
             // One that played through does not again until it is told to.
             if (!kInstance.player.playing || kPlayer->restarts != kInstance.player.restarts ||
@@ -233,7 +253,7 @@ std::vector<Particles::Playback::Kept> Particles::Playback::choose(Frame& frame,
         }
         each.wanted = kPlayable && kInstance.player.playing && (kPlayer == nullptr || kPlayer->spent == nullptr);
         if (each.wanted) {
-            each.capacity = effectOf(kDocument, viewer.forward.has_value())->second.capacity;
+            each.capacity = effectOf(kDocument)->second.capacity;
         }
         kept.push_back(std::move(each));
     }
@@ -318,7 +338,7 @@ std::vector<Particles::Playback::Kept> Particles::Playback::keep(Frame& frame,
             const bool kPastTheFrame = warmed > 0 && warmed + kWarms > kWarmedInAFrame;
             if (!waiting && !kPastTheFrame && each.player->stages.size() < kMostStages) {
                 warmed += kWarms;
-                start(*each.player, kInstance, each.document, viewer.forward.has_value());
+                start(*each.player, kInstance, each.document);
             }
         }
         if (each.player == nullptr) {
@@ -365,7 +385,51 @@ std::vector<Particles::Playback::Kept> Particles::Playback::keep(Frame& frame,
     return made;
 }
 
-void Particles::Playback::step(std::span<const Kept> kept, const Viewer& viewer, double through, std::int64_t ticks) {
+bool Particles::Playback::shade(
+    Frame& frame, std::span<const Kept> kept, const Viewer& viewer, const Limits& limits, double elapsed) {
+    std::vector<ShadeAsk> asks;
+    std::vector<Stage*> asking;
+    for (const Kept& kKept : kept) {
+        for (Stage& stage : kKept.player->stages) {
+            const auto& [kKey, kEffect] = *stage.effect;
+            if (kKey.second.lit != 0) {
+                asks.push_back({.away = kKept.away / kEffect.reach,
+                                .coarse = kEffect.cells.at(static_cast<std::size_t>(Shading::Coarse)),
+                                .fine = kEffect.cells.at(static_cast<std::size_t>(Shading::Fine)),
+                                .shade = stage.shade});
+                asking.push_back(&stage);
+            }
+            // One no one sees takes few steps: not where it comes into view,
+            // jumps, or starts, whose picture is of this frame; nor in a frame
+            // of several steps, the last of which alone works covers out.
+            mvfxBounds all{};
+            bool steps = kKept.jumped || elapsed > MVFX_MAX_STEP_SECONDS ||
+                         mvfxInstance_GetBounds(context_, stage.instance, -1, &all) != mvfx_success || all.empty;
+            if (!steps) {
+                Vector middle{};
+                std::array<double, 3> half{};
+                for (std::size_t axis = 0; axis < 3; ++axis) {
+                    middle.at(axis) = static_cast<float>(((all.min[axis] + all.max[axis]) / 2) - viewer.eye.at(axis));
+                    half.at(axis) = (all.max[axis] - all.min[axis]) / 2;
+                }
+                steps = viewer.sees(middle, static_cast<float>(std::hypot(half[0], half[1], half[2])));
+            }
+            static_cast<void>(mvfxInstance_SetVisible(context_, stage.instance, steps));
+        }
+    }
+    frame.bodiesUncovered = giveShades(asks, limits.maximumCoverCells, kMostBodyShadows, static_cast<float>(elapsed));
+    for (std::size_t at = 0; at < asks.size(); ++at) {
+        Stage& stage = *asking[at];
+        if (asks[at].shade.shading != stage.shade.shading) {
+            static_cast<void>(mvfxInstance_SetVisible(context_, stage.instance, true));
+        }
+        stage.shade = asks[at].shade;
+    }
+    return !asks.empty();
+}
+
+void Particles::Playback::step(
+    std::span<const Kept> kept, const Viewer& viewer, double through, std::int64_t ticks, bool last) {
     // One wind for them all, as it is at the nearest.
     if (viewer.wind) {
         const std::array<float, 3> kWind = viewer.wind(kept.front().position);
@@ -385,8 +449,63 @@ void Particles::Playback::step(std::span<const Kept> kept, const Viewer& viewer,
         const mvfxInstanceId kPlaying = kKept.player->stages.back().instance;
         static_cast<void>(
             mvfxInstance_SetTransform(context_, kPlaying, at.data(), kKept.rotation.data(), 1, kKept.jumped));
+        for (const Stage& kStage : kKept.player->stages) {
+            const auto& [kDocument, kSeen] = kStage.effect->first;
+            if (kSeen.lit == 0) {
+                continue;
+            }
+            const Shading kShading = last ? kStage.shade.shading : Shading::None;
+            const Vector kSun = viewer.sun.value_or(Vector{});
+            std::array<std::array<float, 4>, kCoverCount> ways{};
+            if (kShading != Shading::None) {
+                ways.at(kShading == Shading::Fine ? kSunsCover : kSunsCoarseCover) = {kSun[0], kSun[1], kSun[2], 0};
+                ways.at(kSkysCover) = {0, 1, 0, 0};
+            }
+            for (std::size_t way = 0; way < ways.size(); ++way) {
+                static_cast<void>(
+                    mvfxInstance_SetParameter(context_,
+                                              kStage.instance,
+                                              coversParameterOf(*kDocument) + static_cast<std::int32_t>(way),
+                                              ways.at(way).data()));
+            }
+        }
     }
     static_cast<void>(mvfxContext_StepTicks(context_, ticks));
+}
+
+void Particles::Playback::cast(Frame& frame, std::span<const Kept> kept, const Viewer& viewer) const {
+    for (const Kept& kKept : kept) {
+        for (const Stage& kStage : kKept.player->stages) {
+            mvfxCoverInfo info{};
+            const std::int32_t kCover = kStage.shade.shading == Shading::Fine ? kSunsCover : kSunsCoarseCover;
+            if (!kStage.shade.casts ||
+                mvfxInstance_GetCoverInfo(context_, kStage.instance, kCover, &info) != mvfx_success || !info.filled) {
+                continue;
+            }
+            const std::size_t kFirst = frame.shadowCells.size();
+            const std::size_t kCells = static_cast<std::size_t>(info.size) * static_cast<std::size_t>(info.size);
+            frame.shadowCells.resize(kFirst + kCells);
+            const mvfxCoverRead kRead{.format = mvfx_formatFloat16, .rowBytes = 0};
+            if (mvfxInstance_ReadCover(context_,
+                                       kStage.instance,
+                                       kCover,
+                                       &kRead,
+                                       frame.shadowCells.data() + kFirst,
+                                       static_cast<std::int64_t>(kCells * sizeof(ShadowCell))) != mvfx_success) {
+                frame.shadowCells.resize(kFirst);
+                continue;
+            }
+            BodyShadow& made = frame.shadows.emplace_back();
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                made.corner.at(axis) = static_cast<float>(info.corner[axis] - viewer.eye.at(axis));
+            }
+            std::ranges::copy(info.edgeX, made.edgeX.begin());
+            std::ranges::copy(info.edgeY, made.edgeY.begin());
+            std::ranges::copy(info.away, made.away.begin());
+            made.first = static_cast<std::uint32_t>(kFirst);
+            made.size = static_cast<std::uint32_t>(info.size);
+        }
+    }
 }
 
 void Particles::Playback::draw(Frame& frame,
@@ -404,7 +523,6 @@ void Particles::Playback::draw(Frame& frame,
     for (const Kept& kKept : kept) {
         for (const Stage& kStage : kKept.player->stages) {
             const vfx::Vfx& kEffect = *kStage.effect->first.first;
-            bool shown = false;
             for (std::size_t at = 0; at < kEffect.emitters.size(); ++at) {
                 const auto kPlace = static_cast<std::int32_t>(at);
                 mvfxBounds bounds{};
@@ -425,7 +543,6 @@ void Particles::Playback::draw(Frame& frame,
                 if (!viewer.sees(middle, static_cast<float>(std::hypot(half[0], half[1], half[2])))) {
                     continue;
                 }
-                shown = true;
                 const vfx::Emitter& kEmitter = kEffect.emitters[at];
                 const std::size_t kFirst = frame.records.size();
                 const auto kCount = static_cast<std::size_t>(stats.live);
@@ -447,6 +564,7 @@ void Particles::Playback::draw(Frame& frame,
                 }
                 const auto kMaterial = materials.find(kEmitter.material);
                 drawn.push_back(Placed{.distance = std::hypot(middle[0], middle[1], middle[2]),
+                                       .body = bodyOf(kKept.instance->entity, kKept.instance->component, true),
                                        .draw = {.material = kMaterial != materials.end() ? kMaterial->second : 0,
                                                 .first = static_cast<std::uint32_t>(kFirst),
                                                 .count = static_cast<std::uint32_t>(kCount),
@@ -457,12 +575,6 @@ void Particles::Playback::draw(Frame& frame,
                                                 .acceleration = kEmitter.gravity,
                                                 .drag = kEmitter.drag}});
             }
-            // One that has nothing in the air yet is stepped every frame, so
-            // what it starts with is not late.
-            mvfxBounds all{};
-            const bool kEmpty =
-                mvfxInstance_GetBounds(context_, kStage.instance, -1, &all) != mvfx_success || all.empty;
-            static_cast<void>(mvfxInstance_SetVisible(context_, kStage.instance, shown || kEmpty));
         }
     }
 }
@@ -483,6 +595,8 @@ std::uint32_t Particles::Playback::update(Frame& frame,
     if (effects.empty() && players_.empty()) {
         return room;
     }
+    viewer_ = &viewer;
+    materials_ = &materials;
     if (!open(limits)) {
         frame.emittersLeftOut += effects.size();
         return room;
@@ -506,10 +620,17 @@ std::uint32_t Particles::Playback::update(Frame& frame,
     const auto kMost = static_cast<std::int64_t>((2 * double{limits.maximumParticleLifetime} + 1) * kTicksPerSecond);
     const std::int64_t kTicks = std::min(kFrame, kMost);
     constexpr auto kLongest = static_cast<std::int64_t>(MVFX_MAX_STEP_SECONDS * kTicksPerSecond);
+    // Whose shade is given out has it worked out in the same frame. Where no
+    // time goes by, a step of none does that: it moves nothing and nothing is
+    // born, but the eye and the sun may be elsewhere.
+    const bool kLit = shade(frame, kKept, viewer, limits, elapsed);
+    if (kTicks == 0 && kLit) {
+        step(kKept, viewer, 0, 0, true);
+    }
     for (std::int64_t done = 0; done < kTicks;) {
         const std::int64_t kStep = std::min(kTicks - done, kLongest);
         done += kStep;
-        step(kKept, viewer, static_cast<double>(done) / static_cast<double>(kTicks), kStep);
+        step(kKept, viewer, static_cast<double>(done) / static_cast<double>(kTicks), kStep, done == kTicks);
     }
     if (kTicks > 0) {
         for (const Kept& kEach : kKept) {
@@ -517,6 +638,7 @@ std::uint32_t Particles::Playback::update(Frame& frame,
         }
     }
     draw(frame, drawn, kKept, viewer, materials);
+    cast(frame, kKept, viewer);
     return room;
 }
 

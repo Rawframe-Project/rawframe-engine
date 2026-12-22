@@ -91,12 +91,13 @@ constexpr std::uint64_t kBlockStride = 256;
 /// An emitter as the shader reads it (std140): the acceleration its
 /// particles have, and their drag; and the seconds of a particle's past its
 /// streak shows, the fewest seconds one lives, and its flipbook's columns
-/// and rows.
+/// and rows; and one where light falls on it.
 struct EmitterBlock {
     std::array<float, 4> acceleration{};
     std::array<float, 4> shown{};
+    std::array<float, 4> lit{};
 };
-static_assert(sizeof(EmitterBlock) == 32, "the particles' shader reads an emitter as 32 bytes");
+static_assert(sizeof(EmitterBlock) == 48, "the particles' shader reads an emitter as 48 bytes");
 
 /// A ribbon's point as the ribbons' shader reads it (std430): where
 /// it is relative to the eye and its width; its color; and its texture's
@@ -106,8 +107,11 @@ constexpr std::uint64_t kPointBytes = 48;
 EmitterBlock blockOf(const particles::EmitterDraw& emitter) noexcept {
     return EmitterBlock{
         .acceleration = {emitter.acceleration[0], emitter.acceleration[1], emitter.acceleration[2], emitter.drag},
-        .shown = {
-            emitter.streak, emitter.lifetime, static_cast<float>(emitter.columns), static_cast<float>(emitter.rows)}};
+        .shown = {emitter.streak,
+                  emitter.lifetime,
+                  static_cast<float>(emitter.columns),
+                  static_cast<float>(emitter.rows)},
+        .lit = {emitter.lit ? 1.0F : 0.0F, 0, 0, 0}};
 }
 
 /// A resource or sampler of the open frame from the key the host names it
@@ -368,6 +372,7 @@ struct Particles::State {
     mrhiResourceId materialsResource{};
     mrhiResourceId viewResource{};
     mrhiResourceId depth{};
+    mrhiResourceId sunMap{};
     mrhiResourceId exposure{};
     std::optional<mrhiPassId> uploadPass;
     std::optional<mrhiPassId> depthPass;
@@ -538,6 +543,7 @@ struct Particles::State {
         } else {
             depth = resourceOf(*with.depth);
         }
+        sunMap = with.sunMap.has_value() ? resourceOf(*with.sunMap) : depth;
         mrhiPassDef uploadDef = mrhiDefaultPassDef();
         uploadDef.passClass = mrhi_passTransfer;
         uploadDef.accesses = writes.data();
@@ -558,6 +564,10 @@ struct Particles::State {
         mrhiAccess behind = wholeOf(depth, mrhi_accessSampled);
         behind.range.aspect = mrhi_aspectDepthOnly;
         reads.push_back(behind);
+        if (with.sunMap.has_value()) {
+            behind.resource = sunMap;
+            reads.push_back(behind);
+        }
         if (emitting) {
             reads.push_back(wholeOf(blocksResource, mrhi_accessUniform));
             reads.push_back(wholeOf(recordsResource, mrhi_accessStorageRead));
@@ -571,10 +581,12 @@ struct Particles::State {
         for (const std::uint32_t kMaterial : ribbonMaterials) {
             textures.insert(materials[kMaterial].color.texture);
             textures.insert(materials[kMaterial].emission.texture);
+            textures.insert(materials[kMaterial].normal.texture);
         }
         for (const Drawn& kDrawn : drawing) {
             textures.insert(materials[kDrawn.material].color.texture);
             textures.insert(materials[kDrawn.material].emission.texture);
+            textures.insert(materials[kDrawn.material].normal.texture);
         }
         for (const std::uint64_t kTexture : textures) {
             if (kTexture != 0) {
@@ -626,12 +638,14 @@ struct Particles::State {
     }
 
     /// A draw's material bound: its block, and its textures.
-    static void bindMaterial(std::array<mrhiBinding, 10>& table, const Material& material, std::uint32_t place) {
+    static void bindMaterial(std::array<mrhiBinding, 13>& table, const Material& material, std::uint32_t place) {
         table[4].offset = place * kBlockStride;
         table[6].resource = resourceOf(material.color.texture);
         table[7].sampler = samplerOf(material.color.sampler);
         table[8].resource = resourceOf(material.emission.texture);
         table[9].sampler = samplerOf(material.emission.sampler);
+        table[11].resource = resourceOf(material.normal.texture);
+        table[12].sampler = samplerOf(material.normal.sampler);
     }
 
     result::Status recordDraws() {
@@ -654,7 +668,7 @@ struct Particles::State {
                 return failed("the particles' region could not be set", outcome);
             }
         }
-        std::array<mrhiBinding, 10> table = {bufferAt(0, viewResource, sizeof(ViewBlock)),
+        std::array<mrhiBinding, 13> table = {bufferAt(0, viewResource, sizeof(ViewBlock)),
                                              bufferAt(1, {}, sizeof(EmitterBlock)),
                                              bufferAt(2, {}, 0),
                                              bufferAt(3, exposure, 16),
@@ -663,7 +677,10 @@ struct Particles::State {
                                              textureAt(6),
                                              samplerAt(7),
                                              textureAt(8),
-                                             samplerAt(9)};
+                                             samplerAt(9),
+                                             depthAt(10, sunMap),
+                                             textureAt(11),
+                                             samplerAt(12)};
         if (ribboned) {
             table[1].resource = ribbonsResource;
             table[2] = bufferAt(2, pointsResource, points.size() * kPointBytes);

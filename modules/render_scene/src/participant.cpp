@@ -216,6 +216,7 @@ public:
         // The local players' views share what one draws of particles: they
         // are simulated and uploaded in the same frame.
         settings_.limits.particles.maximumParticles /= static_cast<std::uint32_t>(localPlayers_.size() + 1);
+        settings_.limits.particles.maximumCoverCells /= localPlayers_.size() + 1;
         return {};
     }
 
@@ -686,7 +687,10 @@ private:
         eyesSeen_ = eyes_ != nullptr ? eyes_->eyes().size() : 0;
         for (std::size_t at = 0; at < eyesSeen_; ++at) {
             if (at == eyeScenes_.size()) {
-                auto made = Scene::create(world.registry(), settings_);
+                // The eyes share what one view spends on its effects' shade.
+                SceneSettings settings = settings_;
+                settings.limits.particles.maximumCoverCells /= eyesSeen_;
+                auto made = Scene::create(world.registry(), settings);
                 if (!made.has_value()) {
                     eyesSeen_ = at;
                     return;
@@ -709,19 +713,27 @@ private:
         if (eyes_ == nullptr || eyes_->eyes().size() != eyesSeen_) {
             return;
         }
+        std::array<double, 3> head{};
         for (const view::HeadsetEye& kEye : eyes_->eyes()) {
-            const std::optional<EyeView> kView = eyeViewOf(camera_, kEye);
-            if (!kView.has_value()) {
+            const std::array<double, 3> kPlace = inPlaySpace(camera_, kEye.position);
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                head.at(axis) += kPlace.at(axis) / static_cast<double>(eyesSeen_);
+            }
+        }
+        for (const view::HeadsetEye& kEye : eyes_->eyes()) {
+            std::optional<EyeView> view = eyeViewOf(camera_, kEye);
+            if (!view.has_value()) {
                 eyeFrames_.clear();
                 return;
             }
-            const SceneFrame& kFrame = eyeScenes_[eyeFrames_.size()]->queue(kView->camera);
+            view->camera.head = head;
+            const SceneFrame& kFrame = eyeScenes_[eyeFrames_.size()]->queue(view->camera);
             pictures_.askAll(kFrame);
-            eyeFrames_.push_back(EyeFrame{
-                .width = kView->width, .height = kView->height, .viewport = kView->viewport, .frame = &kFrame});
+            eyeFrames_.push_back(
+                EyeFrame{.width = view->width, .height = view->height, .viewport = view->viewport, .frame = &kFrame});
             ++eyeFramesQueued_;
-            eyeWidth_ = kView->width;
-            eyeHeight_ = kView->height;
+            eyeWidth_ = view->width;
+            eyeHeight_ = view->height;
         }
     }
 

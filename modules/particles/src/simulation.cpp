@@ -805,6 +805,7 @@ void Particles::Simulation::draw(Frame& frame,
         }
         const Motion& kMotion = kKept.motion;
         drawn.push_back(Placed{.distance = kKept.distance,
+                               .body = bodyOf(kKept.instance->entity, kKept.instance->component, false),
                                .draw = {.material = firstOf(materials, kEmitter.material),
                                         .first = static_cast<std::uint32_t>(kFirst),
                                         .count = static_cast<std::uint32_t>(kMade.size()),

@@ -8,7 +8,9 @@
   "bindings": [
     {"table": 0, "slot": 0, "kind": "sampled_texture", "stages": ["fragment"],
      "sample_type": "depth", "view_dimension": "2d", "multisampled": false},
-    {"table": 0, "slot": 1, "kind": "uniform_buffer", "stages": ["fragment"], "min_size": 160}
+    {"table": 0, "slot": 1, "kind": "uniform_buffer", "stages": ["fragment"], "min_size": 160},
+    {"table": 0, "slot": 2, "kind": "read_only_storage_buffer", "stages": ["fragment"], "min_size": 80},
+    {"table": 0, "slot": 3, "kind": "read_only_storage_buffer", "stages": ["fragment"], "min_size": 4}
   ],
   "constants": []
 }

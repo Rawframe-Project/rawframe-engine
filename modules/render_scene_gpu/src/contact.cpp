@@ -3,7 +3,9 @@
 #include "environment.h"
 #include "tables.h"
 
+#include <algorithm>
 #include <maul-rhi/encoder.h>
+#include <utility>
 
 namespace rawframe::render_scene_gpu {
 
@@ -21,13 +23,17 @@ mrhiAccess wholeOf(mrhiResourceId resource, mrhiAccessKind kind) noexcept {
 ContactPass::ContactPass(mrhiDevice* native) noexcept : native_(native) {
 }
 
+bool ContactPass::asked(const render_scene::SceneFrame& frame) noexcept {
+    return frame.contactShadows.enabled || !frame.particles.shadows.empty();
+}
+
 result::Status ContactPass::declare(const render_scene::SceneFrame& frame,
                                     bool made,
                                     const FrameBlock& block,
                                     std::uint32_t width,
                                     std::uint32_t height,
                                     std::vector<mrhiAccess>& writes) {
-    enabled_ = frame.contactShadows.enabled && made;
+    enabled_ = asked(frame) && made;
     if (!enabled_) {
         return {};
     }
@@ -35,7 +41,11 @@ result::Status ContactPass::declare(const render_scene::SceneFrame& frame,
     block_ = ContactBlock{.toPoint = inverseOf(block.viewProjection),
                           .viewProjection = block.viewProjection,
                           .toSun = block.toSun,
-                          .settings = {frame.contactShadows.length, frame.projection[14], 0, 0}};
+                          .settings = {frame.contactShadows.enabled ? frame.contactShadows.length : 0.0F,
+                                       frame.projection[14],
+                                       static_cast<float>(frame.particles.shadows.size()),
+                                       0}};
+    bodies_ = &frame.particles;
     mrhiTextureDef def = mrhiDefaultTextureDef();
     def.format = kAmbientFormat;
     def.width = width;
@@ -49,7 +59,24 @@ result::Status ContactPass::declare(const render_scene::SceneFrame& frame,
         return failed("the contact shadows' view could not be declared", kOutcome);
     }
     writes.push_back(wholeOf(blockResource_, mrhi_accessCopyDestination));
+    for (const auto& [kInto, kBytes] :
+         {std::pair{&shadowsResource_, shadowBytes()}, std::pair{&cellsResource_, cellBytes()}}) {
+        mrhiBufferDef bodies = mrhiDefaultBufferDef();
+        bodies.size = kBytes;
+        if (const mrhiResult kOutcome = mrhiDeclareBuffer(native_, &bodies, kInto); kOutcome != mrhi_success) {
+            return failed("the bodies' shadows could not be declared", kOutcome);
+        }
+        writes.push_back(wholeOf(*kInto, mrhi_accessCopyDestination));
+    }
     return {};
+}
+
+std::uint64_t ContactPass::shadowBytes() const noexcept {
+    return std::max<std::size_t>(bodies_->shadows.size(), 1) * sizeof(particles::BodyShadow);
+}
+
+std::uint64_t ContactPass::cellBytes() const noexcept {
+    return std::max<std::size_t>(bodies_->shadowCells.size(), 1) * sizeof(particles::ShadowCell);
 }
 
 bool ContactPass::enabled() const noexcept {
@@ -65,14 +92,16 @@ result::Status ContactPass::addPasses(mrhiResourceId depth) {
         return {};
     }
     depth_ = depth;
-    const std::array<mrhiAccess, 2> kReads = {mrhiAccess{.resource = depth_,
+    const std::array<mrhiAccess, 4> kReads = {mrhiAccess{.resource = depth_,
                                                          .kind = mrhi_accessSampled,
                                                          .range = {.baseMip = 0,
                                                                    .mipCount = MRHI_REMAINING,
                                                                    .baseLayer = 0,
                                                                    .layerCount = 1,
                                                                    .aspect = mrhi_aspectDepthOnly}},
-                                              wholeOf(blockResource_, mrhi_accessUniform)};
+                                              wholeOf(blockResource_, mrhi_accessUniform),
+                                              wholeOf(shadowsResource_, mrhi_accessStorageRead),
+                                              wholeOf(cellsResource_, mrhi_accessStorageRead)};
     mrhiPassDef def = mrhiDefaultPassDef();
     def.colorTargets[0].resource = lit_;
     def.colorTargets[0].load = mrhi_loadDiscard;
@@ -87,9 +116,20 @@ result::Status ContactPass::addPasses(mrhiResourceId depth) {
 }
 
 result::Status ContactPass::write(mrhiPassId upload) {
+    if (!enabled_) {
+        return {};
+    }
+    // Where no body casts one, one of nothing.
+    constexpr particles::BodyShadow kNone;
+    const bool kCast = !bodies_->shadows.empty();
+    const void* const kShadows = kCast ? static_cast<const void*>(bodies_->shadows.data()) : &kNone;
+    const void* const kCells = kCast ? static_cast<const void*>(bodies_->shadowCells.data()) : &kNone;
     if (mrhiResult outcome = mrhi_success;
-        enabled_ && (outcome = mrhiPass_WriteBuffer(
-                         native_, upload, blockResource_, 0, &block_, sizeof(ContactBlock))) != mrhi_success) {
+        (outcome = mrhiPass_WriteBuffer(native_, upload, blockResource_, 0, &block_, sizeof(ContactBlock))) !=
+            mrhi_success ||
+        (outcome = mrhiPass_WriteBuffer(native_, upload, shadowsResource_, 0, kShadows, shadowBytes())) !=
+            mrhi_success ||
+        (outcome = mrhiPass_WriteBuffer(native_, upload, cellsResource_, 0, kCells, cellBytes())) != mrhi_success) {
         return failed("the contact shadows' view could not be written", outcome);
     }
     return {};
@@ -99,8 +139,10 @@ result::Status ContactPass::record(const Pipelines& pipelines) {
     if (!enabled_) {
         return {};
     }
-    const std::array<mrhiBinding, 2> kBindings = {depthAt(0, depth_),
-                                                  bufferAt(1, blockResource_, sizeof(ContactBlock))};
+    const std::array<mrhiBinding, 4> kBindings = {depthAt(0, depth_),
+                                                  bufferAt(1, blockResource_, sizeof(ContactBlock)),
+                                                  bufferAt(2, shadowsResource_, shadowBytes()),
+                                                  bufferAt(3, cellsResource_, cellBytes())};
     if (mrhiResult outcome = mrhi_success;
         (outcome = mrhiPass_Begin(native_, pass_)) != mrhi_success ||
         (outcome = mrhiPass_SetGraphicsPipeline(native_, pass_, pipelines.contactShade.pipeline)) != mrhi_success ||

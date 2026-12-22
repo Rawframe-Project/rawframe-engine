@@ -190,6 +190,35 @@ void showOf(const vfx::Emitter& emitter, Held& held, mvfxEmitterDef& made) {
     }
 }
 
+/// How much of the light at its middle a lit particle's shape hides, of what
+/// its alpha would: the rest is its texture's soft edges and folds.
+constexpr float kCovers = 0.6F;
+
+/// A cover's cells a side, and its slices along the light.
+struct CoverSize {
+    std::int32_t side = 0;
+    std::int32_t slices = 0;
+};
+
+/// The sizes of an effect's covers: smaller for one of few particles, whose
+/// cells would cost far more than they do, and for one of so many that all of
+/// them drawn into large ones would take the whole of a view's. The sky's
+/// light is even enough for a coarse one.
+std::array<CoverSize, kCoverCount> coversOf(const vfx::Vfx& effect) noexcept {
+    constexpr std::uint64_t kFew = 128;
+    constexpr std::uint64_t kMany = 1536;
+    std::uint64_t capacity = 0;
+    for (const vfx::Emitter& kEmitter : effect.emitters) {
+        capacity += kEmitter.capacity;
+    }
+    const bool kSmall = capacity <= kFew || capacity > kMany;
+    std::array<CoverSize, kCoverCount> made{};
+    made.at(kSunsCover) = kSmall ? CoverSize{.side = 32, .slices = 16} : CoverSize{.side = 64, .slices = 32};
+    made.at(kSkysCover) = kSmall ? CoverSize{.side = 16, .slices = 8} : CoverSize{.side = 32, .slices = 16};
+    made.at(kSunsCoarseCover) = made.at(kSkysCover);
+    return made;
+}
+
 mvfxEmitterDef emitterOf(const vfx::Emitter& emitter, bool sorted, Held& held) {
     mvfxEmitterDef made = mvfxDefaultEmitterDef();
     made.capacity = static_cast<std::int32_t>(emitter.capacity);
@@ -260,12 +289,72 @@ mvfxEmitterDef emitterOf(const vfx::Emitter& emitter, bool sorted, Held& held) {
 
 } // namespace
 
+std::int32_t coversParameterOf(const vfx::Vfx& effect) noexcept {
+    return static_cast<std::int32_t>(effect.parameters.size());
+}
+
+std::uint64_t cellsOf(const vfx::Vfx& effect, const Seen& seen, Shading shading) noexcept {
+    if (shading == Shading::None) {
+        return 0;
+    }
+    // What a particle costs beside the cells it is drawn into, and a cell it
+    // is drawn into, in cells cleared and summed: as measured.
+    constexpr double kAParticle = 350;
+    constexpr double kACell = 0.6;
+    // The cells of a cover's side no body reaches (Maul VFX's border).
+    constexpr std::int32_t kFree = 7;
+    const std::array<CoverSize, kCoverCount> kSizes = coversOf(effect);
+    double cells = 0;
+    double each = kAParticle;
+    for (const std::int32_t kAt : {shading == Shading::Fine ? kSunsCover : kSunsCoarseCover, kSkysCover}) {
+        const auto [side, slices] = kSizes.at(static_cast<std::size_t>(kAt));
+        cells += double{1} * side * side * slices;
+        each += kACell * (side - kFree) * (side - kFree);
+    }
+    for (std::size_t at = 0; at < effect.emitters.size(); ++at) {
+        cells += (seen.lit >> at & 1U) != 0 ? each * effect.emitters[at].capacity : 0;
+    }
+    return static_cast<std::uint64_t>(cells);
+}
+
+double reachOf(const vfx::Vfx& effect, const Seen& seen) noexcept {
+    const auto kMost = [&effect](const vfx::Drawn& drawn) {
+        const double kGiven = drawn.parameter ? std::abs(effect.parameters[*drawn.parameter].value) : 1;
+        return std::max(std::abs(drawn.minimum), std::abs(drawn.maximum)) * kGiven;
+    };
+    // No smaller than this, so one that shows nothing is not far away.
+    double reach = 0.01;
+    for (std::size_t at = 0; at < effect.emitters.size(); ++at) {
+        const vfx::Emitter& kEmitter = effect.emitters[at];
+        if ((seen.lit >> at & 1U) == 0) {
+            continue;
+        }
+        const vfx::Shape& kShape = kEmitter.shape;
+        const double kBorn = std::hypot(kShape.at[0], kShape.at[1], kShape.at[2]) + kShape.radius + kShape.length +
+                             std::hypot(kShape.half[0], kShape.half[1], kShape.half[2]);
+        const double kLife = kMost(kEmitter.lifetime);
+        const double kDrag = kEmitter.drag;
+        const double kGoes = kMost(kEmitter.speed) * (kDrag > 0 ? (1 - std::exp(-kDrag * kLife)) / kDrag : kLife);
+        double grows = kEmitter.sizeOverLife.empty() ? 1 : 0;
+        for (const vfx::Key& kKey : kEmitter.sizeOverLife) {
+            grows = std::max(grows, double{kKey.value});
+        }
+        reach = std::max(reach, kBorn + kGoes + (kMost(kEmitter.size) * grows / 2));
+    }
+    return reach;
+}
+
 mvfxResult createEffect(
-    mvfxContext* context, const vfx::Vfx& effect, bool sorted, mvfxEffectId& made, mvfxEffectRefusal& refusal) {
+    mvfxContext* context, const vfx::Vfx& effect, const Seen& seen, mvfxEffectId& made, mvfxEffectRefusal& refusal) {
     Held held;
     std::vector<mvfxEmitterDef> emitters;
     for (const vfx::Emitter& kEmitter : effect.emitters) {
-        emitters.push_back(emitterOf(kEmitter, sorted, held));
+        emitters.push_back(emitterOf(kEmitter, seen.sorted, held));
+    }
+    for (std::size_t at = 0; at < emitters.size(); ++at) {
+        if ((seen.lit >> at & 1U) != 0) {
+            emitters[at].cover = {.covers = (1U << kCoverCount) - 1, .opacity = kCovers};
+        }
     }
     // An emitter tells what others are born of.
     for (const vfx::Emitter& kEmitter : effect.emitters) {
@@ -284,8 +373,21 @@ mvfxResult createEffect(
     mvfxEffectDef def = mvfxDefaultEffectDef();
     def.emitters = emitters.data();
     def.emitterCount = static_cast<std::int32_t>(emitters.size());
+    const std::array<CoverSize, kCoverCount> kSizes = coversOf(effect);
+    std::array<mvfxCoverDef, kCoverCount> covers{};
+    for (std::size_t at = 0; at < covers.size(); ++at) {
+        covers.at(at) = mvfxDefaultCoverDef();
+        covers.at(at).directionParameter = coversParameterOf(effect) + static_cast<std::int32_t>(at);
+        covers.at(at).size = kSizes.at(at).side;
+        covers.at(at).slices = kSizes.at(at).slices;
+    }
+    if (seen.lit != 0) {
+        parameters.insert(parameters.end(), covers.size() * 4, 0.0F);
+        def.covers = covers.data();
+        def.coverCount = static_cast<std::int32_t>(covers.size());
+    }
     def.parameters = parameters.data();
-    def.parameterCount = static_cast<std::int32_t>(effect.parameters.size());
+    def.parameterCount = static_cast<std::int32_t>(parameters.size() / 4);
     return mvfxCreateEffect(context, &def, &made, &refusal);
 }
 
