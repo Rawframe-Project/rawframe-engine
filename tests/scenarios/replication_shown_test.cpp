@@ -61,6 +61,7 @@ RAWFRAME_TEST(RemoteEntitiesAreShownBetweenStates) {
         if (!kPerceived.has_value()) {
             return;
         }
+        RAWFRAME_EXPECT(scenario.client->shownMoment() == *kPerceived);
         const auto kBase = static_cast<std::uint64_t>(*kPerceived);
         const double kFraction = *kPerceived - static_cast<double>(kBase);
         const auto kBefore = truth.find(kBase);
@@ -215,6 +216,12 @@ RAWFRAME_TEST(AClientKnowsTheTickItIsShown) {
         const auto kFollow = [&] {
             const std::uint64_t kShown = scenario.client->shownTick();
             RAWFRAME_EXPECT(kShown >= last && kShown <= scenario.client->serverTick());
+            // Its part of a tick is told too, once a state is heard: neither
+            // runs on past that, and it does not begin at nought.
+            const std::optional<double> kMoment = scenario.client->shownMoment();
+            RAWFRAME_EXPECT(kMoment.has_value() == (kShown != 0));
+            RAWFRAME_EXPECT(!kMoment.has_value() ||
+                            (*kMoment > 215'980 && *kMoment <= static_cast<double>(scenario.client->serverTick())));
             last = kShown;
         };
         for (int step = 0; step < 180; ++step) {
@@ -229,7 +236,8 @@ RAWFRAME_TEST(AClientKnowsTheTickItIsShown) {
             scenario.betweenTicks(MonotonicDuration{16'666'667});
             kFollow();
         }
-        RAWFRAME_EXPECT(last == scenario.client->serverTick());
+        RAWFRAME_EXPECT(last == scenario.client->serverTick() &&
+                        scenario.client->shownMoment() == static_cast<double>(last));
         for (int step = 0; step < 180; ++step) {
             scenario.step(Steer{});
             kFollow();

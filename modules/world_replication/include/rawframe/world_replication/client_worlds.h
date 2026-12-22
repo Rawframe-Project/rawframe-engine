@@ -30,8 +30,9 @@ struct ClientView {
     world::EntityHandle owned;
     /// The World's time as it is shown, on the simulation timeline:
     /// the server tick its remote entities are shown at, or the
-    /// newest heard without interpolation, over the tick rate, in seconds;
-    /// none before admission.
+    /// newest heard without interpolation, over the tick rate, in seconds.
+    /// Never past the newest heard, so it stands while the server is late,
+    /// as those entities do. None until the first state is heard.
     std::optional<double> seconds;
     /// The whole tick it is shown at: never past the newest heard, and never
     /// back while the client stays admitted. None before admission, and

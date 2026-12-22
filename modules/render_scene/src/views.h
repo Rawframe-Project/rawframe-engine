@@ -47,6 +47,7 @@ public:
     void extract(world::World& world,
                  const SceneSettings& settings,
                  double shown,
+                 bool stands,
                  const SceneWind& wind,
                  const world_animation::AnimationQueries* poses,
                  const GameCameras& cameras,

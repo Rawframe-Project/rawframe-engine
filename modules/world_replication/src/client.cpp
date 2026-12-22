@@ -101,6 +101,8 @@ struct ReplicationClient::State {
         std::uint64_t confirmations = 0;
         std::uint64_t serverTick = 0;
         std::uint64_t shownTick = 0;
+        std::optional<double> shownMoment;
+        bool stateHeard = false;
         std::uint64_t stateSequence = 0;
         std::uint64_t consumedInputTick = 0;
         /// State datagrams received, for the next acknowledgement.
@@ -454,6 +456,7 @@ struct ReplicationClient::State {
         }
         session.serverTick = std::max(session.serverTick, kHeader->serverTick);
         session.stateSequence = std::max(session.stateSequence, event.sequence);
+        session.stateHeard = true;
         session.consumedInputTick = std::max(session.consumedInputTick, kHeader->consumedInputTick);
         if (prediction) {
             reconcile(kHeader->consumedInputTick, kHeader->serverTick, kHeader->playerWhole);
@@ -800,12 +803,13 @@ void ReplicationClient::pump() {
     if (state.session.accept && state.tickBlend) {
         state.tickBlend->show(*state.world, state.session.mirrored, state.table);
     }
-    if (state.session.accept) {
-        std::uint64_t shown = state.session.serverTick;
-        if (const auto kPerceived = perceivedTick(); kPerceived.has_value()) {
-            shown = std::min(shown, static_cast<std::uint64_t>(std::max(*kPerceived, 0.0)));
-        }
-        state.session.shownTick = std::max(state.session.shownTick, shown);
+    if (state.session.accept && state.session.stateHeard) {
+        // Interpolation's moment goes on while no state arrives, and what
+        // it shows stands at the newest: so does the moment told.
+        const auto kNewest = static_cast<double>(state.session.serverTick);
+        const double kShown = std::clamp(perceivedTick().value_or(kNewest), 0.0, kNewest);
+        state.session.shownMoment = kShown;
+        state.session.shownTick = std::max(state.session.shownTick, static_cast<std::uint64_t>(kShown));
     }
 }
 
@@ -843,6 +847,10 @@ std::uint64_t ReplicationClient::serverTick() const noexcept {
 
 std::uint64_t ReplicationClient::shownTick() const noexcept {
     return state_->session.shownTick;
+}
+
+std::optional<double> ReplicationClient::shownMoment() const noexcept {
+    return state_->session.shownMoment;
 }
 
 result::Status ReplicationClient::sendCommand(const PostedCommand& command) {

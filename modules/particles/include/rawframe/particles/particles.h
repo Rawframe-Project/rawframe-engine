@@ -282,6 +282,14 @@ private:
     std::uint64_t ribbonsHeld_ = 0;
 };
 
+/// The seconds a view's particles go on for in a frame: as far as the
+/// presented World's time went, from `before` to `shown`, so what flies keeps
+/// with what moves where the World is late; nought for the first, where it
+/// went back, and where `elapsed` is, as in a view shown again. Where the World has no time that runs, as an edited
+/// one, `shown` is none and it is the Host's `elapsed`.
+[[nodiscard]] float
+secondsOn(const std::optional<double>& before, const std::optional<double>& shown, float elapsed) noexcept;
+
 /// A view as the accounting sees it: where its eye is in the World,
 /// whether a sphere `radius` meters about a point relative to the eye may
 /// be seen, and the way it looks, or none for a flat view (a canvas's),

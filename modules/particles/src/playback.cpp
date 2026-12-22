@@ -208,7 +208,8 @@ std::vector<Particles::Playback::Kept> Particles::Playback::choose(Frame& frame,
         Player* const kPlayer = kKnown != players_.end() ? &kKnown->second : nullptr;
         const Document kDocument = documentOf(kInstance.player.vfx);
         const bool kSound = sound(kInstance);
-        const bool kPlayable = kDocument != nullptr && kSound;
+        // One whose pose is not sound for a while plays on where it was.
+        const bool kPlayable = kDocument != nullptr && (kSound || kPlayer != nullptr);
         if (!kPlayable) {
             frame.emittersLeftOut += kInstance.player.vfx != 0 ? 1 : 0;
             if (kPlayer == nullptr) {

@@ -116,6 +116,11 @@ public:
     /// applied. Never past the newest applied, as when a paused server sends
     /// none, and never back within a session; nought before the first.
     [[nodiscard]] std::uint64_t shownTick() const noexcept;
+    /// The same with its part of a tick, as of the last pump, which placed
+    /// the remote entities at it. It may go back a little, as they do, when
+    /// interpolation finds the network slower than it was. None before the
+    /// session's first state, whose tick may be hours into the game.
+    [[nodiscard]] std::optional<double> shownMoment() const noexcept;
 
     /// The tick the next input sampled is for.
     [[nodiscard]] std::uint64_t nextInputTick() const noexcept;

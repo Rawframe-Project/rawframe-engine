@@ -45,6 +45,7 @@ void TextureViews::forget() noexcept {
 void TextureViews::extract(world::World& world,
                            const SceneSettings& settings,
                            double shown,
+                           bool stands,
                            const SceneWind& wind,
                            const world_animation::AnimationQueries* poses,
                            const GameCameras& cameras,
@@ -124,7 +125,7 @@ void TextureViews::extract(world::World& world,
             }
             each.scene = std::move(*made);
         }
-        each.scene->shownAt(shown);
+        each.scene->shownAt(shown, stands);
         each.scene->blow(wind);
         each.scene->extract(world, poses);
         static_cast<void>(cameras.read(world, *each.entity, each.camera));
