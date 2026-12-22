@@ -1,0 +1,532 @@
+// The effects a view's entities play from their documents: one emits as its
+// document says while it plays, and what it left in the air lives on where
+// it was; it starts over when told to; a parameter turns a value; one
+// emitter's particles are born of another's; the wind carries what feels
+// it; effects and emitters share the view's room and one order; and an
+// effect that cannot play is left out.
+
+#include "rawframe/particles/particles.h"
+#include "rawframe/test/test.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <limits>
+#include <map>
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+using namespace rawframe;
+using namespace rawframe::particles;
+
+namespace {
+
+/// Steam: sixty-four puffs a second that live a second, growing.
+vfx::Emitter steam() {
+    vfx::Emitter made;
+    made.name = "steam";
+    made.capacity = 256;
+    made.rate = 64;
+    made.lifetime = {.minimum = 1, .maximum = 1, .parameter = std::nullopt};
+    made.speed = {.minimum = 2, .maximum = 2, .parameter = std::nullopt};
+    return made;
+}
+
+vfx::Vfx effectOf(std::vector<vfx::Emitter> emitters, std::vector<vfx::Parameter> parameters = {}) {
+    return {.parameters = std::move(parameters), .emitters = std::move(emitters)};
+}
+
+/// One view looking down -Z from the World's origin that sees all before
+/// it, and the effect it knows by the identity one.
+struct Rig {
+    Particles particles;
+    Frame frame;
+    Limits limits;
+    std::vector<VfxInstance> effects;
+    std::vector<EmitterInstance> emitters;
+    std::map<std::uint64_t, std::uint32_t> materials;
+    Viewer viewer{.sees =
+                      [](const Vector& center, float radius) {
+                          return center[2] < radius;
+                      },
+                  .forward = Vector{0, 0, -1},
+                  .wind = {}};
+
+    explicit Rig(vfx::Vfx effect, Limits held = {})
+        : particles(Documents{{1, std::make_shared<const vfx::Vfx>(std::move(effect))}}), limits(held) {
+    }
+
+    VfxInstance& place(double z, std::uint64_t vfx = 1) {
+        effects.push_back({.entity = {.slot = static_cast<std::uint32_t>(effects.size() + 1), .generation = 1},
+                           .player = {.vfx = vfx, .playing = true},
+                           .position = {0, 0, z}});
+        return effects.back();
+    }
+
+    const Frame& update(float elapsed) {
+        particles.update(frame, emitters, {}, {}, effects, viewer, materials, limits, elapsed);
+        return frame;
+    }
+
+    const Frame& run(int frames, float elapsed) {
+        for (int at = 0; at < frames; ++at) {
+            static_cast<void>(update(elapsed));
+        }
+        return frame;
+    }
+};
+
+bool near(float a, float b, float within = 1e-3F) {
+    return std::abs(a - b) <= within;
+}
+
+} // namespace
+
+RAWFRAME_TEST(AnEffectPlaysAsItsDocumentSays) {
+    vfx::Emitter growing = steam();
+    growing.size = {.minimum = 2, .maximum = 2, .parameter = std::nullopt};
+    growing.sizeOverLife = {{.time = 0, .value = 1}, {.time = 1, .value = 3}};
+    growing.color = 0xFF0000FF;
+    growing.colorOverLife = {{.time = 0, .color = 0xFFFFFFFF}, {.time = 1, .color = 0xFFFFFF00}};
+    growing.columns = 4;
+    growing.rows = 4;
+    // And one whose flipbook never runs.
+    vfx::Emitter still = steam();
+    still.columns = 4;
+    still.rows = 2;
+    still.cycles = 0;
+    Rig rig{effectOf({growing, still})};
+    // A pose of no turn at all is not turned.
+    rig.place(-5).rotation = {0, 0, 0, 0};
+    const Frame& kFrame = rig.run(17, 0.125F);
+    RAWFRAME_EXPECT(kFrame.emitters.size() == 2 && kFrame.records.size() == 128 && kFrame.emittersLeftOut == 0);
+    for (const EmitterDraw& kDraw : kFrame.emitters) {
+        RAWFRAME_EXPECT(kDraw.count == 64 && kDraw.columns == 4);
+        std::array<int, 8> cells{};
+        for (const ParticleRecord& kRecord : std::span{kFrame.records}.subspan(kDraw.first, kDraw.count)) {
+            // Up at two meters a second, five ahead.
+            RAWFRAME_EXPECT(near(kRecord.place[1], 2 * kRecord.through, 1e-2F) && near(kRecord.place[2], -5));
+            if (kDraw.rows == 2) {
+                RAWFRAME_EXPECT(kRecord.cell < 8);
+                ++cells.at(kRecord.cell % 8);
+                continue;
+            }
+            // As large and as clear as its age says, in the cell it has come
+            // to.
+            RAWFRAME_EXPECT(near(kRecord.size, 2 + (4 * kRecord.through), 2e-2F));
+            RAWFRAME_EXPECT(near(kRecord.color[0], 1) && near(kRecord.color[1], 0) &&
+                            near(kRecord.color[3], 1 - kRecord.through, 1e-2F));
+            RAWFRAME_EXPECT(kRecord.cell == static_cast<std::uint32_t>(kRecord.through * 16));
+        }
+        // Every cell is some particle's.
+        RAWFRAME_EXPECT(kDraw.rows == 4 || std::ranges::none_of(cells, [](int count) {
+                            return count == 0;
+                        }));
+    }
+}
+
+RAWFRAME_TEST(WhatAnEffectLeftInTheAirStaysThere) {
+    Rig rig{effectOf({steam()})};
+    static_cast<void>(rig.place(-5));
+    static_cast<void>(rig.run(9, 0.125F));
+    // Moved on ten meters in half a second, its puffs are along the way.
+    for (int frame = 1; frame <= 4; ++frame) {
+        rig.effects[0].position[0] = 2.5 * frame;
+        static_cast<void>(rig.update(0.125F));
+    }
+    const auto kAcross = std::ranges::minmax(rig.frame.records, {}, [](const ParticleRecord& record) {
+        return record.place[0];
+    });
+    RAWFRAME_EXPECT(near(kAcross.min.place[0], 0) && kAcross.max.place[0] > 9.5F);
+    // It stops: those in the air live on, and no more are born.
+    rig.effects[0].player.playing = false;
+    static_cast<void>(rig.update(0.5F));
+    RAWFRAME_EXPECT(rig.frame.records.size() >= 31 && rig.frame.records.size() <= 33);
+    static_cast<void>(rig.update(0.625F));
+    RAWFRAME_EXPECT(rig.frame.records.empty());
+    // It plays again.
+    rig.effects[0].player.playing = true;
+    static_cast<void>(rig.run(2, 0.125F));
+    RAWFRAME_EXPECT(!rig.frame.records.empty());
+    // Its entity gone, it keeps nothing.
+    rig.effects.clear();
+    RAWFRAME_EXPECT(rig.update(0.125F).records.empty());
+}
+
+RAWFRAME_TEST(AWarmEffectIsInFullFlowAtOnce) {
+    vfx::Vfx warm = effectOf({steam()}, {{.name = "girth", .value = 1}});
+    warm.warmup = 2;
+    warm.emitters[0].size.parameter = 0;
+    Rig rig{warm};
+    rig.place(-5).player.given = 1;
+    rig.effects[0].player.values[0] = 3;
+    static_cast<void>(rig.update(0.125F));
+    RAWFRAME_EXPECT(rig.frame.records.size() >= 63 && rig.frame.records.size() <= 65);
+    RAWFRAME_EXPECT(std::ranges::all_of(rig.frame.records, [](const ParticleRecord& record) {
+        return near(record.size, 3);
+    }));
+    // As much warms up in a frame as one effect may: of three that ask for
+    // nearly that, one each frame, the nearest first.
+    warm.warmup = 30;
+    warm.emitters[0].capacity = 2048;
+    Rig row{warm};
+    for (const double kFar : {-30.0, -20.0, -10.0}) {
+        static_cast<void>(row.place(kFar));
+    }
+    for (std::size_t frame = 1; frame <= 3; ++frame) {
+        static_cast<void>(row.update(0.0625F));
+        RAWFRAME_EXPECT(row.frame.emitters.size() == frame && row.frame.emittersLeftOut == 3 - frame);
+        RAWFRAME_EXPECT(row.frame.records.size() >= frame * 63 &&
+                        row.frame.records[row.frame.emitters.back().first].place[2] > -11);
+    }
+}
+
+RAWFRAME_TEST(AnEffectStartsOverWhenToldTo) {
+    vfx::Emitter once = steam();
+    once.rate = 0;
+    once.duration = 1;
+    once.loops = 1;
+    once.bursts = {{.time = 0, .minimum = 10, .maximum = 10}};
+    Rig rig{effectOf({once}), {.maximumEffects = 1}};
+    static_cast<void>(rig.place(-5));
+    static_cast<void>(rig.run(2, 0.125F));
+    RAWFRAME_EXPECT(rig.frame.records.size() == 10);
+    // Played through, it stays quiet until it is told again.
+    static_cast<void>(rig.run(20, 0.125F));
+    RAWFRAME_EXPECT(rig.frame.records.empty());
+    ++rig.effects[0].player.restarts;
+    static_cast<void>(rig.update(0.125F));
+    RAWFRAME_EXPECT(rig.frame.records.size() == 10);
+    // Told again at once, the first ten live on beside the next.
+    ++rig.effects[0].player.restarts;
+    static_cast<void>(rig.update(0.125F));
+    RAWFRAME_EXPECT(rig.frame.records.size() == 20);
+    // Played through, it gives the view's one place to a farther one, and
+    // does not play again when that is through as well.
+    static_cast<void>(rig.run(20, 0.125F));
+    static_cast<void>(rig.place(-20));
+    static_cast<void>(rig.run(2, 0.125F));
+    RAWFRAME_EXPECT(rig.frame.records.size() == 10 && rig.frame.records[0].place[2] < -15);
+    static_cast<void>(rig.run(20, 0.125F));
+    RAWFRAME_EXPECT(rig.frame.records.empty() && rig.frame.emittersLeftOut == 0);
+}
+
+RAWFRAME_TEST(AParameterTurnsAValue) {
+    vfx::Emitter turned = steam();
+    turned.size = {.minimum = 1, .maximum = 1, .parameter = 0};
+    Rig rig{effectOf({turned}, {{.name = "girth", .value = 2}})};
+    const auto kAll = [&rig](float size) {
+        return !rig.frame.records.empty() && std::ranges::all_of(rig.frame.records, [size](const auto& record) {
+            return near(record.size, size);
+        });
+    };
+    // The document's own, until the entity gives one.
+    rig.place(-5).player.values[0] = 3;
+    static_cast<void>(rig.run(3, 0.125F));
+    RAWFRAME_EXPECT(kAll(2));
+    rig.effects[0].player.given = 1;
+    static_cast<void>(rig.run(12, 0.125F));
+    RAWFRAME_EXPECT(kAll(3));
+    // A value that is no number leaves the one before.
+    rig.effects[0].player.values[0] = std::numeric_limits<float>::quiet_NaN();
+    static_cast<void>(rig.run(12, 0.125F));
+    RAWFRAME_EXPECT(kAll(3));
+    // So are a rate and a speed: at half the rate, half as many.
+    vfx::Emitter driven = steam();
+    driven.rateParameter = 0;
+    driven.speed = {.minimum = 1, .maximum = 1, .parameter = 1};
+    Rig other{effectOf({driven}, {{.name = "throttle", .value = 1}, {.name = "push", .value = 1}})};
+    other.place(-5).player.given = 2;
+    other.effects[0].player.values = {0.5F, 3, 0, 0};
+    static_cast<void>(other.run(8, 0.125F));
+    RAWFRAME_EXPECT(other.frame.records.size() >= 31 && other.frame.records.size() <= 33);
+    RAWFRAME_EXPECT(std::ranges::all_of(other.frame.records, [](const auto& record) {
+        return near(record.velocity[1], 3);
+    }));
+}
+
+RAWFRAME_TEST(ParticlesAreBornOfOthers) {
+    vfx::Emitter drops = steam();
+    drops.rate = 8;
+    vfx::Emitter splashes = steam();
+    splashes.name = "splashes";
+    splashes.rate = 0;
+    splashes.size = {.minimum = 0.25F, .maximum = 0.25F, .parameter = std::nullopt};
+    splashes.from = vfx::From{.emitter = 0, .event = vfx::Event::Death, .minimum = 3, .maximum = 3};
+    Rig rig{effectOf({drops, splashes})};
+    static_cast<void>(rig.place(-5));
+    static_cast<void>(rig.run(9, 0.125F));
+    const auto kSplashes = [&rig] {
+        return std::ranges::count_if(rig.frame.records, [](const ParticleRecord& record) {
+            return near(record.size, 0.25F);
+        });
+    };
+    static_cast<void>(rig.run(8, 0.125F));
+    // Eight a second die, three each, and live a second.
+    RAWFRAME_EXPECT(kSplashes() >= 21 && kSplashes() <= 27);
+}
+
+RAWFRAME_TEST(TheWindCarriesWhatFeelsIt) {
+    vfx::Emitter light = steam();
+    light.forces = {{.kind = vfx::ForceKind::GameWind, .world = true, .strength = 4}};
+    Rig rig{effectOf({light})};
+    static_cast<void>(rig.place(-5));
+    double asked = 0;
+    rig.viewer.wind = [&asked](const std::array<double, 3>& place) {
+        asked = place[2];
+        return Vector{6, 0, 0};
+    };
+    static_cast<void>(rig.run(12, 0.125F));
+    const auto kFarthest = std::ranges::max(rig.frame.records, {}, &ParticleRecord::through);
+    // Toward six meters a second, a quarter of the way there each
+    // sixteenth: 4.5 meters in its second.
+    RAWFRAME_EXPECT(asked == -5 && kFarthest.place[0] > 3.5F && kFarthest.place[0] < 5);
+    RAWFRAME_EXPECT(kFarthest.velocity[0] > 5 && kFarthest.velocity[0] < 6);
+}
+
+RAWFRAME_TEST(EffectsAndEmittersShareOneViewsRoomAndOrder) {
+    Rig rig{effectOf({steam()}), {.maximumParticles = 600}};
+    static_cast<void>(rig.place(-10));
+    static_cast<void>(rig.place(-30));
+    static_cast<void>(rig.place(-40));
+    rig.emitters.push_back({.entity = {.slot = 90, .generation = 1},
+                            .emitter = {.rate = 64, .lifetime = 1, .speed = 2, .sizeStart = 1, .sizeEnd = 1},
+                            .position = {0, 0, -20}});
+    static_cast<void>(rig.run(9, 0.125F));
+    // Room for two of the three effects, which may hold 256 each, and for
+    // the emitter's sixty-five in what they leave; drawn farthest first.
+    RAWFRAME_EXPECT(rig.frame.emitters.size() == 3 && rig.frame.emittersLeftOut == 1);
+    std::vector<float> depths;
+    for (const EmitterDraw& kDraw : rig.frame.emitters) {
+        depths.push_back(rig.frame.records[kDraw.first].place[2]);
+    }
+    RAWFRAME_EXPECT(std::ranges::is_sorted(depths));
+    RAWFRAME_EXPECT(rig.frame.records.size() <= 600);
+}
+
+RAWFRAME_TEST(WhatAnEffectHasInTheAirStaysWhenANearerOneStarts) {
+    // A view with room for one effect of two hundred and fifty-six, and for
+    // an emitter's particles that fill the rest.
+    Rig rig{effectOf({steam()}), {.maximumParticles = 400}};
+    static_cast<void>(rig.place(-30));
+    rig.emitters.push_back({.entity = {.slot = 90, .generation = 1},
+                            .emitter = {.rate = 100, .lifetime = 1, .speed = 2, .sizeStart = 1, .sizeEnd = 1},
+                            .position = {0, 0, -20}});
+    static_cast<void>(rig.run(32, 0.0625F));
+    const auto kFar = [&rig] {
+        return static_cast<std::size_t>(std::ranges::count_if(rig.frame.records, [](const ParticleRecord& each) {
+            return each.place[2] < -25;
+        }));
+    };
+    const auto kNear = [&rig] {
+        return static_cast<std::size_t>(std::ranges::count_if(rig.frame.records, [](const ParticleRecord& each) {
+            return each.place[2] > -15;
+        }));
+    };
+    const std::size_t kHad = kFar();
+    RAWFRAME_EXPECT(kHad > 0 && rig.frame.emittersLeftOut == 0);
+    static_cast<void>(rig.place(-10));
+    std::size_t before = kHad;
+    bool overlapped = false;
+    for (int frame = 0; frame < 48; ++frame) {
+        static_cast<void>(rig.run(1, 0.0625F));
+        // The far one's go a frame's worth at a time as they die, and the
+        // near one starts when they are gone.
+        RAWFRAME_EXPECT(kFar() <= before && kFar() + (kHad / 4) + 2 >= before);
+        overlapped = overlapped || (kFar() > 0 && kNear() > 0);
+        before = kFar();
+        RAWFRAME_EXPECT(rig.frame.records.size() <= 400);
+    }
+    RAWFRAME_EXPECT(kFar() == 0 && kNear() > 0 && !overlapped && rig.frame.emittersLeftOut == 1);
+    // The one that plays keeps its place while the other is hardly nearer.
+    rig.effects[1].position[2] = -31;
+    static_cast<void>(rig.run(32, 0.0625F));
+    RAWFRAME_EXPECT(kFar() > 0 && std::ranges::none_of(rig.frame.records, [](const ParticleRecord& each) {
+                        return each.place[2] > -30.5F && each.place[2] < -25;
+                    }));
+}
+
+/// A document as it is kept: each value on a line of its own, two spaces
+/// deeper for each it is in. No string here has a brace or a comma.
+std::string laidOut(std::string_view text) {
+    std::string made;
+    std::size_t depth = 0;
+    const auto kLine = [&made, &depth] {
+        made += '\n';
+        made.append(2 * depth, ' ');
+    };
+    for (const char kChar : text) {
+        const bool kCloses = kChar == '}' || kChar == ']';
+        if (kCloses) {
+            --depth;
+            kLine();
+        }
+        made += kChar;
+        if (kChar == '{' || kChar == '[') {
+            ++depth;
+            kLine();
+        } else if (kChar == ',') {
+            kLine();
+        } else if (kChar == ':') {
+            made += ' ';
+        }
+    }
+    return made + '\n';
+}
+
+/// An effect of one emitter: its parameter's value, its capacity, and its
+/// fields before its life, that, and after it.
+std::string effectSaying(std::string_view parameter,
+                         std::string_view births,
+                         std::string_view life,
+                         std::string_view rest,
+                         std::string_view more = "") {
+    std::string text = R"({"kind":"particles.vfx","formatVersion":1,"parameters":[{"name":"p","value":)";
+    text += parameter;
+    text += R"(}],"emitters":[{"name":"e",)";
+    text += births;
+    text += R"(,"lifetime":)";
+    text += life;
+    text += rest;
+    text += "}";
+    text += more;
+    text += "]}";
+    return laidOut(text);
+}
+
+RAWFRAME_TEST(WhatIsReadAtItsLimitsPlays) {
+    // Each document at the edge of what the reader takes, which Maul VFX,
+    // with limits of its own, has to make an effect of.
+    constexpr std::string_view kSome = R"("capacity":4,"rate":2)";
+    constexpr std::string_view kP = R"("parameter":"p"})";
+    const auto kRange = [&](std::string_view value) {
+        return std::string{R"({"minimum":)"} + std::string{value} + R"(,"maximum":)" + std::string{value} + "," +
+               std::string{kP};
+    };
+    std::vector<std::string> documents = {
+        effectSaying("-100000", R"("capacity":65536,"rate":100000)", "0.001", ""),
+        effectSaying("-100000", R"("capacity":4,"rate":1,"rateParameter":"p")", "3600", ""),
+        effectSaying("10000", R"("capacity":4,"rate":10,"ratePerMeter":1,"rateParameter":"p")", "1", ""),
+        effectSaying("2", R"("capacity":4,"ratePerMeter":10000)", "1", ""),
+        effectSaying("2",
+                     R"("capacity":4,"bursts":[{"time":3600,"minimum":0,"maximum":1000,"cycles":0,"interval":0.001}])",
+                     "1",
+                     ""),
+        effectSaying(
+            "2", R"("capacity":4,"bursts":[{"minimum":1000,"maximum":1000}],"delay":3600,"duration":0.001)", "1", ""),
+        effectSaying(
+            "2", R"("capacity":4,"bursts":[{"minimum":1,"maximum":65536}],"duration":0.001,"loops":1)", "1", ""),
+        effectSaying("100000", kSome, kRange("0.036"), ""),
+        effectSaying("100000", kSome, "1", R"(,"speed":)" + kRange("1")),
+        effectSaying("-100000", kSome, "1", R"(,"speed":)" + kRange("1")),
+        effectSaying(
+            "-2",
+            kSome,
+            "1",
+            R"(,"way":[2e-06,0,0],"spread":3.141592653589793,"speed":100000,"inherit":10,"gravity":[-100000,100000,100000],"drag":1000)"),
+        effectSaying("2", kSome, "1", R"(,"size":100000)"),
+        effectSaying("2", kSome, "1", R"(,"size":0,"sizeOverLife":[{"time":0,"value":100000}])"),
+        effectSaying(
+            "100000", kSome, "1", R"(,"size":)" + kRange("0.01") + R"(,"sizeOverLife":[{"time":1,"value":100}])"),
+        effectSaying(
+            "2",
+            kSome,
+            "1",
+            R"(,"brightness":1000,"colorOverLife":[{"time":0,"brightness":1000},{"time":1,"color":"00000000","brightness":0}])"),
+        effectSaying("15915", kSome, "1", R"(,"angle":)" + kRange("6.28318")),
+        effectSaying("100000", kSome, "1", R"(,"turn":)" + kRange("1")),
+        effectSaying("2", kSome, "1", R"(,"angle":-6.283185307179586,"turn":-100000)"),
+        effectSaying("2", kSome, "1", R"(,"flipbook":{"columns":256,"rows":256,"cycles":1000},"streak":3600)"),
+        effectSaying("2", kSome, "1", R"(,"flipbook":{"columns":256,"rows":256,"cycles":0})"),
+        effectSaying("2", kSome, "1", R"(,"flipbook":{"columns":2,"cycles":1e-04})"),
+        effectSaying(
+            "2",
+            R"("capacity":65535,"rate":100000)",
+            "0.001",
+            "",
+            R"(,{"name":"f","capacity":1,"from":{"emitter":"e","event":"death","minimum":1024,"maximum":1024,"inherit":1,"color":true},"lifetime":3600})"),
+    };
+    for (const std::string_view kShape : {R"("kind":"line","at":[100000,-100000,100000],"length":100000)",
+                                          R"("kind":"circle","radius":100000,"depth":0)",
+                                          R"("kind":"sphere","radius":1e-04)",
+                                          R"("kind":"hemisphere","radius":100000)",
+                                          R"("kind":"box","half":[100000,1e-04,100000],"depth":0)",
+                                          R"("kind":"cone","length":7000,"angle":1.5)",
+                                          R"("kind":"cone","radius":99999,"length":0.001,"angle":0.001)"}) {
+        for (const std::string_view kHeading : {"", R"(,"heading":"surface")", R"(,"heading":"outward")"}) {
+            documents.push_back(effectSaying("2",
+                                             kSome,
+                                             "1",
+                                             std::string{R"(,"shape":{)"} + std::string{kShape} + "}" +
+                                                 std::string{kHeading} + R"(,"speed":1)"));
+        }
+    }
+    for (const std::string_view kForce :
+         {R"("kind":"wind","world":true,"strength":1000,"vector":[100000,100000,-100000])",
+          R"("kind":"wind","strength":1,"strengthParameter":"p","vector":[1,0,0],"at":[100000,0,0],"reach":100000)",
+          R"("kind":"game_wind","strength":1000)",
+          R"("kind":"game_wind","world":true,"strength":1,"reach":1e-04)",
+          R"("kind":"attractor","strength":-100000,"radius":0.001)",
+          R"("kind":"attractor","strength":100,"strengthParameter":"p","at":[0,100000,0],"radius":100000)",
+          R"("kind":"vortex","strength":100000,"vector":[0,2e-06,0],"pull":-100000)",
+          R"("kind":"vortex","strength":-100000,"vector":[100000,100000,100000],"pull":100000)",
+          R"("kind":"turbulence","strength":-100000,"vector":[100000,0,0],"frequency":1000,"octaves":8)",
+          R"("kind":"turbulence","strength":100000,"frequency":1e-06)"}) {
+        documents.push_back(
+            effectSaying("1000", kSome, "1", std::string{R"(,"forces":[{)"} + std::string{kForce} + "}]"));
+    }
+    for (const std::string_view kCollider : {R"("kind":"plane","at":[100000,0,0],"normal":[0,0,2e-06])",
+                                             R"("kind":"sphere","inside":true,"radius":0.001)",
+                                             R"("kind":"sphere","world":true,"radius":100000)",
+                                             R"("kind":"box","inside":true,"half":[1e-04,100000,100000])"}) {
+        documents.push_back(effectSaying(
+            "2",
+            kSome,
+            "1",
+            std::string{R"(,"collision":{"bounce":1,"friction":1,"lifeLoss":1,"radius":100000,"colliders":[{)"} +
+                std::string{kCollider} + "}]}"));
+    }
+    for (const std::string& kText : documents) {
+        auto read = vfx::readVfx(kText);
+        if (!read.has_value()) {
+            std::printf("not read: %s\n%s\n", std::string{read.error().description()}.c_str(), kText.c_str());
+        }
+        RAWFRAME_EXPECT(read.has_value());
+        if (!read.has_value()) {
+            continue;
+        }
+        Rig rig{std::move(*read)};
+        rig.viewer.sees = [](const Vector&, float) {
+            return true;
+        };
+        static_cast<void>(rig.place(-5));
+        static_cast<void>(rig.update(0.01F));
+        static_cast<void>(rig.update(0.01F));
+        if (rig.frame.emittersLeftOut != 0) {
+            std::printf("not played: %s\n", kText.c_str());
+        }
+        RAWFRAME_EXPECT(rig.frame.emittersLeftOut == 0);
+    }
+}
+
+RAWFRAME_TEST(AnEffectThatCannotPlayIsLeftOut) {
+    Rig rig{effectOf({steam()})};
+    static_cast<void>(rig.place(-5, 7));
+    rig.place(-5).rotation = {0, 0, 0, 2};
+    rig.place(-5).position[0] = std::numeric_limits<double>::infinity();
+    static_cast<void>(rig.run(3, 0.125F));
+    RAWFRAME_EXPECT(rig.frame.records.empty() && rig.frame.emittersLeftOut == 3);
+    // One that names none any more plays none, and nothing is wrong; what
+    // it had in the air lives on.
+    rig.effects.resize(1);
+    rig.effects[0].player.vfx = 1;
+    static_cast<void>(rig.run(9, 0.125F));
+    rig.effects[0].player.vfx = 0;
+    static_cast<void>(rig.run(4, 0.125F));
+    RAWFRAME_EXPECT(rig.frame.records.size() >= 30 && rig.frame.records.size() <= 34 && rig.frame.emittersLeftOut == 0);
+}

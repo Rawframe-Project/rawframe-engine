@@ -89,6 +89,8 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
             loaded.trails.push_back(component.id);
         } else if (world_kest::ofEngineType(component, particles::kBeamType)) {
             loaded.beams.push_back(component.id);
+        } else if (world_kest::ofEngineType(component, particles::kVfxType)) {
+            loaded.effects.push_back(component.id);
         }
     }
     if (loaded.models.empty()) {
@@ -297,17 +299,22 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
                           "rawframe.model.PostProcess",
                           sizeof(PostProcess),
                           {{"material", offsetof(PostProcess, material)}, {"weight", offsetof(PostProcess, weight)}}));
-    // The particle triad as its own module reads it.
+    // The particles' components as their own module reads them.
     for (const auto& [kDeclared, kType, kSize, kFields] :
          {std::tuple{
               !loaded.emitters.empty(), particles::kEmitterType, sizeof(ParticleEmitter), particles::emitterFields()},
           std::tuple{!loaded.trails.empty(), particles::kTrailType, sizeof(Trail), particles::trailFields()},
-          std::tuple{!loaded.beams.empty(), particles::kBeamType, sizeof(Beam), particles::beamFields()}}) {
+          std::tuple{!loaded.beams.empty(), particles::kBeamType, sizeof(Beam), particles::beamFields()},
+          std::tuple{
+              !loaded.effects.empty(), particles::kVfxType, sizeof(particles::VfxPlayer), particles::vfxFields()}}) {
         if (kDeclared && !world_kest::laidOutAs(program, kType, kSize, kFields)) {
             return refuse(result::ErrorClass::InvalidArgument,
                           RenderSceneError::BadComponents,
                           "the program lays out a rawframe.model type otherwise than this engine reads it");
         }
+    }
+    for (const world_kest::GameVfxResource& kEffect : game.vfx()) {
+        loaded.documents.emplace(kEffect.id, kEffect.document);
     }
     for (const physics3d::BodyMesh& kMesh : game.meshes()) {
         SceneMesh made{.id = kMesh.id, .mesh = kMesh.mesh, .ground = kMesh.ground};

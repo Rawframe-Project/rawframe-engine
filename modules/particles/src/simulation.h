@@ -12,6 +12,7 @@
 // goes altogether takes its own along: out of view, gone from the World, or
 // past twice the number a view draws.
 
+#include "placed.h"
 #include "rawframe/particles/particles.h"
 
 #include <cstdint>
@@ -31,16 +32,20 @@ public:
     Simulation& operator=(const Simulation&) = delete;
     ~Simulation();
 
-    /// The frame's emitters and their particles, as `Particles::update`
-    /// says; `clock` is the particle clock at the frame's end, `elapsed`
+    /// The frame's emitters and their particles added to `drawn` and
+    /// `frame.records`, as `Particles::update` says; `clock` is the particle clock at the frame's end, `elapsed`
     /// seconds after the frame before.
     void update(Frame& frame,
+                std::vector<Placed>& drawn,
                 std::span<const EmitterInstance> emitters,
                 const Viewer& viewer,
                 const std::map<std::uint64_t, std::uint32_t>& materials,
                 const Limits& limits,
                 double clock,
                 double elapsed);
+
+    /// All its particles in the air.
+    [[nodiscard]] std::uint32_t flying();
 
 private:
     /// What an effect is compiled from.
@@ -184,6 +189,7 @@ private:
     /// A kept emitter's burst queued, `through` of the way it went.
     void burst(Frame& frame, const Kept& kept, double through);
     void draw(Frame& frame,
+              std::vector<Placed>& drawn,
               std::span<Kept> kept,
               const Viewer& viewer,
               const std::map<std::uint64_t, std::uint32_t>& materials,

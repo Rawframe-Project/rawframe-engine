@@ -48,7 +48,7 @@ struct Rig {
     }
 
     const Frame& update(float elapsed) {
-        particles.update(frame, {}, trails, beams, viewer, {}, limits, elapsed);
+        particles.update(frame, {}, trails, beams, {}, viewer, {}, limits, elapsed);
         return frame;
     }
 };
