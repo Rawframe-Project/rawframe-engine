@@ -45,7 +45,7 @@ mkfifo "$place/input"
 mkdir -p "$place/config/monado"
 export XDG_RUNTIME_DIR="$place" XDG_CONFIG_HOME="$place/config" RAWFRAME_XR_RUNTIME="$manifest" XRT_COMPOSITOR_NULL=1
 if [ -n "$hands" ]; then
-    port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+    port="$(python3 "$(dirname "$0")/free_port.py")"
     printf '{"active": "remote", "remote": {"version": 0, "port": %s}}\n' "$port" >"$place/config/monado/config_v0.json"
 else
     export SIMULATED_ENABLE=1 SIMULATED_LEFT=simple SIMULATED_RIGHT=simple
