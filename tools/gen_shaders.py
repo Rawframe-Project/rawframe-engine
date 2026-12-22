@@ -75,6 +75,7 @@ import urllib.request
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SHARED = os.path.join(ROOT, "modules", "render", "shaders")
 BIN = os.path.join(ROOT, "bin")
 if os.path.isdir(BIN):
     os.environ["PATH"] = BIN + os.pathsep + os.environ.get("PATH", "")
@@ -108,8 +109,8 @@ INVARIANT = ("scene",)
 # the scene declares its material extern and is linked with
 # the module that exports it, the blob's for the containers the engine
 # ships, beside the module of what a material is, and the scene's also with
-# its lighting model.
-LINKED = {"scene": ("blob_material", "material", "lighting"), "shadow": ("blob_material", "material")}
+# its lighting model and the air it is seen through.
+LINKED = {"scene": ("blob_material", "material", "lighting", "air"), "shadow": ("blob_material", "material")}
 # Each linked container's vertex entry and the fragment entries drawn with
 # it, whose inputs D3D12 asks be exactly its outputs: a material may leave
 # an input unread, which Slang drops from the entry.
@@ -497,14 +498,21 @@ def reflectionOf(work, shaders, name, material):
     return made
 
 
+def moduleOf(shaders, name):
+    """A Slang module's source: beside the container's, or the render module's, which every rendering module shares."""
+    beside = os.path.join(shaders, f"{name}.slang")
+    return beside if os.path.exists(beside) else os.path.join(SHARED, f"{name}.slang")
+
+
 def build(work, shaders, name, material=None):
     linked = os.path.join(work, f"{name}.spv")
     source = os.path.join(shaders, f"{name}.slang")
     # Entries of one container may read one slot as different records (a
     # particle's emitter, a ribbon's range): a pipeline holds only its own
     # entries, so Slang's overlap warning (39001) is no fault. A source
-    # imports the modules beside it (screen.slang).
-    quiet = ("-warnings-disable", "39001", "-I", shaders)
+    # imports the modules beside it (screen.slang), and those every
+    # rendering module shares, the render module's (air.slang).
+    quiet = ("-warnings-disable", "39001", "-I", shaders, "-I", SHARED)
     inputs = (source,)
     if name in LINKED:
         # Each module compiled alone, then linked: two sources on one
@@ -514,7 +522,7 @@ def build(work, shaders, name, material=None):
         # the ones they import.
         # A material given in place of the first linked module, the
         # engine's own: a game's, generated or written by hand.
-        sources = [os.path.join(shaders, f"{module}.slang") for module in (name, *LINKED[name])]
+        sources = [moduleOf(shaders, module) for module in (name, *LINKED[name])]
         if material is not None:
             sources[1] = material
         modules = []

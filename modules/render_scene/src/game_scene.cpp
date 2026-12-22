@@ -59,6 +59,8 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
             RAWFRAME_TRY(kOne(loaded.sun, component.id, "a game has at most one sun"));
         } else if (world_kest::ofEngineType(component, "rawframe.model.Sky")) {
             RAWFRAME_TRY(kOne(loaded.sky, component.id, "a game has at most one sky"));
+        } else if (world_kest::ofEngineType(component, "rawframe.model.Fog")) {
+            RAWFRAME_TRY(kOne(loaded.fog, component.id, "a game has at most one fog"));
         } else if (world_kest::ofEngineType(component, "rawframe.model.Placed")) {
             loaded.placements.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.model.Tracked")) {
@@ -213,6 +215,17 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
                            {"color", offsetof(Sky, color)},
                            {"ground", offsetof(Sky, ground)},
                            {"environment", offsetof(Sky, environment)}}));
+    RAWFRAME_TRY(kLaidOut(loaded.fog.has_value(),
+                          "rawframe.model.Fog",
+                          sizeof(Fog),
+                          {{"visibility", offsetof(Fog, visibility)},
+                           {"depth", offsetof(Fog, depth)},
+                           {"mist", offsetof(Fog, mist)},
+                           {"mistDepth", offsetof(Fog, mistDepth)},
+                           {"height", offsetof(Fog, height)},
+                           {"start", offsetof(Fog, start)},
+                           {"color", offsetof(Fog, color)},
+                           {"glow", offsetof(Fog, glow)}}));
     RAWFRAME_TRY(kLaidOut(!loaded.points.empty(),
                           "rawframe.model.PointLight",
                           sizeof(PointLight),

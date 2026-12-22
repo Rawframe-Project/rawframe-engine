@@ -29,6 +29,7 @@ struct Scene::State {
     std::vector<world::ColumnQuery> models;
     std::optional<world::ColumnQuery> sun;
     std::optional<world::ColumnQuery> sky;
+    std::optional<world::ColumnQuery> fog;
     /// The point lights' queries, then the spot lights'.
     std::vector<std::pair<world::ColumnQuery, bool>> lightQueries;
     /// The reflection probes' queries, and what the frame extracted.
@@ -83,6 +84,7 @@ struct Scene::State {
     void posePalette(const world_animation::AnimationQueries* poses, ModelInstance& instance);
     std::optional<Sun> sunNow;
     std::optional<Sky> skyNow;
+    std::optional<Fog> fogNow;
     /// Whether the sky is drawn graded.
     bool gradedSky = false;
     std::vector<const ModelInstance*> order;

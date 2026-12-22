@@ -351,12 +351,19 @@ struct SceneRenderer::State {
             now.block.environment = {0, 0, 0, static_cast<float>(environment->levels.size())};
             now.block.irradiance = irradiance;
         }
+        const bool kPictured = now.environment != kNoEnvironment;
+        now.block.air =
+            airBlockOf(*frame,
+                       now.block,
+                       kPictured && frame->air.enabled ? horizonOf(*environment, frame->lights.toSun, frame->air.glow)
+                                                       : Horizon{});
         now.sky = SkyBlock{.light = now.block.sky,
                            .environment = now.block.environment,
                            .ground = now.block.ground,
                            .toDirection = inverseOf(now.block.viewProjection),
                            .unjittered = now.block.unjittered,
-                           .previous = now.block.previous};
+                           .previous = now.block.previous,
+                           .air = skyAirOf(now.block.air, kPictured)};
         mrhiBufferDef skyDef = mrhiDefaultBufferDef();
         skyDef.size = sizeof(SkyBlock);
         if (const mrhiResult kOutcome = mrhiDeclareBuffer(native, &skyDef, &now.skyResource);

@@ -111,6 +111,7 @@ void describeFrame(const SceneFrame& frame,
         {.name = "motion_blur", .value = frame.motionBlur.enabled ? 1 : 0},
         {.name = "depth_of_field", .value = frame.depthOfField.enabled ? 1 : 0},
         {.name = "contact_shadows", .value = frame.contactShadows.enabled ? 1 : 0},
+        {.name = "fog", .value = frame.air.enabled ? 1 : 0},
         {.name = "steps", .value = counted(steps.size())},
         {.name = "steps_left_out", .value = leftOut},
     };

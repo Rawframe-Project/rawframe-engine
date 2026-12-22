@@ -227,6 +227,20 @@ RAWFRAME_TEST(ModelsDrawInTheOrderOfTheirMeshesThenEntities) {
     (void)kThird;
 }
 
+RAWFRAME_TEST(AFogIsMadeSound) {
+    // A fiftieth is left after the visibility; the eye is above its height.
+    const SceneAir kHaze = airOf(Fog{.visibility = 2000, .depth = 400, .height = 30, .start = 10, .glow = 2}, 130);
+    RAWFRAME_EXPECT(kHaze.enabled && std::abs(std::exp(-kHaze.extinction[0] * 2000) - 0.02F) < 1e-4F);
+    RAWFRAME_EXPECT(kHaze.extinction[1] == 0 && kHaze.thinning[0] == 1.0F / 400 && kHaze.above == 100);
+    RAWFRAME_EXPECT(kHaze.start == 10 && kHaze.glow == 0.95F);
+    // Nothing to see through: neither layer, none asked, or not numbers.
+    const float kNan = std::numeric_limits<float>::quiet_NaN();
+    RAWFRAME_EXPECT(!airOf(std::nullopt, 0).enabled && !airOf(Fog{.depth = 10}, 0).enabled);
+    RAWFRAME_EXPECT(airOf(Fog{.visibility = kNan, .mist = -4}, 0) == SceneAir{});
+    const SceneAir kOdd = airOf(Fog{.mist = 50, .mistDepth = kNan, .height = kNan, .start = kNan, .glow = kNan}, 1);
+    RAWFRAME_EXPECT(kOdd.enabled && kOdd.thinning[1] == 0 && kOdd.above == 1 && kOdd.start == 0 && kOdd.glow == 0);
+}
+
 RAWFRAME_TEST(TheSunAndSkyLightInPhysicalUnits) {
     Rig rig;
     // Without them: a sun at noon, from above, and a clear blue sky.
@@ -302,10 +316,11 @@ RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
         "        blooms: [model.Bloom], mirrors: [model.ScreenSpaceReflections], blurs: [model.MotionBlur],\n"
         "        focuses: [model.DepthOfField], contacts: [model.ContactShadows], marks: [model.Decal],\n"
         "        processes: [model.PostProcess], fountains: [model.ParticleEmitter], trails: [model.Trail],\n"
-        "        beams: [model.Beam]) {\n}\n";
+        "        beams: [model.Beam], fogs: [model.Fog]) {\n}\n";
     const std::string kModel = "component 3c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.look rawframe.model.Model\n";
     const std::string kLights = "component 5c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.sun rawframe.model.Sun\n"
-                                "component 6c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.sky rawframe.model.Sky\n";
+                                "component 6c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.sky rawframe.model.Sky\n"
+                                "component 4c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.fog rawframe.model.Fog\n";
     const std::string kLamps = "component 9c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.lamp rawframe.model.PointLight\n"
                                "component ac8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.torch rawframe.model.SpotLight\n"
                                "component dc8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.probe "
@@ -332,7 +347,7 @@ RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
     const auto kLoaded = kLoad(kUses, kModel + kLights + kView + kLamps);
     RAWFRAME_EXPECT(
         kLoaded.has_value() && kLoaded->models == (std::vector<schema::ComponentTypeId>{kModelId}) &&
-        kLoaded->sun == kSunId && kLoaded->sky == kSkyId &&
+        kLoaded->sun == kSunId && kLoaded->sky == kSkyId && kLoaded->fog.has_value() &&
         kLoaded->cameras == (std::vector<schema::ComponentTypeId>{
                                 schema::ComponentTypeId::fromText("7c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18"),
                                 schema::ComponentTypeId::fromText("7f8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18")}) &&
