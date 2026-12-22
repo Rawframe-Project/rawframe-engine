@@ -215,10 +215,12 @@ def triplanar_projection():
 def water_ripples():
     # Flat water's normal and roughness: a normal map of ripples laid on the
     # World's level in three sizes, each turned otherwise so that no tile
-    # shows, moving with the wind and carried by the current. `ripples` is
-    # any tiling normal map; `calm` and `ruffled` are how steep its slopes
-    # stand on still water and under the wind, `wind` how much of the latter,
-    # `size` how many meters the smallest laying's tile is across. What a
+    # shows, moving of themselves and carried by the current. `ripples` is
+    # any tiling normal map, green up the image as glTF's; `calm_slope` and
+    # `ruffled_slope` are how steep its slopes stand where the water is calm
+    # and where it is ruffled, and `ruffled_share` how much of the latter,
+    # each held within nought and one; `flow` is the current in meters a
+    # second; `size` how many meters the smallest laying's tile is across. What a
     # level of the map no longer shows of the ripples it was made from
     # shortens its normals, and that is given to the roughness instead, so
     # far water gleams wide and does not sparkle.
@@ -236,8 +238,13 @@ def water_ripples():
     texture = f.texture("ripples")
     place = f.node("separate3", inputs={"in": f.input("position")})
     level = do("combine2", x=out(place, "r"), y=out(place, "b"))
-    time, flow, size = f.input("time"), f.input("flow"), f.input("size")
-    steep = do("mix", a=f.input("calm"), b=f.input("ruffled"), t=f.input("wind"))
+    time, flow, size = f.input("time"), f.input("flow"), do("max", a=f.input("size"), b=0.01)
+
+    def share(name):
+        return do("clamp", **{"in": f.input(name), "low": 0, "high": 1})
+
+    ruffled = share("ruffled_share")
+    steep = do("mix", a=share("calm_slope"), b=share("ruffled_slope"), t=ruffled)
     # The current carries a laying for twelve seconds and starts it over
     # while a second one, half a turn later, hides it: carried on without
     # end, water that flows faster beside slower water would be torn.
@@ -268,7 +275,8 @@ def water_ripples():
             bent = do("subtract", a=times(read, 2), b=1)
             parts = f.node("separate3", inputs={"in": bent})
             stands = do("max", a=out(parts, "b"), b=0.01)
-            leans = do("divide", a=do("combine2", x=out(parts, "r"), y=out(parts, "g")), b=stands)
+            # Green is up the image, and the coordinates go down it.
+            leans = do("divide", a=do("combine2", x=out(parts, "r"), y=times(out(parts, "g"), -1)), b=stands)
             # A sample is a color, and a length is a vector's.
             whole = do("combine3", x=out(parts, "r"), y=out(parts, "g"), z=out(parts, "b"))
             short = do("clamp", **{"in": do("length", **{"in": whole}), "low": 0.2, "high": 1})
@@ -295,12 +303,12 @@ def water_ripples():
     f.output("normal", do("normalize", **{"in": do("combine3", x=out(leaning, "x"), y=1, z=out(leaning, "y"))}))
     # The slopes' variance as the roughness whose reflection is as wide, over
     # that of the smallest ripples, which no map shows.
-    finest = do("mix", a=0.0045, b=0.036, t=f.input("wind"))
-    f.output("roughness", do("power", a=times(add(spread, times(finest, finest)), 2), b=0.25))
-    return f.text({"calm": value("float", 0.02), "flow": value("vec2", [0, 0]),
+    finest = do("mix", a=0.0045, b=0.036, t=ruffled)
+    rough = do("power", a=times(add(spread, times(finest, finest)), 2), b=0.25)
+    f.output("roughness", do("min", a=rough, b=1))
+    return f.text({"calm_slope": value("float", 0.02), "flow": value("vec2", [0, 0]),
                    "position": stream("vec3", "world_position"), "ripples": {"type": "texture_2d"},
-                   "ruffled": value("float", 0.2), "size": value("float", 3.6), "time": value("float", 0),
-                   "wind": value("float", 0.3)}, {"normal": {"type": "vec3"}, "roughness": {"type": "float"}})
+                   "ruffled_share": value("float", 0.3), "ruffled_slope": value("float", 0.2), "size": value("float", 3.6), "time": value("float", 0)}, {"normal": {"type": "vec3"}, "roughness": {"type": "float"}})
 
 
 def main():

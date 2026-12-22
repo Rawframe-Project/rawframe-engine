@@ -27,6 +27,8 @@ What the processor moves by the wind asks `render_scene::windAt`, and `material.
 
 Players share the wind the component names, and not always its gusts. Each client sums the drift from the presented time, and begins as if the wind had blown so since the World began. So everyone has the same gusts of a wind that never changed, and a player who joins after a change has others. The drift is never part of the simulation, and nothing a game decides may read it.
 
+`water_ripples` gives level water its normal and roughness from a tiling normal map, `ripples`, green up the image as glTF has it. `calm_slope` and `ruffled_slope` say how steep the ripples stand where the water is calm and where it is ruffled, and `ruffled_share` how much of the second there is: shares from 0 to 1, held there. None of them is the wind in meters a second; a material that follows a game's `Wind` makes the share from it. `flow` is the current in meters a second, `size` how many meters the smallest tile is across, and `time` the seconds of a `time` node whose period is a whole number of 600 seconds, or the ripples jump where it wraps.
+
 ## Blob and program materials
 
 The cook compiles a surface material one of two ways:

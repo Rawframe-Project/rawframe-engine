@@ -3,7 +3,7 @@
   "kind": "function",
   "interface": {
     "inputs": {
-      "calm": {
+      "calm_slope": {
         "default": 0.02,
         "type": "float"
       },
@@ -21,7 +21,11 @@
       "ripples": {
         "type": "texture_2d"
       },
-      "ruffled": {
+      "ruffled_share": {
+        "default": 0.3,
+        "type": "float"
+      },
+      "ruffled_slope": {
         "default": 0.2,
         "type": "float"
       },
@@ -31,10 +35,6 @@
       },
       "time": {
         "default": 0,
-        "type": "float"
-      },
-      "wind": {
-        "default": 0.3,
         "type": "float"
       }
     },
@@ -108,36 +108,83 @@
       "inputs": {}
     },
     "f7e5000001200008": {
-      "type": "rawframe/parameter@1",
-      "params": {
-        "name": "calm"
-      },
-      "inputs": {}
+      "type": "rawframe/max@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200007",
+          "output": "out"
+        },
+        "b": 0.01
+      }
     },
     "f7e5000001200009": {
       "type": "rawframe/parameter@1",
       "params": {
-        "name": "ruffled"
+        "name": "ruffled_share"
       },
       "inputs": {}
     },
     "f7e500000120000a": {
+      "type": "rawframe/clamp@1",
+      "params": {},
+      "inputs": {
+        "high": 1,
+        "in": {
+          "node": "f7e5000001200009",
+          "output": "out"
+        },
+        "low": 0
+      }
+    },
+    "f7e500000120000b": {
       "type": "rawframe/parameter@1",
       "params": {
-        "name": "wind"
+        "name": "calm_slope"
       },
       "inputs": {}
     },
-    "f7e500000120000b": {
+    "f7e500000120000c": {
+      "type": "rawframe/clamp@1",
+      "params": {},
+      "inputs": {
+        "high": 1,
+        "in": {
+          "node": "f7e500000120000b",
+          "output": "out"
+        },
+        "low": 0
+      }
+    },
+    "f7e500000120000d": {
+      "type": "rawframe/parameter@1",
+      "params": {
+        "name": "ruffled_slope"
+      },
+      "inputs": {}
+    },
+    "f7e500000120000e": {
+      "type": "rawframe/clamp@1",
+      "params": {},
+      "inputs": {
+        "high": 1,
+        "in": {
+          "node": "f7e500000120000d",
+          "output": "out"
+        },
+        "low": 0
+      }
+    },
+    "f7e500000120000f": {
       "type": "rawframe/mix@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e5000001200008",
+          "node": "f7e500000120000c",
           "output": "out"
         },
         "b": {
-          "node": "f7e5000001200009",
+          "node": "f7e500000120000e",
           "output": "out"
         },
         "t": {
@@ -146,7 +193,7 @@
         }
       }
     },
-    "f7e500000120000c": {
+    "f7e5000001200010": {
       "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
@@ -157,18 +204,18 @@
         "b": 0.083333333
       }
     },
-    "f7e500000120000d": {
+    "f7e5000001200011": {
       "type": "rawframe/divide@1",
       "params": {},
       "inputs": {
         "a": 0.4472136,
         "b": {
-          "node": "f7e5000001200007",
+          "node": "f7e5000001200008",
           "output": "out"
         }
       }
     },
-    "f7e500000120000e": {
+    "f7e5000001200012": {
       "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
@@ -182,50 +229,50 @@
         }
       }
     },
-    "f7e500000120000f": {
+    "f7e5000001200013": {
       "type": "rawframe/add@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e500000120000c",
-          "output": "out"
-        },
-        "b": 0
-      }
-    },
-    "f7e5000001200010": {
-      "type": "rawframe/fract@1",
-      "params": {},
-      "inputs": {
-        "in": {
-          "node": "f7e500000120000f",
-          "output": "out"
-        }
-      }
-    },
-    "f7e5000001200011": {
-      "type": "rawframe/subtract@1",
       "params": {},
       "inputs": {
         "a": {
           "node": "f7e5000001200010",
           "output": "out"
         },
+        "b": 0
+      }
+    },
+    "f7e5000001200014": {
+      "type": "rawframe/fract@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e5000001200013",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200015": {
+      "type": "rawframe/subtract@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200014",
+          "output": "out"
+        },
         "b": 0.5
       }
     },
-    "f7e5000001200012": {
+    "f7e5000001200016": {
       "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e5000001200011",
+          "node": "f7e5000001200015",
           "output": "out"
         },
         "b": 12
       }
     },
-    "f7e5000001200013": {
+    "f7e5000001200017": {
       "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
@@ -234,12 +281,12 @@
           "output": "out"
         },
         "b": {
-          "node": "f7e5000001200012",
+          "node": "f7e5000001200016",
           "output": "out"
         }
       }
     },
-    "f7e5000001200014": {
+    "f7e5000001200018": {
       "type": "rawframe/subtract@1",
       "params": {},
       "inputs": {
@@ -248,59 +295,59 @@
           "output": "out"
         },
         "b": {
-          "node": "f7e5000001200013",
-          "output": "out"
-        }
-      }
-    },
-    "f7e5000001200015": {
-      "type": "rawframe/multiply@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e5000001200010",
-          "output": "out"
-        },
-        "b": 2
-      }
-    },
-    "f7e5000001200016": {
-      "type": "rawframe/subtract@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e5000001200015",
-          "output": "out"
-        },
-        "b": 1
-      }
-    },
-    "f7e5000001200017": {
-      "type": "rawframe/abs@1",
-      "params": {},
-      "inputs": {
-        "in": {
-          "node": "f7e5000001200016",
-          "output": "out"
-        }
-      }
-    },
-    "f7e5000001200018": {
-      "type": "rawframe/one_minus@1",
-      "params": {},
-      "inputs": {
-        "in": {
           "node": "f7e5000001200017",
           "output": "out"
         }
       }
     },
     "f7e5000001200019": {
-      "type": "rawframe/dot@1",
+      "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
         "a": {
           "node": "f7e5000001200014",
+          "output": "out"
+        },
+        "b": 2
+      }
+    },
+    "f7e500000120001a": {
+      "type": "rawframe/subtract@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200019",
+          "output": "out"
+        },
+        "b": 1
+      }
+    },
+    "f7e500000120001b": {
+      "type": "rawframe/abs@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e500000120001a",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120001c": {
+      "type": "rawframe/one_minus@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e500000120001b",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120001d": {
+      "type": "rawframe/dot@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200018",
           "output": "out"
         },
         "b": [
@@ -309,12 +356,12 @@
         ]
       }
     },
-    "f7e500000120001a": {
+    "f7e500000120001e": {
       "type": "rawframe/dot@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e5000001200014",
+          "node": "f7e5000001200018",
           "output": "out"
         },
         "b": [
@@ -323,49 +370,49 @@
         ]
       }
     },
-    "f7e500000120001b": {
+    "f7e500000120001f": {
       "type": "rawframe/combine2@1",
       "params": {},
       "inputs": {
         "x": {
-          "node": "f7e5000001200019",
+          "node": "f7e500000120001d",
           "output": "out"
         },
         "y": {
-          "node": "f7e500000120001a",
+          "node": "f7e500000120001e",
           "output": "out"
         }
       }
     },
-    "f7e500000120001c": {
+    "f7e5000001200020": {
       "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e500000120001b",
+          "node": "f7e500000120001f",
           "output": "out"
         },
         "b": {
-          "node": "f7e500000120000d",
+          "node": "f7e5000001200011",
           "output": "out"
         }
       }
     },
-    "f7e500000120001d": {
+    "f7e5000001200021": {
       "type": "rawframe/add@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e500000120001c",
+          "node": "f7e5000001200020",
           "output": "out"
         },
         "b": {
-          "node": "f7e500000120000e",
+          "node": "f7e5000001200012",
           "output": "out"
         }
       }
     },
-    "f7e500000120001e": {
+    "f7e5000001200022": {
       "type": "rawframe/sample_texture_2d@1",
       "params": {},
       "inputs": {
@@ -374,127 +421,74 @@
           "output": "texture"
         },
         "uv": {
-          "node": "f7e500000120001d",
+          "node": "f7e5000001200021",
           "output": "out"
         }
       }
     },
-    "f7e500000120001f": {
+    "f7e5000001200023": {
       "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e500000120001e",
+          "node": "f7e5000001200022",
           "output": "color"
         },
         "b": 2
       }
     },
-    "f7e5000001200020": {
-      "type": "rawframe/subtract@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e500000120001f",
-          "output": "out"
-        },
-        "b": 1
-      }
-    },
-    "f7e5000001200021": {
-      "type": "rawframe/separate3@1",
-      "params": {},
-      "inputs": {
-        "in": {
-          "node": "f7e5000001200020",
-          "output": "out"
-        }
-      }
-    },
-    "f7e5000001200022": {
-      "type": "rawframe/max@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e5000001200021",
-          "output": "b"
-        },
-        "b": 0.01
-      }
-    },
-    "f7e5000001200023": {
-      "type": "rawframe/combine2@1",
-      "params": {},
-      "inputs": {
-        "x": {
-          "node": "f7e5000001200021",
-          "output": "r"
-        },
-        "y": {
-          "node": "f7e5000001200021",
-          "output": "g"
-        }
-      }
-    },
     "f7e5000001200024": {
-      "type": "rawframe/divide@1",
+      "type": "rawframe/subtract@1",
       "params": {},
       "inputs": {
         "a": {
           "node": "f7e5000001200023",
           "output": "out"
         },
-        "b": {
-          "node": "f7e5000001200022",
-          "output": "out"
-        }
+        "b": 1
       }
     },
     "f7e5000001200025": {
-      "type": "rawframe/combine3@1",
+      "type": "rawframe/separate3@1",
       "params": {},
       "inputs": {
-        "x": {
-          "node": "f7e5000001200021",
-          "output": "r"
-        },
-        "y": {
-          "node": "f7e5000001200021",
-          "output": "g"
-        },
-        "z": {
-          "node": "f7e5000001200021",
-          "output": "b"
+        "in": {
+          "node": "f7e5000001200024",
+          "output": "out"
         }
       }
     },
     "f7e5000001200026": {
-      "type": "rawframe/length@1",
+      "type": "rawframe/max@1",
       "params": {},
       "inputs": {
-        "in": {
+        "a": {
           "node": "f7e5000001200025",
-          "output": "out"
-        }
+          "output": "b"
+        },
+        "b": 0.01
       }
     },
     "f7e5000001200027": {
-      "type": "rawframe/clamp@1",
+      "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
-        "high": 1,
-        "in": {
-          "node": "f7e5000001200026",
-          "output": "out"
+        "a": {
+          "node": "f7e5000001200025",
+          "output": "g"
         },
-        "low": 0.2
+        "b": -1
       }
     },
     "f7e5000001200028": {
-      "type": "rawframe/one_minus@1",
+      "type": "rawframe/combine2@1",
       "params": {},
       "inputs": {
-        "in": {
+        "x": {
+          "node": "f7e5000001200025",
+          "output": "r"
+        },
+        "y": {
           "node": "f7e5000001200027",
           "output": "out"
         }
@@ -509,26 +503,76 @@
           "output": "out"
         },
         "b": {
-          "node": "f7e5000001200027",
+          "node": "f7e5000001200026",
           "output": "out"
         }
       }
     },
     "f7e500000120002a": {
-      "type": "rawframe/multiply@1",
+      "type": "rawframe/combine3@1",
       "params": {},
       "inputs": {
-        "a": {
-          "node": "f7e5000001200024",
-          "output": "out"
+        "x": {
+          "node": "f7e5000001200025",
+          "output": "r"
         },
-        "b": {
-          "node": "f7e5000001200018",
-          "output": "out"
+        "y": {
+          "node": "f7e5000001200025",
+          "output": "g"
+        },
+        "z": {
+          "node": "f7e5000001200025",
+          "output": "b"
         }
       }
     },
     "f7e500000120002b": {
+      "type": "rawframe/length@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e500000120002a",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120002c": {
+      "type": "rawframe/clamp@1",
+      "params": {},
+      "inputs": {
+        "high": 1,
+        "in": {
+          "node": "f7e500000120002b",
+          "output": "out"
+        },
+        "low": 0.2
+      }
+    },
+    "f7e500000120002d": {
+      "type": "rawframe/one_minus@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e500000120002c",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120002e": {
+      "type": "rawframe/divide@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120002d",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e500000120002c",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120002f": {
       "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
@@ -537,55 +581,9 @@
           "output": "out"
         },
         "b": {
-          "node": "f7e5000001200018",
+          "node": "f7e500000120001c",
           "output": "out"
         }
-      }
-    },
-    "f7e500000120002c": {
-      "type": "rawframe/multiply@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e5000001200018",
-          "output": "out"
-        },
-        "b": {
-          "node": "f7e5000001200018",
-          "output": "out"
-        }
-      }
-    },
-    "f7e500000120002d": {
-      "type": "rawframe/add@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e500000120000c",
-          "output": "out"
-        },
-        "b": 0.5
-      }
-    },
-    "f7e500000120002e": {
-      "type": "rawframe/fract@1",
-      "params": {},
-      "inputs": {
-        "in": {
-          "node": "f7e500000120002d",
-          "output": "out"
-        }
-      }
-    },
-    "f7e500000120002f": {
-      "type": "rawframe/subtract@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e500000120002e",
-          "output": "out"
-        },
-        "b": 0.5
       }
     },
     "f7e5000001200030": {
@@ -593,10 +591,13 @@
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e500000120002f",
+          "node": "f7e500000120002e",
           "output": "out"
         },
-        "b": 12
+        "b": {
+          "node": "f7e500000120001c",
+          "output": "out"
+        }
       }
     },
     "f7e5000001200031": {
@@ -604,38 +605,34 @@
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e5000001200006",
+          "node": "f7e500000120001c",
           "output": "out"
         },
         "b": {
-          "node": "f7e5000001200030",
+          "node": "f7e500000120001c",
           "output": "out"
         }
       }
     },
     "f7e5000001200032": {
-      "type": "rawframe/subtract@1",
+      "type": "rawframe/add@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e5000001200004",
+          "node": "f7e5000001200010",
           "output": "out"
         },
-        "b": {
-          "node": "f7e5000001200031",
-          "output": "out"
-        }
+        "b": 0.5
       }
     },
     "f7e5000001200033": {
-      "type": "rawframe/multiply@1",
+      "type": "rawframe/fract@1",
       "params": {},
       "inputs": {
-        "a": {
-          "node": "f7e500000120002e",
+        "in": {
+          "node": "f7e5000001200032",
           "output": "out"
-        },
-        "b": 2
+        }
       }
     },
     "f7e5000001200034": {
@@ -646,35 +643,96 @@
           "node": "f7e5000001200033",
           "output": "out"
         },
-        "b": 1
+        "b": 0.5
       }
     },
     "f7e5000001200035": {
-      "type": "rawframe/abs@1",
+      "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
-        "in": {
+        "a": {
           "node": "f7e5000001200034",
           "output": "out"
-        }
+        },
+        "b": 12
       }
     },
     "f7e5000001200036": {
-      "type": "rawframe/one_minus@1",
+      "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
-        "in": {
+        "a": {
+          "node": "f7e5000001200006",
+          "output": "out"
+        },
+        "b": {
           "node": "f7e5000001200035",
           "output": "out"
         }
       }
     },
     "f7e5000001200037": {
+      "type": "rawframe/subtract@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200004",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200036",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200038": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200033",
+          "output": "out"
+        },
+        "b": 2
+      }
+    },
+    "f7e5000001200039": {
+      "type": "rawframe/subtract@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200038",
+          "output": "out"
+        },
+        "b": 1
+      }
+    },
+    "f7e500000120003a": {
+      "type": "rawframe/abs@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e5000001200039",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120003b": {
+      "type": "rawframe/one_minus@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e500000120003a",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120003c": {
       "type": "rawframe/dot@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e5000001200032",
+          "node": "f7e5000001200037",
           "output": "out"
         },
         "b": [
@@ -683,12 +741,12 @@
         ]
       }
     },
-    "f7e5000001200038": {
+    "f7e500000120003d": {
       "type": "rawframe/dot@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e5000001200032",
+          "node": "f7e5000001200037",
           "output": "out"
         },
         "b": [
@@ -697,54 +755,54 @@
         ]
       }
     },
-    "f7e5000001200039": {
+    "f7e500000120003e": {
       "type": "rawframe/combine2@1",
       "params": {},
       "inputs": {
         "x": {
-          "node": "f7e5000001200037",
+          "node": "f7e500000120003c",
           "output": "out"
         },
         "y": {
-          "node": "f7e5000001200038",
+          "node": "f7e500000120003d",
           "output": "out"
         }
       }
     },
-    "f7e500000120003a": {
+    "f7e500000120003f": {
       "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e5000001200039",
+          "node": "f7e500000120003e",
           "output": "out"
         },
         "b": {
-          "node": "f7e500000120000d",
+          "node": "f7e5000001200011",
           "output": "out"
         }
       }
     },
-    "f7e500000120003b": {
+    "f7e5000001200040": {
       "type": "rawframe/add@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e500000120003a",
+          "node": "f7e500000120003f",
           "output": "out"
         },
         "b": {
-          "node": "f7e500000120000e",
+          "node": "f7e5000001200012",
           "output": "out"
         }
       }
     },
-    "f7e500000120003c": {
+    "f7e5000001200041": {
       "type": "rawframe/add@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e500000120003b",
+          "node": "f7e5000001200040",
           "output": "out"
         },
         "b": [
@@ -753,7 +811,7 @@
         ]
       }
     },
-    "f7e500000120003d": {
+    "f7e5000001200042": {
       "type": "rawframe/sample_texture_2d@1",
       "params": {},
       "inputs": {
@@ -762,102 +820,35 @@
           "output": "texture"
         },
         "uv": {
-          "node": "f7e500000120003c",
-          "output": "out"
-        }
-      }
-    },
-    "f7e500000120003e": {
-      "type": "rawframe/multiply@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e500000120003d",
-          "output": "color"
-        },
-        "b": 2
-      }
-    },
-    "f7e500000120003f": {
-      "type": "rawframe/subtract@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e500000120003e",
-          "output": "out"
-        },
-        "b": 1
-      }
-    },
-    "f7e5000001200040": {
-      "type": "rawframe/separate3@1",
-      "params": {},
-      "inputs": {
-        "in": {
-          "node": "f7e500000120003f",
-          "output": "out"
-        }
-      }
-    },
-    "f7e5000001200041": {
-      "type": "rawframe/max@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e5000001200040",
-          "output": "b"
-        },
-        "b": 0.01
-      }
-    },
-    "f7e5000001200042": {
-      "type": "rawframe/combine2@1",
-      "params": {},
-      "inputs": {
-        "x": {
-          "node": "f7e5000001200040",
-          "output": "r"
-        },
-        "y": {
-          "node": "f7e5000001200040",
-          "output": "g"
-        }
-      }
-    },
-    "f7e5000001200043": {
-      "type": "rawframe/divide@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e5000001200042",
-          "output": "out"
-        },
-        "b": {
           "node": "f7e5000001200041",
           "output": "out"
         }
       }
     },
-    "f7e5000001200044": {
-      "type": "rawframe/combine3@1",
+    "f7e5000001200043": {
+      "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
-        "x": {
-          "node": "f7e5000001200040",
-          "output": "r"
+        "a": {
+          "node": "f7e5000001200042",
+          "output": "color"
         },
-        "y": {
-          "node": "f7e5000001200040",
-          "output": "g"
+        "b": 2
+      }
+    },
+    "f7e5000001200044": {
+      "type": "rawframe/subtract@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200043",
+          "output": "out"
         },
-        "z": {
-          "node": "f7e5000001200040",
-          "output": "b"
-        }
+        "b": 1
       }
     },
     "f7e5000001200045": {
-      "type": "rawframe/length@1",
+      "type": "rawframe/separate3@1",
       "params": {},
       "inputs": {
         "in": {
@@ -867,71 +858,43 @@
       }
     },
     "f7e5000001200046": {
-      "type": "rawframe/clamp@1",
-      "params": {},
-      "inputs": {
-        "high": 1,
-        "in": {
-          "node": "f7e5000001200045",
-          "output": "out"
-        },
-        "low": 0.2
-      }
-    },
-    "f7e5000001200047": {
-      "type": "rawframe/one_minus@1",
-      "params": {},
-      "inputs": {
-        "in": {
-          "node": "f7e5000001200046",
-          "output": "out"
-        }
-      }
-    },
-    "f7e5000001200048": {
-      "type": "rawframe/divide@1",
+      "type": "rawframe/max@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e5000001200047",
-          "output": "out"
+          "node": "f7e5000001200045",
+          "output": "b"
         },
-        "b": {
-          "node": "f7e5000001200046",
+        "b": 0.01
+      }
+    },
+    "f7e5000001200047": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200045",
+          "output": "g"
+        },
+        "b": -1
+      }
+    },
+    "f7e5000001200048": {
+      "type": "rawframe/combine2@1",
+      "params": {},
+      "inputs": {
+        "x": {
+          "node": "f7e5000001200045",
+          "output": "r"
+        },
+        "y": {
+          "node": "f7e5000001200047",
           "output": "out"
         }
       }
     },
     "f7e5000001200049": {
-      "type": "rawframe/multiply@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e5000001200043",
-          "output": "out"
-        },
-        "b": {
-          "node": "f7e5000001200036",
-          "output": "out"
-        }
-      }
-    },
-    "f7e500000120004a": {
-      "type": "rawframe/add@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e500000120002a",
-          "output": "out"
-        },
-        "b": {
-          "node": "f7e5000001200049",
-          "output": "out"
-        }
-      }
-    },
-    "f7e500000120004b": {
-      "type": "rawframe/multiply@1",
+      "type": "rawframe/divide@1",
       "params": {},
       "inputs": {
         "a": {
@@ -939,69 +902,95 @@
           "output": "out"
         },
         "b": {
-          "node": "f7e5000001200036",
+          "node": "f7e5000001200046",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120004a": {
+      "type": "rawframe/combine3@1",
+      "params": {},
+      "inputs": {
+        "x": {
+          "node": "f7e5000001200045",
+          "output": "r"
+        },
+        "y": {
+          "node": "f7e5000001200045",
+          "output": "g"
+        },
+        "z": {
+          "node": "f7e5000001200045",
+          "output": "b"
+        }
+      }
+    },
+    "f7e500000120004b": {
+      "type": "rawframe/length@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e500000120004a",
           "output": "out"
         }
       }
     },
     "f7e500000120004c": {
-      "type": "rawframe/add@1",
+      "type": "rawframe/clamp@1",
       "params": {},
       "inputs": {
-        "a": {
-          "node": "f7e500000120002b",
-          "output": "out"
-        },
-        "b": {
+        "high": 1,
+        "in": {
           "node": "f7e500000120004b",
           "output": "out"
-        }
+        },
+        "low": 0.2
       }
     },
     "f7e500000120004d": {
-      "type": "rawframe/multiply@1",
+      "type": "rawframe/one_minus@1",
       "params": {},
       "inputs": {
-        "a": {
-          "node": "f7e5000001200036",
-          "output": "out"
-        },
-        "b": {
-          "node": "f7e5000001200036",
+        "in": {
+          "node": "f7e500000120004c",
           "output": "out"
         }
       }
     },
     "f7e500000120004e": {
-      "type": "rawframe/add@1",
+      "type": "rawframe/divide@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e500000120002c",
+          "node": "f7e500000120004d",
           "output": "out"
         },
         "b": {
-          "node": "f7e500000120004d",
+          "node": "f7e500000120004c",
           "output": "out"
         }
       }
     },
     "f7e500000120004f": {
-      "type": "rawframe/sqrt@1",
+      "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
-        "in": {
-          "node": "f7e500000120004e",
+        "a": {
+          "node": "f7e5000001200049",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e500000120003b",
           "output": "out"
         }
       }
     },
     "f7e5000001200050": {
-      "type": "rawframe/divide@1",
+      "type": "rawframe/add@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e500000120004a",
+          "node": "f7e500000120002f",
           "output": "out"
         },
         "b": {
@@ -1015,18 +1004,21 @@
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e500000120000b",
+          "node": "f7e500000120004e",
           "output": "out"
         },
-        "b": 1
+        "b": {
+          "node": "f7e500000120003b",
+          "output": "out"
+        }
       }
     },
     "f7e5000001200052": {
-      "type": "rawframe/multiply@1",
+      "type": "rawframe/add@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e5000001200050",
+          "node": "f7e5000001200030",
           "output": "out"
         },
         "b": {
@@ -1036,49 +1028,49 @@
       }
     },
     "f7e5000001200053": {
-      "type": "rawframe/separate2@1",
+      "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
-        "in": {
-          "node": "f7e5000001200052",
+        "a": {
+          "node": "f7e500000120003b",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e500000120003b",
           "output": "out"
         }
       }
     },
     "f7e5000001200054": {
-      "type": "rawframe/multiply@1",
-      "params": {},
-      "inputs": {
-        "a": [
-          0.4472136,
-          0.8944272
-        ],
-        "b": {
-          "node": "f7e5000001200053",
-          "output": "x"
-        }
-      }
-    },
-    "f7e5000001200055": {
-      "type": "rawframe/multiply@1",
-      "params": {},
-      "inputs": {
-        "a": [
-          -0.8944272,
-          0.4472136
-        ],
-        "b": {
-          "node": "f7e5000001200053",
-          "output": "y"
-        }
-      }
-    },
-    "f7e5000001200056": {
       "type": "rawframe/add@1",
       "params": {},
       "inputs": {
         "a": {
+          "node": "f7e5000001200031",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200053",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200055": {
+      "type": "rawframe/sqrt@1",
+      "params": {},
+      "inputs": {
+        "in": {
           "node": "f7e5000001200054",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200056": {
+      "type": "rawframe/divide@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200050",
           "output": "out"
         },
         "b": {
@@ -1092,13 +1084,10 @@
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e5000001200051",
+          "node": "f7e500000120000f",
           "output": "out"
         },
-        "b": {
-          "node": "f7e5000001200051",
-          "output": "out"
-        }
+        "b": 1
       }
     },
     "f7e5000001200058": {
@@ -1106,7 +1095,7 @@
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e500000120004c",
+          "node": "f7e5000001200056",
           "output": "out"
         },
         "b": {
@@ -1116,17 +1105,97 @@
       }
     },
     "f7e5000001200059": {
-      "type": "rawframe/divide@1",
+      "type": "rawframe/separate2@1",
       "params": {},
       "inputs": {
-        "a": 0.11094,
-        "b": {
-          "node": "f7e5000001200007",
+        "in": {
+          "node": "f7e5000001200058",
           "output": "out"
         }
       }
     },
     "f7e500000120005a": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": [
+          0.4472136,
+          0.8944272
+        ],
+        "b": {
+          "node": "f7e5000001200059",
+          "output": "x"
+        }
+      }
+    },
+    "f7e500000120005b": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": [
+          -0.8944272,
+          0.4472136
+        ],
+        "b": {
+          "node": "f7e5000001200059",
+          "output": "y"
+        }
+      }
+    },
+    "f7e500000120005c": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120005a",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e500000120005b",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120005d": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200057",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200057",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120005e": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200052",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e500000120005d",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120005f": {
+      "type": "rawframe/divide@1",
+      "params": {},
+      "inputs": {
+        "a": 0.11094,
+        "b": {
+          "node": "f7e5000001200008",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200060": {
       "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
@@ -1140,50 +1209,50 @@
         }
       }
     },
-    "f7e500000120005b": {
+    "f7e5000001200061": {
       "type": "rawframe/add@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e500000120000c",
+          "node": "f7e5000001200010",
           "output": "out"
         },
         "b": 0
       }
     },
-    "f7e500000120005c": {
+    "f7e5000001200062": {
       "type": "rawframe/fract@1",
       "params": {},
       "inputs": {
         "in": {
-          "node": "f7e500000120005b",
+          "node": "f7e5000001200061",
           "output": "out"
         }
       }
     },
-    "f7e500000120005d": {
+    "f7e5000001200063": {
       "type": "rawframe/subtract@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e500000120005c",
+          "node": "f7e5000001200062",
           "output": "out"
         },
         "b": 0.5
       }
     },
-    "f7e500000120005e": {
+    "f7e5000001200064": {
       "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e500000120005d",
+          "node": "f7e5000001200063",
           "output": "out"
         },
         "b": 12
       }
     },
-    "f7e500000120005f": {
+    "f7e5000001200065": {
       "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
@@ -1192,12 +1261,12 @@
           "output": "out"
         },
         "b": {
-          "node": "f7e500000120005e",
+          "node": "f7e5000001200064",
           "output": "out"
         }
       }
     },
-    "f7e5000001200060": {
+    "f7e5000001200066": {
       "type": "rawframe/subtract@1",
       "params": {},
       "inputs": {
@@ -1206,59 +1275,59 @@
           "output": "out"
         },
         "b": {
-          "node": "f7e500000120005f",
+          "node": "f7e5000001200065",
           "output": "out"
         }
       }
     },
-    "f7e5000001200061": {
+    "f7e5000001200067": {
       "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e500000120005c",
+          "node": "f7e5000001200062",
           "output": "out"
         },
         "b": 2
       }
     },
-    "f7e5000001200062": {
+    "f7e5000001200068": {
       "type": "rawframe/subtract@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e5000001200061",
+          "node": "f7e5000001200067",
           "output": "out"
         },
         "b": 1
       }
     },
-    "f7e5000001200063": {
+    "f7e5000001200069": {
       "type": "rawframe/abs@1",
       "params": {},
       "inputs": {
         "in": {
-          "node": "f7e5000001200062",
+          "node": "f7e5000001200068",
           "output": "out"
         }
       }
     },
-    "f7e5000001200064": {
+    "f7e500000120006a": {
       "type": "rawframe/one_minus@1",
       "params": {},
       "inputs": {
         "in": {
-          "node": "f7e5000001200063",
+          "node": "f7e5000001200069",
           "output": "out"
         }
       }
     },
-    "f7e5000001200065": {
+    "f7e500000120006b": {
       "type": "rawframe/dot@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e5000001200060",
+          "node": "f7e5000001200066",
           "output": "out"
         },
         "b": [
@@ -1267,12 +1336,12 @@
         ]
       }
     },
-    "f7e5000001200066": {
+    "f7e500000120006c": {
       "type": "rawframe/dot@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e5000001200060",
+          "node": "f7e5000001200066",
           "output": "out"
         },
         "b": [
@@ -1281,49 +1350,49 @@
         ]
       }
     },
-    "f7e5000001200067": {
+    "f7e500000120006d": {
       "type": "rawframe/combine2@1",
       "params": {},
       "inputs": {
         "x": {
-          "node": "f7e5000001200065",
+          "node": "f7e500000120006b",
           "output": "out"
         },
         "y": {
-          "node": "f7e5000001200066",
+          "node": "f7e500000120006c",
           "output": "out"
         }
       }
     },
-    "f7e5000001200068": {
+    "f7e500000120006e": {
       "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e5000001200067",
+          "node": "f7e500000120006d",
           "output": "out"
         },
         "b": {
-          "node": "f7e5000001200059",
+          "node": "f7e500000120005f",
           "output": "out"
         }
       }
     },
-    "f7e5000001200069": {
+    "f7e500000120006f": {
       "type": "rawframe/add@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e5000001200068",
+          "node": "f7e500000120006e",
           "output": "out"
         },
         "b": {
-          "node": "f7e500000120005a",
+          "node": "f7e5000001200060",
           "output": "out"
         }
       }
     },
-    "f7e500000120006a": {
+    "f7e5000001200070": {
       "type": "rawframe/sample_texture_2d@1",
       "params": {},
       "inputs": {
@@ -1332,229 +1401,155 @@
           "output": "texture"
         },
         "uv": {
-          "node": "f7e5000001200069",
-          "output": "out"
-        }
-      }
-    },
-    "f7e500000120006b": {
-      "type": "rawframe/multiply@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e500000120006a",
-          "output": "color"
-        },
-        "b": 2
-      }
-    },
-    "f7e500000120006c": {
-      "type": "rawframe/subtract@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e500000120006b",
-          "output": "out"
-        },
-        "b": 1
-      }
-    },
-    "f7e500000120006d": {
-      "type": "rawframe/separate3@1",
-      "params": {},
-      "inputs": {
-        "in": {
-          "node": "f7e500000120006c",
-          "output": "out"
-        }
-      }
-    },
-    "f7e500000120006e": {
-      "type": "rawframe/max@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e500000120006d",
-          "output": "b"
-        },
-        "b": 0.01
-      }
-    },
-    "f7e500000120006f": {
-      "type": "rawframe/combine2@1",
-      "params": {},
-      "inputs": {
-        "x": {
-          "node": "f7e500000120006d",
-          "output": "r"
-        },
-        "y": {
-          "node": "f7e500000120006d",
-          "output": "g"
-        }
-      }
-    },
-    "f7e5000001200070": {
-      "type": "rawframe/divide@1",
-      "params": {},
-      "inputs": {
-        "a": {
           "node": "f7e500000120006f",
-          "output": "out"
-        },
-        "b": {
-          "node": "f7e500000120006e",
           "output": "out"
         }
       }
     },
     "f7e5000001200071": {
-      "type": "rawframe/combine3@1",
-      "params": {},
-      "inputs": {
-        "x": {
-          "node": "f7e500000120006d",
-          "output": "r"
-        },
-        "y": {
-          "node": "f7e500000120006d",
-          "output": "g"
-        },
-        "z": {
-          "node": "f7e500000120006d",
-          "output": "b"
-        }
-      }
-    },
-    "f7e5000001200072": {
-      "type": "rawframe/length@1",
-      "params": {},
-      "inputs": {
-        "in": {
-          "node": "f7e5000001200071",
-          "output": "out"
-        }
-      }
-    },
-    "f7e5000001200073": {
-      "type": "rawframe/clamp@1",
-      "params": {},
-      "inputs": {
-        "high": 1,
-        "in": {
-          "node": "f7e5000001200072",
-          "output": "out"
-        },
-        "low": 0.2
-      }
-    },
-    "f7e5000001200074": {
-      "type": "rawframe/one_minus@1",
-      "params": {},
-      "inputs": {
-        "in": {
-          "node": "f7e5000001200073",
-          "output": "out"
-        }
-      }
-    },
-    "f7e5000001200075": {
-      "type": "rawframe/divide@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e5000001200074",
-          "output": "out"
-        },
-        "b": {
-          "node": "f7e5000001200073",
-          "output": "out"
-        }
-      }
-    },
-    "f7e5000001200076": {
       "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
         "a": {
           "node": "f7e5000001200070",
+          "output": "color"
+        },
+        "b": 2
+      }
+    },
+    "f7e5000001200072": {
+      "type": "rawframe/subtract@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200071",
           "output": "out"
         },
-        "b": {
-          "node": "f7e5000001200064",
+        "b": 1
+      }
+    },
+    "f7e5000001200073": {
+      "type": "rawframe/separate3@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e5000001200072",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200074": {
+      "type": "rawframe/max@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200073",
+          "output": "b"
+        },
+        "b": 0.01
+      }
+    },
+    "f7e5000001200075": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200073",
+          "output": "g"
+        },
+        "b": -1
+      }
+    },
+    "f7e5000001200076": {
+      "type": "rawframe/combine2@1",
+      "params": {},
+      "inputs": {
+        "x": {
+          "node": "f7e5000001200073",
+          "output": "r"
+        },
+        "y": {
+          "node": "f7e5000001200075",
           "output": "out"
         }
       }
     },
     "f7e5000001200077": {
-      "type": "rawframe/multiply@1",
+      "type": "rawframe/divide@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e5000001200075",
+          "node": "f7e5000001200076",
           "output": "out"
         },
         "b": {
-          "node": "f7e5000001200064",
+          "node": "f7e5000001200074",
           "output": "out"
         }
       }
     },
     "f7e5000001200078": {
-      "type": "rawframe/multiply@1",
+      "type": "rawframe/combine3@1",
       "params": {},
       "inputs": {
-        "a": {
-          "node": "f7e5000001200064",
-          "output": "out"
+        "x": {
+          "node": "f7e5000001200073",
+          "output": "r"
         },
-        "b": {
-          "node": "f7e5000001200064",
-          "output": "out"
+        "y": {
+          "node": "f7e5000001200073",
+          "output": "g"
+        },
+        "z": {
+          "node": "f7e5000001200073",
+          "output": "b"
         }
       }
     },
     "f7e5000001200079": {
-      "type": "rawframe/add@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e500000120000c",
-          "output": "out"
-        },
-        "b": 0.5
-      }
-    },
-    "f7e500000120007a": {
-      "type": "rawframe/fract@1",
+      "type": "rawframe/length@1",
       "params": {},
       "inputs": {
         "in": {
-          "node": "f7e5000001200079",
+          "node": "f7e5000001200078",
           "output": "out"
         }
       }
     },
-    "f7e500000120007b": {
-      "type": "rawframe/subtract@1",
+    "f7e500000120007a": {
+      "type": "rawframe/clamp@1",
       "params": {},
       "inputs": {
-        "a": {
-          "node": "f7e500000120007a",
+        "high": 1,
+        "in": {
+          "node": "f7e5000001200079",
           "output": "out"
         },
-        "b": 0.5
+        "low": 0.2
+      }
+    },
+    "f7e500000120007b": {
+      "type": "rawframe/one_minus@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e500000120007a",
+          "output": "out"
+        }
       }
     },
     "f7e500000120007c": {
-      "type": "rawframe/multiply@1",
+      "type": "rawframe/divide@1",
       "params": {},
       "inputs": {
         "a": {
           "node": "f7e500000120007b",
           "output": "out"
         },
-        "b": 12
+        "b": {
+          "node": "f7e500000120007a",
+          "output": "out"
+        }
       }
     },
     "f7e500000120007d": {
@@ -1562,25 +1557,25 @@
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e5000001200006",
+          "node": "f7e5000001200077",
           "output": "out"
         },
         "b": {
-          "node": "f7e500000120007c",
+          "node": "f7e500000120006a",
           "output": "out"
         }
       }
     },
     "f7e500000120007e": {
-      "type": "rawframe/subtract@1",
+      "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e5000001200004",
+          "node": "f7e500000120007c",
           "output": "out"
         },
         "b": {
-          "node": "f7e500000120007d",
+          "node": "f7e500000120006a",
           "output": "out"
         }
       }
@@ -1590,25 +1585,28 @@
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e500000120007a",
+          "node": "f7e500000120006a",
           "output": "out"
         },
-        "b": 2
+        "b": {
+          "node": "f7e500000120006a",
+          "output": "out"
+        }
       }
     },
     "f7e5000001200080": {
-      "type": "rawframe/subtract@1",
+      "type": "rawframe/add@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e500000120007f",
+          "node": "f7e5000001200010",
           "output": "out"
         },
-        "b": 1
+        "b": 0.5
       }
     },
     "f7e5000001200081": {
-      "type": "rawframe/abs@1",
+      "type": "rawframe/fract@1",
       "params": {},
       "inputs": {
         "in": {
@@ -1618,52 +1616,50 @@
       }
     },
     "f7e5000001200082": {
-      "type": "rawframe/one_minus@1",
+      "type": "rawframe/subtract@1",
       "params": {},
       "inputs": {
-        "in": {
+        "a": {
           "node": "f7e5000001200081",
+          "output": "out"
+        },
+        "b": 0.5
+      }
+    },
+    "f7e5000001200083": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200082",
+          "output": "out"
+        },
+        "b": 12
+      }
+    },
+    "f7e5000001200084": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200006",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200083",
           "output": "out"
         }
       }
     },
-    "f7e5000001200083": {
-      "type": "rawframe/dot@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e500000120007e",
-          "output": "out"
-        },
-        "b": [
-          3,
-          2
-        ]
-      }
-    },
-    "f7e5000001200084": {
-      "type": "rawframe/dot@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e500000120007e",
-          "output": "out"
-        },
-        "b": [
-          -2,
-          3
-        ]
-      }
-    },
     "f7e5000001200085": {
-      "type": "rawframe/combine2@1",
+      "type": "rawframe/subtract@1",
       "params": {},
       "inputs": {
-        "x": {
-          "node": "f7e5000001200083",
+        "a": {
+          "node": "f7e5000001200004",
           "output": "out"
         },
-        "y": {
+        "b": {
           "node": "f7e5000001200084",
           "output": "out"
         }
@@ -1674,35 +1670,119 @@
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e5000001200085",
+          "node": "f7e5000001200081",
           "output": "out"
         },
-        "b": {
-          "node": "f7e5000001200059",
-          "output": "out"
-        }
+        "b": 2
       }
     },
     "f7e5000001200087": {
-      "type": "rawframe/add@1",
+      "type": "rawframe/subtract@1",
       "params": {},
       "inputs": {
         "a": {
           "node": "f7e5000001200086",
           "output": "out"
         },
-        "b": {
-          "node": "f7e500000120005a",
+        "b": 1
+      }
+    },
+    "f7e5000001200088": {
+      "type": "rawframe/abs@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e5000001200087",
           "output": "out"
         }
       }
     },
-    "f7e5000001200088": {
+    "f7e5000001200089": {
+      "type": "rawframe/one_minus@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e5000001200088",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120008a": {
+      "type": "rawframe/dot@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200085",
+          "output": "out"
+        },
+        "b": [
+          3,
+          2
+        ]
+      }
+    },
+    "f7e500000120008b": {
+      "type": "rawframe/dot@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200085",
+          "output": "out"
+        },
+        "b": [
+          -2,
+          3
+        ]
+      }
+    },
+    "f7e500000120008c": {
+      "type": "rawframe/combine2@1",
+      "params": {},
+      "inputs": {
+        "x": {
+          "node": "f7e500000120008a",
+          "output": "out"
+        },
+        "y": {
+          "node": "f7e500000120008b",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120008d": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120008c",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e500000120005f",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120008e": {
       "type": "rawframe/add@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e5000001200087",
+          "node": "f7e500000120008d",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200060",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120008f": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120008e",
           "output": "out"
         },
         "b": [
@@ -1711,7 +1791,7 @@
         ]
       }
     },
-    "f7e5000001200089": {
+    "f7e5000001200090": {
       "type": "rawframe/sample_texture_2d@1",
       "params": {},
       "inputs": {
@@ -1720,124 +1800,35 @@
           "output": "texture"
         },
         "uv": {
-          "node": "f7e5000001200088",
+          "node": "f7e500000120008f",
           "output": "out"
         }
       }
     },
-    "f7e500000120008a": {
+    "f7e5000001200091": {
       "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e5000001200089",
+          "node": "f7e5000001200090",
           "output": "color"
         },
         "b": 2
       }
     },
-    "f7e500000120008b": {
+    "f7e5000001200092": {
       "type": "rawframe/subtract@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e500000120008a",
+          "node": "f7e5000001200091",
           "output": "out"
         },
         "b": 1
       }
     },
-    "f7e500000120008c": {
-      "type": "rawframe/separate3@1",
-      "params": {},
-      "inputs": {
-        "in": {
-          "node": "f7e500000120008b",
-          "output": "out"
-        }
-      }
-    },
-    "f7e500000120008d": {
-      "type": "rawframe/max@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e500000120008c",
-          "output": "b"
-        },
-        "b": 0.01
-      }
-    },
-    "f7e500000120008e": {
-      "type": "rawframe/combine2@1",
-      "params": {},
-      "inputs": {
-        "x": {
-          "node": "f7e500000120008c",
-          "output": "r"
-        },
-        "y": {
-          "node": "f7e500000120008c",
-          "output": "g"
-        }
-      }
-    },
-    "f7e500000120008f": {
-      "type": "rawframe/divide@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e500000120008e",
-          "output": "out"
-        },
-        "b": {
-          "node": "f7e500000120008d",
-          "output": "out"
-        }
-      }
-    },
-    "f7e5000001200090": {
-      "type": "rawframe/combine3@1",
-      "params": {},
-      "inputs": {
-        "x": {
-          "node": "f7e500000120008c",
-          "output": "r"
-        },
-        "y": {
-          "node": "f7e500000120008c",
-          "output": "g"
-        },
-        "z": {
-          "node": "f7e500000120008c",
-          "output": "b"
-        }
-      }
-    },
-    "f7e5000001200091": {
-      "type": "rawframe/length@1",
-      "params": {},
-      "inputs": {
-        "in": {
-          "node": "f7e5000001200090",
-          "output": "out"
-        }
-      }
-    },
-    "f7e5000001200092": {
-      "type": "rawframe/clamp@1",
-      "params": {},
-      "inputs": {
-        "high": 1,
-        "in": {
-          "node": "f7e5000001200091",
-          "output": "out"
-        },
-        "low": 0.2
-      }
-    },
     "f7e5000001200093": {
-      "type": "rawframe/one_minus@1",
+      "type": "rawframe/separate3@1",
       "params": {},
       "inputs": {
         "in": {
@@ -1847,17 +1838,14 @@
       }
     },
     "f7e5000001200094": {
-      "type": "rawframe/divide@1",
+      "type": "rawframe/max@1",
       "params": {},
       "inputs": {
         "a": {
           "node": "f7e5000001200093",
-          "output": "out"
+          "output": "b"
         },
-        "b": {
-          "node": "f7e5000001200092",
-          "output": "out"
-        }
+        "b": 0.01
       }
     },
     "f7e5000001200095": {
@@ -1865,87 +1853,82 @@
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e500000120008f",
-          "output": "out"
+          "node": "f7e5000001200093",
+          "output": "g"
         },
-        "b": {
-          "node": "f7e5000001200082",
-          "output": "out"
-        }
+        "b": -1
       }
     },
     "f7e5000001200096": {
-      "type": "rawframe/add@1",
+      "type": "rawframe/combine2@1",
       "params": {},
       "inputs": {
-        "a": {
-          "node": "f7e5000001200076",
-          "output": "out"
+        "x": {
+          "node": "f7e5000001200093",
+          "output": "r"
         },
-        "b": {
+        "y": {
           "node": "f7e5000001200095",
           "output": "out"
         }
       }
     },
     "f7e5000001200097": {
-      "type": "rawframe/multiply@1",
+      "type": "rawframe/divide@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e5000001200094",
+          "node": "f7e5000001200096",
           "output": "out"
         },
         "b": {
-          "node": "f7e5000001200082",
+          "node": "f7e5000001200094",
           "output": "out"
         }
       }
     },
     "f7e5000001200098": {
-      "type": "rawframe/add@1",
+      "type": "rawframe/combine3@1",
       "params": {},
       "inputs": {
-        "a": {
-          "node": "f7e5000001200077",
-          "output": "out"
+        "x": {
+          "node": "f7e5000001200093",
+          "output": "r"
         },
-        "b": {
-          "node": "f7e5000001200097",
-          "output": "out"
+        "y": {
+          "node": "f7e5000001200093",
+          "output": "g"
+        },
+        "z": {
+          "node": "f7e5000001200093",
+          "output": "b"
         }
       }
     },
     "f7e5000001200099": {
-      "type": "rawframe/multiply@1",
+      "type": "rawframe/length@1",
       "params": {},
       "inputs": {
-        "a": {
-          "node": "f7e5000001200082",
-          "output": "out"
-        },
-        "b": {
-          "node": "f7e5000001200082",
+        "in": {
+          "node": "f7e5000001200098",
           "output": "out"
         }
       }
     },
     "f7e500000120009a": {
-      "type": "rawframe/add@1",
+      "type": "rawframe/clamp@1",
       "params": {},
       "inputs": {
-        "a": {
-          "node": "f7e5000001200078",
-          "output": "out"
-        },
-        "b": {
+        "high": 1,
+        "in": {
           "node": "f7e5000001200099",
           "output": "out"
-        }
+        },
+        "low": 0.2
       }
     },
     "f7e500000120009b": {
-      "type": "rawframe/sqrt@1",
+      "type": "rawframe/one_minus@1",
       "params": {},
       "inputs": {
         "in": {
@@ -1959,11 +1942,11 @@
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e5000001200096",
+          "node": "f7e500000120009b",
           "output": "out"
         },
         "b": {
-          "node": "f7e500000120009b",
+          "node": "f7e500000120009a",
           "output": "out"
         }
       }
@@ -1973,18 +1956,21 @@
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e500000120000b",
+          "node": "f7e5000001200097",
           "output": "out"
         },
-        "b": 0.55
+        "b": {
+          "node": "f7e5000001200089",
+          "output": "out"
+        }
       }
     },
     "f7e500000120009e": {
-      "type": "rawframe/multiply@1",
+      "type": "rawframe/add@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e500000120009c",
+          "node": "f7e500000120007d",
           "output": "out"
         },
         "b": {
@@ -1994,26 +1980,30 @@
       }
     },
     "f7e500000120009f": {
-      "type": "rawframe/separate2@1",
+      "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
-        "in": {
-          "node": "f7e500000120009e",
+        "a": {
+          "node": "f7e500000120009c",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200089",
           "output": "out"
         }
       }
     },
     "f7e50000012000a0": {
-      "type": "rawframe/multiply@1",
+      "type": "rawframe/add@1",
       "params": {},
       "inputs": {
-        "a": [
-          0.8320503,
-          0.5547002
-        ],
+        "a": {
+          "node": "f7e500000120007e",
+          "output": "out"
+        },
         "b": {
           "node": "f7e500000120009f",
-          "output": "x"
+          "output": "out"
         }
       }
     },
@@ -2021,13 +2011,13 @@
       "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
-        "a": [
-          -0.5547002,
-          0.8320503
-        ],
+        "a": {
+          "node": "f7e5000001200089",
+          "output": "out"
+        },
         "b": {
-          "node": "f7e500000120009f",
-          "output": "y"
+          "node": "f7e5000001200089",
+          "output": "out"
         }
       }
     },
@@ -2036,7 +2026,7 @@
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e50000012000a0",
+          "node": "f7e500000120007f",
           "output": "out"
         },
         "b": {
@@ -2046,29 +2036,25 @@
       }
     },
     "f7e50000012000a3": {
-      "type": "rawframe/add@1",
+      "type": "rawframe/sqrt@1",
       "params": {},
       "inputs": {
-        "a": {
-          "node": "f7e5000001200056",
-          "output": "out"
-        },
-        "b": {
+        "in": {
           "node": "f7e50000012000a2",
           "output": "out"
         }
       }
     },
     "f7e50000012000a4": {
-      "type": "rawframe/multiply@1",
+      "type": "rawframe/divide@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e500000120009d",
+          "node": "f7e500000120009e",
           "output": "out"
         },
         "b": {
-          "node": "f7e500000120009d",
+          "node": "f7e50000012000a3",
           "output": "out"
         }
       }
@@ -2078,21 +2064,18 @@
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e5000001200098",
+          "node": "f7e500000120000f",
           "output": "out"
         },
-        "b": {
-          "node": "f7e50000012000a4",
-          "output": "out"
-        }
+        "b": 0.55
       }
     },
     "f7e50000012000a6": {
-      "type": "rawframe/add@1",
+      "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e5000001200058",
+          "node": "f7e50000012000a4",
           "output": "out"
         },
         "b": {
@@ -2102,17 +2085,125 @@
       }
     },
     "f7e50000012000a7": {
-      "type": "rawframe/divide@1",
+      "type": "rawframe/separate2@1",
       "params": {},
       "inputs": {
-        "a": 0.0564692,
-        "b": {
-          "node": "f7e5000001200007",
+        "in": {
+          "node": "f7e50000012000a6",
           "output": "out"
         }
       }
     },
     "f7e50000012000a8": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": [
+          0.8320503,
+          0.5547002
+        ],
+        "b": {
+          "node": "f7e50000012000a7",
+          "output": "x"
+        }
+      }
+    },
+    "f7e50000012000a9": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": [
+          -0.5547002,
+          0.8320503
+        ],
+        "b": {
+          "node": "f7e50000012000a7",
+          "output": "y"
+        }
+      }
+    },
+    "f7e50000012000aa": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e50000012000a8",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e50000012000a9",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000ab": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120005c",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e50000012000aa",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000ac": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e50000012000a5",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e50000012000a5",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000ad": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e50000012000a0",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e50000012000ac",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000ae": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120005e",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e50000012000ad",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000af": {
+      "type": "rawframe/divide@1",
+      "params": {},
+      "inputs": {
+        "a": 0.0564692,
+        "b": {
+          "node": "f7e5000001200008",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000b0": {
       "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
@@ -2126,7 +2217,7 @@
         }
       }
     },
-    "f7e50000012000a9": {
+    "f7e50000012000b1": {
       "type": "rawframe/dot@1",
       "params": {},
       "inputs": {
@@ -2140,7 +2231,7 @@
         ]
       }
     },
-    "f7e50000012000aa": {
+    "f7e50000012000b2": {
       "type": "rawframe/dot@1",
       "params": {},
       "inputs": {
@@ -2154,49 +2245,49 @@
         ]
       }
     },
-    "f7e50000012000ab": {
+    "f7e50000012000b3": {
       "type": "rawframe/combine2@1",
       "params": {},
       "inputs": {
         "x": {
-          "node": "f7e50000012000a9",
+          "node": "f7e50000012000b1",
           "output": "out"
         },
         "y": {
-          "node": "f7e50000012000aa",
+          "node": "f7e50000012000b2",
           "output": "out"
         }
       }
     },
-    "f7e50000012000ac": {
+    "f7e50000012000b4": {
       "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e50000012000ab",
+          "node": "f7e50000012000b3",
           "output": "out"
         },
         "b": {
-          "node": "f7e50000012000a7",
+          "node": "f7e50000012000af",
           "output": "out"
         }
       }
     },
-    "f7e50000012000ad": {
+    "f7e50000012000b5": {
       "type": "rawframe/add@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e50000012000ac",
+          "node": "f7e50000012000b4",
           "output": "out"
         },
         "b": {
-          "node": "f7e50000012000a8",
+          "node": "f7e50000012000b0",
           "output": "out"
         }
       }
     },
-    "f7e50000012000ae": {
+    "f7e50000012000b6": {
       "type": "rawframe/sample_texture_2d@1",
       "params": {},
       "inputs": {
@@ -2205,155 +2296,52 @@
           "output": "texture"
         },
         "uv": {
-          "node": "f7e50000012000ad",
-          "output": "out"
-        }
-      }
-    },
-    "f7e50000012000af": {
-      "type": "rawframe/multiply@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e50000012000ae",
-          "output": "color"
-        },
-        "b": 2
-      }
-    },
-    "f7e50000012000b0": {
-      "type": "rawframe/subtract@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e50000012000af",
-          "output": "out"
-        },
-        "b": 1
-      }
-    },
-    "f7e50000012000b1": {
-      "type": "rawframe/separate3@1",
-      "params": {},
-      "inputs": {
-        "in": {
-          "node": "f7e50000012000b0",
-          "output": "out"
-        }
-      }
-    },
-    "f7e50000012000b2": {
-      "type": "rawframe/max@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e50000012000b1",
-          "output": "b"
-        },
-        "b": 0.01
-      }
-    },
-    "f7e50000012000b3": {
-      "type": "rawframe/combine2@1",
-      "params": {},
-      "inputs": {
-        "x": {
-          "node": "f7e50000012000b1",
-          "output": "r"
-        },
-        "y": {
-          "node": "f7e50000012000b1",
-          "output": "g"
-        }
-      }
-    },
-    "f7e50000012000b4": {
-      "type": "rawframe/divide@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e50000012000b3",
-          "output": "out"
-        },
-        "b": {
-          "node": "f7e50000012000b2",
-          "output": "out"
-        }
-      }
-    },
-    "f7e50000012000b5": {
-      "type": "rawframe/combine3@1",
-      "params": {},
-      "inputs": {
-        "x": {
-          "node": "f7e50000012000b1",
-          "output": "r"
-        },
-        "y": {
-          "node": "f7e50000012000b1",
-          "output": "g"
-        },
-        "z": {
-          "node": "f7e50000012000b1",
-          "output": "b"
-        }
-      }
-    },
-    "f7e50000012000b6": {
-      "type": "rawframe/length@1",
-      "params": {},
-      "inputs": {
-        "in": {
           "node": "f7e50000012000b5",
           "output": "out"
         }
       }
     },
     "f7e50000012000b7": {
-      "type": "rawframe/clamp@1",
-      "params": {},
-      "inputs": {
-        "high": 1,
-        "in": {
-          "node": "f7e50000012000b6",
-          "output": "out"
-        },
-        "low": 0.2
-      }
-    },
-    "f7e50000012000b8": {
-      "type": "rawframe/one_minus@1",
-      "params": {},
-      "inputs": {
-        "in": {
-          "node": "f7e50000012000b7",
-          "output": "out"
-        }
-      }
-    },
-    "f7e50000012000b9": {
-      "type": "rawframe/divide@1",
+      "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e50000012000b8",
+          "node": "f7e50000012000b6",
+          "output": "color"
+        },
+        "b": 2
+      }
+    },
+    "f7e50000012000b8": {
+      "type": "rawframe/subtract@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e50000012000b7",
           "output": "out"
         },
-        "b": {
-          "node": "f7e50000012000b7",
+        "b": 1
+      }
+    },
+    "f7e50000012000b9": {
+      "type": "rawframe/separate3@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e50000012000b8",
           "output": "out"
         }
       }
     },
     "f7e50000012000ba": {
-      "type": "rawframe/multiply@1",
+      "type": "rawframe/max@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e500000120000b",
-          "output": "out"
+          "node": "f7e50000012000b9",
+          "output": "b"
         },
-        "b": 0.2
+        "b": 0.01
       }
     },
     "f7e50000012000bb": {
@@ -2361,125 +2349,82 @@
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e50000012000b4",
-          "output": "out"
+          "node": "f7e50000012000b9",
+          "output": "g"
         },
-        "b": {
-          "node": "f7e50000012000ba",
-          "output": "out"
-        }
+        "b": -1
       }
     },
     "f7e50000012000bc": {
-      "type": "rawframe/separate2@1",
+      "type": "rawframe/combine2@1",
       "params": {},
       "inputs": {
-        "in": {
+        "x": {
+          "node": "f7e50000012000b9",
+          "output": "r"
+        },
+        "y": {
           "node": "f7e50000012000bb",
           "output": "out"
         }
       }
     },
     "f7e50000012000bd": {
-      "type": "rawframe/multiply@1",
+      "type": "rawframe/divide@1",
       "params": {},
       "inputs": {
-        "a": [
-          -0.3162278,
-          0.9486833
-        ],
-        "b": {
+        "a": {
           "node": "f7e50000012000bc",
-          "output": "x"
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e50000012000ba",
+          "output": "out"
         }
       }
     },
     "f7e50000012000be": {
-      "type": "rawframe/multiply@1",
+      "type": "rawframe/combine3@1",
       "params": {},
       "inputs": {
-        "a": [
-          -0.9486833,
-          -0.3162278
-        ],
-        "b": {
-          "node": "f7e50000012000bc",
-          "output": "y"
+        "x": {
+          "node": "f7e50000012000b9",
+          "output": "r"
+        },
+        "y": {
+          "node": "f7e50000012000b9",
+          "output": "g"
+        },
+        "z": {
+          "node": "f7e50000012000b9",
+          "output": "b"
         }
       }
     },
     "f7e50000012000bf": {
-      "type": "rawframe/add@1",
+      "type": "rawframe/length@1",
       "params": {},
       "inputs": {
-        "a": {
-          "node": "f7e50000012000bd",
-          "output": "out"
-        },
-        "b": {
+        "in": {
           "node": "f7e50000012000be",
           "output": "out"
         }
       }
     },
     "f7e50000012000c0": {
-      "type": "rawframe/add@1",
+      "type": "rawframe/clamp@1",
       "params": {},
       "inputs": {
-        "a": {
-          "node": "f7e50000012000a3",
-          "output": "out"
-        },
-        "b": {
+        "high": 1,
+        "in": {
           "node": "f7e50000012000bf",
           "output": "out"
-        }
+        },
+        "low": 0.2
       }
     },
     "f7e50000012000c1": {
-      "type": "rawframe/multiply@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e50000012000ba",
-          "output": "out"
-        },
-        "b": {
-          "node": "f7e50000012000ba",
-          "output": "out"
-        }
-      }
-    },
-    "f7e50000012000c2": {
-      "type": "rawframe/multiply@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e50000012000b9",
-          "output": "out"
-        },
-        "b": {
-          "node": "f7e50000012000c1",
-          "output": "out"
-        }
-      }
-    },
-    "f7e50000012000c3": {
-      "type": "rawframe/add@1",
-      "params": {},
-      "inputs": {
-        "a": {
-          "node": "f7e50000012000a6",
-          "output": "out"
-        },
-        "b": {
-          "node": "f7e50000012000c2",
-          "output": "out"
-        }
-      }
-    },
-    "f7e50000012000c4": {
-      "type": "rawframe/separate2@1",
+      "type": "rawframe/one_minus@1",
       "params": {},
       "inputs": {
         "in": {
@@ -2488,57 +2433,106 @@
         }
       }
     },
-    "f7e50000012000c5": {
-      "type": "rawframe/combine3@1",
+    "f7e50000012000c2": {
+      "type": "rawframe/divide@1",
       "params": {},
       "inputs": {
-        "x": {
-          "node": "f7e50000012000c4",
-          "output": "x"
+        "a": {
+          "node": "f7e50000012000c1",
+          "output": "out"
         },
-        "y": 1,
-        "z": {
+        "b": {
+          "node": "f7e50000012000c0",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000c3": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120000f",
+          "output": "out"
+        },
+        "b": 0.2
+      }
+    },
+    "f7e50000012000c4": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e50000012000bd",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e50000012000c3",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000c5": {
+      "type": "rawframe/separate2@1",
+      "params": {},
+      "inputs": {
+        "in": {
           "node": "f7e50000012000c4",
-          "output": "y"
+          "output": "out"
         }
       }
     },
     "f7e50000012000c6": {
-      "type": "rawframe/normalize@1",
+      "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
-        "in": {
+        "a": [
+          -0.3162278,
+          0.9486833
+        ],
+        "b": {
           "node": "f7e50000012000c5",
-          "output": "out"
+          "output": "x"
         }
       }
     },
     "f7e50000012000c7": {
-      "type": "rawframe/output@1",
-      "params": {
-        "name": "normal"
-      },
+      "type": "rawframe/multiply@1",
+      "params": {},
       "inputs": {
-        "in": {
-          "node": "f7e50000012000c6",
-          "output": "out"
+        "a": [
+          -0.9486833,
+          -0.3162278
+        ],
+        "b": {
+          "node": "f7e50000012000c5",
+          "output": "y"
         }
       }
     },
     "f7e50000012000c8": {
-      "type": "rawframe/parameter@1",
-      "params": {
-        "name": "wind"
-      },
-      "inputs": {}
-    },
-    "f7e50000012000c9": {
-      "type": "rawframe/mix@1",
+      "type": "rawframe/add@1",
       "params": {},
       "inputs": {
-        "a": 0.0045,
-        "b": 0.036,
-        "t": {
+        "a": {
+          "node": "f7e50000012000c6",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e50000012000c7",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000c9": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e50000012000ab",
+          "output": "out"
+        },
+        "b": {
           "node": "f7e50000012000c8",
           "output": "out"
         }
@@ -2549,21 +2543,21 @@
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e50000012000c9",
+          "node": "f7e50000012000c3",
           "output": "out"
         },
         "b": {
-          "node": "f7e50000012000c9",
+          "node": "f7e50000012000c3",
           "output": "out"
         }
       }
     },
     "f7e50000012000cb": {
-      "type": "rawframe/add@1",
+      "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e50000012000c3",
+          "node": "f7e50000012000c2",
           "output": "out"
         },
         "b": {
@@ -2573,35 +2567,147 @@
       }
     },
     "f7e50000012000cc": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e50000012000ae",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e50000012000cb",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000cd": {
+      "type": "rawframe/separate2@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e50000012000c9",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000ce": {
+      "type": "rawframe/combine3@1",
+      "params": {},
+      "inputs": {
+        "x": {
+          "node": "f7e50000012000cd",
+          "output": "x"
+        },
+        "y": 1,
+        "z": {
+          "node": "f7e50000012000cd",
+          "output": "y"
+        }
+      }
+    },
+    "f7e50000012000cf": {
+      "type": "rawframe/normalize@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e50000012000ce",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000d0": {
+      "type": "rawframe/output@1",
+      "params": {
+        "name": "normal"
+      },
+      "inputs": {
+        "in": {
+          "node": "f7e50000012000cf",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000d1": {
+      "type": "rawframe/mix@1",
+      "params": {},
+      "inputs": {
+        "a": 0.0045,
+        "b": 0.036,
+        "t": {
+          "node": "f7e500000120000a",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000d2": {
       "type": "rawframe/multiply@1",
       "params": {},
       "inputs": {
         "a": {
-          "node": "f7e50000012000cb",
+          "node": "f7e50000012000d1",
           "output": "out"
         },
-        "b": 2
+        "b": {
+          "node": "f7e50000012000d1",
+          "output": "out"
+        }
       }
     },
-    "f7e50000012000cd": {
-      "type": "rawframe/power@1",
+    "f7e50000012000d3": {
+      "type": "rawframe/add@1",
       "params": {},
       "inputs": {
         "a": {
           "node": "f7e50000012000cc",
           "output": "out"
         },
+        "b": {
+          "node": "f7e50000012000d2",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000d4": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e50000012000d3",
+          "output": "out"
+        },
+        "b": 2
+      }
+    },
+    "f7e50000012000d5": {
+      "type": "rawframe/power@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e50000012000d4",
+          "output": "out"
+        },
         "b": 0.25
       }
     },
-    "f7e50000012000ce": {
+    "f7e50000012000d6": {
+      "type": "rawframe/min@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e50000012000d5",
+          "output": "out"
+        },
+        "b": 1
+      }
+    },
+    "f7e50000012000d7": {
       "type": "rawframe/output@1",
       "params": {
         "name": "roughness"
       },
       "inputs": {
         "in": {
-          "node": "f7e50000012000cd",
+          "node": "f7e50000012000d6",
           "output": "out"
         }
       }
