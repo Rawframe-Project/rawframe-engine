@@ -583,7 +583,7 @@ private:
                      {diagnostics::field("frames", submitted_)});
     }
 
-    /// The last frame submitted, found running or done: from its
+    /// The frames submitted, found running or done: from their
     /// submission on the clock, not the iteration's start, so what the
     /// iteration did before it is not counted as the device's.
     void watchPace() noexcept {

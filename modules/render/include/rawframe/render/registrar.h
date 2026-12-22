@@ -35,7 +35,8 @@ namespace rawframe::render {
 /// `present` it plans one, at the first window's size where the host lends
 /// its windows, else offscreen when `render.offscreen` asks; the bridges
 /// that joined (the scene, the canvas) prepare their parts and say they are
-/// ready, and the last makes the frame, one on the GPU at a time. Where a
+/// ready, and the last makes the frame, while the GPU has no more than
+/// `render.frames_in_flight` allows. Where a
 /// headset is lent and present, each planned frame begins the headset's,
 /// paced by its runtime, and the picture is placed into its views' images
 /// as well, at their size where no window shows it. Every so
@@ -70,6 +71,10 @@ namespace rawframe::render {
 ///                      (0, none is logged)
 ///   render.frame_rate  the most frames made a second, as a game's frame
 ///                      limit (0, as many as the Host's iterations)
+///   render.frames_in_flight  how many frames the GPU may have at a time, 1
+///                      or 2 (2); always 1 for a headset, for a picture
+///                      shared or streamed, and where every frame is read
+///                      back
 void registerParticipants(composition::ParticipantRegistrar& registrar) noexcept;
 
 inline constexpr std::uint8_t kScopes = composition::scopeBit(composition::LifetimeScope::Runtime) |

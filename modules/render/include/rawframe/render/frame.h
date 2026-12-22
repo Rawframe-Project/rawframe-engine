@@ -7,8 +7,9 @@
 // order (the per-view composition: the scene, then the canvas);
 // the picture is shown on a window's surface or read back; the frame
 // compiles, each recorder records what it declared, and the frame is
-// submitted. One frame is on the GPU at a time: a frame asked for while
-// the last still runs is not made.
+// submitted. The GPU has one frame at a time or two
+// (`render.frames_in_flight`): a frame asked for while as many as may be
+// still run is not made.
 
 #include "rawframe/composition/participant.h"
 #include "rawframe/render/device.h"
@@ -248,8 +249,8 @@ public:
     /// The picture of the oldest frame done that read it back and was not
     /// taken; each is given once. As many are kept as frames may run.
     [[nodiscard]] std::optional<FramePicture> picture();
-    /// The last frame's pixels, RGBA8 sRGB, rows top first, once it is done;
-    /// each frame's are given once.
+    /// The pixels alone of what `picture` gives, for a caller that has one
+    /// frame at a time and knows its size.
     [[nodiscard]] std::optional<std::vector<std::byte>> pixels();
     /// The passes of the last frame timed, as the GPU timed them, once it
     /// is done; those of the frame before until then, and none before the
@@ -284,14 +285,17 @@ inline constexpr bool kWindowsKeepTheirPictures = false;
 #endif
 
 /// How the last frame done kept up with the device, as the frames
-/// saw it from Host iterations: from its submission, it certainly took
-/// until the last iteration that found it running, and at most until the
-/// first that found it done. Its budget is `render.frame_rate`'s period, a
+/// saw it from Host iterations: from its submission, or from the end of the
+/// frame before it where that came later, it took at least until the last
+/// iteration that found it running, and at most until the first that found it
+/// done. Where the frame before it ended is known as roughly, and both bounds
+/// allow for it. Its budget is `render.frame_rate`'s period, a
 /// sixtieth of a second where there is no limit. `done` counts the frames
 /// found done, so a reader takes each once; `submitted` counts those handed
 /// to the device, the last at `submittedAt`, so a reader finds when the
 /// frame made after something it changed was submitted and when it was done
-/// (`doneAt`, the first iteration that found it so).
+/// (`doneAt`, the first iteration that found it so). With two frames on the
+/// device, `submittedAt` is that of a frame after the one last done.
 struct FramePace {
     std::uint64_t done = 0;
     execution::MonotonicDuration atLeast{};
@@ -312,7 +316,7 @@ public:
     /// The device frames are made on, ready; none while there is none.
     [[nodiscard]] virtual Device* device() noexcept = 0;
     /// The size of the frame this Host iteration makes; none when it makes
-    /// none (no device, the last frame still running, a window showing
+    /// none (no device, as many frames running as may be, a window showing
     /// nothing).
     [[nodiscard]] virtual std::optional<std::pair<std::uint32_t, std::uint32_t>> planned() const noexcept = 0;
     /// The size of the planned frame's panel, where it shows the UI apart
