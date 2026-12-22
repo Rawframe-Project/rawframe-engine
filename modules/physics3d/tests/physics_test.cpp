@@ -274,6 +274,20 @@ RAWFRAME_TEST(RaysFindBodiesNowAndThen) {
     static_cast<void>(scene.physics->castRayAt(0, 0, 0, 10, 0, 0, {.base = 0, .fraction = 0}, kTargets));
     static_cast<void>(scene.physics->castRayAt(0, 0, 0, 10, 0, 0, {.base = 100, .fraction = 0}, kTargets));
     RAWFRAME_EXPECT(scene.physics->statistics().rewindsClamped == 1);
+    // Across the front of a fast car, a centimeter behind it, where it is after
+    // a step and where it was before.
+    Scene road{{.gravityY = 0, .historyTicks = 16}};
+    const world::EntityHandle kCar = road.body(
+        Body3D{.motion = static_cast<std::uint8_t>(Motion::Kinematic), .width = 2, .height = 0.75F, .depth = 1},
+        {},
+        Velocity3D{.x = 30});
+    road.run(2);
+    const double kBefore = road.pose(kCar).x + 1.99;
+    road.run(1);
+    const double kFront = road.pose(kCar).x + 1.99;
+    RAWFRAME_EXPECT(road.physics->castRay(kFront, 0, -5, 0, 0, 10, physics::kEveryClass).hit);
+    RAWFRAME_EXPECT(
+        road.physics->castRayAt(kBefore, 0, -5, 0, 0, 10, {.base = 1, .fraction = 0}, physics::kEveryClass).hit);
 }
 
 RAWFRAME_TEST(SettingsAndDocumentsAreChecked) {
