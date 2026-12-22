@@ -241,7 +241,12 @@ RAWFRAME_TEST(AHandleTheChildHoldsIsTakenAsOneOfThisProcesss) {
     RAWFRAME_EXPECT(said.starts_with("held ") && said.ends_with("waiting\n"));
     const std::uint64_t kTheirs = std::strtoull(said.c_str() + 5, nullptr, 10);
     const auto kMine = holding->takeHandle(kTheirs);
+#if defined(__APPLE__)
+    // This system moves a handle by message alone, so none is taken.
+    RAWFRAME_EXPECT(!kMine.has_value() && kMine.error().code() == process::code(process::ProcessError::TakeFailed));
+#else
     RAWFRAME_EXPECT(kMine.has_value());
+#endif
     if (kMine.has_value()) {
         char read[8] = {};
 #if defined(_WIN32)
