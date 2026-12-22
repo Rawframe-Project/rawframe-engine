@@ -18,22 +18,25 @@
 # of these tools; the containers are committed, and this is run again
 # whenever a source changes. spirv-cross and dxc must be on the path.
 #
-# Each directory of containers has a stamp, containers.stamp: the Maul RHI
-# release whose tools cooked them, the flags its DXC compiles passed, and
-# each container's SHA-256 beside that of the sources it was built from, the
-# modules it imports among them. The container format has no place for them,
-# and DXIL compiled without -Gis cannot be told apart by its bytes. DXC
-# without -Gis marks every float operation fast and folds the math, so
+# Each directory of containers has a stamp, containers.stamp: the flags
+# its DXC compiles passed, and each container's SHA-256 beside that of the
+# sources it was built from, the modules it imports among them, and a
+# digest of the cook that made it (toolsDigest). Each line says the last
+# for itself, since git joins the lines of two branches that cooked with
+# other tools without a conflict. The container format has no place for
+# them, and DXIL compiled without -Gis cannot be told apart by its bytes.
+# DXC without -Gis marks every float operation fast and folds the math, so
 # D3D12 would compute other than the source and the other APIs; this
 # refuses to cook, a game's material too, when Maul RHI's mrhi_dxil.py
-# passes no -Gis. `--check`, which the check runs and which needs no
-# tool, refuses a stamp without -Gis or with other flags than the
-# vendored mrhi_dxil.py passes, one of another Maul RHI release than the
-# vendored one, and a container that is missing, unstamped, not the
-# bytes stamped, or built from sources that have changed since. It also refuses a container in a module's generated
-# directory that no source gives, and a name a module's CMake files
-# embed that this does not make. A move of Maul RHI therefore cooks the
-# containers again.
+# passes no -Gis. `--check`, which the check runs and which needs no tool,
+# refuses a stamp without -Gis or with other flags than the vendored
+# mrhi_dxil.py passes, and a container that is missing, unstamped, not the
+# bytes stamped, of another cook than this tree's, or built from sources
+# that have changed since. It also refuses a container in a module's
+# generated directory that no source gives, and a name a module's CMake
+# files embed that this does not make. A move of Maul RHI therefore cooks
+# the containers again where it changes the tools, and not where it
+# changes the driver alone.
 #
 # A cook also reads the size of every block its shaders read out of the
 # SPIR-V and refuses an interface whose `min_size` is another: WebGPU alone
@@ -67,6 +70,7 @@
 import ast
 import glob
 import hashlib
+import importlib.util
 import json
 import os
 import platform
@@ -79,6 +83,9 @@ import tarfile
 import tempfile
 import urllib.request
 import zipfile
+
+# Maul RHI's tools are imported here: no bytecode goes into the vendored tree.
+sys.dont_write_bytecode = True
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SHARED = os.path.join(ROOT, "modules", "render", "shaders")
@@ -190,12 +197,52 @@ def dxcFlags(root):
     return None
 
 
-def rhiRelease(root):
-    """The vendored Maul RHI's release, from its version macros."""
-    with open(os.path.join(root, "third_party", "maul-rhi", "include", "maul-rhi", "base.h"), encoding="utf-8") as file:
+# Maul RHI's tools that shape no container: they fetch tools and write glue.
+SHAPELESS = ("fetch_shader_tools.py", "gen_web_glue.py")
+
+
+def cookOf(root):
+    """The code of root's gen_shaders.py that shapes a container: `build` and
+    every definition it reaches, with the pinned Slang's version. Without
+    its comments, whose change makes no other container."""
+    with open(os.path.join(root, "tools", "gen_shaders.py"), encoding="utf-8") as file:
         text = file.read()
-    parts = [re.search(rf"^#define MRHI_VERSION_{part} (\d+)$", text, re.M) for part in ("MAJOR", "MINOR", "PATCH")]
-    return ".".join(part.group(1) for part in parts) if all(parts) else None
+    defined = {}
+    for node in ast.parse(text).body:
+        if isinstance(node, ast.FunctionDef):
+            defined[node.name] = node
+        elif isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+            defined[node.targets[0].id] = node
+    reached, left = set(), ["build", "SLANG_VERSION"]
+    while left:
+        name = left.pop()
+        if name in defined and name not in reached:
+            reached.add(name)
+            left += [each.id for each in ast.walk(defined[name]) if isinstance(each, ast.Name)]
+    lines = text.splitlines()
+    return "\n".join(line for name in sorted(reached)
+                     for line in lines[defined[name].lineno - 1:defined[name].end_lineno]
+                     if line.strip() and not line.lstrip().startswith("#"))
+
+
+def toolsDigest(root):
+    """One digest of all that shapes a container beside its sources: Maul
+    RHI's tools, which hold the pins of DXC and SPIRV-Cross, the options
+    they are run with, the Metal versions and the container's format; what
+    its writer reads of the contract; and this script's own cook, with
+    Slang's pin and options."""
+    folder = os.path.join(root, "third_party", "maul-rhi", "tools")
+    whole = hashlib.sha256()
+    whole.update(digestOfSources(root, [path for path in glob.glob(os.path.join(folder, "*.py"))
+                                        if os.path.basename(path) not in SHAPELESS]).encode())
+    # The writer says which of the contract's values it reads.
+    loaded = importlib.util.spec_from_file_location("mrhi_container", os.path.join(folder, "mrhi_container.py"))
+    writer = importlib.util.module_from_spec(loaded)
+    loaded.loader.exec_module(writer)
+    with open(writer.CONTRACT, encoding="utf-8") as file:
+        whole.update(writer.Enums(json.load(file)).canonical())
+    whole.update(cookOf(root).encode())
+    return whole.hexdigest()
 
 
 def strictFlags():
@@ -285,14 +332,15 @@ def digest(path):
 
 def stamp(directory, names, flags):
     lines = [
-        "# Written by tools/gen_shaders.py and read by its --check: the Maul RHI",
-        "# release whose tools cooked these containers, the flags its DXC",
-        "# compiles passed, and each container's SHA-256, then that of its sources.",
-        f"maul-rhi {rhiRelease(ROOT)}",
+        "# Written by tools/gen_shaders.py and read by its --check: the flags its DXC",
+        "# compiles passed, and each container's SHA-256, then that of its sources,",
+        "# then a digest of the cook that made it.",
         f"dxc-flags {' '.join(flags)}",
     ]
     sources = sourceDigests(ROOT, directory)
-    lines += [f"container {name} {digest(os.path.join(directory, name))} {sources[name]}" for name in sorted(names)]
+    tools = toolsDigest(ROOT)
+    lines += [f"container {name} {digest(os.path.join(directory, name))} {sources[name]} {tools}"
+              for name in sorted(names)]
     with open(os.path.join(directory, STAMP), "w", encoding="utf-8", newline="\n") as file:
         file.write("\n".join(lines) + "\n")
 
@@ -326,7 +374,7 @@ def problems(root):
     when every one is current."""
     found = []
     flags = dxcFlags(root)
-    release = rhiRelease(root)
+    tools = toolsDigest(root)
     for directory, names in containers(root).items():
         path = os.path.join(directory, STAMP)
         shown = os.path.relpath(path, root)
@@ -335,19 +383,19 @@ def problems(root):
             continue
         with open(path, encoding="utf-8") as file:
             text = file.read()
-        stamped = re.search(r"^maul-rhi (\S+)$", text, re.M)
-        if stamped is None or stamped.group(1) != release:
-            found.append(f"{shown}: cooked with Maul RHI {stamped.group(1) if stamped else 'of no release'}, "
-                         f"the vendored one is {release}")
         cooked = re.search(r"^dxc-flags (.*)$", text, re.M)
         if cooked is None or "-Gis" not in cooked.group(1).split():
             found.append(f"{shown}: its DXIL was compiled without -Gis")
         elif flags is None or cooked.group(1) != " ".join(flags):
             found.append(f"{shown}: its DXIL was compiled with {cooked.group(1)}, the vendored mrhi_dxil.py "
                          f"passes {' '.join(flags) if flags else 'no flags it states'}")
-        told = re.findall(r"^container (\S+) ([0-9a-f]{64}) ([0-9a-f]{64})$", text, re.M)
-        hashes = {name: made for name, made, _ in told}
-        cookedFrom = {name: sources for name, _, sources in told}
+        told = re.findall(r"^container (\S+) ([0-9a-f]{64}) ([0-9a-f]{64})(?: ([0-9a-f]{64}))?$", text, re.M)
+        hashes = {name: made for name, made, _, _ in told}
+        cookedFrom = {name: sources for name, _, sources, _ in told}
+        others = sorted(name for name, _, _, by in told if by != tools)
+        if others:
+            found.append(f"{shown}: {len(others)} of {len(told)} containers were cooked by other tools than this "
+                         f"tree's, {others[0]} the first; run tools/gen_shaders.py")
         current = sourceDigests(root, directory)
         for name in names:
             held = os.path.join(directory, name)
