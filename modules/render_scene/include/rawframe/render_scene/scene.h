@@ -1155,6 +1155,10 @@ public:
     /// through `camera` and culled to its view, those in view in the order
     /// of their meshes, then of their entities, then of their components.
     const SceneFrame& queue(const SceneCamera& camera);
+    /// The frame queued last was never drawn, as when the device was busy: the
+    /// next one's motion, and what else it has of the frame before, is from the
+    /// one drawn before it, whose picture is still the one kept.
+    void undrawn() noexcept;
 
     /// The lines each frame from the next draws, in place of those
     /// before, at most `kMostSceneLines`.

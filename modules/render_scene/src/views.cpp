@@ -147,6 +147,7 @@ void TextureViews::present(execution::MonotonicInstant now, ScenePictures& pictu
             if (each.resend) {
                 frames_[at].frame = each.offered;
                 each.resend = false;
+                each.undrawn = false;
             }
             continue;
         }
@@ -155,6 +156,10 @@ void TextureViews::present(execution::MonotonicInstant now, ScenePictures& pictu
         each.camera.elapsed =
             each.presented.has_value() ? static_cast<float>((now - *each.presented).nanoseconds) / 1e9F : 0.0F;
         each.presented = now;
+        if (each.undrawn) {
+            each.scene->undrawn();
+            each.undrawn = false;
+        }
         const SceneFrame& kFrame = each.scene->queue(each.camera);
         pictures.ask(kFrame.lights.environment);
         pictures.ask(kFrame.lights.nextEnvironment);
@@ -168,6 +173,7 @@ void TextureViews::present(execution::MonotonicInstant now, ScenePictures& pictu
 void TextureViews::missed(std::uint64_t id) noexcept {
     const auto kView = std::ranges::find(views_, id, &TextureView::id);
     if (kView != views_.end() && kView->offered != nullptr) {
+        kView->undrawn = true;
         kView->resend = true;
         ++missed_;
     }
@@ -179,6 +185,7 @@ void TextureViews::undrawn() noexcept {
         if (frames_[at].frame == nullptr) {
             continue;
         }
+        each.undrawn = true;
         if (each.onDemand) {
             // Counted once, where the device said it missed it too.
             missed_ += each.resend ? 0 : 1;

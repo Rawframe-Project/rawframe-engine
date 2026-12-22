@@ -24,12 +24,9 @@ namespace rawframe::render_scene {
 
 struct Scene::State {
     SceneSettings settings;
-    /// The presented World's time, and the one the frame before showed.
+    /// The presented World's time, and the wind to draw in.
     double seconds = 0;
-    std::optional<double> queuedSeconds;
-    /// The wind to draw in, and the one the frame before was drawn in.
     SceneWind blowing;
-    std::optional<SceneWind> queuedWind;
     std::vector<world::ColumnQuery> models;
     std::optional<world::ColumnQuery> sun;
     std::optional<world::ColumnQuery> sky;
@@ -111,19 +108,35 @@ struct Scene::State {
     bool gradedSky = false;
     std::vector<const ModelInstance*> order;
     SceneFrame frame;
-    /// What the frame before drew: each model's turn and scale, and
-    /// its place in the World, by entity and component; and this frame's,
-    /// as it is queued.
+    /// What a frame drew of a model: its turn and scale, and its place in the
+    /// World.
     struct Placement {
         std::array<float, 9> turned{};
         std::array<double, 3> position{};
         /// The palette it was posed with, if posed.
         std::vector<Matrix> palette;
     };
-    std::map<std::pair<world::EntityHandle, std::uint32_t>, Placement> placed;
-    std::map<std::pair<world::EntityHandle, std::uint32_t>, Placement> placing;
-    /// The eye the frame before was seen from, if it saw, and its view and
-    /// projection, unjittered; the frames queued.
+    /// What a later frame measures its motion from: each model as it was drawn,
+    /// by entity and component; the World's time and wind; the eye, if it saw,
+    /// and its view and projection, unjittered; and whether it was metered.
+    struct Drawn {
+        std::map<std::pair<world::EntityHandle, std::uint32_t>, Placement> placed;
+        std::optional<double> seconds;
+        std::optional<SceneWind> wind;
+        std::optional<std::array<double, 3>> eye;
+        Matrix viewProjection{};
+        bool metered = false;
+        /// The seconds since the frame before it.
+        float elapsed = 0;
+    };
+    /// The frame drawn last, whose picture is the one kept, and the one queued
+    /// after it, which takes its place once the next is queued, unless it was
+    /// never drawn; and the seconds since the one drawn that frames never drawn
+    /// were to be metered over.
+    Drawn before;
+    Drawn latest;
+    bool undrawn = false;
+    float unmetered = 0;
     /// Every model a punctual light's shadow may take, with its bounding
     /// sphere relative to the eye, in draw order; and whether each light
     /// kept for the view asks for shadows.
@@ -133,13 +146,11 @@ struct Scene::State {
     std::vector<ClusterName> named;
     /// The models near enough to cast into the sun's cascades.
     std::vector<ShadowCandidate> sunCandidates;
-    std::optional<std::array<double, 3>> previousEye;
-    Matrix previousViewProjection{};
+    /// The frames queued that were drawn.
     std::uint64_t frames = 0;
-    /// Whether the eye went on from the frame before, not first nor cut
-    /// away; and whether that frame was metered.
+    /// Whether the eye went on from the frame drawn last, not first nor cut
+    /// away.
     bool continuous = false;
-    bool meteredBefore = false;
 
     /// The camera's post processes as the frame runs them.
     void postProcessesOf(const SceneCamera& camera);

@@ -238,6 +238,7 @@ public:
             if (!taken_) {
                 textureViews_.undrawn();
                 notTaken_ += queued_ != nullptr ? 1 : 0;
+                undrawn();
             }
             taken_ = false;
             queued_ = nullptr;
@@ -652,6 +653,23 @@ private:
         }
         textureViews_.extract(*kView.world, settings_, shown_, wind_, posesOf(*kView.world), cameras_, emitter_);
         extractPlayers();
+    }
+
+    /// The device drew none of the frames queued last: each scene that queued
+    /// one learns it.
+    void undrawn() noexcept {
+        if (queued_ != nullptr) {
+            scene_->undrawn();
+        }
+        for (std::size_t at = 0; at < eyeFrames_.size(); ++at) {
+            eyeScenes_[at]->undrawn();
+        }
+        // The first region shows the scene's own frame.
+        for (std::size_t at = 1; at < regionFrames_.size(); ++at) {
+            if (regionFrames_[at].frame != nullptr) {
+                (splits_ > 0 ? splitScenes_[at - 1] : localPlayers_[at - 1].scene)->undrawn();
+            }
+        }
     }
 
     /// The first player's World extracted again into each headset eye's

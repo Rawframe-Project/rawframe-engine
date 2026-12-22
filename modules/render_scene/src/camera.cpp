@@ -5,7 +5,7 @@
 
 namespace rawframe::render_scene {
 
-SceneMetering meteringOf(const SceneCamera& camera) noexcept {
+SceneMetering meteringOf(const SceneCamera& camera, float unmetered) noexcept {
     if (!camera.metering.has_value()) {
         return {};
     }
@@ -31,7 +31,8 @@ SceneMetering meteringOf(const SceneCamera& camera) noexcept {
     asked.low = std::clamp(asked.low, 0.0F, 1.0F);
     asked.high = std::clamp(asked.high, asked.low, 1.0F);
     asked.centered = std::clamp(asked.centered, 0.0F, 1.0F);
-    const float kElapsed = std::isfinite(camera.elapsed) ? std::clamp(camera.elapsed, 0.0F, 0.25F) : 0.0F;
+    const float kSeconds = camera.elapsed + unmetered;
+    const float kElapsed = std::isfinite(kSeconds) ? std::clamp(kSeconds, 0.0F, 0.25F) : 0.0F;
     return {.enabled = true, .settings = asked, .elapsed = kElapsed};
 }
 
