@@ -274,6 +274,11 @@ RAWFRAME_TEST(MusicLandsOnTheFrameTheBeatAndTheBar) {
                     near(player.left[170'399], heard(0.8F)) && near(player.left[170'400], heard(0.2F)));
     const MusicPosition kCalm = player.music->position();
     RAWFRAME_EXPECT(kCalm.clip == 0 && kCalm.bar == 0 && kCalm.beat == 2);
+    // Chase asked for and then calm again: calm plays on, with no hit at
+    // its next beat, frame 242,400.
+    RAWFRAME_EXPECT(player.music->play("chase") && player.music->play("calm"));
+    player.run(244'800);
+    RAWFRAME_EXPECT(near(player.left[243'600], heard(0.2F)));
     // Stopped at its end: calm's bar, round again from 170,400, ends at
     // 266,400.
     player.music->stop(0, MusicOn::End);
@@ -301,6 +306,15 @@ RAWFRAME_TEST(APlaylistFadesInAndGoesRound) {
     RAWFRAME_EXPECT(player.music->play("round"));
     player.run(2400 + 192'000 + 9600);
     RAWFRAME_EXPECT(near(player.left[2400 + 192'000 + 9599], heard(0.3F)) && player.music->statistics().clips == 3);
+    // Not updated for five clips, it plays one of them, from the next bar.
+    std::vector<float> out(960);
+    while (player.mixer->clock() < 2400 + (8 * 96'000) + 4800) {
+        player.mixer->render(out);
+    }
+    player.left.resize(player.mixer->clock());
+    player.run(2400 + (9 * 96'000) + 4800);
+    RAWFRAME_EXPECT(player.left[2400 + (9 * 96'000) - 1] == 0 && player.left[2400 + (9 * 96'000)] > 0 &&
+                    player.music->statistics().clips == 4);
 }
 
 RAWFRAME_TEST(FromSilenceMusicKeepsTheWorldsBar) {
@@ -325,11 +339,14 @@ RAWFRAME_TEST(FromSilenceMusicKeepsTheWorldsBar) {
                     near(player.left[43'200 + 480 + 96'000], heard(0.3F)));
     player.music->stop(0);
     player.run(153'600);
-    // Half a second before the grid begins: calm begins with it.
-    RAWFRAME_EXPECT(player.music->play("calm", -0.5));
-    player.music->update(0);
-    player.run(182'400);
-    RAWFRAME_EXPECT(player.left[177'599] == 0 && near(player.left[177'600], heard(0.3F)));
+    // More than a bar before the grid begins: calm begins with it. Asked
+    // for near its start, before a frame of it sounds, chase takes its place
+    // there; and nothing begins of what silence was asked for meanwhile.
+    RAWFRAME_EXPECT(player.music->play("calm", -2.5));
+    player.run(268'800);
+    RAWFRAME_EXPECT(player.music->play("chase"));
+    player.run(278'400);
+    RAWFRAME_EXPECT(player.left[273'599] == 0 && near(player.left[273'600], heard(0.4F * 0.70795F)));
 }
 
 RAWFRAME_TEST(MusicIsRefusedSoundsItCannotPlay) {
@@ -339,6 +356,9 @@ RAWFRAME_TEST(MusicIsRefusedSoundsItCannotPlay) {
     auto sounds = *Sounds::create(*mixer, layout, {});
     LoadedSound spatial = constant(0.5F, 100);
     spatial.declaration.attenuation = Attenuation{.minimumDistance = 1, .maximumDistance = 10};
+    LoadedSound late = constant(0.5F, 100);
+    late.declaration.loading = Loading::OnDemand;
+    const std::size_t kLate = *sounds->add(std::move(late));
     const std::size_t kFlat = *sounds->add(constant(0.5F, 100));
     const std::size_t kSpatial = *sounds->add(std::move(spatial));
     const auto kRead = readMusic(kMusic);
@@ -348,8 +368,10 @@ RAWFRAME_TEST(MusicIsRefusedSoundsItCannotPlay) {
     }
     const std::vector<std::size_t> kShort = {kFlat, kFlat, kFlat};
     const std::vector<std::size_t> kWithSpatial = {kFlat, kSpatial, kFlat, kFlat};
+    const std::vector<std::size_t> kWithLate = {kFlat, kLate, kFlat, kFlat};
     const std::vector<std::size_t> kMissing = {kFlat, kFlat, kFlat, 9};
     RAWFRAME_EXPECT(!Music::create(*sounds, *mixer, *kRead, kShort).has_value() &&
                     !Music::create(*sounds, *mixer, *kRead, kWithSpatial).has_value() &&
+                    !Music::create(*sounds, *mixer, *kRead, kWithLate).has_value() &&
                     !Music::create(*sounds, *mixer, *kRead, kMissing).has_value());
 }
