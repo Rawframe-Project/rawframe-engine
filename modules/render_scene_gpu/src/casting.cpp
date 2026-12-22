@@ -55,8 +55,10 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
                 return failed("the casters could not be set up", outcome);
             }
             // A caster whose material moves its vertices is moved by its
-            // program, once its pipeline is made; it samples no
-            // texture there, so the table stays.
+            // program, once its pipeline is made: the scene's table
+            // stays, since only the material's own holds what a vertex
+            // reads.
+            const render_scene::SceneTextures* bound = nullptr;
             for (const Run& run : kSquare.casters->solid) {
                 mrhiGraphicsPipelineId wanted = pipelines.casting.pipeline;
                 if (const Asked* kOwn = run.program != nullptr
@@ -73,6 +75,17 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
                         return failed("a material's program could not be set", outcome);
                     }
                     set = wanted;
+                    bound = nullptr;
+                }
+                if ((wanted.index1 != pipelines.casting.pipeline.index1 ||
+                     wanted.generation != pipelines.casting.pipeline.generation) &&
+                    (bound == nullptr || *bound != run.texture)) {
+                    if (const mrhiResult kOutcome =
+                            bindOwnTable(native, pass, *with.textures, pipelines, *run.program, run.texture);
+                        kOutcome != mrhi_success) {
+                        return failed("a material's own textures could not be bound", kOutcome);
+                    }
+                    bound = &run.texture;
                 }
                 RAWFRAME_TRY(kDraw(run));
             }
@@ -113,6 +126,14 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
                 if (const mrhiResult kOutcome = mrhiPass_SetBindings(native, pass, 0, binding.data(), binding.size());
                     kOutcome != mrhi_success) {
                     return failed("a masked caster's texture could not be bound", kOutcome);
+                }
+                if (wanted.index1 != pipelines.cutCasting.pipeline.index1 ||
+                    wanted.generation != pipelines.cutCasting.pipeline.generation) {
+                    if (const mrhiResult kOutcome =
+                            bindOwnTable(native, pass, *with.textures, pipelines, *run.program, run.texture);
+                        kOutcome != mrhi_success) {
+                        return failed("a material's own textures could not be bound", kOutcome);
+                    }
                 }
                 bound = run.texture;
             }

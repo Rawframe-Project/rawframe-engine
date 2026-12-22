@@ -123,6 +123,10 @@ result::Result<Artifact> cookProgram(const graph::Document& document,
         std::ofstream written{kWork / "program.slang", std::ios::binary};
         written << kGenerated.source;
     }
+    if (!kGenerated.bindings.empty()) {
+        std::ofstream written{kWork / "program.json", std::ios::binary};
+        written << kGenerated.bindings;
+    }
     auto child = process::Child::start(process::ChildSettings{
         .program = tools.python,
         .arguments = {tools.generator.string(), "--material", (kWork / "program.slang").string(), kWork.string()},
@@ -150,8 +154,7 @@ result::Result<Artifact> cookProgram(const graph::Document& document,
                                    .moves = kGenerated.moves,
                                    .transmits = kGenerated.transmits,
                                    .parameters = kGenerated.parameters,
-                                   .textures = kGenerated.textures,
-                                   .textureInputs = kGenerated.textureInputs};
+                                   .textures = kGenerated.textures};
     // The scene's containers and the shadow's, a backend each.
     constexpr std::array<std::string_view, material::kProgramContainers> kSuffixes = {
         ".mrsc", ".metal.mrsc", ".d3d12.mrsc"};
@@ -164,7 +167,7 @@ result::Result<Artifact> cookProgram(const graph::Document& document,
         made.parameters = values->parameters;
         for (std::size_t slot = 0; slot < made.textures.size(); ++slot) {
             if (values->textures.at(slot) != 0) {
-                made.textures[slot].id = values->textures.at(slot);
+                made.textures[slot].texture.id = values->textures.at(slot);
             }
         }
     }

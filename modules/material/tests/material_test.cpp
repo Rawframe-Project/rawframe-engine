@@ -547,7 +547,7 @@ RAWFRAME_TEST(WhatTheBlobCannotFoldIsWrittenAsSlang) {
                     kSource.contains("made.roughness = v0.a;") && kSource.contains("made.metalness = 0.0;") &&
                     kSource.contains("made.normal = point.normal;") &&
                     kSource.contains("export struct Material : IMaterial = Generated;"));
-    RAWFRAME_EXPECT(kMade->textures.size() == 1 && kMade->textures[0].id == 0xa44ecb4a39ac5cc8ULL);
+    RAWFRAME_EXPECT(kMade->textures.size() == 1 && kMade->textures[0].texture.id == 0xa44ecb4a39ac5cc8ULL);
     std::size_t sampled = 0;
     for (std::size_t at = kSource.find(".Sample("); at != std::string::npos; at = kSource.find(".Sample(", at + 1)) {
         ++sampled;
@@ -558,14 +558,16 @@ RAWFRAME_TEST(WhatTheBlobCannotFoldIsWrittenAsSlang) {
 }
 
 RAWFRAME_TEST(AProgramMaterialRoundTripsAndRefusesWhatItWouldNotWrite) {
-    // States, parameters, two textures at their slots, and a scene's
+    // States, parameters, two textures the fragment stage samples and one
+    // the vertex stage reads by the texel, and a scene's
     // and a shadow's container a backend.
     ProgramMaterial made{
         .shading = Shading::Unlit, .blend = Blend::Masked, .alphaCutoff = 0.25F, .doubleSided = true, .moves = true};
-    made.textures = {{.id = 0xa44ecb4a39ac5cc8ULL}, {.id = 7, .filter = Filter::Nearest, .address = Address::Clamp}};
+    made.textures = {{.texture = {.id = 0xa44ecb4a39ac5cc8ULL}},
+                     {.texture = {.id = 7, .filter = Filter::Nearest, .address = Address::Clamp}, .input = 3},
+                     {.texture = {.id = 8}, .stage = TextureStage::Vertex, .read = TextureRead::Texel}};
     made.parameters[0] = 2;
     made.parameters[31] = -0.5F;
-    made.textureInputs = {0, 3, 0, 0};
     for (std::size_t at = 0; at < made.containers.size(); ++at) {
         made.containers.at(at) = {std::byte{'M'}, std::byte{'R'}, std::byte{'S'}, std::byte{'C'}, std::byte(at)};
         made.shadows.at(at) = {std::byte{'M'}, std::byte{'R'}, std::byte{'S'}, std::byte{'C'}, std::byte(at + 3)};
@@ -574,7 +576,7 @@ RAWFRAME_TEST(AProgramMaterialRoundTripsAndRefusesWhatItWouldNotWrite) {
     const auto kRead = decodeProgram(kBytes);
     RAWFRAME_EXPECT(kRead.has_value() && *kRead == made);
     // Every prefix, a byte more, a container not Maul RHI's or none, a
-    // texture naming none, a fifth texture, and states out of their sets.
+    // texture naming none, a texture past the fragment stage's, and states out of their sets.
     for (std::size_t length = 0; length < kBytes.size(); ++length) {
         RAWFRAME_EXPECT(refusedWith(decodeProgram(std::span{kBytes}.first(length)), MaterialError::Invalid));
     }
@@ -588,24 +590,29 @@ RAWFRAME_TEST(AProgramMaterialRoundTripsAndRefusesWhatItWouldNotWrite) {
     bad.shadows[2].clear();
     RAWFRAME_EXPECT(refusedWith(decodeProgram(encodeProgram(bad)), MaterialError::Invalid));
     // Formats 1 to 3, without the shadow's, the parameters, or the texture
-    // inputs, are read no more; nor a parameter not finite, nor a texture
+    // inputs, and 5, without a texture's stage, are read no more; nor a parameter not finite, nor a texture
     // given by a ninth input.
     std::vector<std::byte> older = kBytes;
-    for (const std::byte kFormat : {std::byte{1}, std::byte{2}, std::byte{3}}) {
+    for (const std::byte kFormat : {std::byte{1}, std::byte{2}, std::byte{3}, std::byte{5}}) {
         older[4] = kFormat;
         RAWFRAME_EXPECT(refusedWith(decodeProgram(older), MaterialError::Invalid));
     }
     bad = made;
-    bad.textureInputs[0] = 9;
+    bad.textures[0].input = 9;
     RAWFRAME_EXPECT(refusedWith(decodeProgram(encodeProgram(bad)), MaterialError::Invalid));
     bad = made;
     bad.parameters[3] = std::numeric_limits<float>::infinity();
     RAWFRAME_EXPECT(refusedWith(decodeProgram(encodeProgram(bad)), MaterialError::Invalid));
     bad = made;
-    bad.textures[1].id = 0;
+    bad.textures[1].texture.id = 0;
     RAWFRAME_EXPECT(refusedWith(decodeProgram(encodeProgram(bad)), MaterialError::Invalid));
     bad = made;
-    bad.textures.resize(5, SampledTexture{.id = 1});
+    bad.textures.assign(kFragmentTextures + 1, ProgramTexture{.texture = {.id = 1}});
+    RAWFRAME_EXPECT(refusedWith(decodeProgram(encodeProgram(bad)), MaterialError::Invalid));
+    // The fragment stage's come first, so its slots are the same whatever
+    // the vertex stage reads.
+    bad = made;
+    std::swap(bad.textures[0], bad.textures[2]);
     RAWFRAME_EXPECT(refusedWith(decodeProgram(encodeProgram(bad)), MaterialError::Invalid));
     std::vector<std::byte> blended = kBytes;
     blended[9] = std::byte{3};
@@ -639,7 +646,7 @@ RAWFRAME_TEST(AGraphIsWrittenAsTheSlangItsHandwrittenTwinIsCheckedAgainst) {
     const std::string_view kGolden{reinterpret_cast<const char*>(kFadedGraph.data()), kFadedGraph.size()};
     RAWFRAME_EXPECT(kWritten.has_value() && kWritten->source == kGolden);
     RAWFRAME_EXPECT(kWritten.has_value() && kWritten->textures.size() == 1 &&
-                    kWritten->textures[0].id == 0xa44ecb4a39ac5cc8ULL);
+                    kWritten->textures[0].texture.id == 0xa44ecb4a39ac5cc8ULL);
 }
 
 RAWFRAME_TEST(ANodeEveryPathReachesIsTypedOnce) {

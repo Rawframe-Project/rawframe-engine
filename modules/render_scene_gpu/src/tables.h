@@ -1,6 +1,7 @@
 #pragma once
 
 #include "pipelines.h"
+#include "rawframe/material/material.h"
 #include "rawframe/render/textures.h"
 #include "rawframe/render_scene/scene.h"
 
@@ -35,5 +36,15 @@ void bindTexture(const render::DeviceTextures& textures,
                  mrhiBinding& image,
                  mrhiBinding& filter,
                  const render_scene::SceneTexture& texture) noexcept;
+
+/// The textures of a program material's own table, set for the pipeline set
+/// on `pass`, one of the program's: each held this frame, or white. Does
+/// nothing for a program with no table of its own.
+[[nodiscard]] mrhiResult bindOwnTable(mrhiDevice* native,
+                                      mrhiPassId pass,
+                                      const render::DeviceTextures& textures,
+                                      const Pipelines& pipelines,
+                                      const material::ProgramMaterial& program,
+                                      const render_scene::SceneTextures& given) noexcept;
 
 } // namespace rawframe::render_scene_gpu

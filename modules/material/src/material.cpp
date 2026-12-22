@@ -680,6 +680,9 @@ result::Result<Material> compiled(const graph::Document& document) {
         if (kSampling.input.has_value()) {
             return unsupported("a texture an interface input gives is sampled by a program material");
         }
+        if (kSampling.level.has_value()) {
+            return unsupported("a texture is sampled at a level of its own by a program material");
+        }
         SampledTexture& texture = *kTexture;
         texture = kSampling.texture;
         if (kSampling.uv.has_value()) {

@@ -119,6 +119,7 @@ DRAWN_WITH = {"scene": ("vs", ("fs", "fsDecaled", "cut", "normal", "cutNormal"))
 # `--material` builds a game's, into tests/generated/NAME.CONTAINER.
 TEST_MATERIALS = (("render_scene_gpu", "checker"), ("render_scene_gpu", "faded"), ("render_scene_gpu", "faded_graph"),
                   ("render_scene_gpu", "rising_graph"), ("render_scene_gpu", "facing_graph"),
+                  ("render_scene_gpu", "heights_graph"),
                   ("render_scene_gpu", "tinted_graph"), ("render_scene_gpu", "spaced_graph"),
                   ("render_scene_gpu", "coated_graph"), ("render_scene_gpu", "brushed_graph"),
                   ("render_scene_gpu", "glass_graph"), ("render_scene_gpu", "frosted_graph"))
@@ -475,6 +476,24 @@ def fetchSlang(folder):
     print(f"RAWFRAME_SLANGC={SLANGC}")
 
 
+def reflectionOf(work, shaders, name, material):
+    """The file that tells a container's interface: `name`'s own, or, for a
+    material with a table of its own, a copy with the slots the JSON beside
+    the material tells added to the engine's."""
+    told = os.path.join(shaders, f"{name}.json")
+    own = os.path.splitext(material)[0] + ".json" if material is not None else ""
+    if not os.path.exists(own):
+        return told
+    with open(told, encoding="utf-8") as file:
+        interface = json.load(file)
+    with open(own, encoding="utf-8") as file:
+        interface["bindings"] += json.load(file)
+    made = os.path.join(work, f"{name}.own.json")
+    with open(made, "w", encoding="utf-8", newline="\n") as file:
+        json.dump(interface, file)
+    return made
+
+
 def build(work, shaders, name, material=None):
     linked = os.path.join(work, f"{name}.spv")
     source = os.path.join(shaders, f"{name}.slang")
@@ -518,7 +537,7 @@ def build(work, shaders, name, material=None):
         invariantPosition(linked, wgsl)
     withoutSource(linked)
     run("spirv-val", "--target-env", "vulkan1.3", linked)
-    reflection = os.path.join(shaders, f"{name}.json")
+    reflection = reflectionOf(work, shaders, name, material)
     metal = os.path.join(work, f"{name}_metal")
     # -B, here and below: Maul RHI's tools import its container writer, and
     # no bytecode cache is written into the vendored tree.
@@ -550,7 +569,8 @@ def main():
     checkSlang()
     # `--material <source> <directory>`: each linked container built with
     # that material, written to the directory, as the cook asks for a
-    # material the blob cannot fold.
+    # material the blob cannot fold. A JSON array beside the source, of its
+    # name, adds the slots of the material's own table.
     if len(sys.argv) == 4 and sys.argv[1] == "--material":
         shaders = os.path.join(ROOT, "modules", "render_scene_gpu", "shaders")
         with tempfile.TemporaryDirectory() as work:

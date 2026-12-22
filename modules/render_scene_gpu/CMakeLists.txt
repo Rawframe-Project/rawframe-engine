@@ -50,6 +50,13 @@ if(TARGET rawframe_render_scene_gpu_tests)
     rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
                            FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/rising_graph.shadow${RAWFRAME_SHADER_SUFFIX}.mrsc"
                            HEADER "rising_graph_shadow_container.h" SYMBOL "kRisingGraphShadow")
+    # A graph's material reading textures in both stages.
+    rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
+                           FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/heights_graph.scene${RAWFRAME_SHADER_SUFFIX}.mrsc"
+                           HEADER "heights_graph_scene_container.h" SYMBOL "kHeightsGraphScene")
+    rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
+                           FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/heights_graph.shadow${RAWFRAME_SHADER_SUFFIX}.mrsc"
+                           HEADER "heights_graph_shadow_container.h" SYMBOL "kHeightsGraphShadow")
     # A graph's material green on its front and red on its back.
     rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
                            FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/facing_graph.scene${RAWFRAME_SHADER_SUFFIX}.mrsc"

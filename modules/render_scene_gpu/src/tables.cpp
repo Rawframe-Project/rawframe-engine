@@ -1,5 +1,8 @@
 #include "tables.h"
 
+#include <array>
+#include <cstddef>
+
 namespace rawframe::render_scene_gpu {
 
 mrhiBinding bufferAt(std::uint32_t slot, mrhiResourceId resource, std::uint64_t bytes) noexcept {
@@ -76,6 +79,30 @@ void bindTexture(const render::DeviceTextures& textures,
     const std::uint64_t kHeld = textures.resource(texture.id);
     image.resource = resourceOf(kHeld != 0 ? kHeld : textures.resource(0));
     filter.sampler = pipelines.materialSamplers[samplerOf(texture.filter, texture.address)];
+}
+
+mrhiResult bindOwnTable(mrhiDevice* native,
+                        mrhiPassId pass,
+                        const render::DeviceTextures& textures,
+                        const Pipelines& pipelines,
+                        const material::ProgramMaterial& program,
+                        const render_scene::SceneTextures& given) noexcept {
+    std::array<mrhiBinding, 2 * material::kProgramTextures> table{};
+    std::uint32_t count = 0;
+    std::size_t own = 0;
+    for (const material::TextureSlot& kSlot : material::textureSlots(program.textures)) {
+        if (kSlot.table == 0) {
+            continue;
+        }
+        const render_scene::SceneTexture& kTexture = given.own.at(own++);
+        mrhiBinding filter = samplerAt(kSlot.slot + 1, pipelines.materialSamplers[0]);
+        table.at(count) = textureAt(kSlot.slot, {});
+        bindTexture(textures, pipelines, table.at(count++), filter, kTexture);
+        if (kSlot.sampler) {
+            table.at(count++) = filter;
+        }
+    }
+    return count == 0 ? mrhi_success : mrhiPass_SetBindings(native, pass, 1, table.data(), count);
 }
 
 } // namespace rawframe::render_scene_gpu
