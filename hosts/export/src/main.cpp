@@ -27,10 +27,10 @@
 // export under the publisher `local`, and its secret deleted once the Build
 // is signed.
 //
-// The client's window carries `--title`, the game's directory name unless
-// given, and the icon `--icon` names, a square image of 16 pixels a
-// side or more (PNG, JPEG, BMP, or TGA), else the game's own `icon.png`
-// where it has one; a native folder only.
+// The client's window, or the page of a web export, carries `--title`, the
+// game's directory name unless given. A native folder's window has the icon
+// `--icon` names, a square image of 16 pixels a side or more (PNG, JPEG, BMP,
+// or TGA), else the game's own `icon.png` where it has one.
 //
 // The game is `<directory name>.game` unless named. The tools (rawframe-cook,
 // rawframe-build, rawframe-server, rawframe-client, rawframe-play) are found
@@ -58,7 +58,7 @@
 // static file server: its page (`index.html`, with the page's modules under
 // `page/`), the web client (`client.wasm`), Maul Window's and Maul RHI's
 // page sides, the Composition, the library, and `play.json`, which names
-// them, the configuration the client plays, and the server's port.
+// them, the title, the configuration the client plays, and the server's port.
 // `server/` holds the dedicated server and its configuration: it listens on
 // every address at the port, for browsers over WebTransport, with an
 // identity made as it starts, whose fingerprint it writes into `web/` for

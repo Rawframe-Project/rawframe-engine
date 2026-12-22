@@ -10,7 +10,7 @@ The game is `<directory name>.game` unless `--game` names it. The tools (`rawfra
 
 ## A native folder
 
-The default. Running the folder's launcher, named after the game, starts the game's server on this machine's loopback and then a client pinned to the certificate the server makes. The port is taken from the game's identity (20000 to 29999), so two exported games run at once; `--port` names one. `--title` sets the window's title and `--icon <image>` its icon (else the game's own `icon.png`).
+The default. Running the folder's launcher, named after the game, starts the game's server on this machine's loopback and then a client pinned to the certificate the server makes. The port is taken from the game's identity (20000 to 29999), so two exported games run at once; `--port` names one. `--title` sets the title of the window, or of a web export's page, and `--icon <image>` its icon (else the game's own `icon.png`).
 
 ## Signing
 

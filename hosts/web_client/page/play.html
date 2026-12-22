@@ -6,13 +6,15 @@
 <title>Rawframe</title>
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
-  canvas { display: block; width: 100%; height: 100%; }
+  /* The game fills the page and follows it. The client asks for a window of
+     its own size, which is written on the canvas itself. */
+  canvas { display: block; width: 100% !important; height: 100% !important; }
   #unplayable { max-width: 36em; margin: 20vh auto; padding: 0 16px; color: #ddd; font: 16px/1.5 system-ui, sans-serif; }
 </style>
 </head>
 <body>
 <script type="module">
-// A web game as exported: play.json names the game's Composition,
+// A web game as exported: play.json names the game's title, its Composition,
 // the library's files, the configuration, and the port its server listens
 // on; the server's certificate is trusted by the fingerprint the server
 // writes beside this page as it listens (`fingerprint`), or where none is
@@ -46,6 +48,8 @@ if (adapter === null) {
     throw new Error('no WebGPU adapter');
 }
 const setup = await (await fetch('play.json', { cache: 'no-store' })).json();
+// The game's title from the start, while the rest is still fetched.
+document.title = setup.title ?? document.title;
 const pinned = await fetch('fingerprint', { cache: 'no-store' });
 const transport = new PageTransport({ certificateHashes: pinned.ok ? [(await pinned.text()).trim()] : [] });
 const client = await WebClient.load(await WebAssembly.compileStreaming(fetch('client.wasm')),
