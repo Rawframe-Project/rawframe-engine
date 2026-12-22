@@ -581,7 +581,8 @@ RAWFRAME_TEST(AConstantIsWrittenAsItsTypedValue) {
 }
 
 RAWFRAME_TEST(AGraphColoredByItsFaceIsWrittenAsTheSlangTheScenesTestsDraw) {
-    // facing.material is green on its front and red on its back;
+    // facing.material is green on its front and red on its back, where it
+    // is a quarter opaque;
     // the scene's tests draw what it is written as, facing_graph.slang,
     // word for word. A vertex has no face to read.
     const std::string_view kDocument{reinterpret_cast<const char*>(kFacingMaterial.data()), kFacingMaterial.size()};

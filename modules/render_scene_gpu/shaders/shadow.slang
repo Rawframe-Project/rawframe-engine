@@ -90,13 +90,15 @@ Bare vs(Caster caster)
 }
 
 // What the cut needs of a masked caster: its color, its material's place,
-// and its texture coordinates.
+// its texture coordinates, and whether its model is mirrored, whose faces
+// wind the other way.
 struct Cut
 {
     float4 position : SV_Position;
     [[vk::location(1)]] float4 color;
     [[vk::location(5)]] nointerpolation uint material;
     [[vk::location(6)]] float2 uv;
+    [[vk::location(7)]] nointerpolation uint mirrored;
 }
 
 [shader("vertex")]
@@ -107,6 +109,7 @@ Cut vsCut(Caster caster)
     cut.color = caster.color;
     cut.material = uint(caster.material);
     cut.uv = caster.uv;
+    cut.mirrored = dot(caster.model0.xyz, cross(caster.model1.xyz, caster.model2.xyz)) < 0.0 ? 1u : 0u;
     return cut;
 }
 
@@ -128,7 +131,7 @@ void cut(Cut cut, bool front: SV_IsFrontFace)
     point.position = float3(0.0);
     point.time = cascade.time.xy;
     point.view = float3(0.0, 0.0, 1.0);
-    point.front = front;
+    point.front = front != (cut.mirrored != 0u);
     point.spaces = spacesOf(float4(1.0, 0.0, 0.0, 0.0), float4(0.0, 1.0, 0.0, 0.0), float4(0.0, 0.0, 1.0, 0.0));
     const Evaluated evaluated = Material.evaluate(point);
     const float4 states = materials[blobOf(cut.material) + 3u];
@@ -142,7 +145,7 @@ void cut(Cut cut, bool front: SV_IsFrontFace)
     // Every input read whatever the material reads, as the scene's are: an
     // input left unread is dropped from the entry, and D3D12 refuses a
     // pixel shader whose inputs are not its vertex shader's outputs.
-    const bool unreadable = isnan(cut.color.x + float(cut.material) + cut.uv.x);
+    const bool unreadable = isnan(cut.color.x + float(cut.material) + cut.uv.x + float(cut.mirrored));
     if (evaluated.opacity < states.z || noise >= covers || unreadable)
     {
         discard;
