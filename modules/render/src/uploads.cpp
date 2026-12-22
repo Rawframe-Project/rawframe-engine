@@ -81,7 +81,10 @@ void UploadBudget::needs(std::uint64_t bytes) noexcept {
 }
 
 std::uint64_t UploadBudget::needsLeft() const noexcept {
-    return (total_ / 4) - std::min(total_ / 4, needed_);
+    // Within the frame too, beside what its shares took, with room for what
+    // nobody names: materials, a view's block.
+    const std::uint64_t kUsed = taken_ + needed_ + (total_ / 8);
+    return std::min((total_ / 4) - std::min(total_ / 4, needed_), total_ - std::min(total_, kUsed));
 }
 
 void UploadBudget::submitted(std::uint64_t written) noexcept {

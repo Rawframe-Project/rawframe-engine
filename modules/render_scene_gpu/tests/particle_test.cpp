@@ -13,6 +13,7 @@
 #include "rawframe/render/uploads.h"
 #include "rawframe/render_scene_gpu/renderer.h"
 #include "rawframe/test/test.h"
+#include "rawframe/texture/texture.h"
 
 #include <array>
 #include <cmath>
@@ -21,6 +22,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <utility>
 #include <vector>
 
 using namespace rawframe;
@@ -263,6 +265,61 @@ RAWFRAME_TEST(ViewsFullOfParticlesFitOneFramesUploads) {
     static_cast<void>(
         drawnWith(**framer, **scene, full, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn));
     RAWFRAME_EXPECT((**scene).statistics().particlesDrawn - kBefore > kMost - kBeside);
+}
+
+RAWFRAME_TEST(ParticlesFitBesideAViewThatLoads) {
+    // A texture's view, drawn first, loads all it may of a picture larger
+    // than a frame uploads, in the very frame that fills the scene with
+    // particles where the one before had none: the frame is made.
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto scene = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(scene.has_value() && framer.has_value());
+    if (!scene.has_value() || !framer.has_value()) {
+        return;
+    }
+    auto view = render_scene_gpu::TextureView::create(*kDevice, **scene, 0, 16, 16);
+    RAWFRAME_EXPECT(view.has_value());
+    if (!view.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    constexpr std::uint32_t kAcross = 2560;
+    texture::Texture picture{.format = texture::Format::Rgba8Srgb};
+    picture.levels.push_back({.width = kAcross,
+                              .height = kAcross,
+                              .bytes = std::vector<std::byte>(std::size_t{kAcross} * kAcross * 4, std::byte{255})});
+    const auto kPicture = std::make_shared<const texture::Texture>(std::move(picture));
+    const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) {
+        return id == 0xa1 ? kPicture : nullptr;
+    };
+    SceneFrame full = seen(red(), 0, 0.001F);
+    full.particles.records.resize(65536, full.particles.records[0]);
+    full.particles.emitters[0].count = 65536;
+    SceneFrame loads = empty(red());
+    loads.draws = {box(3, 0.5F, {1, 1, 1, 1})};
+    loads.textures[0].base.id = 0xa1;
+    // The particles' pipeline made, then a frame with none.
+    RAWFRAME_EXPECT(
+        drawnWith(**framer, **scene, full, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn).has_value());
+    const SceneFrame kNone = empty(red());
+    RAWFRAME_EXPECT(drawn(**framer, **scene, kNone, kMeshes).has_value());
+    const std::array<render::FrameRecorder*, 2> kRecorders = {view->get(), scene->get()};
+    const std::uint64_t kBefore = (**scene).statistics().particlesDrawn;
+    (*view)->prepare(&loads, kMeshes, kTextures, {}, render_scene_gpu::Placement{});
+    (**scene).prepare(&full, kMeshes);
+    const auto kMade = (*framer)->make(kRecorders, {.width = kSide, .height = kSide, .readBack = true});
+    RAWFRAME_EXPECT(kMade.has_value() && (*framer)->finish(kFrameWait).has_value());
+    const std::uint64_t kDrawn = (**scene).statistics().particlesDrawn - kBefore;
+    std::printf("beside a view that loads: %d particles\n", static_cast<int>(kDrawn));
+    // Two megabytes of them: the view took twelve of the frame's sixteen,
+    // and two are for what nobody names.
+    RAWFRAME_EXPECT(kDrawn > 31000 && kDrawn <= 32768);
 }
 
 RAWFRAME_TEST(ARibbonIsDrawnAcrossItsPoints) {

@@ -22,9 +22,22 @@ constexpr double kTicksPerSecond = MVFX_TICKS_PER_SECOND;
 /// The farthest from the World's origin Maul VFX places an instance.
 constexpr double kFarthest = 4503599627370496.0;
 
-/// The instances an emitter plays at once: values that change every frame
-/// start one each.
+/// The instances an emitter plays at once. With as many, it keeps the values
+/// it has until one of them is empty.
 constexpr std::size_t kMostStages = 256;
+
+/// The fewest seconds between the values an emitter takes: each start an
+/// instance, so those that change every frame are taken thirty times a
+/// second. What only shows is taken every frame.
+constexpr double kBetweenChanges = 1.0 / 30;
+
+/// Births a rate may owe past its mean: what is due at a frame's start and at
+/// its end, and what a change of values carries over.
+constexpr std::uint32_t kOwed = 4;
+
+/// What an emitter held back waits for: room for this part of what it holds
+/// in the long run, so that it does not stop and start every frame.
+constexpr std::uint32_t kWaitsFor = 8;
 
 /// The fewest particles an instance is given room for.
 constexpr std::uint32_t kLeastRoom = 16;
@@ -219,13 +232,15 @@ std::vector<Particles::Simulation::Kept> Particles::Simulation::keep(Frame& fram
         const float kVariation = std::clamp(kEmitter.variation, 0.0F, 1.0F);
         const float kRate = std::clamp(kEmitter.rate, 0.0F, limits.maximumParticleRate);
         const float kLifetime = std::min(kEmitter.lifetime, limits.maximumParticleLifetime);
-        if ((kRate <= 0 && kEmitter.burstCount == 0) || kLifetime <= 0 ||
-            (kEmitter.sizeStart <= 0 && kEmitter.sizeEnd <= 0)) {
+        const auto kKnown = emitters_.find(Key{kInstance.entity, kInstance.component});
+        const bool kFlying = kKnown != emitters_.end() && alive(kKnown->second) > 0;
+        // Turned off, it still shows what it has in the air.
+        const bool kOff = (kRate <= 0 && kEmitter.burstCount == 0) || kLifetime <= 0;
+        if ((kOff && !kFlying) || (kEmitter.sizeStart <= 0 && kEmitter.sizeEnd <= 0)) {
             continue;
         }
         bool held = kEmitter.rate > limits.maximumParticleRate || kEmitter.lifetime > limits.maximumParticleLifetime;
-        const double kLongest = double{kLifetime} * (1 + kVariation);
-        const auto kKnown = emitters_.find(Key{kInstance.entity, kInstance.component});
+        const double kLongest = double{std::max(kLifetime, 0.0F)} * (1 + kVariation);
         // How fast it went since the frame before; nothing where it was not
         // kept then.
         std::array<double, 3> velocity{};
@@ -261,7 +276,7 @@ std::vector<Particles::Simulation::Kept> Particles::Simulation::keep(Frame& fram
             .instance = &kInstance,
             .distance = std::hypot(kCenter[0], kCenter[1], kCenter[2]),
             .motion = {.rate = kRate,
-                       .lifetime = kLifetime,
+                       .lifetime = std::max(kLifetime, 0.0F),
                        .speed = std::clamp(kEmitter.speed, -kExtent / 2, kExtent / 2),
                        .spread = std::clamp(kEmitter.spread, 0.0F, std::numbers::pi_v<float>),
                        .radius = std::clamp(kEmitter.radius, 0.0F, kExtent),
@@ -276,27 +291,72 @@ std::vector<Particles::Simulation::Kept> Particles::Simulation::keep(Frame& fram
             // In no time it can only have jumped.
             .jumped = jumped || kStill,
             .held = held,
+            .drains = kOff,
         });
     }
     // The nearest up to the limit, drawn farthest first.
     std::ranges::stable_sort(kept, {}, &Kept::distance);
-    if (kept.size() > limits.maximumEmitters) {
-        frame.emittersLeftOut += kept.size() - limits.maximumEmitters;
-        kept.resize(limits.maximumEmitters);
-    }
     share(frame, kept, limits, elapsed);
     std::ranges::reverse(kept);
     frame.emittersHeld = static_cast<std::size_t>(std::ranges::count(kept, true, &Kept::held));
     return kept;
 }
 
+bool Particles::Simulation::pours(const Emitter& emitter) noexcept {
+    return !emitter.stages.empty() && std::isinf(emitter.stages.back().ended);
+}
+
+double Particles::Simulation::between(const Motion& motion) noexcept {
+    // Those of its longest life are half as many as it may play.
+    const double kLongest = double{motion.lifetime} * (1 + motion.variation);
+    return std::max(kBetweenChanges, kLongest * 2 / static_cast<double>(kMostStages));
+}
+
+std::uint32_t Particles::Simulation::staying(Emitter& emitter, std::uint32_t held, double elapsed) const {
+    std::erase_if(emitter.flying, [this](const Burst& burst) {
+        return burst.until <= now_;
+    });
+    double most = 1;
+    for (const Stage& kStage : emitter.stages) {
+        const Motion& kPlayed = kStage.effect->first;
+        const double kLongest = (double{kPlayed.lifetime} * (1 + kPlayed.variation)) + (1 / kTicksPerSecond);
+        const double kFrom = std::max(kStage.began, now_ - kLongest);
+        most += kPlayed.rate * std::max(std::min(kStage.ended, now_ - elapsed) - kFrom, 0.0);
+    }
+    for (const Burst& kBurst : emitter.flying) {
+        most += kBurst.count;
+    }
+    return static_cast<std::uint32_t>(std::min(std::ceil(most), static_cast<double>(held)));
+}
+
 void Particles::Simulation::share(Frame& frame, std::vector<Kept>& kept, const Limits& limits, double elapsed) {
     const std::uint32_t kMost = limits.maximumParticlesPerEmitter;
+    // What is in the air stays: only the room beside it is given.
+    std::vector<std::uint32_t> held(kept.size());
+    std::vector<std::uint32_t> stays(kept.size());
+    std::uint32_t open = limits.maximumParticles;
+    for (std::size_t at = 0; at < kept.size(); ++at) {
+        const auto kKnown = emitters_.find(Key{kept[at].instance->entity, kept[at].instance->component});
+        if (kKnown != emitters_.end()) {
+            held[at] = alive(kKnown->second);
+            stays[at] = staying(kKnown->second, held[at], elapsed);
+            open -= std::min(open, stays[at]);
+        }
+    }
+    // What the emitters hold in the long run: the nearest first.
     std::uint32_t left = limits.maximumParticles;
-    for (Kept& each : kept) {
-        each.room = std::min(kMost, left);
-        if (each.room == 0) {
-            ++frame.emittersLeftOut;
+    std::vector<bool> goes(kept.size());
+    for (std::size_t at = 0; at < kept.size(); ++at) {
+        Kept& each = kept[at];
+        const std::uint32_t kRoom = std::min(kMost, left);
+        const bool kPast = at >= limits.maximumEmitters || kRoom == 0;
+        if (kPast || each.drains) {
+            // Of those past the limit, as many drain as the limit.
+            goes[at] = held[at] == 0 || at >= 2 * limits.maximumEmitters;
+            frame.emittersLeftOut += goes[at] && !each.drains ? 1 : 0;
+            each.held = kPast && !each.drains;
+            each.drains = true;
+            left -= std::min(left, stays[at]);
             continue;
         }
         const ParticleEmitter& kEmitter = each.instance->emitter;
@@ -309,34 +369,74 @@ void Particles::Simulation::share(Frame& frame, std::vector<Kept>& kept, const L
         // not follow their every particle.
         const std::uint32_t kBurst = std::min(kEmitter.burstCount, kMost);
         std::uint32_t steadyRoom = std::max(kMost - kBurst, (kMost + 1) / 2);
-        if (each.room < kMost) {
-            const std::uint32_t kBeside = std::max(each.room - std::min(kBurst, each.room), (each.room + 1) / 2);
+        if (kRoom < kMost) {
+            const std::uint32_t kBeside = std::max(kRoom - std::min(kBurst, kRoom), (kRoom + 1) / 2);
             steadyRoom = std::min(steadyRoom, std::bit_floor(kBeside));
         }
         const double kLongest = double{motion.lifetime} * (1 + motion.variation);
-        const double kWanted = motion.rate > 0 ? std::ceil(motion.rate * kLongest) + 1 : 0;
+        const double kWanted = motion.rate > 0 ? std::ceil(motion.rate * kLongest) + kOwed : 0;
         const bool kThinned = kWanted > steadyRoom;
         each.held = each.held || kThinned || kEmitter.burstCount > kMost;
         if (kThinned) {
-            motion.rate = static_cast<float>(steadyRoom / kLongest);
+            motion.rate = static_cast<float>((steadyRoom > 2 * kOwed ? steadyRoom - kOwed : steadyRoom) / kLongest);
         }
-        const double kSteady = std::min(kWanted, static_cast<double>(steadyRoom));
+        const auto kSteady = static_cast<std::uint32_t>(std::min(kWanted, static_cast<double>(steadyRoom)));
         motion.capacity = static_cast<std::uint32_t>(
-            std::clamp(kSteady + (static_cast<double>(kBurst) * kBurstsHeld), 1.0, static_cast<double>(kMost)));
+            std::clamp(static_cast<double>(kSteady) + (static_cast<double>(kBurst) * kBurstsHeld),
+                       1.0,
+                       static_cast<double>(kMost)));
+        // Its steady births, where there is room for them all; one held back
+        // waits for some more.
+        const double kRate =
+            std::max(motion.rate, kNew || !pours(kKnown->second) ? 0 : kKnown->second.stages.back().effect->first.rate);
+        const auto kBirths = static_cast<std::uint32_t>(
+            kRate > 0 ? std::min(std::ceil(kRate * std::min(elapsed, kLongest)) + 1, static_cast<double>(kSteady)) : 0);
+        const std::uint32_t kAsks = kBirths + (!kNew && kKnown->second.waits ? kSteady / kWaitsFor : 0);
+        each.drains = kBirths > 0 && (kAsks > open || stays[at] + kAsks > kMost);
+        // Bursts leave its steady particles the room they come to need.
         const std::uint64_t kBursting =
             kNew ? 0 : std::uint64_t{kEmitter.bursts - kKnown->second.bursts} * std::uint64_t{kEmitter.burstCount};
-        each.burst =
-            static_cast<std::uint32_t>(std::min<std::uint64_t>(kBursting, std::min(each.room, motion.capacity)));
+        if (!each.drains) {
+            open -= kBirths;
+            std::uint32_t flying = 0;
+            if (!kNew) {
+                for (const Burst& kFlying : kKnown->second.flying) {
+                    flying += kFlying.count;
+                }
+            }
+            const std::uint32_t kTaken = std::max(stays[at] + kBirths, flying + kSteady);
+            each.burst = static_cast<std::uint32_t>(
+                std::min<std::uint64_t>(kBursting, std::min({open, kMost - std::min(kMost, kTaken), motion.capacity})));
+            open -= each.burst;
+            each.births = kBirths + each.burst;
+        }
         frame.particlesLeftOut += static_cast<std::size_t>(kBursting - each.burst);
-        each.births = each.burst + static_cast<std::uint32_t>(
-                                       std::min(std::ceil(motion.rate * std::min(elapsed, kLongest)) + 1, kSteady));
         // What it holds now, or comes to hold, is not another's.
-        const std::uint32_t kHeld = kNew ? 0 : alive(kKnown->second);
-        left -= std::min(each.room, std::max(kHeld, static_cast<std::uint32_t>(kSteady)) + each.burst);
+        left -= std::min(kRoom, std::max(stays[at], kSteady) + each.burst);
     }
-    std::erase_if(kept, [](const Kept& each) {
-        return each.room == 0;
+    std::size_t at = 0;
+    std::erase_if(kept, [&](const Kept&) {
+        return goes[at++];
     });
+}
+
+void Particles::Simulation::stop(Emitter& emitter, double when) {
+    if (!pours(emitter)) {
+        return;
+    }
+    Stage& last = emitter.stages.back();
+    // What its rate came to, less what it bore of it: the birth it is on
+    // its way to, which the next stage bears when it would have.
+    mvfxEmitterStats stats{};
+    std::int64_t age = 0;
+    if (mvfxInstance_GetEmitterStats(context_, last.instance, 0, &stats) == mvfx_success &&
+        mvfxInstance_GetClock(context_, last.instance, &age) == mvfx_success) {
+        const auto kBorn = static_cast<double>(stats.owed - std::min(stats.owed, last.bursted));
+        emitter.owed =
+            std::clamp((last.effect->first.rate * (static_cast<double>(age) / kTicksPerSecond)) - kBorn, 0.0, 1.0);
+    }
+    static_cast<void>(mvfxInstance_Stop(context_, last.instance, mvfx_stopEmitting));
+    last.ended = when;
 }
 
 void Particles::Simulation::end(const Stage& stage) {
@@ -347,30 +447,23 @@ void Particles::Simulation::end(const Stage& stage) {
     }
 }
 
-void Particles::Simulation::trim(Emitter& emitter, std::uint32_t room) {
-    std::uint32_t held = alive(emitter);
-    while (!emitter.stages.empty() && held > room) {
-        held -= std::min(held, alive(emitter.stages.front()));
-        end(emitter.stages.front());
-        emitter.stages.erase(emitter.stages.begin());
-    }
-}
-
-bool Particles::Simulation::start(const Kept& kept, const std::array<double, 3>& at) {
+bool Particles::Simulation::start(const Kept& kept, const std::array<double, 3>& at, double when) {
     Emitter& emitter = *kept.emitter;
     if (emitter.stages.size() >= kMostStages) {
-        end(emitter.stages.front());
-        emitter.stages.erase(emitter.stages.begin());
+        return false;
     }
     Motion motion = kept.motion;
     if (!emitter.stages.empty()) {
-        // Room for what it has to hold now, twice over, and for twice what
-        // the one before had where its values stand: values that change
-        // every frame take little, and those that stand soon have it all.
+        // Room for what it has to hold until it may take other values, twice
+        // over, and for twice what the one before had where its values
+        // stand: values that change every frame take little, and those that
+        // stand soon have it all.
         const Stage& kBefore = emitter.stages.back();
         const std::uint32_t kStood = plays(kBefore, motion) ? kBefore.effect->first.capacity : 0;
-        motion.capacity = std::min(motion.capacity, std::bit_ceil(std::max({kLeastRoom, kept.births * 2, kStood * 2})));
-        static_cast<void>(mvfxInstance_Stop(context_, kBefore.instance, mvfx_stopEmitting));
+        const auto kSoon = static_cast<std::uint32_t>(
+            std::min(std::ceil(motion.rate * between(motion)), static_cast<double>(motion.capacity)));
+        motion.capacity =
+            std::min(motion.capacity, std::bit_ceil(std::max({kLeastRoom, (kept.births + kSoon) * 2, kStood * 2})));
     }
     const auto [kEffect, kNew] = effects_.try_emplace(motion);
     if (kNew) {
@@ -429,7 +522,11 @@ bool Particles::Simulation::start(const Kept& kept, const std::array<double, 3>&
     }
     ++emitter.started;
     ++kEffect->second.players;
-    emitter.stages.push_back(Stage{.instance = instance, .effect = kEffect});
+    stop(emitter, when);
+    if (emitter.stages.empty() || !plays(emitter.stages.back(), motion)) {
+        emitter.changed = when;
+    }
+    emitter.stages.push_back(Stage{.instance = instance, .effect = kEffect, .began = when});
     // The birth it was on its way to comes when it would have, however
     // often its values change.
     if (motion.rate > 0 && emitter.owed > 0) {
@@ -446,7 +543,8 @@ bool Particles::Simulation::plays(const Stage& stage, const Motion& motion) {
     return played == motion;
 }
 
-void Particles::Simulation::prepare(Frame& frame, std::vector<Kept>& kept) {
+void Particles::Simulation::prepare(Frame& frame, std::vector<Kept>& kept, double elapsed) {
+    const double kBegins = now_ - elapsed;
     std::set<Key> present;
     for (const Kept& kKept : kept) {
         present.insert({kKept.instance->entity, kKept.instance->component});
@@ -481,14 +579,26 @@ void Particles::Simulation::prepare(Frame& frame, std::vector<Kept>& kept) {
                 ++at;
             }
         }
-        // Its values changed, or its last stage has no room for what is
-        // born now and could have more.
-        const auto kFull = [&](const Stage& stage) {
-            const std::uint32_t kRoom = stage.effect->first.capacity;
-            return kRoom < each.motion.capacity && alive(stage) + each.births > kRoom;
+        emitter.waits = each.drains;
+        if (each.drains) {
+            stop(emitter, kBegins);
+            emitter.bursts = kInstance.emitter.bursts;
+            continue;
+        }
+        // It has none that spawns; its values changed, and those it has it
+        // had long enough; or its last has no room for what is born now and
+        // could have more.
+        const auto kStarts = [&]() {
+            if (!pours(emitter)) {
+                return true;
+            }
+            const Stage& kLast = emitter.stages.back();
+            const std::uint32_t kHas = kLast.effect->first.capacity;
+            return (!plays(kLast, each.motion) && kBegins - emitter.changed >= between(kLast.effect->first)) ||
+                   (kHas < each.motion.capacity && alive(kLast) + each.births > kHas);
         };
-        if ((emitter.stages.empty() || !plays(emitter.stages.back(), each.motion) || kFull(emitter.stages.back())) &&
-            !start(each, each.jumped ? kInstance.position : emitter.position)) {
+        if (kStarts() && !start(each, each.jumped ? kInstance.position : emitter.position, kBegins) &&
+            emitter.stages.empty()) {
             ++frame.emittersLeftOut;
         }
         emitter.bursts = kInstance.emitter.bursts;
@@ -508,7 +618,7 @@ std::array<double, 3> Particles::Simulation::along(const Kept& kept, double thro
 void Particles::Simulation::step(std::span<const Kept> kept, double through, std::int64_t ticks) {
     for (const Kept& kKept : kept) {
         const Emitter& kEmitter = *kKept.emitter;
-        if (kEmitter.stages.empty()) {
+        if (!pours(kEmitter)) {
             continue;
         }
         const std::array<double, 3> kAt = along(kKept, through);
@@ -524,21 +634,28 @@ void Particles::Simulation::burst(Frame& frame, const Kept& kept, double through
     if (kept.burst == 0) {
         return;
     }
-    trim(emitter, kept.room - kept.burst);
-    // With no room beside those alive, in an instance of its own.
-    if ((emitter.stages.empty() ||
-         alive(emitter.stages.back()) + kept.burst > emitter.stages.back().effect->first.capacity) &&
-        !start(kept, along(kept, through))) {
-        frame.particlesLeftOut += kept.burst;
-        return;
+    const auto kRoomNow = [&]() {
+        return pours(emitter) ? emitter.stages.back().effect->first.capacity -
+                                    std::min(emitter.stages.back().effect->first.capacity, alive(emitter.stages.back()))
+                              : 0;
+    };
+    // With no room beside those alive, in an instance of its own; without
+    // one, as many as there is room for.
+    std::uint32_t count = kept.burst;
+    if (kRoomNow() < count && !start(kept, along(kept, through), now_)) {
+        count = kRoomNow();
+        frame.particlesLeftOut += kept.burst - count;
+        if (count == 0) {
+            return;
+        }
     }
     // Within the sphere, evenly through it.
     std::vector<double> places;
-    places.reserve(std::size_t{kept.burst} * 3);
+    places.reserve(std::size_t{count} * 3);
     const auto kNext = [&emitter] {
         return fractionOf(hashed(emitter.seed ^ hashed(emitter.drawn++)));
     };
-    for (std::uint32_t at = 0; at < kept.burst; ++at) {
+    for (std::uint32_t at = 0; at < count; ++at) {
         const double kHeight = (2 * kNext()) - 1;
         const double kAround = 2 * std::numbers::pi * kNext();
         const double kRadius = kept.motion.radius * std::cbrt(kNext());
@@ -548,11 +665,15 @@ void Particles::Simulation::burst(Frame& frame, const Kept& kept, double through
         places.push_back(kept.instance->position[2] + (kRadius * kFlat * std::sin(kAround)));
     }
     mvfxSpawnRequest request{};
-    request.count = static_cast<std::int32_t>(kept.burst);
+    request.count = static_cast<std::int32_t>(count);
     request.positions = places.data();
     if (mvfxInstance_Spawn(context_, emitter.stages.back().instance, 0, &request) != mvfx_success) {
-        frame.particlesLeftOut += kept.burst;
+        frame.particlesLeftOut += count;
+        return;
     }
+    const Motion& kPlayed = emitter.stages.back().effect->first;
+    emitter.stages.back().bursted += count;
+    emitter.flying.push_back({.count = count, .until = now_ + (double{kPlayed.lifetime} * (1 + kPlayed.variation))});
 }
 
 void Particles::Simulation::draw(Frame& frame,
@@ -672,8 +793,9 @@ void Particles::Simulation::update(Frame& frame,
         frame.emittersLeftOut = emitters.size();
         return;
     }
+    now_ = clock;
     std::vector<Kept> kept = keep(frame, emitters, viewer, limits, elapsed);
-    prepare(frame, kept);
+    prepare(frame, kept, elapsed);
     if (kept.empty()) {
         return;
     }
@@ -693,18 +815,11 @@ void Particles::Simulation::update(Frame& frame,
         done += kStep;
         step(kept, static_cast<double>(done) / static_cast<double>(kTicks), kStep);
     }
-    for (Kept& each : kept) {
-        each.emitter->owed += each.motion.rate * (static_cast<double>(kTicks) / kTicksPerSecond);
-        each.emitter->owed -= std::floor(each.emitter->owed);
-    }
     if (kBursting) {
         for (const Kept& kKept : kept) {
             burst(frame, kKept, kTicks > 0 ? static_cast<double>(kSteady) / static_cast<double>(kTicks) : 1);
         }
         step(kept, 1, 1);
-    }
-    for (const Kept& kKept : kept) {
-        trim(*kKept.emitter, kKept.room);
     }
     // In no time none was moved: the way to where it is now is the next
     // frame's to go.

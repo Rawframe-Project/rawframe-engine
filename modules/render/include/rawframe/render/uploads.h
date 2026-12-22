@@ -66,8 +66,8 @@ public:
     void needs(std::uint64_t bytes) noexcept;
     /// How many more bytes a frame should write anew of what can be left
     /// out, such as particles: up to a quarter of it with all it needs so
-    /// far. They never stop, so without an end nothing that waits would
-    /// ever come.
+    /// far, and no more than the shares taken leave of it. They never stop,
+    /// so without an end nothing that waits would ever come.
     [[nodiscard]] std::uint64_t needsLeft() const noexcept;
     /// The frame was submitted and uploaded `written` bytes in all. What was
     /// not taken by a share is what the next will need, as far as is known.

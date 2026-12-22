@@ -197,15 +197,17 @@ struct Limits {
 };
 
 /// What a view's frame draws of them: the emitters with particles that
-/// reach the view, at most the limit, farthest first by where the emitters
-/// are, so one drawn after another covers it; their particles, each
+/// reach the view, at most the limit and as many past it that spawn no more,
+/// farthest first by where the emitters are, so one drawn after another
+/// covers it; their particles, each
 /// emitter's farthest first (oldest first in a flat view); the emitters
 /// left out (not sound, or past the limit), those held to a limit point
 /// (their rate, life, particles, or speed), and the particles left out:
-/// a burst past what its emitter may hold. An emitter holds its limit over
-/// every value it had, the newest staying, and a view's limit is what it
-/// simulates: the nearest emitters are given theirs first, one with less
-/// left than it needs is thinned, and one with nothing left is left out.
+/// what a burst has no room for. What is in the air stays until its life
+/// ends: at its own limit and the view's an emitter's births are held back,
+/// the nearest emitters given their room first, one with less left than it
+/// needs thinned, and one past the view's limits or turned off showing what
+/// it has until that is gone; one with nothing in the air is left out.
 /// Then the trails and beams that reach the view as ribbons, farthest
 /// first, at most the limit, and their points; those left out (not sound,
 /// or past the limit); and those held to a limit point (a trail's points,

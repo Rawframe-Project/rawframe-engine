@@ -325,6 +325,14 @@ RAWFRAME_TEST(ThoseWhoDrawInAFrameShareItsUploads) {
     budget.needs(5000);
     RAWFRAME_EXPECT(budget.needsLeft() == 0);
     RAWFRAME_EXPECT(budget.share(&first).left() == kTotal - 8000 - (kTotal / 8));
+    budget.submitted(0);
+    // Nor past what the shares taken before it was said leave of the frame,
+    // with an eighth for what nobody names.
+    budget.begin(kTotal);
+    budget.share(&first).take(12000);
+    RAWFRAME_EXPECT(budget.needsLeft() == 2000);
+    budget.needs(1500);
+    RAWFRAME_EXPECT(budget.needsLeft() == 500);
     // Past everything there is nothing left, and no more is taken from it.
     budget.needs(kTotal);
     RAWFRAME_EXPECT(budget.share(&first).left() == 0);

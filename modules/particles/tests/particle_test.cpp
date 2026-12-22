@@ -2,9 +2,9 @@
 // at its rate, evenly across a frame and along the way it went, and a burst
 // at the frame's end each time its count moves; its particles move with
 // drag and acceleration as the closed form says; values that change every
-// frame keep its rate, and its limit and the view's; what a game changes
-// of its look shows at once; a
-// long frame ages its particles by all of it; emitters are kept by the
+// frame keep its rate, and its limit and the view's; what is in the air
+// stays there until its life ends, whatever limit is reached; what a game
+// changes of its look shows at once; a long frame ages its particles by all of it; emitters are kept by the
 // view, or by the particles they left in it, up to the limits, and drawn
 // farthest first, as their particles are; an emitter gone keeps nothing;
 // its particles inherit its velocity, but nothing of a jump; and a frame
@@ -78,6 +78,19 @@ struct Rig {
                    : std::span<const ParticleRecord>{};
     }
 };
+
+/// Of `before`, a frame's particles, those that live on through a frame that
+/// takes `step` of their life; and of `now`, those as old as that at least.
+std::size_t living(std::span<const ParticleRecord> before, float step) {
+    return static_cast<std::size_t>(std::ranges::count_if(before, [step](const ParticleRecord& each) {
+        return each.through + step < 0.999F;
+    }));
+}
+std::size_t aged(std::span<const ParticleRecord> now, float step) {
+    return static_cast<std::size_t>(std::ranges::count_if(now, [step](const ParticleRecord& each) {
+        return each.through > step * 0.999F;
+    }));
+}
 
 } // namespace
 
@@ -189,8 +202,9 @@ RAWFRAME_TEST(AParticleMovesAsTheClosedFormSays) {
 }
 
 RAWFRAME_TEST(ValuesThatChangeEveryFrameKeepTheRate) {
-    // Forty a second at a hundred and twenty-eight frames, its speed and
-    // rate other every frame: no birth is due within one frame.
+    // Forty a second at a hundred and twenty-eight frames, its speed other
+    // every frame and its rate now less and now more: no birth is due within
+    // one frame.
     Rig rig;
     ParticleEmitter emitter = fountain();
     emitter.rate = 40;
@@ -198,7 +212,7 @@ RAWFRAME_TEST(ValuesThatChangeEveryFrameKeepTheRate) {
     const std::size_t kFountain = rig.place(emitter, -5);
     for (int frame = 0; frame < 256; ++frame) {
         rig.emitters[kFountain].emitter.speed = 1 + (static_cast<float>(frame) / 256);
-        rig.emitters[kFountain].emitter.rate = frame % 2 == 0 ? 30.0F : 50.0F;
+        rig.emitters[kFountain].emitter.rate = frame % 32 < 16 ? 30.0F : 50.0F;
         static_cast<void>(rig.update(1.0F / 128));
     }
     RAWFRAME_EXPECT(rig.of(0).size() >= 79 && rig.of(0).size() <= 81);
@@ -271,29 +285,139 @@ RAWFRAME_TEST(AViewsParticlesGoToTheNearestEmittersFirst) {
 
 RAWFRAME_TEST(AnEmittersLimitHoldsWhateverChanges) {
     // Its speed another every frame and a burst of all it may hold in each,
-    // living past them all: it holds its limit, the newest of them.
+    // living past them all: it holds its limit, the first of them.
     Rig rig;
     ParticleEmitter emitter = sparks(5000);
     emitter.rate = 100;
     emitter.lifetime = 5;
     const std::size_t kSparks = rig.place(emitter, -5);
     static_cast<void>(rig.update(0));
+    std::size_t before = 0;
     for (int frame = 1; frame <= 60; ++frame) {
         rig.emitters[kSparks].emitter.speed = static_cast<float>(frame) / 60;
         ++rig.emitters[kSparks].emitter.bursts;
         static_cast<void>(rig.update(1.0F / 60));
-        // All that is simulated is drawn: what the burst asked past the
-        // limit is the only thing left out.
-        RAWFRAME_EXPECT(rig.of(0).size() == 4096 && rig.frame.particlesLeftOut == 5000 - 4096);
+        // All but the room its steady particles come to need is taken at
+        // once, and none goes for what comes after.
+        RAWFRAME_EXPECT(rig.of(0).size() >= std::max<std::size_t>(before, 3500) && rig.of(0).size() <= 4096);
+        before = rig.of(0).size();
     }
-    // Small bursts at one value: the oldest go, and as many stay.
-    rig.emitters[kSparks].emitter.burstCount = 100;
+}
+
+RAWFRAME_TEST(WhatIsInTheAirStaysWhenAnEmitterBurstsPastItsLimit) {
+    // Bursts of two thousand a second living three, of which it may hold
+    // two; and a steady six hundred a second that bursts twice as many.
+    ParticleEmitter steady = sparks(1200);
+    steady.rate = 600;
+    for (ParticleEmitter emitter : {sparks(2000), steady}) {
+        emitter.lifetime = 3;
+        Rig rig;
+        rig.place(emitter, -5);
+        static_cast<void>(rig.update(0));
+        std::size_t most = 0;
+        for (int frame = 1; frame <= 600; ++frame) {
+            const std::vector<ParticleRecord> kBefore(rig.of(0).begin(), rig.of(0).end());
+            rig.emitters[0].emitter.bursts += frame % 60 == 0 ? 1 : 0;
+            constexpr float kStep = 1.0F / 180;
+            static_cast<void>(rig.update(1.0F / 60));
+            RAWFRAME_EXPECT(aged(rig.of(0), kStep) >= living(kBefore, kStep));
+            RAWFRAME_EXPECT(rig.of(0).size() <= 4096);
+            most = std::max(most, rig.of(0).size());
+            // A burst takes all the room there is beside the steady.
+            if (frame == 180 && emitter.rate <= 0) {
+                RAWFRAME_EXPECT(rig.of(0).size() == 4096 && rig.frame.particlesLeftOut == 2000 - 96);
+            }
+        }
+        RAWFRAME_EXPECT(most > 4000);
+    }
+}
+
+RAWFRAME_TEST(WhatIsInTheAirStaysWhenANearerEmitterBursts) {
+    // The far one holds five hundred of the view's thousand when the near
+    // one, which was quiet, asks for all of it; and the near has them once
+    // the far one's life is over.
+    Rig rig({.maximumParticles = 1000});
+    ParticleEmitter far = fountain();
+    far.rate = 500;
+    const std::size_t kFar = rig.place(far, -20);
+    const std::size_t kNear = rig.place(sparks(900), -5);
+    const auto kOf = [&rig](double z) {
+        for (std::size_t at = 0; at < rig.frame.emitters.size(); ++at) {
+            if (near(rig.of(at)[0].place[2], static_cast<float>(z), 3)) {
+                return rig.of(at);
+            }
+        }
+        return std::span<const ParticleRecord>{};
+    };
     for (int frame = 0; frame < 120; ++frame) {
-        ++rig.emitters[kSparks].emitter.bursts;
         static_cast<void>(rig.update(1.0F / 60));
-        RAWFRAME_EXPECT(rig.of(0).size() <= 4096 && rig.frame.particlesLeftOut == 0);
     }
-    RAWFRAME_EXPECT(rig.of(0).size() >= 100);
+    RAWFRAME_EXPECT(kOf(-20).size() >= 499);
+    for (int frame = 0; frame < 120; ++frame) {
+        const std::vector<ParticleRecord> kBefore(kOf(-20).begin(), kOf(-20).end());
+        constexpr float kStep = 1.0F / 60;
+        ++rig.emitters[kNear].emitter.bursts;
+        static_cast<void>(rig.update(kStep));
+        RAWFRAME_EXPECT(aged(kOf(-20), kStep) >= living(kBefore, kStep));
+        RAWFRAME_EXPECT(rig.frame.records.size() <= 1000);
+    }
+    RAWFRAME_EXPECT(kOf(-5).size() > 800);
+    // Turned off, it shows what it had until that is gone.
+    rig.emitters[kNear].emitter.burstCount = 0;
+    rig.emitters[kFar].emitter.rate = 0;
+    const std::size_t kLiving = living(rig.frame.records, 1.0F / 60);
+    static_cast<void>(rig.update(1.0F / 60));
+    RAWFRAME_EXPECT(kLiving > 100 && rig.frame.records.size() >= kLiving);
+    static_cast<void>(rig.update(1));
+    RAWFRAME_EXPECT(rig.frame.records.empty());
+}
+
+RAWFRAME_TEST(WhatIsInTheAirStaysWhenEveryFrameHasItsValues) {
+    // Smoke of two hundred a second that lives three, its speed another at
+    // each of a hundred and forty-four frames a second.
+    Rig rig;
+    ParticleEmitter smoke = fountain();
+    smoke.rate = 200;
+    smoke.lifetime = 3;
+    rig.place(smoke, -5);
+    for (int frame = 0; frame < 1440; ++frame) {
+        const std::vector<ParticleRecord> kBefore(rig.of(0).begin(), rig.of(0).end());
+        rig.emitters[0].emitter.speed = 1 + (static_cast<float>(frame % 288) / 288);
+        constexpr float kStep = 1.0F / 432;
+        static_cast<void>(rig.update(1.0F / 144));
+        RAWFRAME_EXPECT(aged(rig.of(0), kStep) >= living(kBefore, kStep));
+    }
+    RAWFRAME_EXPECT(rig.of(0).size() >= 597 && rig.of(0).size() <= 603);
+    // And for as long a life as there is, forty seconds at most, which the
+    // values are taken less often for: as many as its limit has room for if
+    // each lived so long, and half as many are alive.
+    rig.emitters[0].emitter.lifetime = 20;
+    rig.emitters[0].emitter.variation = 1;
+    for (int frame = 0; frame < 5000; ++frame) {
+        rig.emitters[0].emitter.speed = 1 + (static_cast<float>(frame % 288) / 288);
+        static_cast<void>(rig.update(1.0F / 144));
+    }
+    RAWFRAME_EXPECT(rig.of(0).size() > 1900 && rig.frame.emittersLeftOut == 0);
+}
+
+RAWFRAME_TEST(WhatIsInTheAirStaysWhenAnEmitterIsPastTheViewsNumber) {
+    Rig rig({.maximumEmitters = 1});
+    rig.place(fountain(), -20);
+    for (int frame = 0; frame < 16; ++frame) {
+        static_cast<void>(rig.update(kEighth));
+    }
+    // A nearer one comes: the far one spawns no more, and what it has goes
+    // as its life ends.
+    rig.place(fountain(), -5);
+    for (std::size_t frame = 1; frame <= 7; ++frame) {
+        static_cast<void>(rig.update(kEighth));
+        RAWFRAME_EXPECT(rig.frame.emitters.size() == 2 && rig.of(0).size() == 64 - (8 * frame) &&
+                        rig.of(1).size() == 8 * frame);
+    }
+    static_cast<void>(rig.update(kEighth));
+    RAWFRAME_EXPECT(rig.frame.emitters.size() == 1 && rig.of(0).size() == 64);
+    static_cast<void>(rig.update(kEighth));
+    RAWFRAME_EXPECT(rig.frame.emittersLeftOut == 1);
 }
 
 RAWFRAME_TEST(AViewSimulatesNoMoreThanItsLimit) {
