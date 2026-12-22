@@ -220,7 +220,9 @@ public:
         // The local players' views share what one draws of particles: they
         // are simulated and uploaded in the same frame.
         settings_.limits.particles.maximumParticles /= static_cast<std::uint32_t>(localPlayers_.size() + 1);
-        settings_.limits.particles.maximumCoverCells /= localPlayers_.size() + 1;
+        // So do a headset's eyes and the window beside them, of its shade.
+        constexpr std::size_t kEyes = 2;
+        settings_.limits.particles.maximumCoverCells /= localPlayers_.size() + 1 + (eyes_ != nullptr ? kEyes : 0);
         return {};
     }
 
@@ -705,10 +707,7 @@ private:
         eyesSeen_ = eyes_ != nullptr ? eyes_->eyes().size() : 0;
         for (std::size_t at = 0; at < eyesSeen_; ++at) {
             if (at == eyeScenes_.size()) {
-                // The eyes share what one view spends on its effects' shade.
-                SceneSettings settings = settings_;
-                settings.limits.particles.maximumCoverCells /= eyesSeen_;
-                auto made = Scene::create(world.registry(), settings);
+                auto made = Scene::create(world.registry(), settings_);
                 if (!made.has_value()) {
                     eyesSeen_ = at;
                     return;
