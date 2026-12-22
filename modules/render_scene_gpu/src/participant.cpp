@@ -34,6 +34,7 @@ constexpr diagnostics::EventIdentity kDrawingSummary{"scene", "scene_drawing_sum
 constexpr diagnostics::EventIdentity kFailed{"scene", "scene_drawing_failed"};
 constexpr diagnostics::EventIdentity kTextureRefused{"scene", "scene_texture_refused"};
 constexpr diagnostics::EventIdentity kCoversSummary{"scene", "scene_covers_summary"};
+constexpr diagnostics::EventIdentity kStandsSummary{"scene", "scene_stands_summary"};
 constexpr diagnostics::EventIdentity kEyesDrawingSummary{"scene", "scene_eyes_drawing_summary"};
 constexpr diagnostics::EventIdentity kOverlaySummary{"scene", "scene_overlay_summary"};
 constexpr diagnostics::EventIdentity kStatesRefused{"scene", "pipeline_states_refused"};
@@ -500,6 +501,13 @@ public:
                          {diagnostics::field("clumpDraws", statistics.clumpDraws),
                           diagnostics::field("clumpsLeftOut", statistics.clumpsLeftOut),
                           diagnostics::field("coverGroundsLeftOut", statistics.coverGroundsLeftOut)});
+        }
+        if (statistics.plantDraws + statistics.plantsLeftOut > 0) {
+            emitter_.log(diagnostics::Severity::Info,
+                         kStandsSummary,
+                         "what the device drew of the plants of one client's stands",
+                         {diagnostics::field("plantDraws", statistics.plantDraws),
+                          diagnostics::field("plantsLeftOut", statistics.plantsLeftOut)});
         }
         if (statistics.framesOverlaid > 0) {
             emitter_.log(diagnostics::Severity::Info,

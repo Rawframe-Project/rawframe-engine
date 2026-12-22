@@ -1,5 +1,6 @@
 #include "rawframe/render_scene/errors.h"
 #include "rawframe/render_scene/scene.h"
+#include "rawframe/stand/stand.h"
 #include "rawframe/world_kest/game.h"
 #include "rawframe/world_kest/layouts.h"
 
@@ -20,6 +21,14 @@ std::unexpected<result::Error> refuse(result::ErrorClass errorClass, RenderScene
 } // namespace
 
 namespace {
+
+/// Whether a game has a mesh, or the engine, and a material: those a model
+/// brings with it among them.
+bool drawable(std::uint64_t mesh, std::uint64_t material, const world_kest::GameFiles& files) {
+    return (engineMesh(mesh) != nullptr ||
+            std::ranges::contains(files.description().meshes, mesh, &world_kest::GameMesh::id)) &&
+           std::ranges::contains(files.materials(), material, &world_kest::GameMaterialResource::id);
+}
 
 /// Refuses a cover that names what the game has not, or what no client has:
 /// it would grow over the road it is to keep clear of, or show nothing.
@@ -51,13 +60,8 @@ result::Status whole(const cover::Cover& cover, const world_kest::GameFiles& fil
     }
     for (const cover::Kind& kKind : cover.kinds) {
         for (const cover::Draw& kDraw : kKind.draws) {
-            if (engineMesh(kDraw.mesh) == nullptr &&
-                !std::ranges::contains(game.meshes, kDraw.mesh, &world_kest::GameMesh::id)) {
-                return kRefused("a cover's kind draws a mesh the game has", kKind.name);
-            }
-            // Those a mesh brings with it among them.
-            if (!std::ranges::contains(files.materials(), kDraw.material, &world_kest::GameMaterialResource::id)) {
-                return kRefused("a cover's kind draws with a material the game has", kKind.name);
+            if (!drawable(kDraw.mesh, kDraw.material, files)) {
+                return kRefused("a cover's kind draws a mesh and a material the game has", kKind.name);
             }
         }
     }
@@ -133,6 +137,8 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
             loaded.decals.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.model.Cover")) {
             loaded.covers.push_back(component.id);
+        } else if (world_kest::ofEngineType(component, "rawframe.model.Stand")) {
+            loaded.stands.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.spline.Spline")) {
             loaded.splines.emplace_back(component.name, component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.spline.Point")) {
@@ -378,6 +384,33 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
                           {{"spline.slot", offsetof(SplinePoint, spline)},
                            {"spline.generation", offsetof(SplinePoint, spline) + sizeof(std::uint32_t)},
                            {"index", offsetof(SplinePoint, index)}}));
+    RAWFRAME_TRY(
+        kLaidOut(!loaded.stands.empty(), "rawframe.model.Stand", sizeof(Stand), {{"stand", offsetof(Stand, stand)}}));
+    for (const world_kest::GameStandResource& kStand : game.stands()) {
+        auto read = [&kStand]() -> result::Result<stand::Packed> {
+            if (kStand.cooked) {
+                return stand::packedFrom(std::as_bytes(std::span{kStand.bytes}));
+            }
+            RAWFRAME_TRY_ASSIGN(const stand::Stand kParsed, stand::parseStand(kStand.bytes));
+            return stand::packed(kParsed);
+        }();
+        if (!read.has_value()) {
+            return std::unexpected<result::Error>{std::move(read).error().withContext("name", kStand.path)};
+        }
+        for (const stand::PackedKind& kKind : read->kinds) {
+            for (const stand::PackedLevel& kLevel : kKind.levels) {
+                if (!drawable(kLevel.mesh, kLevel.material, game)) {
+                    return std::unexpected<result::Error>{refuse(result::ErrorClass::InvalidArgument,
+                                                                 RenderSceneError::BadStand,
+                                                                 "a stand draws a mesh and a material the game has")
+                                                              .error()
+                                                              .withContext("stand", kStand.path)};
+                }
+            }
+        }
+        loaded.standDocuments.push_back(
+            {.id = kStand.id, .stand = std::make_shared<const stand::Packed>(*std::move(read))});
+    }
     for (const world_kest::GameCoverResource& kCover : game.covers()) {
         auto read = cover::parseCover(kCover.text);
         if (!read.has_value()) {

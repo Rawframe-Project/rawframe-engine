@@ -227,6 +227,18 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
         }
         game.covers.push_back(world_kest::CookedGameCover{.path = cover.path, .cover = kSidecar.id.value});
     }
+    // Each stand: the resource its sidecar names, cooked by rawframe.stand.
+    for (const world_kest::GameStand& stand : kDescription.stands) {
+        auto sidecarBytes = reads.file(stand.path + std::string{content::kSidecarSuffix});
+        if (!sidecarBytes.has_value()) {
+            return refuse("a stand the description names has a sidecar", stand.path);
+        }
+        RAWFRAME_TRY_ASSIGN(const content::Sidecar kSidecar, content::readSidecar(textOf(*sidecarBytes)));
+        if (kSidecar.importer != "rawframe.stand") {
+            return refuse("a stand the description names is cooked by rawframe.stand", stand.path);
+        }
+        game.stands.push_back(world_kest::CookedGameStand{.path = stand.path, .stand = kSidecar.id.value});
+    }
 
     // Each material: the resource its sidecar names, cooked by
     // rawframe.material, or by rawframe.postprocess or

@@ -54,6 +54,9 @@ struct DataKind {
 /// Whether `text` reads as a cover: the reader of a cover's line document.
 [[nodiscard]] result::Status readsCover(std::string_view text);
 
+/// Whether `text` reads as a stand: the reader of a stand's line document.
+[[nodiscard]] result::Status readsStand(std::string_view text);
+
 /// Whether `text` reads as a tilemap, and the lines tiles painted
 /// leave of one: the tilemap module's paint, its document written again.
 [[nodiscard]] result::Status readsTilemap(std::string_view text);

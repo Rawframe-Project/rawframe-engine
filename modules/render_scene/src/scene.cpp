@@ -191,6 +191,9 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
     frame.unknownCovers = 0;
     frame.coversOverLimit = 0;
     frame.clearedOverLimit = 0;
+    frame.stands.clear();
+    frame.unknownStands = 0;
+    frame.standsOverLimit = 0;
     frame.hidden = 0;
     frame.malformed = 0;
     frame.unknownMeshes = 0;
@@ -212,6 +215,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
             return light.light.shadows && light.light.lumens > 0;
         });
     covers.into(materials, settings.limits, frame);
+    stands.into(materials, settings.limits, frame);
     order.clear();
     for (const ModelInstance& instance : extracted) {
         order.push_back(&instance);
@@ -765,6 +769,7 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
     }
     state->particles = particles::Particles{settings.documents};
     RAWFRAME_TRY_ASSIGN(state->covers, CoverFeed::create(registry, settings));
+    RAWFRAME_TRY_ASSIGN(state->stands, StandFeed::create(registry, settings));
     for (const std::uint64_t kId : {kBox, kSphere, kCylinder, kCapsule, kGrid}) {
         state->meshes.emplace(kId, bounded(engineMesh(kId)));
     }

@@ -43,6 +43,7 @@ constexpr diagnostics::EventIdentity kMaterialsReloaded{"scene", "materials_relo
 constexpr diagnostics::EventIdentity kRenderScaleChanged{"scene", "render_scale_changed"};
 constexpr diagnostics::EventIdentity kEyesSummary{"scene", "scene_eyes_summary"};
 constexpr diagnostics::EventIdentity kCoverUnknown{"scene", "scene_cover_unknown"};
+constexpr diagnostics::EventIdentity kStandUnknown{"scene", "scene_stand_unknown"};
 constexpr diagnostics::EventIdentity kPlacedSummary{"scene", "scene_placed_summary"};
 constexpr diagnostics::EventIdentity kDebugSummary{"scene", "scene_debug_summary"};
 constexpr std::string_view kMaybe[] = {world_replication::kClientWorlds.name,
@@ -206,6 +207,8 @@ public:
                                   .coverDocuments = std::move(game->coverDocuments),
                                   .splines = std::move(game->splines),
                                   .splinePoints = std::move(game->splinePoints),
+                                  .stands = std::move(game->stands),
+                                  .standDocuments = std::move(game->standDocuments),
                                   .meshes = std::move(game->meshes),
                                   .materials = std::move(materials),
                                   .postProcesses = std::move(postProcesses),
@@ -309,6 +312,13 @@ public:
             malformed_ += kFrame.malformed;
             unknownMeshes_ += kFrame.unknownMeshes;
             unknownMaterials_ += kFrame.unknownMaterials;
+            if (kFrame.unknownStands != 0 && !standUnknown_) {
+                standUnknown_ = true;
+                emitter_.log(diagnostics::Severity::Warning,
+                             kStandUnknown,
+                             "an entity shows a stand the game has no `stand` line for",
+                             {diagnostics::field("entities", static_cast<std::uint64_t>(kFrame.unknownStands))});
+            }
             if (kFrame.unknownCovers != 0 && !coverUnknown_) {
                 coverUnknown_ = true;
                 emitter_.log(diagnostics::Severity::Warning,
@@ -1061,8 +1071,10 @@ private:
     std::uint64_t malformed_ = 0;
     std::uint64_t unknownMeshes_ = 0;
     std::uint64_t unknownMaterials_ = 0;
-    /// Whether a cover the game has not was told of: once is enough.
+    /// Whether a cover and a stand the game has not were told of: once is
+    /// enough.
     bool coverUnknown_ = false;
+    bool standUnknown_ = false;
     /// The particles' frames, summed.
     rawframe::particles::Tally particles_;
     std::size_t gameMaterials_ = 0;

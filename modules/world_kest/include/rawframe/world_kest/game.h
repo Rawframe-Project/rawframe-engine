@@ -505,6 +505,14 @@ struct GameCover {
     std::string path;
 };
 
+/// Plants at given places, by the identity a `rawframe.model.Stand` names
+/// them by. Its source beside the description is a stand document the cook
+/// packs into a resource (`rawframe.stand`), which only a client reads.
+struct GameStand {
+    std::uint64_t id = 0;
+    std::string path;
+};
+
 /// A font UI text is shown in, by the identity a `rawframe.ui.Node`'s
 /// `font` names it by. Its source beside the description is a TrueType or
 /// OpenType font the cook rebuilds through its sanitizer (`rawframe.font`).
@@ -737,6 +745,8 @@ struct GameDescription {
     std::vector<GameVfx> vfx;
     /// From `cover <16 hex digits> <file>` lines.
     std::vector<GameCover> covers;
+    /// From `stand <16 hex digits> <file>` lines.
+    std::vector<GameStand> stands;
     /// From `rendertexture <16 hex digits> <width> <height> [every_frame |
     /// on_demand]` lines.
     std::vector<GameRenderTexture> renderTextures;

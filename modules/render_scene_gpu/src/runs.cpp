@@ -1,6 +1,9 @@
 #include "runs.h"
 
+#include "tables.h"
+
 #include <algorithm>
+#include <maul-rhi/encoder.h>
 #include <span>
 #include <utility>
 
@@ -75,6 +78,28 @@ void append(std::span<const render_scene::SceneDraw> draws,
 }
 
 } // namespace
+
+result::Status
+drawRun(mrhiDevice* native, mrhiPassId pass, const Run& run, mrhiResourceId shared, std::optional<BufferFrom>& placed) {
+    const BufferFrom kFrom = run.instances.value_or(BufferFrom{.buffer = shared});
+    if (!placed.has_value() || placed->offset != kFrom.offset || placed->buffer.index1 != kFrom.buffer.index1 ||
+        placed->buffer.generation != kFrom.buffer.generation) {
+        if (const mrhiResult kOutcome =
+                mrhiPass_SetVertexBuffer(native, pass, 1, kFrom.buffer, kFrom.offset, MRHI_WHOLE_SIZE);
+            kOutcome != mrhi_success) {
+            return failed("a model's placements could not be bound", kOutcome);
+        }
+        placed = kFrom;
+    }
+    if (const mrhiResult kOutcome =
+            run.arguments.has_value()
+                ? mrhiPass_DrawIndexedIndirect(native, pass, run.arguments->buffer, run.arguments->offset)
+                : mrhiPass_DrawIndexed(native, pass, run.indexCount, run.count, run.firstIndex, 0, run.first);
+        kOutcome != mrhi_success) {
+        return failed("a model could not be drawn", kOutcome);
+    }
+    return {};
+}
 
 Placed placeDraws(const render_scene::SceneFrame& scene,
                   const std::map<std::uint64_t, const HeldMesh*>& usable,

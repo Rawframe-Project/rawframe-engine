@@ -1,18 +1,11 @@
 #include "rawframe/cover_gpu/covers.h"
 
+#include "compute.h"
 #include "generated/grow_container.h"
-#include "rawframe/cover_gpu/errors.h"
-#include "rawframe/render/timing.h"
 #include "rawframe/render/uploads.h"
 
 #include <algorithm>
 #include <cstring>
-#include <maul-rhi/encoder.h>
-#include <maul-rhi/frame.h>
-#include <maul-rhi/pipeline.h>
-#include <maul-rhi/resources.h>
-#include <maul-rhi/shader.h>
-#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -21,44 +14,14 @@ namespace rawframe::cover_gpu {
 
 namespace {
 
-/// The stride between batches' blocks: no device asks uniform offsets
-/// aligned past 256 bytes (Vulkan's and WebGPU's bound).
-constexpr std::uint64_t kBlockStride = 256;
 /// The cells and the ranges a workgroup takes, as the shader's entries say.
 constexpr std::uint32_t kGroup = 64;
 constexpr std::uint32_t kGroupsABlock = static_cast<std::uint32_t>(cover::kBlock * cover::kBlock) / kGroup;
 constexpr std::size_t kArguments = kArgumentBytes / 4;
-
-/// Maul RHI's refusal, named.
-std::unexpected<result::Error> failed(std::string_view why, mrhiResult outcome) {
-    return std::unexpected<result::Error>{
-        result::fail(result::ErrorClass::Unavailable, kCoverGpuDomain, code(CoverGpuError::Device), why)
-            .error()
-            .withContext("outcome", std::string{mrhiGetResultName(outcome)})};
-}
-
-mrhiResourceId resourceOf(std::uint64_t key) noexcept {
-    return mrhiResourceId{.index1 = static_cast<std::uint32_t>(key >> 32U),
-                          .generation = static_cast<std::uint32_t>(key)};
-}
-
-mrhiAccess wholeOf(mrhiResourceId resource, mrhiAccessKind kind) noexcept {
-    return mrhiAccess{
-        .resource = resource,
-        .kind = kind,
-        .range = {.baseMip = 0, .mipCount = MRHI_REMAINING, .baseLayer = 0, .layerCount = 1, .aspect = {}}};
-}
-
-mrhiBinding bufferAt(std::uint32_t slot, mrhiResourceId resource, std::uint64_t offset, std::uint64_t bytes) noexcept {
-    return mrhiBinding{.slot = slot,
-                       .resource = resource,
-                       .offset = offset,
-                       .size = bytes,
-                       .viewKind = mrhi_texture2d,
-                       .viewFormat = mrhi_formatNone,
-                       .range = {},
-                       .sampler = {}};
-}
+/// The shader's entries, and their places among the pipelines.
+constexpr std::array<std::string_view, 2> kEntries = {"grow", "limit"};
+constexpr std::size_t kGrow = 0;
+constexpr std::size_t kLimit = 1;
 
 mrhiBinding textureAt(std::uint32_t slot, mrhiResourceId resource) noexcept {
     return mrhiBinding{
@@ -72,22 +35,11 @@ mrhiBinding textureAt(std::uint32_t slot, mrhiResourceId resource) noexcept {
         .sampler = {}};
 }
 
-/// A pipeline and the request that answers whether it is made.
-struct Asked {
-    mrhiComputePipelineId pipeline{};
-    std::uint64_t request = 0;
-    bool made = false;
-};
-
 } // namespace
 
 struct Covers::State {
-    render::Device* device = nullptr;
     mrhiDevice* native = nullptr;
-    mrhiShaderId shader{};
-    Asked grow;
-    Asked limit;
-    bool asked = false;
+    Pipelines pipelines;
     /// The open frame's: whether it grows any, what it writes, the batches
     /// it dispatches with their grounds' textures, and what it declared.
     bool enabled = false;
@@ -106,92 +58,8 @@ struct Covers::State {
     mrhiPassId growPass{};
     mrhiPassId limitPass{};
 
-    State() = default;
-    State(const State&) = delete;
-    State& operator=(const State&) = delete;
-
-    ~State() {
-        if (native == nullptr) {
-            return;
-        }
-        // Maul RHI retires what a frame still uses once the frame is done.
-        for (const Asked* each : {&grow, &limit}) {
-            static_cast<void>(mrhiDestroyComputePipeline(native, each->pipeline));
-        }
-        static_cast<void>(mrhiDestroyShader(native, shader));
-    }
-
-    result::Status ask() {
-        mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
-        const std::span<const std::uint8_t> kContainer{kGrowContainer};
-        shaderDef.bytes = kContainer.data();
-        shaderDef.byteCount = kContainer.size();
-        if (const mrhiResult kMade = mrhiCreateShader(native, &shaderDef, &shader); kMade != mrhi_success) {
-            return failed("the covers' shader could not be made", kMade);
-        }
-        for (const auto& [kEntry, kInto] :
-             {std::pair{std::string_view{"grow"}, &grow}, std::pair{std::string_view{"limit"}, &limit}}) {
-            mrhiComputePipelineDef def = mrhiDefaultComputePipelineDef();
-            def.shader = shader;
-            def.entry = kEntry.data();
-            def.entryLength = kEntry.size();
-            mrhiRequestId request{};
-            if (const mrhiResult kMade = mrhiCreateComputePipeline(native, &def, &kInto->pipeline, &request);
-                kMade != mrhi_success) {
-                return failed("a covers' pipeline could not be asked for", kMade);
-            }
-            kInto->request = render::requestKey(request.index1, request.generation);
-        }
-        asked = true;
-        return {};
-    }
-
-    /// Whether both pipelines are made, looking for their answers.
-    result::Result<bool> ready() {
-        if (!asked) {
-            RAWFRAME_TRY(ask());
-        }
-        for (Asked* each : {&grow, &limit}) {
-            if (each->made) {
-                continue;
-            }
-            const auto kAnswer = device->answer(each->request);
-            if (!kAnswer.has_value()) {
-                continue;
-            }
-            if (!kAnswer->has_value()) {
-                return std::unexpected<result::Error>{kAnswer->error().clone()};
-            }
-            each->made = true;
-        }
-        return grow.made && limit.made;
-    }
-
-    result::Status declareBuffer(std::uint64_t bytes, mrhiResourceId& made) {
-        mrhiBufferDef def = mrhiDefaultBufferDef();
-        def.size = bytes;
-        if (const mrhiResult kDeclared = mrhiDeclareBuffer(native, &def, &made); kDeclared != mrhi_success) {
-            return failed("the covers' buffers could not be declared", kDeclared);
-        }
-        return {};
-    }
-
-    result::Status addPass(render::Frame& frame,
-                           std::string_view name,
-                           std::span<const mrhiAccess> accesses,
-                           bool transfer,
-                           mrhiPassId& made) {
-        mrhiPassDef def = mrhiDefaultPassDef();
-        render::timePass(frame, def, name);
-        if (transfer) {
-            def.passClass = mrhi_passTransfer;
-        }
-        def.accesses = accesses.data();
-        def.accessCount = static_cast<std::uint32_t>(accesses.size());
-        if (const mrhiResult kAdded = mrhiAddPass(native, &def, &made); kAdded != mrhi_success) {
-            return failed("a covers' pass could not be added", kAdded);
-        }
-        return {};
+    explicit State(render::Device& device)
+        : native(device.native()), pipelines(device, std::span<const std::uint8_t>{kGrowContainer}, kEntries) {
     }
 
     /// The bindings both passes read: the growing's textures stand in for
@@ -217,7 +85,7 @@ struct Covers::State {
         if (plan.batches.empty() || plan.instances == 0) {
             return {};
         }
-        RAWFRAME_TRY_ASSIGN(const bool kReady, ready());
+        RAWFRAME_TRY_ASSIGN(const bool kReady, pipelines.ready());
         if (!kReady) {
             waiting = true;
             return {};
@@ -246,10 +114,10 @@ struct Covers::State {
         const GrowingBlock kLimiting{.what = {0, 0, static_cast<std::uint32_t>(plan.ranges.size()), 0}};
         std::memcpy(blocks.data() + (batches.size() * kBlockStride), &kLimiting, sizeof(kLimiting));
         instanceBytes = std::uint64_t{plan.instances} * kInstanceBytes;
-        RAWFRAME_TRY(declareBuffer(words.size() * 4, wordsResource));
-        RAWFRAME_TRY(declareBuffer(blocks.size(), blocksResource));
-        RAWFRAME_TRY(declareBuffer(arguments.size() * 4, argumentsResource));
-        RAWFRAME_TRY(declareBuffer(instanceBytes, instancesResource));
+        RAWFRAME_TRY(declareBuffer(native, words.size() * 4, wordsResource));
+        RAWFRAME_TRY(declareBuffer(native, blocks.size(), blocksResource));
+        RAWFRAME_TRY(declareBuffer(native, arguments.size() * 4, argumentsResource));
+        RAWFRAME_TRY(declareBuffer(native, instanceBytes, instancesResource));
         enabled = true;
         return {};
     }
@@ -262,7 +130,7 @@ struct Covers::State {
         const std::array<mrhiAccess, 3> kWrites = {wholeOf(wordsResource, mrhi_accessCopyDestination),
                                                    wholeOf(blocksResource, mrhi_accessCopyDestination),
                                                    wholeOf(argumentsResource, mrhi_accessCopyDestination)};
-        RAWFRAME_TRY(addPass(frame, "covers upload", kWrites, true, uploadPass));
+        RAWFRAME_TRY(addPass(native, frame, "covers upload", kWrites, true, uploadPass));
         std::vector<mrhiAccess> accesses = {wholeOf(blocksResource, mrhi_accessUniform),
                                             wholeOf(wordsResource, mrhi_accessStorageRead),
                                             wholeOf(instancesResource, mrhi_accessStorageWrite),
@@ -278,8 +146,8 @@ struct Covers::State {
                 }
             }
         }
-        RAWFRAME_TRY(addPass(frame, "covers", accesses, false, growPass));
-        RAWFRAME_TRY(addPass(frame, "covers limit", accesses, false, limitPass));
+        RAWFRAME_TRY(addPass(native, frame, "covers", accesses, false, growPass));
+        RAWFRAME_TRY(addPass(native, frame, "covers limit", accesses, false, limitPass));
         return {};
     }
 
@@ -300,7 +168,7 @@ struct Covers::State {
         }
         if (mrhiResult outcome = mrhi_success;
             (outcome = mrhiPass_Begin(native, growPass)) != mrhi_success ||
-            (outcome = mrhiPass_SetComputePipeline(native, growPass, grow.pipeline)) != mrhi_success) {
+            (outcome = mrhiPass_SetComputePipeline(native, growPass, pipelines.of(kGrow))) != mrhi_success) {
             return failed("the covers' growing could not begin", outcome);
         }
         for (std::size_t at = 0; at < batches.size(); ++at) {
@@ -319,7 +187,7 @@ struct Covers::State {
         const auto kRanges = static_cast<std::uint32_t>(arguments.size() / kArguments);
         if (mrhiResult outcome = mrhi_success;
             (outcome = mrhiPass_Begin(native, limitPass)) != mrhi_success ||
-            (outcome = mrhiPass_SetComputePipeline(native, limitPass, limit.pipeline)) != mrhi_success ||
+            (outcome = mrhiPass_SetComputePipeline(native, limitPass, pipelines.of(kLimit))) != mrhi_success ||
             (outcome = mrhiPass_SetBindings(native, limitPass, 0, kBindings.data(), kBindings.size())) !=
                 mrhi_success ||
             (outcome = mrhiPass_Dispatch(native, limitPass, (kRanges + kGroup - 1) / kGroup, 1, 1)) != mrhi_success ||
@@ -343,10 +211,7 @@ Covers::Covers(std::unique_ptr<State> state) noexcept : state_(std::move(state))
 Covers::~Covers() = default;
 
 result::Result<std::unique_ptr<Covers>> Covers::create(render::Device& device) {
-    auto state = std::make_unique<State>();
-    state->device = &device;
-    state->native = device.native();
-    return std::unique_ptr<Covers>{new Covers{std::move(state)}};
+    return std::unique_ptr<Covers>{new Covers{std::make_unique<State>(device)}};
 }
 
 result::Status

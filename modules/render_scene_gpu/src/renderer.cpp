@@ -30,6 +30,7 @@
 #include "sampled.h"
 #include "skies.h"
 #include "skinning.h"
+#include "stands.h"
 #include "tables.h"
 #include "temporal.h"
 #include "writes.h"
@@ -84,6 +85,8 @@ struct SceneRenderer::State {
     std::optional<DeviceSkinning> skinning;
     /// What grows on its grounds.
     std::optional<Clumps> clumps;
+    /// What stands at given places.
+    std::optional<Stood> stood;
     /// Its light read back for a tool.
     std::optional<LightCapturing> capturing;
     /// Its ambient occlusion, when a view asks.
@@ -222,10 +225,12 @@ struct SceneRenderer::State {
                 }
             }
         }
-        for (const std::uint64_t kId : clumps->meshes()) {
-            if (const HeldMesh* kMesh = usable.contains(kId) ? nullptr : held->choose(kId, kNoted, statistics);
-                kMesh != nullptr) {
-                usable.emplace(kId, kMesh);
+        for (const std::vector<std::uint64_t>& kIds : {clumps->meshes(), stood->meshes()}) {
+            for (const std::uint64_t kId : kIds) {
+                if (const HeldMesh* kMesh = usable.contains(kId) ? nullptr : held->choose(kId, kNoted, statistics);
+                    kMesh != nullptr) {
+                    usable.emplace(kId, kMesh);
+                }
             }
         }
         unfinished = unfinished || statistics.uploadsDeferred != kDeferred;
@@ -366,7 +371,8 @@ struct SceneRenderer::State {
         needed = 0;
         if (frame != nullptr) {
             clumps->plan(*frame, limits.maximumCoverGrounds, limits.maximumClumps);
-            needed = writtenBytesOf(*frame) + clumps->uploads();
+            stood->plan(*frame, limits.maximumPlants);
+            needed = writtenBytesOf(*frame) + clumps->uploads() + stood->uploads();
         }
         uploads.needs(needed);
     }
@@ -415,11 +421,14 @@ struct SceneRenderer::State {
         open.uploads->needs(kParticleBytes);
         render::UploadShare share =
             open.uploads->share(this, limits.uploadBytesPerFrame - std::min(limits.uploadBytesPerFrame, needed));
+        RAWFRAME_TRY(stood->hold(*frame, share));
         const std::map<std::uint64_t, const HeldMesh*> kUsable = meshesOf(*frame, meshes, share);
         texturesOf(*frame, share);
         now.placed = placeDraws(*frame, kUsable, statistics.modelsLeftOut);
         RAWFRAME_TRY(clumps->declare(*frame, kUsable, now.placed));
         unfinished = unfinished || clumps->waiting();
+        RAWFRAME_TRY(stood->declare(*frame, kUsable, now.placed));
+        unfinished = unfinished || stood->waits();
         now.block = blockOf(*frame, open.width, open.height);
         now.lights = lightsOf(*frame);
         // The clusters, where the lights or the decals are clustered.
@@ -699,6 +708,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(skyMix->addPasses());
         RAWFRAME_TRY(skinning->addPass(*held, meshReads));
         RAWFRAME_TRY(clumps->addPasses(open, *textures, meshReads));
+        RAWFRAME_TRY(stood->addPasses(open, meshReads));
         // The shadow map first: its casters from each cascade's view.
         if (now.places) {
             meshReads.push_back(wholeOf(now.instances, mrhi_accessVertex));
@@ -938,6 +948,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(skyMix->record(*pipelines));
         RAWFRAME_TRY(skinning->record(*pipelines, *held));
         RAWFRAME_TRY(clumps->record());
+        RAWFRAME_TRY(stood->record());
         RAWFRAME_TRY(shadows->record(castingOf(now), now.placed));
         // The scene's table: slots 10 to 17 are each run's textures; 18 and
         // 19 the sky's picture; 20 the reflection probes; 21
@@ -1029,6 +1040,7 @@ struct SceneRenderer::State {
         }
         unfinished = unfinished || !submitted;
         held->ended(submitted, statistics);
+        stood->ended(submitted);
         const std::uint64_t kUploaded = textures->statistics().texturesUploaded;
         const std::uint64_t kBytes = textures->statistics().uploadBytes;
         textures->ended(submitted);
@@ -1063,6 +1075,8 @@ struct SceneRenderer::State {
             statistics.clumpDraws += clumps->drawn();
             statistics.clumpsLeftOut += clumps->leftOut();
             statistics.coverGroundsLeftOut += clumps->groundsLeftOut();
+            statistics.plantDraws += stood->drawn();
+            statistics.plantsLeftOut += stood->leftOut();
             statistics.drawCalls += declared->placed.runs.size() + declared->placed.maskedRuns.size() +
                                     declared->placed.translucentRuns.size();
         }
@@ -1124,6 +1138,7 @@ SceneRenderer::made(render::Device& device, RendererLimits limits, const SceneRe
     state->metering.emplace(device.native());
     state->skinning.emplace(device.native());
     RAWFRAME_TRY_ASSIGN(state->clumps, Clumps::create(device));
+    RAWFRAME_TRY_ASSIGN(state->stood, Stood::create(device));
     state->temporal.emplace(device.native());
     state->capturing.emplace(device);
     state->occlusion.emplace(device.native());

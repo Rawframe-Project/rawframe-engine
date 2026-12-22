@@ -434,6 +434,14 @@ struct Cover {
     thinned: f32
 }
 
+// Plants at given places, on any entity, from its place on: `stand`, a stand
+// document the game's description names, each of its plants drawn with the
+// mesh for its distance from the camera. Turning the entity does nothing.
+// It is only seen: nothing collides with it, and the server never asks it.
+struct Stand {
+    stand: u64
+}
+
 // A decal, on any entity, at its pose: a box `halfX`,
 // `halfY`, and `halfZ` meters from its middle to its sides along the
 // entity's axes, which lays `texture`, a game texture, over the surfaces

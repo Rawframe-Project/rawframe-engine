@@ -1,0 +1,143 @@
+#include "stands.h"
+
+#include "clumps.h"
+#include "tables.h"
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+namespace rawframe::render_scene_gpu {
+
+result::Result<Stood> Stood::create(render::Device& device) {
+    Stood made;
+    RAWFRAME_TRY_ASSIGN(made.stands_, cover_gpu::Stands::create(device));
+    return made;
+}
+
+void Stood::plan(const render_scene::SceneFrame& frame, std::uint32_t mostPlants) {
+    plan_ = {};
+    drawn_ = 0;
+    waits_ = false;
+    std::vector<cover_gpu::StandAt> stands;
+    // The materials' places, the stands' together: an identity has one.
+    std::map<std::uint64_t, std::uint32_t> places;
+    for (const render_scene::SceneStand& kStand : frame.stands) {
+        const bool kWhole = stands_->whole(*kStand.stand);
+        waits_ = waits_ || (!kWhole && !kStand.stand->plants.empty());
+        stands.push_back({.position = kStand.position, .stand = kWhole ? kStand.stand.get() : &nothing_});
+        places.insert(kStand.materials.begin(), kStand.materials.end());
+    }
+    // The camera first: what a full frame leaves out is a shadow's.
+    // A view in parallel shows nothing larger for being nearer.
+    constexpr float kHalfOfSixty = 0.57735F;
+    const bool kDeep = frame.projection[15] == 0;
+    std::vector<cover_gpu::StandView> views = {
+        {.view = coverViewOf(frame), .larger = kDeep ? std::abs(frame.projection[5]) * kHalfOfSixty : 1}};
+    for (std::size_t at = 0; at < std::min(frame.shadows.count, frame.shadows.cascades.size()); ++at) {
+        // Behind the sun's square nothing it holds is shaded; before it,
+        // toward the sun, all of it may be.
+        views.push_back({.view = viewThrough(frame.shadows.cascades[at].viewProjection, frame.eye, 2), .shadow = true});
+    }
+    plan_ = cover_gpu::standsPlanned(
+        stands,
+        views,
+        [&places](std::uint64_t material) {
+            const auto kPlace = places.find(material);
+            return kPlace == places.end() ? 0U : kPlace->second;
+        },
+        mostPlants);
+}
+
+result::Status Stood::hold(const render_scene::SceneFrame& frame, render::UploadShare& share) {
+    std::vector<std::shared_ptr<const stand::Packed>> shown;
+    for (const render_scene::SceneStand& kStand : frame.stands) {
+        shown.push_back(kStand.stand);
+    }
+    return stands_->hold(shown, share);
+}
+
+std::vector<std::uint64_t> Stood::meshes() const {
+    std::vector<std::uint64_t> made;
+    for (const cover_gpu::StandRange& kRange : plan_.ranges) {
+        if (kRange.room > 0 && !std::ranges::contains(made, kRange.mesh)) {
+            made.push_back(kRange.mesh);
+        }
+    }
+    return made;
+}
+
+result::Status Stood::declare(const render_scene::SceneFrame& frame,
+                              const std::map<std::uint64_t, const HeldMesh*>& usable,
+                              Placed& placed) {
+    std::vector<cover_gpu::Indices> indices;
+    for (const cover_gpu::StandRange& kRange : plan_.ranges) {
+        const auto kMesh = usable.find(kRange.mesh);
+        indices.push_back(
+            {.count = kMesh == usable.end() ? 0 : static_cast<std::uint32_t>(kMesh->second->source->indices.size()),
+             .first = 0});
+    }
+    RAWFRAME_TRY(stands_->declare(plan_, indices));
+    if (!stands_->enabled()) {
+        return {};
+    }
+    const mrhiResourceId kInstances = resourceOf(stands_->instances());
+    const mrhiResourceId kArguments = resourceOf(stands_->arguments());
+    for (std::size_t at = 0; at < plan_.ranges.size(); ++at) {
+        const cover_gpu::StandRange& kRange = plan_.ranges[at];
+        if (kRange.room == 0 || indices[at].count == 0) {
+            continue;
+        }
+        const auto kPlace = std::ranges::find_if(frame.stands, [&kRange](const render_scene::SceneStand& stand) {
+            return stand.materials.contains(kRange.material);
+        });
+        const std::uint32_t kMaterial = kPlace == frame.stands.end() ? 0 : kPlace->materials.at(kRange.material);
+        const bool kMasked =
+            kRange.shared || (kMaterial < frame.materials.size() && frame.materials[kMaterial][14] > 0);
+        const material::ProgramMaterial* kProgram =
+            kMaterial < frame.programs.size() ? frame.programs[kMaterial].get() : nullptr;
+        // A solid caster's textures matter only where its material moves
+        // its vertices by them.
+        const bool kRead = kRange.view == 0 || kMasked || (kProgram != nullptr && kProgram->moves);
+        Runs& into = kRange.view == 0 ? (kMasked ? placed.maskedRuns : placed.runs)
+                                      : (kMasked ? placed.cascadeRuns.at(kRange.view - 1).masked
+                                                 : placed.cascadeRuns.at(kRange.view - 1).solid);
+        into.push_back(
+            {.mesh = usable.at(kRange.mesh),
+             .firstIndex = indices[at].first,
+             .indexCount = indices[at].count,
+             .texture =
+                 kRead && kMaterial < frame.textures.size() ? frame.textures[kMaterial] : render_scene::SceneTextures{},
+             .program = kProgram,
+             .instances =
+                 BufferFrom{.buffer = kInstances, .offset = std::uint64_t{kRange.first} * cover_gpu::kInstanceBytes},
+             .arguments = BufferFrom{.buffer = kArguments, .offset = std::uint64_t{at} * cover_gpu::kArgumentBytes}});
+        ++drawn_;
+    }
+    return {};
+}
+
+result::Status Stood::addPasses(render::Frame& open, std::vector<mrhiAccess>& reads) {
+    RAWFRAME_TRY(stands_->addPasses(open));
+    if (!stands_->enabled()) {
+        return {};
+    }
+    for (const auto& [kKey, kKind] :
+         {std::pair{stands_->instances(), mrhi_accessVertex}, std::pair{stands_->arguments(), mrhi_accessIndirect}}) {
+        reads.push_back(mrhiAccess{
+            .resource = resourceOf(kKey),
+            .kind = kKind,
+            .range = {.baseMip = 0, .mipCount = MRHI_REMAINING, .baseLayer = 0, .layerCount = 1, .aspect = {}}});
+    }
+    return {};
+}
+
+result::Status Stood::record() {
+    return stands_->record();
+}
+
+void Stood::ended(bool submitted) noexcept {
+    stands_->ended(submitted);
+}
+
+} // namespace rawframe::render_scene_gpu

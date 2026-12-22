@@ -30,8 +30,14 @@ bool movesWithTime(const SceneFrame& frame) noexcept {
                                [&](const SceneDraw& draw) {
                                    return kPrograms(draw.material);
                                }) ||
-           std::ranges::any_of(frame.covers, [&](const SceneCover& cover) {
-               return std::ranges::any_of(cover.materials, [&](const auto& each) {
+           std::ranges::any_of(frame.covers,
+                               [&](const SceneCover& cover) {
+                                   return std::ranges::any_of(cover.materials, [&](const auto& each) {
+                                       return kPrograms(each.second);
+                                   });
+                               }) ||
+           std::ranges::any_of(frame.stands, [&](const SceneStand& stand) {
+               return std::ranges::any_of(stand.materials, [&](const auto& each) {
                    return kPrograms(each.second);
                });
            });

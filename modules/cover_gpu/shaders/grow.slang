@@ -11,8 +11,9 @@
 // draw's arguments. Compute entry "limit" holds each draw to the instances
 // its range has room for.
 
+import instance;
+
 static const uint kBlock = 32;
-static const uint kInstanceWords = 38;
 static const uint kNone = 0xFFFFFFFF;
 static const uint kBare = 1;
 static const uint kDrifts = 2;
@@ -153,14 +154,6 @@ float4 weightsAt(uint picture, int3 texel)
     }
 }
 
-void write(uint at, float4 value)
-{
-    for (uint each = 0; each < 4; ++each)
-    {
-        instances[at + each] = value[each];
-    }
-}
-
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void grow(uint3 invocation : SV_DispatchThreadID)
@@ -290,11 +283,11 @@ void grow(uint3 invocation : SV_DispatchThreadID)
             const float wide = (flags & kWide) != 0
                                    ? (real(of + 10) + ((real(of + 11) - real(of + 10)) * drawn(hash, 8u))) * whole
                                    : tall / most;
-            const float3 place = float3(apart.x, up, apart.y);
+            const float3 foot = float3(apart.x, up, apart.y);
             for (uint plane = 0; plane < growing.where.w; ++plane)
             {
                 const float4 seen = growing.planes[plane];
-                if (dot(seen.xyz, place + float3(0.0, tall * 0.5, 0.0)) + seen.w < -(tall + (growing.ring.x * max(wide, 1.0))))
+                if (dot(seen.xyz, foot + float3(0.0, tall * 0.5, 0.0)) + seen.w < -(tall + (growing.ring.x * max(wide, 1.0))))
                 {
                     return;
                 }
@@ -302,13 +295,7 @@ void grow(uint3 invocation : SV_DispatchThreadID)
             const float yaw = drawn(hash, 6u) * 6.2831855;
             const float cosine = cos(yaw);
             const float sine = sin(yaw);
-            // A model a meter high, turned, stood as high as the clump, and
-            // slid so its foot lies along the ground while it stands upright.
-            const float2 across = float2(cosine, -sine) * wide;
-            const float2 along = float2(sine, cosine) * wide;
-            const float4 row0 = float4(across.x, 0.0, along.x, place.x);
-            const float4 row1 = float4(dot(slope, across), tall, dot(slope, along), place.y);
-            const float4 row2 = float4(across.y, 0.0, along.y, place.z);
+            // A model a meter high, turned, stood as high as the clump.
             for (uint slot = 0; slot < words[of + 9]; ++slot)
             {
                 const uint into = words[of + 8] + (slot * 4);
@@ -317,24 +304,16 @@ void grow(uint3 invocation : SV_DispatchThreadID)
                 {
                     continue;
                 }
-                const uint first = (words[into] + taken) * kInstanceWords;
-                write(first, row0);
-                write(first + 4, row1);
-                write(first + 8, row2);
-                instances[first + 12] = cosine / wide;
-                instances[first + 13] = 0.0;
-                instances[first + 14] = -sine / wide;
-                instances[first + 15] = -slope.x / tall;
-                instances[first + 16] = 1.0 / tall;
-                instances[first + 17] = -slope.y / tall;
-                instances[first + 18] = sine / wide;
-                instances[first + 19] = 0.0;
-                instances[first + 20] = cosine / wide;
-                write(first + 21, float4(1.0));
-                write(first + 25, row0);
-                write(first + 29, row1);
-                write(first + 33, row2);
-                instances[first + 37] = real(into + 3);
+                Placed clump;
+                clump.at = foot;
+                clump.cosine = cosine;
+                clump.sine = sine;
+                clump.wide = wide;
+                clump.tall = tall;
+                clump.slope = slope;
+                clump.color = float3(1.0);
+                clump.material = real(into + 3);
+                place(instances, words[into] + taken, clump);
             }
             return;
         }

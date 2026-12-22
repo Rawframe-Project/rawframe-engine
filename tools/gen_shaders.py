@@ -159,6 +159,7 @@ CONTAINERS = (
     ("render_scene_gpu", "temporal"),
     ("render_scene_gpu", "tonemap"),
     ("render_scene_gpu", "post"),
+    ("cover_gpu", "choose"),
     ("cover_gpu", "grow"),
     ("particles_gpu", "particle"),
 )

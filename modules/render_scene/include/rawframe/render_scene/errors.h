@@ -23,6 +23,9 @@ enum class RenderSceneError : std::uint32_t {
     /// A cover names a spline, a mesh or a material that the game has not or
     /// that no client gets, or a material that blends.
     BadCover = 4,
+    /// A stand draws with a mesh or a material the game has not, or one that
+    /// blends.
+    BadStand = 5,
 };
 
 [[nodiscard]] constexpr result::ErrorCode code(RenderSceneError error) noexcept {

@@ -63,6 +63,9 @@ struct RendererLimits {
     /// The grounds in reach a view grows them on, the nearest; the others go
     /// without (`coverGroundsLeftOut`).
     std::uint32_t maximumCoverGrounds = 64;
+    /// The same of its stands' plants, the camera's view and the shadows'
+    /// together (`plantsLeftOut`).
+    std::uint32_t maximumPlants = 1U << 18U;
 };
 
 struct RendererStatistics {
@@ -83,6 +86,10 @@ struct RendererStatistics {
     std::uint64_t clumpDraws = 0;
     std::uint64_t clumpsLeftOut = 0;
     std::uint64_t coverGroundsLeftOut = 0;
+    /// The same of stands: a draw a mesh of a kind in the view or a
+    /// shadow's square; and the plants there was no room for.
+    std::uint64_t plantDraws = 0;
+    std::uint64_t plantsLeftOut = 0;
     /// Effects whose pipelines a prewarm asked for before a frame did.
     std::uint64_t effectsPrewarmed = 0;
     std::uint64_t meshesUploaded = 0;

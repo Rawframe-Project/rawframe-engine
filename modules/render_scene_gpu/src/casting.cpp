@@ -15,14 +15,10 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
     if (const mrhiResult kOutcome = mrhiPass_Begin(native, pass); kOutcome != mrhi_success) {
         return failed("a shadow pass could not begin", kOutcome);
     }
-    const auto kDraw = [&with, native, pass](const Run& run) -> result::Status {
+    std::optional<BufferFrom> placed;
+    const auto kDraw = [&with, &placed, native, pass](const Run& run) -> result::Status {
         RAWFRAME_TRY(with.held->bind(pass, *run.mesh, posedOf(with.skinning, run)));
-        if (const mrhiResult kOutcome =
-                mrhiPass_DrawIndexed(native, pass, run.indexCount, run.count, run.firstIndex, 0, run.first);
-            kOutcome != mrhi_success) {
-            return failed("a caster could not be drawn", kOutcome);
-        }
-        return {};
+        return drawRun(native, pass, run, with.instances, placed);
     };
     for (const Square& kSquare : squares) {
         if (kSquare.casters->empty()) {
@@ -49,8 +45,6 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
             mrhiGraphicsPipelineId set = pipelines.casting.pipeline;
             if (mrhiResult outcome = mrhi_success;
                 (outcome = mrhiPass_SetGraphicsPipeline(native, pass, set)) != mrhi_success ||
-                (outcome = mrhiPass_SetVertexBuffer(native, pass, 1, with.instances, 0, MRHI_WHOLE_SIZE)) !=
-                    mrhi_success ||
                 (outcome = mrhiPass_SetBindings(native, pass, 0, binding.data(), binding.size())) != mrhi_success) {
                 return failed("the casters could not be set up", outcome);
             }
@@ -94,10 +88,8 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
             continue;
         }
         mrhiGraphicsPipelineId set = pipelines.cutCasting.pipeline;
-        if (mrhiResult outcome = mrhi_success;
-            (outcome = mrhiPass_SetGraphicsPipeline(native, pass, set)) != mrhi_success ||
-            (outcome = mrhiPass_SetVertexBuffer(native, pass, 1, with.instances, 0, MRHI_WHOLE_SIZE)) != mrhi_success) {
-            return failed("the masked casters could not be set up", outcome);
+        if (const mrhiResult kOutcome = mrhiPass_SetGraphicsPipeline(native, pass, set); kOutcome != mrhi_success) {
+            return failed("the masked casters could not be set up", kOutcome);
         }
         // A caster whose material has its own program is cut by it, once
         // its pipeline is made; the table set again after a switch.
