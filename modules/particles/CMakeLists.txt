@@ -5,9 +5,9 @@
 # this. Maul VFX, which simulates the particles, is linked privately, so no
 # header above this module can include it.
 rawframe_module(NAME particles
-    SOURCES src/particles.cpp src/ribbons.cpp src/simulation.cpp
-    DEPS world diagnostics result base
+    SOURCES src/effect.cpp src/particles.cpp src/playback.cpp src/ribbons.cpp src/simulation.cpp
+    DEPS vfx world diagnostics result base
 )
 target_link_libraries(rawframe_particles PRIVATE maul-vfx)
 
-rawframe_module_tests(NAME particles SOURCES tests/particle_test.cpp tests/ribbon_test.cpp)
+rawframe_module_tests(NAME particles SOURCES tests/particle_test.cpp tests/playback_test.cpp tests/ribbon_test.cpp)

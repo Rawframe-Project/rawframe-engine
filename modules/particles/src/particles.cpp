@@ -1,11 +1,14 @@
 #include "rawframe/particles/particles.h"
 
+#include "playback.h"
 #include "simulation.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <functional>
+#include <iterator>
 #include <memory>
 
 namespace rawframe::particles {
@@ -65,6 +68,19 @@ std::span<const Field> beamFields() noexcept {
     return kFields;
 }
 
+std::span<const Field> vfxFields() noexcept {
+    constexpr std::size_t kValues = offsetof(VfxPlayer, values);
+    static constexpr std::array<Field, 8> kFields{{{"vfx", offsetof(VfxPlayer, vfx)},
+                                                   {"playing", offsetof(VfxPlayer, playing)},
+                                                   {"restarts", offsetof(VfxPlayer, restarts)},
+                                                   {"seed", offsetof(VfxPlayer, seed)},
+                                                   {"first", kValues},
+                                                   {"second", kValues + sizeof(float)},
+                                                   {"third", kValues + (2 * sizeof(float))},
+                                                   {"fourth", kValues + (3 * sizeof(float))}}};
+    return kFields;
+}
+
 void Tally::add(const Frame& frame, const diagnostics::Emitter& emitter) noexcept {
     static constexpr diagnostics::EventIdentity kHeld{"particles", "particles_held"};
     emittersDrawn_ += frame.emitters.size();
@@ -97,7 +113,8 @@ std::array<diagnostics::Field, 7> Tally::fields() const noexcept {
             diagnostics::field("ribbonsHeld", ribbonsHeld_)};
 }
 
-Particles::Particles() : simulation_(std::make_unique<Simulation>()) {
+Particles::Particles(Documents documents)
+    : simulation_(std::make_unique<Simulation>()), playback_(std::make_unique<Playback>(std::move(documents))) {
 }
 
 Particles::Particles(Particles&&) noexcept = default;
@@ -108,13 +125,27 @@ void Particles::update(Frame& frame,
                        std::span<const EmitterInstance> emitters,
                        std::span<const TrailInstance> trails,
                        std::span<const BeamInstance> beams,
+                       std::span<const VfxInstance> effects,
                        const Viewer& viewer,
                        const std::map<std::uint64_t, std::uint32_t>& materials,
                        const Limits& limits,
                        float elapsed) {
     const double kElapsed = std::isfinite(elapsed) ? std::max(elapsed, 0.0F) : 0.0F;
     clock_ += kElapsed;
-    simulation_->update(frame, emitters, viewer, materials, limits, clock_, kElapsed);
+    frame.emitters.clear();
+    frame.records.clear();
+    frame.emittersLeftOut = 0;
+    frame.emittersHeld = 0;
+    frame.particlesLeftOut = 0;
+    // The effects first, and the emitters in the room they leave.
+    std::vector<Placed> drawn;
+    Limits left = limits;
+    left.maximumParticles =
+        playback_->update(frame, drawn, effects, viewer, materials, limits, simulation_->flying(), clock_, kElapsed);
+    simulation_->update(frame, drawn, emitters, viewer, materials, left, clock_, kElapsed);
+    std::ranges::stable_sort(drawn, std::ranges::greater{}, &Placed::distance);
+    frame.emitters.reserve(drawn.size());
+    std::ranges::transform(drawn, std::back_inserter(frame.emitters), &Placed::draw);
     makeRibbons(frame, trails, beams, viewer, materials, limits);
 }
 

@@ -201,6 +201,10 @@ struct CanvasSettings {
     std::vector<schema::ComponentTypeId> emitters;
     std::vector<schema::ComponentTypeId> trails;
     std::vector<schema::ComponentTypeId> beams;
+    /// The visual effect components, and the documents they play, by the
+    /// identities the game's `vfx` lines give them.
+    std::vector<schema::ComponentTypeId> effects;
+    particles::Documents documents;
     /// The game's components of `rawframe.canvas.Tilemap`'s type, and its
     /// tilemaps by the identities its `tilemap` lines give them.
     std::vector<schema::ComponentTypeId> tilemapComponents;
@@ -259,6 +263,10 @@ struct GameCanvas {
     std::vector<schema::ComponentTypeId> emitters;
     std::vector<schema::ComponentTypeId> trails;
     std::vector<schema::ComponentTypeId> beams;
+    /// The visual effect components, and the documents they play, by the
+    /// identities the game's `vfx` lines give them.
+    std::vector<schema::ComponentTypeId> effects;
+    particles::Documents documents;
     std::vector<schema::ComponentTypeId> tilemaps;
 };
 

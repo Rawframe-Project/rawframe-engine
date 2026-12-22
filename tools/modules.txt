@@ -70,7 +70,7 @@ world_replication: game_content world_runtime network world composition schema e
 world_tooling: world_replication world_runtime network world composition schema execution diagnostics document result base
 input_kest: view input document world_localization localization world_kest world_replication kest world composition execution diagnostics result base
 world_audio: view game_content assets content audio physics2d physics3d world_replication world_kest kest world composition schema execution diagnostics document result base
-particles: world diagnostics result base
+particles: vfx world diagnostics result base
 view: ui world_tooling composition execution diagnostics result base
 ui: texture composition document result base
 world_ui: ui document view game_textures assets game_content content texture graph world_localization localization world_replication world_kest kest world composition schema execution diagnostics result base

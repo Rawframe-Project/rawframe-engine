@@ -226,7 +226,8 @@ RAWFRAME_TEST(ARuleBrokenIsRefusedAtItsField) {
         {with("\"capacity\": 512", "\"capacity\": 65000"), "$.warmup"},
         // What would say nothing: a burst after its loop, one that never
         // comes again, a place without a reach, the World for the World's
-        // own wind, and a velocity to one that moves with it.
+        // own wind, a velocity to one that moves with it, and a way for one
+        // of no speed.
         {with("\"time\": 0.5", "\"time\": 2"), "$.emitters[0].bursts[0].time"},
         {with("\"interval\": 0.25", "\"interval\": 1.5"), "$.emitters[0].bursts[0].interval"},
         {with("\"strengthParameter\": \"throttle\"",
@@ -236,6 +237,7 @@ RAWFRAME_TEST(ARuleBrokenIsRefusedAtItsField) {
         {with("\"kind\": \"game_wind\"", "\"kind\": \"game_wind\",\n          \"world\": true"),
          "$.emitters[0].forces[0].world"},
         {with("\"capacity\": 512", "\"capacity\": 512,\n      \"attached\": true"), "$.emitters[0].inherit"},
+        {with(",\n      \"speed\": 1\n", "\n"), "$.emitters[1].heading"},
     };
     for (const auto& [kText, kField] : kEdits) {
         const auto kRead = readVfx(kText);

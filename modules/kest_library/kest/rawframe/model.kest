@@ -613,3 +613,22 @@ fn kelvin(temperature: f32) -> u32 {
     let rgb = (channel(red / most) << u32(24)) | (channel(green / most) << u32(16)) | (channel(blue / most) << u32(8))
     return rgb | u32(0xFF)
 }
+
+// A visual effect an entity plays, by the identity the game's `vfx` line
+// gives its document: every emitter of it together, placed and turned as
+// the entity's pose is, seen while `playing` and, once that is false,
+// until its last particle dies. Each time `restarts` moves it starts over.
+// `first` to `fourth` are the values of the document's first four
+// parameters, whatever it says of them itself; those past them keep the
+// document's. A nought `seed` takes one from the entity. Cosmetic, as a
+// ParticleEmitter is.
+struct Vfx {
+    vfx: u64
+    playing: bool
+    restarts: u32
+    seed: u32
+    first: f32
+    second: f32
+    third: f32
+    fourth: f32
+}

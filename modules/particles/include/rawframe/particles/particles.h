@@ -10,6 +10,7 @@
 
 #include "rawframe/diagnostics/emitter.h"
 #include "rawframe/diagnostics/record.h"
+#include "rawframe/vfx/vfx.h"
 #include "rawframe/world/entity.h"
 
 #include <array>
@@ -84,16 +85,28 @@ struct Beam {
     float textureSpeed = 0;
 };
 
-/// The triad's types in the engine's Kest library, and their fields as
+/// `rawframe.model.Vfx` as C++ reads it: the document it plays, whether it
+/// does, and the values of the document's first four parameters.
+struct VfxPlayer {
+    std::uint64_t vfx = 0;
+    bool playing = false;
+    std::uint32_t restarts = 0;
+    std::uint32_t seed = 0;
+    std::array<float, 4> values{};
+};
+
+/// The components' types in the engine's Kest library, and their fields as
 /// C++ reads them, by name and offset, in order: what a host checks a
 /// game's program lays them out as before it reads one.
 inline constexpr std::string_view kEmitterType = "rawframe.model.ParticleEmitter";
 inline constexpr std::string_view kTrailType = "rawframe.model.Trail";
 inline constexpr std::string_view kBeamType = "rawframe.model.Beam";
+inline constexpr std::string_view kVfxType = "rawframe.model.Vfx";
 using Field = std::pair<std::string_view, std::size_t>;
 [[nodiscard]] std::span<const Field> emitterFields() noexcept;
 [[nodiscard]] std::span<const Field> trailFields() noexcept;
 [[nodiscard]] std::span<const Field> beamFields() noexcept;
+[[nodiscard]] std::span<const Field> vfxFields() noexcept;
 
 /// An emitter, trail, or beam as an extract stage copies it out of the
 /// World: its entity and which of the game's components of its kind it
@@ -114,6 +127,20 @@ template <typename Ribbon> struct RibbonInstance {
 };
 using TrailInstance = RibbonInstance<Trail>;
 using BeamInstance = RibbonInstance<Beam>;
+
+/// An effect an entity plays, as an extract stage copies it out: its pose's
+/// place and turn, a unit quaternion.
+struct VfxInstance {
+    world::EntityHandle entity;
+    std::uint32_t component = 0;
+    VfxPlayer player;
+    std::array<double, 3> position{};
+    std::array<float, 4> rotation{0, 0, 0, 1};
+};
+
+/// The documents of the effects a game's components name, by the identity
+/// they name each by.
+using Documents = std::map<std::uint64_t, std::shared_ptr<const vfx::Vfx>>;
 
 /// A particle a frame draws, as the device reads it: where it is relative
 /// to the eye and its size (meters); its color and alpha (linear); its
@@ -177,15 +204,17 @@ struct Ribbon {
     friend bool operator==(const Ribbon&, const Ribbon&) = default;
 };
 
-/// The limit points, profile values: the emitters a view draws, the
-/// particles it draws, the particles an emitter holds alive, the particles
-/// it spawns a second, and the seconds one lives (a trail's points' too); the
+/// The limit points, profile values: the emitters a view draws, the effects
+/// it plays, and the particles it draws, over all of both; the particles an
+/// emitter holds alive, those it spawns a second, and the seconds one lives
+/// (a trail's points' too); the
 /// trails and beams a view draws, the points a trail keeps, and the
 /// segments a beam is cut into; and the speed of an emitter, meters a
 /// second, past which it is taken to have jumped: its particles inherit
 /// nothing of a teleport, which would fling them.
 struct Limits {
     std::size_t maximumEmitters = 64;
+    std::size_t maximumEffects = 64;
     std::uint32_t maximumParticles = 65536;
     std::uint32_t maximumParticlesPerEmitter = 4096;
     float maximumParticleRate = 1000;
@@ -259,6 +288,9 @@ struct Viewer {
     std::array<double, 3> eye{};
     std::function<bool(const Vector& center, float radius)> sees;
     std::optional<Vector> forward;
+    /// The wind at a place in the World, meters a second along its axes, for
+    /// the effects whose emitters feel it; none where there is none.
+    std::function<Vector(const std::array<double, 3>& place)> wind;
 };
 
 /// One view's particles from frame to frame, simulated by Maul VFX on the
@@ -268,7 +300,8 @@ struct Viewer {
 /// view.
 class Particles {
 public:
-    Particles();
+    /// A view's, whose effects are played from `documents`.
+    explicit Particles(Documents documents = {});
     Particles(const Particles&) = delete;
     Particles& operator=(const Particles&) = delete;
     Particles(Particles&&) noexcept;
@@ -282,12 +315,16 @@ public:
     /// dead, seen or not; and the nearest of each kind are kept up to the
     /// limits, drawn farthest first. What a game changes of an emitter's
     /// size, color, material, flipbook or streak shows on the particles it
-    /// has; the rest on those born after. `materials` places each material
+    /// has; the rest on those born after. The nearest effects, up to the
+    /// limits, play and are given their room before the emitters: one keeps
+    /// playing out of view, and what it left in the air stays when its
+    /// entity goes on. `materials` places each material
     /// identity among the view's; one it does not know is the first.
     void update(Frame& frame,
                 std::span<const EmitterInstance> emitters,
                 std::span<const TrailInstance> trails,
                 std::span<const BeamInstance> beams,
+                std::span<const VfxInstance> effects,
                 const Viewer& viewer,
                 const std::map<std::uint64_t, std::uint32_t>& materials,
                 const Limits& limits,
@@ -315,6 +352,8 @@ private:
     /// The emitters' simulation, apart so no header above names Maul VFX.
     class Simulation;
     std::unique_ptr<Simulation> simulation_;
+    class Playback;
+    std::unique_ptr<Playback> playback_;
     double clock_ = 0;
     std::map<Key, std::deque<TrailPoint>> trails_;
 };

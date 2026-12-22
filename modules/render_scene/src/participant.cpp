@@ -197,6 +197,8 @@ public:
                                   .emitters = std::move(game->emitters),
                                   .trails = std::move(game->trails),
                                   .beams = std::move(game->beams),
+                                  .effects = std::move(game->effects),
+                                  .documents = std::move(game->documents),
                                   .meshes = std::move(game->meshes),
                                   .materials = std::move(materials),
                                   .postProcesses = std::move(postProcesses),

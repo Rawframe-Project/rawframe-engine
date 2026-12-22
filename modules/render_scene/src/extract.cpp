@@ -286,6 +286,26 @@ void Scene::extract(world::World& world, const world_animation::AnimationQueries
     }
     extractRibbons(world, state.trailQueries, state.pose, state.trails);
     extractRibbons(world, state.beamQueries, state.pose, state.beams);
+    state.effects.clear();
+    for (std::size_t component = 0; component < state.effectQueries.size(); ++component) {
+        state.effectQueries[component].forEachChunk(world, [&](const world::ColumnChunk& chunk) {
+            for (std::size_t row = 0; row < chunk.entities.size(); ++row) {
+                particles::VfxInstance instance{.entity = chunk.entities[row],
+                                                .component = static_cast<std::uint32_t>(component)};
+                std::memcpy(&instance.player,
+                            chunk.columns[0] + (row * sizeof(particles::VfxPlayer)),
+                            sizeof(particles::VfxPlayer));
+                if (state.pose) {
+                    if (const auto* pose =
+                            static_cast<const physics3d::Pose3D*>(world.getErased(instance.entity, *state.pose))) {
+                        instance.position = {pose->x, pose->y, pose->z};
+                        instance.rotation = {pose->qx, pose->qy, pose->qz, pose->qw};
+                    }
+                }
+                state.effects.push_back(instance);
+            }
+        });
+    }
     state.decals.clear();
     for (world::ColumnQuery& query : state.decalQueries) {
         query.forEachChunk(world, [&](const world::ColumnChunk& chunk) {

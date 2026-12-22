@@ -1013,6 +1013,10 @@ struct SceneSettings {
     /// The game's trail and beam components.
     std::vector<schema::ComponentTypeId> trails;
     std::vector<schema::ComponentTypeId> beams;
+    /// The game's visual effect components, and the documents they play, by
+    /// the identities its `vfx` lines give them.
+    std::vector<schema::ComponentTypeId> effects;
+    particles::Documents documents;
     /// The game's meshes, by their identities.
     std::vector<SceneMesh> meshes;
     /// The game's materials, by their identities.
@@ -1175,6 +1179,9 @@ struct GameScene {
     std::vector<schema::ComponentTypeId> emitters;
     std::vector<schema::ComponentTypeId> trails;
     std::vector<schema::ComponentTypeId> beams;
+    /// The visual effects' components and documents.
+    std::vector<schema::ComponentTypeId> effects;
+    particles::Documents documents;
     std::vector<SceneMesh> meshes;
 };
 

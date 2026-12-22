@@ -110,7 +110,7 @@ You rarely run the cook yourself: `rawframe-export` cooks, and in development a 
 
 ## Visual effects
 
-A visual effect, `*.rfvfx`, is a JSON document of emitters of particles that play together. Nothing plays one yet: a game's particles still come from `rawframe.model.ParticleEmitter`.
+A visual effect, `*.rfvfx`, is a JSON document of emitters of particles that play together. An entity plays one with the component `rawframe.model.Vfx`, whose `vfx` names it and whose `first` to `fourth` are the values of its first four parameters. An effect is cosmetic: each client simulates its own. A particle is drawn unlit and upright for now: its `angle` and `turn` are read and not drawn yet, and a scene has no wind of its own for `game_wind`.
 
 ```json
 {
@@ -154,7 +154,7 @@ An effect has up to 16 parameters and 16 emitters, whose capacities together are
 | `from` | Born of another emitter's particles: `emitter`, `event` (`birth`, `death`, `collision`), `minimum`, `maximum`, `inherit`, `color` |
 | `delay`, `duration`, `loops` | When it starts, the length of a loop (left out: without end), and how many (left out: for ever) |
 | `lifetime`, `shape` | How long a particle lives, required; and where it is born: `kind` (`point`, `line`, `circle`, `sphere`, `hemisphere`, `box`, `cone`), `at`, `radius` (left out for a cone from a point), `length`, `half` (half its sides), `angle` (how far a cone's side leans from its axis, half its opening), `depth` (how far in from its surface, 1 for anywhere in it) |
-| `heading`, `way`, `spread`, `speed`, `inherit` | Which way it sets off (`way`, `surface`, `outward`), within `spread` of the way, how fast, and its share of the effect's own velocity, for particles that are not `attached` |
+| `heading`, `way`, `spread`, `speed`, `inherit` | Which way it sets off (`way`, `surface`, `outward`), within `spread` of the way, how fast (without a `speed` it goes no way, and the rest is left out), and its share of the effect's own velocity, for particles that are not `attached` |
 | `gravity`, `drag`, `forces` | Its acceleration in the World's axes, its drag a second, and up to eight forces: `wind`, `game_wind`, `attractor`, `vortex`, `turbulence`. One with a `reach` fades to nothing that far from `at` |
 | `collision` | `bounce`, `friction`, `lifeLoss`, `radius`, and up to eight `colliders`: `plane`, `sphere`, `box` |
 | `size`, `sizeOverLife` | Its size, and what multiplies it over its life, as keys of a `time`, which rises from 0 to 1, and a `value` |

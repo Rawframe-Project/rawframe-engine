@@ -103,6 +103,7 @@ public:
                           emitters,
                           {},
                           {},
+                          {},
                           particles::Viewer{.sees =
                                                 [](const particles::Vector&, float) {
                                                     return true;
