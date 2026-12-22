@@ -1,8 +1,8 @@
 // The mixer against the validation list: levels, pans, and faders as
 // declared, faders and stops that never step, sends before and after the
-// fader, a filter and a delay doing what they say, finite voices, and a mix
-// thread rendering while the owner plays and stops (ThreadSanitizer runs
-// this in the full check).
+// fader, a filter and a delay doing what they say, finite voices, plays and
+// stops on the frame asked, and a mix thread rendering while the owner plays
+// and stops (ThreadSanitizer runs this in the full check).
 
 #include "rawframe/audio/errors.h"
 #include "rawframe/audio/hrtf.h"
@@ -10,6 +10,7 @@
 #include "rawframe/test/files.h"
 #include "rawframe/test/test.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -360,6 +361,24 @@ RAWFRAME_TEST(APlacedVoiceIsHeardThroughTheHrtfSet) {
     RAWFRAME_EXPECT(mixer->play(constant(0.5F, 48'000, 2), {.bus = kMusic, .place = Place{.x = 2}}).has_value());
     const auto kStereo = render(*mixer, 512);
     RAWFRAME_EXPECT(near(kStereo[510], 0.5F) && near(kStereo[511], 0.5F));
+    // A placed voice played on a frame begins there: both ears are silent
+    // before it and hear it through the set after.
+    auto later = *Mixer::create(layout(), {.hrtf = *kAt48});
+    RAWFRAME_EXPECT(later->play(sine(1'000, 96'000), {.bus = kMusic, .loop = true, .place = Place{.x = 2}, .at = 1'000})
+                        .has_value());
+    const auto kLater = render(*later, 8'192);
+    float laterLeft = 0;
+    float laterRight = 0;
+    for (std::size_t frame = 4'096; frame < 8'192; ++frame) {
+        laterLeft += kLater[frame * 2] * kLater[frame * 2];
+        laterRight += kLater[(frame * 2) + 1] * kLater[(frame * 2) + 1];
+    }
+    RAWFRAME_EXPECT(std::all_of(kLater.begin(),
+                                kLater.begin() + 2'000,
+                                [](float sample) {
+                                    return sample == 0;
+                                }) &&
+                    laterRight > 4 * laterLeft);
     // A mixer without a set is never binaural.
     auto plain = *Mixer::create(layout(), {});
     plain->setBinaural(true);
@@ -450,6 +469,80 @@ RAWFRAME_TEST(AStopFadesAndNeverClicks) {
     RAWFRAME_EXPECT(largestStep < 0.01F && kOut[2 * 100] > 0 && kOut[2 * 300] == 0);
     mixer->collect();
     RAWFRAME_EXPECT(mixer->state(kPlay) == PlaybackState::Finished);
+}
+
+RAWFRAME_TEST(APlayAndAStopLandOnTheFrameAskedFor) {
+    auto mixer = *Mixer::create(layout(), {});
+    static_cast<void>(render(*mixer, 100));
+    RAWFRAME_EXPECT(mixer->clock() == 100);
+    // Frame 700, in the third block from here: silent to frame 699, then
+    // the clip, on the left only.
+    const auto kPlay = *mixer->play(constant(0.5F, 48'000), {.bus = kMusic, .pan = -1, .at = 700});
+    auto out = render(*mixer, 1000);
+    RAWFRAME_EXPECT(out[2 * 599] == 0 && out[2 * 600] == 0.5F && out[2 * 999] == 0.5F && mixer->clock() == 1100);
+    // Its stop from frame 1500: whole to frame 1499, then the shortest
+    // fade, 240 frames, from there.
+    mixer->stop(kPlay, 0, 1500);
+    out = render(*mixer, 1000);
+    RAWFRAME_EXPECT(out[2 * 399] == 0.5F && out[2 * 400] < 0.5F && out[2 * 400] > 0.49F && out[2 * 640] == 0);
+    mixer->collect();
+    RAWFRAME_EXPECT(mixer->state(kPlay) == PlaybackState::Finished && mixer->statistics().late == 0);
+    // Stopped before its frame, at once or from an earlier frame: it never
+    // sounds.
+    const auto kNever = *mixer->play(constant(0.5F, 48'000), {.bus = kMusic, .at = 2500});
+    mixer->stop(kNever);
+    const auto kNeither = *mixer->play(constant(0.5F, 48'000), {.bus = kMusic, .at = 2500});
+    mixer->stop(kNeither, 0, 2400);
+    out = render(*mixer, 2000);
+    mixer->collect();
+    RAWFRAME_EXPECT(std::ranges::all_of(out,
+                                        [](float sample) {
+                                            return sample == 0;
+                                        }) &&
+                    mixer->state(kNever) == PlaybackState::Finished &&
+                    mixer->state(kNeither) == PlaybackState::Finished);
+    // A frame already rendered begins at once, and counts late.
+    const auto kLate = *mixer->play(constant(0.25F, 48'000), {.bus = kMusic, .pan = -1, .at = 50});
+    out = render(*mixer, 10);
+    RAWFRAME_EXPECT(out[0] == 0.25F && mixer->statistics().late == 1);
+    mixer->stop(kLate);
+    static_cast<void>(render(*mixer, 512));
+    // A voice through its air's filter begins on its frame too.
+    const std::uint64_t kAt = mixer->clock() + 300;
+    const auto kAired = *mixer->play(constant(0.5F, 48'000), {.bus = kMusic, .pan = -1, .airDistance = 10, .at = kAt});
+    out = render(*mixer, 600);
+    RAWFRAME_EXPECT(out[2 * 299] == 0 && out[2 * 310] > 0.1F);
+    mixer->stop(kAired);
+    static_cast<void>(render(*mixer, 512));
+    // Its volume set before its frame, it begins at that volume, not
+    // ramping from the one it was played at.
+    const auto kQuieter = *mixer->play(constant(0.5F, 48'000), {.bus = kMusic, .pan = -1, .at = mixer->clock() + 100});
+    mixer->setVolume(kQuieter, -6.0206F);
+    out = render(*mixer, 256);
+    RAWFRAME_EXPECT(out[2 * 99] == 0 && near(out[2 * 100], 0.25F) && near(out[2 * 255], 0.25F));
+}
+
+RAWFRAME_TEST(ASoonerStopReplacesOneStillToCome) {
+    auto mixer = *Mixer::create(layout(), {});
+    // Stopped from a far frame, then at once: it fades now, not there.
+    const auto kNow = *mixer->play(constant(0.5F, 48'000), {.bus = kMusic, .pan = -1});
+    mixer->stop(kNow, 0, 40'000);
+    mixer->stop(kNow);
+    auto out = render(*mixer, 512);
+    RAWFRAME_EXPECT(out[2 * 300] == 0 && out[2 * 511] == 0);
+    mixer->collect();
+    RAWFRAME_EXPECT(mixer->state(kNow) == PlaybackState::Finished);
+    // From a far frame, then a nearer one, then a later one: the nearer
+    // stands, whole to it and the shortest fade from it.
+    const std::uint64_t kFrom = mixer->clock();
+    const auto kNearer = *mixer->play(constant(0.5F, 48'000), {.bus = kMusic, .pan = -1});
+    mixer->stop(kNearer, 0, kFrom + 40'000);
+    mixer->stop(kNearer, 0, kFrom + 600);
+    mixer->stop(kNearer, 0, kFrom + 20'000);
+    out = render(*mixer, 1000);
+    RAWFRAME_EXPECT(out[2 * 599] == 0.5F && out[2 * 600] < 0.5F && out[2 * 840] == 0 && out[2 * 999] == 0);
+    mixer->collect();
+    RAWFRAME_EXPECT(mixer->state(kNearer) == PlaybackState::Finished && mixer->statistics().late == 0);
 }
 
 RAWFRAME_TEST(SendsTapBeforeOrAfterTheFader) {
