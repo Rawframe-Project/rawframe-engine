@@ -156,6 +156,14 @@ struct Sun {
     float angle = 0;
 };
 
+/// `rawframe.model.Wind` as C++ reads it.
+struct Wind {
+    float velocityX = 0;
+    float velocityZ = 0;
+    float gust = 0;
+    float gustSize = 0;
+};
+
 /// `rawframe.model.Sky` as C++ reads it.
 struct Sky {
     float luminance = 0;

@@ -67,6 +67,8 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
             RAWFRAME_TRY(kOne(loaded.sunDisc, component.id, "a game has at most one sun disc"));
         } else if (world_kest::ofEngineType(component, "rawframe.model.Fog")) {
             RAWFRAME_TRY(kOne(loaded.fog, component.id, "a game has at most one fog"));
+        } else if (world_kest::ofEngineType(component, "rawframe.model.Wind")) {
+            RAWFRAME_TRY(kOne(loaded.wind, component.id, "a game has at most one wind"));
         } else if (world_kest::ofEngineType(component, "rawframe.model.Placed")) {
             loaded.placements.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.model.Tracked")) {
@@ -249,6 +251,13 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
                            {"start", offsetof(Fog, start)},
                            {"color", offsetof(Fog, color)},
                            {"glow", offsetof(Fog, glow)}}));
+    RAWFRAME_TRY(kLaidOut(loaded.wind.has_value(),
+                          "rawframe.model.Wind",
+                          sizeof(Wind),
+                          {{"velocityX", offsetof(Wind, velocityX)},
+                           {"velocityZ", offsetof(Wind, velocityZ)},
+                           {"gust", offsetof(Wind, gust)},
+                           {"gustSize", offsetof(Wind, gustSize)}}));
     RAWFRAME_TRY(kLaidOut(!loaded.points.empty(),
                           "rawframe.model.PointLight",
                           sizeof(PointLight),

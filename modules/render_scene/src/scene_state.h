@@ -26,6 +26,9 @@ struct Scene::State {
     /// The presented World's time, and the one the frame before showed.
     double seconds = 0;
     std::optional<double> queuedSeconds;
+    /// The wind to draw in, and the one the frame before was drawn in.
+    SceneWind blowing;
+    std::optional<SceneWind> queuedWind;
     std::vector<world::ColumnQuery> models;
     std::optional<world::ColumnQuery> sun;
     std::optional<world::ColumnQuery> sky;
@@ -33,6 +36,7 @@ struct Scene::State {
     std::optional<world::ColumnQuery> skyChange;
     std::optional<world::ColumnQuery> sunDisc;
     std::optional<world::ColumnQuery> fog;
+    std::optional<world::ColumnQuery> wind;
     /// The point lights' queries, then the spot lights'.
     std::vector<std::pair<world::ColumnQuery, bool>> lightQueries;
     /// The reflection probes' queries, and what the frame extracted.
@@ -97,6 +101,7 @@ struct Scene::State {
     std::optional<SkyChange> skyChangeNow;
     std::optional<SunDisc> sunDiscNow;
     std::optional<Fog> fogNow;
+    std::optional<Wind> windNow;
     /// Whether the sky is drawn graded.
     bool gradedSky = false;
     std::vector<const ModelInstance*> order;

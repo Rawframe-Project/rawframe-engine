@@ -317,6 +317,10 @@ inline constexpr std::string_view kQualitySwitchType = "rawframe/quality_switch@
 /// table.
 inline constexpr std::string_view kTimeType = "rawframe/time@1";
 inline constexpr std::string_view kWorldPositionType = "rawframe/world_position@1";
+/// The World's wind at a place, which its input `position` gives, the
+/// point's own where it is left out: its `velocity` along X and Z in meters a
+/// second, the gusts in it, and how far it has carried things, its `drift`.
+inline constexpr std::string_view kWindType = "rawframe/wind@1";
 inline constexpr std::string_view kWorldNormalType = "rawframe/world_normal@1";
 inline constexpr std::string_view kSubtractType = "rawframe/subtract@1";
 inline constexpr std::string_view kSinType = "rawframe/sin@1";

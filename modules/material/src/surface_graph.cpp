@@ -96,6 +96,7 @@ constexpr auto kScaleParams = std::to_array<std::string_view>({"scale"});
 constexpr auto kPatternParams = std::to_array<std::string_view>({"pattern"});
 constexpr auto kOperatorParams = std::to_array<std::string_view>({"operator"});
 constexpr auto kABInputs = std::to_array<std::string_view>({"a", "b"});
+constexpr auto kPositionInputs = std::to_array<std::string_view>({"position"});
 constexpr auto kXYInputs = std::to_array<std::string_view>({"x", "y"});
 constexpr auto kXYZInputs = std::to_array<std::string_view>({"x", "y", "z"});
 constexpr auto kWXYZInputs = std::to_array<std::string_view>({"w", "x", "y", "z"});
@@ -115,6 +116,7 @@ constexpr auto kRGBOutputs = std::to_array<std::string_view>({"b", "g", "r"});
 constexpr auto kRGBAOutputs = std::to_array<std::string_view>({"a", "b", "g", "r"});
 constexpr auto kXYOutputs = std::to_array<std::string_view>({"x", "y"});
 constexpr auto kSecondsOutputs = std::to_array<std::string_view>({"seconds"});
+constexpr auto kWindOutputs = std::to_array<std::string_view>({"drift", "velocity"});
 constexpr auto kPositionOutputs = std::to_array<std::string_view>({"position"});
 constexpr auto kNormalOutputs = std::to_array<std::string_view>({"normal"});
 constexpr auto kDirectionOutputs = std::to_array<std::string_view>({"direction"});
@@ -143,6 +145,7 @@ constexpr auto kOwnNodes =
                             {kQualitySwitchType, {{}, kSwitchInputs, kOut}},
                             {kTimeType, {kTimeParams, {}, kSecondsOutputs}},
                             {kWorldPositionType, {{}, {}, kPositionOutputs}},
+                            {kWindType, {{}, kPositionInputs, kWindOutputs}},
                             {kWorldNormalType, {{}, {}, kNormalOutputs}},
                             {kCombine3Type, {{}, kXYZInputs, kOut}},
                             {kCombine2Type, {{}, kXYInputs, kOut}},
@@ -545,6 +548,22 @@ result::Result<std::uint32_t> timeIn(const graph::Node& node) {
     return static_cast<std::uint32_t>(*kSeconds);
 }
 
+result::Result<std::optional<Operand>> windIn(const Graph& surface, const graph::Node& node) {
+    RAWFRAME_TRY_ASSIGN(const auto kParts, ownPartsOf(node));
+    const Value* kPosition = kParts.second->find("position");
+    if (kPosition == nullptr) {
+        return std::optional<Operand>{};
+    }
+    RAWFRAME_TRY_ASSIGN(Operand made, operandOf(surface, *kPosition));
+    if (!made.from.has_value() && made.carried == Carried::Color3) {
+        made.carried = Carried::Vec3;
+    }
+    if (made.carried.has_value() && *made.carried != Carried::Vec3) {
+        return invalid("a wind node's position is a vec3");
+    }
+    return std::optional{std::move(made)};
+}
+
 result::Status streamIn(const graph::Node& node) {
     RAWFRAME_TRY(ownPartsOf(node));
     return {};
@@ -759,6 +778,8 @@ result::Status nodeChecked(const Graph& surface, const graph::Node& node) {
         RAWFRAME_TRY(swizzleIn(surface, node));
     } else if (typeOf(node) == kTimeType) {
         RAWFRAME_TRY(timeIn(node));
+    } else if (typeOf(node) == kWindType) {
+        RAWFRAME_TRY(windIn(surface, node));
     } else if (typeOf(node) == kWorldPositionType || typeOf(node) == kWorldNormalType ||
                typeOf(node) == kVertexColorType || typeOf(node) == kViewDirectionType ||
                typeOf(node) == kWorldTangentType || typeOf(node) == kFrontFacingType) {
@@ -895,6 +916,10 @@ result::Result<std::optional<Carried>> findCarried(const Graph& surface, const g
     if (kType == kTimeType) {
         RAWFRAME_TRY(timeIn(*kSource));
         return std::optional{Carried::Float};
+    }
+    if (kType == kWindType) {
+        RAWFRAME_TRY(windIn(surface, *kSource));
+        return std::optional{Carried::Vec2};
     }
     if (kType == kWorldPositionType || kType == kWorldNormalType || kType == kViewDirectionType ||
         kType == kWorldTangentType) {

@@ -31,6 +31,7 @@ inline constexpr auto kDecalId = schema::ComponentTypeId::fromText("4d8e1f52-7d0
 inline constexpr auto kEmitterId = schema::ComponentTypeId::fromText("7d8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
 inline constexpr auto kPlacedId = schema::ComponentTypeId::fromText("8d8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
 inline constexpr auto kTrackedId = schema::ComponentTypeId::fromText("2f6c9a41-8b3e-4d17-a5c2-7e90d1b4f863");
+inline constexpr auto kWindId = schema::ComponentTypeId::fromText("9d8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
 inline constexpr std::uint64_t kRock = 0xc1;
 
 /// The registry holds a name as a view: each is a literal.
@@ -48,6 +49,7 @@ inline std::shared_ptr<const schema::SchemaRegistry> registry() {
     builder.add(plain<SkyLight>(kSkyLightId, "test.sky_light"));
     builder.add(plain<SunDisc>(kSunDiscId, "test.sun_disc"));
     builder.add(plain<SkyChange>(kSkyChangeId, "test.sky_change"));
+    builder.add(plain<Wind>(kWindId, "test.wind"));
     builder.add(plain<PointLight>(kPointId, "test.lamp"));
     builder.add(plain<SpotLight>(kSpotId, "test.torch"));
     builder.add(plain<ReflectionProbe>(kProbeId, "test.probe"));
@@ -83,6 +85,7 @@ struct Rig {
                                 .skyLight = kSkyLightId,
                                 .skyChange = kSkyChangeId,
                                 .sunDisc = kSunDiscId,
+                                .wind = kWindId,
                                 .points = {kPointId},
                                 .spots = {kSpotId},
                                 .probes = {kProbeId},

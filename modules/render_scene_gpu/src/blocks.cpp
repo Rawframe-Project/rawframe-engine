@@ -109,6 +109,15 @@ FrameBlock blockOf(const render_scene::SceneFrame& frame, std::uint32_t width, s
     const std::array<float, 2> kNow = split(frame.time[0]);
     const std::array<float, 2> kBefore = split(frame.time[1]);
     block.time = {kNow[0], kNow[1], kBefore[0], kBefore[1]};
+    const auto kWindOf = [](const render_scene::SceneWind& wind) {
+        return std::array<float, 4>{wind.velocity[0], wind.velocity[1], wind.gust, wind.gustSize};
+    };
+    block.wind = kWindOf(frame.wind[0]);
+    block.windBefore = kWindOf(frame.wind[1]);
+    for (std::size_t axis = 0; axis < 2; ++axis) {
+        block.drift.at(axis) = static_cast<float>(frame.wind[0].drift.at(axis));
+        block.drift.at(axis + 2) = static_cast<float>(frame.wind[1].drift.at(axis));
+    }
     block.view = frame.view;
     const render_scene::SceneShadows& kShadows = frame.shadows;
     for (std::size_t at = 0; at < kShadows.count; ++at) {

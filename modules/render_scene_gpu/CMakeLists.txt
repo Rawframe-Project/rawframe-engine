@@ -50,6 +50,13 @@ if(TARGET rawframe_render_scene_gpu_tests)
     rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
                            FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/rising_graph.shadow${RAWFRAME_SHADER_SUFFIX}.mrsc"
                            HEADER "rising_graph_shadow_container.h" SYMBOL "kRisingGraphShadow")
+    # A graph's material colored and lifted by the World's wind.
+    rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
+                           FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/windy_graph.scene${RAWFRAME_SHADER_SUFFIX}.mrsc"
+                           HEADER "windy_graph_scene_container.h" SYMBOL "kWindyGraphScene")
+    rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
+                           FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/windy_graph.shadow${RAWFRAME_SHADER_SUFFIX}.mrsc"
+                           HEADER "windy_graph_shadow_container.h" SYMBOL "kWindyGraphShadow")
     # A graph's material reading textures in both stages.
     rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
                            FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/heights_graph.scene${RAWFRAME_SHADER_SUFFIX}.mrsc"

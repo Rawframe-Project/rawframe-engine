@@ -303,6 +303,9 @@ public:
             }
             return at_ + ".uv";
         }
+        if (kType == kWindType && from.output == "drift") {
+            return at_ + ".drift";
+        }
         if (const auto kMade = made_.find(from.node); kMade != made_.end()) {
             return kMade->second;
         }
@@ -341,6 +344,15 @@ public:
             RAWFRAME_TRY_ASSIGN(const std::string kB, operandText(kCompare.b));
             expression = kA + " " + std::string{kCompare.symbol} + " " + kB;
             carried = Carried::Bool;
+        } else if (kType == kWindType) {
+            RAWFRAME_TRY_ASSIGN(const std::optional<surface_graph::Operand> kPosition,
+                                surface_graph::windIn(surface_, *kNode));
+            std::string place = at_ + ".position";
+            if (kPosition.has_value()) {
+                RAWFRAME_TRY_ASSIGN(place, operandText(*kPosition));
+            }
+            expression = "windAt(" + at_ + ".wind, " + at_ + ".drift, (" + place + ").xz)";
+            carried = Carried::Vec2;
         } else if (kType == kTransformType) {
             RAWFRAME_TRY_ASSIGN(const surface_graph::Transform kTransform,
                                 surface_graph::transformIn(surface_, *kNode));

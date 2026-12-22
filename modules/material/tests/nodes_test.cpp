@@ -17,6 +17,8 @@
 #include "generated/scene_interface.h"
 #include "generated/tinted_graph.h"
 #include "generated/tinted_material.h"
+#include "generated/windy_graph.h"
+#include "generated/windy_material.h"
 #include "rawframe/document/json.h"
 #include "rawframe/material/errors.h"
 #include "rawframe/material/material.h"
@@ -578,6 +580,41 @@ RAWFRAME_TEST(AConstantIsWrittenAsItsTypedValue) {
                         objectOf({{"specular_roughness", from(kWave, "out")}}),
                         {nodeOf(kWave, kConstantType, objectOf({{"type", Value::string("float")}}), Value::object())})),
                     MaterialError::Invalid));
+}
+
+RAWFRAME_TEST(AGraphReadsTheWindInBothStagesAndIsWrittenAsTheSlangTheScenesTestsDraw) {
+    // windy.material is colored by the wind where each pixel stands, and
+    // lifted by it where each vertex does; the scene's tests draw what it is
+    // written as, windy_graph.slang, word for word.
+    const std::string_view kDocument{reinterpret_cast<const char*>(kWindyMaterial.data()), kWindyMaterial.size()};
+    const auto kRead = readMaterial(kDocument);
+    RAWFRAME_EXPECT(kRead.has_value());
+    if (!kRead.has_value()) {
+        return;
+    }
+    RAWFRAME_EXPECT(refusedWith(compileQualities(*kRead), MaterialError::Unsupported));
+    const auto kWritten = generateSlang(*kRead);
+    const std::string_view kGolden{reinterpret_cast<const char*>(kWindyGraph.data()), kWindyGraph.size()};
+    RAWFRAME_EXPECT(kWritten.has_value() && kWritten->moves && kWritten->source == kGolden);
+    if (kWritten.has_value() && kWritten->source != kGolden) {
+        std::printf("%s", kWritten->source.c_str());
+    }
+    // Asked at a place of its own, and for its drift; a place is a vec3.
+    const auto kAt = [](Value position, std::string_view output) {
+        return surfaceOf(objectOf({{"position_offset", from(kLifted, "out")}}),
+                         {nodeOf(kWorld, kWindType, Value::object(), objectOf({{"position", std::move(position)}})),
+                          unaryOf(kAxes, kSeparate2Type, from(kWorld, std::string{output})),
+                          combineOf(kLifted, from(kAxes, "x"), Value::real(0), from(kAxes, "y"))});
+    };
+    const Value kPlace = Value::array({Value::real(3), Value::real(0), Value::real(5)});
+    const auto kAsked = generateSlang(kAt(kPlace, "velocity"));
+    RAWFRAME_EXPECT(kAsked.has_value() &&
+                    kAsked->source.contains("windAt(placed.wind, placed.drift, (float3(3.0, 0.0, 5.0)).xz)"));
+    const auto kDrifted = generateSlang(kAt(kPlace, "drift"));
+    RAWFRAME_EXPECT(kDrifted.has_value() && kDrifted->source.contains("(placed.drift)") &&
+                    !kDrifted->source.contains("windAt("));
+    RAWFRAME_EXPECT(refusedWith(validateSurface(kAt(Value::real(3), "velocity")), MaterialError::Invalid));
+    RAWFRAME_EXPECT(refusedWith(validateSurface(kAt(kPlace, "gust")), MaterialError::Invalid));
 }
 
 RAWFRAME_TEST(AGraphColoredByItsFaceIsWrittenAsTheSlangTheScenesTestsDraw) {

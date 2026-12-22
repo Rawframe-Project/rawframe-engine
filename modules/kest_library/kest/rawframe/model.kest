@@ -267,6 +267,25 @@ struct Sun {
     angle: f32
 }
 
+// The wind over the World, on any entity: air moving `velocityX` and
+// `velocityZ` meters a second along the World's X and Z. Its gusts swing it
+// by `gust`, nought for none and one for calm between two and twice as fast
+// in one, and lie `gustSize` meters apart (from 1 to 4,096, rounded to a
+// whole fraction of 4,096), carried along by the wind. What is drawn takes it: a
+// material with a `rawframe/wind@1` node bends or moves by it. There a change
+// of the velocity or of `gust` comes within about a second, but the first
+// wind of a game that had none is there at once; a change of `gustSize`
+// lays the gusts anew, so they jump. Every player has the same wind, but
+// where its gusts are is each screen's own once the wind has changed, so a
+// rule of the game goes by the velocity and never by a gust. A game declares
+// at most one; without one the air is still.
+struct Wind {
+    velocityX: f32
+    velocityZ: f32
+    gust: f32
+    gustSize: f32
+}
+
 // The sky's light, arriving from above the horizon (the ambient
 // term): `luminance` candela per square meter (about 5,000 on a clear
 // day), in `color`. From below it comes what the ground gives back of the

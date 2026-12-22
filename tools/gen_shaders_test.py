@@ -190,6 +190,36 @@ class Stamp(unittest.TestCase):
         self.assertIn("without -Gis", result.stderr)
 
 
+class Blocks(unittest.TestCase):
+    """The bytes a shader reads of its blocks, held against what the
+    interface tells."""
+
+    # A block of a four-vector and two numbers in table 0, slot 1, and a list
+    # of blocks of three four-vectors in table 0, slot 2.
+    MODULE = [
+        (71, 10, 34, 0), (71, 10, 33, 1), (71, 20, 34, 0), (71, 20, 33, 2),
+        (71, 8, 6, 16), (71, 13, 6, 48),
+        (72, 5, 0, 35, 0), (72, 5, 1, 35, 16), (72, 5, 2, 35, 20), (72, 9, 0, 35, 0), (72, 14, 0, 35, 0),
+        (22, 1, 32), (23, 2, 1, 4), (21, 3, 32, 0), (43, 3, 4, 3), (30, 5, 2, 1, 1), (32, 6, 2, 5), (59, 6, 10, 2),
+        (28, 8, 2, 4), (30, 9, 8), (29, 13, 9), (30, 14, 13), (32, 15, 12, 14), (59, 15, 20, 12),
+    ]
+
+    def test_a_size_that_is_not_the_blocks_is_refused(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        self.addCleanup(sys.path.remove, str(ROOT / "tools"))
+        tool = __import__("gen_shaders")
+        words = [0x07230203, 0x10600, 0, 32, 0]
+        for code, *rest in self.MODULE:
+            words += [(len(rest) + 1) << 16 | code, *rest]
+        sizes = tool.blockSizes(words)
+        self.assertEqual(sizes, {(0, 1): 32, (0, 2): 48})
+        # A list may promise more than its first element, a block nothing else.
+        for uniform, listed, wrong in ((32, 96, 0), (16, 48, 1), (48, 16, 2)):
+            self.assertEqual(wrong, len(tool.blockProblems(sizes, [
+                {"table": 0, "slot": 1, "kind": "uniform_buffer", "min_size": uniform},
+                {"table": 0, "slot": 2, "kind": "read_only_storage_buffer", "min_size": listed}])))
+
+
 @unittest.skipIf(os.name == "nt", "the stand-ins are shell scripts")
 class Tools(unittest.TestCase):
 

@@ -151,14 +151,64 @@ public float4 toClip(Spaces spaces, float3 value)
     return mul(spaces.clip, float4(value - spaces.eye, 1.0));
 }
 
+// The meters the wind's drift wraps at, where its gusts repeat.
+static const float kWindWrap = 4096.0;
+
+// A corner of the gusts' lattice: a number from minus one to one, of
+// nothing but its place, in whole numbers, so every device gives the same.
+float gustCorner(uint2 cell)
+{
+    uint mixed = ((cell.x * 1597334677u) ^ (cell.y * 3812015801u)) + 2654435769u;
+    mixed = (mixed ^ (mixed >> 15u)) * 2246822519u;
+    mixed ^= mixed >> 13u;
+    return float(mixed & 0xffffu) / 32767.5 - 1.0;
+}
+
+// The gusts' pattern at `at`, in its own cells, repeating every `cells`:
+// its corners, blended with no crease between two cells.
+float gustPattern(float2 at, float cells)
+{
+    const float2 low = floor(at);
+    const float2 part = at - low;
+    // A device's division may be a hair low where it is whole, which leaves a
+    // cell too many.
+    const float2 within = low - cells * floor(low / cells);
+    const float2 first = float2(within.x < cells ? within.x : within.x - cells,
+                                within.y < cells ? within.y : within.y - cells);
+    const float2 next = first + 1.0;
+    const uint2 here = uint2(first);
+    const uint2 there = uint2(next.x < cells ? next.x : 0.0, next.y < cells ? next.y : 0.0);
+    const float2 eased = part * part * part * (part * (part * 6.0 - 15.0) + 10.0);
+    return lerp(lerp(gustCorner(here), gustCorner(uint2(there.x, here.y)), eased.x),
+                lerp(gustCorner(uint2(here.x, there.y)), gustCorner(there), eased.x),
+                eased.y);
+}
+
+// The wind's velocity at `place` of the World, along x and z: the steady
+// velocity, stronger in a gust and weaker between two, never turned. The
+// same formula as the engine's own (rawframe::render_scene::windAt), so
+// what drifts on the processor moves as what bends here.
+public float2 windAt(float4 wind, float2 drift, float2 place)
+{
+    if (!(wind.z > 0.0))
+    {
+        return wind.xy;
+    }
+    const float cells = max(round(kWindWrap / wind.w), 1.0);
+    const float2 at = (place - drift) / wind.w;
+    const float swing = (2.0 * gustPattern(at, cells) + gustPattern(at * 2.0, cells * 2.0)) / 3.0;
+    return wind.xy * (1.0 + wind.z * swing);
+}
+
 // Where a material is evaluated: the mesh's texture coordinates and their
 // derivatives across the pixel, taken before anything branches; the
 // surface's normal, normalized, and its tangent with the bitangent's sign;
 // the model's color; the draw's material among the frame's; the point in
 // the World's axes, and the presented World's time in seconds, its
 // whole seconds and the fraction left; the way to the eye from it,
-// a unit vector; whether the face drawn is its front; and
-// the spaces a transform reads.
+// a unit vector; whether the face drawn is its front; the
+// spaces a transform reads; and the World's wind, its velocity along x and
+// z, its gust and the gusts' size, and its drift, which windAt reads.
 public struct Point
 {
     public float2 uv;
@@ -173,6 +223,8 @@ public struct Point
     public float3 view;
     public bool front;
     public Spaces spaces;
+    public float4 wind;
+    public float2 drift;
 }
 
 // Where a material moves a vertex: the
@@ -180,8 +232,9 @@ public struct Point
 // texture coordinates, the model's color, the presented World's time in
 // seconds, now or the frame before, its whole seconds and the fraction left,
 // the way to the eye, a unit vector, the draw's material
-// among the frame's, whose parameters it reads, and the spaces a
-// transform reads.
+// among the frame's, whose parameters it reads, the spaces a
+// transform reads, and the World's wind and its drift, of the same moment
+// as the time.
 public struct Placed
 {
     public float3 position;
@@ -192,6 +245,8 @@ public struct Placed
     public float3 view;
     public uint material;
     public Spaces spaces;
+    public float4 wind;
+    public float2 drift;
 }
 
 // What a material gives the lit shading model:

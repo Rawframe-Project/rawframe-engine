@@ -84,6 +84,17 @@ RAWFRAME_TEST(AnEditedWorldStandsWhileTimeAloneMovesIt) {
     SceneFrame moved = frame;
     moved.eye = {1, 2, 5};
     RAWFRAME_EXPECT(!stillness.still(moved, true));
+    // The wind its document names is a change, how far it carried the gusts
+    // is not.
+    RAWFRAME_EXPECT(stillness.still(moved, true));
+    SceneFrame blown = moved;
+    blown.wind[0].drift = {4, 0};
+    blown.wind[1].drift = {3, 0};
+    RAWFRAME_EXPECT(stillness.still(blown, true));
+    blown.wind[0].velocity = {12, 0};
+    RAWFRAME_EXPECT(!stillness.still(blown, true));
+    blown.wind[1].velocity = {12, 0};
+    RAWFRAME_EXPECT(!stillness.still(blown, true) && stillness.still(blown, true));
 }
 
 RAWFRAME_TEST(AResolvingOrAdaptingFrameWaitsUntilItSettles) {
