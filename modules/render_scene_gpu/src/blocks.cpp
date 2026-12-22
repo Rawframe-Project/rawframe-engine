@@ -51,6 +51,9 @@ PictureBlock pictureOf(const render_scene::SceneFrame& frame) noexcept {
     case render_scene::Tonemapper::Linear:
         block.tonemapper = {2, 1.03614F, 0, 0};
         break;
+    case render_scene::Tonemapper::Aces:
+        block.tonemapper = {3, 1.50194F, 0, 0};
+        break;
     }
     block.display = {frame.dither ? 1.0F : 0.0F, 0, 0, 0};
     return block;

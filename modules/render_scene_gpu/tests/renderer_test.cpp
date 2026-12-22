@@ -681,17 +681,20 @@ RAWFRAME_TEST(EveryTonemapperKeepsMiddleGrey) {
     const int kAgx = kSky(render_scene::Tonemapper::Agx);
     const int kNeutral = kSky(render_scene::Tonemapper::PbrNeutral);
     const int kLinear = kSky(render_scene::Tonemapper::Linear);
+    const int kAces = kSky(render_scene::Tonemapper::Aces);
     frame.lights.sky = {500, 500, 500};
     const int kBrightAgx = kSky(render_scene::Tonemapper::Agx);
     const int kBrightLinear = kSky(render_scene::Tonemapper::Linear);
-    std::printf("middle grey: agx %d, neutral %d, linear %d; ten times: agx %d, linear %d\n",
+    std::printf("middle grey: agx %d, neutral %d, linear %d, aces %d; ten times: agx %d, linear %d\n",
                 kAgx,
                 kNeutral,
                 kLinear,
+                kAces,
                 kBrightAgx,
                 kBrightLinear);
     // 0.1865 linear is 120 in sRGB.
     RAWFRAME_EXPECT(std::abs(kAgx - 120) <= 2 && std::abs(kNeutral - kAgx) <= 2 && std::abs(kLinear - kAgx) <= 2);
+    RAWFRAME_EXPECT(std::abs(kAces - kAgx) <= 2);
     RAWFRAME_EXPECT(kBrightLinear == 255 && kBrightAgx < 250 && kBrightAgx > kAgx);
 }
 
@@ -755,6 +758,50 @@ RAWFRAME_TEST(FxaaSoftensSlantedEdgesAlone) {
     // Away from the edges, nothing changes.
     RAWFRAME_EXPECT(at(*kSoft, 2, 2) == at(*kHard, 2, 2) && at(*kSoft, 32, 32) == at(*kHard, 32, 32));
     RAWFRAME_EXPECT((*made)->statistics().framesSmoothed >= 1);
+}
+
+RAWFRAME_TEST(AcesMeetsItsFit) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    // Light and what Hill's fit makes of it in sRGB, computed apart: a
+    // sunlit field, shaded leaves, and light far past white.
+    SceneFrame frame = looking();
+    frame.dither = false;
+    frame.lights.sun = {0, 0, 0};
+    frame.lights.ground = {0, 0, 0};
+    frame.shadows.count = 0;
+    frame.tonemapper = render_scene::Tonemapper::Aces;
+    struct Vector {
+        std::array<float, 3> light;
+        std::array<int, 3> shown;
+    };
+    for (const Vector& kVector : {Vector{.light = {0.62F, 0.33F, 0.09F}, .shown = {205, 166, 92}},
+                                  Vector{.light = {0.035F, 0.04F, 0.02F}, .shown = {33, 37, 20}},
+                                  Vector{.light = {8, 6, 3}, .shown = {253, 252, 247}}}) {
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            frame.lights.sky[channel] = kVector.light[channel] * 1.2F * 32768;
+        }
+        const auto kPixels = drawn(**framer, **made, frame, [](std::uint64_t id) {
+            return render_scene::engineMesh(id);
+        });
+        RAWFRAME_EXPECT(kPixels.has_value());
+        if (!kPixels.has_value()) {
+            return;
+        }
+        const std::array<int, 3> kSeen = at(*kPixels, 32, 32);
+        std::printf("aces %d %d %d\n", kSeen[0], kSeen[1], kSeen[2]);
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            RAWFRAME_EXPECT(std::abs(kSeen[channel] - kVector.shown[channel]) <= 1);
+        }
+    }
 }
 
 RAWFRAME_TEST(PbrNeutralMeetsItsConformanceVectors) {

@@ -69,7 +69,7 @@ Input to photon is the time from the window's event to the present of the first 
 
 ## Color
 
-Lighting is computed in linear light, in physical units. The picture is tonemapped (AgX, PBR Neutral, or a linear clamp for measuring), graded by tables, and drawn into an sRGB texture, blended in linear light, before display. A window's output mode is chosen from the closed set its surface offers, and reported with the reference white standard-range content is shown at.
+Lighting is computed in linear light, in physical units. The picture is tonemapped (AgX, PBR Neutral, ACES, or a linear clamp for measuring), graded by tables, and drawn into an sRGB texture, blended in linear light, before display. A window's output mode is chosen from the closed set its surface offers, and reported with the reference white standard-range content is shown at.
 
 ## Shaders
 
