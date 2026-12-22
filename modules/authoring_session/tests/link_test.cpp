@@ -60,7 +60,8 @@ namespace {
 /// longest line.
 const std::size_t kMostAtOnce = world_tooling::toolingProfile(1).maximumStreamSend;
 
-/// A UDP port nothing holds right now, from the kernel.
+/// A UDP port nothing holds right now, from the kernel. Anything on the
+/// machine may take it next, so it is only a guess: see listening.
 std::uint16_t freePort() {
 #if defined(_WIN32)
     // Windows' sockets start per process; starting them twice is counted.
@@ -85,6 +86,24 @@ std::uint16_t freePort() {
     return ntohs(address.sin_port);
 }
 
+/// Has `provider` listen on the loopback, and its port. Only the listening
+/// takes a port, so where another program had the free one first, the next is
+/// tried.
+std::uint16_t listening(network::Provider& provider) {
+    for (int tries = 0; tries < 16; ++tries) {
+        const std::uint16_t kPort = freePort();
+        const result::Status kListens = provider.listen({"127.0.0.1:" + std::to_string(kPort)});
+        if (kListens.has_value()) {
+            return kPort;
+        }
+        if (kListens.error().errorClass() != result::ErrorClass::AlreadyExists) {
+            break;
+        }
+    }
+    RAWFRAME_EXPECT(!"a provider listens");
+    return 0;
+}
+
 /// The reply line to the record numbered `id`, its answer `answer`.
 std::string replyLine(std::int64_t id, std::string_view answer) {
     return R"({"kind":"tooling.reply","id":)" + std::to_string(id) + R"(,"answer":)" + std::string{answer} + "}\n";
@@ -104,8 +123,7 @@ public:
         auto network = network_quic::QuicNetwork::create(network_quic::QuicSettings{.certificate = *kIdentity});
         network_ = std::move(*network);
         provider_ = std::move(*network_->provider(world_tooling::toolingProfile(1)));
-        port_ = freePort();
-        RAWFRAME_EXPECT(provider_->listen({"127.0.0.1:" + std::to_string(port_)}).has_value());
+        port_ = listening(*provider_);
         std::ofstream{"link_test.pin"} << network_quic::formatFingerprint(*network_quic::fingerprintOf(*kIdentity))
                                        << "\n";
         std::ofstream{"link_test.token"} << "a token the endpoint takes whatever it is\n";
@@ -294,8 +312,7 @@ public:
         auto network = network_quic::QuicNetwork::create(network_quic::QuicSettings{.certificate = *kIdentity});
         network_ = std::move(*network);
         provider_ = std::move(*network_->provider(world_tooling::toolingProfile(1)));
-        port_ = freePort();
-        RAWFRAME_EXPECT(provider_->listen({"127.0.0.1:" + std::to_string(port_)}).has_value());
+        port_ = listening(*provider_);
         std::ofstream{"link_test_served.pin"}
             << network_quic::formatFingerprint(*network_quic::fingerprintOf(*kIdentity)) << "\n";
         std::ofstream{"link_test_served.token"} << kServedToken << "\n";
