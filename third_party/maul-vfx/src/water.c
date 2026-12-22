@@ -21,7 +21,7 @@ mvfxWaterDef mvfxDefaultWaterDef(void)
 // Whether a shallow surface's source is in range.
 static mvfxResult CheckSource(const mvfxFieldPath* at, const mvfxWaterSource* source)
 {
-    if (source->shape != mvfx_gasSphere && source->shape != mvfx_gasBox)
+    if (source->shape != mvfx_volumeSphere && source->shape != mvfx_volumeBox)
     {
         return mvfxRefuseField(at, MVFX_TAG_WATER_SOURCE_SHAPE, mvfx_errorInvalid);
     }
@@ -34,7 +34,7 @@ static mvfxResult CheckSource(const mvfxFieldPath* at, const mvfxWaterSource* so
     {
         return valid;
     }
-    if (source->shape == mvfx_gasSphere)
+    if (source->shape == mvfx_volumeSphere)
     {
         return mvfxRefuseField(at, MVFX_TAG_WATER_SOURCE_RADIUS,
                                mvfxPositiveUpTo(source->radius, MVFX_MAX_EXTENT));
@@ -108,7 +108,7 @@ mvfxResult mvfxCheckWaterDef(const mvfxFieldPath* at, const mvfxWaterDef* def)
             return mvfxRefuseItem(at, MVFX_TAG_WATER_DEF_SIZE, k, mvfx_errorInvalid);
         }
     }
-    uint32_t choice = def->space != mvfx_gasLocal && def->space != mvfx_gasWorld
+    uint32_t choice = def->space != mvfx_volumeLocal && def->space != mvfx_volumeWorld
                           ? MVFX_TAG_WATER_DEF_SPACE
                       : def->closedWalls > 15    ? MVFX_TAG_WATER_DEF_CLOSED_WALLS
                       : !(def->waveSpeed > 0.0f) ? MVFX_TAG_WATER_DEF_WAVE_SPEED

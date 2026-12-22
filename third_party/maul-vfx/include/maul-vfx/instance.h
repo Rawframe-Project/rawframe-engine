@@ -222,12 +222,17 @@ extern "C"
     // instance's for a local one. Values not given are drawn from the
     // emitter's sources, a velocity in the instance's space at the given
     // place (so the shape's normal and its center are away from the
-    // instance's origin).
+    // instance's origin). Without positions the particles are the
+    // emitter's own: each draws its place, velocity and values from the
+    // emitter's shape and sources, as a burst of count at the next step's
+    // start would.
     typedef struct mvfxSpawnRequest
     {
         // From 1 to the room the emitter's host queue has left.
         int32_t count;
-        // x, y and z for each particle, finite and at most 2^52 in size.
+        // Optional: x, y and z for each particle, finite and at most 2^52 in
+        // size; NULL to draw them from the emitter's shape, and then every
+        // array below is NULL too.
         const double* positions;
         // Optional: x, y and z for each, finite and at most MVFX_MAX_EXTENT in
         // size, in the emitter's space; NULL to draw them.
@@ -264,12 +269,11 @@ extern "C"
     /// @return `mvfx_success`; `mvfx_errorStale` for an id that names no live
     ///         instance; `mvfx_errorInvalid` for a NULL argument, an emitter
     ///         index out of range, a count below 1, a value not finite or out
-    ///         of range, or a color or size for an emitter that does not store
-    ///         it; `mvfx_errorLimit` for a velocity, color or size past what
-    ///         the emitter's particles store (MVFX_MAX_EXTENT, the caps of
-    ///         value.h). Either counts as misuse when the context is given;
-    ///         `mvfx_errorCapacity` when the emitter's host queue lacks the
-    ///         room (none of the particles is queued).
+    ///         of range, a color or size for an emitter that does not store
+    ///         it, or values given without positions; `mvfx_errorLimit` for a velocity, color or
+    ///         size past what the emitter's particles store (MVFX_MAX_EXTENT, the caps of value.h).
+    ///         Either counts as misuse when the context is given; `mvfx_errorCapacity` when the
+    ///         emitter's host queue lacks the room (none of the particles is queued).
     /// @par Thread safety
     /// Safe from any thread; the context is used by one thread at a time.
     MVFX_NODISCARD MVFX_API mvfxResult mvfxInstance_Spawn(mvfxContext* context,
@@ -594,19 +598,22 @@ extern "C"
                                                                    int32_t emitter,
                                                                    mvfxMeshId mesh);
 
-    /// Sets a parameter of an instance; births from the next step read it.
-    /// A restart keeps it.
+    /// Sets a parameter of an instance: the next step's births and forces
+    /// read it, and the rates it scales (mvfxEmitterDef.rateParameter) follow
+    /// it from that step's start. A restart keeps it.
     ///
     /// @param context    The context that owns the instance.
     /// @param instance   The instance.
     /// @param parameter  An index below the effect's count of parameters.
     /// @param value      Four finite floats, each times the larger size of the
     ///                   ends of every source reading it within that
-    ///                   source's cap (`MVFX_MAX_DRAW`, value.h).
+    ///                   source's cap (`MVFX_MAX_DRAW`, value.h), and times
+    ///                   every rate it scales within that rate's limit.
     /// @return `mvfx_success`; `mvfx_errorStale` for an id that names no live
     ///         instance; `mvfx_errorInvalid` for a NULL argument, an index out
     ///         of range or a value not finite; `mvfx_errorLimit` for a value
-    ///         that takes a source past its cap. Either counts as misuse
+    ///         that takes a source past its cap or a rate past its limit.
+    ///         Either counts as misuse
     ///         when the context is given.
     /// @par Thread safety
     /// Safe from any thread; the context is used by one thread at a time.
@@ -681,7 +688,7 @@ extern "C"
         // Units' stretch constraints torn.
         uint64_t tearCount;
         // Points of units with more self-collision candidates than
-        // selfContacts, once a step each.
+        // maxSelfContacts, once a step each.
         uint64_t selfContactCappedPointCount;
         // Rigid particles' contacts past MVFX_MAX_RIGID_CONTACTS in a
         // substep, the shallowest dropped.

@@ -96,7 +96,7 @@ MVFX_NODISCARD static bool Gather(mvfxInstance* instance, int32_t emitter, int32
 {
     mvfxEmitterState* state = &instance->emitters[emitter];
     const mvfxNeighborGrid* grid = &state->selfGrid;
-    int32_t most = instance->effect->emitters[emitter].unit.selfContacts;
+    int32_t most = instance->effect->emitters[emitter].unit.maxSelfContacts;
     int32_t* out = state->selfPairs + (size_t)i * (size_t)most;
     float inverseCell = 1.0f / reach;
     int32_t cell[3];
@@ -262,7 +262,7 @@ void mvfxSolveSelfContacts(mvfxInstance* instance, int32_t emitter)
     const uint32_t* flags = mvfxHasAttribute(&compiled->plan, mvfx_attributeAttachFlags)
                                 ? mvfxAttributeArray(instance, emitter, mvfx_attributeAttachFlags)
                                 : nullptr;
-    int32_t most = compiled->unit.selfContacts;
+    int32_t most = compiled->unit.maxSelfContacts;
     size_t stride = (size_t)state->capacity;
     for (int32_t i = 0; i < state->count; ++i)
     {

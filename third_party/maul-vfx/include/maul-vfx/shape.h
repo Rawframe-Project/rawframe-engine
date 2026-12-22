@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
 //
-// Where an emitter's particles are born and how they set off: a spawn
-// shape in the emitter's space, and an initial velocity. A point is
-// uniform over its shape (by length, area or volume), drawn at the
-// particle's serial.
+// Where an emitter's particles are born: a spawn shape in the emitter's
+// space. A point is uniform over its shape (by length, area or volume),
+// drawn at the particle's serial.
 
 #ifndef MAUL_VFX_SHAPE_H
 #define MAUL_VFX_SHAPE_H
@@ -129,39 +128,6 @@ extern "C"
         mvfxMeshId mesh;
         mvfxMeshMode meshMode;
     } mvfxShape;
-
-    // Which way a particle sets off.
-    typedef int32_t mvfxDirectionMode;
-    enum
-    {
-        // Along the shape's normal where the particle is born: outward from a
-        // sphere, a circle's center or a box's face, +Y from a line, any way
-        // from a point, along a cone's slant.
-        mvfx_directionShapeNormal = 0,
-        // Away from the shape's origin; any way from the origin itself.
-        mvfx_directionFromCenter = 1,
-        // Within coneAngle of direction, uniformly over the directions.
-        mvfx_directionCone = 2,
-        // Along direction.
-        mvfx_directionFixed = 3,
-    };
-
-    // A particle's initial velocity: a direction times a speed.
-    typedef struct mvfxVelocity
-    {
-        mvfxDirectionMode mode;
-        // The cone's axis or the fixed direction in the emitter's space, not
-        // of length 0; the library normalizes it.
-        float direction[3];
-        // The cone's half angle, from 0 to pi radians.
-        float coneAngle;
-        // How far toward a uniformly random direction the direction is
-        // blended, from 0 to 1.
-        float randomize;
-        // The speed, drawn uniformly from the range: 0 <= min <= max <=
-        // MVFX_MAX_EXTENT.
-        mvfxRange speed;
-    } mvfxVelocity;
 
 #ifdef __cplusplus
 }

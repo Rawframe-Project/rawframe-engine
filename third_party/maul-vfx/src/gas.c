@@ -25,7 +25,7 @@ static mvfxResult CheckExtent(const mvfxFieldPath* at, uint32_t tag, float value
 
 static mvfxResult CheckSource(const mvfxFieldPath* at, const mvfxGasSource* source)
 {
-    if (source->shape != mvfx_gasSphere && source->shape != mvfx_gasBox)
+    if (source->shape != mvfx_volumeSphere && source->shape != mvfx_volumeBox)
     {
         return mvfxRefuseField(at, MVFX_TAG_GAS_SOURCE_SHAPE, mvfx_errorInvalid);
     }
@@ -44,7 +44,7 @@ static mvfxResult CheckSource(const mvfxFieldPath* at, const mvfxGasSource* sour
     {
         return valid;
     }
-    if (source->shape == mvfx_gasSphere)
+    if (source->shape == mvfx_volumeSphere)
     {
         return mvfxRefuseField(at, MVFX_TAG_GAS_SOURCE_RADIUS,
                                mvfxPositiveUpTo(source->radius, MVFX_MAX_EXTENT));
@@ -85,7 +85,7 @@ static mvfxResult CheckForces(const mvfxFieldPath* at, const mvfxGasDef* def)
     {
         return mvfxRefuseField(at, MVFX_TAG_GAS_DEF_ADVECTION, mvfx_errorInvalid);
     }
-    if (def->gravitySpace != mvfx_gasLocal && def->gravitySpace != mvfx_gasWorld)
+    if (def->gravitySpace != mvfx_volumeLocal && def->gravitySpace != mvfx_volumeWorld)
     {
         return mvfxRefuseField(at, MVFX_TAG_GAS_DEF_GRAVITY_SPACE, mvfx_errorInvalid);
     }
@@ -169,7 +169,7 @@ static mvfxResult CheckKind(const mvfxFieldPath* at, const mvfxGasDef* def)
 // cookie.
 static uint32_t RefusedChoice(const mvfxGasDef* def)
 {
-    if (def->space != mvfx_gasLocal && def->space != mvfx_gasWorld)
+    if (def->space != mvfx_volumeLocal && def->space != mvfx_volumeWorld)
     {
         return MVFX_TAG_GAS_DEF_SPACE;
     }

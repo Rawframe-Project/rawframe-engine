@@ -140,10 +140,14 @@ RAWFRAME_TEST(ABurstEachFrameIsWhole) {
         static_cast<void>(rig.update(1.0F / 128));
         RAWFRAME_EXPECT(rig.of(0).size() == frame * 3 && rig.frame.particlesLeftOut == 0);
     }
+    // Five in one frame are drawn whole.
+    rig.emitters[kSparks].emitter.bursts += 5;
+    static_cast<void>(rig.update(1.0F / 128));
+    RAWFRAME_EXPECT(rig.of(0).size() == 45 * 3 && rig.frame.particlesLeftOut == 0);
     // One in no time at all is drawn too.
     ++rig.emitters[kSparks].emitter.bursts;
     static_cast<void>(rig.update(0));
-    RAWFRAME_EXPECT(rig.of(0).size() == 41 * 3);
+    RAWFRAME_EXPECT(rig.of(0).size() == 46 * 3);
     // One longer than its particles live shows the burst it ends with.
     ++rig.emitters[kSparks].emitter.bursts;
     static_cast<void>(rig.update(3));
@@ -216,6 +220,37 @@ RAWFRAME_TEST(ValuesThatChangeEveryFrameKeepTheRate) {
         static_cast<void>(rig.update(1.0F / 128));
     }
     RAWFRAME_EXPECT(rig.of(0).size() >= 79 && rig.of(0).size() <= 81);
+}
+
+RAWFRAME_TEST(WhatAFrameBearsHasItsSpeedAndLife) {
+    // Another speed and life at each of a hundred and forty-four frames a
+    // second: a burst of each has that frame's.
+    Rig rig;
+    ParticleEmitter emitter = sparks(4);
+    emitter.variation = 0;
+    emitter.drag = 0;
+    emitter.accelerationY = 0;
+    const std::size_t kSparks = rig.place(emitter, -5);
+    static_cast<void>(rig.update(0));
+    for (int frame = 1; frame <= 64; ++frame) {
+        ParticleEmitter& given = rig.emitters[kSparks].emitter;
+        given.speed = static_cast<float>(frame) / 4;
+        ++given.bursts;
+        static_cast<void>(rig.update(1.0F / 144));
+        std::size_t these = 0;
+        for (const ParticleRecord& kRecord : rig.of(0)) {
+            const float kSpeed = std::hypot(kRecord.velocity[0], kRecord.velocity[1], kRecord.velocity[2]);
+            these += near(kSpeed, given.speed, 1e-3F) ? 1 : 0;
+        }
+        RAWFRAME_EXPECT(these == 4 && rig.of(0).size() == static_cast<std::size_t>(frame) * 4);
+    }
+    // A life of a tenth of a second ends those born with it, no others.
+    rig.emitters[kSparks].emitter.lifetime = 0.1F;
+    ++rig.emitters[kSparks].emitter.bursts;
+    static_cast<void>(rig.update(1.0F / 144));
+    RAWFRAME_EXPECT(rig.of(0).size() == 65 * 4);
+    static_cast<void>(rig.update(0.125F));
+    RAWFRAME_EXPECT(rig.of(0).size() == 64 * 4);
 }
 
 RAWFRAME_TEST(ALongFrameAgesParticlesByAllOfIt) {
@@ -373,8 +408,9 @@ RAWFRAME_TEST(WhatIsInTheAirStaysWhenANearerEmitterBursts) {
 }
 
 RAWFRAME_TEST(WhatIsInTheAirStaysWhenEveryFrameHasItsValues) {
-    // Smoke of two hundred a second that lives three, its speed another at
-    // each of a hundred and forty-four frames a second.
+    // Smoke of two hundred a second that lives three, at each of a hundred
+    // and forty-four frames a second another speed, which its instance
+    // takes, and another acceleration, which needs an instance of its own.
     Rig rig;
     ParticleEmitter smoke = fountain();
     smoke.rate = 200;
@@ -383,6 +419,7 @@ RAWFRAME_TEST(WhatIsInTheAirStaysWhenEveryFrameHasItsValues) {
     for (int frame = 0; frame < 1440; ++frame) {
         const std::vector<ParticleRecord> kBefore(rig.of(0).begin(), rig.of(0).end());
         rig.emitters[0].emitter.speed = 1 + (static_cast<float>(frame % 288) / 288);
+        rig.emitters[0].emitter.accelerationX = static_cast<float>(frame % 288) / 288;
         constexpr float kStep = 1.0F / 432;
         static_cast<void>(rig.update(1.0F / 144));
         RAWFRAME_EXPECT(aged(rig.of(0), kStep) >= living(kBefore, kStep));
@@ -395,6 +432,7 @@ RAWFRAME_TEST(WhatIsInTheAirStaysWhenEveryFrameHasItsValues) {
     rig.emitters[0].emitter.variation = 1;
     for (int frame = 0; frame < 5000; ++frame) {
         rig.emitters[0].emitter.speed = 1 + (static_cast<float>(frame % 288) / 288);
+        rig.emitters[0].emitter.accelerationX = static_cast<float>(frame % 288) / 288;
         static_cast<void>(rig.update(1.0F / 144));
     }
     RAWFRAME_EXPECT(rig.of(0).size() > 1900 && rig.frame.emittersLeftOut == 0);

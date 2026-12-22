@@ -21,11 +21,16 @@
 // Where an emitter's rate stands: the loop it is in, the rate birth of
 // that loop it spawns next, and the loop tick of the last one it spawned
 // (birth ticks never go back, whatever the rounding of a curve's inverse).
+// What the rate is scaled by, and where that last changed: the births owed
+// by then and the integral of the rate, unscaled, by then.
 typedef struct mvfxRateCursor
 {
     uint64_t loop;
     uint64_t next;
     int64_t last;
+    float scale;
+    double owed;
+    double integral;
 } mvfxRateCursor;
 
 // Where a burst stands: the loop it is in and the firing of that loop it
@@ -54,6 +59,10 @@ typedef struct mvfxHostBirth
     uint64_t key;
     // A host's unit's frame (mvfx_attachHost).
     int32_t frame;
+    // For one the host gave no place (batchCount above 0), which is one of
+    // the emitter's own: its place among its request's, and their count.
+    int32_t batchIndex;
+    int32_t batchCount;
 } mvfxHostBirth;
 
 enum
@@ -227,7 +236,7 @@ typedef struct mvfxEmitterState
     // Its units' self-collision room: a grid of the places at the step's
     // start (keeping no values), the places at a substep's start and each
     // point's move in a substep's pass (three arrays of the capacity each),
-    // each point's candidates (selfContacts each, of other points) and
+    // each point's candidates (maxSelfContacts each, of other points) and
     // their count; and the points whose candidates were capped.
     mvfxNeighborGrid selfGrid;
     // For rigid particles: seven arrays of the capacity, their places and
@@ -235,7 +244,7 @@ typedef struct mvfxEmitterState
     // inverse inertias and reaches; each one's flags (MVFX_RIGID_*); its
     // contacts with the world (MVFX_MAX_RIGID_CONTACTS each) and their
     // count; and for bodies meeting each other, a grid of their places and
-    // a pool of the contacts between them (bodyContacts a body) with its
+    // a pool of the contacts between them (maxBodyContacts a body) with its
     // count.
     float* rigidStart;
     float* rigidMass;
@@ -319,7 +328,8 @@ typedef struct mvfxBirth
     int64_t tick;
     int64_t batchIndex;
     int64_t batchCount;
-    // The host's queued particle it is, or -1.
+    // The host's queued particle it is, or -1 (for one the host gave no
+    // place too).
     int32_t host;
     // The event's birth it is in the emitter's event queue, from 1; 0 for
     // none.

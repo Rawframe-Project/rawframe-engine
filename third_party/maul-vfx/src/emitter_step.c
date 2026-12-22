@@ -363,6 +363,19 @@ static void RunModulesBeforeMotion(mvfxInstance* instance, int32_t emitter)
     }
 }
 
+// The birth the h-th particle of the host's queue is, at the step's start:
+// one of the emitter's own where the host gave it no place.
+static mvfxBirth QueuedBirth(const mvfxInstance* instance, const mvfxEmitterState* state, int32_t h,
+                             uint64_t serial)
+{
+    const mvfxHostBirth* host = &state->hostQueue[h];
+    if (host->batchCount > 0)
+    {
+        return (mvfxBirth){serial, instance->stepStart, host->batchIndex, host->batchCount, -1, 0};
+    }
+    return (mvfxBirth){serial, instance->stepStart, h, state->hostCount, h, 0};
+}
+
 // The births of a step whose emitter cannot fill: none is dropped, so the
 // ones that live past the step are appended in order.
 static void BirthsWithRoom(mvfxInstance* instance, int32_t emitter)
@@ -376,7 +389,7 @@ static void BirthsWithRoom(mvfxInstance* instance, int32_t emitter)
         float inverseLife = mvfxInverseLifeOf(instance, emitter, k, start);
         if (AgeAt(instance->clock, start) * inverseLife < 1.0f)
         {
-            mvfxBirth birth = {k, start, h, state->hostCount, h, 0};
+            mvfxBirth birth = QueuedBirth(instance, state, h, k);
             mvfxAppendBirth(instance, emitter, &birth, inverseLife);
         }
     }
@@ -471,8 +484,7 @@ static void BirthsInTickOrder(mvfxInstance* instance, int32_t emitter)
         mvfxPushDeath(&heap, death);
         if (death > instance->clock)
         {
-            instance->acceptedScratch[accepted++] =
-                (mvfxBirth){k, start, h, state->hostCount, h, 0};
+            instance->acceptedScratch[accepted++] = QueuedBirth(instance, state, h, k);
         }
     }
     mvfxBirths births;
@@ -537,6 +549,7 @@ void mvfxStepEmitter(mvfxInstance* instance, int32_t emitter)
         memset(instance->crossScratch, 0, (size_t)state->capacity);
     }
     mvfxBeginEvents(instance, emitter);
+    mvfxScaleRate(instance, emitter);
     mvfxPlanDistance(instance, emitter);
     mvfxResolveEmitter(instance, emitter);
     mvfxBuildEventBirths(instance, emitter);

@@ -48,6 +48,27 @@ static double SolveInterval(double low, double rise, double step, double area)
     return f < 0.0 ? 0.0 : (f > 1.0 ? 1.0 : f);
 }
 
+double mvfxCurveIntegralAt(const mvfxCurveTable* table, const mvfxCurveIntegral* integral,
+                           double time)
+{
+    const int32_t last = MVFX_CURVE_SAMPLES - 1;
+    double step = Step(integral);
+    double place = (time - integral->start) / step;
+    if (!(place > 0.0))
+    {
+        return 0.0;
+    }
+    if (place >= (double)last)
+    {
+        return integral->cumulative[last];
+    }
+    int32_t low = (int32_t)place;
+    double f = place - (double)low;
+    double value = (double)table->samples[low];
+    double rise = (double)table->samples[low + 1] - value;
+    return integral->cumulative[low] + step * f * (value + 0.5 * rise * f);
+}
+
 double mvfxCurveIntegralTime(const mvfxCurveTable* table, const mvfxCurveIntegral* integral,
                              double target)
 {

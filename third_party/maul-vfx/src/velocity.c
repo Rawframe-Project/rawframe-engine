@@ -20,9 +20,9 @@ MVFX_NODISCARD static bool IsWithin(float x, float low, float high)
     return x >= low && x <= high;
 }
 
-mvfxResult mvfxCheckVelocity(const mvfxFieldPath* at, const mvfxVelocity* velocity)
+mvfxResult mvfxCheckVelocity(const mvfxFieldPath* at, const mvfxVelocity* velocity,
+                             bool hasDuration, int32_t parameterCount)
 {
-    mvfxFieldPath speed = mvfxFieldIn(at, MVFX_TAG_VELOCITY_SPEED, -1);
     mvfxResult checked = mvfxRefuseField(
         at, MVFX_TAG_VELOCITY_MODE, mvfxRequire(mvfxIsKind(velocity->mode, mvfx_directionFixed)));
     checked = checked != mvfx_success
@@ -33,12 +33,6 @@ mvfxResult mvfxCheckVelocity(const mvfxFieldPath* at, const mvfxVelocity* veloci
                   ? checked
                   : mvfxRefuseField(at, MVFX_TAG_VELOCITY_RANDOMIZE,
                                     mvfxRequire(IsWithin(velocity->randomize, 0.0f, 1.0f)));
-    checked = checked != mvfx_success ? checked
-                                      : mvfxRefuseField(&speed, MVFX_TAG_RANGE_MIN,
-                                                        mvfxRequire(velocity->speed.min >= 0.0f));
-    checked = checked != mvfx_success
-                  ? checked
-                  : mvfxRefuseHere(&speed, mvfxRequire(velocity->speed.min <= velocity->speed.max));
     checked = checked != mvfx_success ? checked
                                       : mvfxRefuseVector(at, MVFX_TAG_VELOCITY_DIRECTION,
                                                          velocity->direction, MVFX_MAX_EXTENT);
@@ -53,18 +47,20 @@ mvfxResult mvfxCheckVelocity(const mvfxFieldPath* at, const mvfxVelocity* veloci
     {
         return mvfxRefuseField(at, MVFX_TAG_VELOCITY_DIRECTION, mvfx_errorInvalid);
     }
-    return mvfxRefuseField(&speed, MVFX_TAG_RANGE_MAX,
-                           mvfxBounded(velocity->speed.max, 0.0f, MVFX_MAX_EXTENT));
+    mvfxFieldPath speed = mvfxFieldIn(at, MVFX_TAG_VELOCITY_SPEED, -1);
+    return mvfxCheckScalarSource(&speed, &velocity->speed, true, hasDuration, parameterCount,
+                                 MVFX_MAX_EXTENT);
 }
 
-void mvfxCompileVelocity(const mvfxVelocity* velocity, mvfxCompiledVelocity* out)
+void mvfxCompileVelocity(const mvfxVelocity* velocity, bool hasDuration, mvfxTableSpace* space,
+                         mvfxCompiledVelocity* out)
 {
     *out = (mvfxCompiledVelocity){
         .mode = velocity->mode,
         .direction = {velocity->direction[0], velocity->direction[1], velocity->direction[2]},
         .randomize = velocity->randomize,
-        .speed = velocity->speed,
     };
+    mvfxCompileScalar(&velocity->speed, hasDuration, space, &out->speed);
     if (!mvfxNormalize(out->direction))
     {
         out->direction[0] = 0.0f;
@@ -88,7 +84,7 @@ void mvfxCompileVelocity(const mvfxVelocity* velocity, mvfxCompiledVelocity* out
 }
 
 void mvfxDrawVelocity(const mvfxCompiledVelocity* velocity, const mvfxShapeSample* sample,
-                      mvfxWords4 words, float out[3])
+                      float age, const float (*parameters)[4], mvfxWords4 words, float out[3])
 {
     float direction[3] = {0.0f, 0.0f, 0.0f};
     switch (velocity->mode)
@@ -143,11 +139,9 @@ void mvfxDrawVelocity(const mvfxCompiledVelocity* velocity, const mvfxShapeSampl
             direction[2] = random[2];
         }
     }
-    // The speed from a word drawn afresh from the direction's: their high
+    // The speed from words drawn afresh from the direction's: their high
     // bits are the direction's, and pcg4d's low bits are far from even.
-    uint32_t speedWord = mvfxPcg4d(words).x;
-    float speed = velocity->speed.min +
-                  (velocity->speed.max - velocity->speed.min) * mvfxUnitFloat(speedWord);
+    float speed = mvfxDrawScalar(&velocity->speed, age, parameters, mvfxPcg4d(words));
     for (int32_t i = 0; i < 3; ++i)
     {
         out[i] = direction[i] * speed;

@@ -167,7 +167,7 @@ void mvfxDestroyContext(mvfxContext* context)
     mvfxRelease(&host, context, sizeof(mvfxContext), alignof(mvfxContext));
 }
 
-int64_t mvfxContext_GetParticles(const mvfxContext* context)
+int64_t mvfxContext_GetHeldParticles(const mvfxContext* context)
 {
     return context != nullptr ? context->particlesHeld : 0;
 }

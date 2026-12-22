@@ -25,6 +25,11 @@ typedef struct mvfxCurveIntegral
 // curve was baked over.
 void mvfxIntegrateCurve(const mvfxCurveTable* table, double end, mvfxCurveIntegral* integralOut);
 
+// The integral from its domain's start to a time of the domain (held
+// within it).
+double mvfxCurveIntegralAt(const mvfxCurveTable* table, const mvfxCurveIntegral* integral,
+                           double time);
+
 // The first time the integral reaches target, for a curve no sample of
 // which is below 0; INFINITY when it never does.
 double mvfxCurveIntegralTime(const mvfxCurveTable* table, const mvfxCurveIntegral* integral,

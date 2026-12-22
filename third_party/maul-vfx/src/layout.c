@@ -29,7 +29,7 @@ static uint32_t FormatBytes(mvfxFormat format)
 }
 
 // The components a field may have, from low to high.
-static void ComponentRange(mvfxField field, uint8_t* low, uint8_t* high)
+static void ComponentRange(mvfxRecordField field, uint8_t* low, uint8_t* high)
 {
     static const uint8_t lows[22] = {1, 1, 1, 1, 4, 1, 1, 1, 1, 1, 1,
                                      1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1};

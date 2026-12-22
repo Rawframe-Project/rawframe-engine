@@ -109,8 +109,8 @@ static void RibbonValuesOf(const mvfxRecordSource* s, const mvfxLayoutField* f, 
 
 // A neighbor field's values: the count, or an offset in the world (0
 // where the emitter finds no neighbors).
-static void NeighborValuesOf(const mvfxRecordSource* s, mvfxField field, int32_t i, float v[4],
-                             uint32_t w[4])
+static void NeighborValuesOf(const mvfxRecordSource* s, mvfxRecordField field, int32_t i,
+                             float v[4], uint32_t w[4])
 {
     if (!mvfxHasAttribute(s->plan, mvfx_attributeNeighborCount))
     {
@@ -235,7 +235,7 @@ void mvfxWriteRecord(const mvfxRecordSource* source, const mvfxOutputLayout* lay
 
 // Whether a field counts (a frame, serial, mesh or ribbon), so a point
 // between particles takes the nearer one's.
-MVFX_NODISCARD static bool IsCounted(mvfxField field)
+MVFX_NODISCARD static bool IsCounted(mvfxRecordField field)
 {
     return field == mvfx_recordFrame || field == mvfx_recordSerial || field == mvfx_recordMesh ||
            field == mvfx_recordRibbon || field == mvfx_recordNeighborCount;
@@ -243,7 +243,7 @@ MVFX_NODISCARD static bool IsCounted(mvfxField field)
 
 // Values a fraction of the way from a to b, an orientation's along the
 // shorter way and renormalized.
-static void Between(mvfxField field, float a[4], const float b[4], float fraction)
+static void Between(mvfxRecordField field, float a[4], const float b[4], float fraction)
 {
     float sign = 1.0f;
     if (field == mvfx_recordOrientation)

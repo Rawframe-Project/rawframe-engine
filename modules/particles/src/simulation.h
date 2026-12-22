@@ -1,9 +1,11 @@
 #pragma once
 
 // A view's emitters simulated by Maul VFX: an effect for each set of values
-// that decides how particles are born and move, and the instances of it
-// each emitter plays. What only shows (an emitter's sizes, colors, flipbook)
-// is read as a frame is drawn, so changing it needs no new effect.
+// that decides how particles move, and an instance of it for each emitter,
+// which takes how often they are born, how long they live and how fast they
+// set off as parameters, new in any frame. What only shows (an emitter's
+// sizes, colors, flipbook) is read as a frame is drawn. So only a change of
+// the rest needs another instance, beside the one whose particles still fly.
 //
 // What is in the air stays there until its life ends: a limit holds back
 // births, and never takes a particle that was born. Only an emitter that
@@ -43,9 +45,6 @@ public:
 private:
     /// What an effect is compiled from.
     struct Motion {
-        float rate = 0;
-        float lifetime = 0;
-        float speed = 0;
         float spread = 0;
         float radius = 0;
         std::array<float, 3> acceleration{};
@@ -58,6 +57,15 @@ private:
 
         friend auto operator<=>(const Motion&, const Motion&) = default;
     };
+    /// What an instance takes as its parameters: births a second, and the
+    /// middle of the seconds they live and of their speed.
+    struct Flow {
+        float rate = 0;
+        float lifetime = 0;
+        float speed = 0;
+
+        friend bool operator==(const Flow&, const Flow&) = default;
+    };
     /// An effect and how many instances play it: destroyed with the last.
     struct Effect {
         mvfxEffectId id{};
@@ -65,17 +73,23 @@ private:
     };
     using Effects = std::map<Motion, Effect>;
     /// An instance an emitter plays. Only its last spawns: one before it
-    /// played other values, or had no room for a burst, and lives out its
-    /// particles' lives.
+    /// moved its particles by other values, or had no room for a burst, and
+    /// lives out its particles' lives.
     struct Stage {
         mvfxInstanceId instance{};
         Effects::iterator effect;
-        /// When it began to spawn and when it stopped, seconds on the
-        /// particle clock; it spawns still while it has not.
+        Flow flow;
+        /// The births its rate came to, and those its bursts queued.
+        double came = 0;
+        std::uint64_t bursted = 0;
+    };
+    /// Births at one rate, from a time on the particle clock to another
+    /// (none while it goes on), whose particles live `longest` at most.
+    struct Poured {
+        double rate = 0;
+        double longest = 0;
         double began = 0;
         double ended = std::numeric_limits<double>::infinity();
-        /// The particles its bursts queued.
-        std::uint64_t bursted = 0;
     };
     /// A burst in the air, until its last particle may have died.
     struct Burst {
@@ -84,6 +98,8 @@ private:
     };
     struct Emitter {
         std::vector<Stage> stages;
+        /// What it bore that may still be in the air.
+        std::vector<Poured> poured;
         std::vector<Burst> flying;
         std::array<double, 3> position{};
         std::uint32_t bursts = 0;
@@ -91,10 +107,9 @@ private:
         /// one when it is due.
         double owed = 0;
         std::uint32_t seed = 0;
-        /// The stages it has started and the numbers its bursts have drawn.
+        /// The stages it has started.
         std::uint32_t started = 0;
-        std::uint32_t drawn = 0;
-        /// When it last took other values.
+        /// When it last took another motion.
         double changed = -std::numeric_limits<double>::infinity();
         /// Whether a limit holds its births back.
         bool waits = false;
@@ -109,6 +124,7 @@ private:
         const EmitterInstance* instance = nullptr;
         float distance = 0;
         Motion motion;
+        Flow flow;
         bool jumped = false;
         bool held = false;
         /// Whether it only lets what it has in the air live out its life.
@@ -136,17 +152,22 @@ private:
     /// Of the `held` particles an emitter has in the air, the most that are
     /// there still at the frame's end, `elapsed` seconds after its start.
     [[nodiscard]] std::uint32_t staying(Emitter& emitter, std::uint32_t held, double elapsed) const;
-    /// Whether its last stage spawns still.
-    [[nodiscard]] static bool pours(const Emitter& emitter) noexcept;
-    /// How long an emitter keeps its values before it takes others.
-    [[nodiscard]] static double between(const Motion& motion) noexcept;
+    /// The most seconds one of its particles lives.
+    [[nodiscard]] static double longestOf(const Motion& motion, const Flow& flow) noexcept;
+    /// How long an emitter keeps its motion before it takes another.
+    [[nodiscard]] static double between(double longest) noexcept;
     /// Whether a stage plays `motion`, whatever it has room for.
     [[nodiscard]] static bool plays(const Stage& stage, const Motion& motion);
     /// A stage begun for a kept emitter, `at` a place and `when`; the one
     /// before it spawns no more. None begins, and the one before goes on,
     /// while the emitter has as many as it may.
     bool start(const Kept& kept, const std::array<double, 3>& at, double when);
-    void stop(Emitter& emitter, double when);
+    void stop(Emitter& emitter);
+    /// An emitter bears so many, of so long a life, from `when` on; none at
+    /// a rate of nought.
+    static void pour(Emitter& emitter, double rate, double longest, double when);
+    /// An instance's parameters as `flow` has them from its next step on.
+    void set(Stage& stage, const Flow& flow);
     void end(const Stage& stage);
     void prepare(Frame& frame, std::vector<Kept>& kept, double elapsed);
     /// Where a kept emitter is `through` of the way it went this frame.

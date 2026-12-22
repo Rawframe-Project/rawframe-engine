@@ -49,7 +49,7 @@ static mvfxBoxPlace PlaceAt(const mvfxInstance* live, int32_t gas, const mvfxTra
 {
     const mvfxCompiledGas* compiled = &live->effect->gases[gas];
     const mvfxGasState* state = &live->gases[gas];
-    return mvfxPlaceBox(at, compiled->def.space == mvfx_gasLocal, compiled->def.center,
+    return mvfxPlaceBox(at, compiled->def.space == mvfx_volumeLocal, compiled->def.center,
                         state->origin, state->rotation, state->scale);
 }
 
@@ -73,7 +73,7 @@ mvfxBounds mvfxGasBounds(const mvfxInstance* instance, int32_t gas)
 void mvfxGasGravity(const mvfxInstance* instance, int32_t gas, float out[3])
 {
     const mvfxGasDef* def = &instance->effect->gases[gas].def;
-    if (def->gravitySpace == mvfx_gasLocal)
+    if (def->gravitySpace == mvfx_volumeLocal)
     {
         for (int32_t k = 0; k < 3; ++k)
         {

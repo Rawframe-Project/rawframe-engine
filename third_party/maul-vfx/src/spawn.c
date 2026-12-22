@@ -13,16 +13,17 @@
 // The salt that sets bursts' draws apart from any other module's.
 #define BURST_SALT 0x42525354u
 
-int64_t mvfxRateBirthTick(const mvfxCompiledEmitter* emitter, float scale, uint64_t loop,
-                          uint64_t j)
+int64_t mvfxRateBirthTick(const mvfxCompiledEmitter* emitter, const mvfxRateCursor* cursor)
 {
-    if (!(scale > 0.0f))
+    if (!(cursor->scale > 0.0f))
     {
         return MVFX_NO_TICK;
     }
-    // The j-th birth of a rate times scale comes where the rate's own
-    // integral reaches (j + 1) / scale.
-    double reach = ((double)j + 1.0) / (double)scale - (double)loop * emitter->loopIntegral;
+    // The j-th birth (from 0) of a rate times scale comes where the rate's
+    // own integral, past where the scale last changed, reaches the j + 1
+    // less those owed there, over scale.
+    double reach = ((double)cursor->next + 1.0 - cursor->owed) / (double)cursor->scale +
+                   cursor->integral - (double)cursor->loop * emitter->loopIntegral;
     double ticks = 0.0;
     if (emitter->rateCurve == nullptr)
     {
@@ -63,8 +64,7 @@ MVFX_NODISCARD static bool IsPastLoops(const mvfxCompiledEmitter* emitter, uint6
 
 // The tick of the rate's next birth, moving its cursor past loops it has
 // no more births in; MVFX_NO_TICK when none starts by limit.
-static int64_t PeekRate(const mvfxCompiledEmitter* emitter, float scale, mvfxRateCursor* cursor,
-                        int64_t limit)
+static int64_t PeekRate(const mvfxCompiledEmitter* emitter, mvfxRateCursor* cursor, int64_t limit)
 {
     if (emitter->rate <= 0.0f)
     {
@@ -81,12 +81,16 @@ static int64_t PeekRate(const mvfxCompiledEmitter* emitter, float scale, mvfxRat
         {
             return MVFX_NO_TICK;
         }
-        int64_t tick = mvfxRateBirthTick(emitter, scale, cursor->loop, cursor->next);
-        if (emitter->duration == 0)
+        int64_t tick = mvfxRateBirthTick(emitter, cursor);
+        if (tick == MVFX_NO_TICK && emitter->duration == 0)
         {
-            return tick == MVFX_NO_TICK ? MVFX_NO_TICK : start + tick;
+            return MVFX_NO_TICK;
         }
         tick = tick < cursor->last ? cursor->last : tick;
+        if (emitter->duration == 0)
+        {
+            return start + tick;
+        }
         if (tick <= emitter->duration)
         {
             return start + tick;
@@ -217,7 +221,7 @@ int64_t mvfxNextBirths(mvfxBirths* births, int64_t limit, int64_t* tickOut)
                 which = b;
             }
         }
-        int64_t rateTick = PeekRate(emitter, instance->rateScale, &births->rate, limit);
+        int64_t rateTick = PeekRate(emitter, &births->rate, limit);
         if (rateTick < best)
         {
             best = rateTick;
@@ -267,12 +271,60 @@ void mvfxSaveBirths(mvfxInstance* instance, const mvfxBirths* births)
     }
 }
 
+// The integral of the emitter's rate, unscaled, by a tick of a loop.
+static double RateIntegral(const mvfxCompiledEmitter* emitter, uint64_t loop, int64_t tick)
+{
+    double loops = (double)loop * emitter->loopIntegral;
+    if (emitter->rateCurve == nullptr)
+    {
+        return loops + (double)tick * (double)emitter->rate / (double)MVFX_TICKS_PER_SECOND;
+    }
+    double seconds = (double)emitter->duration / (double)MVFX_TICKS_PER_SECOND;
+    return loops + seconds * mvfxCurveIntegralAt(&emitter->rateCurve->table,
+                                                 &emitter->rateCurve->integral,
+                                                 (double)tick / (double)emitter->duration);
+}
+
+void mvfxScaleRate(mvfxInstance* instance, int32_t emitter)
+{
+    const mvfxCompiledEmitter* compiled = &instance->effect->emitters[emitter];
+    mvfxRateCursor* cursor = &instance->emitters[emitter].rate;
+    if (compiled->rateParameter < 0)
+    {
+        return;
+    }
+    float x = instance->parameters[compiled->rateParameter][0];
+    float scale = instance->rateScale * (x > 0.0f ? x : 0.0f);
+    if (scale == cursor->scale)
+    {
+        return;
+    }
+    // The loop and its tick the step starts at: a cursor of a rate that had
+    // no more births runs ahead of them.
+    int64_t since = instance->stepStart - compiled->delay;
+    since = since > 0 ? since : 0;
+    uint64_t loop = compiled->duration > 0 ? (uint64_t)(since / compiled->duration) : 0;
+    int64_t tick = compiled->duration > 0 ? since % compiled->duration : since;
+    double integral = RateIntegral(compiled, loop, tick);
+    // Those born by now are owed, whatever the rounding.
+    double born = (double)cursor->next;
+    double owed = cursor->owed + (double)cursor->scale * (integral - cursor->integral);
+    owed = owed > born ? owed : born;
+    owed = owed < born + 1.0 ? owed : born + 1.0;
+    *cursor = (mvfxRateCursor){.loop = loop,
+                               .next = cursor->next,
+                               .last = tick,
+                               .scale = scale,
+                               .owed = owed,
+                               .integral = integral};
+}
+
 void mvfxPlanDistance(mvfxInstance* instance, int32_t emitter)
 {
     const mvfxCompiledEmitter* compiled = &instance->effect->emitters[emitter];
     mvfxEmitterState* state = &instance->emitters[emitter];
     state->distanceDelta =
-        instance->stepDistance * (double)compiled->ratePerDistance * (double)instance->rateScale;
+        instance->stepDistance * (double)compiled->ratePerDistance * (double)state->rate.scale;
     state->distanceSkip = 0.0;
     state->distanceTake = 0;
     state->distanceNext = 0;
@@ -360,6 +412,11 @@ bool mvfxHasBirthsAhead(const mvfxInstance* instance, int32_t emitter)
         // It spawns whenever the instance moves, or strikes its beam again.
         return true;
     }
+    if (compiled->rateParameter >= 0 && compiled->rate > 0.0f && instance->rateScale > 0.0f)
+    {
+        // Its parameter may raise the rate at any step.
+        return true;
+    }
     if (compiled->eventSpawn.enable && SourceMayWrite(instance, compiled->eventSpawn.source))
     {
         return true;
@@ -378,7 +435,7 @@ bool mvfxHasBirthsAhead(const mvfxInstance* instance, int32_t emitter)
         }
         return rateSpawns || burstSpawns;
     }
-    if (mvfxRateBirthTick(compiled, instance->rateScale, 0, state->rate.next) != MVFX_NO_TICK)
+    if (mvfxRateBirthTick(compiled, &state->rate) != MVFX_NO_TICK)
     {
         return true;
     }

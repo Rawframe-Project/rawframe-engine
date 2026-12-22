@@ -90,7 +90,7 @@ static mvfxResult CheckBox(const mvfxFieldPath* at, const mvfxForce* force)
     {
         return mvfxRefuseField(at, MVFX_TAG_FORCE_BORDER, mvfx_errorInvalid);
     }
-    return mvfxRefuseSizes(at, MVFX_TAG_FORCE_BOX_SIZE, force->boxSize, MVFX_MAX_EXTENT);
+    return mvfxRefuseSizes(at, MVFX_TAG_FORCE_HALF_EXTENTS, force->halfExtents, MVFX_MAX_EXTENT);
 }
 
 // The field of a force whose kind, space, mode or gas is out of range,
@@ -489,7 +489,7 @@ MVFX_NODISCARD static bool SampleUnturned(const mvfxResolvedForce* force, const 
     float u[3];
     for (int32_t k = 0; k < 3; ++k)
     {
-        u[k] = finite ? d[k] / source->boxSize[k] + 0.5f : NAN;
+        u[k] = finite ? d[k] / (2.0f * source->halfExtents[k]) + 0.5f : NAN;
     }
     float sample[4];
     if (!mvfxSampleGrid(force->grid, u, source->border, sample))
@@ -526,7 +526,7 @@ MVFX_NODISCARD static bool SampleBox(const mvfxResolvedForce* force, const doubl
     float u[3];
     for (int32_t k = 0; k < 3; ++k)
     {
-        u[k] = local[k] / source->boxSize[k] + 0.5f;
+        u[k] = local[k] / (2.0f * source->halfExtents[k]) + 0.5f;
     }
     float sample[4];
     if (!mvfxSampleGrid(force->grid, u, source->border, sample))
@@ -719,7 +719,7 @@ static void PlanBox(const mvfxResolvedForce* force, mvfxPlannedForce* out)
     for (int32_t k = 0; k < 3; ++k)
     {
         out->boxOrigin[k] = (float)(place[k] - (double)source->point[k]);
-        out->boxSize[k] = source->boxSize[k];
+        out->boxSize[k] = 2.0f * source->halfExtents[k];
     }
     for (int32_t k = 0; k < 4; ++k)
     {

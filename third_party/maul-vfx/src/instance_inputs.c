@@ -38,14 +38,17 @@ static mvfxResult CheckValues(const float* values, int64_t count, int32_t compon
 // mvfx_errorLimit for a value past what the emitter's particles store.
 static mvfxResult CheckSpawn(const mvfxCompiledEmitter* emitter, const mvfxSpawnRequest* request)
 {
-    if (request->count < 1 || request->positions == nullptr ||
+    bool placed = request->positions != nullptr;
+    bool gives = request->velocities != nullptr || request->colors != nullptr ||
+                 request->sizes != nullptr || request->attachFrames != nullptr;
+    if (request->count < 1 || (!placed && gives) ||
         (request->colors != nullptr && !mvfxHasAttribute(&emitter->plan, mvfx_attributeColorR)) ||
         (request->sizes != nullptr && !mvfxHasAttribute(&emitter->plan, mvfx_attributeSizeX)))
     {
         return mvfx_errorInvalid;
     }
     int64_t count = request->count;
-    for (int64_t i = 0; i < 3 * count; ++i)
+    for (int64_t i = 0; placed && i < 3 * count; ++i)
     {
         if (!(fabs(request->positions[i]) <= 0x1p52))
         {
@@ -87,6 +90,10 @@ static mvfxResult CheckSpawn(const mvfxCompiledEmitter* emitter, const mvfxSpawn
 // Copies a request's i-th particle, flagging the values it gives.
 static mvfxHostBirth HostBirthOf(const mvfxSpawnRequest* request, int32_t i)
 {
+    if (request->positions == nullptr)
+    {
+        return (mvfxHostBirth){.batchIndex = i, .batchCount = request->count};
+    }
     mvfxHostBirth host = {.frame = request->attachFrames != nullptr ? request->attachFrames[i] : 0};
     for (int32_t k = 0; k < 3; ++k)
     {
