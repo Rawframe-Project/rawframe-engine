@@ -179,6 +179,39 @@ RAWFRAME_TEST(AFunctionSaysOnlyWhatAFunctionMay) {
     RAWFRAME_EXPECT(refusedWith(readFunction(kText(kIn(), Value::object(), {kRead()})), MaterialError::Invalid));
 }
 
+RAWFRAME_TEST(WaterRipplesBendANormalAndGiveTheRestToTheRoughness) {
+    // The current from the mesh's color, the time the World's, all else as
+    // it is without: one texture, read five times.
+    constexpr graph::NodeId kWater = 0x2f00000000000059ULL;
+    constexpr graph::NodeId kClock = 0x2f00000000000060ULL;
+    const auto kSurface = [](Value water) {
+        return surfaceOf(
+            objectOf({{"geometry_normal", from(kWater, "normal")}, {"specular_roughness", from(kWater, "roughness")}}),
+            {nodeOf(kWater, "rawframe/water_ripples@1", Value::object(), std::move(water)),
+             nodeOf(kClock,
+                    kTimeType,
+                    objectOf({{"period", Value::integer(600)}, {"timeline", Value::string("simulation")}}),
+                    Value::object())});
+    };
+    const graph::Document kMade = kSurface(objectOf(
+        {{"flow", pair(0.5, 0)}, {"ripples", Value::string("a44ecb4a39ac5cc8")}, {"time", from(kClock, "seconds")}}));
+    RAWFRAME_EXPECT(validateSurface(kMade).has_value());
+    const auto kWritten = generateSlang(kMade);
+    RAWFRAME_EXPECT(kWritten.has_value());
+    if (!kWritten.has_value()) {
+        return;
+    }
+    std::size_t sampled = 0;
+    for (std::size_t at = kWritten->source.find(".Sample("); at != std::string::npos;
+         at = kWritten->source.find(".Sample(", at + 1)) {
+        ++sampled;
+    }
+    RAWFRAME_EXPECT(sampled == 5 && kWritten->textures.size() == 1);
+    RAWFRAME_EXPECT(kWritten->source.contains("(point.position)") && kWritten->source.contains("fmod("));
+    // Without its normal map there are no ripples to lay.
+    RAWFRAME_EXPECT(refusedWith(validateSurface(kSurface(Value::object())), MaterialError::Invalid));
+}
+
 RAWFRAME_TEST(AFunctionSamplesTheTextureItsCallGives) {
     // Triplanar projection twice: of the surface's texture input, and of
     // a fixed texture with an alpha read too.

@@ -9,6 +9,7 @@
 #include "generated/tile_and_offset_function.h"
 #include "generated/triplanar_projection_function.h"
 #include "generated/voronoi_2d_function.h"
+#include "generated/water_ripples_function.h"
 #include "rawframe/material/material.h"
 
 #include <algorithm>
@@ -27,7 +28,7 @@ namespace {
 
 /// The engine's functions by their node types, each its document's text
 /// (modules/material/library, written by tools/make_functions.py).
-const std::array<std::pair<std::string_view, std::span<const std::uint8_t>>, 8> kLibrary = {{
+const std::array<std::pair<std::string_view, std::span<const std::uint8_t>>, 9> kLibrary = {{
     {"rawframe/checkerboard@1", kCheckerboardFunction},
     {"rawframe/fractal_noise_2d@1", kFractalNoise2dFunction},
     {"rawframe/fresnel@1", kFresnelFunction},
@@ -36,6 +37,7 @@ const std::array<std::pair<std::string_view, std::span<const std::uint8_t>>, 8> 
     {"rawframe/tile_and_offset@1", kTileAndOffsetFunction},
     {"rawframe/triplanar_projection@1", kTriplanarProjectionFunction},
     {"rawframe/voronoi_2d@1", kVoronoi2dFunction},
+    {"rawframe/water_ripples@1", kWaterRipplesFunction},
 }};
 
 /// A function's outputs as its interface declares them: one to four, each

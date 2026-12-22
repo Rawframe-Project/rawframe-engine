@@ -1,0 +1,2610 @@
+{
+  "formatVersion": 1,
+  "kind": "function",
+  "interface": {
+    "inputs": {
+      "calm": {
+        "default": 0.02,
+        "type": "float"
+      },
+      "flow": {
+        "default": [
+          0,
+          0
+        ],
+        "type": "vec2"
+      },
+      "position": {
+        "stream": "world_position",
+        "type": "vec3"
+      },
+      "ripples": {
+        "type": "texture_2d"
+      },
+      "ruffled": {
+        "default": 0.2,
+        "type": "float"
+      },
+      "size": {
+        "default": 3.6,
+        "type": "float"
+      },
+      "time": {
+        "default": 0,
+        "type": "float"
+      },
+      "wind": {
+        "default": 0.3,
+        "type": "float"
+      }
+    },
+    "outputs": {
+      "normal": {
+        "type": "vec3"
+      },
+      "roughness": {
+        "type": "float"
+      }
+    }
+  },
+  "graph": {
+    "f7e5000001200001": {
+      "type": "rawframe/parameter_texture_2d@1",
+      "params": {
+        "name": "ripples"
+      },
+      "inputs": {}
+    },
+    "f7e5000001200002": {
+      "type": "rawframe/parameter@1",
+      "params": {
+        "name": "position"
+      },
+      "inputs": {}
+    },
+    "f7e5000001200003": {
+      "type": "rawframe/separate3@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e5000001200002",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200004": {
+      "type": "rawframe/combine2@1",
+      "params": {},
+      "inputs": {
+        "x": {
+          "node": "f7e5000001200003",
+          "output": "r"
+        },
+        "y": {
+          "node": "f7e5000001200003",
+          "output": "b"
+        }
+      }
+    },
+    "f7e5000001200005": {
+      "type": "rawframe/parameter@1",
+      "params": {
+        "name": "time"
+      },
+      "inputs": {}
+    },
+    "f7e5000001200006": {
+      "type": "rawframe/parameter@1",
+      "params": {
+        "name": "flow"
+      },
+      "inputs": {}
+    },
+    "f7e5000001200007": {
+      "type": "rawframe/parameter@1",
+      "params": {
+        "name": "size"
+      },
+      "inputs": {}
+    },
+    "f7e5000001200008": {
+      "type": "rawframe/parameter@1",
+      "params": {
+        "name": "calm"
+      },
+      "inputs": {}
+    },
+    "f7e5000001200009": {
+      "type": "rawframe/parameter@1",
+      "params": {
+        "name": "ruffled"
+      },
+      "inputs": {}
+    },
+    "f7e500000120000a": {
+      "type": "rawframe/parameter@1",
+      "params": {
+        "name": "wind"
+      },
+      "inputs": {}
+    },
+    "f7e500000120000b": {
+      "type": "rawframe/mix@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200008",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200009",
+          "output": "out"
+        },
+        "t": {
+          "node": "f7e500000120000a",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120000c": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200005",
+          "output": "out"
+        },
+        "b": 0.083333333
+      }
+    },
+    "f7e500000120000d": {
+      "type": "rawframe/divide@1",
+      "params": {},
+      "inputs": {
+        "a": 0.4472136,
+        "b": {
+          "node": "f7e5000001200007",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120000e": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": [
+          -0.06,
+          -0.17
+        ],
+        "b": {
+          "node": "f7e5000001200005",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120000f": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120000c",
+          "output": "out"
+        },
+        "b": 0
+      }
+    },
+    "f7e5000001200010": {
+      "type": "rawframe/fract@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e500000120000f",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200011": {
+      "type": "rawframe/subtract@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200010",
+          "output": "out"
+        },
+        "b": 0.5
+      }
+    },
+    "f7e5000001200012": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200011",
+          "output": "out"
+        },
+        "b": 12
+      }
+    },
+    "f7e5000001200013": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200006",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200012",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200014": {
+      "type": "rawframe/subtract@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200004",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200013",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200015": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200010",
+          "output": "out"
+        },
+        "b": 2
+      }
+    },
+    "f7e5000001200016": {
+      "type": "rawframe/subtract@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200015",
+          "output": "out"
+        },
+        "b": 1
+      }
+    },
+    "f7e5000001200017": {
+      "type": "rawframe/abs@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e5000001200016",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200018": {
+      "type": "rawframe/one_minus@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e5000001200017",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200019": {
+      "type": "rawframe/dot@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200014",
+          "output": "out"
+        },
+        "b": [
+          1,
+          2
+        ]
+      }
+    },
+    "f7e500000120001a": {
+      "type": "rawframe/dot@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200014",
+          "output": "out"
+        },
+        "b": [
+          -2,
+          1
+        ]
+      }
+    },
+    "f7e500000120001b": {
+      "type": "rawframe/combine2@1",
+      "params": {},
+      "inputs": {
+        "x": {
+          "node": "f7e5000001200019",
+          "output": "out"
+        },
+        "y": {
+          "node": "f7e500000120001a",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120001c": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120001b",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e500000120000d",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120001d": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120001c",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e500000120000e",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120001e": {
+      "type": "rawframe/sample_texture_2d@1",
+      "params": {},
+      "inputs": {
+        "texture": {
+          "node": "f7e5000001200001",
+          "output": "texture"
+        },
+        "uv": {
+          "node": "f7e500000120001d",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120001f": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120001e",
+          "output": "color"
+        },
+        "b": 2
+      }
+    },
+    "f7e5000001200020": {
+      "type": "rawframe/subtract@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120001f",
+          "output": "out"
+        },
+        "b": 1
+      }
+    },
+    "f7e5000001200021": {
+      "type": "rawframe/separate3@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e5000001200020",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200022": {
+      "type": "rawframe/max@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200021",
+          "output": "b"
+        },
+        "b": 0.01
+      }
+    },
+    "f7e5000001200023": {
+      "type": "rawframe/combine2@1",
+      "params": {},
+      "inputs": {
+        "x": {
+          "node": "f7e5000001200021",
+          "output": "r"
+        },
+        "y": {
+          "node": "f7e5000001200021",
+          "output": "g"
+        }
+      }
+    },
+    "f7e5000001200024": {
+      "type": "rawframe/divide@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200023",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200022",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200025": {
+      "type": "rawframe/combine3@1",
+      "params": {},
+      "inputs": {
+        "x": {
+          "node": "f7e5000001200021",
+          "output": "r"
+        },
+        "y": {
+          "node": "f7e5000001200021",
+          "output": "g"
+        },
+        "z": {
+          "node": "f7e5000001200021",
+          "output": "b"
+        }
+      }
+    },
+    "f7e5000001200026": {
+      "type": "rawframe/length@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e5000001200025",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200027": {
+      "type": "rawframe/clamp@1",
+      "params": {},
+      "inputs": {
+        "high": 1,
+        "in": {
+          "node": "f7e5000001200026",
+          "output": "out"
+        },
+        "low": 0.2
+      }
+    },
+    "f7e5000001200028": {
+      "type": "rawframe/one_minus@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e5000001200027",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200029": {
+      "type": "rawframe/divide@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200028",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200027",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120002a": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200024",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200018",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120002b": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200029",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200018",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120002c": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200018",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200018",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120002d": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120000c",
+          "output": "out"
+        },
+        "b": 0.5
+      }
+    },
+    "f7e500000120002e": {
+      "type": "rawframe/fract@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e500000120002d",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120002f": {
+      "type": "rawframe/subtract@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120002e",
+          "output": "out"
+        },
+        "b": 0.5
+      }
+    },
+    "f7e5000001200030": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120002f",
+          "output": "out"
+        },
+        "b": 12
+      }
+    },
+    "f7e5000001200031": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200006",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200030",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200032": {
+      "type": "rawframe/subtract@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200004",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200031",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200033": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120002e",
+          "output": "out"
+        },
+        "b": 2
+      }
+    },
+    "f7e5000001200034": {
+      "type": "rawframe/subtract@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200033",
+          "output": "out"
+        },
+        "b": 1
+      }
+    },
+    "f7e5000001200035": {
+      "type": "rawframe/abs@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e5000001200034",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200036": {
+      "type": "rawframe/one_minus@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e5000001200035",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200037": {
+      "type": "rawframe/dot@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200032",
+          "output": "out"
+        },
+        "b": [
+          1,
+          2
+        ]
+      }
+    },
+    "f7e5000001200038": {
+      "type": "rawframe/dot@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200032",
+          "output": "out"
+        },
+        "b": [
+          -2,
+          1
+        ]
+      }
+    },
+    "f7e5000001200039": {
+      "type": "rawframe/combine2@1",
+      "params": {},
+      "inputs": {
+        "x": {
+          "node": "f7e5000001200037",
+          "output": "out"
+        },
+        "y": {
+          "node": "f7e5000001200038",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120003a": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200039",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e500000120000d",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120003b": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120003a",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e500000120000e",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120003c": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120003b",
+          "output": "out"
+        },
+        "b": [
+          0.37,
+          0.61
+        ]
+      }
+    },
+    "f7e500000120003d": {
+      "type": "rawframe/sample_texture_2d@1",
+      "params": {},
+      "inputs": {
+        "texture": {
+          "node": "f7e5000001200001",
+          "output": "texture"
+        },
+        "uv": {
+          "node": "f7e500000120003c",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120003e": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120003d",
+          "output": "color"
+        },
+        "b": 2
+      }
+    },
+    "f7e500000120003f": {
+      "type": "rawframe/subtract@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120003e",
+          "output": "out"
+        },
+        "b": 1
+      }
+    },
+    "f7e5000001200040": {
+      "type": "rawframe/separate3@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e500000120003f",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200041": {
+      "type": "rawframe/max@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200040",
+          "output": "b"
+        },
+        "b": 0.01
+      }
+    },
+    "f7e5000001200042": {
+      "type": "rawframe/combine2@1",
+      "params": {},
+      "inputs": {
+        "x": {
+          "node": "f7e5000001200040",
+          "output": "r"
+        },
+        "y": {
+          "node": "f7e5000001200040",
+          "output": "g"
+        }
+      }
+    },
+    "f7e5000001200043": {
+      "type": "rawframe/divide@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200042",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200041",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200044": {
+      "type": "rawframe/combine3@1",
+      "params": {},
+      "inputs": {
+        "x": {
+          "node": "f7e5000001200040",
+          "output": "r"
+        },
+        "y": {
+          "node": "f7e5000001200040",
+          "output": "g"
+        },
+        "z": {
+          "node": "f7e5000001200040",
+          "output": "b"
+        }
+      }
+    },
+    "f7e5000001200045": {
+      "type": "rawframe/length@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e5000001200044",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200046": {
+      "type": "rawframe/clamp@1",
+      "params": {},
+      "inputs": {
+        "high": 1,
+        "in": {
+          "node": "f7e5000001200045",
+          "output": "out"
+        },
+        "low": 0.2
+      }
+    },
+    "f7e5000001200047": {
+      "type": "rawframe/one_minus@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e5000001200046",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200048": {
+      "type": "rawframe/divide@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200047",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200046",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200049": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200043",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200036",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120004a": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120002a",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200049",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120004b": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200048",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200036",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120004c": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120002b",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e500000120004b",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120004d": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200036",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200036",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120004e": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120002c",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e500000120004d",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120004f": {
+      "type": "rawframe/sqrt@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e500000120004e",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200050": {
+      "type": "rawframe/divide@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120004a",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e500000120004f",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200051": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120000b",
+          "output": "out"
+        },
+        "b": 1
+      }
+    },
+    "f7e5000001200052": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200050",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200051",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200053": {
+      "type": "rawframe/separate2@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e5000001200052",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200054": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": [
+          0.4472136,
+          0.8944272
+        ],
+        "b": {
+          "node": "f7e5000001200053",
+          "output": "x"
+        }
+      }
+    },
+    "f7e5000001200055": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": [
+          -0.8944272,
+          0.4472136
+        ],
+        "b": {
+          "node": "f7e5000001200053",
+          "output": "y"
+        }
+      }
+    },
+    "f7e5000001200056": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200054",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200055",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200057": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200051",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200051",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200058": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120004c",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200057",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200059": {
+      "type": "rawframe/divide@1",
+      "params": {},
+      "inputs": {
+        "a": 0.11094,
+        "b": {
+          "node": "f7e5000001200007",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120005a": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": [
+          -0.0433333,
+          -0.0633333
+        ],
+        "b": {
+          "node": "f7e5000001200005",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120005b": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120000c",
+          "output": "out"
+        },
+        "b": 0
+      }
+    },
+    "f7e500000120005c": {
+      "type": "rawframe/fract@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e500000120005b",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120005d": {
+      "type": "rawframe/subtract@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120005c",
+          "output": "out"
+        },
+        "b": 0.5
+      }
+    },
+    "f7e500000120005e": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120005d",
+          "output": "out"
+        },
+        "b": 12
+      }
+    },
+    "f7e500000120005f": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200006",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e500000120005e",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200060": {
+      "type": "rawframe/subtract@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200004",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e500000120005f",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200061": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120005c",
+          "output": "out"
+        },
+        "b": 2
+      }
+    },
+    "f7e5000001200062": {
+      "type": "rawframe/subtract@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200061",
+          "output": "out"
+        },
+        "b": 1
+      }
+    },
+    "f7e5000001200063": {
+      "type": "rawframe/abs@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e5000001200062",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200064": {
+      "type": "rawframe/one_minus@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e5000001200063",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200065": {
+      "type": "rawframe/dot@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200060",
+          "output": "out"
+        },
+        "b": [
+          3,
+          2
+        ]
+      }
+    },
+    "f7e5000001200066": {
+      "type": "rawframe/dot@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200060",
+          "output": "out"
+        },
+        "b": [
+          -2,
+          3
+        ]
+      }
+    },
+    "f7e5000001200067": {
+      "type": "rawframe/combine2@1",
+      "params": {},
+      "inputs": {
+        "x": {
+          "node": "f7e5000001200065",
+          "output": "out"
+        },
+        "y": {
+          "node": "f7e5000001200066",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200068": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200067",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200059",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200069": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200068",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e500000120005a",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120006a": {
+      "type": "rawframe/sample_texture_2d@1",
+      "params": {},
+      "inputs": {
+        "texture": {
+          "node": "f7e5000001200001",
+          "output": "texture"
+        },
+        "uv": {
+          "node": "f7e5000001200069",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120006b": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120006a",
+          "output": "color"
+        },
+        "b": 2
+      }
+    },
+    "f7e500000120006c": {
+      "type": "rawframe/subtract@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120006b",
+          "output": "out"
+        },
+        "b": 1
+      }
+    },
+    "f7e500000120006d": {
+      "type": "rawframe/separate3@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e500000120006c",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120006e": {
+      "type": "rawframe/max@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120006d",
+          "output": "b"
+        },
+        "b": 0.01
+      }
+    },
+    "f7e500000120006f": {
+      "type": "rawframe/combine2@1",
+      "params": {},
+      "inputs": {
+        "x": {
+          "node": "f7e500000120006d",
+          "output": "r"
+        },
+        "y": {
+          "node": "f7e500000120006d",
+          "output": "g"
+        }
+      }
+    },
+    "f7e5000001200070": {
+      "type": "rawframe/divide@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120006f",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e500000120006e",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200071": {
+      "type": "rawframe/combine3@1",
+      "params": {},
+      "inputs": {
+        "x": {
+          "node": "f7e500000120006d",
+          "output": "r"
+        },
+        "y": {
+          "node": "f7e500000120006d",
+          "output": "g"
+        },
+        "z": {
+          "node": "f7e500000120006d",
+          "output": "b"
+        }
+      }
+    },
+    "f7e5000001200072": {
+      "type": "rawframe/length@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e5000001200071",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200073": {
+      "type": "rawframe/clamp@1",
+      "params": {},
+      "inputs": {
+        "high": 1,
+        "in": {
+          "node": "f7e5000001200072",
+          "output": "out"
+        },
+        "low": 0.2
+      }
+    },
+    "f7e5000001200074": {
+      "type": "rawframe/one_minus@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e5000001200073",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200075": {
+      "type": "rawframe/divide@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200074",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200073",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200076": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200070",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200064",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200077": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200075",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200064",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200078": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200064",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200064",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200079": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120000c",
+          "output": "out"
+        },
+        "b": 0.5
+      }
+    },
+    "f7e500000120007a": {
+      "type": "rawframe/fract@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e5000001200079",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120007b": {
+      "type": "rawframe/subtract@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120007a",
+          "output": "out"
+        },
+        "b": 0.5
+      }
+    },
+    "f7e500000120007c": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120007b",
+          "output": "out"
+        },
+        "b": 12
+      }
+    },
+    "f7e500000120007d": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200006",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e500000120007c",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120007e": {
+      "type": "rawframe/subtract@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200004",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e500000120007d",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120007f": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120007a",
+          "output": "out"
+        },
+        "b": 2
+      }
+    },
+    "f7e5000001200080": {
+      "type": "rawframe/subtract@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120007f",
+          "output": "out"
+        },
+        "b": 1
+      }
+    },
+    "f7e5000001200081": {
+      "type": "rawframe/abs@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e5000001200080",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200082": {
+      "type": "rawframe/one_minus@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e5000001200081",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200083": {
+      "type": "rawframe/dot@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120007e",
+          "output": "out"
+        },
+        "b": [
+          3,
+          2
+        ]
+      }
+    },
+    "f7e5000001200084": {
+      "type": "rawframe/dot@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120007e",
+          "output": "out"
+        },
+        "b": [
+          -2,
+          3
+        ]
+      }
+    },
+    "f7e5000001200085": {
+      "type": "rawframe/combine2@1",
+      "params": {},
+      "inputs": {
+        "x": {
+          "node": "f7e5000001200083",
+          "output": "out"
+        },
+        "y": {
+          "node": "f7e5000001200084",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200086": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200085",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200059",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200087": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200086",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e500000120005a",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200088": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200087",
+          "output": "out"
+        },
+        "b": [
+          0.37,
+          0.61
+        ]
+      }
+    },
+    "f7e5000001200089": {
+      "type": "rawframe/sample_texture_2d@1",
+      "params": {},
+      "inputs": {
+        "texture": {
+          "node": "f7e5000001200001",
+          "output": "texture"
+        },
+        "uv": {
+          "node": "f7e5000001200088",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120008a": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200089",
+          "output": "color"
+        },
+        "b": 2
+      }
+    },
+    "f7e500000120008b": {
+      "type": "rawframe/subtract@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120008a",
+          "output": "out"
+        },
+        "b": 1
+      }
+    },
+    "f7e500000120008c": {
+      "type": "rawframe/separate3@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e500000120008b",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120008d": {
+      "type": "rawframe/max@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120008c",
+          "output": "b"
+        },
+        "b": 0.01
+      }
+    },
+    "f7e500000120008e": {
+      "type": "rawframe/combine2@1",
+      "params": {},
+      "inputs": {
+        "x": {
+          "node": "f7e500000120008c",
+          "output": "r"
+        },
+        "y": {
+          "node": "f7e500000120008c",
+          "output": "g"
+        }
+      }
+    },
+    "f7e500000120008f": {
+      "type": "rawframe/divide@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120008e",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e500000120008d",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200090": {
+      "type": "rawframe/combine3@1",
+      "params": {},
+      "inputs": {
+        "x": {
+          "node": "f7e500000120008c",
+          "output": "r"
+        },
+        "y": {
+          "node": "f7e500000120008c",
+          "output": "g"
+        },
+        "z": {
+          "node": "f7e500000120008c",
+          "output": "b"
+        }
+      }
+    },
+    "f7e5000001200091": {
+      "type": "rawframe/length@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e5000001200090",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200092": {
+      "type": "rawframe/clamp@1",
+      "params": {},
+      "inputs": {
+        "high": 1,
+        "in": {
+          "node": "f7e5000001200091",
+          "output": "out"
+        },
+        "low": 0.2
+      }
+    },
+    "f7e5000001200093": {
+      "type": "rawframe/one_minus@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e5000001200092",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200094": {
+      "type": "rawframe/divide@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200093",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200092",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200095": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120008f",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200082",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200096": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200076",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200095",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200097": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200094",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200082",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200098": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200077",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200097",
+          "output": "out"
+        }
+      }
+    },
+    "f7e5000001200099": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200082",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200082",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120009a": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200078",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e5000001200099",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120009b": {
+      "type": "rawframe/sqrt@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e500000120009a",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120009c": {
+      "type": "rawframe/divide@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200096",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e500000120009b",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120009d": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120000b",
+          "output": "out"
+        },
+        "b": 0.55
+      }
+    },
+    "f7e500000120009e": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120009c",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e500000120009d",
+          "output": "out"
+        }
+      }
+    },
+    "f7e500000120009f": {
+      "type": "rawframe/separate2@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e500000120009e",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000a0": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": [
+          0.8320503,
+          0.5547002
+        ],
+        "b": {
+          "node": "f7e500000120009f",
+          "output": "x"
+        }
+      }
+    },
+    "f7e50000012000a1": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": [
+          -0.5547002,
+          0.8320503
+        ],
+        "b": {
+          "node": "f7e500000120009f",
+          "output": "y"
+        }
+      }
+    },
+    "f7e50000012000a2": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e50000012000a0",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e50000012000a1",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000a3": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200056",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e50000012000a2",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000a4": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120009d",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e500000120009d",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000a5": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200098",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e50000012000a4",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000a6": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200058",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e50000012000a5",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000a7": {
+      "type": "rawframe/divide@1",
+      "params": {},
+      "inputs": {
+        "a": 0.0564692,
+        "b": {
+          "node": "f7e5000001200007",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000a8": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": [
+          0.0083333,
+          -0.055
+        ],
+        "b": {
+          "node": "f7e5000001200005",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000a9": {
+      "type": "rawframe/dot@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200004",
+          "output": "out"
+        },
+        "b": [
+          -1,
+          3
+        ]
+      }
+    },
+    "f7e50000012000aa": {
+      "type": "rawframe/dot@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e5000001200004",
+          "output": "out"
+        },
+        "b": [
+          -3,
+          -1
+        ]
+      }
+    },
+    "f7e50000012000ab": {
+      "type": "rawframe/combine2@1",
+      "params": {},
+      "inputs": {
+        "x": {
+          "node": "f7e50000012000a9",
+          "output": "out"
+        },
+        "y": {
+          "node": "f7e50000012000aa",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000ac": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e50000012000ab",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e50000012000a7",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000ad": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e50000012000ac",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e50000012000a8",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000ae": {
+      "type": "rawframe/sample_texture_2d@1",
+      "params": {},
+      "inputs": {
+        "texture": {
+          "node": "f7e5000001200001",
+          "output": "texture"
+        },
+        "uv": {
+          "node": "f7e50000012000ad",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000af": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e50000012000ae",
+          "output": "color"
+        },
+        "b": 2
+      }
+    },
+    "f7e50000012000b0": {
+      "type": "rawframe/subtract@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e50000012000af",
+          "output": "out"
+        },
+        "b": 1
+      }
+    },
+    "f7e50000012000b1": {
+      "type": "rawframe/separate3@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e50000012000b0",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000b2": {
+      "type": "rawframe/max@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e50000012000b1",
+          "output": "b"
+        },
+        "b": 0.01
+      }
+    },
+    "f7e50000012000b3": {
+      "type": "rawframe/combine2@1",
+      "params": {},
+      "inputs": {
+        "x": {
+          "node": "f7e50000012000b1",
+          "output": "r"
+        },
+        "y": {
+          "node": "f7e50000012000b1",
+          "output": "g"
+        }
+      }
+    },
+    "f7e50000012000b4": {
+      "type": "rawframe/divide@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e50000012000b3",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e50000012000b2",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000b5": {
+      "type": "rawframe/combine3@1",
+      "params": {},
+      "inputs": {
+        "x": {
+          "node": "f7e50000012000b1",
+          "output": "r"
+        },
+        "y": {
+          "node": "f7e50000012000b1",
+          "output": "g"
+        },
+        "z": {
+          "node": "f7e50000012000b1",
+          "output": "b"
+        }
+      }
+    },
+    "f7e50000012000b6": {
+      "type": "rawframe/length@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e50000012000b5",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000b7": {
+      "type": "rawframe/clamp@1",
+      "params": {},
+      "inputs": {
+        "high": 1,
+        "in": {
+          "node": "f7e50000012000b6",
+          "output": "out"
+        },
+        "low": 0.2
+      }
+    },
+    "f7e50000012000b8": {
+      "type": "rawframe/one_minus@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e50000012000b7",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000b9": {
+      "type": "rawframe/divide@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e50000012000b8",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e50000012000b7",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000ba": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e500000120000b",
+          "output": "out"
+        },
+        "b": 0.2
+      }
+    },
+    "f7e50000012000bb": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e50000012000b4",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e50000012000ba",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000bc": {
+      "type": "rawframe/separate2@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e50000012000bb",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000bd": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": [
+          -0.3162278,
+          0.9486833
+        ],
+        "b": {
+          "node": "f7e50000012000bc",
+          "output": "x"
+        }
+      }
+    },
+    "f7e50000012000be": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": [
+          -0.9486833,
+          -0.3162278
+        ],
+        "b": {
+          "node": "f7e50000012000bc",
+          "output": "y"
+        }
+      }
+    },
+    "f7e50000012000bf": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e50000012000bd",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e50000012000be",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000c0": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e50000012000a3",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e50000012000bf",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000c1": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e50000012000ba",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e50000012000ba",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000c2": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e50000012000b9",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e50000012000c1",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000c3": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e50000012000a6",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e50000012000c2",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000c4": {
+      "type": "rawframe/separate2@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e50000012000c0",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000c5": {
+      "type": "rawframe/combine3@1",
+      "params": {},
+      "inputs": {
+        "x": {
+          "node": "f7e50000012000c4",
+          "output": "x"
+        },
+        "y": 1,
+        "z": {
+          "node": "f7e50000012000c4",
+          "output": "y"
+        }
+      }
+    },
+    "f7e50000012000c6": {
+      "type": "rawframe/normalize@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "f7e50000012000c5",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000c7": {
+      "type": "rawframe/output@1",
+      "params": {
+        "name": "normal"
+      },
+      "inputs": {
+        "in": {
+          "node": "f7e50000012000c6",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000c8": {
+      "type": "rawframe/parameter@1",
+      "params": {
+        "name": "wind"
+      },
+      "inputs": {}
+    },
+    "f7e50000012000c9": {
+      "type": "rawframe/mix@1",
+      "params": {},
+      "inputs": {
+        "a": 0.0045,
+        "b": 0.036,
+        "t": {
+          "node": "f7e50000012000c8",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000ca": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e50000012000c9",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e50000012000c9",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000cb": {
+      "type": "rawframe/add@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e50000012000c3",
+          "output": "out"
+        },
+        "b": {
+          "node": "f7e50000012000ca",
+          "output": "out"
+        }
+      }
+    },
+    "f7e50000012000cc": {
+      "type": "rawframe/multiply@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e50000012000cb",
+          "output": "out"
+        },
+        "b": 2
+      }
+    },
+    "f7e50000012000cd": {
+      "type": "rawframe/power@1",
+      "params": {},
+      "inputs": {
+        "a": {
+          "node": "f7e50000012000cc",
+          "output": "out"
+        },
+        "b": 0.25
+      }
+    },
+    "f7e50000012000ce": {
+      "type": "rawframe/output@1",
+      "params": {
+        "name": "roughness"
+      },
+      "inputs": {
+        "in": {
+          "node": "f7e50000012000cd",
+          "output": "out"
+        }
+      }
+    }
+  }
+}

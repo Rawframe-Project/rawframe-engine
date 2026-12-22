@@ -11,7 +11,7 @@ rawframe_module(NAME material
 # The engine's functions, the standard subgraphs, written by
 # tools/make_functions.py.
 foreach(function IN ITEMS checkerboard fractal_noise_2d fresnel polar_coordinates rotate_uv tile_and_offset
-                         triplanar_projection voronoi_2d)
+                         triplanar_projection voronoi_2d water_ripples)
     string(REPLACE "_" ";" words "${function}")
     set(symbol "k")
     foreach(word IN LISTS words)

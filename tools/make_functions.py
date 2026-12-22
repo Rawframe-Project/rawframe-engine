@@ -212,14 +212,105 @@ def triplanar_projection():
                    "tile": value("float", 1)}, {"alpha": {"type": "float"}, "color": {"type": "color3"}})
 
 
+def water_ripples():
+    # Flat water's normal and roughness: a normal map of ripples laid on the
+    # World's level in three sizes, each turned otherwise so that no tile
+    # shows, moving with the wind and carried by the current. `ripples` is
+    # any tiling normal map; `calm` and `ruffled` are how steep its slopes
+    # stand on still water and under the wind, `wind` how much of the latter,
+    # `size` how many meters the smallest laying's tile is across. What a
+    # level of the map no longer shows of the ripples it was made from
+    # shortens its normals, and that is given to the roughness instead, so
+    # far water gleams wide and does not sparkle.
+    f = Function("f7e500000120")
+
+    def do(kind, output="out", **inputs):
+        return out(f.node(kind, inputs=inputs), output)
+
+    def add(a, b):
+        return do("add", a=a, b=b)
+
+    def times(a, b):
+        return do("multiply", a=a, b=b)
+
+    texture = f.texture("ripples")
+    place = f.node("separate3", inputs={"in": f.input("position")})
+    level = do("combine2", x=out(place, "r"), y=out(place, "b"))
+    time, flow, size = f.input("time"), f.input("flow"), f.input("size")
+    steep = do("mix", a=f.input("calm"), b=f.input("ruffled"), t=f.input("wind"))
+    # The current carries a laying for twelve seconds and starts it over
+    # while a second one, half a turn later, hides it: carried on without
+    # end, water that flows faster beside slower water would be torn.
+    turn = times(time, round(1 / 12, 9))
+    slope = spread = None
+    # Each laying: its tile's turn, as whole steps along and across; its size
+    # and how steep it stands beside the smallest; and how it drifts, tiles a
+    # second, whole ones in ten minutes.
+    for along, across, larger, share, drift, carried in (
+            (1, 2, 1, 1, (36 / 600, 102 / 600), True), (3, 2, 2.5, 0.55, (26 / 600, 38 / 600), True),
+            (-1, 3, 5.6, 0.2, (-5 / 600, 33 / 600), False)):
+        length = math.hypot(along, across)
+        scale = do("divide", a=round(1 / (length * larger), 7), b=size)
+        moved = times([round(-drift[0], 7), round(-drift[1], 7)], time)
+        local = apart = both = None
+        for start in (0, 0.5) if carried else (None,):
+            at = level
+            if start is not None:
+                phase = do("fract", **{"in": add(turn, start)})
+                at = do("subtract", a=level, b=times(flow, times(do("subtract", a=phase, b=0.5), 12)))
+                weight = do("one_minus", **{"in": do("abs", **{"in": do(
+                    "subtract", a=times(phase, 2), b=1)})})
+            uv = do("combine2", x=do("dot", a=at, b=[along, across]), y=do("dot", a=at, b=[-across, along]))
+            uv = add(times(uv, scale), moved)
+            if start:
+                uv = add(uv, [0.37, 0.61])
+            read = do("sample_texture_2d", "color", texture=texture, uv=uv)
+            bent = do("subtract", a=times(read, 2), b=1)
+            parts = f.node("separate3", inputs={"in": bent})
+            stands = do("max", a=out(parts, "b"), b=0.01)
+            leans = do("divide", a=do("combine2", x=out(parts, "r"), y=out(parts, "g")), b=stands)
+            # A sample is a color, and a length is a vector's.
+            whole = do("combine3", x=out(parts, "r"), y=out(parts, "g"), z=out(parts, "b"))
+            short = do("clamp", **{"in": do("length", **{"in": whole}), "low": 0.2, "high": 1})
+            lost = do("divide", a=do("one_minus", **{"in": short}), b=short)
+            if start is None:
+                local, apart = leans, lost
+                continue
+            local = times(leans, weight) if local is None else add(local, times(leans, weight))
+            apart = times(lost, weight) if apart is None else add(apart, times(lost, weight))
+            both = times(weight, weight) if both is None else add(both, times(weight, weight))
+        # Two unlike slopes blended are flatter than either: made as steep.
+        local = do("divide", a=local, b=do("sqrt", **{"in": both})) if carried else local
+        stand = times(steep, share)
+        # Turned back from the tile's way to the World's; a normal leans
+        # away from where its surface rises.
+        lean = f.node("separate2", inputs={"in": times(local, stand)})
+        ways = [round(along / length, 7), round(across / length, 7)], [round(-across / length, 7),
+                                                                       round(along / length, 7)]
+        world = add(times(ways[0], out(lean, "x")), times(ways[1], out(lean, "y")))
+        slope = world if slope is None else add(slope, world)
+        part = times(apart, times(stand, stand))
+        spread = part if spread is None else add(spread, part)
+    leaning = f.node("separate2", inputs={"in": slope})
+    f.output("normal", do("normalize", **{"in": do("combine3", x=out(leaning, "x"), y=1, z=out(leaning, "y"))}))
+    # The slopes' variance as the roughness whose reflection is as wide, over
+    # that of the smallest ripples, which no map shows.
+    finest = do("mix", a=0.0045, b=0.036, t=f.input("wind"))
+    f.output("roughness", do("power", a=times(add(spread, times(finest, finest)), 2), b=0.25))
+    return f.text({"calm": value("float", 0.02), "flow": value("vec2", [0, 0]),
+                   "position": stream("vec3", "world_position"), "ripples": {"type": "texture_2d"},
+                   "ruffled": value("float", 0.2), "size": value("float", 3.6), "time": value("float", 0),
+                   "wind": value("float", 0.3)}, {"normal": {"type": "vec3"}, "roughness": {"type": "float"}})
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit("usage: tools/make_functions.py <modules/material/library>")
     for name, make in (("checkerboard", checkerboard), ("fractal_noise_2d", fractal_noise_2d),
                        ("fresnel", fresnel), ("polar_coordinates", polar_coordinates), ("rotate_uv", rotate_uv),
                        ("tile_and_offset", tile_and_offset), ("triplanar_projection", triplanar_projection),
-                       ("voronoi_2d", voronoi_2d)):
-        with open(os.path.join(sys.argv[1], name + ".function"), "w", encoding="utf-8") as file:
+                       ("voronoi_2d", voronoi_2d), ("water_ripples", water_ripples)):
+        with open(os.path.join(sys.argv[1], name + ".function"), "w", encoding="utf-8", newline="\n") as file:
             file.write(make())
 
 
