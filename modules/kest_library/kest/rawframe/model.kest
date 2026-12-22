@@ -397,6 +397,19 @@ struct ReflectionProbe {
     environment: u64
 }
 
+// What grows, on any entity, wherever it is: `cover`, a cover document the
+// game's description names, on every ground the client shows that has a
+// layer the document grows on. `thinned` is the share of its clumps left
+// out, nought for none, so a season or a hard winter thins a field; one
+// shows nothing. The document's `clear` lines name a component of the
+// game's of rawframe.spline's Spline: it keeps clear of the splines that
+// have it, those the client has, their points by their poses. It is only
+// seen: nothing collides with it, and the server never asks it.
+struct Cover {
+    cover: u64
+    thinned: f32
+}
+
 // A decal, on any entity, at its pose: a box `halfX`,
 // `halfY`, and `halfZ` meters from its middle to its sides along the
 // entity's axes, which lays `texture`, a game texture, over the surfaces

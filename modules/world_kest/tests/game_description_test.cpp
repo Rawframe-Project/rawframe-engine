@@ -506,6 +506,27 @@ RAWFRAME_TEST(MaterialsAreDeclaredByLine) {
     }
 }
 
+RAWFRAME_TEST(CoversAreDeclaredByLineAndNamedByFile) {
+    const std::string kHead =
+        "program p.kest\ncomponent 5b1d8f0e-2a44-4c1f-9d0e-7a6c3b2e1f91 g.grown rawframe.model.Cover\n";
+    const auto kGame = parseGame(kHead + "cover 00000000000000e1 field.cover\ncover 00000000000000e2 verge.cover\n");
+    RAWFRAME_EXPECT(kGame.has_value() && kGame->covers.size() == 2 && kGame->covers[1].id == 0xE2 &&
+                    kGame->covers[1].path == "verge.cover");
+    if (kGame.has_value()) {
+        // The component that shows one names it by its file, and no other.
+        RAWFRAME_EXPECT(world_kest::spawnValue(*kGame, "g.grown", {"cover", "verge.cover"}) == "226");
+        RAWFRAME_EXPECT(world_kest::spawnValue(*kGame, "g.grown", {"thinned", "verge.cover"}) == "verge.cover");
+        RAWFRAME_EXPECT(world_kest::spawnValue(*kGame, "g.other", {"cover", "verge.cover"}) == "verge.cover");
+    }
+    for (const std::string_view kLines : {"cover 00000000000000e1\n",
+                                          "cover 00000000000000e1 field.cover\ncover 00000000000000e1 verge.cover\n",
+                                          "cover 00000000000000e1 field.cover\ncover 00000000000000e2 field.cover\n"}) {
+        const std::string kText = kHead + std::string{kLines};
+        RAWFRAME_EXPECT(refusedAt(kText, WorldKestError::BadGameLine, "3") ||
+                        refusedAt(kText, WorldKestError::BadGameLine, "4"));
+    }
+}
+
 RAWFRAME_TEST(AGameIsTheSameWhateverEndsItsLines) {
     // Git may end a checkout's lines with CRLF on Windows: the game reads
     // all the same, and a player of it joins a server of the other.

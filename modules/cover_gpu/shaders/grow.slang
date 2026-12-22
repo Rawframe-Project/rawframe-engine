@@ -16,6 +16,7 @@ static const uint kInstanceWords = 38;
 static const uint kNone = 0xFFFFFFFF;
 static const uint kBare = 1;
 static const uint kDrifts = 2;
+static const uint kWide = 4;
 
 // One ring of one cover on one ground.
 struct Growing
@@ -284,13 +285,16 @@ void grow(uint3 invocation : SV_DispatchThreadID)
             }
             const float least = real(growth + 2);
             const float most = real(growth + 3);
-            const float tall = (least + ((most - least) * drawn(hash, 5u))) * min(kept, 1.0);
-            const float wide = tall / most;
+            const float whole = min(kept, 1.0);
+            const float tall = (least + ((most - least) * drawn(hash, 5u))) * whole;
+            const float wide = (flags & kWide) != 0
+                                   ? (real(of + 10) + ((real(of + 11) - real(of + 10)) * drawn(hash, 8u))) * whole
+                                   : tall / most;
             const float3 place = float3(apart.x, up, apart.y);
             for (uint plane = 0; plane < growing.where.w; ++plane)
             {
                 const float4 seen = growing.planes[plane];
-                if (dot(seen.xyz, place + float3(0.0, tall * 0.5, 0.0)) + seen.w < -(tall + growing.ring.x))
+                if (dot(seen.xyz, place + float3(0.0, tall * 0.5, 0.0)) + seen.w < -(tall + (growing.ring.x * max(wide, 1.0))))
                 {
                     return;
                 }

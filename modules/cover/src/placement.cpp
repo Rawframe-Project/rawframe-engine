@@ -19,6 +19,7 @@ enum class Asked : std::uint32_t {
     Height = 5,
     Yaw = 6,
     Random = 7,
+    Width = 8,
 };
 
 /// Every bit of `value` reaches every bit of the answer (murmur3's last
@@ -130,9 +131,8 @@ std::optional<Clump> clumpIn(const Cover& cover,
                              const Ground& ground,
                              std::span<const std::string_view> layers,
                              std::span<float> shares) {
-    for (std::size_t each = 0; each < block.lines.size(); ++each) {
-        const auto kMeters = static_cast<float>(cover.clears[each].meters);
-        if (apartSquared(block.lines[each], at) < kMeters * kMeters) {
+    for (const auto& [kPoints, kMeters] : block.lines) {
+        if (apartSquared(kPoints, at) < kMeters * kMeters) {
             return std::nullopt;
         }
     }
@@ -168,11 +168,21 @@ std::optional<Clump> clumpIn(const Cover& cover,
                 return std::nullopt;
             }
             const auto kLeast = static_cast<float>(kGrowth.least);
+            const auto kMost = static_cast<float>(kGrowth.most);
+            const float kHeight = kLeast + ((kMost - kLeast) * draws(Asked::Height));
+            const auto kWidth = [&] {
+                if (!kKind.wide.has_value()) {
+                    return kHeight / kMost;
+                }
+                const auto kNarrowest = static_cast<float>(kKind.wide->from);
+                return kNarrowest + ((static_cast<float>(kKind.wide->to) - kNarrowest) * draws(Asked::Width));
+            };
             constexpr float kTurn = 6.2831855F;
             return Clump{.x = kX,
                          .y = kPoint->height,
                          .z = kZ,
-                         .height = kLeast + ((static_cast<float>(kGrowth.most) - kLeast) * draws(Asked::Height)),
+                         .height = kHeight,
+                         .width = kWidth(),
                          .yaw = draws(Asked::Yaw) * kTurn,
                          .random = draws(Asked::Random),
                          .kind = kind,
@@ -185,12 +195,13 @@ std::optional<Clump> clumpIn(const Cover& cover,
 } // namespace
 
 Block blockOf(
-    const Cover& cover, std::uint32_t ring, std::int32_t column, std::int32_t row, std::span<const Line> lines) {
+    const Cover& cover, std::uint32_t ring, std::int32_t column, std::int32_t row, std::span<const Cleared> lines) {
     Block block{.column = cornerOf(column), .row = cornerOf(row), .corner = {}, .lines = {}, .squares = {}};
     block.corner = {block.column * cover.rings[ring].cell, block.row * cover.rings[ring].cell};
-    for (std::size_t each = 0; each < std::min(cover.clears.size(), lines.size()); ++each) {
-        std::vector<Flat>& line = block.lines.emplace_back();
-        for (const std::array<double, 2>& point : lines[each]) {
+    for (const Cleared& cleared : lines) {
+        std::vector<Flat>& line =
+            block.lines.emplace_back(std::vector<Flat>{}, static_cast<float>(cleared.meters)).first;
+        for (const std::array<double, 2>& point : cleared.points) {
             line.push_back(
                 {static_cast<float>(point[0] - block.corner[0]), static_cast<float>(point[1] - block.corner[1])});
         }
@@ -227,7 +238,7 @@ std::optional<Clump> clumpAt(const Cover& cover,
                              std::int32_t column,
                              std::int32_t row,
                              const Ground& ground,
-                             std::span<const Line> lines) {
+                             std::span<const Cleared> lines) {
     const Block kHere = blockOf(cover, ring, column, row, lines);
     const Draws kDraws = drawsOf(cover, ring, column, row);
     const std::vector<std::string_view> kLayers = layersOf(cover);
@@ -240,7 +251,7 @@ std::vector<Clump> clumpsAround(const Cover& cover,
                                 std::uint32_t ring,
                                 const std::array<double, 3>& eye,
                                 const Ground& ground,
-                                std::span<const Line> lines) {
+                                std::span<const Cleared> lines) {
     const Ring& kRing = cover.rings[ring];
     const auto kReach = static_cast<std::int32_t>(std::ceil(kRing.to / kRing.cell)) + 1;
     const std::int32_t kColumn = wholeBelow(eye[0] / kRing.cell);
@@ -276,6 +287,7 @@ std::vector<Clump> clumpsAround(const Cover& cover,
         if (kKept > 0.0F) {
             shown.push_back(*kClump);
             shown.back().height *= std::min(kKept, 1.0F);
+            shown.back().width *= std::min(kKept, 1.0F);
         }
     };
     for (std::int32_t top = cornerOf(kRow - kReach); top <= kRow + kReach; top += kBlock) {

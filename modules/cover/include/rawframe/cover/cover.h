@@ -8,7 +8,7 @@
 //     seed 7
 //     ring 0.32 13 17.5
 //     ring 0.64 43 52
-//     clear line 3.55
+//     clear game.road 3.55
 //     kind wheat
 //     on wheat 1 0.76 0.92
 //     on stubble 0.6 0.14 0.2
@@ -23,8 +23,8 @@
 // Clumps stand in square cells fixed to the World, at most one a cell. A
 // `ring` is the side of its cells in meters, then the distances from the
 // camera between which it thins out and the next takes over, the last into
-// nothing. `clear` keeps every clump that many meters from a spline of the
-// game, by its name.
+// nothing. `clear` keeps every clump that many meters from the splines
+// whose entity has that component of the game's.
 //
 // A `kind` begins what grows: the lines after it are its own. `on` names a
 // layer of the ground, the share of the cells it fills where the ground is
@@ -103,6 +103,10 @@ struct Kind {
     std::vector<Growth> on;
     std::optional<Range> bare;
     std::optional<Drift> drift;
+    /// How many times as wide as its meshes a clump is, between the two
+    /// whatever its height. Without it, as high as it is beside the highest
+    /// of its layer.
+    std::optional<Range> wide;
     std::vector<Draw> draws;
 
     friend bool operator==(const Kind&, const Kind&) = default;
@@ -126,19 +130,27 @@ struct CoverLimits {
     std::size_t mostGrowths = 16;
     /// The meshes of one kind in one ring.
     std::size_t mostDraws = 4;
+    /// The layers of all kinds together, which every cell of every ring
+    /// reads, and the meshes of all of them, each a draw of its own.
+    std::size_t mostGrowthsInAll = 64;
+    std::size_t mostDrawsInAll = 64;
     std::size_t mostNameBytes = 64;
     double leastCell = 0.05;
     double mostMeters = 10'000;
     /// How high a clump may be: never nought, which has no shape to draw.
     double leastHeight = 0.001;
     double mostHeight = 100;
+    double leastWidth = 0.01;
+    double mostWidth = 10;
     double mostReach = 256;
 };
 
 /// Refuses (`BadSource`, naming the line) what is not a cover document of
 /// this form within `limits`: a ring at least, each reaching past the one
 /// before it; a kind at least, of distinct names, each on a layer at least
-/// and with a mesh for a ring at least; no identity of nought; and every
+/// and with a mesh for a ring at least; no line that changes nothing (a
+/// share of nought, a clear of nought, a ring no kind is drawn in); so many
+/// layers and meshes in all; no identity of nought; and every
 /// number finite and in its range, with a range's two ends apart in floats
 /// of 32 bits too, as the device has them.
 [[nodiscard]] result::Result<Cover> parseCover(std::string_view text, const CoverLimits& limits = {});

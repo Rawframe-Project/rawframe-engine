@@ -6,6 +6,7 @@
 #include "rawframe/audio/layout.h"
 #include "rawframe/authoring/errors.h"
 #include "rawframe/blockout/blockout.h"
+#include "rawframe/cover/cover.h"
 #include "rawframe/document/json.h"
 #include "rawframe/document/record.h"
 #include "rawframe/input/actions.h"
@@ -175,6 +176,13 @@ result::Status readsScatter(std::string_view text) {
 result::Status readsSequence(std::string_view text) {
     return readsAs("sequence", [text]() -> result::Status {
         RAWFRAME_TRY(sequence::parseSequence(text));
+        return {};
+    });
+}
+
+result::Status readsCover(std::string_view text) {
+    return readsAs("cover", [text]() -> result::Status {
+        RAWFRAME_TRY(cover::parseCover(text));
         return {};
     });
 }

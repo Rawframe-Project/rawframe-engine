@@ -6,6 +6,7 @@
 
 #include "bounded.h"
 #include "clusters.h"
+#include "covers.h"
 #include "lights.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/render_scene/scene.h"
@@ -45,6 +46,8 @@ struct Scene::State {
     /// The decals' queries, and what the frame extracted.
     std::vector<world::ColumnQuery> decalQueries;
     std::vector<DecalInstance> decals;
+    /// What grows.
+    CoverFeed covers;
     /// The particle emitters', trails', beams', and effects' queries, what the frame
     /// extracted, and the view's accounting of them from
     /// frame to frame.

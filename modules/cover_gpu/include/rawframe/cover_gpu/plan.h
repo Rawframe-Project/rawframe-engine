@@ -36,11 +36,11 @@ struct View {
     std::uint32_t planeCount = 0;
 };
 
-/// A cover shown, with its `clear`s' lines, and the share of its clumps the
+/// A cover shown, with the lines it keeps clear of, and the share of its clumps the
 /// player asks to see.
 struct Shown {
     const cover::Cover* cover = nullptr;
-    std::span<const cover::Line> lines;
+    std::span<const cover::Cleared> lines;
     float density = 1;
 };
 
@@ -81,15 +81,20 @@ struct Plan {
     std::vector<Range> ranges;
     /// The ranges' room, together.
     std::uint32_t instances = 0;
-    /// Clumps the ranges had to give up room for, at most.
-    std::uint32_t leftOut = 0;
+    /// The clumps, at most, of the blocks there was no room for.
+    std::uint64_t leftOut = 0;
 };
 
 /// A material's place among those the frame draws with.
 using MaterialPlace = std::function<std::uint32_t(std::uint64_t material)>;
 
+/// The words of a plan's blocks, at most, two megabytes: far more than a
+/// field of many small blocks takes. What says how its kinds grow, a ring on a
+/// ground each, is beside them, less than four megabytes in the largest frame.
+inline constexpr std::uint32_t kMostBlockWords = 1U << 19U;
+
 /// What `view` grows of `covers` on `grounds`, in at most `mostInstances`
-/// clumps: the rings' nearest first.
+/// clumps and `kMostBlockWords`: past them, the furthest blocks grow none.
 [[nodiscard]] Plan planned(std::span<const Shown> covers,
                            std::span<const GroundAt> grounds,
                            const View& view,

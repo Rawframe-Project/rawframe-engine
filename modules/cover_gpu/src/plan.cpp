@@ -19,6 +19,7 @@ constexpr std::uint32_t kBlockWords = 12;
 constexpr std::uint32_t kNone = 0xFFFFFFFFU;
 constexpr std::uint32_t kBare = 1;
 constexpr std::uint32_t kDrifts = 2;
+constexpr std::uint32_t kWide = 4;
 constexpr std::uint32_t kCells = static_cast<std::uint32_t>(cover::kBlock * cover::kBlock);
 
 std::uint32_t wordOf(float value) noexcept {
@@ -135,9 +136,9 @@ std::uint32_t writeHoles(const terrain::Terrain& terrain, const Samples& under, 
 std::uint32_t
 writePieces(const Shown& shown, const std::array<double, 2>& corner, double side, std::vector<std::uint32_t>& words) {
     std::uint32_t count = 0;
-    for (std::size_t line = 0; line < std::min(shown.cover->clears.size(), shown.lines.size()); ++line) {
-        const double kReach = shown.cover->clears[line].meters;
-        const cover::Line& kPoints = shown.lines[line];
+    for (const cover::Cleared& cleared : shown.lines) {
+        const double kReach = cleared.meters;
+        const std::vector<std::array<double, 2>>& kPoints = cleared.points;
         for (std::size_t each = 0; each < kPoints.size(); ++each) {
             if (each > 0 && each + 1 == kPoints.size()) {
                 break;
@@ -196,14 +197,26 @@ std::uint32_t roomFor(float share) noexcept {
     return std::min(kCells, static_cast<std::uint32_t>(std::ceil(kMost)));
 }
 
+/// A block that grows something: how near it is, squared, the room it asks
+/// for, and the words that say it.
+struct Found {
+    double nearest = 0;
+    std::uint32_t room = 0;
+    std::uint32_t words = 0;
+};
+
 struct Planner {
     std::span<const Shown> covers;
     std::span<const GroundAt> grounds;
     const View& view;
     const MaterialPlace& materials;
     Plan plan;
-    /// The room each range asks for.
-    std::vector<std::uint64_t> asked;
+    /// How near, squared, a block has to be to be taken.
+    double cut = std::numeric_limits<double>::infinity();
+    std::uint64_t blockWords = 0;
+    /// The room each range asks for, and every block's.
+    std::vector<std::uint32_t> asked;
+    std::vector<Found> found;
 
     /// Every range of every cover, the nearest rings first, their words
     /// before all others.
@@ -252,17 +265,21 @@ struct Planner {
             }
             const cover::Range kSteep = kind.bare.value_or(cover::Range{});
             const cover::Drift kDrift = kind.drift.value_or(cover::Drift{});
-            const std::array<std::uint32_t, 10> kWords = {kGrowths,
+            const cover::Range kWidths = kind.wide.value_or(cover::Range{});
+            const std::array<std::uint32_t, 12> kWords = {kGrowths,
                                                           static_cast<std::uint32_t>(kind.on.size()),
                                                           (kind.bare.has_value() ? kBare : 0) |
-                                                              (kind.drift.has_value() ? kDrifts : 0),
+                                                              (kind.drift.has_value() ? kDrifts : 0) |
+                                                              (kind.wide.has_value() ? kWide : 0),
                                                           wordOf(kSteep.from),
                                                           wordOf(kSteep.to),
                                                           wordOf(kDrift.range.from),
                                                           wordOf(kDrift.range.to),
                                                           wordOf(1 / kDrift.meters),
                                                           here[each].firstRange * kRangeWords,
-                                                          here[each].ranges};
+                                                          here[each].ranges,
+                                                          wordOf(kWidths.from),
+                                                          wordOf(kWidths.to)};
             std::ranges::copy(kWords, plan.words.begin() + kAt + static_cast<std::ptrdiff_t>(each * kKindWords));
         }
         return kAt;
@@ -295,7 +312,9 @@ struct Planner {
         const std::int32_t kColumn = wholeBelow(view.eye[0] / kRing.cell);
         const std::int32_t kRow = wholeBelow(view.eye[2] / kRing.cell);
         double tallest = 0;
+        double widest = 1;
         for (const cover::Kind& kind : cover.kinds) {
+            widest = std::max(widest, kind.wide.value_or(cover::Range{}).to);
             for (const cover::Growth& growth : kind.on) {
                 tallest = std::max(tallest, growth.most);
             }
@@ -329,7 +348,7 @@ struct Planner {
                     (ring > 0 && furthest < cover.rings[ring - 1].from * cover.rings[ring - 1].from) ||
                     // The shader keeps a clump as far outside, for leaves
                     // that reach further than its foot.
-                    hidden(view, kLeast, kMost, tallest + kRing.cell)) {
+                    hidden(view, kLeast, kMost, tallest + (widest * kRing.cell))) {
                     continue;
                 }
                 bool grows = false;
@@ -345,6 +364,16 @@ struct Planner {
                     grows = grows || shares[kind] > 0;
                 }
                 if (!grows) {
+                    continue;
+                }
+                std::uint32_t room = 0;
+                for (std::size_t kind = 0; kind < cover.kinds.size(); ++kind) {
+                    room += shares[kind] > 0 ? roomFor(shares[kind]) * here[kind].ranges : 0;
+                }
+                const std::size_t kBefore = plan.words.size();
+                found.push_back({.nearest = nearest, .room = room});
+                if (nearest >= cut) {
+                    plan.leftOut += room;
                     continue;
                 }
                 for (std::size_t kind = 0; kind < cover.kinds.size(); ++kind) {
@@ -363,6 +392,13 @@ struct Planner {
                 const auto kPieces = static_cast<std::uint32_t>(plan.words.size());
                 const std::uint32_t kCleared = writePieces(shown, kBlock.corner, kSide, plan.words);
                 const std::uint32_t kHoles = writeHoles(*ground.terrain, *kUnder, plan.words);
+                found.back().words = static_cast<std::uint32_t>(plan.words.size() - kBefore) + kBlockWords;
+                blockWords += found.back().words;
+                if (blockWords > kMostBlockWords) {
+                    // Too many: this plan is only counted, for the cut.
+                    plan.words.resize(kBefore);
+                    continue;
+                }
                 blocks.insert(blocks.end(),
                               {static_cast<std::uint32_t>(left),
                                static_cast<std::uint32_t>(top),
@@ -405,15 +441,21 @@ struct Planner {
              .blocks = static_cast<std::uint32_t>(blocks.size() / kBlockWords)});
     }
 
-    /// Each range its room, in order, as far as there is any.
-    void share(std::uint32_t mostInstances) {
+    /// Every ring of every cover on every ground, and each range its room.
+    void run() {
+        std::vector<std::vector<std::vector<Here>>> all = ranges();
+        for (std::size_t at = 0; at < covers.size(); ++at) {
+            for (std::uint32_t ring = 0; ring < all[at].size(); ++ring) {
+                for (std::uint32_t ground = 0; ground < grounds.size(); ++ground) {
+                    ringOn(covers[at], ring, ground, all[at][ring]);
+                }
+            }
+        }
         for (std::size_t at = 0; at < plan.ranges.size(); ++at) {
             Range& range = plan.ranges[at];
             range.first = plan.instances;
-            range.room = static_cast<std::uint32_t>(std::min<std::uint64_t>(asked[at], mostInstances - plan.instances));
+            range.room = asked[at];
             plan.instances += range.room;
-            plan.leftOut += static_cast<std::uint32_t>(std::min<std::uint64_t>(
-                asked[at] - range.room, std::numeric_limits<std::uint32_t>::max() - plan.leftOut));
             const std::array<std::uint32_t, kRangeWords> kWords = {
                 range.first,
                 range.room,
@@ -423,6 +465,21 @@ struct Planner {
         }
     }
 };
+
+/// How near, squared, a block has to be for all that are to fit in `most`.
+double cutFor(std::vector<Found> found, std::uint32_t most) {
+    std::ranges::sort(found, {}, &Found::nearest);
+    std::uint64_t room = 0;
+    std::uint64_t words = 0;
+    for (const Found& each : found) {
+        room += each.room;
+        words += each.words;
+        if (room > most || words > kMostBlockWords) {
+            return each.nearest;
+        }
+    }
+    return std::numeric_limits<double>::infinity();
+}
 
 } // namespace
 
@@ -434,17 +491,29 @@ Plan planned(std::span<const Shown> covers,
     if (!whole(view.eye)) {
         return {};
     }
-    Planner planner{
-        .covers = covers, .grounds = grounds, .view = view, .materials = materials, .plan = {}, .asked = {}};
-    std::vector<std::vector<std::vector<Here>>> all = planner.ranges();
-    for (std::size_t at = 0; at < covers.size(); ++at) {
-        for (std::uint32_t ring = 0; ring < all[at].size(); ++ring) {
-            for (std::uint32_t ground = 0; ground < grounds.size(); ++ground) {
-                planner.ringOn(covers[at], ring, ground, all[at][ring]);
-            }
-        }
+    Planner planner{.covers = covers,
+                    .grounds = grounds,
+                    .view = view,
+                    .materials = materials,
+                    .plan = {},
+                    .asked = {},
+                    .found = {}};
+    planner.run();
+    // Where not all fits, the furthest blocks go without, whole: the same
+    // ones for as long as the camera stands, and never a clump here and
+    // there by which cell was done first.
+    if (const double kCut = cutFor(planner.found, mostInstances); kCut < std::numeric_limits<double>::infinity()) {
+        Planner nearer{.covers = covers,
+                       .grounds = grounds,
+                       .view = view,
+                       .materials = materials,
+                       .plan = {},
+                       .cut = kCut,
+                       .asked = {},
+                       .found = {}};
+        nearer.run();
+        return std::move(nearer.plan);
     }
-    planner.share(mostInstances);
     return std::move(planner.plan);
 }
 

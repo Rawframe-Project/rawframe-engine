@@ -48,6 +48,16 @@ std::vector<std::uint64_t> sampledTexturesOf(const render_scene::SceneFrame& sce
             });
         }
     }
+    // Each cover's materials' maps.
+    for (const render_scene::SceneCover& kCover : scene.covers) {
+        for (const auto& [kId, kPlace] : kCover.materials) {
+            if (kPlace < scene.textures.size()) {
+                scene.textures[kPlace].forEach([&ids](const render_scene::SceneTexture& texture) {
+                    ids.push_back(texture.id);
+                });
+            }
+        }
+    }
     return ids;
 }
 

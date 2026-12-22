@@ -118,6 +118,12 @@ struct CookedGameVfx {
     base::Bits128 vfx{};
 };
 
+/// A cover the description names, by the resource it is.
+struct CookedGameCover {
+    std::string path;
+    base::Bits128 cover{};
+};
+
 /// A font the description names, by the resource it is.
 struct CookedGameFont {
     std::string path;
@@ -144,6 +150,8 @@ struct CookedGame {
     std::vector<CookedGameSequence> sequences;
     /// The same of visual effects.
     std::vector<CookedGameVfx> vfx;
+    /// The same of covers.
+    std::vector<CookedGameCover> covers;
 
     // Each lookup below searches by halves: it reads a list in path order,
     // as `readCookedGame` gives it. In a game still being made, whose lists
@@ -173,6 +181,8 @@ struct CookedGame {
     [[nodiscard]] const CookedGameSequence* sequence(std::string_view path) const noexcept;
     /// The visual effect it names `path`, or none.
     [[nodiscard]] const CookedGameVfx* vfxNamed(std::string_view path) const noexcept;
+    /// The cover it names `path`, or none.
+    [[nodiscard]] const CookedGameCover* cover(std::string_view path) const noexcept;
     /// The animator graph it names `path`, or none.
     [[nodiscard]] const CookedGameAnimator* animator(std::string_view path) const noexcept;
 };

@@ -304,6 +304,16 @@ result::Result<GameDescription> parseGame(std::string_view text) {
                     number, WorldKestError::BadGameLine, "a visual effect's identity and file are used once");
             }
             game.vfx.push_back(GameVfx{.id = *kId, .path = std::string{kWords[2]}});
+        } else if (kKeyword == "cover") {
+            const auto kId = kWords.size() == 3 ? base::parseHex64(kWords[1]) : std::nullopt;
+            if (!kId || *kId == 0) {
+                return badLine(number, WorldKestError::BadGameLine, "a cover line is `cover <16 hex digits> <file>`");
+            }
+            if (std::ranges::contains(game.covers, *kId, &GameCover::id) ||
+                std::ranges::contains(game.covers, kWords[2], &GameCover::path)) {
+                return badLine(number, WorldKestError::BadGameLine, "a cover's identity and file are used once");
+            }
+            game.covers.push_back(GameCover{.id = *kId, .path = std::string{kWords[2]}});
         } else if (kKeyword == "rendertexture") {
             const bool kShaped = kWords.size() == 4 || kWords.size() == 5;
             const auto kId = kShaped ? base::parseHex64(kWords[1]) : std::nullopt;
@@ -1273,6 +1283,15 @@ std::string spawnValue(const GameDescription& game, std::string_view component, 
         if (kVfx != game.vfx.end() && kComponent != game.components.end() &&
             ofEngineType(*kComponent, "rawframe.model.Vfx")) {
             return std::to_string(kVfx->id);
+        }
+    }
+    // A cover by its file, for the entity that shows it.
+    if (value.field == "cover") {
+        const auto kComponent = std::ranges::find(game.components, component, &GameComponent::name);
+        const auto kCover = std::ranges::find(game.covers, value.value, &GameCover::path);
+        if (kCover != game.covers.end() && kComponent != game.components.end() &&
+            ofEngineType(*kComponent, "rawframe.model.Cover")) {
+            return std::to_string(kCover->id);
         }
     }
     if (value.field == "texture") {

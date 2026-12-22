@@ -28,6 +28,7 @@ constexpr std::string_view kField = "cover 1\n"
                                     "kind poppy\n"
                                     "on verge 0.2 0.4 0.7\n"
                                     "drift 32 0.56 0.74\n"
+                                    "wide 0.88 1.16\n"
                                     "draw 0 0c1d2e3f40516273 d42b8d7ca0f22201\n";
 
 constexpr std::string_view kRing = "cover 1\nring 1 4 5\n";
@@ -103,5 +104,17 @@ RAWFRAME_TEST(WhatIsNotACoverIsRefusedByItsLine) {
         many += "draw 0 0000000000000001 0000000000000002\n";
     }
     RAWFRAME_EXPECT(refusedAt(many, 8));
+    // One layer more than all kinds may grow on together.
+    many = kStart;
+    for (int each = 0; each < 65; ++each) {
+        many += each % 16 == 0
+                    ? (each == 0 ? "" : std::string{kGrass}.substr(30)) + "kind k" + std::to_string(each) + "\n"
+                    : "";
+        many += "on l" + std::to_string(each) + " 1 1 1\n";
+    }
+    RAWFRAME_EXPECT(refusedAt(many, 76));
+    // What changes nothing.
+    RAWFRAME_EXPECT(refusedAt(kStart + "clear line 0\n", 3) && refusedAt(kStart + "kind a\non grass 0 1 1\n", 4) &&
+                    refusedAt(kStart + "ring 2 8 9\n" + std::string{kGrass}, 7));
     RAWFRAME_EXPECT(refusedAt(kStart + "kind " + std::string(65, 'a') + "\n", 3));
 }

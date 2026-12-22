@@ -4,6 +4,7 @@
 #include "bloom.h"
 #include "capture.h"
 #include "casting.h"
+#include "clumps.h"
 #include "contact.h"
 #include "decals.h"
 #include "environment.h"
@@ -19,6 +20,7 @@
 #include "pipelines.h"
 #include "post.h"
 #include "probes.h"
+#include "rawframe/cover_gpu/covers.h"
 #include "rawframe/particles_gpu/particles.h"
 #include "rawframe/render/textures.h"
 #include "rawframe/render_scene_gpu/errors.h"
@@ -63,6 +65,8 @@ mrhiAccess wholeOf(mrhiResourceId resource, mrhiAccessKind kind) noexcept {
             .baseMip = 0, .mipCount = MRHI_REMAINING, .baseLayer = 0, .layerCount = MRHI_REMAINING, .aspect = {}}};
 }
 
+static_assert(cover_gpu::kInstanceBytes == kInstanceBytes, "a clump is placed as a model is");
+
 } // namespace
 
 struct SceneRenderer::State {
@@ -78,6 +82,8 @@ struct SceneRenderer::State {
     /// The exposure the device holds, and its metering.
     std::optional<Metering> metering;
     std::optional<DeviceSkinning> skinning;
+    /// What grows on its grounds.
+    std::optional<Clumps> clumps;
     /// Its light read back for a tool.
     std::optional<LightCapturing> capturing;
     /// Its ambient occlusion, when a view asks.
@@ -216,6 +222,12 @@ struct SceneRenderer::State {
                 }
             }
         }
+        for (const std::uint64_t kId : clumps->meshes()) {
+            if (const HeldMesh* kMesh = usable.contains(kId) ? nullptr : held->choose(kId, kNoted, statistics);
+                kMesh != nullptr) {
+                usable.emplace(kId, kMesh);
+            }
+        }
         unfinished = unfinished || statistics.uploadsDeferred != kDeferred;
         return usable;
     }
@@ -295,6 +307,10 @@ struct SceneRenderer::State {
         for (const std::uint64_t kId : sampledTexturesOf(scene)) {
             static_cast<void>(textures->choose(kId, textureGiven(kId)));
         }
+        // Those of the grounds something grows on.
+        clumps->choose(*textures, [this](std::uint64_t id) {
+            return textureGiven(id);
+        });
         unfinished = unfinished || textures->statistics().uploadsDeferred != kDeferred;
         statistics.uploadsDeferred += textures->statistics().uploadsDeferred - kDeferred;
     }
@@ -340,14 +356,18 @@ struct SceneRenderer::State {
         mrhiResourceId environment{};
         std::uint32_t width = 0;
         std::uint32_t height = 0;
-        bool draws = false;
-        bool casters = false;
+        /// Whether it places any model.
+        bool places = false;
     };
 
     /// What the next frame writes anew, as said before any share is given.
     std::uint64_t needed = 0;
     void plan(render::UploadBudget& uploads) {
-        needed = frame != nullptr ? writtenBytesOf(*frame) : 0;
+        needed = 0;
+        if (frame != nullptr) {
+            clumps->plan(*frame, limits.maximumCoverGrounds, limits.maximumClumps);
+            needed = writtenBytesOf(*frame) + clumps->uploads();
+        }
         uploads.needs(needed);
     }
 
@@ -398,6 +418,8 @@ struct SceneRenderer::State {
         const std::map<std::uint64_t, const HeldMesh*> kUsable = meshesOf(*frame, meshes, share);
         texturesOf(*frame, share);
         now.placed = placeDraws(*frame, kUsable, statistics.modelsLeftOut);
+        RAWFRAME_TRY(clumps->declare(*frame, kUsable, now.placed));
+        unfinished = unfinished || clumps->waiting();
         now.block = blockOf(*frame, open.width, open.height);
         now.lights = lightsOf(*frame);
         // The clusters, where the lights or the decals are clustered.
@@ -420,13 +442,8 @@ struct SceneRenderer::State {
         for (const std::uint64_t kTexture : textures->uploading()) {
             meshWrites.push_back(wholeOf(resourceOf(kTexture), mrhi_accessCopyDestination));
         }
-        now.draws = !now.placed.runs.empty() || !now.placed.maskedRuns.empty() || !now.placed.translucentRuns.empty();
-        const auto kAny = [](const Casters& casters) {
-            return !casters.empty();
-        };
-        now.casters =
-            std::ranges::any_of(now.placed.cascadeRuns, kAny) || std::ranges::any_of(now.placed.slotRuns, kAny);
-        if (now.draws || now.casters) {
+        now.places = !now.placed.instances.empty();
+        if (now.places) {
             mrhiBufferDef def = mrhiDefaultBufferDef();
             def.size = now.placed.instances.size() * sizeof(float);
             if (const mrhiResult kOutcome = mrhiDeclareBuffer(native, &def, &now.instances); kOutcome != mrhi_success) {
@@ -524,7 +541,7 @@ struct SceneRenderer::State {
                                           wholeOf(now.materialsResource, mrhi_accessCopyDestination),
                                           wholeOf(now.rangesResource, mrhi_accessCopyDestination),
                                           wholeOf(now.indicesResource, mrhi_accessCopyDestination)};
-        if (now.draws || now.casters) {
+        if (now.places) {
             writes.push_back(wholeOf(now.instances, mrhi_accessCopyDestination));
         }
         // Posed models' vertices, skinned before anything draws them.
@@ -671,8 +688,9 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(probeAtlas->addPasses());
         RAWFRAME_TRY(skyMix->addPasses());
         RAWFRAME_TRY(skinning->addPass(*held, meshReads));
+        RAWFRAME_TRY(clumps->addPasses(open, *textures, meshReads));
         // The shadow map first: its casters from each cascade's view.
-        if (now.draws || now.casters) {
+        if (now.places) {
             meshReads.push_back(wholeOf(now.instances, mrhi_accessVertex));
         }
         // Every pass drawing models reads the materials and their textures:
@@ -843,7 +861,7 @@ struct SceneRenderer::State {
             (outcome = mrhiPass_Begin(native, now.upload)) != mrhi_success ||
             (outcome = mrhiPass_WriteBuffer(
                  native, now.upload, now.blockResource, 0, &now.block, sizeof(FrameBlock))) != mrhi_success ||
-            ((now.draws || now.casters) &&
+            (now.places &&
              (outcome = mrhiPass_WriteBuffer(native,
                                              now.upload,
                                              now.instances,
@@ -908,6 +926,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(probeAtlas->record(*pipelines));
         RAWFRAME_TRY(skyMix->record(*pipelines));
         RAWFRAME_TRY(skinning->record(*pipelines, *held));
+        RAWFRAME_TRY(clumps->record());
         RAWFRAME_TRY(shadows->record(castingOf(now), now.placed));
         // The scene's table: slots 10 to 17 are each run's textures; 18 and
         // 19 the sky's picture; 20 the reflection probes; 21
@@ -1030,6 +1049,9 @@ struct SceneRenderer::State {
                 statistics.historyReused += temporal->reused() ? 1 : 0;
             }
             statistics.models += declared->placed.instances.size() * sizeof(float) / kInstanceBytes;
+            statistics.clumpDraws += clumps->drawn();
+            statistics.clumpsLeftOut += clumps->leftOut();
+            statistics.coverGroundsLeftOut += clumps->groundsLeftOut();
             statistics.drawCalls += declared->placed.runs.size() + declared->placed.maskedRuns.size() +
                                     declared->placed.translucentRuns.size();
         }
@@ -1090,6 +1112,7 @@ SceneRenderer::made(render::Device& device, RendererLimits limits, const SceneRe
     }
     state->metering.emplace(device.native());
     state->skinning.emplace(device.native());
+    RAWFRAME_TRY_ASSIGN(state->clumps, Clumps::create(device));
     state->temporal.emplace(device.native());
     state->capturing.emplace(device);
     state->occlusion.emplace(device.native());

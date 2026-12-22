@@ -23,9 +23,18 @@ bool movesWithTime(const SceneFrame& frame) noexcept {
     if (!frame.particles.emitters.empty() || !frame.postProcesses.empty()) {
         return true;
     }
-    return std::ranges::any_of(frame.draws, [&](const SceneDraw& draw) {
-        return draw.material < frame.programs.size() && frame.programs[draw.material] != nullptr;
-    });
+    const auto kPrograms = [&frame](std::uint32_t material) {
+        return material < frame.programs.size() && frame.programs[material] != nullptr;
+    };
+    return std::ranges::any_of(frame.draws,
+                               [&](const SceneDraw& draw) {
+                                   return kPrograms(draw.material);
+                               }) ||
+           std::ranges::any_of(frame.covers, [&](const SceneCover& cover) {
+               return std::ranges::any_of(cover.materials, [&](const auto& each) {
+                   return kPrograms(each.second);
+               });
+           });
 }
 
 bool Stillness::still(const SceneFrame& frame, bool whole) {

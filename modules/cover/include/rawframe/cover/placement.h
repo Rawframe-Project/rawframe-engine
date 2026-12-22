@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace rawframe::cover {
@@ -49,9 +50,14 @@ public:
 /// the order of `Ground::at`'s shares.
 [[nodiscard]] std::vector<std::string_view> layersOf(const Cover& cover);
 
-/// A spline as a line of points (x, z), for the cover's `clear` at the same
-/// place among them.
-using Line = std::vector<std::array<double, 2>>;
+/// A line of points (x, z) every clump keeps `meters` from: a spline that a
+/// cover's `clear` names, as the game has it.
+struct Cleared {
+    std::vector<std::array<double, 2>> points;
+    double meters = 0;
+
+    friend bool operator==(const Cleared&, const Cleared&) = default;
+};
 
 struct Clump {
     double x = 0;
@@ -59,6 +65,8 @@ struct Clump {
     double z = 0;
     /// Meters it stands high.
     float height = 0;
+    /// How many times as wide as its mesh.
+    float width = 0;
     /// About the vertical, radians.
     float yaw = 0;
     /// Its own number from nought up to one, for a material to vary it by.
@@ -96,15 +104,15 @@ struct Block {
     std::int32_t row = 0;
     /// The corner's X and Z in the World.
     std::array<double, 2> corner{};
-    /// The cleared lines, from the corner.
-    std::vector<std::vector<std::array<float, 2>>> lines;
+    /// The cleared lines, from the corner, each with how far it clears.
+    std::vector<std::pair<std::vector<std::array<float, 2>>, float>> lines;
     /// One a kind; a kind that does not drift asks for none.
     std::vector<Square> squares;
 };
 
 /// The block of ring `ring` that cell (`column`, `row`) is in.
 [[nodiscard]] Block
-blockOf(const Cover& cover, std::uint32_t ring, std::int32_t column, std::int32_t row, std::span<const Line> lines);
+blockOf(const Cover& cover, std::uint32_t ring, std::int32_t column, std::int32_t row, std::span<const Cleared> lines);
 
 /// How much of its ring's thinning a clump takes to grow or shrink: it is
 /// never there at once, at its whole height, nor gone at once.
@@ -120,7 +128,7 @@ inline constexpr float kFade = 0.15F;
                                            std::int32_t column,
                                            std::int32_t row,
                                            const Ground& ground,
-                                           std::span<const Line> lines);
+                                           std::span<const Cleared> lines);
 
 /// The clumps of ring `ring` a camera at `eye` is shown, a block after
 /// another: each as high as `clumpAt` has it, but for those the ring's edges
@@ -129,6 +137,6 @@ inline constexpr float kFade = 0.15F;
                                               std::uint32_t ring,
                                               const std::array<double, 3>& eye,
                                               const Ground& ground,
-                                              std::span<const Line> lines);
+                                              std::span<const Cleared> lines);
 
 } // namespace rawframe::cover

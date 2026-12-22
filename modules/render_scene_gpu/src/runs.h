@@ -12,9 +12,17 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <maul-rhi/resources.h>
+#include <optional>
 #include <vector>
 
 namespace rawframe::render_scene_gpu {
+
+/// Bytes of a buffer of the frame's, from one on.
+struct BufferFrom {
+    mrhiResourceId buffer{};
+    std::uint64_t offset = 0;
+};
 
 struct Run {
     const HeldMesh* mesh = nullptr;
@@ -34,6 +42,11 @@ struct Run {
     std::uint32_t joints = 0;
     /// Its first joint matrix the frame before.
     std::uint32_t previousPalette = 0;
+    /// Where its instances are, the first at the offset, if not among the
+    /// frame's placements; and the arguments of its draw where the device
+    /// counts them, `first` and `count` nought.
+    std::optional<BufferFrom> instances;
+    std::optional<BufferFrom> arguments;
 };
 using Runs = std::vector<Run>;
 

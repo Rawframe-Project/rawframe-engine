@@ -43,7 +43,7 @@ RAWFRAME_TEST(EveryClumpIsInABlockListedAndHasRoom) {
     const terrain::Terrain kEast = cover_fixture::hills(64, 33, 2, false);
     const std::array<GroundAt, 2> kGrounds = {GroundAt{.position = {9000, 1, 40}, .terrain = &kWest},
                                               GroundAt{.position = {9064, 1, 40}, .terrain = &kEast}};
-    const std::vector<cover::Line> kLines = {{{9000, 60}, {9050, 66}, {9128, 60}}};
+    const std::vector<cover::Cleared> kLines = {{.points = {{9000, 60}, {9050, 66}, {9128, 60}}, .meters = 3.55}};
     const View kView{.eye = {9055, 6, 70}};
     const std::array<Shown, 1> kShown = {Shown{.cover = &kCover, .lines = kLines}};
     const Plan kPlan = planned(kShown, kGrounds, kView, {}, 1U << 20U);
@@ -113,7 +113,6 @@ RAWFRAME_TEST(PastTheRoomAFrameHasTheFurthestGoWithout) {
     const std::array<Shown, 1> kShown = {Shown{.cover = &kCover, .lines = {}}};
     const View kView{.eye = {64, 6, 64}};
     const Plan kWhole = planned(kShown, kGrounds, kView, {}, 1U << 20U);
-    const std::uint32_t kNear = kWhole.ranges[3].first;
     const Plan kTight = planned(
         kShown,
         kGrounds,
@@ -121,12 +120,39 @@ RAWFRAME_TEST(PastTheRoomAFrameHasTheFurthestGoWithout) {
         [](std::uint64_t material) {
             return material == 0xA1 ? 3U : 4U;
         },
-        kNear + 10);
-    RAWFRAME_EXPECT(kTight.instances == kNear + 10 && kTight.leftOut == kWhole.instances - kTight.instances);
-    for (std::size_t range = 0; range < 3; ++range) {
-        RAWFRAME_EXPECT(kTight.ranges[range].room == kWhole.ranges[range].room);
+        kWhole.instances / 2);
+    RAWFRAME_EXPECT(kWhole.leftOut == 0 && kTight.instances <= kWhole.instances / 2 &&
+                    kTight.instances > kWhole.instances / 3 && kTight.leftOut == kWhole.instances - kTight.instances);
+    // Of every ring, each block kept is nearer than any left out.
+    const auto kAway = [&](std::uint32_t ring, const std::pair<std::int32_t, std::int32_t>& block) {
+        const double kCell = kCover.rings[ring].cell;
+        const auto kOff = [kCell](double first, double eye) {
+            return std::max({(first * kCell) - eye, eye - ((first + 32) * kCell), 0.0});
+        };
+        return std::hypot(kOff(block.first, kView.eye[0]), kOff(block.second, kView.eye[2]));
+    };
+    double furthest = 0;
+    double nearest = 1e9;
+    for (std::uint32_t ring = 0; ring < 2; ++ring) {
+        const auto kKept = blocksOf(kTight, ring);
+        for (const auto& block : blocksOf(kWhole, ring)) {
+            if (std::ranges::contains(kKept, block)) {
+                furthest = std::max(furthest, kAway(ring, block));
+            } else {
+                nearest = std::min(nearest, kAway(ring, block));
+            }
+        }
     }
-    RAWFRAME_EXPECT(kTight.ranges[3].room == 10 && kTight.ranges[4].room == 0);
+    // The ground's height counts too, a little.
+    RAWFRAME_EXPECT(furthest > 0 && nearest < 1e9 && furthest < nearest + 3);
+    // Room for none, and none is asked for.
+    const Plan kNothing = planned(kShown, kGrounds, kView, {}, 10);
+    RAWFRAME_EXPECT(kNothing.batches.empty() && kNothing.instances == 0 && kNothing.leftOut == kWhole.instances);
+    // Nor is more written than there may be words, whatever they keep clear
+    // of: here, each block of ten thousand lines past every one of them.
+    const std::vector<cover::Cleared> kLines(10000, {.points = {{-500, 64}, {-400, 64}}, .meters = 600});
+    const Plan kWordy = planned(std::array{Shown{.cover = &kCover, .lines = kLines}}, kGrounds, kView, {}, 1U << 20U);
+    RAWFRAME_EXPECT(kWordy.leftOut > 0 && kWordy.instances > 0 && kWordy.words.size() < kMostBlockWords + 1000);
     // Each range has its material's place among the frame's.
     RAWFRAME_EXPECT(std::bit_cast<float>(kTight.words[3]) == 3 && std::bit_cast<float>(kTight.words[7]) == 4);
     // Fewer clumps asked for take less room.

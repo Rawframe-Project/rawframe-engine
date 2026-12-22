@@ -42,6 +42,7 @@ constexpr diagnostics::EventIdentity kMaterialUnread{"scene", "material_unread"}
 constexpr diagnostics::EventIdentity kMaterialsReloaded{"scene", "materials_reloaded"};
 constexpr diagnostics::EventIdentity kRenderScaleChanged{"scene", "render_scale_changed"};
 constexpr diagnostics::EventIdentity kEyesSummary{"scene", "scene_eyes_summary"};
+constexpr diagnostics::EventIdentity kCoverUnknown{"scene", "scene_cover_unknown"};
 constexpr diagnostics::EventIdentity kPlacedSummary{"scene", "scene_placed_summary"};
 constexpr diagnostics::EventIdentity kDebugSummary{"scene", "scene_debug_summary"};
 constexpr std::string_view kMaybe[] = {world_replication::kClientWorlds.name,
@@ -200,6 +201,10 @@ public:
                                   .beams = std::move(game->beams),
                                   .effects = std::move(game->effects),
                                   .documents = std::move(game->documents),
+                                  .covers = std::move(game->covers),
+                                  .coverDocuments = std::move(game->coverDocuments),
+                                  .splines = std::move(game->splines),
+                                  .splinePoints = std::move(game->splinePoints),
                                   .meshes = std::move(game->meshes),
                                   .materials = std::move(materials),
                                   .postProcesses = std::move(postProcesses),
@@ -302,6 +307,13 @@ public:
             malformed_ += kFrame.malformed;
             unknownMeshes_ += kFrame.unknownMeshes;
             unknownMaterials_ += kFrame.unknownMaterials;
+            if (kFrame.unknownCovers != 0 && !coverUnknown_) {
+                coverUnknown_ = true;
+                emitter_.log(diagnostics::Severity::Warning,
+                             kCoverUnknown,
+                             "an entity shows a cover the game has no `cover` line for",
+                             {diagnostics::field("entities", static_cast<std::uint64_t>(kFrame.unknownCovers))});
+            }
             overLimit_ += kFrame.overLimit;
             mostDraws_ = std::max(mostDraws_, kFrame.draws.size());
             lightsLit_ += kFrame.lights3d.size();
@@ -1021,6 +1033,8 @@ private:
     std::uint64_t malformed_ = 0;
     std::uint64_t unknownMeshes_ = 0;
     std::uint64_t unknownMaterials_ = 0;
+    /// Whether a cover the game has not was told of: once is enough.
+    bool coverUnknown_ = false;
     /// The particles' frames, summed.
     rawframe::particles::Tally particles_;
     std::size_t gameMaterials_ = 0;
