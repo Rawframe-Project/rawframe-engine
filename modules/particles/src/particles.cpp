@@ -176,11 +176,15 @@ void Particles::spawn(Frame& frame,
         // gone a kilometer from its anchor.
         if (fresh || remembered.capacity != kKept.capacity || kAway > 1000) {
             remembered = EmitterHistory{.anchor = kInstance.position,
+                                        .position = fresh ? kInstance.position : remembered.position,
                                         .bursts = kEmitter.bursts,
                                         .capacity = kKept.capacity,
                                         .drawn = remembered.drawn,
                                         .ring = remembered.ring + 1};
         }
+        // After its new ring, which an undrawn frame keeps with the bursts
+        // it started from: the game may move them before the next frame.
+        before_.push_back(Before{.key = history->first, .history = remembered});
         if (remembered.drawn + 1 != frames_) {
             remembered.owed = 0;
         }
@@ -338,8 +342,38 @@ void Particles::update(Frame& frame,
     const float kElapsed = std::isfinite(elapsed) ? std::clamp(elapsed, 0.0F, 0.25F) : 0.0F;
     clock_ += kElapsed;
     ++frames_;
-    spawn(frame, emitters, viewer, materials, limits, kElapsed);
+    // What frames not drawn owe is spawned with this frame's own.
+    spawned_ = owed_ + kElapsed;
+    owed_ = 0;
+    before_.clear();
+    undoable_ = true;
+    spawn(frame, emitters, viewer, materials, limits, spawned_);
     makeRibbons(frame, trails, beams, viewer, materials, limits);
+}
+
+void Particles::undrawn() noexcept {
+    if (!undoable_) {
+        return;
+    }
+    undoable_ = false;
+    // Past the most owed, what the frames not drawn spawned is let go: the
+    // emitters stay as the update left them, so the next frame follows on.
+    if (spawned_ > kMostUndrawn) {
+        before_.clear();
+        return;
+    }
+    // Latest first, so an emitter the update changed twice ends as it was
+    // before the first.
+    for (auto each = before_.rbegin(); each != before_.rend(); ++each) {
+        if (const auto kAt = emitters_.find(each->key); kAt != emitters_.end()) {
+            kAt->second = each->history;
+        }
+    }
+    before_.clear();
+    owed_ = spawned_;
+    // The frame not drawn is not counted, so an emitter drawn the frame
+    // before it is drawn the frame before the next.
+    --frames_;
 }
 
 } // namespace rawframe::particles

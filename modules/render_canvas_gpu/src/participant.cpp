@@ -119,6 +119,7 @@ public:
             }
         }
         frames_->ready(*renderer_);
+        canvas_->taken();
     }
 
     void stop() noexcept override {

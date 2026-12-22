@@ -492,6 +492,10 @@ const CanvasFrame& Canvas::queue(const CanvasCamera& camera) {
     return state_->queue(camera);
 }
 
+void Canvas::undrawn() noexcept {
+    state_->particles.undrawn();
+}
+
 std::span<const SpriteInstance> Canvas::extracted() const noexcept {
     return state_->extracted;
 }

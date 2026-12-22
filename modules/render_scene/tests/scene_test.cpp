@@ -7,9 +7,9 @@
 // and sky light in linear physical units; a model's material is found by
 // its identity, read again in place of those it was made with,
 // and translucent ones come last; an emitter emits the way
-// its pose turns it, placed relative to the eye; and a game's scene loads
-// against its program. A camera's effects are camera_test's, the other
-// lights' lights_test's.
+// its pose turns it, placed relative to the eye, and what a frame not
+// drawn burst the next does; and a game's scene loads against its program. A camera's effects are camera_test's, the
+// other lights' lights_test's.
 
 #include "rawframe/physics3d/components.h"
 #include "rawframe/render_scene/errors.h"
@@ -636,4 +636,44 @@ RAWFRAME_TEST(AnEmitterEmitsTheWayItsPoseTurnsIt) {
         RAWFRAME_EXPECT(near(kDrawn.direction[0], -1) && near(kDrawn.direction[1], 0));
         RAWFRAME_EXPECT(near(kDrawn.anchor[0], 0) && near(kDrawn.anchor[2], -10));
     }
+}
+
+RAWFRAME_TEST(AFrameNotDrawnOwesItsBurstsToTheNext) {
+    Rig rig;
+    // Steady too, so its ring holds the bursts a frame owes.
+    particles::ParticleEmitter emitter{.rate = 128, .lifetime = 1, .speed = 1, .sizeStart = 0.1F, .burstCount = 3};
+    const world::EntityHandle kSparks = *rig.world.create();
+    RAWFRAME_EXPECT(rig.world.insertErased(kSparks, *rig.schema->find(kEmitterId), &emitter).has_value());
+    RAWFRAME_EXPECT(rig.world.insert(kSparks, *rig.schema->key<physics3d::Pose3D>(), {.z = -10, .qw = 1}).has_value());
+    // Frames a hundred and twenty-eight a second, the sparks bursting
+    // each, those `dropped` says not drawn: what the frames drawn burst.
+    const auto kBurst = [&rig, kSparks](int frames, const auto& dropped) {
+        SceneCamera camera{.fovY = 1.2F, .aspect = 1};
+        static_cast<void>(rig.frame(camera));
+        camera.elapsed = 1.0F / 128;
+        std::uint32_t burst = 0;
+        for (int frame = 1; frame <= frames; ++frame) {
+            auto* sparks =
+                static_cast<particles::ParticleEmitter*>(rig.world.getErased(kSparks, *rig.schema->find(kEmitterId)));
+            RAWFRAME_EXPECT(sparks != nullptr);
+            if (sparks != nullptr) {
+                ++sparks->bursts;
+            }
+            const SceneFrame& kFrame = rig.frame(camera);
+            if (dropped(frame)) {
+                rig.scene->undrawn();
+            } else if (kFrame.particles.emitters.size() == 1) {
+                burst += kFrame.particles.emitters[0].spawned - kFrame.particles.emitters[0].steady;
+            }
+        }
+        return burst;
+    };
+    // Every other frame drawn, then twenty in a row not: each burst
+    // spawns once.
+    RAWFRAME_EXPECT(kBurst(40, [](int frame) {
+                        return frame % 2 == 1;
+                    }) == 40 * 3);
+    RAWFRAME_EXPECT(kBurst(40, [](int frame) {
+                        return frame > 10 && frame <= 30;
+                    }) == 40 * 3);
 }

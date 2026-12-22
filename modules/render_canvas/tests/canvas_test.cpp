@@ -5,7 +5,8 @@
 // their layers, then entities, and batch only where the order allows, by
 // texture and material; the limits leave out a suffix of the order;
 // particles, trails, and beams sit in the canvas's plane, seen through its
-// rectangle; and a game's canvas loads against its program. A
+// rectangle, and what a frame not drawn burst the next does; and a
+// game's canvas loads against its program. A
 // sprite on a layer an editor's preview hides is left out, and the
 // preview's eye places the view.
 
@@ -532,4 +533,45 @@ RAWFRAME_TEST(TheGridIsBoundedWhateverTheCameraSays) {
     RAWFRAME_EXPECT(gridLines({.height = std::numeric_limits<float>::infinity(), .aspect = 1}).empty());
     RAWFRAME_EXPECT(gridLines({.x = std::numeric_limits<double>::quiet_NaN(), .height = 10, .aspect = 1}).empty());
     RAWFRAME_EXPECT(gridLines({.x = 1e300, .y = -1e300, .height = 10, .aspect = 1}).size() <= kMostCanvasLines);
+}
+
+RAWFRAME_TEST(AFrameNotDrawnOwesItsBurstsToTheNext) {
+    Rig rig;
+    // Steady too, so its ring holds the bursts a frame owes.
+    const world::EntityHandle kSparks =
+        rig.place(kSparksId,
+                  particles::ParticleEmitter{
+                      .rate = 128, .lifetime = 1, .speed = 1, .sizeStart = 0.2F, .sizeEnd = 0.2F, .burstCount = 3},
+                  {.c = 1});
+    // Frames a hundred and twenty-eight a second, the sparks bursting
+    // each, those `dropped` says not drawn: what the frames drawn burst.
+    const auto kBurst = [&rig, kSparks](int frames, const auto& dropped) {
+        CanvasCamera camera{.height = 10, .aspect = 1};
+        static_cast<void>(rig.frame(camera));
+        camera.elapsed = 1.0F / 128;
+        std::uint32_t burst = 0;
+        for (int frame = 1; frame <= frames; ++frame) {
+            auto* sparks =
+                static_cast<particles::ParticleEmitter*>(rig.world.getErased(kSparks, *rig.schema->find(kSparksId)));
+            RAWFRAME_EXPECT(sparks != nullptr);
+            if (sparks != nullptr) {
+                ++sparks->bursts;
+            }
+            const CanvasFrame& kFrame = rig.frame(camera);
+            if (dropped(frame)) {
+                rig.canvas->undrawn();
+            } else if (kFrame.particles.emitters.size() == 1) {
+                burst += kFrame.particles.emitters[0].spawned - kFrame.particles.emitters[0].steady;
+            }
+        }
+        return burst;
+    };
+    // Every other frame drawn, then twenty in a row not: each burst
+    // spawns once.
+    RAWFRAME_EXPECT(kBurst(40, [](int frame) {
+                        return frame % 2 == 1;
+                    }) == 40 * 3);
+    RAWFRAME_EXPECT(kBurst(40, [](int frame) {
+                        return frame > 10 && frame <= 30;
+                    }) == 40 * 3);
 }

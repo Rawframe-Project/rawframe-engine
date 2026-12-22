@@ -260,6 +260,16 @@ public:
         }
         if (phase == composition::HostPhase::PresentationExtract) {
             ++tick_;
+            // Frames a device did not take owe what their particles spawned
+            // to the next.
+            if (!taken_) {
+                for (Canvas* each : queuedCanvases_) {
+                    each->undrawn();
+                }
+                notTaken_ += queuedCanvases_.empty() ? 0 : 1;
+            }
+            queuedCanvases_.clear();
+            taken_ = false;
             queued_ = nullptr;
             for (CanvasRegion& each : regionFrames_) {
                 each.frame = nullptr;
@@ -307,6 +317,7 @@ public:
                 presentPlayers(frame.now);
             }
             const CanvasFrame& kFrame = canvas_->queue(camera_);
+            queuedCanvases_.push_back(canvas_.get());
             queued_ = &kFrame;
             if (!regionFrames_.empty() && regionFrames_[0].width != 0) {
                 regionFrames_[0].frame = &kFrame;
@@ -345,6 +356,7 @@ public:
             textures_ != nullptr ? textures_->counts() : game_textures::TextureCounts{};
         std::vector<diagnostics::Field> fields = {
             diagnostics::field("frames", frames_),
+            diagnostics::field("framesNotTaken", notTaken_),
             diagnostics::field("framesViewed", viewed_),
             diagnostics::field("framesPreviewed", previewed_),
             diagnostics::field("spritesHidden", canvas_ != nullptr ? canvas_->spritesHidden() : 0),
@@ -383,6 +395,10 @@ public:
 
     const CanvasFrame* queued() const noexcept override {
         return queued_;
+    }
+
+    void taken() noexcept override {
+        taken_ = true;
     }
 
     std::span<const CanvasRegion> regionFrames() const noexcept override {
@@ -577,6 +593,7 @@ private:
                 each.presented.has_value() ? static_cast<float>((now - *each.presented).nanoseconds) / 1e9F : 0.0F;
             each.presented = now;
             region.frame = &each.canvas->queue(each.camera);
+            queuedCanvases_.push_back(each.canvas.get());
             ++playerFrames_;
         }
     }
@@ -645,6 +662,11 @@ private:
     std::uint64_t drawsWaiting_ = 0;
     bool extracted_ = false;
     const CanvasFrame* queued_ = nullptr;
+    /// The canvases that queued this iteration's frames, whether a device
+    /// took them, and how many iterations' it did not.
+    std::vector<Canvas*> queuedCanvases_;
+    bool taken_ = false;
+    std::uint64_t notTaken_ = 0;
     std::uint32_t width_ = 1280;
     std::uint32_t height_ = 720;
     std::uint64_t frames_ = 0;

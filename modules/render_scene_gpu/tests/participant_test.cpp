@@ -1,0 +1,260 @@
+// rawframe.render_scene_gpu.drawing composed over a scene and frames of
+// the test's own: it takes every iteration's frames while the view's
+// picture stands, so a burst in a render texture spawns once; one whose
+// frame was not planned is owed to the next; and a tool's frame drawn in
+// place of the view's leaves the view's alone not taken. Skips where no
+// adapter answers, unless RAWFRAME_REQUIRE_GPU is set.
+
+#include "fixture.h"
+#include "rawframe/composition/composition.h"
+#include "rawframe/particles/particles.h"
+#include "rawframe/render/frame.h"
+#include "rawframe/render_scene/frames.h"
+#include "rawframe/render_scene_gpu/captures.h"
+#include "rawframe/render_scene_gpu/registrar.h"
+#include "rawframe/test/executors.h"
+#include "rawframe/test/test.h"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+using namespace rawframe;
+using namespace rawframe::scene_fixture;
+
+namespace {
+
+/// The frames a device makes: one each iteration unless told not to, none
+/// of them drawn.
+class PlannedFrames final : public render::Frames {
+public:
+    explicit PlannedFrames(render::Device& device) : device_(&device) {
+    }
+
+    render::Device* device() noexcept override {
+        return device_;
+    }
+    std::optional<std::pair<std::uint32_t, std::uint32_t>> planned() const noexcept override {
+        return plans ? std::optional{std::pair{kSide, kSide}} : std::nullopt;
+    }
+    std::optional<std::pair<std::uint32_t, std::uint32_t>> plannedPanel() const noexcept override {
+        return std::nullopt;
+    }
+    std::span<const render::FrameTarget::Aside> plannedAsides() const noexcept override {
+        return {};
+    }
+    void join(render::FrameRecorder& /*recorder*/, std::uint32_t /*order*/) override {
+    }
+    void leave(render::FrameRecorder& /*recorder*/) noexcept override {
+    }
+    void ready(render::FrameRecorder& /*recorder*/) noexcept override {
+    }
+    void unchanged(render::FrameRecorder& /*recorder*/) noexcept override {
+        ++stood;
+    }
+    render::FramePace pace() const noexcept override {
+        return {};
+    }
+    void timePasses(bool /*timed*/) noexcept override {
+    }
+    std::span<const render::PassTime> passTimes() const noexcept override {
+        return {};
+    }
+
+    bool plans = true;
+    std::uint64_t stood = 0;
+
+private:
+    render::Device* device_;
+};
+
+/// A view that shows nothing moving, and a render texture whose view sees
+/// an emitter, its particles owed as the scene owes them.
+class StillScene final : public render_scene::SceneFrames {
+public:
+    /// The next iteration's frames.
+    void queue() {
+        if (!taken_) {
+            particles_.undrawn();
+        }
+        shown.reset();
+        taken_ = false;
+        particles_.update(seen_.particles,
+                          emitters,
+                          {},
+                          {},
+                          particles::Viewer{.sees =
+                                                [](const particles::Vector&, float) {
+                                                    return true;
+                                                }},
+                          {},
+                          {},
+                          1.0F / 128);
+        spawned = seen_.particles.emitters.empty() ? 0 : seen_.particles.emitters[0].spawned;
+        textures_[0].frame = &seen_;
+    }
+
+    const render_scene::SceneFrame* queued() const noexcept override {
+        return &still_;
+    }
+    std::span<const render_scene::TextureFrame> textureFrames() const noexcept override {
+        return textures_;
+    }
+    std::span<const render_scene::RegionFrame> regionFrames() const noexcept override {
+        return {};
+    }
+    std::span<const render_scene::EyeFrame> eyeFrames() const noexcept override {
+        return {};
+    }
+    void taken(bool shownToo) noexcept override {
+        taken_ = true;
+        shown = shownToo;
+    }
+    std::array<std::uint8_t, 3> bars() const noexcept override {
+        return {};
+    }
+    float renderScale() const noexcept override {
+        return 1;
+    }
+    void paced(execution::MonotonicDuration /*atLeast*/,
+               execution::MonotonicDuration /*atMost*/,
+               execution::MonotonicDuration /*budget*/) noexcept override {
+    }
+    void missed(std::uint64_t /*id*/) noexcept override {
+    }
+    std::uint32_t width() const noexcept override {
+        return kSide;
+    }
+    std::uint32_t height() const noexcept override {
+        return kSide;
+    }
+    void resize(std::uint32_t /*width*/, std::uint32_t /*height*/) noexcept override {
+    }
+    const render_scene::SceneFrame* queueFrom(const render_scene::SceneCamera& /*camera*/) noexcept override {
+        return nullptr;
+    }
+    std::span<const render_scene::ProbeInstance> probes() const noexcept override {
+        return {};
+    }
+    std::shared_ptr<const mesh::Mesh> mesh(std::uint64_t id) const override {
+        return render_scene::engineMesh(id);
+    }
+    std::shared_ptr<const texture::Texture> texture(std::uint64_t /*id*/) const override {
+        return nullptr;
+    }
+
+    std::vector<particles::EmitterInstance> emitters;
+    /// What this iteration's frame of the render texture spawns, and what
+    /// `taken` said of it; none where it was not called.
+    std::uint32_t spawned = 0;
+    std::optional<bool> shown;
+
+private:
+    particles::Particles particles_;
+    render_scene::SceneFrame still_ = looking();
+    render_scene::SceneFrame seen_ = looking();
+    std::array<render_scene::TextureFrame, 1> textures_ = {
+        render_scene::TextureFrame{.id = 0xd1, .width = 32, .height = 32}};
+    bool taken_ = true;
+};
+
+/// The participant's captures, found through one of the test's own.
+render_scene_gpu::SceneCaptures* captures = nullptr;
+
+constexpr std::string_view kNeeds[] = {render_scene_gpu::kSceneCaptures.name};
+
+result::Result<composition::ParticipantOwner> makeReader(composition::ParticipantContext& context) noexcept {
+    RAWFRAME_TRY_ASSIGN(captures, context.capability(render_scene_gpu::kSceneCaptures));
+    struct Reader final : composition::Participant {};
+    return composition::ParticipantOwner{new Reader{}};
+}
+
+void registerReader(composition::ParticipantRegistrar& registrar) noexcept {
+    registrar.submit(composition::ParticipantDeclaration{
+        .identity = "test.captures_reader",
+        .factory = &makeReader,
+        .scope = composition::LifetimeScope::World,
+        .requiredCapabilities = kNeeds,
+        .lifecycle = {.stopBudget = execution::MonotonicDuration::fromMilliseconds(10)},
+    });
+}
+
+const std::array<composition::RegistrarEntry, 2> kRegistrars = {
+    composition::RegistrarEntry{"render_scene_gpu", &render_scene_gpu::registerParticipants, render_scene_gpu::kScopes},
+    composition::RegistrarEntry{"test", &registerReader, render_scene_gpu::kScopes},
+};
+
+} // namespace
+
+RAWFRAME_TEST(AStandingViewsFramesAreTakenSoATexturesBurstSpawnsOnce) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    PlannedFrames planned{*kDevice};
+    StillScene scene;
+    scene.emitters = {
+        particles::EmitterInstance{.entity = {.slot = 1, .generation = 1},
+                                   .emitter = {.lifetime = 1, .sizeStart = 0.1F, .sizeEnd = 0.1F, .burstCount = 10},
+                                   .position = {0, 0, -5}}};
+    constexpr std::string_view kLent[] = {render::kFrames.name, render_scene::kSceneFrames.name};
+    const std::array<composition::LentCapability, 2> kLending = {
+        composition::LentCapability{render::kFrames.name, composition::provideAs<render::Frames>(planned)},
+        composition::LentCapability{render_scene::kSceneFrames.name,
+                                    composition::provideAs<render_scene::SceneFrames>(scene)}};
+    std::vector<composition::Problem> problems;
+    const auto kPlan = composition::compose(
+        composition::CompositionRequest{
+            .registrars = kRegistrars, .lent = kLent, .shutdownBudget = execution::MonotonicDuration::fromSeconds(1)},
+        problems);
+    RAWFRAME_EXPECT(kPlan.has_value() && problems.empty());
+    if (!kPlan.has_value()) {
+        return;
+    }
+    execution::ManualClock clock;
+    execution::CancellationScope root{clock};
+    composition::Composition composition{*kPlan,
+                                         composition::HostServices{.clock = &clock,
+                                                                   .scope = &root,
+                                                                   .cpu = &test::cpuExecutor(),
+                                                                   .blockingIo = &test::blockingIoExecutor(),
+                                                                   .lent = kLending}};
+    RAWFRAME_EXPECT(composition.start().has_value() && captures != nullptr);
+    std::uint64_t iteration = 0;
+    // What the device took of the render texture's bursts over `frames`
+    // iterations.
+    const auto kRun = [&](int frames) {
+        std::uint32_t took = 0;
+        for (int frame = 0; frame < frames; ++frame) {
+            scene.queue();
+            composition.runHostPhase(composition::HostPhase::Present, composition::HostFrame{.iteration = ++iteration});
+            took += planned.plans ? scene.spawned : 0;
+        }
+        return took;
+    };
+    // The view's picture stands: taken all the same.
+    RAWFRAME_EXPECT(kRun(8) == 0 && planned.stood > 0);
+    RAWFRAME_EXPECT(scene.shown == std::optional{true});
+    ++scene.emitters[0].emitter.bursts;
+    RAWFRAME_EXPECT(kRun(8) == 10);
+    // No frame planned: not taken, and the burst is owed to the next one
+    // that is.
+    planned.plans = false;
+    ++scene.emitters[0].emitter.bursts;
+    RAWFRAME_EXPECT(kRun(3) == 0 && !scene.shown.has_value());
+    planned.plans = true;
+    RAWFRAME_EXPECT(kRun(4) == 10);
+    // A tool's frame in place of the view's: the render texture's is taken,
+    // the view's is not.
+    RAWFRAME_EXPECT(captures != nullptr && captures->capture(looking()));
+    ++scene.emitters[0].emitter.bursts;
+    RAWFRAME_EXPECT(kRun(4) == 10 && scene.shown == std::optional{false});
+    composition.stop();
+    captures = nullptr;
+}

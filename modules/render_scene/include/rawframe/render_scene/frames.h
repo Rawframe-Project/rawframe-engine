@@ -75,6 +75,14 @@ public:
     /// iteration's `present` and kept as `textureFrames` is; none while no
     /// headset shows the game.
     [[nodiscard]] virtual std::span<const EyeFrame> eyeFrames() const noexcept = 0;
+    /// A device took this Host iteration's frames to draw: `regionFrames`',
+    /// `eyeFrames`' and `textureFrames`', besides those it said it `missed`,
+    /// and `queued`'s where `shown`, not where it draws a tool's frame in
+    /// its place. One whose picture stands, so is not drawn again, is taken
+    /// too. Of a frame it did not take, the next queues again what its
+    /// particles spawned; a render texture's drawn on demand is offered
+    /// again, as one missed.
+    virtual void taken(bool shown) noexcept = 0;
     /// The color around the regions, 8-bit sRGB: a constrained aspect's
     /// bars, else black.
     [[nodiscard]] virtual std::array<std::uint8_t, 3> bars() const noexcept = 0;

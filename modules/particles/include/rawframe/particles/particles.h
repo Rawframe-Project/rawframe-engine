@@ -265,13 +265,18 @@ struct Viewer {
     std::function<bool(const Vector& center, float radius)> sees;
 };
 
+/// The most seconds of frames a device did not draw whose spawns a view's
+/// particles owe the next frame (`Particles::undrawn`).
+inline constexpr float kMostUndrawn = 0.25F;
+
 /// One view's particles from frame to frame: the particle
 /// clock, which the Host's timeline moves, and what each emitter and trail
 /// keeps on the client, dropped once it is gone.
 class Particles {
 public:
     /// The frame's emitters and ribbons, `elapsed` seconds after the frame
-    /// before (at most a quarter second): every emitter whose reach meets
+    /// before (at most a quarter second; its emitters spawn over what
+    /// frames not drawn owe besides, `undrawn`): every emitter whose reach meets
     /// the view spawns steadily at its rate (one not drawn the frame
     /// before owes nothing for the frames it was not) and a burst each time
     /// its `bursts` moved; every trail leaves its points and lets go of
@@ -286,6 +291,20 @@ public:
                 const std::map<std::uint64_t, std::uint32_t>& materials,
                 const Limits& limits,
                 float elapsed);
+
+    /// The frame last updated was not drawn, so what its emitters
+    /// spawned never reached a device: the next update spawns it again, as
+    /// if that frame had not been. Its bursts spawn then, once, and its
+    /// steady particles are born across both frames' time, so each is
+    /// born when it would have been; the clock keeps both frames' time,
+    /// so particles already in flight age as they would have. An emitter
+    /// that frame saw first keeps the count of bursts it was seen with, so
+    /// one the game moves before the next frame spawns. Frames not
+    /// drawn owe at most `kMostUndrawn` seconds: past that, what they
+    /// spawned is let go, as when a device takes no frame for long, and
+    /// the next frame owes nothing before it. Nothing for an update
+    /// already undone.
+    void undrawn() noexcept;
 
 private:
     /// What an emitter keeps: its anchor in the World, the bursts it has
@@ -328,8 +347,21 @@ private:
                      const std::map<std::uint64_t, std::uint32_t>& materials,
                      const Limits& limits);
 
+    /// An emitter as it was before the last update spawned from it: one
+    /// the update first saw, or gave a new ring, as it started then.
+    struct Before {
+        Key key;
+        EmitterHistory history;
+    };
+
     double clock_ = 0;
     std::uint64_t frames_ = 0;
+    /// The seconds the last update spawned over, which an undrawn frame
+    /// owes the next; what it changed; and whether it may be undone.
+    float spawned_ = 0;
+    float owed_ = 0;
+    std::vector<Before> before_;
+    bool undoable_ = false;
     std::map<Key, EmitterHistory> emitters_;
     std::map<Key, std::deque<TrailPoint>> trails_;
 };

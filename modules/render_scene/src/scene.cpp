@@ -653,6 +653,10 @@ const SceneFrame& Scene::queue(const SceneCamera& camera) {
     return state_->queue(camera);
 }
 
+void Scene::undrawn() noexcept {
+    state_->particles.undrawn();
+}
+
 void Scene::replaceMaterials(std::vector<SceneMaterial> materials,
                              std::vector<ScenePostProcessMaterial> postProcesses) {
     placeMaterials(*state_, materials);
