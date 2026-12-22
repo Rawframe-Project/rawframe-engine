@@ -15,8 +15,8 @@ import material;
 
 extern struct Material : IMaterial;
 
-// The square's view, and the frame's eye in the World's axes and time,
-// now and the frame before; and the frame's view and its view and
+// The square's view, and the frame's eye in the World's axes, time
+// and wind and its drift; and the frame's view and its view and
 // projection, unjittered, which a material's transform reads as the
 // scene's does, so a caster moves as its model is drawn.
 struct Cascade
@@ -24,6 +24,8 @@ struct Cascade
     float4x4 viewProjection;
     float4 eye;
     float4 time;
+    float4 wind;
+    float4 drift;
     float4x4 view;
     float4x4 clip;
 }
@@ -70,6 +72,8 @@ float4 placed(Caster caster)
     here.uv = caster.uv;
     here.color = caster.color;
     here.time = cascade.time.xy;
+    here.wind = cascade.wind;
+    here.drift = cascade.drift.xy;
     here.view = normalize(-there);
     here.material = uint(caster.material);
     here.spaces = spacesOf(caster.model0, caster.model1, caster.model2);
@@ -130,6 +134,8 @@ void cut(Cut cut, bool front: SV_IsFrontFace)
     point.material = cut.material;
     point.position = float3(0.0);
     point.time = cascade.time.xy;
+    point.wind = cascade.wind;
+    point.drift = cascade.drift.xy;
     point.view = float3(0.0, 0.0, 1.0);
     point.front = front != (cut.mirrored != 0u);
     point.spaces = spacesOf(float4(1.0, 0.0, 0.0, 0.0), float4(0.0, 1.0, 0.0, 0.0), float4(0.0, 0.0, 1.0, 0.0));

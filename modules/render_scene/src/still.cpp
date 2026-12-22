@@ -34,6 +34,15 @@ bool Stillness::still(const SceneFrame& frame, bool whole) {
         // What changes with time alone is taken as the frame's, so the rest
         // is what decides.
         last_->time = frame.time;
+        // An edited World's wind is its document's, but for how far it has
+        // carried its gusts; elsewhere nothing drawn here reads any of it.
+        if (timeHeld_) {
+            for (std::size_t at = 0; at < frame.wind.size(); ++at) {
+                last_->wind.at(at).drift = frame.wind.at(at).drift;
+            }
+        } else {
+            last_->wind = frame.wind;
+        }
         last_->temporal.jitter = frame.temporal.jitter;
         last_->temporal.history = frame.temporal.history;
         last_->metering.elapsed = frame.metering.elapsed;

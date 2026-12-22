@@ -45,6 +45,12 @@ if(TARGET rawframe_material_tests)
     rawframe_embedded_file(TARGET rawframe_material_tests
                            FILE "${PROJECT_SOURCE_DIR}/modules/render_scene_gpu/tests/materials/rising_graph.slang"
                            HEADER "rising_graph.h" SYMBOL "kRisingGraph")
+    # A graph colored and lifted by the World's wind, and its Slang.
+    rawframe_embedded_file(TARGET rawframe_material_tests FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/seeds/windy.material"
+                           HEADER "windy_material.h" SYMBOL "kWindyMaterial")
+    rawframe_embedded_file(TARGET rawframe_material_tests
+                           FILE "${PROJECT_SOURCE_DIR}/modules/render_scene_gpu/tests/materials/windy_graph.slang"
+                           HEADER "windy_graph.h" SYMBOL "kWindyGraph")
     # A graph reading textures in both stages, and its Slang.
     rawframe_embedded_file(TARGET rawframe_material_tests FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/seeds/heights.material"
                            HEADER "heights_material.h" SYMBOL "kHeightsMaterial")

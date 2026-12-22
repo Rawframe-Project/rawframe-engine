@@ -35,6 +35,10 @@
 # embed that this does not make. A move of Maul RHI therefore cooks the
 # containers again.
 #
+# A cook also reads the size of every block its shaders read out of the
+# SPIR-V and refuses an interface whose `min_size` is another: WebGPU alone
+# takes that number, and refuses the pipeline where it is wrong.
+#
 # With `--material`, the three containers of each container linked with a
 # material, the scene's and the shadow's, are built linked with the
 # material module given in place of the engine's own, and written to the
@@ -68,6 +72,7 @@ import os
 import platform
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -121,6 +126,7 @@ DRAWN_WITH = {"scene": ("vs", ("fs", "fsDecaled", "cut", "normal", "cutNormal"))
 # `--material` builds a game's, into tests/generated/NAME.CONTAINER.
 TEST_MATERIALS = (("render_scene_gpu", "checker"), ("render_scene_gpu", "faded"), ("render_scene_gpu", "faded_graph"),
                   ("render_scene_gpu", "rising_graph"), ("render_scene_gpu", "facing_graph"),
+                  ("render_scene_gpu", "windy_graph"),
                   ("render_scene_gpu", "heights_graph"),
                   ("render_scene_gpu", "tinted_graph"), ("render_scene_gpu", "spaced_graph"),
                   ("render_scene_gpu", "coated_graph"), ("render_scene_gpu", "brushed_graph"),
@@ -472,6 +478,75 @@ def withoutSource(spirv):
         file.write(b"".join(word.to_bytes(4, "little") for word in kept))
 
 
+def blockSizes(words):
+    """By table and slot, the bytes the shaders read at least of each buffer:
+    a block's own size, or a list's up to and with its first element."""
+    types, numbers, offsets, strides, columns, tables, slots, blocks = {}, {}, {}, {}, {}, {}, {}, []
+    at = 5
+    while at < len(words):
+        code, count = words[at] & 0xFFFF, words[at] >> 16
+        if count == 0:
+            sys.exit(f"gen_shaders: an instruction of no words at {at}")
+        given = words[at + 1:at + count]
+        if code == 71:  # OpDecorate: DescriptorSet, Binding, ArrayStride
+            for kind, told in ((34, tables), (33, slots), (6, strides)):
+                if given[1] == kind:
+                    told[given[0]] = given[2]
+        elif code == 72:  # OpMemberDecorate: Offset, MatrixStride
+            for kind, told in ((35, offsets), (7, columns)):
+                if given[2] == kind:
+                    told[(given[0], given[1])] = given[3]
+        elif code in (21, 22, 23, 24, 28, 29, 30, 32):  # The types of numbers, vectors, lists, blocks, pointers.
+            types[given[0]] = (code, given[1:])
+        elif code == 43:  # OpConstant, an array's length
+            numbers[given[1]] = given[2]
+        elif code == 59 and given[2] in (2, 12):  # OpVariable: Uniform, StorageBuffer
+            blocks.append((given[0], given[1], given[2]))
+        at += count
+
+    def sized(kind, column=0):
+        code, given = types[kind]
+        if code in (21, 22):
+            return given[0] // 8
+        if code == 23:
+            return sized(given[0]) * given[1]
+        if code == 24:
+            return column * given[1]
+        if code == 28:
+            return strides[kind] * numbers[given[1]]
+        if code == 29:
+            return strides[kind]
+        return max(offsets[(kind, member)] + sized(each, columns.get((kind, member), 0))
+                   for member, each in enumerate(given))
+
+    made = {}
+    for pointer, variable, storage in blocks:
+        block = types[pointer][1][1]
+        if types[block][0] == 30 and variable in tables:
+            size = sized(block)
+            # A uniform block is as long as its next would begin.
+            size = (size + 15) // 16 * 16 if storage == 2 else size
+            where = (tables[variable], slots[variable])
+            made[where] = max(made.get(where, 0), size)
+    return made
+
+
+def blockProblems(sizes, bindings):
+    """What the told smallest sizes have wrong: WebGPU refuses a pipeline
+    whose layout promises less than its shaders read, and a bound block
+    shorter than its layout promises; no other API looks."""
+    found = []
+    for each in bindings:
+        reads = sizes.get((each["table"], each["slot"]))
+        if reads is None or "min_size" not in each:
+            continue
+        tells = each["min_size"]
+        if tells < reads or (each["kind"] == "uniform_buffer" and tells != reads):
+            found.append(f"table {each['table']}, slot {each['slot']}: min_size is {tells}, "
+                         f"and the shaders read {reads} bytes")
+    return found
+
+
 def slangVersion():
     """The version SLANGC names, or nothing when it is missing or fails."""
     try:
@@ -619,6 +694,13 @@ def build(work, shaders, name, material=None):
     withoutSource(linked)
     run("spirv-val", "--target-env", "vulkan1.3", linked)
     reflection = reflectionOf(work, shaders, name, material)
+    with open(linked, "rb") as file:
+        data = file.read()
+    with open(reflection, encoding="utf-8") as file:
+        wrong = blockProblems(blockSizes([word for word, in struct.iter_unpack("<I", data)]),
+                              json.load(file).get("bindings", []))
+    if wrong:
+        sys.exit("\n".join(f"gen_shaders: {name}.json: {each}" for each in wrong))
     metal = os.path.join(work, f"{name}_metal")
     # -B, here and below: Maul RHI's tools import its container writer, and
     # no bytecode cache is written into the vendored tree.

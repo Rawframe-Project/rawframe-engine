@@ -36,7 +36,7 @@ constexpr std::array<std::pair<std::int64_t, std::string_view>, 4> kShapes2d{
 constexpr std::array<std::pair<std::int64_t, std::string_view>, 5> kShapes3d{
     {{0, "sphere"}, {1, "box"}, {2, "capsule"}, {3, "cylinder"}, {4, "mesh"}}};
 
-const std::array<EngineHint, 81> kEngineHints{{
+const std::array<EngineHint, 85> kEngineHints{{
     {.type = "rawframe.canvas.Sprite", .field = "color", .color = true},
     {.type = "rawframe.canvas.Sprite", .field = "texture", .asset = "texture"},
     {.type = "rawframe.canvas.Sprite", .field = "material", .asset = "material"},
@@ -68,6 +68,10 @@ const std::array<EngineHint, 81> kEngineHints{{
     {.type = "rawframe.model.Fog", .field = "start", .unit = "m", .least = 0.0},
     {.type = "rawframe.model.Fog", .field = "color", .color = true},
     {.type = "rawframe.model.Fog", .field = "glow", .least = 0.0, .most = 0.95},
+    {.type = "rawframe.model.Wind", .field = "velocityX", .unit = "m/s"},
+    {.type = "rawframe.model.Wind", .field = "velocityZ", .unit = "m/s"},
+    {.type = "rawframe.model.Wind", .field = "gust", .least = 0.0, .most = 1.0},
+    {.type = "rawframe.model.Wind", .field = "gustSize", .unit = "m", .least = 1.0, .most = 4096.0},
     {.type = "rawframe.model.Decal", .field = "color", .color = true},
     {.type = "rawframe.model.PointLight", .field = "color", .color = true},
     {.type = "rawframe.model.SpotLight", .field = "color", .color = true},

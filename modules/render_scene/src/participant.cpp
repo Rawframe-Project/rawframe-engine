@@ -190,6 +190,7 @@ public:
                                   .skyChange = game->skyChange,
                                   .sunDisc = game->sunDisc,
                                   .fog = game->fog,
+                                  .wind = game->wind,
                                   .points = std::move(game->points),
                                   .spots = std::move(game->spots),
                                   .probes = std::move(game->probes),
@@ -562,6 +563,10 @@ private:
         scene_->hideLayers(preview_ != nullptr ? preview_->hidden() : std::vector<std::uint32_t>{});
         scene_->hold(preview_ != nullptr ? preview_->held() : std::nullopt);
         scene_->extract(*kView.world, posesOf(*kView.world), &hands);
+        // The gusts are carried by the World's own time, once for all its
+        // views.
+        wind_ = carried_.at(scene_->extractedWind(), shown_, preview_ != nullptr && preview_->edited());
+        scene_->blow(wind_);
         extracted_ = true;
         extractSplits(*kView.world, kSeen);
         extractEyes(*kView.world, hands);
@@ -646,7 +651,7 @@ private:
             overlaid_ = kOverlays != 0;
             scene_->show(lines_);
         }
-        textureViews_.extract(*kView.world, settings_, shown_, posesOf(*kView.world), cameras_, emitter_);
+        textureViews_.extract(*kView.world, settings_, shown_, wind_, posesOf(*kView.world), cameras_, emitter_);
         extractPlayers();
     }
 
@@ -668,6 +673,7 @@ private:
                 }
             }
             eyeScenes_[at]->shownAt(shown_);
+            eyeScenes_[at]->blow(wind_);
             eyeScenes_[at]->extract(world, posesOf(world), &hands);
         }
     }
@@ -716,6 +722,7 @@ private:
                 each.scene = std::move(*made);
             }
             each.scene->shownAt(kView.seconds.value_or(0));
+            each.scene->blow(wind_);
             each.scene->extract(*kView.world, posesOf(*kView.world));
             if (!kView.owned.isNull() && kView.world->alive(kView.owned)) {
                 static_cast<void>(cameras_.read(*kView.world, kView.owned, each.camera));
@@ -748,6 +755,7 @@ private:
                 splitCameras_.emplace_back();
             }
             splitScenes_[at]->shownAt(shown_);
+            splitScenes_[at]->blow(wind_);
             splitScenes_[at]->hideLayers(preview_->hidden());
             splitScenes_[at]->hold(preview_->held());
             splitScenes_[at]->extract(world, posesOf(world));
@@ -972,6 +980,9 @@ private:
     /// The player's World's time as it is shown, which its eyes and its
     /// views show too.
     double shown_ = 0;
+    /// The wind this client draws in, and how it came to it.
+    CarriedWind carried_;
+    SceneWind wind_;
     /// The lines the player's view shows.
     std::vector<SceneLine> lines_;
     /// The splines' paths' lines, the preview's paths last seen, and how

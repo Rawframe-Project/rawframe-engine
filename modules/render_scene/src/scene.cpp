@@ -156,6 +156,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
     frame.air = airOf(fogNow, camera.eye[1]);
     frame.time = {seconds, queuedSeconds.value_or(seconds)};
     queuedSeconds = seconds;
+    frame.wind = {blowing, queuedWind.value_or(blowing)};
+    queuedWind = blowing;
     frame.draws.clear();
     frame.palette.clear();
     frame.skinned = 0;
@@ -656,6 +658,9 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
     if (settings.fog.has_value()) {
         RAWFRAME_TRY_ASSIGN(state->fog, kQueryOf(*settings.fog, sizeof(Fog)));
     }
+    if (settings.wind.has_value()) {
+        RAWFRAME_TRY_ASSIGN(state->wind, kQueryOf(*settings.wind, sizeof(Wind)));
+    }
     for (const schema::ComponentTypeId kId : settings.points) {
         RAWFRAME_TRY_ASSIGN(world::ColumnQuery query, kQueryOf(kId, sizeof(PointLight)));
         state->lightQueries.emplace_back(std::move(query), false);
@@ -724,6 +729,14 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
 
 void Scene::shownAt(double seconds) noexcept {
     state_->seconds = std::isfinite(seconds) ? seconds : 0;
+}
+
+const std::optional<Wind>& Scene::extractedWind() const noexcept {
+    return state_->windNow;
+}
+
+void Scene::blow(const SceneWind& wind) noexcept {
+    state_->blowing = wind;
 }
 
 const SceneFrame& Scene::queue(const SceneCamera& camera) {

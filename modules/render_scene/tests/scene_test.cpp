@@ -120,6 +120,28 @@ RAWFRAME_TEST(AFrameShowsThePresentedWorldsTimeAndTheOneBefore) {
     RAWFRAME_EXPECT(rig.frame({}).time == (std::array<double, 2>{0, 2.75}));
 }
 
+RAWFRAME_TEST(AFrameIsDrawnInTheWindItsWorldNames) {
+    // None until an entity names one; then as it says. The frame has the wind
+    // the scene was given, and the one its frame before was drawn in.
+    Rig rig;
+    static_cast<void>(rig.frame({}));
+    RAWFRAME_EXPECT(!rig.scene->extractedWind().has_value());
+    const world::EntityHandle kEntity = *rig.world.create();
+    Wind named{.velocityX = 3, .velocityZ = -4, .gust = 0.25F, .gustSize = 32};
+    RAWFRAME_EXPECT(rig.world.insertErased(kEntity, *rig.schema->find(kWindId), &named).has_value());
+    static_cast<void>(rig.frame({}));
+    const std::optional<Wind>& kSeen = rig.scene->extractedWind();
+    RAWFRAME_EXPECT(kSeen.has_value() && kSeen->velocityX == 3 && kSeen->velocityZ == -4 && kSeen->gust == 0.25F &&
+                    kSeen->gustSize == 32);
+    const SceneWind kFirst = windFrom(named, 1);
+    const SceneWind kNext = windAfter(kFirst, named, 1);
+    Rig other;
+    other.scene->blow(kFirst);
+    RAWFRAME_EXPECT((other.frame({}).wind == std::array<SceneWind, 2>{kFirst, kFirst}));
+    other.scene->blow(kNext);
+    RAWFRAME_EXPECT((other.frame({}).wind == std::array<SceneWind, 2>{kNext, kFirst}));
+}
+
 RAWFRAME_TEST(AModelIsPlacedRelativeToTheEye) {
     Rig rig;
     // A quarter turn about +Y, far from the origin: a box two meters long

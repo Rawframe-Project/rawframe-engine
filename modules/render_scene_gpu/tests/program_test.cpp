@@ -21,10 +21,13 @@
 #include "generated/spaced_graph_shadow_container.h"
 #include "generated/tinted_graph_scene_container.h"
 #include "generated/tinted_graph_shadow_container.h"
+#include "generated/windy_graph_scene_container.h"
+#include "generated/windy_graph_shadow_container.h"
 #include "programs.h"
 #include "rawframe/material/material.h"
 #include "rawframe/render/device.h"
 #include "rawframe/render/frame.h"
+#include "rawframe/render_scene/wind.h"
 #include "rawframe/render_scene_gpu/renderer.h"
 #include "rawframe/test/test.h"
 #include "rawframe/texture/texture.h"
@@ -774,6 +777,99 @@ RAWFRAME_TEST(AMaterialReadsItsParametersFromItsBlob) {
     // Tone mapped, so neither is pure: each well past its other channels.
     RAWFRAME_EXPECT(kGreen[1] > kGreen[0] + 50 && kGreen[1] > kGreen[2] + 50);
     RAWFRAME_EXPECT(kRed[0] > kRed[1] + 50 && kRed[0] > kRed[2] + 50);
+}
+
+RAWFRAME_TEST(AMaterialBendsToTheWindTheProcessorKnows) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    // windy.material as rawframe.material writes it (windy_graph.slang),
+    // unlit: its color says the wind where each pixel stands. The same box is
+    // drawn in the color `windAt` gives for that place, by the tinted
+    // material: the device's wind and the processor's are one, across gusts,
+    // over the wrap and at places below nought.
+    SceneFrame frame = looking();
+    frame.shadows.count = 0;
+    render_scene::MaterialBlob states = render_scene::noMaterial();
+    states[15] = 1;
+    material::ProgramMaterial windy = *programOf(kWindyGraphScene, kWindyGraphShadow, material::Shading::Unlit);
+    windy.moves = true;
+    frame.programs = {nullptr,
+                      std::make_shared<const material::ProgramMaterial>(std::move(windy)),
+                      programOf(kTintedGraphScene, kTintedGraphShadow, material::Shading::Unlit)};
+    const auto kPicture = [&](std::uint32_t with, std::array<float, 3> tint) {
+        render_scene::MaterialBlob tinted = states;
+        std::ranges::copy(tint, tinted.begin() + material::kBlobFloats);
+        frame.materials = {render_scene::noMaterial(), states, tinted};
+        SceneDraw shown = box(4, 1.5F, {1, 1, 1, 1});
+        shown.material = with;
+        frame.draws = {shown};
+        return drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::programModelsDrawn)
+            .value_or(std::vector<std::byte>(std::size_t{4} * kSide * kSide));
+    };
+    int lowest = 255;
+    int highest = 0;
+    for (int at = 0; at < 48; ++at) {
+        // The first with a size that divides exactly. The rest with one that
+        // does not, across the strip where the pattern repeats, whose cell is
+        // the one a device's division may miss.
+        const bool kRepeats = at >= 24;
+        const render_scene::SceneWind kWind =
+            kRepeats ? render_scene::SceneWind{.velocity = {5, -4},
+                                               .gust = 0.8F,
+                                               .gustSize = render_scene::kWindWrap / 137,
+                                               .drift = {4070, 4070}}
+                     : render_scene::SceneWind{.velocity = {5, -4},
+                                               .gust = 0.8F,
+                                               .gustSize = 16,
+                                               .drift = {4090.0F - (static_cast<float>(at) * 3), 7.5F}};
+        frame.eye = kRepeats ? std::array<double, 3>{-26.5 + ((at - 24) * 1.4), 1, -24.0 + ((at - 24) * 1.35)}
+                             : std::array<double, 3>{-60.0 + (at * 7.3), 1, 25.0 - (at * 11.9)};
+        frame.wind = {kWind, kWind};
+        // The middle pixel's place on the box's face, two and a half meters
+        // ahead.
+        const std::array<float, 2> kThere = render_scene::windAt(kWind, frame.eye[0] + (2.5 / 64), frame.eye[2] - 2.5);
+        const std::array<int, 3> kBent = scene_fixture::at(kPicture(1, {}), 32, 32);
+        const std::array<int, 3> kKnown =
+            scene_fixture::at(kPicture(2, {0.5F + (0.05F * kThere[0]), 0.5F + (0.05F * kThere[1]), 0}), 32, 32);
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            RAWFRAME_EXPECT(std::abs(kBent.at(channel) - kKnown.at(channel)) <= 1);
+        }
+        if (std::abs(kBent[0] - kKnown[0]) > 1 || std::abs(kBent[1] - kKnown[1]) > 1) {
+            std::printf(
+                "place %d: the device %d %d, the processor %d %d\n", at, kBent[0], kBent[1], kKnown[0], kKnown[1]);
+        }
+        lowest = std::min(lowest, kBent[0]);
+        highest = std::max(highest, kBent[0]);
+    }
+    std::printf("the wind's red from %d to %d\n", lowest, highest);
+    RAWFRAME_EXPECT(highest > lowest + 20);
+    // Its vertices rise with it: half a meter in a steady wind of five meters
+    // a second.
+    const auto kTop = [](const std::vector<std::byte>& pixels) {
+        for (std::uint32_t y = 0; y < kSide; ++y) {
+            if (scene_fixture::at(pixels, 32, y)[1] > scene_fixture::at(pixels, 32, y)[2] + 60) {
+                return static_cast<int>(y);
+            }
+        }
+        return static_cast<int>(kSide);
+    };
+    frame.wind = {};
+    const int kStill = kTop(kPicture(1, {}));
+    frame.wind[0].velocity = {5, 0};
+    const int kRisen = kTop(kPicture(1, {}));
+    std::printf("the box's top row %d, in the wind %d\n", kStill, kRisen);
+    RAWFRAME_EXPECT(kStill < 32 && kRisen + 4 <= kStill && kRisen + 9 >= kStill);
 }
 
 RAWFRAME_TEST(AMaterialReadsItsModelsAndItsEyesSpaces) {

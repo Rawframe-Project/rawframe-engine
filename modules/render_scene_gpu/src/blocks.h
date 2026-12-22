@@ -65,6 +65,12 @@ struct FrameBlock {
     /// and the fraction left.
     std::array<float, 4> eye{};
     std::array<float, 4> time{};
+    /// The World's wind, now and the frame before: its velocity along X and
+    /// Z, its gust and the gusts' size; and its drift, now and the frame
+    /// before.
+    std::array<float, 4> wind{};
+    std::array<float, 4> windBefore{};
+    std::array<float, 4> drift{};
     /// The view's turn from the World's axes to the eye's, which a
     /// material's transform reads.
     Matrix4 view{};
@@ -78,21 +84,23 @@ struct FrameBlock {
     /// The air between the eye and everything it sees.
     render::AirBlock air{};
 };
-static_assert(sizeof(FrameBlock) == 1072, "the scene's shaders read the frame as 1072 bytes");
+static_assert(sizeof(FrameBlock) == 1120, "the scene's shaders read the frame as 1120 bytes");
 
 /// A shadow square's view as the shadow's shaders read it (std140): the
 /// cascade's or the light's view and projection, then the frame's eye and
-/// time, where a material that moves its vertices moves them; and
+/// time and wind, where a material that moves its vertices moves them; and
 /// the frame's view and its view and projection unjittered, which a
 /// material's transform reads as the scene's does.
 struct CasterBlock {
     Matrix4 viewProjection{};
     std::array<float, 4> eye{};
     std::array<float, 4> time{};
+    std::array<float, 4> wind{};
+    std::array<float, 4> drift{};
     Matrix4 view{};
     Matrix4 clip{};
 };
-static_assert(sizeof(CasterBlock) == 224, "the shadow's shaders read a square's view as 224 bytes");
+static_assert(sizeof(CasterBlock) == 256, "the shadow's shaders read a square's view as 256 bytes");
 
 /// A point or spot light as the scene's shaders read it (std430).
 struct LightBlock {

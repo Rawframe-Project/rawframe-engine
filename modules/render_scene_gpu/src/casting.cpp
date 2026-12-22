@@ -179,6 +179,8 @@ ShadowPasses::declare(const render_scene::SceneFrame& frame, const FrameBlock& b
         cascadeBlocks_.at(at) = CasterBlock{.viewProjection = block.cascades.at(at),
                                             .eye = block.eye,
                                             .time = block.time,
+                                            .wind = block.wind,
+                                            .drift = block.drift,
                                             .view = block.view,
                                             .clip = block.unjittered};
     }
@@ -228,6 +230,8 @@ ShadowPasses::declare(const render_scene::SceneFrame& frame, const FrameBlock& b
         slotBlocks_.push_back({.viewProjection = slot.viewProjection,
                                .eye = block.eye,
                                .time = block.time,
+                               .wind = block.wind,
+                               .drift = block.drift,
                                .view = block.view,
                                .clip = block.unjittered});
         slotViewports_.push_back({.x = static_cast<float>(slot.x),

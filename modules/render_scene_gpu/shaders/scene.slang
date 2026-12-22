@@ -83,6 +83,12 @@ struct Frame
     // vertices reads them.
     float4 eye;
     float4 time;
+    // The World's wind, now and the frame before: its velocity along x and
+    // z, its gust and the gusts' size; and its drift, now and the frame
+    // before.
+    float4 wind;
+    float4 windBefore;
+    float4 drift;
     // The view's turn from the World's axes to the eye's, which a
     // material's transform reads.
     float4x4 view;
@@ -260,6 +266,8 @@ Corner vs(Vertex vertex)
     here.uv = vertex.uv;
     here.color = vertex.color;
     here.time = frame.time.xy;
+    here.wind = frame.wind;
+    here.drift = frame.drift.xy;
     here.view = normalize(-still);
     here.material = uint(vertex.material);
     here.spaces = spacesOf(vertex.model0, vertex.model1, vertex.model2);
@@ -274,6 +282,8 @@ Corner vs(Vertex vertex)
     Placed there = here;
     there.position = stillThen + frame.eye.xyz;
     there.time = frame.time.zw;
+    there.wind = frame.windBefore;
+    there.drift = frame.drift.zw;
     there.view = normalize(-stillThen);
     // The model's rows the frame before's; the view the frame's own.
     there.spaces.model0 = vertex.previous0;
@@ -340,6 +350,8 @@ Point pointOf(Corner corner, bool front)
     point.material = corner.material;
     point.position = corner.placed + frame.eye.xyz;
     point.time = frame.time.xy;
+    point.wind = frame.wind;
+    point.drift = frame.drift.xy;
     point.view = normalize(-corner.placed);
     point.front = frontOf(corner, front);
     point.spaces = spacesOf(corner.model0, corner.model1, corner.model2);
@@ -817,6 +829,8 @@ Lit shaded(Corner corner, bool decaled, bool front)
     point.material = corner.material;
     point.position = corner.placed + frame.eye.xyz;
     point.time = frame.time.xy;
+    point.wind = frame.wind;
+    point.drift = frame.drift.xy;
     point.view = toEye;
     point.front = frontOf(corner, front);
     point.spaces = spacesOf(corner.model0, corner.model1, corner.model2);

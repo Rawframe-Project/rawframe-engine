@@ -16,12 +16,23 @@ Every graph family (surface, canvas and post-process materials, animation graphs
 
 The node library is closed and versioned. Standard subgraphs (the functions in `modules/material/library/`, written by `tools/make_functions.py`) are graphs over the core nodes that any graph may call. An inline-Slang node holds code of its own, with the inputs and outputs its params declare.
 
+## Time and wind
+
+Two nodes read the presented World as a whole, in both stages, now and, for a moving vertex's motion vector, as it was a frame before:
+
+- `rawframe/time@1` is its time in seconds, wrapped at a period of whole seconds where one is named.
+- `rawframe/wind@1` is its wind (`rawframe.model`'s `Wind`): `velocity`, a `vec2` in meters a second along X and Z, and `drift`, how many meters the wind has carried things, a `vec2` that wraps at 4,096. Gusts are in the velocity already, a pattern that travels over the ground. `position` is the place asked about, the point's own where it is left out. A stalk that bends as one asks at its root: the point (0, 0, 0) through a `transform` from `object` to `world`.
+
+What the processor moves by the wind asks `render_scene::windAt`, and `material.slang` has the same formula. `AMaterialBendsToTheWindTheProcessorKnows` holds the two together, so change both or neither. A change of the component's velocity or `gust` is eased on each client within about a second (`CarriedWind`); in an edited World it is taken at once.
+
+Players share the wind the component names, and not always its gusts. Each client sums the drift from the presented time, and begins as if the wind had blown so since the World began. So everyone has the same gusts of a wind that never changed, and a player who joins after a change has others. The drift is never part of the simulation, and nothing a game decides may read it.
+
 ## Blob and program materials
 
 The cook compiles a surface material one of two ways:
 
 - **Blob.** Most graphs fold into a compiled parameter blob, little-endian, that the scene's shaders read without the document. Drawing a blob material needs no shader of its own, so it costs no compile and runs on every backend at once.
-- **Program.** A graph the blob cannot fold (a coat, anisotropy, moving vertices, inline Slang, more texture logic than the blob holds) is written as Slang implementing the scene's `IMaterial` interface and linked with the scene's containers through the pinned shader toolchain, one container per backend, plus the shadow pass's. The first four textures it reads in the fragment stage take the scene's own material slots; the rest are bound in a table of the material's own, which only its containers declare. A program material that moves its vertices places them in every pass, the depth prepass and shadows included; one that transmits is drawn after the opaque models, reading a copy of what they made.
+- **Program.** A graph the blob cannot fold (a coat, anisotropy, moving vertices, the time or the wind, inline Slang, more texture logic than the blob holds) is written as Slang implementing the scene's `IMaterial` interface and linked with the scene's containers through the pinned shader toolchain, one container per backend, plus the shadow pass's. The first four textures it reads in the fragment stage take the scene's own material slots; the rest are bound in a table of the material's own, which only its containers declare. A program material that moves its vertices places them in every pass, the depth prepass and shadows included; one that transmits is drawn after the opaque models, reading a copy of what they made.
 
 Without the shader toolchain, a program material is refused by the cook and everything else cooks as before. At run time nothing compiles a shader.
 

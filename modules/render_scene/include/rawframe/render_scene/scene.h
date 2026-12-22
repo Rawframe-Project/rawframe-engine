@@ -18,6 +18,7 @@
 #include "rawframe/particles/particles.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/render_scene/components.h"
+#include "rawframe/render_scene/wind.h"
 #include "rawframe/result/result.h"
 #include "rawframe/schema/registry.h"
 #include "rawframe/terrain/ground.h"
@@ -782,6 +783,9 @@ struct SceneFrame {
     /// frame before, the same for the first (`Scene::shownAt`).
     std::array<double, 3> eye{0, 0, 0};
     std::array<double, 2> time{0, 0};
+    /// The World's wind, now and the frame before, the same for the first
+    /// (`Scene::blow`).
+    std::array<SceneWind, 2> wind{};
     SceneShadows shadows;
     SceneAir air;
     SceneTemporal temporal;
@@ -988,6 +992,8 @@ struct SceneSettings {
     std::optional<schema::ComponentTypeId> skyChange;
     std::optional<schema::ComponentTypeId> sunDisc;
     std::optional<schema::ComponentTypeId> fog;
+    /// The game's wind component, if it declares one.
+    std::optional<schema::ComponentTypeId> wind;
     /// The game's point and spot light components.
     std::vector<schema::ComponentTypeId> points;
     std::vector<schema::ComponentTypeId> spots;
@@ -1078,6 +1084,13 @@ public:
     /// a time not finite.
     void shownAt(double seconds) noexcept;
 
+    /// The wind the World names, as extracted; none where it names none.
+    [[nodiscard]] const std::optional<Wind>& extractedWind() const noexcept;
+    /// The wind the frames queued from now are drawn in. Who shows a World
+    /// in several scenes gives each the same one: how far the gusts were
+    /// carried is summed once (`windAfter`).
+    void blow(const SceneWind& wind) noexcept;
+
     /// The view and queue stages, in `present`: the extracted models seen
     /// through `camera` and culled to its view, those in view in the order
     /// of their meshes, then of their entities, then of their components.
@@ -1156,6 +1169,7 @@ struct GameScene {
     std::optional<schema::ComponentTypeId> skyChange;
     std::optional<schema::ComponentTypeId> sunDisc;
     std::optional<schema::ComponentTypeId> fog;
+    std::optional<schema::ComponentTypeId> wind;
     std::vector<schema::ComponentTypeId> points;
     std::vector<schema::ComponentTypeId> spots;
     std::vector<schema::ComponentTypeId> probes;

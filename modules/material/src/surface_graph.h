@@ -288,6 +288,10 @@ struct Compare {
 /// and the whole seconds it wraps at, none when it is not wrapped.
 [[nodiscard]] result::Result<std::uint32_t> timeIn(const graph::Node& node);
 
+/// A `wind` node's input, checked: the place of the World it is asked at, a
+/// vec3; none where the node leaves it out.
+[[nodiscard]] result::Result<std::optional<Operand>> windIn(const Graph& surface, const graph::Node& node);
+
 /// A stream node, `world_position`, `world_normal`, `vertex_color`,
 /// `view_direction`, or `world_tangent`, checked: no params and no inputs.
 [[nodiscard]] result::Status streamIn(const graph::Node& node);
