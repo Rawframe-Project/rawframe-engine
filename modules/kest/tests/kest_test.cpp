@@ -165,6 +165,10 @@ RAWFRAME_TEST(WhatDoesNotCompileIsReported) {
     RAWFRAME_EXPECT(kest::firstDiagnostic("the room ran out\nmore") == "the room ran out" &&
                     kest::firstDiagnostic("").empty());
     RAWFRAME_EXPECT(refusedWith(Program::compile({}, {}), KestError::DoesNotCompile));
+    // Nothing is wrong with it but what it asks of the compiler.
+    const std::array<SourceFile, 1> kDear = {SourceFile{.path = "dear.kest", .text = std::string{kAdd}}};
+    RAWFRAME_EXPECT(refusedWith(Program::compile(kDear, {.work = 1}, &report), KestError::DoesNotCompile) &&
+                    report.contains("K0666") && Program::compile(kDear, {}).has_value());
 }
 
 RAWFRAME_TEST(TheStandardLibraryIsHandedLikeAnyFile) {
