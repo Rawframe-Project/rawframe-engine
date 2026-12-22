@@ -507,6 +507,8 @@ public:
         for (const Joined& joined : joined_) {
             recorders.push_back(joined.recorder);
         }
+        // Whether the frame before still runs as this one is handed over.
+        watchPace();
         const std::uint64_t kPlacedBefore = framer_->statistics().imagesPlaced;
         const auto kMade = framer_->make(recorders, target_);
         endHeadset(kMade.has_value() && *kMade);

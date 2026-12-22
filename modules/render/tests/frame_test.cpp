@@ -316,7 +316,19 @@ RAWFRAME_TEST(AFrameThatWaitedItsTurnIsNotSlow) {
     RAWFRAME_EXPECT(watch.pace().done == 1 && kMs(watch.pace().atLeast) == 9 && kMs(watch.pace().atMost) == 11);
     watch.looked(kAt(19), 1, {});
     watch.looked(kAt(21), 2, {});
-    RAWFRAME_EXPECT(watch.pace().done == 2 && kMs(watch.pace().atLeast) == 8 && kMs(watch.pace().atMost) == 12);
+    // Alone it took eight at least; the two together nineteen, so nine each.
+    RAWFRAME_EXPECT(watch.pace().done == 2 && kMs(watch.pace().atLeast) == 9 && kMs(watch.pace().atMost) == 12);
+
+    // Sixty milliseconds each, on a driver that takes a frame only once the
+    // one before the last is done: seen once a frame, and slow all the same.
+    render::PaceWatch slow;
+    slow.submitted(kAt(0));
+    for (std::int64_t frame = 1; frame < 6; ++frame) {
+        slow.looked(kAt((frame - 1) * 60), static_cast<std::uint64_t>(frame - 1), {});
+        slow.submitted(kAt((frame - 1) * 60));
+    }
+    slow.looked(kAt(300), 5, {});
+    RAWFRAME_EXPECT(slow.pace().done == 5 && kMs(slow.pace().atLeast) >= 40 && kMs(slow.pace().atLeast) <= 60);
 }
 
 RAWFRAME_TEST(AFrameSaysWhatItTookOfItsLimitsAndWhichOneRefusedIt) {
