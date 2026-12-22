@@ -89,6 +89,38 @@ Declare a component of `rawframe.timer`'s types and the engine counts it, in tic
 
 The counts are component data, so a checkpoint keeps them and a paused World does not count. A predicting client counts its player's timers each predicted tick as the server does, so a predicted system that reads `fired` sees it on the server's tick.
 
+## The hour of the day
+
+`rawframe.clock` tells the hour of a World's day. Declare a component of its type `Clock`, replicate it, and set it on the server:
+
+```
+clocks[i] = clock.set(6.0, clock.lasting(u64(36000)), world.tick())
+```
+
+That is six in the morning, of a day that lasts 36,000 ticks (ten minutes at 60 a second). Any system, a client's present systems too, then asks for the hour with `clock.now(clocks[i], world.tick())`: from nought, and below 24.
+
+- **Pace:** the hours that pass a tick. Nought stands still, and below nought runs back. `clock.turned(value, pace, tick)` changes the pace from the hour shown at that tick, so nothing jumps.
+- **Cost:** the hour is worked out from the tick, so a running clock changes nothing and is not sent again. A checkpoint keeps it, and a paused World's clock stands.
+- **Precision:** within a second of the day for 2^47 ticks after it was set, for a day of a minute or longer at 60 ticks a second.
+- **Between ticks:** the hour is that of a whole tick, which is fine enough for light.
+
+`clock.sun(hour, noon, rises)` gives the way the sun's light travels, for a sun that rises at six, stands `noon` radians high at twelve and sets at eighteen; `rises` is the yaw of a camera that looks at the sunrise. A present system writes it to the client's sun, with colors of the game's own:
+
+```
+fn shine(count: i32, clocks: [clock.Clock], suns: [model.Sun]) {
+    let i = 0
+    while i < count {
+        let light = clock.sun(clock.now(clocks[i], world.tick()), 0.9, 0.0)
+        suns[i].directionX = light.directionX
+        suns[i].directionY = light.directionY
+        suns[i].directionZ = light.directionZ
+        suns[i].illuminance = 100000.0 * math.max(-light.directionY, 0.0)
+        suns[i].color = u32(0xfff2e0ff)
+        i = i + 1
+    }
+}
+```
+
 ## Queues
 
 A `queue` line declares values one system hands others in the same World, in the order written: a hit a score system, a sound system and a quest system each want to hear of. A system whose line says `writes hits` writes one with `Queue.hits(value)`; what it writes joins the queue when its run succeeds, so a system that `reads hits` and runs after it reads the value that tick, and one that runs before it reads it the next. Each reader reads every value once, oldest first, with `QueuedCount.hits()` and `Queued.hits(index)`, and has read them when its run succeeds; a run that fails reads them again. A value is kept the ticks its `lasts` says, then dropped whether read or not, so `lasts 2` lets a reader before the writer see each one. A queue holds at most `holds` values at once; a write past that fails the system for the tick. Queues are World state, kept by checkpoints, and a value holds no entity. A predicted system neither writes nor reads one.
