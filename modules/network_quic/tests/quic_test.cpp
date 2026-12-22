@@ -48,7 +48,8 @@ constexpr network::ProviderProfile kProfile{.maximumConnections = 4,
                                             .maximumQueuedEvents = 256,
                                             .maximumQueuedBytes = 1 << 16};
 
-/// A UDP port nothing holds right now, from the kernel.
+/// A UDP port nothing holds right now, from the kernel. Anything on the
+/// machine may take it next, so it is only a guess: see listening.
 std::uint16_t freePort() {
 #if defined(_WIN32)
     // Windows' sockets start per process; starting them twice is counted.
@@ -75,6 +76,24 @@ std::uint16_t freePort() {
 
 std::string endpointAt(std::uint16_t port) {
     return "127.0.0.1:" + std::to_string(port);
+}
+
+/// Has `listener` listen on the loopback, and its port. Only the listening
+/// takes a port, so where another program had the free one first, the next is
+/// tried.
+std::uint16_t listening(auto& listener) {
+    for (int tries = 0; tries < 16; ++tries) {
+        const std::uint16_t kPort = freePort();
+        const result::Status kListens = listener.listen({endpointAt(kPort)});
+        if (kListens.has_value()) {
+            return kPort;
+        }
+        if (kListens.error().errorClass() != result::ErrorClass::AlreadyExists) {
+            break;
+        }
+    }
+    RAWFRAME_EXPECT(!"a provider listens");
+    return 0;
 }
 
 std::vector<std::byte> bytesOf(std::string_view text) {
@@ -113,7 +132,6 @@ struct Pair {
     std::unique_ptr<QuicNetwork> server = *QuicNetwork::create(QuicSettings{.certificate = identity});
     std::unique_ptr<QuicNetwork> client =
         *QuicNetwork::create(QuicSettings{.pin = *network_quic::fingerprintOf(identity)});
-    std::uint16_t port = freePort();
 };
 
 #if defined(_WIN32)
@@ -236,11 +254,11 @@ RAWFRAME_TEST(TheContractOverQuic) {
     Pair pair;
     auto server = *pair.server->provider(kProfile);
     auto client = *pair.client->provider(kProfile);
-    RAWFRAME_EXPECT(server->listen({endpointAt(pair.port)}).has_value());
-    RAWFRAME_EXPECT(!client->listen({endpointAt(freePort())}).has_value());
-    RAWFRAME_EXPECT(!server->connect({endpointAt(pair.port)}).has_value());
+    const std::uint16_t kPort = listening(*server);
+    RAWFRAME_EXPECT(!client->listen({endpointAt(0)}).has_value());
+    RAWFRAME_EXPECT(!server->connect({endpointAt(kPort)}).has_value());
 
-    const auto kConnection = client->connect({endpointAt(pair.port)});
+    const auto kConnection = client->connect({endpointAt(kPort)});
     RAWFRAME_EXPECT(kConnection.has_value());
     std::vector<Event> serverEvents;
     std::vector<Event> clientEvents;
@@ -314,11 +332,9 @@ RAWFRAME_TEST(AnUnbufferedSendIsPendingUntilItsPeerHasIt) {
     if (!network.has_value() || !clients.has_value()) {
         return;
     }
-    const std::uint16_t kPort = freePort();
-    Relay relay{kPort};
     auto server = *(*network)->provider(kProfile);
     auto client = *(*clients)->provider(kProfile);
-    RAWFRAME_EXPECT(server->listen({endpointAt(kPort)}).has_value());
+    Relay relay{listening(*server)};
     const auto kConnection = client->connect({endpointAt(relay.port())});
     std::vector<Event> serverEvents;
     std::vector<Event> clientEvents;
@@ -367,10 +383,9 @@ RAWFRAME_TEST(APortAnotherServerHoldsIsRefused) {
     Pair second;
     auto held = *first.server->provider(kProfile);
     auto other = *second.server->provider(kProfile);
-    RAWFRAME_EXPECT(held->listen({endpointAt(first.port)}).has_value());
-    const auto kTaken = other->listen({endpointAt(first.port)});
+    const auto kTaken = other->listen({endpointAt(listening(*held))});
     RAWFRAME_EXPECT(!kTaken.has_value() && kTaken.error().errorClass() == result::ErrorClass::AlreadyExists);
-    RAWFRAME_EXPECT(other->listen({endpointAt(second.port)}).has_value());
+    static_cast<void>(listening(*other));
 }
 
 RAWFRAME_TEST(AnotherCertificateIsNotTrusted) {
@@ -379,8 +394,8 @@ RAWFRAME_TEST(AnotherCertificateIsNotTrusted) {
     auto impostor = *QuicNetwork::create(QuicSettings{.certificate = kImpostor});
     auto server = *impostor->provider(kProfile);
     auto client = *pair.client->provider(kProfile);
-    RAWFRAME_EXPECT(server->listen({endpointAt(pair.port)}).has_value());
-    const auto kConnection = client->connect({endpointAt(pair.port)});
+    const std::uint16_t kPort = listening(*server);
+    const auto kConnection = client->connect({endpointAt(kPort)});
     std::vector<Event> serverEvents;
     std::vector<Event> clientEvents;
     RAWFRAME_EXPECT(pumpUntil({{server.get(), &serverEvents}, {client.get(), &clientEvents}}, [&] {
@@ -406,11 +421,9 @@ RAWFRAME_TEST(APathGoneQuietEndsBothSidesAsSilent) {
     if (!network.has_value() || !clients.has_value()) {
         return;
     }
-    const std::uint16_t kPort = freePort();
-    Relay relay{kPort};
     auto server = *(*network)->provider(kProfile);
     auto client = *(*clients)->provider(kProfile);
-    RAWFRAME_EXPECT(server->listen({endpointAt(kPort)}).has_value());
+    Relay relay{listening(*server)};
     RAWFRAME_EXPECT(client->connect({endpointAt(relay.port())}).has_value());
     std::vector<Event> serverEvents;
     std::vector<Event> clientEvents;
@@ -442,15 +455,15 @@ RAWFRAME_TEST(AFullListenerRefuses) {
     auto server = *pair.server->provider(single);
     auto first = *pair.client->provider(kProfile);
     auto second = *pair.client->provider(kProfile);
-    RAWFRAME_EXPECT(server->listen({endpointAt(pair.port)}).has_value());
-    RAWFRAME_EXPECT(first->connect({endpointAt(pair.port)}).has_value());
+    const std::uint16_t kPort = listening(*server);
+    RAWFRAME_EXPECT(first->connect({endpointAt(kPort)}).has_value());
     std::vector<Event> serverEvents;
     std::vector<Event> firstEvents;
     std::vector<Event> secondEvents;
     RAWFRAME_EXPECT(pumpUntil({{server.get(), &serverEvents}, {first.get(), &firstEvents}}, [&] {
         return find(firstEvents, EventKind::Connected) != nullptr;
     }));
-    RAWFRAME_EXPECT(second->connect({endpointAt(pair.port)}).has_value());
+    RAWFRAME_EXPECT(second->connect({endpointAt(kPort)}).has_value());
     RAWFRAME_EXPECT(pumpUntil({{server.get(), &serverEvents}, {second.get(), &secondEvents}}, [&] {
         return find(secondEvents, EventKind::Closed) != nullptr;
     }));
@@ -475,8 +488,8 @@ RAWFRAME_TEST(AnotherApplicationIsRefused) {
     auto server = *pair.server->provider(tooling);
     auto game = *pair.client->provider(kProfile);
     auto tool = *pair.client->provider(tooling);
-    RAWFRAME_EXPECT(server->listen({endpointAt(pair.port)}).has_value());
-    RAWFRAME_EXPECT(game->connect({endpointAt(pair.port)}).has_value());
+    const std::uint16_t kPort = listening(*server);
+    RAWFRAME_EXPECT(game->connect({endpointAt(kPort)}).has_value());
     std::vector<Event> serverEvents;
     std::vector<Event> gameEvents;
     std::vector<Event> toolEvents;
@@ -485,7 +498,7 @@ RAWFRAME_TEST(AnotherApplicationIsRefused) {
     }));
     RAWFRAME_EXPECT(find(gameEvents, EventKind::Connected) == nullptr);
     RAWFRAME_EXPECT(find(serverEvents, EventKind::Accepted) == nullptr);
-    RAWFRAME_EXPECT(tool->connect({endpointAt(pair.port)}).has_value());
+    RAWFRAME_EXPECT(tool->connect({endpointAt(kPort)}).has_value());
     RAWFRAME_EXPECT(pumpUntil({{server.get(), &serverEvents}, {tool.get(), &toolEvents}}, [&] {
         return find(toolEvents, EventKind::Connected) != nullptr && find(serverEvents, EventKind::Accepted) != nullptr;
     }));
@@ -511,8 +524,7 @@ RAWFRAME_TEST(WhatWaitsToBeSentIsHeldAcrossConnections) {
     }
     auto server = *(*network)->provider(kProfile);
     auto client = *(*clients)->provider(kProfile);
-    const std::uint16_t kPort = freePort();
-    RAWFRAME_EXPECT(server->listen({endpointAt(kPort)}).has_value());
+    const std::uint16_t kPort = listening(*server);
     RAWFRAME_EXPECT(client->connect({endpointAt(kPort)}).has_value());
     std::vector<Event> serverEvents;
     std::vector<Event> clientEvents;
@@ -562,9 +574,9 @@ RAWFRAME_TEST(SessionsAdmitOverQuic) {
     auto server = *network::Sessions::server(
         *serverTransport, kClock, network::ServerSettings{.profile = kSessions, .expected = compatibility});
     auto client = *network::Sessions::client(*clientTransport, kClock, {.profile = kSessions});
-    RAWFRAME_EXPECT(server->listen({endpointAt(pair.port)}).has_value());
+    const std::uint16_t kPort = listening(*server);
     RAWFRAME_EXPECT(client
-                        ->connect({endpointAt(pair.port)},
+                        ->connect({endpointAt(kPort)},
                                   network::Hello{.compatibility = compatibility,
                                                  .requestedSession = {std::byte{'a'}},
                                                  .maximumDatagram = 1200,
@@ -608,8 +620,6 @@ RAWFRAME_TEST(AStalledPeerEndsWithinTheEventAge) {
     if (!network.has_value() || !clients.has_value()) {
         return;
     }
-    const std::uint16_t kPort = freePort();
-    Relay relay{kPort};
     auto serverTransport = *(*network)->provider(kProfile);
     auto clientTransport = *(*clients)->provider(kProfile);
     const execution::SteadyClock kClock;
@@ -626,7 +636,7 @@ RAWFRAME_TEST(AStalledPeerEndsWithinTheEventAge) {
         kClock,
         network::ServerSettings{.profile = kSessions, .expected = compatibility, .lanes = kLanes});
     auto client = *network::Sessions::client(*clientTransport, kClock, {.profile = kSessions, .lanes = kLanes});
-    RAWFRAME_EXPECT(server->listen({endpointAt(kPort)}).has_value());
+    Relay relay{listening(*server)};
     RAWFRAME_EXPECT(client
                         ->connect({endpointAt(relay.port())},
                                   network::Hello{.compatibility = compatibility,
@@ -689,8 +699,7 @@ RAWFRAME_TEST(ABrowserReachesTheServerOverWebTransport) {
         return;
     }
     auto server = *(*network)->provider(kProfile);
-    const std::uint16_t kPort = freePort();
-    RAWFRAME_EXPECT(server->listen({endpointAt(kPort)}).has_value());
+    const std::uint16_t kPort = listening(*server);
     std::string said;
     std::atomic<bool> browserDone = false;
     std::thread browser{[&said, &browserDone, kPort] {
@@ -753,8 +762,8 @@ RAWFRAME_TEST(ARenewedIdentityServesNewConnectionsAndKeepsOldOnes) {
     Pair pair;
     auto server = *pair.server->provider(kProfile);
     auto before = *pair.client->provider(kProfile);
-    RAWFRAME_EXPECT(server->listen({endpointAt(pair.port)}).has_value());
-    RAWFRAME_EXPECT(before->connect({endpointAt(pair.port)}).has_value());
+    const std::uint16_t kPort = listening(*server);
+    RAWFRAME_EXPECT(before->connect({endpointAt(kPort)}).has_value());
     std::vector<Event> serverEvents;
     std::vector<Event> beforeEvents;
     // Both sides of it: the server accepts at its own end of the handshake,
@@ -778,14 +787,14 @@ RAWFRAME_TEST(ARenewedIdentityServesNewConnectionsAndKeepsOldOnes) {
     auto renewedNetwork = *QuicNetwork::create(QuicSettings{.pin = *network_quic::fingerprintOf(kRenewed)});
     auto renewed = *renewedNetwork->provider(kProfile);
     std::vector<Event> renewedEvents;
-    RAWFRAME_EXPECT(renewed->connect({endpointAt(pair.port)}).has_value());
+    RAWFRAME_EXPECT(renewed->connect({endpointAt(kPort)}).has_value());
     RAWFRAME_EXPECT(pumpUntil({{server.get(), &serverEvents}, {renewed.get(), &renewedEvents}}, [&] {
         return find(renewedEvents, EventKind::Connected) != nullptr;
     }));
     // Pinned to the old, a new client is not.
     auto stale = *pair.client->provider(kProfile);
     std::vector<Event> staleEvents;
-    RAWFRAME_EXPECT(stale->connect({endpointAt(pair.port)}).has_value());
+    RAWFRAME_EXPECT(stale->connect({endpointAt(kPort)}).has_value());
     RAWFRAME_EXPECT(pumpUntil({{server.get(), &serverEvents}, {stale.get(), &staleEvents}}, [&] {
         return find(staleEvents, EventKind::Closed) != nullptr;
     }));
