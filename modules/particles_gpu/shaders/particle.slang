@@ -146,6 +146,9 @@ struct Corner
     [[vk::location(7)]] float3 lit;
     // The cosine and the sine of its angle.
     [[vk::location(8)]] float2 angled;
+    // The light the air before it adds, and how much of its own arrives
+    // through it. Taken at the corners: smoke lies in many layers.
+    [[vk::location(9)]] float4 air;
 }
 
 // The quads a streak is cut into.
@@ -225,6 +228,17 @@ float signedByte(uint word, uint at)
 // dark smoke takes is its color's.
 static const float2 kLeast = float2(0.2, 0.15);
 
+// What the air does to what is seen at `placed`, as `Corner` holds it.
+float4 airTo(float3 placed)
+{
+    if (view.air.around.w < 0.5)
+    {
+        return float4(0.0, 0.0, 0.0, 1.0);
+    }
+    const float passes = airPasses(view.air, placed);
+    return float4(airBefore(view.air, placed, passes), passes);
+}
+
 // A particle where the simulation put it, its flipbook's cell its own; or,
 // for an emitter with a streak, a ribbon through where it was over its last
 // moments.
@@ -265,8 +279,10 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
         const float width = size * (1.0 - float(joint) / float(kStreakSegments));
         corner.uv = float2(float(joint) / float(kStreakSegments), float(at & 1u));
         corner.shape = float2(0.0, side * 2.0);
-        corner.placed = there + across * (side * width);
-        corner.position = mul(view.viewProjection, float4(corner.placed, 1.0));
+        const float3 edge = there + across * (side * width);
+        corner.placed = edge;
+        corner.air = airTo(edge);
+        corner.position = mul(view.viewProjection, float4(edge, 1.0));
         return corner;
     }
     const float2 square = float2(float(at & 1u), float(at >> 1u));
@@ -285,6 +301,7 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
     corner.uv = (cell + float2(square.x, 1.0 - square.y)) / float2(cells);
     corner.shape = square * 2.0 - 1.0;
     corner.placed = placed;
+    corner.air = airTo(placed);
     corner.position = mul(view.viewProjection, float4(placed, 1.0));
     if (emitter.lit.x > 0.5)
     {
@@ -336,6 +353,7 @@ Corner ribbon(uint vertex : SV_VulkanVertexID)
     corner.soft = max(0.5 * node.placeWidth.w, 1e-4);
     corner.shape = float2(0.0, side * 2.0);
     corner.placed = node.placeWidth.xyz + across * (side * node.placeWidth.w);
+    corner.air = airTo(corner.placed);
     corner.position = mul(view.viewProjection, float4(corner.placed, 1.0));
     corner.body = float3(0.0);
     corner.across = float3(0.0);
@@ -453,8 +471,7 @@ float4 fs(Corner corner) : SV_Target0
     // Seen through the air: what arrives of it, and the air's own light
     // before what it covers. What multiplies does so less, for the air in
     // front of it is not multiplied.
-    const bool aired = view.air.around.w > 0.5;
-    const float passes = aired ? airPasses(view.air, corner.placed) : 1.0;
+    const float passes = corner.air.w;
     if ((material.flags.x & 2u) != 0u)
     {
         return float4(lerp(float3(1.0), color * opacity + float3(1.0 - opacity), passes), opacity);
@@ -463,8 +480,6 @@ float4 fs(Corner corner) : SV_Target0
     // of no opacity only adds its light.
     const float3 glow = (material.emission.rgb + material.emissionTexture.rgb * glowing) * corner.color.a * disc * fade *
                         exposure[0].value.y;
-    const float3 before = aired ? airLight(view.air, normalize(corner.placed + float3(0.0, 0.0, 1e-9))) *
-                                      ((1.0 - passes) * exposure[0].value.y)
-                                : float3(0.0);
+    const float3 before = corner.air.rgb * exposure[0].value.y;
     return float4(bounded(bounded(color * opacity + glow) * passes + before * opacity), opacity);
 }

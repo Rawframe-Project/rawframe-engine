@@ -66,6 +66,33 @@ faceCameras(const std::array<double, 3>& eye, float aspect, float exposure) noex
     return made;
 }
 
+render_scene::Matrix along(const render_scene::Matrix& view, const std::array<float, 4>& rotation) noexcept {
+    const auto [kX, kY, kZ, kW] = rotation;
+    const float kSquare = (kX * kX) + (kY * kY) + (kZ * kZ) + (kW * kW);
+    if (!std::isfinite(kSquare) || kSquare < 1e-12F) {
+        return view;
+    }
+    const float kTwo = 2 / kSquare;
+    // The box's axes in the World's, a column each.
+    const render_scene::Matrix kTurn = {1 - (kTwo * ((kY * kY) + (kZ * kZ))),
+                                        kTwo * ((kX * kY) + (kW * kZ)),
+                                        kTwo * ((kX * kZ) - (kW * kY)),
+                                        0,
+                                        kTwo * ((kX * kY) - (kW * kZ)),
+                                        1 - (kTwo * ((kX * kX) + (kZ * kZ))),
+                                        kTwo * ((kY * kZ) + (kW * kX)),
+                                        0,
+                                        kTwo * ((kX * kZ) + (kW * kY)),
+                                        kTwo * ((kY * kZ) - (kW * kX)),
+                                        1 - (kTwo * ((kX * kX) + (kY * kY))),
+                                        0,
+                                        0,
+                                        0,
+                                        0,
+                                        1};
+    return product(view, kTurn);
+}
+
 std::optional<texture_import::LightImage> pictureOf(std::span<const BakedFace> faces, std::uint32_t width) {
     std::vector<const BakedFace*> usable;
     std::vector<render_scene::Matrix> seen;

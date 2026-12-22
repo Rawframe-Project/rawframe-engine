@@ -204,8 +204,8 @@ RAWFRAME_TEST(WhatIsLargerThanAFramesUploadsIsDrawnOnceWhole) {
     };
     const auto [kAtOnce, kOne] = kDrawn(render::kFrameUploadBytes / 4 * 3);
     // Some thousand bytes past what the frame itself writes: its clusters
-    // most of all, and fifteen thousand of its blocks.
-    const auto [kInParts, kMany] = kDrawn((frame.clusters.ranges.size() * sizeof(std::uint32_t)) + 21500);
+    // most of all, and eighteen thousand of its blocks.
+    const auto [kInParts, kMany] = kDrawn((frame.clusters.ranges.size() * sizeof(std::uint32_t)) + 24000);
     std::printf("whole in %d frame, in parts in %d\n", kOne, kMany);
     RAWFRAME_EXPECT(!kAtOnce.empty() && kOne == 1 && kMany > 10);
     RAWFRAME_EXPECT(kInParts == kAtOnce);

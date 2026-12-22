@@ -118,8 +118,7 @@ Written fs(Corner corner)
     }
     if (sky.air.around.w > 0.5)
     {
-        written.color.rgb =
-            airOver(sky.air, toward, airPassesSky(sky.air, toward), written.color.rgb, exposure[0].value.y);
+        written.color.rgb = airOverSky(sky.air, toward, written.color.rgb, exposure[0].value.y);
     }
     written.color.rgb = bounded(written.color.rgb);
     const float4 now = mul(sky.unjittered, float4(toward, 0.0));

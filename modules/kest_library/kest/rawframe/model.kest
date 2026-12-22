@@ -404,14 +404,16 @@ struct Fog {
     glow: f32
 }
 
-// A reflection probe, on any entity, at its pose: a box
-// `halfX`, `halfY`, and `halfZ` meters from its middle to its sides along
-// the World's axes, and what is seen from its middle, `environment`, a
-// game texture cooked as an environment, its light times
-// `intensity` in candela per square meter. A model whose middle is in its
-// box reflects it, each reflection projected onto the box, in place of
-// the sky's picture; where boxes overlap, the higher `priority` wins, then
-// the smaller box. Sides of nought, or no environment, are no probe.
+// A reflection probe, on any entity, at its pose: a box `halfX`, `halfY`,
+// and `halfZ` meters from its middle to its sides along the entity's axes,
+// and what is seen from its middle along them, `environment`, a game texture
+// cooked as an environment, its light times `intensity` in candela per
+// square meter. What is in its box is lit by it from every side and reflects
+// it, each reflection projected onto the box, in place of the sky: a room
+// whose picture is dark is dark, and so is the `Fog` in it. Past the box's
+// sides it fades into the sky's across a tenth of its size. Where boxes
+// overlap, the higher `priority` wins, then the smaller box. Sides of
+// nought, or no environment, are no probe.
 struct ReflectionProbe {
     halfX: f32
     halfY: f32

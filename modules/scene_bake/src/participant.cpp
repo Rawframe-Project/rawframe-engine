@@ -35,10 +35,11 @@ std::unexpected<result::Error> badConfiguration(std::string_view why) {
                                               .error()};
 }
 
-/// A probe to bake: where its box's middle is, and the texture its
-/// picture is.
+/// A probe to bake: where its box's middle is, how the box is turned, and
+/// the texture its picture is.
 struct Wanted {
     std::array<double, 3> position{};
+    std::array<float, 4> rotation{0, 0, 0, 1};
     std::uint64_t environment = 0;
     std::string path;
 };
@@ -121,7 +122,7 @@ public:
         }
         render_scene::SceneFrame frame = *queued;
         render_scene::asReflected(frame);
-        faces_[face_] = BakedFace{.view = frame.view, .projection = frame.projection};
+        faces_[face_] = BakedFace{.view = along(frame.view, wanted_[at_].rotation), .projection = frame.projection};
         pending_ = captures_->capture(std::move(frame));
     }
 
@@ -156,7 +157,8 @@ private:
                              {diagnostics::field("texture", graph::nodeIdText(kId))});
                 continue;
             }
-            wanted_.push_back(Wanted{.position = kProbe.position, .environment = kId, .path = kDeclared->path});
+            wanted_.push_back(Wanted{
+                .position = kProbe.position, .rotation = kProbe.rotation, .environment = kId, .path = kDeclared->path});
         }
     }
 

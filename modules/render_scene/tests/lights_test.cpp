@@ -292,21 +292,26 @@ RAWFRAME_TEST(ProbesInViewAreOrderedAsAPointTakesThemAndClustered) {
     const auto kAt = [](double x, double y, double z) {
         return physics3d::Pose3D{.x = kX + x, .y = y, .z = z, .qw = 1};
     };
-    const auto kPlace = [&kAt](Rig& rig, ReflectionProbe probe, double x, double z) {
+    const auto kPlace = [&kAt](Rig& rig, ReflectionProbe probe, double x, double z, float turnedY = 0) {
         const world::EntityHandle kEntity = *rig.world.create();
         RAWFRAME_EXPECT(rig.world.insertErased(kEntity, *rig.schema->find(kProbeId), &probe).has_value());
-        RAWFRAME_EXPECT(rig.world.insert(kEntity, *rig.schema->key<physics3d::Pose3D>(), kAt(x, 0, z)).has_value());
+        physics3d::Pose3D posed = kAt(x, 0, z);
+        posed.qy = turnedY;
+        RAWFRAME_EXPECT(rig.world.insert(kEntity, *rig.schema->key<physics3d::Pose3D>(), posed).has_value());
     };
     const auto kRoom = [&kPlace](Rig& rig) {
         // A hall; a closet in it, smaller; a stage overlapping the hall's
-        // side, of a higher priority; and three that are no probe in view:
-        // one with no picture, one with no size, and one behind the eye.
+        // side, of a higher priority; and four that are no probe in view:
+        // one with no picture, one with no size, one behind the eye, and one
+        // farther off than a float's square holds.
         kPlace(rig, {.halfX = 10, .halfY = 10, .halfZ = 10, .intensity = 1, .environment = 0xe1}, 0, -10);
         kPlace(rig, {.halfX = 2, .halfY = 2, .halfZ = 2, .intensity = 1, .environment = 0xe2}, 0, -10);
-        kPlace(rig, {.halfX = 3, .halfY = 3, .halfZ = 3, .intensity = 2, .priority = 1, .environment = 0xe3}, 8, -10);
+        kPlace(
+            rig, {.halfX = 3, .halfY = 3, .halfZ = 3, .intensity = 2, .priority = 1, .environment = 0xe3}, 8, -10, 1);
         kPlace(rig, {.halfX = 50, .halfY = 50, .halfZ = 50, .intensity = 1}, 0, 0);
         kPlace(rig, {.halfX = 50, .halfY = 0, .halfZ = 50, .intensity = 1, .environment = 0xe4}, 0, 0);
         kPlace(rig, {.halfX = 2, .halfY = 2, .halfZ = 2, .intensity = 1, .environment = 0xe5}, 0, 60);
+        kPlace(rig, {.halfX = 2, .halfY = 2, .halfZ = 2, .intensity = 1, .environment = 0xe6}, 0, -1e30);
     };
     Rig rig;
     kRoom(rig);
@@ -319,6 +324,9 @@ RAWFRAME_TEST(ProbesInViewAreOrderedAsAPointTakesThemAndClustered) {
     // The higher priority first, then the smaller box.
     RAWFRAME_EXPECT(frame.probes[0].environment == 0xe3 && frame.probes[1].environment == 0xe2 &&
                     frame.probes[2].environment == 0xe1 && near(frame.probes[0].intensity, 2));
+    // Turned as its entity is.
+    RAWFRAME_EXPECT(near(frame.probes[0].turn[1], 0.7071F) && near(frame.probes[0].turn[3], 0.7071F) &&
+                    frame.probes[1].turn == (std::array<float, 4>{0, 0, 0, 1}));
     // Placed relative to the eye, as the draws are.
     for (const SceneProbe& kProbe : frame.probes) {
         RAWFRAME_EXPECT(near(kProbe.position[2], -10) && std::abs(kProbe.position[0]) <= 8);
@@ -347,6 +355,27 @@ RAWFRAME_TEST(ProbesInViewAreOrderedAsAPointTakesThemAndClustered) {
         left += frame.clusters.ranges[at];
     }
     RAWFRAME_EXPECT(frame.probes.empty() && left == 0);
+    // Ten equal closets across a hall are taken in one order from either side
+    // of them, and the hall after them wherever they all are.
+    Rig row;
+    for (int at = 0; at < 10; ++at) {
+        kPlace(row,
+               {.halfX = 2, .halfY = 2, .halfZ = 2, .intensity = 1, .environment = 0xd0U + at},
+               at % 2 == 0 ? 1 : -1,
+               -10);
+    }
+    kPlace(row, {.halfX = 10, .halfY = 10, .halfZ = 10, .intensity = 1, .environment = 0xe1}, 0, -10);
+    const auto kOrder = [&](double x) {
+        const SceneFrame& kFrame = row.frame({.eye = {kX + x, 0, 0}, .fovY = 1.5F});
+        RAWFRAME_EXPECT(kFrame.clusterOverflow == 0);
+        std::vector<std::uint64_t> order;
+        for (const SceneProbe& kProbe : kFrame.probes) {
+            order.push_back(kProbe.environment);
+        }
+        return order;
+    };
+    const std::vector<std::uint64_t> kLeft = kOrder(-4);
+    RAWFRAME_EXPECT(kLeft.size() == 11 && kLeft.back() == 0xe1 && kLeft == kOrder(4));
     // Over the limit, the farthest from the eye are left out and counted.
     Rig few{{.maximumProbes = 2}};
     kRoom(few);

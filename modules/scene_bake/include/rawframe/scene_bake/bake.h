@@ -30,6 +30,12 @@ struct BakedFace {
     render_scene_gpu::LightCapture light;
 };
 
+/// `view` as it takes places along the axes of a box turned by `rotation` (a
+/// quaternion; none for one that is no turn): a probe's picture turns with
+/// its box.
+[[nodiscard]] render_scene::Matrix along(const render_scene::Matrix& view,
+                                         const std::array<float, 4>& rotation) noexcept;
+
 /// The equirectangular picture, `width` by half of it, of what `faces`
 /// saw: each direction taken from the face it is most ahead of, bilinear
 /// between its pixels. None without a face whose light fills its sides.

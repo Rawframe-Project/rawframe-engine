@@ -6,6 +6,9 @@
 // reflection probe of its cluster holds reflects the probe's picture,
 // projected onto its box, the first of those holding it that a point takes,
 // and the sky's where no probe holds it or the probe's picture is not held.
+// The air within a probe's box has the box's light, each stretch of it once
+// and of the box a point there takes first; and so has the air of a probe
+// whose picture has no cube of its own.
 // What the sky gives the surfaces is apart from how it looks; and the sun's
 // disc is as wide as its angle, wherever the sun stands, with its glow
 // round it. A sky between two pictures is seen, lights and is reflected as
@@ -270,6 +273,13 @@ RAWFRAME_TEST(APointReflectsTheProbesThatHoldIt) {
     const std::array<int, 3> kGreenRoom = kCenter(frame);
     print("green room", kGreenRoom);
     RAWFRAME_EXPECT(mostly(kGreenRoom, 1));
+    // A dull one, which reflects nothing to speak of, is lit green there.
+    SceneFrame dull = frame;
+    dull.lights.sun = {0, 0, 0};
+    dull.draws[0].material = 0;
+    const std::array<int, 3> kLitGreen = kCenter(dull);
+    print("lit by the green room", kLitGreen);
+    RAWFRAME_EXPECT(mostly(kLitGreen, 1));
     // In a long low room whose middle is five meters to its right, what it
     // reflects behind the eye meets the room's back wall far to the left of
     // the room's middle, where its picture is blue: projected onto the box.
@@ -629,5 +639,115 @@ RAWFRAME_TEST(AProbesPictureHoldsTheSkyAsSurfacesReflectIt) {
         const float kReflected = kLook(frame);
         std::printf("the sky %.3f, with a sun %.3f, in a probe's picture %.3f\n", kBare, kSeen, kReflected);
         RAWFRAME_EXPECT(kBare > 0.2F && kSeen > kBare * 1.5F && std::abs(kReflected - (0.5F * kBare)) < 0.01F);
+    }
+}
+
+RAWFRAME_TEST(TheAirOfARoomHasTheRoomsLight) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    const std::shared_ptr<const texture::Texture> kGreen =
+        cubeOf({{{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}}});
+    const std::shared_ptr<const texture::Texture> kBlue =
+        cubeOf({{{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}}});
+    // As many green pictures more as there are cubes, and a blue one.
+    constexpr std::uint64_t kMost = 16;
+    constexpr std::uint64_t kOther = kPicture + kMost + 1;
+    const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) {
+        return id == kOther ? kBlue : id >= kPicture && id < kOther ? kGreen : nullptr;
+    };
+    // A black wall a hundred meters off through a haze that a red sky and
+    // ground light, and green rooms.
+    constexpr float kLight = 15000;
+    SceneFrame frame = facing(0, 0);
+    frame.tonemapper = render_scene::Tonemapper::Linear;
+    frame.dither = false;
+    frame.lights.environment = 0;
+    frame.lights.sky = {kLight, 0, 0};
+    frame.lights.ground = {kLight, 0, 0};
+    frame.air = render_scene::airOf(render_scene::Fog{.visibility = 200}, 0);
+    render_scene::MaterialBlob unlit = render_scene::noMaterial();
+    unlit[render_scene::kFlagsAt] = 1;
+    frame.materials = {unlit};
+    frame.draws = {box(200, 100, {0, 0, 0, 1})};
+    const auto kSeen = [&](std::vector<render_scene::SceneProbe> rooms) {
+        const bool kRoomed = !rooms.empty();
+        frame.probes = std::move(rooms);
+        const auto kPixels =
+            kRoomed
+                ? drawnWith(
+                      **framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::probesDrawn, kTextures)
+                : drawn(**framer, **made, frame, kMeshes, kTextures);
+        RAWFRAME_EXPECT(kPixels.has_value());
+        return kPixels.has_value() ? lightAt(*kPixels, kSide / 2, kSide / 2) : std::array<float, 3>{};
+    };
+    const auto kRoom = [](float middle, float half, std::uint64_t picture = kPicture) {
+        return render_scene::SceneProbe{
+            .position = {0, 0, -middle}, .half = {half, half, half}, .environment = picture, .intensity = kLight};
+    };
+    // A far one of each picture before the one the way goes through.
+    std::vector<render_scene::SceneProbe> many;
+    for (std::uint64_t at = 1; at <= kMost; ++at) {
+        many.push_back(kRoom(200 + (static_cast<float>(at) * 10), 5, kPicture + at));
+    }
+    many.push_back(kRoom(50, 20));
+    const auto kPasses = [&frame](float meters) {
+        return std::exp(-frame.air.extinction[0] * meters);
+    };
+    const std::array<float, 3> kOpen = kSeen({});
+    const float kWhole = kOpen[0] / (1 - kPasses(100));
+    // Six coaches in a green tunnel round the eye, each of a light of its own:
+    // one stretch more than a way holds, so the farthest coach goes.
+    std::vector<render_scene::SceneProbe> train;
+    float coached = 0;
+    for (int at = 0; at < 6; ++at) {
+        const float kMiddle = 20 + (static_cast<float>(at) * 10);
+        train.push_back(kRoom(kMiddle, 3, kOther));
+        train.back().intensity += static_cast<float>(at);
+        coached += at < 5 ? kPasses(kMiddle - 3) - kPasses(kMiddle + 3) : 0;
+    }
+    train.push_back(kRoom(50, 55));
+    // The eye in a room and the wall in another, two that lie in one
+    // another, one past the wall, and two that share a part with open air
+    // before and behind.
+    struct Case {
+        std::vector<render_scene::SceneProbe> rooms;
+        float green;
+        float blue = 0;
+    };
+    const std::vector<Case> kCases = {{{kRoom(0, 40), kRoom(100, 30)}, 1 - kPasses(40) + kPasses(70) - kPasses(100)},
+                                      {{kRoom(50, 60), kRoom(50, 60)}, 1 - kPasses(100)},
+                                      {{kRoom(200, 40)}, 0},
+                                      // Turned a quarter, its short side lies along the way.
+                                      {{{.position = {0, 0, -50},
+                                         .turn = {0, 0.70710678F, 0, 0.70710678F},
+                                         .half = {20, 60, 60},
+                                         .environment = kPicture,
+                                         .intensity = kLight}},
+                                       kPasses(30) - kPasses(70)},
+                                      {{kRoom(40, 20), kRoom(60, 20)}, kPasses(20) - kPasses(80)},
+                                      // A closet in a hall, and one the hall goes before.
+                                      {{kRoom(50, 10, kOther), kRoom(50, 30)},
+                                       kPasses(20) - kPasses(40) + kPasses(60) - kPasses(80),
+                                       kPasses(40) - kPasses(60)},
+                                      {{kRoom(50, 30), kRoom(50, 10, kOther)}, kPasses(20) - kPasses(80)},
+                                      {many, kPasses(30) - kPasses(70)},
+                                      {train, 1 - kPasses(100) - coached, coached}};
+    RAWFRAME_EXPECT(kOpen[0] > 0.1F && kOpen[0] < 0.9F && kOpen[1] < 0.004F);
+    for (const Case& kCase : kCases) {
+        const std::array<float, 3> kPixel = kSeen(kCase.rooms);
+        const float kRed = kWhole * (1 - kPasses(100) - kCase.green - kCase.blue);
+        RAWFRAME_EXPECT(std::abs(kPixel[0] - kRed) < 0.01F && std::abs(kPixel[1] - (kWhole * kCase.green)) < 0.01F &&
+                        std::abs(kPixel[2] - (kWhole * kCase.blue)) < 0.01F);
     }
 }

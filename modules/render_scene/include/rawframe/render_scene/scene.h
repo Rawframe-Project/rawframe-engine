@@ -427,6 +427,7 @@ struct ProbeInstance {
     world::EntityHandle entity;
     ReflectionProbe probe;
     std::array<double, 3> position{};
+    std::array<float, 4> rotation{0, 0, 0, 1};
 };
 
 /// A decal as the extract stage copies it out of the World, where its
@@ -454,16 +455,23 @@ struct SceneDecal {
 };
 
 /// A reflection probe as a device reads it: its box's middle
-/// relative to the eye, its half sides, what it holds, and its light's
+/// relative to the eye, how the box and what it holds are turned (a
+/// quaternion's x, y, z, w), its half sides, what it holds, and its light's
 /// scale.
 struct SceneProbe {
     std::array<float, 3> position{};
+    std::array<float, 4> turn{0, 0, 0, 1};
     std::array<float, 3> half{};
     std::uint64_t environment = 0;
     float intensity = 0;
 
     friend bool operator==(const SceneProbe&, const SceneProbe&) = default;
 };
+
+/// Where the eye is from the middle of `probe`'s box, along the box's axes.
+[[nodiscard]] std::array<float, 3> eyeIn(const SceneProbe& probe) noexcept;
+/// How far the eye is from `probe`'s box; nought within it.
+[[nodiscard]] float awayFrom(const SceneProbe& probe) noexcept;
 
 /// A punctual light as a device reads it: where it is relative to
 /// the eye, its reach, its intensity (linear color times candela), and, for
@@ -983,10 +991,11 @@ struct SceneLimits {
     std::size_t maximumDecalsPerCluster = 16;
     /// The maximum shadow-casting punctual lights per view.
     std::size_t maximumShadowedLights = 8;
-    /// The reflection probes a view resolves at once, and a
-    /// cluster holds.
+    /// The reflection probes a view resolves at once, and a cluster holds:
+    /// all of them, since the first it left out would be the largest, the
+    /// room the others stand in.
     std::size_t maximumProbes = 32;
-    std::size_t maximumProbesPerCluster = 8;
+    std::size_t maximumProbesPerCluster = 32;
     /// The post processes a view runs.
     std::size_t maximumPostProcesses = 8;
     /// The covers a view grows, each document once; and the straight pieces

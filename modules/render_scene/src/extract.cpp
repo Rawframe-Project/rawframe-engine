@@ -261,6 +261,7 @@ void Scene::extract(world::World& world, const world_animation::AnimationQueries
                     if (const auto* pose =
                             static_cast<const physics3d::Pose3D*>(world.getErased(instance.entity, *state.pose))) {
                         instance.position = {pose->x, pose->y, pose->z};
+                        instance.rotation = {pose->qx, pose->qy, pose->qz, pose->qw};
                     }
                 }
                 state.probes.push_back(instance);
