@@ -4,6 +4,7 @@
 #include "pipelines.h"
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/result/result.h"
+#include "timing.h"
 
 #include <array>
 #include <maul-rhi/frame.h>
@@ -42,8 +43,9 @@ public:
     /// What the frame shows: the blended picture, or `scene` without it.
     [[nodiscard]] mrhiResourceId shown(mrhiResourceId scene) const noexcept;
 
-    /// Its pass, reading the frame drawn into `scene` and its `motion`.
-    result::Status addPass(mrhiResourceId scene, mrhiResourceId motion);
+    /// Its pass, reading the frame drawn into `scene`, its `motion`, and the
+    /// `depth` that says which motion a texel takes.
+    result::Status addPass(mrhiResourceId scene, mrhiResourceId motion, mrhiResourceId depth);
 
     /// Its write, in the upload pass.
     result::Status write(mrhiPassId upload);
@@ -55,7 +57,13 @@ public:
     /// before only when the frame was submitted and antialiased.
     void ended(bool submitted) noexcept;
 
+    /// What times its pass on the GPU.
+    void timeBy(const PassTimer& timer) noexcept {
+        timer_ = &timer;
+    }
+
 private:
+    const PassTimer* timer_ = nullptr;
     void drop() noexcept;
     result::Status sized(std::uint32_t width, std::uint32_t height);
 
@@ -74,6 +82,7 @@ private:
     mrhiResourceId resolved_{};
     mrhiResourceId before_{};
     mrhiResourceId state_{};
+    mrhiResourceId depth_{};
     mrhiPassId pass_{};
 };
 

@@ -485,6 +485,52 @@ RAWFRAME_TEST(TemporalAntiAliasingBlendsEdgesWithoutGhosts) {
     }
     std::printf("where it was %d, where it is %d\n", at(*kMoved, 30, 32)[0], at(*kMoved, 42, 32)[0]);
     RAWFRAME_EXPECT(std::abs(at(*kMoved, 30, 32)[0] - kSky) < 6 && std::abs(at(*kMoved, 42, 32)[0] - kBox) < 6);
+    // A dark wire half a texel thick, aslant before the sky, moving sideways
+    // by `step` meters a frame, a quarter meter a texel: how much it darkens
+    // the sky where it is seen least, of the columns it crosses.
+    const auto kWire = [&](float step) {
+        constexpr float kTurn = 0.4F;
+        SceneDraw wire = box(8, 1, {0, 0, 0, 1});
+        wire.model = {std::cos(kTurn) * 30,
+                      std::sin(kTurn) * 30,
+                      0,
+                      0,
+                      std::sin(kTurn) * -0.07F,
+                      std::cos(kTurn) * 0.07F,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0.07F,
+                      0,
+                      0,
+                      0,
+                      -8,
+                      1};
+        std::optional<std::vector<std::byte>> seen;
+        for (int index = 0; index < 32; ++index) {
+            wire.model[12] = step * static_cast<float>(index - 31);
+            wire.previous = wire.model;
+            wire.previous[12] -= step;
+            frame.draws = {wire};
+            frame.temporal.jitter = render_scene::temporalJitter(static_cast<std::uint64_t>(index));
+            frame.temporal.history = index > 0;
+            seen = drawn(**framer, **made, frame, kMeshes);
+        }
+        int least = 255;
+        for (std::uint32_t x = 8; x < kSide - 8 && seen.has_value(); ++x) {
+            int darkest = 255;
+            for (std::uint32_t y = 0; y < kSide; ++y) {
+                darkest = std::min(darkest, at(*seen, x, y)[1]);
+            }
+            least = std::min(least, at(*seen, x, x < kSide / 2 ? 0 : kSide - 1)[1] - darkest);
+        }
+        return least;
+    };
+    const int kStanding = kWire(0);
+    const int kMoving = kWire(0.33F);
+    std::printf("a wire at rest darkens by %d, one that moves by %d\n", kStanding, kMoving);
+    RAWFRAME_EXPECT(kStanding > 10 && kMoving * 2 > kStanding);
 }
 
 RAWFRAME_TEST(PunctualLightsCastShadowsThroughTheirAtlas) {
