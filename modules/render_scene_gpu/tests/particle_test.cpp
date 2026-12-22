@@ -158,7 +158,9 @@ RAWFRAME_TEST(AStreakGoesBackAsDragLetItsParticleCome) {
     streaked.particles.records[0].through = 0.5F;
     streaked.particles.emitters[0].streak = 1;
     streaked.particles.emitters[0].drag = 1;
-    const auto kLong = drawn(**framer, **made, streaked, kMeshes);
+    // The first, once its pipeline is made.
+    const auto kLong =
+        drawnWith(**framer, **made, streaked, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
     streaked.particles.emitters[0].lifetime = 1;
     const auto kShort = drawn(**framer, **made, streaked, kMeshes);
     RAWFRAME_EXPECT(kSky.has_value() && kLong.has_value() && kShort.has_value());

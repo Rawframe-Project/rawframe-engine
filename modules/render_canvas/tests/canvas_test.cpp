@@ -437,13 +437,13 @@ RAWFRAME_TEST(ParticlesSitInTheCanvasPlane) {
     // Glowing sparks above the view's middle, turned a quarter so their up
     // is -X; and sparks past the view's right edge.
     const particles::ParticleEmitter kSparks{
-        .material = kGlow, .rate = 10, .lifetime = 1, .speed = 1, .sizeStart = 0.2F, .sizeEnd = 0.2F};
+        .material = kGlow, .rate = 8, .lifetime = 1, .speed = 1, .sizeStart = 0.2F, .sizeEnd = 0.2F};
     rig.place(kSparksId, kSparks, {.x = kX, .y = 3, .c = 0, .s = 1});
     rig.place(kSparksId, kSparks, {.x = kX + 12, .y = 0, .c = 1, .s = 0});
     // A streak, moved a meter between frames.
     const world::EntityHandle kStreak = rig.place(
         kStreakId, particles::Trail{.lifetime = 1, .spacing = 0.5F, .widthStart = 0.2F}, {.x = kX, .y = -2, .c = 1});
-    const CanvasCamera kCamera{.x = kX, .y = 0, .height = 10, .aspect = 1, .elapsed = 0.1F};
+    const CanvasCamera kCamera{.x = kX, .y = 0, .height = 10, .aspect = 1, .elapsed = 0.125F};
     static_cast<void>(rig.frame(kCamera));
     auto* pose = rig.world.get(kStreak, *rig.schema->key<physics2d::Pose2D>());
     RAWFRAME_EXPECT(pose != nullptr);
@@ -454,10 +454,10 @@ RAWFRAME_TEST(ParticlesSitInTheCanvasPlane) {
     RAWFRAME_EXPECT(near(kFrame.extent[0], 5) && near(kFrame.extent[1], 5));
     RAWFRAME_EXPECT(kFrame.particles.emitters.size() == 1 && kFrame.particles.emittersLeftOut == 0);
     if (kFrame.particles.emitters.size() == 1) {
-        // Two born a tenth of a second apart, the first gone that far.
+        // Two born an eighth of a second apart, the first gone that far.
         RAWFRAME_EXPECT(kFrame.particles.records.size() == 2);
         const particles::ParticleRecord& kDrawn = kFrame.particles.records[0];
-        RAWFRAME_EXPECT(near(kDrawn.place[0], -0.1F) && near(kDrawn.place[1], 3) && near(kDrawn.place[2], 0));
+        RAWFRAME_EXPECT(near(kDrawn.place[0], -0.125F) && near(kDrawn.place[1], 3) && near(kDrawn.place[2], 0));
         RAWFRAME_EXPECT(near(kDrawn.velocity[0], -1) && near(kDrawn.velocity[1], 0));
         // Its material by its place among the frame's: the glow's.
         RAWFRAME_EXPECT(kFrame.particles.emitters[0].material == 1);
