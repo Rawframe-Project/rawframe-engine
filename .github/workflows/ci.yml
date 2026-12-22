@@ -161,13 +161,14 @@ jobs:
           FILES: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
         run: |
           files=$(gh api --paginate "$FILES" --jq '.[].filename')
-          if grep -qE '\.metal\.mrsc$|^tools/metal_texts\.swift$' <<<"$files"; then
+          if grep -qE '\.metal\.mrsc$|^tools/metal_texts\.swift$|^third_party/maul-rhi/src/metal_pipeline\.m$' <<<"$files"; then
             echo "changed=true" >>"$GITHUB_OUTPUT"
           fi
 
   # Metal's compiler over the text of every container, where a pull request
-  # changes one. The cook writes that text on Linux, and otherwise a Mac that
-  # draws would be the first to read it.
+  # changes one, or the driver whose options the tool repeats. The cook writes
+  # that text on Linux, and otherwise a Mac that draws would be the first to
+  # read it.
   metal:
     needs: plan
     if: needs.plan.outputs.metal == 'true'

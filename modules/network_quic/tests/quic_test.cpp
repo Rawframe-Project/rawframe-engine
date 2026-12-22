@@ -12,6 +12,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <optional>
 #include <string>
@@ -731,6 +732,12 @@ RAWFRAME_TEST(ABrowserReachesTheServerOverWebTransport) {
         std::this_thread::sleep_for(std::chrono::milliseconds{1});
     }
     browser.join();
+    // A machine may lack the browser's Python packages; CI may not, or this
+    // would go quiet there (GitHub sets CI in every job).
+    if (said.contains("webtransport: not played") && std::getenv("CI") == nullptr) {
+        std::printf("skipped: %s\n", said.c_str());
+        return;
+    }
     RAWFRAME_EXPECT(browserSide.valid() && answeredStream && answeredDatagram);
     RAWFRAME_EXPECT(said.find("webtransport: answered") != std::string::npos);
     if (said.find("webtransport: answered") == std::string::npos) {

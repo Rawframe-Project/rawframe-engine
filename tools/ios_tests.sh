@@ -18,6 +18,9 @@ device="${RAWFRAME_IOS_DEVICE:-booted}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
+# The tests fail in CI where elsewhere they skip for want of a package.
+[ -z "${CI:-}" ] || export SIMCTL_CHILD_CI="$CI"
+
 failed=0
 passed=0
 for program in $(find "$tree" -type f -perm -u+x -path '*.app/rawframe_*_tests' | sort); do
@@ -25,7 +28,7 @@ for program in $(find "$tree" -type f -perm -u+x -path '*.app/rawframe_*_tests' 
     grep -qF -- "$pattern" <<<"$name" || continue
     scratch="$work/$name"
     mkdir -p "$scratch"
-    # simctl hands a SIMCTL_CHILD_ variable to the process without its
+    # simctl hands only a SIMCTL_CHILD_ variable to the process without its
     # prefix; macOS has no timeout(1), so Perl's alarm bounds the run.
     status=0
     SIMCTL_CHILD_TMPDIR="$scratch" perl -e 'alarm shift; exec @ARGV' 300 \
