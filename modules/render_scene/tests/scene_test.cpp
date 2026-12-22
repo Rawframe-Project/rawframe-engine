@@ -364,6 +364,9 @@ RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
         held.emplace_back("meadow.cover.rfmeta",
                           "{\n  \"schema\": 1,\n  \"resourceId\": \"f74744b34b06ca68df05dba0c8eb1972\",\n"
                           "  \"importer\": \"rawframe.cover\"\n}\n");
+        held.emplace_back("straw.rfmaterial.rfmeta",
+                          "{\n  \"schema\": 1,\n  \"resourceId\": \"a74744b34b06ca68df05dba0c8eb1972\",\n"
+                          "  \"importer\": \"rawframe.material\"\n}\n");
         const auto kFiles = world_kest::GameFiles::fromHeld("shown.game", std::move(held));
         RAWFRAME_EXPECT(kFiles.has_value());
         std::string report;
@@ -459,7 +462,7 @@ RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
     const std::string kGrows = kModel +
                                "component ad8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.road rawframe.spline.Spline\n"
                                "component bd8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.bend rawframe.spline.Point\ncover "
-                               "00000000000000e1 meadow.cover\n";
+                               "00000000000000e1 meadow.cover\nmaterial 00000000000000bb straw.rfmaterial\n";
     const std::string kPaths =
         "import rawframe.spline\n\nfn pave(roads: [spline.Spline], bends: [spline.Point]) {\n}\n" + kUses;
     const auto kMeadow = [&](std::string_view lines,
@@ -469,11 +472,12 @@ RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
         RAWFRAME_EXPECT(kMade.has_value() || kMade.error().code() == code(RenderSceneError::BadCover));
         return kMade.has_value();
     };
-    const std::string kKind = "kind grass\non turf 1 0.2 0.4\n";
+    const std::string kKind = "kind grass\non turf 1 0.2 0.4\ndraw 0 3ff8cd61f01cf46b 00000000000000bb\n";
     RAWFRAME_EXPECT(kMeadow("clear shown.road 3\n" + kKind));
     RAWFRAME_EXPECT(!kMeadow("clear shown.rood 3\n" + kKind) && !kMeadow("clear shown.look 3\n" + kKind));
     RAWFRAME_EXPECT(!kMeadow("clear shown.road 3\n" + kKind, "replicate shown.road\n"));
-    RAWFRAME_EXPECT(!kMeadow(kKind + "draw 0 00000000000000aa 00000000000000bb\n"));
+    RAWFRAME_EXPECT(!kMeadow(kKind + "draw 0 00000000000000aa 00000000000000bb\n") &&
+                    !kMeadow(kKind + "draw 0 3ff8cd61f01cf46b 00000000000000cc\n"));
 }
 
 RAWFRAME_TEST(TheTemporalInputsFollowTheEyeAndTheModels) {

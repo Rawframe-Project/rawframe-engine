@@ -23,7 +23,8 @@ namespace {
 
 /// Refuses a cover that names what the game has not, or what no client has:
 /// it would grow over the road it is to keep clear of, or show nothing.
-result::Status whole(const cover::Cover& cover, const world_kest::GameDescription& game) {
+result::Status whole(const cover::Cover& cover, const world_kest::GameFiles& files) {
+    const world_kest::GameDescription& game = files.description();
     const auto kReaches = [&game](const world_kest::GameComponent& component) {
         return std::ranges::contains(game.replicated, component.name) ||
                std::ranges::any_of(game.presentation, [&component](const world_kest::GamePresentation& each) {
@@ -54,7 +55,8 @@ result::Status whole(const cover::Cover& cover, const world_kest::GameDescriptio
                 !std::ranges::contains(game.meshes, kDraw.mesh, &world_kest::GameMesh::id)) {
                 return kRefused("a cover's kind draws a mesh the game has", kKind.name);
             }
-            if (!std::ranges::contains(game.materials, kDraw.material, &world_kest::GameMaterial::id)) {
+            // Those a mesh brings with it among them.
+            if (!std::ranges::contains(files.materials(), kDraw.material, &world_kest::GameMaterialResource::id)) {
                 return kRefused("a cover's kind draws with a material the game has", kKind.name);
             }
         }
@@ -371,7 +373,7 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
         if (!read.has_value()) {
             return std::unexpected<result::Error>{std::move(read).error().withContext("name", kCover.path)};
         }
-        RAWFRAME_TRY(whole(*read, kDescription).transform_error([&kCover](result::Error error) {
+        RAWFRAME_TRY(whole(*read, game).transform_error([&kCover](result::Error error) {
             return std::move(error).withContext("cover", kCover.path);
         }));
         loaded.coverDocuments.push_back(
