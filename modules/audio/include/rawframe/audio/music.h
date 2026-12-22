@@ -100,6 +100,10 @@ struct MusicLimits {
 /// path.
 [[nodiscard]] result::Result<MusicDeclaration> readMusic(std::string_view text, const MusicLimits& limits = {});
 
+/// Whether a stem may be `sound`: heard flat, and all there when its clip
+/// begins, so neither spatial nor on demand, whose first play is missed.
+[[nodiscard]] bool playsAsStem(const SoundDeclaration& sound) noexcept;
+
 /// Where the music is: the clip sounding, and in it the bar and the beat in
 /// the bar, from nought, and how far into that beat, nought to one.
 struct MusicPosition {
@@ -129,8 +133,8 @@ class Music {
 public:
     /// Plays `declaration` through `sounds` on `mixer`'s clock, each stem
     /// the sound at its place in `stems`: every clip's stems in order, then
-    /// the next clip's. Refuses a stem's sound the Sounds lack or one that
-    /// is spatial, and a count of stems unlike the declaration's.
+    /// the next clip's. Refuses a stem's sound the Sounds lack or one no stem
+    /// may be (`playsAsStem`), and a count of stems unlike the declaration's.
     [[nodiscard]] static result::Result<std::unique_ptr<Music>> create(Sounds& sounds,
                                                                        Mixer& mixer,
                                                                        MusicDeclaration declaration,
@@ -141,17 +145,37 @@ public:
     Music& operator=(const Music&) = delete;
     ~Music();
 
+    // The music goes to one thing at a time: the clip or the playlist that
+    // plays, or that a through clip leads to, or silence. A change waits
+    // for its frame beside it, one at most. What is asked, against both:
+    //
+    //                  asked for        asked for        asked for   silence
+    //                  where it goes    where the change  another
+    //                                   goes
+    //   silent         nothing          nothing          begins      nothing
+    //   silent, a      the start is     nothing          the start   the start is
+    //    start waits    dropped                           is another  dropped
+    //   goes to A      nothing          -                by A's way  fades out
+    //   goes to A, a   the change is    nothing          the change  fades out
+    //    change waits   dropped                           is another
+    //
+    // A change whose frame went by unhanded, and a clip whose end did, as
+    // after a stall, land on the next of what they were to land on: missed
+    // clips are not played, and the bars go on as if they had been.
+
     /// Goes to the clip or the playlist `name` by the transition from the
     /// clip playing to it (the first naming that clip, then the first
     /// naming none), or at once without fades if no transition names it;
     /// with nothing playing, it begins at once, fading in as the transition
     /// says, through no clip on the way; and given `grid`, the seconds a
     /// grid of bars outside it (the World's) has run now, negative before
-    /// it begins, on that grid's next bar, in the bars of the first clip it
-    /// plays. Asked for what already plays, or what a change already goes
-    /// to, nothing changes. False for a name the document lacks.
+    /// it begins, on that grid's next bar, its first at the soonest, in the
+    /// bars of the first clip it plays. Asked for what a change already goes
+    /// to, nothing changes; for what plays, it plays on, and a change that
+    /// waited is dropped. False for a name the document lacks.
     bool play(std::string_view name, std::optional<double> grid = std::nullopt);
-    /// Fades the music out over `fade` seconds, on `on`.
+    /// Fades the music out over `fade` seconds, on `on`; a start from
+    /// silence that waits is dropped.
     void stop(float fade, MusicOn on = MusicOn::Now);
     /// Every stem named `stem`, now and in clips to come, moves to
     /// `decibels` (at most +24, silence below -80) over `seconds`. False

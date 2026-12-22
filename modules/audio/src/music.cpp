@@ -252,6 +252,8 @@ constexpr float kSilence = -80;
 /// The changes handled in one update at most: a change and the clips it
 /// begins, bounded however short the clips.
 constexpr int kMostChangesPerUpdate = 16;
+/// The frames a start waits for its grid at most: years, and still exact.
+constexpr double kFarthest = 1e15;
 
 } // namespace
 
@@ -304,10 +306,13 @@ struct Music::State {
     std::vector<Segment> segments;
 
     /// A change not yet handed to the mixer: to `to` (none to stop), from
-    /// `frame`.
+    /// `frame`, which is where `on` lands or, `every` above nought, on a
+    /// grid of so many frames.
     struct Pending {
         std::optional<std::size_t> to;
         std::uint64_t frame = 0;
+        MusicOn on = MusicOn::Now;
+        std::uint64_t every = 0;
         float fadeOut = 0;
         float fadeIn = 0;
         std::optional<std::size_t> through;
@@ -346,16 +351,39 @@ struct Music::State {
         return segments.empty() ? nullptr : &segments.front();
     }
 
-    /// The first frame from `earliest` that `on` lands on.
+    /// The first frame from `earliest` a change is heard on cleanly.
+    [[nodiscard]] std::uint64_t soonest() const noexcept {
+        return mixer->clock() + static_cast<std::uint64_t>(framesOf(settings.marginSeconds));
+    }
+
+    /// Where the music goes: a clip or a playlist, or none for silence.
+    [[nodiscard]] std::optional<std::size_t> goal() const noexcept {
+        if (!playing) {
+            return std::nullopt;
+        }
+        return after ? *after : playlist ? declaration.clips.size() + *playlist : segments.back().clip;
+    }
+
+    /// The first frame from `earliest` that `on` lands on. A clip handed
+    /// over but not begun has its start to land on; past the last one's end
+    /// its bars go on.
     [[nodiscard]] std::uint64_t landing(MusicOn on, std::uint64_t earliest) const noexcept {
         const Segment* segment = playing ? segmentAt(earliest) : nullptr;
         if (segment == nullptr || on == MusicOn::Now) {
             return earliest;
         }
-        if (on == MusicOn::End || earliest >= segment->end) {
-            return std::max(segment->end, earliest);
-        }
         const MusicClip& kClip = declaration.clips[segment->clip];
+        if (earliest > segment->end) {
+            const double kBar = beatFrames(segment->clip) * kClip.beatsPerBar;
+            const double kBars = std::ceil(static_cast<double>(earliest - segment->end) / kBar);
+            return segment->end + static_cast<std::uint64_t>(std::llround(kBars * kBar));
+        }
+        if (on == MusicOn::End) {
+            return segment->end;
+        }
+        if (earliest <= segment->start) {
+            return segment->start;
+        }
         const double kStep = beatFrames(segment->clip) * (on == MusicOn::Bar ? kClip.beatsPerBar : 1);
         const double kSteps = std::ceil(static_cast<double>(earliest - segment->start) / kStep);
         return std::min(segment->end, segment->start + static_cast<std::uint64_t>(std::llround(kSteps * kStep)));
@@ -447,7 +475,7 @@ struct Music::State {
         // A looping stem would sound on past its clip's end.
         for (const auto& [kStem, kInstance] : kEnding.playing) {
             if (sounds->declaration(stems[kStem])->loop) {
-                sounds->stop(kInstance, 0, start);
+                sounds->stop(kInstance, 0, kEnding.end);
             }
         }
         if (after) {
@@ -516,6 +544,10 @@ struct Music::State {
     }
 };
 
+bool playsAsStem(const SoundDeclaration& sound) noexcept {
+    return !sound.attenuation && sound.loading != Loading::OnDemand;
+}
+
 Music::Music(std::unique_ptr<State> state) noexcept : state_(std::move(state)) {
 }
 
@@ -542,8 +574,8 @@ result::Result<std::unique_ptr<Music>> Music::create(Sounds& sounds,
     }
     for (const std::size_t kSound : stems) {
         const SoundDeclaration* kDeclared = sounds.declaration(kSound);
-        if (kDeclared == nullptr || kDeclared->attenuation) {
-            return refuse(AudioError::BadPlay, "a stem's sound is one the Sounds have, and not spatial");
+        if (kDeclared == nullptr || !playsAsStem(*kDeclared)) {
+            return refuse(AudioError::BadPlay, "a stem's sound is one the Sounds have, neither spatial nor on demand");
         }
     }
     if (!(settings.leadSeconds > 0) || !(settings.marginSeconds >= 0) ||
@@ -571,50 +603,53 @@ bool Music::play(std::string_view name, std::optional<double> grid) {
     if (!to) {
         return false;
     }
-    // What plays, or what a change already goes to, stays.
-    if (state.pending ? state.pending->to == to
-                      : state.playing && !state.after &&
-                            (state.playlist ? kDeclared.clips.size() + *state.playlist == *to
-                                            : state.segments.back().clip == *to)) {
+    // What a change already goes to stays, and what plays plays on.
+    if (state.pending && state.pending->to == to) {
         return true;
     }
-    const std::uint64_t kEarliest =
-        state.mixer->clock() + static_cast<std::uint64_t>(state.framesOf(state.settings.marginSeconds));
+    if (state.goal() == to) {
+        state.pending.reset();
+        return true;
+    }
+    const std::uint64_t kEarliest = state.soonest();
     const MusicTransition* kWay = state.transition(*to);
-    // From nothing, at once, fading in as the transition says but through
-    // no clip on the way.
-    const bool kFromSilence = !state.playing && !state.pending;
-    const MusicOn kOn = kWay != nullptr && !kFromSilence ? kWay->on : MusicOn::Now;
-    std::uint64_t frame = state.landing(kOn, kEarliest);
-    if (kFromSilence && grid && std::isfinite(*grid)) {
-        // The next bar of the outside grid, in the first clip's bars.
+    State::Pending change{.to = to};
+    if (kWay != nullptr) {
+        change.fadeIn = kWay->fadeIn;
+    }
+    if (state.playing) {
+        change.on = kWay != nullptr ? kWay->on : MusicOn::Now;
+        change.fadeOut = kWay != nullptr ? kWay->fadeOut : 0.0F;
+        change.through = kWay != nullptr ? kWay->through : std::nullopt;
+        change.frame = state.landing(change.on, kEarliest);
+    } else if (grid && std::isfinite(*grid)) {
+        // From silence, the next bar of the outside grid, in the first
+        // clip's bars, or its first where it has yet to begin.
         const std::size_t kFirst =
             *to < kDeclared.clips.size() ? *to : kDeclared.playlists[*to - kDeclared.clips.size()].clips[0];
         const double kBar = 60.0 / kDeclared.clips[kFirst].tempo * kDeclared.clips[kFirst].beatsPerBar;
-        const double kInto = *grid - std::floor(*grid / kBar) * kBar;
-        const std::uint64_t kNow = state.mixer->clock();
-        frame = kNow + static_cast<std::uint64_t>(std::llround(state.framesOf(kInto > 0 ? kBar - kInto : 0.0)));
-        while (frame < kEarliest) {
-            frame += static_cast<std::uint64_t>(std::llround(state.framesOf(kBar)));
+        const double kLeft = *grid < 0 ? -*grid : (std::ceil(*grid / kBar) * kBar) - *grid;
+        change.every = static_cast<std::uint64_t>(std::llround(state.framesOf(kBar)));
+        change.frame = state.mixer->clock() + static_cast<std::uint64_t>(std::min(state.framesOf(kLeft), kFarthest));
+        while (change.frame < kEarliest) {
+            change.frame += change.every;
         }
+    } else {
+        change.frame = kEarliest;
     }
-    state.pending = State::Pending{.to = to,
-                                   .frame = frame,
-                                   .fadeOut = kWay != nullptr ? kWay->fadeOut : 0.0F,
-                                   .fadeIn = kWay != nullptr ? kWay->fadeIn : 0.0F,
-                                   .through = kWay != nullptr && !kFromSilence ? kWay->through : std::nullopt};
+    state.pending = change;
     return true;
 }
 
 void Music::stop(float fade, MusicOn on) {
     State& state = *state_;
-    const std::uint64_t kEarliest =
-        state.mixer->clock() + static_cast<std::uint64_t>(state.framesOf(state.settings.marginSeconds));
-    state.pending = State::Pending{.to = std::nullopt,
-                                   .frame = state.landing(on, kEarliest),
-                                   .fadeOut = std::isfinite(fade) ? std::clamp(fade, 0.0F, 60.0F) : 0.0F,
-                                   .fadeIn = 0,
-                                   .through = std::nullopt};
+    state.pending.reset();
+    if (state.playing) {
+        state.pending = State::Pending{.to = std::nullopt,
+                                       .frame = state.landing(on, state.soonest()),
+                                       .on = on,
+                                       .fadeOut = std::isfinite(fade) ? std::clamp(fade, 0.0F, 60.0F) : 0.0F};
+    }
 }
 
 bool Music::setLevel(std::string_view stem, float decibels, float seconds) {
@@ -638,13 +673,22 @@ void Music::update(float seconds) {
     State& state = *state_;
     const std::uint64_t kNow = state.mixer->clock();
     const std::uint64_t kHorizon = kNow + static_cast<std::uint64_t>(state.framesOf(state.settings.leadSeconds));
+    if (state.pending && state.pending->frame < kNow) {
+        State::Pending& missed = *state.pending;
+        if (missed.every == 0) {
+            missed.frame = state.landing(missed.on, state.soonest());
+        } else {
+            missed.frame += (((state.soonest() - missed.frame) / missed.every) + 1) * missed.every;
+        }
+    }
     for (int handled = 0; handled < kMostChangesPerUpdate; ++handled) {
         if (state.pending && state.pending->frame <= kHorizon) {
             const State::Pending kChange = *state.pending;
             state.pending.reset();
             state.change(kChange);
         } else if (state.playing && !state.segments.empty() && state.segments.back().end <= kHorizon) {
-            state.next(state.segments.back().end);
+            const std::uint64_t kEnd = state.segments.back().end;
+            state.next(kEnd < kNow ? state.landing(MusicOn::End, state.soonest()) : kEnd);
         } else {
             break;
         }

@@ -17,6 +17,7 @@
 #include "rawframe/world_kest/game_files.h"
 
 #include <algorithm>
+#include <set>
 #include <string>
 
 namespace rawframe::cook {
@@ -298,10 +299,15 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
         if (!kLayout.has_value()) {
             return unreadable("a mixer document does not read", kDescription.audio->mixer, kLayout.error());
         }
+        std::set<std::uint64_t> stems;
         for (const world_kest::GameSound& sound : kDescription.audio->sounds) {
             RAWFRAME_TRY_ASSIGN(const std::string_view kSound, keep(reads, game, sound.path));
-            if (const auto kRead = audio::readSound(kSound, *kLayout); !kRead.has_value()) {
+            const auto kRead = audio::readSound(kSound, *kLayout);
+            if (!kRead.has_value()) {
                 return unreadable("a sound document does not read against the mixer", sound.path, kRead.error());
+            }
+            if (audio::playsAsStem(*kRead)) {
+                stems.insert(sound.id);
             }
         }
         if (!kDescription.audio->acoustics.empty()) {
@@ -318,8 +324,9 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
             }
             for (const audio::MusicClip& clip : kRead->clips) {
                 for (const audio::MusicStem& stem : clip.stems) {
-                    if (!std::ranges::contains(kDescription.audio->sounds, stem.sound, &world_kest::GameSound::id)) {
-                        return refuse("a music stem names a sound the game does not declare",
+                    if (!stems.contains(stem.sound)) {
+                        return refuse("a music stem names a sound the game does not declare, or a spatial or "
+                                      "on-demand one",
                                       kDescription.audio->music);
                     }
                 }

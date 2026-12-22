@@ -641,11 +641,13 @@ result::Result<GameAudio> loadGameAudio(const world_kest::GameFiles& game, const
         }
         for (const audio::MusicClip& clip : music->clips) {
             for (const audio::MusicStem& stem : clip.stems) {
-                if (!std::ranges::contains(
-                        loaded.sounds, stem.sound, &std::pair<std::uint64_t, audio::SoundDeclaration>::first)) {
-                    return refuse(result::ErrorClass::InvalidArgument,
-                                  WorldAudioError::BadComponents,
-                                  "a music stem names a sound the game does not declare");
+                const auto kSound = std::ranges::find(
+                    loaded.sounds, stem.sound, &std::pair<std::uint64_t, audio::SoundDeclaration>::first);
+                if (kSound == loaded.sounds.end() || !audio::playsAsStem(kSound->second)) {
+                    return refuse(
+                        result::ErrorClass::InvalidArgument,
+                        WorldAudioError::BadComponents,
+                        "a music stem names a sound the game does not declare, or a spatial or on-demand one");
                 }
             }
         }
