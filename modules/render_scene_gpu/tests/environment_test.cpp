@@ -18,7 +18,6 @@
 #include "rawframe/texture/texture.h"
 
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -26,7 +25,6 @@
 #include <cstdlib>
 #include <memory>
 #include <numbers>
-#include <thread>
 #include <utility>
 
 using namespace rawframe;
@@ -491,8 +489,7 @@ RAWFRAME_TEST(ASkyBetweenTwoPicturesIsTheirMix) {
         // The first frames may lack the skies' pipeline and show one
         // picture alone.
         auto pixels = drawn(**framer, **made, frame, kMeshes, kTextures);
-        for (int tries = 0; tries < 500 && !(*made)->settled(); ++tries) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        for (int tries = 0; tries < 1000 && !(*made)->settled(); ++tries) {
             pixels = drawn(**framer, **made, frame, kMeshes, kTextures);
         }
         RAWFRAME_EXPECT(pixels.has_value());
