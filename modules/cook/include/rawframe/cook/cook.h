@@ -168,12 +168,16 @@ struct Importer {
     /// Cooks the source's bytes under normalized settings, reading anything
     /// else it needs through `reads`. Must give the same bytes for the same
     /// inputs: every cook is done twice and compared. It may hold what it
-    /// runs besides this tool.
+    /// runs besides this tool. Several sources may be cooked by it at once.
     std::function<result::Result<Artifact>(std::span<const std::byte> source, std::string_view settings, Reads& reads)>
         cook;
     /// The digest of the tools the importer runs besides this one, in its
     /// key (tool identity is always in the key); nought for none.
     base::Sha256Digest tools{};
+    /// Cooked on the thread that asked for the cook, never beside others: for
+    /// one that compiles Kest, whose compiler goes as deep into the stack as
+    /// a program nests, where some systems give any other thread a small one.
+    bool onCallingThread = false;
 };
 
 /// One source a cook is about to cook or reuse: its place among the
@@ -196,6 +200,9 @@ struct CookRequest {
     std::filesystem::path output;
     /// A derived-data cache, reused across cooks; none cooks everything.
     std::optional<std::filesystem::path> cache;
+    /// The most bytes the cache is left with: past it, what was used longest
+    /// ago goes.
+    std::uintmax_t cacheBytes = std::uintmax_t{8} << 30U;
     std::span<const Importer> importers;
     /// The digest of the tool doing the cook: in every key, so a changed
     /// tool never reuses what another made.
@@ -208,9 +215,12 @@ struct CookRequest {
     /// The `variants_per_package`: the most material variants the
     /// artifacts' reports may count together.
     std::int64_t maximumVariants = 4096;
-    /// Told each source before it is cooked, and asked whether to go on:
-    /// false stops the cook there, publishing nothing, as a failure would.
-    /// None cooks every source.
+    /// How many sources are cooked at once. What is published, its order and
+    /// what is reported are the same for any number.
+    std::size_t atOnce = 1;
+    /// Told each source before it is cooked, in order and on the calling
+    /// thread, and asked whether to go on: false stops the cook there,
+    /// publishing nothing, as a failure would. None cooks every source.
     std::function<bool(const CookStep&)> step;
 };
 

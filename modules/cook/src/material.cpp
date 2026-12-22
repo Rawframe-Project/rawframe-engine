@@ -1,5 +1,7 @@
 #include "rawframe/cook/material.h"
 
+#include "carried.h"
+#include "put.h"
 #include "rawframe/base/secure_random.h"
 #include "rawframe/content/sidecar.h"
 #include "rawframe/cook/errors.h"
@@ -16,6 +18,7 @@
 #include <cstdint>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -105,6 +108,155 @@ std::vector<std::byte> bytesOf(const std::filesystem::path& path) {
     return made;
 }
 
+/// The containers a program was built into: the scene's and the shadow's, a
+/// backend each.
+struct Built {
+    std::array<std::vector<std::byte>, material::kProgramContainers> scene;
+    std::array<std::vector<std::byte>, material::kProgramContainers> shadow;
+
+    friend bool operator==(const Built&, const Built&) = default;
+};
+
+/// One run of the toolchain on one program, in a directory of its own, which
+/// goes with it.
+class Building {
+public:
+    Building() = default;
+    Building(const Building&) = delete;
+    Building& operator=(const Building&) = delete;
+    ~Building() {
+        child_.reset();
+        std::error_code ignored;
+        if (!work_.empty()) {
+            std::filesystem::remove_all(work_, ignored);
+        }
+    }
+
+    result::Status start(const material::GeneratedSlang& generated, const ShaderTools& tools) {
+        RAWFRAME_TRY_ASSIGN(work_, freshDirectory());
+        {
+            std::ofstream written{work_ / "program.slang", std::ios::binary};
+            written << generated.source;
+        }
+        if (!generated.bindings.empty()) {
+            std::ofstream written{work_ / "program.json", std::ios::binary};
+            written << generated.bindings;
+        }
+        auto child = process::Child::start(process::ChildSettings{
+            .program = tools.python,
+            .arguments = {tools.generator.string(), "--material", (work_ / "program.slang").string(), work_.string()},
+            .output = work_ / "toolchain.log"});
+        if (!child.has_value()) {
+            return toolFailed("the shader toolchain did not start: " + std::string{child.error().description()});
+        }
+        child_.emplace(std::move(*child));
+        return {};
+    }
+
+    result::Result<Built> finish() {
+        std::optional<int> exited;
+        while (!(exited = child_->exited()).has_value()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{20});
+        }
+        if (*exited != 0) {
+            const std::vector<std::byte> kLog = bytesOf(work_ / "toolchain.log");
+            // Its end, where a tool's error and Python's exception are said.
+            const std::size_t kKept = std::min<std::size_t>(kLog.size(), 2000);
+            return toolFailed("the shader toolchain failed building a program material: " +
+                              std::string{reinterpret_cast<const char*>(kLog.data() + (kLog.size() - kKept)), kKept});
+        }
+        constexpr std::array<std::string_view, material::kProgramContainers> kSuffixes = {
+            ".mrsc", ".metal.mrsc", ".d3d12.mrsc"};
+        Built made;
+        for (std::size_t at = 0; at < kSuffixes.size(); ++at) {
+            made.scene.at(at) = bytesOf(work_ / ("scene" + std::string{kSuffixes.at(at)}));
+            made.shadow.at(at) = bytesOf(work_ / ("shadow" + std::string{kSuffixes.at(at)}));
+        }
+        return made;
+    }
+
+private:
+    std::filesystem::path work_;
+    std::optional<process::Child> child_;
+};
+
+/// Where a program is kept: a digest of all it is built from.
+std::filesystem::path keptAt(const material::GeneratedSlang& generated, const ShaderTools& tools) {
+    base::Sha256 key;
+    key.update("rawframe.program.v1");
+    key.update(tools.identity);
+    key.update(std::to_string(generated.source.size()) + " ");
+    key.update(generated.source);
+    key.update(generated.bindings);
+    constexpr std::string_view kHex = "0123456789abcdef";
+    std::string named;
+    for (const std::byte kByte : key.finish()) {
+        named += kHex[std::to_integer<unsigned>(kByte) >> 4U];
+        named += kHex[std::to_integer<unsigned>(kByte) & 0xFU];
+    }
+    return tools.programs / named;
+}
+
+/// A kept program: its digest, then what encodeProgram writes of its
+/// containers alone. None where it is not there whole.
+std::optional<Built> kept(const std::filesystem::path& path) {
+    const std::vector<std::byte> kFile = bytesOf(path);
+    constexpr std::size_t kDigest = std::tuple_size_v<base::Sha256Digest>;
+    if (kFile.size() <= kDigest ||
+        !std::ranges::equal(std::span{kFile}.first(kDigest), base::sha256(std::span{kFile}.subspan(kDigest)))) {
+        return std::nullopt;
+    }
+    auto read = material::decodeProgram(std::span{kFile}.subspan(kDigest));
+    if (!read.has_value()) {
+        return std::nullopt;
+    }
+    markUsed(path);
+    return Built{.scene = std::move(read->containers), .shadow = std::move(read->shadows)};
+}
+
+/// A cache is only ever a saving: failing to fill it fails nothing.
+void keep(const std::filesystem::path& path, const Built& built) {
+    material::ProgramMaterial made;
+    made.containers = built.scene;
+    made.shadows = built.shadow;
+    const std::vector<std::byte> kBytes = material::encodeProgram(made);
+    const base::Sha256Digest kDigest = base::sha256(kBytes);
+    static_cast<void>(put(path, {kDigest, kBytes}));
+}
+
+/// The program's containers. One to be kept is built twice at once and kept
+/// only where both are the same, so what the cook's second time finds here
+/// was compared as everything else it cooks is.
+result::Result<Built> buildProgram(const material::GeneratedSlang& generated, const ShaderTools& tools) {
+    Building first;
+    if (tools.programs.empty()) {
+        RAWFRAME_TRY(first.start(generated, tools));
+        return first.finish();
+    }
+    const std::filesystem::path kPlace = keptAt(generated, tools);
+    if (std::optional<Built> found = kept(kPlace); found.has_value()) {
+        return std::move(*found);
+    }
+    Building second;
+    RAWFRAME_TRY(first.start(generated, tools));
+    RAWFRAME_TRY(second.start(generated, tools));
+    RAWFRAME_TRY_ASSIGN(Built made, first.finish());
+    RAWFRAME_TRY_ASSIGN(const Built kAgain, second.finish());
+    if (tools.unchanged && !tools.unchanged()) {
+        return toolFailed("a file of the shader toolchain changed while a program material was built; cook again");
+    }
+    if (made != kAgain) {
+        return std::unexpected<result::Error>{
+            result::fail(result::ErrorClass::FailedPrecondition,
+                         kCookDomain,
+                         code(CookError::Nondeterministic),
+                         "the shader toolchain built one program material in two ways")
+                .error()};
+    }
+    keep(kPlace, made);
+    return made;
+}
+
 /// A graph the blob cannot fold, written as Slang and linked into the
 /// scene's containers by the shader toolchain: a program material,
 /// one variant at the high quality; for an instance's switched variant,
@@ -114,39 +266,7 @@ result::Result<Artifact> cookProgram(const graph::Document& document,
                                      const ShaderTools& tools,
                                      const material::InstanceValues* values = nullptr) {
     RAWFRAME_TRY_ASSIGN(const material::GeneratedSlang kGenerated, material::generateSlang(document));
-    RAWFRAME_TRY_ASSIGN(const std::filesystem::path kWork, freshDirectory());
-    const auto kRemove = [&kWork] {
-        std::error_code ignored;
-        std::filesystem::remove_all(kWork, ignored);
-    };
-    {
-        std::ofstream written{kWork / "program.slang", std::ios::binary};
-        written << kGenerated.source;
-    }
-    if (!kGenerated.bindings.empty()) {
-        std::ofstream written{kWork / "program.json", std::ios::binary};
-        written << kGenerated.bindings;
-    }
-    auto child = process::Child::start(process::ChildSettings{
-        .program = tools.python,
-        .arguments = {tools.generator.string(), "--material", (kWork / "program.slang").string(), kWork.string()},
-        .output = kWork / "toolchain.log"});
-    if (!child.has_value()) {
-        kRemove();
-        return toolFailed("the shader toolchain did not start: " + std::string{child.error().description()});
-    }
-    std::optional<int> exited;
-    while (!(exited = child->exited()).has_value()) {
-        std::this_thread::sleep_for(std::chrono::milliseconds{20});
-    }
-    if (*exited != 0) {
-        const std::vector<std::byte> kLog = bytesOf(kWork / "toolchain.log");
-        kRemove();
-        // Its end, where a tool's error and Python's exception are said.
-        const std::size_t kKept = std::min<std::size_t>(kLog.size(), 2000);
-        return toolFailed("the shader toolchain failed building a program material: " +
-                          std::string{reinterpret_cast<const char*>(kLog.data() + (kLog.size() - kKept)), kKept});
-    }
+    RAWFRAME_TRY_ASSIGN(Built built, buildProgram(kGenerated, tools));
     material::ProgramMaterial made{.shading = kGenerated.shading,
                                    .blend = kGenerated.blend,
                                    .alphaCutoff = kGenerated.alphaCutoff,
@@ -154,15 +274,9 @@ result::Result<Artifact> cookProgram(const graph::Document& document,
                                    .moves = kGenerated.moves,
                                    .transmits = kGenerated.transmits,
                                    .parameters = kGenerated.parameters,
-                                   .textures = kGenerated.textures};
-    // The scene's containers and the shadow's, a backend each.
-    constexpr std::array<std::string_view, material::kProgramContainers> kSuffixes = {
-        ".mrsc", ".metal.mrsc", ".d3d12.mrsc"};
-    for (std::size_t at = 0; at < kSuffixes.size(); ++at) {
-        made.containers.at(at) = bytesOf(kWork / ("scene" + std::string{kSuffixes.at(at)}));
-        made.shadows.at(at) = bytesOf(kWork / ("shadow" + std::string{kSuffixes.at(at)}));
-    }
-    kRemove();
+                                   .textures = kGenerated.textures,
+                                   .containers = std::move(built.scene),
+                                   .shadows = std::move(built.shadow)};
     if (values != nullptr) {
         made.parameters = values->parameters;
         for (std::size_t slot = 0; slot < made.textures.size(); ++slot) {

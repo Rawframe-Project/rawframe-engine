@@ -69,7 +69,7 @@ result::Result<Artifact> cookMod(std::span<const std::byte> source, std::string_
 } // namespace
 
 Importer modImporter() noexcept {
-    return Importer{.identity = "rawframe.mod", .normalize = &normalize, .cook = &cookMod};
+    return Importer{.identity = "rawframe.mod", .normalize = &normalize, .cook = &cookMod, .onCallingThread = true};
 }
 
 } // namespace rawframe::cook

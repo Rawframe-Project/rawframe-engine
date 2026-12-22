@@ -144,6 +144,54 @@ RAWFRAME_TEST(TheCacheIsKeyedOnEveryInputAndVerified) {
     RAWFRAME_EXPECT(kCorrupt.cooked == 2 && kCorrupt.reused == 0 && kCorrupt.failures.empty());
 }
 
+RAWFRAME_TEST(ACacheIsHeldToItsBoundOldestUseFirst) {
+    const Project kProject;
+    static_cast<void>(kProject.cook());
+    const auto kCook = [&kProject](std::uintmax_t most) {
+        static const std::array<Importer, 1> kImporters = {audioImporter()};
+        base::Sha256Digest toolchain{};
+        toolchain[0] = std::byte{1};
+        return *cookSources(CookRequest{.sources = kProject.sources,
+                                        .output = kProject.output,
+                                        .cache = kProject.cache,
+                                        .cacheBytes = most,
+                                        .importers = kImporters,
+                                        .toolchain = toolchain});
+    };
+    std::uintmax_t held = 0;
+    for (const auto& each : fs::recursive_directory_iterator{kProject.cache}) {
+        held += each.is_regular_file() ? each.file_size() : 0;
+    }
+    // Something nobody used for a day goes before what this cook reads.
+    writeText(kProject.cache / "objects" / "old", std::string(100, 'x'));
+    fs::last_write_time(kProject.cache / "objects" / "old", fs::file_time_type::clock::now() - std::chrono::hours{24});
+    RAWFRAME_EXPECT(kCook(held).reused == 2 && !fs::exists(kProject.cache / "objects" / "old"));
+    RAWFRAME_EXPECT(kCook(0).reused == 2 && kCook(held).cooked == 2);
+}
+
+RAWFRAME_TEST(NoPartOfAFileOutlivesItsCook) {
+    const Project kProject;
+    static_cast<void>(kProject.cook());
+    // One left by a cook that was ended goes; one of a cook at work stays.
+    const fs::path kObjects = kProject.output / "objects";
+    writeText(kObjects / "ended.1.part", "x");
+    fs::last_write_time(kObjects / "ended.1.part", fs::file_time_type::clock::now() - std::chrono::hours{2});
+    writeText(kObjects / "working.2.part", "x");
+    static_cast<void>(kProject.cook());
+    RAWFRAME_EXPECT(!fs::exists(kObjects / "ended.1.part") && fs::exists(kObjects / "working.2.part"));
+    fs::remove(kObjects / "working.2.part");
+    // Where a file cannot be put in its place, its part goes too.
+    for (const auto& each : fs::directory_iterator{kObjects}) {
+        const fs::path kArtifact = each.path();
+        fs::remove(kArtifact);
+        fs::create_directories(kArtifact / "in the way");
+    }
+    RAWFRAME_EXPECT(failedWith(kProject.cook(), CookError::WriteFailed));
+    RAWFRAME_EXPECT(std::ranges::none_of(fs::directory_iterator{kObjects}, [](const fs::directory_entry& each) {
+        return each.path().extension() == ".part";
+    }));
+}
+
 namespace {
 
 /// An importer whose source names a directory: it gathers every `.part`

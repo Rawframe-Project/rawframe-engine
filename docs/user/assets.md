@@ -124,7 +124,7 @@ A frame shows at most 8 covers, one two entities show only once, on the 64 terra
 ## Cooking
 
 ```sh
-rawframe-cook [--target <profile>] <game directory> <output> [<cache>]
+rawframe-cook [--target <profile>] [--jobs <count>] <game directory> <output> [<cache>]
 ```
 
 The target profile says what the artifacts run on, and a texture not kept exact is block-compressed for it:
@@ -137,7 +137,9 @@ The target profile says what the artifacts run on, and a texture not kept exact 
 
 `rawframe-export` cooks for its own target: `android` and `ios` for a phone, `web` for a browser, `desktop` otherwise. A device that cannot sample a texture's form draws it as nothing and says so (`scene_texture_refused`).
 
-The cook reads every sidecar under the directory, runs each source's importer, and writes the artifacts, a `content.manifest` and a `cook.receipt` into the output, only when nothing failed. Each source is cooked twice and the results compared, so a cook that is not reproducible is caught. The cache keeps what earlier cooks made: an unchanged source, with every file it read unchanged, is not cooked again. A stopped cook publishes nothing.
+The cook reads every sidecar under the directory, runs each source's importer, and writes the artifacts, a `content.manifest` and a `cook.receipt` into the output, only when nothing failed. Each source is cooked twice and the results compared, so a cook that is not reproducible is caught. The cache keeps what earlier cooks made: an unchanged source, with every file it read unchanged, is not cooked again. Several games and several engine versions can share one cache, also at the same time. It is held to 8 GB: what was used longest ago goes first.
+
+The cook works on several sources at once: as many as the machine has processors, at most eight, or as `--jobs` says. What it writes is the same for any number. A material with a shader of its own starts two compilers, so eight jobs may run sixteen at once, and up to eight finished sources a job wait in memory for their turn: on a small machine say fewer. A stopped cook publishes nothing.
 
 Each source that fails is one line on the error output: `rawframe-cook: <file>: <place>: <why>`. The place is the field in a sidecar (`$.settings.color`), or the entity by its id, the component and the field in a scene (`entities[<id>].game.body.height`), and the reason says what was expected (`write 1, not 1.0`). A game whose program does not compile names the first diagnostic with its file, line and column (`game/` is the directory of the description), and everything the compiler said follows, indented.
 

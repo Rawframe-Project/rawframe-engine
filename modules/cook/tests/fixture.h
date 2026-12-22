@@ -80,6 +80,7 @@ struct Project {
                                                                               .importers = kImporters,
                                                                               .toolchain = toolchain,
                                                                               .target = "any",
+                                                                              .atOnce = 4,
                                                                               .step = std::move(step)});
         RAWFRAME_EXPECT(report.has_value());
         return report.has_value() ? std::move(*report) : rawframe::cook::CookReport{};
