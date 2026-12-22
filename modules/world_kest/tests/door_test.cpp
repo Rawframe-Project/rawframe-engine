@@ -219,8 +219,8 @@ RAWFRAME_TEST(WalkersFollowOneFlowFieldAcrossATilemapsCells) {
     RAWFRAME_EXPECT(grids.flowBuilds() == 1);
     // A tick answers its first four goals and builds no field for a fifth,
     // however often it is asked; those it had are answered still.
-    const auto kToward = [&grids](double x) {
-        return grids.flowStep(0xc1, 0.5, -3.5, x, -0.5, true).found;
+    const auto kToward = [&grids](double goalX) {
+        return grids.flowStep(0xc1, 0.5, -3.5, goalX, -0.5, true).found;
     };
     RAWFRAME_EXPECT(kToward(0.5) && kToward(1.5) && kToward(3.5));
     for (int asking = 0; asking < 10; ++asking) {
