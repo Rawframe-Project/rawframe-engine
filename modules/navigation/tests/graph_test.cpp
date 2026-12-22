@@ -78,6 +78,17 @@ RAWFRAME_TEST(AOneWayEdgeIsCrossedItsWayOnly) {
     RAWFRAME_EXPECT(kLifted.has_value() && kLifted->end == PathEnd::Reached && kLifted->length == 1);
 }
 
+RAWFRAME_TEST(AGraphPathIsAsLongAsItsRoads) {
+    // Two roads of a hundred kilometers.
+    const std::unique_ptr<Graph> kRoads = graph();
+    const std::array<GraphPoint, 3> kPoints = {
+        GraphPoint{.at = {0, 0, 0}}, GraphPoint{.at = {1e5, 0, 0}}, GraphPoint{.at = {2e5, 0, 0}}};
+    const std::array<GraphEdge, 2> kEdges = {GraphEdge{.from = 0, .to = 1}, GraphEdge{.from = 1, .to = 2}};
+    RAWFRAME_EXPECT(kRoads->set(kPoints, kEdges).has_value());
+    const auto kPath = kRoads->path(0, 2);
+    RAWFRAME_EXPECT(kPath.has_value() && kPath->end == PathEnd::Reached && kPath->length == 2e5);
+}
+
 RAWFRAME_TEST(WhatIsNotAGraphIsRefusedAndLeavesItAsItWas) {
     RAWFRAME_EXPECT(!Graph::create(kMostGraphPoints + 1, 1).has_value());
     const std::unique_ptr<Graph> kKept = graph();

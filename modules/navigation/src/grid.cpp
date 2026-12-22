@@ -184,8 +184,11 @@ result::Result<std::unique_ptr<Grid>> Grid::create(const GridSettings& settings)
                            .height = settings.rows,
                            .cellSize = static_cast<float>(settings.cellSize),
                            .moves = mnav_gridMovesEight};
-    const mnavQueryDef kQuery = mnavDefaultQueryDef();
-    if (mnavCreateQuery(&kQuery, &state->query) != mnav_success) {
+    // Bounded by the cells it visits, not by how long the way is.
+    mnavQueryDef query = mnavDefaultQueryDef();
+    query.limits.nodes = kMostGridSearch;
+    query.limits.pathLength = static_cast<float>(kLongestPath);
+    if (mnavCreateQuery(&query, &state->query) != mnav_success) {
         return std::unexpected<result::Error>{result::fail(result::ErrorClass::ResourceExhausted,
                                                            kNavigationDomain,
                                                            code(NavigationError::Limit),

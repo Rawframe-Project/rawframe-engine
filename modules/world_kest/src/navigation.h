@@ -22,6 +22,7 @@
 #include "rawframe/world/query.h"
 #include "rawframe/world_kest/game.h"
 #include "rawframe/world_kest/game_files.h"
+#include "rawframe/world_kest/kest_systems.h"
 #include "rawframe/world_runtime/simulation.h"
 
 #include <array>
@@ -157,6 +158,8 @@ struct GameNavmeshStatistics {
     /// no way for a tick's goals being spent.
     std::uint64_t flowBuilds = 0;
     std::uint64_t flowsSpent = 0;
+    /// Flow fields Maul Nav refused to build, each once a tick.
+    std::uint64_t flowsRefused = 0;
     std::uint64_t fingerprint = 0;
 };
 
@@ -191,6 +194,9 @@ public:
 
     /// The navmesh, once a bake made it; null before.
     [[nodiscard]] navigation::Navmesh* navmesh() noexcept;
+
+    /// Begins a tick, whose flow field goals are its own.
+    void beginTick() noexcept;
 
     /// The way on from `from` toward `goal` by a flow field built for that
     /// goal, kept while the navmesh stands for every later asking, the
@@ -296,15 +302,24 @@ private:
     struct KeptFlow {
         navigation::Point goal{};
         std::unique_ptr<navigation::NavmeshFlow> field;
-        std::size_t room = 0;
+        navigation::FlowSettings room{.polygons = 0, .tiles = 0, .links = 0};
         std::uint64_t asked = 0;
     };
     std::vector<KeptFlow> flows_;
     std::uint64_t flowAskings_ = 0;
     std::uint64_t flowBuilds_ = 0;
     std::uint64_t flowsSpent_ = 0;
-    /// The goals this tick asked for, at most kFlowGoalsPerTick.
-    std::vector<navigation::Point> flowGoals_;
+    std::uint64_t flowsRefused_ = 0;
+    /// A goal this tick asked for, and whether its field was refused, so
+    /// it is not tried again before the next.
+    struct AskedGoal {
+        navigation::Point goal{};
+        bool refused = false;
+    };
+    /// At most kFlowGoalsPerTick.
+    std::vector<AskedGoal> flowGoals_;
+    /// Agents avoidance_ holds room for.
+    std::size_t avoidingRoom_ = 0;
 };
 
 /// Adds `Navigation.next(fromX, fromY, fromZ, toX, toY, toZ)`, the next
@@ -350,40 +365,64 @@ public:
     [[nodiscard]] GridStep step(std::uint64_t id, double fromX, double fromY, double toX, double toY, bool diagonal);
     /// Tilemap `id`'s side of a cell in meters, nought for none.
     [[nodiscard]] double cell(std::uint64_t id) const noexcept;
+    /// Begins a tick, whose flow field goals are its own.
+    void beginTick() noexcept;
     /// As `step`, by a flow field built toward the goal's cell and kept for
-    /// every later asking, the least lately asked of kKeptGridFlows given
-    /// up for another: the middle of the next cell, or in the goal's cell
-    /// the goal itself, and what the way costs from here. None for a map
+    /// every later asking, the least lately asked of kGridFlowGoalsPerTick
+    /// given up for another: the middle of the next cell, or in the goal's cell
+    /// the goal itself, and what the way costs from here. None for a goal
+    /// past the first kGridFlowGoalsPerTick this tick asked for, kept or
+    /// not (a map, a cell and the moves are one goal), and for a map
     /// of more than kMostGridFlowCellsAsked cells, whose field would cost
     /// too much to build on an asking.
     [[nodiscard]] GridStep
     flowStep(std::uint64_t id, double fromX, double fromY, double toX, double toY, bool diagonal);
+    /// Fields built, and askings answered no way for a tick's goals being
+    /// spent.
+    [[nodiscard]] std::uint64_t flowBuilds() const noexcept {
+        return flowBuilds_;
+    }
+    [[nodiscard]] std::uint64_t flowsSpent() const noexcept {
+        return flowsSpent_;
+    }
+    /// Logs both as `navigation_grid_summary`, where a field was asked for.
+    void report(diagnostics::Emitter& emitter) const;
 
 private:
     std::vector<GameTilemapResource> tilemaps_;
     std::map<std::uint64_t, std::unique_ptr<navigation::Grid>> grids_;
-    /// A grid flow field kept for its map, goal cell and moves, and when it
-    /// was last asked.
-    struct KeptGridFlow {
+    /// What a grid flow field is for: its map, goal cell and moves.
+    struct GridGoal {
         std::uint64_t id = 0;
-        navigation::GridCell goal;
+        navigation::GridCell cell;
         bool diagonal = false;
+        friend bool operator==(const GridGoal&, const GridGoal&) = default;
+    };
+    /// A field kept for its goal, and when it was last asked.
+    struct KeptGridFlow {
+        GridGoal goal;
         std::unique_ptr<navigation::GridFlow> field;
         std::uint64_t asked = 0;
     };
     std::vector<KeptGridFlow> flows_;
     std::uint64_t flowAskings_ = 0;
+    std::uint64_t flowBuilds_ = 0;
+    std::uint64_t flowsSpent_ = 0;
+    /// The goals this tick asked for, at most kGridFlowGoalsPerTick.
+    std::vector<GridGoal> flowGoals_;
 };
 
-/// The grid flow fields a game keeps, and the most cells a map may have to
-/// be asked by one.
-inline constexpr std::size_t kKeptGridFlows = 4;
+/// The goals `Navigation.gridFlow` answers in one tick, and the fields a
+/// game keeps, one number as kFlowGoalsPerTick is; and the most cells a map
+/// may have to be asked by one.
+inline constexpr std::size_t kGridFlowGoalsPerTick = 4;
 inline constexpr std::size_t kMostGridFlowCellsAsked = 65536;
 
 /// Adds `Navigation.gridFlow(tilemap, fromX, fromY, toX, toY, diagonal)`,
 /// the next cell by a flow field toward the goal (GameGrids::flowStep),
 /// safe for untrusted code as each field is bounded by
-/// kMostGridFlowCellsAsked cells; and
+/// kMostGridFlowCellsAsked cells and a tick by kGridFlowGoalsPerTick goals;
+/// and
 /// `Navigation.gridNext(tilemap, fromX, fromY, toX, toY, diagonal)`,
 /// the next turn of the cheapest way across tilemap `tilemap`'s cells, in
 /// the map's meters from its top-left corner with +Y up, on eight
@@ -391,5 +430,22 @@ inline constexpr std::size_t kMostGridFlowCellsAsked = 65536;
 /// client's). Safe for untrusted code: it reads the game's own documents,
 /// and its search is bounded.
 [[nodiscard]] result::Status addGridDoors(kest::DoorTable& doors, GameGrids* grids);
+
+/// Tells the navmesh and the grids where each tick begins, by the first
+/// system that runs in it, so a tick's goals are counted from its start
+/// whichever side of the bake they are asked on. Either may be null.
+class NavigationTicks final : public KestStaging {
+public:
+    NavigationTicks(GameNavmesh* navmesh, GameGrids* grids) noexcept : navmesh_(navmesh), grids_(grids) {
+    }
+    void begin(world::SystemContext& context) noexcept override;
+    void end(bool /*kept*/) noexcept override {
+    }
+
+private:
+    GameNavmesh* navmesh_;
+    GameGrids* grids_;
+    std::optional<std::uint64_t> tick_;
+};
 
 } // namespace rawframe::world_kest

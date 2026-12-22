@@ -1,0 +1,52 @@
+# Agents past the 4,096 avoidance starts with room for: 42 crowds of a
+# hundred, each fifty meters from the next.
+program crossing.kest
+physics3d gravity 0 0 0
+navigation radius 0.5
+
+component e9520e4d-84a7-48fc-bd81-51bcd1877095 crossing.walker crossing.Walker
+
+system crossing.steer simulation steer read crossing.walker write rawframe.physics3d.velocity before rawframe.navigation.avoid
+
+spawn 100 rawframe.physics3d.pose x=0 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=50 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=100 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=150 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=200 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=250 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=300 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=350 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=400 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=450 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=500 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=550 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=600 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=650 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=700 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=750 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=800 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=850 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=900 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=950 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=1000 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=1050 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=1100 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=1150 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=1200 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=1250 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=1300 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=1350 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=1400 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=1450 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=1500 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=1550 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=1600 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=1650 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=1700 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=1750 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=1800 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=1850 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=1900 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=1950 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=2000 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2
+spawn 100 rawframe.physics3d.pose x=2050 qw=1 rawframe.physics3d.velocity rawframe.navigation.agent radius=0.5 maxSpeed=2 priority=1 crossing.walker speed=2

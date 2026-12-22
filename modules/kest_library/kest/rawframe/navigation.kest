@@ -133,8 +133,9 @@ extern fn Navigation.gridFlow(tilemap: u64, fromX: f64, fromY: f64, toX: f64, to
 // cell and keeps for every later asking: the middle of the next cell (one
 // cell on, not the next turn), or in the goal's cell the goal itself, and
 // what the way costs from here. Many walkers going to one cell share one
-// search. The server keeps four fields; a map of more than 65,536 cells,
-// and a client, find no way.
+// search. A tick may ask for four goals (a map, a cell and `diagonal` make
+// one); for one past those, on a map of more than 65,536 cells, and on a
+// client, it finds no way.
 fn gridFlow(tilemap: u64, fromX: f64, fromY: f64, toX: f64, toY: f64, diagonal: bool) -> GridStep {
     return Navigation.gridFlow(tilemap, fromX, fromY, toX, toY, diagonal)
 }
@@ -146,7 +147,8 @@ extern fn Navigation.gridNext(tilemap: u64, fromX: f64, fromY: f64, toX: f64, to
 // (a TILES body's own frame: subtract its pose). A solid tile closes its
 // cell; a tile the map costs is dearer or cheaper to cross; every other
 // cell costs one a meter. On eight neighbours with `diagonal`, never
-// cutting a closed corner, else on the four across a side.
+// cutting a closed corner, else on the four across a side. A search visits
+// at most 8,192 cells, and a way it takes more to find is not found.
 fn gridNext(tilemap: u64, fromX: f64, fromY: f64, toX: f64, toY: f64, diagonal: bool) -> GridStep {
     return Navigation.gridNext(tilemap, fromX, fromY, toX, toY, diagonal)
 }

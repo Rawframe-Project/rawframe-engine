@@ -38,3 +38,15 @@ fn ask(count: i32, asks: [Ask]) {
         asks[0].othersFound = found
     }
 }
+
+struct Scout {
+    found: bool
+}
+
+fn scout(count: i32, scouts: [Scout]) {
+    let i = 0
+    while i < count {
+        scouts[i] = Scout(navigation.flow(2.0, 0.0, 18.0, 18.0, 0.0, 18.0).found)
+        i = i + 1
+    }
+}

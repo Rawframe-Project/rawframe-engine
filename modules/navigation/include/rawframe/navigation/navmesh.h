@@ -219,7 +219,7 @@ struct Path {
 inline constexpr std::size_t kMaximumFlowGoals = 64;
 
 /// What a flow field holds room for: polygons, tile slots and links, each
-/// at least the navmesh's for a build to succeed.
+/// at least the navmesh's for a build to succeed (Navmesh::flowRoom).
 struct FlowSettings {
     /// 1 to 16,777,216.
     std::size_t polygons = 65536;
@@ -291,6 +291,9 @@ public:
     /// navmesh's ground may lie, a radius, cost or width out of its bounds,
     /// a kind of kLinkKinds or more, or edge ends at one place; `Limit` for
     /// more crossings than the navmesh has room for.
+    /// The order links are added in breaks ties: of two links that make
+    /// ways of one cost, which is taken can change with it, so links that
+    /// are to give one way on every machine are added in one order.
     [[nodiscard]] result::Result<LinkId> addLink(const Link& link);
     /// Removes a link from the next commit on; refused for one not there.
     [[nodiscard]] result::Status removeLink(LinkId link);
@@ -308,13 +311,17 @@ public:
     /// (`Limit`) past kMaximumGeneratedLinks.
     [[nodiscard]] result::Result<std::vector<Link>> generateLinks(const LinkGeneration& generation);
 
+    /// Room for a flow field over the navmesh as it now is, and as it may
+    /// grow before a power of two of polygons or tile slots is passed.
+    [[nodiscard]] FlowSettings flowRoom() const noexcept;
     /// Builds `flow` over the committed navmesh: every polygon's cheapest
     /// way on to the nearest of `goals` under `costs` (every area costing
     /// one a meter without), each goal moved to the navmesh's nearest point
     /// within `reach` as a path's ends are, and left out off it. A thousand
     /// agents going to one place read one field instead of searching a
-    /// thousand times. The same navmesh and goals give the same field on
-    /// every platform. Refused (`Invalid`) for a goal or reach not finite,
+    /// thousand times. The same calls in the same order give the same field
+    /// on every platform; of ways that cost the same, the one taken hangs on
+    /// the order tiles and links were added in. Refused (`Invalid`) for a goal or reach not finite,
     /// a cost out of its bounds or more than kMaximumFlowGoals goals, and
     /// (`Limit`) for a navmesh of more polygons, tile slots or links than
     /// the field holds room for.

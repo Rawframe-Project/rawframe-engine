@@ -412,7 +412,11 @@ RAWFRAME_TEST(LinksAreMadeForDropsOffALedgeAndJumpsAcrossAGap) {
     RAWFRAME_EXPECT(drops > 0 && jumps > 0);
     // The same navmesh gives the same links.
     const auto kAgain = navmesh.generateLinks(kFar);
-    RAWFRAME_EXPECT(kAgain.has_value() && kAgain->size() == kLinks->size());
+    RAWFRAME_EXPECT(kAgain.has_value() && std::ranges::equal(*kAgain, *kLinks, [](const Link& one, const Link& other) {
+                        return one.start == other.start && one.end == other.end && one.radius == other.radius &&
+                               one.cost == other.cost && one.kind == other.kind && one.twoWay == other.twoWay &&
+                               one.width == other.width;
+                    }));
     // Off the ledge before them, nought; with them, down.
     RAWFRAME_EXPECT(navmesh.path({4, 2, 14}, {4, 0, 4}).has_value());
     const auto kStuck = navmesh.path({4, 2, 14}, {4, 0, 4});
@@ -546,6 +550,31 @@ RAWFRAME_TEST(AFlowFieldLeadsEveryPlaceToTheNearestGoal) {
         const auto kCramped = navmesh.buildFlow(**small, kBeyond);
         RAWFRAME_EXPECT(!kCramped.has_value() && kCramped.error().code() == code(NavigationError::Limit));
     }
+}
+
+RAWFRAME_TEST(AFlowFieldHasRoomForANavmeshOfManyTiles) {
+    // 66 by 66 tiles of eight meters: more than a field's default 4,096.
+    auto made = Navmesh::create({.cellSize = 0.5, .tileCells = 16});
+    RAWFRAME_EXPECT(made.has_value());
+    if (!made.has_value()) {
+        return;
+    }
+    Navmesh& navmesh = **made;
+    const Area kLot{.minX = 0, .minZ = 0, .maxX = 528, .maxZ = 528};
+    RAWFRAME_EXPECT(navmesh.bake(std::vector<Mesh>{floor(0, 0, 528, 528)}, kLot).has_value());
+    RAWFRAME_EXPECT(navmesh.statistics().tiles == 66 * 66);
+    const std::array<Point, 1> kFar = {Point{524, 0, 524}};
+    auto small = NavmeshFlow::create();
+    auto field = NavmeshFlow::create(navmesh.flowRoom());
+    RAWFRAME_EXPECT(small.has_value() && field.has_value());
+    if (!small.has_value() || !field.has_value()) {
+        return;
+    }
+    const auto kCramped = navmesh.buildFlow(**small, kFar);
+    RAWFRAME_EXPECT(!kCramped.has_value() && kCramped.error().code() == code(NavigationError::Limit));
+    RAWFRAME_EXPECT(navmesh.buildFlow(**field, kFar).has_value());
+    const auto kStep = navmesh.flowStep(**field, {4, 0, 4});
+    RAWFRAME_EXPECT(kStep.has_value() && kStep->found && kStep->remaining > 700);
 }
 
 RAWFRAME_TEST(AFlowFieldTakesTheLinksAcrossWhatTheGroundDoesNot) {

@@ -3,6 +3,7 @@
 #include "rawframe/navigation/errors.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -77,7 +78,7 @@ result::Result<mnavQueryFilter> filterOf(const PathCosts* costs) {
 /// How near a portal a point is on it, in meters, and the most portals a
 /// flow step passes for a point on them.
 constexpr double kOnThePortal = 0.001;
-constexpr std::size_t kFlowHops = 8;
+constexpr std::size_t kFlowHops = 64;
 
 /// A tile's place in the grid: its column and row.
 using Place = std::pair<std::int32_t, std::int32_t>;
@@ -99,6 +100,9 @@ struct Navmesh::State {
     /// Every committed tile, in place order.
     std::map<Place, Tile> tiles;
     NavmeshStatistics statistics;
+    /// The most tile slots Maul Nav may hold, which never gives one back: a
+    /// commit that adds tiles and takes others away may hold both at once.
+    std::size_t tileSlots = 0;
     /// Commits made, bakes and link commits both: a flow field is current
     /// while it holds the count it was built at.
     std::uint64_t commits = 0;
@@ -317,6 +321,10 @@ result::Status Navmesh::bake(std::span<const Mesh> meshes, const Area& area, std
         state.unstage(staged);
         return committed;
     }
+    const auto kNew = static_cast<std::size_t>(std::ranges::count_if(made, [&state](const auto& tile) {
+        return !state.tiles.contains(tile.first);
+    }));
+    state.tileSlots = std::max(state.tileSlots, state.tiles.size() + kNew);
     for (const Place& kPlace : staged) {
         state.tiles.erase(kPlace);
     }
@@ -463,10 +471,12 @@ result::Result<std::vector<Link>> Navmesh::generateLinks(const LinkGeneration& g
                                                      static_cast<std::int32_t>(found.size()),
                                                      &count);
     if (kMade == mnav_errorCapacity || (kMade == mnav_errorLimit && count > 0)) {
-        return refuse(NavigationError::Limit, "more links were made than one generation gives");
+        return refuse(NavigationError::Limit,
+                      "more links were made than one generation gives, or a landing meets more polygons than one may");
     }
     if (kMade == mnav_errorLimit) {
-        return refuse(NavigationError::Invalid, "a link generation's value is past its bound");
+        return refuse(NavigationError::Invalid,
+                      "a link generation's value is past its bound, or a landing meets more polygons than one may");
     }
     RAWFRAME_TRY(checked(kMade, "links could not be made"));
     std::vector<Link> links;
@@ -517,6 +527,17 @@ result::Result<std::unique_ptr<NavmeshFlow>> NavmeshFlow::create(const FlowSetti
     auto state = std::make_unique<State>();
     RAWFRAME_TRY(checked(mnavCreateNavFlow(&def, &state->field), "a flow field could not be made"));
     return std::unique_ptr<NavmeshFlow>(new NavmeshFlow(std::move(state)));
+}
+
+FlowSettings Navmesh::flowRoom() const noexcept {
+    const State& state = *state_;
+    const FlowSettings kLeast;
+    const auto kRoom = [](std::uint64_t held, std::uint64_t least, std::uint64_t most) {
+        return static_cast<std::size_t>(std::min(std::bit_ceil(std::max(held, least)), most));
+    };
+    return FlowSettings{.polygons = kRoom(state.statistics.polygons, 1024, MNAV_MAX_NAV_FLOW_POLYGONS),
+                        .tiles = kRoom(state.tileSlots, kLeast.tiles, MNAV_MAX_NAV_FLOW_TILES),
+                        .links = kRoom(static_cast<std::uint64_t>(state.def.limits.links), 1, MNAV_MAX_NAV_FLOW_LINKS)};
 }
 
 bool NavmeshFlow::current(const Navmesh& navmesh) const noexcept {

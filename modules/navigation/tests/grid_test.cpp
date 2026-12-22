@@ -197,3 +197,13 @@ RAWFRAME_TEST(AGridFlowFieldLeadsEveryCellToItsNearestGoal) {
     const auto kNoRoom = GridFlow::create(0);
     RAWFRAME_EXPECT(!kNoRoom.has_value() && kNoRoom.error().code() == code(NavigationError::Invalid));
 }
+
+RAWFRAME_TEST(AGridPathIsBoundedByItsCellsNotItsMeters) {
+    // Thirty cells of a hundred meters in a row.
+    auto made = Grid::create({.columns = 30, .rows = 1, .cellSize = 100, .costs = std::vector<double>(30, 1.0)});
+    RAWFRAME_EXPECT(made.has_value());
+    if (made.has_value()) {
+        const auto kPath = (*made)->path({.column = 0, .row = 0}, {.column = 29, .row = 0}, GridMoves::Four);
+        RAWFRAME_EXPECT(kPath.has_value() && kPath->end == PathEnd::Reached && kPath->length == 2900);
+    }
+}

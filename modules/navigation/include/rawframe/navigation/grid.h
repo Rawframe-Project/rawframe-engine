@@ -25,6 +25,9 @@ inline constexpr std::size_t kMostGridCosts = 62;
 inline constexpr double kLeastGridCost = 0.001;
 inline constexpr double kMostGridCost = 1'000'000;
 
+/// The most cells one search visits, Maul Nav's default.
+inline constexpr std::int32_t kMostGridSearch = 8192;
+
 /// A cell, its column from the left and its row from the first.
 struct GridCell {
     std::int32_t column = 0;
@@ -93,8 +96,9 @@ public:
     Grid& operator=(const Grid&) = delete;
     ~Grid();
 
-    /// The cheapest path from `from` to `to` on `moves`; refused
-    /// (`Invalid`) for a cell outside the grid.
+    /// The cheapest path from `from` to `to` on `moves`, visiting at most
+    /// kMostGridSearch cells, past which it ends short as one that cannot
+    /// reach the end; refused (`Invalid`) for a cell outside the grid.
     [[nodiscard]] result::Result<GridPath> path(GridCell from, GridCell to, GridMoves moves);
 
     /// Builds `flow` toward `goals` on `moves`: every cell's next cell on
