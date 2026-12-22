@@ -24,12 +24,14 @@ using render_scene::SceneFrame;
 
 namespace {
 
-/// A view looking down across a mirror floor at a red block standing on
-/// it, antialiased over time.
-SceneFrame hall(bool reflecting) {
+/// A view, looking down unless `camera` says else, across a mirror floor at
+/// a red block standing on it, antialiased over time.
+SceneFrame hall(bool reflecting,
+                const render_scene::SceneCamera& camera = {
+                    .pitch = -0.7F, .fovY = 1.5707964F, .near = 0.1F, .exposure = 12, .aspect = 1}) {
     const auto kSchema = *schema::RegistryBuilder{}.freeze();
     auto scene = *render_scene::Scene::create(*kSchema, {});
-    SceneFrame made = scene->queue({.pitch = -0.7F, .fovY = 1.5707964F, .near = 0.1F, .exposure = 12, .aspect = 1});
+    SceneFrame made = scene->queue(camera);
     made.temporal.enabled = true;
     made.shadows.count = 0;
     made.lights.sun = {0, 0, 0};
@@ -124,16 +126,15 @@ RAWFRAME_TEST(AMirrorFloorShowsTheBlockOnItWithScreenSpaceReflections) {
     // From a hand's breadth over the floor, ten meters off, where a normal a
     // thousandth out of true shows: the block's side goes straight on down
     // the middle of what the floor mirrors.
-    SceneFrame low = hall(true);
-    const render_scene::CameraMatrices kLow =
-        render_scene::matricesOf({.pitch = -0.005F, .fovY = 0.015F, .near = 0.1F, .aspect = 1});
-    low.view = kLow.view;
-    low.projection = kLow.projection;
+    SceneFrame low = hall(true, {.pitch = -0.005F, .fovY = 0.015F, .near = 0.1F, .exposure = 12, .aspect = 1});
     low.draws[0].model[13] = -0.55F;
     low.draws[1].model[0] = low.draws[1].model[5] = low.draws[1].model[10] = 0.5F;
     low.draws[1].model[12] = -0.5F;
     low.draws[1].model[13] = 0.45F;
     low.draws[1].model[14] = -10.5F;
+    for (render_scene::SceneDraw& draw : low.draws) {
+        draw.previous = draw.model;
+    }
     const auto kStraight = kDrawn(low);
     RAWFRAME_EXPECT(kStraight.has_value());
     if (!kStraight.has_value()) {
