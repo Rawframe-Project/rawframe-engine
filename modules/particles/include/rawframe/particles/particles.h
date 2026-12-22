@@ -207,7 +207,8 @@ struct Limits {
 /// ends: at its own limit and the view's an emitter's births are held back,
 /// the nearest emitters given their room first, one with less left than it
 /// needs thinned, and one past the view's limits or turned off showing what
-/// it has until that is gone; one with nothing in the air is left out.
+/// it has until that is gone; one with nothing in the air, or past twice the
+/// view's number, is left out at once.
 /// Then the trails and beams that reach the view as ribbons, farthest
 /// first, at most the limit, and their points; those left out (not sound,
 /// or past the limit); and those held to a limit point (a trail's points,

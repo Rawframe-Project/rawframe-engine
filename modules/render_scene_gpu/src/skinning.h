@@ -81,6 +81,11 @@ private:
     mrhiPassId pass_{};
 };
 
+/// What skinning `frame`'s posed models writes at most, as the device counts
+/// it: the joints' matrices, and a block and a row of the table for each
+/// model there may be.
+[[nodiscard]] std::uint64_t skinnedBytesOf(const render_scene::SceneFrame& frame) noexcept;
+
 /// What `run` draws from in its mesh's place: its model's skinned vertices,
 /// where it is posed and they were skinned; none otherwise.
 [[nodiscard]] inline std::optional<VerticesAt> posedOf(const DeviceSkinning* skinning, const Run& run) noexcept {

@@ -29,6 +29,7 @@
 #include "skinning.h"
 #include "tables.h"
 #include "temporal.h"
+#include "writes.h"
 
 #include <algorithm>
 #include <cmath>
@@ -114,6 +115,9 @@ struct SceneRenderer::State {
     /// and whether the open frame has that.
     struct Composed final : render::FrameRecorder {
         State* state = nullptr;
+        /// What it draws is written with the view it is drawn over.
+        void plan(render::UploadBudget& /*uploads*/) override {
+        }
         result::Status declare(render::Frame& open) override {
             return state->declareComposed(open);
         }
@@ -336,6 +340,13 @@ struct SceneRenderer::State {
         bool casters = false;
     };
 
+    /// What the next frame writes anew, as said before any share is given.
+    std::uint64_t needed = 0;
+    void plan(render::UploadBudget& uploads) {
+        needed = frame != nullptr ? writtenBytesOf(*frame) : 0;
+        uploads.needs(needed);
+    }
+
     /// Whether an effect a frame `wants` can be drawn: its pipelines asked
     /// for the first time it is wanted, and made.
     result::Result<bool> made(bool wants, Effect effect) {
@@ -373,20 +384,13 @@ struct SceneRenderer::State {
         // Each part of the frame says what it goes without.
         unfinished = false;
         Declared now;
-        // The placements and lights come first in the frame's uploads, then
-        // the particles that find room; the meshes, then the textures, take
-        // from this scene's share of what is left.
-        const std::uint64_t kPlacementBytes =
-            (std::uint64_t{frame->draws.size()} * kInstanceBytes) +
-            (std::uint64_t{frame->lights3d.size()} * sizeof(LightBlock)) +
-            (std::uint64_t{frame->lightShadows.slots.size()} * (sizeof(SlotBlock) + sizeof(Matrix4))) +
-            ((std::uint64_t{frame->clusters.ranges.size()} + frame->clusters.indices.size()) * sizeof(std::uint32_t)) +
-            ((std::uint64_t{frame->probes.size()} + 1) * sizeof(ProbeBlock));
-        open.uploads->needs(kPlacementBytes);
+        // What the frame writes anew comes first (`plan`), then the particles
+        // that find room; the meshes, then the textures, take from this
+        // scene's share of what is left.
         const std::uint64_t kParticleBytes = particles_gpu::uploadBytesOf(frame->particles, open.uploads->needsLeft());
         open.uploads->needs(kParticleBytes);
-        render::UploadShare share = open.uploads->share(
-            this, limits.uploadBytesPerFrame - std::min(limits.uploadBytesPerFrame, kPlacementBytes));
+        render::UploadShare share =
+            open.uploads->share(this, limits.uploadBytesPerFrame - std::min(limits.uploadBytesPerFrame, needed));
         const std::map<std::uint64_t, const HeldMesh*> kUsable = meshesOf(*frame, meshes, share);
         texturesOf(*frame, share);
         now.placed = placeDraws(*frame, kUsable, statistics.modelsLeftOut);
@@ -1135,6 +1139,10 @@ void SceneRenderer::prepare(const render_scene::SceneFrame* frame,
     state_->meshes = std::move(meshes);
     state_->sampled = std::move(textures);
     state_->views.assign(views.begin(), views.end());
+}
+
+void SceneRenderer::plan(render::UploadBudget& uploads) {
+    state_->plan(uploads);
 }
 
 result::Status SceneRenderer::declare(render::Frame& frame) {

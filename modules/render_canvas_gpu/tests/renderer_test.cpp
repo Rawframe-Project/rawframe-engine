@@ -152,6 +152,7 @@ RAWFRAME_TEST(TheCanvasDrawsItsFrameInOrder) {
             }
         }
         RAWFRAME_EXPECT((*framer)->finish(10'000'000'000ULL).has_value());
+        RAWFRAME_EXPECT((*framer)->statistics().mostUnnamedBytes == 0);
         auto pixels = (*framer)->pixels();
         RAWFRAME_EXPECT(pixels.has_value() && pixels->size() == std::size_t{kSide} * kSide * 4);
         return pixels.value_or(std::vector<std::byte>(std::size_t{kSide} * kSide * 4));

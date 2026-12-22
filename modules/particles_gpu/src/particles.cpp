@@ -796,4 +796,12 @@ std::size_t Particles::ribbonsDrawn() const noexcept {
     return state_->ribboned ? state_->ribbonCounts.size() : 0;
 }
 
+std::uint64_t besideBytesOf(const particles::Frame& frame, std::size_t materials) noexcept {
+    if (frame.emitters.empty() && frame.ribbons.empty()) {
+        return 0;
+    }
+    return render::bufferUploadBytes(sizeof(ViewBlock)) + render::bufferUploadBytes(4 * sizeof(float)) +
+           render::bufferUploadBytes(std::uint64_t{std::max<std::size_t>(materials, 1)} * kBlockStride);
+}
+
 } // namespace rawframe::particles_gpu

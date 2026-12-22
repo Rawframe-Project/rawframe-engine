@@ -93,6 +93,7 @@ public:
                  std::optional<std::array<std::uint32_t, 4>> region = std::nullopt,
                  std::array<std::uint8_t, 3> bars = {});
 
+    void plan(render::UploadBudget& uploads) override;
     [[nodiscard]] result::Status declare(render::Frame& frame) override;
     [[nodiscard]] result::Status record(render::Frame& frame) override;
     void ended(bool submitted) noexcept override;

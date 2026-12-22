@@ -290,42 +290,40 @@ RAWFRAME_TEST(ThoseWhoDrawInAFrameShareItsUploads) {
     int first = 0;
     int second = 0;
     int third = 0;
-    // A quarter is kept for what the frame writes besides; the first to ask
-    // has the rest, and one that finds none waits.
+    // An eighth is kept to spare; the first to ask has the rest, and one
+    // that finds none waits.
     budget.begin(kTotal);
     render::UploadShare one = budget.share(&first);
-    RAWFRAME_EXPECT(one.left() == 12000);
-    one.take(12000);
+    RAWFRAME_EXPECT(one.left() == 14000);
+    one.take(14000);
     one.waits();
     render::UploadShare two = budget.share(&second);
     RAWFRAME_EXPECT(one.left() == 0 && two.left() == 0);
     two.waits();
-    budget.submitted(13000);
     // In the next frame the two that wait have a half each, and what the
     // first leaves is the second's.
     budget.begin(kTotal);
     one = budget.share(&first);
-    RAWFRAME_EXPECT(one.left() == 6000);
+    RAWFRAME_EXPECT(one.left() == 7000);
     one.take(1000);
     two = budget.share(&second);
-    RAWFRAME_EXPECT(two.left() == 11000);
+    RAWFRAME_EXPECT(two.left() == 13000);
     // One with a limit of its own has no more than that.
     two.take(500);
     RAWFRAME_EXPECT(budget.share(&third, 2000).left() == 2000);
-    budget.submitted(9500);
-    // The frame before wrote 8,000 besides: a quarter more is kept.
-    budget.begin(kTotal);
-    RAWFRAME_EXPECT(budget.share(&first).left() == kTotal - 10000);
-    budget.submitted(0);
+    // What was written and not taken from a share was not named, unless it
+    // was said to be needed.
+    RAWFRAME_EXPECT(budget.unnamed(9500) == 8000 && budget.unnamed(1500) == 0);
+    budget.needs(5000);
+    RAWFRAME_EXPECT(budget.unnamed(9500) == 3000 && budget.unnamed(6000) == 0);
     // What a frame must write is counted before the shares, and what can be
-    // left out only up to a quarter of the frame.
+    // left out only up to half of the frame.
     budget.begin(kTotal);
     budget.needs(3000);
-    RAWFRAME_EXPECT(budget.needsLeft() == 1000);
+    RAWFRAME_EXPECT(budget.needsLeft() == 5000);
     budget.needs(5000);
     RAWFRAME_EXPECT(budget.needsLeft() == 0);
     RAWFRAME_EXPECT(budget.share(&first).left() == kTotal - 8000 - (kTotal / 8));
-    budget.submitted(0);
     // Nor past what the shares taken before it was said leave of the frame,
     // with an eighth for what nobody names.
     budget.begin(kTotal);

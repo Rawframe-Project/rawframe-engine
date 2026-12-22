@@ -73,6 +73,10 @@ public:
     }
 
     bool refuse = false;
+
+    void plan(render::UploadBudget& /*uploads*/) override {
+    }
+
     bool cleared = false;
 
     result::Status declare(render::Frame& frame) override {
@@ -137,6 +141,9 @@ private:
 class Taking final : public render::FrameRecorder {
 public:
     explicit Taking(std::uint64_t texture, bool handsBack = true) : texture_(texture), handsBack_(handsBack) {
+    }
+
+    void plan(render::UploadBudget& /*uploads*/) override {
     }
 
     result::Status declare(render::Frame& frame) override {

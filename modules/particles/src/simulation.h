@@ -6,7 +6,9 @@
 // is read as a frame is drawn, so changing it needs no new effect.
 //
 // What is in the air stays there until its life ends: a limit holds back
-// births, and never takes a particle that was born.
+// births, and never takes a particle that was born. Only an emitter that
+// goes altogether takes its own along: out of view, gone from the World, or
+// past twice the number a view draws.
 
 #include "rawframe/particles/particles.h"
 

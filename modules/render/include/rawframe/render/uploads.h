@@ -61,17 +61,18 @@ public:
     /// has not asked yet. A drawer's address is its name.
     [[nodiscard]] UploadShare share(const void* drawer, std::uint64_t most = std::numeric_limits<std::uint64_t>::max());
     /// `bytes` the frame writes whatever room there is, never refused: its
-    /// placements, and the particles that fit. Known before the shares are
-    /// asked for, so they are less.
+    /// placements, and the particles that fit. All who draw say theirs
+    /// before any asks for a share (`FrameRecorder::plan`), so the shares
+    /// are of what is truly left.
     void needs(std::uint64_t bytes) noexcept;
     /// How many more bytes a frame should write anew of what can be left
-    /// out, such as particles: up to a quarter of it with all it needs so
+    /// out, such as particles: up to half of it with all it needs so
     /// far, and no more than the shares taken leave of it. They never stop,
     /// so without an end nothing that waits would ever come.
     [[nodiscard]] std::uint64_t needsLeft() const noexcept;
-    /// The frame was submitted and uploaded `written` bytes in all. What was
-    /// not taken by a share is what the next will need, as far as is known.
-    void submitted(std::uint64_t written) noexcept;
+    /// How many of the `written` bytes a frame uploaded in all nobody had
+    /// named: neither needed nor taken from a share.
+    [[nodiscard]] std::uint64_t unnamed(std::uint64_t written) const noexcept;
 
 private:
     friend class UploadShare;
@@ -90,8 +91,6 @@ private:
     std::uint64_t total_ = 0;
     std::uint64_t taken_ = 0;
     std::uint64_t needed_ = 0;
-    /// What the frame before wrote besides what its shares took.
-    std::uint64_t neededBefore_ = 0;
     std::map<const void*, Drawer> drawers_;
 };
 

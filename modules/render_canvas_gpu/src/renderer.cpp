@@ -307,6 +307,18 @@ struct CanvasRenderer::State {
         return (static_cast<std::size_t>(filter) * 2) + static_cast<std::size_t>(address);
     }
 
+    /// The corners and the materials the next frame writes, whatever room
+    /// there is; its particles take what is left as it declares.
+    void plan(render::UploadBudget& uploads) const {
+        if (frame == nullptr) {
+            return;
+        }
+        uploads.needs(render::bufferUploadBytes(frame->vertices.size() * kVertexBytes) +
+                      render::bufferUploadBytes(frame->indices.size() * sizeof(std::uint32_t)) +
+                      render::bufferUploadBytes(std::max<std::size_t>(frame->materials.size(), 1) * kBlockStride) +
+                      particles_gpu::besideBytesOf(frame->particles, frame->materials.size()));
+    }
+
     /// Chooses the textures this frame draws from; a draw whose texture
     /// is not chosen is left out.
     void
@@ -748,6 +760,10 @@ void CanvasRenderer::prepare(const render_canvas::CanvasFrame* frame,
     state_->textures = std::move(textures);
     state_->region = region;
     state_->bars = bars;
+}
+
+void CanvasRenderer::plan(render::UploadBudget& uploads) {
+    state_->plan(uploads);
 }
 
 result::Status CanvasRenderer::declare(render::Frame& frame) {

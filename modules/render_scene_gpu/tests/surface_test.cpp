@@ -202,8 +202,9 @@ RAWFRAME_TEST(WhatIsLargerThanAFramesUploadsIsDrawnOnceWhole) {
         return {};
     };
     const auto [kAtOnce, kOne] = kDrawn(render::kFrameUploadBytes / 4 * 3);
-    // Six thousand bytes past the frame's own, its clusters' most of all.
-    const auto [kInParts, kMany] = kDrawn((frame.clusters.ranges.size() * sizeof(std::uint32_t)) + 6000);
+    // Some thousand bytes past what the frame itself writes: its clusters
+    // most of all, and fifteen thousand of its blocks.
+    const auto [kInParts, kMany] = kDrawn((frame.clusters.ranges.size() * sizeof(std::uint32_t)) + 21500);
     std::printf("whole in %d frame, in parts in %d\n", kOne, kMany);
     RAWFRAME_EXPECT(!kAtOnce.empty() && kOne == 1 && kMany > 10);
     RAWFRAME_EXPECT(kInParts == kAtOnce);
@@ -344,7 +345,70 @@ RAWFRAME_TEST(ViewsOfOneFrameShareItsUploads) {
                 kUsed.mostUsed.accesses,
                 kUsed.mostUsed.barriers);
     RAWFRAME_EXPECT((*left)->settled() && (*right)->settled());
-    RAWFRAME_EXPECT(kUsed.mostUsed.uploadBytes <= kUsed.limits.uploadBytes);
+    RAWFRAME_EXPECT(kUsed.mostUsed.uploadBytes <= kUsed.limits.uploadBytes && kUsed.mostUnnamedBytes == 0);
+}
+
+RAWFRAME_TEST(CastersThatComeAllAtOnceFindTheirRoomWhileTexturesLoad) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto framer = render::Framer::create(*kDevice);
+    auto left = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto right = render_scene_gpu::SceneRenderer::create(*kDevice);
+    RAWFRAME_EXPECT(framer.has_value() && left.has_value() && right.has_value());
+    if (!framer.has_value() || !left.has_value() || !right.has_value()) {
+        return;
+    }
+    // A texture that takes whatever it is given for some frames.
+    texture::Texture large{.format = texture::Format::Rgba8};
+    large.levels.push_back(
+        {.width = 8192, .height = 4096, .bytes = std::vector<std::byte>(std::size_t{8192} * 4096 * 4)});
+    const auto kLarge = std::make_shared<const texture::Texture>(std::move(large));
+    const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t) {
+        return kLarge;
+    };
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    SceneFrame frame = looking();
+    frame.materials = {render_scene::noMaterial()};
+    frame.materials[0][15] = 2;
+    frame.textures = {{.base = {.id = 1, .filter = material::Filter::Linear}}};
+    frame.draws = {box(6, 1, {1, 1, 1, 1})};
+    const std::array<render::FrameRecorder*, 2> kViews = {left->get(), right->get()};
+    const auto kDraw = [&](int frames) {
+        for (int at = 0; at < frames; ++at) {
+            (*left)->prepare(&frame, kMeshes, kTextures);
+            (*right)->prepare(&frame, kMeshes, kTextures);
+            const auto kMade = (*framer)->make(kViews, {.width = kSide, .height = kSide});
+            RAWFRAME_EXPECT(kMade.has_value());
+            RAWFRAME_EXPECT((*framer)->finish(5'000'000'000).has_value());
+        }
+        return (*left)->statistics().models;
+    };
+    // Until the views draw, with the texture on its way.
+    int waited = 0;
+    while (kDraw(1) == 0 && waited < 1000) {
+        ++waited;
+    }
+    // Then fourteen thousand casters in each view, from one frame to the
+    // next: two megabytes of placements a view, which the views name before
+    // either texture takes its share.
+    frame.shadows.casters.assign(14000, box(6, 1, {1, 1, 1, 1}));
+    for (std::size_t at = 0; at < frame.shadows.count; ++at) {
+        frame.shadows.cascades[at].firstCaster = 0;
+        frame.shadows.cascades[at].casterCount = at == 0 ? 14000 : 0;
+    }
+    static_cast<void>(kDraw(3));
+    const render::FramerStatistics& kUsed = (*framer)->statistics();
+    std::printf("%d frames waited, at most %u of %u bytes, %llu of them unnamed\n",
+                waited,
+                kUsed.mostUsed.uploadBytes,
+                kUsed.limits.uploadBytes,
+                static_cast<unsigned long long>(kUsed.mostUnnamedBytes));
+    RAWFRAME_EXPECT(waited < 1000 && !(*left)->settled() && kUsed.mostUnnamedBytes == 0);
+    RAWFRAME_EXPECT(kUsed.mostUsed.uploadBytes > 8'000'000 && kUsed.mostUsed.uploadBytes <= kUsed.limits.uploadBytes);
 }
 
 RAWFRAME_TEST(AFloorsStripesStaySharpAtAGrazingAngle) {

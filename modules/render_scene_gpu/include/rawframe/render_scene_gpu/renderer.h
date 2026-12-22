@@ -176,6 +176,7 @@ public:
                  TextureSource textures = {},
                  std::span<TextureView* const> views = {});
 
+    void plan(render::UploadBudget& uploads) override;
     [[nodiscard]] result::Status declare(render::Frame& frame) override;
     [[nodiscard]] result::Status record(render::Frame& frame) override;
     void ended(bool submitted) noexcept override;
@@ -296,6 +297,7 @@ public:
     /// missed when the frame is not drawn.
     void stands() noexcept;
 
+    void plan(render::UploadBudget& uploads) override;
     [[nodiscard]] result::Status declare(render::Frame& frame) override;
     [[nodiscard]] result::Status record(render::Frame& frame) override;
     void ended(bool submitted) noexcept override;

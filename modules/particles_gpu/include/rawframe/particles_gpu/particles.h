@@ -166,4 +166,10 @@ private:
     std::unique_ptr<State> state_;
 };
 
+/// The bytes drawing `frame` with `materials` materials writes beside what
+/// `uploadBytesOf` counts, at most: its view's block, its exposure and its
+/// materials, for its host to name before the frame's uploads are shared
+/// (`render::UploadBudget::needs`).
+[[nodiscard]] std::uint64_t besideBytesOf(const particles::Frame& frame, std::size_t materials) noexcept;
+
 } // namespace rawframe::particles_gpu
