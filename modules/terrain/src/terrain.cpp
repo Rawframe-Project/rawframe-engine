@@ -495,16 +495,22 @@ std::optional<double> heightAt(const Terrain& terrain, double x, double z) noexc
     const auto kHeight = [&terrain](std::uint32_t column, std::uint32_t row) {
         return terrain.heights[(static_cast<std::size_t>(row) * terrain.columns) + column] / 1000.0;
     };
-    // The mesh's triangles: A C B below the diagonal from B to C, and B C D
-    // above it.
+    // Its samples as they lie: A B along X, C D past them along Z.
     const double kA = kHeight(kIn->column, kIn->row);
     const double kB = kHeight(kIn->column + 1, kIn->row);
     const double kC = kHeight(kIn->column, kIn->row + 1);
     const double kD = kHeight(kIn->column + 1, kIn->row + 1);
-    if (kIn->across + kIn->along <= 1) {
-        return kA + (kIn->across * (kB - kA)) + (kIn->along * (kC - kA));
+    const double kU = kIn->across;
+    const double kV = kIn->along;
+    if (splitsAcross(kIn->column, kIn->row)) {
+        // A D B nearer X, A C D nearer Z.
+        return kU >= kV ? kA + (kU * (kB - kA)) + (kV * (kD - kB)) : kA + (kV * (kC - kA)) + (kU * (kD - kC));
     }
-    return kD + ((1 - kIn->across) * (kC - kD)) + ((1 - kIn->along) * (kB - kD));
+    // B A C below the line from B to C, B C D above it.
+    if (kU + kV <= 1) {
+        return kA + (kU * (kB - kA)) + (kV * (kC - kA));
+    }
+    return kD + ((1 - kU) * (kC - kD)) + ((1 - kV) * (kB - kD));
 }
 
 std::optional<std::uint8_t> layerAt(const Terrain& terrain, double x, double z) noexcept {

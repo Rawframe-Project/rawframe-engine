@@ -27,7 +27,9 @@ inline constexpr std::string_view kTextureRepresentation = "rawframe.texture";
 /// a phone without ASTC samples; RGBA8 is kept uncompressed, for what must
 /// stay exact (pixel art, interface images); RGBA16F holds light past one,
 /// in linear Rec. 709, for environments; R8 holds one linear channel,
-/// a glyph atlas's coverage.
+/// a glyph atlas's coverage. R32Float holds one float, a ground's heights:
+/// read texel by texel, since not every device filters it, and made as a
+/// game loads, never cooked.
 enum class Format : std::uint8_t {
     Rgba8,
     Rgba8Srgb,
@@ -38,7 +40,8 @@ enum class Format : std::uint8_t {
     Astc4x4,
     Astc4x4Srgb,
     Etc2Rgba8,
-    Etc2Rgba8Srgb
+    Etc2Rgba8Srgb,
+    R32Float
 };
 
 /// Whether a format is block-compressed: BC7, ASTC 4x4 or ETC2 RGBA8, each
@@ -51,7 +54,7 @@ enum class Format : std::uint8_t {
 /// Whether a format's color channels are sRGB-encoded (alpha never is).
 [[nodiscard]] bool isSrgb(Format format) noexcept;
 /// The bytes a face of a level of this size takes: one a texel for R8, four
-/// for RGBA8, eight for RGBA16F, sixteen a 4x4 block (partial blocks whole)
+/// for RGBA8 and R32F, eight for RGBA16F, sixteen a 4x4 block (partial blocks whole)
 /// for a block-compressed format.
 [[nodiscard]] std::size_t levelBytes(Format format, std::uint32_t width, std::uint32_t height) noexcept;
 
@@ -100,7 +103,7 @@ struct TextureLimits {
 /// the basic data format descriptor Khronos defines for it, its faces, no
 /// key and value data, and the levels smallest first, each aligned to its
 /// block.
-/// Refuses what `validate` refuses.
+/// Refuses what `validate` refuses, and R32Float, which is no cooked form.
 [[nodiscard]] result::Result<std::vector<std::byte>> encode(const Texture& texture, const TextureLimits& limits = {});
 
 /// Refuses (`BadTexture`) anything but a texture exactly as `encode` writes

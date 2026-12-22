@@ -500,7 +500,8 @@ public:
     }
 
     std::shared_ptr<const texture::Texture> texture(std::uint64_t id) const override {
-        return pictures_.texture(id, tick_);
+        auto picture = pictures_.texture(id, tick_);
+        return picture != nullptr || scene_ == nullptr ? picture : scene_->texture(id);
     }
 
 private:

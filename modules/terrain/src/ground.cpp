@@ -400,10 +400,10 @@ result::Result<mesh::Mesh> meshOf(const Ground& ground) {
     for (std::size_t layer = 0; layer < cells.size(); ++layer) {
         const auto kFirst = static_cast<std::uint32_t>(made.indices.size());
         for (const std::uint32_t kA : cells[layer]) {
-            const std::uint32_t kB = kA + 1;
-            const std::uint32_t kC = kA + kTerrain.columns;
-            const std::uint32_t kD = kC + 1;
-            made.indices.insert(made.indices.end(), {kA, kC, kB, kB, kC, kD});
+            for (const std::uint32_t kCorner :
+                 cellCorners(kA % kTerrain.columns, kA / kTerrain.columns, kTerrain.columns)) {
+                made.indices.push_back(kA + kCorner);
+            }
         }
         const auto kCount = static_cast<std::uint32_t>(made.indices.size()) - kFirst;
         if (kCount != 0) {

@@ -278,7 +278,7 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
         }
     }
     for (const physics3d::BodyMesh& kMesh : game.meshes()) {
-        loaded.meshes.push_back(SceneMesh{.id = kMesh.id, .mesh = kMesh.mesh});
+        loaded.meshes.push_back(SceneMesh{.id = kMesh.id, .mesh = kMesh.mesh, .ground = kMesh.ground});
     }
     return loaded;
 }

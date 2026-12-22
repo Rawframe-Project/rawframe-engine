@@ -20,6 +20,7 @@
 #include <charconv>
 #include <cmath>
 #include <optional>
+#include <set>
 
 namespace rawframe::world_kest {
 
@@ -156,6 +157,9 @@ result::Result<GameDescription> parseGame(std::string_view text) {
     std::size_t navigationLine = 0;
     std::vector<GameArea> areas;
     std::size_t areaLine = 0;
+    /// The ground textures' lines, in their order.
+    std::vector<std::size_t> groundLines;
+    std::set<std::pair<std::string, std::uint32_t>> groundFours;
     std::size_t mixerLine = 0;
     std::size_t acousticsLine = 0;
     std::size_t firstSoundLine = 0;
@@ -262,7 +266,8 @@ result::Result<GameDescription> parseGame(std::string_view text) {
             }
             if (std::ranges::contains(game.textures, *kId, &GameTexture::id) ||
                 std::ranges::contains(game.textures, kWords[2], &GameTexture::path) ||
-                std::ranges::contains(game.renderTextures, *kId, &GameRenderTexture::id)) {
+                std::ranges::contains(game.renderTextures, *kId, &GameRenderTexture::id) ||
+                std::ranges::contains(game.groundTextures, *kId, &GameGroundTexture::id)) {
                 return badLine(number, WorldKestError::BadGameLine, "a texture's identity and file are used once");
             }
             game.textures.push_back(GameTexture{.id = *kId, .path = std::string{kWords[2]}});
@@ -302,6 +307,7 @@ result::Result<GameDescription> parseGame(std::string_view text) {
                                "[every_frame | on_demand]`, each side 1 to 4096 pixels");
             }
             if (std::ranges::contains(game.renderTextures, *kId, &GameRenderTexture::id) ||
+                std::ranges::contains(game.groundTextures, *kId, &GameGroundTexture::id) ||
                 std::ranges::contains(game.textures, *kId, &GameTexture::id)) {
                 return badLine(
                     number, WorldKestError::BadGameLine, "a render texture's identity is no other texture's");
@@ -314,6 +320,31 @@ result::Result<GameDescription> parseGame(std::string_view text) {
                 .width = static_cast<std::uint32_t>(*kWidth),
                 .height = static_cast<std::uint32_t>(*kHeight),
                 .update = kUpdate == "on_demand" ? RenderTextureUpdate::OnDemand : RenderTextureUpdate::EveryFrame});
+        } else if (kKeyword == "groundtexture") {
+            const bool kShaped = (kWords.size() == 4 || kWords.size() == 5) && kWords[2] == "weights";
+            const auto kId = kShaped ? base::parseHex64(kWords[1]) : std::nullopt;
+            const auto kFour = kWords.size() == 5 ? parseReal(kWords[3], 1, kMaximumGroundFours) : 1.0;
+            if (!kId || *kId == 0 || !kFour || std::floor(*kFour) != *kFour) {
+                return badLine(number,
+                               WorldKestError::BadGameLine,
+                               "a ground texture line is `groundtexture <16 hex digits> weights [<which four layers, "
+                               "1 to 4>] <terrain file>`");
+            }
+            if (std::ranges::contains(game.groundTextures, *kId, &GameGroundTexture::id) ||
+                std::ranges::contains(game.renderTextures, *kId, &GameRenderTexture::id) ||
+                std::ranges::contains(game.textures, *kId, &GameTexture::id)) {
+                return badLine(
+                    number, WorldKestError::BadGameLine, "a ground texture's identity is no other texture's");
+            }
+            // Each four of a terrain once, so what a game's grounds take goes
+            // by its terrains and not by its lines.
+            if (!groundFours.emplace(kWords.back(), static_cast<std::uint32_t>(*kFour)).second) {
+                return badLine(
+                    number, WorldKestError::BadGameLine, "a terrain's four layers are given one texture's identity");
+            }
+            game.groundTextures.push_back(GameGroundTexture{
+                .id = *kId, .four = static_cast<std::uint32_t>(*kFour) - 1, .path = std::string{kWords.back()}});
+            groundLines.push_back(number);
         } else if (kKeyword == "layout") {
             // layout <players> then <x> <y> <width> <height> for each player
             const auto kPlayers =
@@ -970,6 +1001,12 @@ result::Result<GameDescription> parseGame(std::string_view text) {
     // And be put on a layer, which an editor groups it by.
     game.components.push_back(GameComponent{
         .id = world::Layer::kComponentTypeId, .name = std::string{world::Layer::kComponentName}, .kestType = "Layer"});
+    for (std::size_t at = 0; at < game.groundTextures.size(); ++at) {
+        if (!std::ranges::contains(game.meshes, game.groundTextures[at].path, &GameMesh::path)) {
+            return badLine(
+                groundLines[at], WorldKestError::UnknownName, "a ground texture's terrain is a file a mesh line names");
+        }
+    }
     if (areaLine != 0 && !game.navigation.has_value()) {
         return badLine(areaLine, WorldKestError::BadGameLine, "an area line needs a navigation line");
     }

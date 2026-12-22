@@ -30,7 +30,7 @@ Bounded bounded(std::shared_ptr<const mesh::Mesh> made) {
                 {.firstIndex = kPart.firstIndex, .indexCount = kPart.indexCount, .material = kPart.material});
         }
     }
-    return Bounded{.mesh = std::move(made), .center = kCenter, .radius = radius, .runs = std::move(runs)};
+    return Bounded{.mesh = std::move(made), .center = kCenter, .radius = radius, .runs = std::move(runs), .ground = {}};
 }
 
 } // namespace rawframe::render_scene

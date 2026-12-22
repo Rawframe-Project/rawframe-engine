@@ -85,6 +85,10 @@ private:
     std::optional<std::string> unreadTextures_;
     /// The pictures asked for.
     game_textures::AskedTextures pictures_{std::nullopt, {}, 0};
+    /// The game's ground textures, made at load, and the file and identity
+    /// of each whose terrain has no such layers.
+    std::map<std::uint64_t, std::shared_ptr<const texture::Texture>> grounds_;
+    std::vector<std::pair<std::string, std::string>> bareGrounds_;
 };
 
 } // namespace rawframe::render_scene

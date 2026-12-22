@@ -899,3 +899,36 @@ RAWFRAME_TEST(LifecycleTermsAreDeclaredByLine) {
     }
     RAWFRAME_EXPECT(!parseGame(many + "\n"));
 }
+
+RAWFRAME_TEST(GroundTexturesAreDeclaredByLine) {
+    const std::string kHead = "program p.kest\nmesh 00000000000000a1 land.terrain\n";
+    // The terrain's mesh line may come after.
+    const auto kGame = parseGame("groundtexture 00000000000000d1 weights land.terrain\n"
+                                 "groundtexture 00000000000000d2 weights 2 land.terrain\n" +
+                                 kHead);
+    RAWFRAME_EXPECT(kGame.has_value() && kGame->groundTextures.size() == 2 && kGame->groundTextures[0].id == 0xD1 &&
+                    kGame->groundTextures[0].four == 0 && kGame->groundTextures[0].path == "land.terrain" &&
+                    kGame->groundTextures[1].four == 1);
+    for (const std::string_view kLines : {"groundtexture 00000000000000d1 weights\n",
+                                          "groundtexture 0000000000000000 weights land.terrain\n",
+                                          "groundtexture 00000000000000d1 colors land.terrain\n",
+                                          "groundtexture 00000000000000d1 weights 0 land.terrain\n",
+                                          "groundtexture 00000000000000d1 weights 5 land.terrain\n",
+                                          "groundtexture 00000000000000d1 weights 1.5 land.terrain\n",
+                                          "groundtexture 00000000000000d1 weights 1 land.terrain more\n",
+                                          // The same four twice, the first four's number said or not.
+                                          "groundtexture 00000000000000d1 weights land.terrain\n"
+                                          "groundtexture 00000000000000d2 weights 1 land.terrain\n",
+                                          "texture 00000000000000d1 a.png\n"
+                                          "groundtexture 00000000000000d1 weights land.terrain\n",
+                                          "groundtexture 00000000000000d1 weights land.terrain\n"
+                                          "texture 00000000000000d1 a.png\n",
+                                          "groundtexture 00000000000000d1 weights land.terrain\n"
+                                          "rendertexture 00000000000000d1 2 2\n"}) {
+        const std::string kText = kHead + std::string{kLines};
+        RAWFRAME_EXPECT(refusedAt(kText, WorldKestError::BadGameLine, "3") ||
+                        refusedAt(kText, WorldKestError::BadGameLine, "4"));
+    }
+    RAWFRAME_EXPECT(
+        refusedAt(kHead + "groundtexture 00000000000000d1 weights other.terrain\n", WorldKestError::UnknownName, "3"));
+}

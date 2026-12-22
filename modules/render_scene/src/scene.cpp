@@ -11,6 +11,7 @@
 #include "rawframe/material/material.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/render_scene/errors.h"
+#include "rawframe/terrain/pictures.h"
 #include "rawframe/world/column_query.h"
 #include "rawframe/world/layer.h"
 #include "rawframe/world_kest/game.h"
@@ -46,6 +47,10 @@ constexpr std::uint32_t kGround = 0x7C7C7CFF;
 /// default sun's; and the most a sun's may, twenty degrees.
 constexpr float kSunAngle = 0.0093F;
 constexpr float kMostSunAngle = 0.35F;
+
+/// Where the identities of the grounds' textures begin, apart from any a
+/// game gives.
+constexpr std::uint64_t kFirstGroundTexture = 0xC401'0000'0000'0000;
 
 /// Whether an instance's values are all ones it can be drawn with.
 bool wellFormed(const ModelInstance& instance) noexcept {
@@ -132,6 +137,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
     frame.placed = 0;
     frame.tracked = 0;
     frame.culled = 0;
+    frame.grounds.clear();
+    frame.groundsAskew = 0;
     frame.hidden = 0;
     frame.malformed = 0;
     frame.unknownMeshes = 0;
@@ -243,6 +250,18 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
         const std::array<Vector, 3> kTurn = turnOf(kTurned ? instance->rotation : std::array<float, 4>{0, 0, 0, 1});
         const Vector kScale = {kModel.scaleX, kModel.scaleY, kModel.scaleZ};
         const Bounded& kBounds = kMesh->second;
+        if (kBounds.ground.has_value()) {
+            // Turned by nothing, or by the unit quaternion either way.
+            const bool kLevel =
+                !kTurned || (instance->rotation[0] == 0 && instance->rotation[1] == 0 && instance->rotation[2] == 0);
+            if (kLevel && kScale == Vector{1, 1, 1}) {
+                SceneGround& shown = frame.grounds.emplace_back(*kBounds.ground);
+                shown.entity = instance->entity;
+                shown.position = {instance->position[0], instance->position[1], instance->position[2]};
+            } else {
+                ++frame.groundsAskew;
+            }
+        }
         Vector center = kPlace;
         for (std::size_t column = 0; column < 3; ++column) {
             for (std::size_t row = 0; row < 3; ++row) {
@@ -638,6 +657,24 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
             state->meshes.insert_or_assign(kMesh.id, bounded(kMesh.mesh));
         }
     }
+    for (const SceneMesh& kMesh : settings.meshes) {
+        if (kMesh.ground == nullptr || !state->meshes.contains(kMesh.id)) {
+            continue;
+        }
+        terrain::Pictures pictures = terrain::picturesOf(*kMesh.ground);
+        const auto kHold = [&state](texture::Texture&& picture) {
+            const std::uint64_t kId = kFirstGroundTexture + state->groundTextures.size();
+            state->groundTextures.push_back(std::make_shared<const texture::Texture>(std::move(picture)));
+            return kId;
+        };
+        SceneGround ground{
+            .columns = pictures.columns, .rows = pictures.rows, .cell = pictures.cell, .ground = kMesh.ground};
+        ground.height = kHold(std::move(pictures.height));
+        for (std::size_t four = 0; four < std::min(pictures.weights.size(), ground.weights.size()); ++four) {
+            ground.weights[four] = kHold(std::move(pictures.weights[four]));
+        }
+        state->meshes.at(kMesh.id).ground = ground;
+    }
     placeMaterials(*state, settings.materials);
     state->settings = std::move(settings);
     if (const auto kPose = registry.find(physics3d::Pose3D::kComponentTypeId)) {
@@ -698,6 +735,11 @@ std::array<float, 2> temporalJitter(std::uint64_t frame) noexcept {
     };
     const std::uint64_t kIndex = (frame % 8) + 1;
     return {kRadical(kIndex, 2) - 0.5F, kRadical(kIndex, 3) - 0.5F};
+}
+
+std::shared_ptr<const texture::Texture> Scene::texture(std::uint64_t id) const {
+    const std::uint64_t kAt = id - kFirstGroundTexture;
+    return id >= kFirstGroundTexture && kAt < state_->groundTextures.size() ? state_->groundTextures[kAt] : nullptr;
 }
 
 std::shared_ptr<const mesh::Mesh> Scene::mesh(std::uint64_t id) const {

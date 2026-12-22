@@ -28,6 +28,13 @@ target_compile_definitions(rawframe_scenario_scene_preview_tests PRIVATE
     RAWFRAME_SAMPLE_GAMES="${RAWFRAME_TEST_FILES}/games/")
 add_test(NAME scenario_scene_preview COMMAND rawframe_scenario_scene_preview_tests)
 
+# A terrain under what walks on it.
+add_executable(rawframe_scenario_ground_tests ground_test.cpp)
+rawframe_windows_program(rawframe_scenario_ground_tests)
+target_link_libraries(rawframe_scenario_ground_tests PRIVATE
+    rawframe_policy rawframe::terrain rawframe::navigation rawframe::test)
+add_test(NAME scenario_ground COMMAND rawframe_scenario_ground_tests)
+
 # A join over QUIC, where the transport's own bounds are what is held.
 if(TARGET rawframe_network_quic)
     add_executable(rawframe_scenario_replication_quic_tests replication_quic_test.cpp)

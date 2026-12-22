@@ -529,6 +529,19 @@ struct GameRenderTexture {
 inline constexpr std::size_t kMaximumRenderTextures = 8;
 inline constexpr std::uint32_t kMaximumRenderTextureSide = 4096;
 
+/// A terrain's layers as a texture, by the identity a material names it by:
+/// the weights of four of them, a channel each, a texel a sample, made from
+/// the terrain as the game loads and nothing cooked. `four` is which four,
+/// nought the first.
+struct GameGroundTexture {
+    std::uint64_t id = 0;
+    std::uint32_t four = 0;
+    std::string path;
+};
+
+/// The most fours of layers a line may name: a terrain has at most sixteen.
+inline constexpr std::uint32_t kMaximumGroundFours = 4;
+
 /// A local player's region of the window:
 /// its left and top edges and its width and height, each a fraction
 /// of the window's from nought to one, inside it.
@@ -705,6 +718,9 @@ struct GameDescription {
     /// From `rendertexture <16 hex digits> <width> <height> [every_frame |
     /// on_demand]` lines.
     std::vector<GameRenderTexture> renderTextures;
+    /// From `groundtexture <16 hex digits> weights [<which four>] <terrain
+    /// file>` lines, each file one a `mesh` line names.
+    std::vector<GameGroundTexture> groundTextures;
     /// From `material <16 hex digits> <file>` lines.
     std::vector<GameMaterial> materials;
     /// From `layout <players> (<x> <y> <width> <height>)...` lines,
