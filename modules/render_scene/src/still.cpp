@@ -38,8 +38,16 @@ bool movesWithTime(const SceneFrame& frame) noexcept {
 }
 
 bool Stillness::still(const SceneFrame& frame, bool whole) {
+    // Never still, so no copy is kept to compare the next with: a game's
+    // frame is large, and this one is made every time.
+    if (!timeHeld_ && movesWithTime(frame)) {
+        last_.reset();
+        stood_ = 0;
+        stoodSeconds_ = 0;
+        return false;
+    }
     bool same = false;
-    if (last_.has_value() && (timeHeld_ || !movesWithTime(frame))) {
+    if (last_.has_value()) {
         // What changes with time alone is taken as the frame's, so the rest
         // is what decides.
         last_->time = frame.time;
