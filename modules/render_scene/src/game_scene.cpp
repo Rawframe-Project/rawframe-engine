@@ -319,7 +319,6 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
                            {"mistDepth", offsetof(Fog, mistDepth)},
                            {"height", offsetof(Fog, height)},
                            {"start", offsetof(Fog, start)},
-                           {"ease", offsetof(Fog, ease)},
                            {"color", offsetof(Fog, color)},
                            {"glow", offsetof(Fog, glow)}}));
     RAWFRAME_TRY(kLaidOut(loaded.wind.has_value(),

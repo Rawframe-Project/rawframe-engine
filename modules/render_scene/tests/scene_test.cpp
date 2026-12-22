@@ -260,10 +260,8 @@ RAWFRAME_TEST(AFogIsMadeSound) {
     const float kNan = std::numeric_limits<float>::quiet_NaN();
     RAWFRAME_EXPECT(!airOf(std::nullopt, 0).enabled && !airOf(Fog{.depth = 10}, 0).enabled);
     RAWFRAME_EXPECT(airOf(Fog{.visibility = kNan, .mist = -4}, 0) == SceneAir{});
-    const SceneAir kOdd =
-        airOf(Fog{.mist = 50, .mistDepth = kNan, .height = kNan, .start = kNan, .ease = kNan, .glow = kNan}, 1);
-    RAWFRAME_EXPECT(kOdd.enabled && kOdd.thinning[1] == 0 && kOdd.above == 1 && kOdd.start == 0 && kOdd.ease == 0 &&
-                    kOdd.glow == 0);
+    const SceneAir kOdd = airOf(Fog{.mist = 50, .mistDepth = kNan, .height = kNan, .start = kNan, .glow = kNan}, 1);
+    RAWFRAME_EXPECT(kOdd.enabled && kOdd.thinning[1] == 0 && kOdd.above == 1 && kOdd.start == 0 && kOdd.glow == 0);
     // A height past any World's is kept where the shaders can count with it.
     RAWFRAME_EXPECT(airOf(Fog{.visibility = 9, .height = -3e38F}, 0).above == 1e6F);
     RAWFRAME_EXPECT(airOf(Fog{.visibility = 9, .height = 3e38F}, 0).above == -1e6F);

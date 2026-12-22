@@ -323,6 +323,8 @@ struct Sky {
 // from straight down, mixed between them by which way a surface faces; it
 // is not reflected. A luminance of nought is none. A game declares at most
 // one.
+// For a sky that lights by its picture alone, `share` is one and
+// `luminance` nought.
 struct SkyLight {
     share: f32
     luminance: f32
@@ -379,9 +381,7 @@ struct SunDisc {
 // (meters up the World's Y) as lets one see `visibility` and `mist` meters
 // far, where a fiftieth of a thing's contrast is left; nought is none.
 // Upward each thins to 1/e every `depth` and `mistDepth` meters; nought
-// never thins, and hides the sky. It begins `start` meters from the eye and
-// comes in softly over the next `ease` meters, past which it is as thick as
-// with none; nought is there at once.
+// never thins, and hides the sky. It begins `start` meters from the eye.
 // `color` is the share of the light it scatters that it does not take in
 // (0xRRGGBBAA, sRGB; alpha unused; clean air's is white), and `glow` how
 // much of the sun's light goes on ahead rather than every way alike, from
@@ -399,7 +399,6 @@ struct Fog {
     mistDepth: f32
     height: f32
     start: f32
-    ease: f32
     color: u32
     glow: f32
 }

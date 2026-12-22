@@ -26,9 +26,8 @@ inline constexpr std::size_t kMostAirRooms = 32;
 /// much of it goes on ahead; the way to the sun, with how far from the eye
 /// the air begins; its two layers' extinction each meter at their height,
 /// with one over the meters each thins to 1/e across; where the eye is
-/// above that height, with one over the meters the air comes in over, and
-/// how many rooms there are; those; and the ball round each, its middle
-/// relative to the eye with its radius's square.
+/// above that height, and how many rooms there are; those; and the ball
+/// round each, its middle relative to the eye with its radius's square.
 struct AirBlock {
     std::array<float, 4> around{};
     std::array<float, 4> sun{};

@@ -390,17 +390,16 @@ struct SceneLights {
 /// The air between the eye and what it sees, made sound: its haze's and
 /// its mist's extinction each meter at their height, and one over the
 /// meters each thins to 1/e across, nought for one that never thins;
-/// where the eye is above that height; how far from the eye it begins, and
-/// over how many meters from there it comes in; the share of what it
-/// scatters that it gives on; and how much of the sun's light goes on ahead
-/// (Henyey and Greenstein's g). `enabled` where either layer is.
+/// where the eye is above that height; how far from the eye it begins; the
+/// share of what it scatters that it gives on; and how much of the sun's
+/// light goes on ahead (Henyey and Greenstein's g). `enabled` where either
+/// layer is.
 struct SceneAir {
     bool enabled = false;
     std::array<float, 2> extinction{0, 0};
     std::array<float, 2> thinning{0, 0};
     float above = 0;
     float start = 0;
-    float ease = 0;
     std::array<float, 3> albedo{1, 1, 1};
     float glow = 0;
 
