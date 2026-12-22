@@ -101,7 +101,7 @@ See [multiplayer](multiplayer.md).
 | `layout <players> (<x> <y> <width> <height>)...` | Split-screen regions for that many local players, as fractions of the window. |
 | `aspect <width> <height> [<red> <green> <blue>]` | Every view kept to that shape, between bars of the color. |
 | `rendertexture <16 hex digits> <width> <height> [every_frame\|on_demand]` | A picture a camera's view is drawn into, which a material reads. |
-| `groundtexture <16 hex digits> weights [<which four>] <terrain file>` | A terrain's painted layers as a texture a material reads: four layers' weights, a channel each, a texel a sample. The second four are `2`, up to `4`. The file is one a `mesh` line names. |
+| `groundtexture <16 hex digits> weights [<which four>] <terrain file>` | A terrain's painted layers as a texture a material reads: four layers' weights, a channel each, a texel a sample. The second four are `2`, up to `4`; each four of a terrain has one line at most. The file is one a `mesh` line names. |
 | `animator <16 hex digits> <graph> [parameters <component>] [subset <mask>]` | An animation graph entities play ([animation](animation.md)). |
 
 ## Assets

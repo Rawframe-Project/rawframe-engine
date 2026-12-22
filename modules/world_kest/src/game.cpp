@@ -20,6 +20,7 @@
 #include <charconv>
 #include <cmath>
 #include <optional>
+#include <set>
 
 namespace rawframe::world_kest {
 
@@ -158,6 +159,7 @@ result::Result<GameDescription> parseGame(std::string_view text) {
     std::size_t areaLine = 0;
     /// The ground textures' lines, in their order.
     std::vector<std::size_t> groundLines;
+    std::set<std::pair<std::string, std::uint32_t>> groundFours;
     std::size_t mixerLine = 0;
     std::size_t acousticsLine = 0;
     std::size_t firstSoundLine = 0;
@@ -333,6 +335,12 @@ result::Result<GameDescription> parseGame(std::string_view text) {
                 std::ranges::contains(game.textures, *kId, &GameTexture::id)) {
                 return badLine(
                     number, WorldKestError::BadGameLine, "a ground texture's identity is no other texture's");
+            }
+            // Each four of a terrain once, so what a game's grounds take goes
+            // by its terrains and not by its lines.
+            if (!groundFours.emplace(kWords.back(), static_cast<std::uint32_t>(*kFour)).second) {
+                return badLine(
+                    number, WorldKestError::BadGameLine, "a terrain's four layers are given one texture's identity");
             }
             game.groundTextures.push_back(GameGroundTexture{
                 .id = *kId, .four = static_cast<std::uint32_t>(*kFour) - 1, .path = std::string{kWords.back()}});

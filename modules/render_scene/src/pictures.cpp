@@ -7,7 +7,9 @@
 #include "rawframe/terrain/pictures.h"
 
 #include <algorithm>
+#include <map>
 #include <set>
+#include <string_view>
 
 namespace rawframe::render_scene {
 
@@ -62,18 +64,23 @@ result::Status ScenePictures::read(composition::ParticipantContext& context,
         sampled.insert(texture->id);
     }
     // Each ground's made whether a material samples it yet or not, so one
-    // read again may.
+    // read again may; a terrain's all at once, however many lines name it.
+    std::map<std::string_view, terrain::Pictures> terrains;
     for (const world_kest::GameGroundTexture& each : files.description().groundTextures) {
-        const auto kNamed = std::ranges::find(files.description().meshes, each.path, &world_kest::GameMesh::path);
-        const auto kMesh = kNamed == files.description().meshes.end()
-                               ? files.meshes().end()
-                               : std::ranges::find(files.meshes(), kNamed->id, &physics3d::BodyMesh::id);
-        terrain::Pictures made;
-        if (kMesh != files.meshes().end() && kMesh->ground != nullptr) {
-            made = terrain::picturesOf(*kMesh->ground);
+        const auto [kTerrain, kFirst] = terrains.try_emplace(each.path);
+        if (kFirst) {
+            const auto kNamed = std::ranges::find(files.description().meshes, each.path, &world_kest::GameMesh::path);
+            const auto kMesh = kNamed == files.description().meshes.end()
+                                   ? files.meshes().end()
+                                   : std::ranges::find(files.meshes(), kNamed->id, &physics3d::BodyMesh::id);
+            if (kMesh != files.meshes().end() && kMesh->ground != nullptr) {
+                kTerrain->second = terrain::picturesOf(*kMesh->ground);
+            }
         }
-        if (each.four < made.weights.size()) {
-            grounds_.emplace(each.id, std::make_shared<const texture::Texture>(std::move(made.weights[each.four])));
+        // No two lines name the same four of a terrain.
+        std::vector<texture::Texture>& weights = kTerrain->second.weights;
+        if (each.four < weights.size()) {
+            grounds_.emplace(each.id, std::make_shared<const texture::Texture>(std::move(weights[each.four])));
         } else {
             bareGrounds_.emplace_back(each.path, graph::nodeIdText(each.id));
         }

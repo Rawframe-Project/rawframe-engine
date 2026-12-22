@@ -916,6 +916,9 @@ RAWFRAME_TEST(GroundTexturesAreDeclaredByLine) {
                                           "groundtexture 00000000000000d1 weights 5 land.terrain\n",
                                           "groundtexture 00000000000000d1 weights 1.5 land.terrain\n",
                                           "groundtexture 00000000000000d1 weights 1 land.terrain more\n",
+                                          // The same four twice, the first four's number said or not.
+                                          "groundtexture 00000000000000d1 weights land.terrain\n"
+                                          "groundtexture 00000000000000d2 weights 1 land.terrain\n",
                                           "texture 00000000000000d1 a.png\n"
                                           "groundtexture 00000000000000d1 weights land.terrain\n",
                                           "groundtexture 00000000000000d1 weights land.terrain\n"

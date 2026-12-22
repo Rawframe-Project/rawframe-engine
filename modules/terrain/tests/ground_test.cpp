@@ -103,6 +103,33 @@ RAWFRAME_TEST(ATerrainsMeshFacesUpAPartALayer) {
     RAWFRAME_EXPECT(kLevel.has_value() && kLevel->parts.size() == 1 && std::abs(kLevel->normals[4][1] - 1) < 1e-6F);
 }
 
+RAWFRAME_TEST(TheGroundIsSampledWhereItsMeshIs) {
+    // Bent every way: in each triangle's middle the mesh and heightAt are
+    // one, so whichever of the two splits a cell otherwise is found.
+    const Ground kGround =
+        grounded("terrain 2\ngrid 4 4\ncell 2\nheights\n0 1 0.5 3\n2 0 1.5 0\n0.25 4 0 1\n3 0 2 0.5\n");
+    const auto kMesh = meshOf(kGround);
+    RAWFRAME_EXPECT(kMesh.has_value() && kMesh->indices.size() == 9 * 6);
+    if (!kMesh.has_value()) {
+        return;
+    }
+    for (std::size_t at = 0; at + 2 < kMesh->indices.size(); at += 3) {
+        std::array<double, 3> middle{};
+        for (std::size_t corner = 0; corner < 3; ++corner) {
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                middle[axis] += kMesh->positions[kMesh->indices[at + corner]][axis] / 3.0;
+            }
+        }
+        const auto kHeight = heightAt(kGround.terrain, middle[0], middle[2]);
+        RAWFRAME_EXPECT(kHeight.has_value() && std::abs(*kHeight - middle[1]) < 1e-6);
+    }
+    // And which way it splits, the first cell from its first sample to the
+    // one across and the next the other way: a saddle's middle is as high as
+    // the ends of the line its triangles share.
+    RAWFRAME_EXPECT(heightAt(kGround.terrain, 1, 1) == 0 && heightAt(kGround.terrain, 3, 1) == 0.25);
+    RAWFRAME_EXPECT(heightAt(kGround.terrain, 1, 3) == 0.125 && heightAt(kGround.terrain, 3, 3) == 0);
+}
+
 RAWFRAME_TEST(ACookedGroundIsReadBackAsItWasWritten) {
     Ground ground = grounded(kSlope);
     ground.seams[static_cast<std::size_t>(Side::East)] = {
