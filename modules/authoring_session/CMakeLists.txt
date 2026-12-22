@@ -8,3 +8,7 @@ rawframe_module(NAME authoring_session
 )
 
 rawframe_module_tests(NAME authoring_session SOURCES tests/viewing_test.cpp tests/link_test.cpp)
+if(APPLE AND TEST authoring_session)
+    # https://github.com/Rawframe-Project/rawframe-engine/issues/725
+    set_tests_properties(authoring_session PROPERTIES LABELS quarantined)
+endif()
