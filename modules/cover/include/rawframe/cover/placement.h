@@ -6,9 +6,14 @@
 //
 // Everything about a cell's clump but whether its ring still shows it comes
 // from the cover's seed, the ring and the cell: two cameras see the same
-// field, and a cut to another is right on its first frame. The arithmetic is
-// a shader's, whole numbers of 32 bits and floats of 32, with places taken
-// from the camera's own cell so they stay exact far from the origin.
+// field, and a cut to another is right on its first frame.
+//
+// Cells are worked out by blocks of 32 a side, fixed to the World. For each
+// block the corner, the cleared lines, the drifts' noise and the camera are
+// told from that corner, in doubles; what follows for its cells is a
+// shader's arithmetic, whole numbers of 32 bits and floats of 32. So a cell
+// comes out the same whoever looks, and as fine far from the origin as at
+// it. Only the ground is asked for a place in the World.
 
 #include "rawframe/cover/cover.h"
 
@@ -67,7 +72,9 @@ struct Clump {
 
 /// The clump of cell (`column`, `row`) of ring `ring` as every camera would
 /// see it, its ring's thinning apart; none where nothing grows. `lines` are
-/// the cover's clears', a missing one clearing nothing.
+/// the cover's clears', a missing one clearing nothing. Where the kind a
+/// cell falls to has no mesh for the ring, the cell stays empty: it goes to
+/// no other kind.
 [[nodiscard]] std::optional<Clump> clumpAt(const Cover& cover,
                                            std::uint32_t ring,
                                            std::int32_t column,
@@ -75,8 +82,8 @@ struct Clump {
                                            const Ground& ground,
                                            std::span<const Line> lines);
 
-/// The clumps of ring `ring` a camera at `eye` is shown, a row of cells
-/// after another.
+/// The clumps of ring `ring` a camera at `eye` is shown, a block after
+/// another.
 [[nodiscard]] std::vector<Clump> clumpsAround(const Cover& cover,
                                               std::uint32_t ring,
                                               const std::array<double, 3>& eye,

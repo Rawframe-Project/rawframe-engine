@@ -7,6 +7,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <utility>
 
 namespace rawframe::cover {
@@ -55,7 +56,9 @@ std::optional<double> within(std::string_view word, double least, double most) {
 std::optional<Range> rangeOf(std::string_view from, std::string_view to, double most) {
     const auto kFrom = within(from, 0, most);
     const auto kTo = within(to, 0, most);
-    if (!kFrom.has_value() || !kTo.has_value() || !(*kTo > *kFrom)) {
+    // What thins out is divided by how far apart they are, in floats.
+    if (!kFrom.has_value() || !kTo.has_value() ||
+        !(static_cast<float>(*kTo) - static_cast<float>(*kFrom) >= std::numeric_limits<float>::min())) {
         return std::nullopt;
     }
     return Range{.from = *kFrom, .to = *kTo};
@@ -70,7 +73,8 @@ std::optional<std::uint64_t> identityOf(std::string_view word) {
     }
     std::uint64_t value = 0;
     std::from_chars(word.data(), word.data() + word.size(), value, 16);
-    return value;
+    // Nought is no one's identity.
+    return value != 0 ? std::optional{value} : std::nullopt;
 }
 
 std::string identityText(std::uint64_t value) {
@@ -84,6 +88,7 @@ struct Reader {
     const CoverLimits& limits;
     Cover made;
     std::size_t line = 0;
+    bool seeded = false;
 
     using Words = std::span<const std::string_view>;
 
@@ -181,7 +186,7 @@ struct Reader {
         if (!kRing.has_value() || *kRing >= made.rings.size() || !kMesh.has_value() || !kMaterial.has_value()) {
             return refused(line,
                            "a draw is one of the cover's rings, from 0, then a mesh and a material by sixteen "
-                           "hexadecimal digits each");
+                           "hexadecimal digits each, not all nought");
         }
         if (static_cast<std::size_t>(std::ranges::count(kind.draws, *kRing, &Draw::ring)) == limits.mostDraws) {
             return refused(line, "a kind draws at most " + std::to_string(limits.mostDraws) + " meshes in a ring");
@@ -194,9 +199,10 @@ struct Reader {
         const std::string_view kWord = words[0];
         if (kWord == "seed") {
             const auto kSeed = words.size() == 2 ? wholeOf<std::uint32_t>(words[1]) : std::nullopt;
-            if (!kSeed.has_value() || !made.kinds.empty()) {
-                return refused(line, "a seed is a whole number of 32 bits, before the kinds");
+            if (!kSeed.has_value() || seeded || !made.kinds.empty()) {
+                return refused(line, "a cover has one seed, a whole number of 32 bits, before the kinds");
             }
+            seeded = true;
             made.seed = *kSeed;
             return {};
         }

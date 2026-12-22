@@ -34,7 +34,7 @@
 // from nought to one, none below the first number and all above the second.
 // `draw` is a mesh and its material for a ring, by the identities the
 // game's description gives them; a ring a kind has none for goes without
-// it. `#` begins a comment.
+// it, its cells left empty. `#` begins a comment.
 
 #include "rawframe/result/result.h"
 
@@ -135,8 +135,9 @@ struct CoverLimits {
 /// Refuses (`BadSource`, naming the line) what is not a cover document of
 /// this form within `limits`: a ring at least, each reaching past the one
 /// before it; a kind at least, of distinct names, each on a layer at least
-/// and with a mesh for a ring at least; and every number finite and in its
-/// range.
+/// and with a mesh for a ring at least; no identity of nought; and every
+/// number finite and in its range, with a range's two ends apart in floats
+/// of 32 bits too, as the device has them.
 [[nodiscard]] result::Result<Cover> parseCover(std::string_view text, const CoverLimits& limits = {});
 
 /// The document `cover` is, in the form `parseCover` reads back to it.

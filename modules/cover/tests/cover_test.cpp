@@ -79,10 +79,18 @@ RAWFRAME_TEST(WhatIsNotACoverIsRefusedByItsLine) {
     RAWFRAME_EXPECT(refusedAt(kStart + "kind a\ndraw 1 0000000000000001 0000000000000002\n", 4) &&
                     refusedAt(kStart + "kind a\ndraw 0 1 0000000000000002\n", 4) &&
                     refusedAt(kStart + "kind a\ndraw 0 000000000000000A 0000000000000002\n", 4));
+    // Nought, which is no one's identity.
+    RAWFRAME_EXPECT(refusedAt(kStart + "kind a\ndraw 0 0000000000000000 0000000000000002\n", 4) &&
+                    refusedAt(kStart + "kind a\ndraw 0 0000000000000001 0000000000000000\n", 4));
+    // Ranges whose two ends are one in floats, or too near to divide by.
+    RAWFRAME_EXPECT(refusedAt(kStart + "kind a\nbare 0 1e-50\n", 4) &&
+                    refusedAt(kStart + "kind a\nbare 0 1e-40\n", 4) &&
+                    refusedAt(kStart + "kind a\ndrift 8 0.5 0.500000000001\n", 4) &&
+                    refusedAt("cover 1\nring 1 5 5.00000000001\n", 2));
     // What is named twice, or comes after the kinds began.
     RAWFRAME_EXPECT(refusedAt(kWhole + "kind grass\n", 6) && refusedAt(kWhole + "on grass 1 0 1\n", 6) &&
                     refusedAt(kWhole + "ring 1 6 7\n", 6) && refusedAt(kWhole + "seed 1\n", 6) &&
-                    refusedAt(kWhole + "bare 0 1\nbare 0 1\n", 7));
+                    refusedAt("cover 1\nseed 1\nseed 2\n", 3) && refusedAt(kWhole + "bare 0 1\nbare 0 1\n", 7));
     // One past each count.
     RAWFRAME_EXPECT(refusedAt("cover 1\nring 1 1 2\nring 1 2 3\nring 1 3 4\nring 1 4 5\nring 1 5 6\n", 6));
     std::string many = kStart;

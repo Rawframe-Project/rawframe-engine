@@ -1,0 +1,8 @@
+cover 1
+ring 0.5 8 12
+clear line 2.5
+clear road 0.75
+kind grass
+on turf 1 0.2 0.4
+drift 6 0.3 0.7
+draw 0 0000000000000001 0000000000000002

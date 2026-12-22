@@ -1,7 +1,7 @@
 // Coverage-guided fuzzing of a cover document, which a mod's Build can hold
 // and a client reads. What the reader takes, the writer writes in a form it
 // reads back to the same value and that writes as itself; and every cell of
-// it can be asked for its clump.
+// it can be asked for its clump, with a line for each it clears.
 
 #include "rawframe/cover/cover.h"
 #include "rawframe/cover/placement.h"
@@ -12,6 +12,7 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <vector>
 
 using namespace rawframe;
 
@@ -37,10 +38,12 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     if (!kAgain.has_value() || *kAgain != *kRead || cover::writeCover(*kAgain) != kWritten) {
         std::abort();
     }
+    // A piece of no length, a long one, and one past the origin.
+    const std::vector<cover::Line> kLines(kRead->clears.size(), {{-5, 3}, {-5, 3}, {0, 0}, {40, 1e6}});
     constexpr std::int32_t kMost = std::numeric_limits<std::int32_t>::max();
     for (std::uint32_t ring = 0; ring < kRead->rings.size(); ++ring) {
         for (const std::int32_t kCell : {-kMost, -7, 0, 12, kMost}) {
-            const auto kClump = cover::clumpAt(*kRead, ring, kCell, -kCell, Whole{}, {});
+            const auto kClump = cover::clumpAt(*kRead, ring, kCell, -kCell, Whole{}, kLines);
             if (kClump.has_value() &&
                 !(std::isfinite(kClump->x) && std::isfinite(kClump->height) && kClump->kind < kRead->kinds.size() &&
                   kClump->growth < kRead->kinds[kClump->kind].on.size())) {

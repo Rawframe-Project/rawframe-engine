@@ -203,3 +203,47 @@ RAWFRAME_TEST(AKindThatDriftsGathersInPatches) {
     }
     RAWFRAME_EXPECT(squares == 2500 && full > 400 && empty > 400);
 }
+
+RAWFRAME_TEST(ARingGoesWithoutAKindThatHasNoMeshForIt) {
+    const std::string kRings = "cover 1\nring 0.5 10 14\nring 1 30 40\n";
+    const std::string kOf = "kind poppy\non turf 0.3 0.4 0.7\n" + std::string{kDraws};
+    const std::string kIn = "draw 1 0000000000000001 0000000000000002\n";
+    const std::string kThen = "kind grass\non turf 0.7 0.2 0.4\n" + std::string{kDraws} + kIn;
+    const Cover kNear = read(kRings + kOf + kThen);
+    const Cover kBoth = read(kRings + kOf + kIn + kThen);
+    const Flat kGround{{1.0F}};
+    const std::vector<Clump> kLess = clumpsAround(kNear, 1, {0, 2, 0}, kGround, {});
+    std::vector<Clump> grass = clumpsAround(kBoth, 1, {0, 2, 0}, kGround, {});
+    const std::size_t kAll = grass.size();
+    std::erase_if(grass, [](const Clump& each) {
+        return each.kind == 0;
+    });
+    // Its cells are left empty, not another kind's.
+    RAWFRAME_EXPECT(!kLess.empty() && kLess == grass && grass.size() < kAll);
+    // The ring it has a mesh for shows it.
+    RAWFRAME_EXPECT(std::ranges::contains(clumpsAround(kNear, 0, {0, 2, 0}, kGround, {}), 0U, &Clump::kind));
+}
+
+RAWFRAME_TEST(ACellsClumpIsTheSameOnEveryMachine) {
+    // The numbers themselves: a field a game was made with does not move,
+    // and the device's pass is held to these. Far out as near by.
+    const Cover kCover = read("cover 1\nseed 7\nring 0.32 13 17.5\nclear line 3\nkind wheat\non wheat 1 0.76 0.92\n"
+                              "drift 32 0.1 0.2\n" +
+                              std::string{kDraws});
+    const std::vector<Line> kLines = {{{0, 0}, {0, 12'000}}};
+    const auto kAt = [&](std::int32_t column, std::int32_t row) {
+        return clumpAt(kCover, 0, column, row, Flat{{1.0F}}, kLines);
+    };
+    const auto kNear = kAt(-20, 5);
+    RAWFRAME_EXPECT(kNear.has_value() && kNear->x == -6.2798368835449221 && kNear->z == 1.6942657232284546 &&
+                    kNear->height == 0x1.cffa06p-1F && kNear->yaw == 0x1.2f2b94p-2F && kNear->random == 0x1.6ba03ap-1F);
+    const auto kNorth = kAt(41, 37'499);
+    RAWFRAME_EXPECT(kNorth.has_value() && kNorth->x == 13.20319317817688 && kNorth->z == 11999.966015853883 &&
+                    kNorth->height == 0x1.912278p-1F && kNorth->yaw == 0x1.383d74p+2F &&
+                    kNorth->random == 0x1.1d0c8p-5F);
+    const auto kWest = kAt(-37'511, -12);
+    RAWFRAME_EXPECT(kWest.has_value() && kWest->x == -12003.38148262024 && kWest->z == -3.6355163955688479 &&
+                    kWest->height == 0x1.b5eedap-1F && kWest->yaw == 0x1.068386p+2F && kWest->random == 0x1.9f5c68p-3F);
+    // By the cleared line.
+    RAWFRAME_EXPECT(!kAt(2, 9).has_value());
+}
