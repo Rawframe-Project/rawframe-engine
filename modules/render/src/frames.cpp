@@ -487,6 +487,7 @@ public:
                 return unchanged_.contains(joined.recorder);
             })) {
             ++framesUnchanged_;
+            tellFrames();
             return;
         }
         std::vector<FrameRecorder*> recorders;
@@ -564,15 +565,15 @@ private:
         headsetFrames_ += drawn ? 1U : 0U;
     }
 
-    /// Counts a frame made with all it was to show, and says once that as
-    /// many as asked for were.
+    /// Counts a frame made with all it was to show, or left as the last one
+    /// is, and says once that as many as asked for were.
     void tellFrames() noexcept {
         if (waiting_ || tellFrames_ == 0 || --tellFrames_ != 0) {
             return;
         }
         emitter_.log(diagnostics::Severity::Info,
                      kFramesMade,
-                     "as many frames were made as were asked for",
+                     "as many frames were shown as were asked for",
                      {diagnostics::field("frames", submitted_)});
     }
 

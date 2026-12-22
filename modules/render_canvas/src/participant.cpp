@@ -393,6 +393,10 @@ public:
         return queued_;
     }
 
+    bool seen() const noexcept override {
+        return clients_ == nullptr || seen_;
+    }
+
     void taken() noexcept override {
         taken_ = true;
     }
@@ -432,6 +436,7 @@ private:
     void extract() noexcept {
         const std::size_t kClient = client_.value_or(clients_->playerClient().value_or(0));
         const world_replication::ClientView kView = clients_->client(kClient);
+        seen_ = false;
         if (kView.world == nullptr) {
             return;
         }
@@ -487,13 +492,14 @@ private:
         }
         canvas_->extract(*kView.world);
         extracted_ = true;
-        if (!kView.owned.isNull() && kView.world->alive(kView.owned) &&
-            readCamera(*kView.world, kView.owned, camera_)) {
+        seen_ = !kView.owned.isNull() && kView.world->alive(kView.owned);
+        if (seen_ && readCamera(*kView.world, kView.owned, camera_)) {
             ++viewed_;
         }
         // Where an editor's preview looks, in place of the player's camera.
         if (preview_ != nullptr && preview_->looking().has_value()) {
             camera_ = previewedCamera(*preview_->looking(), camera_);
+            seen_ = true;
             ++previewed_;
         }
         // The grid an editor's 2D view shows, about where it looks,
@@ -649,6 +655,7 @@ private:
     std::uint64_t playerFrames_ = 0;
     /// Frames seen through the player's own camera.
     std::uint64_t viewed_ = 0;
+    bool seen_ = false;
     std::uint64_t reloaded_ = 0;
     std::unique_ptr<Canvas> canvas_;
     std::unique_ptr<game_textures::GameTextures> textures_;

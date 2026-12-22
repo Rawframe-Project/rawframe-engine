@@ -27,7 +27,8 @@ import time
 
 WINDOWS = os.name == "nt"
 FRAMES_MADE = '"code":"frames_made"'
-ENDED = (b'"device_unavailable"', b'"code":"frame_failed"', b'"code":"scene_drawing_failed"')
+ENDED = (b'"device_unavailable"', b'"code":"frame_failed"', b'"code":"scene_drawing_failed"',
+         b'"code":"drawing_failed"')
 
 
 def drawn(program, configuration, text=None, seconds=0.0):
