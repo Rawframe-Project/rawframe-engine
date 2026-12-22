@@ -23,7 +23,7 @@ using document::Value;
 
 constexpr std::array<std::string_view, 5> kDocumentFields = {
     "kind", "formatVersion", "master", "concurrency", "snapshots"};
-constexpr std::array<std::string_view, 3> kSnapshotFields = {"name", "buses", "effects"};
+constexpr std::array<std::string_view, 4> kSnapshotFields = {"snapshotId", "name", "buses", "effects"};
 constexpr std::array<std::string_view, 2> kSnapshotBusFields = {"bus", "volume"};
 constexpr std::array<std::string_view, 5> kSnapshotEffectFields = {"bus", "effect", "band", "parameter", "value"};
 constexpr std::array<std::string_view, 8> kBusFields = {
@@ -597,6 +597,18 @@ public:
             const std::string kPath = root.pathOf("snapshots") + "[" + std::to_string(index) + "]";
             RAWFRAME_TRY_ASSIGN(const Record kRecord, Record::of(list->items()[index], kSnapshotFields, kPath));
             Snapshot made;
+            RAWFRAME_TRY_ASSIGN(const std::optional<std::string_view> kId, kRecord.optionalText("snapshotId"));
+            if (kId) {
+                const auto kParsed = base::parseHex64(*kId);
+                if (!kParsed || *kParsed == 0) {
+                    return invalid(kRecord.pathOf("snapshotId"),
+                                   "an identity is 16 lowercase hexadecimal digits, not all nought");
+                }
+                if (std::ranges::contains(layout.snapshots, *kParsed, &Snapshot::id)) {
+                    return invalid(kRecord.pathOf("snapshotId"), "a snapshot identity is used once");
+                }
+                made.id = *kParsed;
+            }
             RAWFRAME_TRY_ASSIGN(const std::string_view kName, kRecord.text("name"));
             if (!machineName(kName, limits_.maximumNameLength)) {
                 return invalid(kRecord.pathOf("name"),
