@@ -10,6 +10,7 @@
 #include "rawframe/test/test.h"
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -98,6 +99,16 @@ inline std::array<int, 3> at(const std::vector<std::byte>& pixels, std::uint32_t
     return {std::to_integer<int>(pixels[kAt]),
             std::to_integer<int>(pixels[kAt + 1]),
             std::to_integer<int>(pixels[kAt + 2])};
+}
+
+/// The light a pixel's sRGB bytes stand for, of one, a channel each.
+inline std::array<float, 3> lightAt(const std::vector<std::byte>& pixels, std::uint32_t x, std::uint32_t y) {
+    const auto kLightOf = [](int byte) {
+        const float kShare = static_cast<float>(byte) / 255;
+        return kShare <= 0.04045F ? kShare / 12.92F : std::pow((kShare + 0.055F) / 1.055F, 2.4F);
+    };
+    const std::array<int, 3> kAt = at(pixels, x, y);
+    return {kLightOf(kAt[0]), kLightOf(kAt[1]), kLightOf(kAt[2])};
 }
 
 /// One frame drawn and read back through `render`'s framer; the

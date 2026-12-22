@@ -46,6 +46,8 @@ struct RefusedTexture {
 struct TextureStatistics {
     std::uint64_t texturesUploaded = 0;
     std::uint64_t uploadBytes = 0;
+    /// Times a frame drew without all it asked for, which a later frame
+    /// has: what no room was left for, or is only now whole.
     std::uint64_t uploadsDeferred = 0;
     /// Textures made again for a new revision of another shape.
     std::uint64_t texturesReplaced = 0;
@@ -105,6 +107,10 @@ public:
     /// levels are block-compressed; 0 and false for one not chosen.
     [[nodiscard]] std::uint64_t resource(std::uint64_t id) const noexcept;
     [[nodiscard]] bool compressed(std::uint64_t id) const noexcept;
+    /// What the chosen texture `id` is drawn from in the open frame: the
+    /// image it was chosen with, or the one before while that one is still
+    /// on its way; none for one not chosen.
+    [[nodiscard]] std::shared_ptr<const texture::Texture> image(std::uint64_t id) const noexcept;
     /// Whether the chosen texture `id` is a cube, bound as one.
     [[nodiscard]] bool cube(std::uint64_t id) const noexcept;
     /// Whether the chosen texture `id` is a volume, bound as one.

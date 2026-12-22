@@ -89,6 +89,10 @@ struct Frame
     // How an editor's preview draws: nought lit, one its surfaces'
     // own colors, two their normals as colors.
     float4 mode;
+    // What reaches every surface besides from straight up and from straight
+    // down.
+    float4 above;
+    float4 below;
     // The air between the eye and everything it sees.
     Air air;
 }
@@ -421,6 +425,17 @@ float3 irradianceAt(float3 normal)
                        frame.irradiance[6].rgb * (0.315392 * (3.0 * normal.z * normal.z - 1.0)) +
                        frame.irradiance[8].rgb * (0.546274 * (normal.x * normal.x - normal.y * normal.y));
     return max(sum, float3(0.0));
+}
+
+// What the sky and the ground give a surface facing `normal`, over π: the
+// sky's picture's irradiance where there is one, and what the game adds
+// from above and below.
+float3 givenFrom(float3 normal)
+{
+    const float up = 0.5 + 0.5 * normal.y;
+    const float3 looks = frame.environment.w > 0.5 ? frame.sky.rgb * irradianceAt(normal)
+                                                   : lerp(frame.ground.rgb, frame.sky.rgb, up);
+    return looks + lerp(frame.below.rgb, frame.above.rgb, up);
 }
 
 // Of the light a surface reflects from all around, the scale on what it
@@ -956,20 +971,12 @@ Lit shaded(Corner corner, bool decaled, bool front)
         const float bend = pow(1.0 - surface.anisotropy * (1.0 - surface.roughness), 4.0);
         mirrored = reflect(-toEye, normalize(lerp(grain, normal, bend)));
     }
-    // With the sky's picture, its irradiance across the normal's
-    // side.
-    float3 around = lerp(frame.ground.rgb, frame.sky.rgb, 0.5 + 0.5 * normal.y);
-    if (frame.environment.w > 0.5)
-    {
-        around = frame.sky.rgb * irradianceAt(normal);
-    }
+    float3 around = givenFrom(normal);
     // And what a thin wall scatters through of what is behind it.
     float3 scatteredAround = float3(0.0);
     if (surface.scatters)
     {
-        scatteredAround = surface.beyond * (frame.environment.w > 0.5
-                                                ? frame.sky.rgb * irradianceAt(-normal)
-                                                : lerp(frame.ground.rgb, frame.sky.rgb, 0.5 - 0.5 * normal.y));
+        scatteredAround = surface.beyond * givenFrom(-normal);
     }
     // Along the reflection, the cluster's probes that hold the point,
     // weighed by the split sum.
@@ -999,7 +1006,15 @@ Lit shaded(Corner corner, bool decaled, bool front)
     {
         const float4 met = reflectionTexture.Load(int3(texel, 0));
         const float3 weight = left < 1.0 || frame.environment.w > 0.5 ? split : sheen;
-        alongReflection = lerp(alongReflection, weight * met.rgb / max(exposure[0].value.y, 1e-12), met.a);
+        float3 shown = met.rgb / max(exposure[0].value.y, 1e-12);
+        // What it met has the air of its own way to the eye, as long as the
+        // way over this point, and what is before the point comes over it
+        // again.
+        if (frame.air.around.w > 0.5)
+        {
+            shown = airOff(frame.air, corner.placed, shown);
+        }
+        alongReflection = lerp(alongReflection, weight * shown, met.a);
     }
     // What of it reaches the point: for an opaque model, what the
     // ambient occlusion found; a translucent one the prepass never saw

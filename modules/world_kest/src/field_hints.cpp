@@ -36,7 +36,7 @@ constexpr std::array<std::pair<std::int64_t, std::string_view>, 4> kShapes2d{
 constexpr std::array<std::pair<std::int64_t, std::string_view>, 5> kShapes3d{
     {{0, "sphere"}, {1, "box"}, {2, "capsule"}, {3, "cylinder"}, {4, "mesh"}}};
 
-const std::array<EngineHint, 73> kEngineHints{{
+const std::array<EngineHint, 81> kEngineHints{{
     {.type = "rawframe.canvas.Sprite", .field = "color", .color = true},
     {.type = "rawframe.canvas.Sprite", .field = "texture", .asset = "texture"},
     {.type = "rawframe.canvas.Sprite", .field = "material", .asset = "material"},
@@ -52,6 +52,14 @@ const std::array<EngineHint, 73> kEngineHints{{
     {.type = "rawframe.model.Sun", .field = "angle", .unit = "rad", .least = 0.0, .most = 0.35},
     {.type = "rawframe.model.Sky", .field = "color", .color = true},
     {.type = "rawframe.model.Sky", .field = "ground", .color = true},
+    {.type = "rawframe.model.SkyLight", .field = "share", .least = 0.0},
+    {.type = "rawframe.model.SkyLight", .field = "luminance", .unit = "cd/m2", .least = 0.0},
+    {.type = "rawframe.model.SkyLight", .field = "above", .color = true},
+    {.type = "rawframe.model.SkyLight", .field = "below", .color = true},
+    {.type = "rawframe.model.SkyChange", .field = "share", .least = 0.0, .most = 1.0},
+    {.type = "rawframe.model.SunDisc", .field = "luminance", .unit = "cd/m2", .least = 0.0},
+    {.type = "rawframe.model.SunDisc", .field = "halo", .unit = "cd/m2", .least = 0.0},
+    {.type = "rawframe.model.SunDisc", .field = "spread", .unit = "rad", .least = 0.0},
     {.type = "rawframe.model.Fog", .field = "visibility", .unit = "m", .least = 0.0},
     {.type = "rawframe.model.Fog", .field = "depth", .unit = "m", .least = 0.0},
     {.type = "rawframe.model.Fog", .field = "mist", .unit = "m", .least = 0.0},

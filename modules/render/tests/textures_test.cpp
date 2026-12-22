@@ -158,6 +158,18 @@ RAWFRAME_TEST(ATextureLargerThanAnyFramesBudgetIsUploadedOverSeveral) {
         });
     RAWFRAME_EXPECT(drawn && kFrames == 4 && held.statistics().texturesUploaded == 2);
     RAWFRAME_EXPECT(held.statistics().texturesRewritten == 0);
+    // Every frame that draws the one before says that it waits, the one
+    // that uploads the last of the new one too.
+    const auto kLast = picture(64, std::byte{9});
+    const std::uint64_t kSaid = held.statistics().uploadsDeferred;
+    const int kWaited = kFramesUntil(
+        [&](int) {
+            return kLast;
+        },
+        [&] {
+            return held.image(kPicture) == kLast;
+        });
+    RAWFRAME_EXPECT(kWaited == 4 && held.statistics().uploadsDeferred == kSaid + 4);
 }
 
 RAWFRAME_TEST(AFormatIsSampledWhereTheAdapterTakesIt) {

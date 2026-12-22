@@ -122,6 +122,33 @@ void Scene::State::lights() {
         frame.lights.ground[channel] =
             kAlbedo[channel] * ((frame.lights.sun[channel] * kSunOnGround) + frame.lights.sky[channel]);
     }
+    // A light is finite and not below nought, or none.
+    const auto kSound = [](float value) {
+        return std::isfinite(value) ? std::max(value, 0.0F) : 0.0F;
+    };
+    if (skyLightNow.has_value()) {
+        frame.lights.skyShare = kSound(skyLightNow->share);
+        const float kGiven = kSound(skyLightNow->luminance);
+        const Vector kAbove = colorOf(skyLightNow->above);
+        const Vector kBelow = colorOf(skyLightNow->below);
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            frame.lights.above[channel] = kAbove[channel] * kGiven;
+            frame.lights.below[channel] = kBelow[channel] * kGiven;
+        }
+    }
+    if (skyChangeNow.has_value() && skyChangeNow->environment != 0) {
+        frame.lights.nextEnvironment = skyChangeNow->environment;
+        frame.lights.nextShare = std::min(kSound(skyChangeNow->share), 1.0F);
+    }
+    if (sunDiscNow.has_value()) {
+        const float kSpread = kSound(sunDiscNow->spread);
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            frame.lights.disc[channel] = kSunColor[channel] * kSound(sunDiscNow->luminance);
+            // A glow no wider than nought is none.
+            frame.lights.halo[channel] = kSpread > 0 ? kSunColor[channel] * kSound(sunDiscNow->halo) : 0;
+        }
+        frame.lights.haloSpread = kSpread;
+    }
 }
 
 const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
@@ -616,6 +643,15 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
     }
     if (settings.sky.has_value()) {
         RAWFRAME_TRY_ASSIGN(state->sky, kQueryOf(*settings.sky, sizeof(Sky)));
+    }
+    if (settings.skyLight.has_value()) {
+        RAWFRAME_TRY_ASSIGN(state->skyLight, kQueryOf(*settings.skyLight, sizeof(SkyLight)));
+    }
+    if (settings.skyChange.has_value()) {
+        RAWFRAME_TRY_ASSIGN(state->skyChange, kQueryOf(*settings.skyChange, sizeof(SkyChange)));
+    }
+    if (settings.sunDisc.has_value()) {
+        RAWFRAME_TRY_ASSIGN(state->sunDisc, kQueryOf(*settings.sunDisc, sizeof(SunDisc)));
     }
     if (settings.fog.has_value()) {
         RAWFRAME_TRY_ASSIGN(state->fog, kQueryOf(*settings.fog, sizeof(Fog)));

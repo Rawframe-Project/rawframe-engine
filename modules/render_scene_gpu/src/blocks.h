@@ -27,6 +27,7 @@ struct FrameBlock {
     std::array<float, 4> toSun{};
     /// The sun's light, and its width.
     std::array<float, 4> sun{};
+    /// The sky's light as the surfaces take it.
     std::array<float, 4> sky{};
     std::array<float, 4> exposure{};
     /// The eye's forward; each cascade's far end and texel; the cascades,
@@ -45,7 +46,7 @@ struct FrameBlock {
     /// taking this frame's places.
     Matrix4 unjittered{};
     Matrix4 previous{};
-    /// The ground's luminance below the horizon.
+    /// The ground's luminance below the horizon, as the surfaces take it.
     std::array<float, 4> ground{};
     /// The sky's picture: its levels, nought for none; and the
     /// irradiance over π it gives, per unit of the sky's light, as nine
@@ -70,10 +71,14 @@ struct FrameBlock {
     /// How an editor's preview draws: nought lit, one unlit, two
     /// normals.
     std::array<float, 4> mode{};
+    /// What reaches every surface besides from straight up and from straight
+    /// down.
+    std::array<float, 4> above{};
+    std::array<float, 4> below{};
     /// The air between the eye and everything it sees.
     render::AirBlock air{};
 };
-static_assert(sizeof(FrameBlock) == 1040, "the scene's shaders read the frame as 1040 bytes");
+static_assert(sizeof(FrameBlock) == 1072, "the scene's shaders read the frame as 1072 bytes");
 
 /// A shadow square's view as the shadow's shaders read it (std140): the
 /// cascade's or the light's view and projection, then the frame's eye and
@@ -172,10 +177,20 @@ struct SkyBlock {
     Matrix4 toDirection{};
     Matrix4 unjittered{};
     Matrix4 previous{};
+    /// The way to the sun and the tangent of half its angle; its disc's
+    /// light, w one where there is a disc or a glow; and its glow's, w one
+    /// over the radians it falls to 1/e across.
+    std::array<float, 4> toSun{};
+    std::array<float, 4> disc{};
+    std::array<float, 4> halo{};
     /// The air it is seen through.
     render::AirBlock air{};
 };
-static_assert(sizeof(SkyBlock) == 320, "the sky's shaders read it as 320 bytes");
+static_assert(sizeof(SkyBlock) == 368, "the sky's shaders read it as 368 bytes");
+
+/// The sky as the frame looks at it, given the block its models are drawn
+/// with; all but the air.
+SkyBlock skyOf(const render_scene::SceneFrame& frame, const FrameBlock& block, const Matrix4& toDirection) noexcept;
 
 /// What the temporal pass reads: whether the picture before may be
 /// reused.

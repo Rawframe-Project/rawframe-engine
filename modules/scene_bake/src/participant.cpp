@@ -120,11 +120,7 @@ public:
             return;
         }
         render_scene::SceneFrame frame = *queued;
-        render_scene::withoutProbes(frame);
-        frame.temporal.enabled = false;
-        frame.temporal.history = false;
-        frame.fxaa = false;
-        frame.metering.enabled = false;
+        render_scene::asReflected(frame);
         faces_[face_] = BakedFace{.view = frame.view, .projection = frame.projection};
         pending_ = captures_->capture(std::move(frame));
     }

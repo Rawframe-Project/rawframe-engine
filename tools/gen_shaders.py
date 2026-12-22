@@ -139,6 +139,7 @@ CONTAINERS = (
     ("render_scene_gpu", "contact"),
     ("render_scene_gpu", "decal"),
     ("render_scene_gpu", "probe"),
+    ("render_scene_gpu", "skies"),
     ("render_scene_gpu", "resolve"),
     ("render_scene_gpu", "fxaa"),
     ("render_scene_gpu", "overlay"),

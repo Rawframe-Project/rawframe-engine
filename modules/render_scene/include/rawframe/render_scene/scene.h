@@ -339,10 +339,28 @@ struct SceneLights {
     /// light `sky` scales, in place of the sky's and the ground's; nought
     /// for none.
     std::uint64_t environment = 0;
+    /// The picture the sky changes to, nought for none, and how far it has
+    /// gone, from nought to one.
+    std::uint64_t nextEnvironment = 0;
+    float nextShare = 0;
     /// Whether a sky with no picture is drawn as a clear day's, deeper
     /// overhead and paler at the horizon, as an editor's view shows it;
     /// a game's own view draws its light flat.
     bool graded = false;
+    /// The share of the sky's and the ground's light the surfaces take and
+    /// reflect; and what reaches them besides from straight up and from
+    /// straight down, in candela per square meter.
+    float skyShare = 1;
+    /// How much of its look the sky is drawn with: all of it, but in a
+    /// probe's picture the share the surfaces reflect.
+    float skyShown = 1;
+    std::array<float, 3> above{0, 0, 0};
+    std::array<float, 3> below{0, 0, 0};
+    /// The sun's disc in the sky: its middle's luminance and its glow's,
+    /// nought for none, and the radians the glow falls to 1/e across.
+    std::array<float, 3> disc{0, 0, 0};
+    std::array<float, 3> halo{0, 0, 0};
+    float haloSpread = 0;
 
     friend bool operator==(const SceneLights&, const SceneLights&) = default;
 };
@@ -877,6 +895,12 @@ struct SceneFrame {
 /// a probe's own bake sees the scene.
 void withoutProbes(SceneFrame& frame) noexcept;
 
+/// The frame as a reflection probe's picture holds it: no probe's old
+/// picture in it, nothing that needs the frames before, the sky at the share
+/// the surfaces reflect of it, and no sun's disc or glow, whose reflection
+/// is each surface's highlight.
+void asReflected(SceneFrame& frame) noexcept;
+
 /// The limit points for the scene: the models one frame queues
 /// (the `recorded_commands_per_frame`, one draw each). Models past
 /// it are left out, from the last in draw order, counted as over the limit.
@@ -956,9 +980,13 @@ struct SceneSettings {
     /// entity's models are drawn where the first one's hand is, where it
     /// is this frame, before any placement.
     std::vector<schema::ComponentTypeId> tracking;
-    /// The game's sun, sky, and fog components, if it declares them.
+    /// The game's sun, sky, and fog components, what the sky gives,
+    /// changes to, and the sun's disc, if it declares them.
     std::optional<schema::ComponentTypeId> sun;
     std::optional<schema::ComponentTypeId> sky;
+    std::optional<schema::ComponentTypeId> skyLight;
+    std::optional<schema::ComponentTypeId> skyChange;
+    std::optional<schema::ComponentTypeId> sunDisc;
     std::optional<schema::ComponentTypeId> fog;
     /// The game's point and spot light components.
     std::vector<schema::ComponentTypeId> points;
@@ -1124,6 +1152,9 @@ struct GameScene {
     std::optional<schema::ComponentTypeId> contactShadows;
     std::optional<schema::ComponentTypeId> sun;
     std::optional<schema::ComponentTypeId> sky;
+    std::optional<schema::ComponentTypeId> skyLight;
+    std::optional<schema::ComponentTypeId> skyChange;
+    std::optional<schema::ComponentTypeId> sunDisc;
     std::optional<schema::ComponentTypeId> fog;
     std::vector<schema::ComponentTypeId> points;
     std::vector<schema::ComponentTypeId> spots;

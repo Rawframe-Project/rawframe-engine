@@ -7,10 +7,14 @@ namespace rawframe::studio {
 namespace {
 
 /// The engine's types that light a scene and set how it looks: a sun and
-/// a sky, a fog, reflection probes, and the post-process passes of
+/// a sky with
+/// what it gives and the sun's disc, a fog, reflection probes, and the post-process passes of
 /// rawframe/model.kest.
-constexpr std::array<std::string_view, 13> kEnvironment = {"Sun",
+constexpr std::array<std::string_view, 16> kEnvironment = {"Sun",
                                                            "Sky",
+                                                           "SkyLight",
+                                                           "SkyChange",
+                                                           "SunDisc",
                                                            "Fog",
                                                            "ReflectionProbe",
                                                            "AutoExposure",

@@ -79,4 +79,15 @@ void withoutProbes(SceneFrame& frame) noexcept {
     }
 }
 
+void asReflected(SceneFrame& frame) noexcept {
+    withoutProbes(frame);
+    frame.temporal.enabled = false;
+    frame.temporal.history = false;
+    frame.fxaa = false;
+    frame.metering.enabled = false;
+    frame.lights.skyShown = frame.lights.skyShare;
+    frame.lights.disc = {0, 0, 0};
+    frame.lights.halo = {0, 0, 0};
+}
+
 } // namespace rawframe::render_scene

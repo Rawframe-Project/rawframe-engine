@@ -9,6 +9,7 @@
 #include "rawframe/test/test.h"
 
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <optional>
 #include <vector>
@@ -117,4 +118,57 @@ RAWFRAME_TEST(AMirrorFloorShowsTheBlockOnItWithScreenSpaceReflections) {
                 kAside[1],
                 kAside[2]);
     RAWFRAME_EXPECT(!red(kWithout) && red(kWith) && !red(kAside));
+}
+
+RAWFRAME_TEST(WhatAMirrorShowsGetsTheAirOnce) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    // An unlit block five meters off in an air that lets about half through:
+    // the mirror shows its foot as it looks itself, a pixel or two away.
+    const auto kLook = [&](float color, float light, std::uint32_t row) {
+        SceneFrame frame = hall(true);
+        frame.tonemapper = render_scene::Tonemapper::Linear;
+        frame.dither = false;
+        frame.lights.sky = {light, light, light};
+        frame.lights.ground = {light, light, light};
+        frame.air = render_scene::airOf(render_scene::Fog{.visibility = 25}, 0);
+        render_scene::MaterialBlob unlit = render_scene::noMaterial();
+        unlit[render_scene::kFlagsAt] = 1;
+        frame.materials.push_back(unlit);
+        frame.draws[1].material = 2;
+        frame.draws[1].color = {color, color, color, 1};
+        std::optional<std::vector<std::byte>> pixels;
+        for (std::uint64_t index = 0; index < 8; ++index) {
+            frame.temporal.jitter = render_scene::temporalJitter(index);
+            frame.temporal.history = index > 0;
+            pixels = drawn(**framer, **made, frame, kMeshes);
+        }
+        RAWFRAME_EXPECT(pixels.has_value());
+        return pixels.has_value() ? lightAt(*pixels, kSide / 2, row)[1] : 0.0F;
+    };
+    // The block's foot is where a white one ends, in black air.
+    constexpr std::uint32_t kAbove = 21;
+    constexpr std::uint32_t kUnder = 25;
+    const float kWhite = kLook(1, 0, kAbove);
+    const float kWhiteShown = kLook(1, 0, kUnder);
+    const float kBlack = kLook(0, 4000, kAbove);
+    const float kBlackShown = kLook(0, 4000, kUnder);
+    std::printf("a white block %.3f, in the mirror %.3f; a black one in bright air %.3f, in the mirror %.3f\n",
+                kWhite,
+                kWhiteShown,
+                kBlack,
+                kBlackShown);
+    RAWFRAME_EXPECT(kWhite > 0.2F && std::abs(kWhite - kWhiteShown) < kWhite * 0.15F);
+    RAWFRAME_EXPECT(kBlack > 0.05F && kBlack < 0.95F && std::abs(kBlack - kBlackShown) < kBlack * 0.15F);
 }

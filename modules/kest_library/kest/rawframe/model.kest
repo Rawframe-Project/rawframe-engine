@@ -289,6 +289,49 @@ struct Sky {
     environment: u64
 }
 
+// What the sky gives the World's surfaces, apart from how it looks, on any
+// entity: `share` of its light, the picture's or the color's, lights them
+// and is reflected by them (one is all of it, as without this), while the
+// sky seen stays as it is. And a light with no place, for what a picture
+// does not hold: `luminance` candela per square meter, in the color
+// `above` (0xRRGGBBAA, sRGB; alpha unused) from straight up and `below`
+// from straight down, mixed between them by which way a surface faces; it
+// is not reflected. A luminance of nought is none. A game declares at most
+// one.
+struct SkyLight {
+    share: f32
+    luminance: f32
+    above: u32
+    below: u32
+}
+
+// A sky on its way to another, on any entity: `environment` is the picture
+// the `Sky`'s own changes to, and `share` how far it has gone, from nought
+// to one. What is seen, what lights the surfaces, what they reflect and the
+// air's color are all of the mix, so an evening made of a few pictures
+// passes without a step. The two should be cooked with as many levels. A
+// game declares at most one.
+struct SkyChange {
+    environment: u64
+    share: f32
+}
+
+// The sun as the sky shows it, on any entity: a disc where the `Sun`
+// stands, as wide as its `angle` and in its color, sharp whatever the
+// sky's picture is, which is too coarse to hold it. `luminance` is its
+// middle's in candela per square meter: the real one's is over a billion,
+// and a few hundred times the sky's is white in a picture. Round it lies a
+// glow, `halo` candela per square meter at the disc's middle, falling to
+// 1/e every `spread` radians, as a lens sees a low sun. The sky's picture
+// should then have no sun of its own. Reflections do not show it: a
+// surface's highlight is the sun already. A game declares at most one;
+// without one, no disc is drawn.
+struct SunDisc {
+    luminance: f32
+    halo: f32
+    spread: f32
+}
+
 // The air, on any entity: what is far fades into the light the air
 // scatters toward the eye, the sun's and the sky's, so its color follows
 // theirs, and the sky is seen through the same air, so a far land ends in

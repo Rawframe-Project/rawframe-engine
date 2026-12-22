@@ -198,6 +198,7 @@ void ScenePictures::ask(std::uint64_t id) noexcept {
 
 void ScenePictures::askAll(const SceneFrame& frame) noexcept {
     ask(frame.lights.environment);
+    ask(frame.lights.nextEnvironment);
     ask(frame.grading.table);
     for (const SceneProbe& kProbe : frame.probes) {
         ask(kProbe.environment);
