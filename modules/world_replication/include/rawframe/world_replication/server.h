@@ -225,7 +225,9 @@ struct ServerReplicationStatistics {
     /// longer than its answers take.
     std::uint64_t recordsResent = 0;
     /// Of those, the ones the first of which had arrived: its answer was
-    /// late, or the network turned the order around.
+    /// late, or the network turned the order around. A player's own values
+    /// never wait for a far client's answer, so where one takes longer than
+    /// `resendAfter`, each time that player comes to rest counts here too.
     std::uint64_t recordsResentNeedlessly = 0;
     /// Values looked at to decide whether to send them: what changed, and
     /// what a client was not yet known to hold.
