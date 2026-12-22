@@ -88,9 +88,10 @@ struct Plan {
 /// A material's place among those the frame draws with.
 using MaterialPlace = std::function<std::uint32_t(std::uint64_t material)>;
 
-/// The words of a plan's blocks, at most, four megabytes: far more than a
-/// field of many small blocks takes.
-inline constexpr std::uint32_t kMostBlockWords = 1U << 20U;
+/// The words of a plan's blocks, at most, two megabytes: far more than a
+/// field of many small blocks takes. What says how its kinds grow, a ring on a
+/// ground each, is beside them, less than four megabytes in the largest frame.
+inline constexpr std::uint32_t kMostBlockWords = 1U << 19U;
 
 /// What `view` grows of `covers` on `grounds`, in at most `mostInstances`
 /// clumps and `kMostBlockWords`: past them, the furthest blocks grow none.
