@@ -149,6 +149,12 @@ RAWFRAME_TEST(TheHashAndTheBlobFollowTheMaterial) {
     RAWFRAME_EXPECT(kBlob[0] == 0.8F && kBlob[4] == 0.5F && kBlob[7] == 0.3F && kBlob[8] == 100 && kBlob[9] == 50 &&
                     kBlob[10] == 0 && kBlob[11] == 1.5F && kBlob[14] == 0 && kBlob[15] == 1);
     RAWFRAME_EXPECT(blobOf(red())[14] == 0.25F);
+    // Double-sided is a flag of its own, which the shading reads.
+    Material sided = red();
+    sided.doubleSided = false;
+    const float kOne = blobOf(sided)[15];
+    sided.doubleSided = true;
+    RAWFRAME_EXPECT(blobOf(sided)[15] == kOne + 64);
 }
 
 RAWFRAME_TEST(ACookedMaterialDecodesAsItWasEncoded) {

@@ -218,7 +218,7 @@ std::array<float, kBlobFloats> blobOf(const Material& made) noexcept {
     const Textures& kTextures = made.textures;
     blob[15] = static_cast<float>((made.shading == Shading::Unlit ? 1U : 0U) | (kTextures.baseColor ? 2U : 0U) |
                                   (kTextures.opacity ? 4U : 0U) | (kTextures.emission.id != 0 ? 8U : 0U) |
-                                  (kTextures.normal.id != 0 ? 16U : 0U));
+                                  (kTextures.normal.id != 0 ? 16U : 0U) | (made.doubleSided ? 64U : 0U));
     std::size_t at = 16;
     for (const SampledTexture* kTexture :
          {&kTextures.base, &kTextures.packed, &kTextures.emission, &kTextures.normal}) {

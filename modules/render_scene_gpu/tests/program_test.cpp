@@ -660,6 +660,78 @@ RAWFRAME_TEST(AMaterialKnowsTheFaceItIsDrawnOn) {
     RAWFRAME_EXPECT(kAround[0] > kAround[1] + 50 && kAround[0] > kAround[2] + 50);
 }
 
+RAWFRAME_TEST(AMirroredModelsFrontCastsTheShadowItsDrawnFrontShould) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    // A leaf lying over a floor, its front up to the eye and the sun, masked
+    // at a half by a program whose fronts alone are opaque: drawn and
+    // casting, mirrored or not, the same picture.
+    const std::array<std::shared_ptr<const mesh::Mesh>, 2> kHeld = {render_scene::engineMesh(render_scene::kBox),
+                                                                    leaf(1)};
+    const render_scene_gpu::MeshSource kMeshes = [&kHeld](std::uint64_t id) {
+        return id == render_scene::kBox ? kHeld[0] : kHeld[1];
+    };
+    render_scene::MaterialBlob states = render_scene::noMaterial();
+    states[14] = 0.5F;
+    states[15] = 1;
+    const auto kSeen = [&](float across, bool casts) {
+        SceneFrame frame = looking();
+        SceneDraw floor = box(8, 1, {1, 1, 1, 1});
+        floor.model[0] = 10;
+        floor.model[5] = 0.1F;
+        floor.model[10] = 10;
+        floor.normal[0] = 0.1F;
+        floor.normal[5] = 10;
+        floor.normal[10] = 0.1F;
+        floor.model[13] = -2;
+        SceneDraw one = box(5, 1, {1, 1, 1, 1}, 0x1eaf);
+        one.material = 1;
+        // Its up along the view, its front up.
+        one.model = {across, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, -0.8F, -5, 1};
+        one.normal = {across, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0};
+        frame.draws = {floor, one};
+        frame.shadows.casters = frame.draws;
+        for (std::size_t at = 0; at < frame.shadows.count; ++at) {
+            frame.shadows.cascades[at].firstCaster = 0;
+            frame.shadows.cascades[at].casterCount = casts ? 2 : 1;
+        }
+        frame.materials = {render_scene::noMaterial(), states};
+        frame.programs = {nullptr, programOf(kFacingGraphScene, kFacingGraphShadow, material::Shading::Unlit)};
+        return drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::programModelsDrawn);
+    };
+    const auto kPlain = kSeen(1, true);
+    const auto kMirrored = kSeen(-1, true);
+    const auto kNone = kSeen(1, false);
+    RAWFRAME_EXPECT(kPlain.has_value() && kMirrored.has_value() && kNone.has_value());
+    if (!kPlain.has_value() || !kMirrored.has_value() || !kNone.has_value()) {
+        return;
+    }
+    const auto kDarker = [&](const std::vector<std::byte>& pixels) {
+        int darker = 0;
+        for (std::uint32_t y = 0; y < kSide; ++y) {
+            for (std::uint32_t x = 0; x < kSide; ++x) {
+                darker += at(pixels, x, y)[0] + 20 < at(*kNone, x, y)[0] ? 1 : 0;
+            }
+        }
+        return darker;
+    };
+    std::printf("in shadow: %d pixels, mirrored %d; the leaf's green %d and %d\n",
+                kDarker(*kPlain),
+                kDarker(*kMirrored),
+                at(*kPlain, 32, 37)[1],
+                at(*kMirrored, 32, 37)[1]);
+    RAWFRAME_EXPECT(kDarker(*kPlain) > 10 && at(*kPlain, 32, 37)[1] > at(*kPlain, 32, 37)[0] + 50);
+    RAWFRAME_EXPECT(*kMirrored == *kPlain);
+}
+
 RAWFRAME_TEST(AMaterialReadsItsParametersFromItsBlob) {
     const auto kDevice = opened();
     if (kDevice == nullptr) {
