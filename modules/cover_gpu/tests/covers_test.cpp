@@ -11,6 +11,7 @@
 #include "rawframe/render/errors.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render/textures.h"
+#include "rawframe/render/uploads.h"
 #include "rawframe/terrain/pictures.h"
 #include "rawframe/test/test.h"
 
@@ -90,7 +91,8 @@ public:
 
     result::Status declare(render::Frame& frame) override {
         mrhiDevice* native = device_->native();
-        textures_->begin(std::uint64_t{1} << 26U);
+        share_ = render::UploadShare{std::uint64_t{1} << 26U};
+        textures_->begin(share_);
         std::vector<std::vector<std::uint64_t>> held;
         std::uint64_t id = 1;
         for (const auto& images : images_) {
@@ -198,6 +200,7 @@ private:
     }
 
     render::Device* device_;
+    render::UploadShare share_{0};
     std::unique_ptr<render::DeviceTextures> textures_;
     std::unique_ptr<Covers> covers_;
     std::vector<std::vector<std::shared_ptr<const texture::Texture>>> images_;
@@ -233,11 +236,43 @@ constexpr std::size_t kWords = kInstanceBytes / 4;
 
 } // namespace
 
-RAWFRAME_TEST(TheDeviceGrowsTheClumpsThePlainCodeHas) {
-    const auto kDevice = opened();
-    if (kDevice == nullptr) {
-        return;
+namespace {
+
+/// How far `clump` is inside a view, as the shader asks: by its middle, and
+/// as far outside as it is high, and a cell.
+double insideOf(const View& view, const cover::Clump& clump, double cell) {
+    double inside = 1e9;
+    for (std::uint32_t plane = 0; plane < view.planeCount; ++plane) {
+        const std::array<float, 4>& kPlane = view.planes.at(plane);
+        inside = std::min(inside,
+                          (static_cast<double>(kPlane[0]) * (clump.x - view.eye[0])) +
+                              (static_cast<double>(kPlane[1]) *
+                               (static_cast<double>(clump.y) + (static_cast<double>(clump.height) / 2) - view.eye[1])) +
+                              (static_cast<double>(kPlane[2]) * (clump.z - view.eye[2])) +
+                              static_cast<double>(kPlane[3]) + static_cast<double>(clump.height) + cell);
     }
+    return inside;
+}
+
+/// The model's rows undone by the normals': their product is one.
+bool undoes(const float* instance) {
+    for (std::size_t row = 0; row < 3; ++row) {
+        for (std::size_t column = 0; column < 3; ++column) {
+            float made = 0;
+            for (std::size_t each = 0; each < 3; ++each) {
+                made += instance[12 + (row * 3) + each] * instance[(each * 4) + column];
+            }
+            if (std::abs(made - (row == column ? 1.0F : 0.0F)) > 0.001F) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/// Grows the fixture's field as `kView` sees it, and holds every clump of
+/// every draw to the plain code's; how many were out of view.
+std::size_t holdToPlain(render::Device& device, const View& kView) {
     const cover::Cover kCover = cover_fixture::field();
     const std::array<terrain::Terrain, 2> kTerrains = {cover_fixture::hills(0, 33, 2, true),
                                                        cover_fixture::hills(64, 33, 2, false)};
@@ -246,7 +281,6 @@ RAWFRAME_TEST(TheDeviceGrowsTheClumpsThePlainCodeHas) {
     const std::array<GroundAt, 2> kGrounds = {GroundAt{.position = {12'000, 30, -40}, .terrain = &kTerrains[0]},
                                               GroundAt{.position = {12'064, 30, -40}, .terrain = &kTerrains[1]}};
     const std::vector<cover::Line> kLines = {{{12'000, -20}, {12'050, -14}, {12'128, -20}}};
-    const View kView{.eye = {12'055.25, 36, -10.5}};
     const std::array<Shown, 1> kShown = {Shown{.cover = &kCover, .lines = kLines}};
     const Plan kPlan = planned(
         kShown,
@@ -256,13 +290,13 @@ RAWFRAME_TEST(TheDeviceGrowsTheClumpsThePlainCodeHas) {
             return material == 0xA1 ? 5U : 6U;
         },
         1U << 18U);
-    auto framer = render::Framer::create(*kDevice);
+    auto framer = render::Framer::create(device);
     RAWFRAME_EXPECT(framer.has_value());
-    Grower grower{*kDevice};
+    Grower grower{device};
     grower.on(kPictures);
     if (!grown(**framer, grower, kPlan)) {
         RAWFRAME_EXPECT(false);
-        return;
+        return 0;
     }
     const std::vector<float> kInstances = grower.instances();
     const std::vector<std::uint32_t> kArguments = grower.arguments();
@@ -274,13 +308,21 @@ RAWFRAME_TEST(TheDeviceGrowsTheClumpsThePlainCodeHas) {
         float material;
     };
     const std::array<Of, 5> kOf = {{{0, 0, 5}, {0, 0, 6}, {0, 1, 6}, {1, 0, 5}, {1, 2, 6}}};
+    std::size_t hidden = 0;
     for (std::size_t range = 0; range < kOf.size(); ++range) {
+        const double kCell = kCover.rings[kOf[range].ring].cell;
         std::vector<const cover::Clump*> expected;
         const std::vector<cover::Clump> kClumps =
             cover::clumpsAround(kCover, kOf[range].ring, kView.eye, kGround, kLines);
         for (const cover::Clump& clump : kClumps) {
-            if (clump.kind == kOf[range].kind) {
+            if (clump.kind != kOf[range].kind) {
+                continue;
+            }
+            // Within a millimeter of the edge it may fall either way.
+            if (insideOf(kView, clump, kCell) >= -0.001) {
                 expected.push_back(&clump);
+            } else {
+                ++hidden;
             }
         }
         const std::uint32_t kCount = kArguments[(range * 5) + 1];
@@ -288,7 +330,7 @@ RAWFRAME_TEST(TheDeviceGrowsTheClumpsThePlainCodeHas) {
                         kArguments[(range * 5) + 3] == 0 && kArguments[(range * 5) + 4] == 0);
         // What is on the very edge of a rule may fall either way.
         const auto kApart = static_cast<std::int64_t>(expected.size() / 500) + 1;
-        RAWFRAME_EXPECT(expected.size() > 100 && kCount <= kPlan.ranges[range].room);
+        RAWFRAME_EXPECT(expected.size() > 20 && kCount <= kPlan.ranges[range].room);
         RAWFRAME_EXPECT(std::abs(static_cast<std::int64_t>(kCount) - static_cast<std::int64_t>(expected.size())) <=
                         kApart);
         std::int64_t strays = 0;
@@ -320,6 +362,11 @@ RAWFRAME_TEST(TheDeviceGrowsTheClumpsThePlainCodeHas) {
                             std::abs(instance[2] - (std::sin(same->yaw) * kWide)) < 0.002);
             RAWFRAME_EXPECT(instance[37] == kOf[range].material && instance[21] == 1 && instance[25] == instance[0] &&
                             instance[36] == instance[11]);
+            // Slid along the ground, by its height and not its width.
+            const std::array<double, 2> kSlope = kGround.slopeAt(same->x, same->z);
+            RAWFRAME_EXPECT(std::abs(instance[4] - ((kSlope[0] * instance[0]) + (kSlope[1] * instance[8]))) < 0.001 &&
+                            std::abs(instance[6] - ((kSlope[0] * instance[2]) + (kSlope[1] * instance[10]))) < 0.001 &&
+                            undoes(instance));
         }
         std::printf("range %zu: %u grown, %zu expected, %d strays, %.6f m off at most\n",
                     range,
@@ -329,6 +376,25 @@ RAWFRAME_TEST(TheDeviceGrowsTheClumpsThePlainCodeHas) {
                     furthest);
         RAWFRAME_EXPECT(strays <= kApart && furthest < 0.002);
     }
+    return hidden;
+}
+
+} // namespace
+
+RAWFRAME_TEST(TheDeviceGrowsTheClumpsThePlainCodeHas) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    View view{.eye = {12'055.25, 36, -10.5}};
+    RAWFRAME_EXPECT(holdToPlain(*kDevice, view) == 0);
+    // Seen between two planes and from above a third: those the shader
+    // itself takes away are the ones the plain rule does, and no others.
+    const auto kWide = static_cast<float>(std::sin(0.8));
+    const auto kDeep = static_cast<float>(std::cos(0.8));
+    view.planes = {{{kDeep, 0, kWide, 0}, {-kDeep, 0, kWide, 0}, {0, 1, 0, 4.5F}}};
+    view.planeCount = 3;
+    RAWFRAME_EXPECT(holdToPlain(*kDevice, view) > 1000);
 }
 
 RAWFRAME_TEST(ADrawIsHeldToItsRoomAndAGroundWithoutTexturesGrowsNothing) {

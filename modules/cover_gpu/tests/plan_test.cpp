@@ -12,6 +12,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <utility>
 #include <vector>
@@ -87,9 +88,19 @@ RAWFRAME_TEST(WhatIsOutOfViewIsNotListed) {
     view.planeCount = 1;
     const auto kEast = blocksOf(planned(kShown, kGrounds, view, {}, 1U << 20U), 1);
     RAWFRAME_EXPECT(!kEast.empty() && kEast.size() < kAll);
+    // A block is there as long as a clump of it may reach into view: as far
+    // outside as the tallest is high, and a cell.
     for (const auto& [kColumn, kRow] : kEast) {
-        RAWFRAME_EXPECT((kColumn + 32) * 0.64 >= 64);
+        RAWFRAME_EXPECT((kColumn + 32) * 0.64 >= 64 - 0.92 - 0.64);
     }
+    // One whose side is a meter outside is, and one two meters outside not.
+    const auto kReaching = [&](float outside) {
+        view.planes[0] = {1, 0, 0, static_cast<float>(64 - (96 * 0.64)) - outside};
+        return std::ranges::any_of(blocksOf(planned(kShown, kGrounds, view, {}, 1U << 20U), 1), [](const auto& block) {
+            return block.first == 64;
+        });
+    };
+    RAWFRAME_EXPECT(kReaching(1) && !kReaching(2));
     // Above everything it grows, nothing.
     view.planes[0] = {0, 1, 0, -20};
     RAWFRAME_EXPECT(planned(kShown, kGrounds, view, {}, 1U << 20U).batches.empty());
@@ -121,4 +132,24 @@ RAWFRAME_TEST(PastTheRoomAFrameHasTheFurthestGoWithout) {
     // Fewer clumps asked for take less room.
     const std::array<Shown, 1> kHalf = {Shown{.cover = &kCover, .lines = {}, .density = 0.5F}};
     RAWFRAME_EXPECT(planned(kHalf, kGrounds, kView, {}, 1U << 20U).instances < kWhole.instances * 7 / 10);
+}
+
+RAWFRAME_TEST(WhatIsNoNumberGrowsNothing) {
+    constexpr double kNone = std::numeric_limits<double>::quiet_NaN();
+    constexpr double kEndless = std::numeric_limits<double>::infinity();
+    const cover::Cover kCover = cover_fixture::field();
+    const terrain::Terrain kHills = cover_fixture::hills(0, 65, 2, false);
+    for (const double kBad : {kNone, kEndless, -kEndless}) {
+        const auto kGrown = [&](const std::array<double, 3>& eye, const std::array<double, 3>& ground, float density) {
+            const std::array<GroundAt, 1> kGrounds = {GroundAt{.position = ground, .terrain = &kHills}};
+            const std::array<Shown, 1> kShown = {Shown{.cover = &kCover, .lines = {}, .density = density}};
+            const Plan kPlan = planned(kShown, kGrounds, {.eye = eye}, {}, 1U << 20U);
+            return !kPlan.batches.empty() || kPlan.instances > 0;
+        };
+        RAWFRAME_EXPECT(kGrown({64, 6, 64}, {}, 1));
+        RAWFRAME_EXPECT(!kGrown({kBad, 6, 64}, {}, 1) && !kGrown({64, kBad, 64}, {}, 1) &&
+                        !kGrown({64, 6, kBad}, {}, 1));
+        RAWFRAME_EXPECT(!kGrown({64, 6, 64}, {0, kBad, 0}, 1) && !kGrown({64, 6, 64}, {kBad, 0, 0}, 1));
+        RAWFRAME_EXPECT(!kGrown({64, 6, 64}, {}, static_cast<float>(kBad)));
+    }
 }

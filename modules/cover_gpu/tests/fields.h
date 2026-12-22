@@ -79,6 +79,27 @@ public:
     }
 
     [[nodiscard]] std::optional<Point> at(double x, double z, std::span<float> shares) const override {
+        const std::optional<Spot> kSpot = spotAt(x, z, shares);
+        return kSpot.has_value()
+                   ? std::optional{Point{.height = static_cast<float>(kSpot->height),
+                                         .steepness = static_cast<float>(std::hypot(kSpot->slope[0], kSpot->slope[1]))}}
+                   : std::nullopt;
+    }
+
+    /// Rise over run along X and Z.
+    [[nodiscard]] std::array<double, 2> slopeAt(double x, double z) const {
+        std::vector<float> shares(layers_.size());
+        const std::optional<Spot> kSpot = spotAt(x, z, shares);
+        return kSpot.has_value() ? kSpot->slope : std::array<double, 2>{};
+    }
+
+private:
+    struct Spot {
+        double height = 0;
+        std::array<double, 2> slope{};
+    };
+
+    [[nodiscard]] std::optional<Spot> spotAt(double x, double z, std::span<float> shares) const {
         for (const cover_gpu::GroundAt& ground : grounds_) {
             const terrain::Terrain& terrain = *ground.terrain;
             const double kX = (x - ground.position[0]) / terrain.cell;
@@ -131,13 +152,11 @@ public:
                 }
                 shares[layer] = static_cast<float>(share);
             }
-            return Point{.height = static_cast<float>(ground.position[1] + height),
-                         .steepness = static_cast<float>(std::hypot(kSlopeX, kSlopeZ))};
+            return Spot{.height = ground.position[1] + height, .slope = {kSlopeX, kSlopeZ}};
         }
         return std::nullopt;
     }
 
-private:
     std::span<const cover_gpu::GroundAt> grounds_;
     std::vector<std::string_view> layers_;
 };

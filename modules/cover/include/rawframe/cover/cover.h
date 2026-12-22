@@ -129,6 +129,8 @@ struct CoverLimits {
     std::size_t mostNameBytes = 64;
     double leastCell = 0.05;
     double mostMeters = 10'000;
+    /// How high a clump may be: never nought, which has no shape to draw.
+    double leastHeight = 0.001;
     double mostHeight = 100;
     double mostReach = 256;
 };

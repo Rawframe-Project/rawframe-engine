@@ -66,15 +66,19 @@ RAWFRAME_TEST(WhatIsNotACoverIsRefusedByItsLine) {
     // No kind; a kind with no layer or no mesh, told at the next or the end.
     RAWFRAME_EXPECT(refusedAt(kStart, 3));
     RAWFRAME_EXPECT(refusedAt(kStart + "kind a\ndraw 0 0000000000000001 0000000000000002\nkind b\n", 5));
-    RAWFRAME_EXPECT(refusedAt(kStart + "kind a\non grass 1 0 1\n", 5));
+    RAWFRAME_EXPECT(refusedAt(kStart + "kind a\non grass 1 0.1 1\n", 5));
     // Rings that overlap, end before they begin, or reach too many cells.
     RAWFRAME_EXPECT(refusedAt(kStart + "ring 2 4.5 9\n", 3) && refusedAt("cover 1\nring 1 5 5\n", 2) &&
                     refusedAt("cover 1\nring 0.1 20 26\n", 2) && refusedAt("cover 1\nring 0.01 1 2\n", 2));
     // Numbers that are not finite, out of range, or not numbers.
     for (const std::string_view kBad : {"nan", "inf", "-1", "2", "one", "1x", ""}) {
-        RAWFRAME_EXPECT(refusedAt(kStart + "kind a\non grass " + std::string{kBad} + " 0 1\n", 4));
+        RAWFRAME_EXPECT(refusedAt(kStart + "kind a\non grass " + std::string{kBad} + " 0.1 1\n", 4));
     }
     RAWFRAME_EXPECT(refusedAt(kStart + "kind a\non grass 1 1 0.5\n", 4));
+    // A clump of no height has no shape to draw.
+    RAWFRAME_EXPECT(refusedAt(kStart + "kind a\non grass 1 0 0\n", 4) &&
+                    refusedAt(kStart + "kind a\non grass 1 0 1\n", 4) &&
+                    refusedAt(kStart + "kind a\non grass 1 0.0009 1\n", 4));
     // A ring the cover does not have, identities not of sixteen digits.
     RAWFRAME_EXPECT(refusedAt(kStart + "kind a\ndraw 1 0000000000000001 0000000000000002\n", 4) &&
                     refusedAt(kStart + "kind a\ndraw 0 1 0000000000000002\n", 4) &&
@@ -88,7 +92,7 @@ RAWFRAME_TEST(WhatIsNotACoverIsRefusedByItsLine) {
                     refusedAt(kStart + "kind a\ndrift 8 0.5 0.500000000001\n", 4) &&
                     refusedAt("cover 1\nring 1 5 5.00000000001\n", 2));
     // What is named twice, or comes after the kinds began.
-    RAWFRAME_EXPECT(refusedAt(kWhole + "kind grass\n", 6) && refusedAt(kWhole + "on grass 1 0 1\n", 6) &&
+    RAWFRAME_EXPECT(refusedAt(kWhole + "kind grass\n", 6) && refusedAt(kWhole + "on grass 1 0.1 1\n", 6) &&
                     refusedAt(kWhole + "ring 1 6 7\n", 6) && refusedAt(kWhole + "seed 1\n", 6) &&
                     refusedAt("cover 1\nseed 1\nseed 2\n", 3) && refusedAt(kWhole + "bare 0 1\nbare 0 1\n", 7));
     // One past each count.

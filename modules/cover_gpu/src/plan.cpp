@@ -36,6 +36,13 @@ std::int32_t wholeBelow(double value) noexcept {
     return static_cast<std::int32_t>(std::floor(std::clamp(value, -kMost, kMost)));
 }
 
+/// Whether a place is somewhere: three numbers with an end.
+bool whole(const std::array<double, 3>& place) noexcept {
+    return std::ranges::all_of(place, [](double each) {
+        return std::isfinite(each);
+    });
+}
+
 /// The place among a ground's layers of the one named, or none.
 std::uint32_t channelOf(const terrain::Terrain& terrain, std::string_view layer) {
     const auto kFound = std::ranges::find(terrain.layers, layer, &terrain::Layer::name);
@@ -157,12 +164,12 @@ writePieces(const Shown& shown, const std::array<double, 2>& corner, double side
     return count;
 }
 
-/// Whether a box between two corners is past one of the view's planes, both
-/// from the eye.
-bool hidden(const View& view, const std::array<double, 3>& least, const std::array<double, 3>& most) {
+/// Whether a box between two corners, both from the eye, is further than
+/// `margin` past one of the view's planes.
+bool hidden(const View& view, const std::array<double, 3>& least, const std::array<double, 3>& most, double margin) {
     for (std::uint32_t plane = 0; plane < view.planeCount; ++plane) {
         const std::array<float, 4>& kPlane = view.planes[plane];
-        double furthest = kPlane[3];
+        double furthest = kPlane[3] + margin;
         for (std::size_t axis = 0; axis < 3; ++axis) {
             furthest += kPlane[axis] * (kPlane[axis] > 0 ? most[axis] : least[axis]);
         }
@@ -266,6 +273,11 @@ struct Planner {
     void ringOn(const Shown& shown, std::uint32_t ring, std::uint32_t groundAt, std::vector<Here>& here) {
         const cover::Cover& cover = *shown.cover;
         const GroundAt& ground = grounds[groundAt];
+        // What is nowhere has no block to grow in, and a share that is no
+        // number none to grow.
+        if (!whole(ground.position) || !(shown.density > 0) || !std::isfinite(shown.density)) {
+            return;
+        }
         const cover::Ring& kRing = cover.rings[ring];
         bool any = false;
         for (std::size_t kind = 0; kind < cover.kinds.size(); ++kind) {
@@ -315,7 +327,9 @@ struct Planner {
                 }
                 if (nearest > kRing.to * kRing.to ||
                     (ring > 0 && furthest < cover.rings[ring - 1].from * cover.rings[ring - 1].from) ||
-                    hidden(view, kLeast, kMost)) {
+                    // The shader keeps a clump as far outside, for leaves
+                    // that reach further than its foot.
+                    hidden(view, kLeast, kMost, tallest + kRing.cell)) {
                     continue;
                 }
                 bool grows = false;
@@ -417,6 +431,9 @@ Plan planned(std::span<const Shown> covers,
              const View& view,
              const MaterialPlace& materials,
              std::uint32_t mostInstances) {
+    if (!whole(view.eye)) {
+        return {};
+    }
     Planner planner{
         .covers = covers, .grounds = grounds, .view = view, .materials = materials, .plan = {}, .asked = {}};
     std::vector<std::vector<std::vector<Here>>> all = planner.ranges();

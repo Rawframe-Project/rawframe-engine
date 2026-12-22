@@ -164,13 +164,14 @@ struct Reader {
     result::Status on(Words words, Kind& kind) {
         const bool kWhole = words.size() == 5;
         const auto kShare = kWhole ? within(words[2], 0, 1) : std::nullopt;
-        const auto kLeast = kWhole ? within(words[3], 0, limits.mostHeight) : std::nullopt;
-        const auto kMost = kWhole ? within(words[4], 0, limits.mostHeight) : std::nullopt;
+        const auto kLeast = kWhole ? within(words[3], limits.leastHeight, limits.mostHeight) : std::nullopt;
+        const auto kMost = kWhole ? within(words[4], limits.leastHeight, limits.mostHeight) : std::nullopt;
         if (!kShare.has_value() || !kLeast.has_value() || !kMost.has_value() || *kMost < *kLeast || !named(words[1]) ||
             std::ranges::contains(kind.on, words[1], &Growth::layer)) {
             return refused(line,
                            "what a kind grows on is a layer, each once, a share from 0 to 1, and its least and most "
-                           "height");
+                           "height, from " +
+                               base::numberText(limits.leastHeight) + " meters");
         }
         if (kind.on.size() == limits.mostGrowths) {
             return refused(line, "a kind grows on at most " + std::to_string(limits.mostGrowths) + " layers");
