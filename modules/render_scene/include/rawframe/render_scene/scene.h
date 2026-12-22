@@ -165,12 +165,22 @@ struct ScenePostProcess {
     friend bool operator==(const ScenePostProcess&, const ScenePostProcess&) = default;
 };
 
+/// A ground as the scenes that show it draw it: its chunks and its pictures.
+struct GroundCut;
+
+/// `ground` cut for drawing, once for every scene that shows it: a large one
+/// takes a tenth of a second and tens of megabytes.
+[[nodiscard]] result::Result<std::shared_ptr<const GroundCut>> cutOf(const terrain::Ground& ground);
+
 /// A mesh models may name; the ground it was made from too where it is a
-/// terrain, which a frame then lists.
+/// terrain, which is then drawn in chunks, each culled alone and in the
+/// coarsest of its levels that is within a pixel of the ground. `cut` is
+/// that ground's; without one the scene cuts its own.
 struct SceneMesh {
     std::uint64_t id = 0;
     std::shared_ptr<const mesh::Mesh> mesh;
     std::shared_ptr<const terrain::Ground> ground;
+    std::shared_ptr<const GroundCut> cut;
 };
 
 /// A model as the extract stage copies it out of the World: owned values,
@@ -852,6 +862,9 @@ struct SceneFrame {
     std::size_t tracked = 0;
     /// Outside the view.
     std::size_t culled = 0;
+    /// Terrain's chunks among what is drawn, and those out of view.
+    std::size_t chunks = 0;
+    std::size_t chunksCulled = 0;
     /// Every terrain shown, in view or not, by mesh and then entity; and
     /// those not listed for being turned or scaled, whose samples lie on no
     /// grid of the World's.

@@ -301,7 +301,11 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
         }
     }
     for (const physics3d::BodyMesh& kMesh : game.meshes()) {
-        loaded.meshes.push_back(SceneMesh{.id = kMesh.id, .mesh = kMesh.mesh, .ground = kMesh.ground});
+        SceneMesh made{.id = kMesh.id, .mesh = kMesh.mesh, .ground = kMesh.ground};
+        if (made.ground != nullptr) {
+            RAWFRAME_TRY_ASSIGN(made.cut, cutOf(*made.ground));
+        }
+        loaded.meshes.push_back(std::move(made));
     }
     return loaded;
 }

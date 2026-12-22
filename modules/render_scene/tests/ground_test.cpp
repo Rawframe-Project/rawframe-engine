@@ -1,4 +1,5 @@
-// A terrain in the scene: listed in the frame with its textures.
+// A terrain in the scene: drawn in chunks, each culled alone, near ones as
+// the ground is and far ones in fewer triangles, casting where the sun is.
 
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/terrain/ground.h"
@@ -19,7 +20,7 @@ namespace {
 
 constexpr std::uint64_t kLand = 0x1A;
 
-/// Hills of 193 samples a side, a meter apart.
+/// Hills of 193 samples a side, a meter apart: nine chunks.
 std::shared_ptr<const terrain::Ground> hills() {
     terrain::Ground made;
     made.terrain.columns = 193;
@@ -33,7 +34,98 @@ std::shared_ptr<const terrain::Ground> hills() {
     return std::make_shared<const terrain::Ground>(std::move(made));
 }
 
+std::size_t trianglesOf(const SceneFrame& frame) {
+    std::size_t made = 0;
+    for (const SceneDraw& kDraw : frame.draws) {
+        made += kDraw.indexCount / 3;
+    }
+    return made;
+}
+
 } // namespace
+
+RAWFRAME_TEST(ATerrainIsDrawnInChunksByHowFarTheyAre) {
+    Rig rig;
+    const auto kGround = hills();
+    rig.scene = *Scene::create(*rig.schema,
+                               {.models = {kModelId},
+                                .meshes = {{.id = kLand,
+                                            .mesh = std::make_shared<const mesh::Mesh>(*terrain::meshOf(*kGround)),
+                                            .ground = kGround}}});
+    rig.spawn(Model{.mesh = kLand}, physics3d::Pose3D{.x = -96, .z = -96});
+    // From above its middle, looking straight down: every chunk, none of
+    // them the whole ground's mesh, each within a mesh the scene gives.
+    SceneCamera camera{.eye = {0, 200, 0}, .pitch = -1.57F, .fovY = 1.4F, .aspect = 1};
+    const SceneFrame& kAbove = rig.frame(camera);
+    RAWFRAME_EXPECT(kAbove.drawn == 1 && kAbove.chunks == 9 && kAbove.chunksCulled == 0 && kAbove.draws.size() == 9);
+    std::set<std::pair<std::uint64_t, std::uint32_t>> drawn;
+    std::set<std::uint64_t> meshes;
+    for (const SceneDraw& kDraw : kAbove.draws) {
+        meshes.insert(kDraw.mesh);
+        drawn.emplace(kDraw.mesh, kDraw.firstIndex);
+        const auto kMesh = rig.scene->mesh(kDraw.mesh);
+        RAWFRAME_EXPECT(kDraw.mesh != kLand && kMesh != nullptr &&
+                        kDraw.firstIndex + kDraw.indexCount <= kMesh->indices.size());
+    }
+    // Nine places in one mesh: a device holds a ground as a mesh, not a
+    // mesh a chunk.
+    RAWFRAME_EXPECT(drawn.size() == 9 && meshes.size() == 1);
+    // Standing on it: the chunk underfoot whole, 64 cells a side and its
+    // skirt, and what is behind left out.
+    camera = {.eye = {-64, 4, -64}, .fovY = 1, .aspect = 1};
+    const SceneFrame& kStanding = rig.frame(camera);
+    const auto kMost = std::ranges::max(kStanding.draws, {}, &SceneDraw::indexCount).indexCount / 3;
+    RAWFRAME_EXPECT(kMost == (2 * 64 * 64) + (2 * 4 * 64));
+    RAWFRAME_EXPECT(kStanding.chunksCulled > 0 && kStanding.chunks + kStanding.chunksCulled == 9);
+    // The farther the fewer. The hills' coarser levels are about 0.1, 0.4 and
+    // 1.4 m off, and a line of this view is 1.6 mm high for each meter to
+    // the nearest point: from 70 m the chunk below is still whole, and from
+    // 200, 400 and 1,500 m each is at its second, third and last level.
+    std::size_t before = SIZE_MAX;
+    for (const double kHigh : {70.0, 200.0, 400.0, 1500.0}) {
+        camera = {.eye = {0, kHigh, 0}, .pitch = -1.57F, .fovY = 1.4F, .aspect = 1};
+        const std::size_t kTriangles = trianglesOf(rig.frame(camera));
+        RAWFRAME_EXPECT(kTriangles < before);
+        before = kTriangles;
+    }
+    // The last has an eighth of the cells each way, however far.
+    RAWFRAME_EXPECT(before == std::size_t{9} * ((2 * 8 * 8) + (2 * 4 * 8)));
+    camera = {.eye = {0, 100000, 0}, .pitch = -1.57F, .fovY = 1.4F, .aspect = 1};
+    RAWFRAME_EXPECT(trianglesOf(rig.frame(camera)) == before);
+    // Looking away from all of it, the model is culled.
+    camera = {.eye = {0, 200, 0}, .pitch = 1.57F, .fovY = 1, .aspect = 1};
+    const SceneFrame& kAway = rig.frame(camera);
+    RAWFRAME_EXPECT(kAway.drawn == 0 && kAway.culled == 1 && kAway.chunks == 0 && kAway.draws.empty());
+}
+
+RAWFRAME_TEST(ATerrainCastsWithoutItsSkirts) {
+    // Upright under the ground, a skirt cast with it is before sloping
+    // ground a shadow map set back from a low sun: a dark line at each seam.
+    Rig rig;
+    const auto kGround = hills();
+    rig.scene = *Scene::create(*rig.schema,
+                               {.models = {kModelId},
+                                .sun = kSunId,
+                                .meshes = {{.id = kLand,
+                                            .mesh = std::make_shared<const mesh::Mesh>(*terrain::meshOf(*kGround)),
+                                            .ground = kGround}}});
+    rig.spawn(Model{.mesh = kLand}, physics3d::Pose3D{.x = -96, .z = -96});
+    const SceneFrame& kFrame = rig.frame({.eye = {0, 20, 0}, .pitch = -1.57F, .fovY = 1.4F, .aspect = 1});
+    RAWFRAME_EXPECT(!kFrame.shadows.casters.empty() && !kFrame.draws.empty());
+    for (const SceneDraw& kDraw : kFrame.draws) {
+        const auto kCast = std::ranges::find_if(kFrame.shadows.casters, [&kDraw](const SceneDraw& each) {
+            return each.mesh == kDraw.mesh && each.firstIndex == kDraw.firstIndex;
+        });
+        RAWFRAME_EXPECT(kCast != kFrame.shadows.casters.end());
+        if (kCast != kFrame.shadows.casters.end()) {
+            // Two triangles a cell, and two more for each on the border: of
+            // a square of `side` cells, 2 * side of 2 * side + 8.
+            const std::size_t kSide = kCast->indexCount == 0 ? 0 : std::lround(std::sqrt(kCast->indexCount / 6.0));
+            RAWFRAME_EXPECT(kCast->indexCount == 6 * kSide * kSide &&
+                            kDraw.indexCount == kCast->indexCount + (6 * 4 * kSide));
+        }
+    }
+}
 
 RAWFRAME_TEST(AFrameListsTheGroundsItShowsWithTheirTextures) {
     Rig rig;

@@ -1,28 +1,29 @@
 #include "bounded.h"
 
+#include "rawframe/terrain/pictures.h"
+
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <utility>
 
 namespace rawframe::render_scene {
 
-Bounded bounded(std::shared_ptr<const mesh::Mesh> made) {
-    Vector low = made->positions.front();
-    Vector high = low;
-    for (const mesh::Vector3& kPosition : made->positions) {
-        for (std::size_t axis = 0; axis < 3; ++axis) {
-            low[axis] = std::min(low[axis], kPosition[axis]);
-            high[axis] = std::max(high[axis], kPosition[axis]);
-        }
-    }
-    const Vector kCenter = {(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, (low[2] + high[2]) / 2};
-    float radius = 0;
-    for (const mesh::Vector3& kPosition : made->positions) {
-        const Vector kAway = {kPosition[0] - kCenter[0], kPosition[1] - kCenter[1], kPosition[2] - kCenter[2]};
-        radius = std::max(radius, std::sqrt((kAway[0] * kAway[0]) + (kAway[1] * kAway[1]) + (kAway[2] * kAway[2])));
-    }
+const Chunked::Level&
+levelSeen(const Chunked& chunk, const Vector& center, float radius, float scale, float half) noexcept {
+    const float kNearest =
+        std::sqrt((center[0] * center[0]) + (center[1] * center[1]) + (center[2] * center[2])) - radius;
+    const float kLine = std::max(kNearest, 0.0F) * 2 * std::tan(half) / kChunkLines;
+    // Each level is at least as far off as the one before it.
+    const auto kPast = std::ranges::find_if(chunk.levels.begin() + 1, chunk.levels.end(), [&](const auto& level) {
+        return level.error * scale > kLine;
+    });
+    return *(kPast - 1);
+}
+
+std::vector<Run> runsOf(std::span<const mesh::Part> parts) {
     std::vector<Run> runs;
-    for (const mesh::Part& kPart : made->parts) {
+    for (const mesh::Part& kPart : parts) {
         if (!runs.empty() && runs.back().material == kPart.material) {
             runs.back().indexCount += kPart.indexCount;
         } else {
@@ -30,7 +31,87 @@ Bounded bounded(std::shared_ptr<const mesh::Mesh> made) {
                 {.firstIndex = kPart.firstIndex, .indexCount = kPart.indexCount, .material = kPart.material});
         }
     }
-    return Bounded{.mesh = std::move(made), .center = kCenter, .radius = radius, .runs = std::move(runs), .ground = {}};
+    return runs;
+}
+
+namespace {
+
+/// The chunks one of a ground's meshes holds.
+constexpr std::size_t kPackedChunks = 16;
+
+/// The sphere round `positions`, one at least: its center and its radius.
+std::pair<Vector, float> sphereOf(std::span<const mesh::Vector3> positions) {
+    Vector low = positions.front();
+    Vector high = low;
+    for (const mesh::Vector3& kPosition : positions) {
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            low[axis] = std::min(low[axis], kPosition[axis]);
+            high[axis] = std::max(high[axis], kPosition[axis]);
+        }
+    }
+    const Vector kCenter = {(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, (low[2] + high[2]) / 2};
+    float radius = 0;
+    for (const mesh::Vector3& kPosition : positions) {
+        const Vector kAway = {kPosition[0] - kCenter[0], kPosition[1] - kCenter[1], kPosition[2] - kCenter[2]};
+        radius = std::max(radius, std::sqrt((kAway[0] * kAway[0]) + (kAway[1] * kAway[1]) + (kAway[2] * kAway[2])));
+    }
+    return {kCenter, radius};
+}
+
+} // namespace
+
+Bounded bounded(std::shared_ptr<const mesh::Mesh> made) {
+    const auto [kCenter, kRadius] = sphereOf(made->positions);
+    std::vector<Run> runs = runsOf(made->parts);
+    return Bounded{.mesh = std::move(made), .center = kCenter, .radius = kRadius, .runs = std::move(runs)};
+}
+
+Chunked packed(const terrain::Chunk& chunk, mesh::Mesh& pack, std::uint64_t mesh) {
+    const auto [kCenter, kRadius] = sphereOf(chunk.mesh.positions);
+    const auto kFirstVertex = static_cast<std::uint32_t>(pack.positions.size());
+    const auto kFirstIndex = static_cast<std::uint32_t>(pack.indices.size());
+    pack.positions.insert(pack.positions.end(), chunk.mesh.positions.begin(), chunk.mesh.positions.end());
+    pack.normals.insert(pack.normals.end(), chunk.mesh.normals.begin(), chunk.mesh.normals.end());
+    pack.uvs.insert(pack.uvs.end(), chunk.mesh.uvs.begin(), chunk.mesh.uvs.end());
+    pack.indices.reserve(pack.indices.size() + chunk.mesh.indices.size());
+    for (const std::uint32_t kIndex : chunk.mesh.indices) {
+        pack.indices.push_back(kFirstVertex + kIndex);
+    }
+    Chunked made{.mesh = mesh, .center = kCenter, .radius = kRadius, .levels = {}};
+    for (const terrain::ChunkLevel& kLevel : chunk.levels) {
+        const auto kRuns = [&](std::size_t count) {
+            std::vector<Run> runs = runsOf(std::span{chunk.mesh.parts}.subspan(kLevel.firstPart, count));
+            for (Run& run : runs) {
+                run.firstIndex += kFirstIndex;
+            }
+            return runs;
+        };
+        made.levels.push_back(
+            {.runs = kRuns(kLevel.partCount), .casts = kRuns(kLevel.groundCount), .error = kLevel.error});
+    }
+    return made;
+}
+
+result::Result<std::shared_ptr<const GroundCut>> cutOf(const terrain::Ground& ground) {
+    RAWFRAME_TRY_ASSIGN(const std::vector<terrain::Chunk> kMade, terrain::chunksOf(ground));
+    auto cut = std::make_shared<GroundCut>();
+    for (std::size_t first = 0; first < kMade.size(); first += kPackedChunks) {
+        mesh::Mesh pack;
+        for (const terrain::Chunk& kChunk :
+             std::span{kMade}.subspan(first, std::min(kPackedChunks, kMade.size() - first))) {
+            cut->chunks.push_back(packed(kChunk, pack, cut->packs.size()));
+        }
+        cut->packs.push_back(bounded(std::make_shared<const mesh::Mesh>(std::move(pack))));
+    }
+    terrain::Pictures pictures = terrain::picturesOf(ground);
+    cut->columns = pictures.columns;
+    cut->rows = pictures.rows;
+    cut->cell = pictures.cell;
+    cut->height = std::make_shared<const texture::Texture>(std::move(pictures.height));
+    for (texture::Texture& four : pictures.weights) {
+        cut->weights.push_back(std::make_shared<const texture::Texture>(std::move(four)));
+    }
+    return cut;
 }
 
 } // namespace rawframe::render_scene
