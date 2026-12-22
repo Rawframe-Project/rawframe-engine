@@ -22,11 +22,12 @@ endif()
 # listed there too.
 if(CMAKE_SYSTEM_NAME STREQUAL "WASI")
     # A 1 MiB stack: wasm-ld's default of 64 KiB is overflowed by Maul3D's
-    # queries, which need between 128 and 256 KiB, and a WebAssembly
-    # stack that overflows corrupts the memory below it instead of faulting.
+    # queries, which need between 128 and 256 KiB. It lies first in memory,
+    # so one that overflows leaves the memory and traps; lld puts the data
+    # there of itself, and it would be written over with nothing said.
     # A link option, not CMAKE_EXE_LINKER_FLAGS_INIT, which seeds only a new
     # cache and so never reached a build directory configured before it.
-    add_link_options("-Wl,-z,stack-size=1048576")
+    add_link_options("-Wl,-z,stack-size=1048576" "-Wl,--stack-first")
     file(STRINGS "${PROJECT_SOURCE_DIR}/tools/web_modules.txt" rawframe_web_lines REGEX "^[a-z]")
     string(JOIN " " rawframe_web_modules ${rawframe_web_lines})
     separate_arguments(rawframe_web_modules)
