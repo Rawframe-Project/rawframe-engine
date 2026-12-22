@@ -217,7 +217,11 @@ RAWFRAME_TEST(CompatibilityIsExactWithNoDowngrade) {
                     }) == RejectReason::SchemaMismatch);
     RAWFRAME_EXPECT(kWith([](Hello& h) {
                         h.compatibility.profile = filled(9);
+                        h.compatibility.game = filled(9);
                     }) == RejectReason::ProfileMismatch);
+    // The profile is the engine's version, a patch of it too.
+    RAWFRAME_EXPECT(engineFingerprint() == engineFingerprint(engineVersion()) &&
+                    engineFingerprint("0.10.0") != engineFingerprint("0.10.1") && engineFingerprint() != Fingerprint{});
     RAWFRAME_EXPECT(kWith([](Hello& h) {
                         h.requiredFeatures = 0b10;
                     }) == RejectReason::FeatureMissing);

@@ -410,14 +410,16 @@ network::ProviderProfile providerProfile(std::size_t connections) {
                                     .maximumQueuedBytes = kClientHolds};
 }
 
-/// What peers must agree on: the protocol, the game, its replicated
-/// components, and the package revision, which is the CompositionId when
-/// the Runtime's content is a Composition
+/// What peers must agree on: the protocol, the engine's version, the game,
+/// its replicated components, and the package revision, which is the
+/// CompositionId when the Runtime's content is a Composition
 /// and zero otherwise.
 result::Result<network::Compatibility> compatibilityOf(composition::ParticipantContext& context,
                                                        const ReplicationPlan& plan) {
-    network::Compatibility compatibility{
-        .protocol = network::protocolFingerprint(), .game = plan.game(), .schema = tableFingerprint(plan.table())};
+    network::Compatibility compatibility{.protocol = network::protocolFingerprint(),
+                                         .game = plan.game(),
+                                         .schema = tableFingerprint(plan.table()),
+                                         .profile = network::engineFingerprint()};
     if (context.has(game_content::kGameContent.name)) {
         RAWFRAME_TRY_ASSIGN(const game_content::GameContent* content, context.capability(game_content::kGameContent));
         if (const auto& kId = content->compositionId()) {

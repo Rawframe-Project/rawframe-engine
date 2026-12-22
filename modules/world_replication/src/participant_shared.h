@@ -32,9 +32,9 @@ namespace rawframe::world_replication {
 /// its command lane when it has commands, bound by the largest.
 [[nodiscard]] std::vector<network::EventLaneDeclaration> lanesOf(const ReplicationPlan& plan);
 
-/// What peers must agree on: the protocol, the game, its replicated
-/// components, and the package revision, which is the CompositionId when
-/// the Runtime's content is a Composition
+/// What peers must agree on: the protocol, the engine's version, the game,
+/// its replicated components, and the package revision, which is the
+/// CompositionId when the Runtime's content is a Composition
 /// and zero otherwise.
 [[nodiscard]] result::Result<network::Compatibility> compatibilityOf(composition::ParticipantContext& context,
                                                                      const ReplicationPlan& plan);

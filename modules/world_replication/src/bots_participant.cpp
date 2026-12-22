@@ -57,6 +57,31 @@ constexpr EventIdentity kBotsShownSummary{"replication", "bots_shown_summary"};
 constexpr EventIdentity kBotsAdmitted{"replication", "bots_admitted"};
 constexpr EventIdentity kChecksumCapture{"replication", "checksum_capture"};
 constexpr EventIdentity kConnectionLost{"replication", "connection_lost"};
+constexpr EventIdentity kRefusedByServer{"replication", "refused_by_server"};
+
+/// Why a server let a client not in, for the client's log.
+std::string_view wordsOf(network::RejectReason reason) noexcept {
+    switch (reason) {
+    case network::RejectReason::ProtocolMismatch:
+    case network::RejectReason::ProfileMismatch:
+        return "the server refused: it runs another version of the engine";
+    case network::RejectReason::GameMismatch:
+    case network::RejectReason::PackageMismatch:
+    case network::RejectReason::SchemaMismatch:
+        return "the server refused: it runs another version of the game";
+    case network::RejectReason::FeatureMissing:
+        return "the server refused: it lacks a feature this client needs";
+    case network::RejectReason::TicketInvalid:
+        return "the server refused: the game did not let this client in";
+    case network::RejectReason::Capacity:
+        return "the server refused: it is full";
+    case network::RejectReason::Malformed:
+        return "the server refused: it could not read this client's hello";
+    case network::RejectReason::Unavailable:
+        return "the server refused: it lets no one in now";
+    }
+    return "the server refused";
+}
 
 /// A client's game messages for presentation to read, as EffectQueue keeps
 /// effects: the latest kMessagesKept, each read once by each reader's count.
@@ -390,6 +415,14 @@ public:
                 // that, compiling its first frame's pipelines say, never
                 // asked again and was never admitted.
                 if (const auto kRefusal = bot.client->rejection()) {
+                    // Once for each reason, however often it asks again.
+                    if (bot.refusal != kRefusal) {
+                        emitter_.log(diagnostics::Severity::Warning,
+                                     kRefusedByServer,
+                                     wordsOf(*kRefusal),
+                                     {diagnostics::field("bot", static_cast<std::uint64_t>(&bot - bots_.data())),
+                                      diagnostics::field("engine", network::engineVersion())});
+                    }
                     bot.refusal = kRefusal;
                 }
                 // Ended without the server's word: unanswered, or, once
