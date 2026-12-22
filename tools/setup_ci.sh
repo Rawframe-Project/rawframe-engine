@@ -57,8 +57,19 @@ esac
 # again, where an install would leave packages half set up. What apt says stays
 # in the log, for the time it stops at one.
 echo "::group::Packages"
-fetched sudo timeout -k 10 60 apt-get update -q
-fetched sudo timeout -k 10 180 apt-get install -y -q --no-install-recommends --download-only "${packages[@]}"
+download_packages() {
+    sudo timeout -k 10 60 apt-get update -q &&
+        sudo timeout -k 10 "$1" apt-get install -y -q --no-install-recommends --download-only "${packages[@]}"
+}
+# The runner's image asks the mirror of the cloud it stands in first, by the
+# list in apt-mirrors.txt. Now and then that one
+# gives a package at a crawl, the same one at every try, which apt takes for no
+# failure; without it apt asks Ubuntu's own. A download takes some 20 seconds.
+if ! download_packages 90; then
+    echo "setup_ci.sh: the packages came too slowly, so without the cloud's mirror" >&2
+    echo http://archive.ubuntu.com/ubuntu/ | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
+    fetched download_packages 180
+fi
 sudo timeout -k 10 300 apt-get install -y -q --no-install-recommends "${packages[@]}"
 echo "::endgroup::"
 [ "$part" = rules ] && exit 0

@@ -34,7 +34,7 @@ The documentation check skips the paths in `tools/docs-check-exclude.txt`: `thir
 
 ## In CI
 
-`.github/workflows/ci.yml` runs on every pull request, on every push to `main` and every night. A new push to a pull request cancels its running check. On `main` a run already going finishes, and the pushes waiting behind it collapse into the newest, which holds them all.
+`.github/workflows/ci.yml` runs on every pull request, on every push to `main` and every night. A new push to a pull request cancels its running check. On `main` each part of the check goes at its own pace: one already going finishes, and those waiting behind it collapse into the newest push's, which holds them all. A run whose part was taken over so ends as cancelled.
 
 | Job | What it guards |
 |---|---|
@@ -48,7 +48,7 @@ The documentation check skips the paths in `tools/docs-check-exclude.txt`: `thir
 | `prune-caches` | After a run on `main`, deletes the cache entries its own replaced. |
 | `required` | The one check the ruleset requires with the title check: every job passed, or was skipped for a documentation-only change or a release's. |
 
-Each tree's compiler cache is saved by the runs on `main` and only restored on a pull request, which so compiles what it changed and cannot change what `main` or another pull request builds from. The pinned shader tools, the built OpenSSL and MsQuic, and the browser are cached the same way, keyed by the files that pin them. A failed part keeps its logs as an artifact for five days, except `clang-sanitize`, whose logs could hold a fuzz finding's input.
+Each tree's compiler cache is saved by the runs on `main`, a native tree's before its tests, and only restored on a pull request, which so compiles what it changed and cannot change what `main` or another pull request builds from. The pinned shader tools, the built OpenSSL and MsQuic, and the browser are cached the same way, keyed by the files that pin them. A failed part keeps its logs as an artifact for five days, except `clang-sanitize`, whose logs could hold a fuzz finding's input.
 
 `required` fails for a pull request from a fork that changes code: the engine takes no outside code, and `pr-gate.yml` closes such a pull request. The self-hosted runner runs code from this repository's own branches only, and nothing that ships comes from it: release archives, their checksums, SBOMs and attestations are built by `release.yml` on a hosted runner from a clean checkout of the tag.
 
