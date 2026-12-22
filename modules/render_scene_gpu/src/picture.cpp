@@ -56,7 +56,8 @@ result::Status PicturePass::declare(const render_scene::SceneFrame& frame,
     gradedFirst_ = gradedFirst;
     block_.display[1] = tabled && frame.grading.enabled ? 1.0F : 0.0F;
     if (bloomLevels > 0) {
-        block_.bloom = {frame.bloom.intensity, 1.0F / static_cast<float>(bloomLevels), 0, 0};
+        block_.bloom = {
+            frame.bloom.intensity, 1.0F / static_cast<float>(bloomLevels), frame.bloom.threshold > 0 ? 1.0F : 0.0F, 0};
     }
     graded_ = {};
     if (gradedFirst_) {

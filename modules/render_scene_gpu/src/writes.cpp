@@ -1,6 +1,7 @@
 #include "writes.h"
 
 #include "blocks.h"
+#include "bloom.h"
 #include "contact.h"
 #include "decals.h"
 #include "focus.h"
@@ -57,7 +58,7 @@ std::uint64_t writtenBytesOf(const render_scene::SceneFrame& frame) noexcept {
     // A block an effect, asked for or not: some kilobytes in all.
     bytes += written(1, sizeof(TemporalBlock)) + written(1, sizeof(OcclusionBlock)) +
              written(1, sizeof(ReflectionBlock)) + written(1, sizeof(ContactBlock)) + written(1, sizeof(MotionBlock)) +
-             written(1, sizeof(LensBlock)) + (2 * written(1, sizeof(PictureBlock)));
+             written(1, sizeof(GatherBlock)) + written(1, sizeof(LensBlock)) + (2 * written(1, sizeof(PictureBlock)));
     bytes += written(1, sizeof(ExposureBlock)) + written(1, sizeof(MeterBlock)) +
              written(kHistogramBins, sizeof(std::uint32_t));
     bytes += (frame.postProcesses.size() + 1) * written(1, sizeof(PostBlock));

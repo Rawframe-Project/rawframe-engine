@@ -179,9 +179,15 @@ struct AmbientOcclusion {
 // scene's light spread wide around where it is, as a lens and an eye
 // spread it, before the grade and the tonemapper; `intensity` of it (a
 // fraction, nought to one) mixed with the light as it is. An intensity
-// not above nought spreads none.
+// not above nought spreads none. With a `threshold` above nought only what
+// is brighter spreads, and is added: a glare round the sun and the lamps
+// that leaves the rest as sharp and as dark as it is. It is told in the
+// camera's exposure: one is 1.2 * 2^ev cd/m2, the light it makes white, so
+// a threshold of L cd/m2 is L / (1.2 * 2^ev). With an `AutoExposure` the
+// ev is the eye's own, and the threshold follows it.
 struct Bloom {
     intensity: f32
+    threshold: f32
 }
 
 // A camera's screen-space reflections, on the same entity

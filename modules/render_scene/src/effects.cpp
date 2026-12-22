@@ -45,10 +45,14 @@ SceneOcclusion occlusionOf(const std::optional<AmbientOcclusion>& asked) noexcep
 }
 
 SceneBloom bloomOf(const std::optional<Bloom>& asked) noexcept {
-    if (!asked.has_value() || !std::isfinite(asked->intensity) || asked->intensity <= 0) {
+    // A threshold that is no number is none that light can pass, and not the
+    // nought that spreads it all.
+    if (!asked.has_value() || !std::isfinite(asked->intensity) || asked->intensity <= 0 ||
+        !std::isfinite(asked->threshold)) {
         return {};
     }
-    return SceneBloom{.enabled = true, .intensity = std::min(asked->intensity, 1.0F)};
+    return SceneBloom{
+        .enabled = true, .intensity = std::min(asked->intensity, 1.0F), .threshold = std::max(asked->threshold, 0.0F)};
 }
 
 SceneScreenReflections reflectionsOf(const std::optional<ScreenSpaceReflections>& asked) noexcept {

@@ -222,8 +222,10 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
                            {"low", offsetof(AutoExposure, low)},
                            {"high", offsetof(AutoExposure, high)},
                            {"centered", offsetof(AutoExposure, centered)}}));
-    RAWFRAME_TRY(kLaidOut(
-        loaded.bloom.has_value(), "rawframe.model.Bloom", sizeof(Bloom), {{"intensity", offsetof(Bloom, intensity)}}));
+    RAWFRAME_TRY(kLaidOut(loaded.bloom.has_value(),
+                          "rawframe.model.Bloom",
+                          sizeof(Bloom),
+                          {{"intensity", offsetof(Bloom, intensity)}, {"threshold", offsetof(Bloom, threshold)}}));
     RAWFRAME_TRY(kLaidOut(loaded.reflections.has_value(),
                           "rawframe.model.ScreenSpaceReflections",
                           sizeof(ScreenSpaceReflections),

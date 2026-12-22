@@ -24,7 +24,8 @@ struct Grade
     float4 offset;
     float4 power;
     float4 tonemapper;
-    // The bloom's share, and one over its chain's levels.
+    // The bloom's share, one over its chain's levels, and one where it is
+    // added to the light and not mixed with it.
     float4 bloom;
     // One where the picture is dithered; one where its colors are
     // looked up in the grading table; one where it is graded only,
@@ -184,7 +185,8 @@ float4 fs(Screen screen) : SV_Target0
     float3 seen = bounded(scene.Load(int3(texel, 0)).rgb);
     if (grade.bloom.x > 0.0)
     {
-        seen = lerp(seen, bounded(bloom.SampleLevel(blended, screen.uv, 0.0).rgb) * grade.bloom.y, grade.bloom.x);
+        const float3 spread = bounded(bloom.SampleLevel(blended, screen.uv, 0.0).rgb) * grade.bloom.y;
+        seen = grade.bloom.z > 0.5 ? seen + spread * grade.bloom.x : lerp(seen, spread, grade.bloom.x);
     }
     float3 light = graded(seen);
     if (grade.display.y > 0.5)

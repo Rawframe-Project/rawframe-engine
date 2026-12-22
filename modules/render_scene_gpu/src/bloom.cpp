@@ -24,8 +24,11 @@ mrhiAccess wholeOf(mrhiResourceId resource, mrhiAccessKind kind) noexcept {
 BloomPass::BloomPass(mrhiDevice* native) noexcept : native_(native) {
 }
 
-result::Status
-BloomPass::declare(const render_scene::SceneFrame& frame, bool made, std::uint32_t width, std::uint32_t height) {
+result::Status BloomPass::declare(const render_scene::SceneFrame& frame,
+                                  bool made,
+                                  std::uint32_t width,
+                                  std::uint32_t height,
+                                  std::vector<mrhiAccess>& writes) {
     levels_.clear();
     down_.clear();
     up_.clear();
@@ -51,6 +54,25 @@ BloomPass::declare(const render_scene::SceneFrame& frame, bool made, std::uint32
         levels_.push_back(level);
     }
     enabled_ = !levels_.empty();
+    if (!enabled_) {
+        return {};
+    }
+    block_ = GatherBlock{.threshold = {frame.bloom.threshold, 0, 0, 0}};
+    mrhiBufferDef def = mrhiDefaultBufferDef();
+    def.size = sizeof(GatherBlock);
+    if (const mrhiResult kDeclared = mrhiDeclareBuffer(native_, &def, &blockResource_); kDeclared != mrhi_success) {
+        return failed("the bloom's threshold could not be declared", kDeclared);
+    }
+    writes.push_back(wholeOf(blockResource_, mrhi_accessCopyDestination));
+    return {};
+}
+
+result::Status BloomPass::write(mrhiPassId upload) {
+    if (mrhiResult outcome = mrhi_success;
+        enabled_ && (outcome = mrhiPass_WriteBuffer(
+                         native_, upload, blockResource_, 0, &block_, sizeof(GatherBlock))) != mrhi_success) {
+        return failed("the bloom's threshold could not be written", outcome);
+    }
     return {};
 }
 
@@ -74,14 +96,16 @@ result::Status BloomPass::addPasses(mrhiResourceId scene) {
                              mrhiResourceId into,
                              bool adding,
                              std::vector<mrhiPassId>& passes) -> result::Status {
-        const mrhiAccess kRead = wholeOf(from, mrhi_accessSampled);
+        // The first level reads the threshold too.
+        const std::array<mrhiAccess, 2> kReads = {wholeOf(from, mrhi_accessSampled),
+                                                  wholeOf(blockResource_, mrhi_accessUniform)};
         mrhiPassDef def = mrhiDefaultPassDef();
         def.colorTargets[0].resource = into;
         def.colorTargets[0].load = adding ? mrhi_loadKeep : mrhi_loadDiscard;
         def.colorTargets[0].store = mrhi_storeKeep;
         def.colorTargetCount = 1;
-        def.accesses = &kRead;
-        def.accessCount = 1;
+        def.accesses = kReads.data();
+        def.accessCount = &passes == &down_ && down_.empty() ? 2 : 1;
         mrhiPassId made{};
         if (timer_ != nullptr) {
             timer_->time(def, "bloom");
@@ -107,11 +131,14 @@ result::Status BloomPass::record(const Pipelines& pipelines, mrhiResourceId scen
     }
     const auto kDraw = [this,
                         &pipelines](mrhiPassId pass, const Asked& pipeline, mrhiResourceId from) -> result::Status {
-        const std::array<mrhiBinding, 2> kBindings = {textureAt(0, from), samplerAt(1, pipelines.filteredSampler)};
+        const std::array<mrhiBinding, 3> kBindings = {textureAt(0, from),
+                                                      samplerAt(1, pipelines.filteredSampler),
+                                                      bufferAt(2, blockResource_, sizeof(GatherBlock))};
+        const std::uint32_t kBound = &pipeline == &pipelines.bloomFirst ? 3 : 2;
         if (mrhiResult outcome = mrhi_success;
             (outcome = mrhiPass_Begin(native_, pass)) != mrhi_success ||
             (outcome = mrhiPass_SetGraphicsPipeline(native_, pass, pipeline.pipeline)) != mrhi_success ||
-            (outcome = mrhiPass_SetBindings(native_, pass, 0, kBindings.data(), kBindings.size())) != mrhi_success ||
+            (outcome = mrhiPass_SetBindings(native_, pass, 0, kBindings.data(), kBound)) != mrhi_success ||
             (outcome = mrhiPass_Draw(native_, pass, 3, 1, 0, 0)) != mrhi_success ||
             (outcome = mrhiPass_End(native_, pass)) != mrhi_success) {
             return failed("the bloom could not be drawn", outcome);

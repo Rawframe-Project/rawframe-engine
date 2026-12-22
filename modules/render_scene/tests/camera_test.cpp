@@ -162,9 +162,11 @@ RAWFRAME_TEST(ACamerasContactShadowsAreMadeSound) {
 
 RAWFRAME_TEST(ACamerasBloomIsMadeSound) {
     RAWFRAME_EXPECT(!bloomOf(std::nullopt).enabled && !bloomOf(Bloom{.intensity = 0}).enabled &&
-                    !bloomOf(Bloom{.intensity = std::nanf("")}).enabled);
-    const SceneBloom kAsked = bloomOf(Bloom{.intensity = 0.15F});
-    RAWFRAME_EXPECT(kAsked.enabled && kAsked.intensity == 0.15F && bloomOf(Bloom{.intensity = 3}).intensity == 1);
+                    !bloomOf(Bloom{.intensity = std::nanf("")}).enabled &&
+                    !bloomOf(Bloom{.intensity = 1, .threshold = std::numeric_limits<float>::infinity()}).enabled);
+    const SceneBloom kAsked = bloomOf(Bloom{.intensity = 0.15F, .threshold = -1});
+    RAWFRAME_EXPECT(kAsked.enabled && kAsked.intensity == 0.15F && kAsked.threshold == 0 &&
+                    bloomOf(Bloom{.intensity = 3}).intensity == 1);
     Rig rig;
     RAWFRAME_EXPECT(rig.frame({.bloom = Bloom{.intensity = 0.2F}}).bloom.enabled && !rig.frame({}).bloom.enabled);
 }

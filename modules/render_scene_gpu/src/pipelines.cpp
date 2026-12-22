@@ -6,6 +6,7 @@
 #include "generated/decal_container.h"
 #include "generated/focus_container.h"
 #include "generated/fxaa_container.h"
+#include "generated/gather_container.h"
 #include "generated/meter_container.h"
 #include "generated/motion_container.h"
 #include "generated/occlusion_container.h"
@@ -113,9 +114,10 @@ Pipelines::~Pipelines() {
         static_cast<void>(mrhiDestroySampler(native, kSampler));
     }
     for (const mrhiShaderId kShader :
-         {sceneShader, tonemapShader,   shadowShader, temporalShader, skyShader,    meterShader,   skinShader,
-          fxaaShader,  occlusionShader, bloomShader,  reflectShader,  motionShader, focusShader,   contactShader,
-          decalShader, probeShader,     skiesShader,  resolveShader,  postShader,   overlayShader, overlaidShader}) {
+         {sceneShader,   tonemapShader, shadowShader,    temporalShader, skyShader,    meterShader,
+          skinShader,    fxaaShader,    occlusionShader, bloomShader,    gatherShader, reflectShader,
+          motionShader,  focusShader,   contactShader,   decalShader,    probeShader,  skiesShader,
+          resolveShader, postShader,    overlayShader,   overlaidShader}) {
         static_cast<void>(mrhiDestroyShader(native, kShader));
     }
     for (auto& [kProgram, shading] : programs) {
@@ -580,6 +582,7 @@ result::Status Pipelines::askFor(Effect effect) {
     }
     case Effect::Bloom: {
         RAWFRAME_TRY(makeShader(kBloomContainer, bloomShader));
+        RAWFRAME_TRY(makeShader(kGatherContainer, gatherShader));
         // The bloom's chain: halvings, then doublings added to the
         // level above.
         for (const auto& [kEntry, kLabel, kAsked] :
@@ -589,7 +592,7 @@ result::Status Pipelines::askFor(Effect effect) {
             mrhiGraphicsPipelineDef def = mrhiDefaultGraphicsPipelineDef();
             def.label = kLabel.data();
             def.labelLength = kLabel.size();
-            def.shader = bloomShader;
+            def.shader = kAsked == &bloomFirst ? gatherShader : bloomShader;
             def.vertexEntry = "vs";
             def.vertexEntryLength = 2;
             def.fragmentEntry = kEntry.data();
