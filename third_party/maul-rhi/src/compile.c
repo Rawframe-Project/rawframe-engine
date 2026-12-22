@@ -45,7 +45,8 @@ void mrhiZeroOnFirstUse(mrhiDevice* device, uint32_t resource)
     const mrhiFrameResource* object = &device->frameResources[resource - 1];
     const mrhiTextureDef* def = &object->texture;
     bool texture = object->kind == mrhiImportedTexture;
-    device->frameUses[pass->firstUse + pass->useCount++] = (mrhiFrameUse){
+    uint32_t use = pass->firstUse + pass->useCount++;
+    device->frameUses[use] = (mrhiFrameUse){
         .resource = resource,
         .use = mrhi_accessCopyDestination,
         .state = mrhi_stateCopyDestination,
@@ -54,52 +55,43 @@ void mrhiZeroOnFirstUse(mrhiDevice* device, uint32_t resource)
         .mipCount = texture ? def->mipLevels : 1,
         .layerCount = texture && def->kind != mrhi_texture3d ? def->depthOrLayers : 1,
     };
+    mrhiLinkUse(device, use, 0);
 }
 
-// Whether a texture's first use in the frame overwrites all of it with a
-// clear it keeps: one mip and layer, which a pass's color or depth
-// target loads with a clear and stores, its stencil too.
-MRHI_NODISCARD static bool IsClearedFirst(const mrhiDevice* device, uint32_t resource)
+// Whether a texture's first use in the program's passes, linked after the
+// library's, overwrites all of it with a clear it keeps: one mip and layer,
+// which a pass's color or depth target loads with a clear and stores, its
+// stencil too.
+MRHI_NODISCARD static bool IsClearedFirst(const mrhiDevice* device, const mrhiFrameUse* zero)
 {
+    uint32_t resource = zero->resource;
     const mrhiTextureDef* def = &device->frameResources[resource - 1].texture;
-    if (def->mipLevels != 1 || def->depthOrLayers != 1 || def->kind == mrhi_texture3d)
+    if (def->mipLevels != 1 || def->depthOrLayers != 1 || def->kind == mrhi_texture3d ||
+        zero->next == 0)
     {
         return false;
     }
-    for (uint32_t p = MRHI_LIBRARY_PASSES; p < device->framePassCount; ++p)
+    // A pass uses a target's one subresource in no other way, as its uses'
+    // scope allows.
+    const mrhiFramePass* pass = &device->framePasses[device->frameUses[zero->next - 1].pass];
+    for (uint32_t c = 0; c < pass->colorTargetCount; ++c)
     {
-        const mrhiFramePass* pass = &device->framePasses[p];
-        const mrhiFrameUse* uses = &device->frameUses[pass->firstUse];
-        bool used = false;
-        for (uint32_t i = 0; i < pass->useCount; ++i)
+        const mrhiColorTarget* color = &pass->colorTargets[c];
+        if (color->resource.index1 == resource)
         {
-            used = used || uses[i].resource == resource;
+            return color->load == mrhi_loadClear && color->store == mrhi_storeKeep;
         }
-        if (!used)
-        {
-            continue;
-        }
-        // A pass uses a target's one subresource in no other way, as its
-        // uses' scope allows.
-        for (uint32_t c = 0; c < pass->colorTargetCount; ++c)
-        {
-            const mrhiColorTarget* color = &pass->colorTargets[c];
-            if (color->resource.index1 == resource)
-            {
-                return color->load == mrhi_loadClear && color->store == mrhi_storeKeep;
-            }
-        }
-        const mrhiDepthTarget* depth = &pass->depthTarget;
-        return depth->resource.index1 == resource && !depth->readOnly &&
-               depth->depthLoad == mrhi_loadClear && depth->depthStore == mrhi_storeKeep &&
-               (!mrhiFormatHasStencil(def->format) ||
-                (depth->stencilLoad == mrhi_loadClear && depth->stencilStore == mrhi_storeKeep));
     }
-    return false;
+    const mrhiDepthTarget* depth = &pass->depthTarget;
+    return depth->resource.index1 == resource && !depth->readOnly &&
+           depth->depthLoad == mrhi_loadClear && depth->depthStore == mrhi_storeKeep &&
+           (!mrhiFormatHasStencil(def->format) ||
+            (depth->stencilLoad == mrhi_loadClear && depth->stencilStore == mrhi_storeKeep));
 }
 
 // Leaves out of the first pass the textures whose first use clears them
-// whole anyway.
+// whole anyway, and out of their linked uses. Those it keeps move up the
+// table, where their resources' links follow them.
 static void ElideZeroes(mrhiDevice* device)
 {
     mrhiFramePass* pass = &device->framePasses[0];
@@ -107,12 +99,15 @@ static void ElideZeroes(mrhiDevice* device)
     uint32_t count = 0;
     for (uint32_t i = 0; i < pass->useCount; ++i)
     {
-        uint32_t resource = uses[i].resource;
-        if (device->frameResources[resource - 1].kind != mrhiImportedTexture ||
-            !IsClearedFirst(device, resource))
+        mrhiFrameResource* resource = &device->frameResources[uses[i].resource - 1];
+        if (resource->kind == mrhiImportedTexture && IsClearedFirst(device, &uses[i]))
         {
-            uses[count++] = uses[i];
+            resource->firstUse = uses[i].next;
+            continue;
         }
+        uses[count] = uses[i];
+        resource->firstUse = pass->firstUse + ++count;
+        resource->lastUse = uses[i].next == 0 ? resource->firstUse : resource->lastUse;
     }
     pass->useCount = count;
 }
@@ -197,9 +192,49 @@ static void Cull(mrhiDevice* device)
     }
 }
 
+// Whether the uses linked from the resources are the passes' uses, every
+// one once and in pass order: what the plan, and the checks of it that
+// follow the links, stand on. Only an assertion calls it.
+MRHI_NODISCARD [[maybe_unused]] static bool AreLinked(const mrhiDevice* device)
+{
+    uint64_t linked = 0;
+    uint64_t made = 0;
+    for (uint32_t slot = 1; slot <= device->frameResourceCount; ++slot)
+    {
+        const mrhiFrameResource* resource = &device->frameResources[slot - 1];
+        uint32_t last = 0;
+        uint32_t pass = 0;
+        for (uint32_t at = resource->firstUse; at != 0; at = device->frameUses[at - 1].next)
+        {
+            const mrhiFrameUse* use = &device->frameUses[at - 1];
+            const mrhiFramePass* maker = &device->framePasses[use->pass];
+            // Within a pass the links rise too, so none can turn back.
+            bool rises = last == 0 || use->pass > pass || (use->pass == pass && at > last);
+            if (!rises || use->resource != slot || at <= maker->firstUse ||
+                at > maker->firstUse + maker->useCount)
+            {
+                return false;
+            }
+            last = at;
+            pass = use->pass;
+            ++linked;
+        }
+        if (last != resource->lastUse)
+        {
+            return false;
+        }
+    }
+    for (uint32_t p = 0; p < device->framePassCount; ++p)
+    {
+        made += device->framePasses[p].useCount;
+    }
+    return linked == made;
+}
+
 mrhiResult mrhiCompile(mrhiDevice* device)
 {
     ElideZeroes(device);
+    MRHI_ASSERT(AreLinked(device));
     Cull(device);
     mrhiResult status = mrhiPlan(device);
     if (status != mrhi_success)

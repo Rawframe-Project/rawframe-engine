@@ -72,15 +72,19 @@ MRHI_NODISCARD [[maybe_unused]] static bool ClearOfOthers(const mrhiDevice* devi
 }
 
 // Places one resource: the lowest aligned offset past the placed ones it
-// meets, taken in offset order. False when the offsets overflow.
+// meets, all before it in the list, taken in offset order. False when the
+// offsets overflow.
 MRHI_NODISCARD static bool PlaceOne(mrhiDevice* device, mrhiFrameResource* resource, uint64_t bytes,
                                     uint64_t alignment)
 {
     uint32_t* order = device->frameOrder;
     uint32_t count = 0;
-    for (uint32_t i = 0; i < device->frameResourceCount; ++i)
+    uint32_t next = 0;
+    for (uint32_t slot = device->framePlaced; &device->frameResources[slot - 1] != resource;
+         slot = next)
     {
-        const mrhiFrameResource* other = &device->frameResources[i];
+        const mrhiFrameResource* other = &device->frameResources[slot - 1];
+        next = other->nextPlaced;
         if (!other->placed || !Meets(resource, other))
         {
             continue;
@@ -92,7 +96,7 @@ MRHI_NODISCARD static bool PlaceOne(mrhiDevice* device, mrhiFrameResource* resou
             order[at] = order[at - 1];
             --at;
         }
-        order[at] = i;
+        order[at] = slot - 1;
     }
     uint64_t offset = 0;
     uint64_t end = 0;
@@ -126,70 +130,91 @@ MRHI_NODISCARD static bool PlaceOne(mrhiDevice* device, mrhiFrameResource* resou
     return true;
 }
 
-mrhiResult mrhiPlace(mrhiDevice* device)
+// Lists the declared resources kept passes use, unplaced, by first pass
+// and then by slot: a list for each first pass, filled from the last slot
+// back, then joined from the last pass back.
+static void ListDeclared(mrhiDevice* device)
 {
-    device->frameMemory = 0;
-    for (uint32_t i = 0; i < device->frameResourceCount; ++i)
+    uint32_t* heads = device->frameCounts;
+    for (uint32_t pass = 0; pass <= device->framePassCount; ++pass)
     {
-        mrhiFrameResource* resource = &device->frameResources[i];
+        heads[pass] = 0;
+    }
+    for (uint32_t slot = device->frameResourceCount; slot > 0; --slot)
+    {
+        mrhiFrameResource* resource = &device->frameResources[slot - 1];
         resource->placed = false;
         resource->memoryOffset = 0;
         resource->memoryBytes = 0;
-    }
-    for (uint32_t pass = 1; pass <= device->framePassCount; ++pass)
-    {
-        for (uint32_t i = 0; i < device->frameResourceCount; ++i)
+        bool declared = resource->kind == mrhiFrameTexture || resource->kind == mrhiFrameBuffer;
+        if (declared && resource->firstPass != 0)
         {
-            mrhiFrameResource* resource = &device->frameResources[i];
-            bool declared = resource->kind == mrhiFrameTexture || resource->kind == mrhiFrameBuffer;
-            if (resource->firstPass != pass || !declared)
-            {
-                continue;
-            }
-            uint64_t bytes = 0;
-            uint64_t alignment = 1;
-            Measure(device, resource, &bytes, &alignment);
-            // An alignment of zero, or one not a power of two, would place
-            // resources over each other: the driver has failed.
-            if (bytes > 0 && (alignment == 0 || (alignment & (alignment - 1)) != 0))
-            {
-                return mrhi_errorPlatform;
-            }
-            if (bytes > 0 && !PlaceOne(device, resource, bytes, alignment))
-            {
-                return mrhi_errorCapacity;
-            }
+            resource->nextPlaced = heads[resource->firstPass];
+            heads[resource->firstPass] = slot;
+        }
+    }
+    device->framePlaced = 0;
+    for (uint32_t pass = device->framePassCount; pass > 0; --pass)
+    {
+        uint32_t last = heads[pass];
+        while (last != 0 && device->frameResources[last - 1].nextPlaced != 0)
+        {
+            last = device->frameResources[last - 1].nextPlaced;
+        }
+        if (last != 0)
+        {
+            device->frameResources[last - 1].nextPlaced = device->framePlaced;
+            device->framePlaced = heads[pass];
+        }
+    }
+}
+
+mrhiResult mrhiPlace(mrhiDevice* device)
+{
+    device->frameMemory = 0;
+    ListDeclared(device);
+    uint32_t next = 0;
+    for (uint32_t slot = device->framePlaced; slot != 0; slot = next)
+    {
+        mrhiFrameResource* resource = &device->frameResources[slot - 1];
+        next = resource->nextPlaced;
+        uint64_t bytes = 0;
+        uint64_t alignment = 1;
+        Measure(device, resource, &bytes, &alignment);
+        // An alignment of zero, or one not a power of two, would place
+        // resources over each other: the driver has failed.
+        if (bytes > 0 && (alignment == 0 || (alignment & (alignment - 1)) != 0))
+        {
+            return mrhi_errorPlatform;
+        }
+        if (bytes > 0 && !PlaceOne(device, resource, bytes, alignment))
+        {
+            return mrhi_errorCapacity;
         }
     }
     return mrhi_success;
 }
 
-// Whether a kept pass after the one given reads a part of a resource.
-MRHI_NODISCARD static bool ReadLater(const mrhiDevice* device, uint32_t after,
-                                     const mrhiFrameUse* part, uint8_t planes)
+// Whether a kept pass after a use's own reads the part it covers.
+MRHI_NODISCARD static bool ReadLater(const mrhiDevice* device, const mrhiFrameUse* part,
+                                     uint8_t planes)
 {
     const mrhiFrameResource* resource = &device->frameResources[part->resource - 1];
     uint32_t partBase = 0;
     uint32_t partCount = 0;
     mrhiTrackedLayers(resource, part, &partBase, &partCount);
-    for (uint32_t p = after + 1; p < device->framePassCount; ++p)
+    for (uint32_t at = part->next; at != 0; at = device->frameUses[at - 1].next)
     {
-        const mrhiFramePass* pass = &device->framePasses[p];
-        const mrhiFrameUse* uses = &device->frameUses[pass->firstUse];
-        for (uint32_t i = 0; i < pass->useCount && pass->kept; ++i)
+        const mrhiFrameUse* use = &device->frameUses[at - 1];
+        uint32_t useBase = 0;
+        uint32_t useCount = 0;
+        mrhiTrackedLayers(resource, use, &useBase, &useCount);
+        bool meets = (use->planes & planes) != 0 && use->baseMip < part->baseMip + part->mipCount &&
+                     part->baseMip < use->baseMip + use->mipCount &&
+                     useBase < partBase + partCount && partBase < useBase + useCount;
+        if (meets && use->reads && use->pass > part->pass && device->framePasses[use->pass].kept)
         {
-            const mrhiFrameUse* use = &uses[i];
-            uint32_t useBase = 0;
-            uint32_t useCount = 0;
-            mrhiTrackedLayers(resource, use, &useBase, &useCount);
-            bool meets = use->resource == part->resource && (use->planes & planes) != 0 &&
-                         use->baseMip < part->baseMip + part->mipCount &&
-                         part->baseMip < use->baseMip + use->mipCount &&
-                         useBase < partBase + partCount && partBase < useBase + useCount;
-            if (meets && use->reads)
-            {
-                return true;
-            }
+            return true;
         }
     }
     return false;
@@ -197,11 +222,11 @@ MRHI_NODISCARD static bool ReadLater(const mrhiDevice* device, uint32_t after,
 
 // A target's store: its own, kept only when the texture outlives the
 // frame or a later kept pass reads the part.
-static mrhiStoreOp Store(const mrhiDevice* device, uint32_t pass, const mrhiFrameUse* use,
-                         mrhiStoreOp asked, uint8_t planes)
+static mrhiStoreOp Store(const mrhiDevice* device, const mrhiFrameUse* use, mrhiStoreOp asked,
+                         uint8_t planes)
 {
     const mrhiFrameResource* resource = &device->frameResources[use->resource - 1];
-    bool kept = mrhiOutlivesFrame(resource) || ReadLater(device, pass, use, planes);
+    bool kept = mrhiOutlivesFrame(resource) || ReadLater(device, use, planes);
     return asked == mrhi_storeKeep && kept ? mrhi_storeKeep : mrhi_storeDiscard;
 }
 
@@ -226,13 +251,13 @@ void mrhiDeriveStores(mrhiDevice* device)
                     ++color;
                 }
                 pass->colorStores[color] =
-                    Store(device, p, &uses[i], pass->colorTargets[color].store, 1);
+                    Store(device, &uses[i], pass->colorTargets[color].store, 1);
                 ++color;
             }
             else if (uses[i].use == mrhiUseDepthTarget)
             {
-                pass->depthStore = Store(device, p, &uses[i], pass->depthTarget.depthStore, 1);
-                pass->stencilStore = Store(device, p, &uses[i], pass->depthTarget.stencilStore, 2);
+                pass->depthStore = Store(device, &uses[i], pass->depthTarget.depthStore, 1);
+                pass->stencilStore = Store(device, &uses[i], pass->depthTarget.stencilStore, 2);
             }
         }
     }

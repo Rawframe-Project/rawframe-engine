@@ -352,9 +352,11 @@ MRHI_NODISCARD static bool IsLibraryMove(bool* zeroState, uint32_t p)
     return library || p < MRHI_LIBRARY_PASSES;
 }
 
-// Plans one resource over the kept passes, then its end: an imported
-// object's parts all move to its last use's state. Returns the code of
-// the limit it found full, 0 for none.
+// Plans one resource over its uses in the kept passes, then its end: an
+// imported object's parts all move to its last use's state. As resources
+// are planned by slot, each use also takes the next place in its pass's
+// order by resource, which frameCounts counts. Returns the code of the
+// limit it found full, 0 for none.
 static mrhiDiagnosticCode PlanResource(mrhiDevice* device, uint32_t slot)
 {
     mrhiFrameResource* resource = &device->frameResources[slot - 1];
@@ -379,32 +381,33 @@ static mrhiDiagnosticCode PlanResource(mrhiDevice* device, uint32_t slot)
     bool targetsOnly = true;
     // The first program use of a buffer the clear left in its state.
     bool zeroState = resource->zeroState;
-    for (uint32_t p = 0; p < device->framePassCount && map.full == 0; ++p)
+    for (uint32_t at = resource->firstUse; at != 0 && map.full == 0;)
     {
+        const mrhiFrameUse* use = &device->frameUses[at - 1];
+        uint32_t p = use->pass;
         const mrhiFramePass* pass = &device->framePasses[p];
-        const mrhiFrameUse* uses = &device->frameUses[pass->firstUse];
-        for (uint32_t i = 0; i < pass->useCount && pass->kept; ++i)
+        device->frameUses[pass->firstUse + device->frameCounts[p]++].byResource =
+            at - 1 - pass->firstUse;
+        at = use->next;
+        if (!pass->kept)
         {
-            if (uses[i].resource != slot)
-            {
-                continue;
-            }
-            resource->firstState = resource->firstPass == 0 ? uses[i].state : resource->firstState;
-            resource->firstPass = resource->firstPass == 0 ? p + 1 : resource->firstPass;
-            resource->lastPass = p + 1;
-            resource->lastPassOf[pass->passClass] = p + 1;
-            resource->finalState = uses[i].state;
-            bool target = uses[i].use == mrhiUseColorTarget || uses[i].use == mrhiUseDepthTarget;
-            targetsOnly = targetsOnly && target && uses[i].writes && !uses[i].reads;
-            mrhiBox cut = BoxOf(resource, &uses[i]);
-            // The pass's checks keep every use inside its resource.
-            MRHI_ASSERT(cut.baseMip + cut.mipCount <= whole.mipCount &&
-                        cut.baseLayer + cut.layerCount <= whole.layerCount &&
-                        (cut.planes & ~whole.planes) == 0);
-            map.library = IsLibraryMove(&zeroState, p);
-            Move(&map, p + 1, cut);
-            map.library = false;
+            continue;
         }
+        resource->firstState = resource->firstPass == 0 ? use->state : resource->firstState;
+        resource->firstPass = resource->firstPass == 0 ? p + 1 : resource->firstPass;
+        resource->lastPass = p + 1;
+        resource->lastPassOf[pass->passClass] = p + 1;
+        resource->finalState = use->state;
+        bool target = use->use == mrhiUseColorTarget || use->use == mrhiUseDepthTarget;
+        targetsOnly = targetsOnly && target && use->writes && !use->reads;
+        mrhiBox cut = BoxOf(resource, use);
+        // The pass's checks keep every use inside its resource.
+        MRHI_ASSERT(cut.baseMip + cut.mipCount <= whole.mipCount &&
+                    cut.baseLayer + cut.layerCount <= whole.layerCount &&
+                    (cut.planes & ~whole.planes) == 0);
+        map.library = IsLibraryMove(&zeroState, p);
+        Move(&map, p + 1, cut);
+        map.library = false;
     }
     // WebGPU's transient attachments are one 2D layer of one mip without
     // view formats.
@@ -519,6 +522,17 @@ MRHI_NODISCARD [[maybe_unused]] static bool BarrierMeets(const mrhiDevice* devic
     return false;
 }
 
+// The first use in a kept pass from a linked one on (an index plus one):
+// NULL for none. Only assertions call it.
+[[maybe_unused]] static const mrhiFrameUse* KeptUse(const mrhiDevice* device, uint32_t at)
+{
+    while (at != 0 && !device->framePasses[device->frameUses[at - 1].pass].kept)
+    {
+        at = device->frameUses[at - 1].next;
+    }
+    return at == 0 ? nullptr : &device->frameUses[at - 1];
+}
+
 // Whether two uses of one part race without a barrier between them:
 // either writes, or a texture changes state. Only assertions call it.
 MRHI_NODISCARD [[maybe_unused]] static bool
@@ -532,34 +546,26 @@ Races(const mrhiFrameResource* resource, const mrhiFrameUse* first, const mrhiFr
 // resource in different passes that race, a barrier before a pass after
 // the first, up to the second, meets the part they share. It checks the
 // barriers against the uses alone, apart from how the maps found them,
-// at the cost of every pair of uses. Only an assertion calls it.
+// at the cost of every pair of a resource's uses. Only an assertion calls
+// it.
 MRHI_NODISCARD [[maybe_unused]] static bool IsHazardFree(const mrhiDevice* device)
 {
-    for (uint32_t q = 1; q < device->framePassCount; ++q)
+    for (uint32_t slot = 1; slot <= device->frameResourceCount; ++slot)
     {
-        const mrhiFramePass* later = &device->framePasses[q];
-        for (uint32_t j = 0; j < later->useCount && later->kept; ++j)
+        const mrhiFrameResource* resource = &device->frameResources[slot - 1];
+        for (const mrhiFrameUse* second = KeptUse(device, resource->firstUse); second != nullptr;
+             second = KeptUse(device, second->next))
         {
-            const mrhiFrameUse* second = &device->frameUses[later->firstUse + j];
-            const mrhiFrameResource* resource = &device->frameResources[second->resource - 1];
             mrhiBox box = BoxOf(resource, second);
-            for (uint32_t p = 0; p < q; ++p)
+            for (const mrhiFrameUse* first = KeptUse(device, resource->firstUse);
+                 first->pass < second->pass; first = KeptUse(device, first->next))
             {
-                const mrhiFramePass* earlier = &device->framePasses[p];
-                for (uint32_t i = 0; i < earlier->useCount && earlier->kept; ++i)
+                mrhiBox earlierBox = BoxOf(resource, first);
+                mrhiBox shared;
+                if (Intersect(&earlierBox, &box, &shared) && Races(resource, first, second) &&
+                    !BarrierMeets(device, first->pass + 1, second->pass + 1, slot, &shared))
                 {
-                    const mrhiFrameUse* first = &device->frameUses[earlier->firstUse + i];
-                    if (first->resource != second->resource)
-                    {
-                        continue;
-                    }
-                    mrhiBox earlierBox = BoxOf(resource, first);
-                    mrhiBox shared;
-                    if (Intersect(&earlierBox, &box, &shared) && Races(resource, first, second) &&
-                        !BarrierMeets(device, p + 1, q + 1, second->resource, &shared))
-                    {
-                        return false;
-                    }
+                    return false;
                 }
             }
         }
@@ -577,6 +583,7 @@ mrhiResult mrhiPlan(mrhiDevice* device)
         {
             device->framePasses[p].waitFor[c] = 0;
         }
+        device->frameCounts[p] = 0;
     }
     for (uint32_t slot = 1; slot <= device->frameResourceCount; ++slot)
     {
@@ -592,7 +599,8 @@ mrhiResult mrhiPlan(mrhiDevice* device)
 }
 
 // Whether another placed resource used memory a placed resource takes, in
-// kept passes before its first.
+// kept passes before its first: one placed before it, as placement goes by
+// first pass.
 MRHI_NODISCARD static bool UsedBefore(const mrhiFrameResource* other,
                                       const mrhiFrameResource* resource)
 {
@@ -605,9 +613,10 @@ MRHI_NODISCARD static bool UsedBefore(const mrhiFrameResource* other,
 // used in kept passes before its first.
 MRHI_NODISCARD static bool Aliases(const mrhiDevice* device, const mrhiFrameResource* resource)
 {
-    for (uint32_t i = 0; i < device->frameResourceCount; ++i)
+    for (const mrhiFrameResource* other = &device->frameResources[device->framePlaced - 1];
+         other != resource; other = &device->frameResources[other->nextPlaced - 1])
     {
-        if (UsedBefore(&device->frameResources[i], resource))
+        if (UsedBefore(other, resource))
         {
             return true;
         }
@@ -622,25 +631,20 @@ static void FollowAliased(mrhiDevice* device, uint32_t slot)
 {
     const mrhiFrameResource* resource = &device->frameResources[slot - 1];
     uint32_t after[MRHI_PASS_CLASSES] = {0};
-    for (uint32_t i = 0; i < device->frameResourceCount; ++i)
+    for (const mrhiFrameResource* other = &device->frameResources[device->framePlaced - 1];
+         other != resource; other = &device->frameResources[other->nextPlaced - 1])
     {
-        const mrhiFrameResource* other = &device->frameResources[i];
         for (uint32_t c = 0; c < MRHI_PASS_CLASSES && UsedBefore(other, resource); ++c)
         {
             after[c] = other->lastPassOf[c] > after[c] ? other->lastPassOf[c] : after[c];
         }
     }
-    for (uint32_t p = resource->firstPass - 1; p < resource->lastPass; ++p)
+    for (uint32_t at = resource->firstUse; at != 0; at = device->frameUses[at - 1].next)
     {
-        mrhiFramePass* pass = &device->framePasses[p];
-        const mrhiFrameUse* uses = &device->frameUses[pass->firstUse];
-        for (uint32_t i = 0; i < pass->useCount && pass->kept; ++i)
+        mrhiFramePass* pass = &device->framePasses[device->frameUses[at - 1].pass];
+        if (pass->kept)
         {
-            if (uses[i].resource == slot)
-            {
-                Follow(pass, after);
-                break;
-            }
+            Follow(pass, after);
         }
     }
 }
@@ -709,47 +713,40 @@ MRHI_NODISCARD [[maybe_unused]] static bool Follows(const mrhiDevice* device, ui
 MRHI_NODISCARD [[maybe_unused]] static bool Uses(const mrhiDevice* device, uint32_t pass,
                                                  uint32_t slot)
 {
-    const mrhiFramePass* framePass = &device->framePasses[pass - 1];
-    for (uint32_t i = 0; i < framePass->useCount && framePass->kept; ++i)
+    const mrhiFrameUse* use = KeptUse(device, device->frameResources[slot - 1].firstUse);
+    while (use != nullptr && use->pass + 1 < pass)
     {
-        if (device->frameUses[framePass->firstUse + i].resource == slot)
-        {
-            return true;
-        }
+        use = KeptUse(device, use->next);
     }
-    return false;
+    return use != nullptr && use->pass + 1 == pass;
 }
 
 // Whether every two kept uses of a part of a resource follow one another,
 // whatever their classes, when they race or a barrier before the earlier
 // sets the part's state for the later: apart from how the maps found the
-// waits, at the cost of every pair of uses. Only assertions call it.
+// waits, at the cost of every pair of a resource's uses. Only assertions
+// call it.
 MRHI_NODISCARD [[maybe_unused]] static bool RacesFollow(const mrhiDevice* device)
 {
-    for (uint32_t q = 1; q < device->framePassCount; ++q)
+    for (uint32_t slot = 1; slot <= device->frameResourceCount; ++slot)
     {
-        const mrhiFramePass* later = &device->framePasses[q];
-        for (uint32_t j = 0; j < later->useCount && later->kept; ++j)
+        const mrhiFrameResource* resource = &device->frameResources[slot - 1];
+        for (const mrhiFrameUse* second = KeptUse(device, resource->firstUse); second != nullptr;
+             second = KeptUse(device, second->next))
         {
-            const mrhiFrameUse* second = &device->frameUses[later->firstUse + j];
-            const mrhiFrameResource* resource = &device->frameResources[second->resource - 1];
             mrhiBox box = BoxOf(resource, second);
-            for (uint32_t p = 0; p < q; ++p)
+            for (const mrhiFrameUse* first = KeptUse(device, resource->firstUse);
+                 first->pass < second->pass; first = KeptUse(device, first->next))
             {
-                const mrhiFramePass* earlier = &device->framePasses[p];
-                for (uint32_t i = 0; i < earlier->useCount && earlier->kept; ++i)
+                uint32_t p = first->pass;
+                mrhiBox earlierBox = BoxOf(resource, first);
+                mrhiBox shared;
+                bool ordered = !Intersect(&earlierBox, &box, &shared) ||
+                               Follows(device, second->pass + 1, p + 1);
+                if (!ordered && (Races(resource, first, second) ||
+                                 BarrierMeets(device, p, p + 1, slot, &shared)))
                 {
-                    const mrhiFrameUse* first = &device->frameUses[earlier->firstUse + i];
-                    mrhiBox earlierBox = BoxOf(resource, first);
-                    mrhiBox shared;
-                    bool ordered = first->resource != second->resource ||
-                                   !Intersect(&earlierBox, &box, &shared) ||
-                                   Follows(device, q + 1, p + 1);
-                    if (!ordered && (Races(resource, first, second) ||
-                                     BarrierMeets(device, p, p + 1, second->resource, &shared)))
-                    {
-                        return false;
-                    }
+                    return false;
                 }
             }
         }
