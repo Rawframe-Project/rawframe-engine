@@ -54,7 +54,6 @@ constexpr std::string_view kSteam = R"({
       },
       "shape": {
         "kind": "cone",
-        "radius": 0.2,
         "length": 1,
         "angle": 0.3
       },
@@ -80,6 +79,7 @@ constexpr std::string_view kSteam = R"({
           "kind": "turbulence",
           "world": true,
           "strength": 2,
+          "strengthParameter": "throttle",
           "frequency": 0.4,
           "octaves": 3
         }
@@ -104,9 +104,11 @@ constexpr std::string_view kSteam = R"({
           "value": 6
         }
       ],
+      "brightness": 4,
       "colorOverLife": [
         {
-          "time": 0
+          "time": 0,
+          "brightness": 2.5
         },
         {
           "time": 1,
@@ -165,9 +167,12 @@ RAWFRAME_TEST(AVfxIsReadAsItIsWritten) {
     RAWFRAME_EXPECT(kPuffs.speed.maximum == 8 && kPuffs.speed.parameter == 0U);
     RAWFRAME_EXPECT(kPuffs.gravity == (Vector{0, 0.5F, 0}) && kPuffs.heading == Heading::Way);
     RAWFRAME_EXPECT(kPuffs.forces.size() == 2 && kPuffs.forces[0].kind == ForceKind::GameWind &&
-                    kPuffs.forces[1].world && kPuffs.forces[1].octaves == 3);
+                    kPuffs.forces[1].world && kPuffs.forces[1].octaves == 3 && kPuffs.forces[1].strength == 2 &&
+                    kPuffs.forces[1].strengthParameter == 0U && !kPuffs.forces[0].strengthParameter.has_value());
     RAWFRAME_EXPECT(kPuffs.collision.has_value() && kPuffs.collision->colliders.size() == 1);
     RAWFRAME_EXPECT(kPuffs.sizeOverLife.size() == 2 && kPuffs.colorOverLife[1].color == 0xFFFFFF00);
+    RAWFRAME_EXPECT(kPuffs.brightness == 4 && kPuffs.colorOverLife[0].brightness == 2.5F &&
+                    kPuffs.colorOverLife[1].brightness == 1);
     RAWFRAME_EXPECT(kPuffs.columns == 4 && kPuffs.cycles == 1);
     const Emitter& kDrops = kRead->emitters[1];
     RAWFRAME_EXPECT(kDrops.from.has_value() && kDrops.from->emitter == 0 && kDrops.from->event == Event::Collision);
@@ -192,7 +197,7 @@ RAWFRAME_TEST(ARuleBrokenIsRefusedAtItsField) {
         {with("\"minimum\": 4,\n        \"maximum\": 6", "\"minimum\": 4,\n        \"maximum\": 4"),
          "$.emitters[0].lifetime"},
         {with("      \"lifetime\": 0.5,\n", ""), "$.emitters[1].lifetime"},
-        {with("\"kind\": \"cone\"", "\"kind\": \"sphere\""), "$.emitters[0].shape.length"},
+        {with("\"kind\": \"cone\"", "\"kind\": \"sphere\",\n        \"radius\": 0.2"), "$.emitters[0].shape.length"},
         {with("\"angle\": 0.3", "\"angle\": 1.6"), "$.emitters[0].shape.angle"},
         {with("\"kind\": \"game_wind\"", "\"kind\": \"wind\""), "$.emitters[0].forces[0].vector"},
         {with("\"octaves\": 3", "\"octaves\": 9"), "$.emitters[0].forces[1].octaves"},
@@ -203,6 +208,34 @@ RAWFRAME_TEST(ARuleBrokenIsRefusedAtItsField) {
         {with("\"size\": 0.5", "\"size\": 1"), "$.emitters[0].size"},
         {with("\"emitter\": \"puffs\"", "\"emitter\": \"drops\""), "$.emitters[1].from.emitter"},
         {with("\"event\": \"collision\"", "\"event\": \"rest\""), "$.emitters[1].from.event"},
+        {with("\"brightness\": 4", "\"brightness\": 1001"), "$.emitters[0].brightness"},
+        // What plays is within the limits, its parameter and its curve
+        // counted: here the throttle is forty thousand.
+        {with("\"value\": 1\n", "\"value\": 40000\n"), "$.emitters[0].rateParameter"},
+        {with("\"ratePerMeter\": 2", "\"ratePerMeter\": 10001"), "$.emitters[0].ratePerMeter"},
+        {with("\"size\": 0.5", "\"size\": 20000"), "$.emitters[0].size"},
+        {with("\"maximum\": 8,\n          \"cycles\": 0,\n          \"interval\": 0.25",
+              "\"maximum\": 1008,\n          \"cycles\": 0,\n          \"interval\": 0.001"),
+         "$.emitters[0].bursts"},
+        {with("\"columns\": 4,\n        \"rows\": 4",
+              "\"columns\": 4,\n        \"rows\": 4,\n        \"cycles\": 1001"),
+         "$.emitters[0].flipbook.cycles"},
+        // What an effect costs: its emitters' particles together, and those
+        // it plays through before it is seen.
+        {with("\"capacity\": 512", "\"capacity\": 65500"), "$.emitters[1].capacity"},
+        {with("\"capacity\": 512", "\"capacity\": 65000"), "$.warmup"},
+        // What would say nothing: a burst after its loop, one that never
+        // comes again, a place without a reach, the World for the World's
+        // own wind, and a velocity to one that moves with it.
+        {with("\"time\": 0.5", "\"time\": 2"), "$.emitters[0].bursts[0].time"},
+        {with("\"interval\": 0.25", "\"interval\": 1.5"), "$.emitters[0].bursts[0].interval"},
+        {with("\"strengthParameter\": \"throttle\"",
+              "\"strengthParameter\": \"throttle\",\n          \"at\": [\n            0,\n            1,\n            "
+              "0\n          ]"),
+         "$.emitters[0].forces[1].at"},
+        {with("\"kind\": \"game_wind\"", "\"kind\": \"game_wind\",\n          \"world\": true"),
+         "$.emitters[0].forces[0].world"},
+        {with("\"capacity\": 512", "\"capacity\": 512,\n      \"attached\": true"), "$.emitters[0].inherit"},
     };
     for (const auto& [kText, kField] : kEdits) {
         const auto kRead = readVfx(kText);

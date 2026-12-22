@@ -131,7 +131,10 @@ enum class ForceKind : std::uint8_t {
 struct Force {
     ForceKind kind = ForceKind::Wind;
     bool world = false;
-    Drawn strength;
+    /// One for all the particles; times a parameter's value, by its place,
+    /// where it names one.
+    float strength = 0;
+    std::optional<std::uint32_t> strengthParameter;
     Vector vector{};
     Vector at{};
     float radius = 1;
@@ -196,10 +199,12 @@ struct From {
     friend bool operator==(const From&, const From&) = default;
 };
 
-/// A key of a color over life.
+/// A key of a color over life: a color, and what its light is times, its
+/// opacity left alone.
 struct ColorKey {
     float time = 0;
     std::uint32_t color = 0xFFFFFFFF;
+    float brightness = 1;
 
     friend bool operator==(const ColorKey&, const ColorKey&) = default;
 };
@@ -245,16 +250,18 @@ struct Emitter {
     std::optional<Collision> collision;
 
     /// How it shows: its size across, and that times a curve over its life;
-    /// its color, and that times the colors over its life; its angle and
-    /// how fast it turns.
+    /// its color, that color's light times its brightness (above one it is
+    /// brighter than white, and blooms), and both times the colors over its
+    /// life; its angle and how fast it turns.
     Drawn size{.minimum = 1, .maximum = 1, .parameter = std::nullopt};
     std::vector<Key> sizeOverLife;
     std::uint32_t color = 0xFFFFFFFF;
+    float brightness = 1;
     std::vector<ColorKey> colorOverLife;
     Drawn angle;
     Drawn turn;
     /// Its material's flipbook, and how often it runs through its cells
-    /// over a life.
+    /// over a life; nought where each particle keeps one, drawn at random.
     std::uint32_t columns = 1;
     std::uint32_t rows = 1;
     float cycles = 1;
@@ -275,7 +282,9 @@ struct Vfx {
     friend bool operator==(const Vfx&, const Vfx&) = default;
 };
 
-/// The explicit limit profile of one effect.
+/// The explicit limit profile of one effect. A value that is times another
+/// (a curve's, a parameter's) is within its limit times the largest of it,
+/// so what is read here plays: every limit is at most Maul VFX's own.
 struct VfxLimits {
     std::size_t parameters = 16;
     std::size_t emitters = 16;
@@ -283,15 +292,25 @@ struct VfxLimits {
     std::size_t forces = 8;
     std::size_t colliders = 8;
     std::size_t keys = 32;
+    /// The most particles its emitters have alive together, as many as a
+    /// view draws; and those a birth, a death or a collision bears.
     std::uint32_t capacity = 65536;
     std::uint32_t bornOfOne = 1024;
+    /// Births a second, a meter, and a second by bursts that come again.
     float rate = 100000;
+    float ratePerMeter = 10000;
+    float burstRate = 1000000;
     float seconds = 3600;
-    /// Played through in the frame an effect starts in.
+    /// Played through in the frame an effect starts in: the seconds, and
+    /// those times the particles its emitters have room for, which is what
+    /// they cost (about a tenth of a second at the most).
     float warmup = 30;
+    double warmupParticleSeconds = 65536;
     /// The largest length, speed, acceleration, or size.
     float extent = 100000;
     float drag = 1000;
+    float brightness = 1000;
+    float flipbookCycles = 1000;
 };
 
 /// Refuses (`document::DocumentError`, naming the field) what is not a

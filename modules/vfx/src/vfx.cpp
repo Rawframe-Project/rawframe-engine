@@ -24,22 +24,31 @@ using document::Value;
 constexpr std::array<std::string_view, 5> kDocumentFields = {
     "kind", "formatVersion", "warmup", "parameters", "emitters"};
 constexpr std::array<std::string_view, 2> kParameterFields = {"name", "value"};
-constexpr std::array<std::string_view, 31> kEmitterFields = {
-    "name",         "material", "capacity",      "attached", "rate",     "ratePerMeter", "rateParameter", "bursts",
-    "from",         "delay",    "duration",      "loops",    "lifetime", "shape",        "heading",       "way",
-    "spread",       "speed",    "inherit",       "gravity",  "drag",     "forces",       "collision",     "size",
-    "sizeOverLife", "color",    "colorOverLife", "angle",    "turn",     "flipbook",     "streak"};
+constexpr std::array<std::string_view, 32> kEmitterFields = {
+    "name",         "material", "capacity",   "attached",      "rate",     "ratePerMeter", "rateParameter", "bursts",
+    "from",         "delay",    "duration",   "loops",         "lifetime", "shape",        "heading",       "way",
+    "spread",       "speed",    "inherit",    "gravity",       "drag",     "forces",       "collision",     "size",
+    "sizeOverLife", "color",    "brightness", "colorOverLife", "angle",    "turn",         "flipbook",      "streak"};
 constexpr std::array<std::string_view, 3> kDrawnFields = {"minimum", "maximum", "parameter"};
 constexpr std::array<std::string_view, 5> kBurstFields = {"time", "minimum", "maximum", "cycles", "interval"};
 constexpr std::array<std::string_view, 6> kFromFields = {"emitter", "event", "minimum", "maximum", "inherit", "color"};
 constexpr std::array<std::string_view, 7> kShapeFields = {"kind", "at", "radius", "length", "half", "angle", "depth"};
-constexpr std::array<std::string_view, 10> kForceFields = {
-    "kind", "world", "strength", "vector", "at", "radius", "pull", "frequency", "octaves", "reach"};
+constexpr std::array<std::string_view, 11> kForceFields = {"kind",
+                                                           "world",
+                                                           "strength",
+                                                           "strengthParameter",
+                                                           "vector",
+                                                           "at",
+                                                           "radius",
+                                                           "pull",
+                                                           "frequency",
+                                                           "octaves",
+                                                           "reach"};
 constexpr std::array<std::string_view, 5> kCollisionFields = {"bounce", "friction", "lifeLoss", "radius", "colliders"};
 constexpr std::array<std::string_view, 7> kColliderFields = {
     "kind", "world", "inside", "at", "normal", "radius", "half"};
 constexpr std::array<std::string_view, 2> kKeyFields = {"time", "value"};
-constexpr std::array<std::string_view, 2> kColorKeyFields = {"time", "color"};
+constexpr std::array<std::string_view, 3> kColorKeyFields = {"time", "color", "brightness"};
 constexpr std::array<std::string_view, 3> kFlipbookFields = {"columns", "rows", "cycles"};
 
 template <typename Enum, std::size_t Count> using Words = std::array<std::pair<std::string_view, Enum>, Count>;
@@ -126,6 +135,7 @@ public:
             return emitter(value, std::move(path));
         }));
         RAWFRAME_TRY(sources(kRecord));
+        RAWFRAME_TRY(costs(kRecord));
         return std::move(vfx_);
     }
 
@@ -288,6 +298,25 @@ private:
         return {};
     }
 
+    /// What a parameter is times its value at the most, as the effect has
+    /// it: one for none.
+    [[nodiscard]] double timesOf(const std::optional<std::uint32_t>& parameter) const noexcept {
+        return parameter.has_value() ? std::abs(double{vfx_.parameters[*parameter].value}) : 1;
+    }
+
+    /// What a drawn value is at the most, its parameter counted.
+    [[nodiscard]] double largestOf(const Drawn& drawn) const noexcept {
+        return std::max(std::abs(double{drawn.minimum}), std::abs(double{drawn.maximum})) * timesOf(drawn.parameter);
+    }
+
+    /// Whether what is times something stays within `most`.
+    static result::Status within(double largest, double most, const Record& record, std::string_view field) {
+        if (!(largest <= most)) {
+            return invalid(record.pathOf(field), "out of its range, times its curve or its parameter");
+        }
+        return {};
+    }
+
     /// Keys whose times rise from nought to one.
     template <typename Key, typename Read>
     result::Status keys(std::vector<Key>& into,
@@ -399,7 +428,8 @@ private:
         const bool kRound = kKind == ShapeKind::Circle || kKind == ShapeKind::Sphere ||
                             kKind == ShapeKind::Hemisphere || kKind == ShapeKind::Cone;
         const bool kLong = kKind == ShapeKind::Line || kKind == ShapeKind::Cone;
-        RAWFRAME_TRY(only(value, kRecord, "radius", kRound, true));
+        // A cone may open from a point.
+        RAWFRAME_TRY(only(value, kRecord, "radius", kRound, kKind != ShapeKind::Cone));
         RAWFRAME_TRY(only(value, kRecord, "length", kLong, true));
         RAWFRAME_TRY(only(value, kRecord, "half", kKind == ShapeKind::Box, true));
         RAWFRAME_TRY(only(value, kRecord, "angle", kKind == ShapeKind::Cone, true));
@@ -424,7 +454,8 @@ private:
         Force made;
         RAWFRAME_TRY_ASSIGN(made.kind, word(kRecord, "kind", kForces, false));
         const ForceKind kKind = made.kind;
-        const bool kWind = kKind == ForceKind::Wind || kKind == ForceKind::GameWind;
+        const bool kGameWind = kKind == ForceKind::GameWind;
+        const bool kWind = kKind == ForceKind::Wind || kGameWind;
         const bool kTurbulent = kKind == ForceKind::Turbulence;
         RAWFRAME_TRY(only(value, kRecord, "strength", true, true));
         RAWFRAME_TRY(only(value,
@@ -436,9 +467,19 @@ private:
         RAWFRAME_TRY(only(value, kRecord, "pull", kKind == ForceKind::Vortex));
         RAWFRAME_TRY(only(value, kRecord, "frequency", kTurbulent));
         RAWFRAME_TRY(only(value, kRecord, "octaves", kTurbulent));
+        // Everywhere, a wind and a turbulence are of no place, and the
+        // game's wind is the World's.
+        const bool kPlaced = value.find("reach") != nullptr;
+        RAWFRAME_TRY(only(value, kRecord, "at", kPlaced || !(kWind || kTurbulent)));
+        RAWFRAME_TRY(only(value, kRecord, "world", kPlaced || !kGameWind));
         RAWFRAME_TRY_ASSIGN(made.world, kRecord.truth("world", false));
         const double kMost = kWind ? limits_.drag : limits_.extent;
-        RAWFRAME_TRY(drawn(made.strength, value, kRecord, "strength", kWind ? 0 : -kMost, kMost));
+        RAWFRAME_TRY(real(made.strength, kRecord, "strength", kWind ? 0 : -kMost, kMost));
+        if (value.find("strengthParameter") != nullptr) {
+            RAWFRAME_TRY_ASSIGN(made.strengthParameter, parameterNamed(kRecord, "strengthParameter"));
+        }
+        RAWFRAME_TRY(within(
+            std::abs(double{made.strength}) * timesOf(made.strengthParameter), kMost, kRecord, "strengthParameter"));
         if (kKind == ForceKind::Vortex) {
             RAWFRAME_TRY(way(made.vector, kRecord, "vector"));
         } else {
@@ -494,7 +535,7 @@ private:
         RAWFRAME_TRY_ASSIGN(const Record kRecord, Record::of(value, kFlipbookFields, std::move(path)));
         RAWFRAME_TRY(count(into.columns, kRecord, "columns", 1, kMostCells));
         RAWFRAME_TRY(count(into.rows, kRecord, "rows", 1, kMostCells));
-        RAWFRAME_TRY(real(into.cycles, kRecord, "cycles", 0, limits_.seconds));
+        RAWFRAME_TRY(real(into.cycles, kRecord, "cycles", 0, limits_.flipbookCycles));
         if (into.columns == 1 && into.rows == 1) {
             return invalid(kRecord.path(), "a flipbook has two cells or more");
         }
@@ -510,13 +551,16 @@ private:
 
     result::Status births(Emitter& into, const Record& record) const {
         RAWFRAME_TRY(real(into.rate, record, "rate", 0, limits_.rate));
-        RAWFRAME_TRY(real(into.ratePerMeter, record, "ratePerMeter", 0, limits_.rate));
+        RAWFRAME_TRY(real(into.ratePerMeter, record, "ratePerMeter", 0, limits_.ratePerMeter));
         RAWFRAME_TRY_ASSIGN(const std::optional<std::string_view> kParameter, record.optionalText("rateParameter"));
         if (kParameter.has_value()) {
             RAWFRAME_TRY_ASSIGN(into.rateParameter, parameterNamed(record, "rateParameter"));
             if (into.rate == 0 && into.ratePerMeter == 0) {
                 return invalid(record.pathOf("rateParameter"), "a parameter times a rate, and there is none");
             }
+            const double kTimes = timesOf(into.rateParameter);
+            RAWFRAME_TRY(within(into.rate * kTimes, limits_.rate, record, "rateParameter"));
+            RAWFRAME_TRY(within(into.ratePerMeter * kTimes, limits_.ratePerMeter, record, "rateParameter"));
         }
         RAWFRAME_TRY(each(record, "bursts", limits_.bursts, [&](const Value& value, std::string path) {
             return burst(into, value, std::move(path));
@@ -531,12 +575,33 @@ private:
         if (into.loops != 0 && into.duration == 0) {
             return invalid(record.pathOf("loops"), "an emitter that ends has a duration");
         }
-        return {};
+        return firings(into, record);
+    }
+
+    /// A burst fires within its emitter's loop, each time it is to, and
+    /// those that come again bear no more a second than there may be.
+    result::Status firings(const Emitter& into, const Record& record) const {
+        const bool kLoops = into.duration > 0;
+        double most = 0;
+        for (std::size_t at = 0; at < into.bursts.size(); ++at) {
+            const Burst& kBurst = into.bursts[at];
+            const std::string kPath = record.pathOf("bursts") + "[" + std::to_string(at) + "]";
+            if (kLoops && !(kBurst.time < into.duration)) {
+                return invalid(kPath + ".time", "a burst comes before its emitter's loop ends");
+            }
+            if (kLoops && kBurst.cycles != 1 && !(kBurst.time + kBurst.interval < into.duration)) {
+                return invalid(kPath + ".interval", "a burst comes again before its emitter's loop ends");
+            }
+            most += kBurst.maximum * ((kLoops && into.loops != 1 ? 1 / double{into.duration} : 0) +
+                                      (kBurst.cycles != 1 ? 1 / double{kBurst.interval} : 0));
+        }
+        return within(most, limits_.burstRate, record, "bursts");
     }
 
     result::Status motion(Emitter& into, const Value& value, const Record& record) const {
         RAWFRAME_TRY(only(value, record, "lifetime", true, true));
         RAWFRAME_TRY(drawn(into.lifetime, value, record, "lifetime", kShortest, limits_.seconds));
+        RAWFRAME_TRY(within(largestOf(into.lifetime), limits_.seconds, record, "lifetime"));
         RAWFRAME_TRY(part(into, record, "shape", &Reader::shape));
         RAWFRAME_TRY_ASSIGN(into.heading, word(record, "heading", kHeadings, true));
         const bool kWay = into.heading == Heading::Way;
@@ -545,6 +610,9 @@ private:
         RAWFRAME_TRY(way(into.way, record, "way"));
         RAWFRAME_TRY(real(into.spread, record, "spread", 0, std::numbers::pi));
         RAWFRAME_TRY(drawn(into.speed, value, record, "speed", 0, limits_.extent));
+        RAWFRAME_TRY(within(largestOf(into.speed), limits_.extent, record, "speed"));
+        // One that moves with the effect has its velocity already.
+        RAWFRAME_TRY(only(value, record, "inherit", !into.attached));
         RAWFRAME_TRY(real(into.inherit, record, "inherit", 0, kMostInherited));
         RAWFRAME_TRY(vector(into.gravity, record, "gravity", limits_.extent));
         RAWFRAME_TRY(real(into.drag, record, "drag", 0, limits_.drag));
@@ -559,13 +627,22 @@ private:
         RAWFRAME_TRY(keys(into.sizeOverLife, record, "sizeOverLife", kKeyFields, [&](Key& key, const Record& one) {
             return real(key.value, one, "value", 0, limits_.extent);
         }));
+        double largest = into.sizeOverLife.empty() ? 1 : 0;
+        for (const Key& kKey : into.sizeOverLife) {
+            largest = std::max(largest, double{kKey.value});
+        }
+        RAWFRAME_TRY(within(largestOf(into.size) * largest, limits_.extent, record, "size"));
         RAWFRAME_TRY(color(into.color, record, "color"));
-        RAWFRAME_TRY(
-            keys(into.colorOverLife, record, "colorOverLife", kColorKeyFields, [](ColorKey& key, const Record& one) {
-                return color(key.color, one, "color");
-            }));
+        RAWFRAME_TRY(real(into.brightness, record, "brightness", 0, limits_.brightness));
+        const auto kKeyLook = [this](ColorKey& key, const Record& one) -> result::Status {
+            RAWFRAME_TRY(color(key.color, one, "color"));
+            return real(key.brightness, one, "brightness", 0, limits_.brightness);
+        };
+        RAWFRAME_TRY(keys(into.colorOverLife, record, "colorOverLife", kColorKeyFields, kKeyLook));
         RAWFRAME_TRY(drawn(into.angle, value, record, "angle", -2 * std::numbers::pi, 2 * std::numbers::pi));
+        RAWFRAME_TRY(within(largestOf(into.angle), limits_.extent, record, "angle"));
         RAWFRAME_TRY(drawn(into.turn, value, record, "turn", -limits_.extent, limits_.extent));
+        RAWFRAME_TRY(within(largestOf(into.turn), limits_.extent, record, "turn"));
         RAWFRAME_TRY(part(into, record, "flipbook", &Reader::flipbook));
         return real(into.streak, record, "streak", 0, limits_.seconds);
     }
@@ -614,6 +691,23 @@ private:
                 }
                 each = &vfx_.emitters[each->from->emitter];
             }
+        }
+        return {};
+    }
+
+    /// Its emitters have no more particles alive together than a view
+    /// draws, and those are not played too far before it is first seen.
+    result::Status costs(const Record& record) const {
+        std::uint64_t all = 0;
+        for (std::size_t at = 0; at < vfx_.emitters.size(); ++at) {
+            all += vfx_.emitters[at].capacity;
+            if (all > limits_.capacity) {
+                return invalid(record.pathOf("emitters") + "[" + std::to_string(at) + "].capacity",
+                               "the emitters' capacities together are past the limit");
+            }
+        }
+        if (!(double{vfx_.warmup} * static_cast<double>(all) <= limits_.warmupParticleSeconds)) {
+            return invalid(record.pathOf("warmup"), "too long for as many particles as its emitters hold");
         }
         return {};
     }

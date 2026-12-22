@@ -34,7 +34,6 @@
       },
       "shape": {
         "kind": "cone",
-        "radius": 0.2,
         "length": 1,
         "angle": 0.3
       },
@@ -60,6 +59,7 @@
           "kind": "turbulence",
           "world": true,
           "strength": 2,
+          "strengthParameter": "throttle",
           "frequency": 0.4,
           "octaves": 3
         }
@@ -84,9 +84,11 @@
           "value": 6
         }
       ],
+      "brightness": 4,
       "colorOverLife": [
         {
-          "time": 0
+          "time": 0,
+          "brightness": 2.5
         },
         {
           "time": 1,
