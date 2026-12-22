@@ -29,7 +29,7 @@ bool near(double value, double expected, double within = 1e-4) {
 /// The volume a closed mesh bounds, by the divergence theorem: each
 /// triangle's signed tetrahedron with the origin. Positive where its faces
 /// face out.
-double volumeOf(const mesh::Mesh& made) {
+double volumeOf(const mesh::Shape& made) {
     double volume = 0;
     for (std::size_t at = 0; at + 2 < made.indices.size(); at += 3) {
         const auto& kA = made.positions[made.indices[at]];
@@ -42,18 +42,18 @@ double volumeOf(const mesh::Mesh& made) {
     return volume;
 }
 
-mesh::Mesh made(std::string_view text) {
+mesh::Shape made(std::string_view text) {
     auto read = parseBlockout(text);
     RAWFRAME_EXPECT(read.has_value());
-    auto built = read.has_value() ? meshOf(*read) : result::Result<mesh::Mesh>{};
+    auto built = read.has_value() ? meshOf(*read) : result::Result<mesh::Shape>{};
     RAWFRAME_EXPECT(built.has_value());
-    return built.has_value() ? *built : mesh::Mesh{};
+    return built.has_value() ? *built : mesh::Shape{};
 }
 
 } // namespace
 
 RAWFRAME_TEST(ABoxIsTwelveTrianglesBoundingItsVolume) {
-    const mesh::Mesh kBox = made("blockout 1\nbox floor at 1 0 2 size 4 1 2\n");
+    const mesh::Shape kBox = made("blockout 1\nbox floor at 1 0 2 size 4 1 2\n");
     RAWFRAME_EXPECT(kBox.indices.size() == 36 && kBox.parts.size() == 1 && kBox.parts[0].indexCount == 36);
     RAWFRAME_EXPECT(near(volumeOf(kBox), 8));
     // Its base on the plane `at` is on, its top a meter up.
@@ -79,7 +79,7 @@ RAWFRAME_TEST(RampsCylindersAndExtrusionsBoundTheirVolumes) {
 
 RAWFRAME_TEST(ACutTakesItsSolidOutOfThoseAbove) {
     // A hole through the middle of a 2 m cube: 8 less the column's 2.
-    const mesh::Mesh kHoled = made("blockout 1\nbox cube at 0 0 0 size 2 2 2\ncut box hole at 0 -1 0 size 1 4 1\n");
+    const mesh::Shape kHoled = made("blockout 1\nbox cube at 0 0 0 size 2 2 2\ncut box hole at 0 -1 0 size 1 4 1\n");
     RAWFRAME_EXPECT(near(volumeOf(kHoled), 6));
     // A cut past every solid takes nothing; one that holds it takes all.
     RAWFRAME_EXPECT(near(volumeOf(made("blockout 1\nbox a at 0 0 0 size 1 1 1\ncut box b at 9 0 0 size 1 1 1\n")), 1));
@@ -172,7 +172,7 @@ RAWFRAME_TEST(RimsAndTurnsAreTheSameBitsOnEveryPlatform) {
     // and cosine (rawframe/base/elementary.h): the positions are pinned, so
     // a platform that rounds one bit otherwise fails here, as a cook would
     // differ.
-    const mesh::Mesh kCylinder =
+    const mesh::Shape kCylinder =
         made("blockout 1\ncylinder p at 1 0 2 radius 0.5 height 3 sides 7\nbox b at -2 0 1 size 2 1 3 turn 30\n");
     base::Sha256 digest;
     for (const auto& kAt : kCylinder.positions) {

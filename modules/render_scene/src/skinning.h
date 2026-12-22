@@ -39,7 +39,7 @@ public:
     /// `mesh` names the skin, so which bone each joint is is found once
     /// for a mesh and a skeleton's bones.
     bool pose(std::uint64_t mesh,
-              const mesh::Skin& skin,
+              std::span<const mesh::Joint> joints,
               std::span<const base::Bits128> bones,
               const animation::Pose& pose,
               std::vector<Matrix>& palette);

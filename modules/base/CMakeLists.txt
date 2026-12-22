@@ -20,6 +20,7 @@ endif()
 rawframe_module_tests(NAME base SOURCES
     tests/bits128_test.cpp
     tests/elementary_test.cpp
+    tests/half_test.cpp
     tests/number_text_test.cpp
     tests/usage_test.cpp
     ${rawframe_base_process_tests}

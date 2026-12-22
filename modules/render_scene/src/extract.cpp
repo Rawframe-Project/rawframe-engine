@@ -22,7 +22,7 @@ void Scene::State::posePalette(const world_animation::AnimationQueries* poses, M
         return;
     }
     const auto kMesh = meshes.find(instance.model.mesh);
-    if (kMesh == meshes.end() || kMesh->second.mesh->skin.joints.empty()) {
+    if (kMesh == meshes.end() || kMesh->second.mesh->joints.empty()) {
         return;
     }
     const animation::Pose* kPose = poses->pose(instance.entity);
@@ -30,7 +30,7 @@ void Scene::State::posePalette(const world_animation::AnimationQueries* poses, M
         return;
     }
     const std::size_t kFirst = posed.size();
-    if (skinning.pose(instance.model.mesh, kMesh->second.mesh->skin, poses->bones(instance.entity), *kPose, posed)) {
+    if (skinning.pose(instance.model.mesh, kMesh->second.mesh->joints, poses->bones(instance.entity), *kPose, posed)) {
         instance.palette = static_cast<std::uint32_t>(kFirst);
         instance.joints = static_cast<std::uint32_t>(posed.size() - kFirst);
     }

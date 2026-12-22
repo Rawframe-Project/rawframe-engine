@@ -1,4 +1,5 @@
 #include "rawframe/base/elementary.h"
+#include "rawframe/base/half.h"
 #include "rawframe/texture/errors.h"
 #include "rawframe/texture_import/import.h"
 
@@ -441,7 +442,7 @@ texture::Level bytesOf(const CubeLevel& level) {
     texture::Level out{.width = level.side, .height = level.side};
     out.bytes.reserve(level.texels.size() * 8);
     const auto kPut = [&out](float value) {
-        const std::uint16_t kHalf = texture::halfOf(value);
+        const std::uint16_t kHalf = base::halfOf(value);
         out.bytes.push_back(static_cast<std::byte>(kHalf & 0xFFU));
         out.bytes.push_back(static_cast<std::byte>(kHalf >> 8U));
     };

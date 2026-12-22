@@ -20,7 +20,7 @@
 // A line beginning `cut` takes its solid out of every solid above it.
 // Solids listed together are their union. `#` begins a comment.
 
-#include "rawframe/mesh/mesh.h"
+#include "rawframe/mesh/shape.h"
 #include "rawframe/result/result.h"
 
 #include <array>
@@ -84,9 +84,10 @@ struct BlockoutLimits {
 
 /// The mesh the solids make: each solid's faces, every `cut` taken out of
 /// the solids above it, flat normals, coordinates projected on the face's
-/// main axis a meter a tile, one part drawn with material nought. Refuses
+/// main axis a meter a tile, one part drawn with material nought, or none
+/// where a `cut` takes everything. Refuses
 /// (`OverLimit` of the mesh family) more triangles than the limit.
-[[nodiscard]] result::Result<mesh::Mesh> meshOf(const Blockout& blockout, const BlockoutLimits& limits = {});
+[[nodiscard]] result::Result<mesh::Shape> meshOf(const Blockout& blockout, const BlockoutLimits& limits = {});
 
 /// What a solid covers seen from above: the least and the most X
 /// and Z its corners reach, placed and turned, as a plan draws it.

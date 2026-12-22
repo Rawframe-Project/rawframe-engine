@@ -6,6 +6,7 @@
 // precision, and a point of a picture shows the direction the cube
 // samples it from.
 
+#include "rawframe/base/half.h"
 #include "rawframe/test/test.h"
 #include "rawframe/texture/errors.h"
 #include "rawframe/texture/texture.h"
@@ -84,7 +85,7 @@ lightAt(const texture::Texture& cube, std::size_t level, std::uint32_t face, std
     for (std::size_t channel = 0; channel < 4; ++channel) {
         const auto kLow = std::to_integer<std::uint16_t>(kLevel.bytes[kAt + (channel * 2)]);
         const auto kHigh = std::to_integer<std::uint16_t>(kLevel.bytes[kAt + (channel * 2) + 1]);
-        light[channel] = texture::floatOf(static_cast<std::uint16_t>(kLow | (kHigh << 8U)));
+        light[channel] = base::floatOf(static_cast<std::uint16_t>(kLow | (kHigh << 8U)));
     }
     return light;
 }
@@ -386,8 +387,8 @@ RAWFRAME_TEST(APictureShowsTheDirectionTheCubeSamplesItFrom) {
     for (std::size_t at = 0; at + 8 <= kBytes.size(); at += 8) {
         const auto kHalf = static_cast<std::uint16_t>(std::to_integer<unsigned>(kBytes[at]) |
                                                       (std::to_integer<unsigned>(kBytes[at + 1]) << 8U));
-        if (texture::floatOf(kHalf) > most) {
-            most = texture::floatOf(kHalf);
+        if (base::floatOf(kHalf) > most) {
+            most = base::floatOf(kHalf);
             brightest = at / kFaceBytes;
         }
     }

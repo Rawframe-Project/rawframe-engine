@@ -4,7 +4,7 @@
 // culled alone, holding the same square in coarser and coarser triangles
 // over one set of vertices, so a far square costs few of them.
 
-#include "rawframe/mesh/mesh.h"
+#include "rawframe/mesh/shape.h"
 #include "rawframe/result/result.h"
 #include "rawframe/terrain/ground.h"
 
@@ -44,7 +44,7 @@ struct ChunkLevel {
 /// Of the grounds beside this one a chunk knows nothing: along a seam it
 /// takes them to have cells as large as its own and no hole at the edge.
 struct Chunk {
-    mesh::Mesh mesh;
+    mesh::Shape mesh;
     std::vector<ChunkLevel> levels;
 };
 

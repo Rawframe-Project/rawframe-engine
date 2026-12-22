@@ -21,9 +21,19 @@ levelSeen(const Chunked& chunk, const Vector& center, float radius, float scale,
     return *(kPast - 1);
 }
 
-std::vector<Run> runsOf(std::span<const mesh::Part> parts) {
+namespace {
+
+/// The chunks one of a ground's meshes holds.
+constexpr std::size_t kPackedChunks = 16;
+
+/// What bounds a ground's meshes is the ground's own sides; a part a layer,
+/// a level and a skirt of each chunk can be more than a cooked file holds.
+constexpr mesh::MeshLimits kPackLimits{.maximumParts = std::size_t{1} << 16U};
+
+/// Parts, the next joined to one of the same material.
+template <typename Part> std::vector<Run> joined(std::span<const Part> parts) {
     std::vector<Run> runs;
-    for (const mesh::Part& kPart : parts) {
+    for (const Part& kPart : parts) {
         if (!runs.empty() && runs.back().material == kPart.material) {
             runs.back().indexCount += kPart.indexCount;
         } else {
@@ -33,11 +43,6 @@ std::vector<Run> runsOf(std::span<const mesh::Part> parts) {
     }
     return runs;
 }
-
-namespace {
-
-/// The chunks one of a ground's meshes holds.
-constexpr std::size_t kPackedChunks = 16;
 
 /// The sphere round `positions`, one at least: its center and its radius.
 std::pair<Vector, float> sphereOf(std::span<const mesh::Vector3> positions) {
@@ -60,13 +65,17 @@ std::pair<Vector, float> sphereOf(std::span<const mesh::Vector3> positions) {
 
 } // namespace
 
+std::vector<Run> runsOf(std::span<const mesh::Part> parts) {
+    return joined(parts);
+}
+
 Bounded bounded(std::shared_ptr<const mesh::Mesh> made) {
     const auto [kCenter, kRadius] = sphereOf(made->positions);
     std::vector<Run> runs = runsOf(made->parts);
     return Bounded{.mesh = std::move(made), .center = kCenter, .radius = kRadius, .runs = std::move(runs)};
 }
 
-Chunked packed(const terrain::Chunk& chunk, mesh::Mesh& pack, std::uint64_t mesh) {
+Chunked packed(const terrain::Chunk& chunk, mesh::Shape& pack, std::uint64_t mesh) {
     const auto [kCenter, kRadius] = sphereOf(chunk.mesh.positions);
     const auto kFirstVertex = static_cast<std::uint32_t>(pack.positions.size());
     const auto kFirstIndex = static_cast<std::uint32_t>(pack.indices.size());
@@ -77,10 +86,14 @@ Chunked packed(const terrain::Chunk& chunk, mesh::Mesh& pack, std::uint64_t mesh
     for (const std::uint32_t kIndex : chunk.mesh.indices) {
         pack.indices.push_back(kFirstVertex + kIndex);
     }
+    for (mesh::ShapePart part : chunk.mesh.parts) {
+        part.firstIndex += kFirstIndex;
+        pack.parts.push_back(part);
+    }
     Chunked made{.mesh = mesh, .center = kCenter, .radius = kRadius, .levels = {}};
     for (const terrain::ChunkLevel& kLevel : chunk.levels) {
         const auto kRuns = [&](std::size_t count) {
-            std::vector<Run> runs = runsOf(std::span{chunk.mesh.parts}.subspan(kLevel.firstPart, count));
+            std::vector<Run> runs = joined(std::span{chunk.mesh.parts}.subspan(kLevel.firstPart, count));
             for (Run& run : runs) {
                 run.firstIndex += kFirstIndex;
             }
@@ -96,12 +109,13 @@ result::Result<std::shared_ptr<const GroundCut>> cutOf(const terrain::Ground& gr
     RAWFRAME_TRY_ASSIGN(const std::vector<terrain::Chunk> kMade, terrain::chunksOf(ground));
     auto cut = std::make_shared<GroundCut>();
     for (std::size_t first = 0; first < kMade.size(); first += kPackedChunks) {
-        mesh::Mesh pack;
+        mesh::Shape pack;
         for (const terrain::Chunk& kChunk :
              std::span{kMade}.subspan(first, std::min(kPackedChunks, kMade.size() - first))) {
             cut->chunks.push_back(packed(kChunk, pack, cut->packs.size()));
         }
-        cut->packs.push_back(bounded(std::make_shared<const mesh::Mesh>(std::move(pack))));
+        RAWFRAME_TRY_ASSIGN(mesh::Mesh cooked, mesh::cooked(pack, kPackLimits));
+        cut->packs.push_back(bounded(std::make_shared<const mesh::Mesh>(std::move(cooked))));
     }
     terrain::Pictures pictures = terrain::picturesOf(ground);
     cut->columns = pictures.columns;

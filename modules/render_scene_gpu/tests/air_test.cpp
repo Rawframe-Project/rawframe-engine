@@ -5,6 +5,7 @@
 // white at a dark exposure; and a frame with no air is drawn as it was.
 
 #include "fixture.h"
+#include "rawframe/base/half.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render_scene_gpu/renderer.h"
 #include "rawframe/test/test.h"
@@ -167,7 +168,7 @@ std::shared_ptr<const texture::Texture> pictured(float g) {
                 {{1, -kS}, {-1, kS}, {kS, 0.01F}, {kS, 0.01F}, {kS, 1}, {-kS, -1}}};
             const std::array<float, 3> kLight = skyLight(kWays[face][0], kWays[face][1], g);
             for (const float kEach : {kLight[0], kLight[1], kLight[2], 1.0F}) {
-                const std::uint16_t kHalf = texture::halfOf(kEach);
+                const std::uint16_t kHalf = base::halfOf(kEach);
                 level.bytes.push_back(static_cast<std::byte>(kHalf & 0xFFU));
                 level.bytes.push_back(static_cast<std::byte>(kHalf >> 8U));
             }

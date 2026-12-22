@@ -67,7 +67,7 @@ result::Status DeviceSkinning::declare(const render_scene::SceneFrame& frame,
         const auto kMesh = usable.find(draw.mesh);
         if (draw.joints == 0 || kMesh == usable.end() || kMesh->second->influences.index1 == 0 ||
             palette + std::uint64_t{draw.joints} > frame.palette.size() ||
-            draw.joints != kMesh->second->source->skin.joints.size() || found_.contains({kMesh->second, palette})) {
+            draw.joints != kMesh->second->source->joints.size() || found_.contains({kMesh->second, palette})) {
             return;
         }
         found_.emplace(std::pair{kMesh->second, palette}, 0);

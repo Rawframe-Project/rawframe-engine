@@ -2,7 +2,7 @@
 # written by import tooling and read by the runtime. No renderer in it, so
 # a server may read meshes for collision.
 rawframe_module(NAME mesh
-    SOURCES src/mesh.cpp
+    SOURCES src/mesh.cpp src/shape.cpp
     DEPS result base
 )
 

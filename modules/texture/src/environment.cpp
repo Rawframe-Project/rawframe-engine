@@ -1,5 +1,7 @@
 #include "rawframe/texture/environment.h"
 
+#include "rawframe/base/half.h"
+
 #include <cmath>
 #include <numbers>
 
@@ -38,7 +40,7 @@ std::array<float, 3> lightOf(const Level& level, std::uint32_t face, std::uint32
     for (std::size_t channel = 0; channel < 3; ++channel) {
         const auto kLow = std::to_integer<std::uint16_t>(level.bytes[kAt + (channel * 2)]);
         const auto kHigh = std::to_integer<std::uint16_t>(level.bytes[kAt + (channel * 2) + 1]);
-        const float kLight = floatOf(static_cast<std::uint16_t>(kLow | (kHigh << 8U)));
+        const float kLight = base::floatOf(static_cast<std::uint16_t>(kLow | (kHigh << 8U)));
         light[channel] = std::isfinite(kLight) ? kLight : 0;
     }
     return light;

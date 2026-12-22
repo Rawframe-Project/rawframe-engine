@@ -4,6 +4,7 @@
 // one-dimensional table, another domain, a missing or surplus entry, a
 // number that is not one, and a size past the limit are refused.
 
+#include "rawframe/base/half.h"
 #include "rawframe/test/test.h"
 #include "rawframe/texture/errors.h"
 #include "rawframe/texture_import/import.h"
@@ -30,7 +31,7 @@ float channelAt(const texture::Texture& table, std::size_t texel, std::size_t ch
     const std::size_t kAt = (texel * 8) + (channel * 2);
     const auto kLow = std::to_integer<std::uint16_t>(table.levels[0].bytes[kAt]);
     const auto kHigh = std::to_integer<std::uint16_t>(table.levels[0].bytes[kAt + 1]);
-    return texture::floatOf(static_cast<std::uint16_t>(kLow | (kHigh << 8U)));
+    return base::floatOf(static_cast<std::uint16_t>(kLow | (kHigh << 8U)));
 }
 
 /// A table of side two whose entry swaps red and green.

@@ -1,3 +1,4 @@
+#include "rawframe/mesh/shape.h"
 #include "rawframe/render_scene/scene.h"
 
 #include <cmath>
@@ -28,7 +29,7 @@ Vector3 minus(const Vector3& a, const Vector3& b) noexcept {
 
 /// Adds a triangle counter-clockwise seen from where its vertices' normals
 /// point: whichever way it was given, it faces out.
-void triangle(mesh::Mesh& made, std::uint32_t a, std::uint32_t b, std::uint32_t c) {
+void triangle(mesh::Shape& made, std::uint32_t a, std::uint32_t b, std::uint32_t c) {
     const Vector3 kFacing =
         cross(minus(made.positions[b], made.positions[a]), minus(made.positions[c], made.positions[a]));
     const Vector3 kOut = {made.normals[a][0] + made.normals[b][0] + made.normals[c][0],
@@ -40,7 +41,7 @@ void triangle(mesh::Mesh& made, std::uint32_t a, std::uint32_t b, std::uint32_t 
     made.indices.insert(made.indices.end(), {a, b, c});
 }
 
-void vertex(mesh::Mesh& made, const Vector3& position, const Vector3& normal, float u, float v) {
+void vertex(mesh::Shape& made, const Vector3& position, const Vector3& normal, float u, float v) {
     made.positions.push_back(position);
     made.normals.push_back(normal);
     made.uvs.push_back({u, v});
@@ -48,8 +49,8 @@ void vertex(mesh::Mesh& made, const Vector3& position, const Vector3& normal, fl
 
 /// Every face of a cube of half sides one, four corners each so its edges
 /// are sharp.
-mesh::Mesh box() {
-    mesh::Mesh made;
+mesh::Shape box() {
+    mesh::Shape made;
     // Each face's normal and two directions along it.
     constexpr std::array<std::array<Vector3, 3>, 6> kFaces = {{
         {{{1, 0, 0}, {0, 0, -1}, {0, 1, 0}}},
@@ -86,8 +87,8 @@ struct Ring {
 /// A closed surface of rings about +Y, each `kSegments` around, its
 /// normals those of a sphere: a sphere, or a capsule whose two halves are
 /// lifted apart.
-mesh::Mesh rings(std::span<const Ring> made) {
-    mesh::Mesh shape;
+mesh::Shape rings(std::span<const Ring> made) {
+    mesh::Shape shape;
     for (std::size_t ring = 0; ring < made.size(); ++ring) {
         const float kSin = std::sin(made[ring].angle);
         const float kCos = std::cos(made[ring].angle);
@@ -119,7 +120,7 @@ mesh::Mesh rings(std::span<const Ring> made) {
     return shape;
 }
 
-mesh::Mesh sphere() {
+mesh::Shape sphere() {
     std::vector<Ring> made;
     for (std::uint32_t ring = 0; ring <= kSegments / 2; ++ring) {
         made.push_back({.angle = std::numbers::pi_v<float> * static_cast<float>(ring) / (kSegments / 2)});
@@ -127,7 +128,7 @@ mesh::Mesh sphere() {
     return rings(made);
 }
 
-mesh::Mesh capsule() {
+mesh::Shape capsule() {
     // The top half lifted one, the bottom half lowered one, and the equator
     // twice, so the band between is the capsule's side.
     std::vector<Ring> made;
@@ -140,8 +141,8 @@ mesh::Mesh capsule() {
     return rings(made);
 }
 
-mesh::Mesh cylinder() {
-    mesh::Mesh made;
+mesh::Shape cylinder() {
+    mesh::Shape made;
     // The side, then each cap: a center and its rim.
     for (std::uint32_t segment = 0; segment <= kSegments; ++segment) {
         const float kAround = 2 * std::numbers::pi_v<float> * static_cast<float>(segment) / kSegments;
@@ -175,8 +176,8 @@ mesh::Mesh cylinder() {
 
 /// A flat square of half sides one at the middle's height, facing up, its
 /// side cut in `kGridCells`.
-mesh::Mesh grid() {
-    mesh::Mesh made;
+mesh::Shape grid() {
+    mesh::Shape made;
     constexpr std::uint32_t kAcross = kGridCells + 1;
     for (std::uint32_t row = 0; row < kAcross; ++row) {
         for (std::uint32_t column = 0; column < kAcross; ++column) {
@@ -195,9 +196,10 @@ mesh::Mesh grid() {
     return made;
 }
 
-std::shared_ptr<const mesh::Mesh> finished(mesh::Mesh made) {
+std::shared_ptr<const mesh::Mesh> finished(mesh::Shape made) {
     made.parts.push_back({.firstIndex = 0, .indexCount = static_cast<std::uint32_t>(made.indices.size())});
-    return std::make_shared<const mesh::Mesh>(std::move(made));
+    auto mesh = mesh::cooked(made);
+    return mesh.has_value() ? std::make_shared<const mesh::Mesh>(std::move(*mesh)) : nullptr;
 }
 
 } // namespace

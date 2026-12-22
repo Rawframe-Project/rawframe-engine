@@ -12,8 +12,10 @@
 // - Triangles, triangle strips, and triangle fans, indexed or not; points
 //   and lines are refused.
 // - POSITION, and NORMAL and TEXCOORD_0 when every primitive has them;
-//   either missing anywhere is dropped everywhere. Sparse accessors, and
-//   accessors with no buffer view, which glTF reads as zeros.
+//   either missing anywhere is dropped everywhere. COLOR_0 of three or four
+//   numbers, linear, white on a primitive without it, and up to two of the
+//   application's own attributes of four numbers, asked for by name. Sparse
+//   accessors, and accessors with no buffer view, which glTF reads as zeros.
 // - Indices only as a buffer view holds them: an index accessor with no
 //   buffer view, which glTF reads as zeros and so as triangles with no
 //   area, is refused, and so is a sparse one.
@@ -31,7 +33,8 @@
 // - Required extensions: KHR_mesh_quantization, KHR_materials_unlit,
 //   KHR_materials_emissive_strength, and KHR_texture_transform. Any other
 //   required extension is refused by name.
-// - Skins and morph targets are ignored: the rest pose is cooked.
+// - One skin, which every mesh of the scene follows or none does, four
+//   joints a vertex. Morph targets are ignored: the rest pose is cooked.
 // - Units and axes are glTF's, which are Rawframe's: nothing is
 //   converted.
 
@@ -101,10 +104,13 @@ struct ImportLimits {
 /// supported; (`UnsupportedMaterial`) a material as the header has it, one
 /// with no name or a name two share, an image with neither, and textures on
 /// a mesh without coordinates; and (`OverLimit`) a source or mesh past the
-/// limits. `identify`'s refusals are its own.
+/// limits. `identify`'s refusals are its own. `values` names the attributes
+/// (`_LIGHT`) that become the mesh's sets of values, in their order; a
+/// primitive without one of them is refused (`BadSource`).
 [[nodiscard]] result::Result<Imported> importGltf(std::span<const std::byte> source,
                                                   const ReadFile& read,
                                                   const Identify& identify,
-                                                  const ImportLimits& limits = {});
+                                                  const ImportLimits& limits = {},
+                                                  std::span<const std::string_view> values = {});
 
 } // namespace rawframe::mesh_import

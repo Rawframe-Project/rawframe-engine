@@ -55,7 +55,7 @@ struct Map {
         const auto kMesh = kGround.has_value() ? meshOf(*kGround) : result::Result<mesh::Mesh>{mesh::Mesh{}};
         RAWFRAME_EXPECT(kMesh.has_value());
         const std::size_t kAt = (std::size_t{row} * terrains.at(name).columns) + column;
-        return kMesh.has_value() && kAt < kMesh->normals.size() ? kMesh->normals[kAt] : mesh::Vector3{};
+        return kMesh.has_value() && kAt < kMesh->shading.size() ? mesh::normalOf(kMesh->shading[kAt]) : mesh::Vector3{};
     }
 };
 
@@ -97,10 +97,12 @@ RAWFRAME_TEST(ATerrainsMeshFacesUpAPartALayer) {
         RAWFRAME_EXPECT(kUp > 0);
     }
     // Rising along +X, a sample's normal leans back toward -X.
-    RAWFRAME_EXPECT(kMesh->normals[5][0] < 0 && kMesh->normals[5][1] > 0);
+    const mesh::Vector3 kLeaning = mesh::normalOf(kMesh->shading[5]);
+    RAWFRAME_EXPECT(kLeaning[0] < 0 && kLeaning[1] > 0);
     // A flat one's point straight up.
     const auto kLevel = meshOf(grounded(kFlat));
-    RAWFRAME_EXPECT(kLevel.has_value() && kLevel->parts.size() == 1 && std::abs(kLevel->normals[4][1] - 1) < 1e-6F);
+    RAWFRAME_EXPECT(kLevel.has_value() && kLevel->parts.size() == 1 &&
+                    std::abs(mesh::normalOf(kLevel->shading[4])[1] - 1) < 1e-6F);
 }
 
 RAWFRAME_TEST(TheGroundIsSampledWhereItsMeshIs) {

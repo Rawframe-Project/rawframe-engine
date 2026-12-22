@@ -22,7 +22,8 @@ result::Result<std::string> normalize(const document::Value* settings) {
 result::Result<Artifact> cookBlockout(std::span<const std::byte> source, std::string_view, Reads&) {
     const std::string_view kText{reinterpret_cast<const char*>(source.data()), source.size()};
     RAWFRAME_TRY_ASSIGN(const blockout::Blockout kRead, blockout::parseBlockout(kText));
-    RAWFRAME_TRY_ASSIGN(const mesh::Mesh kMade, blockout::meshOf(kRead));
+    RAWFRAME_TRY_ASSIGN(const mesh::Shape kShape, blockout::meshOf(kRead));
+    RAWFRAME_TRY_ASSIGN(const mesh::Mesh kMade, mesh::cooked(kShape));
     RAWFRAME_TRY_ASSIGN(std::vector<std::byte> bytes, mesh::encode(kMade));
     return Artifact{.type = content::ResourceTypeId{mesh::kMeshType},
                     .representation = *content::RepresentationId::parse(mesh::kMeshRepresentation),

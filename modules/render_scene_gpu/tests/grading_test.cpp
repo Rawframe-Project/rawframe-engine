@@ -4,6 +4,7 @@
 // passed over.
 
 #include "fixture.h"
+#include "rawframe/base/half.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render_scene_gpu/renderer.h"
 #include "rawframe/test/test.h"
@@ -26,7 +27,7 @@ std::shared_ptr<const texture::Texture> swapping() {
         for (std::uint32_t green = 0; green < 2; ++green) {
             for (std::uint32_t red = 0; red < 2; ++red) {
                 for (const std::uint32_t kChannel : {green, red, blue, 1U}) {
-                    const std::uint16_t kHalf = texture::halfOf(static_cast<float>(kChannel));
+                    const std::uint16_t kHalf = base::halfOf(static_cast<float>(kChannel));
                     level.bytes.push_back(static_cast<std::byte>(kHalf & 0xFFU));
                     level.bytes.push_back(static_cast<std::byte>(kHalf >> 8U));
                 }

@@ -238,17 +238,9 @@ std::vector<LightBlock> lightsOf(const render_scene::SceneFrame& frame);
 /// them, never none.
 std::vector<SlotBlock> slotsOf(const render_scene::SceneFrame& frame);
 
-/// A mesh's vertices as the pipeline reads them, its normals made from its
-/// faces where it has none, its texture coordinates nought where it has
-/// none, and its tangents made from its faces' coordinates.
+/// A mesh's vertices as the pipeline reads them: normals and tangents
+/// unpacked.
 std::vector<float> verticesOf(const mesh::Mesh& made);
-
-/// Each vertex's tangent, the direction its texture coordinates' u rises
-/// across its normal, and the sign that makes the bitangent the normal
-/// crossed with it point up the image (glTF's convention): Lengyel's
-/// per-face accumulation, not MikkTSpace. Any direction across the
-/// normal, and a sign of one, where the mesh has no coordinates.
-std::vector<std::array<float, 4>> tangentsOf(const mesh::Mesh& made, std::span<const mesh::Vector3> normals);
 
 /// A skinned mesh's influences, kInfluenceWords a vertex; none unskinned.
 std::vector<std::uint32_t> influencesOf(const mesh::Mesh& made);
