@@ -85,8 +85,10 @@ private:
         bool due = false;
         std::optional<Shown> shown;
         /// The frame last queued, kept by its scene until it queues
-        /// another, and whether the device missed it.
+        /// another, whether the device missed it, and whether it is to be
+        /// offered again as it was.
         const SceneFrame* offered = nullptr;
+        bool undrawn = false;
         bool resend = false;
         std::unique_ptr<Scene> scene;
         SceneCamera camera;

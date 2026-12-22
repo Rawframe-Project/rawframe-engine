@@ -157,10 +157,23 @@ void Scene::State::lights() {
 const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
     frame.eye = camera.eye;
     frame.air = airOf(fogNow, camera.eye[1]);
-    frame.time = {seconds, queuedSeconds.value_or(seconds)};
-    queuedSeconds = seconds;
-    frame.wind = {blowing, queuedWind.value_or(blowing)};
-    queuedWind = blowing;
+    // The frame queued last is the one before this, unless it was not drawn:
+    // the picture kept is then still the one's before it.
+    // Its jitter is then this one's too, so the pictures kept go through all
+    // of them.
+    unmetered = undrawn ? unmetered + latest.elapsed : 0;
+    if (undrawn) {
+        --frames;
+    } else {
+        std::swap(before, latest);
+    }
+    undrawn = false;
+    latest.placed.clear();
+    latest.elapsed = camera.elapsed;
+    frame.time = {seconds, before.seconds.value_or(seconds)};
+    latest.seconds = seconds;
+    frame.wind = {blowing, before.wind.value_or(blowing)};
+    latest.wind = blowing;
     frame.draws.clear();
     frame.palette.clear();
     frame.skinned = 0;
@@ -228,7 +241,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
     frame.view = kMatrices.view;
     frame.projection = kMatrices.projection;
     frame.exposure = std::isfinite(camera.exposure) ? camera.exposure : 15.0F;
-    frame.metering = meteringOf(camera);
+    frame.metering = meteringOf(camera, unmetered);
     frame.grading = gradingOf(camera.grading);
     postProcessesOf(camera);
     frame.occlusion = occlusionOf(camera.occlusion);
@@ -327,8 +340,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
         // this frame's eye.
         const std::pair kKey{instance->entity, instance->component};
         draw.previous = draw.model;
-        const auto kBefore = placed.find(kKey);
-        if (kBefore != placed.end()) {
+        const auto kBefore = before.placed.find(kKey);
+        if (kBefore != before.placed.end()) {
             for (std::size_t column = 0; column < 3; ++column) {
                 for (std::size_t row = 0; row < 3; ++row) {
                     draw.previous[(column * 4) + row] = kBefore->second.turned[(column * 3) + row];
@@ -357,8 +370,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
         // frame's room, drawn as bound.
         if (instance->joints != 0 &&
             !paletteInto(std::span{posed}.subspan(instance->palette, instance->joints),
-                         kBefore != placed.end() ? std::span<const Matrix>{kBefore->second.palette}
-                                                 : std::span<const Matrix>{},
+                         kBefore != before.placed.end() ? std::span<const Matrix>{kBefore->second.palette}
+                                                        : std::span<const Matrix>{},
                          settings.limits.maximumPalette,
                          frame.palette,
                          draw)) {
@@ -452,7 +465,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
             ++frame.overLimit;
             continue;
         }
-        Placement& now = placing[kKey];
+        Placement& now = latest.placed[kKey];
         for (std::size_t column = 0; column < 3; ++column) {
             for (std::size_t row = 0; row < 3; ++row) {
                 now.turned[(column * 3) + row] = draw.model[(column * 4) + row];
@@ -500,8 +513,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
                              });
     castIntoCascades();
     temporal(camera, kSees);
-    frame.metering.snap = frame.metering.enabled && (!meteredBefore || !continuous);
-    meteredBefore = frame.metering.enabled;
+    frame.metering.snap = frame.metering.enabled && (!before.metered || !continuous);
+    latest.metered = frame.metering.enabled;
     // The lights and the decals in one clustered structure.
     named.clear();
     clusterLights(frame,
@@ -591,8 +604,6 @@ void Scene::State::castIntoCascades() {
 }
 
 void Scene::State::temporal(const SceneCamera& camera, bool sees) {
-    std::swap(placed, placing);
-    placing.clear();
     SceneTemporal& now = frame.temporal;
     now.enabled = settings.antiAliasing == AntiAliasing::Taa && sees;
     frame.fxaa = settings.antiAliasing == AntiAliasing::Fxaa && sees;
@@ -601,26 +612,26 @@ void Scene::State::temporal(const SceneCamera& camera, bool sees) {
     now.jitter = now.enabled ? temporalJitter(frames) : std::array<float, 2>{0, 0};
     const Matrix kViewProjection = times(frame.projection, frame.view);
     std::array<double, 3> moved{};
-    for (std::size_t axis = 0; axis < 3 && previousEye.has_value(); ++axis) {
-        moved[axis] = camera.eye[axis] - (*previousEye)[axis];
+    for (std::size_t axis = 0; axis < 3 && before.eye.has_value(); ++axis) {
+        moved[axis] = camera.eye[axis] - (*before.eye)[axis];
     }
-    continuous = previousEye.has_value() &&
+    continuous = before.eye.has_value() &&
                  (moved[0] * moved[0]) + (moved[1] * moved[1]) + (moved[2] * moved[2]) <= kCutDistance * kCutDistance;
     now.history = now.enabled && continuous;
     now.previousViewProjection = kViewProjection;
     if (now.history) {
         // The frame before's eye-relative places are this frame's moved
         // by how far the eye went.
-        now.previousViewProjection = previousViewProjection;
+        now.previousViewProjection = before.viewProjection;
         for (std::size_t row = 0; row < 4; ++row) {
             for (std::size_t axis = 0; axis < 3; ++axis) {
                 now.previousViewProjection[12 + row] +=
-                    previousViewProjection[(axis * 4) + row] * static_cast<float>(moved[axis]);
+                    before.viewProjection[(axis * 4) + row] * static_cast<float>(moved[axis]);
             }
         }
     }
-    previousEye = sees ? std::optional{camera.eye} : std::nullopt;
-    previousViewProjection = kViewProjection;
+    latest.eye = sees ? std::optional{camera.eye} : std::nullopt;
+    latest.viewProjection = kViewProjection;
     ++frames;
 }
 
@@ -822,6 +833,10 @@ const std::optional<Wind>& Scene::extractedWind() const noexcept {
 
 void Scene::blow(const SceneWind& wind) noexcept {
     state_->blowing = wind;
+}
+
+void Scene::undrawn() noexcept {
+    state_->undrawn = true;
 }
 
 const SceneFrame& Scene::queue(const SceneCamera& camera) {

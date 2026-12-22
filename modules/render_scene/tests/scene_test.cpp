@@ -508,6 +508,23 @@ RAWFRAME_TEST(TheTemporalInputsFollowTheEyeAndTheModels) {
     const std::array<float, 3> kBefore = clipOf(kSecond.temporal.previousViewProjection, {0, 0, -11});
     RAWFRAME_EXPECT(near(kBefore[0], kFirstClip[0]) && near(kBefore[1], kFirstClip[1]) &&
                     near(kBefore[2], kFirstClip[2]));
+    // A frame the device never drew: the next measures from the one before it,
+    // whose picture is the one kept, takes its jitter, and meters over the time
+    // of both.
+    const auto kMove = [&](double z) {
+        RAWFRAME_EXPECT(
+            rig.world.insert(kRockEntity, *rig.schema->key<physics3d::Pose3D>(), kAt(2000, 0, z)).has_value());
+    };
+    back.metering = AutoExposure{.minimum = 1, .maximum = 2};
+    back.elapsed = 0.02F;
+    kMove(-12);
+    static_cast<void>(rig.frame(back));
+    rig.scene->undrawn();
+    kMove(-13);
+    const SceneFrame& kAfter = rig.frame(back);
+    RAWFRAME_EXPECT(kAfter.temporal.history && kAfter.temporal.jitter == temporalJitter(2) &&
+                    near(kAfter.draws[0].previous[14], -12) && near(kAfter.draws[0].model[14], -14) &&
+                    near(kAfter.metering.elapsed, 0.04F));
     // A cut: the eye jumps, and nothing before is reused.
     SceneCamera away = kCamera;
     away.eye = {2050, 0, 0};

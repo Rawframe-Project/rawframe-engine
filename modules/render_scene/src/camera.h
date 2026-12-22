@@ -15,9 +15,9 @@ namespace rawframe::render_scene {
 /// value is not finite, or its maximum is not above its minimum (a camera's
 /// meter not yet set is all nought); the rates not negative, the fractions
 /// within nought and one with low below high, the middle's weight within
-/// nought and one, and the seconds since the frame before at most a
-/// quarter.
-[[nodiscard]] SceneMetering meteringOf(const SceneCamera& camera) noexcept;
+/// nought and one, and the seconds since the frame drawn last,
+/// `unmetered` of them before the camera's own, at most a quarter.
+[[nodiscard]] SceneMetering meteringOf(const SceneCamera& camera, float unmetered) noexcept;
 
 /// `left` times `right`, column-major.
 [[nodiscard]] Matrix times(const Matrix& left, const Matrix& right) noexcept;
