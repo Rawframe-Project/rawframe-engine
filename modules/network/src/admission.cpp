@@ -1,5 +1,6 @@
 #include "rawframe/network/admission.h"
 
+#include "rawframe/base/sha256.h"
 #include "rawframe/network/errors.h"
 
 #include <cstdint>
@@ -80,6 +81,17 @@ Fingerprint protocolFingerprint() noexcept {
         fingerprint.bytes[index] = static_cast<std::byte>(kBytes[index]);
     }
     return fingerprint;
+}
+
+std::string_view engineVersion() noexcept {
+    return RAWFRAME_ENGINE_VERSION;
+}
+
+Fingerprint engineFingerprint(std::string_view version) noexcept {
+    base::Sha256 hasher;
+    hasher.update("rawframe.engine ");
+    hasher.update(version);
+    return {.bytes = hasher.finish()};
 }
 
 result::Status encodeHello(Writer& writer, const Hello& hello) {

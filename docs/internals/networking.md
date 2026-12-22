@@ -33,7 +33,7 @@ Generation 1 of the application wire uses QUIC variable-length integers, stream 
 
 ## Sessions and admission
 
-A client connects, opens the control stream and says hello. The server compares exact compatibility (32-byte fingerprints of everything both sides must agree on, compared whole and never parsed, so there is no downgrade), runs its admission rule (the engine's, then the game's own `admission` function in Kest, under its own fuel and heap), and answers once: an accept with fresh nonzero epochs, the tick context and the smaller of both sides' limits, or a typed reject with the first incompatibility. A connection silent past its deadline is closed.
+A client connects, opens the control stream and says hello. The server compares exact compatibility (32-byte fingerprints of everything both sides must agree on, compared whole and never parsed, so there is no downgrade; one of them is the engine's version, which stands for how a tick is worked out: two versions that did it differently would let a client in that predicts wrong, with no error anywhere), runs its admission rule (the engine's, then the game's own `admission` function in Kest, under its own fuel and heap), and answers once: an accept with fresh nonzero epochs, the tick context and the smaller of both sides' limits, or a typed reject with the first incompatibility. A connection silent past its deadline is closed.
 
 Nothing reaches the game before admission. Datagrams before it, or on another lane, are dropped and counted. A peer that breaks the protocol is closed, and malformed input counts as a strike: the eighth within ten seconds ends an admitted connection.
 

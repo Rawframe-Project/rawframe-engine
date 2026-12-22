@@ -15,6 +15,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace rawframe::network {
@@ -46,6 +47,17 @@ struct Fingerprint {
 [[nodiscard]] Fingerprint protocolFingerprint() noexcept;
 
 inline constexpr std::uint64_t kProtocolGeneration = 1;
+
+/// The version of the engine this program was built as, as its releases are
+/// named.
+[[nodiscard]] std::string_view engineVersion() noexcept;
+
+/// What `Compatibility::profile` holds: two versions of the engine may work a
+/// tick out differently, by a pinned library or by the engine's own rules, and
+/// a client that does so predicts wrong without an error anywhere. The version
+/// stands for all of that, since it moves with every release by itself, where
+/// a number of its own would move only when someone thought of it.
+[[nodiscard]] Fingerprint engineFingerprint(std::string_view version = engineVersion()) noexcept;
 
 /// Everything two peers must agree on exactly.
 struct Compatibility {

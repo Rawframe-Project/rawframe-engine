@@ -12,7 +12,7 @@ Every program logs one JSON record a line on standard output, and stops with a r
 
 ## Players cannot connect
 
-- **The client is refused at admission.** The client and server are of different builds or games: compatibility is exact, with no downgrade. Export both from the same tree.
+- **The client is refused at admission.** The client's log says why, as `refused_by_server`, with the version of its own engine. Compatibility is exact, with no downgrade: both must have the same game and the same version of the engine, to the last number, since another version may work out a tick differently. Export both from the same tree, and update players and server together.
 - **The certificate does not match.** A client pins the server's fingerprint; a server that made a new certificate wrote a new fingerprint file. Point the client at the current file, or give the server a certificate for its host name.
 - **Browsers cannot reach the server.** The page reaches the server on the host it came from, at the port in `play.json`, over UDP. Open that UDP port, and serve the page from the same host.
 - **A player is dropped.** The record says why: idle past the timeout, protocol strikes from malformed input, or guaranteed events that could not be delivered in time.
