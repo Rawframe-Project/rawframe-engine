@@ -16,6 +16,8 @@ Every graph family (surface, canvas and post-process materials, animation graphs
 
 The node library is closed and versioned. Standard subgraphs (the functions in `modules/material/library/`, written by `tools/make_functions.py`) are graphs over the core nodes that any graph may call. An inline-Slang node holds code of its own, with the inputs and outputs its params declare.
 
+`water_ripples` gives level water its normal and roughness from a tiling normal map, `ripples`, green up the image as glTF has it. `calm_slope` and `ruffled_slope` say how steep the ripples stand where the water is calm and where it is ruffled, and `ruffled_share` how much of the second there is: shares from 0 to 1, held there. None of them is the wind in meters a second; a material that follows a game's `Wind` makes the share from it. `flow` is the current in meters a second, `size` how many meters the smallest tile is across, and `time` the seconds of a `time` node whose period is a whole number of 600 seconds, or the ripples jump where it wraps.
+
 ## Time and wind
 
 Two nodes read the presented World as a whole, in both stages, now and, for a moving vertex's motion vector, as it was a frame before:
