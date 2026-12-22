@@ -1,0 +1,67 @@
+module hours
+
+import rawframe.clock
+import rawframe.world
+
+// What a clock says when asked, one field a case.
+struct Asked {
+    midnight: f64
+    past: f64
+    still: f64
+    back: f64
+    before: f64
+    turned: f64
+    after: f64
+    ages: f64
+    never: f64
+    rising: clock.Light
+    noon: clock.Light
+    east: clock.Light
+}
+
+struct Shown {
+    hour: f64
+}
+
+fn ask(count: i32, asked: [Asked]) {
+    let evening = clock.Clock(23.0, u64(100), 0.5)
+    let morning = clock.set(6.0, clock.lasting(u64(2400)), u64(0))
+    let faster = clock.turned(morning, clock.lasting(u64(1200)), u64(600))
+    let long = clock.set(0.0, clock.lasting(u64(3600)), u64(0))
+    let quarter: f64 = 1.5707963267948966
+    let i = 0
+    while i < count {
+        asked[i].midnight = clock.now(evening, u64(102))
+        asked[i].past = clock.now(evening, u64(104))
+        asked[i].still = clock.now(clock.Clock(5.5, u64(100), 0.0), u64(1000000))
+        asked[i].back = clock.now(clock.Clock(1.0, u64(100), -0.5), u64(106))
+        asked[i].before = clock.now(clock.Clock(1.0, u64(100), 0.5), u64(96))
+        asked[i].turned = clock.now(faster, u64(600))
+        asked[i].after = clock.now(faster, u64(700))
+        asked[i].ages = clock.now(long, u64(140737488355328))
+        asked[i].never = clock.lasting(u64(0))
+        asked[i].rising = clock.sun(6.0, quarter, 0.0)
+        asked[i].noon = clock.sun(12.0, quarter, 0.0)
+        asked[i].east = clock.sun(6.0, 1.0, quarter)
+        i = i + 1
+    }
+}
+
+// The day passes faster from its thirtieth tick.
+fn hurry(count: i32, clocks: [clock.Clock]) {
+    let i = 0
+    while i < count {
+        if world.tick() == u64(30) {
+            clocks[i] = clock.turned(clocks[i], clock.lasting(u64(240)), u64(30))
+        }
+        i = i + 1
+    }
+}
+
+fn read(count: i32, clocks: [clock.Clock], shown: [Shown]) {
+    let i = 0
+    while i < count {
+        shown[i].hour = clock.now(clocks[i], world.tick())
+        i = i + 1
+    }
+}
