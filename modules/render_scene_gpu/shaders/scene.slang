@@ -72,7 +72,9 @@ struct Frame
     // spherical harmonics' coefficients.
     float4 environment;
     float4 irradiance[9];
-    // Whether the view's ambient occlusion is on, its screen-space
+    // Whether the view's ambient occlusion is on, and how far this frame moves
+    // the noise that shares the pixels out between two levels of a plant, a
+    // share of its whole range; whether its screen-space
     // reflections, its contact shadows, and whether it has
     // decals.
     float4 occlusion;
@@ -418,8 +420,10 @@ Point pointOf(Corner corner, bool front)
 bool changedAway(Corner corner)
 {
     const uint pixels = corner.material >> 24u;
-    // Jimenez's interleaved gradient noise, fixed to the picture's pixels.
-    const float noise = frac(52.9829189 * frac(dot(floor(corner.position.xy), float2(0.06711056, 0.00583715))));
+    // Jimenez's interleaved gradient noise, fixed to the picture's pixels but
+    // where a blend over time sees each of them show both levels in turn.
+    const float noise = frac(52.9829189 * frac(dot(floor(corner.position.xy), float2(0.06711056, 0.00583715))) +
+                             frame.occlusion.y);
     const bool nearer = noise * 64.0 < float(pixels & 63u);
     return pixels != 0u && nearer == (pixels >= 64u);
 }
