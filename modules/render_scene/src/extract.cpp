@@ -219,6 +219,7 @@ void Scene::extract(world::World& world, const world_animation::AnimationQueries
     };
     kFirstOf(state.sun, state.sunNow);
     kFirstOf(state.sky, state.skyNow);
+    kFirstOf(state.fog, state.fogNow);
     state.punctual.clear();
     for (auto& [query, spot] : state.lightQueries) {
         const bool kSpot = spot;

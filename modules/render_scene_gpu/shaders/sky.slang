@@ -6,6 +6,7 @@
 // light the way each point looks, and how far that way moved on the target
 // since the frame before, for the temporal pass.
 
+import air;
 import lighting;
 
 struct Sky
@@ -22,6 +23,8 @@ struct Sky
     float4x4 toDirection;
     float4x4 unjittered;
     float4x4 previous;
+    // The air the sky is seen through.
+    Air air;
 }
 
 // The exposure's EV100 and the factor it scales light by.
@@ -86,6 +89,12 @@ Written fs(Corner corner)
     {
         const float3 picture = environmentTexture.SampleLevel(environmentSampler, toward, 0.0).rgb;
         written.color = float4(min(picture * sky.light.rgb * exposure[0].value.y, float3(kMostLight)), 1.0);
+    }
+    if (sky.air.around.w > 0.5)
+    {
+        const float passes = airPassesSky(sky.air, toward);
+        written.color.rgb =
+            written.color.rgb * passes + airLight(sky.air, toward) * ((1.0 - passes) * exposure[0].value.y);
     }
     const float4 now = mul(sky.unjittered, float4(toward, 0.0));
     const float4 before = mul(sky.previous, float4(toward, 0.0));

@@ -342,6 +342,29 @@ struct SceneLights {
     friend bool operator==(const SceneLights&, const SceneLights&) = default;
 };
 
+/// The air between the eye and what it sees, made sound: its haze's and
+/// its mist's extinction each meter at their height, and one over the
+/// meters each thins to 1/e across, nought for one that never thins;
+/// where the eye is above that height; how far from the eye it begins; the
+/// share of what it scatters that it gives on; and how much of the sun's
+/// light goes on ahead (Henyey and Greenstein's g). `enabled` where either
+/// layer is.
+struct SceneAir {
+    bool enabled = false;
+    std::array<float, 2> extinction{0, 0};
+    std::array<float, 2> thinning{0, 0};
+    float above = 0;
+    float start = 0;
+    std::array<float, 3> albedo{1, 1, 1};
+    float glow = 0;
+
+    friend bool operator==(const SceneAir&, const SceneAir&) = default;
+};
+
+/// The air a game's `Fog` asks for, seen from `eyeHeight` up the World's
+/// Y; none for a game with no fog.
+[[nodiscard]] SceneAir airOf(const std::optional<Fog>& asked, double eyeHeight) noexcept;
+
 /// A punctual light as the extract stage copies it out of the World, where
 /// its entity's pose puts it: a point's or a spot's.
 struct LightInstance {
@@ -715,6 +738,7 @@ struct SceneFrame {
     std::array<double, 3> eye{0, 0, 0};
     std::array<double, 2> time{0, 0};
     SceneShadows shadows;
+    SceneAir air;
     SceneTemporal temporal;
     SceneLightShadows lightShadows;
     SceneMetering metering;
@@ -900,9 +924,10 @@ struct SceneSettings {
     /// entity's models are drawn where the first one's hand is, where it
     /// is this frame, before any placement.
     std::vector<schema::ComponentTypeId> tracking;
-    /// The game's sun and sky components, if it declares them.
+    /// The game's sun, sky, and fog components, if it declares them.
     std::optional<schema::ComponentTypeId> sun;
     std::optional<schema::ComponentTypeId> sky;
+    std::optional<schema::ComponentTypeId> fog;
     /// The game's point and spot light components.
     std::vector<schema::ComponentTypeId> points;
     std::vector<schema::ComponentTypeId> spots;
@@ -1065,6 +1090,7 @@ struct GameScene {
     std::optional<schema::ComponentTypeId> contactShadows;
     std::optional<schema::ComponentTypeId> sun;
     std::optional<schema::ComponentTypeId> sky;
+    std::optional<schema::ComponentTypeId> fog;
     std::vector<schema::ComponentTypeId> points;
     std::vector<schema::ComponentTypeId> spots;
     std::vector<schema::ComponentTypeId> probes;

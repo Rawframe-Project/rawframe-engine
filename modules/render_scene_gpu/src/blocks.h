@@ -1,6 +1,7 @@
 #pragma once
 
 #include "rawframe/mesh/mesh.h"
+#include "rawframe/render/air.h"
 #include "rawframe/render_scene/scene.h"
 
 #include <array>
@@ -69,8 +70,10 @@ struct FrameBlock {
     /// How an editor's preview draws: nought lit, one unlit, two
     /// normals.
     std::array<float, 4> mode{};
+    /// The air between the eye and everything it sees.
+    render::AirBlock air{};
 };
-static_assert(sizeof(FrameBlock) == 960, "the scene's shaders read the frame as 960 bytes");
+static_assert(sizeof(FrameBlock) == 1040, "the scene's shaders read the frame as 1040 bytes");
 
 /// A shadow square's view as the shadow's shaders read it (std140): the
 /// cascade's or the light's view and projection, then the frame's eye and
@@ -169,8 +172,10 @@ struct SkyBlock {
     Matrix4 toDirection{};
     Matrix4 unjittered{};
     Matrix4 previous{};
+    /// The air it is seen through.
+    render::AirBlock air{};
 };
-static_assert(sizeof(SkyBlock) == 240, "the sky's shaders read it as 240 bytes");
+static_assert(sizeof(SkyBlock) == 320, "the sky's shaders read it as 320 bytes");
 
 /// What the temporal pass reads: whether the picture before may be
 /// reused.
@@ -182,6 +187,25 @@ struct TemporalBlock {
 /// target of `width` by `height`: the jitter moves the picture by its
 /// fraction of a pixel right and down.
 FrameBlock blockOf(const render_scene::SceneFrame& frame, std::uint32_t width, std::uint32_t height) noexcept;
+
+/// The color of the air in a sky's picture, per unit of its light: a light
+/// the same every way, and one about the way to the sun by the air's own
+/// phase (`air.slang`), whose mean over the ways is one.
+struct Horizon {
+    std::array<float, 3> around{};
+    std::array<float, 3> sun{};
+};
+
+/// The air a frame is seen through as the shaders read it: it scatters
+/// `block`'s sun, and the mean of its sky's and its ground's light; or,
+/// under a sky's picture, it is the color `horizon` found in it, since the
+/// air there scatters the same sun already.
+render::AirBlock
+airBlockOf(const render_scene::SceneFrame& frame, const FrameBlock& block, const Horizon& horizon) noexcept;
+
+/// The same air as the sky is seen through: a picture of the sky was taken
+/// through its haze, so only the mist lies over it.
+render::AirBlock skyAirOf(render::AirBlock air, bool pictured) noexcept;
 
 /// The frame's lights as the shaders read them, never none: a buffer bound
 /// is never empty.

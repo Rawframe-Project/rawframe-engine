@@ -1,0 +1,256 @@
+// The air on lavapipe: a black wall at the air's visibility keeps a
+// fiftieth of its contrast; far off it is just the color of the sky behind
+// it; the air glows toward the sun; a mist lies under its height, not over
+// it; and a frame with no air is drawn as it was.
+
+#include "fixture.h"
+#include "rawframe/render/frame.h"
+#include "rawframe/render_scene_gpu/renderer.h"
+#include "rawframe/test/test.h"
+#include "rawframe/texture/texture.h"
+
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <memory>
+#include <utility>
+
+using namespace rawframe;
+using namespace rawframe::scene_fixture;
+using render_scene::SceneFrame;
+
+namespace {
+
+/// Grey light all around, no sun, black surfaces, and a picture that is the
+/// light's own share, so a pixel is read back as light.
+SceneFrame greyAir() {
+    SceneFrame made = looking();
+    made.tonemapper = render_scene::Tonemapper::Linear;
+    made.shadows.count = 0;
+    made.lights.sun = {0, 0, 0};
+    made.lights.sky = {8000, 8000, 8000};
+    made.lights.ground = {8000, 8000, 8000};
+    render_scene::MaterialBlob black = render_scene::noMaterial();
+    black[0] = black[1] = black[2] = 0;
+    // No reflection either: an unlit black.
+    black[15] = 1;
+    made.materials = {black};
+    return made;
+}
+
+const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+    return render_scene::engineMesh(id);
+};
+
+/// A wall `z` meters ahead filling the lower half of the view.
+render_scene::SceneDraw wall(float z) {
+    render_scene::SceneDraw draw = box(z, z, {0, 0, 0, 1});
+    draw.model[10] = 0.01F;
+    draw.normal[10] = 100;
+    draw.model[13] = -z;
+    return draw;
+}
+
+/// The light an sRGB byte stands for, of one.
+float lightOf(int byte) {
+    const float kShare = static_cast<float>(byte) / 255;
+    return kShare <= 0.04045F ? kShare / 12.92F : std::pow((kShare + 0.055F) / 1.055F, 2.4F);
+}
+
+struct Drawing {
+    std::unique_ptr<render::Device> device = opened();
+    std::unique_ptr<render_scene_gpu::SceneRenderer> renderer;
+    std::unique_ptr<render::Framer> framer;
+
+    Drawing() {
+        if (device == nullptr) {
+            return;
+        }
+        auto made = render_scene_gpu::SceneRenderer::create(*device);
+        auto framing = render::Framer::create(*device);
+        RAWFRAME_EXPECT(made.has_value() && framing.has_value());
+        if (made.has_value() && framing.has_value()) {
+            renderer = std::move(*made);
+            framer = std::move(*framing);
+        }
+    }
+
+    /// The pixel at (`x`, `y`) of `frame` drawn.
+    std::array<int, 3> pixel(const SceneFrame& frame,
+                             std::uint32_t x,
+                             std::uint32_t y,
+                             const render_scene_gpu::TextureSource& textures = {}) {
+        const auto kPixels = drawn(*framer, *renderer, frame, kMeshes, textures);
+        RAWFRAME_EXPECT(kPixels.has_value());
+        return kPixels.has_value() ? at(*kPixels, x, y) : std::array<int, 3>{};
+    }
+};
+
+} // namespace
+
+RAWFRAME_TEST(WhatIsFarFadesIntoTheSkyBehindIt) {
+    Drawing drawing;
+    if (drawing.renderer == nullptr) {
+        return;
+    }
+    SceneFrame frame = greyAir();
+    frame.draws = {wall(100)};
+    const float kBare = lightOf(drawing.pixel(frame, 32, 40)[1]);
+    frame.air = render_scene::airOf(render_scene::Fog{.visibility = 1000}, 0);
+    // The light a wall gains, over the sky's, is what the air took of it:
+    // 100 m of a visibility of 1000 leave 50 to the power of minus a tenth.
+    // The pixel looks a quarter below the middle.
+    const float kSky = lightOf(drawing.pixel(frame, 32, 8)[1]);
+    const float kNear = lightOf(drawing.pixel(frame, 32, 40)[1]) / kSky;
+    const float kWay = std::sqrt(1 + std::pow(8.5F / 32, 2.0F) + std::pow(0.5F / 32, 2.0F));
+    const float kAsked = 1 - std::pow(50.0F, -0.1F * kWay);
+    std::printf("bare %.3f, near %.3f of the sky, asked %.3f\n", kBare, kNear, kAsked);
+    RAWFRAME_EXPECT(kBare < 0.01F && std::abs(kNear - kAsked) < 0.02F);
+    // At three times the visibility, no eye tells it from the sky.
+    frame.draws = {wall(3000)};
+    const std::array<int, 3> kFar = drawing.pixel(frame, 32, 40);
+    const std::array<int, 3> kBehind = drawing.pixel(frame, 32, 8);
+    std::printf("far %d, sky %d\n", kFar[1], kBehind[1]);
+    RAWFRAME_EXPECT(std::abs(kFar[1] - kBehind[1]) <= 1);
+}
+
+RAWFRAME_TEST(TheAirGlowsTowardTheSun) {
+    Drawing drawing;
+    if (drawing.renderer == nullptr) {
+        return;
+    }
+    SceneFrame frame = greyAir();
+    frame.lights.sky = {200, 200, 200};
+    frame.lights.ground = {200, 200, 200};
+    frame.lights.sun = {40000, 20000, 5000};
+    frame.air = render_scene::airOf(render_scene::Fog{.visibility = 500, .glow = 0.6F}, 0);
+    frame.lights.toSun = {0, 0, -1};
+    const std::array<int, 3> kToward = drawing.pixel(frame, 32, 32);
+    frame.lights.toSun = {0, 0, 1};
+    const std::array<int, 3> kAway = drawing.pixel(frame, 32, 32);
+    std::printf("toward %d %d %d, away %d %d %d\n", kToward[0], kToward[1], kToward[2], kAway[0], kAway[1], kAway[2]);
+    // Brighter toward it, in the sun's color.
+    RAWFRAME_EXPECT(kToward[0] > kAway[0] + 60 && kToward[0] > kToward[1] + 20 && kToward[1] > kToward[2] + 20);
+}
+
+namespace {
+
+/// The light of the sky's picture along (`x`, `z`), level: a warm light
+/// about the sun at -Z over a blue one, `g` the phase between.
+std::array<float, 3> skyLight(float x, float z, float g) {
+    const float kBent = 1 + (g * g) - (2 * g * (-z / std::hypot(x, z)));
+    const float kPhase = (1 - (g * g)) / (kBent * std::sqrt(kBent));
+    return {0.1F + (0.06F * kPhase), 0.15F + (0.02F * kPhase), 0.3F};
+}
+
+/// A sky the same at every height, so its horizon is its picture's.
+std::shared_ptr<const texture::Texture> pictured(float g) {
+    constexpr std::uint32_t kWide = 32;
+    texture::Texture made{.format = texture::Format::Rgba16Float, .faces = 6};
+    texture::Level level{.width = kWide, .height = kWide};
+    for (std::uint32_t face = 0; face < 6; ++face) {
+        for (std::uint32_t at = 0; at < kWide * kWide; ++at) {
+            const float kS = ((static_cast<float>(at % kWide) + 0.5F) / kWide * 2) - 1;
+            const std::array<std::array<float, 2>, 6> kWays = {
+                {{1, -kS}, {-1, kS}, {kS, 0.01F}, {kS, 0.01F}, {kS, 1}, {-kS, -1}}};
+            const std::array<float, 3> kLight = skyLight(kWays[face][0], kWays[face][1], g);
+            for (const float kEach : {kLight[0], kLight[1], kLight[2], 1.0F}) {
+                const std::uint16_t kHalf = texture::halfOf(kEach);
+                level.bytes.push_back(static_cast<std::byte>(kHalf & 0xFFU));
+                level.bytes.push_back(static_cast<std::byte>(kHalf >> 8U));
+            }
+        }
+    }
+    made.levels.push_back(std::move(level));
+    return std::make_shared<const texture::Texture>(std::move(made));
+}
+
+} // namespace
+
+RAWFRAME_TEST(UnderAPictureTheAirIsTheColorOfItsHorizon) {
+    Drawing drawing;
+    if (drawing.renderer == nullptr) {
+        return;
+    }
+    const auto kPicture = pictured(0.6F);
+    const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) {
+        return id == 0x51 ? kPicture : nullptr;
+    };
+    SceneFrame frame = greyAir();
+    frame.lights.sky = {20000, 20000, 20000};
+    // A sun far brighter than the picture: its light is in it already.
+    frame.lights.sun = {90000, 90000, 90000};
+    frame.lights.toSun = {0, 0, -1};
+    frame.lights.environment = 0x51;
+    const std::array<int, 3> kBare = drawing.pixel(frame, 32, 8, kTextures);
+    // A wall far past what one sees hides in the sky just over it, toward
+    // the sun and an eighth of a turn from it; and the haze leaves the
+    // picture itself as it was.
+    frame.air = render_scene::airOf(render_scene::Fog{.visibility = 1000, .glow = 0.6F}, 0);
+    const std::array<int, 3> kSky = drawing.pixel(frame, 32, 8, kTextures);
+    frame.draws = {wall(5000)};
+    bool hidden = true;
+    for (const std::uint32_t kX : {2U, 16U, 32U, 61U}) {
+        const std::array<int, 3> kWall = drawing.pixel(frame, kX, 33, kTextures);
+        const std::array<int, 3> kBeside = drawing.pixel(frame, kX, 30, kTextures);
+        std::printf("at %u: the wall %d %d %d, the sky %d %d %d\n",
+                    kX,
+                    kWall[0],
+                    kWall[1],
+                    kWall[2],
+                    kBeside[0],
+                    kBeside[1],
+                    kBeside[2]);
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            hidden = hidden && std::abs(kWall[channel] - kBeside[channel]) <= 6;
+        }
+    }
+    RAWFRAME_EXPECT(hidden && kSky == kBare);
+}
+
+RAWFRAME_TEST(AMistLiesUnderItsHeight) {
+    Drawing drawing;
+    if (drawing.renderer == nullptr) {
+        return;
+    }
+    SceneFrame frame = greyAir();
+    frame.draws = {wall(100)};
+    const render_scene::Fog kMist{.mist = 200, .mistDepth = 5};
+    // The eye in it, then far over it, looking level: the wall's face at the
+    // eye's height hides in the first and is black in the second.
+    frame.air = render_scene::airOf(kMist, 0);
+    const std::array<int, 3> kIn = drawing.pixel(frame, 32, 33);
+    frame.air = render_scene::airOf(kMist, 200);
+    const std::array<int, 3> kOver = drawing.pixel(frame, 32, 33);
+    std::printf("in %d, over %d\n", kIn[1], kOver[1]);
+    RAWFRAME_EXPECT(kIn[1] > 100 && kOver[1] <= 2);
+    // Down onto its height from ten kilometers up, only the way through its
+    // last meters counts: its depth over the slant, whatever lies between.
+    constexpr float kSlope = 28.5F / 32;
+    const float kSlant = kSlope / std::sqrt(1 + (kSlope * kSlope));
+    frame.draws = {wall(10000 / kSlope)};
+    frame.air = render_scene::airOf(kMist, 10000);
+    const float kSeen = lightOf(drawing.pixel(frame, 32, 60)[1]);
+    frame.draws.clear();
+    frame.air = render_scene::airOf(render_scene::Fog{.visibility = 1}, 0);
+    const float kFull = lightOf(drawing.pixel(frame, 32, 60)[1]);
+    const float kAsked = 1 - std::pow(50.0F, -5 / (200 * kSlant));
+    std::printf("from high up %.3f, asked %.3f\n", kSeen / kFull, kAsked);
+    RAWFRAME_EXPECT(std::abs((kSeen / kFull) - kAsked) < 0.03F);
+}
+
+RAWFRAME_TEST(NoAirChangesNothing) {
+    Drawing drawing;
+    if (drawing.renderer == nullptr) {
+        return;
+    }
+    SceneFrame frame = looking();
+    frame.draws = {box(4, 1, {0.8F, 0.3F, 0.1F, 1})};
+    const auto kBefore = drawn(*drawing.framer, *drawing.renderer, frame, kMeshes);
+    frame.air = render_scene::airOf(render_scene::Fog{.depth = 100, .glow = 0.9F}, 0);
+    const auto kAfter = drawn(*drawing.framer, *drawing.renderer, frame, kMeshes);
+    RAWFRAME_EXPECT(kBefore.has_value() && kAfter.has_value() && *kBefore == *kAfter);
+}

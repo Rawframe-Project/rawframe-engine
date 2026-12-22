@@ -164,6 +164,18 @@ struct Sky {
     std::uint64_t environment = 0;
 };
 
+/// `rawframe.model.Fog` as C++ reads it.
+struct Fog {
+    float visibility = 0;
+    float depth = 0;
+    float mist = 0;
+    float mistDepth = 0;
+    float height = 0;
+    float start = 0;
+    std::uint32_t color = 0xFFFFFFFF;
+    float glow = 0;
+};
+
 /// `rawframe.model.Decal` as C++ reads it.
 struct Decal {
     float halfX = 0;

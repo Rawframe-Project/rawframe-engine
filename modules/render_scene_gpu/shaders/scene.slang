@@ -31,6 +31,7 @@
 // their alpha cutoff, and each point's normal and roughness where a
 // screen-space effect asks for them.
 
+import air;
 import lighting;
 import material;
 
@@ -87,6 +88,8 @@ struct Frame
     // How an editor's preview draws: nought lit, one its surfaces'
     // own colors, two their normals as colors.
     float4 mode;
+    // The air between the eye and everything it sees.
+    Air air;
 }
 
 // A point or spot light: its place relative to the eye and its
@@ -1000,6 +1003,13 @@ Lit shaded(Corner corner, bool decaled, bool front)
 Lit shade(Corner corner, bool decaled, bool front)
 {
     Lit lit = shaded(corner, decaled, front);
+    // Seen through the air, but for an editor's view of the surfaces.
+    if (frame.air.around.w > 0.5 && frame.mode.x < 0.5)
+    {
+        const float passes = airPasses(frame.air, corner.placed);
+        lit.color.rgb = lit.color.rgb * passes +
+                        airLight(frame.air, normalize(corner.placed)) * ((1.0 - passes) * exposure[0].value.y);
+    }
     lit.color = unreadable(corner) ? float4(0.0) : lit.color;
     return lit;
 }
