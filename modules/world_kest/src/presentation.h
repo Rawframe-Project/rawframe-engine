@@ -73,7 +73,8 @@ public:
     /// or a present system takes other columns.
     [[nodiscard]] result::Status reload(std::shared_ptr<const kest::Program> program);
 
-    /// One game tick of `mirror`, whose own player is `player` (or none
+    /// One game tick of `mirror`, shown at the server's tick `shown` (which
+    /// `world.tick` answers), whose own player is `player` (or none
     /// yet), its present systems reading the messages `arrived` for it,
     /// bound afresh when it is another World than the last (a
     /// client that made a new one). A present system that is refused or
@@ -82,6 +83,7 @@ public:
     [[nodiscard]] result::Status present(world::World& mirror,
                                          world::EntityHandle player,
                                          std::span<const world_replication::ReceivedMessage> arrived,
+                                         std::uint64_t shown,
                                          world::TickRate rate,
                                          diagnostics::Emitter emitter = {});
 

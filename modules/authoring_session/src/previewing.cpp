@@ -248,7 +248,10 @@ result::Result<Value> Preview::picked(const authoring::SessionRecord& record, au
     if (kClicks > clicks_ && kAnswer->find("origin") != nullptr && kAnswer->find("toward") != nullptr) {
         pressed_ = grabbed(kClicks, *kAnswer, previewed);
         if (const auto kToward = pointOf(kAnswer->find("toward")); kToward.has_value()) {
-            boxFrom_.emplace(kClicks, *kToward);
+            const Value* kModifiers = kAnswer->find("modifiers");
+            boxFrom_ = BoxFrom{.count = kClicks,
+                               .toward = *kToward,
+                               .modifiers = kModifiers != nullptr ? kModifiers->integer().value_or(0) : 0};
         }
     }
     if (pressed_.has_value() && pressed_->count == kClicks && pressed_->handle.has_value()) {
@@ -288,7 +291,22 @@ result::Result<Value> Preview::picked(const authoring::SessionRecord& record, au
             }
         }
     }
+    // Whether the newest press met something, a handle or an entity, now
+    // its pick is known.
+    if (boxFrom_.has_value() && boxFrom_->count == kClicks && kClicks > clicks_) {
+        boxFrom_->met = !source.isNull();
+    }
     clicks_ = std::max(clicks_, kClicks);
+    // A press that ended with no place it was let go moves nothing and
+    // draws no box, however the pointer moves after it.
+    const Value* kEnded = kAnswer != nullptr ? kAnswer->find("calledOff") : nullptr;
+    const std::int64_t kCalledOff = kEnded != nullptr ? kEnded->integer().value_or(0) : 0;
+    if (kCalledOff != 0 && kCalledOff == clicks_) {
+        pressed_.reset();
+        boxFrom_.reset();
+        lastDragging_ = Value{};
+    }
+    made.add("calledOff", kCalledOff != 0 ? Value::integer(kCalledOff) : Value{});
     // Null with no answer heard: not a press let go, only none told yet.
     made.add("clicks", kAnswer != nullptr ? Value::integer(kClicks) : Value{});
     made.add("scene", std::move(scene));
@@ -328,15 +346,17 @@ result::Result<Value> Preview::picked(const authoring::SessionRecord& record, au
     // it came up, the corners of a box a tool may choose by.
     Value box;
     if (const auto kTo = pointOf(kAnswer != nullptr ? kAnswer->find("releaseToward") : nullptr);
-        boxFrom_.has_value() && kRelease == boxFrom_->first && kTo.has_value()) {
+        boxFrom_.has_value() && kRelease == boxFrom_->count && kTo.has_value()) {
         box = Value::object();
-        for (const auto& [kName, kWay] : {std::pair{"from", boxFrom_->second}, std::pair{"to", *kTo}}) {
+        for (const auto& [kName, kWay] : {std::pair{"from", boxFrom_->toward}, std::pair{"to", *kTo}}) {
             Value numbers = Value::array();
             for (const double kEach : kWay) {
                 numbers.push(Value::real(kEach));
             }
             box.add(kName, std::move(numbers));
         }
+        box.add("met", Value::boolean(boxFrom_->met));
+        box.add("modifiers", Value::integer(boxFrom_->modifiers));
         boxFrom_.reset();
     }
     made.add("box", std::move(box));
@@ -439,8 +459,8 @@ Seen Preview::seenIn(const Value& clicked) const noexcept {
 }
 
 /// The press numbered `count` grabbing a handle of the preview's mark,
-/// if it does: the scene's first chosen entity's, the mark being
-/// where it stands.
+/// if it does: the entity's the mark was said to stand for, or the scene's
+/// first chosen, in the order of their ids.
 std::optional<Preview::Pressed>
 Preview::grabbed(std::int64_t count, const Value& clicked, const authoring::AuthoredScene* previewed) const {
     const auto kOrigin = pointOf(clicked.find("origin"));
@@ -453,7 +473,8 @@ Preview::grabbed(std::int64_t count, const Value& clicked, const authoring::Auth
     if (!kHandle.has_value()) {
         return std::nullopt;
     }
-    const auto kSource = rawframe::schema::formatStableIdText(previewed->selection().front());
+    const auto kSource =
+        rawframe::schema::formatStableIdText(markSource_.has_value() ? *markSource_ : previewed->selection().front());
     return Pressed{.count = count,
                    .scene = scene_,
                    .source = std::string{kSource.data(), kSource.size()},
@@ -555,10 +576,12 @@ Value Preview::marked(const authoring::SessionRecord& record) {
     // A drag's mark moves with what it holds, its part kept lit. The press
     // holds the mark it grabbed, so its handles move from there; the mark
     // here is where the next hover and press find it, which is where the
-    // drag draws it, not where it began.
+    // drag draws it, not where it began, and it stands for what it holds:
+    // a drag may hold another entity than the one it stood on.
     if (record.held.has_value()) {
         if (preview_ != nullptr && record.scene == scene_ && record.mark.has_value()) {
             mark_ = record.mark;
+            markSource_ = record.held;
         }
         Value made = Value::object();
         made.add("kind", Value::string("authoring.marked"));
@@ -571,6 +594,7 @@ Value Preview::marked(const authoring::SessionRecord& record) {
     // choice stands.
     if (preview_ != nullptr && record.scene == scene_) {
         mark_ = record.mark;
+        markSource_ = record.markSource;
         tool_ = toolOf(record);
         // Marked afresh, nothing lit.
         lit_ = view::GizmoPart::None;

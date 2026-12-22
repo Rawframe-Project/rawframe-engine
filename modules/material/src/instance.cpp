@@ -112,8 +112,8 @@ result::Result<InstanceValues> instanceValues(const graph::Document& base, const
             return each != 0;
         })) {
         RAWFRAME_TRY_ASSIGN(const GeneratedSlang kProgram, generateSlang(base));
-        for (std::size_t slot = 0; slot < kProgram.textureInputs.size(); ++slot) {
-            const std::uint8_t kInput = kProgram.textureInputs.at(slot);
+        for (std::size_t slot = 0; slot < kProgram.textures.size(); ++slot) {
+            const std::uint8_t kInput = kProgram.textures[slot].input;
             made.textures.at(slot) = kInput == 0 ? 0 : textures.at(kInput - 1U);
         }
     }
@@ -171,7 +171,7 @@ std::vector<std::byte> encodeInstance(const MaterialInstance& made) {
     for (const char kLetter : {'R', 'F', 'M', 'I'}) {
         bytes.push_back(static_cast<std::byte>(kLetter));
     }
-    putWord(bytes, 2);
+    putWord(bytes, 3);
     for (const std::uint64_t kWord : {made.base.high, made.base.low}) {
         putWord(bytes, static_cast<std::uint32_t>(kWord));
         putWord(bytes, static_cast<std::uint32_t>(kWord >> 32U));
@@ -187,7 +187,7 @@ std::vector<std::byte> encodeInstance(const MaterialInstance& made) {
 }
 
 result::Result<MaterialInstance> decodeInstance(std::span<const std::byte> bytes) {
-    constexpr std::size_t kSize = 4 + 4 + 16 + (4 * kParameterFloats) + (8 * 4);
+    constexpr std::size_t kSize = 4 + 4 + 16 + (4 * kParameterFloats) + (8 * kProgramTextures);
     if (bytes.size() != kSize || bytes[0] != std::byte{'R'} || bytes[1] != std::byte{'F'} ||
         bytes[2] != std::byte{'M'} || bytes[3] != std::byte{'I'}) {
         return invalid("a material instance is RFMI, its base and its parameters");
@@ -201,8 +201,8 @@ result::Result<MaterialInstance> decodeInstance(std::span<const std::byte> bytes
         at += 4;
         return word;
     };
-    if (kWord() != 2) {
-        return invalid("a material instance is of format 2");
+    if (kWord() != 3) {
+        return invalid("a material instance is of format 3");
     }
     MaterialInstance made;
     for (std::uint64_t* word : {&made.base.high, &made.base.low}) {

@@ -12,10 +12,12 @@
 
 #include "broad_phase.h"
 
+#include "key_sort.h"
+#include "shape_bounds.h"
 #include "shape_state.h"
+#include "tree_rebuild.h"
 #include "world_internal.h"
 
-#include <stdlib.h>
 #include <string.h>
 
 // A moved leaf is reinserted this far beyond its fresh bounds, so a
@@ -24,141 +26,11 @@
 // bounds, so it moves no result.
 #define M3_TREE_MARGIN 0.1
 
-typedef struct m3Aabb3d
+int64_t m3PairUpdateScratchBytes(int32_t shapeCapacity, int32_t pairCapacity)
 {
-    double lo[3];
-    double hi[3];
-} m3Aabb3d;
-
-int64_t m3PairUpdateScratchBytes(int32_t shapeCapacity)
-{
-    return m3StackBytes(shapeCapacity, (int64_t)sizeof(m3Aabb3d)) + m3StackBytes(shapeCapacity, 1);
-}
-
-static m3Aabb3d SphereAabb(const m3World* world, int32_t shape)
-{
-    m3Transform xfS = m3ShapeWorldTransform(world, shape);
-    const m3Transform* xf = &xfS;
-
-    if (world->shapes.shapeType[shape] == (uint8_t)m3_hullShape)
-    {
-        // Hull bounds: rotate every vertex, min and max in double.
-        const m3HullData* hull = &world->hulls.hullData[world->shapes.shapeHullIndex[shape]];
-        m3Aabb3d box = {{1.0e30, 1.0e30, 1.0e30}, {-1.0e30, -1.0e30, -1.0e30}};
-        for (int32_t v = 0; v < hull->vertexCount; ++v)
-        {
-            m3Vec3 r = m3RotateVec3(xf->q, hull->vertices[v]);
-            double p[3] = {xf->p.x + (double)r.x, xf->p.y + (double)r.y, xf->p.z + (double)r.z};
-            for (int32_t k = 0; k < 3; ++k)
-            {
-                box.lo[k] = p[k] < box.lo[k] ? p[k] : box.lo[k];
-                box.hi[k] = p[k] > box.hi[k] ? p[k] : box.hi[k];
-            }
-        }
-        for (int32_t k = 0; k < 3; ++k)
-        {
-            box.lo[k] -= (double)M3_AABB_MARGIN;
-            box.hi[k] += (double)M3_AABB_MARGIN;
-        }
-        return box;
-    }
-
-    if (world->shapes.shapeType[shape] == (uint8_t)m3_heightFieldShape)
-    {
-        // Native grid bounds: the same box the fat-AABB
-        // branch uses, minus the fat margin plus the tight one.
-        const m3HeightFieldData* hf =
-            &world->heightFields.hfData[world->shapes.shapeHfIndex[shape]];
-        m3Aabb3d box;
-        box.lo[0] = xf->p.x;
-        box.lo[1] = xf->p.y + (double)hf->minHeight;
-        box.lo[2] = xf->p.z;
-        box.hi[0] = xf->p.x + (double)((float)(hf->nx - 1) * hf->cellSize);
-        box.hi[1] = xf->p.y + (double)hf->maxHeight;
-        box.hi[2] = xf->p.z + (double)((float)(hf->nz - 1) * hf->cellSize);
-        for (int32_t k = 0; k < 3; ++k)
-        {
-            box.lo[k] -= (double)M3_AABB_MARGIN;
-            box.hi[k] += (double)M3_AABB_MARGIN;
-        }
-        return box;
-    }
-
-    if (world->shapes.shapeType[shape] == (uint8_t)m3_voxelChunkShape)
-    {
-        // Voxel chunk bounds: the eight corners of the chunk box
-        // [0, dim * cell]^3 in the body frame, rotated out.
-        float extent = (float)M3_VOXEL_DIM * world->shapes.shapeGeom[shape].s;
-        m3Aabb3d box = {{1.0e30, 1.0e30, 1.0e30}, {-1.0e30, -1.0e30, -1.0e30}};
-        for (int32_t c = 0; c < 8; ++c)
-        {
-            m3Vec3 corner = {(c & 1) != 0 ? extent : 0.0f, (c & 2) != 0 ? extent : 0.0f,
-                             (c & 4) != 0 ? extent : 0.0f};
-            m3Vec3 r = m3RotateVec3(xf->q, corner);
-            double p[3] = {xf->p.x + (double)r.x, xf->p.y + (double)r.y, xf->p.z + (double)r.z};
-            for (int32_t k = 0; k < 3; ++k)
-            {
-                box.lo[k] = p[k] < box.lo[k] ? p[k] : box.lo[k];
-                box.hi[k] = p[k] > box.hi[k] ? p[k] : box.hi[k];
-            }
-        }
-        for (int32_t k = 0; k < 3; ++k)
-        {
-            box.lo[k] -= (double)M3_AABB_MARGIN;
-            box.hi[k] += (double)M3_AABB_MARGIN;
-        }
-        return box;
-    }
-
-    if (world->shapes.shapeType[shape] == (uint8_t)m3_meshShape)
-    {
-        // Mesh bounds: min and max over all vertices in double.
-        const m3MeshData* mesh = &world->meshes.meshData[world->shapes.shapeMeshIndex[shape]];
-        m3Aabb3d box = {{1.0e30, 1.0e30, 1.0e30}, {-1.0e30, -1.0e30, -1.0e30}};
-        for (int32_t v = 0; v < mesh->vertexCount; ++v)
-        {
-            m3Vec3 r = m3RotateVec3(xf->q, mesh->vertices[v]);
-            double p[3] = {xf->p.x + (double)r.x, xf->p.y + (double)r.y, xf->p.z + (double)r.z};
-            for (int32_t k = 0; k < 3; ++k)
-            {
-                box.lo[k] = p[k] < box.lo[k] ? p[k] : box.lo[k];
-                box.hi[k] = p[k] > box.hi[k] ? p[k] : box.hi[k];
-            }
-        }
-        for (int32_t k = 0; k < 3; ++k)
-        {
-            box.lo[k] -= (double)M3_AABB_MARGIN;
-            box.hi[k] += (double)M3_AABB_MARGIN;
-        }
-        return box;
-    }
-
-    if (world->shapes.shapeType[shape] == (uint8_t)m3_capsuleShape)
-    {
-        // Capsule bounds: the two cap-center spheres, min and max in
-        // double, same fattening as everything else.
-        m3Vec3 r1 = m3RotateVec3(xf->q, world->shapes.shapeGeom[shape].v);
-        m3Vec3 r2 = m3RotateVec3(xf->q, world->shapes.shapeGeom[shape].v2);
-        double c1[3] = {xf->p.x + (double)r1.x, xf->p.y + (double)r1.y, xf->p.z + (double)r1.z};
-        double c2[3] = {xf->p.x + (double)r2.x, xf->p.y + (double)r2.y, xf->p.z + (double)r2.z};
-        double fat = (double)(world->shapes.shapeGeom[shape].s + M3_AABB_MARGIN);
-        m3Aabb3d box;
-        for (int32_t k = 0; k < 3; ++k)
-        {
-            box.lo[k] = (c1[k] < c2[k] ? c1[k] : c2[k]) - fat;
-            box.hi[k] = (c1[k] > c2[k] ? c1[k] : c2[k]) + fat;
-        }
-        return box;
-    }
-
-    m3Vec3 local = world->shapes.shapeGeom[shape].v;
-    m3Vec3 r = m3RotateVec3(xf->q, local);
-    double cx = xf->p.x + (double)r.x;
-    double cy = xf->p.y + (double)r.y;
-    double cz = xf->p.z + (double)r.z;
-    double fat = (double)(world->shapes.shapeGeom[shape].s + M3_AABB_MARGIN);
-    m3Aabb3d box = {{cx - fat, cy - fat, cz - fat}, {cx + fat, cy + fat, cz + fat}};
-    return box;
+    return m3StackBytes(shapeCapacity, (int64_t)sizeof(m3Aabb3d)) + m3StackBytes(shapeCapacity, 1) +
+           m3TreeRebuildScratchBytes(shapeCapacity) +
+           m3StackBytes(pairCapacity, (int64_t)sizeof(uint64_t)); // the sort's spare keys
 }
 
 uint32_t m3ProxyMask(const m3World* world, int32_t shape)
@@ -175,23 +47,11 @@ uint32_t m3ProxyMask(const m3World* world, int32_t shape)
 
 void m3ShapeFatAabb(const m3World* world, int32_t shape, double lo[3], double hi[3])
 {
-    if (world->shapes.shapeType[shape] == (uint8_t)m3_heightFieldShape)
-    {
-        // The native grid: min corner at the body origin,
-        // the sample extremes baked at create; the mesh margin.
-        const m3HeightFieldData* hf =
-            &world->heightFields.hfData[world->shapes.shapeHfIndex[shape]];
-        const m3Transform* xf = &world->bodies.transforms[world->shapes.shapeBody[shape]];
-        double margin = 0.1;
-        lo[0] = xf->p.x - margin;
-        lo[1] = xf->p.y + (double)hf->minHeight - margin;
-        lo[2] = xf->p.z - margin;
-        hi[0] = xf->p.x + (double)((float)(hf->nx - 1) * hf->cellSize) + margin;
-        hi[1] = xf->p.y + (double)hf->maxHeight + margin;
-        hi[2] = xf->p.z + (double)((float)(hf->nz - 1) * hf->cellSize) + margin;
-        return;
-    }
-    m3Aabb3d box = SphereAabb(world, shape);
+    // A height field takes a wider margin, which water's part of its box
+    // shows a caller (docs/user/water.md).
+    m3Aabb3d box = world->shapes.shapeType[shape] == (uint8_t)m3_heightFieldShape
+                       ? m3HeightFieldBounds(world, shape, 0.1)
+                       : m3ShapeBounds(world, shape);
     lo[0] = box.lo[0];
     lo[1] = box.lo[1];
     lo[2] = box.lo[2];
@@ -215,11 +75,11 @@ static m3Aabb3d FreshBounds(const m3World* world, m3Aabb3d* cache, uint8_t* cach
 {
     if (cache == NULL)
     {
-        return SphereAabb(world, shape);
+        return m3ShapeBounds(world, shape);
     }
     if (cacheValid[shape] == 0)
     {
-        cache[shape] = SphereAabb(world, shape);
+        cache[shape] = m3ShapeBounds(world, shape);
         cacheValid[shape] = 1;
     }
     return cache[shape];
@@ -302,28 +162,6 @@ static int PairHot(const m3World* world, int32_t i, int32_t j)
     return world->bodies.types[bodyJ] != (uint8_t)m3_staticBody && world->bodies.awake[bodyJ] != 0;
 }
 
-// Moves the key at slot down a max-heap of count keys until no child is
-// higher.
-static void SiftDown(uint64_t* keys, int32_t count, int32_t slot)
-{
-    for (;;)
-    {
-        int32_t high = slot;
-        int32_t left = 2 * slot + 1;
-        int32_t right = left + 1;
-        high = left < count && keys[left] > keys[high] ? left : high;
-        high = right < count && keys[right] > keys[high] ? right : high;
-        if (high == slot)
-        {
-            return;
-        }
-        uint64_t swap = keys[slot];
-        keys[slot] = keys[high];
-        keys[high] = swap;
-        slot = high;
-    }
-}
-
 // Adds a pair to the table. A full table keeps the lowest keys: it turns
 // into a max-heap once, and from then on a lower key takes the highest
 // one's place and the higher of the two is dropped. Which pairs are kept
@@ -339,17 +177,14 @@ static void PushPair(m3World* world, uint64_t key)
     }
     if (contacts->pairsHeaped == 0)
     {
-        for (int32_t slot = contacts->pairCount / 2 - 1; slot >= 0; --slot)
-        {
-            SiftDown(contacts->pairKeys, contacts->pairCount, slot);
-        }
+        m3HeapKeys(contacts->pairKeys, contacts->pairCount);
         contacts->pairsHeaped = 1;
     }
     contacts->pairsDropped += 1;
     if (contacts->pairCount > 0 && key < contacts->pairKeys[0])
     {
         contacts->pairKeys[0] = key;
-        SiftDown(contacts->pairKeys, contacts->pairCount, 0);
+        m3SiftDownKey(contacts->pairKeys, contacts->pairCount, 0);
     }
 }
 
@@ -357,13 +192,6 @@ static void EmitPair(m3World* world, int32_t i, int32_t j)
 {
     PushPair(world,
              i < j ? (((uint64_t)i << 32) | (uint64_t)j) : (((uint64_t)j << 32) | (uint64_t)i));
-}
-
-static int CompareKeys(const void* a, const void* b)
-{
-    uint64_t ka = *(const uint64_t*)a;
-    uint64_t kb = *(const uint64_t*)b;
-    return ka < kb ? -1 : (ka > kb ? 1 : 0);
 }
 
 typedef struct m3QueryCtx
@@ -547,6 +375,105 @@ static void EmitCandidates(m3World* world, m3Aabb3d* cache, uint8_t* cacheValid)
     }
 }
 
+// Drops the frozen keys that destroyed shapes left, before the buffer is
+// sorted: each sits below its slot's mark, while the keys a slot's next
+// shape filed since sit above it.
+static void DropDeadFrozenKeys(m3World* world)
+{
+    m3Contacts* contacts = &world->contacts;
+    if (contacts->frozenDeadCount == 0)
+    {
+        return;
+    }
+    int32_t w = 0;
+    for (int32_t k = 0; k < contacts->sleepingPairCount; ++k)
+    {
+        uint64_t key = contacts->sleepingPairKeys[k];
+        if (k < contacts->frozenDeadBefore[(int32_t)(key >> 32)] ||
+            k < contacts->frozenDeadBefore[(int32_t)(key & 0xFFFFFFFFu)])
+        {
+            continue;
+        }
+        contacts->sleepingPairKeys[w++] = key;
+    }
+    contacts->sleepingPairCount = w;
+    memset(contacts->frozenDeadBefore, 0, (size_t)world->shapes.shapeCapacity * sizeof(int32_t));
+    contacts->frozenDeadCount = 0;
+}
+
+// Discoveries append unsorted and may duplicate (both sides of a pair can
+// freeze in different events); one canonical sort plus unique restores
+// the invariant. Rare: only steps with freeze events pay it. spare is the
+// sort's second buffer, or null outside the pair update.
+static void SortFrozenKeys(m3World* world, uint64_t* spare)
+{
+    m3Contacts* contacts = &world->contacts;
+    if (contacts->frozenDirty == 0)
+    {
+        return;
+    }
+    m3SortKeys(contacts->sleepingPairKeys, spare, contacts->sleepingPairCount);
+    int32_t w = 0;
+    for (int32_t k = 0; k < contacts->sleepingPairCount; ++k)
+    {
+        if (w == 0 || contacts->sleepingPairKeys[k] != contacts->sleepingPairKeys[w - 1])
+        {
+            contacts->sleepingPairKeys[w++] = contacts->sleepingPairKeys[k];
+        }
+    }
+    contacts->sleepingPairCount = w;
+    contacts->frozenDirty = 0;
+}
+
+// Files a key in the frozen buffer. A full buffer keeps the lowest keys,
+// as the pair table does: it drops its dead keys and its duplicates
+// first, then a key below its highest takes that one's place. Which keys
+// it keeps then depends on the keys alone, not on the order a discovery
+// meets them in, which follows the tree's shape.
+static void FileFrozenKey(m3World* world, uint64_t key)
+{
+    m3Contacts* contacts = &world->contacts;
+    if (contacts->sleepingPairCount == contacts->pairCapacity)
+    {
+        DropDeadFrozenKeys(world);
+        SortFrozenKeys(world, NULL);
+    }
+    int32_t count = contacts->sleepingPairCount;
+    if (count < contacts->pairCapacity)
+    {
+        contacts->sleepingPairKeys[contacts->sleepingPairCount++] = key;
+        contacts->frozenDirty = 1;
+        return;
+    }
+    // Full and sorted: find where the key belongs.
+    uint64_t* keys = contacts->sleepingPairKeys;
+    int32_t lo = 0;
+    int32_t hi = count;
+    while (lo < hi)
+    {
+        int32_t mid = lo + (hi - lo) / 2;
+        if (keys[mid] < key)
+        {
+            lo = mid + 1;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
+    if (lo < count && keys[lo] == key)
+    {
+        return; // already filed
+    }
+    contacts->pairsDropped += 1; // not carried while frozen
+    if (lo == count || count == 0)
+    {
+        return; // above every kept key
+    }
+    memmove(keys + lo + 1, keys + lo, (size_t)(count - 1 - lo) * sizeof(uint64_t));
+    keys[lo] = key; // the highest key falls off the end
+}
+
 typedef struct m3FreezeCtx
 {
     m3World* world;
@@ -561,21 +488,15 @@ M3_NODISCARD static bool FreezeHit(int32_t other, void* context)
     {
         return true;
     }
-    m3Aabb3d fresh = SphereAabb(ctx->world, other);
+    m3Aabb3d fresh = m3ShapeBounds(ctx->world, other);
     if (!Overlap(&ctx->selfBounds, &fresh))
     {
-        return true;
-    }
-    m3World* world = ctx->world;
-    if (world->contacts.sleepingPairCount == world->contacts.pairCapacity)
-    {
-        world->contacts.pairsDropped += 1; // not carried while frozen
         return true;
     }
     int32_t i = ctx->self;
     uint64_t key = i < other ? (((uint64_t)i << 32) | (uint64_t)other)
                              : (((uint64_t)other << 32) | (uint64_t)i);
-    world->contacts.sleepingPairKeys[world->contacts.sleepingPairCount++] = key;
+    FileFrozenKey(ctx->world, key);
     return true;
 }
 
@@ -586,43 +507,141 @@ M3_NODISCARD static bool FreezeHit(int32_t other, void* context)
 // set; the harvest dedupes. Without it the replay scrubber's seeks
 // diverged: a restored world's full query saw pairs the linear run
 // had never discovered.
+static void DiscoverShapePairs(m3World* world, int32_t sh)
+{
+    if (world->broadphase.proxyIds[sh] != M3_TREE_NULL)
+    {
+        m3FreezeCtx ctx;
+        ctx.world = world;
+        ctx.self = sh;
+        ctx.selfBounds = m3ShapeBounds(world, sh);
+        m3TreeQuery(&world->broadphase.tree, ctx.selfBounds.lo, ctx.selfBounds.hi, FreezeHit, &ctx);
+    }
+    // Planes live outside the tree and pair unconditionally: a
+    // frozen body keeps its ground pair through the buffer.
+    for (int32_t k = 0; k < world->shapes.planeCount; ++k)
+    {
+        int32_t p2 = world->shapes.planeShapes[k];
+        if (!m3PairAllowed(world, p2, sh))
+        {
+            continue;
+        }
+        uint64_t key =
+            p2 < sh ? (((uint64_t)p2 << 32) | (uint64_t)sh) : (((uint64_t)sh << 32) | (uint64_t)p2);
+        FileFrozenKey(world, key);
+    }
+    world->contacts.frozenDirty = 1;
+}
+
 void m3FreezeDiscoverPairs(m3World* world, int32_t body)
 {
     for (int32_t sh = world->bodies.bodyShapeHead[body]; sh >= 0; sh = world->shapes.shapeNext[sh])
     {
-        if (world->shapes.shapePool.alive[sh] == 0)
+        if (world->shapes.shapePool.alive[sh] != 0)
         {
-            continue;
-        }
-        if (world->broadphase.proxyIds[sh] != M3_TREE_NULL)
-        {
-            m3FreezeCtx ctx;
-            ctx.world = world;
-            ctx.self = sh;
-            ctx.selfBounds = SphereAabb(world, sh);
-            m3TreeQuery(&world->broadphase.tree, ctx.selfBounds.lo, ctx.selfBounds.hi, FreezeHit,
-                        &ctx);
-        }
-        // Planes live outside the tree and pair unconditionally: a
-        // frozen body keeps its ground pair through the buffer.
-        for (int32_t k = 0; k < world->shapes.planeCount; ++k)
-        {
-            int32_t p2 = world->shapes.planeShapes[k];
-            if (!m3PairAllowed(world, p2, sh))
-            {
-                continue;
-            }
-            if (world->contacts.sleepingPairCount == world->contacts.pairCapacity)
-            {
-                world->contacts.pairsDropped += 1;
-                continue;
-            }
-            uint64_t key = p2 < sh ? (((uint64_t)p2 << 32) | (uint64_t)sh)
-                                   : (((uint64_t)sh << 32) | (uint64_t)p2);
-            world->contacts.sleepingPairKeys[world->contacts.sleepingPairCount++] = key;
+            DiscoverShapePairs(world, sh);
         }
     }
     world->contacts.frozenDirty = 1;
+}
+
+void m3ShapeJoinsColdPairs(m3World* world, int32_t shape)
+{
+    int32_t body = world->shapes.shapeBody[shape];
+    if (world->bodies.types[body] == (uint8_t)m3_staticBody)
+    {
+        m3WakeAroundShape(world, shape);
+    }
+    else if (world->bodies.awake[body] == 0)
+    {
+        DiscoverShapePairs(world, shape);
+    }
+}
+
+M3_NODISCARD static bool WakeHit(int32_t other, void* context)
+{
+    m3FreezeCtx* ctx = (m3FreezeCtx*)context;
+    m3World* world = ctx->world;
+    int32_t body = world->shapes.shapeBody[other];
+    if (world->bodies.types[body] == (uint8_t)m3_dynamicBody && world->bodies.awake[body] == 0)
+    {
+        m3Aabb3d fresh = m3ShapeBounds(world, other);
+        if (Overlap(&ctx->selfBounds, &fresh))
+        {
+            world->bodies.awake[body] = 1;
+            world->bodies.sleepTimes[body] = 0.0f;
+        }
+    }
+    return true;
+}
+
+M3_NODISCARD static bool SeamHit(int32_t other, void* context)
+{
+    m3FreezeCtx* ctx = (m3FreezeCtx*)context;
+    m3World* world = ctx->world;
+    if (other != ctx->self && world->shapes.shapeType[other] == (uint8_t)m3_heightFieldShape)
+    {
+        m3Aabb3d fresh = m3ShapeBounds(world, other);
+        if (Overlap(&ctx->selfBounds, &fresh))
+        {
+            m3RestartStillness(world, world->shapes.shapeBody[other]);
+        }
+    }
+    return true;
+}
+
+void m3RestartSeams(m3World* world, int32_t shape)
+{
+    if (world->shapes.shapeType[shape] != (uint8_t)m3_heightFieldShape)
+    {
+        return;
+    }
+    // A field whose box in the tree is out of date has moved since the
+    // last step, which restarted it already.
+    m3FreezeCtx ctx;
+    ctx.world = world;
+    ctx.self = shape;
+    ctx.selfBounds = m3ShapeBounds(world, shape);
+    m3TreeQueryMask(&world->broadphase.tree, ctx.selfBounds.lo, ctx.selfBounds.hi, M3_PROXY_STATIC,
+                    SeamHit, &ctx);
+}
+
+void m3WakeAroundShape(m3World* world, int32_t shape)
+{
+    m3RestartSeams(world, shape);
+    if (world->shapes.shapeType[shape] == (uint8_t)m3_planeShape)
+    {
+        for (int32_t b = 0; b < world->bodies.bodyPool.maxIndex; ++b)
+        {
+            if (world->bodies.bodyPool.alive[b] != 0 &&
+                world->bodies.types[b] == (uint8_t)m3_dynamicBody && world->bodies.awake[b] == 0)
+            {
+                world->bodies.awake[b] = 1;
+                world->bodies.sleepTimes[b] = 0.0f;
+            }
+        }
+        return;
+    }
+    if (world->broadphase.proxyIds[shape] == M3_TREE_NULL)
+    {
+        return;
+    }
+    m3FreezeCtx ctx;
+    ctx.world = world;
+    ctx.self = shape;
+    ctx.selfBounds = m3ShapeBounds(world, shape);
+    m3TreeQuery(&world->broadphase.tree, ctx.selfBounds.lo, ctx.selfBounds.hi, WakeHit, &ctx);
+}
+
+void m3WakeAroundBody(m3World* world, int32_t body)
+{
+    for (int32_t sh = world->bodies.bodyShapeHead[body]; sh >= 0; sh = world->shapes.shapeNext[sh])
+    {
+        if (world->shapes.shapePool.alive[sh] != 0)
+        {
+            m3WakeAroundShape(world, sh);
+        }
+    }
 }
 
 // Groups the pair indices by their higher shape slot, a counting sort.
@@ -695,37 +714,17 @@ void m3ForgetShapePairs(m3World* world, int32_t shape)
     {
         memset(&contacts->manifolds[contacts->pairsByHigh[k]], 0, sizeof(m3Manifold));
     }
+    m3ForgetFrozenPairs(world, shape);
+}
+
+void m3ForgetFrozenPairs(m3World* world, int32_t shape)
+{
+    m3Contacts* contacts = &world->contacts;
     if (contacts->sleepingPairCount > contacts->frozenDeadBefore[shape])
     {
         contacts->frozenDeadCount += contacts->frozenDeadBefore[shape] == 0 ? 1 : 0;
         contacts->frozenDeadBefore[shape] = contacts->sleepingPairCount;
     }
-}
-
-// Drops the frozen keys that destroyed shapes left, before the buffer is
-// sorted: each sits below its slot's mark, while the keys a slot's next
-// shape filed since sit above it.
-static void DropDeadFrozenKeys(m3World* world)
-{
-    m3Contacts* contacts = &world->contacts;
-    if (contacts->frozenDeadCount == 0)
-    {
-        return;
-    }
-    int32_t w = 0;
-    for (int32_t k = 0; k < contacts->sleepingPairCount; ++k)
-    {
-        uint64_t key = contacts->sleepingPairKeys[k];
-        if (k < contacts->frozenDeadBefore[(int32_t)(key >> 32)] ||
-            k < contacts->frozenDeadBefore[(int32_t)(key & 0xFFFFFFFFu)])
-        {
-            continue;
-        }
-        contacts->sleepingPairKeys[w++] = key;
-    }
-    contacts->sleepingPairCount = w;
-    memset(contacts->frozenDeadBefore, 0, (size_t)world->shapes.shapeCapacity * sizeof(int32_t));
-    contacts->frozenDeadCount = 0;
 }
 
 void m3UpdatePairs(m3World* world)
@@ -751,26 +750,11 @@ void m3UpdatePairs(m3World* world)
         }
         world->contacts.pairsFullQuery = 0;
     }
-    if (world->contacts.frozenDirty != 0)
-    {
-        // Discoveries append unsorted and may duplicate (both sides
-        // of a pair can freeze in different events); one canonical
-        // sort plus unique restores the invariant. Rare: only steps
-        // with freeze events pay it.
-        qsort(world->contacts.sleepingPairKeys, (size_t)world->contacts.sleepingPairCount,
-              sizeof(uint64_t), CompareKeys);
-        int32_t w = 0;
-        for (int32_t k = 0; k < world->contacts.sleepingPairCount; ++k)
-        {
-            if (w == 0 ||
-                world->contacts.sleepingPairKeys[k] != world->contacts.sleepingPairKeys[w - 1])
-            {
-                world->contacts.sleepingPairKeys[w++] = world->contacts.sleepingPairKeys[k];
-            }
-        }
-        world->contacts.sleepingPairCount = w;
-        world->contacts.frozenDirty = 0;
-    }
+    // Both key buffers sort through one spare, which
+    // m3PairUpdateScratchBytes counts.
+    uint64_t* spare = (uint64_t*)m3StackAlloc(&world->scratch, world->contacts.pairCapacity *
+                                                                   (int32_t)sizeof(uint64_t));
+    SortFrozenKeys(world, spare);
     world->contacts.pairCount = 0;
     world->contacts.pairsHeaped = 0;
     int32_t maxShape = world->shapes.shapePool.maxIndex;
@@ -801,7 +785,7 @@ void m3UpdatePairs(m3World* world)
                 world->broadphase.proxyIds[i] != M3_TREE_NULL &&
                 world->bodies.awake[world->shapes.shapeBody[i]] != 0)
             {
-                cache[i] = SphereAabb(world, i);
+                cache[i] = m3ShapeBounds(world, i);
                 cacheValid[i] = 1;
             }
         }
@@ -820,7 +804,7 @@ void m3UpdatePairs(m3World* world)
             // refresh was a no-op for it every step it slept.
             continue;
         }
-        m3Aabb3d tight = cache != NULL ? cache[i] : SphereAabb(world, i);
+        m3Aabb3d tight = cache != NULL ? cache[i] : m3ShapeBounds(world, i);
         if (!m3TreeContains(&world->broadphase.tree, world->broadphase.proxyIds[i], tight.lo,
                             tight.hi))
         {
@@ -841,6 +825,8 @@ void m3UpdatePairs(m3World* world)
             world->broadphase.moved[i] = 1;
         }
     }
+
+    m3RebuildWornTree(world);
 
     // Plane pass: infinite shapes pair with every allowed sphere.
     for (int32_t k = 0; k < world->shapes.planeCount; ++k)
@@ -896,9 +882,8 @@ void m3UpdatePairs(m3World* world)
     }
 
     // One sort restores the canonical ascending order. Keys are
-    // unique, so the result is independent of the sort implementation.
-    qsort(world->contacts.pairKeys, (size_t)world->contacts.pairCount, sizeof(uint64_t),
-          CompareKeys);
+    // integers, so the order is the one any sort gives.
+    m3SortKeys(world->contacts.pairKeys, spare, world->contacts.pairCount);
     world->contacts.pairIndexFresh = 0;
 }
 
@@ -930,8 +915,8 @@ void m3UpdatePairsBruteForce(m3World* world)
             }
             else
             {
-                m3Aabb3d a = SphereAabb(world, i);
-                m3Aabb3d b = SphereAabb(world, j);
+                m3Aabb3d a = m3ShapeBounds(world, i);
+                m3Aabb3d b = m3ShapeBounds(world, j);
                 candidate = Overlap(&a, &b);
             }
             if (candidate)
@@ -940,6 +925,6 @@ void m3UpdatePairsBruteForce(m3World* world)
             }
         }
     }
-    qsort(world->contacts.pairKeys, (size_t)world->contacts.pairCount, sizeof(uint64_t),
-          CompareKeys); // a full table leaves its heap's order
+    // A full table leaves its heap's order.
+    m3SortKeys(world->contacts.pairKeys, NULL, world->contacts.pairCount);
 }

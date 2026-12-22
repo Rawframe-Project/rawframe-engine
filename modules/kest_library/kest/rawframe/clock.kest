@@ -1,0 +1,93 @@
+module rawframe.clock
+
+// The hour of a World's day. A game declares a component of the type Clock
+// and replicates it; its server sets it, and every side works out the hour
+// from the tick, so a running clock changes nothing and costs nothing to
+// send. A paused World's ticks stand, and its clock with them; a checkpoint
+// keeps both.
+//
+// A day is 24 hours, however long it lasts. The hour is worked out from the
+// tick the clock was set at, never added up tick by tick: for a day of a
+// minute or longer at 60 ticks a second, it is within a second of the day for
+// 2^47 ticks after, more than 70,000 years. Setting the clock starts anew.
+//
+// The hour is that of a whole tick. What it lights changes too little within
+// one to be shown between them.
+
+import std.math
+
+// `hour` is what it showed at `tick`, and `pace` how many hours pass a tick:
+// nought stands still, and below nought runs back.
+struct Clock {
+    hour: f64
+    tick: u64
+    pace: f64
+}
+
+// The way the sun's light travels, as rawframe.model's Sun has it.
+struct Light {
+    directionX: f32
+    directionY: f32
+    directionZ: f32
+}
+
+const DAY: f64 = 24.0
+const TURN: f64 = 6.283185307179586
+
+// `hour` within its day: from nought, and below 24.
+fn within(hour: f64) -> f64 no.alloc deterministic {
+    let left = hour - math.floor(hour / DAY) * DAY
+    // A hair below nought rounds up to the whole day.
+    if left >= DAY || left < 0.0 {
+        return 0.0
+    }
+    return left
+}
+
+// How many ticks from `from` to `to`, below nought when it comes before: a
+// client may be shown a moment before the one its clock was set at.
+fn between(from: u64, to: u64) -> f64 no.alloc no.host deterministic {
+    if to >= from {
+        return f64(to - from)
+    }
+    return -f64(from - to)
+}
+
+// The hour a clock shows at `tick` (world.tick()), from nought and below 24.
+fn now(clock: Clock, tick: u64) -> f64 no.alloc deterministic {
+    return within(clock.hour + clock.pace * between(clock.tick, tick))
+}
+
+// The pace of a day that lasts `ticks` ticks; nought for a day of none.
+fn lasting(ticks: u64) -> f64 no.alloc no.host deterministic {
+    if ticks == u64(0) {
+        return 0.0
+    }
+    return DAY / f64(ticks)
+}
+
+// A clock showing `hour` at `tick` and running at `pace`.
+fn set(hour: f64, pace: f64, tick: u64) -> Clock no.alloc deterministic {
+    return Clock(within(hour), tick, pace)
+}
+
+// The clock at another pace from `tick` on, from the hour it shows there, so
+// nothing jumps.
+fn turned(clock: Clock, pace: f64, tick: u64) -> Clock no.alloc deterministic {
+    return Clock(now(clock, tick), tick, pace)
+}
+
+// The sun's light at `hour`, for a sun that rises at six, stands `noon`
+// radians above the ground at twelve, and sets at eighteen. It rises where a
+// camera of yaw `rises` looks (nought is -Z, a quarter turn -X), and passes
+// noon to the right of there. At night it comes from below the ground.
+fn sun(hour: f64, noon: f64, rises: f64) -> Light no.alloc no.host deterministic {
+    let turn = (hour - 12.0) / DAY * TURN
+    let east = -math.sin(turn)
+    let high = math.cos(turn)
+    let up = high * math.sin(noon)
+    let south = high * math.cos(noon)
+    let x = -math.sin(rises) * east + math.cos(rises) * south
+    let z = -math.cos(rises) * east - math.sin(rises) * south
+    return Light(f32(-x), f32(-up), f32(-z))
+}

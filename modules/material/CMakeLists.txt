@@ -11,7 +11,7 @@ rawframe_module(NAME material
 # The engine's functions, the standard subgraphs, written by
 # tools/make_functions.py.
 foreach(function IN ITEMS checkerboard fractal_noise_2d fresnel polar_coordinates rotate_uv tile_and_offset
-                         triplanar_projection voronoi_2d)
+                         triplanar_projection voronoi_2d water_ripples)
     string(REPLACE "_" ";" words "${function}")
     set(symbol "k")
     foreach(word IN LISTS words)
@@ -45,6 +45,25 @@ if(TARGET rawframe_material_tests)
     rawframe_embedded_file(TARGET rawframe_material_tests
                            FILE "${PROJECT_SOURCE_DIR}/modules/render_scene_gpu/tests/materials/rising_graph.slang"
                            HEADER "rising_graph.h" SYMBOL "kRisingGraph")
+    # A graph colored and lifted by the World's wind, and its Slang.
+    rawframe_embedded_file(TARGET rawframe_material_tests FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/seeds/windy.material"
+                           HEADER "windy_material.h" SYMBOL "kWindyMaterial")
+    rawframe_embedded_file(TARGET rawframe_material_tests
+                           FILE "${PROJECT_SOURCE_DIR}/modules/render_scene_gpu/tests/materials/windy_graph.slang"
+                           HEADER "windy_graph.h" SYMBOL "kWindyGraph")
+    # A graph reading textures in both stages, and its Slang.
+    rawframe_embedded_file(TARGET rawframe_material_tests FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/seeds/heights.material"
+                           HEADER "heights_material.h" SYMBOL "kHeightsMaterial")
+    rawframe_embedded_file(TARGET rawframe_material_tests
+                           FILE "${PROJECT_SOURCE_DIR}/modules/render_scene_gpu/tests/materials/heights_graph.slang"
+                           HEADER "heights_graph.h" SYMBOL "kHeightsGraph")
+    rawframe_embedded_file(TARGET rawframe_material_tests
+                           FILE "${PROJECT_SOURCE_DIR}/modules/render_scene_gpu/tests/materials/heights_graph.json"
+                           HEADER "heights_bindings.h" SYMBOL "kHeightsBindings")
+    # What every scene container declares, which a material's adds to.
+    rawframe_embedded_file(TARGET rawframe_material_tests
+                           FILE "${PROJECT_SOURCE_DIR}/modules/render_scene_gpu/shaders/scene.json"
+                           HEADER "scene_interface.h" SYMBOL "kSceneInterface")
     # A graph whose color is its face's, and the Slang written from
     # it, which the scene's tests draw.
     rawframe_embedded_file(TARGET rawframe_material_tests FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/seeds/facing.material"
@@ -89,6 +108,12 @@ if(TARGET rawframe_material_tests)
     rawframe_embedded_file(TARGET rawframe_material_tests
                            FILE "${PROJECT_SOURCE_DIR}/modules/render_scene_gpu/tests/materials/frosted_graph.slang"
                            HEADER "frosted_graph.h" SYMBOL "kFrostedGraph")
+    # A leaf light shines through, and its Slang.
+    rawframe_embedded_file(TARGET rawframe_material_tests FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/seeds/leaf.material"
+                           HEADER "leaf_material.h" SYMBOL "kLeafMaterial")
+    rawframe_embedded_file(TARGET rawframe_material_tests
+                           FILE "${PROJECT_SOURCE_DIR}/modules/render_scene_gpu/tests/materials/leaf_graph.slang"
+                           HEADER "leaf_graph.h" SYMBOL "kLeafGraph")
 endif()
 rawframe_module_fuzz(NAME material TARGET documents RUNS 10000 SEEDS tests/seeds SOURCES tests/fuzz_material.cpp)
 rawframe_module_fuzz(NAME material TARGET post_processes RUNS 10000 SEEDS tests/post_seeds SOURCES tests/fuzz_post_process.cpp)

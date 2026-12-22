@@ -4,6 +4,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <numbers>
 #include <utility>
 
 namespace rawframe::render_scene_gpu {
@@ -51,6 +52,9 @@ PictureBlock pictureOf(const render_scene::SceneFrame& frame) noexcept {
     case render_scene::Tonemapper::Linear:
         block.tonemapper = {2, 1.03614F, 0, 0};
         break;
+    case render_scene::Tonemapper::Aces:
+        block.tonemapper = {3, 1.50194F, 0, 0};
+        break;
     }
     block.display = {frame.dither ? 1.0F : 0.0F, 0, 0, 0};
     return block;
@@ -92,8 +96,11 @@ FrameBlock blockOf(const render_scene::SceneFrame& frame, std::uint32_t width, s
     const render_scene::SceneLights& kLights = frame.lights;
     block.toSun = {kLights.toSun[0], kLights.toSun[1], kLights.toSun[2], 0};
     block.sun = {kLights.sun[0], kLights.sun[1], kLights.sun[2], kLights.sunWidth};
-    block.sky = {kLights.sky[0], kLights.sky[1], kLights.sky[2], 0};
-    block.ground = {kLights.ground[0], kLights.ground[1], kLights.ground[2], kLights.graded ? 1.0F : 0.0F};
+    const float kShare = kLights.skyShare;
+    block.sky = {kLights.sky[0] * kShare, kLights.sky[1] * kShare, kLights.sky[2] * kShare, 0};
+    block.ground = {kLights.ground[0] * kShare, kLights.ground[1] * kShare, kLights.ground[2] * kShare, 0};
+    block.above = {kLights.above[0], kLights.above[1], kLights.above[2], 0};
+    block.below = {kLights.below[0], kLights.below[1], kLights.below[2], 0};
     block.exposure = {factorOf(frame.exposure), 0, 0, 0};
     block.occlusion = {frame.occlusion.enabled ? 1.0F : 0.0F, 0, 0, 0};
     block.forward = {frame.forward[0], frame.forward[1], frame.forward[2], 0};
@@ -102,6 +109,15 @@ FrameBlock blockOf(const render_scene::SceneFrame& frame, std::uint32_t width, s
     const std::array<float, 2> kNow = split(frame.time[0]);
     const std::array<float, 2> kBefore = split(frame.time[1]);
     block.time = {kNow[0], kNow[1], kBefore[0], kBefore[1]};
+    const auto kWindOf = [](const render_scene::SceneWind& wind) {
+        return std::array<float, 4>{wind.velocity[0], wind.velocity[1], wind.gust, wind.gustSize};
+    };
+    block.wind = kWindOf(frame.wind[0]);
+    block.windBefore = kWindOf(frame.wind[1]);
+    for (std::size_t axis = 0; axis < 2; ++axis) {
+        block.drift.at(axis) = static_cast<float>(frame.wind[0].drift.at(axis));
+        block.drift.at(axis + 2) = static_cast<float>(frame.wind[1].drift.at(axis));
+    }
     block.view = frame.view;
     const render_scene::SceneShadows& kShadows = frame.shadows;
     for (std::size_t at = 0; at < kShadows.count; ++at) {
@@ -128,6 +144,66 @@ FrameBlock blockOf(const render_scene::SceneFrame& frame, std::uint32_t width, s
                           0,
                           0};
     return block;
+}
+
+render::AirBlock
+airBlockOf(const render_scene::SceneFrame& frame, const FrameBlock& block, const Horizon& horizon) noexcept {
+    const render_scene::SceneAir& kAir = frame.air;
+    render::AirBlock made;
+    if (!kAir.enabled) {
+        return made;
+    }
+    // Every way alike is one over the whole sphere's 4π; with no picture,
+    // half sky and half ground.
+    constexpr float kEveryWay = 0.25F / std::numbers::pi_v<float>;
+    const bool kPictured = block.environment[3] > 0.5F;
+    for (std::size_t channel = 0; channel < 3; ++channel) {
+        // The air's color is the sky's as it looks, not the share of it
+        // the surfaces take.
+        const float kSky = frame.lights.sky[channel];
+        const float kAround = kPictured ? kSky * horizon.around[channel] : 0.5F * (kSky + frame.lights.ground[channel]);
+        const float kSun = kPictured ? kSky * horizon.sun[channel] : block.sun[channel] * kEveryWay;
+        made.around[channel] = kAir.albedo[channel] * kAround;
+        made.sun[channel] = kAir.albedo[channel] * kSun;
+        made.toSun[channel] = block.toSun[channel];
+    }
+    made.around[3] = 1;
+    made.sun[3] = kAir.glow;
+    made.toSun[3] = kAir.start;
+    made.layers = {kAir.extinction[0], kAir.extinction[1], kAir.thinning[0], kAir.thinning[1]};
+    made.eye = {kAir.above, 0, 0, 0};
+    return made;
+}
+
+SkyBlock skyOf(const render_scene::SceneFrame& frame, const FrameBlock& block, const Matrix4& toDirection) noexcept {
+    const render_scene::SceneLights& kLights = frame.lights;
+    const auto kLit = [](const std::array<float, 3>& light) {
+        return light[0] > 0 || light[1] > 0 || light[2] > 0;
+    };
+    const bool kShows = kLit(kLights.disc) || kLit(kLights.halo);
+    const float kShown = kLights.skyShown;
+    return SkyBlock{.light = {kLights.sky[0] * kShown, kLights.sky[1] * kShown, kLights.sky[2] * kShown, 0},
+                    .environment = block.environment,
+                    .ground = {kLights.ground[0] * kShown,
+                               kLights.ground[1] * kShown,
+                               kLights.ground[2] * kShown,
+                               kLights.graded ? 1.0F : 0.0F},
+                    .toDirection = toDirection,
+                    .unjittered = block.unjittered,
+                    .previous = block.previous,
+                    .toSun = {kLights.toSun[0], kLights.toSun[1], kLights.toSun[2], kLights.sunWidth * 0.5F},
+                    .disc = {kLights.disc[0], kLights.disc[1], kLights.disc[2], kShows ? 1.0F : 0.0F},
+                    .halo = {kLights.halo[0],
+                             kLights.halo[1],
+                             kLights.halo[2],
+                             kLights.haloSpread > 0 ? 1.0F / kLights.haloSpread : 0.0F}};
+}
+
+render::AirBlock skyAirOf(render::AirBlock air, bool pictured) noexcept {
+    if (pictured) {
+        air.layers[0] = 0;
+    }
+    return air;
 }
 
 std::vector<LightBlock> lightsOf(const render_scene::SceneFrame& frame) {

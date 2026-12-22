@@ -20,6 +20,7 @@
 #include <charconv>
 #include <cmath>
 #include <optional>
+#include <set>
 
 namespace rawframe::world_kest {
 
@@ -156,6 +157,9 @@ result::Result<GameDescription> parseGame(std::string_view text) {
     std::size_t navigationLine = 0;
     std::vector<GameArea> areas;
     std::size_t areaLine = 0;
+    /// The ground textures' lines, in their order.
+    std::vector<std::size_t> groundLines;
+    std::set<std::pair<std::string, std::uint32_t>> groundFours;
     std::size_t mixerLine = 0;
     std::size_t acousticsLine = 0;
     std::size_t firstSoundLine = 0;
@@ -170,6 +174,12 @@ result::Result<GameDescription> parseGame(std::string_view text) {
     std::vector<std::pair<std::size_t, std::string>> uses;
     std::vector<std::pair<std::size_t, std::string>> collisionUses;
     bool haveDefault = false;
+    // What each kind has named so far; a render texture's identities are
+    // the textures'.
+    struct {
+        Taken animators, fonts, labels, materials, meshes, prefabs, scatters, scenes, sequences, sounds, texts,
+            textures, tilemaps;
+    } taken;
     while (!text.empty()) {
         const std::size_t kEnd = text.find('\n');
         std::string_view line = text.substr(0, kEnd);
@@ -239,8 +249,7 @@ result::Result<GameDescription> parseGame(std::string_view text) {
             if (!kId || *kId == 0) {
                 return badLine(number, WorldKestError::BadGameLine, "a prefab line is `prefab <16 hex digits> <file>`");
             }
-            if (std::ranges::contains(game.prefabs, *kId, &GamePrefab::id) ||
-                std::ranges::contains(game.prefabs, kWords[2], &GamePrefab::path)) {
+            if (!taken.prefabs.take(*kId, kWords[2])) {
                 return badLine(number, WorldKestError::BadGameLine, "a prefab's identity and file are used once");
             }
             game.prefabs.push_back(GamePrefab{.id = *kId, .path = std::string{kWords[2]}});
@@ -249,8 +258,7 @@ result::Result<GameDescription> parseGame(std::string_view text) {
             if (!kId || *kId == 0) {
                 return badLine(number, WorldKestError::BadGameLine, "a mesh line is `mesh <16 hex digits> <file>`");
             }
-            if (std::ranges::contains(game.meshes, *kId, &GameMesh::id) ||
-                std::ranges::contains(game.meshes, kWords[2], &GameMesh::path)) {
+            if (!taken.meshes.take(*kId, kWords[2])) {
                 return badLine(number, WorldKestError::BadGameLine, "a mesh's identity and file are used once");
             }
             game.meshes.push_back(GameMesh{.id = *kId, .path = std::string{kWords[2]}});
@@ -260,9 +268,7 @@ result::Result<GameDescription> parseGame(std::string_view text) {
                 return badLine(
                     number, WorldKestError::BadGameLine, "a texture line is `texture <16 hex digits> <file>`");
             }
-            if (std::ranges::contains(game.textures, *kId, &GameTexture::id) ||
-                std::ranges::contains(game.textures, kWords[2], &GameTexture::path) ||
-                std::ranges::contains(game.renderTextures, *kId, &GameRenderTexture::id)) {
+            if (!taken.textures.take(*kId, kWords[2])) {
                 return badLine(number, WorldKestError::BadGameLine, "a texture's identity and file are used once");
             }
             game.textures.push_back(GameTexture{.id = *kId, .path = std::string{kWords[2]}});
@@ -272,8 +278,7 @@ result::Result<GameDescription> parseGame(std::string_view text) {
                 return badLine(
                     number, WorldKestError::BadGameLine, "a tilemap line is `tilemap <16 hex digits> <file>`");
             }
-            if (std::ranges::contains(game.tilemaps, *kId, &GameTilemap::id) ||
-                std::ranges::contains(game.tilemaps, kWords[2], &GameTilemap::path)) {
+            if (!taken.tilemaps.take(*kId, kWords[2])) {
                 return badLine(number, WorldKestError::BadGameLine, "a tilemap's identity and file are used once");
             }
             game.tilemaps.push_back(GameTilemap{.id = *kId, .path = std::string{kWords[2]}});
@@ -283,11 +288,32 @@ result::Result<GameDescription> parseGame(std::string_view text) {
                 return badLine(
                     number, WorldKestError::BadGameLine, "a sequence line is `sequence <16 hex digits> <file>`");
             }
-            if (std::ranges::contains(game.sequences, *kId, &GameSequence::id) ||
-                std::ranges::contains(game.sequences, kWords[2], &GameSequence::path)) {
+            if (!taken.sequences.take(*kId, kWords[2])) {
                 return badLine(number, WorldKestError::BadGameLine, "a sequence's identity and file are used once");
             }
             game.sequences.push_back(GameSequence{.id = *kId, .path = std::string{kWords[2]}});
+        } else if (kKeyword == "vfx") {
+            const auto kId = kWords.size() == 3 ? base::parseHex64(kWords[1]) : std::nullopt;
+            if (!kId || *kId == 0) {
+                return badLine(
+                    number, WorldKestError::BadGameLine, "a visual effect line is `vfx <16 hex digits> <file>`");
+            }
+            if (std::ranges::contains(game.vfx, *kId, &GameVfx::id) ||
+                std::ranges::contains(game.vfx, kWords[2], &GameVfx::path)) {
+                return badLine(
+                    number, WorldKestError::BadGameLine, "a visual effect's identity and file are used once");
+            }
+            game.vfx.push_back(GameVfx{.id = *kId, .path = std::string{kWords[2]}});
+        } else if (kKeyword == "cover") {
+            const auto kId = kWords.size() == 3 ? base::parseHex64(kWords[1]) : std::nullopt;
+            if (!kId || *kId == 0) {
+                return badLine(number, WorldKestError::BadGameLine, "a cover line is `cover <16 hex digits> <file>`");
+            }
+            if (std::ranges::contains(game.covers, *kId, &GameCover::id) ||
+                std::ranges::contains(game.covers, kWords[2], &GameCover::path)) {
+                return badLine(number, WorldKestError::BadGameLine, "a cover's identity and file are used once");
+            }
+            game.covers.push_back(GameCover{.id = *kId, .path = std::string{kWords[2]}});
         } else if (kKeyword == "rendertexture") {
             const bool kShaped = kWords.size() == 4 || kWords.size() == 5;
             const auto kId = kShaped ? base::parseHex64(kWords[1]) : std::nullopt;
@@ -301,8 +327,7 @@ result::Result<GameDescription> parseGame(std::string_view text) {
                                "a render texture line is `rendertexture <16 hex digits> <width> <height> "
                                "[every_frame | on_demand]`, each side 1 to 4096 pixels");
             }
-            if (std::ranges::contains(game.renderTextures, *kId, &GameRenderTexture::id) ||
-                std::ranges::contains(game.textures, *kId, &GameTexture::id)) {
+            if (!taken.textures.takeIdentity(*kId)) {
                 return badLine(
                     number, WorldKestError::BadGameLine, "a render texture's identity is no other texture's");
             }
@@ -314,6 +339,29 @@ result::Result<GameDescription> parseGame(std::string_view text) {
                 .width = static_cast<std::uint32_t>(*kWidth),
                 .height = static_cast<std::uint32_t>(*kHeight),
                 .update = kUpdate == "on_demand" ? RenderTextureUpdate::OnDemand : RenderTextureUpdate::EveryFrame});
+        } else if (kKeyword == "groundtexture") {
+            const bool kShaped = (kWords.size() == 4 || kWords.size() == 5) && kWords[2] == "weights";
+            const auto kId = kShaped ? base::parseHex64(kWords[1]) : std::nullopt;
+            const auto kFour = kWords.size() == 5 ? parseReal(kWords[3], 1, kMaximumGroundFours) : 1.0;
+            if (!kId || *kId == 0 || !kFour || std::floor(*kFour) != *kFour) {
+                return badLine(number,
+                               WorldKestError::BadGameLine,
+                               "a ground texture line is `groundtexture <16 hex digits> weights [<which four layers, "
+                               "1 to 4>] <terrain file>`");
+            }
+            if (!taken.textures.takeIdentity(*kId)) {
+                return badLine(
+                    number, WorldKestError::BadGameLine, "a ground texture's identity is no other texture's");
+            }
+            // Each four of a terrain once, so what a game's grounds take goes
+            // by its terrains and not by its lines.
+            if (!groundFours.emplace(kWords.back(), static_cast<std::uint32_t>(*kFour)).second) {
+                return badLine(
+                    number, WorldKestError::BadGameLine, "a terrain's four layers are given one texture's identity");
+            }
+            game.groundTextures.push_back(GameGroundTexture{
+                .id = *kId, .four = static_cast<std::uint32_t>(*kFour) - 1, .path = std::string{kWords.back()}});
+            groundLines.push_back(number);
         } else if (kKeyword == "layout") {
             // layout <players> then <x> <y> <width> <height> for each player
             const auto kPlayers =
@@ -377,8 +425,7 @@ result::Result<GameDescription> parseGame(std::string_view text) {
                 return badLine(
                     number, WorldKestError::BadGameLine, "a material line is `material <16 hex digits> <file>`");
             }
-            if (std::ranges::contains(game.materials, *kId, &GameMaterial::id) ||
-                std::ranges::contains(game.materials, kWords[2], &GameMaterial::path)) {
+            if (!taken.materials.take(*kId, kWords[2])) {
                 return badLine(number, WorldKestError::BadGameLine, "a material's identity and file are used once");
             }
             game.materials.push_back(GameMaterial{.id = *kId, .path = std::string{kWords[2]}});
@@ -391,8 +438,7 @@ result::Result<GameDescription> parseGame(std::string_view text) {
             if (!kId || *kId == 0) {
                 return badLine(number, WorldKestError::BadGameLine, kShape);
             }
-            if (std::ranges::contains(game.animators, *kId, &GameAnimator::id) ||
-                std::ranges::contains(game.animators, kWords[2], &GameAnimator::path)) {
+            if (!taken.animators.take(*kId, kWords[2])) {
                 return badLine(number, WorldKestError::BadGameLine, "an animator's identity and graph are used once");
             }
             GameAnimator animator{.id = *kId, .path = std::string{kWords[2]}, .parameters = {}, .subset = {}};
@@ -419,7 +465,7 @@ result::Result<GameDescription> parseGame(std::string_view text) {
             if (kWords.size() != 2) {
                 return badLine(number, WorldKestError::BadGameLine, "a scene line is `scene <file>`");
             }
-            if (std::ranges::contains(game.scenes, kWords[1])) {
+            if (!taken.scenes.takeFile(kWords[1])) {
                 return badLine(number, WorldKestError::BadGameLine, "a scene is named once");
             }
             game.scenes.emplace_back(kWords[1]);
@@ -427,7 +473,7 @@ result::Result<GameDescription> parseGame(std::string_view text) {
             if (kWords.size() != 2) {
                 return badLine(number, WorldKestError::BadGameLine, "a scatter line is `scatter <file>`");
             }
-            if (std::ranges::contains(game.scatters, kWords[1])) {
+            if (!taken.scatters.takeFile(kWords[1])) {
                 return badLine(number, WorldKestError::BadGameLine, "a scatter is named once");
             }
             game.scatters.emplace_back(kWords[1]);
@@ -435,7 +481,7 @@ result::Result<GameDescription> parseGame(std::string_view text) {
             if (kWords.size() != 2) {
                 return badLine(number, WorldKestError::BadGameLine, "a text line is `text <file>`");
             }
-            if (std::ranges::contains(game.texts, kWords[1])) {
+            if (!taken.texts.takeFile(kWords[1])) {
                 return badLine(number, WorldKestError::BadGameLine, "a text document is named once");
             }
             game.texts.emplace_back(kWords[1]);
@@ -444,8 +490,7 @@ result::Result<GameDescription> parseGame(std::string_view text) {
             if (!kId || *kId == 0) {
                 return badLine(number, WorldKestError::BadGameLine, "a font line is `font <16 hex digits> <file>`");
             }
-            if (std::ranges::contains(game.fonts, *kId, &GameFont::id) ||
-                std::ranges::contains(game.fonts, kWords[2], &GameFont::path)) {
+            if (!taken.fonts.take(*kId, kWords[2])) {
                 return badLine(number, WorldKestError::BadGameLine, "a font's identity and file are used once");
             }
             game.fonts.push_back(GameFont{.id = *kId, .path = std::string{kWords[2]}});
@@ -459,7 +504,7 @@ result::Result<GameDescription> parseGame(std::string_view text) {
             if (kWords.size() == 6 && kWords[4] == kWords[5]) {
                 return badLine(number, WorldKestError::BadGameLine, "a label's arguments have two names");
             }
-            if (std::ranges::contains(game.labels, *kId, &GameLabel::id)) {
+            if (!taken.labels.takeIdentity(*kId)) {
                 return badLine(number, WorldKestError::BadGameLine, "a label's identity is used once");
             }
             labelLines.push_back(number);
@@ -495,7 +540,7 @@ result::Result<GameDescription> parseGame(std::string_view text) {
             if (!kId || *kId == 0) {
                 return badLine(number, WorldKestError::BadGameLine, "a sound line is `sound <16 hex digits> <file>`");
             }
-            if (std::ranges::contains(audio.sounds, *kId, &GameSound::id)) {
+            if (!taken.sounds.takeIdentity(*kId)) {
                 return badLine(number, WorldKestError::BadGameLine, "a sound's identity is used once");
             }
             audio.sounds.push_back(GameSound{.id = *kId, .path = std::string{kWords[2]}});
@@ -970,6 +1015,12 @@ result::Result<GameDescription> parseGame(std::string_view text) {
     // And be put on a layer, which an editor groups it by.
     game.components.push_back(GameComponent{
         .id = world::Layer::kComponentTypeId, .name = std::string{world::Layer::kComponentName}, .kestType = "Layer"});
+    for (std::size_t at = 0; at < game.groundTextures.size(); ++at) {
+        if (!taken.meshes.hasFile(game.groundTextures[at].path)) {
+            return badLine(
+                groundLines[at], WorldKestError::UnknownName, "a ground texture's terrain is a file a mesh line names");
+        }
+    }
     if (areaLine != 0 && !game.navigation.has_value()) {
         return badLine(areaLine, WorldKestError::BadGameLine, "an area line needs a navigation line");
     }
@@ -1136,7 +1187,7 @@ result::Result<GameDescription> parseGame(std::string_view text) {
     }
     // A label's table is one the game's text comes from.
     for (std::size_t at = 0; at < game.labels.size(); ++at) {
-        if (!std::ranges::contains(game.texts, game.labels[at].table)) {
+        if (!taken.texts.hasFile(game.labels[at].table)) {
             return badLine(labelLines[at], WorldKestError::UnknownName, "a label's table is one a text line names");
         }
     }
@@ -1171,8 +1222,12 @@ std::string pathBeside(std::string_view document, std::string_view named) {
 
 std::vector<std::string> sceneNames(const GameDescription& game) {
     std::vector<std::string> names = game.scenes;
+    Taken taken;
+    for (const std::string& kScene : names) {
+        static_cast<void>(taken.takeFile(kScene));
+    }
     for (const GamePrefab& prefab : game.prefabs) {
-        if (!std::ranges::contains(names, prefab.path)) {
+        if (taken.takeFile(prefab.path)) {
             names.push_back(prefab.path);
         }
     }
@@ -1219,6 +1274,24 @@ std::string spawnValue(const GameDescription& game, std::string_view component, 
         if (kSequence != game.sequences.end() && kComponent != game.components.end() &&
             ofEngineType(*kComponent, "rawframe.sequence.Player")) {
             return std::to_string(kSequence->id);
+        }
+    }
+    // A visual effect by its file, for a player of it.
+    if (value.field == "vfx") {
+        const auto kComponent = std::ranges::find(game.components, component, &GameComponent::name);
+        const auto kVfx = std::ranges::find(game.vfx, value.value, &GameVfx::path);
+        if (kVfx != game.vfx.end() && kComponent != game.components.end() &&
+            ofEngineType(*kComponent, "rawframe.model.Vfx")) {
+            return std::to_string(kVfx->id);
+        }
+    }
+    // A cover by its file, for the entity that shows it.
+    if (value.field == "cover") {
+        const auto kComponent = std::ranges::find(game.components, component, &GameComponent::name);
+        const auto kCover = std::ranges::find(game.covers, value.value, &GameCover::path);
+        if (kCover != game.covers.end() && kComponent != game.components.end() &&
+            ofEngineType(*kComponent, "rawframe.model.Cover")) {
+            return std::to_string(kCover->id);
         }
     }
     if (value.field == "texture") {

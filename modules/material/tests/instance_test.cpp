@@ -93,7 +93,7 @@ RAWFRAME_TEST(AnInstancesOverridesBecomeItsBasesParameters) {
     const auto kRed = instanceValues(kBase, objectOf({{"tint", threeOf(1, 0.25, 0)}}));
     RAWFRAME_EXPECT(kRed.has_value() && kRed->parameters[0] == 1 && kRed->parameters[1] == 0.25F &&
                     kRed->parameters[2] == 0 && kRed->parameters[3] == 0 &&
-                    (kRed->textures == std::array<std::uint64_t, 4>{}));
+                    (kRed->textures == std::array<std::uint64_t, kProgramTextures>{}));
     // An input the base has not; one of another type; its default again; a
     // connection; and a base that is no surface material.
     RAWFRAME_EXPECT(

@@ -1,27 +1,26 @@
 #pragma once
 
-// The particles, trails, and beams on the device (the one GPU
-// simulation): what a view's accounting gives
-// (`rawframe.particles`) drawn the same way by the scene and the canvas.
-// One pool kept from frame to frame, in which each emitter a frame draws
-// holds a ring of its own, cleared by a compute pass when it starts; a
-// compute pass writing the frame's births into the rings; and a pass
-// drawing the ribbons, then every slot of each emitter's ring, over the
-// host's picture, each with its material, hidden and faded by the depth
-// the host gives. Its shaders and pipelines are asked for the first frame
-// that draws any, in the host's picture's format; the frames until the
-// device answers draw none.
+// The particles, trails, and beams on the device: what a view's accounting
+// gives (`rawframe.particles`) drawn the same way by the scene and the
+// canvas. An upload of the frame's particles, points and materials, and a
+// pass drawing the ribbons, then each emitter's particles, over the host's
+// picture, each with its material, hidden and faded by the depth the host
+// gives. Its shaders and pipelines are asked for the first frame that draws
+// any, in the host's picture's format; the frames until the device answers
+// draw none.
 //
 // The host names the open frame's resources as `render::requestKey` names
 // ids, so Maul RHI stays behind the rendering cluster's sources.
 
 #include "rawframe/particles/particles.h"
+#include "rawframe/render/air.h"
 #include "rawframe/render/device.h"
 #include "rawframe/result/result.h"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -30,16 +29,17 @@ namespace rawframe::particles_gpu {
 
 /// The view as the shaders read it (std140): its projection of the
 /// World relative to the eye (column-major); the eye's right and up in the
-/// World's axes, with the particle clock now and its period; and the near
-/// plane, and one where the view is flat, facing straight down its forward
-/// (a canvas's).
+/// World's axes; and the near plane, and one where the view is flat, facing
+/// straight down its forward (a canvas's).
 struct ViewBlock {
     std::array<float, 16> viewProjection{};
     std::array<float, 4> right{};
     std::array<float, 4> up{};
     std::array<float, 4> lens{};
+    /// The air the particles are seen through; none on a canvas.
+    render::AirBlock air{};
 };
-static_assert(sizeof(ViewBlock) == 112, "the particles' shaders read the view as 112 bytes");
+static_assert(sizeof(ViewBlock) == 192, "the particles' shaders read the view as 192 bytes");
 
 /// A material as the shaders read it (std140): its color, a constant
 /// plus a constant times its texture's color (its alpha in the fourth);
@@ -109,23 +109,27 @@ struct Drawing {
     std::optional<std::uint64_t> exposure;
     std::optional<std::uint64_t> depth;
     std::optional<std::array<std::uint32_t, 4>> region;
+    /// The most to upload of the emitters and ribbons (`uploadBytesOf`).
+    std::uint64_t uploadBytes = std::numeric_limits<std::uint64_t>::max();
 };
 
-/// The particles, trails, and beams on the device. An
-/// emitter whose ring the pool cannot hold is left out and counted; a ring
-/// is let go once its emitter is not drawn.
+/// The bytes the emitters and ribbons of `frame` upload where they may take
+/// `most`: the ribbons whole or not at all, then the emitters' particles,
+/// the nearest emitter's first and its nearest first.
+[[nodiscard]] std::uint64_t uploadBytesOf(const particles::Frame& frame, std::uint64_t most);
+
+/// The particles, trails, and beams on the device. It keeps nothing of
+/// them from frame to frame.
 class Particles {
 public:
     /// On `device`, which must be ready and outlive this, drawing into a
-    /// picture of `target`'s format, with a pool of `capacity` particles,
-    /// made the first time a frame draws an emitter.
-    [[nodiscard]] static result::Result<std::unique_ptr<Particles>>
-    create(render::Device& device, Target target, std::uint32_t capacity);
+    /// picture of `target`'s format.
+    [[nodiscard]] static result::Result<std::unique_ptr<Particles>> create(render::Device& device, Target target);
     /// On `device`, which must be `sharing`'s, drawing into a picture of
     /// its format with its shaders and pipelines, so the device
-    /// compiles them once, with a pool of its own.
-    [[nodiscard]] static result::Result<std::unique_ptr<Particles>>
-    create(render::Device& device, const Particles& sharing, std::uint32_t capacity);
+    /// compiles them once.
+    [[nodiscard]] static result::Result<std::unique_ptr<Particles>> create(render::Device& device,
+                                                                           const Particles& sharing);
 
     Particles(const Particles&) = delete;
     Particles& operator=(const Particles&) = delete;
@@ -133,12 +137,10 @@ public:
 
     /// Joins the open frame when `frame` draws emitters or ribbons and the
     /// pipelines their materials blend with are made (asked for here the
-    /// first time): the pool made or imported, each emitter's ring found,
-    /// and its passes added, in order: an upload of what it writes, the
-    /// new rings cleared, the births, a depth of nought where `with` gives
-    /// none, and the drawing over `with.picture`, reading `materials` (by
-    /// their places, a place past them drawing as the first), `view`, and
-    /// what `with` gives.
+    /// first time): its passes added, in order: an upload of what it writes,
+    /// a depth of nought where `with` gives none, and the drawing over
+    /// `with.picture`, reading `materials` (by their places, a place past
+    /// them drawing as the first), `view`, and what `with` gives.
     result::Status declare(const particles::Frame& frame,
                            std::span<const Material> materials,
                            const ViewBlock& view,
@@ -150,15 +152,11 @@ public:
     /// Whether the open frame draws any.
     [[nodiscard]] bool enabled() const noexcept;
 
-    /// The frame ended: a ring a frame that was not submitted would have
-    /// cleared is found again.
-    void ended(bool submitted) noexcept;
-
-    /// The open frame's emitters drawn, those left out, the particles
-    /// spawned, and the ribbons drawn.
+    /// The open frame's emitters, particles, and ribbons drawn.
     [[nodiscard]] std::size_t emittersDrawn() const noexcept;
-    [[nodiscard]] std::size_t emittersLeftOut() const noexcept;
-    [[nodiscard]] std::uint64_t spawned() const noexcept;
+    [[nodiscard]] std::uint64_t particlesDrawn() const noexcept;
+    /// Its particles past what it was given to upload.
+    [[nodiscard]] std::uint64_t particlesLeftOut() const noexcept;
     [[nodiscard]] std::size_t ribbonsDrawn() const noexcept;
 
     struct State;
@@ -167,5 +165,11 @@ private:
     explicit Particles(std::unique_ptr<State> state) noexcept;
     std::unique_ptr<State> state_;
 };
+
+/// The bytes drawing `frame` with `materials` materials writes beside what
+/// `uploadBytesOf` counts, at most: its view's block, its exposure and its
+/// materials, for its host to name before the frame's uploads are shared
+/// (`render::UploadBudget::needs`).
+[[nodiscard]] std::uint64_t besideBytesOf(const particles::Frame& frame, std::size_t materials) noexcept;
 
 } // namespace rawframe::particles_gpu

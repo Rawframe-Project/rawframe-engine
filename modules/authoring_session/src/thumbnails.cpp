@@ -9,6 +9,7 @@
 #include "rawframe/material/material.h"
 #include "rawframe/mesh/mesh.h"
 #include "rawframe/process/child.h"
+#include "rawframe/terrain/ground.h"
 #include "rawframe/texture/texture.h"
 #include "rawframe/world_kest/game_files.h"
 
@@ -61,7 +62,7 @@ std::string planOf(const std::filesystem::path& game,
     for (const content::ManifestEntry& kEntry : entries) {
         const std::string kObject = objectOf(cooked, kEntry).string();
         if (kEntry.type == content::ResourceTypeId{mesh::kMeshType} && asked++ < kMostDrawn) {
-            plan += "mesh\t" + kObject + "\n";
+            plan += "mesh\t" + kObject + "\t" + std::string{kEntry.representation.text()} + "\n";
         } else if (kEntry.type == content::ResourceTypeId{material::kMaterialType} && asked++ < kMostDrawn) {
             plan += "material\t" + kObject + "\t" + hexOf(kEntry.id.value) + "\t" +
                     std::string{kEntry.representation.text()} + "\n";
@@ -76,9 +77,10 @@ std::string planOf(const std::filesystem::path& game,
     const auto kFiles = world_kest::GameFiles::fromDirectory(game, nullptr, world_kest::MeshReading::Named);
     if (kFiles.has_value()) {
         for (const world_kest::GameTextureResource& kTexture : kFiles->textures()) {
-            const auto kEntry =
-                std::ranges::find(entries, content::ResourceId{kTexture.texture}, &content::ManifestEntry::id);
-            if (kEntry != entries.end()) {
+            // The manifest's entries, read in their resources' order.
+            const auto kEntry = std::ranges::lower_bound(
+                entries, content::ResourceId{kTexture.texture}, {}, &content::ManifestEntry::id);
+            if (kEntry != entries.end() && kEntry->id == content::ResourceId{kTexture.texture}) {
                 plan += "texture\t" + std::to_string(kTexture.id) + "\t" + objectOf(cooked, *kEntry).string() + "\n";
             }
         }
@@ -270,7 +272,8 @@ result::Result<Value> meshBoundsOf(const std::filesystem::path& game,
     if (!kObject.has_value()) {
         return kNone();
     }
-    const auto kMesh = mesh::decode(std::as_bytes(std::span{kObject->data(), kObject->size()}));
+    const auto kMesh =
+        terrain::meshIn(kEntry->representation.text(), std::as_bytes(std::span{kObject->data(), kObject->size()}));
     if (!kMesh.has_value() || kMesh->positions.empty()) {
         return kNone();
     }

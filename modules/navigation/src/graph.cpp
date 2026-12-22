@@ -63,9 +63,12 @@ result::Result<std::unique_ptr<Graph>> Graph::create(std::size_t mostPoints, std
     mnavGraphDef def = mnavDefaultGraphDef();
     def.limits.points = static_cast<std::int32_t>(mostPoints);
     def.limits.edges = static_cast<std::int32_t>(mostEdges);
-    const mnavQueryDef kQuery = mnavDefaultQueryDef();
+    // Every point may be visited, and a way as long as its roads give.
+    mnavQueryDef query = mnavDefaultQueryDef();
+    query.limits.nodes = std::max(query.limits.nodes, static_cast<std::int32_t>(mostPoints));
+    query.limits.pathLength = static_cast<float>(kLongestPath);
     if (mnavCreateGraph(&def, &state->graph) != mnav_success ||
-        mnavCreateQuery(&kQuery, &state->query) != mnav_success) {
+        mnavCreateQuery(&query, &state->query) != mnav_success) {
         return refuse(NavigationError::Limit, "a graph or its search could not be made");
     }
     return std::unique_ptr<Graph>{new Graph{std::move(state)}};

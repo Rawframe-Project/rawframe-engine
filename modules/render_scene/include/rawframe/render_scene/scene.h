@@ -11,6 +11,8 @@
 // The projection is reversed-Z with an infinite far plane: the
 // near plane maps to depth one, the horizon to nought.
 
+#include "rawframe/cover/cover.h"
+#include "rawframe/cover/placement.h"
 #include "rawframe/kest/program.h"
 #include "rawframe/material/material.h"
 #include "rawframe/material/post_process.h"
@@ -18,8 +20,11 @@
 #include "rawframe/particles/particles.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/render_scene/components.h"
+#include "rawframe/render_scene/wind.h"
 #include "rawframe/result/result.h"
 #include "rawframe/schema/registry.h"
+#include "rawframe/terrain/ground.h"
+#include "rawframe/texture/texture.h"
 #include "rawframe/view/gizmo.h"
 #include "rawframe/view/headset.h"
 #include "rawframe/view/preview.h"
@@ -28,13 +33,18 @@
 #include "rawframe/world_animation/animation.h"
 #include "rawframe/world_kest/game_files.h"
 
+#include <algorithm>
 #include <array>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace rawframe::render_scene {
@@ -85,17 +95,45 @@ struct SceneTexture {
 };
 
 /// A material's textures: its base, packed, emission, and
-/// normal textures, each none when its identity is nought.
+/// normal textures, each none when its identity is nought; and those a
+/// program material's own table holds, in its slots' order.
 struct SceneTextures {
     SceneTexture base;
     SceneTexture packed;
     SceneTexture emission;
     SceneTexture normal;
+    std::array<SceneTexture, material::kProgramTextures> own{};
 
     friend bool operator==(const SceneTextures&, const SceneTextures&) = default;
     friend auto operator<=>(const SceneTextures& left, const SceneTextures& right) noexcept {
-        return std::tuple{left.base.id, left.packed.id, left.emission.id, left.normal.id} <=>
-               std::tuple{right.base.id, right.packed.id, right.emission.id, right.normal.id};
+        if (const auto kFirst = std::tuple{left.base.id, left.packed.id, left.emission.id, left.normal.id} <=>
+                                std::tuple{right.base.id, right.packed.id, right.emission.id, right.normal.id};
+            kFirst != 0) {
+            return kFirst;
+        }
+        return std::lexicographical_compare_three_way(left.own.begin(),
+                                                      left.own.end(),
+                                                      right.own.begin(),
+                                                      right.own.end(),
+                                                      [](const SceneTexture& one, const SceneTexture& other) {
+                                                          return one.id <=> other.id;
+                                                      });
+    }
+
+    /// Calls `each` with every texture there is: what loads a material's
+    /// textures, follows them, and holds them on the device goes through it,
+    /// so none of the three can miss one.
+    template <typename Self, typename Each> void forEach(this Self& self, Each&& each) {
+        for (auto* texture : {&self.base, &self.packed, &self.emission, &self.normal}) {
+            if (texture->id != 0) {
+                each(*texture);
+            }
+        }
+        for (auto& texture : self.own) {
+            if (texture.id != 0) {
+                each(texture);
+            }
+        }
     }
 };
 
@@ -133,9 +171,22 @@ struct ScenePostProcess {
     friend bool operator==(const ScenePostProcess&, const ScenePostProcess&) = default;
 };
 
+/// A ground as the scenes that show it draw it: its chunks and its pictures.
+struct GroundCut;
+
+/// `ground` cut for drawing, once for every scene that shows it: a large one
+/// takes a tenth of a second and tens of megabytes.
+[[nodiscard]] result::Result<std::shared_ptr<const GroundCut>> cutOf(const terrain::Ground& ground);
+
+/// A mesh models may name; the ground it was made from too where it is a
+/// terrain, which is then drawn in chunks, each culled alone and in the
+/// coarsest of its levels that is within a pixel of the ground. `cut` is
+/// that ground's; without one the scene cuts its own.
 struct SceneMesh {
     std::uint64_t id = 0;
     std::shared_ptr<const mesh::Mesh> mesh;
+    std::shared_ptr<const terrain::Ground> ground;
+    std::shared_ptr<const GroundCut> cut;
 };
 
 /// A model as the extract stage copies it out of the World: owned values,
@@ -304,13 +355,54 @@ struct SceneLights {
     /// light `sky` scales, in place of the sky's and the ground's; nought
     /// for none.
     std::uint64_t environment = 0;
+    /// The picture the sky changes to, nought for none, and how far it has
+    /// gone, from nought to one.
+    std::uint64_t nextEnvironment = 0;
+    float nextShare = 0;
     /// Whether a sky with no picture is drawn as a clear day's, deeper
     /// overhead and paler at the horizon, as an editor's view shows it;
     /// a game's own view draws its light flat.
     bool graded = false;
+    /// The share of the sky's and the ground's light the surfaces take and
+    /// reflect; and what reaches them besides from straight up and from
+    /// straight down, in candela per square meter.
+    float skyShare = 1;
+    /// How much of its look the sky is drawn with: all of it, but in a
+    /// probe's picture the share the surfaces reflect.
+    float skyShown = 1;
+    std::array<float, 3> above{0, 0, 0};
+    std::array<float, 3> below{0, 0, 0};
+    /// The sun's disc in the sky: its middle's luminance and its glow's,
+    /// nought for none, and the radians the glow falls to 1/e across.
+    std::array<float, 3> disc{0, 0, 0};
+    std::array<float, 3> halo{0, 0, 0};
+    float haloSpread = 0;
 
     friend bool operator==(const SceneLights&, const SceneLights&) = default;
 };
+
+/// The air between the eye and what it sees, made sound: its haze's and
+/// its mist's extinction each meter at their height, and one over the
+/// meters each thins to 1/e across, nought for one that never thins;
+/// where the eye is above that height; how far from the eye it begins; the
+/// share of what it scatters that it gives on; and how much of the sun's
+/// light goes on ahead (Henyey and Greenstein's g). `enabled` where either
+/// layer is.
+struct SceneAir {
+    bool enabled = false;
+    std::array<float, 2> extinction{0, 0};
+    std::array<float, 2> thinning{0, 0};
+    float above = 0;
+    float start = 0;
+    std::array<float, 3> albedo{1, 1, 1};
+    float glow = 0;
+
+    friend bool operator==(const SceneAir&, const SceneAir&) = default;
+};
+
+/// The air a game's `Fog` asks for, seen from `eyeHeight` up the World's
+/// Y; none for a game with no fog.
+[[nodiscard]] SceneAir airOf(const std::optional<Fog>& asked, double eyeHeight) noexcept;
 
 /// A punctual light as the extract stage copies it out of the World, where
 /// its entity's pose puts it: a point's or a spot's.
@@ -671,6 +763,41 @@ inline constexpr std::size_t kMostOverlayPieces = 2048;
 /// as the large editors draw theirs.
 inline constexpr float kOverlayBehind = 1.0F;
 
+/// A terrain a model shows, for what reads the ground by place instead of
+/// drawing it (what grows on it, what its hills shade): sample (column, row)
+/// is at `position` plus (column * cell, its height, row * cell) in the
+/// World, and texel (column, row) of its textures, which `Scene::texture`
+/// gives by these identities. `height` is one level of 32-bit floats, in
+/// meters, to be read exactly; `weights` hold four layers each, filtered
+/// (terrain::Pictures), nought past the last. `ground` is what they were
+/// made of: its layers' names, in the textures' order, and its samples for
+/// the CPU (`terrain::heightAt`).
+struct SceneGround {
+    world::EntityHandle entity;
+    std::array<double, 3> position{0, 0, 0};
+    std::uint32_t columns = 0;
+    std::uint32_t rows = 0;
+    float cell = 1;
+    std::uint64_t height = 0;
+    std::array<std::uint64_t, 4> weights{};
+    std::shared_ptr<const terrain::Ground> ground;
+
+    friend bool operator==(const SceneGround&, const SceneGround&) = default;
+};
+
+/// A cover a frame shows on every ground it has the layers of
+/// (`SceneFrame::grounds`): its document, the lines it keeps clear of, the
+/// share of its clumps shown, and each of its materials' places among the
+/// frame's, those the game has not left out.
+struct SceneCover {
+    std::shared_ptr<const cover::Cover> cover;
+    std::vector<cover::Cleared> clears;
+    float density = 1;
+    std::map<std::uint64_t, std::uint32_t> materials;
+
+    friend bool operator==(const SceneCover&, const SceneCover&) = default;
+};
+
 struct SceneFrame {
     /// World axes to the eye's, and the eye's to clip space (reversed-Z,
     /// infinite far).
@@ -684,7 +811,11 @@ struct SceneFrame {
     /// frame before, the same for the first (`Scene::shownAt`).
     std::array<double, 3> eye{0, 0, 0};
     std::array<double, 2> time{0, 0};
+    /// The World's wind, now and the frame before, the same for the first
+    /// (`Scene::blow`).
+    std::array<SceneWind, 2> wind{};
     SceneShadows shadows;
+    SceneAir air;
     SceneTemporal temporal;
     SceneLightShadows lightShadows;
     SceneMetering metering;
@@ -753,6 +884,22 @@ struct SceneFrame {
     std::size_t tracked = 0;
     /// Outside the view.
     std::size_t culled = 0;
+    /// Terrain's chunks among what is drawn, and those out of view.
+    std::size_t chunks = 0;
+    std::size_t chunksCulled = 0;
+    /// Every terrain shown, in view or not, by mesh and then entity; and
+    /// those not listed for being turned or scaled, whose samples lie on no
+    /// grid of the World's.
+    std::vector<SceneGround> grounds;
+    std::size_t groundsAskew = 0;
+    /// The covers shown, by their documents' identities, at most the limit;
+    /// the entities that show one the game has not, the covers past the
+    /// limit, and the pieces of splines past theirs, which nothing keeps
+    /// clear of.
+    std::vector<SceneCover> covers;
+    std::size_t unknownCovers = 0;
+    std::size_t coversOverLimit = 0;
+    std::size_t clearedOverLimit = 0;
     /// Drawing nothing: mesh nought, alpha nought, or a scale of nought.
     std::size_t hidden = 0;
     /// A value not finite.
@@ -791,6 +938,12 @@ struct SceneFrame {
 /// a probe's own bake sees the scene.
 void withoutProbes(SceneFrame& frame) noexcept;
 
+/// The frame as a reflection probe's picture holds it: no probe's old
+/// picture in it, nothing that needs the frames before, the sky at the share
+/// the surfaces reflect of it, and no sun's disc or glow, whose reflection
+/// is each surface's highlight.
+void asReflected(SceneFrame& frame) noexcept;
+
 /// The limit points for the scene: the models one frame queues
 /// (the `recorded_commands_per_frame`, one draw each). Models past
 /// it are left out, from the last in draw order, counted as over the limit.
@@ -811,6 +964,10 @@ struct SceneLimits {
     std::size_t maximumProbesPerCluster = 8;
     /// The post processes a view runs.
     std::size_t maximumPostProcesses = 8;
+    /// The covers a view grows, each document once; and the straight pieces
+    /// of splines they keep clear of, the nearest to the eye.
+    std::size_t maximumCovers = 8;
+    std::size_t maximumClearedPieces = 1024;
     /// The particle, trail, and beam limit points.
     rawframe::particles::Limits particles;
     /// The joint matrices one frame's skinned models are drawn with.
@@ -859,6 +1016,12 @@ inline constexpr std::uint32_t kDefaultMultisamples = 4;
 /// not reused.
 inline constexpr double kCutDistance = 10;
 
+/// A cover the game's description names, by its identity.
+struct SceneCoverDocument {
+    std::uint64_t id = 0;
+    std::shared_ptr<const cover::Cover> cover;
+};
+
 struct SceneSettings {
     /// The game's components of `rawframe.model.Model`'s type, in its order:
     /// an entity may show one of each.
@@ -870,9 +1033,16 @@ struct SceneSettings {
     /// entity's models are drawn where the first one's hand is, where it
     /// is this frame, before any placement.
     std::vector<schema::ComponentTypeId> tracking;
-    /// The game's sun and sky components, if it declares them.
+    /// The game's sun, sky, and fog components, what the sky gives,
+    /// changes to, and the sun's disc, if it declares them.
     std::optional<schema::ComponentTypeId> sun;
     std::optional<schema::ComponentTypeId> sky;
+    std::optional<schema::ComponentTypeId> skyLight;
+    std::optional<schema::ComponentTypeId> skyChange;
+    std::optional<schema::ComponentTypeId> sunDisc;
+    std::optional<schema::ComponentTypeId> fog;
+    /// The game's wind component, if it declares one.
+    std::optional<schema::ComponentTypeId> wind;
     /// The game's point and spot light components.
     std::vector<schema::ComponentTypeId> points;
     std::vector<schema::ComponentTypeId> spots;
@@ -885,6 +1055,17 @@ struct SceneSettings {
     /// The game's trail and beam components.
     std::vector<schema::ComponentTypeId> trails;
     std::vector<schema::ComponentTypeId> beams;
+    /// The game's visual effect components, and the documents they play, by
+    /// the identities its `vfx` lines give them.
+    std::vector<schema::ComponentTypeId> effects;
+    particles::Documents documents;
+    /// The game's cover components, and its covers; the components that make
+    /// an entity a spline, by their names, and those of a spline's points,
+    /// which a cover keeps clear of.
+    std::vector<schema::ComponentTypeId> covers;
+    std::vector<SceneCoverDocument> coverDocuments;
+    std::vector<std::pair<std::string, schema::ComponentTypeId>> splines;
+    std::vector<schema::ComponentTypeId> splinePoints;
     /// The game's meshes, by their identities.
     std::vector<SceneMesh> meshes;
     /// The game's materials, by their identities.
@@ -963,14 +1144,17 @@ public:
     /// a time not finite.
     void shownAt(double seconds) noexcept;
 
+    /// The wind the World names, as extracted; none where it names none.
+    [[nodiscard]] const std::optional<Wind>& extractedWind() const noexcept;
+    /// The wind the frames queued from now are drawn in. Who shows a World
+    /// in several scenes gives each the same one: how far the gusts were
+    /// carried is summed once (`windAfter`).
+    void blow(const SceneWind& wind) noexcept;
+
     /// The view and queue stages, in `present`: the extracted models seen
     /// through `camera` and culled to its view, those in view in the order
     /// of their meshes, then of their entities, then of their components.
     const SceneFrame& queue(const SceneCamera& camera);
-
-    /// The frame last queued was not drawn: the next queues what its
-    /// particles spawned again (`particles::Particles::undrawn`).
-    void undrawn() noexcept;
 
     /// The lines each frame from the next draws, in place of those
     /// before, at most `kMostSceneLines`.
@@ -1007,6 +1191,8 @@ public:
     /// The mesh a Model names by `id`: the game's or the engine's; none for
     /// another.
     [[nodiscard]] std::shared_ptr<const mesh::Mesh> mesh(std::uint64_t id) const;
+    /// A texture a SceneGround names by `id`; none for another.
+    [[nodiscard]] std::shared_ptr<const texture::Texture> texture(std::uint64_t id) const;
 
     struct State;
 
@@ -1035,6 +1221,11 @@ struct GameScene {
     std::optional<schema::ComponentTypeId> contactShadows;
     std::optional<schema::ComponentTypeId> sun;
     std::optional<schema::ComponentTypeId> sky;
+    std::optional<schema::ComponentTypeId> skyLight;
+    std::optional<schema::ComponentTypeId> skyChange;
+    std::optional<schema::ComponentTypeId> sunDisc;
+    std::optional<schema::ComponentTypeId> fog;
+    std::optional<schema::ComponentTypeId> wind;
     std::vector<schema::ComponentTypeId> points;
     std::vector<schema::ComponentTypeId> spots;
     std::vector<schema::ComponentTypeId> probes;
@@ -1045,6 +1236,13 @@ struct GameScene {
     std::vector<schema::ComponentTypeId> emitters;
     std::vector<schema::ComponentTypeId> trails;
     std::vector<schema::ComponentTypeId> beams;
+    /// The visual effects' components and documents.
+    std::vector<schema::ComponentTypeId> effects;
+    particles::Documents documents;
+    std::vector<schema::ComponentTypeId> covers;
+    std::vector<SceneCoverDocument> coverDocuments;
+    std::vector<std::pair<std::string, schema::ComponentTypeId>> splines;
+    std::vector<schema::ComponentTypeId> splinePoints;
     std::vector<SceneMesh> meshes;
 };
 

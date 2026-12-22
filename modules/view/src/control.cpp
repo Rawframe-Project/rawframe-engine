@@ -42,6 +42,7 @@ bool PreviewControl::take(PreviewCamera& camera, const Input& input, ViewSize si
     // Gone from the view, it points at nothing, looking or not.
     if (input.kind == Input::Kind::Leave) {
         camera.pointed(std::nullopt);
+        letGo(camera);
     }
     if (!camera.looking().has_value()) {
         orbiting_.reset();
@@ -60,6 +61,9 @@ bool PreviewControl::take(PreviewCamera& camera, const Input& input, ViewSize si
     } else if (input.kind == Input::Kind::Release && input.button == kLeft) {
         if (const auto kRay = previewRayAt(camera, size, input.x, input.y); kRay.has_value()) {
             camera.released(*kRay);
+        } else {
+            // Let go outside the view: no place to move or choose to.
+            camera.callOff();
         }
     }
     move(camera, input);
@@ -68,6 +72,18 @@ bool PreviewControl::take(PreviewCamera& camera, const Input& input, ViewSize si
         camera.pointed(previewRayAt(camera, size, input.x, input.y));
     }
     return false;
+}
+
+void PreviewControl::letGo(PreviewCamera& camera) noexcept {
+    camera.callOff();
+    turning_.reset();
+    panning_.reset();
+    altOrbiting_.reset();
+    orbiting_.reset();
+    modifiers_ = 0;
+    // What the drags have turned so far stays; the keys fly no more.
+    Steering& steering = camera.steering();
+    steering = Steering{.turn = steering.turn, .pan = steering.pan, .orbit = steering.orbit, .wheel = steering.wheel};
 }
 
 bool PreviewControl::flight(PreviewCamera& camera, const Input& input) {

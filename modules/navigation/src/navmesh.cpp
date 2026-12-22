@@ -3,10 +3,13 @@
 #include "rawframe/navigation/errors.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <map>
 #include <maul-nav/bake.h>
+#include <maul-nav/linkgen.h>
+#include <maul-nav/navflow.h>
 #include <maul-nav/navmesh.h>
 #include <maul-nav/query.h>
 #include <string>
@@ -50,6 +53,33 @@ Point pointOf(const mnavPos3& point) noexcept {
     return {point.x, point.y, point.z};
 }
 
+/// Maul Nav's query filter for `costs`, the default for none; refused for
+/// a cost out of its bounds.
+result::Result<mnavQueryFilter> filterOf(const PathCosts* costs) {
+    mnavQueryFilter filter = mnavDefaultQueryFilter();
+    if (costs == nullptr) {
+        return filter;
+    }
+    for (std::size_t area = 0; area < kAreaTypes; ++area) {
+        const double kMeter = costs->perMeter[area];
+        const double kEntering = costs->entering[area];
+        if (!(kMeter >= MNAV_MIN_AREA_COST && kMeter <= MNAV_MAX_AREA_COST) ||
+            !(kEntering >= 0 && kEntering <= MNAV_MAX_ENTER_COST)) {
+            return refuse(NavigationError::Invalid,
+                          "an area costs a thousandth to a million a meter, and nought to a million to enter");
+        }
+        filter.costs[area] = static_cast<float>(kMeter);
+        filter.enterCosts[area] = static_cast<float>(kEntering);
+    }
+    filter.areas = costs->usable;
+    return filter;
+}
+
+/// How near a portal a point is on it, in meters, and the most portals a
+/// flow step passes for a point on them.
+constexpr double kOnThePortal = 0.001;
+constexpr std::size_t kFlowHops = 64;
+
 /// A tile's place in the grid: its column and row.
 using Place = std::pair<std::int32_t, std::int32_t>;
 
@@ -70,6 +100,12 @@ struct Navmesh::State {
     /// Every committed tile, in place order.
     std::map<Place, Tile> tiles;
     NavmeshStatistics statistics;
+    /// The most tile slots Maul Nav may hold, which never gives one back: a
+    /// commit that adds tiles and takes others away may hold both at once.
+    std::size_t tileSlots = 0;
+    /// Commits made, bakes and link commits both: a flow field is current
+    /// while it holds the count it was built at.
+    std::uint64_t commits = 0;
 
     State() = default;
     State(const State&) = delete;
@@ -285,10 +321,15 @@ result::Status Navmesh::bake(std::span<const Mesh> meshes, const Area& area, std
         state.unstage(staged);
         return committed;
     }
+    const auto kNew = static_cast<std::size_t>(std::ranges::count_if(made, [&state](const auto& tile) {
+        return !state.tiles.contains(tile.first);
+    }));
+    state.tileSlots = std::max(state.tileSlots, state.tiles.size() + kNew);
     for (const Place& kPlace : staged) {
         state.tiles.erase(kPlace);
     }
     state.tiles.merge(made);
+    ++state.commits;
     ++state.statistics.bakes;
     state.statistics.tilesBaked += staged.size();
     state.statistics.tiles = static_cast<std::uint32_t>(state.tiles.size());
@@ -304,21 +345,7 @@ result::Result<Path> Navmesh::path(const Point& from, const Point& to, double re
     if (!finite(from) || !finite(to) || !(std::isfinite(reach) && reach >= 0)) {
         return refuse(NavigationError::Invalid, "a path's ends or reach are not finite");
     }
-    mnavQueryFilter filter = mnavDefaultQueryFilter();
-    if (costs != nullptr) {
-        for (std::size_t area = 0; area < kAreaTypes; ++area) {
-            const double kMeter = costs->perMeter[area];
-            const double kEntering = costs->entering[area];
-            if (!(kMeter >= MNAV_MIN_AREA_COST && kMeter <= MNAV_MAX_AREA_COST) ||
-                !(kEntering >= 0 && kEntering <= MNAV_MAX_ENTER_COST)) {
-                return refuse(NavigationError::Invalid,
-                              "an area costs a thousandth to a million a meter, and nought to a million to enter");
-            }
-            filter.costs[area] = static_cast<float>(kMeter);
-            filter.enterCosts[area] = static_cast<float>(kEntering);
-        }
-        filter.areas = costs->usable;
-    }
+    RAWFRAME_TRY_ASSIGN(const mnavQueryFilter filter, filterOf(costs));
     ++state.statistics.searches;
     const mnavNearest kStart = state.nearestOf(from, reach);
     const mnavNearest kEnd = state.nearestOf(to, reach);
@@ -331,6 +358,14 @@ result::Result<Path> Navmesh::path(const Point& from, const Point& to, double re
             state.query, state.navmesh, kStart.polygon, kStart.point, kEnd.polygon, kEnd.point, &filter, &found),
         "a path could not be searched for"));
     Path path{.end = found.end == mnav_pathFound ? PathEnd::Reached : PathEnd::Partial, .length = 0};
+    path.links.reserve(static_cast<std::size_t>(found.linkCount));
+    for (std::int32_t at = 0; at < found.linkCount; ++at) {
+        const mnavPathLink& kCrossed = found.links[at];
+        path.links.push_back(
+            PathLink{.link = LinkId{.slot = kCrossed.link.slot, .generation = kCrossed.link.generation},
+                     .kind = static_cast<std::uint8_t>(kCrossed.kind),
+                     .point = static_cast<std::size_t>(kCrossed.point)});
+    }
     path.points.reserve(static_cast<std::size_t>(found.pointCount));
     for (std::int32_t at = 0; at < found.pointCount; ++at) {
         path.points.push_back(pointOf(found.points[at]));
@@ -357,6 +392,242 @@ std::optional<Point> Navmesh::nearest(const Point& point, double reach) const {
         return std::nullopt;
     }
     return pointOf(kNearest.point);
+}
+
+namespace {
+
+mnavLinkId idOf(LinkId link) noexcept {
+    return mnavLinkId{.slot = link.slot, .generation = link.generation};
+}
+
+} // namespace
+
+result::Result<LinkId> Navmesh::addLink(const Link& link) {
+    if (!finite(link.start) || !finite(link.end) || !std::isfinite(link.radius) || !std::isfinite(link.cost) ||
+        !std::isfinite(link.width) || link.kind >= kLinkKinds) {
+        return refuse(NavigationError::Invalid, "a link's points, radius, cost and width are finite, its kind 0 to 63");
+    }
+    const mnavLinkDef kDef{.start = posOf(link.start),
+                           .end = posOf(link.end),
+                           .radius = static_cast<float>(link.radius),
+                           .cost = static_cast<float>(link.cost),
+                           .kind = link.kind,
+                           .twoWay = link.twoWay,
+                           .width = static_cast<float>(link.width)};
+    mnavLinkId made{};
+    const mnavResult kStaged = mnavStageLink(state_->navmesh, &kDef, &made);
+    // A value past one of Maul Nav's bounds is the link's fault; room is
+    // the navmesh's.
+    if (kStaged == mnav_errorLimit) {
+        return refuse(NavigationError::Invalid, "a link lies too far out, or its radius, cost or width is too large");
+    }
+    RAWFRAME_TRY(checked(kStaged, "a link was refused"));
+    return LinkId{.slot = made.slot, .generation = made.generation};
+}
+
+result::Status Navmesh::removeLink(LinkId link) {
+    return checked(mnavStageLinkRemoval(state_->navmesh, idOf(link)), "no such link to remove");
+}
+
+result::Status Navmesh::enableLink(LinkId link, bool enabled) {
+    return checked(mnavLink_StageEnable(state_->navmesh, idOf(link), enabled), "no such link to enable");
+}
+
+result::Status Navmesh::commit() {
+    RAWFRAME_TRY(checked(mnavNavmesh_Commit(state_->navmesh), "a navmesh's links could not be committed"));
+    ++state_->commits;
+    return {};
+}
+
+std::optional<LinkState> Navmesh::link(LinkId link) const {
+    mnavLinkState state{};
+    if (mnavLink_GetState(state_->navmesh, idOf(link), &state) != mnav_success) {
+        return std::nullopt;
+    }
+    return LinkState{.attached = state.attached, .enabled = state.enabled};
+}
+
+result::Result<std::vector<Link>> Navmesh::generateLinks(const LinkGeneration& generation) {
+    mnavLinkGenDef def = mnavDefaultLinkGenDef();
+    def.spacing = static_cast<float>(generation.spacing);
+    def.dropMax = static_cast<float>(generation.dropMax);
+    def.jumpMax = static_cast<float>(generation.jumpMax);
+    def.climbMax = static_cast<float>(generation.climbMax);
+    def.detour = static_cast<float>(generation.detour);
+    def.filterDistance = static_cast<float>(generation.filterDistance);
+    def.radius = static_cast<float>(generation.radius);
+    def.dropCost = static_cast<float>(generation.dropCost);
+    def.jumpCost = static_cast<float>(generation.jumpCost);
+    def.dropKind = generation.dropKind;
+    def.jumpKind = generation.jumpKind;
+    std::vector<mnavLinkDef> found(kMaximumGeneratedLinks);
+    std::int32_t count = 0;
+    const mnavResult kMade = mnavQuery_GenerateLinks(state_->query,
+                                                     state_->navmesh,
+                                                     &def,
+                                                     nullptr,
+                                                     nullptr,
+                                                     found.data(),
+                                                     static_cast<std::int32_t>(found.size()),
+                                                     &count);
+    if (kMade == mnav_errorCapacity || (kMade == mnav_errorLimit && count > 0)) {
+        return refuse(NavigationError::Limit,
+                      "more links were made than one generation gives, or a landing meets more polygons than one may");
+    }
+    if (kMade == mnav_errorLimit) {
+        return refuse(NavigationError::Invalid,
+                      "a link generation's value is past its bound, or a landing meets more polygons than one may");
+    }
+    RAWFRAME_TRY(checked(kMade, "links could not be made"));
+    std::vector<Link> links;
+    links.reserve(static_cast<std::size_t>(count));
+    for (std::int32_t at = 0; at < count; ++at) {
+        const mnavLinkDef& kMadeLink = found[static_cast<std::size_t>(at)];
+        links.push_back(Link{.start = pointOf(kMadeLink.start),
+                             .end = pointOf(kMadeLink.end),
+                             .radius = kMadeLink.radius,
+                             .cost = kMadeLink.cost,
+                             .kind = static_cast<std::uint8_t>(kMadeLink.kind),
+                             .twoWay = kMadeLink.twoWay,
+                             .width = kMadeLink.width});
+    }
+    return links;
+}
+
+struct NavmeshFlow::State {
+    mnavNavFlow* field = nullptr;
+    /// The navmesh it was last built on, and its commits then; null before
+    /// a build, or after one that failed.
+    const Navmesh::State* on = nullptr;
+    std::uint64_t commits = 0;
+
+    State() = default;
+    State(const State&) = delete;
+    State& operator=(const State&) = delete;
+    ~State() {
+        mnavDestroyNavFlow(field);
+    }
+};
+
+NavmeshFlow::NavmeshFlow(std::unique_ptr<State> state) noexcept : state_(std::move(state)) {
+}
+
+NavmeshFlow::~NavmeshFlow() = default;
+
+result::Result<std::unique_ptr<NavmeshFlow>> NavmeshFlow::create(const FlowSettings& settings) {
+    if (settings.polygons < 1 || settings.polygons > MNAV_MAX_NAV_FLOW_POLYGONS || settings.tiles < 1 ||
+        settings.tiles > MNAV_MAX_NAV_FLOW_TILES || settings.links < 1 || settings.links > MNAV_MAX_NAV_FLOW_LINKS) {
+        return refuse(NavigationError::Invalid,
+                      "a flow field holds 1 to 16,777,216 polygons and 1 to 1,048,576 tile slots and links");
+    }
+    mnavNavFlowDef def = mnavDefaultNavFlowDef();
+    def.limits.polygons = static_cast<std::int32_t>(settings.polygons);
+    def.limits.tiles = static_cast<std::int32_t>(settings.tiles);
+    def.limits.links = static_cast<std::int32_t>(settings.links);
+    auto state = std::make_unique<State>();
+    RAWFRAME_TRY(checked(mnavCreateNavFlow(&def, &state->field), "a flow field could not be made"));
+    return std::unique_ptr<NavmeshFlow>(new NavmeshFlow(std::move(state)));
+}
+
+FlowSettings Navmesh::flowRoom() const noexcept {
+    const State& state = *state_;
+    const FlowSettings kLeast;
+    const auto kRoom = [](std::uint64_t held, std::uint64_t least, std::uint64_t most) {
+        return static_cast<std::size_t>(std::min(std::bit_ceil(std::max(held, least)), most));
+    };
+    return FlowSettings{.polygons = kRoom(state.statistics.polygons, 1024, MNAV_MAX_NAV_FLOW_POLYGONS),
+                        .tiles = kRoom(state.tileSlots, kLeast.tiles, MNAV_MAX_NAV_FLOW_TILES),
+                        .links = kRoom(static_cast<std::uint64_t>(state.def.limits.links), 1, MNAV_MAX_NAV_FLOW_LINKS)};
+}
+
+bool NavmeshFlow::current(const Navmesh& navmesh) const noexcept {
+    return state_->on == navmesh.state_.get() && state_->commits == navmesh.state_->commits;
+}
+
+result::Status
+Navmesh::buildFlow(NavmeshFlow& flow, std::span<const Point> goals, double reach, const PathCosts* costs) {
+    State& state = *state_;
+    NavmeshFlow::State& field = *flow.state_;
+    field.on = nullptr;
+    if (goals.size() > kMaximumFlowGoals || !(std::isfinite(reach) && reach >= 0) ||
+        !std::ranges::all_of(goals, [](const Point& goal) {
+            return finite(goal);
+        })) {
+        return refuse(NavigationError::Invalid, "a flow field's goals are finite, at most 64, and its reach too");
+    }
+    RAWFRAME_TRY_ASSIGN(const mnavQueryFilter filter, filterOf(costs));
+    std::array<mnavNavFlowGoal, kMaximumFlowGoals> snapped{};
+    std::int32_t count = 0;
+    for (const Point& kGoal : goals) {
+        const mnavNearest kNearest = state.nearestOf(kGoal, reach);
+        if (kNearest.polygon.slot != 0) {
+            snapped[static_cast<std::size_t>(count)] =
+                mnavNavFlowGoal{.polygon = kNearest.polygon, .point = kNearest.point};
+            ++count;
+        }
+    }
+    RAWFRAME_TRY(checked(mnavNavFlow_Build(field.field, state.navmesh, snapped.data(), count, &filter),
+                         "a flow field could not be built"));
+    field.on = &state;
+    field.commits = state.commits;
+    return {};
+}
+
+result::Result<FlowStep> Navmesh::flowStep(const NavmeshFlow& flow, const Point& from, double reach) const {
+    const State& state = *state_;
+    if (!finite(from) || !(std::isfinite(reach) && reach >= 0)) {
+        return refuse(NavigationError::Invalid, "a flow step's point or reach is not finite");
+    }
+    if (!flow.current(*this)) {
+        return refuse(NavigationError::Invalid, "the flow field was not built on the navmesh as it now is");
+    }
+    FlowStep step{.toward = from};
+    const mnavNearest kNearest = state.nearestOf(from, reach);
+    if (kNearest.polygon.slot == 0) {
+        return step;
+    }
+    const Point kFrom = pointOf(kNearest.point);
+    step.toward = kFrom;
+    mnavPolygonId polygon = kNearest.polygon;
+    mnavPolygonFlow way{};
+    double meters = 0;
+    // A point on a portal (as one that walked to it is) still lies in the
+    // polygon it came from: its way on is the next polygon's.
+    for (std::size_t hop = 0; hop < kFlowHops; ++hop) {
+        RAWFRAME_TRY(checked(mnavNavFlow_GetFlow(flow.state_->field, state.navmesh, polygon, &way),
+                             "a flow field could not be read"));
+        if (!std::isfinite(way.cost)) {
+            return step;
+        }
+        // The nearest point of the portal from left to right, which is one
+        // point on a goal's polygon and at a link's takeoff.
+        const Point kLeft = pointOf(way.left);
+        const Point kRight = pointOf(way.right);
+        double along = 0;
+        double across = 0;
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            along += (kFrom[axis] - kLeft[axis]) * (kRight[axis] - kLeft[axis]);
+            across += (kRight[axis] - kLeft[axis]) * (kRight[axis] - kLeft[axis]);
+        }
+        const double kAt = across > 0 ? std::clamp(along / across, 0.0, 1.0) : 0.0;
+        meters = 0;
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            step.toward[axis] = kLeft[axis] + (kAt * (kRight[axis] - kLeft[axis]));
+            const double kSpan = step.toward[axis] - kFrom[axis];
+            meters += kSpan * kSpan;
+        }
+        if (way.next.slot == 0 || way.link.slot != 0 || meters > kOnThePortal * kOnThePortal) {
+            break;
+        }
+        polygon = way.next;
+    }
+    step.found = true;
+    step.arrived = way.next.slot == 0 && way.link.slot == 0;
+    if (way.link.slot != 0) {
+        step.link = LinkId{.slot = way.link.slot, .generation = way.link.generation};
+    }
+    step.remaining = way.cost + std::sqrt(meters);
+    return step;
 }
 
 std::uint64_t Navmesh::fingerprint() const noexcept {

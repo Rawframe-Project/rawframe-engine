@@ -26,10 +26,24 @@ typedef struct m3ShapeCastContext
     int32_t castPointCount;
     float castRadius;
     m3Vec3 translation;
+    float reach; // the cast's extent and m3SweepPad's margin
     m3CastResult best;
     int32_t bestShape;
     m3QueryFilter filter;
 } m3ShapeCastContext;
+
+// Keeps a hit as the cast's best: the shape, its fraction and normal, and
+// the material group of the piece struck.
+static void KeepHit(m3ShapeCastContext* ctx, int32_t shape, float fraction, m3Vec3 normal,
+                    int32_t material)
+{
+    ctx->best.hit = true;
+    ctx->best.fraction = fraction;
+    ctx->best.normal = normal;
+    ctx->best.shapeId = (m3ShapeId){shape + 1, ctx->world->shapes.shapePool.generations[shape]};
+    ctx->best.material = material;
+    ctx->bestShape = shape;
+}
 
 // A cast against a static surface's pieces: its triangles, or a voxel
 // chunk's boxes. The sweeps of the surface and of the cast are relative
@@ -41,6 +55,9 @@ typedef struct SurfaceCast
 {
     m3ShapeCastContext* ctx;
     int32_t shape;
+    int32_t material;            // the piece's material group: a mesh triangle's, else 0
+    const m3HeightFieldData* hf; // a height field target, for its cells' paint
+    int32_t cell;                // the height field cell being tried
     m3Sweep surface;
     m3Sweep cast;
     // The cast's base from fraction 0 to 1 in the surface's frame, its
@@ -54,6 +71,9 @@ static void SurfaceCastBegin(m3ShapeCastContext* ctx, int32_t shape, SurfaceCast
     m3Transform xf = m3ShapeWorldTransform(ctx->world, shape);
     sc->ctx = ctx;
     sc->shape = shape;
+    sc->material = 0;
+    sc->hf = NULL;
+    sc->cell = 0;
     sc->surface.localCenter = (m3Vec3){0.0f, 0.0f, 0.0f};
     sc->surface.c1 = (m3Vec3){(float)(xf.p.x - ctx->base.x), (float)(xf.p.y - ctx->base.y),
                               (float)(xf.p.z - ctx->base.z)};
@@ -94,7 +114,6 @@ static void SurfaceCastBox(const SurfaceCast* sc, float fraction, m3Vec3* lo, m3
 static void CastPiece(SurfaceCast* sc, const m3Vec3* points, int32_t count, m3Vec3 lo, m3Vec3 hi)
 {
     m3ShapeCastContext* ctx = sc->ctx;
-    const m3World* world = ctx->world;
     int32_t shape = sc->shape;
     m3Vec3 pathLo;
     m3Vec3 pathHi;
@@ -114,26 +133,18 @@ static void CastPiece(SurfaceCast* sc, const m3Vec3* points, int32_t count, m3Ve
     input.sweepA = sc->surface;
     input.sweepB = sc->cast;
     input.maxFraction = ctx->best.hit ? ctx->best.fraction : 1.0f;
-    m3TOIOutput out = m3TimeOfImpact(&input);
+    m3TOIOutput out = m3CastTimeOfImpact(&input, m3ProxyIsBox(&input.proxyA));
     if (out.state == m3_toiStateHit &&
         (!ctx->best.hit || out.fraction < ctx->best.fraction ||
          (out.fraction == ctx->best.fraction && shape < ctx->bestShape)))
     {
-        ctx->best.hit = true;
-        ctx->best.fraction = out.fraction;
-        ctx->best.normal = out.normal;
-        ctx->best.shapeId = (m3ShapeId){shape + 1, world->shapes.shapePool.generations[shape]};
-        ctx->bestShape = shape;
+        KeepHit(ctx, shape, out.fraction, out.normal, sc->material);
     }
     else if (out.state == m3_toiStateOverlapped &&
              (!ctx->best.hit || 0.0f < ctx->best.fraction ||
               (0.0f == ctx->best.fraction && shape < ctx->bestShape)))
     {
-        ctx->best.hit = true;
-        ctx->best.fraction = 0.0f;
-        ctx->best.normal = (m3Vec3){0.0f, 0.0f, 0.0f};
-        ctx->best.shapeId = (m3ShapeId){shape + 1, world->shapes.shapePool.generations[shape]};
-        ctx->bestShape = shape;
+        KeepHit(ctx, shape, 0.0f, (m3Vec3){0.0f, 0.0f, 0.0f}, sc->material);
     }
     sc->path.until = ctx->best.hit ? ctx->best.fraction : 1.0f;
 }
@@ -167,8 +178,17 @@ static void CastMesh(m3ShapeCastContext* ctx, int32_t shape)
         m3Vec3 tv[3] = {mesh->vertices[mesh->indices[3 * t + 0]],
                         mesh->vertices[mesh->indices[3 * t + 1]],
                         mesh->vertices[mesh->indices[3 * t + 2]]};
+        sc.material = mesh->triMaterials[t];
         (void)CastTriangle(tv, &sc);
     }
+}
+
+// A height field cell's triangle, wearing its cell's material group.
+M3_NODISCARD static bool CastCellTriangle(const m3Vec3 tri[3], void* context)
+{
+    SurfaceCast* sc = (SurfaceCast*)context;
+    sc->material = sc->hf->materialCount > 0 ? sc->hf->cellMaterials[sc->cell] : 0;
+    return CastTriangle(tri, context);
 }
 
 // Height field grid targets: the same recipe over the triangles of the
@@ -178,8 +198,9 @@ static void CastHeightField(m3ShapeCastContext* ctx, int32_t shape)
     const m3World* world = ctx->world;
     SurfaceCast sc;
     SurfaceCastBegin(ctx, shape, &sc);
-    m3HeightFieldVisitPath(&world->heightFields.hfData[world->shapes.shapeHfIndex[shape]], &sc.path,
-                           CastTriangle, &sc);
+    sc.hf = &world->heightFields.hfData[world->shapes.shapeHfIndex[shape]];
+    sc.cell = 0;
+    m3HeightFieldVisitPath(sc.hf, &sc.path, CastCellTriangle, &sc, &sc.cell);
 }
 
 // Voxel targets: per-box TOI against the merged surface, unextended
@@ -207,6 +228,112 @@ static void CastVoxels(m3ShapeCastContext* ctx, int32_t shape)
                                   (k & 4) != 0 ? hi.z : lo.z};
         }
         CastPiece(&sc, corners, 8, lo, hi);
+    }
+}
+
+// Whether the cast's reach misses a box shape before maxFraction: its
+// path, in the shape's frame where the box is centered, against the box
+// grown by the reach. The tree sweep tests the leaf's box the same way;
+// the shape's own box, turned with its body, is tighter. Its time of
+// impact could then only be a miss, since it stops at most a slop short
+// of the box, and a fraction at maxFraction is still tested. The box
+// grows by a hundred-thousandth of the sizes in play too: the turn into
+// the shape's frame, the growth and the time of impact itself each round
+// in proportion to them, a millimetre at 10 km, and the reach's own
+// margin is a few millimetres.
+M3_NODISCARD static bool BoxOutOfReach(const m3ShapeCastContext* ctx, m3Vec3 half,
+                                       const m3Transform* xf, float maxFraction)
+{
+    m3Vec3 rel = {(float)(ctx->base.x - xf->p.x), (float)(ctx->base.y - xf->p.y),
+                  (float)(ctx->base.z - xf->p.z)};
+    m3Vec3 o = m3InvRotateVec3(xf->q, rel);
+    m3Vec3 d = m3InvRotateVec3(xf->q, ctx->translation);
+    const float origin[3] = {o.x, o.y, o.z};
+    const float path[3] = {d.x, d.y, d.z};
+    float size = m3MaxF(m3MaxF(half.x, half.y), half.z) +
+                 m3MaxF(m3MaxF(m3AbsF(o.x), m3AbsF(o.y)), m3AbsF(o.z)) + m3AbsF(d.x) + m3AbsF(d.y) +
+                 m3AbsF(d.z);
+    float grow = ctx->reach + 1.0e-5f * size;
+    const float extent[3] = {half.x + grow, half.y + grow, half.z + grow};
+    float enter = 0.0f;
+    float leave = maxFraction;
+    for (int32_t k = 0; k < 3; ++k)
+    {
+        if (path[k] == 0.0f)
+        {
+            if (origin[k] < -extent[k] || origin[k] > extent[k])
+            {
+                return true;
+            }
+            continue;
+        }
+        float inverse = 1.0f / path[k];
+        float t1 = (-extent[k] - origin[k]) * inverse;
+        float t2 = (extent[k] - origin[k]) * inverse;
+        enter = m3MaxF(enter, m3MinF(t1, t2));
+        leave = m3MinF(leave, m3MaxF(t1, t2));
+        if (enter > leave)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// A convex target: one TOI against the shape's proxy at rest.
+static void CastConvexTarget(m3ShapeCastContext* ctx, int32_t shape)
+{
+    const m3World* world = ctx->world;
+    int32_t body = world->shapes.shapeBody[shape];
+    m3Vec3 scratch[2];
+    m3TOIInput input;
+    input.proxyA = m3MakeShapeProxy(world, shape, scratch);
+    m3Transform xf = m3ShapeWorldTransform(world, shape);
+    float maxFraction = ctx->best.hit ? ctx->best.fraction : 1.0f;
+    bool box = m3ProxyIsBox(&input.proxyA);
+    if (box && BoxOutOfReach(ctx, input.proxyA.points[6], &xf, maxFraction))
+    {
+        return; // its time of impact could only be a miss
+    }
+    input.proxyB.points = ctx->castPoints;
+    input.proxyB.count = ctx->castPointCount;
+    input.proxyB.radius = ctx->castRadius;
+
+    // The target stands still, so any center gives the same sweep: the
+    // body's where the shape has the body's frame, else the shape's origin.
+    m3Vec3 center = world->shapes.shapeHasOffset[shape] == 0 ? world->bodies.localCenters[body]
+                                                             : (m3Vec3){0.0f, 0.0f, 0.0f};
+    m3Vec3 rlc = m3RotateVec3(xf.q, center);
+    input.sweepA.localCenter = center;
+    input.sweepA.c1 = (m3Vec3){(float)(xf.p.x + (double)rlc.x - ctx->base.x),
+                               (float)(xf.p.y + (double)rlc.y - ctx->base.y),
+                               (float)(xf.p.z + (double)rlc.z - ctx->base.z)};
+    input.sweepA.c2 = input.sweepA.c1;
+    input.sweepA.q1 = xf.q;
+    input.sweepA.q2 = xf.q;
+
+    input.sweepB.localCenter = (m3Vec3){0.0f, 0.0f, 0.0f};
+    input.sweepB.c1 = (m3Vec3){0.0f, 0.0f, 0.0f};
+    input.sweepB.c2 = ctx->translation;
+    input.sweepB.q1 = m3MakeIdentityQuat();
+    input.sweepB.q2 = m3MakeIdentityQuat();
+    input.maxFraction = maxFraction;
+
+    m3TOIOutput out = m3CastTimeOfImpact(&input, box);
+    if (out.state == m3_toiStateHit &&
+        (!ctx->best.hit || out.fraction < ctx->best.fraction ||
+         (out.fraction == ctx->best.fraction && shape < ctx->bestShape)))
+    {
+        KeepHit(ctx, shape, out.fraction, out.normal, 0);
+    }
+    else if (out.state == m3_toiStateOverlapped)
+    {
+        if (!ctx->best.hit || 0.0f < ctx->best.fraction ||
+            (0.0f == ctx->best.fraction && shape < ctx->bestShape))
+        {
+            KeepHit(ctx, shape, 0.0f, (m3Vec3){0.0f, 0.0f, 0.0f},
+                    0); // the start-overlapped contract
+        }
     }
 }
 
@@ -242,55 +369,7 @@ static void ShapeCastTestShape(m3ShapeCastContext* ctx, int32_t shape)
         CastHeightField(ctx, shape);
         return;
     }
-
-    // Convex targets: one TOI against the shape's proxy at rest.
-    m3Vec3 scratch[2];
-    m3TOIInput input;
-    input.proxyA = m3MakeShapeProxy(world, shape, scratch);
-    input.proxyB.points = ctx->castPoints;
-    input.proxyB.count = ctx->castPointCount;
-    input.proxyB.radius = ctx->castRadius;
-
-    const m3Transform* xf = &world->bodies.transforms[body];
-    m3Vec3 rlc = m3RotateVec3(xf->q, world->bodies.localCenters[body]);
-    input.sweepA.localCenter = world->bodies.localCenters[body];
-    input.sweepA.c1 = (m3Vec3){(float)(xf->p.x + (double)rlc.x - ctx->base.x),
-                               (float)(xf->p.y + (double)rlc.y - ctx->base.y),
-                               (float)(xf->p.z + (double)rlc.z - ctx->base.z)};
-    input.sweepA.c2 = input.sweepA.c1;
-    input.sweepA.q1 = xf->q;
-    input.sweepA.q2 = xf->q;
-
-    input.sweepB.localCenter = (m3Vec3){0.0f, 0.0f, 0.0f};
-    input.sweepB.c1 = (m3Vec3){0.0f, 0.0f, 0.0f};
-    input.sweepB.c2 = ctx->translation;
-    input.sweepB.q1 = m3MakeIdentityQuat();
-    input.sweepB.q2 = m3MakeIdentityQuat();
-    input.maxFraction = ctx->best.hit ? ctx->best.fraction : 1.0f;
-
-    m3TOIOutput out = m3TimeOfImpact(&input);
-    if (out.state == m3_toiStateHit &&
-        (!ctx->best.hit || out.fraction < ctx->best.fraction ||
-         (out.fraction == ctx->best.fraction && shape < ctx->bestShape)))
-    {
-        ctx->best.hit = true;
-        ctx->best.fraction = out.fraction;
-        ctx->best.normal = out.normal;
-        ctx->best.shapeId = (m3ShapeId){shape + 1, world->shapes.shapePool.generations[shape]};
-        ctx->bestShape = shape;
-    }
-    else if (out.state == m3_toiStateOverlapped)
-    {
-        if (!ctx->best.hit || 0.0f < ctx->best.fraction ||
-            (0.0f == ctx->best.fraction && shape < ctx->bestShape))
-        {
-            ctx->best.hit = true;
-            ctx->best.fraction = 0.0f; // the start-overlapped contract
-            ctx->best.normal = (m3Vec3){0.0f, 0.0f, 0.0f};
-            ctx->best.shapeId = (m3ShapeId){shape + 1, world->shapes.shapePool.generations[shape]};
-            ctx->bestShape = shape;
-        }
-    }
+    CastConvexTarget(ctx, shape);
 }
 
 // A plane target for a convex cast: conservative advance along the
@@ -348,12 +427,7 @@ static void ShapeCastTestPlane(m3ShapeCastContext* ctx, int32_t shape)
                 if (!ctx->best.hit || 0.0f < ctx->best.fraction ||
                     (0.0f == ctx->best.fraction && shape < ctx->bestShape))
                 {
-                    ctx->best.hit = true;
-                    ctx->best.fraction = 0.0f;
-                    ctx->best.normal = (m3Vec3){0.0f, 0.0f, 0.0f};
-                    ctx->best.shapeId =
-                        (m3ShapeId){shape + 1, world->shapes.shapePool.generations[shape]};
-                    ctx->bestShape = shape;
+                    KeepHit(ctx, shape, 0.0f, (m3Vec3){0.0f, 0.0f, 0.0f}, 0);
                 }
             }
             return;
@@ -362,12 +436,7 @@ static void ShapeCastTestPlane(m3ShapeCastContext* ctx, int32_t shape)
         {
             if (t < maxFraction || (t == maxFraction && (!ctx->best.hit || shape < ctx->bestShape)))
             {
-                ctx->best.hit = true;
-                ctx->best.fraction = t;
-                ctx->best.normal = n;
-                ctx->best.shapeId =
-                    (m3ShapeId){shape + 1, world->shapes.shapePool.generations[shape]};
-                ctx->bestShape = shape;
+                KeepHit(ctx, shape, t, n, 0);
             }
             return;
         }
@@ -379,10 +448,11 @@ static void ShapeCastTestPlane(m3ShapeCastContext* ctx, int32_t shape)
     }
 }
 
-M3_NODISCARD static bool ShapeCastCallback(int32_t shape, void* userContext)
+static float ShapeCastCallback(int32_t shape, void* userContext)
 {
-    ShapeCastTestShape((m3ShapeCastContext*)userContext, shape);
-    return true;
+    m3ShapeCastContext* ctx = (m3ShapeCastContext*)userContext;
+    ShapeCastTestShape(ctx, shape);
+    return ctx->best.hit ? ctx->best.fraction : 1.0f;
 }
 
 static m3CastResult CastConvexFiltered(const m3World* worldPtr, m3Pos3 base, const m3Vec3* points,
@@ -424,24 +494,20 @@ static m3CastResult CastConvexFiltered(const m3World* worldPtr, m3Pos3 base, con
     ctx.translation = translation;
     ctx.bestShape = INT32_MAX;
 
-    // Candidates: the swept box padded by radius and point extent.
+    // Candidates: the leaves the cast's reach sweeps into, nearest first,
+    // each cutting the sweep at its hit. The reach is the cast's extent
+    // and m3SweepPad's margin, so a skipped leaf could only have been hit
+    // later than the hit kept.
     float extent = radius;
     for (int32_t k = 0; k < pointCount; ++k)
     {
         extent = m3MaxF(extent, sqrtf(m3Dot3(points[k], points[k])) + radius);
     }
-    double lo[3];
-    double hi[3];
-    double ex = base.x + (double)translation.x;
-    double ey = base.y + (double)translation.y;
-    double ez = base.z + (double)translation.z;
-    lo[0] = (base.x < ex ? base.x : ex) - (double)extent;
-    lo[1] = (base.y < ey ? base.y : ey) - (double)extent;
-    lo[2] = (base.z < ez ? base.z : ez) - (double)extent;
-    hi[0] = (base.x > ex ? base.x : ex) + (double)extent;
-    hi[1] = (base.y > ey ? base.y : ey) + (double)extent;
-    hi[2] = (base.z > ez ? base.z : ez) + (double)extent;
-    m3TreeQuery(&world->broadphase.tree, lo, hi, ShapeCastCallback, &ctx);
+    double origin[3] = {base.x, base.y, base.z};
+    double delta[3] = {(double)translation.x, (double)translation.y, (double)translation.z};
+    double pad = m3SweepPad(delta, (double)extent);
+    ctx.reach = (float)pad;
+    m3TreeSweep(&world->broadphase.tree, origin, delta, pad, 1.0f, ShapeCastCallback, &ctx);
 
     for (int32_t k = 0; k < world->shapes.planeCount; ++k)
     {

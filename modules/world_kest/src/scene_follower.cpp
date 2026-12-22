@@ -1,6 +1,7 @@
 #include "scene_follower.h"
 
 #include "rawframe/base/sha256.h"
+#include "rawframe/document/source_text.h"
 
 #include <algorithm>
 #include <cstring>
@@ -78,7 +79,11 @@ std::vector<std::optional<std::string>> readScenes(const std::filesystem::path& 
     std::vector<std::optional<std::string>> texts;
     for (const std::string& path : paths) {
         std::ifstream file{directory / path, std::ios::binary};
-        texts.push_back(file ? std::optional{std::string{std::istreambuf_iterator<char>{file}, {}}} : std::nullopt);
+        std::optional<std::string>& text = texts.emplace_back(
+            file ? std::optional{std::string{std::istreambuf_iterator<char>{file}, {}}} : std::nullopt);
+        if (text.has_value()) {
+            document::endLinesWithLineFeeds(*text);
+        }
     }
     return texts;
 }

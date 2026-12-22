@@ -18,7 +18,8 @@
 # compiles each entry for SHADER_MODEL, 6.1 for one reading the view index, 6.2
 # with 16-bit types for a module declaring Float16, to DIR/NAME.dxil without
 # reflection or debug data, and with the float math as the source writes it
-# (DXC_FLAGS). HLSL that reads a loop's variable after its continue
+# (DXC_FLAGS). Loads a loop would read too late are copied first
+# (tools/spirv_loads.py). HLSL that reads a loop's variable after its continue
 # block has stepped it is refused (stale_reads). spirv-cross and dxc must be on
 # the path, each the one this release pins (tools/shader_tools.py), or the
 # script refuses to run.
@@ -193,6 +194,7 @@ def main():
     spirv_path, reflection_path, folder = sys.argv[1:]
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import shader_tools
+    import spirv_loads
     shader_tools.refuse_unpinned("mrhi_dxil", shader_tools.CROSSING)
     writer = load_writer()
     try:
@@ -202,6 +204,7 @@ def main():
             reflection = json.load(f)
         entries = reflection["entries"]
         placed = place_heaps(writer, place_root(writer, code))
+        placed, _ = spirv_loads.copy_loop_loads(placed)
         float16 = writer.CAPABILITY_FLOAT16 in writer.capabilities(code)
         declaration, defines = constant_defines(writer, reflection.get("constants", []),
                                                 writer.fixed_constants(code))

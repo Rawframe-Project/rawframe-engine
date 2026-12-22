@@ -31,6 +31,8 @@
 // their alpha cutoff, and each point's normal and roughness where a
 // screen-space effect asks for them.
 
+import air;
+import light;
 import lighting;
 import material;
 
@@ -81,12 +83,24 @@ struct Frame
     // vertices reads them.
     float4 eye;
     float4 time;
+    // The World's wind, now and the frame before: its velocity along x and
+    // z, its gust and the gusts' size; and its drift, now and the frame
+    // before.
+    float4 wind;
+    float4 windBefore;
+    float4 drift;
     // The view's turn from the World's axes to the eye's, which a
     // material's transform reads.
     float4x4 view;
     // How an editor's preview draws: nought lit, one its surfaces'
     // own colors, two their normals as colors.
     float4 mode;
+    // What reaches every surface besides from straight up and from straight
+    // down.
+    float4 above;
+    float4 below;
+    // The air between the eye and everything it sees.
+    Air air;
 }
 
 // A point or spot light: its place relative to the eye and its
@@ -252,6 +266,8 @@ Corner vs(Vertex vertex)
     here.uv = vertex.uv;
     here.color = vertex.color;
     here.time = frame.time.xy;
+    here.wind = frame.wind;
+    here.drift = frame.drift.xy;
     here.view = normalize(-still);
     here.material = uint(vertex.material);
     here.spaces = spacesOf(vertex.model0, vertex.model1, vertex.model2);
@@ -266,6 +282,8 @@ Corner vs(Vertex vertex)
     Placed there = here;
     there.position = stillThen + frame.eye.xyz;
     there.time = frame.time.zw;
+    there.wind = frame.windBefore;
+    there.drift = frame.drift.zw;
     there.view = normalize(-stillThen);
     // The model's rows the frame before's; the view the frame's own.
     there.spaces.model0 = vertex.previous0;
@@ -299,6 +317,24 @@ bool unreadable(Corner corner)
                  corner.model2.x);
 }
 
+// Whether the face seen is its model's front: a mirrored model's faces wind
+// the other way, so the rasterizer has it wrong there.
+bool frontOf(Corner corner, bool front)
+{
+    return front != (dot(corner.model0.xyz, cross(corner.model1.xyz, corner.model2.xyz)) < 0.0);
+}
+
+// A double-sided material's back is lit as a front of its own: its frame
+// turned about, as glTF has it, before the material reads it.
+void turnBack(inout Point point)
+{
+    if (!point.front && (uint(materials[blobOf(point.material) + 3u].w) & 64u) != 0u)
+    {
+        point.normal = -point.normal;
+        point.tangent = -point.tangent;
+    }
+}
+
 // Where the material is evaluated at `corner`: the coordinates'
 // derivatives taken before anything branches; `front` whether the face
 // drawn is the front.
@@ -314,9 +350,12 @@ Point pointOf(Corner corner, bool front)
     point.material = corner.material;
     point.position = corner.placed + frame.eye.xyz;
     point.time = frame.time.xy;
+    point.wind = frame.wind;
+    point.drift = frame.drift.xy;
     point.view = normalize(-corner.placed);
-    point.front = front;
+    point.front = frontOf(corner, front);
     point.spaces = spacesOf(corner.model0, corner.model1, corner.model2);
+    turnBack(point);
     return point;
 }
 
@@ -398,6 +437,17 @@ float3 irradianceAt(float3 normal)
                        frame.irradiance[6].rgb * (0.315392 * (3.0 * normal.z * normal.z - 1.0)) +
                        frame.irradiance[8].rgb * (0.546274 * (normal.x * normal.x - normal.y * normal.y));
     return max(sum, float3(0.0));
+}
+
+// What the sky and the ground give a surface facing `normal`, over π: the
+// sky's picture's irradiance where there is one, and what the game adds
+// from above and below.
+float3 givenFrom(float3 normal)
+{
+    const float up = 0.5 + 0.5 * normal.y;
+    const float3 looks = frame.environment.w > 0.5 ? frame.sky.rgb * irradianceAt(normal)
+                                                   : lerp(frame.ground.rgb, frame.sky.rgb, up);
+    return looks + lerp(frame.below.rgb, frame.above.rgb, up);
 }
 
 // Of the light a surface reflects from all around, the scale on what it
@@ -598,6 +648,14 @@ uint4 clusterOf(float3 placed)
     return ranges[(slice * grid.y + y) * grid.x + x];
 }
 
+// The side of a surface the light from `toward` falls on, its normal: its
+// own, or, for a thin wall that scatters what falls on its far side
+// through, that side's, so the wall is not found in its own shadow.
+float3 litSide(Surface surface, float3 normal, float3 toward)
+{
+    return surface.scatters && dot(normal, toward) < 0.0 ? -normal : normal;
+}
+
 // The illuminance the point and spot lights of the cluster `range` give
 // `placed`: each light's inverse square windowed to nought at its range, a
 // spot's also faded across its cone's edge.
@@ -637,10 +695,11 @@ float3 punctual(uint4 range, float3 placed, float3 normal, Surface surface, floa
                             : axes.y >= axes.z                   ? (toLight.y <= 0.0 ? 2u : 3u)
                                                                  : (toLight.z <= 0.0 ? 4u : 5u);
                 }
-                falloff *= lightShadow(slots[slot], placed, normal);
+                falloff *= lightShadow(slots[slot], placed, litSide(surface, normal, toward));
             }
             sum += light.intensity.rgb * falloff *
-                   (reflected(surface, normal, toEye, toward) + passed(surface, normal, toEye, toward));
+                   (reflected(surface, normal, toEye, toward) + passed(surface, normal, toEye, toward) +
+                    scattered(surface, normal, toEye, toward));
         }
     }
     return sum;
@@ -770,9 +829,12 @@ Lit shaded(Corner corner, bool decaled, bool front)
     point.material = corner.material;
     point.position = corner.placed + frame.eye.xyz;
     point.time = frame.time.xy;
+    point.wind = frame.wind;
+    point.drift = frame.drift.xy;
     point.view = toEye;
-    point.front = front;
+    point.front = frontOf(corner, front);
     point.spaces = spacesOf(corner.model0, corner.model1, corner.model2);
+    turnBack(point);
     const Evaluated evaluated = Material.evaluate(point);
     float3 color = evaluated.color;
     float3 normal = evaluated.normal;
@@ -780,7 +842,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
     // Entry "fsDecaled", for frames with decals: under them.
     if (decaled && frame.decals.x > 0.5)
     {
-        decalled(range, corner.placed, normalize(corner.normal), along, aside, color, normal, roughness);
+        decalled(range, corner.placed, point.normal, along, aside, color, normal, roughness);
     }
     const float opacity = evaluated.opacity;
     const float metalness = evaluated.metalness;
@@ -814,7 +876,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
     // Drawn after the opaque without writing depth, a volume's far side
     // would be drawn over its near: it is seen by its near faces alone, a
     // thin wall by both.
-    if (transmission > 0.0 && !evaluated.thinWalled && !front)
+    if (transmission > 0.0 && !evaluated.thinWalled && !point.front)
     {
         discard;
     }
@@ -836,9 +898,15 @@ Lit shaded(Corner corner, bool decaled, bool front)
         // height, the copy's levels each halved from the one before.
         const float lobe = roughness * roughness * size.y;
         const float level = clamp(log2(1.0 + lobe), 0.0, float(levels - 1));
-        const float3 seen =
-            behindTexture.SampleLevel(environmentSampler, clamp(place, float2(0.0), float2(1.0)), level).rgb /
+        float3 seen =
+            bounded(behindTexture.SampleLevel(environmentSampler, clamp(place, float2(0.0), float2(1.0)), level).rgb) /
             max(exposure[0].value.y, 1e-12);
+        // The copy has the air of the whole way to the eye, and what is
+        // before the model comes over its light again.
+        if (frame.air.around.w > 0.5)
+        {
+            seen = airOff(frame.air, corner.placed, seen);
+        }
         through = evaluated.transmissionDepth > 0.0 && travelled > 0.0
                       ? pow(evaluated.transmissionColor, float3(travelled / evaluated.transmissionDepth))
                       : float3(1.0);
@@ -847,6 +915,10 @@ Lit shaded(Corner corner, bool decaled, bool front)
     Surface surface;
     surface.diffuse = color * (1.0 - metalness) * (1.0 - transmission);
     surface.headOn = lerp(reflectance * reflectance * evaluated.specular, color, metalness);
+    // At a grazing angle a metal reflects all. Of a dielectric's reflection
+    // its specular color and weight are a scale there as they are head on,
+    // as OpenPBR has the color; glTF would have the weight alone.
+    surface.grazing = lerp(min(evaluated.specular, float3(1.0)), float3(1.0), metalness);
     surface.roughness = roughness;
     surface.coat = evaluated.coat;
     surface.coatRoughness = evaluated.coatRoughness;
@@ -858,12 +930,25 @@ Lit shaded(Corner corner, bool decaled, bool front)
     surface.across = float3(0.0);
     if (surface.anisotropy > 0.0)
     {
-        const float3 tangent = normalize(corner.tangent.xyz - normal * dot(normal, corner.tangent.xyz));
-        const float3 bitangent = cross(normal, tangent) * corner.tangent.w;
+        const float3 tangent = normalize(point.tangent.xyz - normal * dot(normal, point.tangent.xyz));
+        const float3 bitangent = cross(normal, tangent) * point.tangent.w;
         const float3 turned =
             tangent * cos(evaluated.anisotropyRotation) + bitangent * sin(evaluated.anisotropyRotation);
         surface.along = normalize(turned - normal * dot(normal, turned));
         surface.across = cross(normal, surface.along);
+    }
+    // A thin wall scatters some of its diffuse light within it, and what is
+    // scattered leaves by both its sides, more by the far one the more
+    // forward it scatters.
+    surface.scatters = evaluated.subsurface > 0.0 && evaluated.thinWalled;
+    surface.beyond = float3(0.0);
+    if (surface.scatters)
+    {
+        const float3 within =
+            evaluated.subsurface * evaluated.subsurfaceColor * ((1.0 - metalness) * (1.0 - transmission));
+        surface.diffuse = surface.diffuse * (1.0 - evaluated.subsurface) +
+                          within * (0.5 - 0.5 * evaluated.subsurfaceAnisotropy);
+        surface.beyond = within * (0.5 + 0.5 * evaluated.subsurfaceAnisotropy);
     }
     surface.transmission = transmission;
     surface.tint = color * through;
@@ -873,16 +958,24 @@ Lit shaded(Corner corner, bool decaled, bool front)
     // an opaque model the prepass saw, which a transmitting one is not.
     const bool prepassed = opacity >= 0.999 && transmission <= 0.0;
     const float contact = frame.contact.x > 0.5 && prepassed ? contactTexture.Load(int3(texel, 0)).r : 1.0;
-    const float3 direct = frame.sun.rgb * sunlit(corner.placed, normal, pixel) * contact *
-                              (reflected(surface, normal, toEye, frame.toSun.xyz) +
-                               passed(surface, normal, toEye, frame.toSun.xyz)) +
-                          punctual(range, corner.placed, normal, surface, toEye);
+    const float3 sun = frame.sun.rgb * sunlit(corner.placed, litSide(surface, normal, frame.toSun.xyz), pixel);
+    float3 direct = sun * contact *
+                        (reflected(surface, normal, toEye, frame.toSun.xyz) +
+                         passed(surface, normal, toEye, frame.toSun.xyz)) +
+                    punctual(range, corner.placed, normal, surface, toEye);
+    // The contact shadows march from the side the eye sees, where a wall lit
+    // from behind stands between the two.
+    if (surface.scatters)
+    {
+        direct += sun * scattered(surface, normal, toEye, frame.toSun.xyz);
+    }
     // The sky above and the ground below: their light across the
     // normal's side, diffused, and along the reflection, the Fresnel of a
     // rough surface; what the material occludes of both.
     const float nv = max(dot(normal, toEye), 0.0);
     const float3 sheen =
-        surface.headOn + (max(float3(1.0 - surface.roughness), surface.headOn) - surface.headOn) * pow(1.0 - nv, 5.0);
+        surface.headOn +
+        (max((1.0 - surface.roughness) * surface.grazing, surface.headOn) - surface.headOn) * fifth(nv);
     // An anisotropic surface reflects about a normal bent toward the
     // stretch, as KHR_materials_anisotropy's sample renderer bends it.
     float3 mirrored = reflect(-toEye, normal);
@@ -892,17 +985,17 @@ Lit shaded(Corner corner, bool decaled, bool front)
         const float bend = pow(1.0 - surface.anisotropy * (1.0 - surface.roughness), 4.0);
         mirrored = reflect(-toEye, normalize(lerp(grain, normal, bend)));
     }
-    // With the sky's picture, its irradiance across the normal's
-    // side.
-    float3 around = lerp(frame.ground.rgb, frame.sky.rgb, 0.5 + 0.5 * normal.y);
-    if (frame.environment.w > 0.5)
+    float3 around = givenFrom(normal);
+    // And what a thin wall scatters through of what is behind it.
+    float3 scatteredAround = float3(0.0);
+    if (surface.scatters)
     {
-        around = frame.sky.rgb * irradianceAt(normal);
+        scatteredAround = surface.beyond * givenFrom(-normal);
     }
     // Along the reflection, the cluster's probes that hold the point,
     // weighed by the split sum.
     const float2 scaleBias = environmentBrdf(surface.roughness, nv);
-    const float3 split = surface.headOn * scaleBias.x + scaleBias.y;
+    const float3 split = surface.headOn * scaleBias.x + surface.grazing * scaleBias.y;
     float left;
     const float3 probed = probedAlong(range, corner.placed, mirrored, surface.roughness, left);
     // What they left, the sky's picture's level for the roughness, by the
@@ -927,7 +1020,15 @@ Lit shaded(Corner corner, bool decaled, bool front)
     {
         const float4 met = reflectionTexture.Load(int3(texel, 0));
         const float3 weight = left < 1.0 || frame.environment.w > 0.5 ? split : sheen;
-        alongReflection = lerp(alongReflection, weight * met.rgb / max(exposure[0].value.y, 1e-12), met.a);
+        float3 shown = met.rgb / max(exposure[0].value.y, 1e-12);
+        // What it met has the air of its own way to the eye, as long as the
+        // way over this point, and what is before the point comes over it
+        // again.
+        if (frame.air.around.w > 0.5)
+        {
+            shown = airOff(frame.air, corner.placed, shown);
+        }
+        alongReflection = lerp(alongReflection, weight * shown, met.a);
     }
     // What of it reaches the point: for an opaque model, what the
     // ambient occlusion found; a translucent one the prepass never saw
@@ -938,6 +1039,10 @@ Lit shaded(Corner corner, bool decaled, bool front)
     float3 sky = occlusion * reaches * ((1.0 - sheen) * surface.diffuse * around + alongReflection);
     // What it lets through, under the reflection's Fresnel.
     sky += (1.0 - sheen) * transmission * transmitted;
+    if (surface.scatters)
+    {
+        sky += occlusion * reaches * (1.0 - sheen) * scatteredAround;
+    }
     // Under a coat: what it lets through of that by its Fresnel to
     // the eye, and what it reflects along its own normal's reflection at
     // its roughness, by the split sum: the probes that hold the point,
@@ -947,7 +1052,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
     if (surface.coat > 0.0)
     {
         const float coatNv = max(dot(surface.coatNormal, toEye), 0.0);
-        const float coatFresnel = kCoatHeadOn + (1.0 - kCoatHeadOn) * pow(1.0 - coatNv, 5.0);
+        const float coatFresnel = kCoatHeadOn + (1.0 - kCoatHeadOn) * fifth(coatNv);
         const float2 coatBias = environmentBrdf(surface.coatRoughness, coatNv);
         const float3 coatMirrored = reflect(-toEye, surface.coatNormal);
         float3 coatSky = lerp(frame.ground.rgb, frame.sky.rgb, 0.5 + 0.5 * coatMirrored.y);
@@ -975,6 +1080,16 @@ Lit shaded(Corner corner, bool decaled, bool front)
 Lit shade(Corner corner, bool decaled, bool front)
 {
     Lit lit = shaded(corner, decaled, front);
+    // Seen through the air, but for an editor's view of the surfaces.
+    if (frame.air.around.w > 0.5 && frame.mode.x < 0.5)
+    {
+        lit.color.rgb = airOver(frame.air,
+                                normalize(corner.placed),
+                                airPasses(frame.air, corner.placed),
+                                lit.color.rgb,
+                                exposure[0].value.y);
+    }
+    lit.color.rgb = bounded(lit.color.rgb);
     lit.color = unreadable(corner) ? float4(0.0) : lit.color;
     return lit;
 }

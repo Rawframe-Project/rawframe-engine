@@ -413,8 +413,8 @@ RAWFRAME_TEST(ALinkInTheProcessIsAnsweredAsOneOverQuic) {
 RAWFRAME_TEST(ASessionReachesItsPreviewThroughItsOpener) {
     const std::filesystem::path kGame = test::scratchDirectory("opened");
     std::filesystem::create_directories(kGame);
-    std::ofstream{kGame / "g.game"} << "program p.kest\n";
-    std::ofstream{kGame / "p.kest"} << "module p\n";
+    std::ofstream{kGame / "g.game", std::ios::binary} << "program p.kest\n";
+    std::ofstream{kGame / "p.kest", std::ios::binary} << "module p\n";
     world_tooling::DirectTooling lent;
     const InProcess kRunning{lent, {.grants = {.inspect = true, .view = true}}};
     std::vector<bool> asked;
@@ -456,6 +456,20 @@ std::string gateScene() {
         scene::SceneEntity{.id = base::parseBits128Hex("6a1f3c520b7d4e98a2c491d5e8f7b360").value,
                            .name = "gate",
                            .components = {scene::SceneComponent{.name = "rawframe.physics3d.pose"}}});
+    return scene::writeScene(made).value_or(std::string{});
+}
+
+/// Its gate and a post whose id comes before the gate's.
+std::string gateAndPostScene() {
+    scene::Scene made;
+    made.schema.push_back({.component = "rawframe.physics3d.pose", .mark = 0x4c7ea4a8be350db8ULL});
+    for (const auto& [kId, kName] : {std::pair{"1a1f3c520b7d4e98a2c491d5e8f7b360", "post"},
+                                     std::pair{"6a1f3c520b7d4e98a2c491d5e8f7b360", "gate"}}) {
+        made.entities.push_back(
+            scene::SceneEntity{.id = base::parseBits128Hex(kId).value,
+                               .name = kName,
+                               .components = {scene::SceneComponent{.name = "rawframe.physics3d.pose"}}});
+    }
     return scene::writeScene(made).value_or(std::string{});
 }
 
@@ -511,6 +525,12 @@ public:
         return found;
     }
 
+    /// The last record of `kind` it was asked, or nothing.
+    std::string last(std::string_view kind) const {
+        const std::vector<std::string> kFound = of(kind);
+        return kFound.empty() ? std::string{} : kFound.back();
+    }
+
     std::vector<std::string> asked;
     bool answersClicks = true;
     /// What it answers `tooling.clicked` with: one press, and where.
@@ -524,11 +544,17 @@ private:
 
 } // namespace
 
+RAWFRAME_TEST(EveryToolAMarkMayNameIsAGizmo) {
+    for (std::size_t tool = 0; tool < authoring::kMarkTools.size(); ++tool) {
+        RAWFRAME_EXPECT(view::gizmoToolNamed(authoring::kMarkTools.at(tool)) == static_cast<view::GizmoTool>(tool));
+    }
+}
+
 RAWFRAME_TEST(ADragsMarkHoldsItsEntityInAPreviewInTheProcessAtOnce) {
     const std::filesystem::path kGame = test::scratchDirectory("held");
     std::filesystem::create_directories(kGame);
-    std::ofstream{kGame / "g.game"} << "program p.kest\n";
-    std::ofstream{kGame / "p.kest"} << "module p\n";
+    std::ofstream{kGame / "g.game", std::ios::binary} << "program p.kest\n";
+    std::ofstream{kGame / "p.kest", std::ios::binary} << "module p\n";
     world_tooling::DirectTooling lent;
     Pressed running{lent};
     Session session{kGame / "g.game", kGame, {}, {}, [&](const authoring::PreviewTarget&, bool, std::string& said) {
@@ -558,8 +584,7 @@ RAWFRAME_TEST(ADragsMarkHoldsItsEntityInAPreviewInTheProcessAtOnce) {
                     std::vector<std::string>{R"({"kind":"tooling.hold","id":0,"scene":"g.game",)"
                                              R"("source":"6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360","at":[1,0,2],)"
                                              R"("turn":[0,0.6,0,0.8]})"});
-    RAWFRAME_EXPECT(!running.of("tooling.mark").empty() &&
-                    running.of("tooling.mark").back().find(R"("at":[1,0,2])") != std::string::npos);
+    RAWFRAME_EXPECT(running.last("tooling.mark").find(R"("at":[1,0,2])") != std::string::npos);
     // A plain mark leaves the hold to end itself; held null lets go, once.
     static_cast<void>(session.answer(R"({"kind":"authoring.mark","id":5,"scene":"g.game","at":[1,0,2]})", ended));
     RAWFRAME_EXPECT(running.of("tooling.hold").size() == 1);
@@ -568,14 +593,14 @@ RAWFRAME_TEST(ADragsMarkHoldsItsEntityInAPreviewInTheProcessAtOnce) {
         static_cast<void>(session.answer(kLetGo, ended));
     }
     RAWFRAME_EXPECT(running.of("tooling.hold").size() == 2 &&
-                    running.of("tooling.hold").back() == R"({"kind":"tooling.hold","id":0,"source":null})");
+                    running.last("tooling.hold") == R"({"kind":"tooling.hold","id":0,"source":null})");
 }
 
 RAWFRAME_TEST(APickBeforeASlowPreviewAnswersSaysNothingOfItsPresses) {
     const std::filesystem::path kGame = test::scratchDirectory("slow");
     std::filesystem::create_directories(kGame);
-    std::ofstream{kGame / "g.game"} << "program p.kest\n";
-    std::ofstream{kGame / "p.kest"} << "module p\n";
+    std::ofstream{kGame / "g.game", std::ios::binary} << "program p.kest\n";
+    std::ofstream{kGame / "p.kest", std::ios::binary} << "module p\n";
     world_tooling::DirectTooling lent;
     Pressed running{lent};
     running.answersClicks = false;
@@ -605,9 +630,9 @@ RAWFRAME_TEST(APickBeforeASlowPreviewAnswersSaysNothingOfItsPresses) {
 RAWFRAME_TEST(ADragsOutlineAndMarkGoWithWhatItHoldsAndBackOnceLetGo) {
     const std::filesystem::path kGame = test::scratchDirectory("held_outline");
     std::filesystem::create_directories(kGame);
-    std::ofstream{kGame / "g.game"} << "program p.kest\nphysics3d gravity 0 -10 0\n";
-    std::ofstream{kGame / "p.kest"} << "module p\n";
-    std::ofstream{kGame / "s.scene"} << gateScene();
+    std::ofstream{kGame / "g.game", std::ios::binary} << "program p.kest\nphysics3d gravity 0 -10 0\n";
+    std::ofstream{kGame / "p.kest", std::ios::binary} << "module p\n";
+    std::ofstream{kGame / "s.scene", std::ios::binary} << gateScene();
     world_tooling::DirectTooling lent;
     Pressed running{lent};
     Session session{kGame / "g.game", kGame, {}, {}, [&](const authoring::PreviewTarget&, bool, std::string& said) {
@@ -627,13 +652,12 @@ RAWFRAME_TEST(ADragsOutlineAndMarkGoWithWhatItHoldsAndBackOnceLetGo) {
     static_cast<void>(session.answer(R"({"kind":"authoring.outline","id":4,"scene":"s.scene","outlines":)"
                                      R"([{"color":[0,0,1],"entities":["6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360"]}]})",
                                      ended));
-    RAWFRAME_EXPECT(!running.of("tooling.outlines").empty() &&
-                    running.of("tooling.outlines").back().find(R"("center":[0,0,0])") != std::string::npos);
+    RAWFRAME_EXPECT(running.last("tooling.outlines").find(R"("center":[0,0,0])") != std::string::npos);
     // Held five meters along X: its outline is drawn there.
     static_cast<void>(session.answer(R"({"kind":"authoring.mark","id":5,"scene":"s.scene","at":[5,0,1],"held":)"
                                      R"({"source":"6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360","turn":[0,0,0,1]}})",
                                      ended));
-    RAWFRAME_EXPECT(running.of("tooling.outlines").back().find(R"("center":[5,0,1])") != std::string::npos);
+    RAWFRAME_EXPECT(running.last("tooling.outlines").find(R"("center":[5,0,1])") != std::string::npos);
     // The pointer then over the mark's X axis where the drag has it, not
     // where it began: that part is lit there, so the mark stays with what
     // it holds.
@@ -647,15 +671,61 @@ RAWFRAME_TEST(ADragsOutlineAndMarkGoWithWhatItHoldsAndBackOnceLetGo) {
     // Let go: the outline goes back to where the scene has it.
     static_cast<void>(
         session.answer(R"({"kind":"authoring.mark","id":7,"scene":"s.scene","at":[0,0,0],"held":null})", ended));
-    RAWFRAME_EXPECT(running.of("tooling.outlines").back().find(R"("center":[0,0,0])") != std::string::npos);
+    RAWFRAME_EXPECT(running.last("tooling.outlines").find(R"("center":[0,0,0])") != std::string::npos);
+}
+
+RAWFRAME_TEST(APressCalledOffMovesNothingHoweverThePointerMovesAfter) {
+    const std::filesystem::path kGame = test::scratchDirectory("called_off");
+    std::filesystem::create_directories(kGame);
+    std::ofstream{kGame / "g.game"} << "program p.kest\nphysics3d gravity 0 -10 0\n";
+    std::ofstream{kGame / "p.kest"} << "module p\n";
+    std::ofstream{kGame / "s.scene"} << gateScene();
+    world_tooling::DirectTooling lent;
+    Pressed running{lent};
+    Session session{kGame / "g.game", kGame, {}, {}, [&](const authoring::PreviewTarget&, bool, std::string& said) {
+                        return ToolingLink::direct(lent, said);
+                    }};
+    bool ended = false;
+    static_cast<void>(session.answer(R"({"kind":"authoring.hello","id":1,"surfaceGeneration":)" +
+                                         std::to_string(authoring::kSurfaceGeneration) + "}",
+                                     ended));
+    static_cast<void>(
+        session.answer(R"({"kind":"authoring.preview","id":2,"scene":"s.scene","preview":{"endpoint":"edited",)"
+                       R"("pinFile":"-","tokenFile":"-","server":{"endpoint":"edited","pinFile":"-"}}})",
+                       ended));
+    static_cast<void>(session.answer(
+        R"({"kind":"authoring.select","id":3,"scene":"s.scene","entities":["6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360"]})",
+        ended));
+    static_cast<void>(session.answer(R"({"kind":"authoring.mark","id":4,"scene":"s.scene","at":[0,0,0]})", ended));
+    // Pressed on the mark's X axis and not moved yet when the window is
+    // lost: the pointer back over the view, no button held, drags nothing.
+    running.clicked = R"({"kind":"tooling.clicked","count":1,"origin":[0.6,0,10],"toward":[0,0,-20],)"
+                      R"("eye":[0.6,0,10],"fieldOfView":60,"pointOrigin":[0.6,0,10],"pointToward":[0,0,-20]})";
+    static_cast<void>(session.answer(R"({"kind":"authoring.pick","id":5,"scene":"s.scene"})", ended));
+    running.clicked = R"({"kind":"tooling.clicked","count":1,"calledOff":1,"origin":[0.6,0,10],"toward":[0,0,-20],)"
+                      R"("eye":[0.6,0,10],"fieldOfView":60,"pointOrigin":[2,0,10],"pointToward":[0,0,-20]})";
+    for (const char* kPick : {R"({"kind":"authoring.pick","id":6,"scene":"s.scene"})",
+                              R"({"kind":"authoring.pick","id":7,"scene":"s.scene"})"}) {
+        const std::string kPicked = session.answer(kPick, ended);
+        RAWFRAME_EXPECT(kPicked.find(R"("calledOff":1)") != std::string::npos &&
+                        kPicked.find(R"("dragging":null)") != std::string::npos &&
+                        kPicked.find(R"("moved":null)") != std::string::npos &&
+                        kPicked.find(R"("box":null)") != std::string::npos);
+    }
+    // The next press drags as any does.
+    running.clicked = R"({"kind":"tooling.clicked","count":2,"calledOff":1,"origin":[0.6,0,10],"toward":[0,0,-20],)"
+                      R"("eye":[0.6,0,10],"fieldOfView":60,"pointOrigin":[2,0,10],"pointToward":[0,0,-20]})";
+    RAWFRAME_EXPECT(
+        session.answer(R"({"kind":"authoring.pick","id":8,"scene":"s.scene"})", ended).find(R"("by":[1.4,0,0])") !=
+        std::string::npos);
 }
 
 RAWFRAME_TEST(ADragLetGoWhereItsRayMeetsNothingMovesAsFarAsItWasShown) {
     const std::filesystem::path kGame = test::scratchDirectory("let_go_past");
     std::filesystem::create_directories(kGame);
-    std::ofstream{kGame / "g.game"} << "program p.kest\nphysics3d gravity 0 -10 0\n";
-    std::ofstream{kGame / "p.kest"} << "module p\n";
-    std::ofstream{kGame / "s.scene"} << gateScene();
+    std::ofstream{kGame / "g.game", std::ios::binary} << "program p.kest\nphysics3d gravity 0 -10 0\n";
+    std::ofstream{kGame / "p.kest", std::ios::binary} << "module p\n";
+    std::ofstream{kGame / "s.scene", std::ios::binary} << gateScene();
     world_tooling::DirectTooling lent;
     Pressed running{lent};
     Session session{kGame / "g.game", kGame, {}, {}, [&](const authoring::PreviewTarget&, bool, std::string& said) {
@@ -691,9 +761,9 @@ RAWFRAME_TEST(ADragLetGoWhereItsRayMeetsNothingMovesAsFarAsItWasShown) {
 RAWFRAME_TEST(APressOnAPartNoDragMovesDragsTheEntityBehindItFreely) {
     const std::filesystem::path kGame = test::scratchDirectory("free_drag");
     std::filesystem::create_directories(kGame);
-    std::ofstream{kGame / "g.game"} << "program p.kest\nphysics3d gravity 0 -10 0\n";
-    std::ofstream{kGame / "p.kest"} << "module p\n";
-    std::ofstream{kGame / "s.scene"} << gateScene();
+    std::ofstream{kGame / "g.game", std::ios::binary} << "program p.kest\nphysics3d gravity 0 -10 0\n";
+    std::ofstream{kGame / "p.kest", std::ios::binary} << "module p\n";
+    std::ofstream{kGame / "s.scene", std::ios::binary} << gateScene();
     world_tooling::DirectTooling lent;
     Pressed running{lent};
     running.picked = R"({"kind":"tooling.picked","scene":"s.scene",)"
@@ -759,11 +829,179 @@ std::string pointingAt(const std::array<double, 3>& eye, double fieldOfView, con
 
 } // namespace
 
-RAWFRAME_TEST(ThePartThePointerLightsIsThePartDrawnUnderIt) {
-    const std::filesystem::path kGame = test::scratchDirectory("gizmo");
+RAWFRAME_TEST(ASecondDragOfAMarksHandleMovesTheEntityTheFirstDid) {
+    const std::filesystem::path kGame = test::scratchDirectory("dragged_twice");
+    std::filesystem::create_directories(kGame);
+    std::ofstream{kGame / "g.game"} << "program p.kest\nphysics3d gravity 0 -10 0\n";
+    std::ofstream{kGame / "p.kest"} << "module p\n";
+    std::ofstream{kGame / "s.scene"} << gateAndPostScene();
+    world_tooling::DirectTooling lent;
+    Pressed running{lent};
+    Session session{kGame / "g.game", kGame, {}, {}, [&](const authoring::PreviewTarget&, bool, std::string& said) {
+                        return ToolingLink::direct(lent, said);
+                    }};
+    bool ended = false;
+    static_cast<void>(session.answer(R"({"kind":"authoring.hello","id":1,"surfaceGeneration":)" +
+                                         std::to_string(authoring::kSurfaceGeneration) + "}",
+                                     ended));
+    static_cast<void>(
+        session.answer(R"({"kind":"authoring.preview","id":2,"scene":"s.scene","preview":{"endpoint":"edited",)"
+                       R"("pinFile":"-","tokenFile":"-","server":{"endpoint":"edited","pinFile":"-"}}})",
+                       ended));
+    // A box chose both, and the mark stands on the gate, whose id is the
+    // later.
+    static_cast<void>(session.answer(R"({"kind":"authoring.select","id":3,"scene":"s.scene","entities":)"
+                                     R"(["6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360",)"
+                                     R"("1a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360"]})",
+                                     ended));
+    static_cast<void>(session.answer(R"({"kind":"authoring.mark","id":4,"scene":"s.scene",)"
+                                     R"("source":"6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360","at":[0,0,0]})",
+                                     ended));
+    // Its X axis dragged 1.4 meters, held there as it goes, and let go.
+    running.clicked = R"({"kind":"tooling.clicked","count":1,"origin":[0.6,0,10],"toward":[0,0,-20],)"
+                      R"("eye":[0.6,0,10],"fieldOfView":60,"pointOrigin":[2,0,10],"pointToward":[0,0,-20]})";
+    static_cast<void>(session.answer(R"({"kind":"authoring.pick","id":5,"scene":"s.scene"})", ended));
+    static_cast<void>(session.answer(R"({"kind":"authoring.mark","id":6,"scene":"s.scene","at":[1.4,0,0],"held":)"
+                                     R"({"source":"6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360","turn":[0,0,0,1]}})",
+                                     ended));
+    running.clicked = R"({"kind":"tooling.clicked","count":1,"released":1,"origin":[0.6,0,10],"toward":[0,0,-20],)"
+                      R"("eye":[0.6,0,10],"fieldOfView":60,"releaseOrigin":[2,0,10],"releaseToward":[0,0,-20]})";
+    const std::string kMoved = session.answer(R"({"kind":"authoring.pick","id":7,"scene":"s.scene"})", ended);
+    RAWFRAME_EXPECT(kMoved.find(R"("moved":{)") != std::string::npos);
+    // Held again where the scene has it once written, as the drag's hold
+    // stands until the World follows. Its X axis pressed there and dragged
+    // again: still the gate, not the post, which the selection has first.
+    static_cast<void>(session.answer(R"({"kind":"authoring.mark","id":8,"scene":"s.scene","at":[1.4,0,0],"held":)"
+                                     R"({"source":"6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360","turn":[0,0,0,1]}})",
+                                     ended));
+    running.clicked = R"({"kind":"tooling.clicked","count":2,"released":1,"origin":[2,0,10],"toward":[0,0,-20],)"
+                      R"("eye":[2,0,10],"fieldOfView":60,"pointOrigin":[3,0,10],"pointToward":[0,0,-20]})";
+    const std::string kDragging = session.answer(R"({"kind":"authoring.pick","id":9,"scene":"s.scene"})", ended);
+    const std::size_t kFrom = kDragging.find(R"("dragging":{)");
+    RAWFRAME_EXPECT(kFrom != std::string::npos &&
+                    kDragging.find(R"("source":"6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360")", kFrom) != std::string::npos &&
+                    kDragging.find("1a1f3c52") == std::string::npos);
+}
+
+RAWFRAME_TEST(AMarkThatHoldsAnotherEntityStandsForItAfter) {
+    const std::filesystem::path kGame = test::scratchDirectory("held_other");
+    std::filesystem::create_directories(kGame);
+    std::ofstream{kGame / "g.game"} << "program p.kest\nphysics3d gravity 0 -10 0\n";
+    std::ofstream{kGame / "p.kest"} << "module p\n";
+    std::ofstream{kGame / "s.scene"} << gateAndPostScene();
+    world_tooling::DirectTooling lent;
+    Pressed running{lent};
+    Session session{kGame / "g.game", kGame, {}, {}, [&](const authoring::PreviewTarget&, bool, std::string& said) {
+                        return ToolingLink::direct(lent, said);
+                    }};
+    bool ended = false;
+    static_cast<void>(session.answer(R"({"kind":"authoring.hello","id":1,"surfaceGeneration":)" +
+                                         std::to_string(authoring::kSurfaceGeneration) + "}",
+                                     ended));
+    static_cast<void>(
+        session.answer(R"({"kind":"authoring.preview","id":2,"scene":"s.scene","preview":{"endpoint":"edited",)"
+                       R"("pinFile":"-","tokenFile":"-","server":{"endpoint":"edited","pinFile":"-"}}})",
+                       ended));
+    // A box chose both, and the mark stands on the post.
+    static_cast<void>(session.answer(R"({"kind":"authoring.select","id":3,"scene":"s.scene","entities":)"
+                                     R"(["6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360",)"
+                                     R"("1a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360"]})",
+                                     ended));
+    static_cast<void>(session.answer(R"({"kind":"authoring.mark","id":4,"scene":"s.scene",)"
+                                     R"("source":"1a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360","at":[9,0,0]})",
+                                     ended));
+    // The gate is what a drag then holds, and the mark goes there with it:
+    // the X axis pressed there moves the gate, not the post it stood on.
+    static_cast<void>(session.answer(R"({"kind":"authoring.mark","id":8,"scene":"s.scene","at":[1.4,0,0],"held":)"
+                                     R"({"source":"6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360","turn":[0,0,0,1]}})",
+                                     ended));
+    running.clicked = R"({"kind":"tooling.clicked","count":2,"released":1,"origin":[2,0,10],"toward":[0,0,-20],)"
+                      R"("eye":[2,0,10],"fieldOfView":60,"pointOrigin":[3,0,10],"pointToward":[0,0,-20]})";
+    const std::string kDragging = session.answer(R"({"kind":"authoring.pick","id":9,"scene":"s.scene"})", ended);
+    const std::size_t kFrom = kDragging.find(R"("dragging":{)");
+    RAWFRAME_EXPECT(kFrom != std::string::npos &&
+                    kDragging.find(R"("source":"6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360")", kFrom) != std::string::npos &&
+                    kDragging.find("1a1f3c52") == std::string::npos);
+}
+
+RAWFRAME_TEST(APressLetGoSaysWhetherItMetSomethingAndTheKeysItHeld) {
+    const std::filesystem::path kGame = test::scratchDirectory("boxed");
     std::filesystem::create_directories(kGame);
     std::ofstream{kGame / "g.game"} << "program p.kest\n";
     std::ofstream{kGame / "p.kest"} << "module p\n";
+    world_tooling::DirectTooling lent;
+    Pressed running{lent};
+    Session session{kGame / "g.game", kGame, {}, {}, [&](const authoring::PreviewTarget&, bool, std::string& said) {
+                        return ToolingLink::direct(lent, said);
+                    }};
+    bool ended = false;
+    static_cast<void>(session.answer(R"({"kind":"authoring.hello","id":1,"surfaceGeneration":)" +
+                                         std::to_string(authoring::kSurfaceGeneration) + "}",
+                                     ended));
+    RAWFRAME_EXPECT(session
+                        .answer(R"({"kind":"authoring.preview","id":2,"scene":"g.game","preview":{"endpoint":"edited",)"
+                                R"("pinFile":"-","tokenFile":"-","server":{"endpoint":"edited","pinFile":"-"}}})",
+                                ended)
+                        .find(R"("previewing":true)") != std::string::npos);
+    // Pressed with Shift where the ray meets nothing and let go further
+    // across: a box a tool may draw from empty space, adding.
+    running.clicked = R"({"kind":"tooling.clicked","count":1,"origin":[0,5,5],"toward":[0,-50,-50],"modifiers":1,)"
+                      R"("released":1,"releaseOrigin":[0,5,5],"releaseToward":[10,-50,-50]})";
+    const std::string kEmpty = session.answer(R"({"kind":"authoring.pick","id":3,"scene":"g.game"})", ended);
+    RAWFRAME_EXPECT(kEmpty.find(R"("box":{"from":[0,-50,-50],"to":[10,-50,-50],"met":false,"modifiers":1})") !=
+                    std::string::npos);
+    // Pressed plainly on an entity: the box says it met one, so only the
+    // Select tool draws it.
+    running.picked = R"({"kind":"tooling.picked","scene":"g.game","source":"6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360",)"
+                     R"("point":[0,0,0]})";
+    running.clicked = R"({"kind":"tooling.clicked","count":2,"origin":[0,5,5],"toward":[0,-50,-50],)"
+                      R"("released":2,"releaseOrigin":[0,5,5],"releaseToward":[10,-50,-50]})";
+    const std::string kMet = session.answer(R"({"kind":"authoring.pick","id":4,"scene":"g.game"})", ended);
+    RAWFRAME_EXPECT(kMet.find(R"("met":true,"modifiers":0})") != std::string::npos);
+}
+
+RAWFRAME_TEST(AMarksHandlesMoveTheEntityItStandsFor) {
+    const std::filesystem::path kGame = test::scratchDirectory("stands_for");
+    std::filesystem::create_directories(kGame);
+    std::ofstream{kGame / "g.game"} << "program p.kest\nphysics3d gravity 0 -10 0\n";
+    std::ofstream{kGame / "p.kest"} << "module p\n";
+    std::ofstream{kGame / "s.scene"} << gateAndPostScene();
+    world_tooling::DirectTooling lent;
+    Pressed running{lent};
+    Session session{kGame / "g.game", kGame, {}, {}, [&](const authoring::PreviewTarget&, bool, std::string& said) {
+                        return ToolingLink::direct(lent, said);
+                    }};
+    bool ended = false;
+    static_cast<void>(session.answer(R"({"kind":"authoring.hello","id":1,"surfaceGeneration":)" +
+                                         std::to_string(authoring::kSurfaceGeneration) + "}",
+                                     ended));
+    static_cast<void>(
+        session.answer(R"({"kind":"authoring.preview","id":2,"scene":"s.scene","preview":{"endpoint":"edited",)"
+                       R"("pinFile":"-","tokenFile":"-","server":{"endpoint":"edited","pinFile":"-"}}})",
+                       ended));
+    static_cast<void>(session.answer(R"({"kind":"authoring.select","id":3,"scene":"s.scene","entities":)"
+                                     R"(["6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360",)"
+                                     R"("1a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360"]})",
+                                     ended));
+    // Both chosen, and the mark on the gate, whose id is the later: its X
+    // axis moves the gate it stands on, not the post.
+    static_cast<void>(session.answer(R"({"kind":"authoring.mark","id":4,"scene":"s.scene",)"
+                                     R"("source":"6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360","at":[0,0,0]})",
+                                     ended));
+    running.clicked = R"({"kind":"tooling.clicked","count":1,"origin":[0.6,0,10],"toward":[0,0,-20],)"
+                      R"("eye":[0.6,0,10],"fieldOfView":60,"pointOrigin":[2,0,10],"pointToward":[0,0,-20]})";
+    const std::string kDragging = session.answer(R"({"kind":"authoring.pick","id":5,"scene":"s.scene"})", ended);
+    const std::size_t kFrom = kDragging.find(R"("dragging":{)");
+    RAWFRAME_EXPECT(kFrom != std::string::npos &&
+                    kDragging.find(R"("source":"6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360")", kFrom) != std::string::npos &&
+                    kDragging.find("1a1f3c52") == std::string::npos);
+}
+
+RAWFRAME_TEST(ThePartThePointerLightsIsThePartDrawnUnderIt) {
+    const std::filesystem::path kGame = test::scratchDirectory("gizmo");
+    std::filesystem::create_directories(kGame);
+    std::ofstream{kGame / "g.game", std::ios::binary} << "program p.kest\n";
+    std::ofstream{kGame / "p.kest", std::ios::binary} << "module p\n";
     world_tooling::DirectTooling lent;
     Pressed running{lent};
     Session session{kGame / "g.game", kGame, {}, {}, [&](const authoring::PreviewTarget&, bool, std::string& said) {

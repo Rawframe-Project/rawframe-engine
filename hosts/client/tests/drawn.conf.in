@@ -4,6 +4,8 @@
 # sixty frames, the last written to a TGA image in the build tree.
 bots.player = true
 render.device = any
+# How many frames it is played for (drawn.sh).
+render.tell_frames = 48
 content.root = @CONTENT@
 render.capture = @CAPTURE@
 # The machine's gamepads left out: another program's virtual pads would

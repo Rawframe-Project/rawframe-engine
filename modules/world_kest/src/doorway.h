@@ -69,6 +69,9 @@ struct KestSystems::Doorway {
     };
 
     world::SystemContext* context = nullptr;
+    /// The tick `World.tick` answers in place of the schedule's, where its
+    /// systems run over a World shown at another.
+    std::optional<std::uint64_t> shownTick;
     /// What the running system may look up on any entity.
     std::span<const schema::ComponentRuntimeId> lookups;
     /// Journal bytes the machine's systems took in `journalTick`, against

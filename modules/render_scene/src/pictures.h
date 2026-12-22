@@ -31,9 +31,11 @@ public:
     /// sample, of those the game declares, decoded on a CPU worker; a
     /// material sampling one it does not declare samples white (its
     /// texture made nought), and is said so at start. A render texture is
-    /// drawn, not read.
+    /// drawn, not read. Their decoded levels take at most `budgetBytes`, and
+    /// each picture's at most as much.
     [[nodiscard]] result::Status read(composition::ParticipantContext& context,
                                       const world_kest::GameFiles& files,
+                                      std::uint64_t budgetBytes,
                                       std::vector<SceneMaterial>& materials,
                                       std::vector<ScenePostProcessMaterial>& postProcesses);
     /// At start: says what load could not ask for, and says through
@@ -83,6 +85,10 @@ private:
     std::optional<std::string> unreadTextures_;
     /// The pictures asked for.
     game_textures::AskedTextures pictures_{std::nullopt, {}, 0};
+    /// The game's ground textures, made at load, and the file and identity
+    /// of each whose terrain has no such layers.
+    std::map<std::uint64_t, std::shared_ptr<const texture::Texture>> grounds_;
+    std::vector<std::pair<std::string, std::string>> bareGrounds_;
 };
 
 } // namespace rawframe::render_scene

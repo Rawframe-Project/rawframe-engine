@@ -18,6 +18,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -96,8 +97,42 @@ std::size_t channelsOf(Carried carried) {
                                                                                             : 3;
 }
 
-/// The slots a generated material binds its textures at, in order.
+/// The scene's own material slots, by name: where the first textures the
+/// fragment stage reads are bound.
 constexpr std::array<std::string_view, 4> kSlots = {"base", "packed", "emission", "normal"};
+
+/// The slots' first in the scene's table, a texture and its sampler each.
+constexpr std::uint32_t kFirstSlot = 10;
+
+/// A texture as the code names it: one of the scene's slots, or its place
+/// among what its stage reads, which the material's own table holds.
+std::string nameOf(std::span<const ProgramTexture> textures, std::size_t at) {
+    if (textures[at].stage == TextureStage::Vertex) {
+        return "vertex" + std::to_string(at);
+    }
+    return at < kSlots.size() ? std::string{kSlots.at(at)} : "fragment" + std::to_string(at);
+}
+
+/// A texel read at whole numbers, held to a level there is and wrapped or
+/// held to its edge, so no backend is asked for one outside, which each
+/// answers its own way.
+constexpr std::string_view kTexelHelper = R"(// A texel of a texture's level and the level's size, `at` wrapped where it
+// repeats and held to its edge where it does not.
+float4 rawframeTexel(Texture2D read, float2 at, float level, bool repeats, out float2 size)
+{
+    uint width;
+    uint height;
+    uint levels;
+    read.GetDimensions(0, width, height, levels);
+    const uint held = uint(clamp(level, 0.0, float(levels - 1u)));
+    read.GetDimensions(held, width, height, levels);
+    const int2 whole = int2(floor(clamp(at, -1048576.0, 1048576.0)));
+    const int2 most = int2(int(width), int(height));
+    size = float2(most);
+    const int2 within = repeats ? ((whole % most) + most) % most : clamp(whole, int2(0, 0), most - int2(1, 1));
+    return read.Load(int3(within, int(held)));
+}
+)";
 
 /// Which of a quality switch's inputs a quality takes (`kSwitchInputs`'
 /// order: default, high, low, medium).
@@ -106,8 +141,8 @@ std::size_t switchInputOf(Quality quality) {
 }
 
 /// Where code is written: the fragment stage's `evaluate`, at a `Point`,
-/// or the vertex stage's `offset`, at a `Placed`, where no texture
-/// is sampled.
+/// or the vertex stage's `offset`, at a `Placed`, where a texture is
+/// read at a level the graph names.
 enum class Stage : std::uint8_t {
     Fragment,
     Vertex
@@ -118,8 +153,7 @@ enum class Stage : std::uint8_t {
 /// them, the helper functions called, and the next name.
 struct Code {
     std::string statements;
-    std::vector<SampledTexture> textures;
-    std::array<std::uint8_t, 4> inputs{};
+    std::vector<ProgramTexture> textures;
     std::vector<std::string_view> helpers;
     /// Each inline-Slang node's function, by its name.
     std::vector<std::pair<std::string, std::string>> inlined;
@@ -163,8 +197,8 @@ public:
             return unsupported("a generated material's nodes are of the types this family knows");
         }
         const std::string_view kType = surface_graph::typeOf(*kNode);
-        if (at_ == "placed" && (kType == kSampleTexture2dType || kType == kNormalMapType)) {
-            return unsupported("a material's vertex stage samples no texture and bends no normal in generation 1");
+        if (at_ == "placed" && kType == kNormalMapType) {
+            return unsupported("a material's vertex stage bends no normal in generation 1");
         }
         if (kType == kWorldPositionType) {
             return at_ + ".position";
@@ -248,9 +282,9 @@ public:
             }
             return "(fmod(" + at_ + ".time.x, " + numberText(kPeriod) + ") + " + at_ + ".time.y)";
         }
-        if (kType == kSampleTexture2dType) {
+        if (kType == kSampleTexture2dType || kType == kTexel2dType) {
             RAWFRAME_TRY_ASSIGN(const std::string kTexel, texelOf(*kNode, from.node));
-            return kTexel + (from.output == "alpha" ? ".a" : ".rgb");
+            return kTexel + (from.output == "alpha" ? ".a" : from.output == "size" ? "Size" : ".rgb");
         }
         if (kType == kSeparate4Type) {
             RAWFRAME_TRY_ASSIGN(const surface_graph::Operand kIn, surface_graph::separate4In(surface_, *kNode));
@@ -268,6 +302,9 @@ public:
                 return unsupported("a generated material reads a mesh's first coordinates only");
             }
             return at_ + ".uv";
+        }
+        if (kType == kWindType && from.output == "drift") {
+            return at_ + ".drift";
         }
         if (const auto kMade = made_.find(from.node); kMade != made_.end()) {
             return kMade->second;
@@ -307,6 +344,15 @@ public:
             RAWFRAME_TRY_ASSIGN(const std::string kB, operandText(kCompare.b));
             expression = kA + " " + std::string{kCompare.symbol} + " " + kB;
             carried = Carried::Bool;
+        } else if (kType == kWindType) {
+            RAWFRAME_TRY_ASSIGN(const std::optional<surface_graph::Operand> kPosition,
+                                surface_graph::windIn(surface_, *kNode));
+            std::string place = at_ + ".position";
+            if (kPosition.has_value()) {
+                RAWFRAME_TRY_ASSIGN(place, operandText(*kPosition));
+            }
+            expression = "windAt(" + at_ + ".wind, " + at_ + ".drift, (" + place + ").xz)";
+            carried = Carried::Vec2;
         } else if (kType == kTransformType) {
             RAWFRAME_TRY_ASSIGN(const surface_graph::Transform kTransform,
                                 surface_graph::transformIn(surface_, *kNode));
@@ -396,14 +442,9 @@ public:
         return code_->inlined;
     }
 
-    /// Which interface input gives each slot's texture, one more than its
-    /// slot among the inputs, nought for a fixed texture.
-    [[nodiscard]] const std::array<std::uint8_t, 4>& textureInputs() const noexcept {
-        return code_->inputs;
-    }
-
-    [[nodiscard]] std::vector<SampledTexture> takeTextures() {
-        return std::move(code_->textures);
+    /// What the stage reads, in the order it first does.
+    [[nodiscard]] const std::vector<ProgramTexture>& textures() const noexcept {
+        return code_->textures;
     }
 
 private:
@@ -414,8 +455,8 @@ private:
         return valueText(operand.carried.value_or(Carried::Float), operand.literal);
     }
 
-    /// A sampled texture's texel, sampled once a node: the texture bound
-    /// at the next slot, or the slot it was bound at already.
+    /// A texture node's texel, read once a node: the texture bound at the
+    /// stage's next place, or the one it was bound at already.
     result::Result<std::string> texelOf(const graph::Node& node, graph::NodeId id) {
         if (const auto kMade = made_.find(id); kMade != made_.end()) {
             return kMade->second;
@@ -428,30 +469,55 @@ private:
             sampling.input = kGiven.input;
         }
         const surface_graph::Sampling& kSampling = sampling;
-        std::string uv = at_ + ".uv";
-        if (kSampling.uv.has_value()) {
-            RAWFRAME_TRY_ASSIGN(uv, outputOf(*kSampling.uv));
+        const bool kVertex = at_ == "placed";
+        const bool kExact = kSampling.at.has_value();
+        if (kVertex && !kExact && !kSampling.level.has_value()) {
+            return unsupported("a texture sampled in the vertex stage names its level, since no pixel's size picks one "
+                               "there");
         }
-        std::size_t slot = 0;
-        // One slot a texture and sampler state, a fixed texture's apart from
-        // an input's, which an instance may change.
-        const std::uint8_t kInput =
-            kSampling.input.has_value() ? static_cast<std::uint8_t>(*kSampling.input + 1) : std::uint8_t{0};
-        while (slot < code_->textures.size() &&
-               !(code_->textures[slot] == kSampling.texture && code_->inputs.at(slot) == kInput)) {
-            ++slot;
+        std::string place = at_ + ".uv";
+        if (kExact) {
+            RAWFRAME_TRY_ASSIGN(place, operandText(*kSampling.at));
+        } else if (kSampling.uv.has_value()) {
+            RAWFRAME_TRY_ASSIGN(place, outputOf(*kSampling.uv));
         }
-        if (slot == code_->textures.size()) {
-            if (code_->textures.size() == kSlots.size()) {
-                return unsupported("a generated material samples at most four textures");
-            }
-            code_->textures.push_back(kSampling.texture);
-            code_->inputs.at(slot) = kInput;
+        std::string level = "0.0";
+        if (kSampling.level.has_value()) {
+            RAWFRAME_TRY_ASSIGN(level, operandText(*kSampling.level));
         }
-        const std::string kSlot{kSlots.at(slot)};
+        // One place a texture and sampler state, a fixed texture's apart
+        // from an input's, which an instance may change, and an exact read
+        // apart from a sampled one, whatever edge it is held to.
+        ProgramTexture wanted{.texture = kSampling.texture,
+                              .stage = kVertex ? TextureStage::Vertex : TextureStage::Fragment,
+                              .read = kExact ? TextureRead::Texel : TextureRead::Sampled,
+                              .input = kSampling.input.has_value() ? static_cast<std::uint8_t>(*kSampling.input + 1)
+                                                                   : std::uint8_t{0}};
+        if (kExact) {
+            wanted.texture.address = Address::Repeat;
+        }
+        std::vector<ProgramTexture>& textures = code_->textures;
+        const auto kAt = static_cast<std::size_t>(std::ranges::find(textures, wanted) - textures.begin());
+        if (kAt == textures.size()) {
+            textures.push_back(wanted);
+        }
+        const std::string kSlot = nameOf(textures, kAt);
         const std::string kName = name();
-        code_->statements +=
-            "        const float4 " + kName + " = " + kSlot + "Texture.Sample(" + kSlot + "Sampler, " + uv + ");\n";
+        if (kExact) {
+            if (std::ranges::find(code_->helpers, kTexelHelper) == code_->helpers.end()) {
+                code_->helpers.push_back(kTexelHelper);
+            }
+            code_->statements += "        float2 " + kName + "Size;\n        const float4 " + kName +
+                                 " = rawframeTexel(" + kSlot + "Texture, " + place + ", " + level + ", " +
+                                 (kSampling.texture.address == Address::Repeat ? "true" : "false") + ", " + kName +
+                                 "Size);\n";
+        } else if (kSampling.level.has_value()) {
+            code_->statements += "        const float4 " + kName + " = " + kSlot + "Texture.SampleLevel(" + kSlot +
+                                 "Sampler, " + place + ", " + level + ");\n";
+        } else {
+            code_->statements += "        const float4 " + kName + " = " + kSlot + "Texture.Sample(" + kSlot +
+                                 "Sampler, " + place + ");\n";
+        }
         made_.emplace(id, kName);
         return kName;
     }
@@ -567,7 +633,86 @@ private:
     std::map<graph::NodeId, std::unique_ptr<Called>> calls_;
 };
 
+/// A stage's textures added to `into`, refused past `most` with their
+/// count.
+result::Status takeStage(std::vector<ProgramTexture>& into, const std::vector<ProgramTexture>& read, std::size_t most) {
+    if (read.size() > most) {
+        const bool kVertex = read.front().stage == TextureStage::Vertex;
+        return unsupported("a program material reads " + std::to_string(most) + " textures at most in the " +
+                           (kVertex ? "vertex" : "fragment") + " stage, and this one reads " +
+                           std::to_string(read.size()));
+    }
+    into.insert(into.end(), read.begin(), read.end());
+    return {};
+}
+
+/// The material's own table, as its module declares it and as the shader
+/// toolchain reads it.
+struct OwnTable {
+    std::string declared;
+    std::string bindings;
+};
+
+OwnTable ownTableOf(std::span<const ProgramTexture> fragment, std::span<const ProgramTexture> vertex) {
+    std::vector<ProgramTexture> all{fragment.begin(), fragment.end()};
+    all.insert(all.end(), vertex.begin(), vertex.end());
+    const std::vector<TextureSlot> kPlaces = textureSlots(all);
+    OwnTable made;
+    for (std::size_t at = 0; at < all.size(); ++at) {
+        const TextureSlot& kPlace = kPlaces[at];
+        const bool kVertex = at >= fragment.size();
+        const bool kExact = all[at].read == TextureRead::Texel;
+        const std::string kName = kVertex ? nameOf(vertex, at - fragment.size()) : nameOf(fragment, at);
+        const std::string kStage = kVertex ? "vertex" : "fragment";
+        const auto kDeclare = [&](std::uint32_t slot, std::string_view type, std::string_view kind) {
+            made.declared += "[[vk::binding(" + std::to_string(slot) + ", 1)]] " + std::string{type} + " " + kName +
+                             std::string{kind} + ";\n";
+        };
+        const auto kBind = [&](std::uint32_t slot, std::string_view rest) {
+            made.bindings += (made.bindings.empty() ? "" : ",\n ") + std::string{R"({"table": )"} +
+                             std::to_string(kPlace.table) + R"(, "slot": )" + std::to_string(slot) +
+                             R"(, "stages": [")" + kStage + R"("], )" + std::string{rest} + "}";
+        };
+        const std::string kTexture = std::string{R"("kind": "sampled_texture", "sample_type": ")"} +
+                                     (kExact ? "unfilterable_float" : "float") +
+                                     R"(", "view_dimension": "2d", "multisampled": false)";
+        if (kPlace.table == 0) {
+            // The scene's module declares it; a filter is asked of it unless
+            // it is read by the texel.
+            if (kExact) {
+                kBind(kPlace.slot, kTexture);
+            }
+            continue;
+        }
+        kDeclare(kPlace.slot, "Texture2D", "Texture");
+        kBind(kPlace.slot, kTexture);
+        if (kPlace.sampler) {
+            kDeclare(kPlace.slot + 1, "SamplerState", "Sampler");
+            kBind(kPlace.slot + 1, R"("kind": "sampler", "sampler": "filtering")");
+        }
+    }
+    made.declared += made.declared.empty() ? "" : "\n";
+    made.bindings = made.bindings.empty() ? std::string{} : "[" + made.bindings + "]\n";
+    return made;
+}
+
 } // namespace
+
+std::vector<TextureSlot> textureSlots(std::span<const ProgramTexture> textures) {
+    std::vector<TextureSlot> made;
+    std::uint32_t shared = 0;
+    std::uint32_t own = 0;
+    for (const ProgramTexture& kTexture : textures) {
+        const bool kSampled = kTexture.read == TextureRead::Sampled;
+        if (kTexture.stage == TextureStage::Fragment && shared < kSlots.size()) {
+            made.push_back({.table = 0, .slot = kFirstSlot + (2 * shared++)});
+            continue;
+        }
+        made.push_back({.table = 1, .slot = own, .sampler = kSampled});
+        own += kSampled ? 2 : 1;
+    }
+    return made;
+}
 
 result::Result<GeneratedSlang> generateSlang(const graph::Document& document, Quality quality) {
     const surface_graph::Graph surface{document};
@@ -600,6 +745,10 @@ result::Result<GeneratedSlang> generateSlang(const graph::Document& document, Qu
     inputs.emplace("transmission_depth", "0.0");
     inputs.emplace("geometry_thickness", "0.0");
     inputs.emplace("geometry_thin_walled", "false");
+    // The subsurface's: none, OpenPBR's gray, as much back as through.
+    inputs.emplace("subsurface_weight", "0.0");
+    inputs.emplace("subsurface_color", "float3(0.8, 0.8, 0.8)");
+    inputs.emplace("subsurface_scatter_anisotropy", "0.0");
     std::string coatNormal = "point.normal";
     for (std::size_t at = 0; at < kInputs.names().size(); ++at) {
         const std::string& kName = kInputs.names()[at];
@@ -611,6 +760,12 @@ result::Result<GeneratedSlang> generateSlang(const graph::Document& document, Qu
         }
         if (const std::optional<graph::Connection> kFrom = graph::connectionOf(kValue); kFrom.has_value()) {
             RAWFRAME_TRY_ASSIGN(expression, writer.outputOf(*kFrom));
+            // A literal is in its range; what a graph computes is held to it,
+            // or a thin wall would give back more light than falls on it.
+            if (kName.starts_with("subsurface_")) {
+                expression = kName == "subsurface_scatter_anisotropy" ? "clamp(" + expression + ", -1.0, 1.0)"
+                                                                      : "saturate(" + expression + ")";
+            }
         } else if (const GroupInput* kGroup = groupInputNamed(kName); kGroup != nullptr) {
             expression =
                 kGroup->kind == GroupKind::Flag ? std::string{"true"}
@@ -656,9 +811,13 @@ result::Result<GeneratedSlang> generateSlang(const graph::Document& document, Qu
             }
         }
     }
+    RAWFRAME_TRY(takeStage(made.textures, writer.textures(), kFragmentTextures));
+    RAWFRAME_TRY(takeStage(made.textures, placing.textures(), kVertexTextures));
+    OwnTable table = ownTableOf(writer.textures(), placing.textures());
+    made.bindings = std::move(table.bindings);
     made.source = "// A surface material written by rawframe.material; generated, never edited.\n"
                   "import material;\n\n" +
-                  helped +
+                  table.declared + helped +
                   "struct Generated : IMaterial\n"
                   "{\n"
                   "    static Evaluated evaluate(Point point)\n"
@@ -683,6 +842,9 @@ result::Result<GeneratedSlang> generateSlang(const graph::Document& document, Qu
                   ";\n        made.transmissionDepth = " + inputs.at("transmission_depth") +
                   ";\n        made.thickness = " + inputs.at("geometry_thickness") +
                   ";\n        made.thinWalled = " + inputs.at("geometry_thin_walled") +
+                  ";\n        made.subsurface = " + inputs.at("subsurface_weight") +
+                  ";\n        made.subsurfaceColor = " + inputs.at("subsurface_color") +
+                  ";\n        made.subsurfaceAnisotropy = " + inputs.at("subsurface_scatter_anisotropy") +
                   ";\n        made.unlit = " + (kStates.shading == Shading::Unlit ? "true" : "false") +
                   ";\n"
                   "        return made;\n"
@@ -694,8 +856,6 @@ result::Result<GeneratedSlang> generateSlang(const graph::Document& document, Qu
                   "    }\n"
                   "}\n\n"
                   "export struct Material : IMaterial = Generated;\n";
-    made.textureInputs = writer.textureInputs();
-    made.textures = writer.takeTextures();
     made.moves = kInputs.find("position_offset") != nullptr;
     made.transmits = kInputs.find("transmission_weight") != nullptr;
     made.shading = kStates.shading;

@@ -207,9 +207,9 @@ RAWFRAME_TEST(AFunctionSamplesTheTextureItsCallGives) {
     }
     // Each texture bound once at its slot, sampled three ways: the input's
     // given by the surface's input, the fixed one by none.
-    RAWFRAME_EXPECT(kWritten->textures.size() == 2 && kWritten->textures[0].id == 0xa44ecb4a39ac5cc8ULL &&
-                    kWritten->textures[1].id == 0xb0551ULL);
-    RAWFRAME_EXPECT(kWritten->textureInputs[0] == 1 && kWritten->textureInputs[1] == 0);
+    RAWFRAME_EXPECT(kWritten->textures.size() == 2 && kWritten->textures[0].texture.id == 0xa44ecb4a39ac5cc8ULL &&
+                    kWritten->textures[1].texture.id == 0xb0551ULL);
+    RAWFRAME_EXPECT(kWritten->textures[0].input == 1 && kWritten->textures[1].input == 0);
     std::size_t sampled = 0;
     for (std::size_t at = kWritten->source.find(".Sample("); at != std::string::npos;
          at = kWritten->source.find(".Sample(", at + 1)) {
@@ -227,7 +227,7 @@ RAWFRAME_TEST(AFunctionSamplesTheTextureItsCallGives) {
     RAWFRAME_EXPECT(kRefused(objectOf({{"texture", Value::real(1)}})));
     RAWFRAME_EXPECT(kRefused(objectOf({{"texture", Value::string("0000000000000000")}})));
     RAWFRAME_EXPECT(kRefused(objectOf({{"texture", from(kLaid, "color")}})));
-    // Sampled in the vertex stage, which samples no texture.
+    // Sampled in the vertex stage, where the function names no level.
     graph::Document moved = kMade;
     moved.nodes[0] = nodeOf(kNode, kSurfaceType, Value::object(), objectOf({{"position_offset", from(kShine, "out")}}));
     // In id order, before the texture input.

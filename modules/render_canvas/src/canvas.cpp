@@ -74,6 +74,8 @@ struct Canvas::State {
     std::vector<TrailInstance> trails;
     std::vector<BeamInstance> beams;
     rawframe::particles::Particles particles;
+    std::vector<world::ColumnQuery> effectQueries;
+    std::vector<rawframe::particles::VfxInstance> effects;
     std::optional<schema::ComponentRuntimeId> pose;
     std::optional<schema::ComponentRuntimeId> layer;
     std::vector<std::uint32_t> hiddenLayers;
@@ -244,12 +246,15 @@ struct Canvas::State {
             emitters,
             trails,
             beams,
+            effects,
             {.eye = {kSees ? camera.x : 0, kSees ? camera.y : 0, 0},
              .sees =
                  [kSees, kHalfWidth, kHalfHeight](const rawframe::particles::Vector& center, float radius) {
                      return kSees && std::abs(center[0]) - radius <= kHalfWidth &&
                             std::abs(center[1]) - radius <= kHalfHeight;
-                 }},
+                 },
+             .forward = std::nullopt,
+             .wind = {}},
             materialPlaces,
             settings.limits.particles,
             camera.elapsed);
@@ -276,11 +281,12 @@ result::Result<std::unique_ptr<Canvas>> Canvas::create(const schema::SchemaRegis
         RAWFRAME_TRY_ASSIGN(world::ColumnQuery query, world::ColumnQuery::resolve(kSprites, registry));
         state->sprites.push_back(std::move(query));
     }
-    // The particle triad's components, each of its type's size.
+    // The particles' components, each of its type's size.
     for (const auto& [kIds, kSize, kQueries] :
          {std::tuple{&settings.emitters, sizeof(particles::ParticleEmitter), &state->emitterQueries},
           std::tuple{&settings.trails, sizeof(particles::Trail), &state->trailQueries},
-          std::tuple{&settings.beams, sizeof(particles::Beam), &state->beamQueries}}) {
+          std::tuple{&settings.beams, sizeof(particles::Beam), &state->beamQueries},
+          std::tuple{&settings.effects, sizeof(particles::VfxPlayer), &state->effectQueries}}) {
         for (const schema::ComponentTypeId kId : *kIds) {
             RAWFRAME_TRY_ASSIGN(const schema::ComponentRuntimeId kComponent, registry.find(kId));
             if (registry.descriptor(kComponent).size != kSize) {
@@ -293,6 +299,7 @@ result::Result<std::unique_ptr<Canvas>> Canvas::create(const schema::SchemaRegis
             kQueries->push_back(std::move(query));
         }
     }
+    state->particles = particles::Particles{settings.documents};
     for (const schema::ComponentTypeId kId : settings.tilemapComponents) {
         RAWFRAME_TRY_ASSIGN(const schema::ComponentRuntimeId kComponent, registry.find(kId));
         if (registry.descriptor(kComponent).size != sizeof(TilemapPlaced)) {
@@ -448,6 +455,25 @@ void Canvas::extract(world::World& world) {
             }
         });
     }
+    state.effects.clear();
+    for (std::size_t component = 0; component < state.effectQueries.size(); ++component) {
+        state.effectQueries[component].forEachChunk(world, [&](const world::ColumnChunk& chunk) {
+            for (std::size_t row = 0; row < chunk.entities.size(); ++row) {
+                particles::VfxInstance instance{.entity = chunk.entities[row],
+                                                .component = static_cast<std::uint32_t>(component)};
+                std::memcpy(&instance.player,
+                            chunk.columns[0] + (row * sizeof(particles::VfxPlayer)),
+                            sizeof(particles::VfxPlayer));
+                if (const physics2d::Pose2D* pose = kPoseOf(instance.entity)) {
+                    instance.position = {pose->x, pose->y, 0};
+                    if (const float kHalf = std::atan2(pose->s, pose->c) / 2; pose->c != 0 || pose->s != 0) {
+                        instance.rotation = {0, 0, std::sin(kHalf), std::cos(kHalf)};
+                    }
+                }
+                state.effects.push_back(instance);
+            }
+        });
+    }
     const auto kRibbons = [&world, &kPoseOf](std::vector<world::ColumnQuery>& queries, auto& made) {
         using Instance = std::remove_cvref_t<decltype(made)>::value_type;
         made.clear();
@@ -492,10 +518,6 @@ const CanvasFrame& Canvas::queue(const CanvasCamera& camera) {
     return state_->queue(camera);
 }
 
-void Canvas::undrawn() noexcept {
-    state_->particles.undrawn();
-}
-
 std::span<const SpriteInstance> Canvas::extracted() const noexcept {
     return state_->extracted;
 }
@@ -519,6 +541,8 @@ result::Result<GameCanvas> loadGameCanvas(const world_kest::GameFiles& game, con
             loaded.trails.push_back(component.id);
         } else if (world_kest::ofEngineType(component, particles::kBeamType)) {
             loaded.beams.push_back(component.id);
+        } else if (world_kest::ofEngineType(component, particles::kVfxType)) {
+            loaded.effects.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.canvas.Tilemap")) {
             loaded.tilemaps.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.canvas.Camera")) {
@@ -575,19 +599,24 @@ result::Result<GameCanvas> loadGameCanvas(const world_kest::GameFiles& game, con
                       RenderCanvasError::BadComponents,
                       "the program lays out rawframe.canvas's Camera otherwise than this engine reads it");
     }
-    // The particle triad as its own module reads it.
+    // The particles' components as their own module reads them.
     for (const auto& [kDeclared, kType, kSize, kFields] :
          {std::tuple{!loaded.emitters.empty(),
                      particles::kEmitterType,
                      sizeof(particles::ParticleEmitter),
                      particles::emitterFields()},
           std::tuple{!loaded.trails.empty(), particles::kTrailType, sizeof(particles::Trail), particles::trailFields()},
-          std::tuple{!loaded.beams.empty(), particles::kBeamType, sizeof(particles::Beam), particles::beamFields()}}) {
+          std::tuple{!loaded.beams.empty(), particles::kBeamType, sizeof(particles::Beam), particles::beamFields()},
+          std::tuple{
+              !loaded.effects.empty(), particles::kVfxType, sizeof(particles::VfxPlayer), particles::vfxFields()}}) {
         if (kDeclared && !world_kest::laidOutAs(program, kType, kSize, kFields)) {
             return refuse(result::ErrorClass::InvalidArgument,
                           RenderCanvasError::BadComponents,
                           "the program lays out a rawframe.model type otherwise than this engine reads it");
         }
+    }
+    for (const world_kest::GameVfxResource& kEffect : game.vfx()) {
+        loaded.documents.emplace(kEffect.id, kEffect.document);
     }
     for (const world_kest::GameTexture& texture : kDescription.textures) {
         loaded.textures.push_back(texture.id);

@@ -85,10 +85,14 @@ result::Status GameLog::addDoors(kest::DoorTable& doors) {
     return doors.add(kest::Door{.name = "Io.write", .function = &ioDoor, .context = this, .takes = kIoTakes});
 }
 
+void GameLog::showTick(std::uint64_t tick) noexcept {
+    shownTick_ = tick;
+}
+
 void GameLog::begin(world::SystemContext& context) noexcept {
     emitter_ = context.emitter;
     system_.assign(context.system);
-    tick_ = context.tick.value;
+    tick_ = shownTick_.value_or(context.tick.value);
     muted_ = std::ranges::contains(settings_.muted, system_);
     runRecords_ = 0;
     runHeld_ = 0;

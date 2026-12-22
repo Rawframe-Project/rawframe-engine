@@ -201,6 +201,10 @@ struct CanvasSettings {
     std::vector<schema::ComponentTypeId> emitters;
     std::vector<schema::ComponentTypeId> trails;
     std::vector<schema::ComponentTypeId> beams;
+    /// The visual effect components, and the documents they play, by the
+    /// identities the game's `vfx` lines give them.
+    std::vector<schema::ComponentTypeId> effects;
+    particles::Documents documents;
     /// The game's components of `rawframe.canvas.Tilemap`'s type, and its
     /// tilemaps by the identities its `tilemap` lines give them.
     std::vector<schema::ComponentTypeId> tilemapComponents;
@@ -227,10 +231,6 @@ public:
     /// `camera`, drawn in the order of their layers, then of their entities,
     /// then of their components; and the particles' frame.
     const CanvasFrame& queue(const CanvasCamera& camera);
-
-    /// The frame last queued was not drawn: the next queues what its
-    /// particles spawned again (`particles::Particles::undrawn`).
-    void undrawn() noexcept;
 
     [[nodiscard]] std::span<const SpriteInstance> extracted() const noexcept;
 
@@ -263,6 +263,10 @@ struct GameCanvas {
     std::vector<schema::ComponentTypeId> emitters;
     std::vector<schema::ComponentTypeId> trails;
     std::vector<schema::ComponentTypeId> beams;
+    /// The visual effect components, and the documents they play, by the
+    /// identities the game's `vfx` lines give them.
+    std::vector<schema::ComponentTypeId> effects;
+    particles::Documents documents;
     std::vector<schema::ComponentTypeId> tilemaps;
 };
 

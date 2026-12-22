@@ -23,9 +23,10 @@
 # buffer at its set's index and numbers the root block and the buffer sizes
 # itself after its eight sets, so the script then gives each of those
 # parameters its index in the map: the heaps theirs, the root block 0 and the
-# buffer sizes the first index after the heaps. spirv-cross must be on the
-# path, the one this release pins (tools/shader_tools.py), or the script
-# refuses to run.
+# buffer sizes the first index after the heaps. Loads a loop would read too
+# late are copied before crossing (tools/spirv_loads.py). spirv-cross must be
+# on the path, the one this release pins (tools/shader_tools.py), or the
+# script refuses to run.
 #
 # Every entry's MSL opens with FP_CONTRACT. Metal's compiler otherwise fuses
 # a * b + c into one rounding, under MTLMathModeSafe too, so Metal would
@@ -171,6 +172,7 @@ def main():
     spirv_path, reflection_path, folder = sys.argv[1:]
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import shader_tools
+    import spirv_loads
     shader_tools.refuse_unpinned("mrhi_msl", ("spirv-cross",))
     writer = load_writer()
     try:
@@ -181,6 +183,7 @@ def main():
         entries = reflection["entries"]
         bindings = reflection.get("bindings", [])
         remapped, root_name = remap(writer, code, bindings)
+        remapped, _ = spirv_loads.copy_loop_loads(remapped)
         heaps = any(e.get("heap_uses") for e in entries)
         numbers = heap_numbers(writer, bindings, entries, root_name) if heaps else {}
     except (OSError, ValueError, KeyError, TypeError, writer.ContainerError) as error:

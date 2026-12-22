@@ -94,9 +94,10 @@ void mrhiMetalReleasePipeline(const mrhiMetalPipelines* pipelines, uint64_t hand
 
 // The options every MSL library is compiled with, autoreleased: the safe
 // math mode with the precise math functions, so that Metal keeps the
-// float math as the source writes it instead of reassociating and
-// folding it, and computes sqrt and the other functions as precisely as
-// it can, not with their fast approximations.
+// source's own float math instead of reassociating and folding it, and
+// computes sqrt and the other functions as precisely as it can, not with
+// their fast approximations. Built-ins such as cross, dot and mix stay
+// fused inside whatever the options (docs/internals/metal.md).
 MTLCompileOptions* mrhiMetalCompileOptions(void);
 
 // Moves up to capacity answers into events and returns how many.

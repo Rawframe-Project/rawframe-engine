@@ -23,6 +23,10 @@ namespace rawframe::document {
 /// The profile refusal (`DocumentError::NotCanonical`) at `path`.
 [[nodiscard]] std::unexpected<result::Error> notCanonical(std::string_view path, std::string_view why);
 
+/// What a document was refused for and where, for whoever wrote it: the
+/// refusal's description, then the path it names, where it names one.
+[[nodiscard]] std::string reasonOf(const result::Error& refused);
+
 class Record {
 public:
     /// `value` read as a record with `fields`, which lists every member the

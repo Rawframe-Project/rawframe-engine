@@ -316,7 +316,7 @@ RAWFRAME_TEST(AClientHearsAnotherShipsBroadsidesAndSeesItsHoles) {
     const world::EntityHandle kListener = joined(world);
     played.run(120);
     const auto kPresent = [&] {
-        RAWFRAME_EXPECT((*presentation)->present(world, kListener, {}, *world::TickRate::of(60)).has_value());
+        RAWFRAME_EXPECT((*presentation)->present(world, kListener, {}, 0, *world::TickRate::of(60)).has_value());
         RAWFRAME_EXPECT((*presentation)->statistics().systemsFailed == 0);
     };
     kPresent();

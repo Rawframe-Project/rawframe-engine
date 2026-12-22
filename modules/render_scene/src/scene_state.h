@@ -6,6 +6,7 @@
 
 #include "bounded.h"
 #include "clusters.h"
+#include "covers.h"
 #include "lights.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/render_scene/scene.h"
@@ -26,9 +27,17 @@ struct Scene::State {
     /// The presented World's time, and the one the frame before showed.
     double seconds = 0;
     std::optional<double> queuedSeconds;
+    /// The wind to draw in, and the one the frame before was drawn in.
+    SceneWind blowing;
+    std::optional<SceneWind> queuedWind;
     std::vector<world::ColumnQuery> models;
     std::optional<world::ColumnQuery> sun;
     std::optional<world::ColumnQuery> sky;
+    std::optional<world::ColumnQuery> skyLight;
+    std::optional<world::ColumnQuery> skyChange;
+    std::optional<world::ColumnQuery> sunDisc;
+    std::optional<world::ColumnQuery> fog;
+    std::optional<world::ColumnQuery> wind;
     /// The point lights' queries, then the spot lights'.
     std::vector<std::pair<world::ColumnQuery, bool>> lightQueries;
     /// The reflection probes' queries, and what the frame extracted.
@@ -37,15 +46,19 @@ struct Scene::State {
     /// The decals' queries, and what the frame extracted.
     std::vector<world::ColumnQuery> decalQueries;
     std::vector<DecalInstance> decals;
-    /// The particle emitters', trails', and beams' queries, what the frame
+    /// What grows.
+    CoverFeed covers;
+    /// The particle emitters', trails', beams', and effects' queries, what the frame
     /// extracted, and the view's accounting of them from
     /// frame to frame.
     std::vector<world::ColumnQuery> emitterQueries;
     std::vector<world::ColumnQuery> trailQueries;
     std::vector<world::ColumnQuery> beamQueries;
+    std::vector<world::ColumnQuery> effectQueries;
     std::vector<particles::EmitterInstance> emitters;
     std::vector<particles::TrailInstance> trails;
     std::vector<particles::BeamInstance> beams;
+    std::vector<particles::VfxInstance> effects;
     particles::Particles particles;
     /// The lines shown, and the gizmo with its part lit.
     std::vector<SceneLine> lines;
@@ -69,6 +82,12 @@ struct Scene::State {
     std::vector<schema::ComponentRuntimeId> placements;
     std::vector<schema::ComponentRuntimeId> tracking;
     std::map<std::uint64_t, Bounded> meshes;
+    /// The grounds' textures, each by its place from the first identity.
+    std::vector<std::shared_ptr<const texture::Texture>> groundTextures;
+    /// The draws of the model being placed that are in view.
+    std::vector<SceneDraw> seen;
+    /// What a chunk of it casts, where that is not all it draws.
+    std::vector<SceneDraw> casting;
     /// Each game material's place in the frame's materials, and whether
     /// the material at each place is translucent.
     std::map<std::uint64_t, std::uint32_t> materials;
@@ -83,6 +102,11 @@ struct Scene::State {
     void posePalette(const world_animation::AnimationQueries* poses, ModelInstance& instance);
     std::optional<Sun> sunNow;
     std::optional<Sky> skyNow;
+    std::optional<SkyLight> skyLightNow;
+    std::optional<SkyChange> skyChangeNow;
+    std::optional<SunDisc> sunDiscNow;
+    std::optional<Fog> fogNow;
+    std::optional<Wind> windNow;
     /// Whether the sky is drawn graded.
     bool gradedSky = false;
     std::vector<const ModelInstance*> order;

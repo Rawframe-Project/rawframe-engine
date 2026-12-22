@@ -1,7 +1,7 @@
 // What a client shows between the ticks it hears of, over loopback: remote
 // entities interpolated a little in the past, and what interpolation does
 // not show, the player's own pose above all, drawn a tick late between its
-// last two values.
+// last two values; and the server's tick it says it shows.
 
 #include "replication_scenario.h"
 
@@ -197,4 +197,85 @@ RAWFRAME_TEST(WithoutInterpolationEntitiesAreDrawnATickLate) {
         });
     }
     RAWFRAME_EXPECT(arrived && !slid);
+}
+
+RAWFRAME_TEST(AClientKnowsTheTickItIsShown) {
+    // Joined an hour into the game, with interpolation and without: the
+    // server's tick, the interpolation's delay behind the newest heard or
+    // that one itself, a tick more each tick.
+    for (const bool kInterpolating : {false, true}) {
+        Scenario scenario{{.latency = MonotonicDuration::fromMilliseconds(30),
+                           .jitter = MonotonicDuration::fromMilliseconds(20),
+                           .datagramLossPerMillion = 100'000,
+                           .seed = 11},
+                          {.interpolating = kInterpolating, .stepLength = MonotonicDuration{16'666'667}}};
+        scenario.tick.value = 216'000;
+        RAWFRAME_EXPECT(scenario.client->shownTick() == 0);
+        std::uint64_t last = 0;
+        const auto kFollow = [&] {
+            const std::uint64_t kShown = scenario.client->shownTick();
+            RAWFRAME_EXPECT(kShown >= last && kShown <= scenario.client->serverTick());
+            last = kShown;
+        };
+        for (int step = 0; step < 180; ++step) {
+            scenario.step(Steer{});
+            kFollow();
+        }
+        const std::uint64_t kBehind = scenario.client->serverTick() - last;
+        RAWFRAME_EXPECT(last > 216'150 && (kInterpolating ? kBehind >= 1 && kBehind < 9 : kBehind == 0));
+        // A paused server sends nothing: the moment shown comes to the
+        // newest heard and stays, though time goes on.
+        for (int step = 0; step < 300; ++step) {
+            scenario.betweenTicks(MonotonicDuration{16'666'667});
+            kFollow();
+        }
+        RAWFRAME_EXPECT(last == scenario.client->serverTick());
+        for (int step = 0; step < 180; ++step) {
+            scenario.step(Steer{});
+            kFollow();
+        }
+        RAWFRAME_EXPECT(last > 216'330);
+    }
+}
+
+RAWFRAME_TEST(LocalPlayIsShownWithinTheInterpolationOfItsServer) {
+    for (const bool kInterpolating : {false, true}) {
+        Scenario scenario{
+            {}, {.predicting = true, .interpolating = kInterpolating, .stepLength = MonotonicDuration{16'666'667}}};
+        for (int step = 0; step < 120; ++step) {
+            scenario.step(Steer{1, 0});
+        }
+        const std::uint64_t kRan = scenario.tick.value - 1;
+        const std::uint64_t kDelay = kInterpolating ? world_replication::InterpolationSettings{}.delay : 0;
+        RAWFRAME_EXPECT(scenario.client->shownTick() <= kRan);
+        RAWFRAME_EXPECT(scenario.client->shownTick() + kDelay + 1 >= kRan);
+    }
+}
+
+RAWFRAME_TEST(AClientAdmittedAgainIsShownTheNewSessionsTick) {
+    // The server a client comes back to started again, from a tick far
+    // below the last it heard.
+    Scenario scenario{{}, {.stepLength = MonotonicDuration{16'666'667}}};
+    scenario.tick.value = 216'000;
+    for (int step = 0; step < 30; ++step) {
+        scenario.step(Steer{});
+    }
+    RAWFRAME_EXPECT(scenario.client->shownTick() > 216'000);
+    scenario.serverSessions->close(network::ConnectionId{1});
+    for (int step = 0; step < 30 && !scenario.client->ended(); ++step) {
+        scenario.step(Steer{});
+    }
+    RAWFRAME_EXPECT(scenario.client->ended());
+    scenario.tick.value = 10;
+    RAWFRAME_EXPECT(
+        scenario.client
+            ->connect({"server"},
+                      network::Hello{.compatibility = compatibility(), .maximumDatagram = 1100, .maximumFrame = 4096})
+            .has_value());
+    for (int step = 0; step < 30; ++step) {
+        scenario.step(Steer{});
+    }
+    RAWFRAME_EXPECT(scenario.client->admitted());
+    RAWFRAME_EXPECT(scenario.client->shownTick() >= 10 && scenario.client->shownTick() < 100);
+    RAWFRAME_EXPECT(scenario.client->serverTick() < 100);
 }

@@ -8,6 +8,7 @@
 #include "rawframe/game_textures/asked.h"
 #include "rawframe/game_textures/game_textures.h"
 #include "rawframe/test/test.h"
+#include "rawframe/texture/environment.h"
 
 #include <algorithm>
 #include <chrono>
@@ -41,7 +42,24 @@ struct Content {
     const std::vector<std::byte> kBroken = std::vector<std::byte>(64, std::byte{7});
     const std::vector<std::byte> kLarger = cooked(4);
     const std::vector<std::byte> kBrokenAgain = std::vector<std::byte>(80, std::byte{7});
+    const std::vector<std::byte> kSky = *texture::encode(sky());
     std::uint64_t generation = 0;
+
+    /// An environment of four texels a side, half as bright above as every
+    /// other way.
+    static texture::Texture sky() {
+        texture::Texture cube{.format = texture::Format::Rgba16Float, .faces = 6};
+        texture::Level level{.width = 4, .height = 4};
+        for (std::uint32_t face = 0; face < 6; ++face) {
+            const std::uint16_t kLight = texture::halfOf(face == 2 ? 0.5F : 1.0F);
+            for (std::uint32_t half = 0; half < 64; ++half) {
+                level.bytes.push_back(static_cast<std::byte>(kLight & 0xFFU));
+                level.bytes.push_back(static_cast<std::byte>(kLight >> 8U));
+            }
+        }
+        cube.levels.push_back(std::move(level));
+        return cube;
+    }
 
     static std::vector<std::byte> cooked(std::uint32_t side = 2) {
         texture::Texture made{.format = texture::Format::Rgba8Srgb};
@@ -67,8 +85,8 @@ struct Content {
         RAWFRAME_EXPECT(io.admitOwner(execution::OwnerId{1}, {.maximumPendingTasks = 16}).has_value());
         RAWFRAME_EXPECT(cpu.admitOwner(execution::OwnerId{1}, {.maximumPendingTasks = 16}).has_value());
         std::vector<content::ContentSource> sources;
-        sources.push_back(std::move(
-            *content::ContentSource::memory({{"a", kGood}, {"b", kBroken}, {"c", kLarger}, {"d", kBrokenAgain}})));
+        sources.push_back(std::move(*content::ContentSource::memory(
+            {{"a", kGood}, {"b", kBroken}, {"c", kLarger}, {"d", kBrokenAgain}, {"e", kSky}})));
         store = std::move(*content::ContentStore::create(io, execution::OwnerId{1}, root, clock, std::move(sources)));
         publish(entryOf(1, "a", kGood));
     }
@@ -178,6 +196,25 @@ RAWFRAME_TEST(ARecookedTextureIsDrawnAtItsNewRevision) {
     RAWFRAME_EXPECT(kBroken.reloaded.empty() && kBroken.notReloaded.size() == 1 &&
                     kBroken.notReloaded[0].first == kRunner && (*textures)->texture(kRunner, 3) != nullptr &&
                     (*textures)->texture(kRunner, 3)->levels[0].width == 4 && (*textures)->counts().ready == 1);
+}
+
+RAWFRAME_TEST(AnEnvironmentIsReadWithTheLightItGives) {
+    Content content;
+    content.publish(Content::entryOf(1, "e", content.kSky));
+    auto textures = content.textures({declared(kRunner, 1)});
+    RAWFRAME_EXPECT(textures.has_value());
+    if (!textures.has_value()) {
+        return;
+    }
+    static_cast<void>(content.settle(**textures));
+    const std::shared_ptr<const texture::Texture> kRead = (*textures)->texture(kRunner, 1);
+    RAWFRAME_EXPECT(kRead != nullptr && kRead->irradiance.has_value());
+    if (kRead == nullptr || !kRead->irradiance.has_value()) {
+        return;
+    }
+    // It is dimmer above than any other way, which the second term says.
+    RAWFRAME_EXPECT(*kRead->irradiance == texture::irradianceOf(Content::sky()));
+    RAWFRAME_EXPECT((*kRead->irradiance)[1][0] < 0);
 }
 
 RAWFRAME_TEST(ATextureAskedForIsReadOnItsFirstAsking) {

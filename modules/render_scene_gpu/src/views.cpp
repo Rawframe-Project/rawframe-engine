@@ -102,6 +102,10 @@ void TextureView::prepare(const render_scene::SceneFrame* frame,
     state_->renderer->prepare(frame, std::move(meshes), std::move(textures), lent);
 }
 
+bool TextureView::settled() const {
+    return state_->renderer->settled();
+}
+
 result::Status TextureView::resize(std::uint32_t width, std::uint32_t height) {
     State& state = *state_;
     if (width == state.width && height == state.height) {
@@ -122,6 +126,10 @@ std::uint32_t TextureView::width() const noexcept {
 
 std::uint32_t TextureView::height() const noexcept {
     return state_->height;
+}
+
+void TextureView::plan(render::UploadBudget& uploads) {
+    state_->renderer->plan(uploads);
 }
 
 result::Status TextureView::declare(render::Frame& frame) {
@@ -161,8 +169,11 @@ result::Status TextureView::declare(render::Frame& frame) {
     // Its view drawn into it as into a frame's picture of its size, cleared
     // first.
     if (state.frame != nullptr) {
-        state.inner =
-            render::Frame{.device = frame.device, .width = state.width, .height = state.height, .picture = kPicture};
+        state.inner = render::Frame{.device = frame.device,
+                                    .uploads = frame.uploads,
+                                    .width = state.width,
+                                    .height = state.height,
+                                    .picture = kPicture};
         RAWFRAME_TRY(state.renderer->declare(state.inner));
         RAWFRAME_TRY(state.renderer->composed().declare(state.inner));
         state.drawing = state.inner.drawn;

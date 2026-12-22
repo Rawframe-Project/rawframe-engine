@@ -3,15 +3,20 @@
 #include "rawframe/composition/composition.h"
 #include "rawframe/game_content/game_content.h"
 #include "rawframe/graph/graph.h"
+#include "rawframe/physics3d/physics.h"
+#include "rawframe/terrain/pictures.h"
 
 #include <algorithm>
+#include <map>
 #include <set>
+#include <string_view>
 
 namespace rawframe::render_scene {
 
 namespace {
 
 constexpr diagnostics::EventIdentity kTextureUnknown{"scene", "material_texture_unknown"};
+constexpr diagnostics::EventIdentity kGroundBare{"scene", "ground_texture_bare"};
 constexpr diagnostics::EventIdentity kTexturesUnavailable{"scene", "textures_unavailable"};
 constexpr diagnostics::EventIdentity kTextureUnread{"scene", "texture_unavailable"};
 constexpr diagnostics::EventIdentity kTextureReloaded{"scene", "texture_reloaded"};
@@ -19,22 +24,20 @@ constexpr diagnostics::EventIdentity kTexturesRead{"scene", "textures_read"};
 constexpr diagnostics::EventIdentity kPictureUnknown{"scene", "picture_unknown"};
 constexpr diagnostics::EventIdentity kPictureUnread{"scene", "picture_unavailable"};
 constexpr diagnostics::EventIdentity kTextureFollowed{"scene", "texture_followed"};
-/// The decoded levels the materials' textures may hold.
-constexpr std::uint64_t kTextureBudgetBytes = std::uint64_t{256} * 1024 * 1024;
 
 } // namespace
 
 result::Status ScenePictures::read(composition::ParticipantContext& context,
                                    const world_kest::GameFiles& files,
+                                   std::uint64_t budgetBytes,
                                    std::vector<SceneMaterial>& materials,
                                    std::vector<ScenePostProcessMaterial>& postProcesses) {
     std::set<std::uint64_t> sampled;
     std::vector<std::pair<std::uint64_t, SceneTexture*>> named;
     for (SceneMaterial& each : materials) {
-        for (SceneTexture* texture :
-             {&each.textures.base, &each.textures.packed, &each.textures.emission, &each.textures.normal}) {
-            named.emplace_back(each.id, texture);
-        }
+        each.textures.forEach([&named, &each](SceneTexture& texture) {
+            named.emplace_back(each.id, &texture);
+        });
     }
     for (ScenePostProcessMaterial& each : postProcesses) {
         named.emplace_back(each.id, &each.texture);
@@ -43,9 +46,11 @@ result::Status ScenePictures::read(composition::ParticipantContext& context,
         if (texture->id == 0) {
             continue;
         }
-        // A render texture is drawn, not read.
+        // A render texture is drawn and a ground's made, neither read.
         if (std::ranges::contains(
-                files.description().renderTextures, texture->id, &world_kest::GameRenderTexture::id)) {
+                files.description().renderTextures, texture->id, &world_kest::GameRenderTexture::id) ||
+            std::ranges::contains(
+                files.description().groundTextures, texture->id, &world_kest::GameGroundTexture::id)) {
             continue;
         }
         if (std::ranges::find(files.textures(), texture->id, &world_kest::GameTextureResource::id) ==
@@ -57,6 +62,28 @@ result::Status ScenePictures::read(composition::ParticipantContext& context,
             continue;
         }
         sampled.insert(texture->id);
+    }
+    // Each ground's made whether a material samples it yet or not, so one
+    // read again may; a terrain's all at once, however many lines name it.
+    std::map<std::string_view, terrain::Pictures> terrains;
+    for (const world_kest::GameGroundTexture& each : files.description().groundTextures) {
+        const auto [kTerrain, kFirst] = terrains.try_emplace(each.path);
+        if (kFirst) {
+            const auto kNamed = std::ranges::find(files.description().meshes, each.path, &world_kest::GameMesh::path);
+            const auto kMesh = kNamed == files.description().meshes.end()
+                                   ? files.meshes().end()
+                                   : std::ranges::find(files.meshes(), kNamed->id, &physics3d::BodyMesh::id);
+            if (kMesh != files.meshes().end() && kMesh->ground != nullptr) {
+                kTerrain->second = terrain::picturesOf(*kMesh->ground);
+            }
+        }
+        // No two lines name the same four of a terrain.
+        std::vector<texture::Texture>& weights = kTerrain->second.weights;
+        if (each.four < weights.size()) {
+            grounds_.emplace(each.id, std::make_shared<const texture::Texture>(std::move(weights[each.four])));
+        } else {
+            bareGrounds_.emplace_back(each.path, graph::nodeIdText(each.id));
+        }
     }
     sampled_ = sampled.size();
     read_ = sampled;
@@ -75,7 +102,7 @@ result::Status ScenePictures::read(composition::ParticipantContext& context,
                                                                            .scope = &context.scope(),
                                                                            .clock = &context.clock()},
                                              files.textures(),
-                                             kTextureBudgetBytes};
+                                             budgetBytes};
     if (sampled.empty()) {
         return {};
     }
@@ -91,7 +118,7 @@ result::Status ScenePictures::read(composition::ParticipantContext& context,
                                                         context.scope(),
                                                         context.clock(),
                                                         std::move(declared),
-                                                        kTextureBudgetBytes);
+                                                        budgetBytes);
     if (textures.has_value()) {
         textures_ = std::move(*textures);
     } else {
@@ -108,6 +135,12 @@ void ScenePictures::start(const diagnostics::Emitter& emitter) {
                      "a material samples a texture the game does not declare: it is sampled as white",
                      {diagnostics::field("material", kPath), diagnostics::field("texture", kTexture)});
     }
+    for (const auto& [kPath, kTexture] : bareGrounds_) {
+        emitter_.log(diagnostics::Severity::Warning,
+                     kGroundBare,
+                     "a ground texture's file is no terrain with such layers: it is sampled as white",
+                     {diagnostics::field("terrain", kPath), diagnostics::field("texture", kTexture)});
+    }
     if (unreadTextures_.has_value()) {
         emitter_.log(diagnostics::Severity::Warning,
                      kTexturesUnavailable,
@@ -121,18 +154,16 @@ void ScenePictures::follow(const world_kest::GameFiles& files,
                            const std::vector<ScenePostProcessMaterial>& postProcesses) noexcept {
     std::vector<std::uint64_t> sampled;
     for (const SceneMaterial& kMaterial : materials) {
-        for (const SceneTexture* kTexture : {&kMaterial.textures.base,
-                                             &kMaterial.textures.packed,
-                                             &kMaterial.textures.emission,
-                                             &kMaterial.textures.normal}) {
-            sampled.push_back(kTexture->id);
-        }
+        kMaterial.textures.forEach([&sampled](const SceneTexture& texture) {
+            sampled.push_back(texture.id);
+        });
     }
     for (const ScenePostProcessMaterial& kPost : postProcesses) {
         sampled.push_back(kPost.texture.id);
     }
     for (const std::uint64_t kId : sampled) {
         if (kId == 0 || read_.contains(kId) ||
+            std::ranges::contains(files.description().groundTextures, kId, &world_kest::GameGroundTexture::id) ||
             std::ranges::contains(files.description().renderTextures, kId, &world_kest::GameRenderTexture::id)) {
             continue;
         }
@@ -167,6 +198,7 @@ void ScenePictures::ask(std::uint64_t id) noexcept {
 
 void ScenePictures::askAll(const SceneFrame& frame) noexcept {
     ask(frame.lights.environment);
+    ask(frame.lights.nextEnvironment);
     ask(frame.grading.table);
     for (const SceneProbe& kProbe : frame.probes) {
         ask(kProbe.environment);
@@ -211,6 +243,9 @@ void ScenePictures::update(std::uint64_t tick) noexcept {
 }
 
 std::shared_ptr<const texture::Texture> ScenePictures::texture(std::uint64_t id, std::uint64_t tick) const {
+    if (const auto kGround = grounds_.find(id); kGround != grounds_.end()) {
+        return kGround->second;
+    }
     if (auto picture = pictures_.texture(id, tick)) {
         return picture;
     }

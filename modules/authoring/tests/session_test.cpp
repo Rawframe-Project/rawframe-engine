@@ -83,6 +83,18 @@ RAWFRAME_TEST(EachVerbsRecordIsReadWithItsMembers) {
     RAWFRAME_EXPECT(kScale.has_value() && kMarkTools.at(kScale->tool) == "scale");
     RAWFRAME_EXPECT(
         !readSessionRecord(R"({"kind":"authoring.mark","scene":"b.scene","at":null,"tool":"axes"})", id).has_value());
+    // The entity it stands for, by its id, at a point.
+    const auto kStands = readSessionRecord(
+        R"({"kind":"authoring.mark","id":18,"scene":"b.scene","source":"6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360","at":[1,0,2]})",
+        id);
+    RAWFRAME_EXPECT(kStands.has_value() && kStands->markSource.has_value() && !kStands->held.has_value() &&
+                    kMark.has_value() && !kMark->markSource.has_value());
+    for (const char* kRefused :
+         {R"({"kind":"authoring.mark","scene":"b.scene","source":"gate","at":[1,0,2]})",
+          R"({"kind":"authoring.mark","scene":"b.scene","source":7,"at":[1,0,2]})",
+          R"({"kind":"authoring.mark","scene":"b.scene","source":"6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360","at":null})"}) {
+        RAWFRAME_EXPECT(!readSessionRecord(kRefused, id).has_value());
+    }
     // What a drag holds there: a source and a turn of length one, at a
     // point; or null, letting go.
     const auto kHeld =

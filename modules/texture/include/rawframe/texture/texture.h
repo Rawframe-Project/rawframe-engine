@@ -12,6 +12,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -27,7 +28,9 @@ inline constexpr std::string_view kTextureRepresentation = "rawframe.texture";
 /// a phone without ASTC samples; RGBA8 is kept uncompressed, for what must
 /// stay exact (pixel art, interface images); RGBA16F holds light past one,
 /// in linear Rec. 709, for environments; R8 holds one linear channel,
-/// a glyph atlas's coverage.
+/// a glyph atlas's coverage. R32Float holds one float, a ground's heights:
+/// read texel by texel, since not every device filters it, and made as a
+/// game loads, never cooked.
 enum class Format : std::uint8_t {
     Rgba8,
     Rgba8Srgb,
@@ -38,7 +41,8 @@ enum class Format : std::uint8_t {
     Astc4x4,
     Astc4x4Srgb,
     Etc2Rgba8,
-    Etc2Rgba8Srgb
+    Etc2Rgba8Srgb,
+    R32Float
 };
 
 /// Whether a format is block-compressed: BC7, ASTC 4x4 or ETC2 RGBA8, each
@@ -51,7 +55,7 @@ enum class Format : std::uint8_t {
 /// Whether a format's color channels are sRGB-encoded (alpha never is).
 [[nodiscard]] bool isSrgb(Format format) noexcept;
 /// The bytes a face of a level of this size takes: one a texel for R8, four
-/// for RGBA8, eight for RGBA16F, sixteen a 4x4 block (partial blocks whole)
+/// for RGBA8 and R32F, eight for RGBA16F, sixteen a 4x4 block (partial blocks whole)
 /// for a block-compressed format.
 [[nodiscard]] std::size_t levelBytes(Format format, std::uint32_t width, std::uint32_t height) noexcept;
 
@@ -69,6 +73,13 @@ struct Level {
     friend bool operator==(const Level&, const Level&) noexcept = default;
 };
 
+/// The irradiance over π a surface facing each way takes from a cube, per
+/// unit of its light: nine coefficients a channel, over the real spherical
+/// harmonics to the second band (y, z, x; xy, yz, 3z² - 1, xz, x² - y²),
+/// each already times its band's share of the cosine lobe (Ramamoorthi and
+/// Hanrahan).
+using Irradiance = std::array<std::array<float, 4>, 9>;
+
 /// Level nought is the image; each next one halves both sides, rounding
 /// down and never below one, and the last may be any of them. A cube
 /// has six square faces, +X, -X, +Y, -Y, +Z, -Z, as Vulkan's layers
@@ -80,6 +91,9 @@ struct Texture {
     std::vector<Level> levels;
     std::uint32_t faces = 1;
     std::uint32_t depth = 1;
+    /// An environment's irradiance, where whoever read it took it
+    /// (`irradianceOf`); not a part of the cooked form.
+    std::optional<Irradiance> irradiance;
     friend bool operator==(const Texture&, const Texture&) noexcept = default;
 };
 
@@ -100,7 +114,7 @@ struct TextureLimits {
 /// the basic data format descriptor Khronos defines for it, its faces, no
 /// key and value data, and the levels smallest first, each aligned to its
 /// block.
-/// Refuses what `validate` refuses.
+/// Refuses what `validate` refuses, and R32Float, which is no cooked form.
 [[nodiscard]] result::Result<std::vector<std::byte>> encode(const Texture& texture, const TextureLimits& limits = {});
 
 /// Refuses (`BadTexture`) anything but a texture exactly as `encode` writes

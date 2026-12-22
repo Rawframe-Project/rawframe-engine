@@ -100,8 +100,10 @@ extern "C"
     /// Create a sphere on a body and recompute the body's mass from
     /// its shapes (sphere mass = density * 4/3 pi r^3, inertia
     /// 0.4 m r^2). Every shape create leaves *shapeOut the null id on
-    /// any failure, and changes nothing else.
-    /// Journaled.
+    /// any failure, and changes nothing else. A shape created on a
+    /// static body wakes every sleeping body it overlaps, and a plane
+    /// every sleeping body; one created on a sleeping body leaves it
+    /// asleep. Journaled.
     ///
     /// @param world     The world.
     /// @param body      The body the shape joins.
@@ -488,6 +490,37 @@ extern "C"
                                          const m3MeshSurfaceMaterial* materials,
                                          int32_t materialCount, const uint8_t* triangleMaterials);
 
+    /// Paint a height field shape: up to 8 material entries and one byte
+    /// per cell (cellMaterials, (nx - 1) * (nz - 1) of them, x fastest),
+    /// each a group below materialCount or M3_HEIGHTFIELD_HOLE. A group's
+    /// material replaces the shape's in a contact on that cell, and a cast
+    /// hit reports it; with no materials (materialCount 0) every byte is 0
+    /// or a hole. A hole's two triangles are gone: no contact, cast,
+    /// overlap, sweep or draw meets them, so a cave entrance can open in
+    /// the terrain. A height field starts unpainted, its cells all group 0
+    /// with no materials. Every sleeping body the shape overlaps wakes.
+    /// Journaled.
+    /// A stale or null id, a shape that is not a height field, null cells,
+    /// null materials with a count above 0, a count past 8, a material
+    /// whose friction, restitution or rolling resistance is negative or not
+    /// finite or whose surface velocity is not finite, a cell byte past the
+    /// count that is not a hole, or a call from host code the world is
+    /// running changes nothing, is not journaled and counts one misuse.
+    ///
+    /// @param world          The world.
+    /// @param shape          The height field shape.
+    /// @param materials      The materials, materialCount of them; may be
+    ///                       null when materialCount is 0.
+    /// @param materialCount  The number of materials, 0 to
+    ///                       M3_MAX_MESH_MATERIALS.
+    /// @param cellMaterials  One group or M3_HEIGHTFIELD_HOLE per cell.
+    /// @par Thread safety
+    /// Safe from any thread; a world is used by one thread at a time.
+    M3_API void m3HeightFieldShape_SetMaterials(m3World* world, m3ShapeId shape,
+                                                const m3MeshSurfaceMaterial* materials,
+                                                int32_t materialCount,
+                                                const uint8_t* cellMaterials);
+
     /// A heightfield chunk: an nx by nz grid of heights (row-major,
     /// x fastest) spaced `cellSize` apart in x and z, triangulated
     /// into a static mesh through the same welded triangle path.
@@ -542,9 +575,21 @@ extern "C"
     /// terrain path. Grid limits per chunk: 2 to
     /// M3_MAX_HEIGHTFIELD_SIZE in each direction; larger terrain tiles
     /// as chunks. The cell size and the heights are bounded as above.
-    /// Static bodies only; the minimum corner sits at the body origin.
+    /// Static bodies only; the minimum corner sits at the shape's origin,
+    /// which def's localPosition and localRotation place on the body, so
+    /// one body can carry a terrain's chunks and a body can turn them.
     /// Rays, contacts, overlaps, shape casts, movers and continuous
     /// collision all see its triangles.
+    ///
+    /// Seams: the ground goes on from one height field into another across
+    /// each border edge they share, where two neighboring border samples of
+    /// one lie on two neighboring border samples of the other, each within
+    /// 5 mm (a quarter of a cell for cells under 2 cm). So the two need the
+    /// same cell size; on whatever bodies they are and however each is
+    /// turned does not matter. A body crosses a flat seam without a bump,
+    /// and a ridge along one stays a ridge. Both fields must collide with
+    /// the body, and both be sensors or neither. A border no field goes on
+    /// from stays a rim.
     /// Journaled.
     ///
     /// @param world     The world.
@@ -584,8 +629,8 @@ extern "C"
                                                           int32_t nz, float cellSize,
                                                           m3ShapeId* shapeOut);
 
-    /// A voxel chunk: a dense 16x16x16 grid anchored at the body
-    /// origin, cells of `cellSize` meters, positive and within
+    /// A voxel chunk: a dense 16x16x16 grid anchored at the shape's
+    /// origin on its body, cells of `cellSize` meters, positive and within
     /// M3_CELL_LIMIT. `voxels` is one byte per
     /// voxel (zero = empty), x fastest then y then z; `payload` is
     /// an optional uint16 per voxel (material, health, type),
@@ -598,10 +643,15 @@ extern "C"
     /// one-voxel-thick wall stops a bullet, and a wall whose voxel
     /// was cleared last step is a REAL hole.
     ///
-    /// Seam welding: chunks weld automatically when both bodies
-    /// carry the exact identity rotation, cell sizes match, and
-    /// world positions differ by exactly one chunk extent along one
-    /// axis (grid-laid level geometry). Welded borders are interior
+    /// Seam welding: chunks weld automatically when both carry the
+    /// exact identity rotation in the world, cell sizes match, and
+    /// their world positions, offsets on their bodies included,
+    /// differ by exactly one chunk extent along one axis (grid-laid
+    /// level geometry, on one body or on several). An offset is a
+    /// float: on a shared body, cell sizes such as 1, 0.5 and 0.25 lay
+    /// a grid exactly, and one such as 0.1 does not, so give each of
+    /// those chunks a body of its own, at whole multiples of
+    /// (double)(16 * cellSize). Welded borders are interior
     /// geometry and never produce contact features, so bodies roll
     /// and slide across chunk boundaries without seam impulses.
     /// Rotated or misaligned chunks still collide correctly; they
@@ -1151,7 +1201,9 @@ extern "C"
     M3_API bool m3Shape_IsPreSolveEventsEnabled(const m3World* world, m3ShapeId shape);
 
     /// The collision filter, changed at runtime: shapes it touched wake
-    /// and every pair is filtered again on the next step. Journaled.
+    /// and every pair is filtered again on the next step. A dynamic
+    /// shape's body wakes, and a static shape wakes every sleeping body
+    /// it overlaps. Journaled.
     /// Returns m3_success; m3_errorLimit when the filter lets a shape of a
     /// dynamic body collide that did not, and its reach would pass the
     /// body's M3_CONTACT_LEVER_LIMIT, which changes nothing and counts no

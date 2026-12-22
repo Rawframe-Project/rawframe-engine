@@ -1,5 +1,4 @@
-# The particles, trails, and beams on the device (the one GPU
-# simulation): the pool, the births, and the drawing the scene and
+# The particles, trails, and beams on the device: the drawing the scene and
 # the canvas share. Client only: the dedicated server links none of it,
 # and a platform Maul RHI is not built for has no module at all.
 if(NOT TARGET rawframe_render)
@@ -7,4 +6,4 @@ if(NOT TARGET rawframe_render)
 endif()
 
 rawframe_module(NAME particles_gpu SOURCES src/particles.cpp DEPS render particles result base)
-rawframe_shader_containers(TARGET rawframe_particles_gpu NAMES spawn particle)
+rawframe_shader_containers(TARGET rawframe_particles_gpu NAMES particle)

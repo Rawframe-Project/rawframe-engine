@@ -1,7 +1,7 @@
+#include "choosing.h"
 #include "rawframe/authoring_session/cooked_copy.h"
 #include "rawframe/base/elementary.h"
 #include "rawframe/render/device.h"
-#include "rawframe/view/gizmo.h"
 #include "shell.h"
 
 #include <algorithm>
@@ -17,12 +17,6 @@
 namespace rawframe::studio {
 
 namespace {
-
-/// The gizmo the toolbar's tool shows, by name: none for Select, which only
-/// chooses, then Move's, Rotate's and Scale's, in the toolbar's order.
-std::string_view markTool(std::uint8_t tool) noexcept {
-    return view::gizmoToolName(static_cast<view::GizmoTool>(std::min<std::uint8_t>(tool, 3)));
-}
 
 /// The picture a game streams into a viewport of `at`: its size, made
 /// smaller where its pixels would pass `most`, the UI's share of a frame's
@@ -495,7 +489,9 @@ void ShellParticipant::pollPicks(double seconds) {
     // preview did not see it, so it moved nothing. A preview that has not
     // answered since the last pick says nothing of its presses.
     const std::optional<std::int64_t> kPress = clicksIn(kReply);
-    if (dragging_.held.has_value() && kPress.has_value() && *kPress != dragging_.held->press) {
+    // So was one the preview calls off itself.
+    if (dragging_.held.has_value() &&
+        ((kPress.has_value() && *kPress != dragging_.held->press) || calledOffIn(kReply) == dragging_.held->press)) {
         callOffDrag("let go outside the view");
     }
     const bool kCalledOff = dragging_.calledOff != 0 && kPress == dragging_.calledOff;
@@ -512,10 +508,13 @@ void ShellParticipant::pollPicks(double seconds) {
     }
     const std::optional<std::string> kSource = pickedIn(kReply, scene_);
     const std::optional<Moved> kMoved = movedIn(kReply, scene_);
-    // The Select tool's drag draws a box, choosing what stands in it;
-    // its press chose what it met, as a click does, until then.
-    const std::optional<std::array<std::array<double, 3>, 2>> kBox = boxIn(kReply);
-    const bool kBoxChose = held_.tool == 0 && kBox.has_value() && chooseBoxed(*kBox);
+    // A drag draws a box, choosing what stands in it: the Select tool's
+    // from any press, which chose what it met until then, and every
+    // other tool's from a press that met neither an entity nor the mark,
+    // as the large editors do.
+    const std::optional<Boxed> kBox = boxIn(kReply);
+    const bool kMissed = kBox.has_value() && !kBox->met;
+    const bool kBoxChose = kBox.has_value() && (held_.tool == 0 || kMissed) && chooseBoxed(kBox->ways, kBox->modifiers);
     // With an extension's mode on, a click that met the scene runs it
     // there, on what it met, instead of choosing that.
     const std::optional<std::array<double, 3>> kPoint = pickedPointIn(kReply);
@@ -533,6 +532,10 @@ void ShellParticipant::pollPicks(double seconds) {
                                  ? *kSource
                                  : names_[static_cast<std::size_t>(kAt - entities_.begin())]));
         }
+    } else if (kMissed && !kBoxChose && !kSource.has_value() && plainPress(kBox->modifiers) &&
+               !held_.extensionMode.has_value()) {
+        // A plain click on empty space chooses none, with any tool.
+        choose({}, std::nullopt);
     }
     if (kMoved.has_value() && !kBoxChose && !kCalledOff && !lockedOf(kMoved->source).has_value()) {
         moveDragged(*kMoved);
@@ -610,7 +613,8 @@ void ShellParticipant::markChosen(bool letGo) {
         }
     }
     const Value kLetGo;
-    const std::string kReply = ask(markRecord(next(), scene_, at, markTool(held_.tool), letGo ? &kLetGo : nullptr));
+    const std::string kReply =
+        ask(markRecord(next(), scene_, at, markTool(held_.tool), letGo ? &kLetGo : nullptr, entity_));
     if (kReply.find("\"marked\":true") == std::string::npos) {
         return;
     }
@@ -802,6 +806,7 @@ void ShellParticipant::moveDragged(const Moved& moved, bool live, std::int64_t p
     }
     if (live && !kGoing) {
         dragging_.held = Dragging::Held{.source = moved.source, .pose = *held, .press = press};
+        dragging_.committed.clear();
     }
     std::map<std::string, double, std::less<>>& pose = *held;
     std::vector<std::pair<std::string, double>> changed;
@@ -877,7 +882,9 @@ void ShellParticipant::moveDragged(const Moved& moved, bool live, std::int64_t p
     snapped_ += snap_.move > 0 || snap_.turn > 0 ? 1 : 0;
     // Drawn where it was let go until the World takes the scene's edit,
     // unless the edit was refused.
+    dragging_.committed = kHeld ? moved.source : std::string{};
     if (!commitAll(std::move(operations), done, moved.source) && kHeld) {
+        dragging_.committed.clear();
         markChosen(true);
     }
     emitter_.log(diagnostics::Severity::Info,

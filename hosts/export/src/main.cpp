@@ -27,10 +27,10 @@
 // export under the publisher `local`, and its secret deleted once the Build
 // is signed.
 //
-// The client's window carries `--title`, the game's directory name unless
-// given, and the icon `--icon` names, a square image of 16 pixels a
-// side or more (PNG, JPEG, BMP, or TGA), else the game's own `icon.png`
-// where it has one; a native folder only.
+// The client's window, or the page of a web export, carries `--title`, the
+// game's directory name unless given. A native folder's window has the icon
+// `--icon` names, a square image of 16 pixels a side or more (PNG, JPEG, BMP,
+// or TGA), else the game's own `icon.png` where it has one.
 //
 // The game is `<directory name>.game` unless named. The tools (rawframe-cook,
 // rawframe-build, rawframe-server, rawframe-client, rawframe-play) are found
@@ -58,7 +58,7 @@
 // static file server: its page (`index.html`, with the page's modules under
 // `page/`), the web client (`client.wasm`), Maul Window's and Maul RHI's
 // page sides, the Composition, the library, and `play.json`, which names
-// them, the configuration the client plays, and the server's port.
+// them, the title, the configuration the client plays, and the server's port.
 // `server/` holds the dedicated server and its configuration: it listens on
 // every address at the port, for browsers over WebTransport, with an
 // identity made as it starts, whose fingerprint it writes into `web/` for
@@ -105,6 +105,7 @@
 #include "rawframe/content/composition_record.h"
 #include "rawframe/content/library.h"
 #include "rawframe/document/json.h"
+#include "rawframe/document/source_text.h"
 #include "rawframe/input/actions.h"
 #include "rawframe/network_quic/certificate.h"
 #include "rawframe/process/child.h"
@@ -127,6 +128,7 @@
 #include <map>
 #include <optional>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -327,15 +329,19 @@ std::string subjectNameOf(std::string_view game) {
 /// the folder's README lists them; nothing for a game with none.
 std::string controlsOf(const std::filesystem::path& game, const std::string& gameFile) {
     std::string text;
-    std::ifstream description{game / gameFile};
+    // The game's sources, whose checkout may end their lines with CRLF.
+    const auto kSource = [&game](const std::string& name) {
+        std::string source = readText(game / name).value_or(std::string{});
+        rawframe::document::endLinesWithLineFeeds(source);
+        return source;
+    };
+    std::istringstream description{kSource(gameFile)};
     std::string line;
     while (std::getline(description, line)) {
         if (!line.starts_with("actions ")) {
             continue;
         }
-        std::ifstream file{game / line.substr(8), std::ios::binary};
-        const std::string kBytes{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
-        const auto kSet = rawframe::input::readActionSet(kBytes);
+        const auto kSet = rawframe::input::readActionSet(kSource(line.substr(8)));
         if (!kSet.has_value()) {
             break;
         }

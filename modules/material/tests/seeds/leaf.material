@@ -1,0 +1,30 @@
+{
+  "formatVersion": 1,
+  "kind": "surface",
+  "interface": {},
+  "graph": {
+    "2f00000000000101": {
+      "type": "rawframe/surface@1",
+      "params": {},
+      "inputs": {
+        "base_color": [
+          0.1,
+          0.5,
+          0.1
+        ],
+        "geometry_thin_walled": true,
+        "specular_weight": 0,
+        "subsurface_color": [
+          0.9,
+          0.6,
+          0.1
+        ],
+        "subsurface_scatter_anisotropy": 1,
+        "subsurface_weight": 0.5
+      }
+    }
+  },
+  "states": {
+    "double_sided": true
+  }
+}

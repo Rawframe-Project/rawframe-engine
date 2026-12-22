@@ -62,6 +62,9 @@ public:
     /// iteration's `presentation_extract`; none in an iteration that queued
     /// none, and while the scene is idle.
     [[nodiscard]] virtual const SceneFrame* queued() const noexcept = 0;
+    /// Whether the last World copied out had where it is seen from: its
+    /// player, or an editor's look. Until then a frame is a sky alone.
+    [[nodiscard]] virtual bool seen() const noexcept = 0;
     /// The game's render textures, each with the frame its view queued in
     /// this Host iteration's `present`, until the next iteration's
     /// `presentation_extract`; a device draws them before the view's.
@@ -77,12 +80,10 @@ public:
     [[nodiscard]] virtual std::span<const EyeFrame> eyeFrames() const noexcept = 0;
     /// A device took this Host iteration's frames to draw: `regionFrames`',
     /// `eyeFrames`' and `textureFrames`', besides those it said it `missed`,
-    /// and `queued`'s where `shown`, not where it draws a tool's frame in
-    /// its place. One whose picture stands, so is not drawn again, is taken
-    /// too. Of a frame it did not take, the next queues again what its
-    /// particles spawned; a render texture's drawn on demand is offered
-    /// again, as one missed.
-    virtual void taken(bool shown) noexcept = 0;
+    /// and `queued`'s or a tool's in its place. One whose picture stands, so
+    /// is not drawn again, is taken too. A render texture's drawn on demand
+    /// that it did not take is offered again, as one missed.
+    virtual void taken() noexcept = 0;
     /// The color around the regions, 8-bit sRGB: a constrained aspect's
     /// bars, else black.
     [[nodiscard]] virtual std::array<std::uint8_t, 3> bars() const noexcept = 0;

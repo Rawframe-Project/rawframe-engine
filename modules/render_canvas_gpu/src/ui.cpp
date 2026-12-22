@@ -383,11 +383,31 @@ struct UiRenderer::State {
         return {};
     }
 
+    /// Everything of the list but its images: a block a box, a clip, a
+    /// gradient, a glyph, a shadow, and an image's place, one of each at
+    /// least.
+    void plan(render::UploadBudget& uploads) const {
+        if (list == nullptr || list->commands.empty()) {
+            return;
+        }
+        std::uint64_t bytes = render::bufferUploadBytes(sizeof(view));
+        for (const auto& [kCount, kFloats] : {std::pair{list->boxes.size(), kBoxFloats},
+                                              std::pair{list->clips.size(), kClipFloats},
+                                              std::pair{list->gradients.size(), kGradientFloats},
+                                              std::pair{list->glyphs.size(), kGlyphFloats},
+                                              std::pair{list->shadows.size(), kShadowFloats},
+                                              std::pair{list->images.size(), kImageFloats}}) {
+            bytes += render::bufferUploadBytes(std::max<std::size_t>(kCount, 1) * kFloats * sizeof(float));
+        }
+        uploads.needs(bytes);
+    }
+
     /// Chooses the images this frame draws: each held, or none.
-    void choose() {
+    void choose(render::UploadBudget& uploads) {
         // The UI's share of the frame's uploads, for its images.
-        held->begin(render::uiImageUploadBytes(*device));
-        static_cast<void>(held->choose(0, clear));
+        render::UploadShare share = uploads.share(this, render::uiImageUploadBytes(*device));
+        held->begin(share);
+        static_cast<void>(held->chooseAlways(0, clear));
         // The glyph atlas, a new texture whenever its coverage changed.
         atlasHeld = false;
         const ui::GlyphAtlas* kAtlas = list->atlas;
@@ -533,7 +553,7 @@ struct UiRenderer::State {
             const std::array<float, kShadowFloats> kBlock = shadowBlockOf(shadow, list->scale);
             shadowBlocks.insert(shadowBlocks.end(), kBlock.begin(), kBlock.end());
         }
-        choose();
+        choose(*open.uploads);
         RAWFRAME_TRY(held->import());
         // A buffer bound holds one block at least.
         if (blocks.empty()) {
@@ -803,6 +823,10 @@ void UiRenderer::prepare(const ui::DrawList* list, ImageSource images, DeviceIma
 
 void UiRenderer::aim(std::optional<std::uint64_t> window) noexcept {
     state_->aimed = window;
+}
+
+void UiRenderer::plan(render::UploadBudget& uploads) {
+    state_->plan(uploads);
 }
 
 result::Status UiRenderer::declare(render::Frame& frame) {

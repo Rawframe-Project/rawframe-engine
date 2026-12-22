@@ -4,6 +4,8 @@
 # window's devices are. A small panel, which both hands aim at.
 bots.player = true
 render.device = any
+# How many frames it is played for (drawn.sh).
+render.tell_frames = 48
 content.root = @PLAZA_CONTENT@
 scene.shadow_side = 256
 input.gamepads = false

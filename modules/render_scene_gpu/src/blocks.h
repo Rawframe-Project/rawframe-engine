@@ -1,6 +1,7 @@
 #pragma once
 
 #include "rawframe/mesh/mesh.h"
+#include "rawframe/render/air.h"
 #include "rawframe/render_scene/scene.h"
 
 #include <array>
@@ -26,6 +27,7 @@ struct FrameBlock {
     std::array<float, 4> toSun{};
     /// The sun's light, and its width.
     std::array<float, 4> sun{};
+    /// The sky's light as the surfaces take it.
     std::array<float, 4> sky{};
     std::array<float, 4> exposure{};
     /// The eye's forward; each cascade's far end and texel; the cascades,
@@ -44,7 +46,7 @@ struct FrameBlock {
     /// taking this frame's places.
     Matrix4 unjittered{};
     Matrix4 previous{};
-    /// The ground's luminance below the horizon.
+    /// The ground's luminance below the horizon, as the surfaces take it.
     std::array<float, 4> ground{};
     /// The sky's picture: its levels, nought for none; and the
     /// irradiance over π it gives, per unit of the sky's light, as nine
@@ -63,28 +65,42 @@ struct FrameBlock {
     /// and the fraction left.
     std::array<float, 4> eye{};
     std::array<float, 4> time{};
+    /// The World's wind, now and the frame before: its velocity along X and
+    /// Z, its gust and the gusts' size; and its drift, now and the frame
+    /// before.
+    std::array<float, 4> wind{};
+    std::array<float, 4> windBefore{};
+    std::array<float, 4> drift{};
     /// The view's turn from the World's axes to the eye's, which a
     /// material's transform reads.
     Matrix4 view{};
     /// How an editor's preview draws: nought lit, one unlit, two
     /// normals.
     std::array<float, 4> mode{};
+    /// What reaches every surface besides from straight up and from straight
+    /// down.
+    std::array<float, 4> above{};
+    std::array<float, 4> below{};
+    /// The air between the eye and everything it sees.
+    render::AirBlock air{};
 };
-static_assert(sizeof(FrameBlock) == 960, "the scene's shaders read the frame as 960 bytes");
+static_assert(sizeof(FrameBlock) == 1120, "the scene's shaders read the frame as 1120 bytes");
 
 /// A shadow square's view as the shadow's shaders read it (std140): the
 /// cascade's or the light's view and projection, then the frame's eye and
-/// time, where a material that moves its vertices moves them; and
+/// time and wind, where a material that moves its vertices moves them; and
 /// the frame's view and its view and projection unjittered, which a
 /// material's transform reads as the scene's does.
 struct CasterBlock {
     Matrix4 viewProjection{};
     std::array<float, 4> eye{};
     std::array<float, 4> time{};
+    std::array<float, 4> wind{};
+    std::array<float, 4> drift{};
     Matrix4 view{};
     Matrix4 clip{};
 };
-static_assert(sizeof(CasterBlock) == 224, "the shadow's shaders read a square's view as 224 bytes");
+static_assert(sizeof(CasterBlock) == 256, "the shadow's shaders read a square's view as 256 bytes");
 
 /// A point or spot light as the scene's shaders read it (std430).
 struct LightBlock {
@@ -169,8 +185,20 @@ struct SkyBlock {
     Matrix4 toDirection{};
     Matrix4 unjittered{};
     Matrix4 previous{};
+    /// The way to the sun and the tangent of half its angle; its disc's
+    /// light, w one where there is a disc or a glow; and its glow's, w one
+    /// over the radians it falls to 1/e across.
+    std::array<float, 4> toSun{};
+    std::array<float, 4> disc{};
+    std::array<float, 4> halo{};
+    /// The air it is seen through.
+    render::AirBlock air{};
 };
-static_assert(sizeof(SkyBlock) == 240, "the sky's shaders read it as 240 bytes");
+static_assert(sizeof(SkyBlock) == 368, "the sky's shaders read it as 368 bytes");
+
+/// The sky as the frame looks at it, given the block its models are drawn
+/// with; all but the air.
+SkyBlock skyOf(const render_scene::SceneFrame& frame, const FrameBlock& block, const Matrix4& toDirection) noexcept;
 
 /// What the temporal pass reads: whether the picture before may be
 /// reused.
@@ -182,6 +210,25 @@ struct TemporalBlock {
 /// target of `width` by `height`: the jitter moves the picture by its
 /// fraction of a pixel right and down.
 FrameBlock blockOf(const render_scene::SceneFrame& frame, std::uint32_t width, std::uint32_t height) noexcept;
+
+/// The color of the air in a sky's picture, per unit of its light: a light
+/// the same every way, and one about the way to the sun by the air's own
+/// phase (`air.slang`), whose mean over the ways is one.
+struct Horizon {
+    std::array<float, 3> around{};
+    std::array<float, 3> sun{};
+};
+
+/// The air a frame is seen through as the shaders read it: it scatters
+/// `block`'s sun, and the mean of its sky's and its ground's light; or,
+/// under a sky's picture, it is the color `horizon` found in it, since the
+/// air there scatters the same sun already.
+render::AirBlock
+airBlockOf(const render_scene::SceneFrame& frame, const FrameBlock& block, const Horizon& horizon) noexcept;
+
+/// The same air as the sky is seen through: a picture of the sky was taken
+/// through its haze, so only the mist lies over it.
+render::AirBlock skyAirOf(render::AirBlock air, bool pictured) noexcept;
 
 /// The frame's lights as the shaders read them, never none: a buffer bound
 /// is never empty.

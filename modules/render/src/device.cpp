@@ -481,6 +481,15 @@ struct Device::State {
         def.budgets.readbackBytes = std::clamp(settings.frameTransferBytes, kReadbackBytes, kMostFrameTransferBytes);
         def.budgets.framePasses = settings.framePasses;
         def.budgets.frameCommandBytes = settings.frameCommandBytes;
+        // A frame joins every texture and mesh it draws, and every pass that
+        // draws them declares each again. Maul RHI's defaults, 1,024 and
+        // 4,096, refuse the frame of a scene with some hundreds of them;
+        // these hold a scene's most, 4,096 textures and 1,024 meshes of
+        // three buffers, in the passes of two views, and take some 18 MB of
+        // memory.
+        def.budgets.frameResources = 8192;
+        def.budgets.frameAccesses = 262144;
+        def.budgets.frameBarriers = 32768;
         // Where Maul RHI says which check or limit refused a call: a frame's
         // failure names its limit, a pipeline's refusal its check. Maul RHI
         // keeps none unless asked; frames take what is there as each begins.

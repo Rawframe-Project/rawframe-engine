@@ -233,25 +233,28 @@ if(RAWFRAME_BUILD_TESTS)
     # built; a machine without an adapter skips unless the check requires
     # one.
     if(RAWFRAME_ARENA_DRAWS)
+        find_package(Python3 REQUIRED COMPONENTS Interpreter)
         set(CAPTURE ${CMAKE_CURRENT_BINARY_DIR}/runners_drawn.tga)
         configure_file(tests/runners_drawn.conf.in ${CMAKE_CURRENT_BINARY_DIR}/runners_drawn.conf @ONLY)
         add_test(NAME runners_drawn
-                 COMMAND ${RAWFRAME_SHELL} ${CMAKE_CURRENT_SOURCE_DIR}/tests/runners_drawn.sh
+                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/drawn.py
                          $<TARGET_FILE:rawframe_host_arena> ${CMAKE_CURRENT_BINARY_DIR}/runners_drawn.conf
+                         "\"code\":\"frames_made\"" 3
                  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
         set_tests_properties(runners_drawn PROPERTIES
                              FIXTURES_REQUIRED runners_content
                              SKIP_REGULAR_EXPRESSION "skip: no device"
                              PASS_REGULAR_EXPRESSION
-                             "\"code\":\"ui_drawing_summary\"[^\n]*\"frames\":[1-9][0-9]+,\"framesOnPanel\":0,\"boxes\":[1-9][0-9]+,\"images\":[1-9][0-9]+,[^\n]*\"shadows\":[1-9][0-9]+,\"glyphRuns\":[1-9][0-9]+,\"glyphs\":[1-9][0-9]+,\"glyphRunsWaiting\":0,\"fieldRuns\":[1-9][0-9]*,.*\"code\":\"ui_summary\"[^\n]*\"leftOut\":0,\"mostNodes\":20,[^\n]*\"fontsRead\":1,\"texts\":[1-9][0-9]*,\"textsUnknown\":0,\"glyphRuns\":[1-9][0-9]*,\"glyphsLeftOut\":0,.*\"code\":\"drawing_summary\"[^\n]*\"frames\":[1-9][0-9]+,[^\n]*\"draws\":[1-9][0-9]+,[^\n]*\"emittersDrawn\":[1-9][0-9]*,\"emittersLeftOut\":0,\"particlesSpawned\":[1-9][0-9]*,\"ribbonsDrawn\":[1-9][0-9]*,\"playerFrames\":[1-9][0-9]*.*\"code\":\"frame_summary\"[^\n]*\"readBacks\":[1-9][0-9]*,\"coveredPixels\":[1-9][0-9]*,[^\n]*\"captured\":true")
+                             "\"code\":\"ui_drawing_summary\"[^\n]*\"frames\":[1-9][0-9]+,\"framesOnPanel\":0,\"boxes\":[1-9][0-9]+,\"images\":[1-9][0-9]+,[^\n]*\"shadows\":[1-9][0-9]+,\"glyphRuns\":[1-9][0-9]+,\"glyphs\":[1-9][0-9]+,\"glyphRunsWaiting\":0,\"fieldRuns\":[1-9][0-9]*,.*\"code\":\"ui_summary\"[^\n]*\"leftOut\":0,\"mostNodes\":20,[^\n]*\"fontsRead\":1,\"texts\":[1-9][0-9]*,\"textsUnknown\":0,\"glyphRuns\":[1-9][0-9]*,\"glyphsLeftOut\":0,.*\"code\":\"drawing_summary\"[^\n]*\"frames\":[1-9][0-9]+,[^\n]*\"draws\":[1-9][0-9]+,[^\n]*\"emittersDrawn\":[1-9][0-9]*,\"particlesDrawn\":[1-9][0-9]*,\"particlesLeftOut\":0,\"ribbonsDrawn\":[1-9][0-9]*,\"playerFrames\":[1-9][0-9]*.*\"code\":\"frame_summary\"[^\n]*\"readBacks\":[1-9][0-9]*,\"coveredPixels\":[1-9][0-9]*,[^\n]*\"captured\":true")
     endif()
     # A picture too large to read back is drawn without: frames are
     # made past the first asked to be read back.
     if(RAWFRAME_ARENA_DRAWS)
         configure_file(tests/runners_large.conf.in ${CMAKE_CURRENT_BINARY_DIR}/runners_large.conf @ONLY)
         add_test(NAME runners_drawn_large
-                 COMMAND ${RAWFRAME_SHELL} ${CMAKE_CURRENT_SOURCE_DIR}/tests/runners_drawn.sh
+                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/drawn.py
                          $<TARGET_FILE:rawframe_host_arena> ${CMAKE_CURRENT_BINARY_DIR}/runners_large.conf
+                         "\"code\":\"frames_made\"" 2
                  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
         set_tests_properties(runners_drawn_large PROPERTIES
                              FIXTURES_REQUIRED runners_content
@@ -266,7 +269,7 @@ if(RAWFRAME_BUILD_TESTS)
         set(CAPTURE ${CMAKE_CURRENT_BINARY_DIR}/runners_boxed.tga)
         configure_file(tests/runners_boxed.conf.in ${CMAKE_CURRENT_BINARY_DIR}/runners_boxed.conf @ONLY)
         add_test(NAME runners_boxed
-                 COMMAND ${RAWFRAME_SHELL} ${CMAKE_CURRENT_SOURCE_DIR}/tests/runners_boxed.sh
+                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/boxed_seen.py
                          $<TARGET_FILE:rawframe_host_arena> ${CMAKE_CURRENT_BINARY_DIR}/runners_boxed.conf ${CAPTURE}
                  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
         set_tests_properties(runners_boxed PROPERTIES
@@ -401,14 +404,15 @@ if(RAWFRAME_BUILD_TESTS)
         set(CAPTURE ${CMAKE_CURRENT_BINARY_DIR}/plaza_drawn.tga)
         configure_file(tests/plaza_drawn.conf.in ${CMAKE_CURRENT_BINARY_DIR}/plaza_drawn.conf @ONLY)
         add_test(NAME plaza_drawn
-                 COMMAND ${RAWFRAME_SHELL} ${CMAKE_CURRENT_SOURCE_DIR}/tests/runners_drawn.sh
+                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/drawn.py
                          $<TARGET_FILE:rawframe_host_arena> ${CMAKE_CURRENT_BINARY_DIR}/plaza_drawn.conf
+                         "\"code\":\"frames_made\"" 10
                  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
         set_tests_properties(plaza_drawn PROPERTIES
                              FIXTURES_REQUIRED plaza_content
                              SKIP_REGULAR_EXPRESSION "skip: no device"
                              PASS_REGULAR_EXPRESSION
-                             "\"code\":\"scene_drawing_summary\"[^\n]*\"frames\":[1-9][0-9]+,[^\n]*\"models\":[1-9][0-9]+,\"drawCalls\":[1-9][0-9]+,\"modelsLeftOut\":0,\"meshesUploaded\":([3-9]|1[0-9]),[^\n]*\"framesOccluded\":[1-9][0-9]+,[^\n]*\"postProcessesRun\":[1-9][0-9]+,\"postProcessesLeftOut\":0,\"emittersDrawn\":[1-9][0-9]+,\"emittersLeftOut\":0,\"particlesSpawned\":[1-9][0-9]+,\"ribbonsDrawn\":[1-9][0-9]+,\"viewFrames\":[1-9][0-9]*,[^\n]*\"modelsSkinned\":[1-9][0-9]*.*\"code\":\"frame_summary\"[^\n]*\"readBacks\":[1-9][0-9]*,[^\n]*\"mostColors\":[1-9][0-9][0-9]+,[^\n]*\"captured\":true")
+                             "\"code\":\"scene_drawing_summary\"[^\n]*\"frames\":[1-9][0-9]+,[^\n]*\"models\":[1-9][0-9]+,\"drawCalls\":[1-9][0-9]+,\"modelsLeftOut\":0,\"meshesUploaded\":([3-9]|1[0-9]),[^\n]*\"framesOccluded\":[1-9][0-9]+,[^\n]*\"postProcessesRun\":[1-9][0-9]+,\"postProcessesLeftOut\":0,\"emittersDrawn\":[1-9][0-9]*,\"particlesDrawn\":[1-9][0-9]+,\"particlesLeftOut\":0,\"ribbonsDrawn\":[1-9][0-9]+,\"viewFrames\":[1-9][0-9]*,[^\n]*\"modelsSkinned\":[1-9][0-9]*.*\"code\":\"frame_summary\"[^\n]*\"readBacks\":[1-9][0-9]*,[^\n]*\"mostColors\":[1-9][0-9][0-9]+,[^\n]*\"captured\":true")
         # The plaza where the headset's runtime is absent, played flat and
         # drawn offscreen all the same; the headset itself is the client's
         # integration test. The configuration names a runtime that does not
@@ -421,8 +425,9 @@ if(RAWFRAME_BUILD_TESTS)
             # few a loaded machine draws (nine in a check rebuilding every
             # tree).
             add_test(NAME plaza_headset_absent
-                     COMMAND ${RAWFRAME_SHELL} ${CMAKE_CURRENT_SOURCE_DIR}/tests/runners_drawn.sh
+                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/drawn.py
                              $<TARGET_FILE:rawframe_host_arena> ${CMAKE_CURRENT_BINARY_DIR}/plaza_headset_absent.conf
+                             "\"code\":\"frames_made\"" 2
                      WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
             # A runtime named by the environment is ignored and said to be;
             # the one the configuration names does not exist.
@@ -435,19 +440,22 @@ if(RAWFRAME_BUILD_TESTS)
         endif()
         # A view too large for its device drawn at a falling render scale:
         # the scale changes to one lower than the whole, and the run
-        # stops once it has.
-        configure_file(tests/plaza_scaled.conf.in ${CMAKE_CURRENT_BINARY_DIR}/plaza_scaled.conf @ONLY)
-        add_test(NAME plaza_scaled
-                 COMMAND ${RAWFRAME_SHELL} ${CMAKE_CURRENT_SOURCE_DIR}/tests/runners_drawn.sh
-                         $<TARGET_FILE:rawframe_host_arena> ${CMAKE_CURRENT_BINARY_DIR}/plaza_scaled.conf
-                         "\"code\":\"render_scale_changed\""
-                 WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
-        set_tests_properties(plaza_scaled PROPERTIES
-                             FIXTURES_REQUIRED plaza_content
-                             SKIP_REGULAR_EXPRESSION "skip: no device"
-                             PASS_REGULAR_EXPRESSION
-                             "\"code\":\"render_scale_changed\"[^\n]*\"from\":100,\"to\":([2-9][05]),"
-                             FAIL_REGULAR_EXPRESSION "\"code\":\"frame_failed\"")
+        # stops once it has. It needs a software rasterizer, which macOS
+        # has none of.
+        if(NOT APPLE)
+            configure_file(tests/plaza_scaled.conf.in ${CMAKE_CURRENT_BINARY_DIR}/plaza_scaled.conf @ONLY)
+            add_test(NAME plaza_scaled
+                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/drawn.py
+                             $<TARGET_FILE:rawframe_host_arena> ${CMAKE_CURRENT_BINARY_DIR}/plaza_scaled.conf
+                             "\"code\":\"render_scale_changed\""
+                     WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+            set_tests_properties(plaza_scaled PROPERTIES
+                                 FIXTURES_REQUIRED plaza_content
+                                 SKIP_REGULAR_EXPRESSION "skip: no device"
+                                 PASS_REGULAR_EXPRESSION
+                                 "\"code\":\"render_scale_changed\"[^\n]*\"from\":100,\"to\":([2-9][05]),"
+                                 FAIL_REGULAR_EXPRESSION "\"code\":\"frame_failed\"")
+        endif()
         # Two bots play Stalls while the first one's view is drawn: the
         # lot, the stalls, and its cursor as models seen from above, its
         # coins' words given in the game's font and drawn, and a picture
@@ -455,8 +463,9 @@ if(RAWFRAME_BUILD_TESTS)
         set(CAPTURE ${CMAKE_CURRENT_BINARY_DIR}/tycoon_drawn.tga)
         configure_file(tests/tycoon_drawn.conf.in ${CMAKE_CURRENT_BINARY_DIR}/tycoon_drawn.conf @ONLY)
         add_test(NAME tycoon_drawn
-                 COMMAND ${RAWFRAME_SHELL} ${CMAKE_CURRENT_SOURCE_DIR}/tests/runners_drawn.sh
+                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/drawn.py
                          $<TARGET_FILE:rawframe_host_arena> ${CMAKE_CURRENT_BINARY_DIR}/tycoon_drawn.conf
+                         "\"code\":\"frames_made\"" 10
                  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
         set_tests_properties(tycoon_drawn PROPERTIES
                              FIXTURES_REQUIRED tycoon_content
@@ -481,7 +490,6 @@ if(RAWFRAME_BUILD_TESTS)
         set_tests_properties(lighting_cooked PROPERTIES FIXTURES_SETUP lighting_content PASS_REGULAR_EXPRESSION "failed 0")
         set(CAPTURE ${CMAKE_CURRENT_BINARY_DIR}/lighting_drawn.tga)
         configure_file(tests/lighting_drawn.conf.in ${CMAKE_CURRENT_BINARY_DIR}/lighting_drawn.conf @ONLY)
-        find_package(Python3 REQUIRED COMPONENTS Interpreter)
         add_test(NAME lighting_drawn
                  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/lighting_seen.py
                          $<TARGET_FILE:rawframe_host_arena> ${CMAKE_CURRENT_BINARY_DIR}/lighting_drawn.conf ${CAPTURE}
@@ -492,8 +500,9 @@ if(RAWFRAME_BUILD_TESTS)
                              PASS_REGULAR_EXPRESSION
                              "\"code\":\"scene_drawing_summary\"[^\n]*\"modelsLeftOut\":0,[^\n]*\"framesOccluded\":[1-9][0-9]*,\"framesBloomed\":[1-9][0-9]*,\"framesReflected\":[1-9][0-9]*,[^\n]*\"framesContactShadowed\":[1-9][0-9]*,[^\n]*\"probesDrawn\":[1-9][0-9]*,.*\"code\":\"scene_summary\"[^\n]*\"gameMaterials\":14,\"unknownMaterials\":0,[^\n]*\"picturesReady\":2,\"lightsLit\":[1-9][0-9]*,[^\n]*\"shadowSquares\":[1-9][0-9]*,.*lit by every lamp")
         add_test(NAME plaza_split
-                 COMMAND ${RAWFRAME_SHELL} ${CMAKE_CURRENT_SOURCE_DIR}/tests/runners_drawn.sh
+                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/drawn.py
                          $<TARGET_FILE:rawframe_host_arena> ${CMAKE_CURRENT_BINARY_DIR}/plaza_split.conf
+                         "\"code\":\"frames_made\"" 12
                  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
         set_tests_properties(plaza_split PROPERTIES
                              FIXTURES_REQUIRED plaza_content

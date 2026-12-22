@@ -24,7 +24,7 @@ trap 'echo "author_terrain: failed at line $LINENO"; cut -c1-600 "$work/replies"
 rm -rf "$work"
 mkdir -p "$work/root"
 {
-    printf 'terrain 1\ngrid 5 5\ncell 1\nlayer grass 00000000000000a1\nlayer rock 00000000000000b2\nheights\n'
+    printf 'terrain 2\ngrid 5 5\ncell 1\nlayer grass 00000000000000a1\nlayer rock 00000000000000b2\nheights\n'
     for _ in 1 2 3 4 5; do echo '0 0 0 0 0'; done
 } >"$work/root/field.terrain"
 cp "$work/root/field.terrain" "$work/original.terrain"
@@ -46,10 +46,10 @@ reply 2 | grep -q '"written":true,.*"undoable":1,"redoable":0'
 reply 3 | grep -q '"written":true,.*"undoable":2,"redoable":0'
 reply 4 | grep -q '"entries":\[{"summary":"terrain.brush","deltas":[1-9][0-9]*,"applied":true,"kind":"change"},{"summary":"terrain.brush","deltas":[1-9][0-9]*,"applied":true,"kind":"change"}\]'
 # The middle sample a meter up, its row's neighbors between, the edges
-# flat; the four cells around the middle painted rock.
+# flat; the sample in the brush's middle painted wholly rock.
 grep -qx '0 0.012 0.309 0.012 0' "$work/root/field.terrain"
 grep -qx '0 0.309 1 0.309 0' "$work/root/field.terrain"
-grep -qx '0110' "$work/root/field.terrain"
+grep -qx '0000ff0000' "$work/root/field.terrain"
 reply 5 | grep -q '"code":"validation_failed",.*"message":"a brush'"'"'s tool is raise, lower, smooth, or paint"'
 reply 6 | grep -q '"code":"validation_failed",.*"message":"a paint'"'"'s amount is the place of a layer the terrain names"'
 cp "$work/root/field.terrain" "$work/shaped.terrain"

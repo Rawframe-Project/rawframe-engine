@@ -61,6 +61,11 @@ public:
         if (frames_ == nullptr || failed_) {
             return;
         }
+        // Said before it joins too: the UI may be drawn alone until then.
+        if (!canvas_->seen() ||
+            (canvas_->queued() != nullptr && (renderer_ == nullptr || renderer_->statistics().frames == 0))) {
+            frames_->waiting();
+        }
         // Joined once the device is ready and there is something to draw,
         // drawing from the next frame planned.
         if (renderer_ == nullptr) {
@@ -152,8 +157,8 @@ public:
                       diagnostics::field("texturesReplaced", statistics.texturesReplaced),
                       diagnostics::field("texturesRewritten", statistics.texturesRewritten),
                       diagnostics::field("emittersDrawn", statistics.emittersDrawn),
-                      diagnostics::field("emittersLeftOut", statistics.emittersLeftOut),
-                      diagnostics::field("particlesSpawned", statistics.particlesSpawned),
+                      diagnostics::field("particlesDrawn", statistics.particlesDrawn),
+                      diagnostics::field("particlesLeftOut", statistics.particlesLeftOut),
                       diagnostics::field("ribbonsDrawn", statistics.ribbonsDrawn),
                       diagnostics::field("playerFrames", playerFrames)});
     }

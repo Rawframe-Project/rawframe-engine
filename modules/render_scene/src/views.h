@@ -47,6 +47,7 @@ public:
     void extract(world::World& world,
                  const SceneSettings& settings,
                  double shown,
+                 const SceneWind& wind,
                  const world_animation::AnimationQueries* poses,
                  const GameCameras& cameras,
                  diagnostics::Emitter& emitter);
@@ -57,9 +58,8 @@ public:
     void present(execution::MonotonicInstant now, ScenePictures& pictures);
     /// The device missed the frame offered for render texture `id`.
     void missed(std::uint64_t id) noexcept;
-    /// The device took none of this frame's: each view's queued now owes
-    /// what its particles spawned to the next, and one drawn on demand is
-    /// offered again, as one missed. Before `forget`.
+    /// The device took none of this frame's: one drawn on demand is offered
+    /// again, as one missed. Before `forget`.
     void undrawn() noexcept;
     /// Every view's scene given `materials`.
     void replaceMaterials(const std::vector<SceneMaterial>& materials,

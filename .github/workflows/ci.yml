@@ -20,12 +20,11 @@ on:
         options: [nightly, full, pr]
         default: nightly
 
-# A new push to a pull request cancels its running CI. On main a run
-# already going finishes, and the pushes waiting behind it collapse into the
-# newest, which holds every one before it; the nightly has a group of its
-# own.
+# A new push to a pull request cancels its running CI. Main's runs go side
+# by side, and its check's parts wait for one another by themselves (`check`
+# below); the nightly has a group of its own.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
@@ -109,7 +108,9 @@ jobs:
       contents: read
 
   # The tier of the event and its parts: pr on a pull request, full on main,
-  # and nightly at night or by hand.
+  # and nightly at night or by hand. A run of a push main has already moved
+  # past ends here, cancelled: the parts wait for one another in the order
+  # they ask, so an older push that asked last would take the newer's place.
   plan:
     needs: [changes, release]
     if: >-
@@ -117,11 +118,25 @@ jobs:
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 2
-    permissions: {}
+    permissions:
+      actions: write
+      contents: read
     outputs:
       tier: ${{ steps.plan.outputs.tier }}
       parts: ${{ steps.plan.outputs.parts }}
     steps:
+      - name: End a run main has moved past
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          newest=$(gh api "repos/$REPO/commits/main" --jq .sha)
+          [ "$newest" != "$GITHUB_SHA" ] || exit 0
+          echo "::notice::$newest is newer on main, and holds this push"
+          gh run cancel "$GITHUB_RUN_ID" --repo "$REPO"
+          sleep 90
+          exit 1
       - id: plan
         env:
           EVENT: ${{ github.event_name }}
@@ -148,6 +163,13 @@ jobs:
       fail-fast: false
       matrix:
         part: ${{ fromJSON(needs.plan.outputs.parts) }}
+    # On main a part already going finishes, and those waiting behind it
+    # collapse into the newest push's, which holds every one before it. Each
+    # part by itself: a slow or a hanging one holds back no other's compiler
+    # cache, which the pull requests build from.
+    concurrency:
+      group: ci-${{ github.event_name }}-${{ github.ref }}-${{ matrix.part }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     permissions:
@@ -194,9 +216,30 @@ jobs:
 
       - name: Install the tools
         id: install
+        timeout-minutes: 12
         env:
           PART: ${{ matrix.part }}
         run: tools/setup_ci.sh "$PART"
+
+      # On main a native tree is built and its compiler cache saved before its
+      # tests run, which take several times as long: a pull request opened
+      # right after a merge then builds from it. A build that fails is left to
+      # the check, which says why.
+      - name: Build the tree
+        id: build
+        if: github.event_name == 'push' && contains(matrix.part, '-') && !startsWith(matrix.part, 'w')
+        run: |
+          ccache --zero-stats >/dev/null
+          if cmake --preset "$TREE" >/dev/null && cmake --build "out/$TREE" -j 4 >/dev/null; then
+            echo "saves=true" >>"$GITHUB_OUTPUT"
+          fi
+          ccache --show-stats
+      - name: Save the compiler cache early
+        if: steps.build.outputs.saves == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/ccache
+          key: ccache-${{ env.TREE }}-${{ github.sha }}
 
       # The rules read the organization's documentation check beside the
       # repository; its job above runs it from its pinned commit.
@@ -246,7 +289,7 @@ jobs:
       - name: Save the compiler cache
         if: >-
           !cancelled() && steps.install.outcome == 'success' && github.event_name != 'pull_request' &&
-          matrix.part != 'rules' && matrix.part != 'integration'
+          matrix.part != 'rules' && matrix.part != 'integration' && steps.build.outputs.saves != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /home/runner/ccache

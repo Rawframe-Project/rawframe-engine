@@ -196,6 +196,12 @@ public:
         }
     }
 
+    /// What a host does between frames, a checkpoint's writing among it.
+    void maintain() {
+        composition_->runHostPhase(composition::HostPhase::Maintenance,
+                                   composition::HostFrame{.iteration = iteration_, .now = clock_.now()});
+    }
+
 private:
     std::optional<composition::Plan> plan_;
     std::optional<composition::Configuration> configuration_;

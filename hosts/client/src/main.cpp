@@ -125,8 +125,8 @@ int main(int argc, char** argv) {
                            .role = composition::TargetRole::Client,
                            .registrars = kRegistrars,
                            .drive = &play,
-                           // Its participants' stop budgets came to the
-                           // default's whole 5 s before a preview's tooling
-                           // endpoint joined them.
-                           .defaultShutdownBudgetMs = 5500});
+                           // Its participants' stop budgets come past the
+                           // default's 5 s: the scene's textures, a preview's
+                           // tooling endpoint and a headset join them.
+                           .defaultShutdownBudgetMs = 6000});
 }

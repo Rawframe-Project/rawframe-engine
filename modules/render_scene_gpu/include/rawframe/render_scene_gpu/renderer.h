@@ -45,19 +45,24 @@ struct RendererLimits {
     /// left out.
     std::size_t maximumMeshes = 1024;
     /// Textures held at once; a material sampling one past them samples
-    /// white.
-    std::size_t maximumTextures = 256;
+    /// white, and `refusedTextures` names it. What they take is bounded
+    /// where they are read.
+    std::size_t maximumTextures = 4096;
     /// The `upload_bytes_per_frame`: the frame's placements first,
-    /// then meshes, then the materials' textures; a mesh that would pass it
-    /// waits for a later frame (`deferred`), its draws left out until then,
-    /// and a texture waits sampled as white. Three quarters of what the
-    /// device uploads in a frame; a mesh or texture larger than what is left
-    /// after the placements is never drawn.
+    /// then meshes, then the materials' textures; one that would pass it
+    /// has what is left of it and the rest in later frames (`deferred`), a
+    /// mesh's draws left out and a texture sampled as white until it is
+    /// whole. At most three quarters of what the device uploads in a frame
+    /// by default, and less where other views, the canvas or the UI draw in
+    /// the same frame (`render::UploadBudget`).
     std::uint64_t uploadBytesPerFrame = render::kFrameUploadBytes / 4 * 3;
-    /// The live particles a view holds: the pool every
-    /// emitter's ring is found in, 48 bytes a particle; an emitter whose
-    /// ring it has no room for is left out.
-    std::uint32_t maximumParticles = 65536;
+    /// The clumps of its covers a view has room for, 152 bytes each on the
+    /// device for the frame; past them, the furthest blocks go without
+    /// (`clumpsLeftOut`).
+    std::uint32_t maximumClumps = 1U << 18U;
+    /// The grounds in reach a view grows them on, the nearest; the others go
+    /// without (`coverGroundsLeftOut`).
+    std::uint32_t maximumCoverGrounds = 64;
 };
 
 struct RendererStatistics {
@@ -73,6 +78,11 @@ struct RendererStatistics {
     std::uint64_t modelsLeftOut = 0;
     /// Posed models whose vertices were skinned, summed over frames.
     std::uint64_t modelsSkinned = 0;
+    /// The draws covers' clumps took, one a mesh of a kind in a ring, and
+    /// the clumps there was no room for at most, summed over frames.
+    std::uint64_t clumpDraws = 0;
+    std::uint64_t clumpsLeftOut = 0;
+    std::uint64_t coverGroundsLeftOut = 0;
     /// Effects whose pipelines a prewarm asked for before a frame did.
     std::uint64_t effectsPrewarmed = 0;
     std::uint64_t meshesUploaded = 0;
@@ -115,11 +125,11 @@ struct RendererStatistics {
     /// (`final_output`).
     std::uint64_t postProcessesRun = 0;
     std::uint64_t postProcessesLeftOut = 0;
-    /// Particle emitters drawn, summed over the frames; those left out for
-    /// want of room in the pool; and the particles they spawned.
+    /// Particle emitters and their particles drawn, summed over the frames.
     std::uint64_t emittersDrawn = 0;
-    std::uint64_t emittersLeftOut = 0;
-    std::uint64_t particlesSpawned = 0;
+    std::uint64_t particlesDrawn = 0;
+    /// Particles past what its views may upload of them in a frame.
+    std::uint64_t particlesLeftOut = 0;
     /// Trails and beams drawn, summed over the frames.
     std::uint64_t ribbonsDrawn = 0;
     /// Models drawn by their material's own program in every pass that runs
@@ -178,9 +188,17 @@ public:
                  TextureSource textures = {},
                  std::span<TextureView* const> views = {});
 
+    void plan(render::UploadBudget& uploads) override;
     [[nodiscard]] result::Status declare(render::Frame& frame) override;
     [[nodiscard]] result::Status record(render::Frame& frame) override;
     void ended(bool submitted) noexcept override;
+
+    /// Whether the last frame drew the whole of what it was given, and what
+    /// it asked for is given the same now: no mesh or texture was still
+    /// uploading, no pipeline still being made, and none it went without has
+    /// come since, nor another texture under one's name. A mesh once held
+    /// is held for good. A picture that only looks finished is not.
+    [[nodiscard]] bool settled() const;
 
     [[nodiscard]] const RendererStatistics& statistics() const noexcept;
     /// The scene's textures refused since this was last asked for a format
@@ -278,6 +296,9 @@ public:
                  std::span<TextureView* const> lent = {},
                  std::optional<Placement> placed = std::nullopt,
                  std::optional<Covering> covering = std::nullopt);
+    /// Whether its last frame drew the whole of what it was given
+    /// (`SceneRenderer::settled`).
+    [[nodiscard]] bool settled() const;
     /// Its picture made `width` by `height` from the next frame, nothing
     /// drawn in it yet, when it is not that already.
     [[nodiscard]] result::Status resize(std::uint32_t width, std::uint32_t height);
@@ -288,6 +309,7 @@ public:
     /// missed when the frame is not drawn.
     void stands() noexcept;
 
+    void plan(render::UploadBudget& uploads) override;
     [[nodiscard]] result::Status declare(render::Frame& frame) override;
     [[nodiscard]] result::Status record(render::Frame& frame) override;
     void ended(bool submitted) noexcept override;

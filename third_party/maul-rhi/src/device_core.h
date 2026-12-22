@@ -272,6 +272,16 @@ typedef struct mrhiFrameResource
     mrhiResourceState finalState;
     // Its last kept pass of each class, 0 for none.
     uint32_t lastPassOf[MRHI_PASS_CLASSES];
+    // The frame's uses of it, linked in pass order: the first and the last
+    // (indices in the use table plus one, 0 for none).
+    uint32_t firstUse;
+    uint32_t lastUse;
+    // The latest use of it the check of a pass met, plus one. It is never
+    // reset: it stands only where that use is one the pass at hand made
+    // and names this resource back.
+    uint32_t checkedUse;
+    // The declared resource placed after it (a slot, 0 for none).
+    uint32_t nextPlaced;
     // Where the compile placed a declared resource in the frame's memory.
     bool placed;
     uint64_t memoryOffset;
@@ -308,6 +318,14 @@ enum
 typedef struct mrhiFrameUse
 {
     uint32_t resource;
+    // The pass that makes it (a frame pass index), and its resource's next
+    // use in the frame, plus one, 0 for none; while its pass is checked,
+    // its resource's use before it in that pass.
+    uint32_t pass;
+    uint32_t next;
+    // The pass's uses ordered by resource, found by the compile: the entry
+    // at this place in the pass names the use that comes there.
+    uint32_t byResource;
     uint8_t use;
     // The state it leaves its part in, and the planes of that part: 1
     // for color or depth, 2 for stencil.
@@ -315,6 +333,9 @@ typedef struct mrhiFrameUse
     uint8_t planes;
     bool reads;
     bool writes;
+    // Whether it and the pass's uses of its resource before it only read,
+    // in one state: another read in that state conflicts with none of them.
+    bool shares;
     uint32_t baseMip;
     uint32_t mipCount;
     uint32_t baseLayer;
@@ -586,6 +607,9 @@ struct mrhiDevice
     // the placed resources a new one meets.
     uint64_t frameMemory;
     uint32_t* frameOrder;
+    // The first declared resource a kept pass uses, by first pass and then
+    // by slot, which begins the list placement follows (0 for none).
+    uint32_t framePlaced;
     // The frame's command arena: its chunks, and those taken so far.
     // Readbacks: their records and ring, both used in order and taken
     // under the lock, since passes record in parallel; the records taken
@@ -811,6 +835,11 @@ const mrhiTextureDef* mrhiFrameTextureOf(const mrhiFrameResource* resource);
 // the volume at its mip.
 void mrhiTrackedLayers(const mrhiFrameResource* resource, const mrhiFrameUse* use,
                        uint32_t* baseOut, uint32_t* countOut);
+
+// Links a use in the frame's use table after its resource's others, as
+// made by a pass (its frame pass index): uses are linked as passes are
+// added, so in pass order.
+void mrhiLinkUse(mrhiDevice* device, uint32_t index, uint32_t pass);
 
 // Finds a resource of the open frame whose imported object still lives:
 // its slot, or 0.

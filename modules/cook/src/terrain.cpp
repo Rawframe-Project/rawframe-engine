@@ -2,7 +2,13 @@
 
 #include "rawframe/cook/errors.h"
 #include "rawframe/mesh/mesh.h"
+#include "rawframe/terrain/ground.h"
 #include "rawframe/terrain/terrain.h"
+
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <string>
 
 namespace rawframe::cook {
 
@@ -19,13 +25,40 @@ result::Result<std::string> normalize(const document::Value* settings) {
     return std::string{};
 }
 
-result::Result<Artifact> cookTerrain(std::span<const std::byte> source, std::string_view, Reads&) {
-    const std::string_view kText{reinterpret_cast<const char*>(source.data()), source.size()};
-    RAWFRAME_TRY_ASSIGN(const terrain::Terrain kRead, terrain::parseTerrain(kText));
-    RAWFRAME_TRY_ASSIGN(const mesh::Mesh kMade, terrain::meshOf(kRead));
-    RAWFRAME_TRY_ASSIGN(std::vector<std::byte> bytes, mesh::encode(kMade));
+std::string_view textOf(std::span<const std::byte> bytes) {
+    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+}
+
+result::Result<Artifact> cookTerrain(std::span<const std::byte> source, std::string_view, Reads& reads) {
+    RAWFRAME_TRY_ASSIGN(const terrain::Terrain kRead, terrain::parseTerrain(textOf(source)));
+    // The terrains round this one, each read once, by its path from this
+    // one's directory: a line names one from the directory of the document
+    // it is in. Each is an input: a neighbor shaped again is met again.
+    std::map<std::string, terrain::Terrain, std::less<>> read;
+    std::map<const terrain::Terrain*, std::filesystem::path> directories = {{&kRead, {}}};
+    const auto kBeside = [&](const terrain::Terrain& of,
+                             terrain::Side side) -> result::Result<const terrain::Terrain*> {
+        const std::string& kName = of.beside[static_cast<std::size_t>(side)];
+        if (kName.empty()) {
+            return nullptr;
+        }
+        const std::string kPath = (directories.at(&of) / kName).lexically_normal().generic_string();
+        auto found = read.find(kPath);
+        if (found == read.end()) {
+            RAWFRAME_TRY_ASSIGN(const std::span<const std::byte> kBytes, reads.file(kPath));
+            auto parsed = terrain::parseTerrain(textOf(kBytes));
+            if (!parsed.has_value()) {
+                return std::unexpected<result::Error>{std::move(parsed).error().withContext("beside", kPath)};
+            }
+            found = read.emplace(kPath, std::move(*parsed)).first;
+            directories.emplace(&found->second, std::filesystem::path{kPath}.parent_path());
+        }
+        return &found->second;
+    };
+    RAWFRAME_TRY_ASSIGN(const terrain::Ground kGround, terrain::join(kRead, kBeside));
+    std::vector<std::byte> bytes = terrain::encode(kGround);
     return Artifact{.type = content::ResourceTypeId{mesh::kMeshType},
-                    .representation = *content::RepresentationId::parse(mesh::kMeshRepresentation),
+                    .representation = *content::RepresentationId::parse(terrain::kGroundRepresentation),
                     .bytes = std::move(bytes)};
 }
 

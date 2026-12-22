@@ -85,6 +85,20 @@ struct Volume {
     halfZ: f32
 }
 
+extern fn Navigation.flow(fromX: f64, fromY: f64, fromZ: f64, toX: f64, toY: f64, toZ: f64) -> Step
+
+// As `next`, by a flow field the server builds once toward `to` and keeps
+// for every later asking until the ground is baked again: a crowd going to
+// one place shares one search instead of each searching. The step heads
+// for the nearest way into the next polygon (or a link's takeoff, or on
+// the goal's polygon the goal), and the remaining length weighs each
+// polygon from its way in's middle, so it runs a little longer than
+// `next`'s. A tick may ask for eight goals; for one past those, and on a
+// client, it finds no way.
+fn flow(fromX: f64, fromY: f64, fromZ: f64, toX: f64, toY: f64, toZ: f64) -> Step {
+    return Navigation.flow(fromX, fromY, fromZ, toX, toY, toZ)
+}
+
 extern fn Navigation.nextWithin(fromX: f64, fromY: f64, fromZ: f64, toX: f64, toY: f64, toZ: f64, usable: u64) -> Step
 extern fn Navigation.area(name: text) -> u32
 
@@ -113,6 +127,19 @@ struct GridStep {
     found: bool
 }
 
+extern fn Navigation.gridFlow(tilemap: u64, fromX: f64, fromY: f64, toX: f64, toY: f64, diagonal: bool) -> GridStep
+
+// As `gridNext`, by a flow field the server builds once toward the goal's
+// cell and keeps for every later asking: the middle of the next cell (one
+// cell on, not the next turn), or in the goal's cell the goal itself, and
+// what the way costs from here. Many walkers going to one cell share one
+// search. A tick may ask for four goals (a map, a cell and `diagonal` make
+// one); for one past those, on a map of more than 65,536 cells, and on a
+// client, it finds no way.
+fn gridFlow(tilemap: u64, fromX: f64, fromY: f64, toX: f64, toY: f64, diagonal: bool) -> GridStep {
+    return Navigation.gridFlow(tilemap, fromX, fromY, toX, toY, diagonal)
+}
+
 extern fn Navigation.gridNext(tilemap: u64, fromX: f64, fromY: f64, toX: f64, toY: f64, diagonal: bool) -> GridStep
 
 // The way across tilemap `tilemap`'s cells, by the identity its `tilemap`
@@ -120,7 +147,8 @@ extern fn Navigation.gridNext(tilemap: u64, fromX: f64, fromY: f64, toX: f64, to
 // (a TILES body's own frame: subtract its pose). A solid tile closes its
 // cell; a tile the map costs is dearer or cheaper to cross; every other
 // cell costs one a meter. On eight neighbours with `diagonal`, never
-// cutting a closed corner, else on the four across a side.
+// cutting a closed corner, else on the four across a side. A search visits
+// at most 8,192 cells, and a way it takes more to find is not found.
 fn gridNext(tilemap: u64, fromX: f64, fromY: f64, toX: f64, toY: f64, diagonal: bool) -> GridStep {
     return Navigation.gridNext(tilemap, fromX, fromY, toX, toY, diagonal)
 }

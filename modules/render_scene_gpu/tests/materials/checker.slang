@@ -33,6 +33,9 @@ struct Checker : IMaterial
         made.transmissionDepth = 0.0;
         made.thickness = 0.0;
         made.thinWalled = false;
+        made.subsurface = 0.0;
+        made.subsurfaceColor = float3(0.8, 0.8, 0.8);
+        made.subsurfaceAnisotropy = 0.0;
         made.unlit = true;
         return made;
     }

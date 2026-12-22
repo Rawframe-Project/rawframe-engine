@@ -42,6 +42,7 @@ constexpr diagnostics::EventIdentity kMaterialUnread{"scene", "material_unread"}
 constexpr diagnostics::EventIdentity kMaterialsReloaded{"scene", "materials_reloaded"};
 constexpr diagnostics::EventIdentity kRenderScaleChanged{"scene", "render_scale_changed"};
 constexpr diagnostics::EventIdentity kEyesSummary{"scene", "scene_eyes_summary"};
+constexpr diagnostics::EventIdentity kCoverUnknown{"scene", "scene_cover_unknown"};
 constexpr diagnostics::EventIdentity kPlacedSummary{"scene", "scene_placed_summary"};
 constexpr diagnostics::EventIdentity kDebugSummary{"scene", "scene_debug_summary"};
 constexpr std::string_view kMaybe[] = {world_replication::kClientWorlds.name,
@@ -180,12 +181,17 @@ public:
                 revisions_ = materialRevisions(content->store(), *files);
             }
         }
-        RAWFRAME_TRY(pictures_.read(context, *files, materials, postProcesses));
+        RAWFRAME_TRY(pictures_.read(context, *files, kConfigured.textureBudgetBytes, materials, postProcesses));
         settings_ = SceneSettings{.models = std::move(game->models),
                                   .placements = std::move(game->placements),
                                   .tracking = std::move(game->tracking),
                                   .sun = game->sun,
                                   .sky = game->sky,
+                                  .skyLight = game->skyLight,
+                                  .skyChange = game->skyChange,
+                                  .sunDisc = game->sunDisc,
+                                  .fog = game->fog,
+                                  .wind = game->wind,
                                   .points = std::move(game->points),
                                   .spots = std::move(game->spots),
                                   .probes = std::move(game->probes),
@@ -193,6 +199,12 @@ public:
                                   .emitters = std::move(game->emitters),
                                   .trails = std::move(game->trails),
                                   .beams = std::move(game->beams),
+                                  .effects = std::move(game->effects),
+                                  .documents = std::move(game->documents),
+                                  .covers = std::move(game->covers),
+                                  .coverDocuments = std::move(game->coverDocuments),
+                                  .splines = std::move(game->splines),
+                                  .splinePoints = std::move(game->splinePoints),
                                   .meshes = std::move(game->meshes),
                                   .materials = std::move(materials),
                                   .postProcesses = std::move(postProcesses),
@@ -200,6 +212,9 @@ public:
                                   .lightShadows = lightShadows_,
                                   .antiAliasing = antiAliasing_,
                                   .multisamples = multisamples_};
+        // The local players' views share what one draws of particles: they
+        // are simulated and uploaded in the same frame.
+        settings_.limits.particles.maximumParticles /= static_cast<std::uint32_t>(localPlayers_.size() + 1);
         return {};
     }
 
@@ -220,19 +235,10 @@ public:
             return;
         }
         if (phase == composition::HostPhase::PresentationExtract) {
-            // Frames a device did not take owe what their particles spawned
-            // to the next.
             if (!taken_) {
-                for (Scene* each : queuedScenes_) {
-                    each->undrawn();
-                }
                 textureViews_.undrawn();
-                notTaken_ += queuedScenes_.empty() ? 0 : 1;
-            } else if (!queuedTaken_ && queued_ != nullptr) {
-                // A tool's frame was drawn in place of the view's alone.
-                scene_->undrawn();
+                notTaken_ += queued_ != nullptr ? 1 : 0;
             }
-            queuedScenes_.clear();
             taken_ = false;
             queued_ = nullptr;
             textureViews_.forget();
@@ -280,7 +286,6 @@ public:
             presented_ = frame.now;
             textureViews_.present(frame.now, pictures_);
             const SceneFrame& kFrame = scene_->queue(camera_);
-            queuedScenes_.push_back(scene_.get());
             pictures_.askAll(kFrame);
             queued_ = &kFrame;
             // What it drew, for the editor whose preview this is.
@@ -302,6 +307,13 @@ public:
             malformed_ += kFrame.malformed;
             unknownMeshes_ += kFrame.unknownMeshes;
             unknownMaterials_ += kFrame.unknownMaterials;
+            if (kFrame.unknownCovers != 0 && !coverUnknown_) {
+                coverUnknown_ = true;
+                emitter_.log(diagnostics::Severity::Warning,
+                             kCoverUnknown,
+                             "an entity shows a cover the game has no `cover` line for",
+                             {diagnostics::field("entities", static_cast<std::uint64_t>(kFrame.unknownCovers))});
+            }
             overLimit_ += kFrame.overLimit;
             mostDraws_ = std::max(mostDraws_, kFrame.draws.size());
             lightsLit_ += kFrame.lights3d.size();
@@ -411,6 +423,10 @@ public:
         return queued_;
     }
 
+    bool seen() const noexcept override {
+        return seen_;
+    }
+
     std::span<const TextureFrame> textureFrames() const noexcept override {
         return textureViews_.frames();
     }
@@ -427,9 +443,8 @@ public:
         textureViews_.missed(id);
     }
 
-    void taken(bool shown) noexcept override {
+    void taken() noexcept override {
         taken_ = true;
-        queuedTaken_ = shown;
     }
 
     float renderScale() const noexcept override {
@@ -479,14 +494,7 @@ public:
         if (scene_ == nullptr) {
             return nullptr;
         }
-        // The frame it replaces is not drawn.
-        if (queued_ != nullptr) {
-            scene_->undrawn();
-        }
         queued_ = &scene_->queue(camera);
-        if (std::ranges::find(queuedScenes_, scene_.get()) == queuedScenes_.end()) {
-            queuedScenes_.push_back(scene_.get());
-        }
         return queued_;
     }
 
@@ -499,7 +507,8 @@ public:
     }
 
     std::shared_ptr<const texture::Texture> texture(std::uint64_t id) const override {
-        return pictures_.texture(id, tick_);
+        auto picture = pictures_.texture(id, tick_);
+        return picture != nullptr || scene_ == nullptr ? picture : scene_->texture(id);
     }
 
 private:
@@ -530,6 +539,7 @@ private:
         // preview looks; a played one once its player is there.
         const bool kNoPlayer = kView.owned.isNull() && !clients_->playerClient().has_value();
         const bool kSeen = kOwned || (kNoPlayer && preview_ != nullptr && preview_->looking().has_value());
+        seen_ = kSeen;
         // Seen from where the preview looks, exposed as the player's camera
         // says.
         // Lit, but where the preview draws otherwise while it looks.
@@ -557,6 +567,10 @@ private:
         scene_->hideLayers(preview_ != nullptr ? preview_->hidden() : std::vector<std::uint32_t>{});
         scene_->hold(preview_ != nullptr ? preview_->held() : std::nullopt);
         scene_->extract(*kView.world, posesOf(*kView.world), &hands);
+        // The gusts are carried by the World's own time, once for all its
+        // views.
+        wind_ = carried_.at(scene_->extractedWind(), shown_, preview_ != nullptr && preview_->edited());
+        scene_->blow(wind_);
         extracted_ = true;
         extractSplits(*kView.world, kSeen);
         extractEyes(*kView.world, hands);
@@ -641,7 +655,7 @@ private:
             overlaid_ = kOverlays != 0;
             scene_->show(lines_);
         }
-        textureViews_.extract(*kView.world, settings_, shown_, posesOf(*kView.world), cameras_, emitter_);
+        textureViews_.extract(*kView.world, settings_, shown_, wind_, posesOf(*kView.world), cameras_, emitter_);
         extractPlayers();
     }
 
@@ -663,6 +677,7 @@ private:
                 }
             }
             eyeScenes_[at]->shownAt(shown_);
+            eyeScenes_[at]->blow(wind_);
             eyeScenes_[at]->extract(world, posesOf(world), &hands);
         }
     }
@@ -676,15 +691,10 @@ private:
         for (const view::HeadsetEye& kEye : eyes_->eyes()) {
             const std::optional<EyeView> kView = eyeViewOf(camera_, kEye);
             if (!kView.has_value()) {
-                // The eyes queued are not drawn.
-                for (std::size_t at = 0; at < eyeFrames_.size(); ++at) {
-                    eyeScenes_[at]->undrawn();
-                }
                 eyeFrames_.clear();
                 return;
             }
             const SceneFrame& kFrame = eyeScenes_[eyeFrames_.size()]->queue(kView->camera);
-            queuedScenes_.push_back(eyeScenes_[eyeFrames_.size()].get());
             pictures_.askAll(kFrame);
             eyeFrames_.push_back(EyeFrame{
                 .width = kView->width, .height = kView->height, .viewport = kView->viewport, .frame = &kFrame});
@@ -711,6 +721,7 @@ private:
                 each.scene = std::move(*made);
             }
             each.scene->shownAt(kView.seconds.value_or(0));
+            each.scene->blow(wind_);
             each.scene->extract(*kView.world, posesOf(*kView.world));
             if (!kView.owned.isNull() && kView.world->alive(kView.owned)) {
                 static_cast<void>(cameras_.read(*kView.world, kView.owned, each.camera));
@@ -743,6 +754,7 @@ private:
                 splitCameras_.emplace_back();
             }
             splitScenes_[at]->shownAt(shown_);
+            splitScenes_[at]->blow(wind_);
             splitScenes_[at]->hideLayers(preview_->hidden());
             splitScenes_[at]->hold(preview_->held());
             splitScenes_[at]->extract(world, posesOf(world));
@@ -796,7 +808,6 @@ private:
             camera.aspect = static_cast<float>(region.width) / static_cast<float>(region.height);
             camera.elapsed = presented_.has_value() ? static_cast<float>((now - *presented_).nanoseconds) / 1e9F : 0.0F;
             const SceneFrame& kFrame = splitScenes_[at]->queue(camera);
-            queuedScenes_.push_back(splitScenes_[at].get());
             pictures_.askAll(kFrame);
             region.frame = &kFrame;
             ++splitFrames_;
@@ -830,7 +841,6 @@ private:
                 each.presented.has_value() ? static_cast<float>((now - *each.presented).nanoseconds) / 1e9F : 0.0F;
             each.presented = now;
             const SceneFrame& kFrame = each.scene->queue(each.camera);
-            queuedScenes_.push_back(each.scene.get());
             pictures_.askAll(kFrame);
             region.frame = &kFrame;
             ++playerFrames_;
@@ -961,12 +971,16 @@ private:
     std::size_t gameMeshes_ = 0;
     /// Frames seen through the player's own camera.
     std::uint64_t viewed_ = 0;
+    bool seen_ = false;
     /// Frames seen through a preview's camera.
     std::uint64_t previewed_ = 0;
     std::unique_ptr<Scene> scene_;
     /// The player's World's time as it is shown, which its eyes and its
     /// views show too.
     double shown_ = 0;
+    /// The wind this client draws in, and how it came to it.
+    CarriedWind carried_;
+    SceneWind wind_;
     /// The lines the player's view shows.
     std::vector<SceneLine> lines_;
     /// The splines' paths' lines, the preview's paths last seen, and how
@@ -990,12 +1004,9 @@ private:
     std::uint64_t debugLeftOut_ = 0;
     bool extracted_ = false;
     const SceneFrame* queued_ = nullptr;
-    /// The scenes that queued this iteration's frames, whether a device
-    /// took them, `queued_` among them, and how many iterations' it did
-    /// not.
-    std::vector<Scene*> queuedScenes_;
+    /// Whether a device took this iteration's frames, and how many
+    /// iterations' it did not.
     bool taken_ = false;
-    bool queuedTaken_ = false;
     std::uint64_t notTaken_ = 0;
     std::uint32_t width_ = 1280;
     std::uint32_t height_ = 720;
@@ -1028,6 +1039,8 @@ private:
     std::uint64_t malformed_ = 0;
     std::uint64_t unknownMeshes_ = 0;
     std::uint64_t unknownMaterials_ = 0;
+    /// Whether a cover the game has not was told of: once is enough.
+    bool coverUnknown_ = false;
     /// The particles' frames, summed.
     rawframe::particles::Tally particles_;
     std::size_t gameMaterials_ = 0;
@@ -1085,7 +1098,9 @@ void registerParticipants(composition::ParticipantRegistrar& registrar) noexcept
         .optionalCapabilities = kMaybe,
         // The materials' textures are decoded on the CPU executor.
         .executor = {.cpu = true, .quota = {.maximumPendingTasks = 64}},
-        .lifecycle = {.stopBudget = execution::MonotonicDuration::fromMilliseconds(10)},
+        // It joins the textures still decoding and frees all it holds of
+        // them, as many as `scene.texture_budget_mib` lets it.
+        .lifecycle = {.stopBudget = execution::MonotonicDuration::fromMilliseconds(250)},
         .observabilityIdentity = "render_scene.scene",
         .budgetOwner = "render",
         .hostPhases =

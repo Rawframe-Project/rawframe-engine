@@ -174,7 +174,12 @@ public:
                                    .emitters = std::move(game->emitters),
                                    .trails = std::move(game->trails),
                                    .beams = std::move(game->beams),
+                                   .effects = std::move(game->effects),
+                                   .documents = std::move(game->documents),
                                    .tilemapComponents = std::move(game->tilemaps)};
+        // The local players' views share what one draws of particles: they
+        // are simulated and uploaded in the same frame.
+        settings_.limits.particles.maximumParticles /= static_cast<std::uint32_t>(localPlayers_.size() + 1);
         // The game's tilemaps as its files read them, the maps its bodies
         // are made of.
         for (const world_kest::GameTilemapResource& each : files->tilemaps()) {
@@ -260,15 +265,7 @@ public:
         }
         if (phase == composition::HostPhase::PresentationExtract) {
             ++tick_;
-            // Frames a device did not take owe what their particles spawned
-            // to the next.
-            if (!taken_) {
-                for (Canvas* each : queuedCanvases_) {
-                    each->undrawn();
-                }
-                notTaken_ += queuedCanvases_.empty() ? 0 : 1;
-            }
-            queuedCanvases_.clear();
+            notTaken_ += !taken_ && queued_ != nullptr ? 1 : 0;
             taken_ = false;
             queued_ = nullptr;
             for (CanvasRegion& each : regionFrames_) {
@@ -317,7 +314,6 @@ public:
                 presentPlayers(frame.now);
             }
             const CanvasFrame& kFrame = canvas_->queue(camera_);
-            queuedCanvases_.push_back(canvas_.get());
             queued_ = &kFrame;
             if (!regionFrames_.empty() && regionFrames_[0].width != 0) {
                 regionFrames_[0].frame = &kFrame;
@@ -397,6 +393,10 @@ public:
         return queued_;
     }
 
+    bool seen() const noexcept override {
+        return clients_ == nullptr || seen_;
+    }
+
     void taken() noexcept override {
         taken_ = true;
     }
@@ -436,6 +436,7 @@ private:
     void extract() noexcept {
         const std::size_t kClient = client_.value_or(clients_->playerClient().value_or(0));
         const world_replication::ClientView kView = clients_->client(kClient);
+        seen_ = false;
         if (kView.world == nullptr) {
             return;
         }
@@ -491,13 +492,14 @@ private:
         }
         canvas_->extract(*kView.world);
         extracted_ = true;
-        if (!kView.owned.isNull() && kView.world->alive(kView.owned) &&
-            readCamera(*kView.world, kView.owned, camera_)) {
+        seen_ = !kView.owned.isNull() && kView.world->alive(kView.owned);
+        if (seen_ && readCamera(*kView.world, kView.owned, camera_)) {
             ++viewed_;
         }
         // Where an editor's preview looks, in place of the player's camera.
         if (preview_ != nullptr && preview_->looking().has_value()) {
             camera_ = previewedCamera(*preview_->looking(), camera_);
+            seen_ = true;
             ++previewed_;
         }
         // The grid an editor's 2D view shows, about where it looks,
@@ -593,7 +595,6 @@ private:
                 each.presented.has_value() ? static_cast<float>((now - *each.presented).nanoseconds) / 1e9F : 0.0F;
             each.presented = now;
             region.frame = &each.canvas->queue(each.camera);
-            queuedCanvases_.push_back(each.canvas.get());
             ++playerFrames_;
         }
     }
@@ -654,6 +655,7 @@ private:
     std::uint64_t playerFrames_ = 0;
     /// Frames seen through the player's own camera.
     std::uint64_t viewed_ = 0;
+    bool seen_ = false;
     std::uint64_t reloaded_ = 0;
     std::unique_ptr<Canvas> canvas_;
     std::unique_ptr<game_textures::GameTextures> textures_;
@@ -662,9 +664,8 @@ private:
     std::uint64_t drawsWaiting_ = 0;
     bool extracted_ = false;
     const CanvasFrame* queued_ = nullptr;
-    /// The canvases that queued this iteration's frames, whether a device
-    /// took them, and how many iterations' it did not.
-    std::vector<Canvas*> queuedCanvases_;
+    /// Whether a device took this iteration's frames, and how many
+    /// iterations' it did not.
     bool taken_ = false;
     std::uint64_t notTaken_ = 0;
     std::uint32_t width_ = 1280;

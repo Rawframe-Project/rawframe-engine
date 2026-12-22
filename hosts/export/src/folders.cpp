@@ -251,12 +251,15 @@ bool writeWeb(const Exported& exported, const WebFiles& from, std::vector<std::s
                                      // Drawn on the browser's WebGPU, as a native
                                      // player is on its device.
                                      "render.device = any\nscene.render_scale_least_percent = 50\n"
+                                     // A page has little memory.
+                                     "scene.texture_budget_mib = 256\n"
                                      "render.read_every = 0\n"
                                      "kest.game_resource = " +
                                      exported.gameResource + "\ncontent.composition = " + exported.record +
                                      "\ncontent.library = library\nkest.plan_only = true\n"));
     play.add("files", std::move(files));
     play.add("port", document::Value::integer(std::stoll(exported.port)));
+    play.add("title", document::Value::string(exported.title));
     const auto kPlay = document::writeCanonicalRecord(play);
     const std::string kServer = "# The game's dedicated server, on every address, for browsers over\n"
                                 "# WebTransport, with an identity made as it starts, whose fingerprint the\n"
@@ -308,6 +311,8 @@ bool writeMobile(const Exported& exported,
         mobile.player +
         "host.iteration_rate = 120\nbots.player = true\nrender.device = any\n"
         "audio.play = device\nscene.render_scale_least_percent = 50\n"
+        // A phone has little memory.
+        "scene.texture_budget_mib = 256\n"
         "render.read_every = 0\n" +
         kContent + "kest.plan_only = true\nnetwork.quic.pin = " + network_quic::formatFingerprint(kFingerprint) +
         "\nbots.endpoint = " + address + ":" + exported.port + "\n";

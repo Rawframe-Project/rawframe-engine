@@ -24,6 +24,7 @@
 #include "rawframe/scatter/scatter.h"
 #include "rawframe/sequence/sequence.h"
 #include "rawframe/tilemap/tilemap.h"
+#include "rawframe/vfx/vfx.h"
 #include "rawframe/world/layer.h"
 #include "rawframe/world_kest/game.h"
 #include "rawframe/world_kest/mod.h"
@@ -75,6 +76,35 @@ struct GameSequenceResource {
     std::string path;
     base::Bits128 sequence{};
     std::shared_ptr<const sequence::Sequence> timeline;
+};
+
+/// A visual effect a `vfx` line names, by the identity the line gives it and
+/// the resource it is, and its document: read from its source in
+/// development and cooked from content, the same text either way.
+struct GameVfxResource {
+    std::uint64_t id = 0;
+    std::string path;
+    base::Bits128 vfx{};
+    /// The document's text, which the game's digest covers, and what it
+    /// says.
+    std::string text;
+    std::shared_ptr<const vfx::Vfx> document;
+};
+
+/// The resource a cover is cooked into: its document's text, checked, as it
+/// was written.
+inline constexpr base::Bits128 kCoverType = base::parseBits128Hex("bb6eac303d564cdda841e713cf34c06a").value;
+inline constexpr std::string_view kCoverRepresentation = "rawframe.cover.text";
+
+/// A cover a `cover` line names, by the identity the line gives it and the
+/// resource it is, and its document's text: read from its source in
+/// development and cooked from content, the same either way. The client's
+/// scene alone makes a cover of it.
+struct GameCoverResource {
+    std::uint64_t id = 0;
+    std::string path;
+    base::Bits128 cover{};
+    std::string text;
 };
 
 /// A scatter a `scatter` line names and its copies' placements:
@@ -246,6 +276,15 @@ public:
     [[nodiscard]] const std::vector<GameSequenceResource>& sequences() const noexcept {
         return sequences_;
     }
+    /// Every visual effect the description names, read, in the order of its
+    /// lines.
+    [[nodiscard]] const std::vector<GameVfxResource>& vfx() const noexcept {
+        return vfx_;
+    }
+    /// Every cover the description names, read, in the order of its lines.
+    [[nodiscard]] const std::vector<GameCoverResource>& covers() const noexcept {
+        return covers_;
+    }
     /// Every scatter the description names, placed, in the order of its
     /// lines.
     [[nodiscard]] const std::vector<GameScatterResource>& scatters() const noexcept {
@@ -379,6 +418,8 @@ private:
     std::vector<GameTilemapResource> tilemaps_;
     std::vector<GameScatterResource> scatters_;
     std::vector<GameSequenceResource> sequences_;
+    std::vector<GameVfxResource> vfx_;
+    std::vector<GameCoverResource> covers_;
     std::vector<GameFontResource> fonts_;
     std::vector<content::BuildReference> modBuilds_;
     std::vector<SetAsideClaim> setAside_;

@@ -127,6 +127,7 @@ static float ReduceTriangle(Vertex a, Vertex b, Vertex c, Simplex* out)
     // Start from vertex a, so even non-finite input leaves a valid
     // simplex behind.
     Simplex edge;
+    memset(&edge, 0, sizeof(edge)); // gcc cannot see each use follows a write
     float best = Keep1(a, out);
     if (wc < 0.0f)
     {
@@ -320,9 +321,10 @@ m3DistanceOutput m3ShapeDistance(const m3DistanceInput* input)
 
 // --- Time of impact --------------------------------------------------
 
-m3Transform m3GetSweepTransform(const m3Sweep* sweep, float time)
+// Normalized linear interpolation of a sweep's rotation, on the short
+// arc.
+static m3Quat SweepRotationAt(const m3Sweep* sweep, float time)
 {
-    // Normalized linear interpolation of the rotation, on the short arc.
     m3Quat q1 = sweep->q1;
     m3Quat q2 = sweep->q2;
     if (q1.x * q2.x + q1.y * q2.y + q1.z * q2.z + q1.w * q2.w < 0.0f)
@@ -331,8 +333,13 @@ m3Transform m3GetSweepTransform(const m3Sweep* sweep, float time)
     }
     m3Quat q = {q1.x + time * (q2.x - q1.x), q1.y + time * (q2.y - q1.y),
                 q1.z + time * (q2.z - q1.z), q1.w + time * (q2.w - q1.w)};
+    return m3NormalizeQuat(q);
+}
+
+m3Transform m3GetSweepTransform(const m3Sweep* sweep, float time)
+{
     m3Transform transform;
-    transform.q = m3NormalizeQuat(q);
+    transform.q = SweepRotationAt(sweep, time);
     m3Vec3 c = m3Add3(sweep->c1, m3MulSV3(time, m3Sub3(sweep->c2, sweep->c1)));
     m3Vec3 r = m3RotateVec3(transform.q, sweep->localCenter);
     transform.p.x = (double)(c.x - r.x);
@@ -368,13 +375,52 @@ static float Reach(const m3DistanceProxy* proxy, m3Vec3 localCenter)
     return reach;
 }
 
+// A sweep's frame for one time of impact. A sweep whose two rotations
+// are equal does not turn: each q2 - q1 is an exact zero, so its
+// interpolated rotation, and its center rotated by it, come out the same
+// bits at every time t >= 0, and they are worked out once instead of at
+// every step of the advance.
+typedef struct SweepFrame
+{
+    bool still;
+    m3Quat q;
+    m3Vec3 r;
+} SweepFrame;
+
+static SweepFrame MakeSweepFrame(const m3Sweep* sweep)
+{
+    SweepFrame frame;
+    m3Quat q1 = sweep->q1;
+    m3Quat q2 = sweep->q2;
+    frame.still = q1.x == q2.x && q1.y == q2.y && q1.z == q2.z && q1.w == q2.w;
+    frame.q = SweepRotationAt(sweep, 0.0f);
+    frame.r = m3RotateVec3(frame.q, sweep->localCenter);
+    return frame;
+}
+
+// m3GetSweepTransform, bit for bit, reusing a still sweep's rotation.
+static m3Transform SweepTransformAt(const m3Sweep* sweep, const SweepFrame* frame, float t)
+{
+    if (!frame->still)
+    {
+        return m3GetSweepTransform(sweep, t);
+    }
+    m3Transform transform;
+    transform.q = frame->q;
+    m3Vec3 c = m3Add3(sweep->c1, m3MulSV3(t, m3Sub3(sweep->c2, sweep->c1)));
+    transform.p.x = (double)(c.x - frame->r.x);
+    transform.p.y = (double)(c.y - frame->r.y);
+    transform.p.z = (double)(c.z - frame->r.z);
+    return transform;
+}
+
 // The core distance of the two proxies at sweep time t, with the normal
 // turned into the sweep frame.
 static m3DistanceOutput DistanceAt(const m3TOIInput* input, const m3Sweep* sweepA,
-                                   const m3Sweep* sweepB, float t)
+                                   const m3Sweep* sweepB, const SweepFrame frames[2], float t)
 {
-    m3Transform xfA = m3GetSweepTransform(sweepA, t);
-    m3Transform xfB = m3GetSweepTransform(sweepB, t);
+    m3Transform xfA = SweepTransformAt(sweepA, &frames[0], t);
+    m3Transform xfB = SweepTransformAt(sweepB, &frames[1], t);
     m3DistanceInput in;
     in.proxyA = input->proxyA;
     in.proxyB = input->proxyB;
@@ -411,12 +457,17 @@ m3TOIOutput m3TimeOfImpact(const m3TOIInput* input)
     float target = m3MaxF(linearSlop, input->proxyA.radius + input->proxyB.radius - linearSlop);
     float tolerance = 0.25f * linearSlop;
     m3Vec3 velocity = m3Sub3(m3Sub3(sweepB.c2, sweepB.c1), m3Sub3(sweepA.c2, sweepA.c1));
-    float spin = m3SweepAngularRateBound(&sweepA) * Reach(&input->proxyA, sweepA.localCenter) +
-                 m3SweepAngularRateBound(&sweepB) * Reach(&input->proxyB, sweepB.localCenter);
+    // A rate of exactly zero contributes +0 whatever the reach, so the
+    // reach is measured only for a sweep that turns.
+    float rateA = m3SweepAngularRateBound(&sweepA);
+    float rateB = m3SweepAngularRateBound(&sweepB);
+    float spin = (rateA != 0.0f ? rateA * Reach(&input->proxyA, sweepA.localCenter) : 0.0f) +
+                 (rateB != 0.0f ? rateB * Reach(&input->proxyB, sweepB.localCenter) : 0.0f);
+    SweepFrame frames[2] = {MakeSweepFrame(&sweepA), MakeSweepFrame(&sweepB)};
     float t = 0.0f;
     for (int32_t iteration = 0; iteration < 64; ++iteration)
     {
-        m3DistanceOutput d = DistanceAt(input, &sweepA, &sweepB, t);
+        m3DistanceOutput d = DistanceAt(input, &sweepA, &sweepB, frames, t);
         if (d.distance < target + tolerance)
         {
             output.state = iteration == 0 ? m3_toiStateOverlapped : m3_toiStateHit;
@@ -442,4 +493,304 @@ m3TOIOutput m3TimeOfImpact(const m3TOIInput* input)
     output.state = m3_toiStateFailed;
     output.fraction = t;
     return output;
+}
+
+// --- Time of impact by ray cast ----------------------------------------
+
+// The cast in A's frame: B's pose at fraction 0 and the path it moves
+// along, with the distance a hit stops at.
+typedef struct RayCast
+{
+    m3DistanceInput in; // B placed at fraction 0
+    m3Vec3 path;        // B's motion over the whole sweep, frame A
+    m3Quat qA;          // A's rotation, to turn the normal back
+    float target;
+    float tolerance;
+    float maxFraction;
+    bool boxA;         // A is a box hull in m3BuildBoxHull's order
+    bool placed;       // B's points are placed below: it has at most two
+    m3Vec3 placedB[2]; // B's points in A's frame at fraction 0
+} RayCast;
+
+bool m3ProxyIsBox(const m3DistanceProxy* proxy)
+{
+    if (proxy->count != 8 || proxy->radius != 0.0f)
+    {
+        return false;
+    }
+    const m3Vec3* p = proxy->points;
+    float x = p[6].x;
+    float y = p[6].y;
+    float z = p[6].z;
+    if (!(x > 0.0f && y > 0.0f && z > 0.0f))
+    {
+        return false;
+    }
+    // The corners in order are --- +-- ++- -+- --+ +-+ +++ -++ (x, y, z),
+    // compared all at once: a cast asks this of every shape it reaches.
+    float nx = -x;
+    float ny = -y;
+    float nz = -z;
+    bool xs = (p[0].x == nx) & (p[1].x == x) & (p[2].x == x) & (p[3].x == nx) & (p[4].x == nx) &
+              (p[5].x == x) & (p[7].x == nx);
+    bool ys = (p[0].y == ny) & (p[1].y == ny) & (p[2].y == y) & (p[3].y == y) & (p[4].y == ny) &
+              (p[5].y == ny) & (p[7].y == y);
+    bool zs = (p[0].z == nz) & (p[1].z == nz) & (p[2].z == nz) & (p[3].z == nz) & (p[4].z == z) &
+              (p[5].z == z) & (p[7].z == z);
+    return xs & ys & zs;
+}
+
+static RayCast MakeRayCast(const m3TOIInput* input, const SweepFrame* fa, const SweepFrame* fb,
+                           bool boxA)
+{
+    RayCast rc;
+    rc.in.proxyA = input->proxyA;
+    rc.in.proxyB = input->proxyB;
+    m3Quat conjA = {-fa->q.x, -fa->q.y, -fa->q.z, fa->q.w};
+    rc.in.q = m3MulQuat(conjA, fb->q);
+    m3Vec3 startA = m3Sub3(input->sweepA.c1, fa->r);
+    m3Vec3 startB = m3Sub3(input->sweepB.c1, fb->r);
+    rc.in.p = m3InvRotateVec3(fa->q, m3Sub3(startB, startA));
+    rc.in.useRadii = false;
+    m3Vec3 moveA = m3Sub3(input->sweepA.c2, input->sweepA.c1);
+    m3Vec3 moveB = m3Sub3(input->sweepB.c2, input->sweepB.c1);
+    rc.path = m3InvRotateVec3(fa->q, m3Sub3(moveB, moveA));
+    rc.qA = fa->q;
+    const float linearSlop = 0.005f;
+    rc.target = m3MaxF(linearSlop, input->proxyA.radius + input->proxyB.radius - linearSlop);
+    rc.tolerance = 0.25f * linearSlop;
+    rc.maxFraction = input->maxFraction;
+    M3_ASSERT(boxA == m3ProxyIsBox(&input->proxyA));
+    rc.boxA = boxA;
+    // A cast's B is mostly a sphere or a capsule: its points are placed
+    // once, as MakeVertex places them, instead of at every support.
+    rc.placed = input->proxyB.count <= 2;
+    for (int32_t i = 0; rc.placed && i < input->proxyB.count; ++i)
+    {
+        rc.placedB[i] = m3Add3(m3RotateVec3(rc.in.q, input->proxyB.points[i]), rc.in.p);
+    }
+    return rc;
+}
+
+// The corner of a box hull in m3BuildBoxHull's order on the side of each
+// axis d points to. Where d is 0 on an axis both sides tie, and the
+// corner is the lowest of the tied ones, as a scan of the corners in
+// order picks. So the two pick the same corner except where rounding
+// makes a scan's dot products tie or cross.
+static int32_t BoxSupport(m3Vec3 d)
+{
+    static const int8_t corner[27] = {0, 0, 1, 0, 0, 1, 3, 2, 2, 0, 0, 1, 0, 0,
+                                      1, 3, 2, 2, 4, 4, 5, 4, 4, 5, 7, 6, 6};
+    int32_t sx = d.x > 0.0f ? 2 : d.x < 0.0f ? 0 : 1;
+    int32_t sy = d.y > 0.0f ? 2 : d.y < 0.0f ? 0 : 1;
+    int32_t sz = d.z > 0.0f ? 2 : d.z < 0.0f ? 0 : 1;
+    return corner[sx + 3 * sy + 9 * sz];
+}
+
+// MakeVertex for a ray cast, with B's points placed once.
+static Vertex CastVertex(const RayCast* rc, int32_t ia, int32_t ib)
+{
+    if (!rc->placed)
+    {
+        return MakeVertex(&rc->in, ia, ib);
+    }
+    Vertex v;
+    v.a = rc->in.proxyA.points[ia];
+    v.b = rc->placedB[ib];
+    v.w = m3Sub3(v.b, v.a);
+    v.weight = 1.0f;
+    v.ia = ia;
+    v.ib = ib;
+    return v;
+}
+
+// The support points of A along v and of B against it. A proxy of one
+// point supports with it whatever the direction, so its direction is not
+// turned into its frame.
+static Vertex CastSupport(const RayCast* rc, m3Vec3 v)
+{
+    int32_t ia = rc->boxA                   ? BoxSupport(v)
+                 : rc->in.proxyA.count == 1 ? 0
+                                            : Support(&rc->in.proxyA, v);
+    int32_t ib = rc->in.proxyB.count == 1
+                     ? 0
+                     : Support(&rc->in.proxyB, m3InvRotateVec3(rc->in.q, m3Neg3(v)));
+    return CastVertex(rc, ia, ib);
+}
+
+// A vertex's difference point with B moved along the path to the
+// current fraction, less A.
+static void PlaceVertex(Vertex* v, m3Vec3 offset)
+{
+    v->w = m3Add3(m3Sub3(v->b, v->a), offset);
+}
+
+// Ends a ray cast at a fraction: overlapped at the start, else a hit
+// with the gap's direction as its normal, turned back into the world.
+static m3TOIOutput EndCast(const RayCast* rc, float lambda, m3Vec3 v)
+{
+    m3TOIOutput output;
+    output.state = lambda == 0.0f ? m3_toiStateOverlapped : m3_toiStateHit;
+    output.fraction = lambda;
+    output.normal = (m3Vec3){0.0f, 0.0f, 0.0f};
+    float length = m3Length3(v);
+    if (lambda > 0.0f && length > 0.0f)
+    {
+        output.normal = m3RotateVec3(rc->qA, m3MulSV3(1.0f / length, v));
+    }
+    return output;
+}
+
+// The gap at a fraction the cast has stopped at: GJK carried on from
+// the cast's simplex, without advancing, until a support point adds
+// nothing, so the normal is the gap's direction and not the simplex's.
+static m3Vec3 SettleGap(const RayCast* rc, Simplex* s, m3Vec3 v, m3Vec3 offset)
+{
+    for (int32_t iteration = 0; iteration < M3_MAX_GJK_ITERATIONS && s->count < 4; ++iteration)
+    {
+        float vv = m3Dot3(v, v);
+        if (!(vv > 0.0f))
+        {
+            break;
+        }
+        Vertex w = CastSupport(rc, v);
+        PlaceVertex(&w, offset);
+        if (Repeats(s, w.ia, w.ib) || vv - m3Dot3(v, w.w) <= 1.0e-6f * vv)
+        {
+            break;
+        }
+        s->v[s->count++] = w;
+        (void)Reduce(s);
+        v = Blend(s, 2);
+    }
+    return s->count == 4 ? (m3Vec3){0.0f, 0.0f, 0.0f} : v;
+}
+
+typedef enum CastStep
+{
+    castMoved, // the fraction moved on
+    castStill, // the step is below the fraction's rounding
+    castMiss,  // the gap cannot shrink, or shrinks only past maxFraction
+} CastStep;
+
+// Moves the fraction to where B's path brings a gap that reaches reach
+// / |v| along v down to the target. The reach is the support plane's or,
+// once GJK has settled with the plane within the target, v's own: the
+// plane's bound loses v's rounding times the size of the cores, a
+// millimetre on a box 100 m wide, and v does not. So the cast advances
+// by v there, as m3TimeOfImpact advances by the distance.
+static CastStep Advance(const RayCast* rc, m3Vec3 v, float reach, float length, float* lambda)
+{
+    float closing = -m3Dot3(v, rc->path);
+    if (!(closing > 0.0f))
+    {
+        return castMiss;
+    }
+    float next = *lambda + (reach - rc->target * length) / closing;
+    if (next == *lambda)
+    {
+        return castStill;
+    }
+    *lambda = next;
+    // Only past maxFraction: a hit at exactly that fraction is a tie with
+    // the caller's best, which its own rule breaks.
+    return next > rc->maxFraction ? castMiss : castMoved;
+}
+
+// The GJK ray cast: v is the nearest point of the simplex, B's moved core
+// less A's, to the origin, so |v| bounds the gap from above and v.w / |v|
+// from below, w the support point opposite v. A plane that keeps the
+// cores more than the target apart advances the fraction to where B's
+// path meets it; otherwise w joins the simplex. The advance never passes
+// the first fraction the cores come within the target, and the cast
+// stops, as m3TimeOfImpact does, once the gap is within the target plus
+// the tolerance: overlapped at the start, else a hit. At the start it
+// advances only once the gap is known to be wider than that.
+static m3TOIOutput CastRay(const RayCast* rc)
+{
+    m3TOIOutput output;
+    output.state = m3_toiStateFailed;
+    output.fraction = 0.0f;
+    output.normal = (m3Vec3){0.0f, 0.0f, 0.0f};
+    float lambda = 0.0f;
+    Simplex s;
+    s.count = 0;
+    m3Vec3 v = CastVertex(rc, 0, 0).w;
+    float limit = rc->target + rc->tolerance;
+    for (int32_t iteration = 0; iteration < 64; ++iteration)
+    {
+        float vv = m3Dot3(v, v);
+        if (s.count == 4 || vv < limit * limit)
+        {
+            // Within the target and the tolerance: overlapped at the
+            // start, else the hit, its normal the settled gap's.
+            m3Vec3 gap = lambda > 0.0f ? SettleGap(rc, &s, v, m3MulSV3(lambda, rc->path)) : v;
+            return EndCast(rc, lambda, s.count == 4 ? (m3Vec3){0.0f, 0.0f, 0.0f} : gap);
+        }
+        Vertex w = CastSupport(rc, v);
+        PlaceVertex(&w, m3MulSV3(lambda, rc->path));
+        float length = sqrtf(vv);
+        float vw = m3Dot3(v, w.w);
+        bool repeats = Repeats(&s, w.ia, w.ib);
+        bool spent = repeats || vv - vw <= 1.0e-6f * vv;
+        bool separated = vw > rc->target * length;
+        // The gap's reach along v, times |v|: the support plane's once it
+        // keeps the cores more than the target apart, else, once GJK has
+        // settled, v's own while v is past the limit (see Advance).
+        float reach = -1.0f;
+        if (separated && (lambda > 0.0f || vw >= limit * length || spent))
+        {
+            reach = vw;
+        }
+        else if (spent)
+        {
+            if (!(vv > limit * limit))
+            {
+                return EndCast(rc, lambda, v); // v is the gap, within the target
+            }
+            reach = vv;
+        }
+        if (reach >= 0.0f)
+        {
+            CastStep step = Advance(rc, v, reach, length, &lambda);
+            if (step == castMiss)
+            {
+                output.state = m3_toiStateSeparated;
+                return output;
+            }
+            if (step == castMoved)
+            {
+                m3Vec3 offset = m3MulSV3(lambda, rc->path);
+                for (int32_t i = 0; i < s.count; ++i)
+                {
+                    PlaceVertex(&s.v[i], offset);
+                }
+                PlaceVertex(&w, offset);
+            }
+            else if (spent)
+            {
+                return EndCast(rc, lambda, v); // the rest is below a step
+            }
+        }
+        if (!repeats)
+        {
+            s.v[s.count++] = w;
+        }
+        (void)Reduce(&s);
+        v = Blend(&s, 2);
+    }
+    output.fraction = lambda;
+    return output;
+}
+
+m3TOIOutput m3CastTimeOfImpact(const m3TOIInput* input, bool boxA)
+{
+    SweepFrame fa = MakeSweepFrame(&input->sweepA);
+    SweepFrame fb = MakeSweepFrame(&input->sweepB);
+    if (!fa.still || !fb.still)
+    {
+        return m3TimeOfImpact(input);
+    }
+    RayCast rc = MakeRayCast(input, &fa, &fb, boxA);
+    return CastRay(&rc);
 }

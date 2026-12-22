@@ -1,0 +1,118 @@
+{
+  "kind": "particles.vfx",
+  "formatVersion": 1,
+  "warmup": 2.5,
+  "parameters": [
+    {
+      "name": "throttle",
+      "value": 1
+    }
+  ],
+  "emitters": [
+    {
+      "name": "puffs",
+      "material": "00000000000000a1",
+      "capacity": 512,
+      "rate": 40,
+      "ratePerMeter": 2,
+      "rateParameter": "throttle",
+      "bursts": [
+        {
+          "time": 0.5,
+          "minimum": 4,
+          "maximum": 8,
+          "cycles": 0,
+          "interval": 0.25
+        }
+      ],
+      "delay": 0.1,
+      "duration": 2,
+      "loops": 3,
+      "lifetime": {
+        "minimum": 4,
+        "maximum": 6
+      },
+      "shape": {
+        "kind": "cone",
+        "length": 1,
+        "angle": 0.3
+      },
+      "spread": 0.1,
+      "speed": {
+        "minimum": 6,
+        "maximum": 8,
+        "parameter": "throttle"
+      },
+      "inherit": 0.3,
+      "gravity": [
+        0,
+        0.5,
+        0
+      ],
+      "drag": 0.8,
+      "forces": [
+        {
+          "kind": "game_wind",
+          "strength": 0.5
+        },
+        {
+          "kind": "turbulence",
+          "world": true,
+          "strength": 2,
+          "strengthParameter": "throttle",
+          "frequency": 0.4,
+          "octaves": 3
+        }
+      ],
+      "collision": {
+        "bounce": 0.2,
+        "colliders": [
+          {
+            "kind": "plane",
+            "world": true
+          }
+        ]
+      },
+      "size": 0.5,
+      "sizeOverLife": [
+        {
+          "time": 0,
+          "value": 1
+        },
+        {
+          "time": 1,
+          "value": 6
+        }
+      ],
+      "brightness": 4,
+      "colorOverLife": [
+        {
+          "time": 0,
+          "brightness": 2.5
+        },
+        {
+          "time": 1,
+          "color": "ffffff00"
+        }
+      ],
+      "flipbook": {
+        "columns": 4,
+        "rows": 4
+      }
+    },
+    {
+      "name": "drops",
+      "capacity": 64,
+      "from": {
+        "emitter": "puffs",
+        "event": "collision",
+        "minimum": 1,
+        "maximum": 2,
+        "inherit": 0.5
+      },
+      "lifetime": 0.5,
+      "heading": "outward",
+      "speed": 1
+    }
+  ]
+}

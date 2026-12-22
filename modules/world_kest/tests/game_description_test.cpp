@@ -330,6 +330,42 @@ RAWFRAME_TEST(TexturesAreDeclaredByLine) {
     }
 }
 
+RAWFRAME_TEST(VisualEffectsAreDeclaredByLineAndReadFromTheirDocuments) {
+    const std::filesystem::path kDirectory = test::scratchDirectory("vfx");
+    std::filesystem::create_directories(kDirectory);
+    const auto kWrite = [&kDirectory](std::string_view name, std::string_view text) {
+        std::FILE* file = std::fopen((kDirectory / name).string().c_str(), "wb");
+        std::fwrite(text.data(), 1, text.size(), file);
+        std::fclose(file);
+    };
+    const std::string kSparks = "{\n  \"kind\": \"particles.vfx\",\n  \"formatVersion\": 1,\n  \"emitters\": [\n    {\n"
+                                "      \"name\": \"sparks\",\n      \"capacity\": 64,\n      \"rate\": 20,\n"
+                                "      \"lifetime\": 0.5\n    }\n  ]\n}\n";
+    kWrite("p.kest", "module p\n");
+    kWrite("g.game", "program p.kest\nvfx 00000000000000e1 sparks.rfvfx\n");
+    kWrite("sparks.rfvfx", kSparks);
+    // Without a sidecar naming its importer it has no resource.
+    RAWFRAME_EXPECT(!world_kest::GameFiles::fromDirectory(kDirectory / "g.game").has_value());
+    kWrite("sparks.rfvfx.rfmeta",
+           "{\n  \"schema\": 1,\n  \"resourceId\": \"46837f0a03812629d3a7e3df63fa0905\",\n  \"importer\": "
+           "\"rawframe.vfx\"\n}\n");
+    const auto kGame = world_kest::GameFiles::fromDirectory(kDirectory / "g.game");
+    RAWFRAME_EXPECT(kGame.has_value() && kGame->vfx().size() == 1 && kGame->vfx()[0].id == 0xE1 &&
+                    kGame->vfx()[0].document->emitters.size() == 1 && kGame->vfx()[0].document->emitters[0].rate == 20);
+    // One whose document does not read is no game's.
+    kWrite("sparks.rfvfx", "{}\n");
+    RAWFRAME_EXPECT(!world_kest::GameFiles::fromDirectory(kDirectory / "g.game").has_value());
+    std::filesystem::remove_all(kDirectory);
+    for (const std::string_view kLines : {"vfx 00000000000000e1\n",
+                                          "vfx 0000000000000000 a.rfvfx\n",
+                                          "vfx 00000000000000e1 a.rfvfx\nvfx 00000000000000e1 b.rfvfx\n",
+                                          "vfx 00000000000000e1 a.rfvfx\nvfx 00000000000000e2 a.rfvfx\n"}) {
+        const std::string kText = "program p.kest\n" + std::string{kLines};
+        RAWFRAME_EXPECT(refusedAt(kText, WorldKestError::BadGameLine, "2") ||
+                        refusedAt(kText, WorldKestError::BadGameLine, "3"));
+    }
+}
+
 RAWFRAME_TEST(FontsAndLabelsAreDeclaredByLine) {
     const std::string kHead = "program p.kest\ntext hud.strings\n";
     const auto kGame = parseGame(kHead + "font 00000000000000f1 sans.ttf\nlabel 00000000000000a1 hud.strings hud.hit\n"
@@ -468,6 +504,60 @@ RAWFRAME_TEST(MaterialsAreDeclaredByLine) {
         RAWFRAME_EXPECT(refusedAt(kText, WorldKestError::BadGameLine, "3") ||
                         refusedAt(kText, WorldKestError::BadGameLine, "4"));
     }
+}
+
+RAWFRAME_TEST(CoversAreDeclaredByLineAndNamedByFile) {
+    const std::string kHead =
+        "program p.kest\ncomponent 5b1d8f0e-2a44-4c1f-9d0e-7a6c3b2e1f91 g.grown rawframe.model.Cover\n";
+    const auto kGame = parseGame(kHead + "cover 00000000000000e1 field.cover\ncover 00000000000000e2 verge.cover\n");
+    RAWFRAME_EXPECT(kGame.has_value() && kGame->covers.size() == 2 && kGame->covers[1].id == 0xE2 &&
+                    kGame->covers[1].path == "verge.cover");
+    if (kGame.has_value()) {
+        // The component that shows one names it by its file, and no other.
+        RAWFRAME_EXPECT(world_kest::spawnValue(*kGame, "g.grown", {"cover", "verge.cover"}) == "226");
+        RAWFRAME_EXPECT(world_kest::spawnValue(*kGame, "g.grown", {"thinned", "verge.cover"}) == "verge.cover");
+        RAWFRAME_EXPECT(world_kest::spawnValue(*kGame, "g.other", {"cover", "verge.cover"}) == "verge.cover");
+    }
+    for (const std::string_view kLines : {"cover 00000000000000e1\n",
+                                          "cover 00000000000000e1 field.cover\ncover 00000000000000e1 verge.cover\n",
+                                          "cover 00000000000000e1 field.cover\ncover 00000000000000e2 field.cover\n"}) {
+        const std::string kText = kHead + std::string{kLines};
+        RAWFRAME_EXPECT(refusedAt(kText, WorldKestError::BadGameLine, "3") ||
+                        refusedAt(kText, WorldKestError::BadGameLine, "4"));
+    }
+}
+
+RAWFRAME_TEST(AGameIsTheSameWhateverEndsItsLines) {
+    // Git may end a checkout's lines with CRLF on Windows: the game reads
+    // all the same, and a player of it joins a server of the other.
+    const auto kRead = [](std::string_view named, bool carriageReturns) {
+        const std::filesystem::path kDirectory = test::scratchDirectory(named);
+        std::filesystem::create_directories(kDirectory);
+        const auto kWrite = [&](std::string_view name, std::string_view text) {
+            std::string ended;
+            for (const char kEach : text) {
+                ended += kEach == '\n' && carriageReturns ? std::string{"\r\n"} : std::string{kEach};
+            }
+            std::FILE* file = std::fopen((kDirectory / name).string().c_str(), "wb");
+            std::fwrite(ended.data(), 1, ended.size(), file);
+            std::fclose(file);
+        };
+        kWrite("g.game", "program p.kest\nscene s.scene\n");
+        kWrite("p.kest", "module p\n\nfn main() {\n}\n");
+        kWrite("s.scene",
+               "{\n  \"kind\": \"rawframe.scene\",\n  \"formatVersion\": 1,\n  \"schema\": {},\n"
+               "  \"entities\": []\n}\n");
+        kWrite("s.scene.rfmeta",
+               "{\n  \"schema\": 1,\n  \"resourceId\": \"46837f0a03812629d3a7e3df63fa0906\",\n  \"importer\": "
+               "\"rawframe.scene\"\n}\n");
+        auto game = world_kest::GameFiles::fromDirectory(kDirectory / "g.game");
+        std::filesystem::remove_all(kDirectory);
+        return game;
+    };
+    const auto kLineFeeds = kRead("line_feeds", false);
+    const auto kCarriageReturns = kRead("carriage_returns", true);
+    RAWFRAME_EXPECT(kLineFeeds.has_value() && kCarriageReturns.has_value() &&
+                    kLineFeeds->digest() == kCarriageReturns->digest());
 }
 
 RAWFRAME_TEST(AGameReadsItsMeshesCooked) {
@@ -865,4 +955,37 @@ RAWFRAME_TEST(LifecycleTermsAreDeclaredByLine) {
         many += " destroyed";
     }
     RAWFRAME_EXPECT(!parseGame(many + "\n"));
+}
+
+RAWFRAME_TEST(GroundTexturesAreDeclaredByLine) {
+    const std::string kHead = "program p.kest\nmesh 00000000000000a1 land.terrain\n";
+    // The terrain's mesh line may come after.
+    const auto kGame = parseGame("groundtexture 00000000000000d1 weights land.terrain\n"
+                                 "groundtexture 00000000000000d2 weights 2 land.terrain\n" +
+                                 kHead);
+    RAWFRAME_EXPECT(kGame.has_value() && kGame->groundTextures.size() == 2 && kGame->groundTextures[0].id == 0xD1 &&
+                    kGame->groundTextures[0].four == 0 && kGame->groundTextures[0].path == "land.terrain" &&
+                    kGame->groundTextures[1].four == 1);
+    for (const std::string_view kLines : {"groundtexture 00000000000000d1 weights\n",
+                                          "groundtexture 0000000000000000 weights land.terrain\n",
+                                          "groundtexture 00000000000000d1 colors land.terrain\n",
+                                          "groundtexture 00000000000000d1 weights 0 land.terrain\n",
+                                          "groundtexture 00000000000000d1 weights 5 land.terrain\n",
+                                          "groundtexture 00000000000000d1 weights 1.5 land.terrain\n",
+                                          "groundtexture 00000000000000d1 weights 1 land.terrain more\n",
+                                          // The same four twice, the first four's number said or not.
+                                          "groundtexture 00000000000000d1 weights land.terrain\n"
+                                          "groundtexture 00000000000000d2 weights 1 land.terrain\n",
+                                          "texture 00000000000000d1 a.png\n"
+                                          "groundtexture 00000000000000d1 weights land.terrain\n",
+                                          "groundtexture 00000000000000d1 weights land.terrain\n"
+                                          "texture 00000000000000d1 a.png\n",
+                                          "groundtexture 00000000000000d1 weights land.terrain\n"
+                                          "rendertexture 00000000000000d1 2 2\n"}) {
+        const std::string kText = kHead + std::string{kLines};
+        RAWFRAME_EXPECT(refusedAt(kText, WorldKestError::BadGameLine, "3") ||
+                        refusedAt(kText, WorldKestError::BadGameLine, "4"));
+    }
+    RAWFRAME_EXPECT(
+        refusedAt(kHead + "groundtexture 00000000000000d1 weights other.terrain\n", WorldKestError::UnknownName, "3"));
 }

@@ -1,9 +1,38 @@
 #include "rawframe/render_scene/scene.h"
+#include "space.h"
 
 #include <algorithm>
 #include <cmath>
 
 namespace rawframe::render_scene {
+
+SceneAir airOf(const std::optional<Fog>& asked, double eyeHeight) noexcept {
+    if (!asked.has_value()) {
+        return {};
+    }
+    // Koschmieder's: a fiftieth of the contrast is left after a visibility
+    // of ln 50 over the extinction. None shorter than a centimeter.
+    const auto kExtinction = [](float sees) {
+        return std::isfinite(sees) && sees > 0 ? 3.912023F / std::max(sees, 0.01F) : 0.0F;
+    };
+    const auto kThinning = [](float depth) {
+        return std::isfinite(depth) && depth > 0 ? 1 / std::max(depth, 0.01F) : 0.0F;
+    };
+    const auto kFinite = [](float value) {
+        return std::isfinite(value) ? value : 0.0F;
+    };
+    SceneAir made{
+        .extinction = {kExtinction(asked->visibility), kExtinction(asked->mist)},
+        .thinning = {kThinning(asked->depth), kThinning(asked->mistDepth)},
+        // None is a million meters from its height: what the shaders
+        // take across it stays a number.
+        .above = static_cast<float>(std::clamp(eyeHeight - static_cast<double>(kFinite(asked->height)), -1e6, 1e6)),
+        .start = std::max(kFinite(asked->start), 0.0F),
+        .albedo = colorOf(asked->color),
+        .glow = std::clamp(kFinite(asked->glow), 0.0F, 0.95F)};
+    made.enabled = (made.extinction[0] > 0 || made.extinction[1] > 0) && std::isfinite(made.above);
+    return made.enabled ? made : SceneAir{};
+}
 
 SceneOcclusion occlusionOf(const std::optional<AmbientOcclusion>& asked) noexcept {
     if (!asked.has_value() || !std::isfinite(asked->radius) || !std::isfinite(asked->intensity) || asked->radius <= 0 ||

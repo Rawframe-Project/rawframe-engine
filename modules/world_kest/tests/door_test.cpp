@@ -171,6 +171,81 @@ RAWFRAME_TEST(AWalkerAsksItsWayAcrossATilemapsCells) {
     RAWFRAME_EXPECT(grids.step(0xc1, 2.5, -0.5, 4.5, -0.5, true).x == 2.5);
 }
 
+RAWFRAME_TEST(WalkersFollowOneFlowFieldAcrossATilemapsCells) {
+    // The walled map of the test before.
+    constexpr std::string_view kMap = "tilemap 1\ntileset 0000000000000001 4 1\ncell 1\nsolid 1\ncost 9 2\n"
+                                      "grid 5 4\ntiles\n. . 1 . .\n. . 1 . .\n. . 1 . .\n. . . . .\n";
+    auto parsed = tilemap::parseTilemap(kMap);
+    // A map one row past what a flow field is built for.
+    std::string wide = "tilemap 1\ntileset 0000000000000001 4 1\ncell 1\ngrid 256 257\ntiles\n";
+    for (int row = 0; row < 257; ++row) {
+        for (int column = 0; column < 256; ++column) {
+            wide += column == 0 ? "." : " .";
+        }
+        wide += "\n";
+    }
+    auto wideParsed = tilemap::parseTilemap(wide);
+    RAWFRAME_EXPECT(parsed.has_value() && wideParsed.has_value());
+    if (!parsed.has_value() || !wideParsed.has_value()) {
+        return;
+    }
+    world_kest::GameGrids grids{
+        {world_kest::GameTilemapResource{
+             .id = 0xc1, .path = "walled.tilemap", .map = std::make_shared<const tilemap::Tilemap>(std::move(*parsed))},
+         world_kest::GameTilemapResource{.id = 0xc3,
+                                         .path = "wide.tilemap",
+                                         .map = std::make_shared<const tilemap::Tilemap>(std::move(*wideParsed))}}};
+    // On four, ten meters round the wall, one cell a step to the goal's
+    // cell, then the goal itself within it.
+    double x = 0.5;
+    double y = -0.5;
+    const world_kest::GridStep kFirst = grids.flowStep(0xc1, x, y, 4.25, -0.75, false);
+    RAWFRAME_EXPECT(kFirst.found && kFirst.remaining == 10);
+    std::size_t steps = 0;
+    for (; steps < 20; ++steps) {
+        const world_kest::GridStep kStep = grids.flowStep(0xc1, x, y, 4.25, -0.75, false);
+        if (!kStep.found) {
+            break;
+        }
+        RAWFRAME_EXPECT(std::abs(kStep.x - x) + std::abs(kStep.y - y) <= 1.0);
+        x = kStep.x;
+        y = kStep.y;
+        if (x == 4.25 && y == -0.75) {
+            ++steps;
+            break;
+        }
+    }
+    RAWFRAME_EXPECT(steps == 11 && x == 4.25 && y == -0.75);
+    RAWFRAME_EXPECT(grids.flowBuilds() == 1);
+    // A tick answers its first four goals and builds no field for a fifth,
+    // however often it is asked; those it had are answered still.
+    const auto kToward = [&grids](double goalX) {
+        return grids.flowStep(0xc1, 0.5, -3.5, goalX, -0.5, true).found;
+    };
+    RAWFRAME_EXPECT(kToward(0.5) && kToward(1.5) && kToward(3.5));
+    for (int asking = 0; asking < 10; ++asking) {
+        RAWFRAME_EXPECT(!kToward(4.5) && kToward(0.5));
+    }
+    RAWFRAME_EXPECT(grids.flowBuilds() == 4 && grids.flowsSpent() == 10);
+    // The next tick's first goal is answered, its field in the place of the
+    // least lately asked; asked again, that one is built again and answers
+    // the same.
+    grids.beginTick();
+    RAWFRAME_EXPECT(kToward(4.5) && grids.flowBuilds() == 5);
+    const world_kest::GridStep kAgain = grids.flowStep(0xc1, 0.5, -0.5, 4.25, -0.75, false);
+    RAWFRAME_EXPECT(kAgain.found && kAgain.x == kFirst.x && kAgain.y == kFirst.y &&
+                    kAgain.remaining == kFirst.remaining);
+    // From inside the wall, off the map, on a tilemap the game lacks, and on
+    // one too large for a field (where gridNext still answers): not found.
+    for (const world_kest::GridStep& kNone : {grids.flowStep(0xc1, 2.5, -0.5, 4.5, -0.5, true),
+                                              grids.flowStep(0xc1, -1, 0.5, 4.5, -0.5, true),
+                                              grids.flowStep(0xc2, 0.5, -0.5, 4.5, -0.5, true),
+                                              grids.flowStep(0xc3, 0.5, -0.5, 10.5, -0.5, true)}) {
+        RAWFRAME_EXPECT(!kNone.found && kNone.remaining == 0);
+    }
+    RAWFRAME_EXPECT(grids.step(0xc3, 0.5, -0.5, 10.5, -0.5, true).found);
+}
+
 RAWFRAME_TEST(AWalkerAsksItsWayAcrossTheWaypoints) {
     // roads.kest's Ask, as the program lays it out.
     struct Ask {
@@ -366,6 +441,127 @@ RAWFRAME_TEST(AgentsSteerRoundTheObstaclesInTheirWayButThoseTheyPassThrough) {
     // size, and the two boxes Maul Nav would refuse, which would otherwise
     // fail every agent's avoidance and leave the walkers unsteered.
     RAWFRAME_EXPECT(summaries.leftOut > 0 && 3 * summaries.obstacles == 5 * summaries.leftOut);
+}
+
+RAWFRAME_TEST(AHerdFollowsOneFlowFieldPastTheWall) {
+    // herd.kest's Ask, as the program lays it out.
+    struct Ask {
+        float fromX = 0;
+        float fromZ = 0;
+        bool found = false;
+        float remaining = 0;
+        float towardX = 0;
+        float towardZ = 0;
+        float nextRemaining = 0;
+        std::uint32_t othersFound = 0;
+    };
+    // A sink keeping the last navigation summary's flow counts.
+    class Summaries final : public diagnostics::Sink {
+    public:
+        void accept(const diagnostics::Record& record) noexcept override {
+            if (record.identity.code != "navigation_summary") {
+                return;
+            }
+            for (const diagnostics::Field& field : record.fields) {
+                if (field.key.text == "flowBuilds") {
+                    builds = field.value.integer;
+                } else if (field.key.text == "flowsSpent") {
+                    spent = field.value.integer;
+                } else if (field.key.text == "flowsRefused") {
+                    refused = field.value.integer;
+                }
+            }
+        }
+        std::int64_t builds = -1;
+        std::int64_t spent = -1;
+        std::int64_t refused = -1;
+    };
+    Summaries summaries;
+    const std::array<diagnostics::Sink*, 1> kSinks = {&summaries};
+    diagnostics::Router router{diagnostics::RouterSettings{}, kSinks};
+    play(
+        "herd.game",
+        3,
+        [](world::World& world) {
+            const auto kAsk =
+                world.registry().find(schema::ComponentTypeId::fromText("29cdd574-324f-41fe-af0c-3de108c08acb"));
+            RAWFRAME_EXPECT(kAsk.has_value());
+            if (!kAsk.has_value()) {
+                return;
+            }
+            const std::array<world::ColumnTerm, 1> kTerms = {world::ColumnTerm{*kAsk, world::Access::Read}};
+            auto query = world::ColumnQuery::resolve(kTerms, world.registry());
+            std::vector<Ask> asked;
+            query->forEachChunk(world, [&asked](const world::ColumnChunk& chunk) {
+                for (std::size_t row = 0; row < chunk.entities.size(); ++row) {
+                    Ask one;
+                    std::memcpy(&one, chunk.columns[0] + (row * sizeof one), sizeof one);
+                    asked.push_back(one);
+                }
+            });
+            RAWFRAME_EXPECT(asked.size() == 3);
+            for (const Ask& kAsked : asked) {
+                std::printf("herd: from %.1f %.1f toward %.2f %.2f, %.2f m by the field, %.2f m by next, %u more\n",
+                            kAsked.fromX,
+                            kAsked.fromZ,
+                            kAsked.towardX,
+                            kAsked.towardZ,
+                            kAsked.remaining,
+                            kAsked.nextRemaining,
+                            kAsked.othersFound);
+                // Every one finds the way, round the wall's north end: as
+                // long as the path pulled tight or a little longer.
+                RAWFRAME_EXPECT(kAsked.found && kAsked.remaining >= kAsked.nextRemaining - 0.01F &&
+                                kAsked.remaining < kAsked.nextRemaining * 1.5F);
+            }
+            // Of the first one's twenty goals more, six find their way:
+            // with the herd's own and the scout's they are the tick's eight,
+            // however many fields the ticks before left.
+            const auto kFirst = std::ranges::find(asked, 2.0F, &Ask::fromZ);
+            RAWFRAME_EXPECT(kFirst != asked.end() && kFirst->othersFound == 6);
+            // The scout asks before the step, first in its tick, and is not
+            // counted after the goals the herd asked past the last bake.
+            const auto kScout =
+                world.registry().find(schema::ComponentTypeId::fromText("6f1d3b0c-8a57-4e92-9c44-d2b7a1e05f38"));
+            RAWFRAME_EXPECT(kScout.has_value());
+            if (!kScout.has_value()) {
+                return;
+            }
+            const std::array<world::ColumnTerm, 1> kScouts = {world::ColumnTerm{*kScout, world::Access::Read}};
+            auto scouts = world::ColumnQuery::resolve(kScouts, world.registry());
+            std::size_t found = 0;
+            scouts->forEachChunk(world, [&found](const world::ColumnChunk& chunk) {
+                for (std::size_t row = 0; row < chunk.entities.size(); ++row) {
+                    found += std::to_integer<std::size_t>(chunk.columns[0][row]);
+                }
+            });
+            RAWFRAME_EXPECT(found == 1);
+        },
+        router.emitter());
+    // Eight fields a tick at most, and none once a tick asks for the goals
+    // the one before asked for: the first tick has no navmesh when the
+    // scout asks, so its goals differ. The askings past them are told.
+    RAWFRAME_EXPECT(summaries.builds == 16 && summaries.spent > 0 && summaries.refused == 0);
+}
+
+RAWFRAME_TEST(MoreAgentsThanAvoidanceStartsWithRoomForAreSteered) {
+    // Sinks the last navigation summary's count of agents steered.
+    class Summaries final : public diagnostics::Sink {
+    public:
+        void accept(const diagnostics::Record& record) noexcept override {
+            for (const diagnostics::Field& field : record.fields) {
+                if (record.identity.code == "navigation_summary" && field.key.text == "avoided") {
+                    avoided = field.value.integer;
+                }
+            }
+        }
+        std::int64_t avoided = -1;
+    };
+    Summaries summaries;
+    const std::array<diagnostics::Sink*, 1> kSinks = {&summaries};
+    diagnostics::Router router{diagnostics::RouterSettings{}, kSinks};
+    play("throng.game", 2, [](world::World&) {}, router.emitter());
+    RAWFRAME_EXPECT(summaries.avoided == 2 * 4200);
 }
 
 RAWFRAME_TEST(StructuralDoorsTwiceOverAreSkippedAtTheBarrier) {
@@ -621,7 +817,7 @@ RAWFRAME_TEST(AClientBindsAProgramWithQueues) {
     const world::EntityHandle kPlayer = *mirror.create();
     // Bound; the present system that reads the queue is refused for it, and
     // the client goes on.
-    RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, *world::TickRate::of(60)).has_value());
+    RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, 0, *world::TickRate::of(60)).has_value());
     RAWFRAME_EXPECT((*presentation)->statistics().systemsFailed == 1);
     auto predictor = world_kest::makePredictor(world_kest::PredictorSettings{
         .program = *kCompiled, .game = &kFiles->description(), .descriptors = descriptors, .limits = kLimits});

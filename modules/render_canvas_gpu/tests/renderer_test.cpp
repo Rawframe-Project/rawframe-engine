@@ -152,6 +152,7 @@ RAWFRAME_TEST(TheCanvasDrawsItsFrameInOrder) {
             }
         }
         RAWFRAME_EXPECT((*framer)->finish(10'000'000'000ULL).has_value());
+        RAWFRAME_EXPECT((*framer)->statistics().mostUnnamedBytes == 0);
         auto pixels = (*framer)->pixels();
         RAWFRAME_EXPECT(pixels.has_value() && pixels->size() == std::size_t{kSide} * kSide * 4);
         return pixels.value_or(std::vector<std::byte>(std::size_t{kSide} * kSide * 4));
@@ -356,16 +357,8 @@ RAWFRAME_TEST(TheCanvasDrawsParticlesAndRibbons) {
     frame.extent = {8, 8};
     // White particles four meters wide, standing still at the top left
     // quarter's middle; and a blue ribbon two meters wide along the bottom.
-    frame.particles.clock = 1;
-    frame.particles.emitters.push_back(particles::EmitterDraw{.key = 1,
-                                                              .anchor = {-4, 4, 0},
-                                                              .lifetime = 10,
-                                                              .sizeStart = 4,
-                                                              .sizeEnd = 4,
-                                                              .capacity = 4,
-                                                              .spawned = 4,
-                                                              .seed = 7,
-                                                              .ring = 1});
+    frame.particles.records.assign(4, particles::ParticleRecord{.place = {-4, 4, 0}, .size = 4});
+    frame.particles.emitters = {particles::EmitterDraw{.count = 4}};
     frame.particles.ribbonPoints = {particles::RibbonPoint{.place = {-4, -4, 0}, .width = 2},
                                     particles::RibbonPoint{.place = {4, -4, 0}, .width = 2, .along = 1}};
     frame.particles.ribbons = {particles::Ribbon{.material = 1, .first = 0, .count = 2}};
@@ -380,7 +373,7 @@ RAWFRAME_TEST(TheCanvasDrawsParticlesAndRibbons) {
     const auto kPixels = (*framer)->pixels();
     const render_canvas_gpu::RendererStatistics& kCounted = (*made)->statistics();
     RAWFRAME_EXPECT(kPixels.has_value() && kCounted.emittersDrawn >= 1 && kCounted.ribbonsDrawn >= 1 &&
-                    kCounted.particlesSpawned >= 4 && kCounted.emittersLeftOut == 0);
+                    kCounted.particlesDrawn >= 4);
     if (kPixels.has_value()) {
         // White at the particles' middle, soft toward their edge; blue
         // along the ribbon; the clear color elsewhere.
@@ -417,20 +410,10 @@ RAWFRAME_TEST(AParticleShowsItsFlipbooksCell) {
     CanvasFrame frame;
     frame.materials = kMaterials;
     frame.extent = {8, 8};
-    frame.particles.clock = 1;
-    // Newly born: its first cell, the red, where the whole sheet would show
+    // In its first cell, the red, where the whole sheet would show
     // green at its middle.
-    frame.particles.emitters.push_back(particles::EmitterDraw{.key = 1,
-                                                              .material = 1,
-                                                              .lifetime = 10,
-                                                              .sizeStart = 4,
-                                                              .sizeEnd = 4,
-                                                              .capacity = 1,
-                                                              .spawned = 1,
-                                                              .seed = 7,
-                                                              .ring = 1,
-                                                              .columns = 2,
-                                                              .rows = 1});
+    frame.particles.records = {particles::ParticleRecord{.size = 4}};
+    frame.particles.emitters = {particles::EmitterDraw{.material = 1, .count = 1, .columns = 2, .rows = 1}};
     const std::array<render::FrameRecorder*, 1> kRecorders = {&**made};
     for (int attempt = 0; attempt < 1000 && (*made)->statistics().emittersDrawn == 0; ++attempt) {
         (*made)->prepare(&frame, kTextures);
@@ -459,22 +442,12 @@ RAWFRAME_TEST(AStreakedParticleTrailsWhereItWas) {
     }
     CanvasFrame frame;
     frame.extent = {8, 8};
-    frame.particles.clock = 1;
-    // One white particle a meter across, leaving six meters left of the
-    // middle at four meters a second, straight right, streaked over its
-    // last half second.
-    frame.particles.emitters.push_back(particles::EmitterDraw{.key = 1,
-                                                              .anchor = {-6, 0, 0},
-                                                              .direction = {1, 0, 0},
-                                                              .lifetime = 10,
-                                                              .speed = 4,
-                                                              .sizeStart = 1,
-                                                              .sizeEnd = 1,
-                                                              .capacity = 1,
-                                                              .spawned = 1,
-                                                              .seed = 7,
-                                                              .ring = 1,
-                                                              .streak = 0.5F});
+    // One white particle a meter across, its head two meters left of the
+    // middle, going right at four meters a second, streaked over its last
+    // half second: back to four.
+    frame.particles.records = {
+        particles::ParticleRecord{.place = {-2, 0, 0}, .size = 1, .velocity = {4, 0, 0}, .through = 0.1F}};
+    frame.particles.emitters = {particles::EmitterDraw{.count = 1, .streak = 0.5F, .lifetime = 10}};
     const std::array<render::FrameRecorder*, 1> kRecorders = {&**made};
     const auto kDraw = [&] {
         RAWFRAME_EXPECT((*framer)->finish(10'000'000'000ULL).has_value());
@@ -484,12 +457,6 @@ RAWFRAME_TEST(AStreakedParticleTrailsWhereItWas) {
         (*made)->prepare(&frame, {});
         kDraw();
     }
-    // A second later, born no more: its head two meters left of the
-    // middle, its streak back to four.
-    frame.particles.clock = 2;
-    frame.particles.emitters[0].spawned = 0;
-    (*made)->prepare(&frame, {});
-    kDraw();
     RAWFRAME_EXPECT((*framer)->finish(10'000'000'000ULL).has_value());
     const auto kPixels = (*framer)->pixels();
     RAWFRAME_EXPECT(kPixels.has_value());

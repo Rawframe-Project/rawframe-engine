@@ -55,7 +55,7 @@ A door is an engine function a program calls through an `extern fn` its library 
 | Commands | `Commands.<name>(value)` in a client's sample function; `CommandCount.<name>()`, `Command.<name>(index)` and `CommandFrom.<name>(index)` in the server's systems on the next tick. |
 | Effects | `Effects.<name>(entity)` from a predicted system with `emits <name>`. |
 | Physics | Rays, sweeps and overlaps in `rawframe.physics2d` and `rawframe.physics3d`, and `castRayAt` cast back to the moment a player saw. |
-| Navigation | `navigation.next(fromX, fromY, fromZ, toX, toY, toZ)` asks the next step of the way across the navmesh, weighing the game's `area` costs; `navigation.nextWithin(..., usable)` the same keeping to the areas `usable` names (bit n for area n, plain ground bit 1), and `navigation.area(name)` an area's number; a program that spawns, moves or removes an entity with a `navigation.Volume` marks or closes the ground in its box, baked again on the server; agents steer round an entity with a `navigation.Obstacle` (a circle, or a box turned about +Y, moving at its 3D velocity), and an agent's `navigation.AvoidLayers` names the groups it belongs to and those whose agents and obstacles it passes through; `navigation.gridNext(tilemap, fromX, fromY, toX, toY, diagonal)` the next turn of the cheapest way across a tilemap's cells, in the map's meters from its top-left corner, on eight neighbours or four. A tilemap's `cost <per meter> <tiles...>` lines, a thousandth to a thousand a meter, make tiles dearer or cheaper to cross; a solid tile closes its cell. In a game with a `waypoints` line, `navigation.graphNext(from, to)` gives the next waypoint of the cheapest way across the waypoints and roads the game placed, by the identities it gave them. |
+| Navigation | `navigation.next(fromX, fromY, fromZ, toX, toY, toZ)` asks the next step of the way across the navmesh, weighing the game's `area` costs; `navigation.flow(fromX, fromY, fromZ, toX, toY, toZ)` the same by a flow field the server builds once toward `to` and keeps for every later asking until the ground is baked again, so a crowd going to one place shares one search (eight goals a tick at most, past which it finds no way); `navigation.nextWithin(..., usable)` the same as `next` keeping to the areas `usable` names (bit n for area n, plain ground bit 1), and `navigation.area(name)` an area's number; a program that spawns, moves or removes an entity with a `navigation.Volume` marks or closes the ground in its box, baked again on the server; agents steer round an entity with a `navigation.Obstacle` (a circle, or a box turned about +Y, moving at its 3D velocity), and an agent's `navigation.AvoidLayers` names the groups it belongs to and those whose agents and obstacles it passes through; `navigation.gridNext(tilemap, fromX, fromY, toX, toY, diagonal)` the next turn of the cheapest way across a tilemap's cells, in the map's meters from its top-left corner, on eight neighbours or four (a search visits at most 8,192 cells), and `navigation.gridFlow(...)` the next cell by a flow field the server builds once toward the goal's cell and keeps (four goals a tick at most, on maps of at most 65,536 cells). A tilemap's `cost <per meter> <tiles...>` lines, a thousandth to a thousand a meter, make tiles dearer or cheaper to cross; a solid tile closes its cell. In a game with a `waypoints` line, `navigation.graphNext(from, to)` gives the next waypoint of the cheapest way across the waypoints and roads the game placed, by the identities it gave them. |
 | Logging | `log.debug(message)`, `log.info`, `log.warning`, `log.error` and `log.about(level, entity, message)` in `rawframe.log`; `std.io`'s `print` and `write`. |
 
 Creating, destroying, inserting and removing take effect at the next barrier, after the system ends: a system never sees its own structural changes in the same run.
@@ -89,6 +89,38 @@ Declare a component of `rawframe.timer`'s types and the engine counts it, in tic
 
 The counts are component data, so a checkpoint keeps them and a paused World does not count. A predicting client counts its player's timers each predicted tick as the server does, so a predicted system that reads `fired` sees it on the server's tick.
 
+## The hour of the day
+
+`rawframe.clock` tells the hour of a World's day. Declare a component of its type `Clock`, replicate it, and set it on the server:
+
+```
+clocks[i] = clock.set(6.0, clock.lasting(u64(36000)), world.tick())
+```
+
+That is six in the morning, of a day that lasts 36,000 ticks (ten minutes at 60 a second). Any system, a client's present systems too, then asks for the hour with `clock.now(clocks[i], world.tick())`: from nought, and below 24.
+
+- **Pace:** the hours that pass a tick. Nought stands still, and below nought runs back. `clock.turned(value, pace, tick)` changes the pace from the hour shown at that tick, so nothing jumps.
+- **Cost:** the hour is worked out from the tick, so a running clock changes nothing and is not sent again. A checkpoint keeps it, and a paused World's clock stands.
+- **Precision:** within a second of the day for 2^47 ticks after it was set, for a day of a minute or longer at 60 ticks a second.
+- **Between ticks:** the hour is that of a whole tick, which is fine enough for light.
+
+`clock.sun(hour, noon, rises)` gives the way the sun's light travels, for a sun that rises at six, stands `noon` radians high at twelve and sets at eighteen; `rises` is the yaw of a camera that looks at the sunrise. A present system writes it to the client's sun, with colors of the game's own:
+
+```
+fn shine(count: i32, clocks: [clock.Clock], suns: [model.Sun]) {
+    let i = 0
+    while i < count {
+        let light = clock.sun(clock.now(clocks[i], world.tick()), 0.9, 0.0)
+        suns[i].directionX = light.directionX
+        suns[i].directionY = light.directionY
+        suns[i].directionZ = light.directionZ
+        suns[i].illuminance = 100000.0 * math.max(-light.directionY, 0.0)
+        suns[i].color = u32(0xfff2e0ff)
+        i = i + 1
+    }
+}
+```
+
 ## Queues
 
 A `queue` line declares values one system hands others in the same World, in the order written: a hit a score system, a sound system and a quest system each want to hear of. A system whose line says `writes hits` writes one with `Queue.hits(value)`; what it writes joins the queue when its run succeeds, so a system that `reads hits` and runs after it reads the value that tick, and one that runs before it reads it the next. Each reader reads every value once, oldest first, with `QueuedCount.hits()` and `Queued.hits(index)`, and has read them when its run succeeds; a run that fails reads them again. A value is kept the ticks its `lasts` says, then dropped whether read or not, so `lasts 2` lets a reader before the writer see each one. A queue holds at most `holds` values at once; a write past that fails the system for the tick. Queues are World state, kept by checkpoints, and a value holds no entity. A predicted system neither writes nor reads one.
@@ -99,7 +131,7 @@ Each system has a fuel budget per tick (`kest.fuel_per_system`) and the program 
 
 ## On clients
 
-- **Present systems** (`present` lines) run on a client that draws, over its mirror of the server's World, and write only presentation components: where a sprite or model is drawn, what a camera looks at, which sounds an emitter plays. They never reach the server.
+- **Present systems** (`present` lines) run on a client that draws, over its mirror of the server's World, and write only presentation components: where a sprite or model is drawn, what a camera looks at, which sounds an emitter plays. They never reach the server. There `world.tick()` is the server's tick the client is shown, a little behind the newest with interpolation: what is worked out from it agrees for every player, whenever they joined. It is not a count of runs: two runs may read the same tick, or skip some. It never goes back while the player stays admitted. It is nought until the World's first state is heard, so an admitted player can read nought for some frames. A player admitted again reads the new session's tick, which is lower if the server started again. To count a system's runs, keep a count in a presentation component.
 - **The sample function** (`sample` line) turns the player's actions into their input component each tick, and may send commands. It reads actions through `rawframe.input` (`input.x(action)`, `input.y(action)` and the others), by the action's identity in the action set.
 
 ## Logging

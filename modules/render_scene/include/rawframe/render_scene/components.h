@@ -5,6 +5,8 @@
 // its scene loads, which the scene's CPU half (scene.h) copies out of a
 // World.
 
+#include "rawframe/world/entity.h"
+
 #include <cstdint>
 
 namespace rawframe::render_scene {
@@ -70,11 +72,13 @@ struct View {
 };
 
 /// The closed tonemapper set, as a camera names it: AgX, the
-/// default; Khronos PBR Neutral; and linear, for measuring.
+/// default; Khronos PBR Neutral; linear, for measuring; and ACES, by
+/// Stephen Hill's fit of its reference and output transforms.
 enum class Tonemapper : std::uint8_t {
     Agx = 0,
     PbrNeutral = 1,
-    Linear = 2
+    Linear = 2,
+    Aces = 3
 };
 
 /// `rawframe.model.AmbientOcclusion` as C++ reads it.
@@ -154,12 +158,53 @@ struct Sun {
     float angle = 0;
 };
 
+/// `rawframe.model.Wind` as C++ reads it.
+struct Wind {
+    float velocityX = 0;
+    float velocityZ = 0;
+    float gust = 0;
+    float gustSize = 0;
+};
+
 /// `rawframe.model.Sky` as C++ reads it.
 struct Sky {
     float luminance = 0;
     std::uint32_t color = 0xFFFFFFFF;
     std::uint32_t ground = 0;
     std::uint64_t environment = 0;
+};
+
+/// `rawframe.model.SkyLight` as C++ reads it.
+struct SkyLight {
+    float share = 1;
+    float luminance = 0;
+    std::uint32_t above = 0xFFFFFFFF;
+    std::uint32_t below = 0xFFFFFFFF;
+};
+
+/// `rawframe.model.SkyChange` as C++ reads it.
+struct SkyChange {
+    std::uint64_t environment = 0;
+    float share = 0;
+};
+
+/// `rawframe.model.SunDisc` as C++ reads it.
+struct SunDisc {
+    float luminance = 0;
+    float halo = 0;
+    float spread = 0;
+};
+
+/// `rawframe.model.Fog` as C++ reads it.
+struct Fog {
+    float visibility = 0;
+    float depth = 0;
+    float mist = 0;
+    float mistDepth = 0;
+    float height = 0;
+    float start = 0;
+    std::uint32_t color = 0xFFFFFFFF;
+    float glow = 0;
 };
 
 /// `rawframe.model.Decal` as C++ reads it.
@@ -189,6 +234,19 @@ struct ReflectionProbe {
     float intensity = 0;
     std::uint32_t priority = 0;
     std::uint64_t environment = 0;
+};
+
+/// `rawframe.model.Cover` as C++ reads it.
+struct Cover {
+    std::uint64_t cover = 0;
+    /// The share of its clumps left out.
+    float thinned = 0;
+};
+
+/// `rawframe.spline.Point` as C++ reads it.
+struct SplinePoint {
+    world::EntityHandle spline;
+    std::uint32_t index = 0;
 };
 
 /// `rawframe.model.PointLight` as C++ reads it.

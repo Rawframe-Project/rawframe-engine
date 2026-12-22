@@ -4,19 +4,22 @@
 // level above ("up"), so each level holds its own light and all those
 // below it.
 
+import light;
 import screen;
 
 [[vk::binding(0, 0)]] Texture2D source;
 [[vk::binding(1, 0)]] SamplerState blended;
 
-// The source's light `x` and `y` of its texels from `uv`.
+// The source's light `x` and `y` of its texels from `uv`. The sampler
+// blends four texels, so where one is not a number its neighbors' stands in
+// its place; the chain's levels add up in their targets, as the scene does.
 float3 at(float2 uv, float x, float y)
 {
     uint width;
     uint height;
     source.GetDimensions(width, height);
     const float2 texel = 1.0 / float2(float(width), float(height));
-    return source.SampleLevel(blended, uv + float2(x, y) * texel, 0.0).rgb;
+    return bounded(source.SampleLevel(blended, uv + float2(x, y) * texel, 0.0).rgb);
 }
 
 float weightOf(float3 light)

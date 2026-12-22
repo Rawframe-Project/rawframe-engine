@@ -96,6 +96,7 @@ constexpr auto kScaleParams = std::to_array<std::string_view>({"scale"});
 constexpr auto kPatternParams = std::to_array<std::string_view>({"pattern"});
 constexpr auto kOperatorParams = std::to_array<std::string_view>({"operator"});
 constexpr auto kABInputs = std::to_array<std::string_view>({"a", "b"});
+constexpr auto kPositionInputs = std::to_array<std::string_view>({"position"});
 constexpr auto kXYInputs = std::to_array<std::string_view>({"x", "y"});
 constexpr auto kXYZInputs = std::to_array<std::string_view>({"x", "y", "z"});
 constexpr auto kWXYZInputs = std::to_array<std::string_view>({"w", "x", "y", "z"});
@@ -104,7 +105,10 @@ constexpr auto kConstantParams = std::to_array<std::string_view>({"type", "value
 constexpr auto kTimeParams = std::to_array<std::string_view>({"period", "timeline"});
 constexpr auto kTransformParams = std::to_array<std::string_view>({"from", "kind", "to"});
 constexpr auto kSampleParams = std::to_array<std::string_view>({"address", "filter", "texture"});
-constexpr auto kSampleInputs = std::to_array<std::string_view>({"texture", "uv"});
+constexpr auto kSampleInputs = std::to_array<std::string_view>({"level", "texture", "uv"});
+constexpr auto kTexelParams = std::to_array<std::string_view>({"address", "texture"});
+constexpr auto kTexelInputs = std::to_array<std::string_view>({"at", "level", "texture"});
+constexpr auto kTexelOutputs = std::to_array<std::string_view>({"alpha", "color", "size"});
 constexpr auto kOut = std::to_array<std::string_view>({"out"});
 constexpr auto kColorOutputs = std::to_array<std::string_view>({"alpha", "color"});
 constexpr auto kUvOutputs = std::to_array<std::string_view>({"uv"});
@@ -112,6 +116,7 @@ constexpr auto kRGBOutputs = std::to_array<std::string_view>({"b", "g", "r"});
 constexpr auto kRGBAOutputs = std::to_array<std::string_view>({"a", "b", "g", "r"});
 constexpr auto kXYOutputs = std::to_array<std::string_view>({"x", "y"});
 constexpr auto kSecondsOutputs = std::to_array<std::string_view>({"seconds"});
+constexpr auto kWindOutputs = std::to_array<std::string_view>({"drift", "velocity"});
 constexpr auto kPositionOutputs = std::to_array<std::string_view>({"position"});
 constexpr auto kNormalOutputs = std::to_array<std::string_view>({"normal"});
 constexpr auto kDirectionOutputs = std::to_array<std::string_view>({"direction"});
@@ -133,12 +138,14 @@ struct OwnNode {
 constexpr auto kOwnNodes =
     std::to_array<OwnNode>({{kSurfaceType, {}},
                             {kSampleTexture2dType, {kSampleParams, kSampleInputs, kColorOutputs}},
+                            {kTexel2dType, {kTexelParams, kTexelInputs, kTexelOutputs}},
                             {kUvType, {kChannelParams, {}, kUvOutputs}},
                             {kSeparate3Type, {{}, kInInputs, kRGBOutputs}},
                             {kNormalMapType, {kScaleParams, kInInputs, kOut}},
                             {kQualitySwitchType, {{}, kSwitchInputs, kOut}},
                             {kTimeType, {kTimeParams, {}, kSecondsOutputs}},
                             {kWorldPositionType, {{}, {}, kPositionOutputs}},
+                            {kWindType, {{}, kPositionInputs, kWindOutputs}},
                             {kWorldNormalType, {{}, {}, kNormalOutputs}},
                             {kCombine3Type, {{}, kXYZInputs, kOut}},
                             {kCombine2Type, {{}, kXYInputs, kOut}},
@@ -541,6 +548,22 @@ result::Result<std::uint32_t> timeIn(const graph::Node& node) {
     return static_cast<std::uint32_t>(*kSeconds);
 }
 
+result::Result<std::optional<Operand>> windIn(const Graph& surface, const graph::Node& node) {
+    RAWFRAME_TRY_ASSIGN(const auto kParts, ownPartsOf(node));
+    const Value* kPosition = kParts.second->find("position");
+    if (kPosition == nullptr) {
+        return std::optional<Operand>{};
+    }
+    RAWFRAME_TRY_ASSIGN(Operand made, operandOf(surface, *kPosition));
+    if (!made.from.has_value() && made.carried == Carried::Color3) {
+        made.carried = Carried::Vec3;
+    }
+    if (made.carried.has_value() && *made.carried != Carried::Vec3) {
+        return invalid("a wind node's position is a vec3");
+    }
+    return std::optional{std::move(made)};
+}
+
 result::Status streamIn(const graph::Node& node) {
     RAWFRAME_TRY(ownPartsOf(node));
     return {};
@@ -702,6 +725,23 @@ result::Result<Sampling> sampleIn(const Graph& surface, const graph::Node& node)
         }
         made.uv = kFrom;
     }
+    if (const Value* kLevel = kParts.second->find("level"); kLevel != nullptr) {
+        RAWFRAME_TRY_ASSIGN(made.level, operandOf(surface, *kLevel));
+        if (made.level->carried.value_or(Carried::Float) != Carried::Float ||
+            (!made.level->from.has_value() && made.level->literal[0] < 0)) {
+            return invalid("a texture's level is a float, nought its finest");
+        }
+    }
+    if (typeOf(node) == kTexel2dType) {
+        const Value* kAt = kParts.second->find("at");
+        if (kAt == nullptr) {
+            return invalid("a texel's node says which texel, at its at input");
+        }
+        RAWFRAME_TRY_ASSIGN(made.at, operandOf(surface, *kAt));
+        if (made.at->carried.value_or(Carried::Vec2) != Carried::Vec2) {
+            return invalid("a texel's place is a vec2");
+        }
+    }
     return made;
 }
 
@@ -738,6 +778,8 @@ result::Status nodeChecked(const Graph& surface, const graph::Node& node) {
         RAWFRAME_TRY(swizzleIn(surface, node));
     } else if (typeOf(node) == kTimeType) {
         RAWFRAME_TRY(timeIn(node));
+    } else if (typeOf(node) == kWindType) {
+        RAWFRAME_TRY(windIn(surface, node));
     } else if (typeOf(node) == kWorldPositionType || typeOf(node) == kWorldNormalType ||
                typeOf(node) == kVertexColorType || typeOf(node) == kViewDirectionType ||
                typeOf(node) == kWorldTangentType || typeOf(node) == kFrontFacingType) {
@@ -793,11 +835,10 @@ result::Result<std::optional<Carried>> findCarried(const Graph& surface, const g
         kOwn.has_value() && kType != kInlineSlangType && !std::ranges::contains(kOwn->outputs, from.output)) {
         return invalid("a connection names an output its node has");
     }
-    if (kType == kSampleTexture2dType && from.output == "color") {
-        return std::optional{Carried::Color3};
-    }
-    if (kType == kSampleTexture2dType && from.output == "alpha") {
-        return std::optional{Carried::Float};
+    if (kType == kSampleTexture2dType || kType == kTexel2dType) {
+        return std::optional{from.output == "color"   ? Carried::Color3
+                             : from.output == "alpha" ? Carried::Float
+                                                      : Carried::Vec2};
     }
     if (kType == kUvType) {
         return std::optional{Carried::Vec2};
@@ -875,6 +916,10 @@ result::Result<std::optional<Carried>> findCarried(const Graph& surface, const g
     if (kType == kTimeType) {
         RAWFRAME_TRY(timeIn(*kSource));
         return std::optional{Carried::Float};
+    }
+    if (kType == kWindType) {
+        RAWFRAME_TRY(windIn(surface, *kSource));
+        return std::optional{Carried::Vec2};
     }
     if (kType == kWorldPositionType || kType == kWorldNormalType || kType == kViewDirectionType ||
         kType == kWorldTangentType) {

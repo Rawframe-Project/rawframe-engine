@@ -6,8 +6,8 @@ if(NOT TARGET rawframe_render)
     return()
 endif()
 
-rawframe_module(NAME render_scene_gpu SOURCES src/blocks.cpp src/bloom.cpp src/capture.cpp src/casting.cpp src/contact.cpp src/decals.cpp src/probes.cpp src/environment.cpp src/focus.cpp src/meshes.cpp src/metering.cpp src/models.cpp src/motion.cpp src/occlusion.cpp src/overlay.cpp src/participant.cpp src/particles.cpp src/picture.cpp src/post.cpp src/pipelines.cpp src/programs.cpp src/reflection.cpp src/renderer.cpp src/runs.cpp src/sampled.cpp src/skinning.cpp src/states.cpp src/tables.cpp src/temporal.cpp src/views.cpp DEPS render render_scene view particles_gpu particles material texture mesh composition diagnostics result base)
-rawframe_shader_containers(TARGET rawframe_render_scene_gpu NAMES scene occlusion reflect motion focus contact decal probe resolve fxaa overlay overlaid bloom meter skin shadow sky temporal tonemap post)
+rawframe_module(NAME render_scene_gpu SOURCES src/blocks.cpp src/bloom.cpp src/capture.cpp src/casting.cpp src/clumps.cpp src/contact.cpp src/decals.cpp src/probes.cpp src/environment.cpp src/focus.cpp src/meshes.cpp src/metering.cpp src/models.cpp src/motion.cpp src/occlusion.cpp src/overlay.cpp src/participant.cpp src/particles.cpp src/picture.cpp src/post.cpp src/pipelines.cpp src/programs.cpp src/reflection.cpp src/renderer.cpp src/runs.cpp src/sampled.cpp src/skies.cpp src/skinning.cpp src/states.cpp src/tables.cpp src/temporal.cpp src/views.cpp src/writes.cpp DEPS render render_scene view cover_gpu cover terrain particles_gpu particles material texture mesh composition diagnostics result base)
+rawframe_shader_containers(TARGET rawframe_render_scene_gpu NAMES scene occlusion reflect motion focus contact decal probe skies resolve fxaa overlay overlaid bloom meter skin shadow sky temporal tonemap post)
 rawframe_module_fuzz(NAME render_scene_gpu TARGET states MAX_LEN 2048 SEEDS tests/seeds/states SOURCES tests/fuzz_states.cpp)
 # Which of a program material's containers the build's driver reads,
 # as the engine's own are chosen.
@@ -19,7 +19,7 @@ else()
     target_compile_definitions(rawframe_render_scene_gpu PRIVATE RAWFRAME_PROGRAM_CONTAINER=0)
 endif()
 
-rawframe_module_tests(NAME render_scene_gpu SOURCES tests/bloom_test.cpp tests/capture_test.cpp tests/contact_test.cpp tests/decal_test.cpp tests/environment_test.cpp tests/features_test.cpp tests/focus_test.cpp tests/grading_test.cpp tests/metering_test.cpp tests/motion_test.cpp tests/multisample_test.cpp tests/occlusion_test.cpp tests/overlay_test.cpp tests/participant_test.cpp tests/particle_test.cpp tests/post_process_test.cpp tests/program_test.cpp tests/reflection_test.cpp tests/renderer_test.cpp tests/shadow_test.cpp tests/skinning_test.cpp tests/states_test.cpp tests/surface_test.cpp tests/view_test.cpp)
+rawframe_module_tests(NAME render_scene_gpu SOURCES tests/air_test.cpp tests/bloom_test.cpp tests/capture_test.cpp tests/clumps_test.cpp tests/contact_test.cpp tests/decal_test.cpp tests/environment_test.cpp tests/features_test.cpp tests/focus_test.cpp tests/grading_test.cpp tests/metering_test.cpp tests/motion_test.cpp tests/multisample_test.cpp tests/occlusion_test.cpp tests/overlay_test.cpp tests/participant_test.cpp tests/particle_test.cpp tests/post_process_test.cpp tests/program_test.cpp tests/reflection_test.cpp tests/renderer_test.cpp tests/shadow_test.cpp tests/skinning_test.cpp tests/states_test.cpp tests/surface_test.cpp tests/view_test.cpp)
 if(TARGET rawframe_render_scene_gpu_tests)
     # The material written for the tests, built by tools/gen_shaders.py
     # with the scene, in the container the build's driver reads.
@@ -50,6 +50,20 @@ if(TARGET rawframe_render_scene_gpu_tests)
     rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
                            FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/rising_graph.shadow${RAWFRAME_SHADER_SUFFIX}.mrsc"
                            HEADER "rising_graph_shadow_container.h" SYMBOL "kRisingGraphShadow")
+    # A graph's material colored and lifted by the World's wind.
+    rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
+                           FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/windy_graph.scene${RAWFRAME_SHADER_SUFFIX}.mrsc"
+                           HEADER "windy_graph_scene_container.h" SYMBOL "kWindyGraphScene")
+    rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
+                           FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/windy_graph.shadow${RAWFRAME_SHADER_SUFFIX}.mrsc"
+                           HEADER "windy_graph_shadow_container.h" SYMBOL "kWindyGraphShadow")
+    # A graph's material reading textures in both stages.
+    rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
+                           FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/heights_graph.scene${RAWFRAME_SHADER_SUFFIX}.mrsc"
+                           HEADER "heights_graph_scene_container.h" SYMBOL "kHeightsGraphScene")
+    rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
+                           FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/heights_graph.shadow${RAWFRAME_SHADER_SUFFIX}.mrsc"
+                           HEADER "heights_graph_shadow_container.h" SYMBOL "kHeightsGraphShadow")
     # A graph's material green on its front and red on its back.
     rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
                            FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/facing_graph.scene${RAWFRAME_SHADER_SUFFIX}.mrsc"
@@ -99,4 +113,11 @@ if(TARGET rawframe_render_scene_gpu_tests)
     rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
                            FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/frosted_graph.shadow${RAWFRAME_SHADER_SUFFIX}.mrsc"
                            HEADER "frosted_graph_shadow_container.h" SYMBOL "kFrostedGraphShadow")
+    # A leaf light shines through.
+    rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
+                           FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/leaf_graph.scene${RAWFRAME_SHADER_SUFFIX}.mrsc"
+                           HEADER "leaf_graph_scene_container.h" SYMBOL "kLeafGraphScene")
+    rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
+                           FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/leaf_graph.shadow${RAWFRAME_SHADER_SUFFIX}.mrsc"
+                           HEADER "leaf_graph_shadow_container.h" SYMBOL "kLeafGraphShadow")
 endif()

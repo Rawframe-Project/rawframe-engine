@@ -22,7 +22,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         std::abort();
     }
     if (const auto kGenerated = material::generateSlang(*kRead); kGenerated.has_value()) {
-        if (kGenerated->source.empty() || kGenerated->textures.size() > 4) {
+        if (kGenerated->source.empty() || kGenerated->textures.size() > material::kProgramTextures) {
             std::abort();
         }
     }

@@ -12,8 +12,11 @@
 #include "rawframe/test/test.h"
 #include "rawframe/view/cursor.h"
 #include "rawframe/view/dialogs.h"
+#include "rawframe/view/preview.h"
+#include "rawframe/view/view.h"
 #include "rawframe/window/testing.h"
 #include "rawframe/window_host/window_host.h"
+#include "rawframe/world_tooling/forwarding.h"
 
 #include <algorithm>
 #include <array>
@@ -244,6 +247,127 @@ struct Watching final : window::Program {
     }
 };
 
+/// What an editor's viewport was handed, oldest first.
+std::vector<world_tooling::WindowInput::Kind> handed;
+
+/// An editor that shows a game over its window's top left hundred pixels
+/// each way, and keeps what lands there.
+class Showing final : public composition::Participant {
+public:
+    result::Status start(composition::ParticipantContext& context) noexcept override {
+        RAWFRAME_TRY_ASSIGN(forwarding_, context.capability(world_tooling::kForwarding));
+        forwarding_->forwardOver(std::array<float, 4>{0, 0, 100, 100});
+        return {};
+    }
+    void stop() noexcept override {
+    }
+    void runHostPhase(composition::HostPhase /*phase*/, const composition::HostFrame& /*frame*/) noexcept override {
+        for (const world_tooling::WindowInput& kEach : forwarding_->take()) {
+            handed.push_back(kEach.kind);
+        }
+    }
+
+private:
+    world_tooling::Forwarding* forwarding_ = nullptr;
+};
+
+result::Result<composition::ParticipantOwner> makeShowing(composition::ParticipantContext&) noexcept {
+    return composition::ParticipantOwner{new Showing};
+}
+
+constexpr std::array<std::string_view, 1> kForwarded = {world_tooling::kForwarding.name};
+
+void registerShowing(composition::ParticipantRegistrar& registrar) noexcept {
+    registrar.submit(composition::ParticipantDeclaration{
+        .identity = "test.showing",
+        .factory = &makeShowing,
+        .scope = composition::LifetimeScope::Runtime,
+        .requiredCapabilities = kForwarded,
+        .lifecycle = {.stopBudget = execution::MonotonicDuration::fromMilliseconds(10)},
+        .hostPhases = composition::hostPhaseBit(composition::HostPhase::RunWorlds),
+    });
+}
+
+const std::array<composition::RegistrarEntry, 1> kShowing = {composition::RegistrarEntry{
+    "window_host_test", &registerShowing, composition::scopeBit(composition::LifetimeScope::Runtime)}};
+
+/// The window host, its platform reporting a press over the viewport,
+/// then the window's focus lost, then the pointer moved, a frame or two
+/// apart, as a platform does when another window takes the pointer
+/// during a drag.
+struct Pressing final : window::Program {
+    window_host::WindowHost& host;
+    int frames = 0;
+
+    explicit Pressing(window_host::WindowHost& player) : host(player) {
+    }
+
+    result::Status start(window::Windows& windows) override {
+        return host.start(windows);
+    }
+    window::FrameOutcome frame(window::Windows& windows) override {
+        ++frames;
+        window::Event event{.window = host.window()};
+        if (frames == 3) {
+            event.kind = window::EventKind::ButtonDown;
+            event.pointer = {.position = {.x = 10, .y = 10}, .buttons = 1, .button = window::MouseButton::Left};
+        } else if (frames == 5) {
+            event.kind = window::EventKind::FocusLost;
+        } else if (frames == 7) {
+            event.kind = window::EventKind::CursorMoved;
+            event.pointer = {.position = {.x = 200, .y = 200}};
+        }
+        if (event.kind != window::EventKind::None && host.window().valid()) {
+            RAWFRAME_EXPECT(window::testing::post(windows, event).has_value());
+        }
+        return host.frame(windows);
+    }
+    void stop(window::Windows& windows, const result::Status& status) override {
+        host.stop(windows, status);
+    }
+};
+
+/// A preview's window, its platform reporting a press in it, the pointer
+/// gone from the window with the button still held, as X11 and macOS say
+/// it, then the focus lost; and which press was called off after each.
+struct Previewing final : window::Program {
+    window_host::WindowHost& host;
+    const view::PreviewCamera& camera;
+    int frames = 0;
+    std::vector<std::uint64_t> calledOff;
+
+    Previewing(window_host::WindowHost& player, const view::PreviewCamera& looking) : host(player), camera(looking) {
+    }
+
+    result::Status start(window::Windows& windows) override {
+        return host.start(windows);
+    }
+    window::FrameOutcome frame(window::Windows& windows) override {
+        ++frames;
+        window::Event event{.window = host.window()};
+        if (frames == 3) {
+            event.kind = window::EventKind::ButtonDown;
+            event.pointer = {.position = {.x = 10, .y = 10}, .buttons = 1, .button = window::MouseButton::Left};
+        } else if (frames == 5) {
+            event.kind = window::EventKind::CursorLeft;
+            event.pointer = {.position = {.x = -5, .y = 10}, .buttons = 1};
+        } else if (frames == 8) {
+            event.kind = window::EventKind::FocusLost;
+        }
+        if (event.kind != window::EventKind::None && host.window().valid()) {
+            RAWFRAME_EXPECT(window::testing::post(windows, event).has_value());
+        }
+        const window::FrameOutcome kOutcome = host.frame(windows);
+        if (frames == 4 || frames == 7 || frames == 10) {
+            calledOff.push_back(camera.calledOff());
+        }
+        return kOutcome;
+    }
+    void stop(window::Windows& windows, const result::Status& status) override {
+        host.stop(windows, status);
+    }
+};
+
 } // namespace
 
 RAWFRAME_TEST(a_dialog_answers_its_paths_and_what_it_left_out) {
@@ -323,4 +447,40 @@ RAWFRAME_TEST(a_games_cursor_image_is_shown_until_it_asks_for_a_shape) {
     RAWFRAME_EXPECT(kShown != watching.imaged.end() &&
                     std::find(kShown, watching.imaged.end(), false) != watching.imaged.end());
     RAWFRAME_EXPECT(!watching.imaged.empty() && !watching.imaged.back());
+}
+
+RAWFRAME_TEST(a_press_handed_to_a_viewport_is_called_off_when_the_window_loses_focus) {
+    handed.clear();
+    auto configuration = composition::Configuration::parse("host.maximum_iterations = 12\n");
+    RAWFRAME_EXPECT(configuration.has_value());
+    if (!configuration.has_value()) {
+        return;
+    }
+    window_host::WindowHost player{host::HostRequest{
+        .role = composition::TargetRole::Client, .registrars = kShowing, .configuration = &*configuration}};
+    Pressing pressing{player};
+    RAWFRAME_EXPECT(window::testing::run(pressing, window::RunSettings{}).has_value());
+    // The press is handed over; the focus lost tells the viewport the
+    // pointer left, so it calls off what the press held, and the pointer
+    // moved outside it after is no longer its, as no press is held.
+    using Kind = world_tooling::WindowInput::Kind;
+    RAWFRAME_EXPECT((handed == std::vector<Kind>{Kind::Press, Kind::Leave}));
+}
+
+RAWFRAME_TEST(a_press_outlives_the_pointer_leaving_a_previews_window_but_not_its_focus) {
+    auto configuration = composition::Configuration::parse("host.maximum_iterations = 14\n");
+    RAWFRAME_EXPECT(configuration.has_value());
+    if (!configuration.has_value()) {
+        return;
+    }
+    view::PreviewCamera camera;
+    camera.look(view::lookingAt({0, 5, 10}, {0, 0, 0}, 1.0F));
+    window_host::WindowHost player{host::HostRequest{.role = composition::TargetRole::Client,
+                                                     .registrars = kCursoring,
+                                                     .configuration = &*configuration},
+                                   window_host::WindowHostSettings{.preview = &camera}};
+    Previewing previewing{player, camera};
+    RAWFRAME_EXPECT(window::testing::run(previewing, window::RunSettings{}).has_value());
+    RAWFRAME_EXPECT(camera.clicks() == 1);
+    RAWFRAME_EXPECT((previewing.calledOff == std::vector<std::uint64_t>{0, 0, 1}));
 }

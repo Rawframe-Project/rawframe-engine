@@ -21,8 +21,8 @@
 // fit `spacing` apart, drawn in the order `seed` gives. `turn` turns each
 // about the vertical by its own angle. `on` stands each on a terrain of
 // the game, its origin where `at` puts it, and leaves out what is off its
-// grid; `layer` leaves out what is not on a cell painted with that layer.
-// `#` begins a comment.
+// grid or over a hole; `layer` leaves out what is not where that layer is
+// the strongest. `#` begins a comment.
 
 #include "rawframe/base/bits128.h"
 #include "rawframe/result/result.h"

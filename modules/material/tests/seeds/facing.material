@@ -35,6 +35,22 @@
         "base_color": {
           "node": "2f00000000000032",
           "output": "out"
+        },
+        "geometry_opacity": {
+          "node": "2f00000000000034",
+          "output": "out"
+        }
+      }
+    },
+    "2f00000000000034": {
+      "type": "rawframe/select@1",
+      "params": {},
+      "inputs": {
+        "a": 1,
+        "b": 0.25,
+        "condition": {
+          "node": "2f00000000000031",
+          "output": "front"
         }
       }
     }

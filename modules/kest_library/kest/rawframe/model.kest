@@ -90,7 +90,8 @@ const GRID: u64 = 0x69141af91800441e
 // unbounded. `exposure` is the camera's EV100: 15 for a sunny
 // day, lower for dimmer scenes. `tonemapper` maps its light for display:
 // AGX (nought, the default), PBR_NEUTRAL for
-// colours reproduced as authored, or LINEAR for measuring; each keeps
+// colours reproduced as authored, ACES for a film's stronger contrast and
+// color, as many games are graded for, or LINEAR for measuring; each keeps
 // middle grey where AgX puts it, and another value is AgX. A camera with a
 // field of view not above nought draws nothing. Without one, a client's
 // view looks at its player from behind and above.
@@ -127,6 +128,7 @@ struct View {
 const AGX: u32 = 0
 const PBR_NEUTRAL: u32 = 1
 const LINEAR: u32 = 2
+const ACES: u32 = 3
 
 // Where a camera's offsets are from: its entity's pose (FOLLOW,
 // nought, the default) or the World's origin (FIXED).
@@ -254,7 +256,8 @@ struct AutoExposure {
 // most 0.35), which widens its shadows away from their casters where the
 // view's shadows harden at contact; nought is a point. A game
 // declares at most one sun; without one, a sun at noon, the Sun's size,
-// lights the World.
+// lights the World. The server sets it where the game replicates the component;
+// where not, each client's own systems do.
 struct Sun {
     directionX: f32
     directionY: f32
@@ -262,6 +265,25 @@ struct Sun {
     illuminance: f32
     color: u32
     angle: f32
+}
+
+// The wind over the World, on any entity: air moving `velocityX` and
+// `velocityZ` meters a second along the World's X and Z. Its gusts swing it
+// by `gust`, nought for none and one for calm between two and twice as fast
+// in one, and lie `gustSize` meters apart (from 1 to 4,096, rounded to a
+// whole fraction of 4,096), carried along by the wind. What is drawn takes it: a
+// material with a `rawframe/wind@1` node bends or moves by it. There a change
+// of the velocity or of `gust` comes within about a second, but the first
+// wind of a game that had none is there at once; a change of `gustSize`
+// lays the gusts anew, so they jump. Every player has the same wind, but
+// where its gusts are is each screen's own once the wind has changed, so a
+// rule of the game goes by the velocity and never by a gust. A game declares
+// at most one; without one the air is still.
+struct Wind {
+    velocityX: f32
+    velocityZ: f32
+    gust: f32
+    gustSize: f32
 }
 
 // The sky's light, arriving from above the horizon (the ambient
@@ -276,12 +298,86 @@ struct Sun {
 // material names a texture), seen behind everything and lighting and
 // reflected by every surface, its light times `luminance` in `color`; the
 // picture's lower half is then the ground, and `ground` gives nothing.
-// Nought, or a texture that is not an environment, is none.
+// Nought, or a texture that is not an environment, is none. The server
+// sets it where the game replicates the component; where not, each client's
+// own systems do.
 struct Sky {
     luminance: f32
     color: u32
     ground: u32
     environment: u64
+}
+
+// What the sky gives the World's surfaces, apart from how it looks, on any
+// entity: `share` of its light, the picture's or the color's, lights them
+// and is reflected by them (one is all of it, as without this), while the
+// sky seen stays as it is. And a light with no place, for what a picture
+// does not hold: `luminance` candela per square meter, in the color
+// `above` (0xRRGGBBAA, sRGB; alpha unused) from straight up and `below`
+// from straight down, mixed between them by which way a surface faces; it
+// is not reflected. A luminance of nought is none. A game declares at most
+// one.
+struct SkyLight {
+    share: f32
+    luminance: f32
+    above: u32
+    below: u32
+}
+
+// A sky on its way to another, on any entity: `environment` is the picture
+// the `Sky`'s own changes to, and `share` how far it has gone, from nought
+// to one. What is seen, what lights the surfaces, what they reflect and the
+// air's color are all of the mix, so an evening made of a few pictures
+// passes without a step. The two should be cooked with as many levels. A
+// game declares at most one.
+struct SkyChange {
+    environment: u64
+    share: f32
+}
+
+// The sun as the sky shows it, on any entity: a disc where the `Sun`
+// stands, as wide as its `angle` and in its color, sharp whatever the
+// sky's picture is, which is too coarse to hold it. `luminance` is its
+// middle's in candela per square meter: the real one's is over a billion,
+// and a few hundred times the sky's is white in a picture. Round it lies a
+// glow, `halo` candela per square meter at the disc's middle, falling to
+// 1/e every `spread` radians, as a lens sees a low sun. The sky's picture
+// should then have no sun of its own. Reflections do not show it: a
+// surface's highlight is the sun already. A game declares at most one;
+// without one, no disc is drawn.
+struct SunDisc {
+    luminance: f32
+    halo: f32
+    spread: f32
+}
+
+// The air, on any entity: what is far fades into the light the air
+// scatters toward the eye, the sun's and the sky's, so its color follows
+// theirs, and the sky is seen through the same air, so a far land ends in
+// just the color behind it. A haze and a mist, each as thick at `height`
+// (meters up the World's Y) as lets one see `visibility` and `mist` meters
+// far, where a fiftieth of a thing's contrast is left; nought is none.
+// Upward each thins to 1/e every `depth` and `mistDepth` meters; nought
+// never thins, and hides the sky. It begins `start` meters from the eye.
+// `color` is the share of the light it scatters that it does not take in
+// (0xRRGGBBAA, sRGB; alpha unused; clean air's is white), and `glow` how
+// much of the sun's light goes on ahead rather than every way alike, from
+// nought to 0.95: the brighter the air toward the sun. Under a sky's
+// `environment` the air takes its color from the picture's horizon, and
+// only the mist lies over the picture, which has its own haze. A game
+// declares at most one; without one, there is none. An unlit model, a
+// particle, and a ribbon are seen through it too. The server sets it where
+// the game replicates the component; where not, each client's own systems
+// do.
+struct Fog {
+    visibility: f32
+    depth: f32
+    mist: f32
+    mistDepth: f32
+    height: f32
+    start: f32
+    color: u32
+    glow: f32
 }
 
 // A reflection probe, on any entity, at its pose: a box
@@ -299,6 +395,19 @@ struct ReflectionProbe {
     intensity: f32
     priority: u32
     environment: u64
+}
+
+// What grows, on any entity, wherever it is: `cover`, a cover document the
+// game's description names, on every ground the client shows that has a
+// layer the document grows on. `thinned` is the share of its clumps left
+// out, nought for none, so a season or a hard winter thins a field; one
+// shows nothing. The document's `clear` lines name a component of the
+// game's of rawframe.spline's Spline: it keeps clear of the splines that
+// have it, those the client has, their points by their poses. It is only
+// seen: nothing collides with it, and the server never asks it.
+struct Cover {
+    cover: u64
+    thinned: f32
 }
 
 // A decal, on any entity, at its pose: a box `halfX`,
@@ -378,9 +487,11 @@ struct PostProcess {
 // by the acceleration (meters a second squared: gravity is (0, -9.8, 0))
 // and slowed by `drag` (a second); each one's life, speed, and size varied
 // by up to `variation` of them (nought to one). Each time `bursts` moves,
-// `burstCount` more leave at once. A nought `seed` takes one from the
-// entity. A particle takes `inherit` (nought to one) of the emitter's own
-// velocity at its birth, so a moving emitter's particles keep up with it.
+// `burstCount` more leave at once. The particles in the air when a value
+// changes keep the way they move, and take its size, color, flipbook, and
+// streak. A nought `seed` takes one from the entity. A particle takes
+// `inherit` (nought to one) of the emitter's own velocity at its birth, so
+// a moving emitter's particles keep up with it.
 // With `columns` and `rows` above one, its material's texture is a
 // flipbook of that many cells, left to right and top to bottom, a
 // particle stepping through them over its life. With `streak`
@@ -533,4 +644,25 @@ fn kelvin(temperature: f32) -> u32 {
     }
     let rgb = (channel(red / most) << u32(24)) | (channel(green / most) << u32(16)) | (channel(blue / most) << u32(8))
     return rgb | u32(0xFF)
+}
+
+// A visual effect an entity plays, by the identity the game's `vfx` line
+// gives its document: every emitter of it together, placed and turned as
+// the entity's pose is, seen while `playing` and, once that is false,
+// until its last particle dies. Each time `restarts` moves it starts over;
+// one that ends by itself plays through once until then. `first` to
+// `fourth` are the values of the document's first four parameters, as many
+// of them as `given` says: the rest, and all at nought, keep the document's.
+// A nought `seed` takes one from the entity. Cosmetic, as a ParticleEmitter
+// is.
+struct Vfx {
+    vfx: u64
+    playing: bool
+    restarts: u32
+    seed: u32
+    given: u32
+    first: f32
+    second: f32
+    third: f32
+    fourth: f32
 }

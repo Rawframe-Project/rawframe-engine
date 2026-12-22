@@ -1,0 +1,208 @@
+#include "clumps.h"
+
+#include "tables.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <utility>
+
+namespace rawframe::render_scene_gpu {
+
+cover_gpu::View coverViewOf(const render_scene::SceneFrame& frame) noexcept {
+    // The view's rows, from the eye: a place is in view where its x and y
+    // are within its w either way, and its w ahead of the eye.
+    std::array<std::array<float, 4>, 4> rows{};
+    for (std::size_t row = 0; row < 4; ++row) {
+        for (std::size_t column = 0; column < 4; ++column) {
+            for (std::size_t each = 0; each < 4; ++each) {
+                rows[row][column] += frame.projection[(each * 4) + row] * frame.view[(column * 4) + each];
+            }
+        }
+    }
+    cover_gpu::View made{.eye = frame.eye, .planes = {}, .planeCount = 0};
+    const auto kAdd = [&made, &rows](std::size_t row, float sign) {
+        std::array<float, 4> plane = rows[3];
+        for (std::size_t each = 0; sign != 0 && each < 4; ++each) {
+            plane[each] += sign * rows[row][each];
+        }
+        const float kLength = std::hypot(plane[0], plane[1], plane[2]);
+        if (kLength > 0) {
+            for (float& each : plane) {
+                each /= kLength;
+            }
+            made.planes[made.planeCount++] = plane;
+        }
+    };
+    kAdd(0, 1);
+    kAdd(0, -1);
+    kAdd(1, 1);
+    kAdd(1, -1);
+    kAdd(0, 0);
+    return made;
+}
+
+result::Result<Clumps> Clumps::create(render::Device& device) {
+    Clumps made;
+    RAWFRAME_TRY_ASSIGN(made.covers_, cover_gpu::Covers::create(device));
+    return made;
+}
+
+void Clumps::plan(const render_scene::SceneFrame& frame, std::uint32_t mostGrounds, std::uint32_t mostClumps) {
+    plan_ = {};
+    grounds_.clear();
+    usable_.clear();
+    drawn_ = 0;
+    groundsLeftOut_ = 0;
+    if (frame.covers.empty() || frame.grounds.empty()) {
+        return;
+    }
+    double reach = 0;
+    for (const render_scene::SceneCover& kCover : frame.covers) {
+        for (const cover::Ring& kRing : kCover.cover->rings) {
+            reach = std::max(reach, kRing.to);
+        }
+    }
+    // The grounds in reach, the nearest first: a World may show any number.
+    std::vector<std::pair<double, const render_scene::SceneGround*>> near;
+    for (const render_scene::SceneGround& kGround : frame.grounds) {
+        if (kGround.ground == nullptr || kGround.weights[0] == 0) {
+            continue;
+        }
+        const auto kOff = [&](std::size_t axis, std::uint32_t samples) {
+            const double kFrom = kGround.position[axis] - frame.eye[axis];
+            return std::max({kFrom, -(kFrom + ((samples - 1) * kGround.cell)), 0.0});
+        };
+        const double kAway = std::hypot(kOff(0, kGround.columns), kOff(2, kGround.rows));
+        if (kAway <= reach) {
+            near.emplace_back(kAway, &kGround);
+        }
+    }
+    std::ranges::stable_sort(near, {}, &std::pair<double, const render_scene::SceneGround*>::first);
+    if (near.size() > mostGrounds) {
+        groundsLeftOut_ = near.size() - mostGrounds;
+        near.resize(mostGrounds);
+    }
+    std::vector<cover_gpu::GroundAt> grounds;
+    for (const auto& [kAway, kGround] : near) {
+        grounds_.push_back(kGround);
+        grounds.push_back({.position = kGround->position, .terrain = &kGround->ground->terrain});
+    }
+    std::vector<cover_gpu::Shown> covers;
+    // The materials' places, the covers' together: an identity has one.
+    std::map<std::uint64_t, std::uint32_t> places;
+    for (const render_scene::SceneCover& kCover : frame.covers) {
+        covers.push_back({.cover = kCover.cover.get(), .lines = kCover.clears, .density = kCover.density});
+        places.insert(kCover.materials.begin(), kCover.materials.end());
+    }
+    plan_ = cover_gpu::planned(
+        covers,
+        grounds,
+        coverViewOf(frame),
+        [&places](std::uint64_t material) {
+            const auto kPlace = places.find(material);
+            return kPlace == places.end() ? 0U : kPlace->second;
+        },
+        mostClumps);
+    usable_.assign(grounds_.size(), 0);
+    for (const cover_gpu::Batch& kBatch : plan_.batches) {
+        usable_[kBatch.ground] = 1;
+    }
+}
+
+std::vector<std::uint64_t> Clumps::meshes() const {
+    std::vector<std::uint64_t> made;
+    for (const cover_gpu::Range& kRange : plan_.ranges) {
+        if (kRange.room > 0 && !std::ranges::contains(made, kRange.mesh)) {
+            made.push_back(kRange.mesh);
+        }
+    }
+    return made;
+}
+
+void Clumps::choose(render::DeviceTextures& textures, const TextureSource& given) {
+    for (std::size_t at = 0; at < grounds_.size(); ++at) {
+        if (usable_[at] == 0) {
+            continue;
+        }
+        const render_scene::SceneGround& kGround = *grounds_[at];
+        bool held = given && textures.choose(kGround.height, given(kGround.height));
+        for (const std::uint64_t kWeights : kGround.weights) {
+            held = held && (kWeights == 0 || textures.choose(kWeights, given(kWeights)));
+        }
+        usable_[at] = held ? 1 : 0;
+    }
+}
+
+result::Status Clumps::declare(const render_scene::SceneFrame& frame,
+                               const std::map<std::uint64_t, const HeldMesh*>& usable,
+                               Placed& placed) {
+    std::vector<cover_gpu::Indices> indices;
+    for (const cover_gpu::Range& kRange : plan_.ranges) {
+        const auto kMesh = usable.find(kRange.mesh);
+        indices.push_back(
+            {.count = kMesh == usable.end() ? 0 : static_cast<std::uint32_t>(kMesh->second->source->indices.size()),
+             .first = 0});
+    }
+    RAWFRAME_TRY(covers_->declare(plan_, indices, usable_));
+    if (!covers_->enabled()) {
+        return {};
+    }
+    for (std::size_t at = 0; at < plan_.ranges.size(); ++at) {
+        const cover_gpu::Range& kRange = plan_.ranges[at];
+        if (kRange.room == 0 || indices[at].count == 0) {
+            continue;
+        }
+        const auto kPlace = std::ranges::find_if(frame.covers, [&kRange](const render_scene::SceneCover& cover) {
+            return cover.materials.contains(kRange.material);
+        });
+        const std::uint32_t kMaterial = kPlace == frame.covers.end() ? 0 : kPlace->materials.at(kRange.material);
+        const bool kMasked = kMaterial < frame.materials.size() && frame.materials[kMaterial][14] > 0;
+        (kMasked ? placed.maskedRuns : placed.runs)
+            .push_back({.mesh = usable.at(kRange.mesh),
+                        .firstIndex = indices[at].first,
+                        .indexCount = indices[at].count,
+                        .texture = kMaterial < frame.textures.size() ? frame.textures[kMaterial]
+                                                                     : render_scene::SceneTextures{},
+                        .program = kMaterial < frame.programs.size() ? frame.programs[kMaterial].get() : nullptr,
+                        .instances = BufferFrom{.buffer = resourceOf(covers_->instances()),
+                                                .offset = std::uint64_t{kRange.first} * cover_gpu::kInstanceBytes},
+                        .arguments = BufferFrom{.buffer = resourceOf(covers_->arguments()),
+                                                .offset = std::uint64_t{at} * cover_gpu::kArgumentBytes}});
+        ++drawn_;
+    }
+    return {};
+}
+
+result::Status
+Clumps::addPasses(render::Frame& open, const render::DeviceTextures& textures, std::vector<mrhiAccess>& reads) {
+    if (!covers_->enabled()) {
+        return {};
+    }
+    std::vector<cover_gpu::GroundTextures> grounds;
+    for (std::size_t at = 0; at < grounds_.size(); ++at) {
+        cover_gpu::GroundTextures& into = grounds.emplace_back();
+        if (usable_[at] == 0) {
+            continue;
+        }
+        into.height = textures.resource(grounds_[at]->height);
+        for (std::size_t each = 0; each < into.weights.size(); ++each) {
+            into.weights[each] = grounds_[at]->weights[each] == 0 ? 0 : textures.resource(grounds_[at]->weights[each]);
+        }
+    }
+    RAWFRAME_TRY(covers_->addPasses(open, grounds));
+    for (const auto& [kKey, kKind] :
+         {std::pair{covers_->instances(), mrhi_accessVertex}, std::pair{covers_->arguments(), mrhi_accessIndirect}}) {
+        reads.push_back(mrhiAccess{
+            .resource = resourceOf(kKey),
+            .kind = kKind,
+            .range = {.baseMip = 0, .mipCount = MRHI_REMAINING, .baseLayer = 0, .layerCount = 1, .aspect = {}}});
+    }
+    return {};
+}
+
+result::Status Clumps::record() {
+    return covers_->record();
+}
+
+} // namespace rawframe::render_scene_gpu

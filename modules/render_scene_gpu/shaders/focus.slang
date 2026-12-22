@@ -4,6 +4,7 @@
 // it. Each entry reads only where its fragment is, so the vertex half
 // passes nothing on.
 
+import light;
 import screen;
 
 // The circle's radius in pixels for a point infinitely far, the focus
@@ -53,7 +54,7 @@ float4 prefilter(Bare bare) : SV_Target0
         for (int x = 0; x < 2; ++x)
         {
             const int2 at = min(first + int2(x, y), size - 1);
-            light += scene.Load(int3(at, 0)).rgb;
+            light += bounded(scene.Load(int3(at, 0)).rgb);
             nearest = max(nearest, depth.Load(int3(at, 0)));
         }
     }
@@ -107,7 +108,7 @@ float4 bokeh(Bare bare) : SV_Target0
 float4 combine(Bare bare) : SV_Target0
 {
     const int2 at = int2(bare.position.xy);
-    const float4 sharp = scene.Load(int3(at, 0));
+    const float3 sharp = bounded(scene.Load(int3(at, 0)).rgb);
     const float ahead = lens.settings.z / max(depth.Load(int3(at, 0)), 1e-7);
     const float circle =
         clamp(lens.settings.x * (ahead - lens.settings.y) / ahead, -lens.settings.w, lens.settings.w) * 0.5;
@@ -131,5 +132,5 @@ float4 combine(Bare bare) : SV_Target0
     }
     blurred /= weight;
     const float blend = smoothstep(0.5, 1.5, max(abs(circle) * 2.0, blurred.a * 2.0));
-    return float4(lerp(sharp.rgb, blurred.rgb, blend), sharp.a);
+    return float4(lerp(sharp, blurred.rgb, blend), 1.0);
 }

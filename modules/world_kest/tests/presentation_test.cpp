@@ -5,7 +5,8 @@
 // a refused one changing nothing, and a new mirror bound afresh;
 // and a component started as a document says, and started again in
 // the fields an edit changed; what the platform covers of the player's
-// view read by a present system; and a program reloaded as the game plays.
+// view read by a present system; a program reloaded as the game plays;
+// and the server's tick the mirror is shown at.
 
 #include "../src/presentation.h"
 #include "rawframe/test/test.h"
@@ -180,7 +181,7 @@ RAWFRAME_TEST(AClientPresentsTheWorldItMirrors) {
     // The look attached, zeroed, to what has a stick, then dressed (the
     // player's its own) and sized in line order, and checked; the player's
     // view framed.
-    RAWFRAME_EXPECT((*presentation)->present(mirror, kRunner, {}, *world::TickRate::of(60)).has_value());
+    RAWFRAME_EXPECT((*presentation)->present(mirror, kRunner, {}, 0, *world::TickRate::of(60)).has_value());
     RAWFRAME_EXPECT(kLookOf(kRunner) != nullptr && kLookOf(kRunner)->texture == 8 &&
                     kLookOf(kRunner)->placed[4] == 2.0F && kLookOf(kRunner)->placed[5] == 1.0F &&
                     kLookOf(kLevel) == nullptr && kViewOf(kRunner) != nullptr && kViewOf(kRunner)->height == 8.0F &&
@@ -188,14 +189,14 @@ RAWFRAME_TEST(AClientPresentsTheWorldItMirrors) {
     // A runner that joins gets its look the next tick, but no view: it is
     // not this client's player. Nothing is attached twice.
     const world::EntityHandle kLate = kSpawn(1.0F);
-    RAWFRAME_EXPECT((*presentation)->present(mirror, kRunner, {}, *world::TickRate::of(60)).has_value());
+    RAWFRAME_EXPECT((*presentation)->present(mirror, kRunner, {}, 0, *world::TickRate::of(60)).has_value());
     RAWFRAME_EXPECT(kLookOf(kLate) != nullptr && kLookOf(kLate)->texture == 7 && kLookOf(kLate)->placed[4] == 1.0F &&
                     kLookOf(kRunner)->placed[4] == 4.0F && kViewOf(kLate) == nullptr &&
                     kViewOf(kRunner)->offsetX == 2.0F && (*presentation)->statistics().attached == 3);
     // Past ten meters wide, the check runs out of fuel: its writes are
     // discarded, the others' stand.
     for (int tick = 0; tick < 4; ++tick) {
-        RAWFRAME_EXPECT((*presentation)->present(mirror, kRunner, {}, *world::TickRate::of(60)).has_value());
+        RAWFRAME_EXPECT((*presentation)->present(mirror, kRunner, {}, 0, *world::TickRate::of(60)).has_value());
     }
     RAWFRAME_EXPECT(kLookOf(kRunner)->placed[4] == 12.0F && kLookOf(kRunner)->placed[5] == 1.0F &&
                     (*presentation)->statistics().systemsFailed >= 1);
@@ -206,7 +207,7 @@ RAWFRAME_TEST(AClientPresentsTheWorldItMirrors) {
     const world::EntityHandle kAgain = *again.create();
     Stick stick{.run = 1.0F};
     RAWFRAME_EXPECT(again.insertErased(kAgain, kStick, &stick).has_value());
-    RAWFRAME_EXPECT((*presentation)->present(again, {}, {}, *world::TickRate::of(60)).has_value());
+    RAWFRAME_EXPECT((*presentation)->present(again, {}, {}, 0, *world::TickRate::of(60)).has_value());
     RAWFRAME_EXPECT((*presentation)->statistics().bound == 2 &&
                     static_cast<const Sprite*>(again.getErased(kAgain, kLook))->texture == 7 &&
                     again.getErased(kAgain, kView) == nullptr);
@@ -287,7 +288,7 @@ RAWFRAME_TEST(APresentationComponentStartsAsItsDocumentSays) {
     const world::EntityHandle kRunner = *mirror.create();
     Stick stick{.run = 2.0F};
     RAWFRAME_EXPECT(mirror.insertErased(kRunner, *kRegistry->find(kStickId), &stick).has_value());
-    RAWFRAME_EXPECT((*presentation)->present(mirror, kRunner, {}, *world::TickRate::of(60)).has_value());
+    RAWFRAME_EXPECT((*presentation)->present(mirror, kRunner, {}, 0, *world::TickRate::of(60)).has_value());
     // The view starts as the document says and the frame writes over what
     // it writes; what it leaves stays as started.
     const auto* view = static_cast<const Camera*>(mirror.getErased(kRunner, *kRegistry->find(kViewId)));
@@ -301,12 +302,12 @@ RAWFRAME_TEST(APresentationComponentStartsAsItsDocumentSays) {
     // keeps what the frame made of it.
     starts.view = Camera{.offsetX = 0, .offsetY = 7, .height = 4};
     ++starts.edits;
-    RAWFRAME_EXPECT((*presentation)->present(mirror, kRunner, {}, *world::TickRate::of(60)).has_value());
+    RAWFRAME_EXPECT((*presentation)->present(mirror, kRunner, {}, 0, *world::TickRate::of(60)).has_value());
     view = static_cast<const Camera*>(mirror.getErased(kRunner, *kRegistry->find(kViewId)));
     RAWFRAME_EXPECT(view != nullptr && view->offsetY == 7.0F && view->height == 8.0F && view->offsetX == 2.0F);
     RAWFRAME_EXPECT((*presentation)->statistics().restarted == 1);
     // Unedited, nothing is started again.
-    RAWFRAME_EXPECT((*presentation)->present(mirror, kRunner, {}, *world::TickRate::of(60)).has_value());
+    RAWFRAME_EXPECT((*presentation)->present(mirror, kRunner, {}, 0, *world::TickRate::of(60)).has_value());
     RAWFRAME_EXPECT((*presentation)->statistics().restarted == 1);
 }
 
@@ -364,7 +365,7 @@ fn quiet(count: i32, views: [canvas.Camera]) {
     const auto kRegistry = *builder.freeze();
     world::World mirror{kRegistry};
     const world::EntityHandle kPlayer = *mirror.create();
-    RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, *world::TickRate::of(60)).has_value());
+    RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, 0, *world::TickRate::of(60)).has_value());
     // The effects' role set once; none's and one past the roles changed
     // nothing; each snapshot sent once, a negative time changing nothing;
     // the same again moves no revision.
@@ -377,7 +378,7 @@ fn quiet(count: i32, views: [canvas.Camera]) {
         RAWFRAME_EXPECT(kUnder.name == "under_water" && !kUnder.active && kUnder.seconds == 1.0F &&
                         kUnder.revision == 3);
     }
-    RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, *world::TickRate::of(60)).has_value());
+    RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, 0, *world::TickRate::of(60)).has_value());
     RAWFRAME_EXPECT(volumes.revision == 3);
 }
 
@@ -447,10 +448,10 @@ fn draw(count: i32, views: [canvas.Camera]) {
         return std::ranges::count(drawings.shapes, kind, &DebugShape::kind);
     };
     // Drawing nowhere, as a simulation does, draws nothing.
-    RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, *world::TickRate::of(60)).has_value());
+    RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, 0, *world::TickRate::of(60)).has_value());
     PresentedDrawings drawings;
     (*presentation)->drawIn(&drawings);
-    RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, *world::TickRate::of(60)).has_value());
+    RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, 0, *world::TickRate::of(60)).has_value());
     // The line alone: the view's offset is past the box's and sphere's.
     RAWFRAME_EXPECT(kCount(drawings, Kind::Line) == 1 && drawings.shapes.size() == 1 && drawings.tick == 1);
     auto* view = static_cast<Camera*>(mirror.getErased(kPlayer, *kRegistry->find(kViewId)));
@@ -459,7 +460,7 @@ fn draw(count: i32, views: [canvas.Camera]) {
         return;
     }
     view->offsetX = 0;
-    RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, *world::TickRate::of(60)).has_value());
+    RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, 0, *world::TickRate::of(60)).has_value());
     RAWFRAME_EXPECT(kCount(drawings, Kind::Line) == 1 && kCount(drawings, Kind::Box) == 1 &&
                     kCount(drawings, Kind::Sphere) == 1);
     // The box's corners as least and greatest; the sphere's radius.
@@ -468,11 +469,11 @@ fn draw(count: i32, views: [canvas.Camera]) {
                     kBox->color == 0x00FF00FF && kBox->channel == 1);
     // The next tick: the line drawn again, the box kept, the sphere's
     // three ticks not up.
-    RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, *world::TickRate::of(60)).has_value());
+    RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, 0, *world::TickRate::of(60)).has_value());
     RAWFRAME_EXPECT(kCount(drawings, Kind::Line) == 1 && kCount(drawings, Kind::Box) == 1 &&
                     kCount(drawings, Kind::Sphere) == 1);
-    RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, *world::TickRate::of(60)).has_value());
-    RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, *world::TickRate::of(60)).has_value());
+    RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, 0, *world::TickRate::of(60)).has_value());
+    RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, 0, *world::TickRate::of(60)).has_value());
     // The sphere's time up, the box cleared, the arrow on no channel left out.
     RAWFRAME_EXPECT(kCount(drawings, Kind::Line) == 1 && kCount(drawings, Kind::Box) == 0 &&
                     kCount(drawings, Kind::Sphere) == 0 && kCount(drawings, Kind::Arrow) == 0 && drawings.leftOut == 1);
@@ -536,7 +537,7 @@ fn clear(count: i32, views: [canvas.Camera]) {
         return static_cast<const Camera*>(mirror.getErased(kPlayer, *kRegistry->find(kViewId)));
     };
     // No UI asked: nothing is covered.
-    RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, *world::TickRate::of(60)).has_value());
+    RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, 0, *world::TickRate::of(60)).has_value());
     RAWFRAME_EXPECT(kView() != nullptr && kView()->offsetX == 0 && kView()->offsetY == 0 && kView()->height == 0);
     // A phone's notch above, its home indicator below, the second
     // player's view covered on the left.
@@ -552,10 +553,10 @@ fn clear(count: i32, views: [canvas.Camera]) {
         }
     } covered;
     (*presentation)->askUi(&covered, 0);
-    RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, *world::TickRate::of(60)).has_value());
+    RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, 0, *world::TickRate::of(60)).has_value());
     RAWFRAME_EXPECT(kView()->offsetX == 59 && kView()->offsetY == 34 && kView()->height == 0);
     (*presentation)->askUi(&covered, 1);
-    RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, *world::TickRate::of(60)).has_value());
+    RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, 0, *world::TickRate::of(60)).has_value());
     RAWFRAME_EXPECT(kView()->offsetX == 0 && kView()->offsetY == 0 && kView()->height == 21);
 }
 
@@ -619,21 +620,69 @@ RAWFRAME_TEST(APresentationRunsAReloadedProgram) {
     const auto kTexture = [&] {
         return static_cast<const Sprite*>(mirror.getErased(kStick, *kRegistry->find(kLookId)))->texture;
     };
-    RAWFRAME_EXPECT((*bound)->present(mirror, {}, {}, *world::TickRate::of(60)).has_value());
+    RAWFRAME_EXPECT((*bound)->present(mirror, {}, {}, 0, *world::TickRate::of(60)).has_value());
     RAWFRAME_EXPECT(kTexture() == 7);
     RAWFRAME_EXPECT((*bound)->reload(*kOther).has_value());
-    RAWFRAME_EXPECT((*bound)->present(mirror, {}, {}, *world::TickRate::of(60)).has_value());
+    RAWFRAME_EXPECT((*bound)->present(mirror, {}, {}, 0, *world::TickRate::of(60)).has_value());
     RAWFRAME_EXPECT(kTexture() == 9 && (*bound)->statistics().bound == 1);
     RAWFRAME_EXPECT(!(*bound)->reload(*kReshaped).has_value());
-    RAWFRAME_EXPECT((*bound)->present(mirror, {}, {}, *world::TickRate::of(60)).has_value());
+    RAWFRAME_EXPECT((*bound)->present(mirror, {}, {}, 0, *world::TickRate::of(60)).has_value());
     RAWFRAME_EXPECT(kTexture() == 9 && (*bound)->statistics().systemsFailed == 0);
     // Reloaded before it is bound, it binds the new program.
     world::World again{kRegistry};
     const world::EntityHandle kAgain = *again.create();
     RAWFRAME_EXPECT(again.insertErased(kAgain, *kRegistry->find(kStickId), &stick).has_value());
     RAWFRAME_EXPECT((*unbound)->reload(*kOther).has_value());
-    RAWFRAME_EXPECT((*unbound)->present(again, {}, {}, *world::TickRate::of(60)).has_value());
+    RAWFRAME_EXPECT((*unbound)->present(again, {}, {}, 0, *world::TickRate::of(60)).has_value());
     RAWFRAME_EXPECT(static_cast<const Sprite*>(again.getErased(kAgain, *kRegistry->find(kLookId)))->texture == 9);
+}
+
+RAWFRAME_TEST(APresentSystemReadsTheTickItIsShown) {
+    // A client that joined an hour into the game: its present systems read
+    // the server's tick, not how many they ran for; the same again while
+    // the mirror is shown at the same one, and on past those skipped.
+    std::string telling{kProgram};
+    telling.replace(telling.find("u64(7)"), 6, "world.tick()");
+    const auto kFiles =
+        GameFiles::fromHeld("shown.game", {{"shown.game", std::string{kGame}}, {"shown.kest", telling}});
+    const auto kCompiled = kFiles->compile("shown.kest");
+    RAWFRAME_EXPECT(kCompiled.has_value());
+    if (!kCompiled.has_value()) {
+        return;
+    }
+    const std::vector<schema::ComponentDescriptor> kDescriptors = {
+        {.id = kStickId, .name = "shown.stick", .size = sizeof(Stick), .alignment = alignof(Stick), .plainData = true},
+        {.id = kLookId, .name = "shown.look", .size = sizeof(Sprite), .alignment = alignof(Sprite), .plainData = true},
+        {.id = kViewId, .name = "shown.view", .size = sizeof(Camera), .alignment = alignof(Camera), .plainData = true}};
+    auto presentation = ClientPresentation::create(
+        PresentationSettings{.program = *kCompiled,
+                             .game = &kFiles->description(),
+                             .descriptors = kDescriptors,
+                             .limits = {.heapBytes = std::size_t{1} << 20U, .fuelPerCall = 100'000}});
+    RAWFRAME_EXPECT(presentation.has_value() && *presentation != nullptr);
+    if (!presentation.has_value() || *presentation == nullptr) {
+        return;
+    }
+    schema::RegistryBuilder builder;
+    for (const schema::ComponentDescriptor& descriptor : kDescriptors) {
+        builder.add(descriptor);
+    }
+    builder.add({.id = world::Persistent::kComponentTypeId,
+                 .name = world::Persistent::kComponentName,
+                 .size = sizeof(world::Persistent),
+                 .alignment = alignof(world::Persistent),
+                 .plainData = true});
+    const auto kRegistry = *builder.freeze();
+    world::World mirror{kRegistry};
+    const world::EntityHandle kStick = *mirror.create();
+    Stick stick{.run = 1.0F};
+    RAWFRAME_EXPECT(mirror.insertErased(kStick, *kRegistry->find(kStickId), &stick).has_value());
+    for (const std::uint64_t kShown : {216'000U, 216'000U, 216'007U}) {
+        RAWFRAME_EXPECT((*presentation)->present(mirror, {}, {}, kShown, *world::TickRate::of(60)).has_value());
+        const auto* look = static_cast<const Sprite*>(mirror.getErased(kStick, *kRegistry->find(kLookId)));
+        RAWFRAME_EXPECT(look != nullptr && look->texture == kShown);
+    }
+    RAWFRAME_EXPECT((*presentation)->statistics().systemsFailed == 0);
 }
 
 RAWFRAME_TEST(SnapshotsSentInAFrameAreReadInTheOrderSent) {

@@ -6,11 +6,14 @@
 #include "rawframe/audio/layout.h"
 #include "rawframe/authoring/errors.h"
 #include "rawframe/blockout/blockout.h"
+#include "rawframe/cover/cover.h"
 #include "rawframe/document/json.h"
+#include "rawframe/document/record.h"
 #include "rawframe/input/actions.h"
 #include "rawframe/localization/table.h"
 #include "rawframe/scatter/scatter.h"
 #include "rawframe/sequence/sequence.h"
+#include "rawframe/terrain/ground.h"
 #include "rawframe/terrain/terrain.h"
 #include "rawframe/tilemap/tilemap.h"
 #include "rawframe/world_kest/game.h"
@@ -30,17 +33,12 @@ template <class Read> result::Status readsAs(std::string_view called, Read read)
     if (made.has_value()) {
         return {};
     }
-    std::string why = "the " + std::string{called} + " does not read: " + std::string{made.error().description()};
-    for (const result::ContextField& kField : made.error().context()) {
-        if (kField.key == "path") {
-            why += " at " + std::string{kField.value};
-        }
-    }
+    const std::string kWhy = "the " + std::string{called} + " does not read: " + document::reasonOf(made.error());
     return std::unexpected<result::Error>{
         std::move(made).error().mappedTo(result::ErrorClass::InvalidArgument,
                                          authoring::kAuthoringDomain,
                                          authoring::code(authoring::AuthoringError::ValidationFailed),
-                                         why)};
+                                         kWhy)};
 }
 
 result::Status readsActions(std::string_view text) {
@@ -128,7 +126,7 @@ result::Status readsBlockout(std::string_view text) {
 result::Status readsTerrain(std::string_view text) {
     return readsAs("terrain", [text]() -> result::Status {
         RAWFRAME_TRY_ASSIGN(const terrain::Terrain kRead, terrain::parseTerrain(text));
-        RAWFRAME_TRY(terrain::meshOf(kRead));
+        RAWFRAME_TRY(terrain::meshOf(terrain::Ground{.terrain = kRead, .seams = {}}));
         return {};
     });
 }
@@ -178,6 +176,13 @@ result::Status readsScatter(std::string_view text) {
 result::Status readsSequence(std::string_view text) {
     return readsAs("sequence", [text]() -> result::Status {
         RAWFRAME_TRY(sequence::parseSequence(text));
+        return {};
+    });
+}
+
+result::Status readsCover(std::string_view text) {
+    return readsAs("cover", [text]() -> result::Status {
+        RAWFRAME_TRY(cover::parseCover(text));
         return {};
     });
 }

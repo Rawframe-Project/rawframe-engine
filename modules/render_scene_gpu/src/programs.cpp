@@ -8,6 +8,7 @@
 
 #include "pipelines.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -133,6 +134,21 @@ void Pipelines::wantPrograms(std::span<const std::shared_ptr<const material::Pro
             }
         }
     }
+}
+
+bool Pipelines::programsWaiting() const {
+    return std::ranges::any_of(programs, [](const auto& each) {
+        const ProgramShading& kShading = each.second;
+        if (kShading.refused) {
+            return false;
+        }
+        for (std::size_t variant = 0; variant < kShading.variants.size(); ++variant) {
+            if (kShading.asked.at(variant) && !kShading.variants.at(variant).ready) {
+                return true;
+            }
+        }
+        return false;
+    });
 }
 
 void Pipelines::forgetPrograms() {

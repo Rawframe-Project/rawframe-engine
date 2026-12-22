@@ -9,6 +9,7 @@
 // turning back toward the eye, which the view cannot have seen. It reads
 // only where its fragment is, so the vertex half passes nothing on.
 
+import light;
 import screen;
 
 // The jittered view's inverse, from clip space to the eye-relative World;
@@ -127,6 +128,6 @@ float4 march(Bare bare) : SV_Target0
     const float2 fromEdge = min(onNow.xy, 1.0 - onNow.xy);
     const float edge = smoothstep(0.0, 0.1, min(fromEdge.x, fromEdge.y));
     const float fade = 1.0 - smoothstep(0.7, 1.0, farther / distance);
-    const float3 light = before.SampleLevel(blended, then.xy, 0.0).rgb;
+    const float3 light = bounded(before.SampleLevel(blended, then.xy, 0.0).rgb);
     return float4(light, smooth * away * edge * fade);
 }

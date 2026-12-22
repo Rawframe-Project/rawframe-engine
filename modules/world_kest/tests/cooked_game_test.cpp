@@ -8,6 +8,7 @@
 #include "rawframe/world_kest/cooked_game.h"
 #include "rawframe/world_kest/errors.h"
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -100,6 +101,92 @@ RAWFRAME_TEST(ACookedGamesTilemapsAreWrittenOnlyWhereItHasAny) {
         const auto kAgain = writeCookedGame(*kRead);
         RAWFRAME_EXPECT(kAgain.has_value() && *kAgain == *kWritten);
     }
+}
+
+RAWFRAME_TEST(ACookedGameOfSequencesReadsBack) {
+    // Alone, and beside a tilemap and a scatter, each of the three being
+    // written only where a game has any.
+    CookedGame alone = sample();
+    alone.sequences = {{.path = "opening.sequence", .sequence = {.high = 1, .low = 7}}};
+    CookedGame every = alone;
+    every.tilemaps = {{.path = "cave.tilemap", .tilemap = {.high = 1, .low = 8}}};
+    every.scatters = {{.path = "grass.scatter", .placed = {.high = 1, .low = 9}}};
+    for (const CookedGame& kGame : {alone, every}) {
+        const auto kWritten = writeCookedGame(kGame);
+        const auto kRead = kWritten.has_value() ? readCookedGame(*kWritten) : readCookedGame("");
+        RAWFRAME_EXPECT(kRead.has_value() && kRead->sequence("opening.sequence") != nullptr &&
+                        kRead->sequence("opening.sequence")->sequence == (base::Bits128{.high = 1, .low = 7}) &&
+                        kRead->tilemaps.size() == kGame.tilemaps.size() &&
+                        kRead->scatters.size() == kGame.scatters.size());
+    }
+}
+
+RAWFRAME_TEST(ACookedGameNamesAsManyOfAKindAsItMayAndNoMore) {
+    CookedGame full;
+    for (std::size_t at = 0; at < kMaximumCookedGameNames; ++at) {
+        full.meshes.push_back({.path = "chunk_" + std::to_string(at) + ".glb", .mesh = {.high = 1, .low = at + 1}});
+    }
+    const auto kWritten = writeCookedGame(full);
+    const auto kRead = kWritten.has_value() ? readCookedGame(*kWritten) : readCookedGame("");
+    RAWFRAME_EXPECT(kRead.has_value() && kRead->meshes.size() == kMaximumCookedGameNames);
+    // Each found by its path, and none by one it has not.
+    RAWFRAME_EXPECT(kRead.has_value() && kRead->mesh("chunk_0.glb") != nullptr &&
+                    kRead->mesh("chunk_0.glb")->mesh.low == 1 && kRead->mesh("chunk_1000.glb") != nullptr &&
+                    kRead->mesh("chunk_1000.glb")->mesh.low == 1001 && kRead->mesh("chunk_") == nullptr &&
+                    kRead->mesh("zebra.glb") == nullptr);
+    // One more is refused with the kind, the limit, and the count.
+    full.meshes.push_back({.path = "one_more.glb", .mesh = {.high = 2, .low = 1}});
+    const auto kOver = writeCookedGame(full);
+    RAWFRAME_EXPECT(refused(kOver));
+    if (!kOver.has_value()) {
+        const std::string kWhy{kOver.error().description()};
+        RAWFRAME_EXPECT(kWhy.contains("meshes") && kWhy.contains(std::to_string(kMaximumCookedGameNames)) &&
+                        kWhy.contains(std::to_string(kMaximumCookedGameNames + 1)));
+    }
+}
+
+RAWFRAME_TEST(ACookedGamesVisualEffectsAreWrittenOnlyWhereItHasAny) {
+    // A game without one keeps the bytes it had.
+    const auto kWithout = writeCookedGame(sample());
+    RAWFRAME_EXPECT(kWithout.has_value() && kWithout->find("vfx") == std::string::npos);
+    CookedGame shown = sample();
+    shown.sequences = {{.path = "opening.sequence", .sequence = {.high = 1, .low = 7}}};
+    shown.vfx = {{.path = "steam.rfvfx", .vfx = base::parseBits128Hex("9bc264ed9bfe68492b86641942cc74e9").value},
+                 {.path = "sparks.rfvfx", .vfx = base::parseBits128Hex("0c6a5d1e2f3b4a5968778695a4b3c2d1").value}};
+    const auto kWritten = writeCookedGame(shown);
+    RAWFRAME_EXPECT(kWritten.has_value());
+    if (!kWritten.has_value()) {
+        return;
+    }
+    const auto kRead = readCookedGame(*kWritten);
+    RAWFRAME_EXPECT(kRead.has_value() && kRead->vfx.size() == 2 && kRead->vfxNamed("steam.rfvfx") != nullptr &&
+                    kRead->vfxNamed("steam.rfvfx")->vfx == shown.vfx[0].vfx && kRead->vfxNamed("tiles.png") == nullptr);
+    if (kRead.has_value()) {
+        const auto kAgain = writeCookedGame(*kRead);
+        RAWFRAME_EXPECT(kAgain.has_value() && *kAgain == *kWritten);
+    }
+    shown.vfx[0].vfx = {};
+    RAWFRAME_EXPECT(refused(writeCookedGame(shown)));
+}
+
+RAWFRAME_TEST(ACookedGamesCoversKeepTheirBytes) {
+    CookedGame grown{.text = "cover 00000000000000e1 field.cover\n"};
+    grown.covers = {{.path = "field.cover", .cover = {.high = 1, .low = 7}}};
+    const std::string kEntry = R"({"cover":"00000000000000010000000000000007","path":"field.cover"})";
+    const std::string kBefore = R"({"animators":[],"covers":[)";
+    const std::string kAfter =
+        R"(],"files":[],"fonts":[],"formatVersion":8,"kind":"game.description","materials":[],"meshes":[],)"
+        R"("programs":[],"scenes":[],"text":"cover 00000000000000e1 field.cover\n","texts":[],"textures":[]})";
+    const auto kWritten = writeCookedGame(grown);
+    const auto kRead = readCookedGame(kBefore + kEntry + kAfter);
+    RAWFRAME_EXPECT(kWritten.has_value() && *kWritten == kBefore + kEntry + kAfter);
+    RAWFRAME_EXPECT(kRead.has_value() && kRead->cover("field.cover") != nullptr &&
+                    kRead->cover("field.cover")->cover.low == 7);
+    // Named twice, and more than a game may name.
+    RAWFRAME_EXPECT(refused(readCookedGame(kBefore + kEntry + "," + kEntry + kAfter)));
+    grown.covers.resize(kMaximumCookedGameNames + 1);
+    const auto kOver = writeCookedGame(grown);
+    RAWFRAME_EXPECT(refused(kOver) && kOver.error().description().find("covers") != std::string_view::npos);
 }
 
 RAWFRAME_TEST(ACookedGameIsRefusedInAnyOtherForm) {

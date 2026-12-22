@@ -1,7 +1,9 @@
 // A client's sound played by the browser: the frames the client
 // rendered, taken a few times a frame's worth at a time and queued on the
 // page's AudioContext just ahead of what it plays. The browser plays sound
-// on its own thread, which cannot call into the client; the page can.
+// on its own thread, which cannot call into the client; the page can. What
+// the client renders before the browser lets the page play is dropped: queued,
+// it would be heard once it may, as late as the player was to touch the page.
 
 /** How far ahead of the browser's playing the queue is kept, in seconds. */
 const kLead = 0.06;
@@ -19,7 +21,7 @@ export class PageSound {
         this.rate = client.soundRate();
         this.context = new AudioContext({ sampleRate: this.rate });
         this.next = 0;
-        /** Frames taken, and the loudest sample among them. */
+        /** Frames played, and the loudest sample among them. */
         this.frames = 0;
         this.peak = 0;
         this.timer = setInterval(() => this.pump(), kEvery);
@@ -33,7 +35,7 @@ export class PageSound {
     pump() {
         const samples = this.client.takeSound(Math.ceil((this.rate * 4 * kEvery) / 1000));
         const frames = samples.length / 2;
-        if (frames === 0) {
+        if (frames === 0 || this.context.state !== 'running') {
             return;
         }
         this.frames += frames;

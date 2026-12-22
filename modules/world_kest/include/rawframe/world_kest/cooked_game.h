@@ -39,9 +39,9 @@ namespace rawframe::world_kest {
 /// representation.
 inline constexpr base::Bits128 kCookedGameType = base::parseBits128Hex("94011cff710065644e0f466b35941608").value;
 inline constexpr std::string_view kCookedGameRepresentation = "rawframe.game.description";
-/// The most animators, files, meshes, programs, scenes, texts, or textures
-/// one names.
-inline constexpr std::size_t kMaximumCookedGameNames = 1024;
+/// The most of each kind one names: a streamed world names its chunks'
+/// meshes by the thousand.
+inline constexpr std::size_t kMaximumCookedGameNames = 16 * 1024;
 
 /// A document the description names, by the name it uses.
 struct CookedGameFile {
@@ -112,6 +112,18 @@ struct CookedGameSequence {
     base::Bits128 sequence{};
 };
 
+/// A visual effect the description names, by the resource it is.
+struct CookedGameVfx {
+    std::string path;
+    base::Bits128 vfx{};
+};
+
+/// A cover the description names, by the resource it is.
+struct CookedGameCover {
+    std::string path;
+    base::Bits128 cover{};
+};
+
 /// A font the description names, by the resource it is.
 struct CookedGameFont {
     std::string path;
@@ -136,6 +148,14 @@ struct CookedGame {
     std::vector<CookedGameScatter> scatters;
     /// The same of sequences.
     std::vector<CookedGameSequence> sequences;
+    /// The same of visual effects.
+    std::vector<CookedGameVfx> vfx;
+    /// The same of covers.
+    std::vector<CookedGameCover> covers;
+
+    // Each lookup below searches by halves: it reads a list in path order,
+    // as `readCookedGame` gives it. In a game still being made, whose lists
+    // `writeCookedGame` puts in order, it may miss what is there.
 
     /// The document the description names `path`, or none.
     [[nodiscard]] const CookedGameFile* file(std::string_view path) const noexcept;
@@ -159,6 +179,10 @@ struct CookedGame {
     [[nodiscard]] const CookedGameScatter* scatter(std::string_view path) const noexcept;
     /// The sequence it names `path`, or none.
     [[nodiscard]] const CookedGameSequence* sequence(std::string_view path) const noexcept;
+    /// The visual effect it names `path`, or none.
+    [[nodiscard]] const CookedGameVfx* vfxNamed(std::string_view path) const noexcept;
+    /// The cover it names `path`, or none.
+    [[nodiscard]] const CookedGameCover* cover(std::string_view path) const noexcept;
     /// The animator graph it names `path`, or none.
     [[nodiscard]] const CookedGameAnimator* animator(std::string_view path) const noexcept;
 };

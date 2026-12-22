@@ -3,12 +3,14 @@
 // What the scene's GPU tests share: the device opened, a view as
 // the queue stage makes it, boxes, and a frame drawn and read back.
 
+#include "rawframe/mesh/mesh.h"
 #include "rawframe/render/device.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render_scene_gpu/renderer.h"
 #include "rawframe/test/test.h"
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -79,12 +81,34 @@ box(float z, float half, std::array<float, 4> color, std::uint64_t mesh = render
     return draw;
 }
 
+/// A leaf two meters wide, its one face and its normals toward `z`, one for
+/// the eye and minus one away from it.
+inline std::shared_ptr<const mesh::Mesh> leaf(float z) {
+    mesh::Mesh made;
+    made.positions = {{-z, -1, 0}, {z, -1, 0}, {z, 1, 0}, {-z, 1, 0}};
+    made.normals.assign(4, {0, 0, z});
+    made.uvs = {{0, 1}, {1, 1}, {1, 0}, {0, 0}};
+    made.indices = {0, 1, 2, 0, 2, 3};
+    made.parts = {{.firstIndex = 0, .indexCount = 6}};
+    return std::make_shared<const mesh::Mesh>(std::move(made));
+}
+
 /// A pixel's red, green, and blue.
 inline std::array<int, 3> at(const std::vector<std::byte>& pixels, std::uint32_t x, std::uint32_t y) {
     const std::size_t kAt = (std::size_t{y} * kSide + x) * 4;
     return {std::to_integer<int>(pixels[kAt]),
             std::to_integer<int>(pixels[kAt + 1]),
             std::to_integer<int>(pixels[kAt + 2])};
+}
+
+/// The light a pixel's sRGB bytes stand for, of one, a channel each.
+inline std::array<float, 3> lightAt(const std::vector<std::byte>& pixels, std::uint32_t x, std::uint32_t y) {
+    const auto kLightOf = [](int byte) {
+        const float kShare = static_cast<float>(byte) / 255;
+        return kShare <= 0.04045F ? kShare / 12.92F : std::pow((kShare + 0.055F) / 1.055F, 2.4F);
+    };
+    const std::array<int, 3> kAt = at(pixels, x, y);
+    return {kLightOf(kAt[0]), kLightOf(kAt[1]), kLightOf(kAt[2])};
 }
 
 /// One frame drawn and read back through `render`'s framer; the
@@ -110,6 +134,8 @@ inline std::optional<std::vector<std::byte>> drawn(render::Framer& framer,
         }
     }
     RAWFRAME_EXPECT(framer.finish(kFrameWait).has_value());
+    // Whatever a test draws, the view named all it wrote.
+    RAWFRAME_EXPECT(framer.statistics().mostUnnamedBytes == 0);
     return framer.pixels();
 }
 

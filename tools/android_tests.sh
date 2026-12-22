@@ -22,7 +22,8 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 find "$tree" -type f -perm -u+x \( -name 'rawframe_*_tests' -o -name rawframe_process_child \) | sort >"$work/programs"
-tar -cf "$work/files.tar" games tests modules/*/tests modules/kest_library/kest third_party/kest/lib
+tar -cf "$work/files.tar" games tests modules/*/tests modules/kest_library/kest third_party/kest/lib \
+    third_party/maul-audio/data
 "${adb[@]}" shell "rm -rf $device && mkdir -p $device/files $device/programs $device/scratch"
 "${adb[@]}" push -q "$work/files.tar" "$device/files.tar"
 "${adb[@]}" shell "cd $device/files && tar -xf ../files.tar && rm ../files.tar"

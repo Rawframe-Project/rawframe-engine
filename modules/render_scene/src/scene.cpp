@@ -24,6 +24,7 @@
 #include <map>
 #include <numbers>
 #include <optional>
+#include <span>
 #include <tuple>
 
 namespace rawframe::render_scene {
@@ -46,6 +47,13 @@ constexpr std::uint32_t kGround = 0x7C7C7CFF;
 /// default sun's; and the most a sun's may, twenty degrees.
 constexpr float kSunAngle = 0.0093F;
 constexpr float kMostSunAngle = 0.35F;
+
+/// Where the identities a ground's chunks take begin: far from those the
+/// engine's meshes have, and stepped past any a game gives.
+constexpr std::uint64_t kFirstChunk = 0xC400'0000'0000'0000;
+/// Where the identities of the grounds' textures begin, apart from any a
+/// game gives.
+constexpr std::uint64_t kFirstGroundTexture = 0xC401'0000'0000'0000;
 
 /// Whether an instance's values are all ones it can be drawn with.
 bool wellFormed(const ModelInstance& instance) noexcept {
@@ -117,12 +125,42 @@ void Scene::State::lights() {
         frame.lights.ground[channel] =
             kAlbedo[channel] * ((frame.lights.sun[channel] * kSunOnGround) + frame.lights.sky[channel]);
     }
+    // A light is finite and not below nought, or none.
+    const auto kSound = [](float value) {
+        return std::isfinite(value) ? std::max(value, 0.0F) : 0.0F;
+    };
+    if (skyLightNow.has_value()) {
+        frame.lights.skyShare = kSound(skyLightNow->share);
+        const float kGiven = kSound(skyLightNow->luminance);
+        const Vector kAbove = colorOf(skyLightNow->above);
+        const Vector kBelow = colorOf(skyLightNow->below);
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            frame.lights.above[channel] = kAbove[channel] * kGiven;
+            frame.lights.below[channel] = kBelow[channel] * kGiven;
+        }
+    }
+    if (skyChangeNow.has_value() && skyChangeNow->environment != 0) {
+        frame.lights.nextEnvironment = skyChangeNow->environment;
+        frame.lights.nextShare = std::min(kSound(skyChangeNow->share), 1.0F);
+    }
+    if (sunDiscNow.has_value()) {
+        const float kSpread = kSound(sunDiscNow->spread);
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            frame.lights.disc[channel] = kSunColor[channel] * kSound(sunDiscNow->luminance);
+            // A glow no wider than nought is none.
+            frame.lights.halo[channel] = kSpread > 0 ? kSunColor[channel] * kSound(sunDiscNow->halo) : 0;
+        }
+        frame.lights.haloSpread = kSpread;
+    }
 }
 
 const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
     frame.eye = camera.eye;
+    frame.air = airOf(fogNow, camera.eye[1]);
     frame.time = {seconds, queuedSeconds.value_or(seconds)};
     queuedSeconds = seconds;
+    frame.wind = {blowing, queuedWind.value_or(blowing)};
+    queuedWind = blowing;
     frame.draws.clear();
     frame.palette.clear();
     frame.skinned = 0;
@@ -131,6 +169,14 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
     frame.placed = 0;
     frame.tracked = 0;
     frame.culled = 0;
+    frame.chunks = 0;
+    frame.chunksCulled = 0;
+    frame.grounds.clear();
+    frame.groundsAskew = 0;
+    frame.covers.clear();
+    frame.unknownCovers = 0;
+    frame.coversOverLimit = 0;
+    frame.clearedOverLimit = 0;
     frame.hidden = 0;
     frame.malformed = 0;
     frame.unknownMeshes = 0;
@@ -151,6 +197,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
         settings.lightShadows.side > 0 && std::ranges::any_of(punctual, [](const LightInstance& light) {
             return light.light.shadows && light.light.lumens > 0;
         });
+    covers.into(materials, settings.limits, frame);
     order.clear();
     for (const ModelInstance& instance : extracted) {
         order.push_back(&instance);
@@ -190,7 +237,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
     frame.motionBlur = motionBlurOf(camera.motionBlur);
     frame.depthOfField = depthOfFieldOf(camera.depthOfField);
     frame.contactShadows = contactShadowsOf(camera.contactShadows);
-    frame.tonemapper = camera.tonemapper <= static_cast<std::uint32_t>(Tonemapper::Linear)
+    frame.tonemapper = camera.tonemapper <= static_cast<std::uint32_t>(Tonemapper::Aces)
                            ? static_cast<Tonemapper>(camera.tonemapper)
                            : Tonemapper::Agx;
     frame.forward = kForward;
@@ -242,16 +289,29 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
         const std::array<Vector, 3> kTurn = turnOf(kTurned ? instance->rotation : std::array<float, 4>{0, 0, 0, 1});
         const Vector kScale = {kModel.scaleX, kModel.scaleY, kModel.scaleZ};
         const Bounded& kBounds = kMesh->second;
-        Vector center = kPlace;
-        for (std::size_t column = 0; column < 3; ++column) {
-            for (std::size_t row = 0; row < 3; ++row) {
-                center[row] += kTurn[column][row] * kScale[column] * kBounds.center[column];
+        if (kBounds.ground.has_value()) {
+            // Turned by nothing, or by the unit quaternion either way.
+            const bool kLevel =
+                !kTurned || (instance->rotation[0] == 0 && instance->rotation[1] == 0 && instance->rotation[2] == 0);
+            if (kLevel && kScale == Vector{1, 1, 1}) {
+                SceneGround& shown = frame.grounds.emplace_back(*kBounds.ground);
+                shown.entity = instance->entity;
+                shown.position = {instance->position[0], instance->position[1], instance->position[2]};
+            } else {
+                ++frame.groundsAskew;
             }
         }
-        // A posed mesh may reach past its bind's bounds: twice as far
-        // holds a limb swung about its middle.
-        const float kRadius = kBounds.radius * (instance->joints != 0 ? 2.0F : 1.0F) *
-                              std::max({std::abs(kScale[0]), std::abs(kScale[1]), std::abs(kScale[2])});
+        const float kLargest = std::max({std::abs(kScale[0]), std::abs(kScale[1]), std::abs(kScale[2])});
+        // Where a point of the mesh's space is, relative to the eye.
+        const auto kPlaced = [&](const Vector& point) {
+            Vector at = kPlace;
+            for (std::size_t column = 0; column < 3; ++column) {
+                for (std::size_t row = 0; row < 3; ++row) {
+                    at[row] += kTurn[column][row] * kScale[column] * point[column];
+                }
+            }
+            return at;
+        };
         SceneDraw draw{.mesh = kModel.mesh, .entity = instance->entity};
         for (std::size_t column = 0; column < 3; ++column) {
             for (std::size_t row = 0; row < 3; ++row) {
@@ -304,38 +364,84 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
                          draw)) {
             ++frame.paletteOverLimit;
         }
-        std::vector<SceneDraw> runs;
+        seen.clear();
         const std::uint32_t kOwn = kPlaceOf(kModel.material);
-        for (const Run& kRun : kBounds.runs) {
-            const std::uint32_t kAt = kModel.material != 0 ? kOwn : kPlaceOf(kRun.material);
-            if (!runs.empty() && runs.back().material == kAt) {
-                runs.back().indexCount += kRun.indexCount;
-                continue;
+        // A draw of each of `runs` at the end of `into`, the next joined to
+        // one of the same material.
+        const auto kJoin = [&](std::span<const Run> runs, std::vector<SceneDraw>& into) {
+            const std::size_t kFirst = into.size();
+            for (const Run& kRun : runs) {
+                const std::uint32_t kAt = kModel.material != 0 ? kOwn : kPlaceOf(kRun.material);
+                if (into.size() > kFirst && into.back().material == kAt) {
+                    into.back().indexCount += kRun.indexCount;
+                    continue;
+                }
+                draw.firstIndex = kRun.firstIndex;
+                draw.indexCount = kRun.indexCount;
+                draw.material = kAt;
+                into.push_back(draw);
             }
-            draw.firstIndex = kRun.firstIndex;
-            draw.indexCount = kRun.indexCount;
-            draw.material = kAt;
-            runs.push_back(draw);
-        }
-        // A model near enough casts into the shadows, seen or not: a
-        // caster behind the eye still shades what is before it.
-        const float kAway = std::sqrt((center[0] * center[0]) + (center[1] * center[1]) + (center[2] * center[2]));
-        for (const SceneDraw& kRun : runs) {
-            if (kLightShadows) {
-                candidates.push_back({.draw = kRun, .center = center, .radius = kRadius});
+        };
+        // Draws `runs` of what lies within a sphere: into the shadows
+        // whether seen or not, or `casts` in their place where given, and
+        // among what is seen where it is in view.
+        const auto kDraw = [&](std::span<const Run> runs,
+                               std::span<const Run> casts,
+                               const Vector& center,
+                               float radius) {
+            const std::size_t kFirst = seen.size();
+            kJoin(runs, seen);
+            std::span<const SceneDraw> casters = std::span{seen}.subspan(kFirst);
+            if (!casts.empty()) {
+                // A material no one knows was counted among the runs.
+                const std::size_t kUnknown = frame.unknownMaterials;
+                casting.clear();
+                kJoin(casts, casting);
+                frame.unknownMaterials = kUnknown;
+                casters = casting;
             }
-            if (frame.shadows.count > 0 && kAway - kRadius <= frame.shadows.distance) {
-                sunCandidates.push_back({.draw = kRun, .center = center, .radius = kRadius});
+            // A model near enough casts into the shadows, seen or not: a
+            // caster behind the eye still shades what is before it.
+            const float kAway = std::sqrt((center[0] * center[0]) + (center[1] * center[1]) + (center[2] * center[2]));
+            for (const SceneDraw& kRun : casters) {
+                if (kLightShadows) {
+                    candidates.push_back({.draw = kRun, .center = center, .radius = radius});
+                }
+                if (frame.shadows.count > 0 && kAway - radius <= frame.shadows.distance) {
+                    sunCandidates.push_back({.draw = kRun, .center = center, .radius = radius});
+                }
             }
+            const Vector kSeen = {(kRight[0] * center[0]) + (kRight[1] * center[1]) + (kRight[2] * center[2]),
+                                  (kUp[0] * center[0]) + (kUp[1] * center[1]) + (kUp[2] * center[2]),
+                                  -((kForward[0] * center[0]) + (kForward[1] * center[1]) + (kForward[2] * center[2]))};
+            bool outside = !kSees || kSeen[2] - radius > -kNear;
+            for (const Vector& kPlane : kPlanes) {
+                outside = outside || (kPlane[0] * kSeen[0]) + (kPlane[1] * kSeen[1]) + (kPlane[2] * kSeen[2]) > radius;
+            }
+            if (outside) {
+                seen.resize(kFirst);
+            }
+            return !outside;
+        };
+        std::size_t chunks = 0;
+        if (kBounds.chunks.empty()) {
+            // A posed mesh may reach past its bind's bounds: twice as far
+            // holds a limb swung about its middle.
+            static_cast<void>(kDraw(kBounds.runs,
+                                    {},
+                                    kPlaced(kBounds.center),
+                                    kBounds.radius * (instance->joints != 0 ? 2.0F : 1.0F) * kLargest));
         }
-        const Vector kSeen = {(kRight[0] * center[0]) + (kRight[1] * center[1]) + (kRight[2] * center[2]),
-                              (kUp[0] * center[0]) + (kUp[1] * center[1]) + (kUp[2] * center[2]),
-                              -((kForward[0] * center[0]) + (kForward[1] * center[1]) + (kForward[2] * center[2]))};
-        bool outside = !kSees || kSeen[2] - kRadius > -kNear;
-        for (const Vector& kPlane : kPlanes) {
-            outside = outside || (kPlane[0] * kSeen[0]) + (kPlane[1] * kSeen[1]) + (kPlane[2] * kSeen[2]) > kRadius;
+        for (const Chunked& kChunk : kBounds.chunks) {
+            const Vector kCenter = kPlaced(kChunk.center);
+            const float kRadius = kChunk.radius * kLargest;
+            draw.mesh = kChunk.mesh;
+            const Chunked::Level& kLevel = levelSeen(kChunk, kCenter, kRadius, kLargest, kHalf);
+            const bool kIn = kDraw(kLevel.runs, kLevel.casts, kCenter, kRadius);
+            chunks += kIn ? 1 : 0;
+            frame.chunksCulled += kIn ? 0 : 1;
         }
-        if (outside) {
+        if (seen.empty()) {
             ++frame.culled;
             continue;
         }
@@ -355,7 +461,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
         now.position = instance->position;
         now.palette.assign(frame.palette.begin() + draw.palette, frame.palette.begin() + draw.palette + draw.joints);
         frame.skinned += draw.joints != 0 ? 1 : 0;
-        frame.draws.insert(frame.draws.end(), runs.begin(), runs.end());
+        frame.draws.insert(frame.draws.end(), seen.begin(), seen.end());
+        frame.chunks += chunks;
         ++frame.drawn;
         frame.placed += instance->placed ? 1 : 0;
         frame.tracked += instance->tracked ? 1 : 0;
@@ -428,11 +535,14 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
                      emitters,
                      trails,
                      beams,
+                     effects,
                      {.eye = camera.eye,
                       .sees =
                           [&kAxes, &kView](const Vector& center, float radius) {
                               return !outsideView(kAxes, kView, center, radius);
-                          }},
+                          },
+                      .forward = kForward,
+                      .wind = {}},
                      materials,
                      settings.limits.particles,
                      camera.elapsed);
@@ -597,6 +707,21 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
     if (settings.sky.has_value()) {
         RAWFRAME_TRY_ASSIGN(state->sky, kQueryOf(*settings.sky, sizeof(Sky)));
     }
+    if (settings.skyLight.has_value()) {
+        RAWFRAME_TRY_ASSIGN(state->skyLight, kQueryOf(*settings.skyLight, sizeof(SkyLight)));
+    }
+    if (settings.skyChange.has_value()) {
+        RAWFRAME_TRY_ASSIGN(state->skyChange, kQueryOf(*settings.skyChange, sizeof(SkyChange)));
+    }
+    if (settings.sunDisc.has_value()) {
+        RAWFRAME_TRY_ASSIGN(state->sunDisc, kQueryOf(*settings.sunDisc, sizeof(SunDisc)));
+    }
+    if (settings.fog.has_value()) {
+        RAWFRAME_TRY_ASSIGN(state->fog, kQueryOf(*settings.fog, sizeof(Fog)));
+    }
+    if (settings.wind.has_value()) {
+        RAWFRAME_TRY_ASSIGN(state->wind, kQueryOf(*settings.wind, sizeof(Wind)));
+    }
     for (const schema::ComponentTypeId kId : settings.points) {
         RAWFRAME_TRY_ASSIGN(world::ColumnQuery query, kQueryOf(kId, sizeof(PointLight)));
         state->lightQueries.emplace_back(std::move(query), false);
@@ -625,6 +750,12 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
         RAWFRAME_TRY_ASSIGN(world::ColumnQuery query, kQueryOf(kId, sizeof(Beam)));
         state->beamQueries.push_back(std::move(query));
     }
+    for (const schema::ComponentTypeId kId : settings.effects) {
+        RAWFRAME_TRY_ASSIGN(world::ColumnQuery query, kQueryOf(kId, sizeof(particles::VfxPlayer)));
+        state->effectQueries.push_back(std::move(query));
+    }
+    state->particles = particles::Particles{settings.documents};
+    RAWFRAME_TRY_ASSIGN(state->covers, CoverFeed::create(registry, settings));
     for (const std::uint64_t kId : {kBox, kSphere, kCylinder, kCapsule, kGrid}) {
         state->meshes.emplace(kId, bounded(engineMesh(kId)));
     }
@@ -633,6 +764,42 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
         if (kMesh.mesh != nullptr && !kMesh.mesh->positions.empty()) {
             state->meshes.insert_or_assign(kMesh.id, bounded(kMesh.mesh));
         }
+    }
+    // A ground's chunks after every mesh a game names, each of its meshes by
+    // an identity none of those has.
+    std::uint64_t free = kFirstChunk;
+    for (const SceneMesh& kMesh : settings.meshes) {
+        if (kMesh.ground == nullptr || !state->meshes.contains(kMesh.id)) {
+            continue;
+        }
+        std::shared_ptr<const GroundCut> cut = kMesh.cut;
+        if (cut == nullptr) {
+            RAWFRAME_TRY_ASSIGN(cut, cutOf(*kMesh.ground));
+        }
+        std::vector<std::uint64_t> ids;
+        for (const Bounded& kPack : cut->packs) {
+            while (state->meshes.contains(free)) {
+                ++free;
+            }
+            ids.push_back(free);
+            state->meshes.emplace(free, kPack);
+        }
+        std::vector<Chunked> chunks = cut->chunks;
+        for (Chunked& chunk : chunks) {
+            chunk.mesh = ids.at(chunk.mesh);
+        }
+        state->meshes.at(kMesh.id).chunks = std::move(chunks);
+        const auto kHold = [&state](const std::shared_ptr<const texture::Texture>& picture) {
+            const std::uint64_t kId = kFirstGroundTexture + state->groundTextures.size();
+            state->groundTextures.push_back(picture);
+            return kId;
+        };
+        SceneGround ground{.columns = cut->columns, .rows = cut->rows, .cell = cut->cell, .ground = kMesh.ground};
+        ground.height = kHold(cut->height);
+        for (std::size_t four = 0; four < std::min(cut->weights.size(), ground.weights.size()); ++four) {
+            ground.weights[four] = kHold(cut->weights[four]);
+        }
+        state->meshes.at(kMesh.id).ground = ground;
     }
     placeMaterials(*state, settings.materials);
     state->settings = std::move(settings);
@@ -649,12 +816,16 @@ void Scene::shownAt(double seconds) noexcept {
     state_->seconds = std::isfinite(seconds) ? seconds : 0;
 }
 
-const SceneFrame& Scene::queue(const SceneCamera& camera) {
-    return state_->queue(camera);
+const std::optional<Wind>& Scene::extractedWind() const noexcept {
+    return state_->windNow;
 }
 
-void Scene::undrawn() noexcept {
-    state_->particles.undrawn();
+void Scene::blow(const SceneWind& wind) noexcept {
+    state_->blowing = wind;
+}
+
+const SceneFrame& Scene::queue(const SceneCamera& camera) {
+    return state_->queue(camera);
 }
 
 void Scene::replaceMaterials(std::vector<SceneMaterial> materials,
@@ -694,6 +865,11 @@ std::array<float, 2> temporalJitter(std::uint64_t frame) noexcept {
     };
     const std::uint64_t kIndex = (frame % 8) + 1;
     return {kRadical(kIndex, 2) - 0.5F, kRadical(kIndex, 3) - 0.5F};
+}
+
+std::shared_ptr<const texture::Texture> Scene::texture(std::uint64_t id) const {
+    const std::uint64_t kAt = id - kFirstGroundTexture;
+    return id >= kFirstGroundTexture && kAt < state_->groundTextures.size() ? state_->groundTextures[kAt] : nullptr;
 }
 
 std::shared_ptr<const mesh::Mesh> Scene::mesh(std::uint64_t id) const {

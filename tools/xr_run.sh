@@ -50,7 +50,14 @@ if [ -n "$hands" ]; then
 else
     export SIMULATED_ENABLE=1 SIMULATED_LEFT=simple SIMULATED_RIGHT=simple
 fi
-monado-service <"$place/input" >"$place/service.log" 2>&1 &
+# A service makes the memory it shares with its clients under one name for the
+# whole machine and drops the name at once, so two that start at the same
+# moment may hold the same memory, and each then writes its devices over the
+# other's. They start one at a time: its socket is there once its memory is
+# its own. Only this script holds the lock, never the service.
+exec 5>"${TMPDIR:-/tmp}/rawframe-monado.lock"
+flock 5
+monado-service <"$place/input" >"$place/service.log" 2>&1 5>&- &
 service=$!
 exec 4>"$place/input"
 for _ in $(seq 1 400); do
@@ -62,6 +69,7 @@ for _ in $(seq 1 400); do
     fi
     sleep 0.05
 done
+exec 5>&-
 if [ -n "$hands" ]; then
     python3 "$hands" "$port" "$place/hands.ready" &
     driver=$!

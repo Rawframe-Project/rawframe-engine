@@ -1,6 +1,6 @@
 # The game description
 
-A game is a Kest program and a game description, `<name>.game`: lines the engine parses and never executes, saying what Kest cannot say yet. Paths are relative to the description. A `#` starts a comment that runs to the end of its line. The parser's own documentation, with every rule, is in `modules/world_kest/include/rawframe/world_kest/game.h`.
+A game is a Kest program and a game description, `<name>.game`: lines the engine parses and never executes, saying what Kest cannot say yet. Paths are relative to the description. A `#` starts a comment that runs to the end of its line. A description has at most 65,536 lines and 8 MiB, any other text file a game reads from its sources at most 1 MiB, and a cooked game names at most 16,384 files of each kind (meshes, textures, materials and the rest). The parser's own documentation, with every rule, is in `modules/world_kest/include/rawframe/world_kest/game.h`.
 
 ## Contents
 
@@ -81,7 +81,7 @@ See [multiplayer](multiplayer.md).
 | `collision class <name> <16 hex digits>` | A collision class. |
 | `collision rule <class> <class> collide\|trigger\|ignore` | The rule between two classes. |
 | `collision default collide\|trigger\|ignore` | The rule for every pair not listed. |
-| `navigation [radius <m>] [height <m>] [step <m>] [slope <degrees>] [cell <m>] [nodes <count>] [length <m>]` | A navmesh for one agent, baked on the server from the static bodies. One search visits at most `nodes` polygons (8192 unless given, up to 1048576) and finds paths at most `length` meters long (1000 unless given, up to 10000000); a way past either answers the place nearest the goal it reached, so a world kilometers wide raises them. An entity with a 3D pose and `rawframe.navigation.volume area=<name> halfX=<m> halfY=<m> halfZ=<m>` marks the ground in that box, turned only about +Y, as an area, or closes it with `area=0`; spawned, moved or removed, the ground is baked again. An entity with a 3D pose and `rawframe.navigation.obstacle radius=<m>` (a circle) or `halfX=<m> halfZ=<m>` (a box turned only about +Y), and `layers=<bits>`, is steered round by the agents, moving at its 3D velocity where it has one; a volume with `area=0` on it too closes the ground it stands on. An agent's `rawframe.navigation.avoid_layers layers=<bits> ignores=<bits>` puts it in groups and lets it pass through the agents and obstacles in the groups it ignores. Needs `physics3d`. |
+| `navigation [radius <m>] [height <m>] [step <m>] [slope <degrees>] [cell <m>] [nodes <count>] [length <m>]` | A navmesh for one agent, baked on the server from the static bodies. One search visits at most `nodes` polygons (8192 unless given, up to 1048576) and finds paths at most `length` meters long (1000 unless given, up to 10000000); a way past either answers the place nearest the goal it reached, and a goal farther than `length` in a straight line is not searched for at all, so the walker does not set out: a world kilometers wide raises them. An entity with a 3D pose and `rawframe.navigation.volume area=<name> halfX=<m> halfY=<m> halfZ=<m>` marks the ground in that box, turned only about +Y, as an area, or closes it with `area=0`; spawned, moved or removed, the ground is baked again. An entity with a 3D pose and `rawframe.navigation.obstacle radius=<m>` (a circle) or `halfX=<m> halfZ=<m>` (a box turned only about +Y), and `layers=<bits>`, is steered round by the agents, moving at its 3D velocity where it has one; a volume with `area=0` on it too closes the ground it stands on. An agent's `rawframe.navigation.avoid_layers layers=<bits> ignores=<bits>` puts it in groups and lets it pass through the agents and obstacles in the groups it ignores. Needs `physics3d`. |
 | `area <name> <per meter> [enter <cost>]` | A kind of ground the navmesh is baked with (mud, water, a road): what a meter of it costs a path, a thousandth to a million, and what stepping into it costs, nought to a million. Its number is its place among the area lines from 2; plain ground is 1. A static body takes it with `rawframe.navigation.surface area=<name>`, a volume with `rawframe.navigation.volume area=<name>`. At most 62; needs `navigation`. |
 | `waypoints` | Waypoints and roads the game places (`rawframe.navigation.waypoint`, `rawframe.navigation.road`), a graph its programs ask the way across with `navigation.graphNext`. Needs no physics. |
 
@@ -101,6 +101,7 @@ See [multiplayer](multiplayer.md).
 | `layout <players> (<x> <y> <width> <height>)...` | Split-screen regions for that many local players, as fractions of the window. |
 | `aspect <width> <height> [<red> <green> <blue>]` | Every view kept to that shape, between bars of the color. |
 | `rendertexture <16 hex digits> <width> <height> [every_frame\|on_demand]` | A picture a camera's view is drawn into, which a material reads. |
+| `groundtexture <16 hex digits> weights [<which four>] <terrain file>` | A terrain's painted layers as a texture a material reads: four layers' weights, a channel each, a texel a sample. The second four are `2`, up to `4`; each four of a terrain has one line at most. The file is one a `mesh` line names. |
 | `animator <16 hex digits> <graph> [parameters <component>] [subset <mask>]` | An animation graph entities play ([animation](animation.md)). |
 
 ## Assets
@@ -114,6 +115,8 @@ Each names a source beside the description by the identity components use for it
 | `material <16 hex digits> <file>` | A material document. |
 | `tilemap <16 hex digits> <file>` | A tilemap document. |
 | `sequence <16 hex digits> <file>` | A timeline a sequence player plays. |
+| `vfx <16 hex digits> <file>` | A [visual effect](assets.md#visual-effects) a `rawframe.model.Vfx` plays. |
+| `cover <16 hex digits> <file>` | What grows on the game's grounds, which a `rawframe.model.Cover` shows. |
 | `font <16 hex digits> <file>` | A TrueType or OpenType font for UI text. |
 | `mixer <file>` | The mixer layout ([audio](audio.md)). |
 | `sound <16 hex digits> <file>` | A sound declaration. Needs `mixer`. |

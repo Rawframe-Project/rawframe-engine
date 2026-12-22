@@ -24,6 +24,9 @@ rm -rf "$work"
 mkdir -p "$work/root"
 cp "$repository/games/runners/level.scene" "$work/root/level.scene"
 cp "$work/root/level.scene" "$work/original.scene"
+# The level as a checkout on Windows may have it, its lines ended with CRLF:
+# it opens like any other, and what the session writes ends them with LF.
+awk '{ printf "%s\r\n", $0 }' "$work/original.scene" >"$work/root/level.scene"
 game="$repository/games/runners/runners.game"
 body=d0ae39a2-4803-4ee0-9d45-1980875324d0
 crate=6a1f5c2e-0b7d-4e3a-9c41-5d2e8f7a1b30

@@ -8,8 +8,8 @@ namespace rawframe::render_scene_gpu {
 
 namespace {
 
-/// The draws' placements, and their runs; the solid casters' by mesh
-/// alone (`materialTextures` and `materialPrograms` none).
+/// The draws' placements, and their runs; `solidCasters`' by mesh and
+/// program alone, but where the program moves their vertices.
 void append(std::span<const render_scene::SceneDraw> draws,
             const std::map<std::uint64_t, const HeldMesh*>& usable,
             std::span<const render_scene::SceneTextures> materialTextures,
@@ -18,7 +18,9 @@ void append(std::span<const render_scene::SceneDraw> draws,
             Runs& runs,
             std::uint32_t& count,
             bool counted,
-            std::uint64_t& modelsLeftOut) {
+            std::uint64_t& modelsLeftOut,
+            bool solidCasters = false) {
+    const render_scene::SceneTextures kNone;
     for (const render_scene::SceneDraw& draw : draws) {
         const auto kMesh = usable.find(draw.mesh);
         if (kMesh == usable.end()) {
@@ -43,10 +45,13 @@ void append(std::span<const render_scene::SceneDraw> draws,
             }
         }
         placed.instances.push_back(static_cast<float>(draw.material));
-        const render_scene::SceneTextures kTexture =
-            draw.material < materialTextures.size() ? materialTextures[draw.material] : render_scene::SceneTextures{};
         const material::ProgramMaterial* kProgram =
             draw.material < materialPrograms.size() ? materialPrograms[draw.material].get() : nullptr;
+        // A solid caster's textures matter only where its material moves
+        // its vertices by them.
+        const bool kRead = !solidCasters || (kProgram != nullptr && kProgram->moves);
+        const render_scene::SceneTextures& kTexture =
+            kRead && draw.material < materialTextures.size() ? materialTextures[draw.material] : kNone;
         const auto kIndices = static_cast<std::uint32_t>(kMesh->second->source->indices.size());
         const std::uint32_t kCount = draw.indexCount != 0 ? draw.indexCount : kIndices - draw.firstIndex;
         if (runs.empty() || runs.back().mesh != kMesh->second || runs.back().firstIndex != draw.firstIndex ||
@@ -109,8 +114,16 @@ Placed placeDraws(const render_scene::SceneFrame& scene,
     for (std::size_t at = 0; at < scene.shadows.count && at < placed.cascadeRuns.size(); ++at) {
         const render_scene::ShadowCascade& kCascade = scene.shadows.cascades[at];
         const auto [kCastSolid, kCastMasked] = kSplit(kSunCasters.subspan(kCascade.firstCaster, kCascade.casterCount));
-        append(
-            kCastSolid, usable, {}, scene.programs, placed, placed.cascadeRuns[at].solid, count, false, modelsLeftOut);
+        append(kCastSolid,
+               usable,
+               scene.textures,
+               scene.programs,
+               placed,
+               placed.cascadeRuns[at].solid,
+               count,
+               false,
+               modelsLeftOut,
+               true);
         append(kCastMasked,
                usable,
                scene.textures,
@@ -125,7 +138,16 @@ Placed placeDraws(const render_scene::SceneFrame& scene,
     for (const render_scene::ShadowSlot& slot : scene.lightShadows.slots) {
         const auto [kCastSolid, kCastMasked] = kSplit(kCasters.subspan(slot.firstCaster, slot.casterCount));
         Casters& casters = placed.slotRuns.emplace_back();
-        append(kCastSolid, usable, {}, scene.programs, placed, casters.solid, count, false, modelsLeftOut);
+        append(kCastSolid,
+               usable,
+               scene.textures,
+               scene.programs,
+               placed,
+               casters.solid,
+               count,
+               false,
+               modelsLeftOut,
+               true);
         append(
             kCastMasked, usable, scene.textures, scene.programs, placed, casters.masked, count, false, modelsLeftOut);
     }

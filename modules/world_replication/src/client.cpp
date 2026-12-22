@@ -69,17 +69,10 @@ struct ReplicationClient::State {
     ClientReplicationStatistics statistics;
 
     std::optional<network::ConnectionId> connection;
-    std::optional<network::Accept> accept;
     std::optional<network::RejectReason> rejection;
     bool serverStopping = false;
     std::optional<network::Termination> termination;
     bool ended = false;
-    std::map<std::uint32_t, world::EntityHandle> mirrored;
-    MirrorNames names{mirrored};
-    /// The server tick each entity's component was last applied at.
-    std::map<std::pair<std::uint32_t, std::size_t>, std::uint64_t> appliedAt;
-    world::EntityHandle owned;
-    std::uint32_t ownedNet = 0;
     std::optional<Prediction> prediction;
     std::optional<Interpolation> interpolation;
     std::optional<TickBlend> tickBlend;
@@ -91,33 +84,49 @@ struct ReplicationClient::State {
     /// Each predicted component's table index, and the scope's fingerprint.
     std::vector<std::size_t> predictedTable;
     std::uint64_t scope = 0;
-    std::uint64_t confirmations = 0;
     std::uint64_t checksumsSent = 0;
     /// The latest checksum records sent, for a development capture.
     std::deque<ChecksumCapture> captures;
-    std::uint64_t serverTick = 0;
-    std::uint64_t stateSequence = 0;
-    std::uint64_t consumedInputTick = 0;
-    /// State datagrams received, for the next acknowledgement.
-    StateAck received;
-    bool acknowledgementDue = false;
 
-    // Input: commands for consecutive input ticks not yet consumed.
-    std::uint64_t nextInputTick = 0;
-    std::uint64_t paceSequence = 0;
-    /// Samples still to leave unlabelled, and those labelled since the last.
-    std::uint64_t holdBack = 0;
-    std::uint64_t sinceHeld = 0;
-    /// Whether the next pace measured mostly before the last jump ahead;
-    /// and the lead the last signal measured, or the one a jump made.
-    bool jumped = false;
-    std::optional<std::int64_t> lastLead;
-    std::map<std::uint64_t, std::vector<std::byte>> unconsumed;
-    std::uint64_t inputSequence = 0;
-    /// The unreliable game messages taken, by sequence and, for an ordered
-    /// kind, the newest of each kind.
-    SequenceWindow messagesSeen;
-    std::vector<std::uint64_t> newestMessage;
+    /// What this client knows of one admitted session, made anew for the
+    /// next: a server that started again counts everything from nought, and
+    /// one that did not still counts a new session's records from nought.
+    struct Session {
+        std::optional<network::Accept> accept;
+        std::map<std::uint32_t, world::EntityHandle> mirrored;
+        /// The server tick each entity's component was last applied at.
+        std::map<std::pair<std::uint32_t, std::size_t>, std::uint64_t> appliedAt;
+        world::EntityHandle owned;
+        std::uint32_t ownedNet = 0;
+        std::uint64_t confirmations = 0;
+        std::uint64_t serverTick = 0;
+        std::uint64_t shownTick = 0;
+        std::uint64_t stateSequence = 0;
+        std::uint64_t consumedInputTick = 0;
+        /// State datagrams received, for the next acknowledgement.
+        StateAck received;
+        bool acknowledgementDue = false;
+
+        // Input: commands for consecutive input ticks not yet consumed.
+        std::uint64_t nextInputTick = 0;
+        std::uint64_t paceSequence = 0;
+        /// Samples still to leave unlabelled, and those labelled since the
+        /// last.
+        std::uint64_t holdBack = 0;
+        std::uint64_t sinceHeld = 0;
+        /// Whether the next pace measured mostly before the last jump ahead;
+        /// and the lead the last signal measured, or the one a jump made.
+        bool jumped = false;
+        std::optional<std::int64_t> lastLead;
+        std::map<std::uint64_t, std::vector<std::byte>> unconsumed;
+        std::uint64_t inputSequence = 0;
+        /// The unreliable game messages taken, by sequence and, for an
+        /// ordered kind, the newest of each kind.
+        SequenceWindow messagesSeen;
+        std::vector<std::uint64_t> newestMessage;
+    };
+    Session session;
+    MirrorNames names{session.mirrored};
 
     std::vector<network::SessionEvent> events;
     std::vector<std::byte> staging;
@@ -127,8 +136,8 @@ struct ReplicationClient::State {
     void acknowledge(MappingRun run) {
         scratch.resize(32);
         network::Writer writer{scratch};
-        if (encodeMappingDeclaration(writer,
-                                     MappingDeclaration{.replicationEpoch = accept->replicationEpoch, .run = run})
+        if (encodeMappingDeclaration(
+                writer, MappingDeclaration{.replicationEpoch = session.accept->replicationEpoch, .run = run})
                 .has_value()) {
             static_cast<void>(sessions->sendFrame(*connection, network::ControlFrame::MappingAck, writer.written()));
         }
@@ -139,8 +148,9 @@ struct ReplicationClient::State {
     void declare(const MappingDeclaration& declaration) {
         const MappingRun kRun = declaration.run;
         const std::uint64_t kEnd = std::uint64_t{kRun.first.value} + kRun.count;
-        const auto kHeld = mirrored.lower_bound(kRun.first.value);
-        if (kRun.count > settings.maximumMapped - mirrored.size() || (kHeld != mirrored.end() && kHeld->first < kEnd)) {
+        const auto kHeld = session.mirrored.lower_bound(kRun.first.value);
+        if (kRun.count > settings.maximumMapped - session.mirrored.size() ||
+            (kHeld != session.mirrored.end() && kHeld->first < kEnd)) {
             sessions->close(*connection);
             return;
         }
@@ -150,10 +160,10 @@ struct ReplicationClient::State {
                 sessions->close(*connection);
                 return;
             }
-            mirrored.emplace_hint(mirrored.end(), static_cast<std::uint32_t>(id), *entity);
+            session.mirrored.emplace_hint(session.mirrored.end(), static_cast<std::uint32_t>(id), *entity);
             if (declaration.ownedFirst && id == kRun.first.value) {
-                owned = *entity;
-                ownedNet = kRun.first.value;
+                session.owned = *entity;
+                session.ownedNet = kRun.first.value;
             }
         }
         acknowledge(kRun);
@@ -164,12 +174,12 @@ struct ReplicationClient::State {
     void retire(const MappingRetirement& retirement) {
         for (const MappingRun& kRun : retirement.runs) {
             const std::uint64_t kEnd = std::uint64_t{kRun.first.value} + kRun.count;
-            auto at = mirrored.lower_bound(kRun.first.value);
-            while (at != mirrored.end() && at->first < kEnd) {
+            auto at = session.mirrored.lower_bound(kRun.first.value);
+            while (at != session.mirrored.end() && at->first < kEnd) {
                 static_cast<void>(world->destroy(at->second));
-                if (at->second == owned) {
-                    owned = {};
-                    ownedNet = 0;
+                if (at->second == session.owned) {
+                    session.owned = {};
+                    session.ownedNet = 0;
                     if (prediction) {
                         prediction->reset();
                     }
@@ -180,28 +190,22 @@ struct ReplicationClient::State {
                 if (tickBlend) {
                     tickBlend->retire(at->first);
                 }
-                at = mirrored.erase(at);
+                at = session.mirrored.erase(at);
             }
             // IDs are never reused in an epoch, so nothing late can reach a
             // replacement; what is kept of the retired ones can go.
-            appliedAt.erase(appliedAt.lower_bound({kRun.first.value, 0}),
-                            kEnd > std::numeric_limits<std::uint32_t>::max()
-                                ? appliedAt.end()
-                                : appliedAt.lower_bound({static_cast<std::uint32_t>(kEnd), 0}));
+            session.appliedAt.erase(session.appliedAt.lower_bound({kRun.first.value, 0}),
+                                    kEnd > std::numeric_limits<std::uint32_t>::max()
+                                        ? session.appliedAt.end()
+                                        : session.appliedAt.lower_bound({static_cast<std::uint32_t>(kEnd), 0}));
         }
     }
 
-    /// The session is over: nothing mirrored stays, and a new one starts
-    /// from nothing.
-    void end() {
-        ended = true;
-        for (const auto& [id, entity] : mirrored) {
+    /// Nothing mirrored stays, and the next session starts from nothing.
+    void forget() {
+        for (const auto& [id, entity] : session.mirrored) {
             static_cast<void>(world->destroy(entity));
         }
-        mirrored.clear();
-        appliedAt.clear();
-        owned = {};
-        ownedNet = 0;
         if (prediction) {
             prediction->reset();
         }
@@ -211,9 +215,17 @@ struct ReplicationClient::State {
         if (tickBlend) {
             tickBlend->reset();
         }
-        accept.reset();
-        received = {};
-        acknowledgementDue = false;
+        session = Session{};
+    }
+
+    /// The session is over. The ticks it reached are still read.
+    void end() {
+        ended = true;
+        const std::uint64_t kServerTick = session.serverTick;
+        const std::uint64_t kShownTick = session.shownTick;
+        forget();
+        session.serverTick = kServerTick;
+        session.shownTick = kShownTick;
     }
 
     void onFrame(const network::SessionEvent& event) {
@@ -225,14 +237,14 @@ struct ReplicationClient::State {
         }
         if (kType == network::ControlFrame::MappingDeclare) {
             const auto kDeclaration = decodeMappingDeclaration(event.payload);
-            if (kDeclaration.has_value() && kDeclaration->replicationEpoch == accept->replicationEpoch) {
+            if (kDeclaration.has_value() && kDeclaration->replicationEpoch == session.accept->replicationEpoch) {
                 declare(*kDeclaration);
             }
             return;
         }
         if (kType == network::ControlFrame::MappingRetire) {
             const auto kRetirement = decodeMappingRetirement(event.payload);
-            if (kRetirement.has_value() && kRetirement->replicationEpoch == accept->replicationEpoch) {
+            if (kRetirement.has_value() && kRetirement->replicationEpoch == session.accept->replicationEpoch) {
                 retire(*kRetirement);
             }
         }
@@ -258,18 +270,18 @@ struct ReplicationClient::State {
             ++statistics.datagramsRefused;
             return;
         }
-        if (event.sequence <= paceSequence) {
+        if (event.sequence <= session.paceSequence) {
             return;
         }
-        paceSequence = event.sequence;
+        session.paceSequence = event.sequence;
         // The pace after a jump measured the ticks before it took effect.
-        if (std::exchange(jumped, false)) {
+        if (std::exchange(session.jumped, false)) {
             return;
         }
         const auto kTarget = static_cast<std::int64_t>(kPace->targetLead);
-        const std::optional<std::int64_t> kBefore = std::exchange(lastLead, kPace->measuredLead);
+        const std::optional<std::int64_t> kBefore = std::exchange(session.lastLead, kPace->measuredLead);
         if (kPace->measuredLead < kTarget) {
-            holdBack = 0;
+            session.holdBack = 0;
             // Late: at once on admission, with no signal before; else only
             // when the signal before was late too and this one no less, as
             // it is while the ticks owed are made up. The server leaves out
@@ -279,17 +291,17 @@ struct ReplicationClient::State {
                     std::max<std::int64_t>(static_cast<std::int64_t>(kPace->greatestLead) - kTarget, 1);
                 const std::int64_t kLate = kTarget - kPace->measuredLead;
                 const std::int64_t kJump = kBefore.has_value() ? std::min(kLate, kRoom) : kLate;
-                nextInputTick += static_cast<std::uint64_t>(kJump);
-                jumped = true;
+                session.nextInputTick += static_cast<std::uint64_t>(kJump);
+                session.jumped = true;
                 // The next signal is weighed against the lead the jump
                 // makes.
-                lastLead = kPace->measuredLead + kJump;
+                session.lastLead = kPace->measuredLead + kJump;
             }
         } else if (kPace->measuredLead > kTarget + kLeadSlack) {
             // Set, not added: the paces in flight measure the same lead.
-            holdBack = static_cast<std::uint64_t>(kPace->measuredLead - kTarget);
+            session.holdBack = static_cast<std::uint64_t>(kPace->measuredLead - kTarget);
         } else {
-            holdBack = 0;
+            session.holdBack = 0;
         }
     }
 
@@ -297,28 +309,29 @@ struct ReplicationClient::State {
     /// earlier one within the acknowledgement's reach.
     void receive(std::uint64_t sequence) noexcept {
         constexpr std::uint64_t kBits = 64;
-        if (sequence > received.latest) {
-            const std::uint64_t kShift = sequence - received.latest;
-            const std::uint64_t kKept = kShift >= kBits ? 0 : received.earlier << kShift;
-            const std::uint64_t kOld = received.latest != 0 && kShift <= kBits ? std::uint64_t{1} << (kShift - 1) : 0;
-            received.earlier = kKept | kOld;
-            received.latest = sequence;
-        } else if (sequence < received.latest && received.latest - sequence <= kBits) {
-            received.earlier |= std::uint64_t{1} << (received.latest - sequence - 1);
+        if (sequence > session.received.latest) {
+            const std::uint64_t kShift = sequence - session.received.latest;
+            const std::uint64_t kKept = kShift >= kBits ? 0 : session.received.earlier << kShift;
+            const std::uint64_t kOld =
+                session.received.latest != 0 && kShift <= kBits ? std::uint64_t{1} << (kShift - 1) : 0;
+            session.received.earlier = kKept | kOld;
+            session.received.latest = sequence;
+        } else if (sequence < session.received.latest && session.received.latest - sequence <= kBits) {
+            session.received.earlier |= std::uint64_t{1} << (session.received.latest - sequence - 1);
         }
-        acknowledgementDue = true;
+        session.acknowledgementDue = true;
     }
 
     void sendAcknowledgement() {
-        acknowledgementDue = false;
+        session.acknowledgementDue = false;
         scratch.resize(32);
         network::Writer writer{scratch};
-        if (encodeStateAck(writer, received).has_value() &&
+        if (encodeStateAck(writer, session.received).has_value() &&
             sessions
                 ->sendDatagram(*connection,
                                network::DatagramRecord{.lane = network::DatagramLane::Input,
-                                                       .laneEpoch = accept->inputEpoch,
-                                                       .sequence = ++inputSequence,
+                                                       .laneEpoch = session.accept->inputEpoch,
+                                                       .sequence = ++session.inputSequence,
                                                        .payloadType = kStateAckPayload,
                                                        .payload = writer.written()})
                 .has_value()) {
@@ -332,17 +345,17 @@ struct ReplicationClient::State {
         const auto kRecord = decodeGameRecord(event.payload);
         const std::vector<Delivery>& kDeliveries = settings.messageDeliveries;
         if (!kRecord.has_value() || settings.messages == nullptr || kRecord->kind >= kDeliveries.size() ||
-            kDeliveries[kRecord->kind] == Delivery::Guaranteed || !messagesSeen.take(event.sequence)) {
+            kDeliveries[kRecord->kind] == Delivery::Guaranteed || !session.messagesSeen.take(event.sequence)) {
             ++statistics.messagesDropped;
             return;
         }
         if (kDeliveries[kRecord->kind] == Delivery::UnreliableOrdered) {
-            newestMessage.resize(kDeliveries.size());
-            if (event.sequence <= newestMessage[kRecord->kind]) {
+            session.newestMessage.resize(kDeliveries.size());
+            if (event.sequence <= session.newestMessage[kRecord->kind]) {
                 ++statistics.messagesDropped;
                 return;
             }
-            newestMessage[kRecord->kind] = event.sequence;
+            session.newestMessage[kRecord->kind] = event.sequence;
         }
         ++statistics.messagesReceived;
         settings.messages->deliver(
@@ -350,15 +363,15 @@ struct ReplicationClient::State {
     }
 
     void onState(const network::SessionEvent& event) {
-        if (event.laneEpoch == accept->replicationEpoch && event.payloadType == kPacePayload) {
+        if (event.laneEpoch == session.accept->replicationEpoch && event.payloadType == kPacePayload) {
             onPace(event);
             return;
         }
-        if (event.laneEpoch == accept->replicationEpoch && event.payloadType == kGameMessagePayload) {
+        if (event.laneEpoch == session.accept->replicationEpoch && event.payloadType == kGameMessagePayload) {
             onGameMessage(event);
             return;
         }
-        if (event.laneEpoch != accept->replicationEpoch || event.payloadType != kStatePayload) {
+        if (event.laneEpoch != session.accept->replicationEpoch || event.payloadType != kStatePayload) {
             ++statistics.datagramsRefused;
             return;
         }
@@ -385,13 +398,13 @@ struct ReplicationClient::State {
                 ++statistics.datagramsRefused;
                 return;
             }
-            const auto kMirror = mirrored.find(kHead->entity.value);
-            if (kMirror == mirrored.end()) {
+            const auto kMirror = session.mirrored.find(kHead->entity.value);
+            if (kMirror == session.mirrored.end()) {
                 ++unmapped;
                 continue;
             }
-            const auto kApplied = appliedAt.find({kHead->entity.value, kHead->component});
-            if (kApplied != appliedAt.end() && kApplied->second > kHeader->serverTick) {
+            const auto kApplied = session.appliedAt.find({kHead->entity.value, kHead->component});
+            if (kApplied != session.appliedAt.end() && kApplied->second > kHeader->serverTick) {
                 ++statistics.recordsStale;
                 continue;
             }
@@ -412,9 +425,9 @@ struct ReplicationClient::State {
             interpolation->heard(kHeader->serverTick);
         }
         for (const Staged& record : staged) {
-            appliedAt[{record.net, record.component}] = kHeader->serverTick;
+            session.appliedAt[{record.net, record.component}] = kHeader->serverTick;
             ++statistics.recordsApplied;
-            if (interpolation && interpolation->interpolates(record.component) && record.net != ownedNet) {
+            if (interpolation && interpolation->interpolates(record.component) && record.net != session.ownedNet) {
                 // Shown when the moment shown reaches it.
                 interpolation->sample(
                     record.net,
@@ -426,7 +439,7 @@ struct ReplicationClient::State {
             const std::span<const std::byte> kStaged =
                 std::span{staging}.subspan(record.offset, settings.table.components[record.component].size);
             if (tickBlend && tickBlend->blends(record.component) &&
-                !(record.net == ownedNet && predictedIndex[record.component].has_value())) {
+                !(record.net == session.ownedNet && predictedIndex[record.component].has_value())) {
                 // Shown a tick late, once the pump ends.
                 tickBlend->sample(record.net, record.component, kHeader->serverTick, kStaged);
                 continue;
@@ -439,9 +452,9 @@ struct ReplicationClient::State {
                 static_cast<void>(world->insertErased(record.entity, kId, staging.data() + record.offset));
             }
         }
-        serverTick = std::max(serverTick, kHeader->serverTick);
-        stateSequence = std::max(stateSequence, event.sequence);
-        consumedInputTick = std::max(consumedInputTick, kHeader->consumedInputTick);
+        session.serverTick = std::max(session.serverTick, kHeader->serverTick);
+        session.stateSequence = std::max(session.stateSequence, event.sequence);
+        session.consumedInputTick = std::max(session.consumedInputTick, kHeader->consumedInputTick);
         if (prediction) {
             reconcile(kHeader->consumedInputTick, kHeader->serverTick, kHeader->playerWhole);
         }
@@ -458,7 +471,7 @@ struct ReplicationClient::State {
         bool any = false;
         for (const Staged& record : staged) {
             const auto& kIndex = predictedIndex[record.component];
-            if (record.net == ownedNet && ownedNet != 0 && kIndex.has_value()) {
+            if (record.net == session.ownedNet && session.ownedNet != 0 && kIndex.has_value()) {
                 values[*kIndex] =
                     std::span{staging}.subspan(record.offset, settings.table.components[record.component].size);
                 any = true;
@@ -467,7 +480,7 @@ struct ReplicationClient::State {
         if (any || whole) {
             const std::uint32_t kInterval = settings.prediction->checksumInterval;
             const bool kConfirmed = prediction->authoritative(consumed, values, whole);
-            if (kConfirmed && whole && kInterval != 0 && ++confirmations % kInterval == 0) {
+            if (kConfirmed && whole && kInterval != 0 && ++session.confirmations % kInterval == 0) {
                 sendChecksum(tick);
             }
             present(true);
@@ -514,8 +527,8 @@ struct ReplicationClient::State {
             sessions
                 ->sendDatagram(*connection,
                                network::DatagramRecord{.lane = network::DatagramLane::Input,
-                                                       .laneEpoch = accept->inputEpoch,
-                                                       .sequence = ++inputSequence,
+                                                       .laneEpoch = session.accept->inputEpoch,
+                                                       .sequence = ++session.inputSequence,
                                                        .payloadType = kChecksumPayload,
                                                        .payload = writer.written()})
                 .has_value()) {
@@ -528,8 +541,8 @@ struct ReplicationClient::State {
     /// the one shown.
     void placeNeighbors() {
         neighborValues.clear();
-        for (const auto& [net, entity] : mirrored) {
-            if (net == ownedNet) {
+        for (const auto& [net, entity] : session.mirrored) {
+            if (net == session.ownedNet) {
                 continue;
             }
             for (const std::size_t kIndex : neighborhood) {
@@ -555,11 +568,11 @@ struct ReplicationClient::State {
     /// A blended component's newest prediction goes to tick blending; after
     /// a `correction`, one it changed is shown at once.
     void present(bool correction = false) {
-        if (owned.isNull()) {
+        if (session.owned.isNull()) {
             return;
         }
         // The newest input tick predicted, which a correction leaves as it is.
-        const std::uint64_t kTick = nextInputTick == 0 ? 0 : nextInputTick - 1;
+        const std::uint64_t kTick = session.nextInputTick == 0 ? 0 : session.nextInputTick - 1;
         for (std::size_t index = 0; index < predictedIndex.size(); ++index) {
             if (!predictedIndex[index].has_value()) {
                 continue;
@@ -569,13 +582,13 @@ struct ReplicationClient::State {
                 continue;
             }
             if (tickBlend && tickBlend->blends(index)) {
-                const std::span<const std::byte> kHeld = tickBlend->newest(ownedNet, index);
+                const std::span<const std::byte> kHeld = tickBlend->newest(session.ownedNet, index);
                 if (!correction || !std::ranges::equal(kHeld, *kValue)) {
-                    tickBlend->sample(ownedNet, index, kTick, *kValue, correction);
+                    tickBlend->sample(session.ownedNet, index, kTick, *kValue, correction);
                 }
                 continue;
             }
-            void* const kInto = world->getErased(owned, table[index]);
+            void* const kInto = world->getErased(session.owned, table[index]);
             if (kInto != nullptr) {
                 std::memcpy(kInto, kValue->data(), kValue->size());
             }
@@ -698,9 +711,11 @@ ReplicationClient::create(network::Sessions& sessions, world::World& world, Clie
 result::Status ReplicationClient::connect(const network::Endpoint& endpoint, const network::Hello& hello) {
     RAWFRAME_TRY_ASSIGN(const network::ConnectionId kConnection, state_->sessions->connect(endpoint, hello));
     state_->connection = kConnection;
-    // Asked again, a refusal before is no longer the answer, nor an attempt
-    // that ended unanswered.
+    // Asked again, what the server said before is no longer the answer, nor
+    // an attempt that ended unanswered.
     state_->rejection.reset();
+    state_->termination.reset();
+    state_->serverStopping = false;
     state_->ended = false;
     return {};
 }
@@ -715,9 +730,10 @@ void ReplicationClient::pump() {
         }
         switch (event.kind) {
         case network::SessionEventKind::Admitted:
-            state.accept = event.accept;
-            state.consumedInputTick = event.accept.tickOrigin;
-            state.nextInputTick = event.accept.tickOrigin + 1;
+            state.forget();
+            state.session.accept = event.accept;
+            state.session.consumedInputTick = event.accept.tickOrigin;
+            state.session.nextInputTick = event.accept.tickOrigin + 1;
             if (state.interpolation) {
                 state.interpolation->admitted(event.accept.tickRateTicks, event.accept.tickRateSeconds);
             }
@@ -734,19 +750,19 @@ void ReplicationClient::pump() {
             }
             break;
         case network::SessionEventKind::Frame:
-            if (state.accept) {
+            if (state.session.accept) {
                 state.onFrame(event);
             }
             break;
         case network::SessionEventKind::Datagram:
-            if (state.accept) {
+            if (state.session.accept) {
                 state.onState(event);
             }
             break;
         case network::SessionEventKind::Event:
             // The engine's lane says the session is over: this side closes
             // and forgets the connection, as when it ends.
-            if (state.accept && event.eventLane == network::kEngineLane &&
+            if (state.session.accept && event.eventLane == network::kEngineLane &&
                 event.payloadType == network::kSessionTerminated) {
                 if (auto termination = network::decodeTermination(event.payload)) {
                     state.termination = std::move(*termination);
@@ -757,7 +773,7 @@ void ReplicationClient::pump() {
             }
             // The game's lane is the one a client declares, and only when
             // it has somewhere to put what arrives.
-            if (state.accept && event.eventLane == kGameMessageLane && state.settings.messages != nullptr &&
+            if (state.session.accept && event.eventLane == kGameMessageLane && state.settings.messages != nullptr &&
                 event.payloadType <= std::numeric_limits<std::uint32_t>::max()) {
                 ++state.statistics.messagesReceived;
                 state.settings.messages->deliver(
@@ -773,21 +789,28 @@ void ReplicationClient::pump() {
         }
     }
     // One acknowledgement per pump covers every state datagram since the last.
-    if (state.accept && state.acknowledgementDue) {
+    if (state.session.accept && state.session.acknowledgementDue) {
         state.sendAcknowledgement();
     }
     // The pump's acknowledgements and mapping answers, together.
     state.sessions->flush();
-    if (state.accept && state.interpolation) {
-        state.interpolation->show(*state.world, state.mirrored, state.table);
+    if (state.session.accept && state.interpolation) {
+        state.interpolation->show(*state.world, state.session.mirrored, state.table);
     }
-    if (state.accept && state.tickBlend) {
-        state.tickBlend->show(*state.world, state.mirrored, state.table);
+    if (state.session.accept && state.tickBlend) {
+        state.tickBlend->show(*state.world, state.session.mirrored, state.table);
+    }
+    if (state.session.accept) {
+        std::uint64_t shown = state.session.serverTick;
+        if (const auto kPerceived = perceivedTick(); kPerceived.has_value()) {
+            shown = std::min(shown, static_cast<std::uint64_t>(std::max(*kPerceived, 0.0)));
+        }
+        state.session.shownTick = std::max(state.session.shownTick, shown);
     }
 }
 
 bool ReplicationClient::admitted() const noexcept {
-    return state_->accept.has_value();
+    return state_->session.accept.has_value();
 }
 
 std::optional<network::RejectReason> ReplicationClient::rejection() const noexcept {
@@ -803,7 +826,7 @@ const std::optional<network::Termination>& ReplicationClient::termination() cons
 }
 
 const std::optional<network::Accept>& ReplicationClient::accept() const noexcept {
-    return state_->accept;
+    return state_->session.accept;
 }
 
 bool ReplicationClient::ended() const noexcept {
@@ -811,16 +834,20 @@ bool ReplicationClient::ended() const noexcept {
 }
 
 world::EntityHandle ReplicationClient::owned() const noexcept {
-    return state_->owned;
+    return state_->session.owned;
 }
 
 std::uint64_t ReplicationClient::serverTick() const noexcept {
-    return state_->serverTick;
+    return state_->session.serverTick;
+}
+
+std::uint64_t ReplicationClient::shownTick() const noexcept {
+    return state_->session.shownTick;
 }
 
 result::Status ReplicationClient::sendCommand(const PostedCommand& command) {
     State& state = *state_;
-    if (!state.accept || !state.connection) {
+    if (!state.session.accept || !state.connection) {
         return refuse(result::ErrorClass::FailedPrecondition,
                       ReplicationError::InputRefused,
                       "a command needs an admitted session");
@@ -833,8 +860,8 @@ result::Status ReplicationClient::sendCommand(const PostedCommand& command) {
         RAWFRAME_TRY(encodeGameRecord(writer, GameRecord{.kind = command.kind, .value = command.value}));
         RAWFRAME_TRY(state.sessions->sendDatagram(*state.connection,
                                                   network::DatagramRecord{.lane = network::DatagramLane::Input,
-                                                                          .laneEpoch = state.accept->inputEpoch,
-                                                                          .sequence = ++state.inputSequence,
+                                                                          .laneEpoch = state.session.accept->inputEpoch,
+                                                                          .sequence = ++state.session.inputSequence,
                                                                           .payloadType = kGameCommandPayload,
                                                                           .payload = writer.written()}));
     } else {
@@ -850,38 +877,39 @@ result::Status ReplicationClient::submitInput(std::span<const std::byte> value) 
 }
 
 std::uint64_t ReplicationClient::nextInputTick() const noexcept {
-    return state_->nextInputTick;
+    return state_->session.nextInputTick;
 }
 
 void ReplicationClient::skipInputTo(std::uint64_t tick) noexcept {
-    state_->nextInputTick = std::max(state_->nextInputTick, tick);
+    state_->session.nextInputTick = std::max(state_->session.nextInputTick, tick);
 }
 
 result::Status ReplicationClient::sampleInput(std::span<const std::byte> value) {
     State& state = *state_;
-    if (!state.accept || !state.settings.input || value.size() != state.settings.input->size) {
+    if (!state.session.accept || !state.settings.input || value.size() != state.settings.input->size) {
         return refuse(result::ErrorClass::FailedPrecondition,
                       ReplicationError::InputRefused,
                       "input needs an admitted session and a value of the input component's size");
     }
     // Commands the server consumed are done.
-    state.unconsumed.erase(state.unconsumed.begin(), state.unconsumed.upper_bound(state.consumedInputTick));
+    state.session.unconsumed.erase(state.session.unconsumed.begin(),
+                                   state.session.unconsumed.upper_bound(state.session.consumedInputTick));
     // Far early: this sample is left unlabelled and unpredicted, so the
     // input's lead shrinks by a tick; the window goes out as ever.
-    if (state.holdBack > 0 && state.sinceHeld + 1 >= kDilationSamples) {
-        --state.holdBack;
-        state.sinceHeld = 0;
+    if (state.session.holdBack > 0 && state.session.sinceHeld + 1 >= kDilationSamples) {
+        --state.session.holdBack;
+        state.session.sinceHeld = 0;
         ++state.statistics.samplesHeldBack;
         return {};
     }
-    ++state.sinceHeld;
+    ++state.session.sinceHeld;
     std::vector<std::byte> wire(state.settings.input->wireSize() +
                                 (state.settings.perception ? kMaximumPerceptionBytes : 0));
     network::Writer commandWriter{wire};
     RAWFRAME_TRY(state.settings.input->encode(value.data(), commandWriter, &state.names));
     if (state.settings.perception) {
         // What is shown now: between two states, or the newest.
-        PerceptionContext seen{.baseTick = state.serverTick, .fraction = 0};
+        PerceptionContext seen{.baseTick = state.session.serverTick, .fraction = 0};
         if (const auto kShown = state.interpolation ? state.interpolation->perceivedTick() : std::nullopt;
             kShown.has_value() && *kShown > 0) {
             seen.baseTick = static_cast<std::uint64_t>(*kShown);
@@ -890,28 +918,28 @@ result::Status ReplicationClient::sampleInput(std::span<const std::byte> value) 
         RAWFRAME_TRY(encodePerception(commandWriter, seen));
     }
     wire.resize(commandWriter.written().size());
-    const std::uint64_t kTick = state.nextInputTick++;
-    state.unconsumed[kTick] = std::move(wire);
+    const std::uint64_t kTick = state.session.nextInputTick++;
+    state.session.unconsumed[kTick] = std::move(wire);
     if (state.prediction) {
         state.prediction->command(kTick, value);
         state.present();
     }
-    while (state.unconsumed.size() > kMaximumInputWindow) {
-        state.unconsumed.erase(state.unconsumed.begin());
+    while (state.session.unconsumed.size() > kMaximumInputWindow) {
+        state.session.unconsumed.erase(state.session.unconsumed.begin());
     }
     return {};
 }
 
 result::Status ReplicationClient::sendInputWindow() {
     State& state = *state_;
-    if (!state.accept || !state.connection || state.unconsumed.empty()) {
+    if (!state.session.accept || !state.connection || state.session.unconsumed.empty()) {
         return {};
     }
-    InputWindow window{.newestInputTick = state.unconsumed.rbegin()->first,
-                       .ackedStateSequence = state.stateSequence,
-                       .ackedServerTick = state.serverTick,
+    InputWindow window{.newestInputTick = state.session.unconsumed.rbegin()->first,
+                       .ackedStateSequence = state.session.stateSequence,
+                       .ackedServerTick = state.session.serverTick,
                        .commands = {}};
-    for (const auto& [tick, command] : state.unconsumed) {
+    for (const auto& [tick, command] : state.session.unconsumed) {
         window.commands.emplace_back(command);
     }
     state.scratch.resize(2048);
@@ -919,8 +947,8 @@ result::Status ReplicationClient::sendInputWindow() {
     RAWFRAME_TRY(encodeInputWindow(writer, window));
     RAWFRAME_TRY(state.sessions->sendDatagram(*state.connection,
                                               network::DatagramRecord{.lane = network::DatagramLane::Input,
-                                                                      .laneEpoch = state.accept->inputEpoch,
-                                                                      .sequence = ++state.inputSequence,
+                                                                      .laneEpoch = state.session.accept->inputEpoch,
+                                                                      .sequence = ++state.session.inputSequence,
                                                                       .payloadType = kInputWindowPayload,
                                                                       .payload = writer.written()}));
     ++state.statistics.inputWindowsSent;

@@ -288,6 +288,10 @@ struct SessionRecord {
     /// Mark's gizmo, by `tool`'s name, the place's in `kMarkTools`: Move's
     /// unless named.
     std::uint8_t tool = 1;
+    /// Mark's `source`: the entity the mark stands for, by its id in the
+    /// scene, which its gizmo moves; none leaves it the scene's first
+    /// chosen.
+    std::optional<base::Bits128> markSource;
     /// Mark's `held`: the entity a drag holds, by its id in the scene,
     /// drawn at the mark turned by `heldTurn` (x, y, z, w) until the World
     /// puts it there, while its scene is written only when the drag is let

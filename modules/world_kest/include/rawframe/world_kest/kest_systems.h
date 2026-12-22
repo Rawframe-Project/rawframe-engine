@@ -208,6 +208,12 @@ public:
     /// old program keeps running.
     [[nodiscard]] result::Status reload(std::shared_ptr<const kest::Program> program);
 
+    /// The tick `World.tick` answers from the next run on: a client's
+    /// present systems run once a tick of their own, over a World shown at
+    /// the server's. Everything else, a queue's messages above all, keeps
+    /// to the schedule's.
+    void showTick(std::uint64_t tick) noexcept;
+
     [[nodiscard]] kest::Machine& machine() noexcept {
         return *machine_;
     }

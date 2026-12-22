@@ -1,0 +1,14 @@
+# The hour of the day: what a clock says when asked, and one that runs,
+# hurries at its thirtieth tick, and is read each tick.
+program hours.kest
+
+component 8f2d6b10-4c3e-4f7a-9b58-1e6a0c7d3f92 hours.asked Asked
+component 2b7e4c95-0d61-4a38-8f1c-93d5e7a2b604 hours.clock rawframe.clock.Clock
+component e6a19f3d-7b52-4c80-a4e7-50c8d1f26b3a hours.shown Shown
+
+system hours.ask simulation ask write hours.asked
+system hours.hurry simulation hurry write hours.clock
+system hours.read simulation read read hours.clock write hours.shown after hours.hurry
+
+spawn 1 hours.asked
+spawn 1 hours.clock hour=6 pace=0.01 hours.shown

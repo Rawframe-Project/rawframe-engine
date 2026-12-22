@@ -36,13 +36,15 @@ constexpr std::array<std::pair<std::int64_t, std::string_view>, 4> kShapes2d{
 constexpr std::array<std::pair<std::int64_t, std::string_view>, 5> kShapes3d{
     {{0, "sphere"}, {1, "box"}, {2, "capsule"}, {3, "cylinder"}, {4, "mesh"}}};
 
-const std::array<EngineHint, 65> kEngineHints{{
+const std::array<EngineHint, 88> kEngineHints{{
     {.type = "rawframe.canvas.Sprite", .field = "color", .color = true},
     {.type = "rawframe.canvas.Sprite", .field = "texture", .asset = "texture"},
     {.type = "rawframe.canvas.Sprite", .field = "material", .asset = "material"},
     {.type = "rawframe.canvas.Tilemap", .field = "tilemap", .asset = "tilemap"},
     {.type = "rawframe.physics2d.Tiles2D", .field = "tilemap", .asset = "tilemap"},
     {.type = "rawframe.sequence.Player", .field = "sequence", .asset = "sequence"},
+    {.type = "rawframe.model.Cover", .field = "cover", .asset = "cover"},
+    {.type = "rawframe.model.Cover", .field = "thinned", .least = 0.0, .most = 1.0},
     {.type = "rawframe.model.Model", .field = "mesh", .asset = "mesh"},
     {.type = "rawframe.model.Model", .field = "material", .asset = "material"},
     {.type = "rawframe.sound.Emitter", .field = "sound", .asset = "sound"},
@@ -52,6 +54,26 @@ const std::array<EngineHint, 65> kEngineHints{{
     {.type = "rawframe.model.Sun", .field = "angle", .unit = "rad", .least = 0.0, .most = 0.35},
     {.type = "rawframe.model.Sky", .field = "color", .color = true},
     {.type = "rawframe.model.Sky", .field = "ground", .color = true},
+    {.type = "rawframe.model.SkyLight", .field = "share", .least = 0.0},
+    {.type = "rawframe.model.SkyLight", .field = "luminance", .unit = "cd/m2", .least = 0.0},
+    {.type = "rawframe.model.SkyLight", .field = "above", .color = true},
+    {.type = "rawframe.model.SkyLight", .field = "below", .color = true},
+    {.type = "rawframe.model.SkyChange", .field = "share", .least = 0.0, .most = 1.0},
+    {.type = "rawframe.model.SunDisc", .field = "luminance", .unit = "cd/m2", .least = 0.0},
+    {.type = "rawframe.model.SunDisc", .field = "halo", .unit = "cd/m2", .least = 0.0},
+    {.type = "rawframe.model.SunDisc", .field = "spread", .unit = "rad", .least = 0.0},
+    {.type = "rawframe.model.Fog", .field = "visibility", .unit = "m", .least = 0.0},
+    {.type = "rawframe.model.Fog", .field = "depth", .unit = "m", .least = 0.0},
+    {.type = "rawframe.model.Fog", .field = "mist", .unit = "m", .least = 0.0},
+    {.type = "rawframe.model.Fog", .field = "mistDepth", .unit = "m", .least = 0.0},
+    {.type = "rawframe.model.Fog", .field = "height", .unit = "m"},
+    {.type = "rawframe.model.Fog", .field = "start", .unit = "m", .least = 0.0},
+    {.type = "rawframe.model.Fog", .field = "color", .color = true},
+    {.type = "rawframe.model.Fog", .field = "glow", .least = 0.0, .most = 0.95},
+    {.type = "rawframe.model.Wind", .field = "velocityX", .unit = "m/s"},
+    {.type = "rawframe.model.Wind", .field = "velocityZ", .unit = "m/s"},
+    {.type = "rawframe.model.Wind", .field = "gust", .least = 0.0, .most = 1.0},
+    {.type = "rawframe.model.Wind", .field = "gustSize", .unit = "m", .least = 1.0, .most = 4096.0},
     {.type = "rawframe.model.Decal", .field = "color", .color = true},
     {.type = "rawframe.model.PointLight", .field = "color", .color = true},
     {.type = "rawframe.model.SpotLight", .field = "color", .color = true},
@@ -69,6 +91,7 @@ const std::array<EngineHint, 65> kEngineHints{{
     // An emitter's, a trail's, and a beam's: what each field is
     // measured in, as model.kest says it, and its colors and material.
     {.type = "rawframe.model.ParticleEmitter", .field = "material", .asset = "material"},
+    {.type = "rawframe.model.Vfx", .field = "vfx", .asset = "vfx"},
     {.type = "rawframe.model.ParticleEmitter", .field = "colorStart", .color = true},
     {.type = "rawframe.model.ParticleEmitter", .field = "colorEnd", .color = true},
     {.type = "rawframe.model.Trail", .field = "material", .asset = "material"},
@@ -148,10 +171,20 @@ std::optional<std::string_view> readFieldLine(std::span<const std::string_view> 
             united = true;
         } else if (kWhat == "asset" && !kinded && at < words.size()) {
             // The kinds of asset a game's lines declare (assetsOf).
-            constexpr std::array<std::string_view, 9> kKinds{
-                "texture", "mesh", "tilemap", "sequence", "material", "sound", "font", "prefab", "label"};
+            constexpr std::array<std::string_view, 11> kKinds{"texture",
+                                                              "mesh",
+                                                              "tilemap",
+                                                              "sequence",
+                                                              "vfx",
+                                                              "cover",
+                                                              "material",
+                                                              "sound",
+                                                              "font",
+                                                              "prefab",
+                                                              "label"};
             if (std::ranges::find(kKinds, words[at]) == kKinds.end()) {
-                return "a field's asset is a texture, mesh, tilemap, sequence, material, sound, font, prefab, or "
+                return "a field's asset is a texture, mesh, tilemap, sequence, vfx, cover, material, sound, font, "
+                       "prefab, or "
                        "label";
             }
             hint.asset = std::string{words[at++]};

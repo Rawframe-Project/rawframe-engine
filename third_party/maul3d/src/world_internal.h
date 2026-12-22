@@ -20,6 +20,8 @@
 #include "maul3d/vehicle.h"
 #include "maul3d/world.h"
 
+#include <string.h>
+
 // (int32_t) from a float is UB on NaN and outside the int range:
 // x86 gives INT_MIN, wasm TRAPS, and a mutated snapshot can carry a
 // NaN into a heightfield gather (shape_data.c). Every grid-cell cast
@@ -49,7 +51,7 @@ static inline int32_t m3CellFromF(float f, float nanPark)
 // integration order, constants). It is part of the snapshot config hash,
 // so a snapshot from another behavior revision is refused instead of
 // silently diverging.
-#define M3_SOLVER_REV 21
+#define M3_SOLVER_REV 29
 
 // Def cookies: a def that did not come from its m3Default*Def factory
 // is rejected loudly (the Maul2D pattern).
@@ -177,7 +179,31 @@ typedef struct m3HeightFieldData
     float minHeight; // baked at create: the AABB floor
     float maxHeight; // baked at create: the AABB ceiling
     float* heights;  // nx * nz samples, row-major, x fastest
+    // Paint, as m3HeightFieldShape_SetMaterials leaves it: per cell, x
+    // fastest, a material group below materialCount (0 when there are
+    // none) or M3_HEIGHTFIELD_HOLE, whose two triangles nothing meets.
+    uint8_t* cellMaterials; // (nx - 1) * (nz - 1)
+    int32_t materialCount;
+    m3MeshSurfaceMaterial materials[M3_MAX_MESH_MATERIALS]; // zeros past the count
 } m3HeightFieldData;
+
+// A height field's cells, and one cell's paint byte.
+static inline int32_t m3HeightFieldCellCount(const m3HeightFieldData* hf)
+{
+    return hf->nx > 1 && hf->nz > 1 ? (hf->nx - 1) * (hf->nz - 1) : 0;
+}
+
+static inline uint8_t m3HeightFieldCellByte(const m3HeightFieldData* hf, int32_t cx, int32_t cz)
+{
+    return hf->cellMaterials != NULL ? hf->cellMaterials[cz * (hf->nx - 1) + cx] : 0u;
+}
+
+// Whether a cell has its two triangles: false for a hole.
+M3_NODISCARD static inline bool m3HeightFieldCellOpen(const m3HeightFieldData* hf, int32_t cx,
+                                                      int32_t cz)
+{
+    return m3HeightFieldCellByte(hf, cx, cz) != M3_HEIGHTFIELD_HOLE;
+}
 
 // Count-derived ownership: Alloc sizes from the counts already in the
 // struct, Free releases and zeroes.
@@ -282,9 +308,11 @@ M3_NODISCARD static inline bool m3ClipSlab(double s, double d, double lo, double
 // the path that comes within reach of it, and the cells across that
 // stretch's box. A path's cost follows its length, not its box: a
 // diagonal across a grid tries a band of cells, not every cell. visit
-// may lower path->until; each later row reads it.
+// may lower path->until; each later row reads it. Hole cells are skipped,
+// and cellOut, when not null, holds the index of the cell whose triangles
+// visit is given.
 void m3HeightFieldVisitPath(const m3HeightFieldData* hf, const m3SurfacePath* path,
-                            m3TriangleVisit* visit, void* context);
+                            m3TriangleVisit* visit, void* context, int32_t* cellOut);
 
 // Static per-mesh BVH: median split on the longest centroid
 // axis, ties broken by triangle index, leaves of up to four
@@ -570,12 +598,19 @@ typedef struct m3Bodies
     float* linearDamping;
     float* angularDamping;
     uint8_t* types;
-    uint8_t* awake;       // 0 = sleeping (dynamic bodies only), frozen solid
-    float* sleepTimes;    // seconds below the sleep threshold
+    uint8_t* awake;    // 0 = sleeping (dynamic bodies only), frozen solid
+    float* sleepTimes; // seconds below the sleep threshold
+    // Derived, not state: how many narrowphase passes in a row found the
+    // body still (static, or asleep) at the pose kept here, up to 2. A
+    // pair of two bodies at 2 keeps its manifold (narrowphase.c); a
+    // change to a body's shapes or center restarts its count.
+    uint8_t* stillPasses;
+    m3Transform* stillPose;
     uint8_t* bulletFlags; // 1 = full continuous vs dynamics
     int8_t* dominance;    // contact dominance; 0 is the default
     float* minExtents;    // per body: thinnest shape measure (CCD trigger)
     float* maxExtents;    // per body: farthest point from the COM (CCD arc bound)
+    float* windAreas;     // per body: the area the wind catches, volume over twice the reach
     uint64_t* userData;
     m3Vec3* bodyForce;         // host force accumulator: integrated
     m3Vec3* bodyTorque;        // each substep, cleared after the step,
@@ -790,6 +825,16 @@ typedef struct m3GenericSprings
     float target[6];
 } m3GenericSprings;
 
+// A generic joint's soft limits, one per axis as the springs are: past a
+// limited axis's bound, a spring of this frequency and damping ratio
+// pushes it back instead of a rigid stop. A zero frequency is a rigid
+// limit, and an axis that is not limited keeps zeros.
+typedef struct m3GenericLimitSoftness
+{
+    float hertz[6];
+    float dampingRatio[6];
+} m3GenericLimitSoftness;
+
 // One axis's spring, as a setter and its journal record carry it.
 typedef struct m3GenericSpring
 {
@@ -818,6 +863,7 @@ typedef struct m3Joints
     // joint; folded into the hash only off that default.
     uint8_t* jointGenSpringOn;
     m3GenericSprings* jointGenSprings;
+    m3GenericLimitSoftness* jointGenLimitSoft;
     // Pulley world anchors: fixed points the two rope
     // segments hang from, double like every world position. Folded
     // into the hash only for pulley-typed joints.
@@ -1097,6 +1143,7 @@ typedef struct m3World
     float windGustHertz;
     float windGustScale;
     float windPhase;
+    float windDrag; // the pull on rigid bodies toward the wind, per square meter
     uint64_t stepCount;
     m3Heap heap; // the def's allocator; every allocation of this world goes through it
     m3EnqueueTaskFunction* enqueueTask; // host threading hooks (never state)
@@ -1143,6 +1190,28 @@ typedef struct m3World
     m3Events events;
     m3Recorder recorder;
 } m3World;
+
+// The wind's velocity this step: its direction times its speed, the gust
+// a sine of the accumulated phase. Zero while it does not blow.
+static inline m3Vec3 m3WindVelocity(const m3World* world)
+{
+    if (!(world->windSpeed > 0.0f))
+    {
+        return (m3Vec3){0.0f, 0.0f, 0.0f};
+    }
+    float gust = 1.0f + world->windGustScale * m3ComputeCosSin(world->windPhase).s;
+    return m3MulSV3(world->windSpeed * gust, world->windDir);
+}
+
+// Restarts a body's stillness (bodies.stillPasses): its pairs rebuild
+// their manifolds until it has sat still again. The kept pose becomes
+// all ones, a NaN no live pose holds, so the next pass is a fresh start
+// whether or not the body has moved.
+static inline void m3RestartStillness(m3World* world, int32_t body)
+{
+    world->bodies.stillPasses[body] = 0;
+    memset(&world->bodies.stillPose[body], 0xFF, sizeof(m3Transform));
+}
 
 // Whether the body in slot index is a live character's own. A character
 // owns its body and the capsule on it: they go with the character, and no

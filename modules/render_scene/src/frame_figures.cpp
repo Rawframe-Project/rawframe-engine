@@ -7,15 +7,16 @@ namespace rawframe::render_scene {
 
 namespace {
 
-/// The draws of `draws` as steps of `pass`, a run sharing a mesh and a
-/// material one step; what is past the limit counted in `leftOut`.
+/// The draws of `draws` as steps of `pass`, a run sharing a mesh, the
+/// indices it begins at and a material one step; what is past the limit counted in `leftOut`.
 void stepsOf(std::string_view pass,
              std::span<const SceneDraw> draws,
              std::vector<view::FrameStep>& steps,
              std::int64_t& leftOut) {
     for (std::size_t at = 0; at < draws.size();) {
         std::size_t end = at + 1;
-        while (end < draws.size() && draws[end].mesh == draws[at].mesh && draws[end].material == draws[at].material) {
+        while (end < draws.size() && draws[end].mesh == draws[at].mesh && draws[end].material == draws[at].material &&
+               draws[end].firstIndex == draws[at].firstIndex) {
             ++end;
         }
         if (steps.size() < view::kMostFrameSteps) {
@@ -64,7 +65,7 @@ void describeFrame(const SceneFrame& frame,
     stepsOf("translucent", std::span{frame.draws}.subspan(kOpaque), steps, leftOut);
     stepOf({.pass = "decals", .instances = static_cast<std::uint32_t>(frame.decals.size())}, steps, leftOut);
     for (const particles::EmitterDraw& kEmitter : frame.particles.emitters) {
-        stepOf({.pass = "particles", .material = kEmitter.material, .instances = kEmitter.capacity}, steps, leftOut);
+        stepOf({.pass = "particles", .material = kEmitter.material, .instances = kEmitter.count}, steps, leftOut);
     }
     stepOf(
         {.pass = "ribbons", .instances = static_cast<std::uint32_t>(frame.particles.ribbons.size())}, steps, leftOut);
@@ -79,6 +80,14 @@ void describeFrame(const SceneFrame& frame,
         {.name = "opaque_batches", .value = counted(kOpaqueSteps)},
         {.name = "drawn", .value = counted(frame.drawn)},
         {.name = "culled", .value = counted(frame.culled)},
+        {.name = "chunks", .value = counted(frame.chunks)},
+        {.name = "chunks_culled", .value = counted(frame.chunksCulled)},
+        {.name = "grounds", .value = counted(frame.grounds.size())},
+        {.name = "grounds_askew", .value = counted(frame.groundsAskew)},
+        {.name = "covers", .value = counted(frame.covers.size())},
+        {.name = "unknown_covers", .value = counted(frame.unknownCovers)},
+        {.name = "covers_over_limit", .value = counted(frame.coversOverLimit)},
+        {.name = "cleared_over_limit", .value = counted(frame.clearedOverLimit)},
         {.name = "hidden", .value = counted(frame.hidden)},
         {.name = "malformed", .value = counted(frame.malformed)},
         {.name = "unknown_meshes", .value = counted(frame.unknownMeshes)},
@@ -97,6 +106,7 @@ void describeFrame(const SceneFrame& frame,
         {.name = "decals_culled", .value = counted(frame.decalsCulled)},
         {.name = "decals_over_limit", .value = counted(frame.decalsOverLimit)},
         {.name = "emitters", .value = counted(frame.particles.emitters.size())},
+        {.name = "particles", .value = counted(frame.particles.records.size())},
         {.name = "emitters_left_out", .value = counted(frame.particles.emittersLeftOut)},
         {.name = "particles_left_out", .value = counted(frame.particles.particlesLeftOut)},
         {.name = "ribbons", .value = counted(frame.particles.ribbons.size())},
@@ -111,6 +121,7 @@ void describeFrame(const SceneFrame& frame,
         {.name = "motion_blur", .value = frame.motionBlur.enabled ? 1 : 0},
         {.name = "depth_of_field", .value = frame.depthOfField.enabled ? 1 : 0},
         {.name = "contact_shadows", .value = frame.contactShadows.enabled ? 1 : 0},
+        {.name = "fog", .value = frame.air.enabled ? 1 : 0},
         {.name = "steps", .value = counted(steps.size())},
         {.name = "steps_left_out", .value = leftOut},
     };

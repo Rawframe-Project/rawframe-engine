@@ -148,8 +148,9 @@
 
 namespace rawframe::world_kest {
 
-/// The most lines a game description may have.
-inline constexpr std::size_t kMaximumGameLines = 4096;
+/// The most lines a game description may have: enough to name as many of
+/// two kinds as a cooked game may, with what else it says.
+inline constexpr std::size_t kMaximumGameLines = 64 * 1024;
 /// The most entities one spawn line may create.
 inline constexpr std::uint32_t kMaximumSpawnCount = 1U << 20U;
 /// The `extension_points_per_game_max`.
@@ -338,10 +339,6 @@ struct GamePhysics {
     std::uint32_t substeps = 4;
 };
 
-/// From a `navigation [radius <m>] [height <m>] [step <m>] [slope <degrees>]
-/// [cell <m>]` line, which needs a `physics3d` line: one navmesh for
-/// one agent, baked on the server from the static bodies, each value the
-/// agent's or a cell's side on the ground.
 /// A kind of ground an `area <name> <per meter> [enter <cost>]` line
 /// names: what a meter of it costs a path, and what stepping into it from
 /// another costs. Its number is its place among the area lines from 2;
@@ -355,6 +352,11 @@ struct GameArea {
 /// The most area lines a game has: Maul Nav's areas 2 to 63.
 inline constexpr std::size_t kMaximumGameAreas = 62;
 
+/// From a `navigation [radius <m>] [height <m>] [step <m>] [slope <degrees>]
+/// [cell <m>] [nodes <count>] [length <m>]` line, which needs a `physics3d`
+/// line: one navmesh for one agent, baked on the server from the static
+/// bodies, with the agent's size, a cell's side on the ground and how far one
+/// search goes.
 struct GameNavigation {
     double radius = 0.4;
     double height = 1.8;
@@ -486,6 +488,23 @@ struct GameSequence {
     std::string path;
 };
 
+/// A visual effect, by the identity the game's components name it by. Its
+/// source beside the description is a `particles.vfx` document
+/// the cook keeps as a resource (`rawframe.vfx`).
+struct GameVfx {
+    std::uint64_t id = 0;
+    std::string path;
+};
+
+/// What grows on the game's grounds, by the identity a
+/// `rawframe.model.Cover` names it by. Its source beside the description is
+/// a cover document the cook keeps as a resource (`rawframe.cover`), which
+/// only a client reads.
+struct GameCover {
+    std::uint64_t id = 0;
+    std::string path;
+};
+
 /// A font UI text is shown in, by the identity a `rawframe.ui.Node`'s
 /// `font` names it by. Its source beside the description is a TrueType or
 /// OpenType font the cook rebuilds through its sanitizer (`rawframe.font`).
@@ -527,6 +546,19 @@ struct GameRenderTexture {
 /// a game declares, and the most pixels a side.
 inline constexpr std::size_t kMaximumRenderTextures = 8;
 inline constexpr std::uint32_t kMaximumRenderTextureSide = 4096;
+
+/// A terrain's layers as a texture, by the identity a material names it by:
+/// the weights of four of them, a channel each, a texel a sample, made from
+/// the terrain as the game loads and nothing cooked. `four` is which four,
+/// nought the first.
+struct GameGroundTexture {
+    std::uint64_t id = 0;
+    std::uint32_t four = 0;
+    std::string path;
+};
+
+/// The most fours of layers a line may name: a terrain has at most sixteen.
+inline constexpr std::uint32_t kMaximumGroundFours = 4;
 
 /// A local player's region of the window:
 /// its left and top edges and its width and height, each a fraction
@@ -701,9 +733,16 @@ struct GameDescription {
     std::vector<GameTilemap> tilemaps;
     /// From `sequence <16 hex digits> <file>` lines.
     std::vector<GameSequence> sequences;
+    /// From `vfx <16 hex digits> <file>` lines.
+    std::vector<GameVfx> vfx;
+    /// From `cover <16 hex digits> <file>` lines.
+    std::vector<GameCover> covers;
     /// From `rendertexture <16 hex digits> <width> <height> [every_frame |
     /// on_demand]` lines.
     std::vector<GameRenderTexture> renderTextures;
+    /// From `groundtexture <16 hex digits> weights [<which four>] <terrain
+    /// file>` lines, each file one a `mesh` line names.
+    std::vector<GameGroundTexture> groundTextures;
     /// From `material <16 hex digits> <file>` lines.
     std::vector<GameMaterial> materials;
     /// From `layout <players> (<x> <y> <width> <height>)...` lines,

@@ -21,6 +21,9 @@ inline constexpr auto kModelId = schema::ComponentTypeId::fromText("3c8e1f52-7d0
 inline constexpr auto kHatId = schema::ComponentTypeId::fromText("4c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
 inline constexpr auto kSunId = schema::ComponentTypeId::fromText("5c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
 inline constexpr auto kSkyId = schema::ComponentTypeId::fromText("6c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
+inline constexpr auto kSkyLightId = schema::ComponentTypeId::fromText("8c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
+inline constexpr auto kSunDiscId = schema::ComponentTypeId::fromText("ae8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
+inline constexpr auto kSkyChangeId = schema::ComponentTypeId::fromText("be8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
 inline constexpr auto kPointId = schema::ComponentTypeId::fromText("9c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
 inline constexpr auto kSpotId = schema::ComponentTypeId::fromText("ac8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
 inline constexpr auto kProbeId = schema::ComponentTypeId::fromText("dc8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
@@ -28,6 +31,10 @@ inline constexpr auto kDecalId = schema::ComponentTypeId::fromText("4d8e1f52-7d0
 inline constexpr auto kEmitterId = schema::ComponentTypeId::fromText("7d8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
 inline constexpr auto kPlacedId = schema::ComponentTypeId::fromText("8d8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
 inline constexpr auto kTrackedId = schema::ComponentTypeId::fromText("2f6c9a41-8b3e-4d17-a5c2-7e90d1b4f863");
+inline constexpr auto kWindId = schema::ComponentTypeId::fromText("9d8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
+inline constexpr auto kCoverId = schema::ComponentTypeId::fromText("cd8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
+inline constexpr auto kRoadId = schema::ComponentTypeId::fromText("ad8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
+inline constexpr auto kBendId = schema::ComponentTypeId::fromText("bd8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
 inline constexpr std::uint64_t kRock = 0xc1;
 
 /// The registry holds a name as a view: each is a literal.
@@ -42,6 +49,10 @@ inline std::shared_ptr<const schema::SchemaRegistry> registry() {
     builder.add(plain<Model>(kHatId, "test.hat"));
     builder.add(plain<Sun>(kSunId, "test.sun"));
     builder.add(plain<Sky>(kSkyId, "test.sky"));
+    builder.add(plain<SkyLight>(kSkyLightId, "test.sky_light"));
+    builder.add(plain<SunDisc>(kSunDiscId, "test.sun_disc"));
+    builder.add(plain<SkyChange>(kSkyChangeId, "test.sky_change"));
+    builder.add(plain<Wind>(kWindId, "test.wind"));
     builder.add(plain<PointLight>(kPointId, "test.lamp"));
     builder.add(plain<SpotLight>(kSpotId, "test.torch"));
     builder.add(plain<ReflectionProbe>(kProbeId, "test.probe"));
@@ -49,6 +60,9 @@ inline std::shared_ptr<const schema::SchemaRegistry> registry() {
     builder.add(plain<particles::ParticleEmitter>(kEmitterId, "test.emitter"));
     builder.add(plain<Placed>(kPlacedId, "test.placed"));
     builder.add(plain<Tracked>(kTrackedId, "test.tracked"));
+    builder.add(plain<Cover>(kCoverId, "test.cover"));
+    builder.add(plain<bool>(kRoadId, "test.road"));
+    builder.add(plain<SplinePoint>(kBendId, "test.bend"));
     builder.add(plain<world::Layer>(world::Layer::kComponentTypeId, world::Layer::kComponentName));
     builder.add<physics3d::Pose3D>();
     return *builder.freeze();
@@ -74,6 +88,10 @@ struct Rig {
                                 .tracking = {kTrackedId},
                                 .sun = kSunId,
                                 .sky = kSkyId,
+                                .skyLight = kSkyLightId,
+                                .skyChange = kSkyChangeId,
+                                .sunDisc = kSunDiscId,
+                                .wind = kWindId,
                                 .points = {kPointId},
                                 .spots = {kSpotId},
                                 .probes = {kProbeId},

@@ -28,6 +28,23 @@ mrhiAccess wholeOf(mrhiResourceId resource, mrhiAccessKind kind) noexcept {
 DeviceSkinning::DeviceSkinning(mrhiDevice* native) noexcept : native_(native) {
 }
 
+std::uint64_t skinnedBytesOf(const render_scene::SceneFrame& frame) noexcept {
+    if (frame.palette.empty()) {
+        return 0;
+    }
+    const auto kPosed = [](const std::vector<render_scene::SceneDraw>& draws) {
+        return static_cast<std::uint64_t>(std::ranges::count_if(draws, [](const render_scene::SceneDraw& draw) {
+            return draw.joints != 0;
+        }));
+    };
+    // A model drawn may be posed twice, as the frame before had it too.
+    const std::uint64_t kJobs =
+        (2 * kPosed(frame.draws)) + kPosed(frame.shadows.casters) + kPosed(frame.lightShadows.casters);
+    return render::bufferUploadBytes(frame.palette.size() * sizeof(render_scene::Matrix)) +
+           render::bufferUploadBytes(kJobs * kBlockBytes) +
+           render::bufferUploadBytes(kJobs * 4 * sizeof(std::uint32_t));
+}
+
 result::Status DeviceSkinning::declare(const render_scene::SceneFrame& frame,
                                        const std::map<std::uint64_t, const HeldMesh*>& usable,
                                        bool ready,

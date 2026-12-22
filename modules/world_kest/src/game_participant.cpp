@@ -321,7 +321,7 @@ public:
         RAWFRAME_TRY(queues_->addDoors(doors));
         log_ = std::make_unique<GameLog>(logSettings_);
         RAWFRAME_TRY(log_->addDoors(doors));
-        staging_ = {messages_.get(), commands_.get(), queues_.get(), log_.get()};
+        staging_ = {messages_.get(), commands_.get(), queues_.get(), log_.get(), nullptr};
         for (const GameEffect& effect : game_.effects) {
             effectClasses_.push_back(effect.effectClass);
         }
@@ -347,6 +347,8 @@ public:
         // And its tilemaps as grids, each made on its first asking.
         grids_ = std::make_unique<GameGrids>(files_->tilemaps());
         RAWFRAME_TRY(addGridDoors(doors, grids_.get()));
+        navigationTicks_ = std::make_unique<NavigationTicks>(navmesh_.get(), grids_.get());
+        staging_.back() = navigationTicks_.get();
         // And the graph its waypoints make, where it places any.
         if (game_.waypoints) {
             waypoints_ = std::make_unique<GameWaypoints>();
@@ -500,6 +502,9 @@ public:
     void stop() noexcept override {
         if (navmesh_ != nullptr) {
             navmesh_->report(emitter_);
+        }
+        if (grids_ != nullptr) {
+            grids_->report(emitter_);
         }
         if (splines_ != nullptr) {
             emitter_.log(diagnostics::Severity::Info,
@@ -1178,6 +1183,7 @@ private:
     PhysicsDoorContext doorContext_;
     std::unique_ptr<GameNavmesh> navmesh_;
     std::unique_ptr<GameGrids> grids_;
+    std::unique_ptr<NavigationTicks> navigationTicks_;
     std::unique_ptr<GameWaypoints> waypoints_;
     std::unique_ptr<GameSplines> splines_;
     std::unique_ptr<GameSequences> sequences_;
@@ -1208,7 +1214,7 @@ private:
     std::unique_ptr<QueueDoors> queues_;
     LogSettings logSettings_;
     std::unique_ptr<GameLog> log_;
-    std::array<KestStaging*, 4> staging_{};
+    std::array<KestStaging*, 5> staging_{};
     std::vector<world_replication::EffectClass> effectClasses_;
     /// Before the systems, so it outlives the machine that calls it.
     GameDebugging debugging_;

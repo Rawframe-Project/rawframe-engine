@@ -66,7 +66,7 @@ public:
 /// again for each frame in flight.
 inline constexpr std::uint32_t kFrameUploadBytes = std::uint32_t{16} << 20U;
 /// The UI's share of a frame's uploads, for its images, at the default. One
-/// image past it never shows, so an editor's viewport asks for a streamed
+/// image past it takes several frames, so an editor's viewport asks for a streamed
 /// picture within it, and an editor asks its device for more
 /// (`DeviceSettings::frameTransferBytes`).
 inline constexpr std::uint32_t kUiImageUploadBytes = kFrameUploadBytes / 4;

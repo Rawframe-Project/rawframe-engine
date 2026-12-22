@@ -5,8 +5,11 @@
 // held while anyone is interested and evicted in a deterministic order when
 // a budget needs the room, generation-checked handles that fail typed once
 // what they named is gone, and content replaced in four phases when the
-// store publishes a new catalog. One asset family per set; the family
-// decodes, this module owns the lifecycle.
+// store publishes a new catalog. A load the executors have no room for
+// waits for some, as does one past those a set has under way, so quotas pace
+// a set's loads and never fail them.
+// One asset family per set; the family decodes, this module owns the
+// lifecycle.
 
 #include "rawframe/content/store.h"
 #include "rawframe/execution/cancellation.h"
@@ -83,6 +86,11 @@ struct AssetSettings {
     std::uint64_t budgetBytes = std::uint64_t{64} * 1024 * 1024;
     std::size_t maximumAssets = 4'096;
     std::size_t maximumRequesters = 16'384;
+    /// Loads being read or decoded at once; the rest wait. The executors'
+    /// quotas are every reader's, and a set that filled them would have a
+    /// read made and waited for beside it refused for as long as it loads:
+    /// a client's five sets leave a third of the 64 free.
+    std::size_t maximumUnderway = 8;
 };
 
 struct AssetStatistics {

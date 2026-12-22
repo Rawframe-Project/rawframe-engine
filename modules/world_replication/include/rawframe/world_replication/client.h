@@ -88,8 +88,9 @@ public:
     create(network::Sessions& sessions, world::World& world, ClientReplicationSettings settings);
     ~ReplicationClient();
 
-    /// Asks `endpoint` to admit this client; asked again after a refusal,
-    /// the refusal is forgotten.
+    /// Asks `endpoint` to admit this client; asked again after a refusal or
+    /// the end of a session, what the server said then is forgotten, and a
+    /// session it admits starts as the first did.
     [[nodiscard]] result::Status connect(const network::Endpoint& endpoint, const network::Hello& hello);
 
     /// Between local ticks: drains the session and applies what arrived.
@@ -110,6 +111,11 @@ public:
     [[nodiscard]] world::EntityHandle owned() const noexcept;
     /// The newest server tick applied.
     [[nodiscard]] std::uint64_t serverTick() const noexcept;
+    /// The server tick the World is shown at, as of the last pump: the one
+    /// remote entities are shown at with interpolation, or the newest
+    /// applied. Never past the newest applied, as when a paused server sends
+    /// none, and never back within a session; nought before the first.
+    [[nodiscard]] std::uint64_t shownTick() const noexcept;
 
     /// The tick the next input sampled is for.
     [[nodiscard]] std::uint64_t nextInputTick() const noexcept;

@@ -45,6 +45,7 @@ void TextureViews::forget() noexcept {
 void TextureViews::extract(world::World& world,
                            const SceneSettings& settings,
                            double shown,
+                           const SceneWind& wind,
                            const world_animation::AnimationQueries* poses,
                            const GameCameras& cameras,
                            diagnostics::Emitter& emitter) {
@@ -124,6 +125,7 @@ void TextureViews::extract(world::World& world,
             each.scene = std::move(*made);
         }
         each.scene->shownAt(shown);
+        each.scene->blow(wind);
         each.scene->extract(world, poses);
         static_cast<void>(cameras.read(world, *each.entity, each.camera));
     }
@@ -155,6 +157,7 @@ void TextureViews::present(execution::MonotonicInstant now, ScenePictures& pictu
         each.presented = now;
         const SceneFrame& kFrame = each.scene->queue(each.camera);
         pictures.ask(kFrame.lights.environment);
+        pictures.ask(kFrame.lights.nextEnvironment);
         pictures.ask(kFrame.grading.table);
         frames_[at].frame = &kFrame;
         each.offered = &kFrame;
@@ -180,8 +183,6 @@ void TextureViews::undrawn() noexcept {
             // Counted once, where the device said it missed it too.
             missed_ += each.resend ? 0 : 1;
             each.resend = true;
-        } else if (each.scene != nullptr) {
-            each.scene->undrawn();
         }
     }
 }

@@ -288,6 +288,10 @@ struct Compare {
 /// and the whole seconds it wraps at, none when it is not wrapped.
 [[nodiscard]] result::Result<std::uint32_t> timeIn(const graph::Node& node);
 
+/// A `wind` node's input, checked: the place of the World it is asked at, a
+/// vec3; none where the node leaves it out.
+[[nodiscard]] result::Result<std::optional<Operand>> windIn(const Graph& surface, const graph::Node& node);
+
 /// A stream node, `world_position`, `world_normal`, `vertex_color`,
 /// `view_direction`, or `world_tangent`, checked: no params and no inputs.
 [[nodiscard]] result::Status streamIn(const graph::Node& node);
@@ -383,14 +387,17 @@ struct NormalMap {
 
 [[nodiscard]] result::Result<NormalMap> normalMapIn(const Graph& surface, const graph::Node& node);
 
-/// What a `sample_texture_2d` node's params say, and what its `uv` comes
-/// from, if connected. Its texture is its `texture` param's, or the
+/// What a `sample_texture_2d` or a `texel_2d` node's params say, and what
+/// its `uv` comes from, if connected, its level, if given, and for a
+/// texel's node its place. Its texture is its `texture` param's, or the
 /// texture input its `texture` input is connected to, then `input`
 /// that input's slot and the texture its default.
 struct Sampling {
     SampledTexture texture;
     std::optional<graph::Connection> uv;
     std::optional<std::size_t> input;
+    std::optional<Operand> level;
+    std::optional<Operand> at;
 };
 
 [[nodiscard]] result::Result<Sampling> sampleIn(const Graph& surface, const graph::Node& node);

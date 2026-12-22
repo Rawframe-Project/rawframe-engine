@@ -12,6 +12,7 @@
 
 #include "rawframe/composition/participant.h"
 #include "rawframe/render/device.h"
+#include "rawframe/render/uploads.h"
 #include "rawframe/result/result.h"
 
 #include <array>
@@ -33,6 +34,9 @@ inline constexpr std::size_t kMostTimedPasses = 64;
 /// The open frame as a recorder sees it (the `record`).
 struct Frame {
     Device* device = nullptr;
+    /// What the frame may upload, which every recorder's meshes and
+    /// textures take from as it declares; always there.
+    UploadBudget* uploads = nullptr;
     /// The view's size in pixels.
     std::uint32_t width = 0;
     std::uint32_t height = 0;
@@ -119,6 +123,12 @@ public:
     FrameRecorder& operator=(const FrameRecorder&) = delete;
     virtual ~FrameRecorder() = default;
 
+    /// Before any recorder declares: every byte the frame it is about to
+    /// declare into writes whatever room there is, said to `uploads`
+    /// (`UploadBudget::needs`), so that what can wait, which each takes as it
+    /// declares, takes only what is truly left. Nothing for a frame it has
+    /// nothing in.
+    virtual void plan(UploadBudget& uploads) = 0;
     /// Before the frame compiles: what it records, declared (resources,
     /// then passes in order), its draws into the picture after those of
     /// the recorders before it; nothing for a frame it has nothing in. An
@@ -187,6 +197,10 @@ struct FramerStatistics {
     std::uint64_t framesNotShown = 0;
     /// Frames asked for while the last was still on the GPU.
     std::uint64_t framesBusy = 0;
+    /// The most bytes a frame uploaded that no recorder had named
+    /// (`FrameRecorder::plan`) or taken from its share: nought, unless one
+    /// writes what it did not say.
+    std::uint64_t mostUnnamedBytes = 0;
     /// Pictures placed into adopted images, and those that were to be and
     /// were not (their pipeline being made).
     std::uint64_t imagesPlaced = 0;
@@ -306,6 +320,10 @@ public:
     /// least every `kLongestUnchanged`, so what a window lost while covered
     /// is drawn.
     virtual void unchanged(FrameRecorder& recorder) noexcept = 0;
+    /// Said before a recorder is ready: what it is there to show is still
+    /// on its way (a World whose player is not there yet), so this frame is
+    /// not one `render.tell_frames` counts.
+    virtual void waiting() noexcept = 0;
     /// How the last frame done kept up with the device.
     [[nodiscard]] virtual FramePace pace() const noexcept = 0;
     /// Times the passes of every frame from the next on, or no longer:

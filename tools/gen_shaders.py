@@ -20,7 +20,8 @@
 #
 # Each directory of containers has a stamp, containers.stamp: the Maul RHI
 # release whose tools cooked them, the flags its DXC compiles passed, and
-# each container's SHA-256. The container format has no place for them,
+# each container's SHA-256 beside that of the sources it was built from, the
+# modules it imports among them. The container format has no place for them,
 # and DXIL compiled without -Gis cannot be told apart by its bytes. DXC
 # without -Gis marks every float operation fast and folds the math, so
 # D3D12 would compute other than the source and the other APIs; this
@@ -28,11 +29,15 @@
 # passes no -Gis. `--check`, which the check runs and which needs no
 # tool, refuses a stamp without -Gis or with other flags than the
 # vendored mrhi_dxil.py passes, one of another Maul RHI release than the
-# vendored one, and a container that is missing, unstamped or not the
-# bytes stamped. It also refuses a container in a module's generated
+# vendored one, and a container that is missing, unstamped, not the
+# bytes stamped, or built from sources that have changed since. It also refuses a container in a module's generated
 # directory that no source gives, and a name a module's CMake files
 # embed that this does not make. A move of Maul RHI therefore cooks the
 # containers again.
+#
+# A cook also reads the size of every block its shaders read out of the
+# SPIR-V and refuses an interface whose `min_size` is another: WebGPU alone
+# takes that number, and refuses the pipeline where it is wrong.
 #
 # With `--material`, the three containers of each container linked with a
 # material, the scene's and the shadow's, are built linked with the
@@ -67,6 +72,7 @@ import os
 import platform
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -75,6 +81,7 @@ import urllib.request
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SHARED = os.path.join(ROOT, "modules", "render", "shaders")
 BIN = os.path.join(ROOT, "bin")
 if os.path.isdir(BIN):
     os.environ["PATH"] = BIN + os.pathsep + os.environ.get("PATH", "")
@@ -108,8 +115,8 @@ INVARIANT = ("scene",)
 # the scene declares its material extern and is linked with
 # the module that exports it, the blob's for the containers the engine
 # ships, beside the module of what a material is, and the scene's also with
-# its lighting model.
-LINKED = {"scene": ("blob_material", "material", "lighting"), "shadow": ("blob_material", "material")}
+# its lighting model and the air it is seen through.
+LINKED = {"scene": ("blob_material", "material", "light", "lighting", "air"), "shadow": ("blob_material", "material")}
 # Each linked container's vertex entry and the fragment entries drawn with
 # it, whose inputs D3D12 asks be exactly its outputs: a material may leave
 # an input unread, which Slang drops from the entry.
@@ -119,9 +126,12 @@ DRAWN_WITH = {"scene": ("vs", ("fs", "fsDecaled", "cut", "normal", "cutNormal"))
 # `--material` builds a game's, into tests/generated/NAME.CONTAINER.
 TEST_MATERIALS = (("render_scene_gpu", "checker"), ("render_scene_gpu", "faded"), ("render_scene_gpu", "faded_graph"),
                   ("render_scene_gpu", "rising_graph"), ("render_scene_gpu", "facing_graph"),
+                  ("render_scene_gpu", "windy_graph"),
+                  ("render_scene_gpu", "heights_graph"),
                   ("render_scene_gpu", "tinted_graph"), ("render_scene_gpu", "spaced_graph"),
                   ("render_scene_gpu", "coated_graph"), ("render_scene_gpu", "brushed_graph"),
-                  ("render_scene_gpu", "glass_graph"), ("render_scene_gpu", "frosted_graph"))
+                  ("render_scene_gpu", "glass_graph"), ("render_scene_gpu", "frosted_graph"),
+                  ("render_scene_gpu", "leaf_graph"))
 # Each container: its module and its name.
 CONTAINERS = (
     ("render", "display"),
@@ -135,6 +145,7 @@ CONTAINERS = (
     ("render_scene_gpu", "contact"),
     ("render_scene_gpu", "decal"),
     ("render_scene_gpu", "probe"),
+    ("render_scene_gpu", "skies"),
     ("render_scene_gpu", "resolve"),
     ("render_scene_gpu", "fxaa"),
     ("render_scene_gpu", "overlay"),
@@ -147,7 +158,7 @@ CONTAINERS = (
     ("render_scene_gpu", "temporal"),
     ("render_scene_gpu", "tonemap"),
     ("render_scene_gpu", "post"),
-    ("particles_gpu", "spawn"),
+    ("cover_gpu", "grow"),
     ("particles_gpu", "particle"),
 )
 
@@ -206,6 +217,65 @@ def containers(root):
     return held
 
 
+def sourcesOf(root):
+    """The files each container is built from, by its directory and its name
+    less its suffix: its source, its interface, what it is linked with, and
+    every module any of them imports, however deep. Ends at a module that is
+    nowhere a build looks: left out, a change of it would pass unseen."""
+    shared = os.path.join(root, "modules", "render", "shaders")
+
+    def withImports(shaders, sources, interfaces):
+        files, left = set(), list(sources)
+        while left:
+            path = left.pop()
+            if path in files:
+                continue
+            if not os.path.isfile(path):
+                sys.exit(f"gen_shaders: {os.path.relpath(path, root)} is built or imported, and is not there")
+            files.add(path)
+            with open(path, encoding="utf-8") as file:
+                left += [moduleOf(shaders, name, shared)
+                         for name in re.findall(r"^\s*(?:__exported\s+)?import\s+(\w+)\s*;", file.read(), re.M)]
+        # A container may have no interface of its own.
+        return files | {path for path in interfaces if os.path.isfile(path)}
+
+    made = {}
+    for module, name in CONTAINERS:
+        shaders = os.path.join(root, "modules", module, "shaders")
+        sources = [moduleOf(shaders, each, shared) for each in (name, *LINKED.get(name, ()))]
+        made[(os.path.join(root, "modules", module, "src", "generated"), name)] = withImports(
+            shaders, sources, [os.path.join(shaders, f"{name}.json")])
+    shaders = os.path.join(root, "modules", "render_scene_gpu", "shaders")
+    for module, name in TEST_MATERIALS:
+        tests = os.path.join(root, "modules", module, "tests")
+        given = os.path.join(tests, "materials", name)
+        for linked in LINKED:
+            # The material stands in place of the engine's own.
+            sources = [f"{given}.slang", *(moduleOf(shaders, each, shared) for each in (linked, *LINKED[linked][1:]))]
+            made[(os.path.join(tests, "generated"), f"{name}.{linked}")] = withImports(
+                shaders, sources, [f"{given}.json", os.path.join(shaders, f"{linked}.json")])
+    return made
+
+
+def digestOfSources(root, files):
+    """One digest of the files' names and texts, whatever a checkout ends
+    their lines with."""
+    whole = hashlib.sha256()
+    for path in sorted(files):
+        with open(path, "rb") as file:
+            text = file.read().replace(b"\r\n", b"\n")
+        whole.update(f"{os.path.relpath(path, root).replace(os.sep, '/')} {len(text)}\n".encode())
+        whole.update(text)
+    return whole.hexdigest()
+
+
+def sourceDigests(root, directory):
+    """By container in the directory, the digest of what it is built from."""
+    return {f"{name}{suffix}.mrsc": told
+            for (held, name), files in sourcesOf(root).items() if held == directory
+            for told in (digestOfSources(root, files),) for suffix in SUFFIXES}
+
+
 def digest(path):
     with open(path, "rb") as file:
         return hashlib.sha256(file.read()).hexdigest()
@@ -215,11 +285,12 @@ def stamp(directory, names, flags):
     lines = [
         "# Written by tools/gen_shaders.py and read by its --check: the Maul RHI",
         "# release whose tools cooked these containers, the flags its DXC",
-        "# compiles passed, and each container's SHA-256.",
+        "# compiles passed, and each container's SHA-256, then that of its sources.",
         f"maul-rhi {rhiRelease(ROOT)}",
         f"dxc-flags {' '.join(flags)}",
     ]
-    lines += [f"container {name} {digest(os.path.join(directory, name))}" for name in sorted(names)]
+    sources = sourceDigests(ROOT, directory)
+    lines += [f"container {name} {digest(os.path.join(directory, name))} {sources[name]}" for name in sorted(names)]
     with open(os.path.join(directory, STAMP), "w", encoding="utf-8", newline="\n") as file:
         file.write("\n".join(lines) + "\n")
 
@@ -272,7 +343,10 @@ def problems(root):
         elif flags is None or cooked.group(1) != " ".join(flags):
             found.append(f"{shown}: its DXIL was compiled with {cooked.group(1)}, the vendored mrhi_dxil.py "
                          f"passes {' '.join(flags) if flags else 'no flags it states'}")
-        hashes = dict(re.findall(r"^container (\S+) ([0-9a-f]{64})$", text, re.M))
+        told = re.findall(r"^container (\S+) ([0-9a-f]{64}) ([0-9a-f]{64})$", text, re.M)
+        hashes = {name: made for name, made, _ in told}
+        cookedFrom = {name: sources for name, _, sources in told}
+        current = sourceDigests(root, directory)
         for name in names:
             held = os.path.join(directory, name)
             if not os.path.isfile(held):
@@ -281,6 +355,9 @@ def problems(root):
                 found.append(f"{os.path.relpath(held, root)}: not in {STAMP}")
             elif hashes[name] != digest(held):
                 found.append(f"{os.path.relpath(held, root)}: not the bytes {STAMP} names")
+            elif cookedFrom[name] != current[name]:
+                found.append(f"{os.path.relpath(held, root)}: its sources have changed since it was cooked; "
+                             f"run tools/gen_shaders.py")
         for name in sorted(set(hashes) - set(names)):
             found.append(f"{shown}: names {name}, which no source gives")
     # A container on disk that no source gives is stamped by nothing; the
@@ -400,6 +477,75 @@ def withoutSource(spirv):
         file.write(b"".join(word.to_bytes(4, "little") for word in kept))
 
 
+def blockSizes(words):
+    """By table and slot, the bytes the shaders read at least of each buffer:
+    a block's own size, or a list's up to and with its first element."""
+    types, numbers, offsets, strides, columns, tables, slots, blocks = {}, {}, {}, {}, {}, {}, {}, []
+    at = 5
+    while at < len(words):
+        code, count = words[at] & 0xFFFF, words[at] >> 16
+        if count == 0:
+            sys.exit(f"gen_shaders: an instruction of no words at {at}")
+        given = words[at + 1:at + count]
+        if code == 71:  # OpDecorate: DescriptorSet, Binding, ArrayStride
+            for kind, told in ((34, tables), (33, slots), (6, strides)):
+                if given[1] == kind:
+                    told[given[0]] = given[2]
+        elif code == 72:  # OpMemberDecorate: Offset, MatrixStride
+            for kind, told in ((35, offsets), (7, columns)):
+                if given[2] == kind:
+                    told[(given[0], given[1])] = given[3]
+        elif code in (21, 22, 23, 24, 28, 29, 30, 32):  # The types of numbers, vectors, lists, blocks, pointers.
+            types[given[0]] = (code, given[1:])
+        elif code == 43:  # OpConstant, an array's length
+            numbers[given[1]] = given[2]
+        elif code == 59 and given[2] in (2, 12):  # OpVariable: Uniform, StorageBuffer
+            blocks.append((given[0], given[1], given[2]))
+        at += count
+
+    def sized(kind, column=0):
+        code, given = types[kind]
+        if code in (21, 22):
+            return given[0] // 8
+        if code == 23:
+            return sized(given[0]) * given[1]
+        if code == 24:
+            return column * given[1]
+        if code == 28:
+            return strides[kind] * numbers[given[1]]
+        if code == 29:
+            return strides[kind]
+        return max(offsets[(kind, member)] + sized(each, columns.get((kind, member), 0))
+                   for member, each in enumerate(given))
+
+    made = {}
+    for pointer, variable, storage in blocks:
+        block = types[pointer][1][1]
+        if types[block][0] == 30 and variable in tables:
+            size = sized(block)
+            # A uniform block is as long as its next would begin.
+            size = (size + 15) // 16 * 16 if storage == 2 else size
+            where = (tables[variable], slots[variable])
+            made[where] = max(made.get(where, 0), size)
+    return made
+
+
+def blockProblems(sizes, bindings):
+    """What the told smallest sizes have wrong: WebGPU refuses a pipeline
+    whose layout promises less than its shaders read, and a bound block
+    shorter than its layout promises; no other API looks."""
+    found = []
+    for each in bindings:
+        reads = sizes.get((each["table"], each["slot"]))
+        if reads is None or "min_size" not in each:
+            continue
+        tells = each["min_size"]
+        if tells < reads or (each["kind"] == "uniform_buffer" and tells != reads):
+            found.append(f"table {each['table']}, slot {each['slot']}: min_size is {tells}, "
+                         f"and the shaders read {reads} bytes")
+    return found
+
+
 def slangVersion():
     """The version SLANGC names, or nothing when it is missing or fails."""
     try:
@@ -475,14 +621,42 @@ def fetchSlang(folder):
     print(f"RAWFRAME_SLANGC={SLANGC}")
 
 
+def reflectionOf(work, shaders, name, material):
+    """The file that tells a container's interface: `name`'s own, or, where a
+    JSON array lies beside the material, a copy with the slots it tells: each
+    in place of the engine's of that table and slot, or added to them."""
+    told = os.path.join(shaders, f"{name}.json")
+    own = os.path.splitext(material)[0] + ".json" if material is not None else ""
+    if not os.path.exists(own):
+        return told
+    with open(told, encoding="utf-8") as file:
+        interface = json.load(file)
+    with open(own, encoding="utf-8") as file:
+        given = json.load(file)
+    taken = {(each["table"], each["slot"]) for each in given}
+    interface["bindings"] = [each for each in interface["bindings"]
+                             if (each["table"], each["slot"]) not in taken] + given
+    made = os.path.join(work, f"{name}.own.json")
+    with open(made, "w", encoding="utf-8", newline="\n") as file:
+        json.dump(interface, file)
+    return made
+
+
+def moduleOf(shaders, name, shared=SHARED):
+    """A Slang module's source: beside the container's, or the render module's, which every rendering module shares."""
+    beside = os.path.join(shaders, f"{name}.slang")
+    return beside if os.path.exists(beside) else os.path.join(shared, f"{name}.slang")
+
+
 def build(work, shaders, name, material=None):
     linked = os.path.join(work, f"{name}.spv")
     source = os.path.join(shaders, f"{name}.slang")
     # Entries of one container may read one slot as different records (a
     # particle's emitter, a ribbon's range): a pipeline holds only its own
     # entries, so Slang's overlap warning (39001) is no fault. A source
-    # imports the modules beside it (screen.slang).
-    quiet = ("-warnings-disable", "39001", "-I", shaders)
+    # imports the modules beside it (screen.slang), and those every
+    # rendering module shares, the render module's (air.slang, light.slang).
+    quiet = ("-warnings-disable", "39001", "-I", shaders, "-I", SHARED)
     inputs = (source,)
     if name in LINKED:
         # Each module compiled alone, then linked: two sources on one
@@ -492,7 +666,7 @@ def build(work, shaders, name, material=None):
         # the ones they import.
         # A material given in place of the first linked module, the
         # engine's own: a game's, generated or written by hand.
-        sources = [os.path.join(shaders, f"{module}.slang") for module in (name, *LINKED[name])]
+        sources = [moduleOf(shaders, module) for module in (name, *LINKED[name])]
         if material is not None:
             sources[1] = material
         modules = []
@@ -518,7 +692,14 @@ def build(work, shaders, name, material=None):
         invariantPosition(linked, wgsl)
     withoutSource(linked)
     run("spirv-val", "--target-env", "vulkan1.3", linked)
-    reflection = os.path.join(shaders, f"{name}.json")
+    reflection = reflectionOf(work, shaders, name, material)
+    with open(linked, "rb") as file:
+        data = file.read()
+    with open(reflection, encoding="utf-8") as file:
+        wrong = blockProblems(blockSizes([word for word, in struct.iter_unpack("<I", data)]),
+                              json.load(file).get("bindings", []))
+    if wrong:
+        sys.exit("\n".join(f"gen_shaders: {name}.json: {each}" for each in wrong))
     metal = os.path.join(work, f"{name}_metal")
     # -B, here and below: Maul RHI's tools import its container writer, and
     # no bytecode cache is written into the vendored tree.
@@ -550,7 +731,9 @@ def main():
     checkSlang()
     # `--material <source> <directory>`: each linked container built with
     # that material, written to the directory, as the cook asks for a
-    # material the blob cannot fold.
+    # material the blob cannot fold. A JSON array beside the source, of its
+    # name, tells the slots of the material's own table, and those of the
+    # engine's it reads another way.
     if len(sys.argv) == 4 and sys.argv[1] == "--material":
         shaders = os.path.join(ROOT, "modules", "render_scene_gpu", "shaders")
         with tempfile.TemporaryDirectory() as work:

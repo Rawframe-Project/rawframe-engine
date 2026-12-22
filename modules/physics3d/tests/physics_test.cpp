@@ -4,6 +4,7 @@
 #include "rawframe/physics3d/components.h"
 #include "rawframe/physics3d/errors.h"
 #include "rawframe/physics3d/physics.h"
+#include "rawframe/terrain/ground.h"
 #include "rawframe/test/test.h"
 #include "rawframe/world/schedule.h"
 #include "rawframe/world/world.h"
@@ -486,7 +487,7 @@ RAWFRAME_TEST(ACharacterAmongStaticBoxesMovesByTheSameBitsEverywhere) {
     }
     // The same bits on every compiler and target the check builds, x86-64
     // and wasm32 alike: a moved digest says why in its commit.
-    RAWFRAME_EXPECT(digest == 0x1e9f0a98e5a3f243ULL);
+    RAWFRAME_EXPECT(digest == 0x4afb3cd9a64ba7faULL);
     // Both were moved every tick.
     RAWFRAME_EXPECT(scene.physics->statistics().characterMoves == 960);
 }
@@ -742,7 +743,7 @@ RAWFRAME_TEST(StepsPlatformsPushesAndStancesMoveByTheSameBitsEverywhere) {
     RAWFRAME_EXPECT(kCounted.stepsClimbed > 0 && kCounted.characterPushes > 0 && kCounted.charactersCarried > 0);
     // The same bits on every compiler and target the check builds, x86-64
     // and wasm32 alike: a moved digest says why in its commit.
-    RAWFRAME_EXPECT(digest == 0xf914de75e8cd72e3ULL);
+    RAWFRAME_EXPECT(digest == 0x8272ba26a8c31ab7ULL);
 }
 
 RAWFRAME_TEST(ASphereSweptAndASphereOverlappedFindTheirBodies) {
@@ -818,6 +819,37 @@ world::EntityHandle meshBody(Scene& scene, const Pose3D& pose, std::uint64_t mes
 }
 
 } // namespace
+
+RAWFRAME_TEST(ATerrainIsMetWhereItIsSampled) {
+    // Every cell a saddle a meter deep, its middle a meter off were it
+    // split the other way: a ray meets the ground where heightAt has it,
+    // in cells of both diagonals and off them.
+    terrain::Ground made;
+    made.terrain.columns = 5;
+    made.terrain.rows = 5;
+    made.terrain.cell = 4;
+    for (std::int32_t sample = 0; sample < 25; ++sample) {
+        made.terrain.heights.push_back(((sample % 5) + (sample / 5)) % 2 * 1000);
+    }
+    auto ground = terrain::meshOf(made);
+    RAWFRAME_EXPECT(ground.has_value());
+    if (!ground.has_value()) {
+        return;
+    }
+    Scene scene{{.meshes = {{.id = kFloorMesh, .mesh = std::make_shared<const mesh::Mesh>(std::move(*ground))}}}};
+    const world::EntityHandle kFloor = meshBody(scene, {}, kFloorMesh);
+    scene.run(1);
+    for (int cell = 0; cell < 16; ++cell) {
+        for (const auto& [kX, kZ] : {std::pair{2.0, 2.0}, std::pair{1.0, 2.5}, std::pair{3.25, 1.5}}) {
+            const double kAcross = ((cell % 4) * 4) + kX;
+            const double kAlong = ((cell / 4) * 4) + kZ;
+            const RayHit3D kDown = scene.physics->castRay(kAcross, 5, kAlong, 0, -10, 0, physics::kEveryClass);
+            const auto kHeight = terrain::heightAt(made.terrain, kAcross, kAlong);
+            RAWFRAME_EXPECT(kDown.hit && kDown.entity == kFloor && kHeight.has_value() &&
+                            std::abs(kDown.y - *kHeight) < 0.001);
+        }
+    }
+}
 
 RAWFRAME_TEST(AMeshHoldsWhatFallsOnIt) {
     const auto kPlay = [](Scene& scene) {

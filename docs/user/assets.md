@@ -1,6 +1,6 @@
 # Assets
 
-Pictures, meshes, sounds, fonts and documents live as ordinary files beside the game description. Each has a sidecar, and the cook turns them into what a game reads. How it works is in [content](../internals/content.md).
+Pictures, meshes, sounds, fonts and documents live as ordinary files beside the game description. Each has a sidecar, and the cook turns them into what a game reads. A text file may end its lines with LF or CRLF, as your version control gives them: the game is the same, and players with either can play together. How it works is in [content](../internals/content.md).
 
 ## Sidecars
 
@@ -28,12 +28,98 @@ The resource's identity stays the same when the file is renamed or moved, so not
 | `*.rfmaterial` | `rawframe.material` | A material ([materials](../internals/materials.md)) |
 | `*.rfanim` | `rawframe.animation` | A skeleton, clip, graph or mask |
 | `*.scene` | `rawframe.scene` | A scene |
-| blockouts, terrains, tilemaps, scatters, sequences | their own importers | Meshes, tiles, placements and timelines |
+| `*.terrain` | `rawframe.terrain` | A ground ([terrains](#terrains)), drawn and collided with as a mesh |
+| `*.rfvfx` | `rawframe.vfx` | A [visual effect](#visual-effects): emitters of particles played together |
+| `*.cover` | `rawframe.cover` | What grows on the grounds ([covers](#covers)), checked and kept as written |
+| blockouts, tilemaps, scatters, sequences | their own importers | Meshes, tiles, placements and timelines |
 | `*.strings`, `*.translations` | `rawframe.text` | String tables and translations |
 | `kest.project` and its `.kest` sources | `rawframe.kest` | The compiled program |
 | `*.game` | `rawframe.game` | The game, with everything it names |
 
 A material that needs a shader of its own is compiled through the shader toolchain (see [development setup](../operations/development.md#toolchain)); without it, that material is refused and everything else cooks.
+
+## Terrains
+
+A terrain document is a ground as text: heights on a grid, how much of each layer covers it, and the cells it leaves open. The game's `mesh` line names it like any mesh.
+
+```
+terrain 2
+grid 4 3
+cell 2
+beside east valley.terrain
+layer grass a1e844c906888b94
+layer rock d42b8d7ca0f22201
+heights
+0 0 0.5 1
+0 0.25 1 1.5
+0 0.5 1.5 2
+weights rock
+00004080
+000080ff
+000080ff
+holes
+001
+000
+```
+
+| Line | Meaning |
+|---|---|
+| `grid <columns> <rows>` | The samples along +X and along +Z, 2 to 255 each way. The first sample is at the entity's origin. |
+| `cell <m>` | The meters between samples, 0.001 to 100; one unless given. |
+| `beside <west\|east\|north\|south> <file>` | The terrain that goes on past that side (west is -X, north is -Z), beside this one. Each of the two names the other. The cook refuses one that is not named back, and two edges that differ in length, or in height by more than a millimeter. Both sides of a seam are lit alike, and so are all the terrains that meet at a corner. The two may have cells of different sizes. |
+| `layer <name> <16 hex digits>` | A layer and the game's material it is drawn with, at most 16. A name is at most 64 bytes. |
+| `heights` | A row of heights in meters for each row of samples, to the millimeter, within 10 km. |
+| `weights <layer>` | How much of each sample the layer covers, two hex digits a sample, `ff` for all of it. For any layer but the first, in the layers' order; the first covers what the others leave. |
+| `holes` | A row of digits for each row of cells: `1` leaves the cell open, `0` is ground. |
+
+A static body of shape Mesh that names the terrain collides with the same ground that is drawn, holes included.
+
+Today a cell is drawn with the one layer that covers most of it; the weights are not blended in the picture yet. A ground larger than one grid is several terrains side by side, each on an entity of its own.
+
+A grid of heights holds no sheer cut: between two samples the ground slopes. Where one is needed, as round a tunnel's mouth, leave the cells open with `holes` and set a mesh in them.
+
+A document that begins `terrain 1` is no longer read. To write it again:
+
+1. Begin it with `terrain 2`, and leave out its `layers` part. That part gave each cell a layer, by its place among the `layer` lines.
+2. Write a `weights` part for each layer but the first, in their order. It has a row for each row of `heights`, so one more than `layers` had, and two digits for each height, so one pair more a row.
+3. In it, write `ff` at each corner of every cell that had the layer, and `00` everywhere else. The cell in a row's place `c` has its corners at the pairs `c` and `c + 1`, in its own row and the next.
+4. Where cells of two such layers share a corner, only one of them can have `ff` there: the weights of one sample are at most `ff` together.
+
+With two layers the borders stay where they were, but for a cell of the first layer between two of the second's, which can change hands. With more, look at the borders again.
+
+## Covers
+
+A cover document says what grows on a game's terrains without being anyone's entity: crops, grass, flowers. A client grows it around its camera from the terrains' heights and weights; the server and the simulation never see it, so nothing a game decides can hang on it. The game's `cover` line names it, and an entity's `rawframe.model.Cover` shows it.
+
+```
+cover 1
+seed 7
+ring 0.32 13 17.5
+ring 0.64 43 52
+clear game.road 3.55
+kind wheat
+on wheat 1 0.76 0.92
+on stubble 0.6 0.14 0.2
+bare 0.52 0.8
+draw 0 b0c3f1a2d4e59687 a1e844c906888b94
+draw 1 77aa1c02be4d9f35 a1e844c906888b94
+```
+
+| Line | Meaning |
+|---|---|
+| `seed <whole number>` | Another seed, another field. |
+| `ring <m> <m> <m>` | At most one clump grows in a square cell of the first number's side. Between the other two, meters from the camera, the ring thins out and the next takes over; past the last nothing grows. 1 to 4 rings, near to far, each to at most 256 cells away, and a kind is drawn in each. |
+| `clear <component> <m>` | Nothing grows within that many meters, more than none, of a spline whose entity has this component of the game's. At most 8. The component and the game's `rawframe.spline.Point` have to be replicated, or the game is refused. A closed spline is clear along its points, not from the last back to the first: a client may not have them all. Give it a last point where the first is. |
+| `kind <name>` | Begins one thing that grows, at most 16. The lines below are its own. |
+| `on <layer> <share> <least m> <most m>` | It grows on this layer, in this share (past 0, up to 1) of the cells where the ground is only that layer, between so high and so high. Layers go by their names in the terrain documents. At most 16 a kind, and 64 for all kinds together. |
+| `bare <rise over run> <rise over run>` | It thins out from the first steepness and is gone at the second. |
+| `drift <m> <from> <to>` | It gathers in patches about so many meters wide: a smooth noise from nought to one, none below the first number and all of it above the second. |
+| `wide <least> <most>` | How many times as wide as its meshes a clump is, at random between the two, 0.01 to 10. Without it a clump is as wide as it is high beside the highest of its layer. |
+| `draw <ring> <mesh> <material>` | What a clump of it is drawn as in a ring, counted from nought, by the identities of the game's `mesh` and `material` lines. The game must have both, and the material must not blend. At most 4 a ring, drawn together, and 64 for all kinds; without one, the ring has none of it. |
+
+A mesh stands a meter high with its foot at its origin, and is drawn as high as the clump. Its width is as modelled for the highest clump of a layer and narrower for lower ones, or what the kind's `wide` says. Clumps receive shadows and cast none. Their material bends them in the wind, or turns blades to the camera, through its `position_offset`. A clump is left out of view by its height and a cell of its ring round its foot, so a mesh wider than that may go at the edge of the picture.
+
+A frame shows at most 8 covers, one two entities show only once, on the 64 terrains in reach that are nearest, and keeps them clear of the 1,024 straight pieces of splines nearest the camera. It draws at most 262,144 meshes of clumps, the nearest. What does not fit is left out and counted (`covers_over_limit`, `cleared_over_limit`, `coverGroundsLeftOut`, `clumpsLeftOut`).
 
 ## Cooking
 
@@ -56,6 +142,59 @@ The cook reads every sidecar under the directory, runs each source's importer, a
 Each source that fails is one line on the error output: `rawframe-cook: <file>: <place>: <why>`. The place is the field in a sidecar (`$.settings.color`), or the entity by its id, the component and the field in a scene (`entities[<id>].game.body.height`), and the reason says what was expected (`write 1, not 1.0`). A game whose program does not compile names the first diagnostic with its file, line and column (`game/` is the directory of the description), and everything the compiler said follows, indented.
 
 You rarely run the cook yourself: `rawframe-export` cooks, and in development a server or client reads sources directly from the game directory. A recooked texture or sound reaches a running game at its new revision.
+
+## Visual effects
+
+A visual effect, `*.rfvfx`, is a JSON document of emitters of particles that play together. An entity plays one with the component `rawframe.model.Vfx`, whose `vfx` names it. Its `given` says how many of the document's first four parameters the entity gives a value, in `first` to `fourth`; the others keep the document's, so an entity that says nothing plays the effect as it is written. An effect whose emitters all have a last loop plays through once, until `restarts` moves. A view plays the 64 nearest whose capacities fit in its particles, 65,536 with one player and a quarter of that with four, so an effect of more than 16,384 is not seen in split screen by four. An effect is cosmetic: each client simulates its own. A particle is drawn unlit and upright for now: its `angle` and `turn` are read and not drawn yet, and the World's wind does not blow `game_wind` yet.
+
+```json
+{
+  "kind": "particles.vfx",
+  "formatVersion": 1,
+  "parameters": [
+    {
+      "name": "throttle",
+      "value": 1
+    }
+  ],
+  "emitters": [
+    {
+      "name": "steam",
+      "capacity": 512,
+      "rate": 40,
+      "rateParameter": "throttle",
+      "lifetime": {
+        "minimum": 4,
+        "maximum": 6
+      },
+      "speed": 6
+    }
+  ]
+}
+```
+
+It is written in one form: fields in the order below, and a field at its default left out. Lengths are in meters, times in seconds, angles in radians, and colors eight hex digits, `rrggbbaa`, as a color picker shows them. Places and ways are in the effect's own space, which its entity places and turns.
+
+A value a particle draws (`lifetime`, `speed`, `size`, `angle`, `turn`) is a number, or `minimum` and `maximum` it is drawn between, which `parameter` multiplies by one of the effect's parameters. A rate and a force's `strength` are one number for all the particles, times `rateParameter` and `strengthParameter`.
+
+A color's light is times its `brightness`, up to 1,000, which leaves its opacity alone. At 1, the default, `ffffff` is white. Above 1 it is brighter than white, so a spark or a flame blooms.
+
+An effect has up to 16 parameters and 16 emitters, whose capacities together are at most 65,536, as many particles as a view draws. With `warmup`, up to 30 seconds, it starts as if it had played that long already, so a chimney smokes from the first frame. All of that is played in the frame it starts in, so the seconds times the capacities may be at most 65,536: 512 particles for the whole 30 seconds, 65,536 for one. An emitter's fields:
+
+| Fields | What they say |
+|---|---|
+| `name`, `material`, `capacity`, `attached` | Its name in the effect; the game's material, by its 16-digit identity; the most particles alive at once; and whether they move with the effect once born |
+| `rate`, `ratePerMeter`, `rateParameter` | Particles a second and for each meter the effect goes, both times a parameter |
+| `bursts` | Particles at once: `time` in the loop, `minimum`, `maximum`, how many times in all (`cycles`, 0 for as long as it runs), `interval` between them |
+| `from` | Born of another emitter's particles: `emitter`, `event` (`birth`, `death`, `collision`), `minimum`, `maximum`, `inherit`, `color` |
+| `delay`, `duration`, `loops` | When it starts, the length of a loop (left out: without end), and how many (left out: for ever) |
+| `lifetime`, `shape` | How long a particle lives, required; and where it is born: `kind` (`point`, `line`, `circle`, `sphere`, `hemisphere`, `box`, `cone`), `at`, `radius` (left out for a cone from a point), `length`, `half` (half its sides), `angle` (how far a cone's side leans from its axis, half its opening), `depth` (how far in from its surface, 1 for anywhere in it) |
+| `heading`, `way`, `spread`, `speed`, `inherit` | Which way it sets off (`way`, `surface`, `outward`), within `spread` of the way, how fast (without a `speed` it goes no way, and the rest is left out), and its share of the effect's own velocity, for particles that are not `attached` |
+| `gravity`, `drag`, `forces` | Its acceleration in the World's axes, its drag a second, and up to eight forces: `wind`, `game_wind`, `attractor`, `vortex`, `turbulence`. One with a `reach` fades to nothing that far from `at` |
+| `collision` | `bounce`, `friction`, `lifeLoss`, `radius`, and up to eight `colliders`: `plane`, `sphere`, `box` |
+| `size`, `sizeOverLife` | Its size, and what multiplies it over its life, as keys of a `time`, which rises from 0 to 1, and a `value` |
+| `color`, `brightness`, `colorOverLife` | Its color and that color's brightness, and what multiplies both over its life, as keys of a `time`, a `color` and a `brightness` |
+| `angle`, `turn`, `flipbook`, `streak` | Its angle and how fast it turns; its material's `columns` and `rows`, and how many `cycles` it runs through them in its life (0: it keeps one cell, drawn at random); and the seconds of its past drawn as a streak |
 
 ## Naming assets in a game
 

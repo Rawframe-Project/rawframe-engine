@@ -20,6 +20,9 @@ enum class RenderSceneError : std::uint32_t {
     BadComponents = 2,
     /// A material's cooked content could not be read.
     MaterialUnreadable = 3,
+    /// A cover names a spline, a mesh or a material that the game has not or
+    /// that no client gets, or a material that blends.
+    BadCover = 4,
 };
 
 [[nodiscard]] constexpr result::ErrorCode code(RenderSceneError error) noexcept {

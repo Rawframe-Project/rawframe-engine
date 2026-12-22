@@ -19,6 +19,53 @@ std::unexpected<result::Error> refuse(result::ErrorClass errorClass, RenderScene
 
 } // namespace
 
+namespace {
+
+/// Refuses a cover that names what the game has not, or what no client has:
+/// it would grow over the road it is to keep clear of, or show nothing.
+result::Status whole(const cover::Cover& cover, const world_kest::GameFiles& files) {
+    const world_kest::GameDescription& game = files.description();
+    const auto kReaches = [&game](const world_kest::GameComponent& component) {
+        return std::ranges::contains(game.replicated, component.name) ||
+               std::ranges::any_of(game.presentation, [&component](const world_kest::GamePresentation& each) {
+                   return std::ranges::contains(each.components, component.name);
+               });
+    };
+    const auto kRefused = [](std::string_view why, std::string_view name) {
+        return std::unexpected<result::Error>{
+            refuse(result::ErrorClass::InvalidArgument, RenderSceneError::BadCover, why)
+                .error()
+                .withContext("name", name)};
+    };
+    for (const cover::Clear& kClear : cover.clears) {
+        const auto kSpline = std::ranges::find(game.components, kClear.spline, &world_kest::GameComponent::name);
+        if (kSpline == game.components.end() || !world_kest::ofEngineType(*kSpline, "rawframe.spline.Spline")) {
+            return kRefused("a cover keeps clear of a component of the game's of rawframe.spline.Spline",
+                            kClear.spline);
+        }
+        if (!kReaches(*kSpline) || std::ranges::none_of(game.components, [&](const world_kest::GameComponent& each) {
+                return world_kest::ofEngineType(each, "rawframe.spline.Point") && kReaches(each);
+            })) {
+            return kRefused("a cover keeps clear of a spline whose component and points reach a client", kClear.spline);
+        }
+    }
+    for (const cover::Kind& kKind : cover.kinds) {
+        for (const cover::Draw& kDraw : kKind.draws) {
+            if (engineMesh(kDraw.mesh) == nullptr &&
+                !std::ranges::contains(game.meshes, kDraw.mesh, &world_kest::GameMesh::id)) {
+                return kRefused("a cover's kind draws a mesh the game has", kKind.name);
+            }
+            // Those a mesh brings with it among them.
+            if (!std::ranges::contains(files.materials(), kDraw.material, &world_kest::GameMaterialResource::id)) {
+                return kRefused("a cover's kind draws with a material the game has", kKind.name);
+            }
+        }
+    }
+    return {};
+}
+
+} // namespace
+
 result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const kest::Program& program) {
     const world_kest::GameDescription& kDescription = game.description();
     GameScene loaded;
@@ -59,6 +106,16 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
             RAWFRAME_TRY(kOne(loaded.sun, component.id, "a game has at most one sun"));
         } else if (world_kest::ofEngineType(component, "rawframe.model.Sky")) {
             RAWFRAME_TRY(kOne(loaded.sky, component.id, "a game has at most one sky"));
+        } else if (world_kest::ofEngineType(component, "rawframe.model.SkyLight")) {
+            RAWFRAME_TRY(kOne(loaded.skyLight, component.id, "a game has at most one sky light"));
+        } else if (world_kest::ofEngineType(component, "rawframe.model.SkyChange")) {
+            RAWFRAME_TRY(kOne(loaded.skyChange, component.id, "a game has at most one sky change"));
+        } else if (world_kest::ofEngineType(component, "rawframe.model.SunDisc")) {
+            RAWFRAME_TRY(kOne(loaded.sunDisc, component.id, "a game has at most one sun disc"));
+        } else if (world_kest::ofEngineType(component, "rawframe.model.Fog")) {
+            RAWFRAME_TRY(kOne(loaded.fog, component.id, "a game has at most one fog"));
+        } else if (world_kest::ofEngineType(component, "rawframe.model.Wind")) {
+            RAWFRAME_TRY(kOne(loaded.wind, component.id, "a game has at most one wind"));
         } else if (world_kest::ofEngineType(component, "rawframe.model.Placed")) {
             loaded.placements.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.model.Tracked")) {
@@ -71,6 +128,12 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
             loaded.probes.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.model.Decal")) {
             loaded.decals.push_back(component.id);
+        } else if (world_kest::ofEngineType(component, "rawframe.model.Cover")) {
+            loaded.covers.push_back(component.id);
+        } else if (world_kest::ofEngineType(component, "rawframe.spline.Spline")) {
+            loaded.splines.emplace_back(component.name, component.id);
+        } else if (world_kest::ofEngineType(component, "rawframe.spline.Point")) {
+            loaded.splinePoints.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.model.PostProcess")) {
             loaded.postProcesses.push_back(component.id);
         } else if (world_kest::ofEngineType(component, particles::kEmitterType)) {
@@ -79,6 +142,8 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
             loaded.trails.push_back(component.id);
         } else if (world_kest::ofEngineType(component, particles::kBeamType)) {
             loaded.beams.push_back(component.id);
+        } else if (world_kest::ofEngineType(component, particles::kVfxType)) {
+            loaded.effects.push_back(component.id);
         }
     }
     if (loaded.models.empty()) {
@@ -213,6 +278,41 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
                            {"color", offsetof(Sky, color)},
                            {"ground", offsetof(Sky, ground)},
                            {"environment", offsetof(Sky, environment)}}));
+    RAWFRAME_TRY(kLaidOut(loaded.skyLight.has_value(),
+                          "rawframe.model.SkyLight",
+                          sizeof(SkyLight),
+                          {{"share", offsetof(SkyLight, share)},
+                           {"luminance", offsetof(SkyLight, luminance)},
+                           {"above", offsetof(SkyLight, above)},
+                           {"below", offsetof(SkyLight, below)}}));
+    RAWFRAME_TRY(kLaidOut(loaded.skyChange.has_value(),
+                          "rawframe.model.SkyChange",
+                          sizeof(SkyChange),
+                          {{"environment", offsetof(SkyChange, environment)}, {"share", offsetof(SkyChange, share)}}));
+    RAWFRAME_TRY(kLaidOut(loaded.sunDisc.has_value(),
+                          "rawframe.model.SunDisc",
+                          sizeof(SunDisc),
+                          {{"luminance", offsetof(SunDisc, luminance)},
+                           {"halo", offsetof(SunDisc, halo)},
+                           {"spread", offsetof(SunDisc, spread)}}));
+    RAWFRAME_TRY(kLaidOut(loaded.fog.has_value(),
+                          "rawframe.model.Fog",
+                          sizeof(Fog),
+                          {{"visibility", offsetof(Fog, visibility)},
+                           {"depth", offsetof(Fog, depth)},
+                           {"mist", offsetof(Fog, mist)},
+                           {"mistDepth", offsetof(Fog, mistDepth)},
+                           {"height", offsetof(Fog, height)},
+                           {"start", offsetof(Fog, start)},
+                           {"color", offsetof(Fog, color)},
+                           {"glow", offsetof(Fog, glow)}}));
+    RAWFRAME_TRY(kLaidOut(loaded.wind.has_value(),
+                          "rawframe.model.Wind",
+                          sizeof(Wind),
+                          {{"velocityX", offsetof(Wind, velocityX)},
+                           {"velocityZ", offsetof(Wind, velocityZ)},
+                           {"gust", offsetof(Wind, gust)},
+                           {"gustSize", offsetof(Wind, gustSize)}}));
     RAWFRAME_TRY(kLaidOut(!loaded.points.empty(),
                           "rawframe.model.PointLight",
                           sizeof(PointLight),
@@ -252,20 +352,56 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
                           "rawframe.model.PostProcess",
                           sizeof(PostProcess),
                           {{"material", offsetof(PostProcess, material)}, {"weight", offsetof(PostProcess, weight)}}));
-    // The particle triad as its own module reads it.
+    RAWFRAME_TRY(kLaidOut(!loaded.covers.empty(),
+                          "rawframe.model.Cover",
+                          sizeof(Cover),
+                          {{"cover", offsetof(Cover, cover)}, {"thinned", offsetof(Cover, thinned)}}));
+    if (loaded.covers.empty()) {
+        // Nothing asks where its splines are.
+        loaded.splines.clear();
+        loaded.splinePoints.clear();
+    }
+    RAWFRAME_TRY(kLaidOut(!loaded.splines.empty(), "rawframe.spline.Spline", sizeof(bool), {{"closed", 0}}));
+    RAWFRAME_TRY(kLaidOut(!loaded.splinePoints.empty(),
+                          "rawframe.spline.Point",
+                          sizeof(SplinePoint),
+                          {{"spline.slot", offsetof(SplinePoint, spline)},
+                           {"spline.generation", offsetof(SplinePoint, spline) + sizeof(std::uint32_t)},
+                           {"index", offsetof(SplinePoint, index)}}));
+    for (const world_kest::GameCoverResource& kCover : game.covers()) {
+        auto read = cover::parseCover(kCover.text);
+        if (!read.has_value()) {
+            return std::unexpected<result::Error>{std::move(read).error().withContext("name", kCover.path)};
+        }
+        RAWFRAME_TRY(whole(*read, game).transform_error([&kCover](result::Error error) {
+            return std::move(error).withContext("cover", kCover.path);
+        }));
+        loaded.coverDocuments.push_back(
+            {.id = kCover.id, .cover = std::make_shared<const cover::Cover>(*std::move(read))});
+    }
+    // The particles' components as their own module reads them.
     for (const auto& [kDeclared, kType, kSize, kFields] :
          {std::tuple{
               !loaded.emitters.empty(), particles::kEmitterType, sizeof(ParticleEmitter), particles::emitterFields()},
           std::tuple{!loaded.trails.empty(), particles::kTrailType, sizeof(Trail), particles::trailFields()},
-          std::tuple{!loaded.beams.empty(), particles::kBeamType, sizeof(Beam), particles::beamFields()}}) {
+          std::tuple{!loaded.beams.empty(), particles::kBeamType, sizeof(Beam), particles::beamFields()},
+          std::tuple{
+              !loaded.effects.empty(), particles::kVfxType, sizeof(particles::VfxPlayer), particles::vfxFields()}}) {
         if (kDeclared && !world_kest::laidOutAs(program, kType, kSize, kFields)) {
             return refuse(result::ErrorClass::InvalidArgument,
                           RenderSceneError::BadComponents,
                           "the program lays out a rawframe.model type otherwise than this engine reads it");
         }
     }
+    for (const world_kest::GameVfxResource& kEffect : game.vfx()) {
+        loaded.documents.emplace(kEffect.id, kEffect.document);
+    }
     for (const physics3d::BodyMesh& kMesh : game.meshes()) {
-        loaded.meshes.push_back(SceneMesh{.id = kMesh.id, .mesh = kMesh.mesh});
+        SceneMesh made{.id = kMesh.id, .mesh = kMesh.mesh, .ground = kMesh.ground};
+        if (made.ground != nullptr) {
+            RAWFRAME_TRY_ASSIGN(made.cut, cutOf(*made.ground));
+        }
+        loaded.meshes.push_back(std::move(made));
     }
     return loaded;
 }

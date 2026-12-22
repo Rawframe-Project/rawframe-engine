@@ -364,6 +364,7 @@ result::Status ClientPresentation::reload(std::shared_ptr<const kest::Program> p
 result::Status ClientPresentation::present(world::World& mirror,
                                            world::EntityHandle player,
                                            std::span<const world_replication::ReceivedMessage> arrived,
+                                           std::uint64_t shown,
                                            world::TickRate rate,
                                            diagnostics::Emitter emitter) {
     State& state = *state_;
@@ -380,6 +381,10 @@ result::Status ClientPresentation::present(world::World& mirror,
         state.debugDoor.drawings->advance();
     }
     state.messages->arrived(arrived);
+    if (state.systems != nullptr) {
+        state.systems->showTick(shown);
+        state.log->showTick(shown);
+    }
     RAWFRAME_TRY_ASSIGN(const world::TickReport kReport, state.schedule->runTick(mirror, state.tick, rate, emitter));
     for (const world::TickReport::Failure& failure : kReport.failures) {
         ++state.statistics.systemsFailed;
@@ -387,7 +392,7 @@ result::Status ClientPresentation::present(world::World& mirror,
                     kPresentFailed,
                     "a present system returned an error; its commands were discarded",
                     {diagnostics::field("system", std::string_view{failure.system}),
-                     diagnostics::field("tick", kReport.tick.value),
+                     diagnostics::field("tick", shown),
                      diagnostics::field("error", failure.error.description())});
     }
     if (state.animation != nullptr) {
@@ -564,8 +569,8 @@ public:
             for (std::uint64_t tick = 0; tick < std::min(kTicks, kMostTicksPerFrame); ++tick) {
                 const std::span<const world_replication::ReceivedMessage> kArrived =
                     tick == 0 ? std::span{each.arrived} : std::span<const world_replication::ReceivedMessage>{};
-                const result::Status kPresented =
-                    each.presentation->present(*kView.world, kView.owned, kArrived, rate_, emitter_);
+                const result::Status kPresented = each.presentation->present(
+                    *kView.world, kView.owned, kArrived, kView.tick.value_or(0), rate_, emitter_);
                 if (!kPresented.has_value()) {
                     emitter_.log(diagnostics::Severity::Warning,
                                  kUnpresented,

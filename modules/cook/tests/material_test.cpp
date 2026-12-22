@@ -232,11 +232,15 @@ RAWFRAME_TEST(AGraphTheBlobCannotFoldCooksWithItsOwnProgram) {
     fs::copy_file(fs::path{RAWFRAME_SURFACE_SEEDS} / "glass.material", kProject.sources / "glass.rfmaterial");
     writeText(kProject.sources / "glass.rfmaterial.rfmeta",
               sidecar("000000000000000000000000000000c8", "", "rawframe.material"));
+    // And one reading textures of its own table, in both stages.
+    fs::copy_file(fs::path{RAWFRAME_SURFACE_SEEDS} / "heights.material", kProject.sources / "heights.rfmaterial");
+    writeText(kProject.sources / "heights.rfmaterial.rfmeta",
+              sidecar("000000000000000000000000000000c9", "", "rawframe.material"));
     // Without the shader toolchain they are refused, saying it is needed.
     const std::array<Importer, 2> kBare = {audioImporter(), materialImporter()};
     const auto kRefused =
         cookSources(CookRequest{.sources = kProject.sources, .output = kProject.output, .importers = kBare});
-    RAWFRAME_EXPECT(kRefused.has_value() && kRefused->failures.size() == 5 &&
+    RAWFRAME_EXPECT(kRefused.has_value() && kRefused->failures.size() == 6 &&
                     kRefused->failures[0].code() == code(CookError::ToolFailed));
     const std::optional<ShaderTools> kTools = shaderTools();
     if (!kTools.has_value()) {
@@ -248,7 +252,7 @@ RAWFRAME_TEST(AGraphTheBlobCannotFoldCooksWithItsOwnProgram) {
     const std::array<Importer, 2> kTooled = {audioImporter(), materialImporter(kTools)};
     const auto kReport =
         cookSources(CookRequest{.sources = kProject.sources, .output = kProject.output, .importers = kTooled});
-    RAWFRAME_EXPECT(kReport.has_value() && kReport->failures.empty() && kReport->variants == 5);
+    RAWFRAME_EXPECT(kReport.has_value() && kReport->failures.empty() && kReport->variants == 6);
     if (kReport.has_value() && !kReport->failures.empty()) {
         std::printf("%s\n", std::string{kReport->failures[0].description()}.c_str());
     }
@@ -258,6 +262,7 @@ RAWFRAME_TEST(AGraphTheBlobCannotFoldCooksWithItsOwnProgram) {
     bool tinted = false;
     bool reddened = false;
     bool transmitting = false;
+    bool heights = false;
     for (const content::ManifestEntry& each :
          kManifest.has_value() ? *kManifest : std::vector<content::ManifestEntry>{}) {
         if (each.type.value == material::kMaterialType &&
@@ -272,9 +277,11 @@ RAWFRAME_TEST(AGraphTheBlobCannotFoldCooksWithItsOwnProgram) {
             const std::string kBytes = readText(kProject.output / each.locator);
             const auto kRead = material::decodeProgram(std::as_bytes(std::span{kBytes.data(), kBytes.size()}));
             found = found || (kRead.has_value() && kRead->textures.size() == 1 &&
-                              kRead->textures[0].id == 0xa44ecb4a39ac5cc8ULL &&
+                              kRead->textures[0].texture.id == 0xa44ecb4a39ac5cc8ULL &&
                               kRead->shading == material::Shading::Lit && !kRead->moves);
             rising = rising || (kRead.has_value() && kRead->textures.empty() && kRead->moves);
+            heights = heights || (kRead.has_value() && kRead->textures.size() == 8 && kRead->moves &&
+                                  kRead->textures[7].stage == material::TextureStage::Vertex);
             transmitting = transmitting || (kRead.has_value() && kRead->transmits && !kRead->moves);
             tinted = tinted || (kRead.has_value() && kRead->parameters[0] == 0 && kRead->parameters[1] == 1 &&
                                 kRead->parameters[2] == 0 && kRead->shading == material::Shading::Unlit);
@@ -288,7 +295,7 @@ RAWFRAME_TEST(AGraphTheBlobCannotFoldCooksWithItsOwnProgram) {
                         kRead.has_value() ? kRead->shadows[2].size() : 0);
         }
     }
-    RAWFRAME_EXPECT(found && rising && tinted && reddened && transmitting);
+    RAWFRAME_EXPECT(found && rising && tinted && reddened && transmitting && heights);
 }
 
 RAWFRAME_TEST(AnInstanceCooksOnlyAgainstABaseItFits) {

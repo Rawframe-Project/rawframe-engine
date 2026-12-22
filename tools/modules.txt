@@ -25,13 +25,15 @@ texture: result base
 texture_import: texture result base
 font_import: result base
 blockout: mesh result base
-terrain: mesh result base
+terrain: texture mesh result base
 tilemap: result base
 scatter: terrain mesh result base
+cover: result base
 spline: base
 sequence: result base
+vfx: document result base
 mesh_import: mesh material animation_import animation graph document result base
-cook: blockout terrain tilemap scatter sequence process localization animation material graph mesh_import mesh texture_import texture font_import ui scene world_kest input kest_library kest audio_import audio content document execution result base
+cook: blockout terrain tilemap scatter sequence vfx cover process localization animation material graph mesh_import mesh texture_import texture font_import ui scene world_kest input kest_library kest audio_import audio content document execution result base
 build: signature content document result base
 release: content document result base
 install: release content signature document result base
@@ -49,7 +51,7 @@ kest: execution result base
 kest_library: kest document result base
 scene: schema document result base
 authoring: material graph ui scene schema document result base
-authoring_session: authoring blockout terrain tilemap scatter sequence spline cook animation audio input localization texture mesh material graph ui process world_tooling view network_quic network world_kest kest_library kest content scene schema document execution result base
+authoring_session: authoring blockout terrain tilemap scatter sequence cover spline cook animation audio input localization texture mesh material graph ui process world_tooling view network_quic network world_kest kest_library kest content scene schema document execution result base
 studio: authoring_session blockout scatter sequence scene schema terrain tilemap animation world_tooling render render_scene render_scene_gpu world_runtime world_kest world_replication world_animation physics2d physics3d game_content material font_import process view ui texture document composition execution diagnostics result base
 network: composition execution diagnostics result base
 network_loopback: network composition execution diagnostics result base
@@ -60,22 +62,23 @@ world_save: world schema execution diagnostics result base
 physics: world schema execution diagnostics result base
 world_runtime: world_save world_snapshot world composition schema execution diagnostics result base
 physics2d: tilemap physics world_runtime world composition schema execution diagnostics result base
-physics3d: mesh physics world_runtime world composition schema execution diagnostics result base
+physics3d: terrain mesh physics world_runtime world composition schema execution diagnostics result base
 navigation: result base
 world_animation: animation world_runtime world composition schema execution diagnostics result base
-world_kest: world_animation animation mesh tilemap scatter sequence spline terrain scene game_content content kest_library navigation physics2d physics3d physics world_replication world_runtime world_save world_snapshot kest network world composition schema execution diagnostics document result base
+world_kest: world_animation animation mesh tilemap scatter sequence vfx spline terrain scene game_content content kest_library navigation physics2d physics3d physics world_replication world_runtime world_save world_snapshot kest network world composition schema execution diagnostics document result base
 world_replication: game_content world_runtime network world composition schema execution diagnostics result base
 world_tooling: world_replication world_runtime network world composition schema execution diagnostics document result base
 input_kest: view input document world_localization localization world_kest world_replication kest world composition execution diagnostics result base
 world_audio: view game_content assets content audio physics2d physics3d world_replication world_kest kest world composition schema execution diagnostics document result base
-particles: world diagnostics result base
+particles: vfx world diagnostics result base
 view: ui world_tooling composition execution diagnostics result base
 ui: texture composition document result base
 world_ui: ui document view game_textures assets game_content content texture graph world_localization localization world_replication world_kest kest world composition schema execution diagnostics result base
 particles_gpu: render particles result base
+cover_gpu: render cover terrain result base
 render_canvas: tilemap view particles game_textures game_content assets content material texture physics2d world_replication world_kest kest world composition schema execution diagnostics result base
-render_scene: view particles game_textures texture material graph game_content content physics3d mesh world_replication world_animation animation world_kest kest world composition schema execution diagnostics result base
-render_scene_gpu: render render_scene view particles_gpu particles material texture mesh composition diagnostics result base
+render_scene: view particles game_textures texture material graph game_content content physics3d cover spline terrain mesh world_replication world_animation animation world_kest kest world composition schema execution diagnostics result base
+render_scene_gpu: render render_scene view cover_gpu cover terrain particles_gpu particles material texture mesh composition diagnostics result base
 render_canvas_gpu: render render_canvas view ui particles_gpu particles material texture composition diagnostics result base
 scene_bake: render_scene_gpu render_scene texture_import texture world_kest graph composition diagnostics result base
 game_textures: world_kest assets content texture execution result base
@@ -98,6 +101,6 @@ scene_tool: world_kest scene kest result base
 studio_tool: studio window_host render render_canvas_gpu render_scene render_scene_gpu particles_gpu host window composition result base
 author: authoring_session authoring host process world_kest kest content scene schema document execution result base
 debug: authoring_session document result base
-animation_tool: animation_import animation content result base
+animation_tool: animation_import animation content document result base
 bake: scene_bake host game_content input_kest world_audio world_localization network_loopback render render_canvas render_canvas_gpu world_ui render_scene render_scene_gpu physics2d physics3d world_animation world_replication world_kest world_runtime composition diagnostics result base
-thumbnail_tool: render_scene_gpu render_scene render material content mesh texture schema result base
+thumbnail_tool: render_scene_gpu render_scene render material content terrain mesh texture schema result base
