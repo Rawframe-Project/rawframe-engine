@@ -18,7 +18,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DXIL = Path("third_party/maul-rhi/tools/mrhi_dxil.py")
-BASE = Path("third_party/maul-rhi/include/maul-rhi/base.h")
+RHI_TOOLS = Path("third_party/maul-rhi/tools")
+CONTRACT = Path("third_party/maul-rhi/contract/mrhi.json")
 STAMP = Path("modules/render/src/generated/containers.stamp")
 CONTAINER = Path("modules/render/src/generated/display.d3d12.mrsc")
 PINS = Path("third_party/maul-rhi/tools/shader_tools.py")
@@ -32,9 +33,10 @@ class Stamp(unittest.TestCase):
         cls.copy = Path(cls.work.name)
         listings = [path.relative_to(ROOT) for pattern in ("modules/**/CMakeLists.txt", "modules/**/*.cmake")
                     for path in ROOT.glob(pattern)]
-        for path in (Path("tools/gen_shaders.py"), DXIL, BASE, *listings):
+        for path in (Path("tools/gen_shaders.py"), CONTRACT, *listings):
             (cls.copy / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / path, cls.copy / path)
+        shutil.copytree(ROOT / RHI_TOOLS, cls.copy / RHI_TOOLS, ignore=shutil.ignore_patterns("__pycache__"))
         for directory in ROOT.glob("modules/*/*/generated"):
             if any(directory.glob("*.mrsc")):
                 shutil.copytree(directory, cls.copy / directory.relative_to(ROOT))
@@ -168,11 +170,28 @@ class Stamp(unittest.TestCase):
                                      target.read_text(), count=1, flags=re.M))
         self.assertRefused(self.changed(DXIL, other), "the vendored mrhi_dxil.py passes -Gis -Qstrip_debug")
 
-    def test_another_maul_rhi_release_is_refused(self):
-        def moved(target):
-            target.write_text(re.sub(r"^#define MRHI_VERSION_PATCH \d+$", "#define MRHI_VERSION_PATCH 99",
-                                     target.read_text(), count=1, flags=re.M))
-        self.assertRefused(self.changed(BASE, moved), "the vendored one is")
+    def test_a_cook_by_other_tools_is_refused(self):
+        def edited(of, to):
+            def change(target):
+                text = target.read_text(encoding="utf-8")
+                self.assertIn(of, text)
+                target.write_text(text.replace(of, to, 1), encoding="utf-8")
+            return change
+        # A tool of Maul RHI's, a value of its contract the writer reads, this
+        # script's pin of Slang, and an option it passes.
+        own = Path("tools/gen_shaders.py")
+        for path, of, to in ((RHI_TOOLS / "mrhi_msl.py", "import ", "import  "),
+                             (CONTRACT, '"name": "stage_vertex"', '"name": "stage_vertices"'),
+                             (own, 'SLANG_VERSION = "', 'SLANG_VERSION = "1'),
+                             (own, '"-profile", "spirv_1_6"', '"-profile", "spirv_1_5"')):
+            self.assertRefused(self.changed(path, edited(of, to)), "cooked by other tools")
+
+        # Of two branches that cooked with other tools git joins the lines.
+        def joined(target):
+            lines = target.read_text(encoding="utf-8").splitlines()
+            lines[-1] = lines[-1][:-64] + "0" * 64
+            target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self.assertRefused(self.changed(STAMP, joined), "1 of ")
 
     def test_a_cook_without_gis_is_refused_before_any_tool(self):
         def loose(target):

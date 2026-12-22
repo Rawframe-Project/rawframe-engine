@@ -5,6 +5,7 @@ What verifies a change, locally and in CI, and the time each may take.
 ## Contents
 
 - [Locally](#locally)
+- [The shader containers' stamps](#the-shader-containers-stamps)
 - [In CI](#in-ci)
 - [Tests](#tests)
 - [Fuzzing](#fuzzing)
@@ -31,6 +32,16 @@ A test reached by a change is one whose module or host is changed, or depends on
 The tests of every tier run under `tools/reap.py`, which on Linux takes over any process a test leaves behind as the test ends, and any helper a test forks away from itself, such as a daemon. Every test, and every process it starts, carries the test's name in `RAWFRAME_TEST_NAME` (the root `CMakeLists.txt` sets it), so a test's helper is left alone while the test runs. A server, client or helper still running a minute after its test ended, or ten seconds after the last test, is killed by its pid and named with its test, and the check fails: a stopped server ignores stop signals while its leak check runs, so one stuck there would otherwise outlive the run. A process that carries no test's name is killed a minute after it was handed over.
 
 The documentation check skips the paths in `tools/docs-check-exclude.txt`: `third_party` alone, the vendored code, which follows its upstream's own documentation.
+
+### The shader containers' stamps
+
+Shader containers are committed, and no check can cook them again without the shader toolchain. `tools/gen_shaders.py --check` compares them with the stamps the cook left beside them instead. A stamp holds each container's digest, that of its sources, and that of the cook that made it, which covers:
+
+- Maul RHI's tools, whole: the pins of DXC and SPIRV-Cross, the options they are run with, the Metal versions written and the container's format;
+- the values of Maul RHI's contract that its container writer reads;
+- the engine's own part, `build` in `tools/gen_shaders.py` and all it calls: the pin of Slang and the options.
+
+When one of these changes, every container is cooked again. Each container's line carries all three, because two branches that cooked with other tools change other lines, and git joins those without a conflict. A Maul RHI release that changes only its driver needs no cook. One whose driver reads a newer container format changes the writer too, so the old containers are refused.
 
 ## In CI
 
