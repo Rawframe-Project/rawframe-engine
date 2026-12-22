@@ -16,6 +16,8 @@
 #include "rawframe/world_kest/game_files.h"
 
 #include <algorithm>
+#include <functional>
+#include <set>
 #include <string>
 
 namespace rawframe::cook {
@@ -52,15 +54,27 @@ result::Result<std::string> normalize(const document::Value* settings) {
     return std::string{};
 }
 
-/// A document the description names, read and kept by that name.
-result::Result<std::string_view> keep(Reads& reads, world_kest::CookedGame& game, std::string_view path) {
-    RAWFRAME_TRY_ASSIGN(const std::span<const std::byte> kBytes, reads.file(path));
-    if (game.file(path) == nullptr) {
-        game.files.push_back(
-            world_kest::CookedGameFile{.path = std::string{path}, .text = std::string{textOf(kBytes)}});
+/// The documents the description names, each read and kept by that name,
+/// once however many of its lines name it: two sounds may be of one file.
+class Documents {
+public:
+    Documents(Reads& reads, world_kest::CookedGame& game) : reads_(&reads), game_(&game) {
     }
-    return textOf(kBytes);
-}
+
+    result::Result<std::string_view> keep(std::string_view path) {
+        RAWFRAME_TRY_ASSIGN(const std::span<const std::byte> kBytes, reads_->file(path));
+        if (kept_.emplace(path).second) {
+            game_->files.push_back(
+                world_kest::CookedGameFile{.path = std::string{path}, .text = std::string{textOf(kBytes)}});
+        }
+        return textOf(kBytes);
+    }
+
+private:
+    Reads* reads_;
+    world_kest::CookedGame* game_;
+    std::set<std::string, std::less<>> kept_;
+};
 
 result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string_view, Reads& reads) {
     const std::string_view kText = textOf(source);
@@ -74,7 +88,7 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
     }
     std::optional<KestProject> project;
     for (const std::string& program : programs) {
-        if (game.program(program) != nullptr) {
+        if (std::ranges::contains(game.programs, program, &world_kest::CookedGameProgram::path)) {
             continue;
         }
         if (!project) {
@@ -273,38 +287,39 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
     }
 
     // Each document, read as its owner reads it.
+    Documents documents{reads, game};
     if (kDescription.controls) {
-        RAWFRAME_TRY_ASSIGN(const std::string_view kActions, keep(reads, game, kDescription.controls->actions));
+        RAWFRAME_TRY_ASSIGN(const std::string_view kActions, documents.keep(kDescription.controls->actions));
         if (const auto kRead = input::readActionSet(kActions); !kRead.has_value()) {
             return unreadable("an actions document does not read", kDescription.controls->actions, kRead.error());
         }
     }
     if (!kDescription.styles.empty()) {
-        RAWFRAME_TRY_ASSIGN(const std::string_view kStyles, keep(reads, game, kDescription.styles));
+        RAWFRAME_TRY_ASSIGN(const std::string_view kStyles, documents.keep(kDescription.styles));
         if (const auto kRead = ui::readStyles(kStyles); !kRead.has_value()) {
             return unreadable("a styles document does not read", kDescription.styles, kRead.error());
         }
     }
     if (!kDescription.ui.empty()) {
-        RAWFRAME_TRY_ASSIGN(const std::string_view kUi, keep(reads, game, kDescription.ui));
+        RAWFRAME_TRY_ASSIGN(const std::string_view kUi, documents.keep(kDescription.ui));
         if (const auto kRead = ui::readDocument(kUi); !kRead.has_value()) {
             return unreadable("a UI document does not read", kDescription.ui, kRead.error());
         }
     }
     if (kDescription.audio) {
-        RAWFRAME_TRY_ASSIGN(const std::string_view kMixer, keep(reads, game, kDescription.audio->mixer));
+        RAWFRAME_TRY_ASSIGN(const std::string_view kMixer, documents.keep(kDescription.audio->mixer));
         const auto kLayout = audio::readLayout(kMixer);
         if (!kLayout.has_value()) {
             return unreadable("a mixer document does not read", kDescription.audio->mixer, kLayout.error());
         }
         for (const world_kest::GameSound& sound : kDescription.audio->sounds) {
-            RAWFRAME_TRY_ASSIGN(const std::string_view kSound, keep(reads, game, sound.path));
+            RAWFRAME_TRY_ASSIGN(const std::string_view kSound, documents.keep(sound.path));
             if (const auto kRead = audio::readSound(kSound, *kLayout); !kRead.has_value()) {
                 return unreadable("a sound document does not read against the mixer", sound.path, kRead.error());
             }
         }
         if (!kDescription.audio->acoustics.empty()) {
-            RAWFRAME_TRY_ASSIGN(const std::string_view kAcoustics, keep(reads, game, kDescription.audio->acoustics));
+            RAWFRAME_TRY_ASSIGN(const std::string_view kAcoustics, documents.keep(kDescription.audio->acoustics));
             if (const auto kRead = audio::readAcoustics(kAcoustics); !kRead.has_value()) {
                 return unreadable("an acoustics document does not read", kDescription.audio->acoustics, kRead.error());
             }

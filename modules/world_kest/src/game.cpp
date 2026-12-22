@@ -177,8 +177,8 @@ result::Result<GameDescription> parseGame(std::string_view text) {
     // What each kind has named so far; a render texture's identities are
     // the textures'.
     struct {
-        Taken animators, fonts, labels, materials, meshes, prefabs, scatters, scenes, sequences, texts, textures,
-            tilemaps;
+        Taken animators, fonts, labels, materials, meshes, prefabs, scatters, scenes, sequences, sounds, texts,
+            textures, tilemaps;
     } taken;
     while (!text.empty()) {
         const std::size_t kEnd = text.find('\n');
@@ -518,7 +518,7 @@ result::Result<GameDescription> parseGame(std::string_view text) {
             if (!kId || *kId == 0) {
                 return badLine(number, WorldKestError::BadGameLine, "a sound line is `sound <16 hex digits> <file>`");
             }
-            if (std::ranges::contains(audio.sounds, *kId, &GameSound::id)) {
+            if (!taken.sounds.takeIdentity(*kId)) {
                 return badLine(number, WorldKestError::BadGameLine, "a sound's identity is used once");
             }
             audio.sounds.push_back(GameSound{.id = *kId, .path = std::string{kWords[2]}});
@@ -1165,7 +1165,7 @@ result::Result<GameDescription> parseGame(std::string_view text) {
     }
     // A label's table is one the game's text comes from.
     for (std::size_t at = 0; at < game.labels.size(); ++at) {
-        if (!std::ranges::contains(game.texts, game.labels[at].table)) {
+        if (!taken.texts.hasFile(game.labels[at].table)) {
             return badLine(labelLines[at], WorldKestError::UnknownName, "a label's table is one a text line names");
         }
     }

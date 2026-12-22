@@ -77,9 +77,10 @@ std::string planOf(const std::filesystem::path& game,
     const auto kFiles = world_kest::GameFiles::fromDirectory(game, nullptr, world_kest::MeshReading::Named);
     if (kFiles.has_value()) {
         for (const world_kest::GameTextureResource& kTexture : kFiles->textures()) {
-            const auto kEntry =
-                std::ranges::find(entries, content::ResourceId{kTexture.texture}, &content::ManifestEntry::id);
-            if (kEntry != entries.end()) {
+            // The manifest's entries, read in their resources' order.
+            const auto kEntry = std::ranges::lower_bound(
+                entries, content::ResourceId{kTexture.texture}, {}, &content::ManifestEntry::id);
+            if (kEntry != entries.end() && kEntry->id == content::ResourceId{kTexture.texture}) {
                 plan += "texture\t" + std::to_string(kTexture.id) + "\t" + objectOf(cooked, *kEntry).string() + "\n";
             }
         }

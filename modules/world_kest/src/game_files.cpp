@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <array>
 #include <iterator>
+#include <set>
 #include <span>
 
 #if RAWFRAME_FILE_SYSTEM
@@ -40,14 +41,18 @@ std::unexpected<result::Error> unreadable(std::string_view why, std::string_view
             .withContext("path", where)};
 }
 
-/// The largest description, document, or Kest file a game reads.
+/// The largest document, sidecar, or Kest file a game reads.
 constexpr std::size_t kLargestFile = std::size_t{1} << 20U;
+/// The largest description: the lines one may have, 128 bytes each, where a
+/// line naming a mesh takes some 40.
+constexpr std::size_t kLargestDescription = kMaximumGameLines * 128;
+static_assert(kLargestDescription == std::size_t{8} << 20U);
 
 } // namespace
 
 struct GameFiles::Reader {
     /// A file by its path relative to the game's directory, at most
-    /// kLargestFile bytes.
+    /// kLargestFile bytes, or kLargestDescription the description.
     std::function<result::Result<std::string>(std::string_view path)> bytes;
     std::function<bool(std::string_view path)> exists;
     /// Every file's relative path, `/` between parts.
@@ -104,7 +109,7 @@ template <typename Reader> result::Result<std::vector<kest::SourceFile>> kestFil
 }
 
 #if RAWFRAME_FILE_SYSTEM
-result::Result<std::string> readText(const std::filesystem::path& path) {
+result::Result<std::string> readText(const std::filesystem::path& path, std::size_t most = kLargestFile) {
     std::error_code error;
     const std::uintmax_t kSize = std::filesystem::file_size(path, error);
     if (error) {
@@ -112,8 +117,10 @@ result::Result<std::string> readText(const std::filesystem::path& path) {
                                                                : "a game file does not exist",
                           path.string());
     }
-    if (kSize > kLargestFile) {
-        return unreadable("a game file is larger than 1 MiB", path.string());
+    if (kSize > most) {
+        return unreadable(most == kLargestFile ? "a game file is larger than 1 MiB"
+                                               : "a game's description is larger than 8 MiB",
+                          path.string());
     }
     std::ifstream file{path, std::ios::binary};
     std::string text{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
@@ -196,29 +203,61 @@ std::unexpected<result::Error> invalid(std::string_view why, std::string_view na
             .withContext("name", name)};
 }
 
-/// Adds a mesh's material and texture subassets, by their keys and
-/// resources; false when one's identity is a material's or texture's the
-/// game already has.
-bool addSubassets(std::string_view mesh,
-                  std::span<const std::pair<std::string, base::Bits128>> subassets,
-                  std::vector<GameTextureResource>& textures,
-                  std::vector<GameMaterialResource>& materials) {
-    for (const auto& [kKey, kResource] : subassets) {
-        const std::uint64_t kId = subassetIdentity(kResource);
-        if (kKey.starts_with("material/")) {
-            if (std::ranges::contains(materials, kId, &GameMaterialResource::id)) {
-                return false;
-            }
-            materials.push_back(GameMaterialResource{
-                .id = kId, .path = subassetPath(mesh, kKey), .material = kResource, .subasset = true});
-        } else if (kKey.starts_with("texture/")) {
-            if (std::ranges::contains(textures, kId, &GameTextureResource::id)) {
-                return false;
-            }
-            textures.push_back(GameTextureResource{.id = kId, .path = subassetPath(mesh, kKey), .texture = kResource});
+/// Joins the meshes' subassets to a game's own textures and materials, whose
+/// identities it looks up rather than searches for, since each may be
+/// thousands.
+class SubassetsOf {
+public:
+    SubassetsOf(std::vector<GameTextureResource>& textures, std::vector<GameMaterialResource>& materials)
+        : textures_(&textures), materials_(&materials) {
+        for (const GameTextureResource& kTexture : textures) {
+            textureIds_.insert(kTexture.id);
+        }
+        for (const GameMaterialResource& kMaterial : materials) {
+            materialIds_.insert(kMaterial.id);
         }
     }
-    return true;
+
+    /// Adds a mesh's material and texture subassets, by their keys and
+    /// resources; false when one's identity is a material's or texture's the
+    /// game already has.
+    [[nodiscard]] bool add(std::string_view mesh, std::span<const std::pair<std::string, base::Bits128>> subassets) {
+        for (const auto& [kKey, kResource] : subassets) {
+            const std::uint64_t kId = subassetIdentity(kResource);
+            if (kKey.starts_with("material/")) {
+                if (!materialIds_.insert(kId).second) {
+                    return false;
+                }
+                materials_->push_back(GameMaterialResource{
+                    .id = kId, .path = subassetPath(mesh, kKey), .material = kResource, .subasset = true});
+            } else if (kKey.starts_with("texture/")) {
+                if (!textureIds_.insert(kId).second) {
+                    return false;
+                }
+                textures_->push_back(
+                    GameTextureResource{.id = kId, .path = subassetPath(mesh, kKey), .texture = kResource});
+            }
+        }
+        return true;
+    }
+
+private:
+    std::vector<GameTextureResource>* textures_;
+    std::vector<GameMaterialResource>* materials_;
+    std::set<std::uint64_t> textureIds_;
+    std::set<std::uint64_t> materialIds_;
+};
+
+/// Those of a cooked game's names that begin with `prefix`: they stand
+/// together, since the names are in order.
+template <typename Named> std::span<const Named> under(const std::vector<Named>& named, std::string_view prefix) {
+    const auto kFirst = std::ranges::lower_bound(named, prefix, {}, [](const Named& each) {
+        return std::string_view{each.path};
+    });
+    const auto kEnd = std::find_if_not(kFirst, named.end(), [prefix](const Named& each) {
+        return each.path.starts_with(prefix);
+    });
+    return {kFirst, kEnd};
 }
 
 std::string hexOf(base::Bits128 id) {
@@ -816,8 +855,9 @@ result::Result<GameFiles> GameFiles::fromReader(std::string_view description,
         game.materials_.push_back(
             GameMaterialResource{.id = material.id, .path = material.path, .material = (*kSidecarRead)->id.value});
     }
+    SubassetsOf joined{game.textures_, game.materials_};
     for (const auto& [kMesh, kMapped] : subassets) {
-        if (!addSubassets(kMesh, kMapped, game.textures_, game.materials_)) {
+        if (!joined.add(kMesh, kMapped)) {
             return unreadable("a mesh's subasset whose identity the game gives another", kMesh);
         }
     }
@@ -835,9 +875,11 @@ result::Result<GameFiles> GameFiles::fromReader(std::string_view description,
 result::Result<GameFiles>
 GameFiles::fromDirectory(const std::filesystem::path& path, game_content::GameContent* content, MeshReading meshes) {
     const std::filesystem::path kDirectory = path.parent_path().empty() ? "." : path.parent_path();
+    const std::string kDescription = path.filename().string();
     const Reader kReader{.bytes =
-                             [&kDirectory](std::string_view relative) {
-                                 return readText(kDirectory / std::string{relative});
+                             [&kDirectory, &kDescription](std::string_view relative) {
+                                 return readText(kDirectory / std::string{relative},
+                                                 relative == kDescription ? kLargestDescription : kLargestFile);
                              },
                          .exists =
                              [&kDirectory](std::string_view relative) {
@@ -847,7 +889,7 @@ GameFiles::fromDirectory(const std::filesystem::path& path, game_content::GameCo
                              [&kDirectory] {
                                  return filesUnder(kDirectory);
                              }};
-    RAWFRAME_TRY_ASSIGN(GameFiles game, fromReader(path.filename().string(), kReader, content, meshes));
+    RAWFRAME_TRY_ASSIGN(GameFiles game, fromReader(kDescription, kReader, content, meshes));
     game.directory_ = kDirectory;
     return game;
 }
@@ -861,10 +903,16 @@ result::Result<GameFiles> GameFiles::fromHeld(std::string_view description,
         const auto kAt = std::ranges::lower_bound(files, path, {}, &std::pair<std::string, std::string>::first);
         return kAt != files.end() && kAt->first == path ? &*kAt : nullptr;
     };
-    const Reader kReader{.bytes = [&kFind](std::string_view path) -> result::Result<std::string> {
+    const Reader kReader{.bytes = [&kFind, description](std::string_view path) -> result::Result<std::string> {
                              const auto* file = kFind(path);
-                             if (file == nullptr || file->second.size() > kLargestFile) {
-                                 return unreadable("a game file is not held, or is larger than 1 MiB", path);
+                             if (file == nullptr) {
+                                 return unreadable("a game file is not held", path);
+                             }
+                             if (path == description ? file->second.size() > kLargestDescription
+                                                     : file->second.size() > kLargestFile) {
+                                 return unreadable(path == description ? "a game's description is larger than 8 MiB"
+                                                                       : "a game file is larger than 1 MiB",
+                                                   path);
                              }
                              return file->second;
                          },
@@ -1040,20 +1088,17 @@ result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& cont
             GameMaterialResource{.id = material.id, .path = material.path, .material = kMaterial->material});
     }
     // Each mesh's subassets, as the cook listed them under its path.
+    SubassetsOf joined{game.textures_, game.materials_};
     for (const GameMesh& declared : game.description_.meshes) {
         const std::string kPrefix = subassetPath(declared.path, "");
         std::vector<std::pair<std::string, base::Bits128>> mapped;
-        for (const CookedGameTexture& texture : kCooked.textures) {
-            if (texture.path.starts_with(kPrefix)) {
-                mapped.emplace_back(texture.path.substr(kPrefix.size()), texture.texture);
-            }
+        for (const CookedGameTexture& texture : under(kCooked.textures, kPrefix)) {
+            mapped.emplace_back(texture.path.substr(kPrefix.size()), texture.texture);
         }
-        for (const CookedGameMaterial& material : kCooked.materials) {
-            if (material.path.starts_with(kPrefix)) {
-                mapped.emplace_back(material.path.substr(kPrefix.size()), material.material);
-            }
+        for (const CookedGameMaterial& material : under(kCooked.materials, kPrefix)) {
+            mapped.emplace_back(material.path.substr(kPrefix.size()), material.material);
         }
-        if (!addSubassets(declared.path, mapped, game.textures_, game.materials_)) {
+        if (!joined.add(declared.path, mapped)) {
             return invalid("a mesh's subasset whose identity the game gives another", declared.path);
         }
     }

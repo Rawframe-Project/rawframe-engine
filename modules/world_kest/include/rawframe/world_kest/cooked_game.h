@@ -137,6 +137,10 @@ struct CookedGame {
     /// The same of sequences.
     std::vector<CookedGameSequence> sequences;
 
+    // Each lookup below searches by halves: it reads a list in path order,
+    // as `readCookedGame` gives it. In a game still being made, whose lists
+    // `writeCookedGame` puts in order, it may miss what is there.
+
     /// The document the description names `path`, or none.
     [[nodiscard]] const CookedGameFile* file(std::string_view path) const noexcept;
     /// The program it names `path`, or none.

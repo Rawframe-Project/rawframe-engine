@@ -617,6 +617,20 @@ RAWFRAME_TEST(AGameCooksWithEverythingItNames) {
     fs::remove(kGame / "runners.acoustics");
     RAWFRAME_EXPECT(kCook().failures.empty());
 
+    // Two sounds of one file, in a description that names its documents out
+    // of their order: the file is kept once.
+    fs::copy_file(kGame / "runners.mixer", kGame / "z.mixer");
+    std::string twice = kDescription + "sound 00000000000000a1 shot.sound\n";
+    twice.replace(twice.find("mixer runners.mixer"), 19, "mixer z.mixer");
+    writeText(kGame / "runners.game", twice);
+    RAWFRAME_EXPECT(kCook().failures.empty());
+    const auto kShared = kCooked();
+    RAWFRAME_EXPECT(kShared.has_value() && kShared->text == twice &&
+                    std::ranges::count(kShared->files, "shot.sound", &world_kest::CookedGameFile::path) == 1);
+    writeText(kGame / "runners.game", kDescription);
+    fs::remove(kGame / "z.mixer");
+    RAWFRAME_EXPECT(kCook().failures.empty());
+
     // A scene it names is named by its resource; one without a sidecar is
     // refused, and one that does not read is its importer's failure.
     writeText(kGame / "runners.game", readText(kGame / "runners.game") + "scene extra.scene\n");

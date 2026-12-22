@@ -42,6 +42,10 @@ public:
         return files_.emplace(file).second;
     }
 
+    [[nodiscard]] bool hasFile(std::string_view file) const {
+        return files_.contains(file);
+    }
+
 private:
     std::set<std::uint64_t> identities_;
     std::set<std::string, std::less<>> files_;

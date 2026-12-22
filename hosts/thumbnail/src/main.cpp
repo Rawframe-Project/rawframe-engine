@@ -184,9 +184,13 @@ std::vector<std::byte> halved(const std::vector<std::byte>& pixels, std::uint32_
     return made;
 }
 
-/// The most lines a plan holds, and bytes: a plan past them is refused.
-constexpr std::size_t kMostLines = 16384;
-constexpr std::uintmax_t kMostPlanBytes = std::uintmax_t{4} << 20U;
+/// The most lines a plan holds, and bytes: a plan past them is refused. The
+/// session asks for at most 1,024 pictures, and names beside them every
+/// material of the cook, whose manifest has at most 65,536 entries, and
+/// every texture of the game, at most 16,384; a line is a few words and one
+/// object's path.
+constexpr std::size_t kMostLines = 1024 + (64 * 1024) + (16 * 1024);
+constexpr std::uintmax_t kMostPlanBytes = std::uintmax_t{kMostLines} * 512;
 
 /// One thing a plan asks drawn.
 struct Asked {
