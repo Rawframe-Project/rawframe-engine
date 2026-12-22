@@ -821,7 +821,7 @@ world::EntityHandle meshBody(Scene& scene, const Pose3D& pose, std::uint64_t mes
 } // namespace
 
 RAWFRAME_TEST(ATerrainIsMetWhereItIsSampled) {
-    // Every cell a saddle a meter deep, its middle a meter off were it
+    // Every cell a saddle about a meter deep, its middle a meter off were it
     // split the other way: a ray meets the ground where heightAt has it,
     // in cells of both diagonals and off them.
     terrain::Ground made;
@@ -829,7 +829,7 @@ RAWFRAME_TEST(ATerrainIsMetWhereItIsSampled) {
     made.terrain.rows = 5;
     made.terrain.cell = 4;
     for (std::int32_t sample = 0; sample < 25; ++sample) {
-        made.terrain.heights.push_back(((sample % 5) + (sample / 5)) % 2 * 1000);
+        made.terrain.heights.push_back((((sample % 5) + (sample / 5)) % 2 * 1000) + (sample * 37 % 200));
     }
     auto ground = terrain::meshOf(made);
     RAWFRAME_EXPECT(ground.has_value());
@@ -849,6 +849,15 @@ RAWFRAME_TEST(ATerrainIsMetWhereItIsSampled) {
                             std::abs(kDown.y - *kHeight) < 0.001);
         }
     }
+    // Nor does a ray pass between two triangles, at whole meters, where
+    // things stand: every cell's edges, corners and diagonals.
+    std::size_t missed = 0;
+    for (int along = 1; along < 16; ++along) {
+        for (int across = 1; across < 16; ++across) {
+            missed += scene.physics->castRay(across, 5, along, 0, -10, 0, physics::kEveryClass).hit ? 0 : 1;
+        }
+    }
+    RAWFRAME_EXPECT(missed == 0);
 }
 
 RAWFRAME_TEST(AMeshHoldsWhatFallsOnIt) {
