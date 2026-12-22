@@ -30,6 +30,7 @@ constexpr mrhiFormat kDepthFormat = mrhi_formatDepth32Float;
 /// Each point's normal and roughness, the prepass's auxiliary target when
 /// a screen-space effect asks for it.
 constexpr mrhiFormat kSurfaceFormat = mrhi_formatRgba16Float;
+constexpr mrhiFormat kBentFormat = mrhi_formatRgb10a2Unorm;
 /// What of the light from all around reaches each point.
 constexpr mrhiFormat kAmbientFormat = mrhi_formatR8Unorm;
 /// What each point reflects of the picture before, and how much.

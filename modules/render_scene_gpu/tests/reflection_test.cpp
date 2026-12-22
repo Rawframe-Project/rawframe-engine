@@ -1,7 +1,8 @@
 // The screen-space reflections on lavapipe: a mirror floor shows
 // the red block standing on it below the block's foot with the
 // reflections, where without them it shows only the sky's light; and the
-// first frame, with no picture before, draws none.
+// first frame, with no picture before, draws none. Where the floor's normal
+// map leans, what it mirrors moves, and the ambient occlusion does not.
 
 #include "fixture.h"
 #include "rawframe/render/frame.h"
@@ -11,7 +12,10 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 using namespace rawframe;
@@ -171,4 +175,82 @@ RAWFRAME_TEST(WhatAMirrorShowsGetsTheAirOnce) {
                 kBlackShown);
     RAWFRAME_EXPECT(kWhite > 0.2F && std::abs(kWhite - kWhiteShown) < kWhite * 0.15F);
     RAWFRAME_EXPECT(kBlack > 0.05F && kBlack < 0.95F && std::abs(kBlack - kBlackShown) < kBlack * 0.15F);
+}
+
+RAWFRAME_TEST(ALeaningNormalMapTurnsWhatAFloorMirrorsAndDoesNotDarkenIt) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    // Every normal thirty degrees along the floor, (0.5, 0, 0.87) as a
+    // normal map holds it: what the floor mirrors is off to that side.
+    texture::Texture texel{.format = texture::Format::Rgba8};
+    texel.levels.push_back(
+        {.width = 1, .height = 1, .bytes = {std::byte{191}, std::byte{128}, std::byte{238}, std::byte{255}}});
+    const auto kLeaning = std::make_shared<const texture::Texture>(std::move(texel));
+    const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) {
+        return id == 0xdf ? kLeaning : nullptr;
+    };
+    const auto kDrawn = [&](bool leaning, bool reflecting, bool occluded) {
+        SceneFrame frame = hall(reflecting);
+        frame.textures = {{}, {}};
+        if (leaning) {
+            // Its flag that its normal texture bends it.
+            frame.materials[1][15] = 16;
+            frame.textures[1].normal.id = 0xdf;
+        }
+        if (!reflecting) {
+            // A dull floor, lit from all around, with nothing on it.
+            frame.materials[1][3] = 0;
+            frame.materials[1][7] = 1;
+            frame.draws.pop_back();
+            frame.lights.ground = frame.lights.sky;
+        }
+        frame.occlusion = {.enabled = occluded, .radius = 1, .intensity = 1};
+        std::optional<std::vector<std::byte>> pixels;
+        for (std::uint64_t index = 0; index < 8; ++index) {
+            frame.temporal.jitter = render_scene::temporalJitter(index);
+            frame.temporal.history = index > 0;
+            pixels = drawn(**framer, **made, frame, kMeshes, kTextures);
+        }
+        return pixels;
+    };
+    const auto kFlat = kDrawn(false, true, false);
+    const auto kBent = kDrawn(true, true, false);
+    const auto kOpen = kDrawn(true, false, false);
+    const auto kOccluded = kDrawn(true, false, true);
+    RAWFRAME_EXPECT(kFlat.has_value() && kBent.has_value() && kOpen.has_value() && kOccluded.has_value());
+    if (!kFlat.has_value() || !kBent.has_value() || !kOpen.has_value() || !kOccluded.has_value()) {
+        return;
+    }
+    // The block's lowest row down the middle, as the test before finds it.
+    constexpr std::uint32_t kFoot = 23;
+    // The floor's red pixels, from below the block's foot.
+    const auto kRed = [](const std::vector<std::byte>& pixels) {
+        std::uint32_t count = 0;
+        for (std::uint32_t row = kFoot + 4; row < kSide; ++row) {
+            count += red(at(pixels, kSide / 2, row)) ? 1 : 0;
+        }
+        return count;
+    };
+    const std::array<int, 3> kBefore = at(*kOpen, kSide / 2, kSide - 8);
+    const std::array<int, 3> kAfter = at(*kOccluded, kSide / 2, kSide - 8);
+    std::printf("red down the middle: flat %u, bent %u; the floor open %d, occluded %d; occluded frames %llu\n",
+                kRed(*kFlat),
+                kRed(*kBent),
+                kBefore[1],
+                kAfter[1],
+                static_cast<unsigned long long>((*made)->statistics().framesOccluded));
+    RAWFRAME_EXPECT(kRed(*kBent) + 4 < kRed(*kFlat));
+    RAWFRAME_EXPECT((*made)->statistics().framesOccluded > 0 && kBefore[1] > 60 &&
+                    std::abs(kAfter[1] - kBefore[1]) <= 2);
 }

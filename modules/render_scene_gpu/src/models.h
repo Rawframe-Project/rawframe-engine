@@ -73,6 +73,8 @@ public:
     [[nodiscard]] mrhiResourceId motion() const noexcept;
     [[nodiscard]] mrhiResourceId depth() const noexcept;
     [[nodiscard]] mrhiResourceId surfaces() const noexcept;
+    /// Beside the surfaces, the normals their materials bent.
+    [[nodiscard]] mrhiResourceId bent() const noexcept;
     [[nodiscard]] std::uint32_t samples() const noexcept;
     [[nodiscard]] bool surfaced() const noexcept;
 
@@ -110,10 +112,12 @@ private:
     mrhiResourceId motion_{};
     mrhiResourceId depth_{};
     mrhiResourceId surfaces_{};
+    mrhiResourceId bent_{};
     mrhiResourceId sampledScene_{};
     mrhiResourceId sampledMotion_{};
     mrhiResourceId sampledDepth_{};
     mrhiResourceId sampledSurfaces_{};
+    mrhiResourceId sampledBent_{};
     mrhiPassId prepass_{};
     mrhiPassId resolve_{};
     mrhiPassId lit_{};

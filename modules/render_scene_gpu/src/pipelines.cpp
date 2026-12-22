@@ -418,8 +418,9 @@ std::array<mrhiGraphicsPipelineDef, 2> surfacing(const mrhiGraphicsPipelineDef& 
     surfacesDef.labelLength = kSurfacesLabel.size();
     surfacesDef.fragmentEntry = "normal";
     surfacesDef.fragmentEntryLength = 6;
-    surfacesDef.colorTargetCount = 1;
+    surfacesDef.colorTargetCount = 2;
     surfacesDef.colorTargets[0].format = kSurfaceFormat;
+    surfacesDef.colorTargets[1].format = kBentFormat;
     mrhiGraphicsPipelineDef cutSurfacesDef = surfacesDef;
     constexpr std::string_view kCutSurfacesLabel = "rawframe.scene.depth.surfaces.masked";
     cutSurfacesDef.label = kCutSurfacesLabel.data();

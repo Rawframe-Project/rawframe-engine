@@ -50,8 +50,9 @@ public:
     /// What each point reflects, pre-exposed, and how much in its alpha.
     [[nodiscard]] mrhiResourceId reflected() const noexcept;
 
-    /// Its pass, after the prepass that wrote `depth` and `surfaces`.
-    result::Status addPasses(mrhiResourceId depth, mrhiResourceId surfaces);
+    /// Its pass, after the prepass that wrote `depth`, `surfaces`, and
+    /// `bent`, the normals the materials bent.
+    result::Status addPasses(mrhiResourceId depth, mrhiResourceId surfaces, mrhiResourceId bent);
 
     /// Its write, in the upload pass.
     result::Status write(mrhiPassId upload);
@@ -73,6 +74,7 @@ private:
     mrhiResourceId before_{};
     mrhiResourceId depth_{};
     mrhiResourceId surfaces_{};
+    mrhiResourceId bent_{};
     mrhiResourceId reflected_{};
     mrhiPassId pass_{};
 };

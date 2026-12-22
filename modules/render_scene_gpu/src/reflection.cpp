@@ -62,13 +62,14 @@ mrhiResourceId ReflectionPass::reflected() const noexcept {
     return reflected_;
 }
 
-result::Status ReflectionPass::addPasses(mrhiResourceId depth, mrhiResourceId surfaces) {
+result::Status ReflectionPass::addPasses(mrhiResourceId depth, mrhiResourceId surfaces, mrhiResourceId bent) {
     if (!enabled_) {
         return {};
     }
     depth_ = depth;
     surfaces_ = surfaces;
-    const std::array<mrhiAccess, 4> kReads = {mrhiAccess{.resource = depth_,
+    bent_ = bent;
+    const std::array<mrhiAccess, 5> kReads = {mrhiAccess{.resource = depth_,
                                                          .kind = mrhi_accessSampled,
                                                          .range = {.baseMip = 0,
                                                                    .mipCount = MRHI_REMAINING,
@@ -76,6 +77,7 @@ result::Status ReflectionPass::addPasses(mrhiResourceId depth, mrhiResourceId su
                                                                    .layerCount = 1,
                                                                    .aspect = mrhi_aspectDepthOnly}},
                                               wholeOf(surfaces_, mrhi_accessSampled),
+                                              wholeOf(bent_, mrhi_accessSampled),
                                               wholeOf(before_, mrhi_accessSampled),
                                               wholeOf(blockResource_, mrhi_accessUniform)};
     mrhiPassDef def = mrhiDefaultPassDef();
@@ -107,11 +109,12 @@ result::Status ReflectionPass::record(const Pipelines& pipelines) {
     if (!enabled_) {
         return {};
     }
-    const std::array<mrhiBinding, 5> kBindings = {depthAt(0, depth_),
+    const std::array<mrhiBinding, 6> kBindings = {depthAt(0, depth_),
                                                   textureAt(1, surfaces_),
                                                   textureAt(2, before_),
                                                   samplerAt(3, pipelines.filteredSampler),
-                                                  bufferAt(4, blockResource_, sizeof(ReflectionBlock))};
+                                                  bufferAt(4, blockResource_, sizeof(ReflectionBlock)),
+                                                  textureAt(5, bent_)};
     if (mrhiResult outcome = mrhi_success;
         (outcome = mrhiPass_Begin(native_, pass_)) != mrhi_success ||
         (outcome = mrhiPass_SetGraphicsPipeline(native_, pass_, pipelines.march.pipeline)) != mrhi_success ||

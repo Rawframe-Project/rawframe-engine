@@ -726,7 +726,7 @@ struct SceneRenderer::State {
         shadows->readBy(reads);
         RAWFRAME_TRY(models->addPrepass(reads));
         RAWFRAME_TRY(occlusion->addPasses(models->depth(), models->surfaces()));
-        RAWFRAME_TRY(reflecting->addPasses(models->depth(), models->surfaces()));
+        RAWFRAME_TRY(reflecting->addPasses(models->depth(), models->surfaces(), models->bent()));
         RAWFRAME_TRY(contact->addPasses(models->depth()));
         // The models, then the sky where none lies, drawn with the exposure
         // the device holds, reading what the occlusion found and
@@ -1122,7 +1122,7 @@ SceneRenderer::made(render::Device& device, RendererLimits limits, const SceneRe
     state->reflecting->timeBy(state->timer);
     state->contact.emplace(device.native());
     state->sampleCounts = 0xFF;
-    for (const mrhiFormat kFormat : {kSceneFormat, kMotionFormat, kDepthFormat, kSurfaceFormat}) {
+    for (const mrhiFormat kFormat : {kSceneFormat, kMotionFormat, kDepthFormat, kSurfaceFormat, kBentFormat}) {
         state->sampleCounts &= device.sampleCounts(static_cast<std::uint32_t>(kFormat));
     }
     state->shadows.emplace(device.native());

@@ -38,10 +38,12 @@ result::Status ModelPasses::declare(
         ++behindLevels_;
     }
     surfaces_ = {};
+    bent_ = {};
     sampledScene_ = {};
     sampledMotion_ = {};
     sampledDepth_ = {};
     sampledSurfaces_ = {};
+    sampledBent_ = {};
     resolve_ = {};
     // The lit pipeline writes the motion whether or not it is read; the
     // twins only where the frame is multisampled.
@@ -50,10 +52,12 @@ result::Status ModelPasses::declare(
           std::tuple{kMotionFormat, &motion_, 1U, true},
           std::tuple{kDepthFormat, &depth_, 1U, true},
           std::tuple{kSurfaceFormat, &surfaces_, 1U, surfaced},
+          std::tuple{kBentFormat, &bent_, 1U, surfaced},
           std::tuple{kSceneFormat, &sampledScene_, samples, samples > 1},
           std::tuple{kMotionFormat, &sampledMotion_, samples, samples > 1},
           std::tuple{kDepthFormat, &sampledDepth_, samples, samples > 1},
           std::tuple{kSurfaceFormat, &sampledSurfaces_, samples, samples > 1 && surfaced},
+          std::tuple{kBentFormat, &sampledBent_, samples, samples > 1 && surfaced},
           std::tuple{kSceneFormat, &behind_, 1U, transmits}}) {
         if (!kWanted) {
             continue;
@@ -106,7 +110,8 @@ result::Status ModelPasses::addPrepass(const std::vector<mrhiAccess>& reads) {
     def.accessCount = static_cast<std::uint32_t>(reads.size());
     if (surfaced_) {
         target(def.colorTargets[0], sampledSurfaces_, surfaces_, {.red = 0, .green = 1, .blue = 0, .alpha = 1});
-        def.colorTargetCount = 1;
+        target(def.colorTargets[1], sampledBent_, bent_, {.red = 0.5F, .green = 1, .blue = 0.5F, .alpha = 1});
+        def.colorTargetCount = 2;
     }
     def.depthTarget = depthTarget();
     if (timer_ != nullptr) {
@@ -466,6 +471,10 @@ mrhiResourceId ModelPasses::depth() const noexcept {
 
 mrhiResourceId ModelPasses::surfaces() const noexcept {
     return surfaces_;
+}
+
+mrhiResourceId ModelPasses::bent() const noexcept {
+    return bent_;
 }
 
 std::uint32_t ModelPasses::samples() const noexcept {
