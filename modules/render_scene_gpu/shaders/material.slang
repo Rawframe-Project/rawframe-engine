@@ -13,7 +13,8 @@ module material;
 // base texture's color multiplies the base color, four when its alpha
 // multiplies the opacity, eight when the emission texture's color
 // multiplies the emission, sixteen when the normal texture bends the
-// normal; the base, packed, emission, and normal textures' scale and
+// normal, thirty-two when it blends, sixty-four when it is double-sided;
+// the base, packed, emission, and normal textures' scale and
 // offset; the packed texture's channels for the metalness, the
 // roughness, and the occlusion, and the normal's scale.
 [[vk::binding(9, 0)]] public StructuredBuffer<float4> materials;

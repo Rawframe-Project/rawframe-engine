@@ -1,17 +1,26 @@
 // The bloom on lavapipe: a small, very bright glowing box in the
 // dark spreads light around itself with the bloom, where without it the
-// dark stays dark; the more the camera asks, the more it spreads.
+// dark stays dark; the more the camera asks, the more it spreads. And
+// no texel blacks out a picture: neither one whose surface faces the eye
+// exactly, nor one that glows without end.
 
 #include "fixture.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render_scene_gpu/renderer.h"
 #include "rawframe/test/test.h"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
+#include <limits>
+#include <vector>
 
 using namespace rawframe;
 using namespace rawframe::scene_fixture;
+using render_scene::SceneDraw;
 using render_scene::SceneFrame;
 
 namespace {
@@ -79,4 +88,112 @@ RAWFRAME_TEST(ABrightGlowSpreadsWithTheBloom) {
     RAWFRAME_EXPECT(middle[0][0] > 200 && beside[0][0] < 3);
     RAWFRAME_EXPECT(beside[1][0] > beside[0][0] + 10 && beside[2][0] > beside[1][0] + 10);
     RAWFRAME_EXPECT(middle[2][0] > 150);
+}
+
+namespace {
+
+/// How many of a picture's pixels are black, and the darkest's green.
+std::array<int, 2> blackIn(const std::vector<std::byte>& pixels) {
+    std::array<int, 2> found = {0, 255};
+    for (std::uint32_t y = 0; y < kSide; ++y) {
+        for (std::uint32_t x = 0; x < kSide; ++x) {
+            const std::array<int, 3> kAt = at(pixels, x, y);
+            found[0] += kAt[0] + kAt[1] + kAt[2] == 0 ? 1 : 0;
+            found[1] = std::min(found[1], kAt[1]);
+        }
+    }
+    return found;
+}
+
+} // namespace
+
+RAWFRAME_TEST(ASurfaceThatFacesTheEyeIsNeverBlack) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(framer.has_value());
+    if (!framer.has_value()) {
+        return;
+    }
+    const auto kBall = render_scene::engineMesh(render_scene::kSphere);
+    const render_scene_gpu::MeshSource kMeshes = [&](std::uint64_t) {
+        return kBall;
+    };
+    // The inside of a ball about the eye, its normals turned inward: every
+    // pixel's surface faces the eye exactly, and the cosine between them
+    // rounds to a hair over one in about a quarter of them. With the bloom
+    // one that is not a number would take the whole picture.
+    SceneFrame frame = looking();
+    frame.shadows.count = 0;
+    SceneDraw inside = box(0, 3, {1, 1, 1, 1}, render_scene::kSphere);
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        inside.normal[(axis * 4) + axis] *= -1;
+    }
+    frame.draws = {inside};
+    for (const bool kBlooms : {false, true}) {
+        auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+        RAWFRAME_EXPECT(made.has_value());
+        if (!made.has_value()) {
+            return;
+        }
+        frame.bloom = {.enabled = kBlooms, .intensity = 0.05F};
+        const auto kPixels =
+            kBlooms ? drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::framesBloomed)
+                    : drawn(**framer, **made, frame, kMeshes);
+        RAWFRAME_EXPECT(kPixels.has_value());
+        if (!kPixels.has_value()) {
+            return;
+        }
+        const std::array<int, 2> kBlack = blackIn(*kPixels);
+        std::printf(
+            "bloom %d: %d of %u pixels black, the darkest %d\n", kBlooms ? 1 : 0, kBlack[0], kSide * kSide, kBlack[1]);
+        RAWFRAME_EXPECT(kBlack[0] == 0 && kBlack[1] > 60);
+    }
+}
+
+RAWFRAME_TEST(ALightWithoutEndBlacksOutNothing) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(framer.has_value());
+    if (!framer.has_value()) {
+        return;
+    }
+    const auto kBox = render_scene::engineMesh(render_scene::kBox);
+    const render_scene_gpu::MeshSource kMeshes = [&](std::uint64_t) {
+        return kBox;
+    };
+    // A small box that glows without end before a grey sky, through the
+    // passes that spread one texel over others.
+    for (const bool kTemporal : {false, true}) {
+        SceneFrame frame = looking(kTemporal);
+        frame.shadows.count = 0;
+        SceneDraw lamp = box(4, 0.2F, {1, 1, 1, 1});
+        lamp.material = 1;
+        render_scene::MaterialBlob endless = render_scene::noMaterial();
+        endless[8] = endless[9] = endless[10] = std::numeric_limits<float>::infinity();
+        frame.materials = {render_scene::noMaterial(), endless};
+        frame.draws = {lamp};
+        frame.bloom = {.enabled = true, .intensity = 0.05F};
+        auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+        RAWFRAME_EXPECT(made.has_value());
+        if (!made.has_value()) {
+            return;
+        }
+        const auto kPixels =
+            drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::framesBloomed);
+        RAWFRAME_EXPECT(kPixels.has_value());
+        if (!kPixels.has_value()) {
+            return;
+        }
+        const std::array<int, 2> kBlack = blackIn(*kPixels);
+        const int kLamp = at(*kPixels, kSide / 2, kSide / 2)[1];
+        std::printf(
+            "temporal %d: %d of %u pixels black, the lamp %d\n", kTemporal ? 1 : 0, kBlack[0], kSide * kSide, kLamp);
+        RAWFRAME_EXPECT(kBlack[0] == 0 && kLamp > 240);
+    }
 }

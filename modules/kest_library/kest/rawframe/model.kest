@@ -90,7 +90,8 @@ const GRID: u64 = 0x69141af91800441e
 // unbounded. `exposure` is the camera's EV100: 15 for a sunny
 // day, lower for dimmer scenes. `tonemapper` maps its light for display:
 // AGX (nought, the default), PBR_NEUTRAL for
-// colours reproduced as authored, or LINEAR for measuring; each keeps
+// colours reproduced as authored, ACES for a film's stronger contrast and
+// color, as many games are graded for, or LINEAR for measuring; each keeps
 // middle grey where AgX puts it, and another value is AgX. A camera with a
 // field of view not above nought draws nothing. Without one, a client's
 // view looks at its player from behind and above.
@@ -127,6 +128,7 @@ struct View {
 const AGX: u32 = 0
 const PBR_NEUTRAL: u32 = 1
 const LINEAR: u32 = 2
+const ACES: u32 = 3
 
 // Where a camera's offsets are from: its entity's pose (FOLLOW,
 // nought, the default) or the World's origin (FIXED).
@@ -254,7 +256,8 @@ struct AutoExposure {
 // most 0.35), which widens its shadows away from their casters where the
 // view's shadows harden at contact; nought is a point. A game
 // declares at most one sun; without one, a sun at noon, the Sun's size,
-// lights the World.
+// lights the World. The server sets it where the game replicates the component;
+// where not, each client's own systems do.
 struct Sun {
     directionX: f32
     directionY: f32
@@ -276,12 +279,43 @@ struct Sun {
 // material names a texture), seen behind everything and lighting and
 // reflected by every surface, its light times `luminance` in `color`; the
 // picture's lower half is then the ground, and `ground` gives nothing.
-// Nought, or a texture that is not an environment, is none.
+// Nought, or a texture that is not an environment, is none. The server
+// sets it where the game replicates the component; where not, each client's
+// own systems do.
 struct Sky {
     luminance: f32
     color: u32
     ground: u32
     environment: u64
+}
+
+// The air, on any entity: what is far fades into the light the air
+// scatters toward the eye, the sun's and the sky's, so its color follows
+// theirs, and the sky is seen through the same air, so a far land ends in
+// just the color behind it. A haze and a mist, each as thick at `height`
+// (meters up the World's Y) as lets one see `visibility` and `mist` meters
+// far, where a fiftieth of a thing's contrast is left; nought is none.
+// Upward each thins to 1/e every `depth` and `mistDepth` meters; nought
+// never thins, and hides the sky. It begins `start` meters from the eye.
+// `color` is the share of the light it scatters that it does not take in
+// (0xRRGGBBAA, sRGB; alpha unused; clean air's is white), and `glow` how
+// much of the sun's light goes on ahead rather than every way alike, from
+// nought to 0.95: the brighter the air toward the sun. Under a sky's
+// `environment` the air takes its color from the picture's horizon, and
+// only the mist lies over the picture, which has its own haze. A game
+// declares at most one; without one, there is none. An unlit model, a
+// particle, and a ribbon are seen through it too. The server sets it where
+// the game replicates the component; where not, each client's own systems
+// do.
+struct Fog {
+    visibility: f32
+    depth: f32
+    mist: f32
+    mistDepth: f32
+    height: f32
+    start: f32
+    color: u32
+    glow: f32
 }
 
 // A reflection probe, on any entity, at its pose: a box

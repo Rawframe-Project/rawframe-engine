@@ -3,8 +3,9 @@
 // spawned, and is gone past its life; a particle moving with drag is
 // drawn where the closed form puts it; one behind a model is hidden; an
 // emitting material with no opacity adds its light over what is behind;
-// an emitter whose ring the pool cannot hold is left out and counted; and
-// a ribbon is drawn across its points, its width about them.
+// an emitter whose ring the pool cannot hold is left out and counted; a
+// ribbon is drawn across its points, its width about them; and light that
+// adds up past what the scene's target holds is drawn white, not black.
 
 #include "fixture.h"
 #include "rawframe/material/material.h"
@@ -12,7 +13,10 @@
 #include "rawframe/render_scene_gpu/renderer.h"
 #include "rawframe/test/test.h"
 
+#include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <memory>
 
@@ -284,5 +288,81 @@ RAWFRAME_TEST(ALineIsDrawnInItsOwnColor) {
         std::printf("line over a box: %d %d %d\n", kOverMiddle[0], kOverMiddle[1], kOverMiddle[2]);
         RAWFRAME_EXPECT(at(*kHidden, 32, 31) == at(*kBox, 32, 31));
         RAWFRAME_EXPECT(kOverMiddle[0] <= 1 && kOverMiddle[1] == 255 && kOverMiddle[2] <= 1);
+    }
+}
+
+RAWFRAME_TEST(LightAddedPastWhatTheTargetHoldsIsWhite) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(framer.has_value());
+    if (!framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    // Ten particles over one another, each at the most the target holds, so
+    // their sum is past it; without the temporal pass, which bounds what it
+    // writes. By each tonemapper, and through each pass that reads the
+    // light before it.
+    material::Material bright;
+    bright.surface.geometryOpacity = 0;
+    bright.surface.emissionColor = {1, 1, 1};
+    bright.surface.emissionLuminance = 1e12F;
+    const render_scene::MaterialBlob kBright = render_scene::sceneBlobOf(material::blobOf(bright));
+    using render_scene::Tonemapper;
+    for (const Tonemapper kTonemapper :
+         {Tonemapper::Agx, Tonemapper::PbrNeutral, Tonemapper::Linear, Tonemapper::Aces}) {
+        for (const int kPass : {0, 1, 2}) {
+            auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+            RAWFRAME_EXPECT(made.has_value());
+            if (!made.has_value()) {
+                return;
+            }
+            SceneFrame frame = seen(emitterOf(16, 10), kBright, 100);
+            frame.tonemapper = kTonemapper;
+            frame.shadows.count = 0;
+            if (kPass == 1) {
+                frame.depthOfField = {.enabled = true, .focus = 2, .aperture = 0.5F};
+            }
+            // The sky turns past the eye, so every texel blurs.
+            if (kPass == 2) {
+                frame.motionBlur = {.enabled = true, .shutter = 1};
+                frame.temporal.previousViewProjection[12] += 0.2F;
+            }
+            const auto kBorn =
+                drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
+            RAWFRAME_EXPECT(kBorn.has_value());
+            // Drawn again from the ring once the pass's pipelines are there.
+            frame.particles.emitters[0].spawned = 0;
+            const std::array kCounted = {&render_scene_gpu::RendererStatistics::frames,
+                                         &render_scene_gpu::RendererStatistics::framesFocused,
+                                         &render_scene_gpu::RendererStatistics::framesMotionBlurred};
+            const auto pixels =
+                drawnWith(**framer, **made, frame, kMeshes, kCounted.at(static_cast<std::size_t>(kPass)));
+            RAWFRAME_EXPECT(pixels.has_value());
+            if (!pixels.has_value()) {
+                return;
+            }
+            int black = 0;
+            for (std::uint32_t y = 0; y < kSide; ++y) {
+                for (std::uint32_t x = 0; x < kSide; ++x) {
+                    const std::array<int, 3> kAt = at(*pixels, x, y);
+                    black += kAt[0] + kAt[1] + kAt[2] < 6 ? 1 : 0;
+                }
+            }
+            const std::array<int, 3> kMiddle = at(*pixels, kSide / 2, kSide / 2);
+            std::printf("tonemapper %d, pass %d: %d %d %d, %d black\n",
+                        static_cast<int>(kTonemapper),
+                        kPass,
+                        kMiddle[0],
+                        kMiddle[1],
+                        kMiddle[2],
+                        black);
+            RAWFRAME_EXPECT(kMiddle[0] > 240 && kMiddle[1] > 240 && kMiddle[2] > 240 && black == 0);
+        }
     }
 }

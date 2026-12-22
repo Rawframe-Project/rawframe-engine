@@ -77,11 +77,12 @@ if [ -n "$slangc" ] && [ -n "$dxc" ] && [ -n "$cross" ] && [ -n "$validator" ] &
     fi
     shaders="$into/shader-tools"
     mkdir -p "$shaders/tools" "$shaders/third_party/maul-rhi/tools" "$shaders/third_party/maul-rhi/contract" \
-        "$shaders/modules/render_scene_gpu/shaders" "$shaders/bin" "$shaders/lib"
+        "$shaders/modules/render_scene_gpu/shaders" "$shaders/modules/render/shaders" "$shaders/bin" "$shaders/lib"
     cp tools/gen_shaders.py "$shaders/tools/"
     cp third_party/maul-rhi/tools/*.py "$shaders/third_party/maul-rhi/tools/"
     cp third_party/maul-rhi/contract/mrhi.json "$shaders/third_party/maul-rhi/contract/"
     cp modules/render_scene_gpu/shaders/* "$shaders/modules/render_scene_gpu/shaders/"
+    cp modules/render/shaders/*.slang "$shaders/modules/render/shaders/"
     cp "$slangc" "$dxc" "$cross" "$validator" "$disassembler" "$assembler" "$shaders/bin/"
     # Slang's libraries, and the compiler DXC loads by name; spirv-cross and
     # the SPIR-V tools load none. The Vulkan SDK's folder holds its own Slang

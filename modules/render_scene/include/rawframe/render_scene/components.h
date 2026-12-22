@@ -70,11 +70,13 @@ struct View {
 };
 
 /// The closed tonemapper set, as a camera names it: AgX, the
-/// default; Khronos PBR Neutral; and linear, for measuring.
+/// default; Khronos PBR Neutral; linear, for measuring; and ACES, by
+/// Stephen Hill's fit of its reference and output transforms.
 enum class Tonemapper : std::uint8_t {
     Agx = 0,
     PbrNeutral = 1,
-    Linear = 2
+    Linear = 2,
+    Aces = 3
 };
 
 /// `rawframe.model.AmbientOcclusion` as C++ reads it.
@@ -160,6 +162,18 @@ struct Sky {
     std::uint32_t color = 0xFFFFFFFF;
     std::uint32_t ground = 0;
     std::uint64_t environment = 0;
+};
+
+/// `rawframe.model.Fog` as C++ reads it.
+struct Fog {
+    float visibility = 0;
+    float depth = 0;
+    float mist = 0;
+    float mistDepth = 0;
+    float height = 0;
+    float start = 0;
+    std::uint32_t color = 0xFFFFFFFF;
+    float glow = 0;
 };
 
 /// `rawframe.model.Decal` as C++ reads it.

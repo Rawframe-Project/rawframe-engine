@@ -121,6 +121,7 @@ void Scene::State::lights() {
 
 const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
     frame.eye = camera.eye;
+    frame.air = airOf(fogNow, camera.eye[1]);
     frame.time = {seconds, queuedSeconds.value_or(seconds)};
     queuedSeconds = seconds;
     frame.draws.clear();
@@ -190,7 +191,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
     frame.motionBlur = motionBlurOf(camera.motionBlur);
     frame.depthOfField = depthOfFieldOf(camera.depthOfField);
     frame.contactShadows = contactShadowsOf(camera.contactShadows);
-    frame.tonemapper = camera.tonemapper <= static_cast<std::uint32_t>(Tonemapper::Linear)
+    frame.tonemapper = camera.tonemapper <= static_cast<std::uint32_t>(Tonemapper::Aces)
                            ? static_cast<Tonemapper>(camera.tonemapper)
                            : Tonemapper::Agx;
     frame.forward = kForward;
@@ -596,6 +597,9 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
     }
     if (settings.sky.has_value()) {
         RAWFRAME_TRY_ASSIGN(state->sky, kQueryOf(*settings.sky, sizeof(Sky)));
+    }
+    if (settings.fog.has_value()) {
+        RAWFRAME_TRY_ASSIGN(state->fog, kQueryOf(*settings.fog, sizeof(Fog)));
     }
     for (const schema::ComponentTypeId kId : settings.points) {
         RAWFRAME_TRY_ASSIGN(world::ColumnQuery query, kQueryOf(kId, sizeof(PointLight)));

@@ -186,6 +186,7 @@ public:
                                   .tracking = std::move(game->tracking),
                                   .sun = game->sun,
                                   .sky = game->sky,
+                                  .fog = game->fog,
                                   .points = std::move(game->points),
                                   .spots = std::move(game->spots),
                                   .probes = std::move(game->probes),

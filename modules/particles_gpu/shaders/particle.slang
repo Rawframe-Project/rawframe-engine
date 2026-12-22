@@ -6,6 +6,9 @@
 // entry "ribbon": a trail's or a beam's points joined by quads facing the
 // eye. Fragment entry "fs", the fragments of both.
 
+import air;
+import light;
+
 // The view: its projection of the World relative to the eye;
 // the eye's right and up in the World's axes, and the particle clock now
 // and its period; and the near plane, and one where the view is flat (a
@@ -16,6 +19,8 @@ struct View
     float4 right;
     float4 up;
     float4 lens;
+    // The air the particles are seen through; none on a canvas.
+    Air air;
 }
 
 // The emitter, as the spawn reads it.
@@ -103,6 +108,8 @@ struct Corner
     // How far from its middle toward its edges, a particle's both ways, a
     // ribbon's across it.
     [[vk::location(3)]] float2 shape;
+    // Where it is, relative to the eye.
+    [[vk::location(4)]] float3 placed;
 }
 
 static const float kPeriod = 4096.0;
@@ -149,6 +156,7 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
         corner.color = float4(0.0);
         corner.soft = 1.0;
         corner.shape = float2(0.0);
+        corner.placed = float3(0.0);
         corner.position = float4(2.0, 2.0, 2.0, 1.0);
         return corner;
     }
@@ -177,7 +185,8 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
         const float width = size * (1.0 - float(joint) / float(kStreakSegments));
         corner.uv = float2(float(joint) / float(kStreakSegments), float(at & 1u));
         corner.shape = float2(0.0, side * 2.0);
-        corner.position = mul(view.viewProjection, float4(here + across * (side * width), 1.0));
+        corner.placed = here + across * (side * width);
+        corner.position = mul(view.viewProjection, float4(corner.placed, 1.0));
         return corner;
     }
     const float2 square = float2(float(at & 1u), float(at >> 1u));
@@ -191,6 +200,7 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
     const float2 cell = float2(float(frame % max(cells.x, 1u)), float(frame / max(cells.x, 1u)));
     corner.uv = (cell + float2(square.x, 1.0 - square.y)) / float2(max(cells, uint2(1u)));
     corner.shape = square * 2.0 - 1.0;
+    corner.placed = placed;
     corner.position = mul(view.viewProjection, float4(placed, 1.0));
     return corner;
 }
@@ -220,7 +230,8 @@ Corner ribbon(uint vertex : SV_VulkanVertexID)
     corner.color = node.color;
     corner.soft = max(0.5 * node.placeWidth.w, 1e-4);
     corner.shape = float2(0.0, side * 2.0);
-    corner.position = mul(view.viewProjection, float4(node.placeWidth.xyz + across * (side * node.placeWidth.w), 1.0));
+    corner.placed = node.placeWidth.xyz + across * (side * node.placeWidth.w);
+    corner.position = mul(view.viewProjection, float4(corner.placed, 1.0));
     return corner;
 }
 
@@ -265,13 +276,21 @@ float4 fs(Corner corner) : SV_Target0
     const float disc = shaped ? sampled.a : 1.0 - smoothstep(0.5, 1.0, length(corner.shape));
     const float3 color = corner.color.rgb * tinted.rgb;
     const float opacity = clamp(tinted.a * corner.color.a * (shaped ? 1.0 : disc) * fade, 0.0, 1.0);
+    // Seen through the air: what arrives of it, and the air's own light
+    // before what it covers. What multiplies does so less, for the air in
+    // front of it is not multiplied.
+    const bool aired = view.air.around.w > 0.5;
+    const float passes = aired ? airPasses(view.air, corner.placed) : 1.0;
     if ((material.flags.x & 2u) != 0u)
     {
-        return float4(color * opacity + float3(1.0 - opacity), opacity);
+        return float4(lerp(float3(1.0), color * opacity + float3(1.0 - opacity), passes), opacity);
     }
     // Its emission in physical units, over the coverage alone: a material
     // of no opacity only adds its light.
     const float3 glow = (material.emission.rgb + material.emissionTexture.rgb * glowing) * corner.color.a * disc * fade *
                         exposure[0].value.y;
-    return float4(color * opacity + glow, opacity);
+    const float3 before = aired ? airLight(view.air, normalize(corner.placed + float3(0.0, 0.0, 1e-9))) *
+                                      ((1.0 - passes) * exposure[0].value.y)
+                                : float3(0.0);
+    return float4(bounded(bounded(color * opacity + glow) * passes + before * opacity), opacity);
 }

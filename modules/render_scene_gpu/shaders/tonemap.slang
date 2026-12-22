@@ -4,13 +4,14 @@
 // (white balance, ASC CDL, saturation, contrast about middle
 // grey, then its grading table), then mapped for display by the
 // camera's tonemapper (the closed set: AgX, the default;
-// Khronos PBR Neutral; linear), each keeping middle grey where AgX puts
+// Khronos PBR Neutral; ACES; linear), each keeping middle grey where AgX puts
 // it, in linear light for the sRGB picture to encode, dithered by under
 // one step of that encoding. AgX as Troy Sobotka made it, in
 // Blender's Rec.2020 formulation as Filament and three.js write it:
 // Blender's inset, Filament's outset, Benjamin Wrensch's curve, and the
 // 2.4 power Blender's formation is encoded in.
 
+import light;
 import screen;
 
 // The grade: the white balance's rows; the slope, with the saturation;
@@ -110,6 +111,21 @@ float3 neutral(float3 color)
     return lerp(color, float3(newPeak), grey);
 }
 
+// ACES's reference and output transforms for an sRGB display, as Stephen
+// Hill fitted them: into its working space with the transform's own
+// desaturation, along the curve, and out again.
+float3 filmic(float3 light)
+{
+    const float3 worked = float3(dot(float3(0.59719, 0.35458, 0.04823), light),
+                                 dot(float3(0.07600, 0.90834, 0.01566), light),
+                                 dot(float3(0.02840, 0.13383, 0.83777), light));
+    const float3 curved =
+        (worked * (worked + 0.0245786) - 0.000090537) / (worked * (0.983729 * worked + 0.4329510) + 0.238081);
+    return float3(dot(float3(1.60475, -0.53108, -0.07367), curved),
+                  dot(float3(-0.10208, 1.10813, -0.00605), curved),
+                  dot(float3(-0.00327, -0.07276, 1.07602), curved));
+}
+
 // The sRGB encoding of linear light, and back.
 float3 encoded(float3 light)
 {
@@ -165,22 +181,28 @@ float4 fs(Screen screen) : SV_Target0
     scene.GetDimensions(width, height);
     const int2 size = int2(int(width), int(height));
     const int2 texel = min(int2(screen.uv * float2(size)), size - 1);
-    float3 seen = scene.Load(int3(texel, 0)).rgb;
+    float3 seen = bounded(scene.Load(int3(texel, 0)).rgb);
     if (grade.bloom.x > 0.0)
     {
-        seen = lerp(seen, bloom.SampleLevel(blended, screen.uv, 0.0).rgb * grade.bloom.y, grade.bloom.x);
+        seen = lerp(seen, bounded(bloom.SampleLevel(blended, screen.uv, 0.0).rgb) * grade.bloom.y, grade.bloom.x);
     }
     float3 light = graded(seen);
     if (grade.display.y > 0.5)
     {
         light = tabled(light);
     }
+    // A grade can raise light without end.
+    light = bounded(light);
     // Graded only, for the post processes before the tonemapper.
     if (grade.display.z > 0.5)
     {
         return float4(light, 1.0);
     }
     const float3 scaled = light * grade.tonemapper.y;
+    if (grade.tonemapper.x > 2.5)
+    {
+        return shown(filmic(max(scaled, float3(0.0))), screen.position.xy);
+    }
     if (grade.tonemapper.x > 1.5)
     {
         return shown(scaled, screen.position.xy);

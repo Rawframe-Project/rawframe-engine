@@ -12,7 +12,8 @@ particles_gpu::ViewBlock particleViewOf(const render_scene::SceneFrame& frame, c
     return particles_gpu::ViewBlock{.viewProjection = block.viewProjection,
                                     .right = {frame.view[0], frame.view[4], frame.view[8], frame.particles.clock},
                                     .up = {frame.view[1], frame.view[5], frame.view[9], particles::kClockPeriod},
-                                    .lens = {frame.projection[14], 0, 0, 0}};
+                                    .lens = {frame.projection[14], 0, 0, 0},
+                                    .air = block.air};
 }
 
 std::vector<particles_gpu::Material> particleMaterialsOf(std::span<const render_scene::MaterialBlob> materials,

@@ -16,6 +16,7 @@
 // ids, so Maul RHI stays behind the rendering cluster's sources.
 
 #include "rawframe/particles/particles.h"
+#include "rawframe/render/air.h"
 #include "rawframe/render/device.h"
 #include "rawframe/result/result.h"
 
@@ -38,8 +39,10 @@ struct ViewBlock {
     std::array<float, 4> right{};
     std::array<float, 4> up{};
     std::array<float, 4> lens{};
+    /// The air the particles are seen through; none on a canvas.
+    render::AirBlock air{};
 };
-static_assert(sizeof(ViewBlock) == 112, "the particles' shaders read the view as 112 bytes");
+static_assert(sizeof(ViewBlock) == 192, "the particles' shaders read the view as 192 bytes");
 
 /// A material as the shaders read it (std140): its color, a constant
 /// plus a constant times its texture's color (its alpha in the fourth);

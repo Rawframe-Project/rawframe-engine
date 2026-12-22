@@ -3,8 +3,8 @@
 // as the cook builds a game's: a coat over a rough base and
 // the probes it reflects, an anisotropy's stretched highlight,
 // glass showing what lies behind it, blurring it when rough,
-// and letting the sun through, and a see-through caster's
-// partial shadow. Skips where no adapter answers, unless
+// and letting the sun through, itself seen through the air, and a
+// see-through caster's partial shadow. Skips where no adapter answers, unless
 // RAWFRAME_REQUIRE_GPU is set.
 
 #include "fixture.h"
@@ -18,6 +18,7 @@
 #include "generated/glass_graph_shadow_container.h"
 #include "programs.h"
 #include "rawframe/material/material.h"
+#include "rawframe/mesh/mesh.h"
 #include "rawframe/render/device.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render_scene_gpu/renderer.h"
@@ -483,4 +484,221 @@ RAWFRAME_TEST(ASeeThroughCasterCastsAsMuchShadowAsItCovers) {
     // lighter than half.
     RAWFRAME_EXPECT(kOpaqueShade + 300 < kHalfShade && kHalfShade + 100 < kNoShade);
     RAWFRAME_EXPECT(kGlassShade + 50 > kNoShade && kHalfShade + 100 < kGlassShade);
+}
+
+RAWFRAME_TEST(ADoubleSidedModelsBackIsLitAsItsFront) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const std::array kLeaves = {leaf(1), leaf(-1)};
+    const render_scene_gpu::MeshSource kMeshes = [&kLeaves](std::uint64_t id) {
+        return kLeaves.at(id - 1);
+    };
+    // The sun behind the eye, nothing else: what faces it is lit.
+    SceneFrame frame = looking();
+    frame.shadows.count = 0;
+    frame.lights.sky = {0, 0, 0};
+    frame.lights.ground = {0, 0, 0};
+    frame.lights.toSun = {0, 0, 1};
+    render_scene::MaterialBlob both = render_scene::noMaterial();
+    both[render_scene::kFlagsAt] = 64;
+    frame.materials = {render_scene::noMaterial(), both};
+    const auto kLit = [&](std::uint64_t mesh, std::uint32_t material, float across) {
+        SceneDraw draw = box(2, 1, {1, 1, 1, 1}, mesh);
+        draw.material = material;
+        draw.model[0] = across;
+        draw.normal[0] = across;
+        frame.draws = {draw};
+        const auto kPixels = drawn(**framer, **made, frame, kMeshes);
+        RAWFRAME_EXPECT(kPixels.has_value());
+        return kPixels.has_value() ? at(*kPixels, kSide / 2, kSide / 2)[1] : 0;
+    };
+    const int kFront = kLit(1, 1, 1);
+    const int kBack = kLit(2, 1, 1);
+    const int kMirroredFront = kLit(1, 1, -1);
+    const int kMirroredBack = kLit(2, 1, -1);
+    const int kOneSided = kLit(2, 0, 1);
+    std::printf("front %d, back %d, mirrored %d and %d, one-sided back %d\n",
+                kFront,
+                kBack,
+                kMirroredFront,
+                kMirroredBack,
+                kOneSided);
+    RAWFRAME_EXPECT(kFront > 100 && kBack == kFront && kMirroredFront == kFront && kMirroredBack == kFront);
+    RAWFRAME_EXPECT(kOneSided < 10);
+}
+
+RAWFRAME_TEST(ABrushedLeafsGrainRunsTheSameWayFromBehind) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const std::array kLeaves = {leaf(1), leaf(-1)};
+    const render_scene_gpu::MeshSource kMeshes = [&kLeaves](std::uint64_t id) {
+        return kLeaves.at(id - 1);
+    };
+    // The brushed material turned an eighth, the sun behind the eye: the
+    // highlight lies aslant, and from behind, where the leaf's u runs the
+    // other way, as its picture in a mirror. How far aslant is the red
+    // times the place across times the place up, summed: above nought
+    // rising to the right.
+    SceneFrame frame = looking();
+    frame.shadows.count = 0;
+    frame.lights.sky = {0, 0, 0};
+    frame.lights.ground = {0, 0, 0};
+    frame.lights.toSun = {0, 0, 1};
+    render_scene::MaterialBlob both = render_scene::noMaterial();
+    both[render_scene::kFlagsAt] = 64;
+    both[material::kBlobFloats] = 0.7853982F;
+    frame.materials = {render_scene::noMaterial(), both};
+    frame.programs = {nullptr, programOf(kBrushedGraphScene, kBrushedGraphShadow, material::Shading::Lit)};
+    const auto kAslant = [&](std::uint64_t mesh) {
+        SceneDraw draw = box(2, 1.8F, {0, 0, 0, 1}, mesh);
+        draw.material = 1;
+        frame.draws = {draw};
+        const auto kPixels =
+            drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::programModelsDrawn);
+        RAWFRAME_EXPECT(kPixels.has_value());
+        std::int64_t sum = 0;
+        for (std::uint32_t y = 0; kPixels.has_value() && y < kSide; ++y) {
+            for (std::uint32_t x = 0; x < kSide; ++x) {
+                sum += std::int64_t{at(*kPixels, x, y)[0]} * ((2 * std::int64_t{x}) + 1 - kSide) *
+                       (std::int64_t{kSide} - 1 - (2 * std::int64_t{y}));
+            }
+        }
+        return sum;
+    };
+    const std::int64_t kFront = kAslant(1);
+    const std::int64_t kBack = kAslant(2);
+    std::printf(
+        "the grain aslant, front %lld, back %lld\n", static_cast<long long>(kFront), static_cast<long long>(kBack));
+    RAWFRAME_EXPECT(std::abs(kFront) > 1'000'000 && (kFront > 0) != (kBack > 0));
+    RAWFRAME_EXPECT(std::abs(kFront + kBack) * 20 < std::abs(kFront));
+}
+
+RAWFRAME_TEST(ASurfaceOfNoSpecularWeightReflectsNothingAtAGrazingAngle) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    // A black floor toward a low sun, the way a leaf stands against it: all
+    // that leaves it is its reflection.
+    SceneFrame frame = looking();
+    frame.shadows.count = 0;
+    frame.lights.toSun = {0, 0.2F, -0.98F};
+    render_scene::MaterialBlob none = render_scene::noMaterial();
+    none[4] = none[5] = none[6] = 0;
+    render_scene::MaterialBlob red = render_scene::noMaterial();
+    red[5] = red[6] = 0;
+    frame.materials = {render_scene::noMaterial(), none, red};
+    const auto kSeen = [&](std::uint32_t material) {
+        SceneDraw floor = box(20, 1, {0, 0, 0, 1});
+        floor.material = material;
+        floor.model[0] = floor.model[10] = 20;
+        floor.model[13] = -1.5F;
+        frame.draws = {floor};
+        const auto kPixels = drawn(**framer, **made, frame, kMeshes);
+        RAWFRAME_EXPECT(kPixels.has_value());
+        return kPixels.has_value() ? at(*kPixels, kSide / 2, kSide / 2 + 3) : std::array<int, 3>{};
+    };
+    const int kWhole = kSeen(0)[1];
+    const int kNone = kSeen(1)[1];
+    // Through no curve that turns a bright red white.
+    frame.tonemapper = render_scene::Tonemapper::Linear;
+    const std::array<int, 3> kRed = kSeen(2);
+    std::printf("a grazing reflection, whole %d, of no weight %d, of a red color %d %d %d\n",
+                kWhole,
+                kNone,
+                kRed[0],
+                kRed[1],
+                kRed[2]);
+    RAWFRAME_EXPECT(kWhole > 100 && kNone < 3);
+    // The specular color tints it as it does the reflection head on.
+    RAWFRAME_EXPECT(kRed[0] > 100 && kRed[1] < 5 && kRed[2] < 5);
+}
+
+RAWFRAME_TEST(WhatIsSeenThroughGlassGetsTheAirOnce) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    // An unlit wall past half the visibility, and glass just before it: a
+    // little over a tenth of the wall's light arrives, with the glass or
+    // without it.
+    SceneFrame frame = looking();
+    frame.tonemapper = render_scene::Tonemapper::Linear;
+    frame.dither = false;
+    frame.shadows.count = 0;
+    frame.lights.sun = {0, 0, 0};
+    render_scene::MaterialBlob wall = render_scene::noMaterial();
+    wall[render_scene::kFlagsAt] = 1;
+    frame.materials = {render_scene::noMaterial(), wall};
+    auto glass = std::make_shared<material::ProgramMaterial>(
+        *programOf(kGlassGraphScene, kGlassGraphShadow, material::Shading::Lit));
+    glass->transmits = true;
+    frame.programs = {glass, nullptr};
+    frame.air = render_scene::airOf(render_scene::Fog{.visibility = 2000}, 0);
+    const auto kMiddle = [&](bool glazed, float color, float light) {
+        SceneDraw behind = box(1400, 300, {color, color, color, 1});
+        behind.material = 1;
+        frame.draws = {behind};
+        frame.translucent = glazed ? 1 : 0;
+        if (glazed) {
+            SceneDraw pane = box(1095, 100, {1, 1, 1, 1});
+            pane.model[10] = 1;
+            pane.normal[10] = 1;
+            frame.draws.push_back(pane);
+        }
+        frame.lights.sky = {light, light, light};
+        frame.lights.ground = {light, light, light};
+        const auto kPixels =
+            glazed
+                ? drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::programModelsDrawn)
+                : drawn(**framer, **made, frame, kMeshes);
+        RAWFRAME_EXPECT(kPixels.has_value());
+        return kPixels.has_value() ? at(*kPixels, kSide / 2, kSide / 2) : std::array<int, 3>{};
+    };
+    // In black air, a white wall; in bright air, a black one.
+    const std::array<int, 3> kWhite = kMiddle(false, 1, 0);
+    const std::array<int, 3> kWhiteThrough = kMiddle(true, 1, 0);
+    const std::array<int, 3> kBlack = kMiddle(false, 0, 12000);
+    const std::array<int, 3> kBlackThrough = kMiddle(true, 0, 12000);
+    std::printf("a white wall %d, through glass %d; a black one in bright air %d, through glass %d\n",
+                kWhite[2],
+                kWhiteThrough[2],
+                kBlack[2],
+                kBlackThrough[2]);
+    RAWFRAME_EXPECT(kWhite[2] > 80 && std::abs(kWhite[2] - kWhiteThrough[2]) <= 6);
+    RAWFRAME_EXPECT(kBlack[2] > 80 && kBlack[2] < 250 && std::abs(kBlack[2] - kBlackThrough[2]) <= 4);
 }

@@ -1,0 +1,113 @@
+// The air between the eye and what it sees, in Slang, for every shader
+// that draws something at a distance: how much of its light arrives, and
+// the light the air adds on the way.
+//
+// Two layers, each thinning with height: a haze and a mist. The air
+// scatters the sun's light, most of it on ahead, and the sky's and the
+// ground's evenly, so its color follows theirs. The sky is seen through
+// the same air, endlessly far, so a far land fades into just the color
+// behind it.
+
+module air;
+
+import light;
+
+// The air as a frame gives it (std140).
+public struct Air
+{
+    // The light of the sky and the ground it scatters, evenly each way;
+    // and one where there is any air.
+    public float4 around;
+    // The sun's light it scatters, over the ways it goes; and how much of
+    // it goes on ahead, nought evenly each way to nearly one.
+    public float4 sun;
+    // The way to the sun; and how far from the eye the air begins.
+    public float4 toSun;
+    // The haze's and the mist's extinction at their height, each meter;
+    // and one over the meters each thins to 1/e across, nought for one
+    // that never does.
+    public float4 layers;
+    // Where the eye is above their height, in meters.
+    public float4 eye;
+}
+
+// Below its height a layer thickens no further than this power of e, so a
+// pit is not a wall.
+static const float kThickest = 2.0;
+
+// The power of e each layer's extinction is at, `above` its height, were it
+// to thicken without end.
+float2 powers(Air air, float above)
+{
+    return -above * air.layers.zw;
+}
+
+// The extinction at a power, over that at the layer's height.
+float2 thickness(float2 power)
+{
+    return exp(min(power, float2(kThickest)));
+}
+
+// How much of the light from `placed`, relative to the eye, arrives.
+public float airPasses(Air air, float3 placed)
+{
+    // Up through a layer the extinction runs as a power of e, and below the
+    // power it stops at it is even: its mean over the way is both parts'
+    // sum over the powers' difference, or, nearly level, the mean of the
+    // ends'.
+    const float2 from = powers(air, air.eye.x);
+    const float2 to = powers(air, air.eye.x + placed.y);
+    const float2 here = thickness(from);
+    const float2 there = thickness(to);
+    const float2 rises = placed.y * air.layers.zw;
+    const float2 even = (max(from, float2(kThickest)) - max(to, float2(kThickest))) * exp(kThickest);
+    const bool2 level = abs(rises) < float2(1e-2);
+    const float2 mean = select(level, 0.5 * (here + there), (here - there + even) / select(level, float2(1.0), rises));
+    return exp(-dot(air.layers.xy, clamp(mean, float2(0.0), float2(exp(kThickest)))) *
+               max(length(placed) - air.toSun.w, 0.0));
+}
+
+// How much of the light from endlessly far along `toward` arrives: none
+// through a layer that never thins, or from below the level, where the way
+// goes down into the layer without end, however far above it the eye is.
+public float airPassesSky(Air air, float3 toward)
+{
+    // All of a layer above the eye, in meters of its height's extinction
+    // times how fast it thins.
+    const float2 from = powers(air, air.eye.x);
+    const float2 column =
+        air.layers.xy * (thickness(from) + max(from - float2(kThickest), float2(0.0)) * exp(kThickest));
+    const float2 climbs = toward.y * air.layers.zw;
+    const bool2 endless = climbs < float2(1e-9);
+    const float2 most = float2(40.0);
+    const float2 depths =
+        select(air.layers.xy <= float2(0.0),
+               float2(0.0),
+               select(endless, most, min(column / select(endless, float2(1.0), climbs), most)));
+    return exp(-(depths.x + depths.y));
+}
+
+// The light a depth of air seen along `toward` adds: the sky's and the
+// ground's, and the sun's by Henyey and Greenstein's phase.
+public float3 airLight(Air air, float3 toward)
+{
+    const float g = air.sun.w;
+    const float bent = max(1.0 + g * g - 2.0 * g * dot(toward, air.toSun.xyz), 1e-4);
+    return air.around.rgb + air.sun.rgb * ((1.0 - g * g) / (bent * sqrt(bent)));
+}
+
+// `light` seen past a depth of air along `toward`, of which `passes`
+// arrives: what does, and the air's own, both at `exposure`.
+public float3 airOver(Air air, float3 toward, float passes, float3 light, float exposure)
+{
+    return bounded(bounded(light) * passes + airLight(air, toward) * ((1.0 - passes) * exposure));
+}
+
+// The light at `placed`, relative to the eye, of which `seen` arrived with
+// the air's: the air before `placed` taken off again, for a surface there
+// that lets it through and is itself seen through that air.
+public float3 airOff(Air air, float3 placed, float3 seen)
+{
+    const float passes = max(airPasses(air, placed), 1e-4);
+    return max(seen - airLight(air, normalize(placed)) * (1.0 - passes), float3(0.0)) / passes;
+}

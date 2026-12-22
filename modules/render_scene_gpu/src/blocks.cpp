@@ -4,6 +4,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <numbers>
 #include <utility>
 
 namespace rawframe::render_scene_gpu {
@@ -50,6 +51,9 @@ PictureBlock pictureOf(const render_scene::SceneFrame& frame) noexcept {
         break;
     case render_scene::Tonemapper::Linear:
         block.tonemapper = {2, 1.03614F, 0, 0};
+        break;
+    case render_scene::Tonemapper::Aces:
+        block.tonemapper = {3, 1.50194F, 0, 0};
         break;
     }
     block.display = {frame.dither ? 1.0F : 0.0F, 0, 0, 0};
@@ -128,6 +132,40 @@ FrameBlock blockOf(const render_scene::SceneFrame& frame, std::uint32_t width, s
                           0,
                           0};
     return block;
+}
+
+render::AirBlock
+airBlockOf(const render_scene::SceneFrame& frame, const FrameBlock& block, const Horizon& horizon) noexcept {
+    const render_scene::SceneAir& kAir = frame.air;
+    render::AirBlock made;
+    if (!kAir.enabled) {
+        return made;
+    }
+    // Every way alike is one over the whole sphere's 4π; with no picture,
+    // half sky and half ground.
+    constexpr float kEveryWay = 0.25F / std::numbers::pi_v<float>;
+    const bool kPictured = block.environment[3] > 0.5F;
+    for (std::size_t channel = 0; channel < 3; ++channel) {
+        const float kAround = kPictured ? block.sky[channel] * horizon.around[channel]
+                                        : 0.5F * (block.sky[channel] + block.ground[channel]);
+        const float kSun = kPictured ? block.sky[channel] * horizon.sun[channel] : block.sun[channel] * kEveryWay;
+        made.around[channel] = kAir.albedo[channel] * kAround;
+        made.sun[channel] = kAir.albedo[channel] * kSun;
+        made.toSun[channel] = block.toSun[channel];
+    }
+    made.around[3] = 1;
+    made.sun[3] = kAir.glow;
+    made.toSun[3] = kAir.start;
+    made.layers = {kAir.extinction[0], kAir.extinction[1], kAir.thinning[0], kAir.thinning[1]};
+    made.eye = {kAir.above, 0, 0, 0};
+    return made;
+}
+
+render::AirBlock skyAirOf(render::AirBlock air, bool pictured) noexcept {
+    if (pictured) {
+        air.layers[0] = 0;
+    }
+    return air;
 }
 
 std::vector<LightBlock> lightsOf(const render_scene::SceneFrame& frame) {

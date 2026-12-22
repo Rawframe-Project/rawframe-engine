@@ -43,6 +43,8 @@ The canvas draws 2D: sprites (`rawframe.canvas.Sprite`) where their poses put th
 
 The scene draws 3D: models (`rawframe.model`) with a physically based lit model, skinned by a compute pass where animated; a sun with cascaded shadows; clustered point and spot lights with atlas shadows and soft filtering; an image-lit sky and reflection probes; ambient occlusion, screen-space reflections and contact shadows; decals; bloom, motion blur and depth of field; temporal, FXAA and multisampled anti-aliasing; and post-process materials inserted into the chain. Probes are baked offline by `rawframe-bake`.
 
+A game's `Fog` is the air between the eye and everything it sees: a haze and a mist, each thinning with height. The air's light is what it scatters of the sun's, most of it on ahead, and the mean of the sky's and the ground's, so its color follows theirs and no fog color is set. Under a sky's picture the color is the picture's own: the renderer fits the same two lights to its lowest four degrees (`horizonOf`), and the haze is not laid over the picture, which was taken through one. The scene's models, the particles and the sky call the same functions (`modules/render/shaders/air.slang`), the sky as something endlessly far, so a far land fades into the color behind it. The air is added where a surface is shaded, not over the finished picture, so what is seen through a translucent model is right too; a transmitting one, which reads the opaque picture behind it, first takes the air before itself off that light again (`airOff`).
+
 ## Editor viewports
 
 Studio's edit viewport is drawn in Studio's own frame, from an editor's World kept in Studio's process beside the session: a view of session state needs no server, so it needs no readback, no CPU copies and no second process. A played game, and a scene edited at a host joined, are shown from a second process: a hidden client draws offscreen, reads each frame back and streams it, and Studio copies, uploads and draws it ([authoring.md](authoring.md#previews-and-running-games)), which holds a 2600 by 1180 viewport near 60 frames a second on the workstation. A played game keeps its server and client, and where the adapter shares textures its picture crosses between the processes as a shared texture rather than as bytes, as below.
@@ -69,7 +71,7 @@ Input to photon is the time from the window's event to the present of the first 
 
 ## Color
 
-Lighting is computed in linear light, in physical units. The picture is tonemapped (AgX, PBR Neutral, or a linear clamp for measuring), graded by tables, and drawn into an sRGB texture, blended in linear light, before display. A window's output mode is chosen from the closed set its surface offers, and reported with the reference white standard-range content is shown at.
+Lighting is computed in linear light, in physical units. A pass that writes light, or adds to it, bounds the sum at what the target holds, and one that reads it bounds what it read, since blended draws add up past any bound a shader sets (`bounded`, `modules/render/shaders/light.slang`). The picture is tonemapped (AgX, PBR Neutral, ACES, or a linear clamp for measuring), graded by tables, and drawn into an sRGB texture, blended in linear light, before display. A window's output mode is chosen from the closed set its surface offers, and reported with the reference white standard-range content is shown at.
 
 ## Shaders
 
