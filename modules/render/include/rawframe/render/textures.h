@@ -31,13 +31,15 @@ struct TextureLimits {
 /// uncompressed formats always.
 [[nodiscard]] bool samples(const AdapterDescription& adapter, texture::Format format) noexcept;
 
-/// A texture `choose` refused for a format the device does not sample, or
-/// for want of room among those held: the drawer's identity for it, its
-/// format, and which.
+/// A texture `choose` refused for a format the device does not sample, for
+/// want of room among those held, or because the device could not make it,
+/// as when its memory is full: the drawer's identity for it, its format,
+/// and which.
 struct RefusedTexture {
     std::uint64_t id = 0;
     texture::Format format = texture::Format::Rgba8;
     bool noRoom = false;
+    bool notMade = false;
     friend bool operator==(const RefusedTexture&, const RefusedTexture&) noexcept = default;
 };
 

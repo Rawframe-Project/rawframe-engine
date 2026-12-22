@@ -187,19 +187,22 @@ public:
                 return each.width != 0 && each.height != 0;
             });
             renderer_->prepare(kInRegions ? nullptr : scene_->queued(), meshes_, textures_, viewPointers_);
-            // A texture cooked in a format this device cannot sample, or
-            // past those held, is drawn as nothing, never as garbage, and
+            // A texture cooked in a format this device cannot sample, past
+            // those held, or that it could not make, is drawn as nothing, never as garbage, and
             // said once.
             for (const render::RefusedTexture& kRefused : renderer_->refusedTextures()) {
                 char id[17];
                 std::snprintf(id, sizeof id, "%016llx", static_cast<unsigned long long>(kRefused.id));
-                emitter_.log(diagnostics::Severity::Error,
-                             kTextureRefused,
-                             kRefused.noRoom
-                                 ? "the scene has more textures than are held at once: this one is sampled as white"
-                                 : "a texture's format is one this device cannot sample: cook it for this target",
-                             {diagnostics::field("texture", std::string_view{id}),
-                              diagnostics::field("format", texture::nameOf(kRefused.format))});
+                emitter_.log(
+                    diagnostics::Severity::Error,
+                    kTextureRefused,
+                    kRefused.noRoom ? "the scene has more textures than are held at once: this one is sampled as white"
+                    : kRefused.notMade
+                        ? "the graphics device could not make a texture, so it is sampled as white: its memory "
+                          "may be full"
+                        : "a texture's format is one this device cannot sample: cook it for this target",
+                    {diagnostics::field("texture", std::string_view{id}),
+                     diagnostics::field("format", texture::nameOf(kRefused.format))});
             }
         }
         const std::span<const render_scene::TextureFrame> kTextures = scene_->textureFrames();

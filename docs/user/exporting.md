@@ -57,7 +57,7 @@ A native client reads its settings from `client.conf` beside it, and a phone's f
 | `scene.light_shadow_side` | The point and spot lights' shadow atlas: a power of two from 64 to 8,192 texels (2,048), or 0 for none. |
 | `scene.render_scale_percent` | Each view drawn at this many hundredths of its pixels each way and scaled to fit, 25 to 100 (100). |
 | `scene.render_scale_least_percent` | How far the scale may fall while the device cannot keep up, 25 to `scene.render_scale_percent` (the same, so it never falls); an exported game sets 50. |
-| `scene.texture_budget_mib` | The megabytes the materials' textures may take in memory, 16 to 65,536 (1,024); the graphics device holds as many again. A texture past them is drawn white, and the client's log names it. A game exported for the web or a phone sets 256. |
+| `scene.texture_budget_mib` | The megabytes the materials' textures may take in memory, 16 to 65,536 (1,024), and at most as many again for each picture the World names, as the sky's or a probe's; the graphics device holds as much as all of them. A texture past them is drawn white, and the client's log names it. A game exported for the web or a phone sets 256. |
 | `scene.width`, `scene.height` | The picture's size until a window gives one, 1 to 65,536 pixels (1,280 by 720). |
 | `scene.debug_channels` | Which channels of what the game's present systems draw with `rawframe.debug` are shown, bit n for channel n (all 32). Development builds only. |
 | `scene.debug_layers` | Debug layers drawn over the running game, words apart by spaces: `colliders` (each 3D body's shape, colored by how it moves, and its hardest contact), `lights` (each light's reach), `grid` (the ground's grid about the camera). None by default; development builds only. |

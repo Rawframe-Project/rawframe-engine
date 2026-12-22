@@ -415,6 +415,7 @@ bool chosenOf(DeviceTextures::State& state,
         }
         std::optional<Held> made = state.made(image);
         if (!made.has_value()) {
+            static_cast<void>(state.refuseOnce({.id = id, .format = image->format, .notMade = true}));
             return false;
         }
         found = state.held.emplace(id, *std::move(made)).first;
