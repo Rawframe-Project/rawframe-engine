@@ -3,6 +3,7 @@
 #include "carried.h"
 #include "rawframe/content/manifest.h"
 #include "rawframe/cook/errors.h"
+#include "rawframe/document/source_text.h"
 
 #include <algorithm>
 #include <array>
@@ -55,6 +56,16 @@ std::optional<std::vector<std::byte>> readFile(const std::filesystem::path& path
         return std::nullopt;
     }
     return bytes;
+}
+
+/// A file of the sources: its lines ended the one way whatever the checkout
+/// ends them with, so it cooks to the same bytes under the same key.
+std::optional<std::vector<std::byte>> readSource(const std::filesystem::path& path) {
+    std::optional<std::vector<std::byte>> file = readFile(path);
+    if (file.has_value()) {
+        document::endLinesWithLineFeeds(*file);
+    }
+    return file;
 }
 
 /// Written beside its place and renamed into it, so a reader sees all of it
@@ -380,7 +391,7 @@ result::Result<std::span<const std::byte>> Reads::file(std::string_view path) {
     const std::string kKey = kRelative.generic_string();
     auto found = files_.find(kKey);
     if (found == files_.end()) {
-        auto bytes = readFile(sources_ / kRelative);
+        auto bytes = readSource(sources_ / kRelative);
         if (!bytes.has_value()) {
             return std::unexpected<result::Error>{failure(CookError::BadRead, "a read of what cannot be read", kKey)};
         }
@@ -473,7 +484,7 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
     CookReport report;
     std::vector<Planned> plan;
     for (const std::string& sidecar : kSidecars) {
-        const auto kText = readFile(kSources / sidecar);
+        const auto kText = readSource(kSources / sidecar);
         if (!kText.has_value()) {
             report.failures.push_back(failure(CookError::BadSidecar, "the sidecar cannot be read", sidecar));
             continue;
@@ -506,7 +517,7 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
             continue;
         }
         planned.settings = std::move(*settings);
-        auto bytes = readFile(kSources / planned.source);
+        auto bytes = readSource(kSources / planned.source);
         if (!bytes.has_value()) {
             report.failures.push_back(failure(CookError::MissingSource, "the sidecar's source is missing", sidecar));
             continue;
@@ -698,7 +709,7 @@ result::Result<MapReport> mapSubassets(const std::filesystem::path& sources,
         if (only.has_value() && path != *only + std::string{content::kSidecarSuffix}) {
             continue;
         }
-        const auto kText = readFile(kSources / path);
+        const auto kText = readSource(kSources / path);
         auto read =
             kText.has_value()
                 ? content::readSidecar(std::string_view{reinterpret_cast<const char*>(kText->data()), kText->size()})
@@ -715,7 +726,7 @@ result::Result<MapReport> mapSubassets(const std::filesystem::path& sources,
         }
         auto settings = kImporter->normalize(read->settings ? &*read->settings : nullptr);
         const std::string kSource = path.substr(0, path.size() - content::kSidecarSuffix.size());
-        const auto kBytes = readFile(kSources / kSource);
+        const auto kBytes = readSource(kSources / kSource);
         if (!settings.has_value() || !kBytes.has_value()) {
             report.failures.push_back(settings.has_value()
                                           ? failure(CookError::MissingSource, "the sidecar's source is missing", path)

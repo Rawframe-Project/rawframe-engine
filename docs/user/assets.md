@@ -1,6 +1,6 @@
 # Assets
 
-Pictures, meshes, sounds, fonts and documents live as ordinary files beside the game description. Each has a sidecar, and the cook turns them into what a game reads. How it works is in [content](../internals/content.md).
+Pictures, meshes, sounds, fonts and documents live as ordinary files beside the game description. Each has a sidecar, and the cook turns them into what a game reads. A text file may end its lines with LF or CRLF, as your version control gives them: the game is the same, and players with either can play together. How it works is in [content](../internals/content.md).
 
 ## Sidecars
 

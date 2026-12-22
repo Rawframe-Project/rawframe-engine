@@ -4,6 +4,7 @@
 #include "rawframe/base/files.h"
 #include "rawframe/base/sha256.h"
 #include "rawframe/content/sidecar.h"
+#include "rawframe/document/source_text.h"
 #include "rawframe/kest/program.h"
 #include "rawframe/world_kest/layouts.h"
 
@@ -54,7 +55,11 @@ std::optional<authoring::FieldKind> kindOf(rawframe::kest::FieldKind kind) {
 } // namespace
 
 std::optional<std::string> readFile(const std::filesystem::path& path) {
-    return base::readWholeFile(path);
+    std::optional<std::string> file = base::readWholeFile(path);
+    if (file.has_value()) {
+        rawframe::document::endLinesWithLineFeeds(*file);
+    }
+    return file;
 }
 
 std::string digestOf(std::string_view text) {

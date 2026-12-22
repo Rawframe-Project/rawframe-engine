@@ -7,6 +7,7 @@
 #include "rawframe/composition/composition.h"
 #include "rawframe/content/sidecar.h"
 #include "rawframe/document/json.h"
+#include "rawframe/document/source_text.h"
 #include "rawframe/kest_library/library.h"
 #include "rawframe/mesh/mesh.h"
 #include "rawframe/scene/scene.h"
@@ -47,10 +48,18 @@ constexpr std::size_t kLargestFile = std::size_t{1} << 20U;
 struct GameFiles::Reader {
     /// A file by its path relative to the game's directory, at most
     /// kLargestFile bytes.
-    std::function<result::Result<std::string>(std::string_view path)> read;
+    std::function<result::Result<std::string>(std::string_view path)> bytes;
     std::function<bool(std::string_view path)> exists;
     /// Every file's relative path, `/` between parts.
     std::function<result::Result<std::vector<std::string>>()> list;
+
+    /// The file, its lines ended as a game's are wherever it was checked
+    /// out.
+    [[nodiscard]] result::Result<std::string> read(std::string_view path) const {
+        RAWFRAME_TRY_ASSIGN(std::string file, bytes(path));
+        document::endLinesWithLineFeeds(file);
+        return file;
+    }
 };
 
 namespace {
@@ -816,7 +825,7 @@ result::Result<GameFiles> GameFiles::fromReader(std::string_view description,
 result::Result<GameFiles>
 GameFiles::fromDirectory(const std::filesystem::path& path, game_content::GameContent* content, MeshReading meshes) {
     const std::filesystem::path kDirectory = path.parent_path().empty() ? "." : path.parent_path();
-    const Reader kReader{.read =
+    const Reader kReader{.bytes =
                              [&kDirectory](std::string_view relative) {
                                  return readText(kDirectory / std::string{relative});
                              },
@@ -842,7 +851,7 @@ result::Result<GameFiles> GameFiles::fromHeld(std::string_view description,
         const auto kAt = std::ranges::lower_bound(files, path, {}, &std::pair<std::string, std::string>::first);
         return kAt != files.end() && kAt->first == path ? &*kAt : nullptr;
     };
-    const Reader kReader{.read = [&kFind](std::string_view path) -> result::Result<std::string> {
+    const Reader kReader{.bytes = [&kFind](std::string_view path) -> result::Result<std::string> {
                              const auto* file = kFind(path);
                              if (file == nullptr || file->second.size() > kLargestFile) {
                                  return unreadable("a game file is not held, or is larger than 1 MiB", path);
@@ -1137,7 +1146,7 @@ GameFiles::compile(std::string_view name, const kest::CompileSettings& settings,
 #if RAWFRAME_FILE_SYSTEM
     if (directory_) {
         const std::filesystem::path& directory = *directory_;
-        const Reader kReader{.read =
+        const Reader kReader{.bytes =
                                  [&directory](std::string_view relative) {
                                      return readText(directory / std::string{relative});
                                  },

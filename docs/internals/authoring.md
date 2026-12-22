@@ -15,7 +15,7 @@ A game is made without Studio. Every change to an authored document is one of a 
 
 ## Documents
 
-Authored sources are text: scenes, prefabs, UI documents and styles, materials, animation documents, action sets, mixers and sounds, string tables, blockouts, terrains, tilemaps, scatters, splines and sequences, each in one canonical form, so the same meaning always gives the same bytes, diffs stay small and merges are meaningful. Binary data appears only where it is a natural external source (a PNG, a glTF, a WAVE) or a cooked artifact. Preview state is never source truth.
+Authored sources are text: scenes, prefabs, UI documents and styles, materials, animation documents, action sets, mixers and sounds, string tables, blockouts, terrains, tilemaps, scatters, splines and sequences, each in one canonical form, so the same meaning always gives the same bytes, diffs stay small and merges are meaningful. Binary data appears only where it is a natural external source (a PNG, a glTF, a WAVE) or a cooked artifact. A checkout may end a source's lines with CRLF, as Git does on Windows where it is told to: whoever reads a file of the sources takes that out first (`document/source_text.h`), so the document, its cook and the fingerprint peers compare are the same as with LF. What a tool writes ends its lines with LF. Preview state is never source truth.
 
 A scene's entities are named by a `SourceEntityId`, stable across edits; their components are keyed by type and recorded with the layout mark they were authored against, so a scene written against an older layout of a component can be migrated (`rawframe-author migrate`), field by field, or refused naming what does not carry over. Nothing is silently dropped.
 
