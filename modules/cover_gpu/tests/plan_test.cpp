@@ -1,0 +1,124 @@
+// What a frame grows, before the device does: every clump the plain code
+// has is in a block the plan lists, and there is room for it; what is out
+// of view or of reach is not listed; and past the most a frame may hold,
+// the furthest go without and are counted.
+
+#include "fields.h"
+#include "rawframe/cover/placement.h"
+#include "rawframe/cover_gpu/plan.h"
+#include "rawframe/test/test.h"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <map>
+#include <utility>
+#include <vector>
+
+using namespace rawframe;
+using namespace rawframe::cover_gpu;
+
+namespace {
+
+/// The blocks a plan lists of a ring: their first cells.
+std::vector<std::pair<std::int32_t, std::int32_t>> blocksOf(const Plan& plan, std::uint32_t ring) {
+    std::vector<std::pair<std::int32_t, std::int32_t>> made;
+    for (const Batch& batch : plan.batches) {
+        for (std::uint32_t at = 0; batch.growing.what[1] == ring && at < batch.blocks; ++at) {
+            const std::size_t kWord = batch.growing.what[3] + (std::size_t{at} * 12);
+            made.emplace_back(static_cast<std::int32_t>(plan.words[kWord]),
+                              static_cast<std::int32_t>(plan.words[kWord + 1]));
+        }
+    }
+    return made;
+}
+
+} // namespace
+
+RAWFRAME_TEST(EveryClumpIsInABlockListedAndHasRoom) {
+    const cover::Cover kCover = cover_fixture::field();
+    const terrain::Terrain kWest = cover_fixture::hills(0, 33, 2, true);
+    const terrain::Terrain kEast = cover_fixture::hills(64, 33, 2, false);
+    const std::array<GroundAt, 2> kGrounds = {GroundAt{.position = {9000, 1, 40}, .terrain = &kWest},
+                                              GroundAt{.position = {9064, 1, 40}, .terrain = &kEast}};
+    const std::vector<cover::Line> kLines = {{{9000, 60}, {9050, 66}, {9128, 60}}};
+    const View kView{.eye = {9055, 6, 70}};
+    const std::array<Shown, 1> kShown = {Shown{.cover = &kCover, .lines = kLines}};
+    const Plan kPlan = planned(kShown, kGrounds, kView, {}, 1U << 20U);
+    RAWFRAME_EXPECT(kPlan.ranges.size() == 5 && kPlan.leftOut == 0);
+    const cover_fixture::TerrainGround kGround{kGrounds, cover::layersOf(kCover)};
+    for (std::uint32_t ring = 0; ring < 2; ++ring) {
+        const auto kBlocks = blocksOf(kPlan, ring);
+        std::map<std::uint32_t, std::uint32_t> count;
+        for (const cover::Clump& clump : cover::clumpsAround(kCover, ring, kView.eye, kGround, kLines)) {
+            const double kCell = kCover.rings[ring].cell;
+            const std::pair kBlock = {cover::cornerOf(static_cast<std::int32_t>(std::floor(clump.x / kCell))),
+                                      cover::cornerOf(static_cast<std::int32_t>(std::floor(clump.z / kCell)))};
+            RAWFRAME_EXPECT(std::ranges::contains(kBlocks, kBlock));
+            ++count[clump.kind];
+        }
+        RAWFRAME_EXPECT(count.size() == 2);
+        // The ranges: two of the wheat's near, the grass's, and then far the
+        // wheat's and the moss's.
+        const std::array<std::pair<std::uint32_t, std::uint32_t>, 5> kOf = {{{0, 0}, {0, 0}, {0, 1}, {1, 0}, {1, 2}}};
+        for (std::size_t range = 0; range < kOf.size(); ++range) {
+            RAWFRAME_EXPECT(kOf[range].first != ring || kPlan.ranges[range].room >= count[kOf[range].second]);
+        }
+    }
+    // Nothing past the reach: the nearest cell of each is within it.
+    for (const auto& [kColumn, kRow] : blocksOf(kPlan, 0)) {
+        const auto kOff = [](double first, double eye) {
+            return std::max({(first * 0.32) - eye, eye - ((first + 32) * 0.32), 0.0});
+        };
+        RAWFRAME_EXPECT(std::hypot(kOff(kColumn, 9055), kOff(kRow, 70)) <= 17.5);
+    }
+}
+
+RAWFRAME_TEST(WhatIsOutOfViewIsNotListed) {
+    const cover::Cover kCover = cover_fixture::field();
+    const terrain::Terrain kHills = cover_fixture::hills(0, 65, 2, false);
+    const std::array<GroundAt, 1> kGrounds = {GroundAt{.terrain = &kHills}};
+    const std::array<Shown, 1> kShown = {Shown{.cover = &kCover, .lines = {}}};
+    View view{.eye = {64, 6, 64}};
+    const std::size_t kAll = blocksOf(planned(kShown, kGrounds, view, {}, 1U << 20U), 1).size();
+    // Only what is east of the eye.
+    view.planes[0] = {1, 0, 0, 0};
+    view.planeCount = 1;
+    const auto kEast = blocksOf(planned(kShown, kGrounds, view, {}, 1U << 20U), 1);
+    RAWFRAME_EXPECT(!kEast.empty() && kEast.size() < kAll);
+    for (const auto& [kColumn, kRow] : kEast) {
+        RAWFRAME_EXPECT((kColumn + 32) * 0.64 >= 64);
+    }
+    // Above everything it grows, nothing.
+    view.planes[0] = {0, 1, 0, -20};
+    RAWFRAME_EXPECT(planned(kShown, kGrounds, view, {}, 1U << 20U).batches.empty());
+}
+
+RAWFRAME_TEST(PastTheRoomAFrameHasTheFurthestGoWithout) {
+    const cover::Cover kCover = cover_fixture::field();
+    const terrain::Terrain kHills = cover_fixture::hills(0, 65, 2, false);
+    const std::array<GroundAt, 1> kGrounds = {GroundAt{.terrain = &kHills}};
+    const std::array<Shown, 1> kShown = {Shown{.cover = &kCover, .lines = {}}};
+    const View kView{.eye = {64, 6, 64}};
+    const Plan kWhole = planned(kShown, kGrounds, kView, {}, 1U << 20U);
+    const std::uint32_t kNear = kWhole.ranges[3].first;
+    const Plan kTight = planned(
+        kShown,
+        kGrounds,
+        kView,
+        [](std::uint64_t material) {
+            return material == 0xA1 ? 3U : 4U;
+        },
+        kNear + 10);
+    RAWFRAME_EXPECT(kTight.instances == kNear + 10 && kTight.leftOut == kWhole.instances - kTight.instances);
+    for (std::size_t range = 0; range < 3; ++range) {
+        RAWFRAME_EXPECT(kTight.ranges[range].room == kWhole.ranges[range].room);
+    }
+    RAWFRAME_EXPECT(kTight.ranges[3].room == 10 && kTight.ranges[4].room == 0);
+    // Each range has its material's place among the frame's.
+    RAWFRAME_EXPECT(std::bit_cast<float>(kTight.words[3]) == 3 && std::bit_cast<float>(kTight.words[7]) == 4);
+    // Fewer clumps asked for take less room.
+    const std::array<Shown, 1> kHalf = {Shown{.cover = &kCover, .lines = {}, .density = 0.5F}};
+    RAWFRAME_EXPECT(planned(kHalf, kGrounds, kView, {}, 1U << 20U).instances < kWhole.instances * 7 / 10);
+}

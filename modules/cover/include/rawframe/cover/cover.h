@@ -33,8 +33,9 @@
 // `drift` gathers it in patches about so many meters wide: a smooth noise
 // from nought to one, none below the first number and all above the second.
 // `draw` is a mesh and its material for a ring, by the identities the
-// game's description gives them; a ring a kind has none for goes without
-// it, its cells left empty. `#` begins a comment.
+// game's description gives them, the mesh a meter high and drawn as high as
+// the clump; a ring a kind has none for goes without it, its cells left
+// empty. `#` begins a comment.
 
 #include "rawframe/result/result.h"
 

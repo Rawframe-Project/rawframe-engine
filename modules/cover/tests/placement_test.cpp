@@ -117,7 +117,12 @@ RAWFRAME_TEST(EveryCameraSeesTheSameField) {
         const double kFromHere = std::hypot(each.x - 3, each.y - 4, each.z - 12'000);
         const auto kSame = seen.find({each.x, each.z});
         if (kSame != seen.end()) {
-            RAWFRAME_EXPECT(*kSame->second == each);
+            // As high too, but where an edge is taking it away.
+            Clump same = *kSame->second;
+            const double kFromThere = std::hypot(each.x - 8, each.y - 4, each.z - 12'003);
+            RAWFRAME_EXPECT(std::max(kFromHere, kFromThere) > 10 || same.height == each.height);
+            same.height = each.height;
+            RAWFRAME_EXPECT(same == each);
             ++both;
         }
         // Whole to ten meters: what one shows there, the other does too.

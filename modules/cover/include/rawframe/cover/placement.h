@@ -70,6 +70,46 @@ struct Clump {
     friend bool operator==(const Clump&, const Clump&) = default;
 };
 
+/// The cells of a block, a side.
+inline constexpr std::int32_t kBlock = 32;
+
+/// The first cell of the block `cell` is in, along one axis.
+[[nodiscard]] constexpr std::int32_t cornerOf(std::int32_t cell) noexcept {
+    return cell & ~(kBlock - 1);
+}
+
+/// Where a block's corner is in a drift's noise: the square, and how far
+/// into it.
+struct Square {
+    std::array<std::int32_t, 2> whole{};
+    std::array<float, 2> inside{};
+    /// Squares to a meter.
+    float scale = 0;
+
+    friend bool operator==(const Square&, const Square&) = default;
+};
+
+/// What the cells of a block share, as a device's pass is given it: all of
+/// a cover's World they need but the ground.
+struct Block {
+    std::int32_t column = 0;
+    std::int32_t row = 0;
+    /// The corner's X and Z in the World.
+    std::array<double, 2> corner{};
+    /// The cleared lines, from the corner.
+    std::vector<std::vector<std::array<float, 2>>> lines;
+    /// One a kind; a kind that does not drift asks for none.
+    std::vector<Square> squares;
+};
+
+/// The block of ring `ring` that cell (`column`, `row`) is in.
+[[nodiscard]] Block
+blockOf(const Cover& cover, std::uint32_t ring, std::int32_t column, std::int32_t row, std::span<const Line> lines);
+
+/// How much of its ring's thinning a clump takes to grow or shrink: it is
+/// never there at once, at its whole height, nor gone at once.
+inline constexpr float kFade = 0.15F;
+
 /// The clump of cell (`column`, `row`) of ring `ring` as every camera would
 /// see it, its ring's thinning apart; none where nothing grows. `lines` are
 /// the cover's clears', a missing one clearing nothing. Where the kind a
@@ -83,7 +123,8 @@ struct Clump {
                                            std::span<const Line> lines);
 
 /// The clumps of ring `ring` a camera at `eye` is shown, a block after
-/// another.
+/// another: each as high as `clumpAt` has it, but for those the ring's edges
+/// are taking away, which are lower the nearer they are to gone.
 [[nodiscard]] std::vector<Clump> clumpsAround(const Cover& cover,
                                               std::uint32_t ring,
                                               const std::array<double, 3>& eye,
