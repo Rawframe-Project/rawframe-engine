@@ -110,7 +110,7 @@ INVARIANT = ("scene",)
 # the module that exports it, the blob's for the containers the engine
 # ships, beside the module of what a material is, and the scene's also with
 # its lighting model and the air it is seen through.
-LINKED = {"scene": ("blob_material", "material", "lighting", "air"), "shadow": ("blob_material", "material")}
+LINKED = {"scene": ("blob_material", "material", "light", "lighting", "air"), "shadow": ("blob_material", "material")}
 # Each linked container's vertex entry and the fragment entries drawn with
 # it, whose inputs D3D12 asks be exactly its outputs: a material may leave
 # an input unread, which Slang drops from the entry.
@@ -511,7 +511,7 @@ def build(work, shaders, name, material=None):
     # particle's emitter, a ribbon's range): a pipeline holds only its own
     # entries, so Slang's overlap warning (39001) is no fault. A source
     # imports the modules beside it (screen.slang), and those every
-    # rendering module shares, the render module's (air.slang).
+    # rendering module shares, the render module's (air.slang, light.slang).
     quiet = ("-warnings-disable", "39001", "-I", shaders, "-I", SHARED)
     inputs = (source,)
     if name in LINKED:

@@ -256,7 +256,8 @@ struct AutoExposure {
 // most 0.35), which widens its shadows away from their casters where the
 // view's shadows harden at contact; nought is a point. A game
 // declares at most one sun; without one, a sun at noon, the Sun's size,
-// lights the World.
+// lights the World. The server sets it where the game replicates the component;
+// where not, each client's own systems do.
 struct Sun {
     directionX: f32
     directionY: f32
@@ -278,7 +279,9 @@ struct Sun {
 // material names a texture), seen behind everything and lighting and
 // reflected by every surface, its light times `luminance` in `color`; the
 // picture's lower half is then the ground, and `ground` gives nothing.
-// Nought, or a texture that is not an environment, is none.
+// Nought, or a texture that is not an environment, is none. The server
+// sets it where the game replicates the component; where not, each client's
+// own systems do.
 struct Sky {
     luminance: f32
     color: u32
@@ -301,7 +304,9 @@ struct Sky {
 // `environment` the air takes its color from the picture's horizon, and
 // only the mist lies over the picture, which has its own haze. A game
 // declares at most one; without one, there is none. An unlit model, a
-// particle, and a ribbon are seen through it too.
+// particle, and a ribbon are seen through it too. The server sets it where
+// the game replicates the component; where not, each client's own systems
+// do.
 struct Fog {
     visibility: f32
     depth: f32

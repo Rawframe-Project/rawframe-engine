@@ -11,6 +11,7 @@
 // Blender's inset, Filament's outset, Benjamin Wrensch's curve, and the
 // 2.4 power Blender's formation is encoded in.
 
+import light;
 import screen;
 
 // The grade: the white balance's rows; the slope, with the saturation;
@@ -180,16 +181,18 @@ float4 fs(Screen screen) : SV_Target0
     scene.GetDimensions(width, height);
     const int2 size = int2(int(width), int(height));
     const int2 texel = min(int2(screen.uv * float2(size)), size - 1);
-    float3 seen = scene.Load(int3(texel, 0)).rgb;
+    float3 seen = bounded(scene.Load(int3(texel, 0)).rgb);
     if (grade.bloom.x > 0.0)
     {
-        seen = lerp(seen, bloom.SampleLevel(blended, screen.uv, 0.0).rgb * grade.bloom.y, grade.bloom.x);
+        seen = lerp(seen, bounded(bloom.SampleLevel(blended, screen.uv, 0.0).rgb) * grade.bloom.y, grade.bloom.x);
     }
     float3 light = graded(seen);
     if (grade.display.y > 0.5)
     {
         light = tabled(light);
     }
+    // A grade can raise light without end.
+    light = bounded(light);
     // Graded only, for the post processes before the tonemapper.
     if (grade.display.z > 0.5)
     {

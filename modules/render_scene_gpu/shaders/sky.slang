@@ -7,7 +7,7 @@
 // since the frame before, for the temporal pass.
 
 import air;
-import lighting;
+import light;
 
 struct Sky
 {
@@ -88,14 +88,14 @@ Written fs(Corner corner)
     else
     {
         const float3 picture = environmentTexture.SampleLevel(environmentSampler, toward, 0.0).rgb;
-        written.color = float4(min(picture * sky.light.rgb * exposure[0].value.y, float3(kMostLight)), 1.0);
+        written.color = float4(picture * sky.light.rgb * exposure[0].value.y, 1.0);
     }
     if (sky.air.around.w > 0.5)
     {
-        const float passes = airPassesSky(sky.air, toward);
         written.color.rgb =
-            written.color.rgb * passes + airLight(sky.air, toward) * ((1.0 - passes) * exposure[0].value.y);
+            airOver(sky.air, toward, airPassesSky(sky.air, toward), written.color.rgb, exposure[0].value.y);
     }
+    written.color.rgb = bounded(written.color.rgb);
     const float4 now = mul(sky.unjittered, float4(toward, 0.0));
     const float4 before = mul(sky.previous, float4(toward, 0.0));
     written.motion =

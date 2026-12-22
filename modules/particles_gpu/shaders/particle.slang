@@ -7,6 +7,7 @@
 // eye. Fragment entry "fs", the fragments of both.
 
 import air;
+import light;
 
 // The view: its projection of the World relative to the eye;
 // the eye's right and up in the World's axes, and the particle clock now
@@ -291,5 +292,5 @@ float4 fs(Corner corner) : SV_Target0
     const float3 before = aired ? airLight(view.air, normalize(corner.placed + float3(0.0, 0.0, 1e-9))) *
                                       ((1.0 - passes) * exposure[0].value.y)
                                 : float3(0.0);
-    return float4((color * opacity + glow) * passes + before * opacity, opacity);
+    return float4(bounded(bounded(color * opacity + glow) * passes + before * opacity), opacity);
 }

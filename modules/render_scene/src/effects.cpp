@@ -21,12 +21,15 @@ SceneAir airOf(const std::optional<Fog>& asked, double eyeHeight) noexcept {
     const auto kFinite = [](float value) {
         return std::isfinite(value) ? value : 0.0F;
     };
-    SceneAir made{.extinction = {kExtinction(asked->visibility), kExtinction(asked->mist)},
-                  .thinning = {kThinning(asked->depth), kThinning(asked->mistDepth)},
-                  .above = static_cast<float>(eyeHeight - static_cast<double>(kFinite(asked->height))),
-                  .start = std::max(kFinite(asked->start), 0.0F),
-                  .albedo = colorOf(asked->color),
-                  .glow = std::clamp(kFinite(asked->glow), 0.0F, 0.95F)};
+    SceneAir made{
+        .extinction = {kExtinction(asked->visibility), kExtinction(asked->mist)},
+        .thinning = {kThinning(asked->depth), kThinning(asked->mistDepth)},
+        // None is a million meters from its height: what the shaders
+        // take across it stays a number.
+        .above = static_cast<float>(std::clamp(eyeHeight - static_cast<double>(kFinite(asked->height)), -1e6, 1e6)),
+        .start = std::max(kFinite(asked->start), 0.0F),
+        .albedo = colorOf(asked->color),
+        .glow = std::clamp(kFinite(asked->glow), 0.0F, 0.95F)};
     made.enabled = (made.extinction[0] > 0 || made.extinction[1] > 0) && std::isfinite(made.above);
     return made.enabled ? made : SceneAir{};
 }

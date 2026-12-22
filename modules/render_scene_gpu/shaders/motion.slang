@@ -5,6 +5,7 @@
 // pixels, either way from it. Each entry reads only where its fragment is,
 // so the vertex half passes nothing on.
 
+import light;
 import screen;
 
 // Half the shutter's share of the frame, a tile's side and the longest
@@ -124,12 +125,12 @@ float cylinder(float apart, float reach)
 float4 gather(Bare bare) : SV_Target0
 {
     const int2 at = int2(bare.position.xy);
-    const float4 here = scene.Load(int3(at, 0));
+    const float3 here = bounded(scene.Load(int3(at, 0)).rgb);
     const int side = int(blur.settings.y);
     const float2 longest = tiles.Load(int3(at / side, 0)).xy;
     if (dot(longest, longest) <= 0.25)
     {
-        return here;
+        return float4(here, 1.0);
     }
     const int2 size = sizeOf(scene);
     const float2 sizeF = float2(size);
@@ -139,7 +140,7 @@ float4 gather(Bare bare) : SV_Target0
     // than one tap's spacing, differing from pixel to pixel.
     const float jitter = frac(52.9829189 * frac(dot(bare.position.xy, float2(0.06711056, 0.00583715)))) - 0.5;
     float weight = 1.0 / reach;
-    float4 sum = here * weight;
+    float3 sum = here * weight;
     for (int tap = 0; tap < kTaps; ++tap)
     {
         if (tap == kTaps / 2)
@@ -155,7 +156,7 @@ float4 gather(Bare bare) : SV_Target0
                             inFront(ahead, thereAhead) * cone(apart, reach) +
                             cylinder(apart, thereReach) * cylinder(apart, reach) * 2.0;
         weight += taken;
-        sum += scene.Load(int3(there, 0)) * taken;
+        sum += bounded(scene.Load(int3(there, 0)).rgb) * taken;
     }
-    return sum / weight;
+    return float4(sum / weight, 1.0);
 }

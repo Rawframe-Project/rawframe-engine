@@ -3,8 +3,8 @@
 // as the cook builds a game's: a coat over a rough base and
 // the probes it reflects, an anisotropy's stretched highlight,
 // glass showing what lies behind it, blurring it when rough,
-// and letting the sun through, and a see-through caster's
-// partial shadow. Skips where no adapter answers, unless
+// and letting the sun through, itself seen through the air, and a
+// see-through caster's partial shadow. Skips where no adapter answers, unless
 // RAWFRAME_REQUIRE_GPU is set.
 
 #include "fixture.h"
@@ -637,4 +637,68 @@ RAWFRAME_TEST(ASurfaceOfNoSpecularWeightReflectsNothingAtAGrazingAngle) {
     RAWFRAME_EXPECT(kWhole > 100 && kNone < 3);
     // The specular color tints it as it does the reflection head on.
     RAWFRAME_EXPECT(kRed[0] > 100 && kRed[1] < 5 && kRed[2] < 5);
+}
+
+RAWFRAME_TEST(WhatIsSeenThroughGlassGetsTheAirOnce) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    // An unlit wall past half the visibility, and glass just before it: a
+    // little over a tenth of the wall's light arrives, with the glass or
+    // without it.
+    SceneFrame frame = looking();
+    frame.tonemapper = render_scene::Tonemapper::Linear;
+    frame.dither = false;
+    frame.shadows.count = 0;
+    frame.lights.sun = {0, 0, 0};
+    render_scene::MaterialBlob wall = render_scene::noMaterial();
+    wall[render_scene::kFlagsAt] = 1;
+    frame.materials = {render_scene::noMaterial(), wall};
+    auto glass = std::make_shared<material::ProgramMaterial>(
+        *programOf(kGlassGraphScene, kGlassGraphShadow, material::Shading::Lit));
+    glass->transmits = true;
+    frame.programs = {glass, nullptr};
+    frame.air = render_scene::airOf(render_scene::Fog{.visibility = 2000}, 0);
+    const auto kMiddle = [&](bool glazed, float color, float light) {
+        SceneDraw behind = box(1400, 300, {color, color, color, 1});
+        behind.material = 1;
+        frame.draws = {behind};
+        frame.translucent = glazed ? 1 : 0;
+        if (glazed) {
+            SceneDraw pane = box(1095, 100, {1, 1, 1, 1});
+            pane.model[10] = 1;
+            pane.normal[10] = 1;
+            frame.draws.push_back(pane);
+        }
+        frame.lights.sky = {light, light, light};
+        frame.lights.ground = {light, light, light};
+        const auto kPixels =
+            glazed
+                ? drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::programModelsDrawn)
+                : drawn(**framer, **made, frame, kMeshes);
+        RAWFRAME_EXPECT(kPixels.has_value());
+        return kPixels.has_value() ? at(*kPixels, kSide / 2, kSide / 2) : std::array<int, 3>{};
+    };
+    // In black air, a white wall; in bright air, a black one.
+    const std::array<int, 3> kWhite = kMiddle(false, 1, 0);
+    const std::array<int, 3> kWhiteThrough = kMiddle(true, 1, 0);
+    const std::array<int, 3> kBlack = kMiddle(false, 0, 12000);
+    const std::array<int, 3> kBlackThrough = kMiddle(true, 0, 12000);
+    std::printf("a white wall %d, through glass %d; a black one in bright air %d, through glass %d\n",
+                kWhite[2],
+                kWhiteThrough[2],
+                kBlack[2],
+                kBlackThrough[2]);
+    RAWFRAME_EXPECT(kWhite[2] > 80 && std::abs(kWhite[2] - kWhiteThrough[2]) <= 6);
+    RAWFRAME_EXPECT(kBlack[2] > 80 && kBlack[2] < 250 && std::abs(kBlack[2] - kBlackThrough[2]) <= 4);
 }

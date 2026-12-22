@@ -2,7 +2,9 @@
 // face shows its texture there the right way round, green on its left and
 // blue on its right, and the face around it stays white. A decal's normal
 // texture turns a lit face toward its right where it lies, to a sun there,
-// and its roughness spreads a smooth metal's highlight there.
+// and its roughness spreads a smooth metal's highlight there. A
+// double-sided wall seen from behind takes the decals thrown at that side,
+// and none thrown at its front.
 
 #include "fixture.h"
 #include "rawframe/render/frame.h"
@@ -10,8 +12,11 @@
 #include "rawframe/test/test.h"
 
 #include <array>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <memory>
+#include <vector>
 
 using namespace rawframe;
 using namespace rawframe::scene_fixture;
@@ -172,4 +177,59 @@ RAWFRAME_TEST(ADecalBendsTheNormalsAndLaysTheRoughnessInItsBox) {
     const auto kSmooth = at(*kRough, 45, kSide / 2);
     std::printf("bent %d, flat %d; rough %d, smooth %d\n", kBentLit[1], kFlatLit[1], kSpread[1], kSmooth[1]);
     RAWFRAME_EXPECT(kFlatLit[1] + 20 < kBentLit[1] && kSmooth[1] + 20 < kSpread[1]);
+}
+
+RAWFRAME_TEST(ADoubleSidedWallTakesTheDecalsOfTheSideSeen) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    // A white wall whose front looks away from the eye, and a green decal
+    // over all of it.
+    const auto kWall = leaf(-1);
+    const render_scene_gpu::MeshSource kMeshes = [&](std::uint64_t) {
+        return kWall;
+    };
+    texture::Texture flat{.format = texture::Format::Rgba8Srgb};
+    flat.levels.push_back({.width = 1, .height = 1, .bytes = std::vector<std::byte>(4, std::byte{255})});
+    const auto kFlat = std::make_shared<const texture::Texture>(std::move(flat));
+    const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t) {
+        return kFlat;
+    };
+    SceneFrame frame = looking();
+    frame.shadows.count = 0;
+    render_scene::SceneDraw wall = box(2.5F, 1.5F, {1, 1, 1, 1}, 1);
+    wall.material = 1;
+    frame.draws = {wall};
+    render_scene::MaterialBlob both = render_scene::noMaterial();
+    // Unlit, and double-sided.
+    both[render_scene::kFlagsAt] = 65;
+    frame.materials = {render_scene::noMaterial(), both};
+    frame.clusters = {.tilesX = 1, .tilesY = 1, .slices = 1, .ranges = {0, 0, 1, 0}, .indices = {0}};
+    // Thrown at the side the eye sees, then at the wall's front.
+    const auto kMiddle = [&](float front) {
+        render_scene::SceneDecal decal{.color = {0, 1, 0, 1}, .texture = 0xde};
+        decal.toBox = {front, 0, 0, 0, 0, 1, 0, 0, 0, 0, front, 0, 0, 0, front * 2.5F, 1};
+        frame.decals = {decal};
+        const auto kPixels =
+            drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::decalsDrawn, kTextures);
+        RAWFRAME_EXPECT(kPixels.has_value());
+        return kPixels.has_value() ? at(*kPixels, kSide / 2, kSide / 2) : std::array<int, 3>{};
+    };
+    const std::array<int, 3> kSeen = kMiddle(1);
+    const std::array<int, 3> kBeyond = kMiddle(-1);
+    std::printf("thrown at the side seen %d %d %d, at the other %d %d %d\n",
+                kSeen[0],
+                kSeen[1],
+                kSeen[2],
+                kBeyond[0],
+                kBeyond[1],
+                kBeyond[2]);
+    RAWFRAME_EXPECT(kSeen[1] > kSeen[0] + 50 && kBeyond[0] > 190 && kBeyond[2] > 190);
 }

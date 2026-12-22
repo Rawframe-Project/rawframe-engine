@@ -6,6 +6,7 @@
 // lone bright texel does not flicker. Without a picture before, or where
 // the texel was off it, the frame alone.
 
+import light;
 import screen;
 
 // Whether the picture before may be reused.
@@ -51,14 +52,14 @@ float4 fs(Screen screen) : SV_Target0
     scene.GetDimensions(width, height);
     const int2 size = int2(int(width), int(height));
     const int2 texel = min(int2(screen.uv * float2(size)), size - 1);
-    const float3 now = spreadable(scene.Load(int3(texel, 0)).rgb);
+    const float3 now = bounded(scene.Load(int3(texel, 0)).rgb);
     float3 lowest = ycocgOf(now);
     float3 highest = lowest;
     for (int y = -1; y <= 1; ++y)
     {
         for (int x = -1; x <= 1; ++x)
         {
-            const float3 around = ycocgOf(spreadable(scene.Load(int3(clamp(texel + int2(x, y), int2(0), size - 1), 0)).rgb));
+            const float3 around = ycocgOf(bounded(scene.Load(int3(clamp(texel + int2(x, y), int2(0), size - 1), 0)).rgb));
             lowest = min(lowest, around);
             highest = max(highest, around);
         }

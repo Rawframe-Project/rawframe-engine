@@ -8,6 +8,7 @@
 // process sampling no texture is given white, which its form multiplies by
 // nought.
 
+import light;
 import screen;
 
 // The form's constant, picture, texture, and both; the texture's scale and
@@ -41,10 +42,10 @@ float4 fs(Screen screen) : SV_Target0
     picture.GetDimensions(width, height);
     const int2 size = int2(int(width), int(height));
     const int2 texel = min(int2(screen.uv * float2(size)), size - 1);
-    const float3 coming = picture.Load(int3(texel, 0)).rgb;
+    const float3 coming = bounded(picture.Load(int3(texel, 0)).rgb);
     const float4 textured = sampled.SampleLevel(sampling, screen.uv * process.map.xy + process.map.zw, 0.0);
     const float3 color = process.fixedPart.rgb + process.scenePart.rgb * coming + process.texturePart.rgb * textured.rgb +
                          process.bothPart.rgb * coming * textured.rgb;
     const float alpha = clamp(process.fixedPart.a + process.texturePart.a * textured.a, 0.0, 1.0);
-    return float4(lerp(coming, max(color, float3(0.0)), alpha * process.weight.x), 1.0);
+    return float4(bounded(lerp(coming, max(color, float3(0.0)), alpha * process.weight.x)), 1.0);
 }

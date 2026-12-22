@@ -1,7 +1,8 @@
 // The air on lavapipe: a black wall at the air's visibility keeps a
 // fiftieth of its contrast; far off it is just the color of the sky behind
 // it; the air glows toward the sun; a mist lies under its height, not over
-// it; and a frame with no air is drawn as it was.
+// it, seen from above and from under it alike; the air before the sun is
+// white at a dark exposure; and a frame with no air is drawn as it was.
 
 #include "fixture.h"
 #include "rawframe/render/frame.h"
@@ -240,6 +241,82 @@ RAWFRAME_TEST(AMistLiesUnderItsHeight) {
     const float kAsked = 1 - std::pow(50.0F, -5 / (200 * kSlant));
     std::printf("from high up %.3f, asked %.3f\n", kSeen / kFull, kAsked);
     RAWFRAME_EXPECT(std::abs((kSeen / kFull) - kAsked) < 0.03F);
+}
+
+RAWFRAME_TEST(ALayerIsRightFromAboveAndFromUnderItsHeight) {
+    Drawing drawing;
+    if (drawing.renderer == nullptr) {
+        return;
+    }
+    SceneFrame frame = greyAir();
+    // The light of all the air there is.
+    frame.air = render_scene::airOf(render_scene::Fog{.visibility = 1}, 0);
+    const float kFull = lightOf(drawing.pixel(frame, 32, 60)[1]);
+    // From high over a mist, the sky under the level is lost in it, as the
+    // way there goes down into it without end; over the level it is clear.
+    // A black sky, and light from the ground alone, tell them apart.
+    frame.lights.sky = {0, 0, 0};
+    for (const double kHeight : {100.0, 6000.0}) {
+        frame.air = render_scene::airOf(render_scene::Fog{.mist = 200, .mistDepth = 5}, kHeight);
+        const float kUnder = lightOf(drawing.pixel(frame, 32, 40)[1]) / kFull;
+        frame.air = render_scene::airOf(render_scene::Fog{.mist = 200, .mistDepth = 5}, kHeight);
+        frame.lights.ground = {0, 0, 0};
+        frame.lights.sky = {8000, 8000, 8000};
+        const float kClear = lightOf(drawing.pixel(frame, 32, 24)[1]);
+        frame.air = {};
+        const float kBare = lightOf(drawing.pixel(frame, 32, 24)[1]);
+        std::printf("from %.0f m, under the level %.3f; over it %.3f, bare %.3f\n", kHeight, kUnder, kClear, kBare);
+        // Half the air's light is the ground's.
+        RAWFRAME_EXPECT(std::abs(kUnder - 0.5F) < 0.03F && std::abs(kClear - kBare) < 0.01F);
+        frame.lights.ground = {8000, 8000, 8000};
+        frame.lights.sky = {0, 0, 0};
+    }
+    // From fifty meters under a mist's height, up through it to a wall far
+    // over it: no thicker than two powers of e under ten meters below the
+    // height, that part of the way counts in full, and what is above it once
+    // its depth. By hand: 40 m at e squared, and 5 m at it for the rest.
+    frame.lights.sky = {8000, 8000, 8000};
+    render_scene::SceneDraw over = wall(200);
+    over.model[13] = 200;
+    frame.draws = {over};
+    constexpr float kSlope = 24.5F / 32;
+    const float kSlant = kSlope / std::sqrt(1 + (kSlope * kSlope));
+    frame.air = render_scene::airOf(render_scene::Fog{.mist = 4000, .mistDepth = 5}, -50);
+    const float kSeen = lightOf(drawing.pixel(frame, 32, 7)[1]) / kFull;
+    const float kAsked = 1 - std::pow(50.0F, -45 * std::exp(2.0F) / (4000 * kSlant));
+    std::printf("from under it %.3f, asked %.3f\n", kSeen, kAsked);
+    RAWFRAME_EXPECT(std::abs(kSeen - kAsked) < 0.03F);
+    // However far its height is, the picture is a picture: with none of the
+    // air up here a white wall is white, and deep in it the wall is grey.
+    over.color = {1, 1, 1, 1};
+    frame.draws = {over};
+    frame.materials[0][0] = frame.materials[0][1] = frame.materials[0][2] = 1;
+    for (const float kHeight : {-3e38F, 3e38F}) {
+        frame.air = render_scene::airOf(render_scene::Fog{.visibility = 100, .depth = 0.5F, .height = kHeight}, 0);
+        const int kWall = drawing.pixel(frame, 32, 7)[1];
+        std::printf("a height of %g: the wall %d\n", static_cast<double>(kHeight), kWall);
+        RAWFRAME_EXPECT(kHeight < 0 ? kWall > 250 : kWall > 100 && kWall < 160);
+    }
+}
+
+RAWFRAME_TEST(TheAirBeforeTheSunIsWhiteAtADarkExposure) {
+    Drawing drawing;
+    if (drawing.renderer == nullptr) {
+        return;
+    }
+    // Straight at a sun of noon through air that sends nearly all of it on
+    // ahead, exposed for a dark room: past what the target holds.
+    SceneFrame frame = greyAir();
+    frame.exposure = 0;
+    frame.tonemapper = render_scene::Tonemapper::Aces;
+    frame.lights.sun = {100000, 100000, 100000};
+    frame.lights.toSun = {0, 0, -1};
+    frame.air = render_scene::airOf(render_scene::Fog{.visibility = 500, .glow = 0.95F}, 0);
+    const std::array<int, 3> kSky = drawing.pixel(frame, 32, 32);
+    frame.draws = {wall(400)};
+    const std::array<int, 3> kWall = drawing.pixel(frame, 32, 33);
+    std::printf("toward the sun: the sky %d, a wall %d\n", kSky[1], kWall[1]);
+    RAWFRAME_EXPECT(kSky[1] > 240 && kWall[1] > 240);
 }
 
 RAWFRAME_TEST(NoAirChangesNothing) {

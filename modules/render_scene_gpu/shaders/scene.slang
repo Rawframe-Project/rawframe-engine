@@ -32,6 +32,7 @@
 // screen-space effect asks for them.
 
 import air;
+import light;
 import lighting;
 import material;
 
@@ -803,7 +804,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
     // Entry "fsDecaled", for frames with decals: under them.
     if (decaled && frame.decals.x > 0.5)
     {
-        decalled(range, corner.placed, normalize(corner.normal), along, aside, color, normal, roughness);
+        decalled(range, corner.placed, point.normal, along, aside, color, normal, roughness);
     }
     const float opacity = evaluated.opacity;
     const float metalness = evaluated.metalness;
@@ -859,9 +860,15 @@ Lit shaded(Corner corner, bool decaled, bool front)
         // height, the copy's levels each halved from the one before.
         const float lobe = roughness * roughness * size.y;
         const float level = clamp(log2(1.0 + lobe), 0.0, float(levels - 1));
-        const float3 seen =
-            behindTexture.SampleLevel(environmentSampler, clamp(place, float2(0.0), float2(1.0)), level).rgb /
+        float3 seen =
+            bounded(behindTexture.SampleLevel(environmentSampler, clamp(place, float2(0.0), float2(1.0)), level).rgb) /
             max(exposure[0].value.y, 1e-12);
+        // The copy has the air of the whole way to the eye, and what is
+        // before the model comes over its light again.
+        if (frame.air.around.w > 0.5)
+        {
+            seen = airOff(frame.air, corner.placed, seen);
+        }
         through = evaluated.transmissionDepth > 0.0 && travelled > 0.0
                       ? pow(evaluated.transmissionColor, float3(travelled / evaluated.transmissionDepth))
                       : float3(1.0);
@@ -991,7 +998,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
         sky = sky * (1.0 - surface.coat * coatFresnel) +
               occlusion * reaches * surface.coat * (kCoatHeadOn * coatBias.x + coatBias.y) * coatSky;
     }
-    lit.color = float4(min((direct + sky + glowing) * exposure[0].value.y, float3(kMostLight)), opacity);
+    lit.color = float4((direct + sky + glowing) * exposure[0].value.y, opacity);
     return lit;
 }
 
@@ -1006,10 +1013,13 @@ Lit shade(Corner corner, bool decaled, bool front)
     // Seen through the air, but for an editor's view of the surfaces.
     if (frame.air.around.w > 0.5 && frame.mode.x < 0.5)
     {
-        const float passes = airPasses(frame.air, corner.placed);
-        lit.color.rgb = lit.color.rgb * passes +
-                        airLight(frame.air, normalize(corner.placed)) * ((1.0 - passes) * exposure[0].value.y);
+        lit.color.rgb = airOver(frame.air,
+                                normalize(corner.placed),
+                                airPasses(frame.air, corner.placed),
+                                lit.color.rgb,
+                                exposure[0].value.y);
     }
+    lit.color.rgb = bounded(lit.color.rgb);
     lit.color = unreadable(corner) ? float4(0.0) : lit.color;
     return lit;
 }

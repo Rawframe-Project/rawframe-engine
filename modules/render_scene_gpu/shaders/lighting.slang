@@ -7,11 +7,6 @@ module lighting;
 
 public static const float kPi = 3.14159265;
 
-// The most light the scene's target holds, a half float's largest number.
-// Past it a texel may be infinite, and a weighted mean that takes it in is
-// not a number.
-public static const float kMostLight = 65504.0;
-
 // Schlick's fifth power of one less a cosine. Two unit vectors that point
 // the same way can round to a cosine a hair over one, and `pow` of the
 // little below nought that is left is not a number; a product of it is
