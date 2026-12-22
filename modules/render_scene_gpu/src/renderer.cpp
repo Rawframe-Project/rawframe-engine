@@ -645,9 +645,9 @@ struct SceneRenderer::State {
                 // vertices.
                 const bool kMoves = kRun.program->moves;
                 const std::optional<Shade> kPrepass =
-                    kMasked                ? std::optional{!kSurfaced ? Shade::Cut
-                                                           : kReflecting   ? Shade::CutBentSurfaces
-                                                                      : Shade::CutSurfaces}
+                    kMasked                ? std::optional{!kSurfaced    ? Shade::Cut
+                                                           : kReflecting ? Shade::CutBentSurfaces
+                                                                         : Shade::CutSurfaces}
                     : kOpaque && kSurfaced ? std::optional{kReflecting ? Shade::BentSurfaces : Shade::Surfaces}
                     : kOpaque && kMoves    ? std::optional{Shade::Depth}
                                            : std::nullopt;
