@@ -1,0 +1,16 @@
+cover 1
+seed 7
+ring 0.32 13 17.5
+ring 0.64 43 52
+clear line 3.55
+kind wheat
+on wheat 1 0.76 0.92
+on stubble 0.6 0.14 0.2
+bare 0.52 0.8
+draw 0 b0c3f1a2d4e59687 a1e844c906888b94
+draw 0 0000000000000001 a1e844c906888b94
+draw 1 77aa1c02be4d9f35 a1e844c906888b94
+kind poppy
+on verge 0.2 0.4 0.7
+drift 32 0.56 0.74
+draw 0 0c1d2e3f40516273 d42b8d7ca0f22201

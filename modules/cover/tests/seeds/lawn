@@ -1,0 +1,5 @@
+cover 1
+ring 1 4 5
+kind grass
+on grass 1 0.1 0.2
+draw 0 0000000000000001 0000000000000002
