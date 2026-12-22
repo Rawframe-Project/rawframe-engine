@@ -82,7 +82,7 @@
                    {"location": 9, "type": "float32", "components": 4},
                    {"location": 10, "type": "float32", "components": 4}],
      "outputs": [{"location": 0, "type": "float32", "components": 4},
-                 {"location": 1, "type": "float32", "components": 4}]},
+                 {"location": 1, "type": "float32", "components": 2}]},
     {"name": "cutNormal", "stage": "fragment",
      "variables": [{"location": 0, "type": "float32", "components": 3},
                    {"location": 1, "type": "float32", "components": 4},
@@ -96,7 +96,7 @@
                    {"location": 9, "type": "float32", "components": 4},
                    {"location": 10, "type": "float32", "components": 4}],
      "outputs": [{"location": 0, "type": "float32", "components": 4},
-                 {"location": 1, "type": "float32", "components": 4}]}
+                 {"location": 1, "type": "float32", "components": 2}]}
   ],
   "bindings": [
     {"table": 0, "slot": 0, "kind": "uniform_buffer", "stages": ["vertex", "fragment"], "min_size": 1120},

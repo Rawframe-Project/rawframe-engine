@@ -30,7 +30,8 @@ constexpr mrhiFormat kDepthFormat = mrhi_formatDepth32Float;
 /// Each point's normal and roughness, the prepass's auxiliary target when
 /// a screen-space effect asks for it.
 constexpr mrhiFormat kSurfaceFormat = mrhi_formatRgba16Float;
-constexpr mrhiFormat kBentFormat = mrhi_formatRgb10a2Unorm;
+/// The normal each point's material bends, folded onto an octahedron.
+constexpr mrhiFormat kBentFormat = mrhi_formatRg16Float;
 /// What of the light from all around reaches each point.
 constexpr mrhiFormat kAmbientFormat = mrhi_formatR8Unorm;
 /// What each point reflects of the picture before, and how much.
@@ -60,9 +61,6 @@ struct Multisampled {
     Asked cutout;
     Asked surfaces;
     Asked cutSurfaces;
-    /// Those with the bent normals beside them, for the reflections.
-    Asked bentSurfaces;
-    Asked cutBentSurfaces;
     Asked lit;
     Asked maskedLit;
     Asked glass;
@@ -104,8 +102,8 @@ struct ProgramShading {
     mrhiShaderId shader{};
     /// The shadow's shader, which its masked casters are cut by.
     mrhiShaderId shadowShader{};
-    std::array<Asked, 26> variants{};
-    std::array<bool, 26> asked{};
+    std::array<Asked, 24> variants{};
+    std::array<bool, 24> asked{};
     bool refused = false;
     /// What refused it, as the device said.
     std::string refusal;
@@ -115,7 +113,7 @@ struct ProgramShading {
 /// twelve, then the prepass's six, which no decal changes, then the masked
 /// casters', which no view multisamples; then a moving material's depth,
 /// single and multisampled, and its solid casters'; then the surfaces with
-/// the bent normals, whole and masked, single and multisampled.
+/// the bent normals, whole and masked, which no multisampled view has.
 [[nodiscard]] constexpr std::size_t variantOf(Shade shade, bool decaled, bool multisampled) noexcept {
     const auto kShade = static_cast<std::size_t>(shade);
     if (shade == Shade::CutCasting) {
@@ -128,7 +126,7 @@ struct ProgramShading {
         return 21;
     }
     if (shade == Shade::BentSurfaces || shade == Shade::CutBentSurfaces) {
-        return 22U + (shade == Shade::CutBentSurfaces ? 1U : 0U) + (multisampled ? 2U : 0U);
+        return shade == Shade::CutBentSurfaces ? 23 : 22;
     }
     if (kShade >= 3) {
         return 12U + (kShade - 3U) + (multisampled ? 3U : 0U);

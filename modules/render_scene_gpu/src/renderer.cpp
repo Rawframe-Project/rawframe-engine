@@ -553,12 +553,16 @@ struct SceneRenderer::State {
         // picture before into the other kept picture.
         RAWFRAME_TRY(temporal->declare(*frame, open.width, open.height, writes));
         // Each effect the view wants, once its pipelines are made.
-        // The prepass's surfaces, with the bent normals beside them only for
-        // a view with reflections, whose effect that prepass is part of.
-        const bool kBends = frame->reflections.enabled;
-        RAWFRAME_TRY_ASSIGN(const bool kPlain, made(frame->occlusion.enabled && !kBends, Effect::Surfaces));
         RAWFRAME_TRY_ASSIGN(const bool kOccluding, made(frame->occlusion.enabled, Effect::Occlusion));
-        RAWFRAME_TRY_ASSIGN(const bool kReflecting, made(kBends, Effect::Reflections));
+        // The reflections read the picture before, which only a view
+        // antialiased over time keeps.
+        RAWFRAME_TRY_ASSIGN(
+            const bool kReflecting,
+            made(frame->reflections.enabled && frame->temporal.enabled && frame->samples == 1, Effect::Reflections));
+        // The prepass's surfaces: with the bent normals beside them, a part of
+        // the reflections' effect, or for the occlusion alone; also while the
+        // reflections' own are being made, so the occlusion does not go out.
+        RAWFRAME_TRY_ASSIGN(const bool kPlain, made(frame->occlusion.enabled && !kReflecting, Effect::Surfaces));
         const bool kSurfaces = kPlain || kReflecting;
         RAWFRAME_TRY_ASSIGN(const bool kBlurring, made(frame->motionBlur.enabled, Effect::MotionBlur));
         RAWFRAME_TRY_ASSIGN(const bool kFocusing, made(frame->depthOfField.enabled, Effect::DepthOfField));
@@ -615,7 +619,7 @@ struct SceneRenderer::State {
                                      open.height,
                                      kSampling ? frame->samples : 1,
                                      occlusion->enabled() || reflecting->enabled(),
-                                     kBends,
+                                     kReflecting,
                                      kTransmits,
                                      kHalving));
         // Each material's own program's pipelines, as this frame draws its
@@ -642,9 +646,9 @@ struct SceneRenderer::State {
                 const bool kMoves = kRun.program->moves;
                 const std::optional<Shade> kPrepass =
                     kMasked                ? std::optional{!kSurfaced ? Shade::Cut
-                                                           : kBends   ? Shade::CutBentSurfaces
+                                                           : kReflecting   ? Shade::CutBentSurfaces
                                                                       : Shade::CutSurfaces}
-                    : kOpaque && kSurfaced ? std::optional{kBends ? Shade::BentSurfaces : Shade::Surfaces}
+                    : kOpaque && kSurfaced ? std::optional{kReflecting ? Shade::BentSurfaces : Shade::Surfaces}
                     : kOpaque && kMoves    ? std::optional{Shade::Depth}
                                            : std::nullopt;
                 // A masked model casting shadows is cut by its program there
@@ -1128,7 +1132,7 @@ SceneRenderer::made(render::Device& device, RendererLimits limits, const SceneRe
     state->reflecting->timeBy(state->timer);
     state->contact.emplace(device.native());
     state->sampleCounts = 0xFF;
-    for (const mrhiFormat kFormat : {kSceneFormat, kMotionFormat, kDepthFormat, kSurfaceFormat, kBentFormat}) {
+    for (const mrhiFormat kFormat : {kSceneFormat, kMotionFormat, kDepthFormat, kSurfaceFormat}) {
         state->sampleCounts &= device.sampleCounts(static_cast<std::uint32_t>(kFormat));
     }
     state->shadows.emplace(device.native());

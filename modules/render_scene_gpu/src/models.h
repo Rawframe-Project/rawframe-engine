@@ -47,7 +47,7 @@ public:
 
     /// The targets declared for a frame of `width` by `height`, taking
     /// `samples` a pixel, with surfaces when `surfaced` and the normals the
-    /// materials bent when it also `bends`, and the copy of
+    /// materials bent when it also `bends`, one sample a pixel, and the copy of
     /// what the opaque models made when one of its models `transmits`,
     /// halved into its levels when `blurred`.
     result::Status declare(std::uint32_t width,
@@ -124,7 +124,6 @@ private:
     mrhiResourceId sampledMotion_{};
     mrhiResourceId sampledDepth_{};
     mrhiResourceId sampledSurfaces_{};
-    mrhiResourceId sampledBent_{};
     mrhiPassId prepass_{};
     mrhiPassId resolve_{};
     mrhiPassId lit_{};

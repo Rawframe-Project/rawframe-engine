@@ -97,8 +97,6 @@ Pipelines::~Pipelines() {
                          &multisampled.cutout,
                          &multisampled.surfaces,
                          &multisampled.cutSurfaces,
-                         &multisampled.bentSurfaces,
-                         &multisampled.cutBentSurfaces,
                          &multisampled.lit,
                          &multisampled.maskedLit,
                          &multisampled.glass,
@@ -462,14 +460,11 @@ result::Status Pipelines::askFor(Effect effect) {
         // The models' passes taking `samples` a pixel: every
         // pipeline drawing into their targets, the same but for that.
         const auto [kSurfacesDef, kCutSurfacesDef] = surfacing(prepass_);
-        const std::array<std::pair<mrhiGraphicsPipelineDef, Asked*>, 13> kSampled = {
+        const std::array<std::pair<mrhiGraphicsPipelineDef, Asked*>, 11> kSampled = {
             std::pair{prepass_, &multisampled.depth},
             std::pair{cut_, &multisampled.cutout},
             std::pair{kSurfacesDef, &multisampled.surfaces},
             std::pair{kCutSurfacesDef, &multisampled.cutSurfaces},
-            std::pair{bentOf(kSurfacesDef, "rawframe.scene.depth.surfaces.bent"), &multisampled.bentSurfaces},
-            std::pair{bentOf(kCutSurfacesDef, "rawframe.scene.depth.surfaces.bent.masked"),
-                      &multisampled.cutBentSurfaces},
             std::pair{shading_[0], &multisampled.lit},
             std::pair{shading_[1], &multisampled.maskedLit},
             std::pair{shading_[2], &multisampled.glass},
@@ -858,8 +853,6 @@ result::Result<bool> Pipelines::wanted(Effect effect) {
                          &sampled.cutout,
                          &sampled.surfaces,
                          &sampled.cutSurfaces,
-                         &sampled.bentSurfaces,
-                         &sampled.cutBentSurfaces,
                          &sampled.lit,
                          &sampled.maskedLit,
                          &sampled.glass,

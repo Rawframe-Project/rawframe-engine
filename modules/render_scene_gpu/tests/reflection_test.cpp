@@ -79,8 +79,7 @@ RAWFRAME_TEST(AMirrorFloorShowsTheBlockOnItWithScreenSpaceReflections) {
     };
     // Eight jittered frames, each after the first reusing the picture
     // before, as the reflections need.
-    const auto kDrawn = [&](bool reflecting) {
-        SceneFrame frame = hall(reflecting);
+    const auto kDrawn = [&](SceneFrame frame) {
         std::optional<std::vector<std::byte>> pixels;
         for (std::uint64_t index = 0; index < 8; ++index) {
             frame.temporal.jitter = render_scene::temporalJitter(index);
@@ -89,9 +88,9 @@ RAWFRAME_TEST(AMirrorFloorShowsTheBlockOnItWithScreenSpaceReflections) {
         }
         return pixels;
     };
-    const auto kPlain = kDrawn(false);
+    const auto kPlain = kDrawn(hall(false));
     const std::uint64_t kBefore = (*made)->statistics().framesReflected;
-    const auto kReflected = kDrawn(true);
+    const auto kReflected = kDrawn(hall(true));
     RAWFRAME_EXPECT(kPlain.has_value() && kReflected.has_value());
     if (!kPlain.has_value() || !kReflected.has_value()) {
         return;
@@ -122,6 +121,32 @@ RAWFRAME_TEST(AMirrorFloorShowsTheBlockOnItWithScreenSpaceReflections) {
                 kAside[1],
                 kAside[2]);
     RAWFRAME_EXPECT(!red(kWithout) && red(kWith) && !red(kAside));
+    // From a hand's breadth over the floor, ten meters off, where a normal a
+    // thousandth out of true shows: the block's side goes straight on down
+    // the middle of what the floor mirrors.
+    SceneFrame low = hall(true);
+    const render_scene::CameraMatrices kLow =
+        render_scene::matricesOf({.pitch = -0.005F, .fovY = 0.015F, .near = 0.1F, .aspect = 1});
+    low.view = kLow.view;
+    low.projection = kLow.projection;
+    low.draws[0].model[13] = -0.55F;
+    low.draws[1].model[0] = low.draws[1].model[5] = low.draws[1].model[10] = 0.5F;
+    low.draws[1].model[12] = -0.5F;
+    low.draws[1].model[13] = 0.45F;
+    low.draws[1].model[14] = -10.5F;
+    const auto kStraight = kDrawn(low);
+    RAWFRAME_EXPECT(kStraight.has_value());
+    if (!kStraight.has_value()) {
+        return;
+    }
+    // Its last red column, and that of what the floor mirrors.
+    std::array<int, 2> side{};
+    for (std::uint32_t column = 0; column < kSide; ++column) {
+        side[0] = red(at(*kStraight, column, kSide / 4)) ? static_cast<int>(column) : side[0];
+        side[1] = red(at(*kStraight, column, (kSide * 3) / 4)) ? static_cast<int>(column) : side[1];
+    }
+    std::printf("the block's side at column %d, in the mirror %d\n", side[0], side[1]);
+    RAWFRAME_EXPECT(side[0] >= 31 && side[0] <= 32 && std::abs(side[0] - side[1]) <= 1);
 }
 
 RAWFRAME_TEST(WhatAMirrorShowsGetsTheAirOnce) {

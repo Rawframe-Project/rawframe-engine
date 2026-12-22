@@ -29,7 +29,7 @@ result::Status ModelPasses::declare(std::uint32_t width,
                                     bool blurred) {
     samples_ = samples;
     surfaced_ = surfaced;
-    bends_ = surfaced && bends;
+    bends_ = surfaced && bends && samples == 1;
     transmits_ = transmits;
     width_ = width;
     height_ = height;
@@ -49,7 +49,6 @@ result::Status ModelPasses::declare(std::uint32_t width,
     sampledMotion_ = {};
     sampledDepth_ = {};
     sampledSurfaces_ = {};
-    sampledBent_ = {};
     resolve_ = {};
     // The lit pipeline writes the motion whether or not it is read; the
     // twins only where the frame is multisampled.
@@ -63,7 +62,6 @@ result::Status ModelPasses::declare(std::uint32_t width,
           std::tuple{kMotionFormat, &sampledMotion_, samples, samples > 1},
           std::tuple{kDepthFormat, &sampledDepth_, samples, samples > 1},
           std::tuple{kSurfaceFormat, &sampledSurfaces_, samples, samples > 1 && surfaced},
-          std::tuple{kBentFormat, &sampledBent_, samples, samples > 1 && bends_},
           std::tuple{kSceneFormat, &behind_, 1U, transmits}}) {
         if (!kWanted) {
             continue;
@@ -119,7 +117,7 @@ result::Status ModelPasses::addPrepass(const std::vector<mrhiAccess>& reads) {
         def.colorTargetCount = 1;
     }
     if (bends_) {
-        target(def.colorTargets[1], sampledBent_, bent_, {.red = 0.5F, .green = 1, .blue = 0.5F, .alpha = 1});
+        target(def.colorTargets[1], {}, bent_, {.red = 0, .green = 0, .blue = 0, .alpha = 1});
         def.colorTargetCount = 2;
     }
     def.depthTarget = depthTarget();
@@ -334,7 +332,7 @@ result::Status ModelPasses::recordPrepass(const Drawing& with) {
                                       table,
                                       prepass_,
                                       bends_ ? pipelines.bentSurfaces : pipelines.surfaces,
-                                      bends_ ? kMany.bentSurfaces : kMany.surfaces,
+                                      kMany.surfaces,
                                       with.placed->runs,
                                       Shaded{.shade = bends_ ? Shade::BentSurfaces : Shade::Surfaces})
                            : drawRuns(with,
@@ -348,7 +346,7 @@ result::Status ModelPasses::recordPrepass(const Drawing& with) {
                                       table,
                                       prepass_,
                                       bends_ ? pipelines.cutBentSurfaces : pipelines.cutSurfaces,
-                                      bends_ ? kMany.cutBentSurfaces : kMany.cutSurfaces,
+                                      kMany.cutSurfaces,
                                       with.placed->maskedRuns,
                                       Shaded{.shade = bends_ ? Shade::CutBentSurfaces : Shade::CutSurfaces})
                            : drawRuns(with,

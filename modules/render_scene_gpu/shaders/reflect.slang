@@ -28,10 +28,18 @@ struct Reflections
 [[vk::binding(2, 0)]] Texture2D before;
 [[vk::binding(3, 0)]] SamplerState blended;
 [[vk::binding(4, 0)]] ConstantBuffer<Reflections> reflections;
-// The normals the materials bent, from nought to one an axis.
+// The normals the materials bent, folded onto an octahedron (scene.slang).
 [[vk::binding(5, 0)]] Texture2D bent;
 
 static const int kSteps = 32;
+
+// The direction scene.slang's "folded" folded.
+float3 unfolded(float2 on)
+{
+    const float up = 1.0 - abs(on.x) - abs(on.y);
+    const float under = max(-up, 0.0);
+    return normalize(float3(on.x + (on.x >= 0.0 ? -under : under), up, on.y + (on.y >= 0.0 ? -under : under)));
+}
 
 // Where a place is on the target, rows top first, and how far ahead.
 float3 seenAt(float4x4 view, float3 place)
@@ -72,12 +80,15 @@ float4 march(Bare bare) : SV_Target0
     const float4 seen = mul(reflections.toPoint, float4(middle.x * 2.0 - 1.0, 1.0 - middle.y * 2.0, here, 1.0));
     const float3 place = seen.xyz / seen.w;
     const float3 normal = normalize(surface.xyz);
-    float3 toward = reflect(normalize(place), normalize(bent.Load(int3(at, 0)).xyz * 2.0 - 1.0));
+    const float3 way = normalize(place);
+    float3 toward = reflect(way, unfolded(bent.Load(int3(at, 0)).xy));
     // A normal leaning far turns it into the surface itself, where it would
-    // meet nothing but that: along the surface at the least.
-    toward = normalize(toward + normal * max(0.02 - dot(toward, normal), 0.0));
+    // meet nothing but that: along the surface at the least, or as near it
+    // as the mesh's own normal sends it.
+    const float least = min(0.02, abs(dot(way, normal)));
+    toward = normalize(toward + normal * max(least - dot(toward, normal), 0.0));
     // Turning back toward the eye, it meets what the view cannot see.
-    const float away = smoothstep(-0.2, 0.2, dot(toward, normalize(place)));
+    const float away = smoothstep(-0.2, 0.2, dot(toward, way));
     if (away <= 0.0)
     {
         return float4(0.0);
