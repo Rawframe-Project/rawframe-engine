@@ -103,7 +103,15 @@ typedef struct muiLayoutCache
     bool finalRatioLines : 1;
     bool finalLooseHeight : 1;
     bool finalEarlyHeight : 1;
+    // Whether the node's last flex run measured it as a single-line row
+    // whose items a final pass at that width and inner height may place
+    // as they are (src/flex_item.c), and the direction, width and inner
+    // height of that run.
+    bool framed : 1;
+    bool framedRtl : 1;
     muiSize finalSize;
+    float framedWidth;
+    float framedCross;
 } muiLayoutCache;
 
 // A node's values while its parent runs the flex algorithm over it, all
@@ -182,7 +190,7 @@ typedef struct muiLayoutNode
     muiSize heldSizes[2];
     // Room to the end of the node's last cache line, which the assertion
     // below keeps exact.
-    uint8_t spare[40];
+    uint8_t spare[32];
 } muiLayoutNode;
 
 // Nodes are whole cache lines, so that every node's rectangle and cache

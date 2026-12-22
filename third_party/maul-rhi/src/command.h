@@ -56,8 +56,9 @@ typedef enum mrhiCommandType
     mrhiCommandDrawIndexedIndirect,
     mrhiCommandDispatchIndirect,
     // A counted multi-draw. a: the records' frame resource's slot plus one;
-    // b: the count's slot plus one, and the most draws in the upper half; c:
-    // the records' offset; d: the count's offset.
+    // b: the count's slot plus one, 0 to draw the most, and the most draws
+    // in the upper half; c: the records' offset; d: the count's offset, 0
+    // without a count.
     mrhiCommandDrawIndirectCount,
     mrhiCommandDrawIndexedIndirectCount,
     // a: the query; b: the query set's driver handle.

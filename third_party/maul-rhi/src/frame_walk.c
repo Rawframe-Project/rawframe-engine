@@ -155,7 +155,9 @@ static void CheckCommand(Walk* walk, const mrhiCommand* command)
         break;
     case mrhiCommandDrawIndirectCount:
     case mrhiCommandDrawIndexedIndirectCount:
-        WALK_CHECK(Names(walk, command->a, true) && Names(walk, (uint32_t)command->b, true));
+        WALK_CHECK(Names(walk, command->a, true) &&
+                   ((uint32_t)command->b == 0 || Names(walk, (uint32_t)command->b, true)) &&
+                   (command->b >> 32) > 0);
         break;
     case mrhiCommandBeginOcclusionQuery:
     case mrhiCommandBeginStatisticsQuery:

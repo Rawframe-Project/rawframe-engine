@@ -489,7 +489,9 @@ mrhiResult mrhiPass_DrawIndexedIndirect(mrhiDevice* device, mrhiPassId id, mrhiR
 }
 
 // Records a counted multi-draw: maxCount packed records and a 32-bit
-// count, each in a buffer the pass declares with the indirect access.
+// count, each in a buffer the pass declares with the indirect access;
+// or, without a count resource, which needs no feature, maxCount
+// records all drawn.
 static mrhiResult RecordCounted(mrhiDevice* device, mrhiPassId id, bool indexed,
                                 mrhiResourceId resource, uint64_t offset,
                                 mrhiResourceId countResource, uint64_t countOffset,
@@ -499,7 +501,8 @@ static mrhiResult RecordCounted(mrhiDevice* device, mrhiPassId id, bool indexed,
     {
         return mrhi_errorInvalid;
     }
-    if (!device->features.multiDrawIndirectCount)
+    bool counts = countResource.index1 != 0;
+    if (counts && !device->features.multiDrawIndirectCount)
     {
         return mrhi_errorUnsupported;
     }
@@ -519,16 +522,17 @@ static mrhiResult RecordCounted(mrhiDevice* device, mrhiPassId id, bool indexed,
     }
     uint64_t bytes = (uint64_t)maxCount * (indexed ? 20 : 16);
     uint64_t four = 4;
-    if (offset % 4 != 0 || countOffset % 4 != 0)
+    if (offset % 4 != 0 || (counts && countOffset % 4 != 0))
     {
         return mrhiDeviceMisuse(device, mrhi_diagnosticTransferAlignment);
     }
     uint32_t object =
         DeclaredRange(device, pass, resource, mrhi_accessIndirect, offset, &bytes, &status);
-    uint32_t count = object == 0 ? 0
-                                 : DeclaredRange(device, pass, countResource, mrhi_accessIndirect,
-                                                 countOffset, &four, &status);
-    if (count == 0)
+    uint32_t count = object == 0 || !counts
+                         ? 0
+                         : DeclaredRange(device, pass, countResource, mrhi_accessIndirect,
+                                         countOffset, &four, &status);
+    if (object == 0 || (counts && count == 0))
     {
         return status;
     }
@@ -554,7 +558,7 @@ static mrhiResult RecordCounted(mrhiDevice* device, mrhiPassId id, bool indexed,
         .a = object,
         .b = (uint64_t)maxCount << 32 | count,
         .c = offset,
-        .d = countOffset,
+        .d = counts ? countOffset : 0,
     };
     return mrhi_success;
 }

@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Sirac Ozmen
 //
 // The D3D12 driver's instance: every DXGI adapter that opens a feature
-// level 12_0 device with shader model 6.0, each under its LUID, so an
+// level 12_0 device with shader model 6.0 and typed UAV loads of the
+// floor's storage formats, each under its LUID, so an
 // adapter found again keeps its id; WARP, DXGI's software adapter, is
 // one of them. A search opens a device on each adapter to read it, which
 // D3D12 keeps as the adapter's one device while it is held. Searches and
@@ -60,6 +61,33 @@ static uint64_t HandleOf(const DXGI_ADAPTER_DESC1* desc, UINT index)
     return luid != 0 ? luid : (uint64_t)index + 1;
 }
 
+// Whether a device stores to and loads from typed UAVs of each storage
+// format of the floor, through which storage textures are bound, the
+// read-only ones too. Feature level 12_0 promises stores and the 32-bit
+// single-channel formats' loads; D3D12 grants the loads of rgba8unorm,
+// rgba16float and rgba32float together, and of rg32float on its own.
+MRHI_NODISCARD static bool HasStorageFormats(ID3D12Device* device)
+{
+    static const DXGI_FORMAT formats[] = {
+        DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32_FLOAT,
+        DXGI_FORMAT_R32G32_FLOAT,   DXGI_FORMAT_R32G32B32A32_FLOAT, DXGI_FORMAT_R32_UINT,
+        DXGI_FORMAT_R32_SINT,
+    };
+    const UINT typed = D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD | D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE;
+    for (size_t i = 0; i < sizeof(formats) / sizeof(formats[0]); ++i)
+    {
+        D3D12_FEATURE_DATA_FORMAT_SUPPORT support = {.Format = formats[i]};
+        if (FAILED(ID3D12Device_CheckFeatureSupport(device, D3D12_FEATURE_FORMAT_SUPPORT, &support,
+                                                    sizeof(support))) ||
+            (support.Support1 & D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW) == 0 ||
+            (support.Support2 & typed) != typed)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 // Opens a device on an adapter at the floor: nullptr below it.
 static ID3D12Device* OpenDevice(const D3d12Driver* driver, IDXGIAdapter1* adapter)
 {
@@ -72,7 +100,7 @@ static ID3D12Device* OpenDevice(const D3d12Driver* driver, IDXGIAdapter1* adapte
     D3D12_FEATURE_DATA_SHADER_MODEL model = {.HighestShaderModel = D3D_SHADER_MODEL_6_0};
     if (FAILED(ID3D12Device_CheckFeatureSupport(device, D3D12_FEATURE_SHADER_MODEL, &model,
                                                 sizeof(model))) ||
-        model.HighestShaderModel < D3D_SHADER_MODEL_6_0)
+        model.HighestShaderModel < D3D_SHADER_MODEL_6_0 || !HasStorageFormats(device))
     {
         ID3D12Device_Release(device);
         return nullptr;

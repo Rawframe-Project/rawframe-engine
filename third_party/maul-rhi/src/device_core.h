@@ -94,16 +94,16 @@ typedef struct mrhiSamplerSlot
 
 // A heap entry as its heap keeps it: the view, buffer or sampler slot
 // it names and that slot's generation, 0 for an empty entry; a buffer's
-// range; its kind and whether it is writable; and the token of the last
-// frame submitted when it was emptied, 0 when no frame can still read
-// it.
+// range; its kind and whether it is writable; and how many frames the
+// device had submitted when it was emptied, 0 when no frame can still
+// read it.
 typedef struct mrhiHeapEntrySlot
 {
     uint32_t object;
     uint32_t generation;
     uint64_t offset;
     uint64_t size;
-    uint32_t freeAfter;
+    uint64_t freeAfter;
     mrhiHeapEntryKind kind;
     bool writable;
 } mrhiHeapEntrySlot;
@@ -187,12 +187,12 @@ typedef struct mrhiTextureSlot
     mrhiShareRole share;
     uint64_t turn;
     // For a texture opened from an export, the export's id, which the
-    // device opens once, and the token of the last frame submitted before
-    // it was opened (0 for none): an earlier texture of the export may
-    // hand it over in a frame up to that one, so the opened texture's
-    // turn begins only once those frames have finished.
+    // device opens once, and how many frames the device had submitted
+    // when it was opened (0 for none): an earlier texture of the export
+    // may hand it over in one of those frames, so the opened texture's
+    // turn begins only once they have finished.
     uint64_t exportId;
-    uint32_t openedAfter;
+    uint64_t openedAfter;
 } mrhiTextureSlot;
 
 // A view as its device keeps it: its resolved def (without its chain),
@@ -637,10 +637,16 @@ struct mrhiDevice
     mrhiDriverResource* driverResources;
     mrhiDriverAccess* driverAccesses;
     // The last request given, frames' tokens and pipelines' requests
-    // alike.
+    // alike, and whether the ids have wrapped past UINT32_MAX, after which
+    // every id but 0 may have been given. The running frames' tokens and,
+    // beside each, its place among the frames the device submitted, which
+    // orders them across a wrap; and how many it submitted.
     uint32_t lastRequest;
+    bool requestsWrapped;
     uint32_t* running;
+    uint64_t* runningSerials;
     uint32_t runningCount;
+    uint64_t submissions;
     // The tokens of the last frame submitted and the last finished, and
     // what is known of the device's loss once it is lost.
     uint32_t lastSubmitted;
@@ -655,6 +661,10 @@ struct mrhiDevice
     // granted cleared.
     mrhiFormatCaps formatCaps[MRHI_KNOWN_FORMATS];
 };
+
+// The id the device's next request takes, never 0, and takes it.
+uint32_t mrhiPeekDeviceRequest(const mrhiDevice* device);
+uint32_t mrhiTakeDeviceRequest(mrhiDevice* device);
 
 // mrhi_success for a ready device, mrhi_errorState for one that is not.
 mrhiResult mrhiDeviceUsable(const mrhiDevice* device);

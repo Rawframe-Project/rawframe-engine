@@ -97,6 +97,7 @@ static void Finish(mrhiDevice* device, uint64_t tag, mrhiResult outcome)
             }
             uint32_t last = --device->runningCount;
             device->running[i] = device->running[last];
+            device->runningSerials[i] = device->runningSerials[last];
             device->runningRegions[i] = device->runningRegions[last];
             device->runningReadbackFirst[i] = device->runningReadbackFirst[last];
             device->runningReadbackCount[i] = device->runningReadbackCount[last];
@@ -307,8 +308,11 @@ static void Run(mrhiDevice* device, uint32_t token)
     mrhiPassTurns(device);
     (void)mrhiMovePresentTimes(device, mrhiPresentTimeRequested, mrhiPresentTimeSubmitted, token,
                                mrhi_success);
-    device->lastRequest = token;
+    uint32_t taken = mrhiTakeDeviceRequest(device);
+    MRHI_ASSERT(taken == token);
+    (void)taken;
     device->lastSubmitted = token;
+    device->runningSerials[device->runningCount] = ++device->submissions;
     device->runningRegions[device->runningCount] = device->stagingRegion;
     device->runningReadbackFirst[device->runningCount] = device->frameReadbackFirst;
     device->runningReadbackCount[device->runningCount] =
@@ -368,7 +372,7 @@ mrhiResult mrhiDevice_SubmitFrame(mrhiDevice* device, mrhiRequestId* tokenOut)
     mrhiDriverFrame view;
     mrhiViewFrame(device, &view);
     device->frameOpen = false;
-    uint32_t token = device->lastRequest + 1;
+    uint32_t token = mrhiPeekDeviceRequest(device);
     mrhiDiagnosticCode budget = 0;
     mrhiResult status = mrhiDriverStatus(
         device, device->driver.vtable->submitFrame(device->driver.self, &view, token, &budget));
@@ -438,7 +442,8 @@ mrhiResult mrhiRequest_WaitFrame(mrhiDevice* device, mrhiRequestId token, uint64
     {
         return mrhiDeviceBusy(device);
     }
-    if (token.index1 == 0 || token.index1 > device->lastRequest || token.generation != 1)
+    if (token.index1 == 0 || (!device->requestsWrapped && token.index1 > device->lastRequest) ||
+        token.generation != 1)
     {
         return mrhiDeviceMisuse(device, mrhi_diagnosticFrameToken);
     }
@@ -502,15 +507,20 @@ mrhiResult mrhiDevice_WaitNotification(mrhiDevice* device, uint64_t timeoutNs)
     {
         TakeFinished(device);
     }
-    // The oldest running frame, the smallest token, ends first: its end
+    // The oldest running frame, the first submitted, ends first: its end
     // is the next answer GPU work brings, its readbacks with it. A pending
     // pipeline needs no wait: a native driver makes it at its creation and
     // answers at the poll above, and the web, which never blocks here,
     // settles it in the browser.
     uint32_t oldest = 0;
+    uint64_t oldestSerial = UINT64_MAX;
     for (uint32_t i = 0; i < device->runningCount && device->queueCount == 0; ++i)
     {
-        oldest = oldest == 0 || device->running[i] < oldest ? device->running[i] : oldest;
+        if (device->runningSerials[i] < oldestSerial)
+        {
+            oldest = device->running[i];
+            oldestSerial = device->runningSerials[i];
+        }
     }
     if (oldest != 0 && device->driver.vtable->waitFrame(device->driver.self, oldest, timeoutNs))
     {

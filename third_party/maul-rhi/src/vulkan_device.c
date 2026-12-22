@@ -825,6 +825,7 @@ mrhiResult mrhiCreateVulkanDevice(const mrhiAllocator* allocator, const mrhiVulk
         status = mrhiVulkanPipelinesInit(&device->pipelines);
     }
     device->frames.workgroupsPerDimension = def->limits.workgroupsPerDimension;
+    device->frames.multiDraw = def->features.multiDrawIndirectCount;
     if (status == mrhi_success)
     {
         status =

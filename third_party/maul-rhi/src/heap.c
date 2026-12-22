@@ -155,7 +155,7 @@ static void Empty(mrhiDevice* device, mrhiHeapEntrySlot* entry, bool sampler)
         MRHI_ASSERT(NamesLive(device, entry, sampler) && *RefsOf(device, entry, sampler) > 0);
         --*RefsOf(device, entry, sampler);
     }
-    *entry = (mrhiHeapEntrySlot){.freeAfter = device->lastSubmitted};
+    *entry = (mrhiHeapEntrySlot){.freeAfter = device->submissions};
 }
 
 // Frees a heap's entries and its slot.
@@ -214,7 +214,7 @@ MRHI_NODISCARD static bool IsFree(const mrhiDevice* device, const mrhiHeapEntryS
     }
     for (uint32_t i = 0; i < device->runningCount; ++i)
     {
-        if (device->running[i] <= entry->freeAfter)
+        if (device->runningSerials[i] <= entry->freeAfter)
         {
             return false;
         }

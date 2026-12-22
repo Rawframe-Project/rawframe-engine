@@ -21,10 +21,9 @@ import sys
 
 # Each tool's identity as identities() reads it from the installed tool:
 # every tool is the one of the Vulkan SDK release SDK names, whose builds for
-# Windows, macOS and Linux name the same identities and make the same
-# bytes. An identity names the tool's source, never its build: a
-# spirv-cross its Git revision without the time it was built, a DXC its
-# version and commit.
+# Windows, macOS and Linux make the same bytes. An identity names the
+# tool's source, never its build: a spirv-cross its Git revision without
+# the time it was built, a DXC its version and commit.
 SDK = "1.4.341.1"
 # Each host's download of the SDK from LunarG, and the SHA-256 LunarG
 # publishes for it (https://sdk.lunarg.com/sdk/sha/SDK/HOST/FILE.txt).
@@ -42,6 +41,11 @@ PINNED = {
     "spirv-cross": "spirv-cross vulkan-sdk-1.4.341.0",
     "dxc": "libdxcompiler 1.9.0.5180, e3554182",
 }
+# The commit of the pinned spirv-cross's tag. The SDK's builds for
+# Windows and Linux name the tag; its build for macOS names the same
+# commit as Git describes it from an earlier tag
+# (vulkan-sdk-1.4.335.0-28-ga0fba56c), which reads as the pin.
+SPIRV_CROSS_COMMIT = "a0fba56c34a6700f1724bf9b751da5b488a3775c"
 # The tools a cook runs through tools/mrhi_dxil.py and tools/mrhi_msl.py.
 CROSSING = ("spirv-cross", "dxc")
 # DXC's stamp line.
@@ -67,11 +71,15 @@ def dxc_identity(dxc="dxc"):
 
 def spirv_cross_identity():
     """The installed spirv-cross: the Git revision its build names, without
-    the time it was built, or all it answers when it names none."""
+    the time it was built, the pin when that revision describes the pin's
+    commit, or all it answers when it names none."""
     cross = output("spirv-cross", "--revision").strip()
     found = re.fullmatch(r"Git commit: (\S+) Timestamp: \S+", cross)
     if found is not None:
         cross = found.group(1)
+    described = re.fullmatch(r"\S+-\d+-g([0-9a-f]{7,40})", cross)
+    if described is not None and SPIRV_CROSS_COMMIT.startswith(described.group(1)):
+        return PINNED["spirv-cross"]
     return f"spirv-cross {cross}" if cross else "spirv-cross: not found"
 
 

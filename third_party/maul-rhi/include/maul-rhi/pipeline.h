@@ -421,9 +421,11 @@ extern "C"
         // Back faces' stencil test; other than the default needs a stencil
         // format.
         mrhiStencilFace stencilBack;
-        // The stencil bits the test reads.
+        // The stencil bits the test reads; other than the default needs a depth
+        // or stencil format.
         uint32_t stencilReadMask;
-        // The stencil bits it writes.
+        // The stencil bits it writes; other than the default needs a depth or
+        // stencil format.
         uint32_t stencilWriteMask;
         // A constant depth bias; 0 for points and lines, and without a depth
         // format.

@@ -12,6 +12,7 @@
 #include "inherit.h"
 #include "layout_node.h"
 #include "pointer.h"
+#include "property.h"
 #include "style_store.h"
 #include "tree.h"
 
@@ -54,10 +55,14 @@ static muiResult CreateNode(muiContext* context, const muiNodeDef* def, muiNodeI
     {
         return mui_errorCapacity;
     }
-    context->layout[slot - 1] = (muiLayoutNode){.style = muiDefaultLayoutStyle()};
+    // The defaults are copied in place from the library's own: a public
+    // default function returns a copy, which would be copied again.
+    muiLayoutNode* layout = &context->layout[slot - 1];
+    memset(layout, 0, sizeof *layout);
+    layout->style = *muiLayoutDefaults();
     context->style.nodes[slot - 1] = (muiNodeStyle){0};
-    context->visual[slot - 1] = muiDefaultVisualStyle();
-    context->text[slot - 1] = muiDefaultTextStyle();
+    context->visual[slot - 1] = *muiVisualDefaults();
+    context->text[slot - 1] = *muiTextDefaults();
     context->textRecords[slot - 1] = muiRootTextRecord();
     // muiDefaultInteractionStyle's, written in place.
     context->interaction[slot - 1] = (muiInteractionStyle){.hitMode = mui_hitAuto};

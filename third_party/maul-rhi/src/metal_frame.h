@@ -50,6 +50,9 @@ typedef struct mrhiMetalFrames
     // workgroupsPerDimension it holds them to.
     id<MTLComputePipelineState> guard;
     uint32_t workgroupsPerDimension;
+    // Where a heap's resource entries start, past room for the device's
+    // sampler entries (metal_resource.h).
+    uint64_t heapResourcesAt;
     mrhiMetalSlot slots[MRHI_METAL_FRAMES];
     uint64_t submitted;
     uint64_t reported;

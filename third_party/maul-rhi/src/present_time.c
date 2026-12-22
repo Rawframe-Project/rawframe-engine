@@ -76,7 +76,7 @@ mrhiResult mrhiResource_RequestPresentTime(mrhiDevice* device, mrhiResourceId re
         return mrhiDeviceFull(device, mrhi_diagnosticNotifications);
     }
     *record = (mrhiPresentTimeRecord){
-        .request = ++device->lastRequest,
+        .request = mrhiTakeDeviceRequest(device),
         .state = mrhiPresentTimeRequested,
         .resource = index1,
     };

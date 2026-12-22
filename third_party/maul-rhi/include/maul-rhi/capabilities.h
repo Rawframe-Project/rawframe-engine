@@ -26,7 +26,8 @@ extern "C"
     // request.
     typedef struct mrhiFeatures
     {
-        // Timestamps at pass boundaries.
+        // Timestamps at pass boundaries, and nowhere else: no query is written
+        // at a draw or a dispatch.
         bool timestampQuery;
         // Pipeline statistics queries (query_pipeline_statistics).
         bool pipelineStatisticsQuery;

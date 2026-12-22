@@ -195,7 +195,8 @@ static void GuardedDispatch(mrhiD3d12Recorder* recorder, uint32_t object, uint64
 // pipeline reading the vertex information, its records first expanded
 // into the scratch buffer by the library's kernel, each after a copy
 // of its base vertex and first instance for the pipeline's command
-// signature.
+// signature. Without a count, ExecuteIndirect has no count buffer and
+// draws the most.
 static void Counted(mrhiD3d12Recorder* recorder, const mrhiCommand* command, bool indexed,
                     bool expanded)
 {
@@ -204,11 +205,14 @@ static void Counted(mrhiD3d12Recorder* recorder, const mrhiCommand* command, boo
     uint32_t count = (uint32_t)command->b;
     uint32_t most = (uint32_t)(command->b >> 32);
     ID3D12Resource* records = recorder->table[object - 1].resource;
-    ID3D12Resource* counts = recorder->table[count - 1].resource;
+    ID3D12Resource* counts = count == 0 ? nullptr : recorder->table[count - 1].resource;
     if (!expanded)
     {
         mrhiD3d12Use(recorder, object, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
-        mrhiD3d12Use(recorder, count, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+        if (count != 0)
+        {
+            mrhiD3d12Use(recorder, count, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+        }
         mrhiD3d12Ready(recorder);
         ID3D12GraphicsCommandList_ExecuteIndirect(
             list,
@@ -245,7 +249,10 @@ static void Counted(mrhiD3d12Recorder* recorder, const mrhiCommand* command, boo
     ID3D12GraphicsCommandList_Dispatch(list, (most + 63) / 64, 1, 1);
     ID3D12GraphicsCommandList_SetPipelineState(list, pipeline->state);
     MoveScratch(recorder, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
-    mrhiD3d12Use(recorder, count, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+    if (count != 0)
+    {
+        mrhiD3d12Use(recorder, count, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+    }
     mrhiD3d12Ready(recorder);
     ID3D12GraphicsCommandList_ExecuteIndirect(list,
                                               indexed ? pipeline->drawIndexed : pipeline->draw,

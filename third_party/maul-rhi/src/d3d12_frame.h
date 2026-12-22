@@ -100,10 +100,9 @@ typedef struct mrhiD3d12Frames
     uint8_t* readbackBytes;
     uint64_t readbackSize;
     ID3D12CommandSignature* signatures[mrhiD3d12IndirectCount];
-    // Whether the device draws counted multi-draws, and the kernel that
-    // expands their records for pipelines reading the vertex
-    // information, made when it does.
-    bool counted;
+    // The kernel that expands counted multi-draws' records for pipelines
+    // reading the vertex information; every device has it, since a
+    // multi-draw without a count needs no feature.
     ID3D12RootSignature* expandRoot;
     ID3D12PipelineState* expand;
     // The kernel guarding indirect dispatches' counts, and the device's

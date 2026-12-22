@@ -26,7 +26,7 @@ extern "C"
 #define MRHI_VERSION_MAJOR 0
 // x-release-please-end
 // x-release-please-start-minor
-#define MRHI_VERSION_MINOR 32
+#define MRHI_VERSION_MINOR 39
 // x-release-please-end
 // x-release-please-start-patch
 #define MRHI_VERSION_PATCH 0
@@ -723,8 +723,9 @@ extern "C"
         mrhi_diagnosticTextureShared = 161,
         // A shared texture's description with an unknown driver, format or
         // usage, a zero size or memory size, a texture the shared usage does
-        // not take, no handle, a turn no export gives (an odd one, or one past
-        // 2^62), or a zero id.
+        // not take, no handle or a handle that names nothing, a turn no export
+        // gives (an odd one, or one past 2^62), or a zero id. Malformed data
+        // from the other process, not a misuse.
         mrhi_diagnosticSharedTextureDef = 162,
         // A shared texture used while it is not ready: in the other side's
         // turn, or before the other side's work on it finished
@@ -733,7 +734,8 @@ extern "C"
         // A frame resource handed over that is not an imported shared texture.
         mrhi_diagnosticHandOver = 164,
         // A shared texture's export opened on a device that has it open
-        // already.
+        // already. The export's id comes from the other process, so it counts
+        // no misuse.
         mrhi_diagnosticSharedOpen = 165,
         // A present time requested past the device's presentTimings budget.
         mrhi_diagnosticPresentTimings = 166,
@@ -760,7 +762,9 @@ extern "C"
     /// codes, never texts.
     ///
     /// @param code  Any value; an unknown one has a text saying so.
-    /// @return A static, NUL-terminated English sentence.
+    /// @return A static, NUL-terminated English sentence; in a web build
+    /// without the test driver, the code's name, such as
+    /// "mrhi_diagnosticNullArgument".
     /// @par Thread safety
     /// Safe from any thread.
     MRHI_API const char* mrhiGetDiagnosticText(mrhiDiagnosticCode code);

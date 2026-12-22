@@ -391,6 +391,8 @@ static mrhiDevice* Allocate(const mrhiDeviceDef* def)
         mrhiLayoutAdd(&layout, def->limits.framesInFlight, sizeof(uint32_t), alignof(uint32_t));
     size_t regionsAt =
         mrhiLayoutAdd(&layout, def->limits.framesInFlight, sizeof(uint32_t), alignof(uint32_t));
+    size_t serialsAt =
+        mrhiLayoutAdd(&layout, def->limits.framesInFlight, sizeof(uint64_t), alignof(uint64_t));
     size_t readbacksAt =
         mrhiLayoutAdd(&layout, limits->readbacks, sizeof(mrhiReadback), alignof(mrhiReadback));
     size_t ringAt = mrhiLayoutAdd(&layout, limits->readbackBytes, 1, alignof(max_align_t));
@@ -419,6 +421,7 @@ static mrhiDevice* Allocate(const mrhiDeviceDef* def)
     PlaceObjectParts(device, block, &objects, limits);
     device->running = (uint32_t*)(block + runningAt);
     device->runningRegions = (uint32_t*)(block + regionsAt);
+    device->runningSerials = (uint64_t*)(block + serialsAt);
     device->frameStaging = block + stagingAt;
     device->readbacks = (mrhiReadback*)(block + readbacksAt);
     device->readbackRing = block + ringAt;
@@ -676,6 +679,19 @@ mrhiResult mrhiDevicePastLimit(mrhiDevice* device, size_t devicePast, size_t ada
         return Refuse(device, mrhi_errorCapacity, devicePast);
     }
     return Refuse(device, mrhi_errorUnsupported, adapterPast);
+}
+
+uint32_t mrhiPeekDeviceRequest(const mrhiDevice* device)
+{
+    uint32_t next = device->lastRequest + 1;
+    return next == 0 ? 1 : next;
+}
+
+uint32_t mrhiTakeDeviceRequest(mrhiDevice* device)
+{
+    device->requestsWrapped = device->requestsWrapped || device->lastRequest == UINT32_MAX;
+    device->lastRequest = mrhiPeekDeviceRequest(device);
+    return device->lastRequest;
 }
 
 mrhiResult mrhiDeviceUsable(const mrhiDevice* device)
