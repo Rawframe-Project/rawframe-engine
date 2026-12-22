@@ -500,14 +500,16 @@ RAWFRAME_TEST(AHerdFollowsOneFlowFieldPastTheWall) {
                 RAWFRAME_EXPECT(kAsked.found && kAsked.remaining >= kAsked.nextRemaining - 0.01F &&
                                 kAsked.remaining < kAsked.nextRemaining * 1.5F);
             }
-            // Of the first one's twenty goals more, some find their way and
-            // some do not: the tick's builds are spent.
+            // Of the first one's twenty goals more, seven find their way:
+            // with the herd's own they are the tick's eight, however many
+            // fields the ticks before left.
             const auto kFirst = std::ranges::find(asked, 2.0F, &Ask::fromZ);
-            RAWFRAME_EXPECT(kFirst != asked.end() && kFirst->othersFound > 0 && kFirst->othersFound < 20);
+            RAWFRAME_EXPECT(kFirst != asked.end() && kFirst->othersFound == 7);
         },
         router.emitter());
-    // No more than a tick's builds each tick, and askings past them told.
-    RAWFRAME_EXPECT(summaries.builds > 0 && summaries.builds <= 3 * 16 && summaries.spent > 0);
+    // The same eight goals each tick, so each field is built once, and the
+    // askings past them are told.
+    RAWFRAME_EXPECT(summaries.builds == 8 && summaries.spent > 0 && summaries.spent % 13 == 0);
 }
 
 RAWFRAME_TEST(StructuralDoorsTwiceOverAreSkippedAtTheBarrier) {

@@ -93,8 +93,8 @@ extern fn Navigation.flow(fromX: f64, fromY: f64, fromZ: f64, toX: f64, toY: f64
 // for the nearest way into the next polygon (or a link's takeoff, or on
 // the goal's polygon the goal), and the remaining length weighs each
 // polygon from its way in's middle, so it runs a little longer than
-// `next`'s. The server keeps four goals' fields and builds at most sixteen
-// new ones a tick; past that, and on a client, it finds no way.
+// `next`'s. A tick may ask for eight goals; for one past those, and on a
+// client, it finds no way.
 fn flow(fromX: f64, fromY: f64, fromZ: f64, toX: f64, toY: f64, toZ: f64) -> Step {
     return Navigation.flow(fromX, fromY, fromZ, toX, toY, toZ)
 }

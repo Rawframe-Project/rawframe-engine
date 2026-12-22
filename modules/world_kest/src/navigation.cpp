@@ -412,16 +412,18 @@ std::optional<navigation::FlowStep> GameNavmesh::flow(const navigation::Point& f
     if (navmesh_ == nullptr || !kFinite(from) || !kFinite(goal)) {
         return std::nullopt;
     }
-    ++flowAskings_;
-    auto kept = std::ranges::find(flows_, goal, &KeptFlow::goal);
-    if (kept == flows_.end() || kept->field == nullptr || !kept->field->current(*navmesh_)) {
-        if (flowBuildsThisTick_ >= kFlowBuildsPerTick) {
+    if (std::ranges::find(flowGoals_, goal) == flowGoals_.end()) {
+        if (flowGoals_.size() >= kFlowGoalsPerTick) {
             ++flowsSpent_;
             return std::nullopt;
         }
-        ++flowBuildsThisTick_;
+        flowGoals_.push_back(goal);
+    }
+    ++flowAskings_;
+    auto kept = std::ranges::find(flows_, goal, &KeptFlow::goal);
+    if (kept == flows_.end() || kept->field == nullptr || !kept->field->current(*navmesh_)) {
         if (kept == flows_.end()) {
-            if (flows_.size() < kKeptFlowFields) {
+            if (flows_.size() < kFlowGoalsPerTick) {
                 kept = flows_.emplace(flows_.end());
             } else {
                 kept = std::ranges::min_element(flows_, {}, &KeptFlow::asked);
@@ -661,8 +663,8 @@ std::optional<GameNavmesh::PlacedVolume> GameNavmesh::place(const NavigationVolu
 }
 
 void GameNavmesh::bake(world::World& world) {
-    // Each tick its own flow field builds.
-    flowBuildsThisTick_ = 0;
+    // Each tick its own flow field goals.
+    flowGoals_.clear();
     if (queries_ == nullptr) {
         return;
     }
@@ -805,11 +807,12 @@ navigation::Navmesh* GameNavmesh::navmesh() noexcept {
 }
 
 GameNavmeshStatistics GameNavmesh::statistics() const noexcept {
-    GameNavmeshStatistics statistics{
-        .avoided = avoided_,
+    GameNavmeshStatistics statistics{.avoided = avoided_,
                                      .obstacles = obstaclesAvoided_,
                                      .obstaclesLeftOut = obstaclesLeftOut_,
-                                     .bakesRefused = refused_, .flowBuilds = flowBuilds_, .flowsSpent = flowsSpent_};
+                                     .bakesRefused = refused_,
+                                     .flowBuilds = flowBuilds_,
+                                     .flowsSpent = flowsSpent_};
     if (navmesh_ != nullptr) {
         const navigation::NavmeshStatistics& kBaked = navmesh_->statistics();
         statistics.bakes = kBaked.bakes;
@@ -987,8 +990,8 @@ result::Status addNavigationDoors(kest::DoorTable& doors, GameNavmesh* navmesh, 
                                       .takes = kNextTakes,
                                       .gives = kNextGives,
                                       .safeForUntrusted = true}));
-    // A new goal builds a field over the whole navmesh, but no more than
-    // kFlowBuildsPerTick a tick.
+    // A new goal builds a field over the whole navmesh, but a tick asks for
+    // no more than kFlowGoalsPerTick goals.
     RAWFRAME_TRY(doors.add(kest::Door{.name = "Navigation.flow",
                                       .function = &flowDoor,
                                       .context = navmesh,

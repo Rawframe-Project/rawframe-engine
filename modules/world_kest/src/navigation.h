@@ -154,16 +154,18 @@ struct GameNavmeshStatistics {
     std::uint64_t polygons = 0;
     std::uint64_t searches = 0;
     /// Flow fields built for `Navigation.flow`, and askings it answered
-    /// no way for a tick's builds being spent.
+    /// no way for a tick's goals being spent.
     std::uint64_t flowBuilds = 0;
     std::uint64_t flowsSpent = 0;
     std::uint64_t fingerprint = 0;
 };
 
-/// The flow fields one navmesh keeps, one for each goal, and the most it
-/// builds in a tick: a field costs a search of the whole navmesh.
-inline constexpr std::size_t kKeptFlowFields = 4;
-inline constexpr std::size_t kFlowBuildsPerTick = 16;
+/// The goals `Navigation.flow` answers in one tick, and the fields a
+/// navmesh keeps, one for each: a field costs a search of the whole
+/// navmesh. They are one number, so a goal asked this tick is never given up
+/// for another, and what a tick answers hangs on what it asks alone, not
+/// on the fields kept from ticks before, which no checkpoint holds.
+inline constexpr std::size_t kFlowGoalsPerTick = 8;
 
 class GameNavmesh final : public world_runtime::SystemContributor {
 public:
@@ -192,10 +194,9 @@ public:
 
     /// The way on from `from` toward `goal` by a flow field built for that
     /// goal, kept while the navmesh stands for every later asking, the
-    /// least lately asked of kKeptFlowFields given up for another goal;
-    /// none before a bake, for a point not finite, or past
-    /// kFlowBuildsPerTick new fields this tick. What it answers does not
-    /// hang on which fields are kept.
+    /// least lately asked of kFlowGoalsPerTick given up for another goal;
+    /// none before a bake, for a point not finite, or for a goal past the
+    /// first kFlowGoalsPerTick this tick asked for, kept or not.
     [[nodiscard]] std::optional<navigation::FlowStep> flow(const navigation::Point& from,
                                                            const navigation::Point& goal);
 
@@ -302,7 +303,8 @@ private:
     std::uint64_t flowAskings_ = 0;
     std::uint64_t flowBuilds_ = 0;
     std::uint64_t flowsSpent_ = 0;
-    std::size_t flowBuildsThisTick_ = 0;
+    /// The goals this tick asked for, at most kFlowGoalsPerTick.
+    std::vector<navigation::Point> flowGoals_;
 };
 
 /// Adds `Navigation.next(fromX, fromY, fromZ, toX, toY, toZ)`, the next
