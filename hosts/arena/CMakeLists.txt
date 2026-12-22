@@ -435,19 +435,22 @@ if(RAWFRAME_BUILD_TESTS)
         endif()
         # A view too large for its device drawn at a falling render scale:
         # the scale changes to one lower than the whole, and the run
-        # stops once it has.
-        configure_file(tests/plaza_scaled.conf.in ${CMAKE_CURRENT_BINARY_DIR}/plaza_scaled.conf @ONLY)
-        add_test(NAME plaza_scaled
-                 COMMAND ${RAWFRAME_SHELL} ${CMAKE_CURRENT_SOURCE_DIR}/tests/runners_drawn.sh
-                         $<TARGET_FILE:rawframe_host_arena> ${CMAKE_CURRENT_BINARY_DIR}/plaza_scaled.conf
-                         "\"code\":\"render_scale_changed\""
-                 WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
-        set_tests_properties(plaza_scaled PROPERTIES
-                             FIXTURES_REQUIRED plaza_content
-                             SKIP_REGULAR_EXPRESSION "skip: no device"
-                             PASS_REGULAR_EXPRESSION
-                             "\"code\":\"render_scale_changed\"[^\n]*\"from\":100,\"to\":([2-9][05]),"
-                             FAIL_REGULAR_EXPRESSION "\"code\":\"frame_failed\"")
+        # stops once it has. It needs a software rasterizer, which macOS
+        # has none of.
+        if(NOT APPLE)
+            configure_file(tests/plaza_scaled.conf.in ${CMAKE_CURRENT_BINARY_DIR}/plaza_scaled.conf @ONLY)
+            add_test(NAME plaza_scaled
+                     COMMAND ${RAWFRAME_SHELL} ${CMAKE_CURRENT_SOURCE_DIR}/tests/runners_drawn.sh
+                             $<TARGET_FILE:rawframe_host_arena> ${CMAKE_CURRENT_BINARY_DIR}/plaza_scaled.conf
+                             "\"code\":\"render_scale_changed\""
+                     WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+            set_tests_properties(plaza_scaled PROPERTIES
+                                 FIXTURES_REQUIRED plaza_content
+                                 SKIP_REGULAR_EXPRESSION "skip: no device"
+                                 PASS_REGULAR_EXPRESSION
+                                 "\"code\":\"render_scale_changed\"[^\n]*\"from\":100,\"to\":([2-9][05]),"
+                                 FAIL_REGULAR_EXPRESSION "\"code\":\"frame_failed\"")
+        endif()
         # Two bots play Stalls while the first one's view is drawn: the
         # lot, the stalls, and its cursor as models seen from above, its
         # coins' words given in the game's font and drawn, and a picture
