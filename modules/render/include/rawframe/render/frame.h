@@ -185,6 +185,18 @@ struct FrameUsage {
     std::uint32_t indirectDraws = 0;
 };
 
+/// The most frames a device draws while more are made: one it draws and one
+/// that waits for it. As many as Maul RHI keeps upload memory for unless asked
+/// for more.
+inline constexpr std::size_t kMostFramesRunning = 2;
+
+/// A frame's picture read back: RGBA8 sRGB, rows top first.
+struct FramePicture {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::vector<std::byte> pixels;
+};
+
 struct FramerStatistics {
     /// The device's frame limits, and the most of each that any frame
     /// took, a refused one too.
@@ -193,9 +205,11 @@ struct FramerStatistics {
     /// Frames submitted, those shown on a surface and those that were to be
     /// and were not (no image, or its pipeline being made).
     std::uint64_t frames = 0;
+    /// Those of them seen done.
+    std::uint64_t framesDone = 0;
     std::uint64_t framesShown = 0;
     std::uint64_t framesNotShown = 0;
-    /// Frames asked for while the last was still on the GPU.
+    /// Frames asked for while as many as may be were still on the GPU.
     std::uint64_t framesBusy = 0;
     /// The most bytes a frame uploaded that no recorder had named
     /// (`FrameRecorder::plan`) or taken from its share: nought, unless one
@@ -211,24 +225,29 @@ struct FramerStatistics {
 /// so a test drives it.
 class Framer {
 public:
-    /// On a ready `device`, which must outlive it.
-    [[nodiscard]] static result::Result<std::unique_ptr<Framer>> create(Device& device);
+    /// On a ready `device`, which must outlive it, with at most `most` frames
+    /// on the GPU at a time, 1 to `kMostFramesRunning`.
+    [[nodiscard]] static result::Result<std::unique_ptr<Framer>> create(Device& device, std::size_t most = 1);
 
     Framer(const Framer&) = delete;
     Framer& operator=(const Framer&) = delete;
     ~Framer();
 
     /// One frame of `recorders`, in the order given, into `target`: true
-    /// once submitted, false while the last frame is still on the GPU.
+    /// once submitted, false while as many as may be are still on the GPU.
     /// Never waits.
     [[nodiscard]] result::Result<bool> make(std::span<FrameRecorder* const> recorders, const FrameTarget& target);
 
-    /// Whether the last frame submitted is done on the GPU, its pixels
-    /// ready if it read them back. Never waits.
+    /// Whether the GPU has room for another frame; with one at a time, whether
+    /// the last one is done, its pixels ready if it read them back. Never
+    /// waits.
     [[nodiscard]] result::Result<bool> done();
     /// Waits at most `nanoseconds` for the last frame submitted: for
     /// captures, tests, and stopping, never on a frame's path.
     [[nodiscard]] result::Status finish(std::uint64_t nanoseconds);
+    /// The picture of the oldest frame done that read it back and was not
+    /// taken; each is given once. As many are kept as frames may run.
+    [[nodiscard]] std::optional<FramePicture> picture();
     /// The last frame's pixels, RGBA8 sRGB, rows top first, once it is done;
     /// each frame's are given once.
     [[nodiscard]] std::optional<std::vector<std::byte>> pixels();

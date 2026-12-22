@@ -1,7 +1,8 @@
 // The frames `render` owns on lavapipe: a frame nothing drew in is
 // black; recorders declare in their order, the first to draw into the
 // picture clearing it and the next keeping what it drew; and a recorder's
-// refusal drops the frame, every recorder told, the next frame whole.
+// refusal drops the frame, every recorder told, the next frame whole. Two
+// may run at a time, each keeping its own picture and its own pace.
 // Skips where no adapter answers, unless RAWFRAME_REQUIRE_GPU is set.
 
 #include "rawframe/base/files.h"
@@ -10,6 +11,7 @@
 #include "rawframe/render/device.h"
 #include "rawframe/render/errors.h"
 #include "rawframe/render/frame.h"
+#include "rawframe/render/pace.h"
 #include "rawframe/render/timing.h"
 #include "rawframe/test/scratch.h"
 #include "rawframe/test/test.h"
@@ -261,6 +263,60 @@ RAWFRAME_TEST(FramesAreMadeOfTheirRecordersInOrder) {
     green.refuse = false;
     RAWFRAME_EXPECT(kMade(kBoth).value_or(false));
     RAWFRAME_EXPECT((*framer)->statistics().frames == 3);
+}
+
+RAWFRAME_TEST(TwoFramesRunAtATimeAndEachGivesItsOwnPicture) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto framer = render::Framer::create(*kDevice, 2);
+    RAWFRAME_EXPECT(framer.has_value());
+    if (!framer.has_value()) {
+        return;
+    }
+    std::vector<std::string> log;
+    Filling red{{1, 0, 0, 1}, log, "red"};
+    Filling green{{0, 1, 0, 1}, log, "green"};
+    // Again and again, as a device may be done with the first by chance.
+    for (int round = 0; round < 20; ++round) {
+        for (render::FrameRecorder* each : std::array<render::FrameRecorder*, 2>{&red, &green}) {
+            const std::array<render::FrameRecorder*, 1> kOne = {each};
+            RAWFRAME_EXPECT(
+                (*framer)
+                    ->make(kOne, {.width = each == &red ? kSide : 2 * kSide, .height = kSide, .readBack = true})
+                    .value_or(false));
+        }
+        RAWFRAME_EXPECT((*framer)->finish(5'000'000'000).has_value());
+        const auto kFirst = (*framer)->picture();
+        const auto kSecond = (*framer)->picture();
+        RAWFRAME_EXPECT(kFirst.has_value() && kFirst->width == kSide &&
+                        first(kFirst->pixels) == (std::array<int, 4>{255, 0, 0, 255}));
+        RAWFRAME_EXPECT(kSecond.has_value() && kSecond->width == 2 * kSide &&
+                        first(kSecond->pixels) == (std::array<int, 4>{0, 255, 0, 255}));
+        RAWFRAME_EXPECT(!(*framer)->picture().has_value());
+    }
+    RAWFRAME_EXPECT((*framer)->statistics().framesDone == 40);
+}
+
+RAWFRAME_TEST(AFrameThatWaitedItsTurnIsNotSlow) {
+    const auto kAt = [](std::int64_t ms) {
+        return execution::MonotonicInstant{ms * 1'000'000};
+    };
+    const auto kMs = [](execution::MonotonicDuration time) {
+        return time.nanoseconds / 1'000'000;
+    };
+    // Two of ten milliseconds each, the second handed over two after the
+    // first, so it is done eighteen after that.
+    render::PaceWatch watch;
+    watch.submitted(kAt(0));
+    watch.submitted(kAt(2));
+    watch.looked(kAt(9), 0, {});
+    watch.looked(kAt(11), 1, {});
+    RAWFRAME_EXPECT(watch.pace().done == 1 && kMs(watch.pace().atLeast) == 9 && kMs(watch.pace().atMost) == 11);
+    watch.looked(kAt(19), 1, {});
+    watch.looked(kAt(21), 2, {});
+    RAWFRAME_EXPECT(watch.pace().done == 2 && kMs(watch.pace().atLeast) == 8 && kMs(watch.pace().atMost) == 12);
 }
 
 RAWFRAME_TEST(AFrameSaysWhatItTookOfItsLimitsAndWhichOneRefusedIt) {
