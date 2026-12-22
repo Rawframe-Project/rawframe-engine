@@ -20,10 +20,16 @@ constexpr std::uint32_t kMostBehindLevels = 7;
 
 } // namespace
 
-result::Status ModelPasses::declare(
-    std::uint32_t width, std::uint32_t height, std::uint32_t samples, bool surfaced, bool transmits, bool blurred) {
+result::Status ModelPasses::declare(std::uint32_t width,
+                                    std::uint32_t height,
+                                    std::uint32_t samples,
+                                    bool surfaced,
+                                    bool bends,
+                                    bool transmits,
+                                    bool blurred) {
     samples_ = samples;
     surfaced_ = surfaced;
+    bends_ = surfaced && bends;
     transmits_ = transmits;
     width_ = width;
     height_ = height;
@@ -52,12 +58,12 @@ result::Status ModelPasses::declare(
           std::tuple{kMotionFormat, &motion_, 1U, true},
           std::tuple{kDepthFormat, &depth_, 1U, true},
           std::tuple{kSurfaceFormat, &surfaces_, 1U, surfaced},
-          std::tuple{kBentFormat, &bent_, 1U, surfaced},
+          std::tuple{kBentFormat, &bent_, 1U, bends_},
           std::tuple{kSceneFormat, &sampledScene_, samples, samples > 1},
           std::tuple{kMotionFormat, &sampledMotion_, samples, samples > 1},
           std::tuple{kDepthFormat, &sampledDepth_, samples, samples > 1},
           std::tuple{kSurfaceFormat, &sampledSurfaces_, samples, samples > 1 && surfaced},
-          std::tuple{kBentFormat, &sampledBent_, samples, samples > 1 && surfaced},
+          std::tuple{kBentFormat, &sampledBent_, samples, samples > 1 && bends_},
           std::tuple{kSceneFormat, &behind_, 1U, transmits}}) {
         if (!kWanted) {
             continue;
@@ -110,6 +116,9 @@ result::Status ModelPasses::addPrepass(const std::vector<mrhiAccess>& reads) {
     def.accessCount = static_cast<std::uint32_t>(reads.size());
     if (surfaced_) {
         target(def.colorTargets[0], sampledSurfaces_, surfaces_, {.red = 0, .green = 1, .blue = 0, .alpha = 1});
+        def.colorTargetCount = 1;
+    }
+    if (bends_) {
         target(def.colorTargets[1], sampledBent_, bent_, {.red = 0.5F, .green = 1, .blue = 0.5F, .alpha = 1});
         def.colorTargetCount = 2;
     }
@@ -324,10 +333,10 @@ result::Status ModelPasses::recordPrepass(const Drawing& with) {
     RAWFRAME_TRY(surfaced_ ? drawRuns(with,
                                       table,
                                       prepass_,
-                                      pipelines.surfaces,
-                                      kMany.surfaces,
+                                      bends_ ? pipelines.bentSurfaces : pipelines.surfaces,
+                                      bends_ ? kMany.bentSurfaces : kMany.surfaces,
                                       with.placed->runs,
-                                      Shaded{.shade = Shade::Surfaces})
+                                      Shaded{.shade = bends_ ? Shade::BentSurfaces : Shade::Surfaces})
                            : drawRuns(with,
                                       table,
                                       prepass_,
@@ -338,10 +347,10 @@ result::Status ModelPasses::recordPrepass(const Drawing& with) {
     RAWFRAME_TRY(surfaced_ ? drawRuns(with,
                                       table,
                                       prepass_,
-                                      pipelines.cutSurfaces,
-                                      kMany.cutSurfaces,
+                                      bends_ ? pipelines.cutBentSurfaces : pipelines.cutSurfaces,
+                                      bends_ ? kMany.cutBentSurfaces : kMany.cutSurfaces,
                                       with.placed->maskedRuns,
-                                      Shaded{.shade = Shade::CutSurfaces})
+                                      Shaded{.shade = bends_ ? Shade::CutBentSurfaces : Shade::CutSurfaces})
                            : drawRuns(with,
                                       table,
                                       prepass_,

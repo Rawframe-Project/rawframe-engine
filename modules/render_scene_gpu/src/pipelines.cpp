@@ -59,6 +59,8 @@ Pipelines::~Pipelines() {
                          &cutout,
                          &surfaces,
                          &cutSurfaces,
+                         &bentSurfaces,
+                         &cutBentSurfaces,
                          &occlude,
                          &blurOcclusion,
                          &march,
@@ -95,6 +97,8 @@ Pipelines::~Pipelines() {
                          &multisampled.cutout,
                          &multisampled.surfaces,
                          &multisampled.cutSurfaces,
+                         &multisampled.bentSurfaces,
+                         &multisampled.cutBentSurfaces,
                          &multisampled.lit,
                          &multisampled.maskedLit,
                          &multisampled.glass,
@@ -418,9 +422,8 @@ std::array<mrhiGraphicsPipelineDef, 2> surfacing(const mrhiGraphicsPipelineDef& 
     surfacesDef.labelLength = kSurfacesLabel.size();
     surfacesDef.fragmentEntry = "normal";
     surfacesDef.fragmentEntryLength = 6;
-    surfacesDef.colorTargetCount = 2;
+    surfacesDef.colorTargetCount = 1;
     surfacesDef.colorTargets[0].format = kSurfaceFormat;
-    surfacesDef.colorTargets[1].format = kBentFormat;
     mrhiGraphicsPipelineDef cutSurfacesDef = surfacesDef;
     constexpr std::string_view kCutSurfacesLabel = "rawframe.scene.depth.surfaces.masked";
     cutSurfacesDef.label = kCutSurfacesLabel.data();
@@ -428,6 +431,14 @@ std::array<mrhiGraphicsPipelineDef, 2> surfacing(const mrhiGraphicsPipelineDef& 
     cutSurfacesDef.fragmentEntry = "cutNormal";
     cutSurfacesDef.fragmentEntryLength = 9;
     return {surfacesDef, cutSurfacesDef};
+}
+
+mrhiGraphicsPipelineDef bentOf(mrhiGraphicsPipelineDef def, std::string_view label) {
+    def.label = label.data();
+    def.labelLength = label.size();
+    def.colorTargetCount = 2;
+    def.colorTargets[1].format = kBentFormat;
+    return def;
 }
 
 mrhiGraphicsPipelineDef decaledOf(mrhiGraphicsPipelineDef def, std::string_view label) {
@@ -442,7 +453,7 @@ result::Status Pipelines::askFor(Effect effect) {
     switch (effect) {
     case Effect::Surfaces: {
         // The prepass also leaving each point's surface, for the ambient
-        // occlusion and the reflections: whole, and masked.
+        // occlusion: whole, and masked.
         const auto [kSurfacesDef, kCutSurfacesDef] = surfacing(prepass_);
         RAWFRAME_TRY(ask(kSurfacesDef, surfaces));
         return ask(kCutSurfacesDef, cutSurfaces);
@@ -451,11 +462,14 @@ result::Status Pipelines::askFor(Effect effect) {
         // The models' passes taking `samples` a pixel: every
         // pipeline drawing into their targets, the same but for that.
         const auto [kSurfacesDef, kCutSurfacesDef] = surfacing(prepass_);
-        const std::array<std::pair<mrhiGraphicsPipelineDef, Asked*>, 11> kSampled = {
+        const std::array<std::pair<mrhiGraphicsPipelineDef, Asked*>, 13> kSampled = {
             std::pair{prepass_, &multisampled.depth},
             std::pair{cut_, &multisampled.cutout},
             std::pair{kSurfacesDef, &multisampled.surfaces},
             std::pair{kCutSurfacesDef, &multisampled.cutSurfaces},
+            std::pair{bentOf(kSurfacesDef, "rawframe.scene.depth.surfaces.bent"), &multisampled.bentSurfaces},
+            std::pair{bentOf(kCutSurfacesDef, "rawframe.scene.depth.surfaces.bent.masked"),
+                      &multisampled.cutBentSurfaces},
             std::pair{shading_[0], &multisampled.lit},
             std::pair{shading_[1], &multisampled.maskedLit},
             std::pair{shading_[2], &multisampled.glass},
@@ -509,6 +523,11 @@ result::Status Pipelines::askFor(Effect effect) {
         return {};
     }
     case Effect::Reflections: {
+        // The prepass leaving each point's surface and the normal its
+        // material bends: whole, and masked.
+        const auto [kSurfacesDef, kCutSurfacesDef] = surfacing(prepass_);
+        RAWFRAME_TRY(ask(bentOf(kSurfacesDef, "rawframe.scene.depth.surfaces.bent"), bentSurfaces));
+        RAWFRAME_TRY(ask(bentOf(kCutSurfacesDef, "rawframe.scene.depth.surfaces.bent.masked"), cutBentSurfaces));
         RAWFRAME_TRY(makeShader(kReflectContainer, reflectShader));
         // The screen-space reflections from the prepass's depth and surfaces
         // and the picture before, a triangle over the target.
@@ -810,7 +829,7 @@ result::Result<bool> Pipelines::wanted(Effect effect) {
     case Effect::Occlusion:
         return answered({&occlude, &blurOcclusion});
     case Effect::Reflections:
-        return answered({&march});
+        return answered({&march, &bentSurfaces, &cutBentSurfaces});
     case Effect::MotionBlur:
         return answered({&motionTiles, &motionNeighbors, &motionGather});
     case Effect::DepthOfField:
@@ -839,6 +858,8 @@ result::Result<bool> Pipelines::wanted(Effect effect) {
                          &sampled.cutout,
                          &sampled.surfaces,
                          &sampled.cutSurfaces,
+                         &sampled.bentSurfaces,
+                         &sampled.cutBentSurfaces,
                          &sampled.lit,
                          &sampled.maskedLit,
                          &sampled.glass,
