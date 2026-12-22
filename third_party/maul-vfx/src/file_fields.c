@@ -35,6 +35,7 @@ typedef struct mvfxFileDefaultBlock
     mvfxQualityLevel mvfxQualityLevel;
     mvfxGasDef mvfxGasDef;
     mvfxWaterDef mvfxWaterDef;
+    mvfxCoverDef mvfxCoverDef;
 } mvfxFileDefaultBlock;
 
 static const mvfxFileDefaultBlock s_defaults = {
@@ -42,6 +43,7 @@ static const mvfxFileDefaultBlock s_defaults = {
     .mvfxEmitterDef = MVFX_DEFAULT_EMITTER_DEF,
     .mvfxGasDef = MVFX_DEFAULT_GAS_DEF,
     .mvfxWaterDef = MVFX_DEFAULT_WATER_DEF,
+    .mvfxCoverDef = MVFX_DEFAULT_COVER_DEF,
 };
 
 const uint8_t* const mvfxFileDefaults = (const uint8_t*)&s_defaults;
@@ -624,6 +626,13 @@ static const mvfxFileField s_fields_mvfxCustomAttribute[] = {
 static const mvfxFileType s_mvfxCustomAttribute =
     MVFX_FILE_TYPE(mvfxCustomAttribute, 4, offsetof(mvfxFileDefaultBlock, mvfxCustomAttribute));
 
+static const mvfxFileField s_fields_mvfxCoverCoupling[] = {
+    {3, offsetof(mvfxCoverCoupling, opacity), mvfx_fieldF32, 0, 1, nullptr, 0, 0, "opacity"},
+    {4, offsetof(mvfxCoverCoupling, covers), mvfx_fieldU32, 0, 1, nullptr, 0, 0, "covers"},
+};
+static const mvfxFileType s_mvfxCoverCoupling =
+    MVFX_FILE_TYPE(mvfxCoverCoupling, 2, MVFX_FILE_NO_DEFAULT);
+
 static const mvfxFileField s_fields_mvfxEmitterDef[] = {
     {0, offsetof(mvfxEmitterDef, cookie), mvfx_fieldCookie, 0, 1, nullptr, MVFX_EMITTER_DEF_COOKIE,
      0, "cookie"},
@@ -720,9 +729,11 @@ static const mvfxFileField s_fields_mvfxEmitterDef[] = {
      "orientationMode"},
     {61, offsetof(mvfxEmitterDef, rateParameter), mvfx_fieldI32, 0, 1, nullptr, 0, 0,
      "rateParameter"},
+    {62, offsetof(mvfxEmitterDef, cover), mvfx_fieldStruct, 0, 1, &s_mvfxCoverCoupling, 0, 0,
+     "cover"},
 };
 static const mvfxFileType s_mvfxEmitterDef =
-    MVFX_FILE_TYPE(mvfxEmitterDef, 57, offsetof(mvfxFileDefaultBlock, mvfxEmitterDef));
+    MVFX_FILE_TYPE(mvfxEmitterDef, 58, offsetof(mvfxFileDefaultBlock, mvfxEmitterDef));
 
 static const mvfxFileField s_fields_mvfxQualityLevel[] = {
     {1, offsetof(mvfxQualityLevel, capacityScale), mvfx_fieldF32, 0, 1, nullptr, 0, 0,
@@ -835,6 +846,18 @@ static const mvfxFileField s_fields_mvfxWaterDef[] = {
 static const mvfxFileType s_mvfxWaterDef =
     MVFX_FILE_TYPE(mvfxWaterDef, 16, offsetof(mvfxFileDefaultBlock, mvfxWaterDef));
 
+static const mvfxFileField s_fields_mvfxCoverDef[] = {
+    {0, offsetof(mvfxCoverDef, cookie), mvfx_fieldCookie, 0, 1, nullptr, MVFX_COVER_DEF_COOKIE, 0,
+     "cookie"},
+    {1, offsetof(mvfxCoverDef, direction), mvfx_fieldF32, 0, 3, nullptr, 0, 0, "direction"},
+    {2, offsetof(mvfxCoverDef, directionParameter), mvfx_fieldI32, 0, 1, nullptr, 0, 0,
+     "directionParameter"},
+    {3, offsetof(mvfxCoverDef, size), mvfx_fieldI32, 0, 1, nullptr, 0, 0, "size"},
+    {4, offsetof(mvfxCoverDef, slices), mvfx_fieldI32, 0, 1, nullptr, 0, 0, "slices"},
+};
+static const mvfxFileType s_mvfxCoverDef =
+    MVFX_FILE_TYPE(mvfxCoverDef, 5, offsetof(mvfxFileDefaultBlock, mvfxCoverDef));
+
 static const mvfxFileField s_fields_mvfxEffectDef[] = {
     {0, offsetof(mvfxEffectDef, cookie), mvfx_fieldCookie, 0, 1, nullptr, MVFX_EFFECT_DEF_COOKIE, 0,
      "cookie"},
@@ -849,9 +872,11 @@ static const mvfxFileField s_fields_mvfxEffectDef[] = {
      offsetof(mvfxEffectDef, gasCount), MVFX_MAX_GASES, "gases"},
     {5, offsetof(mvfxEffectDef, waters), mvfx_fieldArray, mvfx_fieldStruct, 1, &s_mvfxWaterDef,
      offsetof(mvfxEffectDef, waterCount), MVFX_MAX_WATERS, "waters"},
+    {6, offsetof(mvfxEffectDef, covers), mvfx_fieldArray, mvfx_fieldStruct, 1, &s_mvfxCoverDef,
+     offsetof(mvfxEffectDef, coverCount), MVFX_MAX_COVERS, "covers"},
 };
 static const mvfxFileType s_mvfxEffectDef =
-    MVFX_FILE_TYPE(mvfxEffectDef, 6, offsetof(mvfxFileDefaultBlock, mvfxEffectDef));
+    MVFX_FILE_TYPE(mvfxEffectDef, 7, offsetof(mvfxFileDefaultBlock, mvfxEffectDef));
 
 const mvfxFileType* const mvfxFileEffectDef = &s_mvfxEffectDef;
 

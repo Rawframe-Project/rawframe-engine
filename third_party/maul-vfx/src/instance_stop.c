@@ -4,6 +4,7 @@
 // Stopping, clearing and restarting instances, and reading their clocks.
 
 #include "context.h"
+#include "cover.h"
 #include "fpenv.h"
 #include "gas.h"
 #include "instance.h"
@@ -28,6 +29,10 @@ void mvfxClearInstance(mvfxInstance* instance)
         mvfxClearWater(&instance->waters[w], &instance->effect->waters[w]);
         // A planned surface's reports of the steps before count no more.
         instance->waters[w].countedTick = instance->clock;
+    }
+    for (int32_t c = 0; c < instance->effect->coverCount; ++c)
+    {
+        mvfxResetCover(&instance->covers[c]);
     }
 }
 

@@ -42,6 +42,7 @@
                    .tileLength = 1.0f,                                                             \
                    .normal = {0.0f, 0.0f, 1.0f},                                                   \
                    .width = {.value = 1.0f}},                                                      \
+        .cover = {.opacity = 1.0f},                                                                \
     }
 
 #define MVFX_DEFAULT_GAS_DEF                                                                       \
@@ -57,6 +58,15 @@
         .gravity = {0.0f, -9.81f, 0.0f},                                                           \
         .gravitySpace = mvfx_volumeWorld,                                                          \
         .surface = {.radius = 0.1f, .reach = 4.0f, .low = 0.4f, .high = 2.0f, .smoothing = 1},     \
+    }
+
+#define MVFX_DEFAULT_COVER_DEF                                                                     \
+    {                                                                                              \
+        .cookie = MVFX_COVER_DEF_COOKIE,                                                           \
+        .direction = {0.0f, 1.0f, 0.0f},                                                           \
+        .directionParameter = -1,                                                                  \
+        .size = 64,                                                                                \
+        .slices = 32,                                                                              \
     }
 
 #define MVFX_DEFAULT_WATER_DEF                                                                     \
