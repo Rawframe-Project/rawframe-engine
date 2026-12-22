@@ -171,7 +171,7 @@ struct AndroidClient {
                               .configuration = &*configuration,
                               .log = {.write = log != nullptr ? &writeLog : nullptr, .context = log},
                               .stopRequested = &stopRequested,
-                              .defaultShutdownBudgetMs = 5500});
+                              .defaultShutdownBudgetMs = 6000});
         return player.get();
     }
 

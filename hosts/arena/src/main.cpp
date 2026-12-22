@@ -96,8 +96,12 @@ constexpr std::array<rawframe::composition::RegistrarEntry, 15 + kDrawing + kHea
 } // namespace
 
 int main(int argc, char** argv) {
-    return rawframe::host::hostMain(
-        argc,
-        argv,
-        {.name = "rawframe-arena", .role = rawframe::composition::TargetRole::Tool, .registrars = kRegistrars});
+    return rawframe::host::hostMain(argc,
+                                    argv,
+                                    {.name = "rawframe-arena",
+                                     .role = rawframe::composition::TargetRole::Tool,
+                                     .registrars = kRegistrars,
+                                     // A server's and a client's participants in one: their stop budgets
+                                     // come to the default's whole 5 s.
+                                     .defaultShutdownBudgetMs = 5500});
 }

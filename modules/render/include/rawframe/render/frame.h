@@ -12,6 +12,7 @@
 
 #include "rawframe/composition/participant.h"
 #include "rawframe/render/device.h"
+#include "rawframe/render/uploads.h"
 #include "rawframe/result/result.h"
 
 #include <array>
@@ -33,6 +34,9 @@ inline constexpr std::size_t kMostTimedPasses = 64;
 /// The open frame as a recorder sees it (the `record`).
 struct Frame {
     Device* device = nullptr;
+    /// What the frame may upload, which every recorder's meshes and
+    /// textures take from as it declares; always there.
+    UploadBudget* uploads = nullptr;
     /// The view's size in pixels.
     std::uint32_t width = 0;
     std::uint32_t height = 0;

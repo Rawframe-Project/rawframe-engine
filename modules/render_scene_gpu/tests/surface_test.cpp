@@ -1,8 +1,10 @@
 // A material shapes its model's surface on the device on
 // lavapipe: its parameters, translucency blending over what is behind, its
 // textures coloring and cutting it, and its packed, emission, and normal
-// textures. Skips where no adapter answers, unless RAWFRAME_REQUIRE_GPU is
-// set.
+// textures; its texture stays sharp at a grazing angle; and what is larger
+// than a frame's uploads is drawn once whole, as it would have been in one,
+// also where two views take from the same frame.
+// Skips where no adapter answers, unless RAWFRAME_REQUIRE_GPU is set.
 
 #include "fixture.h"
 #include "rawframe/render/device.h"
@@ -10,12 +12,17 @@
 #include "rawframe/render_scene_gpu/renderer.h"
 #include "rawframe/test/test.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
 #include <numbers>
 #include <optional>
+#include <string>
 
 using namespace rawframe;
 using render_scene::SceneDraw;
@@ -96,6 +103,329 @@ RAWFRAME_TEST(AMaterialShapesItsModelsSurface) {
                 kRough);
     RAWFRAME_EXPECT(kDark[0] == 0 && kUnlit[1] > kUnlit[0] + 60 && std::abs(kGlowing[0] - 120) <= 3 &&
                     kSmooth > kRough + 30);
+}
+
+namespace {
+
+/// A texture whose every texel and slice differs from its neighbors, so a
+/// row written out of its place shows.
+std::shared_ptr<const texture::Texture>
+varied(texture::Format format, std::uint32_t side, std::uint8_t faces, std::uint32_t depth) {
+    texture::Texture made{.format = format, .faces = faces, .depth = depth};
+    std::uint32_t mixed = 1;
+    for (std::uint32_t each = side; each > 0; each = depth > 1 ? 0 : each / 2) {
+        texture::Level level{.width = each, .height = each};
+        if (format == texture::Format::Rgba16Float) {
+            for (std::uint32_t at = 0; at < each * each * faces * depth * 4; ++at) {
+                mixed = (mixed * 1664525U) + 1013904223U;
+                const std::uint16_t kHalf = texture::halfOf(static_cast<float>(mixed >> 24U) / 255);
+                level.bytes.push_back(static_cast<std::byte>(kHalf & 0xFFU));
+                level.bytes.push_back(static_cast<std::byte>(kHalf >> 8U));
+            }
+        } else {
+            // BC7's blocks in its sixth mode, one color each.
+            const std::uint32_t kBlocks = (each + 3) / 4;
+            for (std::uint32_t block = 0; block < kBlocks * kBlocks; ++block) {
+                mixed = (mixed * 1664525U) + 1013904223U;
+                level.bytes.push_back(std::byte{0x40});
+                for (std::uint32_t at = 1; at < 16; ++at) {
+                    level.bytes.push_back(at < 8 ? static_cast<std::byte>(mixed >> (at * 3)) : std::byte{0});
+                }
+            }
+        }
+        made.levels.push_back(std::move(level));
+    }
+    return std::make_shared<const texture::Texture>(std::move(made));
+}
+
+} // namespace
+
+RAWFRAME_TEST(WhatIsLargerThanAFramesUploadsIsDrawnOnceWhole) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(framer.has_value());
+    if (!framer.has_value()) {
+        return;
+    }
+    const std::shared_ptr<const mesh::Mesh> kBall = render_scene::engineMesh(render_scene::kSphere);
+    const render_scene_gpu::MeshSource kMeshes = [&](std::uint64_t) {
+        return kBall;
+    };
+    // A textured ball before the sky's picture, graded by a table: a mesh,
+    // a texture of blocks and its levels, a cube and its levels, and a
+    // volume.
+    const auto kColor =
+        varied(render::samples(*kDevice->adapter(), texture::Format::Bc7Srgb) ? texture::Format::Bc7Srgb
+                                                                              : texture::Format::Rgba16Float,
+               128,
+               1,
+               1);
+    const auto kSky = varied(texture::Format::Rgba16Float, 32, 6, 1);
+    const auto kTable = varied(texture::Format::Rgba16Float, 16, 1, 16);
+    const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) -> std::shared_ptr<const texture::Texture> {
+        return id == 0x77 ? kColor : id == 0x51 ? kSky : id == 0x7a ? kTable : nullptr;
+    };
+    SceneFrame frame = looking();
+    frame.shadows.count = 0;
+    frame.dither = false;
+    SceneDraw ball = box(4, 2, {1, 1, 1, 1}, render_scene::kSphere);
+    ball.material = 1;
+    frame.draws = {ball};
+    frame.materials = {render_scene::noMaterial(), render_scene::noMaterial()};
+    frame.materials[1][15] = 2;
+    frame.textures = {{}, {.base = {.id = 0x77, .filter = material::Filter::Linear}}};
+    frame.lights.sky = {20000, 20000, 20000};
+    frame.lights.environment = 0x51;
+    frame.grading = render_scene::gradingOf(render_scene::Grading{});
+    frame.grading.table = 0x7a;
+    // Drawn within `budget` until it has settled, and the frames that took.
+    const auto kDrawn = [&](std::uint64_t budget) -> std::pair<std::vector<std::byte>, int> {
+        auto made = render_scene_gpu::SceneRenderer::create(*kDevice, {.uploadBytesPerFrame = budget});
+        RAWFRAME_EXPECT(made.has_value());
+        if (!made.has_value()) {
+            return {};
+        }
+        for (int frames = 1; frames < 400; ++frames) {
+            const auto kPixels = drawn(**framer, **made, frame, kMeshes, kTextures);
+            RAWFRAME_EXPECT(kPixels.has_value());
+            if (!kPixels.has_value()) {
+                return {};
+            }
+            if ((**made).settled()) {
+                RAWFRAME_EXPECT((**made).statistics().meshesUploaded == 1);
+                return {*kPixels, frames};
+            }
+        }
+        return {};
+    };
+    const auto [kAtOnce, kOne] = kDrawn(render::kFrameUploadBytes / 4 * 3);
+    // Six thousand bytes past the frame's own, its clusters' most of all.
+    const auto [kInParts, kMany] = kDrawn((frame.clusters.ranges.size() * sizeof(std::uint32_t)) + 6000);
+    std::printf("whole in %d frame, in parts in %d\n", kOne, kMany);
+    RAWFRAME_EXPECT(!kAtOnce.empty() && kOne == 1 && kMany > 10);
+    RAWFRAME_EXPECT(kInParts == kAtOnce);
+}
+
+RAWFRAME_TEST(AFrameHasNotSettledWhereSomethingItDrawsArrives) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    // A box and its texture, neither there at first.
+    std::shared_ptr<const mesh::Mesh> mesh;
+    std::shared_ptr<const texture::Texture> color;
+    const render_scene_gpu::MeshSource kMeshes = [&](std::uint64_t) {
+        return mesh;
+    };
+    const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) {
+        return id == 0x77 ? color : nullptr;
+    };
+    SceneFrame frame = looking();
+    SceneDraw one = box(3, 1, {1, 1, 1, 1});
+    one.material = 1;
+    frame.draws = {one};
+    frame.materials = {render_scene::noMaterial(), render_scene::noMaterial()};
+    frame.materials[1][15] = 2;
+    frame.textures = {{}, {.base = {.id = 0x77, .filter = material::Filter::Linear}}};
+    RAWFRAME_EXPECT(!(**made).settled());
+    const auto kSettles = [&] {
+        for (int frames = 0; frames < 200; ++frames) {
+            RAWFRAME_EXPECT(drawn(**framer, **made, frame, kMeshes, kTextures).has_value());
+            if ((**made).settled()) {
+                return true;
+            }
+        }
+        return false;
+    };
+    // All it can have is drawn; then each thing that comes, or is another,
+    // has it drawn again.
+    RAWFRAME_EXPECT(kSettles());
+    mesh = render_scene::engineMesh(render_scene::kBox);
+    RAWFRAME_EXPECT(!(**made).settled() && kSettles());
+    color = varied(texture::Format::Rgba16Float, 16, 1, 1);
+    RAWFRAME_EXPECT(!(**made).settled() && kSettles());
+    color = varied(texture::Format::Rgba16Float, 16, 1, 1);
+    RAWFRAME_EXPECT(!(**made).settled() && kSettles());
+    RAWFRAME_EXPECT((**made).statistics().meshesUploaded == 1);
+}
+
+RAWFRAME_TEST(AFrameWhosePlacementsTakeItsWholeBudgetIsStillDrawn) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice, {.uploadBytesPerFrame = 1});
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    // Its mesh waits, and what every frame samples is there.
+    SceneFrame frame = looking();
+    frame.draws = {box(4, 1, {1, 1, 1, 1})};
+    const auto kPixels = drawn(**framer, **made, frame, [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    });
+    RAWFRAME_EXPECT(kPixels.has_value() && (**made).statistics().meshesUploaded == 0);
+}
+
+RAWFRAME_TEST(ViewsOfOneFrameShareItsUploads) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto framer = render::Framer::create(*kDevice);
+    auto left = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto right = render_scene_gpu::SceneRenderer::create(*kDevice);
+    RAWFRAME_EXPECT(framer.has_value() && left.has_value() && right.has_value());
+    if (!framer.has_value() || !left.has_value() || !right.has_value()) {
+        return;
+    }
+    // A texture four times what a frame uploads, and six hundred small
+    // ones, whose rows take more of a frame than they hold: each view's own.
+    constexpr std::size_t kSmall = 600;
+    const auto kPicture = [](std::uint32_t side) {
+        texture::Texture made{.format = texture::Format::Rgba8Srgb};
+        for (std::uint32_t at = side; at > 0; at /= 2) {
+            made.levels.push_back(
+                {.width = at, .height = at, .bytes = std::vector<std::byte>(std::size_t{at} * at * 4, std::byte{200})});
+        }
+        return std::make_shared<const texture::Texture>(std::move(made));
+    };
+    const std::shared_ptr<const texture::Texture> kLargeOne = kPicture(4096);
+    const std::shared_ptr<const texture::Texture> kSmallOne = kPicture(64);
+    const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) {
+        return id == 1 ? kLargeOne : kSmallOne;
+    };
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    SceneFrame frame = looking();
+    frame.materials.assign(kSmall + 1, render_scene::noMaterial());
+    frame.textures.assign(kSmall + 1, {});
+    for (std::size_t at = 0; at <= kSmall; ++at) {
+        frame.materials[at][15] = 2;
+        frame.textures[at] = {.base = {.id = at + 1, .filter = material::Filter::Linear}};
+        SceneDraw one = box(6, 1, {1, 1, 1, 1});
+        one.material = static_cast<std::uint32_t>(at);
+        frame.draws.push_back(one);
+    }
+    const std::array<render::FrameRecorder*, 2> kViews = {left->get(), right->get()};
+    int frames = 0;
+    while (frames < 200 && !((*left)->settled() && (*right)->settled())) {
+        (*left)->prepare(&frame, kMeshes, kTextures);
+        (*right)->prepare(&frame, kMeshes, kTextures);
+        const auto kMade = (*framer)->make(kViews, {.width = kSide, .height = kSide});
+        RAWFRAME_EXPECT(kMade.has_value());
+        if (!kMade.has_value()) {
+            for (const auto& each : kMade.error().context()) {
+                std::printf("%s: %s\n", std::string{each.key}.c_str(), std::string{each.value}.c_str());
+            }
+            return;
+        }
+        RAWFRAME_EXPECT((*framer)->finish(5'000'000'000).has_value());
+        ++frames;
+    }
+    const render::FramerStatistics& kUsed = (*framer)->statistics();
+    std::printf("both whole after %d frames, at most %u of %u bytes in one, %u resources, %u accesses, %u barriers\n",
+                frames,
+                kUsed.mostUsed.uploadBytes,
+                kUsed.limits.uploadBytes,
+                kUsed.mostUsed.resources,
+                kUsed.mostUsed.accesses,
+                kUsed.mostUsed.barriers);
+    RAWFRAME_EXPECT((*left)->settled() && (*right)->settled());
+    RAWFRAME_EXPECT(kUsed.mostUsed.uploadBytes <= kUsed.limits.uploadBytes);
+}
+
+RAWFRAME_TEST(AFloorsStripesStaySharpAtAGrazingAngle) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    // Lavapipe takes the sampler and filters none by it where a texture is
+    // sampled by its gradients, as materials are: 127 with it and without.
+    if (kDevice->adapter()->software) {
+        std::puts("skip: a software adapter, which has no anisotropy here");
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    // Stripes eight texels wide, black and white, across the texture or
+    // down it, with every level.
+    const auto kStriped = [](bool across) {
+        texture::Texture striped{.format = texture::Format::Rgba8};
+        for (std::uint32_t side = 256; side > 0; side /= 2) {
+            const std::uint32_t kTexel = 256 / side;
+            texture::Level level{.width = side, .height = side};
+            for (std::uint32_t at = 0; at < side * side; ++at) {
+                const std::uint32_t kPlace = across ? at % side : at / side;
+                const bool kWhite = (kPlace * kTexel / 8) % 2 == 1;
+                const std::byte kValue{static_cast<unsigned char>(kTexel >= 16 ? 128 : kWhite ? 255 : 0)};
+                level.bytes.insert(level.bytes.end(), {kValue, kValue, kValue, std::byte{255}});
+            }
+            striped.levels.push_back(std::move(level));
+        }
+        return std::make_shared<const texture::Texture>(std::move(striped));
+    };
+    const std::array kStripes = {kStriped(true), kStriped(false)};
+    const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) -> std::shared_ptr<const texture::Texture> {
+        return id == 1 || id == 2 ? kStripes[id - 1] : nullptr;
+    };
+    // A floor twenty meters a side, two below the eye, seen along its
+    // stripes: eight meters off, a pixel covers four times as much along
+    // the floor as across it.
+    SceneFrame frame = looking();
+    frame.shadows.count = 0;
+    frame.dither = false;
+    frame.tonemapper = render_scene::Tonemapper::Linear;
+    SceneDraw floor = box(8, 1, {1, 1, 1, 1});
+    floor.model[0] = 10;
+    floor.model[5] = 0.1F;
+    floor.model[10] = 10;
+    floor.model[13] = -2;
+    floor.material = 1;
+    frame.draws = {floor};
+    render_scene::MaterialBlob unlit = render_scene::noMaterial();
+    unlit[15] = 1 + 2;
+    frame.materials = {render_scene::noMaterial(), unlit};
+    // Whichever texture's stripes run away from the eye on the floor.
+    int contrast = 0;
+    for (const std::uint64_t kTexture : {1U, 2U}) {
+        frame.textures = {{}, {.base = {.id = kTexture, .filter = material::Filter::Linear}}};
+        const auto kPixels = drawn(**framer, **made, frame, kMeshes, kTextures);
+        RAWFRAME_EXPECT(kPixels.has_value());
+        if (!kPixels.has_value()) {
+            return;
+        }
+        int least = 255;
+        int most = 0;
+        for (std::uint32_t x = 16; x < 48; ++x) {
+            const int kValue = at(*kPixels, x, 40)[1];
+            least = std::min(least, kValue);
+            most = std::max(most, kValue);
+        }
+        contrast = std::max(contrast, most - least);
+    }
+    std::printf("stripes eight meters off differ by %d\n", contrast);
+    // Direct3D 12 on an RTX 5080: 255, and 124 without anisotropy.
+    RAWFRAME_EXPECT(contrast > 200);
 }
 
 RAWFRAME_TEST(TranslucentModelsBlendOverWhatIsBehindThem) {

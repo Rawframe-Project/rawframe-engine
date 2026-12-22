@@ -311,9 +311,11 @@ struct CanvasRenderer::State {
 
     /// Chooses the textures this frame draws from; a draw whose texture
     /// is not chosen is left out.
-    void texturesOf(const render_canvas::CanvasFrame& canvas, const TextureSource& source) {
-        held->begin(limits.uploadBytesPerFrame);
-        static_cast<void>(held->choose(0, white));
+    void
+    texturesOf(const render_canvas::CanvasFrame& canvas, const TextureSource& source, render::UploadBudget& uploads) {
+        render::UploadShare share = uploads.share(this, limits.uploadBytesPerFrame);
+        held->begin(share);
+        static_cast<void>(held->chooseAlways(0, white));
         for (const render_canvas::CanvasDraw& draw : canvas.draws) {
             for (const std::uint64_t kId : {draw.texture, materialOf(canvas, draw).sampled.id}) {
                 if (kId != 0) {
@@ -399,7 +401,7 @@ struct CanvasRenderer::State {
             ++statistics.framesWaiting;
             return {};
         }
-        texturesOf(*frame, textures);
+        texturesOf(*frame, textures, *open.uploads);
         // Everything this frame uses: the textures it draws from, imported,
         // and this frame's corners and indices.
         RAWFRAME_TRY(held->import());

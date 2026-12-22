@@ -204,6 +204,18 @@ result::Result<SceneConfiguration> readConfiguration(const composition::Configur
                 .error()};
     }
     read.leastRenderScalePercent = static_cast<std::uint32_t>(kLeast);
+    // What the materials' textures may hold: a scene of a couple of hundred
+    // at 2048 fits the default.
+    RAWFRAME_TRY_ASSIGN(const std::uint64_t kTextureMib,
+                        configuration.unsignedInteger("scene.texture_budget_mib", 1024));
+    if (kTextureMib < 16 || kTextureMib > 65536) {
+        return std::unexpected<result::Error>{result::fail(result::ErrorClass::InvalidArgument,
+                                                           composition::kCompositionDomain,
+                                                           code(composition::CompositionError::BadConfiguration),
+                                                           "scene.texture_budget_mib is 16 to 65536 megabytes")
+                                                  .error()};
+    }
+    read.textureBudgetBytes = kTextureMib << 20U;
     // What a game's present systems draw to debug it, by channel.
     RAWFRAME_TRY_ASSIGN(const std::uint64_t kChannels,
                         configuration.unsignedInteger("scene.debug_channels", UINT32_MAX));

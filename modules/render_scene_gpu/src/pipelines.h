@@ -303,6 +303,10 @@ struct Pipelines {
     [[nodiscard]] const Asked*
     programPipeline(const material::ProgramMaterial* program, Shade shade, bool decaled, bool sampled) const;
 
+    /// Whether a program's pipelines are asked for and not all made: its
+    /// models are drawn by the engine's own until they are.
+    [[nodiscard]] bool programsWaiting() const;
+
     /// The programs refused into `statistics`: how many, and why the first
     /// was, if none was told before; and how many are held.
     void tellRefused(RendererStatistics& statistics) const;

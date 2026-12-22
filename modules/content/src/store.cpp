@@ -150,10 +150,15 @@ result::Result<execution::AsyncHandle<VerifiedContent>> ContentStore::start(
                                 catalog->fingerprint()});
         });
     if (!started.has_value()) {
-        return std::unexpected<result::Error>{std::move(started).error().mappedTo(result::ErrorClass::ResourceExhausted,
-                                                                                  kContentDomain,
-                                                                                  code(ContentError::QuotaExhausted),
-                                                                                  "the executor refused the read")};
+        // Full, it takes the read once there is room; closed, or without
+        // this store's owner, it never does.
+        const result::ErrorClass kWhy = started.error().errorClass();
+        const bool kFull = kWhy == result::ErrorClass::ResourceExhausted;
+        return std::unexpected<result::Error>{std::move(started).error().mappedTo(
+            kWhy,
+            kContentDomain,
+            code(kFull ? ContentError::QuotaExhausted : ContentError::SourceUnavailable),
+            kFull ? "the executor has no room for the read" : "the executor refused the read")};
     }
     return std::move(*started);
 }

@@ -39,6 +39,9 @@ struct SceneConfiguration {
     /// its region's pixels each way, and at least at the least.
     std::uint32_t renderScalePercent = 100;
     std::uint32_t leastRenderScalePercent = 100;
+    /// The bytes its materials' textures may hold decoded, which the device
+    /// holds again; a texture past them is sampled as white.
+    std::uint64_t textureBudgetBytes = 0;
     /// The `rawframe.debug` channels drawn, bit n for channel n.
     std::uint32_t debugChannels = UINT32_MAX;
     /// The debug layers drawn over the running game, `view::Overlay`

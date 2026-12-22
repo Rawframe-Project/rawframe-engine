@@ -3,11 +3,13 @@
 // Textures held on the device: each made once from the
 // decoded texture a drawer names, and made again when a reload gives it a
 // new one; its levels uploaded within the budget the drawer gives the
-// frame, and a texture that would pass it left for a later frame. The canvas's sprites
-// and the scene's materials each hold theirs in one of these. Ids of the
-// open frame are named as `requestKey` names them.
+// frame, and what of a texture would pass it in later frames, the texture
+// drawn once it is whole. The canvas's sprites and the scene's materials
+// each hold theirs in one of these. Ids of the open frame are named as
+// `requestKey` names them.
 
 #include "rawframe/render/device.h"
+#include "rawframe/render/uploads.h"
 #include "rawframe/result/result.h"
 #include "rawframe/texture/texture.h"
 
@@ -29,11 +31,15 @@ struct TextureLimits {
 /// uncompressed formats always.
 [[nodiscard]] bool samples(const AdapterDescription& adapter, texture::Format format) noexcept;
 
-/// A texture `choose` refused for a format the device does not sample: the
-/// drawer's identity for it, and the format.
+/// A texture `choose` refused for a format the device does not sample, for
+/// want of room among those held, or because the device could not make it,
+/// as when its memory is full: the drawer's identity for it, its format,
+/// and which.
 struct RefusedTexture {
     std::uint64_t id = 0;
     texture::Format format = texture::Format::Rgba8;
+    bool noRoom = false;
+    bool notMade = false;
     friend bool operator==(const RefusedTexture&, const RefusedTexture&) noexcept = default;
 };
 
@@ -62,19 +68,24 @@ public:
     DeviceTextures& operator=(const DeviceTextures&) = delete;
     ~DeviceTextures();
 
-    /// Starts choosing what the frame being declared draws from, within
-    /// `budget` bytes of uploads (the drawer's share of
-    /// `upload_bytes_per_frame`). A texture larger than every budget is
-    /// never drawn.
-    void begin(std::uint64_t budget) noexcept;
+    /// Starts choosing what the frame being declared draws from, uploading
+    /// within `share`, the drawer's of the frame's uploads, which outlives
+    /// the choosing. A texture past what is left of it is uploaded over
+    /// several frames, row by row; one past the whole of it that replaces a
+    /// texture of its shape is made beside that one, which is drawn until
+    /// the new one is whole.
+    void begin(UploadShare& share) noexcept;
     /// Chooses the texture the drawer names `id`, decoded as `image`: made
     /// on the device if it is not held, or held from another image. Whether
     /// the frame can draw from it: not for no image, a format the device
     /// does not take, one past the textures held, or one deferred.
     bool choose(std::uint64_t id, const std::shared_ptr<const texture::Texture>& image);
-    /// The textures `choose` refused for a format the device does not
-    /// sample since this was last asked, each once: drawn as nothing, never
-    /// as garbage, for the drawer to say which.
+    /// The same for one of a few bytes that every frame samples, uploaded
+    /// whatever is left of the share.
+    bool chooseAlways(std::uint64_t id, const std::shared_ptr<const texture::Texture>& image);
+    /// The textures `choose` refused since this was last asked, for a
+    /// format the device does not sample or for want of room, each once:
+    /// drawn as nothing, never as garbage, for the drawer to say which.
     [[nodiscard]] std::vector<RefusedTexture> refused();
     /// Brings every chosen texture into the open frame.
     [[nodiscard]] result::Status import();

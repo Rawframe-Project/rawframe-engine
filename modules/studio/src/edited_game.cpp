@@ -69,10 +69,10 @@ constexpr std::string_view kMaybe[] = {render::kFrames.name};
 
 /// The game's set stops within this, its participants' budgets together
 /// (its saves' a second, its content's and checkpoints' half a second
-/// each, and the rest's tenths: 2.95 seconds), and the participant within a
+/// each, its scene's a quarter, and the rest's tenths: 3.19 seconds), and the participant within a
 /// little more. It serves no socket, so no transport's stop is among them.
-constexpr auto kGameStopBudget = execution::MonotonicDuration::fromMilliseconds(3000);
-constexpr auto kStopBudget = execution::MonotonicDuration::fromMilliseconds(3100);
+constexpr auto kGameStopBudget = execution::MonotonicDuration::fromMilliseconds(3300);
+constexpr auto kStopBudget = execution::MonotonicDuration::fromMilliseconds(3400);
 
 /// Every phase, as the game's set runs in each.
 constexpr auto kEveryPhase = static_cast<std::uint16_t>((1U << composition::kHostPhaseCount) - 1U);

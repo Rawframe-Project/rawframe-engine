@@ -30,6 +30,14 @@
 
 namespace rawframe::render_scene_gpu {
 
+namespace {
+
+/// The most samples along the longer side of what a pixel sees of a
+/// material's texture, which the device takes fewer of where it must.
+constexpr std::uint16_t kMaterialAnisotropy = 8;
+
+} // namespace
+
 /// Maul RHI's refusal, named.
 std::unexpected<result::Error> failed(std::string_view why, mrhiResult outcome) {
     return std::unexpected<result::Error>{
@@ -277,6 +285,9 @@ result::Status Pipelines::make() {
             def.magFilter = kHow;
             def.minFilter = kHow;
             def.mipFilter = kHow;
+            // Seen at a grazing angle, as a road is, it stays sharp along
+            // it. Only linear filters take any.
+            def.maxAnisotropy = kFilter == material::Filter::Linear ? kMaterialAnisotropy : 1;
             const mrhiAddressMode kAt =
                 kAddress == material::Address::Repeat ? mrhi_addressRepeat : mrhi_addressClampToEdge;
             def.addressU = kAt;

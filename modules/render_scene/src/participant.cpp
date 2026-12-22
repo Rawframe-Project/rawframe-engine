@@ -180,7 +180,7 @@ public:
                 revisions_ = materialRevisions(content->store(), *files);
             }
         }
-        RAWFRAME_TRY(pictures_.read(context, *files, materials, postProcesses));
+        RAWFRAME_TRY(pictures_.read(context, *files, kConfigured.textureBudgetBytes, materials, postProcesses));
         settings_ = SceneSettings{.models = std::move(game->models),
                                   .placements = std::move(game->placements),
                                   .tracking = std::move(game->tracking),
@@ -1085,7 +1085,9 @@ void registerParticipants(composition::ParticipantRegistrar& registrar) noexcept
         .optionalCapabilities = kMaybe,
         // The materials' textures are decoded on the CPU executor.
         .executor = {.cpu = true, .quota = {.maximumPendingTasks = 64}},
-        .lifecycle = {.stopBudget = execution::MonotonicDuration::fromMilliseconds(10)},
+        // It joins the textures still decoding and frees all it holds of
+        // them, as many as `scene.texture_budget_mib` lets it.
+        .lifecycle = {.stopBudget = execution::MonotonicDuration::fromMilliseconds(250)},
         .observabilityIdentity = "render_scene.scene",
         .budgetOwner = "render",
         .hostPhases =

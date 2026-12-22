@@ -24,11 +24,13 @@ public:
     /// long enough to be the last one's. Equal leaves out what changes
     /// with time alone (the World's time, the temporal jitter and its
     /// history, the metering's step, the particles' clock); it has stood
-    /// one frame before counting, as many as a temporal resolve gathers
-    /// where the frame resolves one, and three seconds of adaptation where
+    /// one frame before counting, as many as a temporal resolve takes to
+    /// settle where the frame resolves one, and three seconds of adaptation where
     /// its exposure adapts to what it sees, by the metering's own steps, so
-    /// a device slow to draw stands as soon.
-    [[nodiscard]] bool still(const SceneFrame& frame);
+    /// a device slow to draw stands as soon. A frame drawn before the
+    /// device had all it needed (`whole` false: an upload unfinished, a
+    /// pipeline not made) has not stood at all, nor have those before it.
+    [[nodiscard]] bool still(const SceneFrame& frame, bool whole);
     /// Whether what moves with time alone is left out of every frame, as an
     /// editor's edited World is shown as its documents say: its
     /// emitters' particles, its skinned poses, which play on the client

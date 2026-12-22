@@ -251,6 +251,8 @@ bool writeWeb(const Exported& exported, const WebFiles& from, std::vector<std::s
                                      // Drawn on the browser's WebGPU, as a native
                                      // player is on its device.
                                      "render.device = any\nscene.render_scale_least_percent = 50\n"
+                                     // A page has little memory.
+                                     "scene.texture_budget_mib = 256\n"
                                      "render.read_every = 0\n"
                                      "kest.game_resource = " +
                                      exported.gameResource + "\ncontent.composition = " + exported.record +
@@ -309,6 +311,8 @@ bool writeMobile(const Exported& exported,
         mobile.player +
         "host.iteration_rate = 120\nbots.player = true\nrender.device = any\n"
         "audio.play = device\nscene.render_scale_least_percent = 50\n"
+        // A phone has little memory.
+        "scene.texture_budget_mib = 256\n"
         "render.read_every = 0\n" +
         kContent + "kest.plan_only = true\nnetwork.quic.pin = " + network_quic::formatFingerprint(kFingerprint) +
         "\nbots.endpoint = " + address + ":" + exported.port + "\n";

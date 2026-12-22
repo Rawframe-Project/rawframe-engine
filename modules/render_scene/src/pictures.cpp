@@ -19,13 +19,12 @@ constexpr diagnostics::EventIdentity kTexturesRead{"scene", "textures_read"};
 constexpr diagnostics::EventIdentity kPictureUnknown{"scene", "picture_unknown"};
 constexpr diagnostics::EventIdentity kPictureUnread{"scene", "picture_unavailable"};
 constexpr diagnostics::EventIdentity kTextureFollowed{"scene", "texture_followed"};
-/// The decoded levels the materials' textures may hold.
-constexpr std::uint64_t kTextureBudgetBytes = std::uint64_t{256} * 1024 * 1024;
 
 } // namespace
 
 result::Status ScenePictures::read(composition::ParticipantContext& context,
                                    const world_kest::GameFiles& files,
+                                   std::uint64_t budgetBytes,
                                    std::vector<SceneMaterial>& materials,
                                    std::vector<ScenePostProcessMaterial>& postProcesses) {
     std::set<std::uint64_t> sampled;
@@ -74,7 +73,7 @@ result::Status ScenePictures::read(composition::ParticipantContext& context,
                                                                            .scope = &context.scope(),
                                                                            .clock = &context.clock()},
                                              files.textures(),
-                                             kTextureBudgetBytes};
+                                             budgetBytes};
     if (sampled.empty()) {
         return {};
     }
@@ -90,7 +89,7 @@ result::Status ScenePictures::read(composition::ParticipantContext& context,
                                                         context.scope(),
                                                         context.clock(),
                                                         std::move(declared),
-                                                        kTextureBudgetBytes);
+                                                        budgetBytes);
     if (textures.has_value()) {
         textures_ = std::move(*textures);
     } else {
