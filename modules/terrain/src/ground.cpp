@@ -19,6 +19,8 @@ constexpr std::uint8_t kKnown = 31;
 constexpr std::size_t kHeaderBytes = 4 + 1 + 1 + (3 * 4) + 8;
 /// A layer's bytes beside its name.
 constexpr std::size_t kLayerBytes = 8 + 1 + 1;
+/// A Facing's one.
+constexpr int kFacingOne = 32767;
 constexpr std::array<std::string_view, kSides> kSideNames = {"west", "east", "north", "south"};
 
 std::unexpected<result::Error> bad(std::string_view why) {
@@ -39,18 +41,16 @@ std::size_t edgeSamples(const Terrain& terrain, std::size_t side) noexcept {
     return alongZ(side) ? terrain.rows : terrain.columns;
 }
 
-/// A height, in millimeters, `along` a side and `in` from it, in meters,
+/// A height, in millimeters, `x` `z` meters from the terrain's first sample,
 /// held to the grid: on the straight lines between the samples there.
-double heightFrom(const Terrain& terrain, std::size_t side, double along, double in) {
+double heightOf(const Terrain& terrain, double x, double z) {
     const auto kSpan = [&terrain](double at, std::uint32_t samples) {
         const double kIn = std::clamp(at / terrain.cell, 0.0, static_cast<double>(samples - 1));
         const double kFirst = std::min(std::floor(kIn), static_cast<double>(samples - 2));
         return std::pair{static_cast<std::size_t>(kFirst), kIn - kFirst};
     };
-    const double kDepth = ((alongZ(side) ? terrain.columns : terrain.rows) - 1) * terrain.cell;
-    const double kAcross = far(side) ? kDepth - in : in;
-    const auto [kColumn, kU] = kSpan(alongZ(side) ? kAcross : along, terrain.columns);
-    const auto [kRow, kV] = kSpan(alongZ(side) ? along : kAcross, terrain.rows);
+    const auto [kColumn, kU] = kSpan(x, terrain.columns);
+    const auto [kRow, kV] = kSpan(z, terrain.rows);
     const auto kAt = [&terrain](std::size_t column, std::size_t row) {
         return static_cast<double>(terrain.heights[(row * terrain.columns) + column]);
     };
@@ -59,10 +59,176 @@ double heightFrom(const Terrain& terrain, std::size_t side, double along, double
     return kNear + (kV * (kNext - kNear));
 }
 
+/// The meters from the terrain's first sample to its last, along X or Z.
+double widthOf(const Terrain& terrain) noexcept {
+    return (terrain.columns - 1) * terrain.cell;
+}
+double depthOf(const Terrain& terrain) noexcept {
+    return (terrain.rows - 1) * terrain.cell;
+}
+
+/// The same `along` a side and `in` from it, in meters.
+double heightFrom(const Terrain& terrain, std::size_t side, double along, double in) {
+    const double kAcross = far(side) ? (alongZ(side) ? widthOf(terrain) : depthOf(terrain)) - in : in;
+    return alongZ(side) ? heightOf(terrain, kAcross, along) : heightOf(terrain, along, kAcross);
+}
+
+/// A ground's unit normal.
+using Normal = std::array<double, 3>;
+
+/// The normal of ground rising `x` millimeters a meter along X and `z`
+/// along Z.
+Normal normalOf(double x, double z) {
+    const double kX = x / 1000;
+    const double kZ = z / 1000;
+    const double kLength = std::sqrt((kX * kX) + 1 + (kZ * kZ));
+    return {-kX / kLength, 1 / kLength, -kZ / kLength};
+}
+
+/// The terrains that meet round a point, a quarter each, clockwise from the
+/// north-west; null where there is none.
+using Round = std::array<const Terrain*, 4>;
+/// Whether each quarter lies west and north of the point.
+constexpr std::array<bool, 4> kWestern = {true, false, false, true};
+constexpr std::array<bool, 4> kNorthern = {true, true, false, false};
+/// The side each quarter's terrain meets the next one clockwise by, and
+/// the next one the other way.
+constexpr std::array<Side, 4> kOnward = {Side::East, Side::South, Side::West, Side::North};
+constexpr std::array<Side, 4> kBack = {Side::South, Side::West, Side::North, Side::East};
+
+/// The terrains round the point where `terrain` is the `quarter`, as many as
+/// are reached from it by the sides that meet there, either way round.
+result::Result<Round> roundOf(const Terrain& terrain, std::size_t quarter, const Beside& beside) {
+    Round made{};
+    made[quarter] = &terrain;
+    for (const auto& [kSidesBy, kStep] : {std::pair{&kOnward, std::size_t{1}}, std::pair{&kBack, std::size_t{3}}}) {
+        std::size_t at = quarter;
+        for (std::size_t steps = 0; steps < 3; ++steps) {
+            RAWFRAME_TRY_ASSIGN(const Terrain* const kNext, beside(*made[at], (*kSidesBy)[at]));
+            at = (at + kStep) % 4;
+            if (kNext == nullptr || made[at] != nullptr) {
+                break;
+            }
+            made[at] = kNext;
+        }
+    }
+    return made;
+}
+
+/// Which way the ground faces at a point where terrains meet corner to
+/// corner. In the quarters' order throughout, so each of them finds the
+/// very same.
+Normal normalRound(const Round& round) {
+    double reach = 0;
+    for (const Terrain* const kEach : round) {
+        reach = kEach != nullptr && (reach == 0 || kEach->cell < reach) ? kEach->cell : reach;
+    }
+    // The mean height `x` `z` from the point, of the quarters `lies` says
+    // reach there; none where no terrain does.
+    const auto kMean = [&round](double x, double z, const auto& lies) -> std::optional<double> {
+        double sum = 0;
+        int count = 0;
+        for (std::size_t quarter = 0; quarter < round.size(); ++quarter) {
+            if (round[quarter] != nullptr && lies(quarter)) {
+                const Terrain& kEach = *round[quarter];
+                sum += heightOf(
+                    kEach, (kWestern[quarter] ? widthOf(kEach) : 0) + x, (kNorthern[quarter] ? depthOf(kEach) : 0) + z);
+                ++count;
+            }
+        }
+        return count != 0 ? std::optional{sum / count} : std::nullopt;
+    };
+    const double kHere = *kMean(0, 0, [](std::size_t) {
+        return true;
+    });
+    const auto kSlope = [&](const std::optional<double>& before, const std::optional<double>& after) {
+        const double kRise = after.value_or(kHere) - before.value_or(kHere);
+        return kRise / (reach * (before.has_value() && after.has_value() ? 2 : 1));
+    };
+    const auto kWest = kMean(-reach, 0, [](std::size_t quarter) {
+        return kWestern[quarter];
+    });
+    const auto kEast = kMean(reach, 0, [](std::size_t quarter) {
+        return !kWestern[quarter];
+    });
+    const auto kNorth = kMean(0, -reach, [](std::size_t quarter) {
+        return kNorthern[quarter];
+    });
+    const auto kSouth = kMean(0, reach, [](std::size_t quarter) {
+        return !kNorthern[quarter];
+    });
+    return normalOf(kSlope(kWest, kEast), kSlope(kNorth, kSouth));
+}
+
+/// Which way the ground faces `along` the edge between two terrains, not at
+/// its ends: `low` west or north of `high`.
+Normal normalBetween(const Terrain& low, const Terrain& high, bool edgeAlongZ, double along) {
+    const std::size_t kLowSide = static_cast<std::size_t>(edgeAlongZ ? Side::East : Side::South);
+    const std::size_t kHighSide = kLowSide ^ 1U;
+    const double kReach = std::min(low.cell, high.cell);
+    const auto kEdge = [&](double at) {
+        return (heightFrom(low, kLowSide, at, 0) + heightFrom(high, kHighSide, at, 0)) / 2;
+    };
+    const double kAcross =
+        (heightFrom(high, kHighSide, along, kReach) - heightFrom(low, kLowSide, along, kReach)) / (2 * kReach);
+    const double kAlong = (kEdge(along + kReach) - kEdge(along - kReach)) / (2 * kReach);
+    return edgeAlongZ ? normalOf(kAcross, kAlong) : normalOf(kAlong, kAcross);
+}
+
+/// The way `side` of `terrain` faces at each of its samples, `other` beside
+/// it.
+result::Result<std::vector<Facing>>
+seamOf(const Terrain& terrain, const Terrain& other, std::size_t side, const Beside& beside) {
+    const std::size_t kSamples = edgeSamples(terrain, side);
+    const bool kOwn = terrain.cell >= other.cell;
+    const std::size_t kCoarse = kOwn ? kSamples : edgeSamples(other, side ^ 1U);
+    const double kCell = kOwn ? terrain.cell : other.cell;
+    // The quarter this terrain is round the edge's first end and its last.
+    constexpr std::array<std::array<std::size_t, 2>, kSides> kQuarters = {{{2, 1}, {3, 0}, {2, 3}, {1, 0}}};
+    RAWFRAME_TRY_ASSIGN(const Round kFirst, roundOf(terrain, kQuarters[side][0], beside));
+    RAWFRAME_TRY_ASSIGN(const Round kLast, roundOf(terrain, kQuarters[side][1], beside));
+    std::vector<Normal> normals;
+    normals.reserve(kCoarse);
+    normals.push_back(normalRound(kFirst));
+    for (std::size_t sample = 1; sample + 1 < kCoarse; ++sample) {
+        const double kAlong = static_cast<double>(sample) * kCell;
+        normals.push_back(far(side) ? normalBetween(terrain, other, alongZ(side), kAlong)
+                                    : normalBetween(other, terrain, alongZ(side), kAlong));
+    }
+    normals.push_back(normalRound(kLast));
+    std::vector<Facing> made;
+    made.reserve(kSamples);
+    for (std::size_t sample = 0; sample < kSamples; ++sample) {
+        const double kAt =
+            std::min(static_cast<double>(sample) * terrain.cell / kCell, static_cast<double>(kCoarse - 1));
+        // On a coarse sample but for rounding, that sample's own.
+        const double kNearest = std::round(kAt);
+        const double kHeld = std::abs(kAt - kNearest) < 1e-6 ? kNearest : kAt;
+        const auto kBefore = static_cast<std::size_t>(std::min(std::floor(kHeld), static_cast<double>(kCoarse - 2)));
+        const double kOn = kHeld - static_cast<double>(kBefore);
+        Normal between{};
+        double length = 0;
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            between[axis] = ((1 - kOn) * normals[kBefore][axis]) + (kOn * normals[kBefore + 1][axis]);
+            length += between[axis] * between[axis];
+        }
+        length = std::sqrt(length);
+        // Toward nought, so the two never pass one together.
+        made.push_back(Facing{.x = static_cast<std::int16_t>(between[0] / length * kFacingOne),
+                              .z = static_cast<std::int16_t>(between[2] / length * kFacingOne)});
+    }
+    return made;
+}
+
 void putU32(std::vector<std::byte>& out, std::uint32_t value) {
     for (std::uint32_t shift = 0; shift < 32; shift += 8) {
         out.push_back(static_cast<std::byte>((value >> shift) & 0xFFU));
     }
+}
+
+void putU16(std::vector<std::byte>& out, std::uint16_t value) {
+    out.push_back(static_cast<std::byte>(value & 0xFFU));
+    out.push_back(static_cast<std::byte>(value >> 8U));
 }
 
 void putU64(std::vector<std::byte>& out, std::uint64_t value) {
@@ -80,6 +246,10 @@ struct Reader {
     }
     std::uint8_t u8() noexcept {
         return std::to_integer<std::uint8_t>(bytes[at++]);
+    }
+    std::uint16_t u16() noexcept {
+        const std::uint32_t kLow = u8();
+        return static_cast<std::uint16_t>(kLow | (std::uint32_t{u8()} << 8U));
     }
     std::uint32_t u32() noexcept {
         std::uint32_t value = 0;
@@ -114,14 +284,15 @@ bool isName(std::string_view name) noexcept {
 
 } // namespace
 
-result::Result<Ground> join(const Terrain& terrain, const std::array<const Terrain*, kSides>& beside) {
-    Ground made{.terrain = terrain, .beyond = {}};
+result::Result<Ground> join(const Terrain& terrain, const Beside& beside) {
+    Ground made{.terrain = terrain, .seams = {}};
     made.terrain.beside = {};
-    for (std::size_t side = 0; side < kSides; ++side) {
-        if (beside[side] == nullptr) {
+    for (std::size_t side = 0; side < kSides && beside; ++side) {
+        RAWFRAME_TRY_ASSIGN(const Terrain* const kBeside, beside(terrain, static_cast<Side>(side)));
+        if (kBeside == nullptr) {
             continue;
         }
-        const Terrain& kOther = *beside[side];
+        const Terrain& kOther = *kBeside;
         const std::size_t kFacing = side ^ 1U;
         const auto kRefused = [side](const std::string& why) {
             return result::fail(result::ErrorClass::InvalidArgument,
@@ -130,6 +301,11 @@ result::Result<Ground> join(const Terrain& terrain, const std::array<const Terra
                                 "a terrain's " + std::string{kSideNames[side]} +
                                     " side does not meet the terrain beside it: " + why);
         };
+        RAWFRAME_TRY_ASSIGN(const Terrain* const kBackAgain, beside(kOther, static_cast<Side>(kFacing)));
+        if (kBackAgain == nullptr || *kBackAgain != terrain) {
+            return kRefused("that one does not have this one beside its " + std::string{kSideNames[kFacing]} +
+                            " side; each names the other");
+        }
         const std::size_t kSamples = edgeSamples(terrain, side);
         const std::size_t kOthers = edgeSamples(kOther, kFacing);
         const double kLength = static_cast<double>(kSamples - 1) * terrain.cell;
@@ -151,17 +327,7 @@ result::Result<Ground> join(const Terrain& terrain, const std::array<const Terra
                 }
             }
         }
-        // One of this terrain's cells on; a terrain narrower than that goes
-        // on as it slopes.
-        const double kWidth = ((alongZ(kFacing) ? kOther.columns : kOther.rows) - 1) * kOther.cell;
-        const double kIn = std::min(terrain.cell, kWidth);
-        for (std::size_t sample = 0; sample < kSamples; ++sample) {
-            const double kAlong = static_cast<double>(sample) * terrain.cell;
-            const double kEdge = heightFrom(terrain, side, kAlong, 0);
-            const double kOn = kEdge + ((heightFrom(kOther, kFacing, kAlong, kIn) - kEdge) * (terrain.cell / kIn));
-            const double kMost = TerrainLimits{}.mostMillimeters;
-            made.beyond[side].push_back(static_cast<std::int32_t>(std::round(std::clamp(kOn, -kMost, kMost))));
-        }
+        RAWFRAME_TRY_ASSIGN(made.seams[side], seamOf(terrain, kOther, side, beside));
     }
     return made;
 }
@@ -174,36 +340,52 @@ result::Result<mesh::Mesh> meshOf(const Ground& ground) {
                1000;
     };
     // The slope at a sample along one axis, from the samples either side of
-    // it: past an edge the ground's beyond it, or the edge's own.
-    const auto kSlope =
-        [&](std::uint32_t at, std::uint32_t samples, Side low, Side high, std::uint32_t across, const auto& height) {
-            const std::vector<std::int32_t>& kLow = ground.beyond[static_cast<std::size_t>(low)];
-            const std::vector<std::int32_t>& kHigh = ground.beyond[static_cast<std::size_t>(high)];
-            const bool kFromLow = at > 0 || !kLow.empty();
-            const bool kToHigh = at + 1 < samples || !kHigh.empty();
-            const double kBefore = at > 0 ? height(at - 1) : !kLow.empty() ? kLow[across] / 1000.0 : height(at);
-            const double kAfter = at + 1 < samples ? height(at + 1)
-                                  : !kHigh.empty() ? kHigh[across] / 1000.0
-                                                   : height(at);
-            return (kAfter - kBefore) / (kTerrain.cell * (kFromLow && kToHigh ? 2 : 1));
+    // it, or at an edge the one.
+    const auto kSlope = [&](std::uint32_t at, std::uint32_t samples, const auto& height) {
+        const std::uint32_t kBefore = at > 0 ? at - 1 : at;
+        const std::uint32_t kAfter = at + 1 < samples ? at + 1 : at;
+        return (height(kAfter) - height(kBefore)) / (kTerrain.cell * (kAfter - kBefore));
+    };
+    // The way a sample faces where it is on a seam.
+    const auto kSeam = [&ground, &kTerrain](std::uint32_t column, std::uint32_t row) -> const Facing* {
+        const auto kOn = [&ground](Side side, bool at, std::uint32_t along) -> const Facing* {
+            const std::vector<Facing>& kSide = ground.seams[static_cast<std::size_t>(side)];
+            return at && !kSide.empty() ? &kSide[along] : nullptr;
         };
+        for (const Facing* const kEach : {kOn(Side::West, column == 0, row),
+                                          kOn(Side::East, column + 1 == kTerrain.columns, row),
+                                          kOn(Side::North, row == 0, column),
+                                          kOn(Side::South, row + 1 == kTerrain.rows, column)}) {
+            if (kEach != nullptr) {
+                return kEach;
+            }
+        }
+        return nullptr;
+    };
     for (std::uint32_t row = 0; row < kTerrain.rows; ++row) {
         for (std::uint32_t column = 0; column < kTerrain.columns; ++column) {
             made.positions.push_back({static_cast<float>(column * kTerrain.cell),
                                       static_cast<float>(kHeight(column, row)),
                                       static_cast<float>(row * kTerrain.cell)});
-            const double kAcross = kSlope(column, kTerrain.columns, Side::West, Side::East, row, [&](std::uint32_t at) {
+            made.uvs.push_back({static_cast<float>(column) / static_cast<float>(kTerrain.columns - 1),
+                                static_cast<float>(row) / static_cast<float>(kTerrain.rows - 1)});
+            if (const Facing* const kFaces = kSeam(column, row); kFaces != nullptr) {
+                const double kX = static_cast<double>(kFaces->x) / kFacingOne;
+                const double kZ = static_cast<double>(kFaces->z) / kFacingOne;
+                const double kY = std::sqrt(std::max(1 - (kX * kX) - (kZ * kZ), 0.0));
+                made.normals.push_back({static_cast<float>(kX), static_cast<float>(kY), static_cast<float>(kZ)});
+                continue;
+            }
+            const double kAcross = kSlope(column, kTerrain.columns, [&](std::uint32_t at) {
                 return kHeight(at, row);
             });
-            const double kAlong = kSlope(row, kTerrain.rows, Side::North, Side::South, column, [&](std::uint32_t at) {
+            const double kAlong = kSlope(row, kTerrain.rows, [&](std::uint32_t at) {
                 return kHeight(column, at);
             });
             const double kLength = std::sqrt((kAcross * kAcross) + 1 + (kAlong * kAlong));
             made.normals.push_back({static_cast<float>(-kAcross / kLength),
                                     static_cast<float>(1 / kLength),
                                     static_cast<float>(-kAlong / kLength)});
-            made.uvs.push_back({static_cast<float>(column) / static_cast<float>(kTerrain.columns - 1),
-                                static_cast<float>(row) / static_cast<float>(kTerrain.rows - 1)});
         }
     }
     // Each layer's cells together, facing +Y: counter-clockwise from above.
@@ -240,7 +422,7 @@ std::vector<std::byte> encode(const Ground& ground) {
     const std::size_t kLayers = kTerrain.layers.size();
     std::uint8_t holds = kTerrain.holes.empty() ? 0 : kHoles;
     for (std::size_t side = 0; side < kSides; ++side) {
-        holds |= static_cast<std::uint8_t>(ground.beyond[side].empty() ? 0U : 1U << side);
+        holds |= static_cast<std::uint8_t>(ground.seams[side].empty() ? 0U : 1U << side);
     }
     std::vector<std::byte> out;
     for (const char kCharacter : kGroundSignature) {
@@ -280,9 +462,10 @@ std::vector<std::byte> encode(const Ground& ground) {
     for (const std::uint8_t kEach : kTerrain.holes) {
         out.push_back(std::byte{kEach});
     }
-    for (const std::vector<std::int32_t>& kSide : ground.beyond) {
-        for (const std::int32_t kEach : kSide) {
-            putU32(out, std::bit_cast<std::uint32_t>(kEach));
+    for (const std::vector<Facing>& kSide : ground.seams) {
+        for (const Facing& kEach : kSide) {
+            putU16(out, static_cast<std::uint16_t>(kEach.x));
+            putU16(out, static_cast<std::uint16_t>(kEach.z));
         }
     }
     return out;
@@ -391,11 +574,17 @@ result::Result<Ground> decode(std::span<const std::byte> bytes, const TerrainLim
         if (((kHolds >> side) & 1U) == 0) {
             continue;
         }
-        auto beyond = in.heights(edgeSamples(terrain, side), limits);
-        if (!beyond.has_value()) {
-            return bad(kTooHigh);
+        for (std::size_t sample = 0; sample < edgeSamples(terrain, side); ++sample) {
+            Facing each;
+            each.x = static_cast<std::int16_t>(in.u16());
+            each.z = static_cast<std::int16_t>(in.u16());
+            const std::int64_t kX = each.x;
+            const std::int64_t kZ = each.z;
+            if ((kX * kX) + (kZ * kZ) > std::int64_t{kFacingOne} * kFacingOne) {
+                return bad("a cooked terrain's edge faces a way there is");
+            }
+            made.seams[side].push_back(each);
         }
-        made.beyond[side] = std::move(*beyond);
     }
     return made;
 }

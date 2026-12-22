@@ -50,12 +50,26 @@ RAWFRAME_TEST(ATerrainIsCookedIntoAMesh) {
     // A neighbor its east edge meets, then one that is a meter off, then one
     // that is not there.
     const auto kBeside = [&kGround](std::string_view heights) {
-        writeText(kGround / "far.terrain", "terrain 2\ngrid 2 2\ncell 8\nheights\n" + std::string{heights});
+        writeText(kGround / "far.terrain",
+                  "terrain 2\ngrid 2 2\ncell 8\nbeside west hill.terrain\nheights\n" + std::string{heights});
     };
     writeText(kGround / "hill.terrain",
               "terrain 2\ngrid 3 3\ncell 4\nbeside east far.terrain\nheights\n0 0 0\n0 2 0\n0 0 0\n");
     kBeside("0 4\n0 4\n");
     RAWFRAME_EXPECT(kCook().failures.empty());
+    // Beside a third, named from its own directory, that does not read.
+    fs::create_directories(kGround / "past");
+    writeText(kGround / "far.terrain",
+              "terrain 2\ngrid 2 2\ncell 8\nbeside west hill.terrain\nbeside north past/on.terrain\n"
+              "heights\n0 4\n0 4\n");
+    writeText(kGround / "past" / "on.terrain",
+              "terrain 2\ngrid 2 2\ncell 8\nbeside south ../far.terrain\nheights\n1 2\n0 4\n");
+    RAWFRAME_EXPECT(kCook().failures.empty());
+    writeText(kGround / "past" / "on.terrain", "terrain 2\ngrid 2 2\nheights\n0 high\n0 4\n");
+    RAWFRAME_EXPECT(kCook().failures.size() == 1);
+    // One that does not name this one back.
+    writeText(kGround / "far.terrain", "terrain 2\ngrid 2 2\ncell 8\nheights\n0 4\n0 4\n");
+    RAWFRAME_EXPECT(kCook().failures.size() == 1);
     kBeside("0 4\n1 4\n");
     RAWFRAME_EXPECT(kCook().failures.size() == 1);
     fs::remove(kGround / "far.terrain");

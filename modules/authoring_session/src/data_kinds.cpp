@@ -129,7 +129,7 @@ result::Status readsBlockout(std::string_view text) {
 result::Status readsTerrain(std::string_view text) {
     return readsAs("terrain", [text]() -> result::Status {
         RAWFRAME_TRY_ASSIGN(const terrain::Terrain kRead, terrain::parseTerrain(text));
-        RAWFRAME_TRY(terrain::meshOf(terrain::Ground{.terrain = kRead, .beyond = {}}));
+        RAWFRAME_TRY(terrain::meshOf(terrain::Ground{.terrain = kRead, .seams = {}}));
         return {};
     });
 }
