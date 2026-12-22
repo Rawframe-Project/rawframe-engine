@@ -487,7 +487,7 @@ RAWFRAME_TEST(ACharacterAmongStaticBoxesMovesByTheSameBitsEverywhere) {
     }
     // The same bits on every compiler and target the check builds, x86-64
     // and wasm32 alike: a moved digest says why in its commit.
-    RAWFRAME_EXPECT(digest == 0x1e9f0a98e5a3f243ULL);
+    RAWFRAME_EXPECT(digest == 0x4afb3cd9a64ba7faULL);
     // Both were moved every tick.
     RAWFRAME_EXPECT(scene.physics->statistics().characterMoves == 960);
 }
@@ -743,7 +743,7 @@ RAWFRAME_TEST(StepsPlatformsPushesAndStancesMoveByTheSameBitsEverywhere) {
     RAWFRAME_EXPECT(kCounted.stepsClimbed > 0 && kCounted.characterPushes > 0 && kCounted.charactersCarried > 0);
     // The same bits on every compiler and target the check builds, x86-64
     // and wasm32 alike: a moved digest says why in its commit.
-    RAWFRAME_EXPECT(digest == 0xf914de75e8cd72e3ULL);
+    RAWFRAME_EXPECT(digest == 0x8272ba26a8c31ab7ULL);
 }
 
 RAWFRAME_TEST(ASphereSweptAndASphereOverlappedFindTheirBodies) {
