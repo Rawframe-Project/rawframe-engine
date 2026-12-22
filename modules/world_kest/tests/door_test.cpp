@@ -621,7 +621,7 @@ RAWFRAME_TEST(AClientBindsAProgramWithQueues) {
     const world::EntityHandle kPlayer = *mirror.create();
     // Bound; the present system that reads the queue is refused for it, and
     // the client goes on.
-    RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, *world::TickRate::of(60)).has_value());
+    RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, 0, *world::TickRate::of(60)).has_value());
     RAWFRAME_EXPECT((*presentation)->statistics().systemsFailed == 1);
     auto predictor = world_kest::makePredictor(world_kest::PredictorSettings{
         .program = *kCompiled, .game = &kFiles->description(), .descriptors = descriptors, .limits = kLimits});

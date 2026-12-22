@@ -33,6 +33,9 @@ struct ClientView {
     /// newest heard without interpolation, over the tick rate, in seconds;
     /// none before admission.
     std::optional<double> seconds;
+    /// The whole tick it is shown at: never past the newest heard, and never
+    /// back while the client stays admitted; none before admission.
+    std::optional<std::uint64_t> tick;
 };
 
 class ClientWorlds {

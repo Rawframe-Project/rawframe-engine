@@ -236,7 +236,7 @@ RAWFRAME_TEST(AClientDrawsItsOwnHandsWhereItsInputHoldsThem) {
         return;
     }
     const auto kPresent = [&](world::EntityHandle me) {
-        RAWFRAME_EXPECT((*presentation)->present(world, me, {}, *world::TickRate::of(60)).has_value());
+        RAWFRAME_EXPECT((*presentation)->present(world, me, {}, 0, *world::TickRate::of(60)).has_value());
         RAWFRAME_EXPECT((*presentation)->statistics().systemsFailed == 0);
     };
     const auto kPlacedAt = [&](world::EntityHandle entity, double x, double y, double z) {

@@ -410,7 +410,7 @@ RAWFRAME_TEST(AClientsPresentSystemsLogAndItsPredictorBindsQuietly) {
     const world::EntityHandle kPlayer = *mirror.create();
     Logged kept;
     const auto kPresented =
-        (*presentation)->present(mirror, kPlayer, {}, *world::TickRate::of(60), kept.router.emitter());
+        (*presentation)->present(mirror, kPlayer, {}, 0, *world::TickRate::of(60), kept.router.emitter());
     RAWFRAME_EXPECT(kPresented.has_value());
     if (!kPresented.has_value()) {
         tell(kPresented.error());

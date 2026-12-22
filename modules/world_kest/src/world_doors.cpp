@@ -119,7 +119,7 @@ void tickDoor(kest::DoorCall& call, void* context) noexcept {
         call.fail("the tick is read only while a system runs");
         return;
     }
-    call.answerInteger(static_cast<std::int64_t>(doorway.context->tick.value));
+    call.answerInteger(static_cast<std::int64_t>(doorway.shownTick.value_or(doorway.context->tick.value)));
 }
 
 void belowDoor(kest::DoorCall& call, void* context) noexcept {

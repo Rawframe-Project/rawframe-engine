@@ -518,6 +518,10 @@ KestSystems::KestSystems(std::shared_ptr<const kest::Program> program,
       doorway_(std::move(doorway)), machine_(std::move(machine)), declared_(std::move(declared)) {
 }
 
+void KestSystems::showTick(std::uint64_t tick) noexcept {
+    doorway_->shownTick = tick;
+}
+
 result::Status KestSystems::reload(std::shared_ptr<const kest::Program> program) {
     if (program == nullptr) {
         return refuse(result::ErrorClass::InvalidArgument, WorldKestError::EntryMismatch, "a reload needs a program");
