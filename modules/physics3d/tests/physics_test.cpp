@@ -457,6 +457,13 @@ RAWFRAME_TEST(AMeshHoldsWhatFallsOnIt) {
     RAWFRAME_EXPECT(scene.physics->statistics().bodiesMade == 2);
     Scene again{kSettings};
     RAWFRAME_EXPECT(std::get<2>(kPlay(again)) == kDigest);
+    // And however fine its triangles are: thousands under one box, which
+    // stays level.
+    Scene fine{{.meshes = {{.id = kFloorMesh, .mesh = grid(80, 2)}}}};
+    static_cast<void>(meshBody(fine, {}, kFloorMesh));
+    const world::EntityHandle kWide = fine.body(kCrate, {.y = 0.6});
+    fine.run(180);
+    RAWFRAME_EXPECT(std::abs(fine.pose(kWide).y - 0.5) < 0.01 && fine.pose(kWide).qw > 0.9999F);
 }
 
 RAWFRAME_TEST(AMeshPastOneShapeIsMadeOfPieces) {
