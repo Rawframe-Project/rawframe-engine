@@ -44,7 +44,6 @@
 #include <maul-rhi/pipeline.h>
 #include <maul-rhi/resources.h>
 #include <maul-rhi/shader.h>
-#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -165,9 +164,6 @@ struct SceneRenderer::State {
     /// The samples a pixel the device renders every target of the models'
     /// passes with, as Maul RHI's mask.
     std::uint8_t sampleCounts = 0;
-    /// The reflection probes' pictures this frame holds to draw into the
-    /// atlas, each an environment.
-    std::set<std::uint64_t> probePictures;
     /// What the next frame draws.
     const render_scene::SceneFrame* frame = nullptr;
     MeshSource meshes;
@@ -294,18 +290,19 @@ struct SceneRenderer::State {
         if (scene.lights.nextShare > 0) {
             skyPictureOf(scene.lights.nextEnvironment, scene.lights.environment);
         }
-        // Each reflection probe's picture, if it is one and the atlas does
-        // not hold it already.
-        probePictures.clear();
+        // The light of each reflection probe's picture, if it is one, and the
+        // pictures the atlas is to draw and does not hold already.
         for (const render_scene::SceneProbe& kProbe : scene.probes) {
-            if (probeAtlas->holds(kProbe.environment)) {
+            if (probeAtlas->knows(kProbe.environment)) {
                 continue;
             }
             const std::shared_ptr<const texture::Texture> kPicture = textureGiven(kProbe.environment);
             if (kPicture != nullptr && texture::isEnvironment(*kPicture)) {
-                static_cast<void>(textures->choose(kProbe.environment, kPicture));
-                probePictures.insert(kProbe.environment);
+                probeAtlas->learn(kProbe.environment, *kPicture);
             }
+        }
+        for (const std::uint64_t kId : probeAtlas->lacks(scene)) {
+            static_cast<void>(textures->choose(kId, textureGiven(kId)));
         }
         // What the frame's emitters, ribbons, post processes, decals, and
         // draws sample.
@@ -519,7 +516,6 @@ struct SceneRenderer::State {
         }
         now.block.air = airBlockOf(*frame, now.block, horizon);
         now.sky = skyOf(*frame, now.block, inverseOf(now.block.viewProjection));
-        now.sky.air = skyAirOf(now.block.air, kPictured);
         mrhiBufferDef skyDef = mrhiDefaultBufferDef();
         skyDef.size = sizeof(SkyBlock);
         if (const mrhiResult kOutcome = mrhiDeclareBuffer(native, &skyDef, &now.skyResource);
@@ -584,14 +580,9 @@ struct SceneRenderer::State {
         now.block.decals = {decalAtlas->drawn() > 0 ? 1.0F : 0.0F, 0, 0, 0};
         now.block.mode = {static_cast<float>(frame->mode), 0, 0, 0};
         RAWFRAME_TRY_ASSIGN(const bool kProbing, made(!frame->probes.empty(), Effect::Probes));
-        RAWFRAME_TRY(probeAtlas->declare(
-            *frame,
-            kProbing,
-            *textures,
-            [this](std::uint64_t id) {
-                return probePictures.contains(id);
-            },
-            writes));
+        RAWFRAME_TRY(probeAtlas->declare(*frame, kProbing, *textures, writes));
+        probeAtlas->giveRooms(now.block.air, *frame, frame->air.albedo);
+        now.sky.air = skyAirOf(now.block.air, now.block.environment[3] > 0.5F);
         RAWFRAME_TRY(occlusion->declare(*frame, kSurfaces && kOccluding, now.block, open.width, open.height, writes));
         // The reflections read the picture before, so only where it is
         // reused.

@@ -84,7 +84,7 @@ struct FrameBlock {
     /// The air between the eye and everything it sees.
     render::AirBlock air{};
 };
-static_assert(sizeof(FrameBlock) == 1120, "the scene's shaders read the frame as 1120 bytes");
+static_assert(sizeof(FrameBlock) == 3680, "the scene's shaders read the frame as 3680 bytes");
 
 /// A shadow square's view as the shadow's shaders read it (std140): the
 /// cascade's or the light's view and projection, then the frame's eye and
@@ -194,7 +194,7 @@ struct SkyBlock {
     /// The air it is seen through.
     render::AirBlock air{};
 };
-static_assert(sizeof(SkyBlock) == 368, "the sky's shaders read it as 368 bytes");
+static_assert(sizeof(SkyBlock) == 2928, "the sky's shaders read it as 2928 bytes");
 
 /// The sky as the frame looks at it, given the block its models are drawn
 /// with; all but the air.

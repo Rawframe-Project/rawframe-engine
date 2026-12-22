@@ -5,10 +5,11 @@
 #include "rawframe/render/textures.h"
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/result/result.h"
+#include "rawframe/texture/texture.h"
 
 #include <array>
 #include <cstdint>
-#include <functional>
+#include <map>
 #include <maul-rhi/frame.h>
 #include <maul-rhi/resources.h>
 #include <vector>
@@ -16,22 +17,26 @@
 namespace rawframe::render_scene_gpu {
 
 /// A reflection probe as the lit pass reads it (std430): its
-/// box's middle relative to the eye and its cube of the atlas, below
-/// nought for none this frame; its half sides; and its light's scale.
+/// box's middle relative to the eye and its cube of the atlas, below nought
+/// for none this frame; its half sides, with one where its picture's light
+/// is known; its turn; its light's scale; and the irradiance over π its
+/// picture gives, as the frame's block has the sky's.
 struct ProbeBlock {
     std::array<float, 4> place{};
     std::array<float, 4> extent{};
+    std::array<float, 4> turn{0, 0, 0, 1};
     std::array<float, 4> light{};
+    std::array<std::array<float, 4>, 9> irradiance{};
 };
-static_assert(sizeof(ProbeBlock) == 48, "the lit shader reads a probe as 48 bytes");
+static_assert(sizeof(ProbeBlock) == 208, "the lit shader reads a probe as 208 bytes");
 
-/// The reflection probes' pictures as the lit pass samples them:
-/// one cube array kept from frame to frame, each cube's mips the
-/// light as ever rougher surfaces reflect it. A probe's picture is drawn
-/// into a cube the first frame it is drawn and held, a few pictures a
-/// frame; it keeps its cube while it is drawn, and the cube least lately
-/// drawn is taken for another. A probe whose picture has no cube this
-/// frame is passed over, as one that is not there.
+/// The reflection probes' pictures as the lit pass samples them: one cube
+/// array kept from frame to frame, each cube's mips the light as ever rougher
+/// surfaces reflect it, and beside it the irradiance of each, which lights
+/// what the box holds. The pictures of the probes nearest the eye have a cube
+/// each, drawn a few a frame and kept while no nearer one needs it. A probe
+/// whose picture has none is lit all the same, and reflects the irradiance.
+/// One whose picture is not there yet is passed over.
 class ProbeAtlas {
 public:
     /// A face's side in texels, its mips, and the cubes.
@@ -40,6 +45,8 @@ public:
     static constexpr std::uint32_t kCubes = 16;
     /// The pictures drawn into cubes in one frame, at most.
     static constexpr std::size_t kMostFills = 2;
+    /// The pictures whose irradiance is kept while no probe in view has them.
+    static constexpr std::size_t kMostLearned = 256;
 
     explicit ProbeAtlas(mrhiDevice* native) noexcept;
     ProbeAtlas(const ProbeAtlas&) = delete;
@@ -49,18 +56,21 @@ public:
     /// The cube array made.
     result::Status make();
 
-    /// Whether `picture` is held in a cube, so a frame need not hold it.
-    [[nodiscard]] bool holds(std::uint64_t picture) const noexcept;
+    /// Whether the irradiance of `picture` is known, and taken from
+    /// `texture`, an environment.
+    [[nodiscard]] bool knows(std::uint64_t picture) const noexcept;
+    void learn(std::uint64_t picture, const texture::Texture& texture);
+    /// The pictures known of `frame`'s probes that are to have a cube and
+    /// have none, so `textures` must hold them.
+    [[nodiscard]] std::vector<std::uint64_t> lacks(const render_scene::SceneFrame& frame) const;
 
-    /// Joins the open frame: the atlas imported; each of `frame`'s probes
-    /// given its picture's cube when `made`, its pipeline is made, the new
-    /// ones to be drawn from `textures` where `usable` says the picture is
-    /// an environment; its blocks declared, and what the upload pass
-    /// writes added to `writes`.
+    /// Joins the open frame: the atlas imported; when `made`, its pipeline is
+    /// made, the pictures of the nearest probes given cubes, the new ones to
+    /// be drawn from `textures`; its blocks declared, and what the upload
+    /// pass writes added to `writes`.
     result::Status declare(const render_scene::SceneFrame& frame,
                            bool made,
                            const render::DeviceTextures& textures,
-                           const std::function<bool(std::uint64_t)>& usable,
                            std::vector<mrhiAccess>& writes);
 
     /// The atlas joined to the open frame, none for a frame without
@@ -68,6 +78,11 @@ public:
     [[nodiscard]] mrhiResourceId atlas() const noexcept;
     [[nodiscard]] mrhiResourceId blocks() const noexcept;
     [[nodiscard]] std::uint64_t blockBytes() const noexcept;
+    /// The rooms `air` lies in given to it: the boxes of `frame`'s probes, in
+    /// their order, their air lit as their pictures are on the mean, of
+    /// which it gives `albedo` on. None for a frame without air.
+    void
+    giveRooms(render::AirBlock& air, const render_scene::SceneFrame& frame, const std::array<float, 3>& albedo) const;
     [[nodiscard]] std::size_t drawn() const noexcept;
 
     /// Its passes: each new picture drawn into its cube's faces and mips.
@@ -95,10 +110,14 @@ private:
         std::array<mrhiPassId, std::size_t{6} * kLevels> passes{};
     };
 
+    /// The pictures of the probes nearest the eye, as many as there are cubes.
+    [[nodiscard]] std::vector<std::uint64_t> nearest(const render_scene::SceneFrame& frame) const;
+
     mrhiDevice* native_ = nullptr;
     mrhiTextureId texture_{};
     mrhiResourceId atlas_{};
     std::array<Cube, kCubes> cubes_{};
+    std::map<std::uint64_t, std::array<std::array<float, 4>, 9>> learned_;
     std::vector<Fill> fills_;
     std::vector<ProbeBlock> blocks_;
     mrhiResourceId blocksResource_{};

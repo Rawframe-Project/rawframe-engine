@@ -7,6 +7,44 @@
 
 namespace rawframe::render_scene {
 
+namespace {
+
+/// `rotation` as a turn; one that is none leaves a box along the World's
+/// axes.
+std::array<float, 4> unitOf(std::array<float, 4> rotation) noexcept {
+    const float kLong = std::sqrt((rotation[0] * rotation[0]) + (rotation[1] * rotation[1]) +
+                                  (rotation[2] * rotation[2]) + (rotation[3] * rotation[3]));
+    if (!std::isfinite(kLong) || kLong <= 1e-6F) {
+        return {0, 0, 0, 1};
+    }
+    for (float& part : rotation) {
+        part /= kLong;
+    }
+    return rotation;
+}
+
+} // namespace
+
+std::array<float, 3> eyeIn(const SceneProbe& probe) noexcept {
+    const std::array<Vector, 3> kAxes = turnOf(probe.turn);
+    std::array<float, 3> eye{};
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        eye[axis] = -((kAxes[axis][0] * probe.position[0]) + (kAxes[axis][1] * probe.position[1]) +
+                      (kAxes[axis][2] * probe.position[2]));
+    }
+    return eye;
+}
+
+float awayFrom(const SceneProbe& probe) noexcept {
+    const std::array<float, 3> kEye = eyeIn(probe);
+    float square = 0;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        const float kPast = std::max(std::abs(kEye[axis]) - probe.half[axis], 0.0F);
+        square += kPast * kPast;
+    }
+    return std::sqrt(square);
+}
+
 void clusterProbes(SceneFrame& frame,
                    std::span<const ProbeInstance> probes,
                    const SceneCamera& camera,
@@ -17,9 +55,10 @@ void clusterProbes(SceneFrame& frame,
     frame.probes.clear();
     frame.probesOverLimit = 0;
     struct Kept {
-        const ProbeInstance* instance = nullptr;
-        double distance = 0;
-        Vector center{};
+        SceneProbe probe;
+        world::EntityHandle entity;
+        std::uint32_t priority = 0;
+        float away = 0;
         float radius = 0;
     };
     std::vector<Kept> kept;
@@ -39,35 +78,40 @@ void clusterProbes(SceneFrame& frame,
         // Its box grown by a tenth, across which it fades out.
         const float kRadius = 1.1F * std::sqrt((kProbe.halfX * kProbe.halfX) + (kProbe.halfY * kProbe.halfY) +
                                                (kProbe.halfZ * kProbe.halfZ));
-        if (!view.sees || outsideView(axes, view, kCenter, kRadius)) {
+        // One too far off for a float's square is no place near the eye.
+        const float kFar = (kCenter[0] * kCenter[0]) + (kCenter[1] * kCenter[1]) + (kCenter[2] * kCenter[2]);
+        if (!view.sees || !std::isfinite(kFar) || !std::isfinite(kRadius) ||
+            outsideView(axes, view, kCenter, kRadius)) {
             continue;
         }
-        double distance = 0;
-        for (std::size_t axis = 0; axis < 3; ++axis) {
-            distance += (each.position[axis] - camera.eye[axis]) * (each.position[axis] - camera.eye[axis]);
-        }
-        kept.push_back({.instance = &each, .distance = distance, .center = kCenter, .radius = kRadius});
+        const SceneProbe kPlaced{.position = kCenter,
+                                 .turn = unitOf(each.rotation),
+                                 .half = {kProbe.halfX, kProbe.halfY, kProbe.halfZ},
+                                 .environment = kProbe.environment,
+                                 .intensity = kProbe.intensity};
+        kept.push_back({.probe = kPlaced,
+                        .entity = each.entity,
+                        .priority = kProbe.priority,
+                        .away = awayFrom(kPlaced),
+                        .radius = kRadius});
     }
-    std::ranges::stable_sort(kept, {}, &Kept::distance);
+    // The one the eye is in first, however far its middle is.
+    std::ranges::stable_sort(kept, {}, &Kept::away);
     if (kept.size() > limits.maximumProbes) {
         frame.probesOverLimit = kept.size() - limits.maximumProbes;
         kept.resize(limits.maximumProbes);
     }
-    // As a point takes them: the highest priority, then the smaller box,
-    // then the nearer, which is the order they are in.
+    // As a point takes them: the highest priority, then the smaller box; and
+    // equals as their entities are, the same from wherever the eye is.
     const auto kRank = [](const Kept& each) {
-        const ReflectionProbe& kProbe = each.instance->probe;
-        return std::tuple{-static_cast<std::int64_t>(kProbe.priority), kProbe.halfX * kProbe.halfY * kProbe.halfZ};
+        const std::array<float, 3>& kHalf = each.probe.half;
+        return std::tuple{-static_cast<std::int64_t>(each.priority), kHalf[0] * kHalf[1] * kHalf[2], each.entity};
     };
     std::ranges::stable_sort(kept, {}, kRank);
     for (const Kept& each : kept) {
-        const ReflectionProbe& kProbe = each.instance->probe;
         const auto kIndex = static_cast<std::uint32_t>(frame.probes.size());
-        frame.probes.push_back(SceneProbe{.position = each.center,
-                                          .half = {kProbe.halfX, kProbe.halfY, kProbe.halfZ},
-                                          .environment = kProbe.environment,
-                                          .intensity = kProbe.intensity});
-        nameSphere(frame.clusters, axes, view, each.center, each.radius, ClusterItem::Probe, kIndex, named);
+        frame.probes.push_back(each.probe);
+        nameSphere(frame.clusters, axes, view, each.probe.position, each.radius, ClusterItem::Probe, kIndex, named);
     }
 }
 

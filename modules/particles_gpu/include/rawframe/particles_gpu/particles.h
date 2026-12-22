@@ -57,7 +57,7 @@ struct ViewBlock {
     /// The light on the emitters it falls on (`particles::EmitterDraw::lit`).
     LightBlock light{};
 };
-static_assert(sizeof(ViewBlock) == 576, "the particles' shaders read the view as 576 bytes");
+static_assert(sizeof(ViewBlock) == 3136, "the particles' shaders read the view as 3136 bytes");
 
 /// A material as the shaders read it (std140): its color, a constant
 /// plus a constant times its texture's color (its alpha in the fourth);

@@ -61,6 +61,13 @@ RAWFRAME_TEST(EachDirectionIsTakenFromTheFaceThatLooksItsWay) {
     RAWFRAME_EXPECT(at(*kPicture, 0.75, 0.5)[0] == 1 && at(*kPicture, 0.25, 0.5)[0] == 2 &&
                     at(*kPicture, 0.4, 0.01)[0] == 3 && at(*kPicture, 0.4, 0.99)[0] == 4 &&
                     at(*kPicture, 0.01, 0.5)[0] == 5 && at(*kPicture, 0.5, 0.5)[0] == 6);
+    // For a box turned a quarter to the left, its own +X is the World's -Z.
+    std::vector<BakedFace> turned = kFaces;
+    for (BakedFace& face : turned) {
+        face.view = along(face.view, {0, 0.7071F, 0, 0.7071F});
+    }
+    const auto kTurned = pictureOf(turned, 64);
+    RAWFRAME_EXPECT(kTurned.has_value() && at(*kTurned, 0.75, 0.5)[0] == 6 && at(*kTurned, 0.4, 0.01)[0] == 3);
     // None without a face that fills its sides.
     std::vector<BakedFace> empty(1);
     RAWFRAME_EXPECT(!pictureOf(empty, 64).has_value());

@@ -17,9 +17,10 @@ namespace rawframe::render_scene {
 /// Keeps the usable probes (a positive, finite box and an environment)
 /// whose boxes reach the view, the nearest to the eye first, at most the
 /// limit, placed relative to the eye and ordered as a point takes them:
-/// the highest priority first, then the smaller box, then the nearer; and
-/// names each in every cluster the sphere about its box grown by a tenth,
-/// across which a point's reflection fades out of it, may reach.
+/// the highest priority first, then the smaller box, and equals as their
+/// entities are; and names each in every cluster the sphere about its box
+/// grown by a tenth, across which a point's reflection fades out of it, may
+/// reach.
 void clusterProbes(SceneFrame& frame,
                    std::span<const ProbeInstance> probes,
                    const SceneCamera& camera,

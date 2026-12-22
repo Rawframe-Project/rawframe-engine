@@ -6,11 +6,38 @@
 // scatters the sun's light, most of it on ahead, and the sky's and the
 // ground's evenly, so its color follows theirs. The sky is seen through
 // the same air, endlessly far, so a far land fades into just the color
-// behind it.
+// behind it. In a room neither the sun nor the sky reaches the air: there it
+// scatters the room's own light.
 
 module air;
 
 import light;
+
+// A way of the World along the axes of a box turned by the quaternion `turn`.
+public float3 unturned(float4 turn, float3 toward)
+{
+    const float3 twice = 2.0 * cross(toward, turn.xyz);
+    return toward + turn.w * twice + cross(twice, turn.xyz);
+}
+
+// The most rooms a way is looked at in.
+static const uint kMostRooms = 32u;
+
+// The most stretches of a way that rooms of their own light take, the nearest
+// where there are more. Rooms in a row of one light take one together.
+static const uint kMostStretches = 6u;
+
+// A room of the World, a box: where the eye is in it, along its axes, and its
+// row; its half sides; how it is turned (a quaternion); and the light the air
+// in it scatters. The rooms come in the order a place takes them, and those
+// that follow one another with one light are a row.
+public struct Room
+{
+    public float4 eye;
+    public float4 extent;
+    public float4 turn;
+    public float4 light;
+}
 
 // The air as a frame gives it (std140).
 public struct Air
@@ -27,9 +54,14 @@ public struct Air
     // and one over the meters each thins to 1/e across, nought for one
     // that never does.
     public float4 layers;
-    // Where the eye is above their height, in meters; and one over the
-    // meters the air comes in over, past where it begins.
+    // Where the eye is above their height, in meters; one over the meters
+    // the air comes in over, past where it begins; and how many rooms there
+    // are.
     public float4 eye;
+    public Room rooms[kMostRooms];
+    // The ball round each room: its middle relative to the eye, and its
+    // radius's square.
+    public float4 balls[kMostRooms];
 }
 
 // Below its height a layer thickens no further than this power of e, so a
@@ -74,7 +106,7 @@ public float airPasses(Air air, float3 placed)
 // How much of the light from endlessly far along `toward` arrives: none
 // through a layer that never thins, or from below the level, where the way
 // goes down into the layer without end, however far above it the eye is.
-public float airPassesSky(Air air, float3 toward)
+float airPassesSky(Air air, float3 toward)
 {
     // All of a layer above the eye, in meters of its height's extinction
     // times how fast it thins.
@@ -93,18 +125,139 @@ public float airPassesSky(Air air, float3 toward)
 
 // The light a depth of air seen along `toward` adds: the sky's and the
 // ground's, and the sun's by Henyey and Greenstein's phase.
-public float3 airLight(Air air, float3 toward)
+float3 airLight(Air air, float3 toward)
 {
     const float g = air.sun.w;
     const float bent = max(1.0 + g * g - 2.0 * g * dot(toward, air.toSun.xyz), 1e-4);
     return air.around.rgb + air.sun.rgb * ((1.0 - g * g) / (bent * sqrt(bent)));
 }
 
-// `light` seen past a depth of air along `toward`, of which `passes`
-// arrives: what does, and the air's own, both at `exposure`.
-public float3 airOver(Air air, float3 toward, float passes, float3 light, float exposure)
+// The light the air adds along `toward` as far as `far` meters, past which
+// `passes` arrives: a room's own where the way goes through one, and the open
+// air's elsewhere. Where rooms share a stretch, the first has it.
+float3 airAdded(Air air, float3 toward, float far, float passes)
 {
-    return bounded(bounded(light) * passes + airLight(air, toward) * ((1.0 - passes) * exposure));
+    const float3 open = airLight(air, toward);
+    const uint rooms = min(uint(air.eye.z), kMostRooms);
+    if (rooms == 0u)
+    {
+        return open * (1.0 - passes);
+    }
+    // Where the way enters and leaves each stretch, and the room it is of.
+    float2 stretches[kMostStretches];
+    uint of[kMostStretches];
+    uint count = 0u;
+    for (uint each = 0u; each < rooms; ++each)
+    {
+        // Most ways pass most rooms by: past the ball round one, no more of it
+        // is looked at.
+        const float4 ball = air.balls[each];
+        const float3 past = ball.xyz - toward * clamp(dot(ball.xyz, toward), 0.0, far);
+        if (dot(past, past) > ball.w)
+        {
+            continue;
+        }
+        const float3 way = unturned(air.rooms[each].turn, toward);
+        const float3 along = select(abs(way) < float3(1e-6), float3(1e-6), way);
+        const float3 eye = air.rooms[each].eye.xyz;
+        const float3 half = air.rooms[each].extent.xyz;
+        const float3 one = (-half - eye) / along;
+        const float3 other = (half - eye) / along;
+        const float3 first = min(one, other);
+        const float3 last = max(one, other);
+        const float enters = max(max(first.x, max(first.y, first.z)), 0.0);
+        const float leaves = min(min(last.x, min(last.y, last.z)), far);
+        if (!(leaves > enters))
+        {
+            continue;
+        }
+        uint at = 0u;
+        while (at < count && (air.rooms[of[at]].eye.w != air.rooms[each].eye.w || enters > stretches[at].y ||
+                              leaves < stretches[at].x))
+        {
+            ++at;
+        }
+        if (at < count)
+        {
+            stretches[at] = float2(min(stretches[at].x, enters), max(stretches[at].y, leaves));
+        }
+        else
+        {
+            if (count == kMostStretches)
+            {
+                // The farthest goes, and those after it move up, so they stay
+                // in the order a place takes them.
+                uint last = 0u;
+                for (uint held = 1u; held < kMostStretches; ++held)
+                {
+                    last = stretches[held].x >= stretches[last].x ? held : last;
+                }
+                if (enters >= stretches[last].x)
+                {
+                    continue;
+                }
+                for (uint moved = last + 1u; moved < kMostStretches; ++moved)
+                {
+                    stretches[moved - 1u] = stretches[moved];
+                    of[moved - 1u] = of[moved];
+                }
+                --count;
+            }
+            stretches[count] = float2(enters, leaves);
+            of[count] = each;
+            ++count;
+        }
+    }
+    // From one end of a stretch to the next, each part with the light of the
+    // first that holds it.
+    float3 added = float3(0.0);
+    float before = 1.0;
+    float from = 0.0;
+    for (uint step = 0u; step < 2u * kMostStretches && count > 0u && from < far; ++step)
+    {
+        float next = far;
+        uint holds = kMostStretches;
+        for (uint at = 0u; at < count && holds == kMostStretches; ++at)
+        {
+            if (stretches[at].x > from)
+            {
+                next = min(next, stretches[at].x);
+            }
+            else if (stretches[at].y > from)
+            {
+                next = min(next, stretches[at].y);
+                holds = at;
+            }
+        }
+        const float after = next < far ? clamp(airPasses(air, toward * next), passes, before) : passes;
+        added += (before - after) * (holds < kMostStretches ? air.rooms[of[holds]].light.rgb : open);
+        before = after;
+        from = next;
+    }
+    return added + open * max(before - passes, 0.0);
+}
+
+// The light the air before `placed`, relative to the eye, adds, of whose
+// light `passes` arrives.
+public float3 airBefore(Air air, float3 placed, float passes)
+{
+    const float far = max(length(placed), 1e-6);
+    return airAdded(air, placed / far, far, passes);
+}
+
+// `light` at `placed`, relative to the eye, seen through the air: what
+// arrives of it and the air's own, both at `exposure`.
+public float3 airOver(Air air, float3 placed, float3 light, float exposure)
+{
+    const float passes = airPasses(air, placed);
+    return bounded(bounded(light) * passes + airBefore(air, placed, passes) * exposure);
+}
+
+// The sky's `light` seen along `toward` through all the air there is.
+public float3 airOverSky(Air air, float3 toward, float3 light, float exposure)
+{
+    const float passes = airPassesSky(air, toward);
+    return bounded(bounded(light) * passes + airAdded(air, toward, 1e7, passes) * exposure);
 }
 
 // The light at `placed`, relative to the eye, of which `seen` arrived with
@@ -113,5 +266,5 @@ public float3 airOver(Air air, float3 toward, float passes, float3 light, float 
 public float3 airOff(Air air, float3 placed, float3 seen)
 {
     const float passes = max(airPasses(air, placed), 1e-4);
-    return max(seen - airLight(air, normalize(placed)) * (1.0 - passes), float3(0.0)) / passes;
+    return max(seen - airBefore(air, placed, passes), float3(0.0)) / passes;
 }
