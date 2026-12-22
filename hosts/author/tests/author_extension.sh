@@ -122,7 +122,8 @@ capabilities=$(reply 2 | grep -o '"path":"extensions/lift.kest"[^}]*' | grep -o 
 for capability in Studio Edit Show; do
     grep -q "\"$capability\"" <<<"$capabilities"
 done
-[[ $(grep -o '"[A-Za-z]*"' <<<"$capabilities" | wc -l) == 4 ]]
+# A number, since macOS pads what wc writes with blanks.
+[[ $(grep -o '"[A-Za-z]*"' <<<"$capabilities" | wc -l) -eq 4 ]]
 reply 2 | grep -q '"path":"extensions/reach.kest","commands":\[\],.*"refused":"the extension does not start'
 reply 3 | grep -q '"written":true,.*"undoable":1,'
 reply 4 | grep -q '"written":true,.*"undoable":2,'

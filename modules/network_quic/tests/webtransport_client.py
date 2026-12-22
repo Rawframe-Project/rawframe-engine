@@ -4,7 +4,8 @@ sends on a two-way stream and as a datagram, and waits for the server's
 answers on that stream, on a one-way stream of the server's, and as a
 datagram. Prints `webtransport: answered` and exits 0 when all three came.
 It also asks of the server's certificate what a browser pinning it by hash
-asks: a P-256 key, at most 14 days of validity, and extensions.
+asks: a P-256 key, at most 14 days of validity, and extensions. Without its
+packages it says `webtransport: not played` and which is missing.
 
 usage: webtransport_client.py <port>
 """
@@ -13,14 +14,16 @@ import ssl
 import sys
 from datetime import timedelta
 
-from cryptography import x509
-from cryptography.hazmat.primitives.asymmetric import ec
-
-from aioquic.asyncio.client import connect
-from aioquic.asyncio.protocol import QuicConnectionProtocol
-from aioquic.h3.connection import H3_ALPN, FrameType, H3Connection, H3Stream
-from aioquic.h3.events import DatagramReceived, HeadersReceived, WebTransportStreamDataReceived
-from aioquic.quic.configuration import QuicConfiguration
+try:
+    from cryptography import x509
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from aioquic.asyncio.client import connect
+    from aioquic.asyncio.protocol import QuicConnectionProtocol
+    from aioquic.h3.connection import H3_ALPN, FrameType, H3Connection, H3Stream
+    from aioquic.h3.events import DatagramReceived, HeadersReceived, WebTransportStreamDataReceived
+    from aioquic.quic.configuration import QuicConfiguration
+except ImportError as missing:
+    sys.exit(f"webtransport: not played, {missing}")
 
 
 def refused_by_hash(certificate):
