@@ -16,7 +16,9 @@ webtest=$HOME/webtest
 mkdir -p "$cache"
 
 # Runs a command that downloads up to four times: a runner's network fails
-# now and then, a name lookup most of all.
+# now and then, a name lookup most of all. A server that goes silent fails
+# nothing and holds the job for as long as it may run, so each command below
+# has a time of its own, several times what it takes.
 fetched() {
     local pause
     for pause in 5 15 45; do
@@ -51,16 +53,22 @@ wasm-development | web-budget)
         libpango-1.0-0 libcairo2 libasound2t64)
     ;;
 esac
-fetched sudo apt-get update -q
-fetched sudo apt-get install -y -q --no-install-recommends "${packages[@]}" >/dev/null
+# The packages are downloaded first: ended halfway, a download only starts
+# again, where an install would leave packages half set up. What apt says stays
+# in the log, for the time it stops at one.
+echo "::group::Packages"
+fetched sudo timeout -k 10 60 apt-get update -q
+fetched sudo timeout -k 10 180 apt-get install -y -q --no-install-recommends --download-only "${packages[@]}"
+sudo timeout -k 10 300 apt-get install -y -q --no-install-recommends "${packages[@]}"
+echo "::endgroup::"
 [ "$part" = rules ] && exit 0
 
 # The shader toolchain, at the releases the engine and Maul RHI pin, each
 # checked against its SHA-256 by its fetcher.
 slang=$cache/slang-$(sed -n 's/^SLANG_VERSION = "\(.*\)"$/\1/p' tools/gen_shaders.py)
-[ -x "$slang/bin/slangc" ] || fetched python3 -B tools/gen_shaders.py --fetch-slang "$slang"
+[ -x "$slang/bin/slangc" ] || fetched timeout -k 10 300 python3 -B tools/gen_shaders.py --fetch-slang "$slang"
 sdk=$cache/vulkan-sdk-$(sed -n 's/^SDK = "\(.*\)"$/\1/p' third_party/maul-rhi/tools/shader_tools.py)
-[ -x "$sdk/bin/dxc" ] || fetched python3 -B third_party/maul-rhi/tools/fetch_shader_tools.py "$sdk"
+[ -x "$sdk/bin/dxc" ] || fetched timeout -k 10 300 python3 -B third_party/maul-rhi/tools/fetch_shader_tools.py "$sdk"
 
 case "$part" in wasm-development | web-budget) ;; *) exit 0 ;; esac
 
@@ -71,7 +79,7 @@ node_sha256=4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb
 mkdir -p "$webtest"
 if [ ! -x "$webtest/node-$node_version/bin/node" ]; then
     archive=$(mktemp)
-    fetched curl -fsSL -o "$archive" \
+    fetched curl -fsSL --max-time 180 -o "$archive" \
         "https://nodejs.org/dist/v$node_version/node-v$node_version-linux-x64.tar.xz"
     echo "$node_sha256  $archive" | sha256sum -c --quiet -
     mkdir -p "$webtest/node-$node_version"
@@ -81,10 +89,16 @@ fi
 export PATH="$webtest/node-$node_version/bin:$PATH"
 echo "$webtest/node-$node_version/bin" >>"${GITHUB_PATH:-/dev/null}"
 
-# Puppeteer brings the Chrome release it was made for.
+# Puppeteer brings the Chrome release it was made for. It takes a browser for
+# installed where its program is there, whatever else is missing, so a try ended
+# while Chrome was unpacked must leave nothing to the next.
+browser_installed() {
+    rm -rf "$webtest/cache" "$webtest/node_modules"
+    (cd "$webtest" && PUPPETEER_CACHE_DIR=$webtest/cache timeout -k 10 180 \
+        npm install --no-fund --no-audit --save-exact "puppeteer@$puppeteer_version")
+}
 puppeteer_version=25.19.0
 if ! grep -qs "\"version\": \"$puppeteer_version\"" "$webtest/node_modules/puppeteer/package.json"; then
     [ -f "$webtest/package.json" ] || echo '{"private":true}' >"$webtest/package.json"
-    (cd "$webtest" && PUPPETEER_CACHE_DIR=$webtest/cache fetched npm install --no-fund --no-audit --save-exact \
-        "puppeteer@$puppeteer_version")
+    fetched browser_installed
 fi
