@@ -20,6 +20,10 @@ namespace rawframe::world_replication {
 inline constexpr std::size_t kMappedByDefault = 4096;
 inline constexpr std::size_t kMostMapped = std::size_t{1} << 16U;
 
+/// What a client's transport holds of what arrived and it has not read yet.
+/// State past it is dropped; mappings past it end the connection.
+inline constexpr std::size_t kClientHolds = std::size_t{256} << 10U;
+
 /// The bytes of mapping retirements and declarations one connection is
 /// sent per publish unless its game says otherwise: a sixteenth of the
 /// 256 KiB a client's transport holds unread, so a client that misses

@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -70,6 +71,8 @@ struct Replica {
     bool sent = false;
     std::uint64_t changedAt = 0;
     std::uint64_t sentAt = 0;
+    /// Whether the datagram it was last sent in is known to be lost.
+    bool lost = false;
     std::optional<std::uint64_t> acknowledgedAt;
     /// Grows every tick the value needs sending and is not sent.
     std::uint64_t priority = 0;
@@ -191,14 +194,16 @@ private:
     std::vector<Entry> entries_;
 };
 
-/// One state datagram sent and not yet known to have arrived.
+/// One state datagram sent, remembered for its answer.
 struct SentState {
     std::uint64_t sequence = 0;
     std::uint64_t tick = 0;
+    std::size_t bytes = 0;
     bool acknowledged = false;
+    bool lost = false;
     /// By mapping ID, which an entity that left interest and came back
     /// does not share with its earlier mapping.
-    std::vector<std::pair<std::uint32_t, std::size_t>> records;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> records;
 };
 
 /// An entity a connection was sent from one tick until another, before its
@@ -292,7 +297,22 @@ struct Peer {
     std::uint64_t gameSequence = 0;
     SequenceWindow commandsSeen;
     std::vector<std::uint64_t> newestCommand;
+    /// In sequence order, and the bytes of those neither acknowledged nor
+    /// lost.
     std::deque<SentState> sent;
+    std::size_t unanswered = 0;
+    /// The ticks its answers take, smoothed, and how much they vary, as TCP
+    /// times a round trip (RFC 6298); none before the first. That is the one
+    /// to its first declaration, which comes before any state is sent.
+    std::optional<double> answer;
+    double answerVaries = 0;
+    std::optional<std::uint64_t> declaredAt;
+
+    void answered(std::uint64_t sentAt, std::uint64_t now) noexcept {
+        const auto kTook = static_cast<double>(now - std::min(sentAt, now));
+        answerVaries = answer.has_value() ? (0.75 * answerVaries) + (0.25 * std::abs(kTook - *answer)) : kTook / 2;
+        answer = answer.has_value() ? (0.875 * *answer) + (0.125 * kTook) : kTook;
+    }
     /// The newest command's tick heard, and how far ahead of the tick being
     /// consumed it stood at the least since the last pace: what a
     /// client whose commands come in bursts is late by just before the next.
@@ -321,6 +341,8 @@ struct Peer {
     std::uint64_t stateDatagrams = 0;
     std::uint64_t stateBytes = 0;
     std::uint64_t recordsSent = 0;
+    std::uint64_t recordsResent = 0;
+    std::uint64_t recordsResentNeedlessly = 0;
     std::uint64_t recordsDeferred = 0;
     std::uint64_t inputWindows = 0;
     std::uint64_t inputBytes = 0;

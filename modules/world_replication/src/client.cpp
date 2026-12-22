@@ -108,6 +108,9 @@ struct ReplicationClient::State {
         /// State datagrams received, for the next acknowledgement.
         StateAck received;
         bool acknowledgementDue = false;
+        /// The oldest received since the last acknowledgement, while one is
+        /// due.
+        std::uint64_t oldestUnsaid = 0;
 
         // Input: commands for consecutive input ticks not yet consumed.
         std::uint64_t nextInputTick = 0;
@@ -308,9 +311,15 @@ struct ReplicationClient::State {
     }
 
     /// Notes a state datagram as received: the newest sequence, and a bit per
-    /// earlier one within the acknowledgement's reach.
-    void receive(std::uint64_t sequence) noexcept {
+    /// earlier one within the acknowledgement's reach. What was received is
+    /// said before a newer one puts it out of that reach, so a pump that takes
+    /// more than an acknowledgement covers sends several.
+    void receive(std::uint64_t sequence) {
         constexpr std::uint64_t kBits = 64;
+        if (session.acknowledgementDue && sequence > session.oldestUnsaid + kBits) {
+            sendAcknowledgement();
+        }
+        session.oldestUnsaid = session.acknowledgementDue ? std::min(session.oldestUnsaid, sequence) : sequence;
         if (sequence > session.received.latest) {
             const std::uint64_t kShift = sequence - session.received.latest;
             const std::uint64_t kKept = kShift >= kBits ? 0 : session.received.earlier << kShift;
@@ -791,7 +800,8 @@ void ReplicationClient::pump() {
             break;
         }
     }
-    // One acknowledgement per pump covers every state datagram since the last.
+    // One acknowledgement for what the pump received since the last: all of it,
+    // unless it was more than one covers.
     if (state.session.accept && state.session.acknowledgementDue) {
         state.sendAcknowledgement();
     }

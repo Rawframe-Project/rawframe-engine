@@ -38,6 +38,8 @@ std::optional<std::string> answerTraffic(std::string_view kind,
     made.add("stateDatagrams", kCount(kTotals.stateDatagrams));
     made.add("stateBytes", kCount(kTotals.stateBytes));
     made.add("recordsSent", kCount(kTotals.recordsSent));
+    made.add("recordsResent", kCount(kTotals.recordsResent));
+    made.add("recordsResentNeedlessly", kCount(kTotals.recordsResentNeedlessly));
     made.add("recordsHeld", kCount(kTotals.recordsHeld));
     made.add("recordsDeferred", kCount(kTotals.recordsDeferred));
     made.add("valuesLookedAt", kCount(kTotals.valuesLookedAt));
@@ -61,6 +63,8 @@ std::optional<std::string> answerTraffic(std::string_view kind,
         one.add("stateDatagrams", kCount(kConnection.stateDatagrams));
         one.add("stateBytes", kCount(kConnection.stateBytes));
         one.add("recordsSent", kCount(kConnection.recordsSent));
+        one.add("recordsResent", kCount(kConnection.recordsResent));
+        one.add("recordsResentNeedlessly", kCount(kConnection.recordsResentNeedlessly));
         one.add("recordsDeferred", kCount(kConnection.recordsDeferred));
         one.add("inputWindows", kCount(kConnection.inputWindows));
         one.add("inputBytes", kCount(kConnection.inputBytes));

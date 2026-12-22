@@ -80,6 +80,9 @@ void ReplicationServer::State::onFrame(world::World& world, Peer& peer, const ne
             return;
         }
         peer.unacknowledged.pop_front();
+        if (!peer.answer.has_value()) {
+            peer.answered(peer.declaredAt.value_or(pumpTick), pumpTick);
+        }
         const std::uint64_t kEnd = std::uint64_t{kAck->run.first.value} + kAck->run.count;
         for (auto at = peer.byNetEntity.lower_bound(kAck->run.first.value);
              at != peer.byNetEntity.end() && at->first < kEnd;
@@ -101,6 +104,51 @@ void ReplicationServer::State::onFrame(world::World& world, Peer& peer, const ne
     peer.gone = true;
 }
 
+namespace {
+
+Replica* replicaOf(Peer& peer, std::uint32_t id, std::uint32_t component) {
+    const auto kEntity = peer.byNetEntity.find(id);
+    Mapping* const kMapping = kEntity == peer.byNetEntity.end() ? nullptr : peer.mapped.find(kEntity->second);
+    return kMapping == nullptr || component >= kMapping->replicas.size() ? nullptr : &kMapping->replicas[component];
+}
+
+} // namespace
+
+void ReplicationServer::State::lose(Peer& peer, SentState& sent) {
+    if (sent.acknowledged || sent.lost) {
+        return;
+    }
+    sent.lost = true;
+    peer.unanswered -= sent.bytes;
+    for (const auto& [id, component] : sent.records) {
+        // One sent again since is under way in a newer datagram.
+        if (Replica* const kReplica = replicaOf(peer, id, component);
+            kReplica != nullptr && kReplica->sentAt == sent.tick) {
+            kReplica->lost = true;
+        }
+    }
+}
+
+std::size_t ReplicationServer::State::allowed(const Peer& peer) const noexcept {
+    const std::size_t kDatagram = peer.accept.maximumDatagram;
+    const std::uint64_t kSeconds = std::max<std::uint64_t>(peer.accept.tickRateSeconds, 1);
+    const std::uint64_t kPublishes =
+        std::max<std::uint64_t>(kWindowSeconds * peer.accept.tickRateTicks / kSeconds / settings.statePeriod, 1);
+    const std::size_t kMost = kClientHolds - std::max(kHeldForMappings, settings.mappingBytesPerPublish);
+    // Before the product, which a budget without bound would overflow.
+    const std::size_t kWindow =
+        settings.stateBytesPerPublish > kMost / kPublishes ? kMost : settings.stateBytesPerPublish * kPublishes;
+    const std::size_t kLeft =
+        peer.sent.size() >= kSentWindow || peer.unanswered >= kWindow ? 0 : kWindow - peer.unanswered;
+    return std::min(settings.stateBytesPerPublish, std::max(kLeft, kDatagram));
+}
+
+std::uint64_t ReplicationServer::State::waitOf(const Peer& peer) const noexcept {
+    const double kWait = std::ceil(peer.answer.value_or(0) + (4 * peer.answerVaries));
+    return std::max(settings.resendAfter,
+                    static_cast<std::uint64_t>(std::min(kWait, static_cast<double>(kLongestWait))));
+}
+
 void ReplicationServer::State::onStateAck(Peer& peer, const network::SessionEvent& event) {
     const auto kAck = decodeStateAck(event.payload);
     if (!kAck.has_value()) {
@@ -110,38 +158,47 @@ void ReplicationServer::State::onStateAck(Peer& peer, const network::SessionEven
     }
     // Only what this server sent can be acknowledged: a sequence it
     // never sent, or one already forgotten, finds nothing.
-    for (auto sent = peer.sent.rbegin(); sent != peer.sent.rend(); ++sent) {
-        if (sent->sequence > kAck->latest) {
+    const std::uint64_t kReach = kAck->latest > kAckBits ? kAck->latest - kAckBits : 0;
+    for (auto sent = std::ranges::lower_bound(peer.sent, kReach, {}, &SentState::sequence);
+         sent != peer.sent.end() && sent->sequence <= kAck->latest;
+         ++sent) {
+        if (sent->acknowledged) {
             continue;
         }
         const std::uint64_t kBehind = kAck->latest - sent->sequence;
-        if (kBehind > kAckBits) {
-            break;
-        }
-        const bool kReceived = kBehind == 0 || ((kAck->earlier >> (kBehind - 1)) & 1U) != 0;
-        if (!kReceived || sent->acknowledged) {
+        if (kBehind != 0 && ((kAck->earlier >> (kBehind - 1)) & 1U) == 0) {
+            if (kBehind >= kReordered) {
+                lose(peer, *sent);
+            }
             continue;
         }
         sent->acknowledged = true;
+        peer.unanswered -= sent->lost ? 0 : sent->bytes;
+        if (kBehind == 0) {
+            peer.answered(sent->tick, pumpTick);
+        }
         for (const auto& [id, component] : sent->records) {
-            const auto kEntity = peer.byNetEntity.find(id);
-            if (kEntity == peer.byNetEntity.end()) {
+            Replica* const kReplica = replicaOf(peer, id, component);
+            if (kReplica == nullptr) {
                 continue;
             }
-            Mapping* const kMapping = peer.mapped.find(kEntity->second);
-            if (kMapping == nullptr || component >= kMapping->replicas.size()) {
-                continue;
+            // The answer came after all, to a value given up on and sent
+            // again since.
+            if (kReplica->acknowledgedAt.value_or(0) < kReplica->changedAt && kReplica->changedAt <= sent->tick &&
+                kReplica->sentAt > sent->tick) {
+                ++statistics.recordsResentNeedlessly;
+                ++peer.recordsResentNeedlessly;
             }
-            Replica& replica = kMapping->replicas[component];
-            replica.acknowledgedAt = std::max(replica.acknowledgedAt.value_or(0), sent->tick);
+            kReplica->acknowledgedAt = std::max(kReplica->acknowledgedAt.value_or(0), sent->tick);
         }
     }
-    // What lies more than an acknowledgement's reach behind the newest one
-    // heard can never be acknowledged: forgotten now rather than when the
-    // window fills. A connection claiming more than was sent only
-    // forgets what it could have acknowledged.
+    // What is too far behind the newest one heard for any acknowledgement to
+    // come is lost, and forgotten. A connection claiming more than was sent
+    // only loses what it could have acknowledged.
     const std::uint64_t kLatest = std::min(kAck->latest, peer.stateSequence);
-    while (!peer.sent.empty() && peer.sent.front().sequence + kAckBits < kLatest) {
+    while (!peer.sent.empty() &&
+           (peer.sent.front().acknowledged || peer.sent.front().sequence + kAckOutOfOrder < kLatest)) {
+        lose(peer, peer.sent.front());
         peer.sent.pop_front();
     }
 }
@@ -944,6 +1001,8 @@ std::vector<ConnectionTraffic> ReplicationServer::connectionTraffic() const {
             .stateDatagrams = kPeer.stateDatagrams,
             .stateBytes = kPeer.stateBytes,
             .recordsSent = kPeer.recordsSent,
+            .recordsResent = kPeer.recordsResent,
+            .recordsResentNeedlessly = kPeer.recordsResentNeedlessly,
             .recordsDeferred = kPeer.recordsDeferred,
             .inputWindows = kPeer.inputWindows,
             .inputBytes = kPeer.inputBytes,
