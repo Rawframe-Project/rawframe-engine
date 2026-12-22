@@ -44,7 +44,7 @@ extern "C"
     } mvfxLayoutId;
 
     // What a field of a record holds, from a particle.
-    typedef int32_t mvfxField;
+    typedef int32_t mvfxRecordField;
     enum
     {
         // Its place in the world less the view's origin, 1 to 3 components.
@@ -141,7 +141,7 @@ extern "C"
     // colour's red, green and blue may be encoded to sRGB in unorm8.
     typedef struct mvfxLayoutField
     {
-        mvfxField field;
+        mvfxRecordField field;
         mvfxFormat format;
         uint8_t components;
         // A custom field's attribute, from 0 to MVFX_MAX_CUSTOM_ATTRIBUTES - 1.
@@ -468,11 +468,11 @@ extern "C"
 
     // How ribbons are drawn as tubes: the sides of each ring (3 to
     // MVFX_MAX_TUBE_SIDES), and whether each tube's ends are capped.
-    typedef struct mvfxTubeDef
+    typedef struct mvfxTubeShape
     {
         int32_t sides;
         bool caps;
-    } mvfxTubeDef;
+    } mvfxTubeShape;
 
     /// Expands an emitter's ribbons for a view into tubes, for chains and
     /// trails drawn round: each point (as mvfxInstance_WriteRibbons makes
@@ -509,7 +509,7 @@ extern "C"
     /// its own scratch.
     MVFX_NODISCARD MVFX_API mvfxResult mvfxInstance_ExpandTubes(
         mvfxContext* context, mvfxInstanceId instance, int32_t emitter, mvfxLayoutId layout,
-        const mvfxView* view, const mvfxTubeDef* tube, const mvfxExpandBuffers* buffers,
+        const mvfxView* view, const mvfxTubeShape* tube, const mvfxExpandBuffers* buffers,
         int64_t* vertexCountOut, int64_t* indexCountOut);
 
     /// Writes an emitter's plexus links for a view, as two-point ribbons:

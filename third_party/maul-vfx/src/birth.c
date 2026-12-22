@@ -424,7 +424,8 @@ void mvfxHostVelocity(const mvfxInstance* instance, int32_t emitter, const mvfxH
         mvfxWords4 shapeWords = Draw(instance, emitter, SHAPE_SALT, serial);
         mvfxRandomDirection(shapeWords.x, shapeWords.y, sample.normal);
     }
-    mvfxDrawVelocity(&compiled->velocity, &sample, words, velocity);
+    mvfxDrawVelocity(&compiled->velocity, &sample, mvfxSourceAge(compiled, tick),
+                     instance->parameters, words, velocity);
     if (world)
     {
         float scaled[3] = {velocity[0] * transform.scale, velocity[1] * transform.scale,
@@ -569,7 +570,8 @@ void mvfxAppendBirth(mvfxInstance* instance, int32_t emitter, const mvfxBirth* b
         mvfxShapeSample sample;
         mvfxSampleShape(&compiled->shape, instance->emitters[emitter].mesh, shapeWords, arc,
                         &sample);
-        mvfxDrawVelocity(&compiled->velocity, &sample,
+        mvfxDrawVelocity(&compiled->velocity, &sample, mvfxSourceAge(compiled, birth->tick),
+                         instance->parameters,
                          Draw(instance, emitter, VELOCITY_SALT, birth->serial), velocity);
         for (int32_t k = 0; k < 3; ++k)
         {

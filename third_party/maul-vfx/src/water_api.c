@@ -50,7 +50,7 @@ mvfxBoxPlace mvfxWaterPlaceAt(const mvfxInstance* instance, int32_t w, const mvf
 {
     const mvfxCompiledWater* water = &instance->effect->waters[w];
     const mvfxWaterState* state = &instance->waters[w];
-    return mvfxPlaceBox(at, water->def.space == mvfx_gasLocal, water->def.center, state->origin,
+    return mvfxPlaceBox(at, water->def.space == mvfx_volumeLocal, water->def.center, state->origin,
                         state->rotation, state->scale);
 }
 

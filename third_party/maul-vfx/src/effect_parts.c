@@ -224,8 +224,8 @@ static mvfxResult CheckUnit(const mvfxFieldPath* emitter, const mvfxEmitterDef* 
     uint32_t refused = unit->substeps < 1 ? MVFX_TAG_UNIT_DEF_SUBSTEPS
                        : self && !IsWithin(unit->selfFriction, 0.0f, 1.0f)
                            ? MVFX_TAG_UNIT_DEF_SELF_FRICTION
-                       : self && unit->selfContacts < 1 ? MVFX_TAG_UNIT_DEF_SELF_CONTACTS
-                                                        : 0;
+                       : self && unit->maxSelfContacts < 1 ? MVFX_TAG_UNIT_DEF_MAX_SELF_CONTACTS
+                                                           : 0;
     if (refused != 0)
     {
         return mvfxRefuseField(&at, refused, mvfx_errorInvalid);
@@ -245,8 +245,8 @@ static mvfxResult CheckUnit(const mvfxFieldPath* emitter, const mvfxEmitterDef* 
     }
     solve = solve != mvfx_success || !self
                 ? solve
-                : mvfxRefuseField(&at, MVFX_TAG_UNIT_DEF_SELF_CONTACTS,
-                                  mvfxWithinBound(unit->selfContacts <= MVFX_MAX_NEIGHBORS));
+                : mvfxRefuseField(&at, MVFX_TAG_UNIT_DEF_MAX_SELF_CONTACTS,
+                                  mvfxWithinBound(unit->maxSelfContacts <= MVFX_MAX_NEIGHBORS));
     if (solve != mvfx_success)
     {
         return solve;
@@ -417,9 +417,9 @@ static uint32_t RefusedRigidField(const mvfxEmitterDef* def)
     {
         return MVFX_TAG_RIGID_DEF_STATIC_FRICTION;
     }
-    if (rigid->bodyContacts < 0)
+    if (rigid->maxBodyContacts < 0)
     {
-        return MVFX_TAG_RIGID_DEF_BODY_CONTACTS;
+        return MVFX_TAG_RIGID_DEF_MAX_BODY_CONTACTS;
     }
     if (rigid->sleepSpeed != 0.0f && !(rigid->sleepTime > 0.0f))
     {
@@ -470,10 +470,11 @@ static mvfxResult CheckRigid(const mvfxFieldPath* emitter, const mvfxEmitterDef*
                 ? valid
                 : mvfxRefuseField(&at, MVFX_TAG_RIGID_DEF_STATIC_FRICTION,
                                   mvfxBounded(rigid->staticFriction, 0.0f, MVFX_MAX_DRAG));
-    valid = valid != mvfx_success
-                ? valid
-                : mvfxRefuseField(&at, MVFX_TAG_RIGID_DEF_BODY_CONTACTS,
-                                  mvfxWithinBound(rigid->bodyContacts <= MVFX_MAX_BODY_CONTACTS));
+    valid =
+        valid != mvfx_success
+            ? valid
+            : mvfxRefuseField(&at, MVFX_TAG_RIGID_DEF_MAX_BODY_CONTACTS,
+                              mvfxWithinBound(rigid->maxBodyContacts <= MVFX_MAX_BODY_CONTACTS));
     valid = valid != mvfx_success
                 ? valid
                 : mvfxRefuseField(&at, MVFX_TAG_RIGID_DEF_SLEEP_SPEED,

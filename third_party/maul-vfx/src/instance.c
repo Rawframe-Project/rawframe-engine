@@ -125,7 +125,7 @@ static void AddUnits(mvfxLayout* layout, const mvfxEffect* effect, int32_t e,
     at->selfIndex = mvfxLayoutAdd(layout, capacity, sizeof(int32_t), alignof(int32_t));
     at->selfStart = mvfxLayoutAdd(layout, 3u * capacity, sizeof(float), alignof(float));
     at->selfMoves = mvfxLayoutAdd(layout, 3u * capacity, sizeof(float), alignof(float));
-    size_t most = self ? (size_t)compiled->unit.selfContacts : 0u;
+    size_t most = self ? (size_t)compiled->unit.maxSelfContacts : 0u;
     at->selfPairs = mvfxLayoutAdd(layout, most * capacity, sizeof(int32_t), alignof(int32_t));
     at->selfCounts = mvfxLayoutAdd(layout, capacity, sizeof(int32_t), alignof(int32_t));
 }
@@ -147,7 +147,7 @@ static void AddRigid(mvfxLayout* layout, const mvfxCompiledEmitter* compiled, in
     at->rigidContacts = mvfxLayoutAdd(layout, (size_t)MVFX_MAX_RIGID_CONTACTS * met,
                                       sizeof(mvfxBodyContact), alignof(mvfxBodyContact));
     at->rigidCounts = mvfxLayoutAdd(layout, met, sizeof(int32_t), alignof(int32_t));
-    size_t pairs = met > 0u ? (size_t)compiled->rigid.bodyContacts * met : 0u;
+    size_t pairs = met > 0u ? (size_t)compiled->rigid.maxBodyContacts * met : 0u;
     size_t grid = pairs > 0u ? met : 0u;
     uint32_t size = grid > 0u ? mvfxGridTableSize(capacity) : 0u;
     at->rigidMask = grid > 0u ? size - 1u : 0u;
@@ -676,7 +676,7 @@ static void ResetEmitter(mvfxInstance* instance, int32_t e)
     state->count = 0;
     state->owed = 0;
     state->birthsDropped = 0;
-    state->rate = (mvfxRateCursor){0};
+    state->rate = (mvfxRateCursor){.scale = instance->rateScale};
     state->hostCount = 0;
     state->killCount = 0;
     state->valueKillCount = 0;

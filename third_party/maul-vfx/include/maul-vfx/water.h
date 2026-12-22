@@ -73,7 +73,7 @@ extern "C"
     // second while the instance plays.
     typedef struct mvfxWaterSource
     {
-        mvfxGasShape shape;
+        mvfxVolumeShape shape;
         float center[3];
         // A sphere's radius, a box's half sizes along X and Z, each above 0
         // and at most MVFX_MAX_EXTENT.
@@ -108,7 +108,7 @@ extern "C"
         float center[3];
         // Where it is: in the instance's frame, moving with it, or where
         // the instance began.
-        mvfxGasSpace space;
+        mvfxVolumeSpace space;
         // Its closed walls (mvfxWaterWalls); an open wall lets waves out
         // (Mur's absorbing edge, exact for waves meeting it head on).
         mvfxWaterWalls closedWalls;

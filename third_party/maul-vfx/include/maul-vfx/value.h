@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
 //
-// Value sources: how a particle's initial values are drawn. Every source
-// is a base times a uniform draw between min and max: the base is 1, a
-// curve or a gradient over the emitter's age, a gradient at a random
-// point, or a parameter of the instance.
+// Value sources: how a particle's initial values are drawn, its velocity
+// among them. Every source is a base times a uniform draw between min and
+// max: the base is 1, a curve or a gradient over the emitter's age, a
+// gradient at a random point, or a parameter of the instance.
 
 #ifndef MAUL_VFX_VALUE_H
 #define MAUL_VFX_VALUE_H
@@ -31,12 +31,11 @@ extern "C"
 // value; 1 for a range) times the larger size of its ends must be within
 // its cap: what the value's role allows it to store, its role's limit over
 // the most its values over life scale it (a size's MVFX_MAX_EXTENT, a
-// colour's MVFX_MAX_COLOR, a spin's or an angular velocity's
-// MVFX_MAX_SPIN, a custom attribute's MVFX_MAX_VALUE), and this for an
-// angle, an orientation, a drag scale or a lifetime. An effect with a
-// source past its cap is refused, and so is a parameter value, as a
-// default or set, that takes a source reading it past its cap. Every value
-// a source draws, and every value a particle shows, is then finite.
+// colour's MVFX_MAX_COLOR, a velocity's speed's MVFX_MAX_EXTENT, a
+// spin's or an angular velocity's MVFX_MAX_SPIN, a custom attribute's MVFX_MAX_VALUE), and this for
+// an angle, an orientation, a drag scale or a lifetime. An effect with a source past its cap is
+// refused, and so is a parameter value, as a default or set, that takes a source reading it past
+// its cap. Every value a source draws, and every value a particle shows, is then finite.
 #define MVFX_MAX_DRAW 1e38f
 
 // The fastest a sprite's spin or a mesh particle's angular velocity may
@@ -160,6 +159,39 @@ extern "C"
         int32_t first;
         int32_t last;
     } mvfxFrameStart;
+
+    // Which way a particle sets off.
+    typedef int32_t mvfxDirectionMode;
+    enum
+    {
+        // Along the shape's normal where the particle is born: outward from a
+        // sphere, a circle's center or a box's face, +Y from a line, any way
+        // from a point, along a cone's slant.
+        mvfx_directionShapeNormal = 0,
+        // Away from the shape's origin; any way from the origin itself.
+        mvfx_directionFromCenter = 1,
+        // Within coneAngle of direction, uniformly over the directions.
+        mvfx_directionCone = 2,
+        // Along direction.
+        mvfx_directionFixed = 3,
+    };
+
+    // A particle's initial velocity: a direction times a speed.
+    typedef struct mvfxVelocity
+    {
+        mvfxDirectionMode mode;
+        // The cone's axis or the fixed direction in the emitter's space, not
+        // of length 0; the library normalizes it.
+        float direction[3];
+        // The cone's half angle, from 0 to pi radians.
+        float coneAngle;
+        // How far toward a uniformly random direction the direction is
+        // blended, from 0 to 1.
+        float randomize;
+        // The speed, drawn at birth; none is a speed of 0. One below 0 sets
+        // off the other way. Its cap is MVFX_MAX_EXTENT.
+        mvfxScalarSource speed;
+    } mvfxVelocity;
 
     // A custom attribute: one to four floats a particle carries for the
     // host's modules and outputs, from an initial source (none starts them

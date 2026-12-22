@@ -13,7 +13,11 @@
 // end. A distance birth is where the distance the instance travelled
 // times the emitter's distance rate reaches the count of distance births
 // so far plus 1, at the tick along the step's line where it does, while
-// the emitter spawns at all.
+// the emitter spawns at all. An instance's quality level and a parameter
+// (mvfxEmitterDef.rateParameter) scale both rates: the parameter as a step
+// starts holds over it, and where it changes what is owed by then is kept
+// and the integral runs on from there, so the steps between two changes
+// split no result.
 // On one tick, bursts come first, by their index, then the rate, then
 // distance; serials follow this order.
 
@@ -48,6 +52,10 @@ int64_t mvfxNextBirths(mvfxBirths* births, int64_t limit, int64_t* tickOut);
 // Writes the cursors back to the emitter.
 void mvfxSaveBirths(mvfxInstance* instance, const mvfxBirths* births);
 
+// Takes the scale of the emitter's rates for the step about to run, from
+// its instance's quality level and the parameter it reads.
+void mvfxScaleRate(mvfxInstance* instance, int32_t emitter);
+
 // Plans the step's distance births from the step's travel alone and the
 // carry below 1, so no count grows with the distance travelled: those
 // past the emitter's capacity (a jump) are dropped at once, counted owed
@@ -74,10 +82,9 @@ MVFX_NODISCARD bool mvfxRibbonHeadPlace(const mvfxInstance* instance, int32_t em
 void mvfxEventSpawnWindow(const mvfxInstance* instance, int32_t emitter, int64_t from, int64_t to,
                           int64_t* first, int64_t* last);
 
-// The tick in a loop of the j-th rate birth (from 0), at least 0, when the
-// loops before it owed their whole integrals; MVFX_NO_TICK when the rate
-// never reaches it; before the running maximum is taken.
-int64_t mvfxRateBirthTick(const mvfxCompiledEmitter* emitter, float scale, uint64_t loop,
-                          uint64_t j);
+// The tick in the cursor's loop of the rate's next birth, at least 0, when
+// the loops before it owed their whole integrals; MVFX_NO_TICK when the
+// rate never reaches it; before the running maximum is taken.
+int64_t mvfxRateBirthTick(const mvfxCompiledEmitter* emitter, const mvfxRateCursor* cursor);
 
 #endif

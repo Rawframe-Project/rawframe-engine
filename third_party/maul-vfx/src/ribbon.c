@@ -762,7 +762,7 @@ static mvfxResult TryWritePoints(mvfxContext* context, mvfxInstanceId instance, 
 static mvfxResult TryWriteStrips(mvfxContext* context, mvfxInstanceId instance, int32_t emitter,
                                  mvfxLayoutId layout, const mvfxView* view,
                                  const mvfxExpandBuffers* buffers, int64_t* vertexCountOut,
-                                 int64_t* indexCountOut, bool plexus, const mvfxTubeDef* tube)
+                                 int64_t* indexCountOut, bool plexus, const mvfxTubeShape* tube)
 {
     if (mvfxRefusesHostCall(context))
     {
@@ -838,7 +838,7 @@ static mvfxResult WritePoints(mvfxContext* context, mvfxInstanceId instance, int
 static mvfxResult WriteStrips(mvfxContext* context, mvfxInstanceId instance, int32_t emitter,
                               mvfxLayoutId layout, const mvfxView* view,
                               const mvfxExpandBuffers* buffers, int64_t* vertexCountOut,
-                              int64_t* indexCountOut, bool plexus, const mvfxTubeDef* tube)
+                              int64_t* indexCountOut, bool plexus, const mvfxTubeShape* tube)
 {
     mvfxResult result = TryWriteStrips(context, instance, emitter, layout, view, buffers,
                                        vertexCountOut, indexCountOut, plexus, tube);
@@ -893,7 +893,7 @@ mvfxResult mvfxInstance_ExpandRibbons(mvfxContext* context, mvfxInstanceId insta
 
 static MVFX_NOINLINE mvfxResult mvfxInstance_ExpandTubesWork(
     mvfxContext* context, mvfxInstanceId instance, int32_t emitter, mvfxLayoutId layout,
-    const mvfxView* view, const mvfxTubeDef* tube, const mvfxExpandBuffers* buffers,
+    const mvfxView* view, const mvfxTubeShape* tube, const mvfxExpandBuffers* buffers,
     int64_t* vertexCountOut, int64_t* indexCountOut)
 {
     if (tube == nullptr || tube->sides == 0)
@@ -923,7 +923,7 @@ static MVFX_NOINLINE mvfxResult mvfxInstance_ExpandTubesWork(
 
 mvfxResult mvfxInstance_ExpandTubes(mvfxContext* context, mvfxInstanceId instance, int32_t emitter,
                                     mvfxLayoutId layout, const mvfxView* view,
-                                    const mvfxTubeDef* tube, const mvfxExpandBuffers* buffers,
+                                    const mvfxTubeShape* tube, const mvfxExpandBuffers* buffers,
                                     int64_t* vertexCountOut, int64_t* indexCountOut)
 {
     uint64_t env = mvfxFloatEnvEnter();
