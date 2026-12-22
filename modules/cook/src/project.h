@@ -26,7 +26,8 @@ struct KestProject {
 
 /// Refused (`BadReference`) unless `program` is a plain path under the
 /// description's directory that compiles, with the engine's library, from
-/// `project`'s files; the report is on the error.
-[[nodiscard]] result::Status compiles(const KestProject& project, std::string_view program);
+/// `project`'s files: the error names the first diagnostic, and `reads`
+/// is told the compiler's whole report.
+[[nodiscard]] result::Status compiles(Reads& reads, const KestProject& project, std::string_view program);
 
 } // namespace rawframe::cook

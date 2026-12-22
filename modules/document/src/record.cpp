@@ -56,7 +56,9 @@ result::Result<Record> Record::of(const Value& value, std::span<const std::strin
         }
         const auto kIndex = static_cast<std::size_t>(kFound - fields.begin()) + 1;
         if (kIndex < last) {
-            return notCanonical(path + "." + name, "fields are written in their declared order");
+            return notCanonical(path + "." + name,
+                                "fields are written in their declared order: this one comes before " +
+                                    std::string{fields[last - 1]});
         }
         last = kIndex;
     }

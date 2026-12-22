@@ -1,5 +1,6 @@
 #include "rawframe/cook/cook.h"
 
+#include "carried.h"
 #include "rawframe/content/manifest.h"
 #include "rawframe/cook/errors.h"
 
@@ -432,6 +433,11 @@ std::vector<Reads::Read> Reads::reads() const {
     return made;
 }
 
+void Reads::say(std::string_view text) {
+    constexpr std::size_t kMostSaid = std::size_t{64} * 1024;
+    said_.append(text.substr(0, kMostSaid - std::min(said_.size(), kMostSaid)));
+}
+
 void Reads::assignWith(std::function<content::ResourceId()> fresh) {
     fresh_ = std::move(fresh);
 }
@@ -474,7 +480,13 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
         }
         auto read = content::readSidecar(std::string_view{reinterpret_cast<const char*>(kText->data()), kText->size()});
         if (!read.has_value()) {
-            report.failures.push_back(failure(CookError::BadSidecar, read.error().description(), sidecar));
+            // Refused as the cook's own, with where in the sidecar it is.
+            result::Error refused = result::fail(result::ErrorClass::InvalidArgument,
+                                                 kCookDomain,
+                                                 code(CookError::BadSidecar),
+                                                 read.error().description())
+                                        .error();
+            report.failures.push_back(carrying(std::move(refused), read.error()).withContext("path", sidecar));
             continue;
         }
         Planned planned;
@@ -536,6 +548,9 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
             auto first = planned.importer->cook(planned.bytes, planned.settings, reads);
             if (!first.has_value()) {
                 report.failures.push_back(std::move(first).error().withContext("path", planned.source));
+                if (!reads.said().empty()) {
+                    report.said.emplace(planned.source, reads.said());
+                }
                 continue;
             }
             const auto kSecond = planned.importer->cook(planned.bytes, planned.settings, reads);

@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <optional>
+#include <string>
 #include <tuple>
 
 namespace rawframe::scene {
@@ -15,8 +17,12 @@ namespace {
 
 using document::Value;
 
-std::unexpected<result::Error> invalid(std::string_view why) {
-    return result::fail(result::ErrorClass::InvalidArgument, kSceneDomain, code(SceneError::SceneInvalid), why);
+/// A refusal, with where in the document it is when it is of one place:
+/// whoever wrote the scene by hand has only this to find it by.
+std::unexpected<result::Error> invalid(std::string_view why, std::string_view place = {}) {
+    result::Error made =
+        result::fail(result::ErrorClass::InvalidArgument, kSceneDomain, code(SceneError::SceneInvalid), why).error();
+    return std::unexpected<result::Error>{place.empty() ? std::move(made) : std::move(made).withContext("path", place)};
 }
 
 std::string idText(base::Bits128 id) {
@@ -41,102 +47,152 @@ bool caseNamed(std::string_view text) {
            });
 }
 
-/// A number's text as the profile writes it.
-bool canonicalNumber(std::string_view text) {
+/// Where an entity is, by its id, which is what a text search finds.
+std::string placeOf(base::Bits128 entity) {
+    return "entities[" + idText(entity) + "]";
+}
+
+/// A number's text as the profile writes it; nothing for what is none.
+std::optional<std::string> canonicalNumber(std::string_view text) {
     auto parsed = document::parse(text);
     if (!parsed.has_value() || parsed->kind() != Value::Kind::Number) {
-        return false;
+        return std::nullopt;
     }
     std::string written = document::write(*parsed);
     written.pop_back();
-    return written == text;
+    return written;
 }
 
-template <typename Named> bool inNameOrder(const std::vector<Named>& named, std::string Named::* name) {
+/// The first that is unnamed, named before, or out of name order; how many
+/// there are when none is.
+template <typename Named> std::size_t outOfOrder(const std::vector<Named>& named, std::string Named::* name) {
     for (std::size_t at = 0; at < named.size(); ++at) {
         if ((named[at].*name).empty() || (at > 0 && !(named[at - 1].*name < named[at].*name))) {
-            return false;
+            return at;
         }
     }
-    return true;
+    return named.size();
+}
+
+/// Refuses what `outOfOrder` finds: `what` are named once each, in order.
+template <typename Named>
+result::Status
+ordered(const std::vector<Named>& named, std::string Named::* name, std::string_view what, const std::string& place) {
+    const std::size_t kAt = outOfOrder(named, name);
+    if (kAt == named.size()) {
+        return {};
+    }
+    const std::string& kName = named[kAt].*name;
+    std::string why = std::string{what} + " are named once each, in name order";
+    if (kAt > 0 && !kName.empty()) {
+        const std::string& kBefore = named[kAt - 1].*name;
+        why += kName == kBefore ? ": this one is there twice" : ": this one comes before " + kBefore;
+    }
+    return invalid(why, place + "." + kName);
 }
 
 /// Fields in name order, each value in its form; a default only where
 /// `defaults` allows it.
-bool fieldsInForm(const std::vector<SceneField>& fields, bool defaults) {
-    if (fields.size() > kMaximumFields || !inNameOrder(fields, &SceneField::name)) {
-        return false;
+result::Status fieldsInForm(const std::vector<SceneField>& fields, bool defaults, const std::string& place) {
+    if (fields.size() > kMaximumFields) {
+        return invalid("a component has at most 1,024 fields", place);
     }
-    return std::ranges::all_of(fields, [defaults](const SceneField& field) {
+    RAWFRAME_TRY(ordered(fields, &SceneField::name, "a component's fields", place));
+    for (const SceneField& field : fields) {
+        const std::string kPlace = place + "." + field.name;
         switch (field.value.kind) {
-        case FieldValue::Kind::Number:
-            return canonicalNumber(field.value.number) && (defaults || field.value.number != "0");
+        case FieldValue::Kind::Number: {
+            const std::optional<std::string> kWritten = canonicalNumber(field.value.number);
+            if (!kWritten.has_value()) {
+                return invalid("a number is written as one", kPlace);
+            }
+            if (*kWritten != field.value.number) {
+                return invalid("write " + *kWritten + ", not " + field.value.number, kPlace);
+            }
+            if (!defaults && *kWritten == "0") {
+                return invalid("a field at its default, 0, is not written", kPlace);
+            }
+            break;
+        }
         case FieldValue::Kind::False:
-            return defaults;
+            if (!defaults) {
+                return invalid("a field at its default, false, is not written", kPlace);
+            }
+            break;
         case FieldValue::Kind::True:
         case FieldValue::Kind::Entity:
-            return true;
+            break;
         case FieldValue::Kind::Case:
-            return caseNamed(field.value.caseName);
+            if (!caseNamed(field.value.caseName)) {
+                return invalid("a case is named by a Kest identifier of at most 64 bytes", kPlace);
+            }
+            break;
         }
-        return false;
-    });
+    }
+    return {};
 }
 
 result::Status validate(const Scene& scene) {
     if (scene.entities.size() > kMaximumEntities || scene.instances.size() > kMaximumInstances) {
         return invalid("a scene holds at most 65,536 entities and 4,096 instances");
     }
-    if (!inNameOrder(scene.schema, &SchemaMark::component)) {
-        return invalid("a scene's schema names each component once, in name order");
-    }
+    RAWFRAME_TRY(ordered(scene.schema, &SchemaMark::component, "a schema's components", "schema"));
     // Every id the scene holds: its entities', and its instances'.
     std::vector<base::Bits128> held;
     std::vector<std::string> used;
-    std::vector<const SceneField*> references;
-    const auto kReferences = [&references](const std::vector<SceneField>& fields) {
+    struct Reference {
+        const SceneField* field;
+        /// Its component's.
+        std::string place;
+    };
+    std::vector<Reference> references;
+    const auto kReferences = [&references](const std::vector<SceneField>& fields, const std::string& place) {
         for (const SceneField& field : fields) {
             if (field.value.kind == FieldValue::Kind::Entity) {
-                references.push_back(&field);
+                references.push_back(Reference{.field = &field, .place = place});
             }
         }
     };
     for (const SceneEntity& entity : scene.entities) {
         held.push_back(entity.id);
-        if (entity.components.size() > kMaximumComponents || !inNameOrder(entity.components, &SceneComponent::name)) {
-            return invalid("an entity's components are named once each, in name order, at most 256");
+        const std::string kEntity = placeOf(entity.id);
+        if (entity.components.size() > kMaximumComponents) {
+            return invalid("an entity has at most 256 components", kEntity);
         }
+        RAWFRAME_TRY(ordered(entity.components, &SceneComponent::name, "an entity's components", kEntity));
         for (const SceneComponent& component : entity.components) {
             used.push_back(component.name);
-            if (!fieldsInForm(component.fields, false)) {
-                return invalid("a component's fields are named once each, in name order, at most 1,024, each in "
-                               "its canonical text and none at its default");
-            }
-            kReferences(component.fields);
+            const std::string kPlace = kEntity + "." + component.name;
+            RAWFRAME_TRY(fieldsInForm(component.fields, false, kPlace));
+            kReferences(component.fields, kPlace);
         }
     }
-    for (const SceneInstance& instance : scene.instances) {
+    for (std::size_t index = 0; index < scene.instances.size(); ++index) {
+        const SceneInstance& instance = scene.instances[index];
+        const std::string kInstance = "instances[" + std::to_string(index) + "]";
         if (instance.scene == base::Bits128{} || instance.entities.size() > kMaximumEntities ||
             instance.overrides.size() > kMaximumOverrides) {
-            return invalid("an instance names its scene and at most 65,536 entities and overrides");
+            return invalid("an instance names its scene and at most 65,536 entities and overrides", kInstance);
         }
         for (std::size_t at = 0; at < instance.entities.size(); ++at) {
             const IdentityMapping& mapping = instance.entities[at];
             if (mapping.source == base::Bits128{} || (at > 0 && !(instance.entities[at - 1].source < mapping.source))) {
-                return invalid("an instance maps each of its scene's entities once, in the order of their ids");
+                return invalid("an instance maps each of its scene's entities once, in the order of their ids",
+                               kInstance + "." + placeOf(mapping.source));
             }
             held.push_back(mapping.instance);
         }
         for (std::size_t at = 0; at < instance.overrides.size(); ++at) {
             const Override& change = instance.overrides[at];
+            const std::string kPlace = kInstance + ".overrides[" + idText(change.entity) + "]" +
+                                       (change.component.empty() ? "" : "." + change.component);
             const bool kOrdered =
                 at == 0 || std::tie(instance.overrides[at - 1].entity, instance.overrides[at - 1].component) <
                                std::tie(change.entity, change.component);
             const bool kMapped = std::ranges::contains(instance.entities, change.entity, &IdentityMapping::instance);
             const bool kInForm = change.kind == Override::Kind::Remove
                                      ? change.fields.empty()
-                                     : fieldsInForm(change.fields, change.kind == Override::Kind::Set) &&
-                                           !(change.kind == Override::Kind::Set && change.fields.empty());
+                                     : !(change.kind == Override::Kind::Set && change.fields.empty());
             // An entity removed has that entry alone.
             const bool kWhole = change.component.empty();
             const bool kAlone =
@@ -145,28 +201,41 @@ result::Status validate(const Scene& scene) {
                  change.kind == Override::Kind::Remove);
             if (!kOrdered || !kMapped || !kAlone || !kInForm) {
                 return invalid("an override names an entity of its instance and a component, once, in order, and "
-                               "changes it in the one form of its kind, or removes the entity alone");
+                               "changes it in the one form of its kind, or removes the entity alone",
+                               kPlace);
             }
+            RAWFRAME_TRY(fieldsInForm(change.fields, change.kind == Override::Kind::Set, kPlace));
             if (!kWhole) {
                 used.push_back(change.component);
             }
-            kReferences(change.fields);
+            kReferences(change.fields, kPlace);
         }
     }
     std::ranges::sort(held);
-    if (std::ranges::contains(held, base::Bits128{}) || std::ranges::adjacent_find(held) != held.end()) {
-        return invalid("an entity's id is not nought, and is its own among everything the scene holds");
+    const auto kTwice = std::ranges::adjacent_find(held);
+    if (std::ranges::contains(held, base::Bits128{}) || kTwice != held.end()) {
+        return invalid("an entity's id is not nought, and is its own among everything the scene holds",
+                       placeOf(kTwice != held.end() ? *kTwice : base::Bits128{}));
     }
-    for (const SceneField* field : references) {
-        if (!std::ranges::binary_search(held, field->value.entity)) {
-            return invalid("an entity reference names an entity the scene holds");
+    for (const Reference& reference : references) {
+        if (!std::ranges::binary_search(held, reference.field->value.entity)) {
+            return invalid("an entity reference names an entity the scene holds, and " +
+                               idText(reference.field->value.entity) + " is not one",
+                           reference.place + "." + reference.field->name);
         }
     }
     std::ranges::sort(used);
     const auto kRepeated = std::ranges::unique(used);
     used.erase(kRepeated.begin(), kRepeated.end());
-    if (!std::ranges::equal(used, scene.schema, {}, {}, &SchemaMark::component)) {
-        return invalid("a scene's schema is exactly the components its entities and overrides use");
+    const auto [kUsed, kMarked] = std::ranges::mismatch(used, scene.schema, {}, {}, &SchemaMark::component);
+    if (kUsed != used.end() || kMarked != scene.schema.end()) {
+        // Both in name order: the lesser is the one the other side lacks.
+        const bool kMissing = kMarked == scene.schema.end() || (kUsed != used.end() && *kUsed < kMarked->component);
+        return invalid(kMissing ? "a scene's schema marks every component its entities and overrides use, and this "
+                                  "one has no mark"
+                                : "a scene's schema marks only the components its entities and overrides use, and "
+                                  "none uses this one",
+                       "schema." + (kMissing ? *kUsed : kMarked->component));
     }
     return {};
 }
@@ -177,7 +246,7 @@ bool hasMembers(const Value& value, std::initializer_list<std::string_view> name
 }
 
 /// A field's value; `false` only where a default may be written.
-result::Result<FieldValue> fieldOf(const Value& value, bool defaults) {
+result::Result<FieldValue> fieldOf(const Value& value, bool defaults, const std::string& place) {
     switch (value.kind()) {
     case Value::Kind::Number:
         return FieldValue{.kind = FieldValue::Kind::Number, .number = *value.text()};
@@ -188,7 +257,7 @@ result::Result<FieldValue> fieldOf(const Value& value, bool defaults) {
         if (defaults) {
             return FieldValue{.kind = FieldValue::Kind::False};
         }
-        return invalid("a field at its default, false, is not written");
+        return invalid("a field at its default, false, is not written", place);
     case Value::Kind::String: {
         // An id has dashes, which a name never has: the two never meet.
         const base::Bits128Parse kId = schema::parseStableIdText(*value.text());
@@ -198,20 +267,20 @@ result::Result<FieldValue> fieldOf(const Value& value, bool defaults) {
         if (caseNamed(*value.text())) {
             return FieldValue{.kind = FieldValue::Kind::Case, .caseName = std::string{*value.text()}};
         }
-        return invalid("a text field is an entity of the document, by its id, or a case, by its name");
+        return invalid("a text field is an entity of the document, by its id, or a case, by its name", place);
     }
     default:
-        return invalid("a field is a number, true, an entity, or a case");
+        return invalid("a field is a number, true, an entity, or a case", place);
     }
 }
 
-result::Result<std::vector<SceneField>> fieldsOf(const Value& fields, bool defaults) {
+result::Result<std::vector<SceneField>> fieldsOf(const Value& fields, bool defaults, const std::string& place) {
     if (fields.kind() != Value::Kind::Object || fields.names().size() > kMaximumFields) {
-        return invalid("a component is an object of its fields");
+        return invalid("a component is an object of its fields", place);
     }
     std::vector<SceneField> made;
     for (std::size_t at = 0; at < fields.names().size(); ++at) {
-        RAWFRAME_TRY_ASSIGN(FieldValue value, fieldOf(fields.items()[at], defaults));
+        RAWFRAME_TRY_ASSIGN(FieldValue value, fieldOf(fields.items()[at], defaults, place + "." + fields.names()[at]));
         made.push_back(SceneField{.name = fields.names()[at], .value = std::move(value)});
     }
     return made;
@@ -247,16 +316,16 @@ std::string hexOf(base::Bits128 value) {
     return std::string{digits.data(), digits.size()};
 }
 
-result::Result<base::Bits128> idOf(const Value* value) {
+result::Result<base::Bits128> idOf(const Value* value, std::string_view place) {
     const base::Bits128Parse kId =
         value != nullptr && value->text() != nullptr ? schema::parseStableIdText(*value->text()) : base::Bits128Parse{};
     if (!kId.parsed) {
-        return invalid("an entity's id is a UUID in canonical text");
+        return invalid("an entity's id is a UUID in canonical text", place);
     }
     return kId.value;
 }
 
-result::Result<SceneInstance> instanceOf(const Value& each) {
+result::Result<SceneInstance> instanceOf(const Value& each, const std::string& place) {
     const Value* streaming = each.find("streaming");
     const bool kShape = streaming != nullptr ? hasMembers(each, {"scene", "entities", "overrides", "streaming"})
                                              : hasMembers(each, {"scene", "entities", "overrides"});
@@ -265,51 +334,55 @@ result::Result<SceneInstance> instanceOf(const Value& each) {
                                           : base::Bits128Parse{};
     if (!kShape || !kScene.parsed || hexOf(kScene.value) != *each.find("scene")->text() ||
         each.find("entities")->kind() != Value::Kind::Object || each.find("overrides")->kind() != Value::Kind::Array) {
-        return invalid("an instance is its scene, its entities, and its overrides");
+        return invalid("an instance is its scene, its entities, and its overrides", place);
     }
     SceneInstance instance{.scene = kScene.value};
     if (streaming != nullptr) {
         const std::string* kHow = streaming->text();
         if (kHow == nullptr || (*kHow != "atomic" && *kHow != "persistent")) {
-            return invalid("an instance's streaming is atomic or persistent");
+            return invalid("an instance's streaming is atomic or persistent", place + ".streaming");
         }
         instance.streaming = *kHow == "atomic" ? Streaming::Atomic : Streaming::Persistent;
     }
     const Value& entities = *each.find("entities");
     for (std::size_t at = 0; at < entities.names().size(); ++at) {
         const base::Bits128Parse kSource = schema::parseStableIdText(entities.names()[at]);
-        RAWFRAME_TRY_ASSIGN(const base::Bits128 kInstance, idOf(&entities.items()[at]));
+        const std::string kPlace = place + ".entities[" + entities.names()[at] + "]";
+        RAWFRAME_TRY_ASSIGN(const base::Bits128 kInstance, idOf(&entities.items()[at], kPlace));
         if (!kSource.parsed) {
-            return invalid("an instance maps its scene's entities by their ids");
+            return invalid("an instance maps its scene's entities by their ids", kPlace);
         }
         instance.entities.push_back(IdentityMapping{.source = kSource.value, .instance = kInstance});
     }
-    for (const Value& change : each.find("overrides")->items()) {
+    for (std::size_t at = 0; at < each.find("overrides")->items().size(); ++at) {
+        const Value& change = each.find("overrides")->items()[at];
+        const std::string kPlace = place + ".overrides[" + std::to_string(at) + "]";
         const Value* set = change.find("set");
         const Value* add = change.find("add");
         const Value* remove = change.find("remove");
         if (hasMembers(change, {"entity", "remove"})) {
             if (remove->truth() != true) {
-                return invalid("a removal is `remove: true`");
+                return invalid("a removal is `remove: true`", kPlace);
             }
             Override removed{.kind = Override::Kind::Remove};
-            RAWFRAME_TRY_ASSIGN(removed.entity, idOf(change.find("entity")));
+            RAWFRAME_TRY_ASSIGN(removed.entity, idOf(change.find("entity"), kPlace + ".entity"));
             instance.overrides.push_back(std::move(removed));
             continue;
         }
         const std::string_view kVerb = set != nullptr ? "set" : add != nullptr ? "add" : "remove";
         if (!hasMembers(change, {"entity", "component", kVerb}) || change.find("component")->text() == nullptr) {
-            return invalid("an override is an entity, a component, and one of set, add, or remove");
+            return invalid("an override is an entity, a component, and one of set, add, or remove", kPlace);
         }
         Override made;
-        RAWFRAME_TRY_ASSIGN(made.entity, idOf(change.find("entity")));
+        RAWFRAME_TRY_ASSIGN(made.entity, idOf(change.find("entity"), kPlace + ".entity"));
         made.component = *change.find("component")->text();
         if (set != nullptr || add != nullptr) {
             made.kind = set != nullptr ? Override::Kind::Set : Override::Kind::Add;
-            RAWFRAME_TRY_ASSIGN(made.fields, fieldsOf(set != nullptr ? *set : *add, set != nullptr));
+            RAWFRAME_TRY_ASSIGN(made.fields,
+                                fieldsOf(set != nullptr ? *set : *add, set != nullptr, kPlace + "." + made.component));
         } else {
             if (remove->truth() != true) {
-                return invalid("a removal is `remove: true`");
+                return invalid("a removal is `remove: true`", kPlace);
             }
             made.kind = Override::Kind::Remove;
         }
@@ -414,7 +487,7 @@ result::Result<Scene> readScene(std::string_view text) {
         if (digits == nullptr || digits->size() != 16 ||
             std::from_chars(digits->data(), digits->data() + digits->size(), value, 16).ptr !=
                 digits->data() + digits->size()) {
-            return invalid("a layout mark is sixteen hex digits");
+            return invalid("a layout mark is sixteen hex digits", "schema." + marks.names()[at]);
         }
         scene.schema.push_back(SchemaMark{.component = marks.names()[at], .mark = value});
     }
@@ -422,31 +495,30 @@ result::Result<Scene> readScene(std::string_view text) {
     if (entities.kind() != Value::Kind::Array || entities.items().size() > kMaximumEntities) {
         return invalid("a scene's entities are an array of at most 65,536");
     }
-    for (const Value& each : entities.items()) {
+    for (std::size_t index = 0; index < entities.items().size(); ++index) {
+        const Value& each = entities.items()[index];
+        // By its place until its id is read.
+        const std::string kIndexed = "entities[" + std::to_string(index) + "]";
         const bool kNamed = each.find("name") != nullptr;
         if (!(kNamed ? hasMembers(each, {"id", "name", "components"}) : hasMembers(each, {"id", "components"}))) {
-            return invalid("an entity is an id, an optional name, and components");
+            return invalid("an entity is an id, an optional name, and components", kIndexed);
         }
         SceneEntity entity;
-        const Value& id = *each.find("id");
-        const base::Bits128Parse kId =
-            id.text() != nullptr ? schema::parseStableIdText(*id.text()) : base::Bits128Parse{};
-        if (!kId.parsed) {
-            return invalid("an entity's id is a UUID in canonical text");
-        }
-        entity.id = kId.value;
+        RAWFRAME_TRY_ASSIGN(entity.id, idOf(each.find("id"), kIndexed + ".id"));
+        const std::string kPlace = placeOf(entity.id);
         if (kNamed) {
             if (each.find("name")->text() == nullptr || each.find("name")->text()->empty()) {
-                return invalid("an entity's name is text, not empty");
+                return invalid("an entity's name is text, not empty", kPlace);
             }
             entity.name = *each.find("name")->text();
         }
         const Value& components = *each.find("components");
         if (components.kind() != Value::Kind::Object || components.names().size() > kMaximumComponents) {
-            return invalid("an entity's components are an object");
+            return invalid("an entity's components are an object of at most 256", kPlace);
         }
         for (std::size_t at = 0; at < components.names().size(); ++at) {
-            RAWFRAME_TRY_ASSIGN(std::vector<SceneField> fields, fieldsOf(components.items()[at], false));
+            RAWFRAME_TRY_ASSIGN(std::vector<SceneField> fields,
+                                fieldsOf(components.items()[at], false, kPlace + "." + components.names()[at]));
             entity.components.push_back(SceneComponent{.name = components.names()[at], .fields = std::move(fields)});
         }
         scene.entities.push_back(std::move(entity));
@@ -457,8 +529,9 @@ result::Result<Scene> readScene(std::string_view text) {
             instances.items().size() > kMaximumInstances) {
             return invalid("a scene's instances are an array of one to 4,096, or are left out");
         }
-        for (const Value& each : instances.items()) {
-            RAWFRAME_TRY_ASSIGN(SceneInstance instance, instanceOf(each));
+        for (std::size_t index = 0; index < instances.items().size(); ++index) {
+            RAWFRAME_TRY_ASSIGN(SceneInstance instance,
+                                instanceOf(instances.items()[index], "instances[" + std::to_string(index) + "]"));
             scene.instances.push_back(std::move(instance));
         }
     }
@@ -466,7 +539,16 @@ result::Result<Scene> readScene(std::string_view text) {
     // was not in the one form.
     RAWFRAME_TRY_ASSIGN(const std::string kWritten, writeScene(scene));
     if (kWritten != text) {
-        return invalid("a scene is not in its canonical form");
+        const auto kDiffer = static_cast<std::size_t>(std::ranges::mismatch(kWritten, text).in1 - kWritten.begin());
+        const std::size_t kLine = std::ranges::count(std::string_view{kWritten}.substr(0, kDiffer), '\n') + 1U;
+        const std::size_t kFrom = kDiffer == 0 ? 0 : kWritten.rfind('\n', kDiffer - 1) + 1;
+        const std::size_t kEnd = std::min(kWritten.find('\n', kFrom), kWritten.size());
+        return std::unexpected<result::Error>{
+            invalid(kDiffer == kWritten.size() ? "a scene ends with its last line"
+                                               : "a scene is not in its canonical form")
+                .error()
+                .withContext("line", std::to_string(kLine))
+                .withContext("expected", std::string_view{kWritten}.substr(kFrom, kEnd - kFrom))};
     }
     return scene;
 }

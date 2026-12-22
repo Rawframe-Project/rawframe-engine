@@ -16,11 +16,11 @@ const WALKER: u64 = 0x5f23859a6c00ebba
 // The strollers' skinned figure.
 const FIGURE: u64 = 0x6b27dc9178d0e4dd
 // A walker's figure, the strollers' at 0.78 as tall as its 1.6 meter
-// capsule, its feet lowered to the capsule's foot: 0.8 below the body's
-// middle, where the figure's middle is 1.4 times its scale above its feet;
-// and the walkers' animator.
+// capsule, raised until its feet stand where the capsule does: they are 1.4
+// times its scale below the body's middle, and the capsule's foot 0.8; and
+// the walkers' animator.
 const WALKER_SCALE: f32 = 0.78
-const WALKER_LIFT: f32 = -0.292
+const WALKER_LIFT: f32 = 0.292
 const WALKER_GAIT: u64 = 0x2b9f6c04e7d1a835
 
 // The materials plaza.game's `material` lines name.

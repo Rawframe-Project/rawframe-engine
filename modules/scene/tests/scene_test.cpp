@@ -135,6 +135,75 @@ RAWFRAME_TEST(EveryRuleOfTheFormIsKept) {
 
 namespace {
 
+/// What a refusal says: `<path>: <description>`.
+std::string saidOf(const auto& outcome) {
+    if (outcome.has_value()) {
+        return "accepted";
+    }
+    std::string path;
+    for (const result::ContextField& field : outcome.error().context()) {
+        path = field.key == "path" ? field.value : path;
+    }
+    return path + ": " + std::string{outcome.error().description()};
+}
+
+} // namespace
+
+RAWFRAME_TEST(ARefusalNamesTheEntityTheComponentAndTheFieldAndWhatWasExpected) {
+    const std::string kGood = *writeScene(sample());
+    const auto kSaid = [&kGood](std::string_view from, std::string_view to) {
+        std::string text = kGood;
+        const std::size_t kAt = text.find(from);
+        RAWFRAME_EXPECT(kAt != std::string::npos);
+        return saidOf(readScene(text.replace(kAt, from.size(), to)));
+    };
+    const std::string kBody = "entities[0d3f8a3e-7c55-4b8e-9d0e-2a61f3c4b5a1].game.body";
+    RAWFRAME_EXPECT(kSaid("\"width\": 40", "\"width\": 40.0") == kBody + ".width: write 40, not 40.0");
+    RAWFRAME_EXPECT(kSaid("\"height\": 0.5", "\"height\": 0.50") == kBody + ".height: write 0.5, not 0.50");
+    RAWFRAME_EXPECT(kSaid("\"width\": 40", "\"width\": 0") ==
+                    kBody + ".width: a field at its default, 0, is not written");
+    RAWFRAME_EXPECT(kSaid("\"static\": true", "\"static\": false") ==
+                    kBody + ".static: a field at its default, false, is not written");
+    RAWFRAME_EXPECT(kSaid("\"height\": 0.5", "\"x\": 0.5") ==
+                    kBody +
+                        ".static: a component's fields are named once each, in name order: this one comes before x");
+    RAWFRAME_EXPECT(kSaid("\"name\": \"ground\"", "\"name\": \"\"") ==
+                    "entities[0d3f8a3e-7c55-4b8e-9d0e-2a61f3c4b5a1]: an entity's name is text, not empty");
+    // An id that does not read: the entity by its place.
+    RAWFRAME_EXPECT(kSaid("\"id\": \"5b1c9e22", "\"id\": \"gate") ==
+                    "entities[1].id: an entity's id is a UUID in canonical text");
+    // A reference to an entity the scene has not, and a schema that marks
+    // too few components or too many.
+    RAWFRAME_EXPECT(
+        kSaid("\"to\": \"0d3f8a3e", "\"to\": \"0d3f8a3f")
+            .starts_with(
+                "entities[5b1c9e22-4f07-4d3a-8c6b-91e7d2a0f4c8].game.link.to: an entity reference names an entity"));
+    Scene few = sample();
+    few.schema.pop_back();
+    RAWFRAME_EXPECT(saidOf(writeScene(few)).starts_with("schema.game.link: a scene's schema marks every component"));
+    Scene many = sample();
+    many.schema.push_back({.component = "game.unused", .mark = 1});
+    RAWFRAME_EXPECT(saidOf(writeScene(many)).starts_with("schema.game.unused: a scene's schema marks only"));
+
+    // Right in all but how it is written: the line, and what it should be.
+    std::string spaced = kGood;
+    const std::string_view kLine = "  \"formatVersion\": 1,";
+    spaced.replace(spaced.find(kLine), kLine.size(), "  \"formatVersion\":  1,");
+    const auto kSpaced = readScene(spaced);
+    RAWFRAME_EXPECT(!kSpaced.has_value());
+    std::string line;
+    std::string expected;
+    if (!kSpaced.has_value()) {
+        for (const result::ContextField& field : kSpaced.error().context()) {
+            line = field.key == "line" ? field.value : line;
+            expected = field.key == "expected" ? field.value : expected;
+        }
+    }
+    RAWFRAME_EXPECT(line == "3" && expected == kLine);
+}
+
+namespace {
+
 constexpr base::Bits128 kPlatform = schema::parseStableIdText("2b1f6a3c-0e4d-4c8b-9a7e-5d3c1b2a0f9e").value;
 constexpr base::Bits128 kLeftPlatform = schema::parseStableIdText("7c2e4b1a-9f3d-4e6c-8b5a-1d0f2e3c4b5a").value;
 

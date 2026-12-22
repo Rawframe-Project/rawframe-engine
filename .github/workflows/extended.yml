@@ -256,8 +256,45 @@ jobs:
           path: out/corpus
           key: fuzz-corpus-${{ matrix.shard }}-${{ github.run_id }}
 
-  windows:
+  # The web player the Windows package carries: a web build is made on
+  # Linux, and what it makes is the same for every system.
+  web-player:
     if: github.repository == 'Rawframe-Project/rawframe-engine' && (inputs.only == '' || inputs.only == null || inputs.only == 'windows')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-20 lld-20 llvm-20 ninja-build libc++-20-dev-wasm32 \
+            libclang-rt-20-dev-wasm32 wasi-libc
+      - name: Configure
+        run: cmake --preset wasm-shipping
+      - name: Build
+        run: cmake --build out/wasm-shipping --target rawframe_host_web_client
+      - name: Keep the player
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-player
+          path: |
+            out/wasm-shipping/hosts/web_client/rawframe-web-client.wasm
+            out/wasm-shipping/third_party/maul-window/maul-window.mjs
+            out/wasm-shipping/third_party/maul-rhi/maul-rhi.mjs
+            out/wasm-shipping/third_party/maul-ui/maul-ui.mjs
+          if-no-files-found: error
+          retention-days: 3
+
+  windows:
+    needs: web-player
+    # Without the player it runs all the same, and only its package fails.
+    if: >-
+      !cancelled() && github.repository == 'Rawframe-Project/rawframe-engine' &&
+      (inputs.only == '' || inputs.only == null || inputs.only == 'windows')
     runs-on: windows-2025
     timeout-minutes: 120
     permissions:
@@ -384,10 +421,18 @@ jobs:
             fi
           done
           exit "$failed"
+      - name: The web player for Studio's package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-player
+          path: out/wasm-shipping
       - name: Package Studio
+        env:
+          RAWFRAME_WEB_TREE: out/wasm-shipping
         run: |
           set -euo pipefail
           tools/package_studio.sh out/windows-development studio runners plaza tycoon
+          test -s studio/web/rawframe-web-client.wasm
           for game in runners plaza tycoon; do
             (cd studio && printf 'studio.game = games/%s/%s.game\nstudio.preferences = opened.preferences\nhost.maximum_iterations = 600\n' "$game" "$game" >opened.conf &&
               timeout 120 ./rawframe-studio.exe --config opened.conf >opened.log 2>&1) || true

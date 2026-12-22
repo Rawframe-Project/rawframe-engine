@@ -53,6 +53,14 @@ RAWFRAME_TEST(ARecordReadsItsDeclaredFields) {
                     kDefaults->optionalText("name").has_value());
 }
 
+RAWFRAME_TEST(AFieldOutOfOrderSaysWhichItComesBefore) {
+    const auto kValue = parse(R"({"scale": 0.5, "slot": 1})");
+    const auto kRecord = Record::of(*kValue, kFields, "bindings[0]");
+    RAWFRAME_EXPECT(!kRecord.has_value() &&
+                    kRecord.error().description() ==
+                        "fields are written in their declared order: this one comes before scale");
+}
+
 RAWFRAME_TEST(ARecordRefusesWhatItDoesNotDeclareOrWritesTwoWays) {
     using Refusal = std::pair<DocumentError, std::string>;
     RAWFRAME_EXPECT(refusalOf(R"({"name": "jump", "extra": 1})") ==
