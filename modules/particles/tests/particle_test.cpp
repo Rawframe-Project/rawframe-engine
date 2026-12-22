@@ -67,7 +67,7 @@ struct Rig {
     }
 
     const Frame& update(float elapsed) {
-        particles.update(frame, emitters, {}, {}, viewer, {}, limits, elapsed);
+        particles.update(frame, emitters, {}, {}, {}, viewer, {}, limits, elapsed);
         return frame;
     }
 

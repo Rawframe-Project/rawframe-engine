@@ -174,6 +174,8 @@ public:
                                    .emitters = std::move(game->emitters),
                                    .trails = std::move(game->trails),
                                    .beams = std::move(game->beams),
+                                   .effects = std::move(game->effects),
+                                   .documents = std::move(game->documents),
                                    .tilemapComponents = std::move(game->tilemaps)};
         // The local players' views share what one draws of particles: they
         // are simulated and uploaded in the same frame.

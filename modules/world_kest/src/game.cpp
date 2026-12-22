@@ -1266,6 +1266,15 @@ std::string spawnValue(const GameDescription& game, std::string_view component, 
             return std::to_string(kSequence->id);
         }
     }
+    // A visual effect by its file, for a player of it.
+    if (value.field == "vfx") {
+        const auto kComponent = std::ranges::find(game.components, component, &GameComponent::name);
+        const auto kVfx = std::ranges::find(game.vfx, value.value, &GameVfx::path);
+        if (kVfx != game.vfx.end() && kComponent != game.components.end() &&
+            ofEngineType(*kComponent, "rawframe.model.Vfx")) {
+            return std::to_string(kVfx->id);
+        }
+    }
     if (value.field == "texture") {
         const auto kComponent = std::ranges::find(game.components, component, &GameComponent::name);
         const auto kTexture = std::ranges::find(game.textures, value.value, &GameTexture::path);

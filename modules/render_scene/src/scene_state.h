@@ -45,15 +45,17 @@ struct Scene::State {
     /// The decals' queries, and what the frame extracted.
     std::vector<world::ColumnQuery> decalQueries;
     std::vector<DecalInstance> decals;
-    /// The particle emitters', trails', and beams' queries, what the frame
+    /// The particle emitters', trails', beams', and effects' queries, what the frame
     /// extracted, and the view's accounting of them from
     /// frame to frame.
     std::vector<world::ColumnQuery> emitterQueries;
     std::vector<world::ColumnQuery> trailQueries;
     std::vector<world::ColumnQuery> beamQueries;
+    std::vector<world::ColumnQuery> effectQueries;
     std::vector<particles::EmitterInstance> emitters;
     std::vector<particles::TrailInstance> trails;
     std::vector<particles::BeamInstance> beams;
+    std::vector<particles::VfxInstance> effects;
     particles::Particles particles;
     /// The lines shown, and the gizmo with its part lit.
     std::vector<SceneLine> lines;

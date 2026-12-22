@@ -603,8 +603,11 @@ private:
         RAWFRAME_TRY(drawn(into.lifetime, value, record, "lifetime", kShortest, limits_.seconds));
         RAWFRAME_TRY(within(largestOf(into.lifetime), limits_.seconds, record, "lifetime"));
         RAWFRAME_TRY(part(into, record, "shape", &Reader::shape));
+        // One that sets off at no speed goes no way.
+        const bool kGoes = value.find("speed") != nullptr;
+        RAWFRAME_TRY(only(value, record, "heading", kGoes));
         RAWFRAME_TRY_ASSIGN(into.heading, word(record, "heading", kHeadings, true));
-        const bool kWay = into.heading == Heading::Way;
+        const bool kWay = kGoes && into.heading == Heading::Way;
         RAWFRAME_TRY(only(value, record, "way", kWay));
         RAWFRAME_TRY(only(value, record, "spread", kWay));
         RAWFRAME_TRY(way(into.way, record, "way"));

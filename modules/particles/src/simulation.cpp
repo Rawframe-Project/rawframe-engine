@@ -1,6 +1,7 @@
 #include "simulation.h"
 
 #include "rawframe/base/color.h"
+#include "seeds.h"
 
 #include <algorithm>
 #include <array>
@@ -78,23 +79,6 @@ std::array<float, 4> turnTo(const Vector& way) noexcept {
         return {1, 0, 0, 0};
     }
     return {kTurn[0] / kSize, 0, kTurn[2] / kSize, kTurn[3] / kSize};
-}
-
-/// An emitter's seed when it names none: its identity, mixed.
-std::uint32_t seedOf(world::EntityHandle entity, std::uint32_t component) noexcept {
-    const std::uint64_t kKey = (std::uint64_t{entity.slot} << 32U) |
-                               ((std::uint64_t{entity.generation} & 0xFFFFFFU) << 8U) | (component & 0xFFU);
-    std::uint64_t mixed = kKey + 0x9e3779b97f4a7c15ULL;
-    mixed = (mixed ^ (mixed >> 30U)) * 0xbf58476d1ce4e5b9ULL;
-    mixed = (mixed ^ (mixed >> 27U)) * 0x94d049bb133111ebULL;
-    return static_cast<std::uint32_t>(mixed ^ (mixed >> 31U)) | 1U;
-}
-
-/// O'Neill's PCG hash of one word.
-std::uint32_t hashed(std::uint32_t value) noexcept {
-    const std::uint32_t kState = (value * 747796405U) + 2891336453U;
-    const std::uint32_t kWord = ((kState >> ((kState >> 28U) + 4U)) ^ kState) * 277803737U;
-    return (kWord >> 22U) ^ kWord;
 }
 
 std::uint32_t firstOf(const std::map<std::uint64_t, std::uint32_t>& materials, std::uint64_t material) noexcept {
@@ -198,6 +182,14 @@ std::uint32_t Particles::Simulation::alive(const Emitter& emitter) {
     std::uint32_t all = 0;
     for (const Stage& kStage : emitter.stages) {
         all += alive(kStage);
+    }
+    return all;
+}
+
+std::uint32_t Particles::Simulation::flying() {
+    std::uint32_t all = 0;
+    for (const auto& [key, emitter] : emitters_) {
+        all += alive(emitter);
     }
     return all;
 }
@@ -720,6 +712,7 @@ void Particles::Simulation::burst(Frame& frame, const Kept& kept, double through
 }
 
 void Particles::Simulation::draw(Frame& frame,
+                                 std::vector<Placed>& drawn,
                                  std::span<Kept> kept,
                                  const Viewer& viewer,
                                  const std::map<std::uint64_t, std::uint32_t>& materials,
@@ -742,7 +735,7 @@ void Particles::Simulation::draw(Frame& frame,
         room -= each->count;
         frame.particlesLeftOut += kHeld - each->count;
     }
-    frame.records.reserve(limits.maximumParticles - room);
+    frame.records.reserve(frame.records.size() + limits.maximumParticles - room);
     mvfxView view{};
     std::ranges::copy(viewer.eye, view.origin);
     std::ranges::copy(viewer.eye, view.eye);
@@ -811,30 +804,27 @@ void Particles::Simulation::draw(Frame& frame,
             record.cell = std::min(static_cast<std::uint32_t>(kThrough * static_cast<float>(kCells)), kCells - 1);
         }
         const Motion& kMotion = kKept.motion;
-        frame.emitters.push_back(EmitterDraw{.material = firstOf(materials, kEmitter.material),
-                                             .first = static_cast<std::uint32_t>(kFirst),
-                                             .count = static_cast<std::uint32_t>(kMade.size()),
-                                             .columns = kColumns,
-                                             .rows = kRows,
-                                             .streak = std::clamp(kEmitter.streak, 0.0F, kKept.flow.lifetime),
-                                             .lifetime = kKept.flow.lifetime * (1 - kMotion.variation),
-                                             .acceleration = kMotion.acceleration,
-                                             .drag = kMotion.drag});
+        drawn.push_back(Placed{.distance = kKept.distance,
+                               .draw = {.material = firstOf(materials, kEmitter.material),
+                                        .first = static_cast<std::uint32_t>(kFirst),
+                                        .count = static_cast<std::uint32_t>(kMade.size()),
+                                        .columns = kColumns,
+                                        .rows = kRows,
+                                        .streak = std::clamp(kEmitter.streak, 0.0F, kKept.flow.lifetime),
+                                        .lifetime = kKept.flow.lifetime * (1 - kMotion.variation),
+                                        .acceleration = kMotion.acceleration,
+                                        .drag = kMotion.drag}});
     }
 }
 
 void Particles::Simulation::update(Frame& frame,
+                                   std::vector<Placed>& drawn,
                                    std::span<const EmitterInstance> emitters,
                                    const Viewer& viewer,
                                    const std::map<std::uint64_t, std::uint32_t>& materials,
                                    const Limits& limits,
                                    double clock,
                                    double elapsed) {
-    frame.emitters.clear();
-    frame.records.clear();
-    frame.emittersLeftOut = 0;
-    frame.emittersHeld = 0;
-    frame.particlesLeftOut = 0;
     // Ticks counted from the clock, so frames' roundings never add up.
     const auto kNow = static_cast<std::int64_t>(std::llround(clock * kTicksPerSecond));
     const std::int64_t kFrame = std::max<std::int64_t>(kNow - ticks_, 0);
@@ -881,7 +871,7 @@ void Particles::Simulation::update(Frame& frame,
             each.emitter->position = each.instance->position;
         }
     }
-    draw(frame, kept, viewer, materials, limits);
+    draw(frame, drawn, kept, viewer, materials, limits);
 }
 
 } // namespace rawframe::particles

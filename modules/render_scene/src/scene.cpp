@@ -530,12 +530,14 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
                      emitters,
                      trails,
                      beams,
+                     effects,
                      {.eye = camera.eye,
                       .sees =
                           [&kAxes, &kView](const Vector& center, float radius) {
                               return !outsideView(kAxes, kView, center, radius);
                           },
-                      .forward = kForward},
+                      .forward = kForward,
+                      .wind = {}},
                      materials,
                      settings.limits.particles,
                      camera.elapsed);
@@ -743,6 +745,11 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
         RAWFRAME_TRY_ASSIGN(world::ColumnQuery query, kQueryOf(kId, sizeof(Beam)));
         state->beamQueries.push_back(std::move(query));
     }
+    for (const schema::ComponentTypeId kId : settings.effects) {
+        RAWFRAME_TRY_ASSIGN(world::ColumnQuery query, kQueryOf(kId, sizeof(particles::VfxPlayer)));
+        state->effectQueries.push_back(std::move(query));
+    }
+    state->particles = particles::Particles{settings.documents};
     for (const std::uint64_t kId : {kBox, kSphere, kCylinder, kCapsule, kGrid}) {
         state->meshes.emplace(kId, bounded(engineMesh(kId)));
     }
