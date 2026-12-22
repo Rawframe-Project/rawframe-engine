@@ -225,13 +225,8 @@ public:
         // How the last frame keeps up with the device, seen in every
         // iteration, the frame limit's too.
         watchPace();
-        // Not sooner than the frame limit allows: frames are due a period
-        // apart, and one is made within a quarter period of its time. A
-        // limit measured from the last frame made skipped an iteration
-        // whenever the host's came a little early: 60 frames a second at
-        // 120 iterations made 35 to 48.
-        if (framePeriod_.has_value() && dueAt_.has_value() &&
-            now_ + execution::MonotonicDuration{framePeriod_->nanoseconds / 4} < *dueAt_) {
+        const Rest kRest = restIn(frame);
+        if (kRest == Rest::Limited) {
             ++framesLimited_;
             return;
         }
@@ -253,7 +248,8 @@ public:
             fail(kDone.error());
             return;
         }
-        if (!*kDone) {
+        // One done since it was said to run is taken in the next iteration.
+        if (kRest == Rest::Busy || !*kDone) {
             ++framesBusy_;
             return;
         }
@@ -429,6 +425,10 @@ public:
         return devices_ != nullptr && !failed_ ? devices_->ready() : nullptr;
     }
 
+    bool resting(const composition::HostFrame& frame) noexcept override {
+        return devices_ != nullptr && !failed_ && !joined_.empty() && restIn(frame) != Rest::None;
+    }
+
     std::optional<std::pair<std::uint32_t, std::uint32_t>> planned() const noexcept override {
         return made_ ? std::nullopt : planned_;
     }
@@ -587,6 +587,36 @@ private:
                      {diagnostics::field("frames", submitted_)});
     }
 
+    /// Why an iteration makes no frame.
+    enum class Rest : std::uint8_t {
+        None,
+        Limited,
+        Busy
+    };
+
+    /// Whether `frame`'s iteration makes none, judged once in it.
+    Rest restIn(const composition::HostFrame& frame) noexcept {
+        if (restJudged_ == frame.iteration) {
+            return rest_;
+        }
+        restJudged_ = frame.iteration;
+        rest_ = Rest::None;
+        // Not sooner than the frame limit allows: frames are due a period
+        // apart, and one is made within a quarter period of its time. A
+        // limit measured from the last frame made skipped an iteration
+        // whenever the host's came a little early: 60 frames a second at
+        // 120 iterations made 35 to 48.
+        if (framePeriod_.has_value() && dueAt_.has_value() &&
+            frame.now + execution::MonotonicDuration{framePeriod_->nanoseconds / 4} < *dueAt_) {
+            rest_ = Rest::Limited;
+        } else if (framer_ != nullptr) {
+            // A failure is told where the frame is planned.
+            const auto kDone = framer_->done();
+            rest_ = kDone.has_value() && !*kDone ? Rest::Busy : Rest::None;
+        }
+        return rest_;
+    }
+
     /// The frames submitted, found running or done: from their
     /// submission on the clock, not the iteration's start, so what the
     /// iteration did before it is not counted as the device's.
@@ -731,6 +761,9 @@ private:
     std::optional<execution::MonotonicInstant> dueAt_;
     /// `render.frame_rate`'s period; none for no limit.
     std::optional<execution::MonotonicDuration> framePeriod_;
+    /// The iteration last judged, and whether it makes no frame.
+    std::optional<std::uint64_t> restJudged_;
+    Rest rest_ = Rest::None;
     std::optional<std::pair<std::uint32_t, std::uint32_t>> planned_;
     std::optional<std::pair<std::uint32_t, std::uint32_t>> plannedPanel_;
     FrameTarget target_;

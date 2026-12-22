@@ -320,6 +320,11 @@ public:
 
     /// The device frames are made on, ready; none while there is none.
     [[nodiscard]] virtual Device* device() noexcept = 0;
+    /// Whether this Host iteration makes no frame because the device has as
+    /// many as it may or the frame limit is not up, asked by what would
+    /// prepare one before `planned` can say. The first answer holds for the
+    /// whole iteration, so nothing is planned after it was told to rest.
+    [[nodiscard]] virtual bool resting(const composition::HostFrame& frame) noexcept = 0;
     /// The size of the frame this Host iteration makes; none when it makes
     /// none (no device, as many frames running as may be, a window showing
     /// nothing).

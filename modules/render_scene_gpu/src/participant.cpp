@@ -68,6 +68,10 @@ public:
         }
         RAWFRAME_TRY_ASSIGN(frames_, context.capability(render::kFrames));
         RAWFRAME_TRY_ASSIGN(scene_, context.capability(render_scene::kSceneFrames));
+        // No frame is prepared in an iteration that draws none.
+        scene_->restsWhen([frames = frames_](const composition::HostFrame& frame) {
+            return frames->resting(frame);
+        });
         // An editor's preview, whose frames' passes are timed.
         if (context.has(view::kPreviewCamera.name)) {
             RAWFRAME_TRY_ASSIGN(preview_, context.capability(view::kPreviewCamera));
@@ -413,6 +417,7 @@ public:
         if (frames_ == nullptr) {
             return;
         }
+        scene_->restsWhen({});
         RendererStatistics statistics;
         // In split-screen, the first player's view's.
         const bool kSplit = !regions_.empty();
