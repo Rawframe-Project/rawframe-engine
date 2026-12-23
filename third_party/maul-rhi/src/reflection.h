@@ -16,6 +16,11 @@
 typedef struct mrhiReflection
 {
     uint32_t references;
+    // The pipelines not yet built that read the shader's driver object, and
+    // whether the shader was destroyed meanwhile, whose object then goes
+    // with the last of them.
+    uint32_t unbuilt;
+    bool shaderEnded;
     size_t bytes;
     uint8_t digest[MRHI_DIGEST_BYTES];
     uint32_t rootBlockBytes;

@@ -158,20 +158,22 @@ extern "C"
     /// deadline passes, without taking it; the record is then taken with
     /// mrhiDevice_TakeNotification. It first takes in what the driver finished,
     /// and then waits for the oldest running frame, whose end is the next
-    /// answer GPU work brings. On the web, where nothing may block, it only
-    /// takes in what the browser has settled: with nothing settled it times out
-    /// at once, whatever the deadline, and a program keeps yielding to the
-    /// browser between calls.
+    /// answer GPU work brings. A pipeline the program builds itself
+    /// (mrhi_buildByProgram) is not waited for: with nothing else owed, it
+    /// times out at once. On the web, where nothing may block, it only takes in
+    /// what the browser has settled: with nothing settled it times out at once,
+    /// whatever the deadline, and a program keeps yielding to the browser
+    /// between calls.
     ///
     /// @param device     The device.
     /// @param timeoutNs  The longest wait in nanoseconds; 0 only checks.
     /// @return `mrhi_success` once the queue holds a record, a lost device's
     /// notice included; `mrhi_timeout` when the deadline passed first, or at
-    /// once on the web; `mrhi_empty` at once when the queue is empty and the
-    /// device owes no answer, with no pipeline pending and no frame running (a
-    /// readback is owed only once its frame is submitted); `mrhi_errorInvalid`
-    /// for a NULL device; `mrhi_errorBusy` for a call from inside the device's
-    /// allocator.
+    /// once on the web or with only pipelines the program builds pending;
+    /// `mrhi_empty` at once when the queue is empty and the device owes no
+    /// answer, with no pipeline pending and no frame running (a readback is
+    /// owed only once its frame is submitted); `mrhi_errorInvalid` for a NULL
+    /// device; `mrhi_errorBusy` for a call from inside the device's allocator.
     /// @par Thread safety
     /// Safe from any thread; the device is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult mrhiDevice_WaitNotification(mrhiDevice* device,

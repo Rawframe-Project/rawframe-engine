@@ -10,6 +10,7 @@
 #include "invariant.h"
 #include "label.h"
 #include "outputs.h"
+#include "pipeline_build.h"
 
 #include "generated/out_copies.h"
 
@@ -214,6 +215,7 @@ static void TakeFinished(mrhiDevice* device)
             }
         }
     }
+    mrhiTakeBuilt(device);
     mrhiTakePresentTimes(device);
 }
 
@@ -509,9 +511,10 @@ mrhiResult mrhiDevice_WaitNotification(mrhiDevice* device, uint64_t timeoutNs)
     }
     // The oldest running frame, the first submitted, ends first: its end
     // is the next answer GPU work brings, its readbacks with it. A pending
-    // pipeline needs no wait: a native driver makes it at its creation and
-    // answers at the poll above, and the web, which never blocks here,
-    // settles it in the browser.
+    // pipeline needs no wait: a native driver makes it at its creation, or
+    // the program itself in a call that has returned, and it is answered at
+    // the poll above; and the web, which never blocks here, settles it in
+    // the browser.
     uint32_t oldest = 0;
     uint64_t oldestSerial = UINT64_MAX;
     for (uint32_t i = 0; i < device->runningCount && device->queueCount == 0; ++i)

@@ -354,6 +354,20 @@ extern "C"
         mrhiColorWrites writeMask;
     } mrhiColorTargetState;
 
+    // Who has a pipeline compiled, and when.
+    typedef int32_t mrhiPipelineBuild;
+
+    enum
+    {
+        // The creation compiles it, inside the call on the native drivers.
+        mrhi_buildAtCreation = 0,
+        // The program does, on a thread it chooses, with
+        // mrhiComputePipeline_Build or mrhiGraphicsPipeline_Build. The creation
+        // checks the def, copies what the build needs and returns without
+        // compiling. The pipeline is pending until it was built.
+        mrhi_buildByProgram = 1,
+    };
+
     // A graphics pipeline of a device.
     typedef struct mrhiGraphicsPipelineId
     {
@@ -459,6 +473,9 @@ extern "C"
         // viewCount: 0 and 1 mean one view. More needs the multiview feature
         // and at most the device's multiviewViews limit.
         uint32_t viewCount;
+        // Who has the pipeline compiled: its creation, the default, or the
+        // program.
+        mrhiPipelineBuild build;
     } mrhiGraphicsPipelineDef;
 
     /// Returns the default graphics pipeline def: triangle lists, no culling,
@@ -474,7 +491,8 @@ extern "C"
     /// shader's reflection and the device as WebGPU checks it. It returns at
     /// once with the pipeline pending, and the device's queue answers the
     /// request with mrhi_devicePipelineReady; a pipeline is usable once that
-    /// answer is mrhi_success.
+    /// answer is mrhi_success. One made with mrhi_buildByProgram is not
+    /// compiled here, and is answered only after the program had it built.
     ///
     /// @param device       The device.
     /// @param def          The pipeline to make.
@@ -482,19 +500,20 @@ extern "C"
     /// @param requestOut   Receives the id its ready record answers; the null
     ///                     id on any failure.
     /// @return `mrhi_success` with the pipeline pending; `mrhi_errorInvalid`
-    /// for a NULL argument, a def without its cookie, a bad label, a NULL
-    /// vertex entry, a NULL fragment entry with a length, constants as for
-    /// compute pipelines, or state that contradicts itself or WebGPU's rules;
-    /// `mrhi_errorLimit` for more than MRHI_MAX_COLOR_TARGETS color targets or
-    /// a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorFormat` for entries the
-    /// shader has not as vertex and fragment entries, constants as for compute
-    /// pipelines, or state the reflection refuses: a vertex input without an
-    /// attribute of its scalar class, a fragment depth without a depth format,
-    /// a target its fragment output does not fit, blending by an alpha or a
-    /// second source the output lacks, alpha to coverage with a written sample
-    /// mask, or a fragment input no vertex output matches; more color targets
-    /// than the bound are refused first, unread; invalid input outranks format,
-    /// format outranks unsupported, and unsupported outranks capacity;
+    /// for a NULL argument, a def without its cookie, a bad label, a build the
+    /// library does not know, a NULL vertex entry, a NULL fragment entry with a
+    /// length, constants as for compute pipelines, or state that contradicts
+    /// itself or WebGPU's rules; `mrhi_errorLimit` for more than
+    /// MRHI_MAX_COLOR_TARGETS color targets or a label past
+    /// MRHI_MAX_LABEL_BYTES; `mrhi_errorFormat` for entries the shader has not
+    /// as vertex and fragment entries, constants as for compute pipelines, or
+    /// state the reflection refuses: a vertex input without an attribute of its
+    /// scalar class, a fragment depth without a depth format, a target its
+    /// fragment output does not fit, blending by an alpha or a second source
+    /// the output lacks, alpha to coverage with a written sample mask, or a
+    /// fragment input no vertex output matches; more color targets than the
+    /// bound are refused first, unread; invalid input outranks format, format
+    /// outranks unsupported, and unsupported outranks capacity;
     /// `mrhi_errorStale` for a shader the device no longer has;
     /// `mrhi_errorUnsupported` for vertex buffers, attributes, strides, inter-
     /// stage variables or color bytes past the adapter's limits, target formats
@@ -505,8 +524,10 @@ extern "C"
     /// `mrhi_errorCapacity` for vertex buffers, attributes, strides, inter-
     /// stage variables, color bytes or views past the device's limits within
     /// the adapter's, or when the device's pipeline limit is reached or its
-    /// queue has no room for the answer; `mrhi_errorPlatform` when the driver
-    /// refuses at once; `mrhi_errorBusy` for a call from inside the device's
+    /// queue has no room for the answer, or when the allocator fails to hold
+    /// what the build of a pipeline made with mrhi_buildByProgram needs;
+    /// `mrhi_errorPlatform` when the driver refuses at once, the shader's code
+    /// included; `mrhi_errorBusy` for a call from inside the device's
     /// allocator.
     /// @par Thread safety
     /// Safe from any thread; the device is used by one thread at a time.
@@ -515,7 +536,9 @@ extern "C"
                                mrhiGraphicsPipelineId* pipelineOut, mrhiRequestId* requestOut);
 
     /// Destroys a graphics pipeline. A pending one's request is answered with
-    /// mrhi_errorStale.
+    /// mrhi_errorStale. One that a thread is building at the time keeps its
+    /// place among the device's pipelines until the build has ended and the
+    /// device's queue or a frame's begin has looked for it.
     ///
     /// @param device    The device.
     /// @param pipeline  The pipeline.
@@ -526,6 +549,28 @@ extern "C"
     /// Safe from any thread; the device is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult mrhiDestroyGraphicsPipeline(mrhiDevice* device,
                                                                    mrhiGraphicsPipelineId pipeline);
+
+    /// Compiles a graphics pipeline made with mrhi_buildByProgram, on the
+    /// calling thread, and returns when that is done or has failed. It may run
+    /// while another thread uses the device in any way but destroying it, and
+    /// beside other builds, each of its own pipeline. The outcome comes in the
+    /// device's queue, as mrhi_devicePipelineReady for the creation's request;
+    /// the call itself says only whether it built. A build cannot be stopped:
+    /// destroying its pipeline or its shader meanwhile is allowed and does not
+    /// shorten it, and destroying the device is refused until it has returned.
+    /// It calls no function of the program's allocator.
+    ///
+    /// @param device    The device.
+    /// @param pipeline  The pipeline.
+    /// @return `mrhi_success` when it built the pipeline, whatever came of it;
+    /// `mrhi_errorInvalid` for a NULL device; `mrhi_errorStale` for a pipeline
+    /// the device no longer has; `mrhi_errorState` for one that does not wait
+    /// for a build: made with mrhi_buildAtCreation, built already or being
+    /// built, or of a lost device.
+    /// @par Thread safety
+    /// Safe from any thread.
+    MRHI_NODISCARD MRHI_API mrhiResult mrhiGraphicsPipeline_Build(mrhiDevice* device,
+                                                                  mrhiGraphicsPipelineId pipeline);
 
     // A compute pipeline of a device.
     typedef struct mrhiComputePipelineId
@@ -560,6 +605,9 @@ extern "C"
         const mrhiConstantValue* constants;
         // The values.
         uint32_t constantCount;
+        // Who has the pipeline compiled: its creation, the default, or the
+        // program.
+        mrhiPipelineBuild build;
     } mrhiComputePipelineDef;
 
     /// Returns the default compute pipeline def, with no shader or entry, which
@@ -573,7 +621,8 @@ extern "C"
     /// Makes a compute pipeline on a ready device. It returns at once with the
     /// pipeline pending, and the device's queue answers the request with
     /// mrhi_devicePipelineReady; a pipeline is usable once that answer is
-    /// mrhi_success.
+    /// mrhi_success. One made with mrhi_buildByProgram is not compiled here,
+    /// and is answered only after the program had it built.
     ///
     /// @param device       The device.
     /// @param def          The pipeline to make.
@@ -581,18 +630,21 @@ extern "C"
     /// @param requestOut   Receives the id its ready record answers; the null
     ///                     id on any failure.
     /// @return `mrhi_success` with the pipeline pending; `mrhi_errorInvalid`
-    /// for a NULL argument, a def without its cookie, a bad label, a NULL
-    /// entry, NULL constants with a count, or a constant given twice;
-    /// `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES;
-    /// `mrhi_errorFormat` for an entry the shader has not as a compute entry, a
-    /// constant the shader has not or with a value its type cannot hold, or a
-    /// constant without a default left unset; `mrhi_errorStale` for a shader
-    /// the device no longer has; `mrhi_errorUnsupported` for a critical
-    /// extension the library does not know; `mrhi_errorState` for a device that
-    /// is not ready; `mrhi_errorCapacity` when the device's pipeline limit is
-    /// reached or its queue has no room for the answer; `mrhi_errorPlatform`
-    /// when the driver refuses at once; `mrhi_errorBusy` for a call from inside
-    /// the device's allocator.
+    /// for a NULL argument, a def without its cookie, a bad label, a build the
+    /// library does not know, a NULL entry, NULL constants with a count, or a
+    /// constant given twice; `mrhi_errorLimit` for a label past
+    /// MRHI_MAX_LABEL_BYTES; `mrhi_errorFormat` for an entry the shader has not
+    /// as a compute entry, a constant the shader has not or with a value its
+    /// type cannot hold, or a constant without a default left unset;
+    /// `mrhi_errorStale` for a shader the device no longer has;
+    /// `mrhi_errorUnsupported` for a critical extension the library does not
+    /// know; `mrhi_errorState` for a device that is not ready;
+    /// `mrhi_errorCapacity` when the device's pipeline limit is reached or its
+    /// queue has no room for the answer, or when the allocator fails to hold
+    /// what the build of a pipeline made with mrhi_buildByProgram needs;
+    /// `mrhi_errorPlatform` when the driver refuses at once, the shader's code
+    /// included; `mrhi_errorBusy` for a call from inside the device's
+    /// allocator.
     /// @par Thread safety
     /// Safe from any thread; the device is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult mrhiCreateComputePipeline(mrhiDevice* device,
@@ -601,7 +653,9 @@ extern "C"
                                                                  mrhiRequestId* requestOut);
 
     /// Destroys a compute pipeline. A pending one's request is answered with
-    /// mrhi_errorStale.
+    /// mrhi_errorStale. One that a thread is building at the time keeps its
+    /// place among the device's pipelines until the build has ended and the
+    /// device's queue or a frame's begin has looked for it.
     ///
     /// @param device    The device.
     /// @param pipeline  The pipeline.
@@ -613,8 +667,34 @@ extern "C"
     MRHI_NODISCARD MRHI_API mrhiResult mrhiDestroyComputePipeline(mrhiDevice* device,
                                                                   mrhiComputePipelineId pipeline);
 
+    /// Compiles a compute pipeline made with mrhi_buildByProgram, on the
+    /// calling thread, and returns when that is done or has failed. It may run
+    /// while another thread uses the device in any way but destroying it, and
+    /// beside other builds, each of its own pipeline. The outcome comes in the
+    /// device's queue, as mrhi_devicePipelineReady for the creation's request;
+    /// the call itself says only whether it built. A build cannot be stopped:
+    /// destroying its pipeline or its shader meanwhile is allowed and does not
+    /// shorten it, and destroying the device is refused until it has returned.
+    /// It calls no function of the program's allocator.
+    ///
+    /// @param device    The device.
+    /// @param pipeline  The pipeline.
+    /// @return `mrhi_success` when it built the pipeline, whatever came of it;
+    /// `mrhi_errorInvalid` for a NULL device; `mrhi_errorStale` for a pipeline
+    /// the device no longer has; `mrhi_errorState` for one that does not wait
+    /// for a build: made with mrhi_buildAtCreation, built already or being
+    /// built, or of a lost device.
+    /// @par Thread safety
+    /// Safe from any thread.
+    MRHI_NODISCARD MRHI_API mrhiResult mrhiComputePipeline_Build(mrhiDevice* device,
+                                                                 mrhiComputePipelineId pipeline);
+
     /// Writes the device's pipeline cache, for a later device's def: the
-    /// driver's compiled pipelines in a checked envelope.
+    /// driver's compiled pipelines in a checked envelope. It may run while
+    /// other threads build pipelines: what they have finished by then is in it.
+    /// The cache may grow between a call that learns its size and one that
+    /// writes it, and then the second answers mrhi_errorCapacity with the new
+    /// size, so a caller asks again.
     ///
     /// @param device    The device.
     /// @param bytesOut  Receives the cache, or NULL to learn its size; zeros,

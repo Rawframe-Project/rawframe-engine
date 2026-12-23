@@ -124,14 +124,14 @@ typedef struct mrhiD3d12Bound
     D3D12_RESOURCE_STATES state;
 } mrhiD3d12Bound;
 
-// The table a place was given last in the frame: its command, the root
-// signature it was written for, its descriptors and how many buffers it
-// uses. The same command again under the same root signature takes the
-// descriptors again, as those the frame's rings gave stay as they are.
+// The table a place was given last in the frame: its command, the pipeline
+// it was written for, its descriptors and how many buffers it uses. The
+// same command again under the same root signature takes the descriptors
+// again, as those the frame's rings gave stay as they are.
 typedef struct mrhiD3d12Table
 {
     const mrhiCommand* command;
-    const ID3D12RootSignature* root;
+    const mrhiD3d12Pipeline* pipeline;
     D3D12_GPU_DESCRIPTOR_HANDLE views;
     D3D12_GPU_DESCRIPTOR_HANDLE samplers;
     uint32_t boundCount;
@@ -217,8 +217,10 @@ typedef struct mrhiD3d12Recorder
     // The buffers each table bound for graphics (0) and compute (1) uses.
     mrhiD3d12Bound bound[2][MRHI_D3D12_TABLES][MRHI_MAX_TABLE_BINDINGS];
     uint32_t boundCounts[2][MRHI_D3D12_TABLES];
-    // The last table of each place, which outlives its pass.
+    // The last table of each place, which outlives its pass, and a bit for
+    // each that the pass itself has set.
     mrhiD3d12Table lastTables[2][MRHI_D3D12_TABLES];
+    uint32_t tablesSet[2];
     // The last sampler table written, which a table of the same samplers
     // takes again, since a slot has few sampler descriptors.
     D3D12_GPU_DESCRIPTOR_HANDLE samplerRun;

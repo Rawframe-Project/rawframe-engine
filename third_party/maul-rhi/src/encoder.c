@@ -50,21 +50,22 @@ bool mrhiPassDeclares(const mrhiDevice* device, const mrhiFramePass* pass, uint3
     // The pass's uses by resource, as the compile ordered them: the first
     // of the object's, then those after it.
     const mrhiFrameUse* uses = &device->frameUses[pass->firstUse];
+    const mrhiUsePlace* places = &device->frameUsePlaces[pass->firstUse];
     uint32_t first = 0;
     for (uint32_t end = pass->useCount; first < end;)
     {
         uint32_t middle = first + (end - first) / 2;
-        bool before = uses[uses[middle].byResource].resource < object;
+        bool before = places[middle].resource < object;
         first = before ? middle + 1 : first;
         end = before ? end : middle;
     }
     for (uint32_t i = first; i < pass->useCount; ++i)
     {
-        const mrhiFrameUse* use = &uses[uses[i].byResource];
-        if (use->resource != object)
+        if (places[i].resource != object)
         {
             return false;
         }
+        const mrhiFrameUse* use = &uses[places[i].use];
         if ((kinds & MRHI_KIND(use->use)) == 0)
         {
             continue;

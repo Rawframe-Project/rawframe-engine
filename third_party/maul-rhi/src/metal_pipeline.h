@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Sirac Ozmen
 //
 // The Metal driver's shaders and pipelines. A shader holds a library per
-// entry point, compiled from the container's MSL or taken from its
-// metallib, and the Metal map; a pipeline holds its state and what its
+// entry point, taken from the container's metallib or compiled from its MSL
+// when the first pipeline needs it, and the Metal map; a pipeline holds its state and what its
 // frames bind, copied from the map, so that it outlives its shader.
 // Pipelines are made at the call, with no thread, and answered at the
 // next poll. Included by the driver's Objective-C files only.
@@ -69,7 +69,8 @@ typedef struct mrhiMetalPipelines
 
 // Makes a shader: success with its handle, mrhi_errorUnsupported for a
 // container without Metal code, mrhi_errorCapacity when the allocator
-// fails, or mrhi_errorPlatform when Metal refuses the code.
+// fails, or mrhi_errorPlatform when Metal refuses the metallib. MSL it
+// refuses is told by the pipelines, whose status is mrhi_errorPlatform.
 mrhiResult mrhiMetalCreateShader(const mrhiMetalPipelines* pipelines, const mrhiShaderDef* def,
                                  const mrhiContainer* container, uint64_t* handleOut);
 void mrhiMetalDestroyShader(const mrhiMetalPipelines* pipelines, uint64_t handle);
@@ -85,6 +86,14 @@ mrhiResult mrhiMetalCreateCompute(mrhiMetalPipelines* pipelines,
 mrhiResult mrhiMetalCreateGraphics(mrhiMetalPipelines* pipelines,
                                    const mrhiDriverGraphicsPipeline* pipeline, uint64_t tag,
                                    uint64_t* handleOut);
+
+// Compiles a pipeline whose creation left that to the program, on any
+// thread: success, mrhi_errorUnsupported for a workgroup past the
+// pipeline's threads, or mrhi_errorPlatform when Metal refuses.
+mrhiResult mrhiMetalBuild(const mrhiMetalPipelines* pipelines, uint64_t handle,
+                          const mrhiDriverComputePipeline* compute,
+                          const mrhiDriverGraphicsPipeline* graphics);
+
 // Drops a destroyed pipeline's answer, if it has not been polled yet, so
 // that it is never given.
 void mrhiMetalForgetPipeline(mrhiMetalPipelines* pipelines, uint64_t handle);

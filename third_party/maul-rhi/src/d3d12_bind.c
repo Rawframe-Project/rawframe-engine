@@ -13,11 +13,11 @@
 // written in place, as its offset often differs at each draw. A table the
 // same as the last of its place takes that one's descriptors again, and
 // one of the samplers the last one wrote takes those again. Pipelines of one container share a root
-// signature, so their tables and root blocks stay set between them; a pipeline of another container
-// needs its tables set again, as on Vulkan. A pipeline reading heaps points its heap tables at the
-// pass's heap's regions, its shader resource and unordered access tables at the same descriptors.
-// Each bind point keeps the buffers its tables use, moved at each draw or dispatch to the states
-// they need.
+// signature, so their tables and root blocks stay set between them; one of another container, or of
+// another shader made from the same, has the tables the pass set for its container set again. A
+// pipeline reading heaps points its heap tables at the pass's heap's regions, its shader resource
+// and unordered access tables at the same descriptors. Each bind point keeps the buffers its tables
+// use, moved at each draw or dispatch to the states they need.
 
 #include "d3d12_bind.h"
 
@@ -95,6 +95,38 @@ static void SetArguments(mrhiD3d12Recorder* recorder)
     }
 }
 
+// Sets a table's descriptors, those of its resources and its samplers.
+static void SetBoth(mrhiD3d12Recorder* recorder, uint32_t table, const mrhiD3d12Table* last)
+{
+    const mrhiD3d12Layout* layout = &recorder->pipeline->layout;
+    if (layout->resourceParameters[table] != MRHI_D3D12_NO_PARAMETER)
+    {
+        SetTable(recorder, layout->resourceParameters[table], last->views);
+    }
+    if (layout->samplerParameters[table] != MRHI_D3D12_NO_PARAMETER)
+    {
+        SetTable(recorder, layout->samplerParameters[table], last->samplers);
+    }
+}
+
+// Sets again the tables the pass has set for the pipeline's container, which
+// a new root signature drops and which stay set all the same.
+static void SetKept(mrhiD3d12Recorder* recorder)
+{
+    const mrhiD3d12Pipeline* pipeline = recorder->pipeline;
+    uint32_t point = PointOf(pipeline);
+    for (uint32_t t = 0; t < MRHI_D3D12_TABLES; ++t)
+    {
+        const mrhiD3d12Table* last = &recorder->lastTables[point][t];
+        if ((recorder->tablesSet[point] & (1u << t)) != 0 &&
+            memcmp(last->pipeline->digest, pipeline->digest, MRHI_DIGEST_BYTES) == 0)
+        {
+            recorder->boundCounts[point][t] = last->boundCount;
+            SetBoth(recorder, t, last);
+        }
+    }
+}
+
 void mrhiD3d12SetPipeline(mrhiD3d12Recorder* recorder, uint64_t handle)
 {
     const mrhiD3d12Pipeline* pipeline = &recorder->pipelines->pipelines[handle - 1];
@@ -103,7 +135,8 @@ void mrhiD3d12SetPipeline(mrhiD3d12Recorder* recorder, uint64_t handle)
     ID3D12GraphicsCommandList_SetPipelineState(list, pipeline->state);
     ID3D12RootSignature** root =
         pipeline->compute ? &recorder->computeRoot : &recorder->graphicsRoot;
-    if (*root != pipeline->root)
+    bool kept = *root == pipeline->root;
+    if (!kept)
     {
         *root = pipeline->root;
         if (pipeline->compute)
@@ -120,6 +153,10 @@ void mrhiD3d12SetPipeline(mrhiD3d12Recorder* recorder, uint64_t handle)
         recorder->computeTablesSet = pipeline->compute ? 0 : recorder->computeTablesSet;
     }
     SetArguments(recorder);
+    if (!kept)
+    {
+        SetKept(recorder);
+    }
 }
 
 void mrhiD3d12RestoreCompute(mrhiD3d12Recorder* recorder)
@@ -355,20 +392,6 @@ static void PutView(mrhiD3d12Recorder* recorder, const mrhiCommandBinding* bindi
     }
 }
 
-// Sets a table's descriptors, those of its resources and its samplers.
-static void SetBoth(mrhiD3d12Recorder* recorder, uint32_t table, const mrhiD3d12Table* last)
-{
-    const mrhiD3d12Layout* layout = &recorder->pipeline->layout;
-    if (layout->resourceParameters[table] != MRHI_D3D12_NO_PARAMETER)
-    {
-        SetTable(recorder, layout->resourceParameters[table], last->views);
-    }
-    if (layout->samplerParameters[table] != MRHI_D3D12_NO_PARAMETER)
-    {
-        SetTable(recorder, layout->samplerParameters[table], last->samplers);
-    }
-}
-
 void mrhiD3d12BindTable(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
 {
     const mrhiD3d12Pipeline* pipeline = recorder->pipeline;
@@ -378,10 +401,12 @@ void mrhiD3d12BindTable(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
     uint32_t count = (uint32_t)command->b;
     MRHI_ASSERT(count <= MRHI_MAX_TABLE_BINDINGS);
     mrhiD3d12Table* last = &recorder->lastTables[point][table];
-    if (last->command != nullptr && last->root == pipeline->root && last->command->b == count &&
+    if (last->command != nullptr && last->pipeline->root == pipeline->root &&
+        last->command->b == count &&
         memcmp(&last->command[1], &command[1], count * sizeof(mrhiCommand)) == 0)
     {
         recorder->boundCounts[point][table] = last->boundCount;
+        recorder->tablesSet[point] |= 1u << table;
         SetBoth(recorder, table, last);
         return;
     }
@@ -433,11 +458,12 @@ void mrhiD3d12BindTable(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
     recorder->boundCounts[point][table] = boundCount;
     *last = (mrhiD3d12Table){
         .command = command,
-        .root = pipeline->root,
+        .pipeline = pipeline,
         .views = GpuAt(&recorder->views, first),
         .samplers = recorder->samplerRun,
         .boundCount = boundCount,
     };
+    recorder->tablesSet[point] |= 1u << table;
     SetBoth(recorder, table, last);
 }
 

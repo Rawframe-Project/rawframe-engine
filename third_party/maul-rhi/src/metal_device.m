@@ -355,6 +355,14 @@ static mrhiResult CreateGraphicsPipeline(void* self, const mrhiDriverGraphicsPip
                : mrhi_errorCapacity;
 }
 
+static mrhiResult BuildPipeline(void* self, uint64_t handle,
+                                const mrhiDriverComputePipeline* compute,
+                                const mrhiDriverGraphicsPipeline* graphics)
+{
+    const MetalDevice* device = self;
+    return mrhiMetalBuild(&device->pipelines, handle, compute, graphics);
+}
+
 static void DestroyPipeline(void* self, uint64_t handle)
 {
     MetalDevice* device = self;
@@ -547,6 +555,7 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .destroyShader = DestroyShader,
     .createComputePipeline = CreateComputePipeline,
     .createGraphicsPipeline = CreateGraphicsPipeline,
+    .buildPipeline = BuildPipeline,
     .destroyPipeline = DestroyPipeline,
     .lossReport = LossReport,
     .acquireImage = AcquireImage,

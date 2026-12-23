@@ -84,13 +84,13 @@ static mrhiResult ExportCache(mrhiDevice* device, void* bytes, size_t capacity, 
     {
         return status;
     }
-    size_t payload = device->driver.vtable->exportPipelineCache(device->driver.self, nullptr, 0);
+    size_t needed = device->driver.vtable->exportPipelineCache(device->driver.self, nullptr, 0);
     // A driver's size that leaves no room for the header has failed.
-    if (payload > SIZE_MAX - HEADER_BYTES)
+    if (needed > SIZE_MAX - HEADER_BYTES)
     {
         return mrhi_errorPlatform;
     }
-    *sizeOut = HEADER_BYTES + payload;
+    *sizeOut = HEADER_BYTES + needed;
     if (bytes == nullptr)
     {
         return mrhi_success;
@@ -100,12 +100,20 @@ static mrhiResult ExportCache(mrhiDevice* device, void* bytes, size_t capacity, 
         return mrhi_errorCapacity;
     }
     uint8_t* data = bytes;
-    // The device is used by one thread at a time, so a driver whose cache
-    // changed size between the two calls has failed.
-    if (device->driver.vtable->exportPipelineCache(device->driver.self, data + HEADER_BYTES,
-                                                   payload) != payload)
+    // A pipeline built on another thread may have grown the cache since: it
+    // is taken as it stands where it fits, and else its new size is told. A
+    // cache loses nothing, so one that shrank has failed.
+    size_t room = capacity - HEADER_BYTES;
+    size_t payload =
+        device->driver.vtable->exportPipelineCache(device->driver.self, data + HEADER_BYTES, room);
+    if (payload < needed || payload > SIZE_MAX - HEADER_BYTES)
     {
         return mrhi_errorPlatform;
+    }
+    *sizeOut = HEADER_BYTES + payload;
+    if (payload > room)
+    {
+        return mrhi_errorCapacity;
     }
     // The header is built field by field over zeros, so nothing the
     // caller's bytes held stays in it.

@@ -377,6 +377,15 @@ static mrhiResult CreateGraphicsPipeline(void* self, const mrhiDriverGraphicsPip
         handleOut);
 }
 
+// On any thread, so it notes nothing.
+static mrhiResult BuildPipeline(void* self, uint64_t handle,
+                                const mrhiDriverComputePipeline* compute,
+                                const mrhiDriverGraphicsPipeline* graphics)
+{
+    const DeviceLayer* device = self;
+    return device->inner.vtable->buildPipeline(device->inner.self, handle, compute, graphics);
+}
+
 static void DestroyPipeline(void* self, uint64_t handle)
 {
     DeviceLayer* device = self;
@@ -585,6 +594,7 @@ static const mrhiDeviceDriverVtable s_deviceVtable = {
     .destroyShader = DestroyShader,
     .createComputePipeline = CreateComputePipeline,
     .createGraphicsPipeline = CreateGraphicsPipeline,
+    .buildPipeline = BuildPipeline,
     .destroyPipeline = DestroyPipeline,
     .lossReport = LossReport,
     .acquireImage = AcquireImage,

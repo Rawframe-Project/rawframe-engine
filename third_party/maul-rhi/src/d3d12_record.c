@@ -313,6 +313,7 @@ static void Forget(mrhiD3d12Recorder* recorder)
     recorder->pipeline = nullptr;
     memset(recorder->root, 0, sizeof(recorder->root));
     memset(recorder->boundCounts, 0, sizeof(recorder->boundCounts));
+    memset(recorder->tablesSet, 0, sizeof(recorder->tablesSet));
     recorder->computeTablesSet = 0;
     recorder->dispatched = false;
     memset(recorder->vertices, 0, sizeof(recorder->vertices));

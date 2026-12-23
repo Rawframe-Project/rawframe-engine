@@ -11,15 +11,16 @@
 
 #include "driver.h"
 
-// Counts the rules a compute pipeline breaks: each constant value names
+// Counts the rules a compute pipeline breaks: its shader and its entry
+// are there, the entry a compute one; each constant value names
 // a constant of the reflection, at most once, with a value its type
 // holds, and every required constant is given.
 uint32_t mrhiWalkComputePipeline(const mrhiDriverComputePipeline* pipeline);
 
 // Counts the rules a graphics pipeline breaks on a device with limits:
-// its constants, as a compute pipeline's, and the vertex inputs, color
-// outputs, blend sources, sample mask and inter-stage variables its def
-// must agree with.
+// its shader and entries, of their stages; its constants, as a compute pipeline's, and the vertex
+// inputs, color outputs, blend sources, sample mask and inter-stage variables its def must agree
+// with.
 uint32_t mrhiWalkGraphicsPipeline(const mrhiDriverGraphicsPipeline* pipeline,
                                   const mrhiLimits* limits);
 

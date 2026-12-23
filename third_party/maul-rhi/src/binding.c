@@ -41,27 +41,29 @@ static uint32_t TableSize(const mrhiReflection* reflection, uint32_t table)
     return count;
 }
 
-// The binding of a table's slot, with its position among the table's
-// bindings: or NULL for a slot the table lacks.
-static const mrhiShaderBinding* SlotOf(const mrhiReflection* reflection, uint32_t table,
-                                       uint32_t slot, uint32_t* positionOut)
+// Whether a reflection's binding is a table's slot.
+MRHI_NODISCARD static bool IsSlot(const mrhiShaderBinding* binding, uint32_t table, uint32_t slot)
 {
-    uint32_t position = 0;
-    for (uint32_t i = 0; i < reflection->bindingCount; ++i)
+    return binding->table == table && binding->slot == slot;
+}
+
+// The index of a table's slot in a reflection: or its bindingCount for a
+// slot the table lacks. The one expected is tried first, since a program
+// most often gives a table's bindings in their order.
+static uint32_t FindSlot(const mrhiReflection* reflection, uint32_t table, uint32_t slot,
+                         uint32_t expected)
+{
+    uint32_t count = reflection->bindingCount;
+    if (expected < count && IsSlot(&reflection->bindings[expected], table, slot))
     {
-        const mrhiShaderBinding* binding = &reflection->bindings[i];
-        if (binding->table != table)
-        {
-            continue;
-        }
-        if (binding->slot == slot)
-        {
-            *positionOut = position;
-            return binding;
-        }
-        ++position;
+        return expected;
     }
-    return nullptr;
+    uint32_t at = 0;
+    while (at < count && !IsSlot(&reflection->bindings[at], table, slot))
+    {
+        ++at;
+    }
+    return at;
 }
 
 // The access kinds that declare what a binding does: reading, writing,
@@ -315,17 +317,18 @@ mrhiResult mrhiPass_SetBindings(mrhiDevice* device, mrhiPassId id, uint32_t tabl
     }
     // Checked first, so that a refused table takes no room.
     mrhiCommandBinding recorded[MRHI_MAX_TABLE_BINDINGS];
-    bool seen[MRHI_MAX_TABLE_BINDINGS] = {0};
+    uint64_t seen[(MRHI_TABLES * MRHI_MAX_TABLE_BINDINGS + 63) / 64] = {0};
+    uint32_t at = 0;
     for (uint32_t i = 0; i < count; ++i)
     {
-        uint32_t position = 0;
-        const mrhiShaderBinding* slot = SlotOf(reflection, table, bindings[i].slot, &position);
-        if (slot == nullptr || seen[position])
+        at = FindSlot(reflection, table, bindings[i].slot, at);
+        if (at == reflection->bindingCount || (seen[at / 64] >> (at % 64) & 1) != 0)
         {
             return mrhiDeviceMisuse(device, mrhi_diagnosticBindingsSlot);
         }
-        seen[position] = true;
-        status = CheckBinding(device, pass, slot, &bindings[i], &recorded[i]);
+        seen[at / 64] |= UINT64_C(1) << (at % 64);
+        status = CheckBinding(device, pass, &reflection->bindings[at], &bindings[i], &recorded[i]);
+        ++at;
         if (status != mrhi_success)
         {
             return status == mrhi_errorInvalid
@@ -333,18 +336,24 @@ mrhiResult mrhiPass_SetBindings(mrhiDevice* device, mrhiPassId id, uint32_t tabl
                        : status;
         }
     }
-    mrhiCommand* records = mrhiTakeCommands(device, pass, 1 + count);
-    if (records == nullptr)
+    // A table the shader lacks counts as set, for the limit it shares with
+    // the vertex buffers, but no driver hears of it: its pipeline may have
+    // no place for one.
+    if (count > 0)
     {
-        return mrhi_errorCapacity;
-    }
-    for (uint32_t i = 0; i < count; ++i)
-    {
-        mrhiPutBinding(&records[1 + i], &recorded[i]);
+        mrhiCommand* records = mrhiTakeCommands(device, pass, 1 + count);
+        if (records == nullptr)
+        {
+            return mrhi_errorCapacity;
+        }
+        records[0] = (mrhiCommand){
+            .type = mrhiCommandBindings, .payload = (uint16_t)count, .a = table, .b = count};
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            mrhiPutBinding(&records[1 + i], &recorded[i]);
+        }
     }
     pass->tablesSet |= (uint8_t)(1u << table);
     memcpy(pass->tableDigests[table], reflection->digest, MRHI_DIGEST_BYTES);
-    records[0] = (mrhiCommand){
-        .type = mrhiCommandBindings, .payload = (uint16_t)count, .a = table, .b = count};
     return mrhi_success;
 }

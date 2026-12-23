@@ -6,8 +6,8 @@
 // make, which every pipeline of the shader shares; a pipeline holds its
 // state, a reference on the root signature, and what its frames bind,
 // copied, so that it outlives its shader. Pipelines are made at the
-// call, with no thread, and answered at the next poll. Included by the
-// driver's files only.
+// call, with no thread, and answered at the next poll, or compiled by the
+// program's thread (mrhiD3d12Build). Included by the driver's files only.
 
 #ifndef MAUL_RHI_SRC_D3D12_PIPELINE_H
 #define MAUL_RHI_SRC_D3D12_PIPELINE_H
@@ -25,6 +25,7 @@ typedef struct mrhiD3d12Shader
 {
     ID3D12RootSignature* root;
     mrhiD3d12Layout layout;
+    uint8_t digest[MRHI_DIGEST_BYTES];
     size_t bytes;
     unsigned char* block;
     uint32_t entryCount;
@@ -49,6 +50,9 @@ typedef struct mrhiD3d12Pipeline
     ID3D12CommandSignature* draw;
     ID3D12CommandSignature* drawIndexed;
     mrhiD3d12Layout layout;
+    // Its container's: pipelines of one have the same layout, though each
+    // shader made from it has a root signature of its own.
+    uint8_t digest[MRHI_DIGEST_BYTES];
     bool compute;
     bool vertexInfo;
     D3D_PRIMITIVE_TOPOLOGY topology;
@@ -117,6 +121,12 @@ mrhiResult mrhiD3d12CreateCompute(mrhiD3d12Pipelines* pipelines,
 mrhiResult mrhiD3d12CreateGraphics(mrhiD3d12Pipelines* pipelines,
                                    const mrhiDriverGraphicsPipeline* pipeline, uint64_t tag,
                                    uint64_t* handleOut);
+
+// Compiles a pipeline whose creation left that to the program, on any
+// thread: success, or mrhi_errorPlatform when D3D12 refuses.
+mrhiResult mrhiD3d12Build(mrhiD3d12Pipelines* pipelines, uint64_t handle,
+                          const mrhiDriverComputePipeline* compute,
+                          const mrhiDriverGraphicsPipeline* graphics);
 
 // Drops a destroyed pipeline's answer, if it has not been polled yet, so
 // that it is never given.

@@ -50,15 +50,27 @@ bool mrhiPoolIsLive(const mrhiPool* pool, uint32_t index1, uint32_t generation)
            pool->generations[index1 - 1] == generation;
 }
 
-void mrhiPoolRelease(mrhiPool* pool, uint32_t index1)
+void mrhiPoolRetire(mrhiPool* pool, uint32_t index1)
 {
     // Only a live slot is released, once.
     MRHI_ASSERT(index1 != 0 && index1 <= pool->capacity && pool->used > 0);
     MRHI_ASSERT((pool->generations[index1 - 1] & 1u) == 1u);
     ++pool->generations[index1 - 1];
+}
+
+void mrhiPoolFree(mrhiPool* pool, uint32_t index1)
+{
+    MRHI_ASSERT(index1 != 0 && index1 <= pool->capacity && pool->used > 0);
+    MRHI_ASSERT((pool->generations[index1 - 1] & 1u) == 0u);
     pool->nextFree[index1 - 1] = pool->freeHead;
     pool->freeHead = index1;
     --pool->used;
+}
+
+void mrhiPoolRelease(mrhiPool* pool, uint32_t index1)
+{
+    mrhiPoolRetire(pool, index1);
+    mrhiPoolFree(pool, index1);
 }
 
 void mrhiPoolUnacquire(mrhiPool* pool, uint32_t index1)

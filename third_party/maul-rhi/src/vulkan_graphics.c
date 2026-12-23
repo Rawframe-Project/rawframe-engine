@@ -264,13 +264,13 @@ static uint32_t StagesOf(const mrhiVulkanPipelines* pipelines,
     return 2;
 }
 
-// Makes the pipeline object for a laid-out pipeline.
-static VkResult Make(mrhiVulkanPipelines* pipelines, const mrhiDriverGraphicsPipeline* pipeline,
-                     mrhiVulkanPipeline* made)
+mrhiResult mrhiVulkanCompileGraphics(const mrhiVulkanPipelines* pipelines, mrhiVulkanPipeline* made,
+                                     const mrhiDriverGraphicsPipeline* pipeline,
+                                     mrhiVulkanConstant* room)
 {
     const mrhiGraphicsPipelineDef* def = pipeline->def;
     VkSpecializationInfo constants;
-    mrhiVulkanSpecialize(pipelines, pipeline->reflection, def->constants, def->constantCount,
+    mrhiVulkanSpecialize(room, pipeline->reflection, def->constants, def->constantCount,
                          &constants);
     char names[2][MRHI_VULKAN_NAME];
     VkPipelineShaderStageCreateInfo stages[2];
@@ -326,8 +326,16 @@ static VkResult Make(mrhiVulkanPipelines* pipelines, const mrhiDriverGraphicsPip
         .pDynamicState = &dynamic,
         .layout = made->layout,
     };
-    return pipelines->api->vkCreateGraphicsPipelines(pipelines->device, pipelines->cache, 1, &info,
-                                                     nullptr, &made->pipeline);
+    VkResult result = pipelines->api->vkCreateGraphicsPipelines(pipelines->device, pipelines->cache,
+                                                                1, &info, nullptr, &made->pipeline);
+    if (result != VK_SUCCESS)
+    {
+        made->pipeline = VK_NULL_HANDLE;
+        return mrhiVulkanStatus(result);
+    }
+    mrhiVulkanName(pipelines->api, pipelines->device, VK_OBJECT_TYPE_PIPELINE,
+                   MRHI_VULKAN_HANDLE(made->pipeline), def->label, def->labelLength);
+    return mrhi_success;
 }
 
 mrhiResult mrhiVulkanCreateGraphics(mrhiVulkanPipelines* pipelines,
@@ -348,18 +356,9 @@ mrhiResult mrhiVulkanCreateGraphics(mrhiVulkanPipelines* pipelines,
         mrhiVulkanGivePipeline(pipelines, handle);
         return status;
     }
-    VkResult result = Make(pipelines, pipeline, made);
-    if (result != VK_SUCCESS)
-    {
-        mrhiVulkanDropLayout(pipelines, made);
-        mrhiVulkanGivePipeline(pipelines, handle);
-        return mrhiVulkanStatus(result);
-    }
     made->bindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-    mrhiVulkanName(pipelines->api, pipelines->device, VK_OBJECT_TYPE_PIPELINE,
-                   MRHI_VULKAN_HANDLE(made->pipeline), pipeline->def->label,
-                   pipeline->def->labelLength);
-    mrhiVulkanAnswer(pipelines, handle, tag);
-    *handleOut = handle;
-    return mrhi_success;
+    status = pipeline->byProgram
+                 ? mrhiVulkanKeepRoom(pipelines, pipeline->def->constantCount, made)
+                 : mrhiVulkanCompileGraphics(pipelines, made, pipeline, pipelines->constants);
+    return mrhiVulkanFinish(pipelines, handle, status, pipeline->byProgram, tag, handleOut);
 }

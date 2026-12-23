@@ -325,6 +325,7 @@ mrhiResult mrhiVulkanCreateQuerySet(mrhiVulkanObjects* objects, const mrhiQueryS
     }
     mrhiVulkanName(objects->api, objects->device, VK_OBJECT_TYPE_QUERY_POOL,
                    MRHI_VULKAN_HANDLE(set->pool), def->label, def->labelLength);
+    objects->statisticsSets += def->kind == mrhi_queryPipelineStatistics ? 1 : 0;
     *handleOut = handle;
     return mrhi_success;
 }
@@ -334,5 +335,6 @@ void mrhiVulkanDestroyQuerySet(mrhiVulkanObjects* objects, uint64_t handle)
     mrhiVulkanQuerySet* set = &objects->querySets[handle - 1];
     objects->api->vkDestroyQueryPool(objects->device, set->pool, nullptr);
     set->pool = VK_NULL_HANDLE;
+    objects->statisticsSets -= set->kind == mrhi_queryPipelineStatistics ? 1 : 0;
     mrhiVulkanGiveSlot(&objects->querySetSlots, handle);
 }

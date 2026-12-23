@@ -8,14 +8,16 @@
 // the graphics queue, where the frame presents. A pass follows the passes
 // its waitFor names and the pass of its class before it, which keeps a
 // class in order across lanes. A lane's passes go in the frame's order
-// into batches, a new one where a pass follows another lane's pass and
-// after a pass another lane's follows. A batch is one command buffer: it
+// into batches, a new one where a pass follows another lane's pass that
+// its lane has not waited for in the frame, and after a pass that another
+// lane is the first to wait for. A batch is one command buffer: it
 // waits first for the batch before it on its lane, for the other lanes'
 // batches its first pass follows and, as its lane's first in the frame,
 // for every lane's work before the frame; and it signals its lane's
 // event last. Metal signals an event once the command buffer's earlier
 // commands finish, not the queue's, so the wait for the lane's batch
-// before is what makes a signal stand for the lane's work up to it.
+// before is what makes a signal stand for the lane's work up to it, and a
+// batch's wait hold for the lane's batches after it.
 // A native pass's command buffer is the program's, which takes no wait
 // at its start: a command buffer of the library's that only waits runs
 // before it on the graphics queue, which blocks there until the waits
@@ -110,7 +112,7 @@ typedef struct mrhiMetalLanes
     mrhiMetalBatch* batches;
     uint32_t batchCount;
     // By kept pass, by its id's index: its lane, its batch's index plus
-    // one, and whether a pass on another lane follows it.
+    // one, and whether a pass on another lane is the first to wait for it.
     mrhiMetalLane* passLanes;
     uint32_t* passBatches;
     bool* followed;
@@ -124,6 +126,12 @@ typedef struct mrhiMetalLanes
     uint32_t open[mrhiMetalLaneCount];
     id<MTLCommandBuffer> commands[mrhiMetalLaneCount];
     bool started[mrhiMetalLaneCount];
+    // By lane, the greatest value of each event that its command buffers of
+    // the frame wait for. A pass that needs no greater one opens no batch.
+    uint64_t waited[mrhiMetalLaneCount][MRHI_METAL_EVENTS];
+    // What the gates of the native passes since the last graphics batch
+    // wait for, which the next graphics batch waits for as well.
+    uint64_t gated[MRHI_METAL_EVENTS];
     // Whether a pass in each lane's open batch names a heap.
     bool heaped[mrhiMetalLaneCount];
     uint32_t lastOf[MRHI_PASS_CLASSES];
@@ -148,20 +156,21 @@ void mrhiMetalCommit(mrhiMetalCommits* commits, id<MTLCommandBuffer> commands);
 void mrhiMetalCompleted(mrhiMetalCommits* commits);
 
 // Begins a frame's recording: places each pass on its lane, marks the
-// passes another lane follows, and opens the graphics lane's first batch,
-// whose command buffer it returns.
+// passes another lane is the first to wait for, and opens the graphics
+// lane's first batch, whose command buffer it returns.
 id<MTLCommandBuffer> mrhiMetalBeginLanes(mrhiMetalLanes* lanes, const mrhiDriverFrame* frame,
                                          mrhiMetalCommits* commits);
 
 // Before a pass records: returns its lane's command buffer, in a new
-// batch where it follows another lane's pass, or where it takes an object
-// out of the sealed state that a heap may have read, waiting first for the timestamps the frame
+// batch where it follows another lane's pass that its lane has not waited
+// for in the frame, or where it takes an object out of the sealed state
+// that a heap may have read, waiting first for the timestamps the frame
 // wrote so far to be settled where the pass resolves some.
 id<MTLCommandBuffer> mrhiMetalEnterPass(mrhiMetalLanes* lanes, const mrhiDriverPass* pass,
                                         bool resolvesTimestamps);
 
-// After a pass recorded: commits its batch when another lane's pass
-// follows it.
+// After a pass recorded: commits its batch when a pass on another lane is
+// the first to wait for it.
 void mrhiMetalLeavePass(mrhiMetalLanes* lanes, const mrhiDriverPass* pass);
 
 // Runs a native pass: commits the graphics lane's batch, a command

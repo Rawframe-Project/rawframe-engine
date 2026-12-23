@@ -38,6 +38,11 @@ MRHI_NODISCARD bool mrhiPoolIsLive(const mrhiPool* pool, uint32_t index1, uint32
 // Frees a live slot and ends its ids.
 void mrhiPoolRelease(mrhiPool* pool, uint32_t index1);
 
+// The two halves of a release: the id goes stale, and later the slot is
+// free to take.
+void mrhiPoolRetire(mrhiPool* pool, uint32_t index1);
+void mrhiPoolFree(mrhiPool* pool, uint32_t index1);
+
 // Gives back the slot the last acquire took, as if it had never been
 // taken: its generation and the free list as they were, so the next
 // acquire hands out the same id.

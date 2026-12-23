@@ -7,6 +7,7 @@
 
 #include "invariant.h"
 #include "label.h"
+#include "pipeline_build.h"
 #include "pipeline_core.h"
 
 #include <float.h>
@@ -142,11 +143,12 @@ void mrhiUntakePipelineSlot(mrhiDevice* device, uint32_t index1)
     mrhiPoolUnacquire(&device->pipelines, index1);
 }
 
-mrhiRequestId mrhiStartPipeline(mrhiDevice* device, uint32_t index1)
+mrhiRequestId mrhiStartPipeline(mrhiDevice* device, uint32_t index1, uint32_t generation)
 {
     ++device->pendingCount;
     uint32_t request = mrhiTakeDeviceRequest(device);
     MRHI_ASSERT(request == device->pipelineSlots[index1 - 1].request);
+    mrhiOpenBuild(device, index1, generation);
     return (mrhiRequestId){request, 1};
 }
 
@@ -185,6 +187,11 @@ static mrhiShaderSlot* CheckComputeDef(mrhiDevice* device, const mrhiComputePipe
         device, MRHI_DEF_HEAD(def), COMPUTE_PIPELINE_DEF_COOKIE, def->shader, statusOut);
     if (shader == nullptr)
     {
+        return nullptr;
+    }
+    if (!mrhiCheckPipelineBuild(device, def->build))
+    {
+        *statusOut = mrhi_errorInvalid;
         return nullptr;
     }
     const mrhiReflection* reflection = shader->reflection;
@@ -252,18 +259,28 @@ mrhiResult mrhiCreateComputePipeline(mrhiDevice* device, const mrhiComputePipeli
         .entry = entry,
         .constants = def->constants,
         .constantCount = def->constantCount,
+        .byProgram = def->build == mrhi_buildByProgram,
     };
-    status = mrhiDriverStatus(device, device->driver.vtable->createComputePipeline(
-                                          device->driver.self, &pipeline,
-                                          mrhiPipelineTag(device, index1), &slot->handle));
+    status = mrhiMakePipeline(device, index1, &pipeline, nullptr);
     if (status != mrhi_success)
     {
         mrhiUntakePipelineSlot(device, index1);
         return status;
     }
     *pipelineOut = (mrhiComputePipelineId){index1, generation};
-    *requestOut = mrhiStartPipeline(device, index1);
+    *requestOut = mrhiStartPipeline(device, index1, generation);
     return mrhi_success;
+}
+
+void mrhiFreePipelineSlot(mrhiDevice* device, uint32_t index1)
+{
+    // The driver and the reflection may give memory back to the allocator,
+    // and a hook naming the pipeline then finds it gone.
+    mrhiPipelineSlot ended = device->pipelineSlots[index1 - 1];
+    device->pipelineSlots[index1 - 1] = (mrhiPipelineSlot){0};
+    mrhiPoolFree(&device->pipelines, index1);
+    device->driver.vtable->destroyPipeline(device->driver.self, ended.handle);
+    mrhiReleaseReflection(&device->allocator, ended.reflection);
 }
 
 mrhiResult mrhiDestroyPipeline(mrhiDevice* device, mrhiPipelineKind kind, uint32_t index1,
@@ -280,14 +297,13 @@ mrhiResult mrhiDestroyPipeline(mrhiDevice* device, mrhiPipelineKind kind, uint32
         --device->pendingCount;
         mrhiQueueAnswer(device, mrhi_devicePipelineReady, slot->request, mrhi_errorStale);
     }
-    // The id goes stale first: the driver and the reflection may give
-    // memory back to the allocator, and a hook naming the pipeline then
-    // finds it gone.
-    mrhiPipelineSlot ended = *slot;
-    *slot = (mrhiPipelineSlot){0};
-    mrhiPoolRelease(&device->pipelines, index1);
-    device->driver.vtable->destroyPipeline(device->driver.self, ended.handle);
-    mrhiReleaseReflection(&device->allocator, ended.reflection);
+    // The id goes stale at once. A thread that builds the pipeline keeps
+    // the slot, which is freed once it is done.
+    mrhiPoolRetire(&device->pipelines, index1);
+    if (mrhiCloseBuild(device, index1))
+    {
+        mrhiFreePipelineSlot(device, index1);
+    }
     return mrhi_success;
 }
 
@@ -316,8 +332,27 @@ void mrhiLosePipelines(mrhiDevice* device)
             slot->state = mrhiPipelineFailed;
             --device->pendingCount;
             mrhiQueueAnswer(device, mrhi_devicePipelineReady, slot->request, mrhi_errorDeviceLost);
+            mrhiEndBuild(device, i + 1);
         }
     }
+}
+
+void mrhiAnswerPipeline(mrhiDevice* device, uint32_t index1, mrhiResult outcome)
+{
+    mrhiPipelineSlot* slot = &device->pipelineSlots[index1 - 1];
+    if (slot->state != mrhiPipelinePending)
+    {
+        return;
+    }
+    if (outcome == mrhi_errorDeviceLost)
+    {
+        // The loss answers this one with the rest, after its notice.
+        mrhiLoseDevice(device);
+        return;
+    }
+    slot->state = outcome == mrhi_success ? mrhiPipelineReady : mrhiPipelineFailed;
+    --device->pendingCount;
+    mrhiQueueAnswer(device, mrhi_devicePipelineReady, slot->request, outcome);
 }
 
 void mrhiFinishPipeline(mrhiDevice* device, uint64_t tag, mrhiResult outcome)
@@ -337,18 +372,22 @@ void mrhiFinishPipeline(mrhiDevice* device, uint64_t tag, mrhiResult outcome)
     {
         return;
     }
-    slot->state = outcome == mrhi_success ? mrhiPipelineReady : mrhiPipelineFailed;
-    --device->pendingCount;
-    mrhiQueueAnswer(device, mrhi_devicePipelineReady, request, outcome);
+    if (!mrhiHoldsAnswer(device, index1, outcome))
+    {
+        mrhiAnswerPipeline(device, index1, outcome);
+    }
 }
 
 void mrhiDestroyPipelines(mrhiDevice* device)
 {
+    // No thread builds any more; what the builds left goes first.
+    mrhiTakeBuilt(device);
     for (uint32_t i = 0; i < device->budgets.pipelines; ++i)
     {
         mrhiPipelineSlot* slot = &device->pipelineSlots[i];
         if (slot->reflection != nullptr)
         {
+            mrhiEndBuild(device, i + 1);
             device->driver.vtable->destroyPipeline(device->driver.self, slot->handle);
             mrhiReleaseReflection(&device->allocator, slot->reflection);
             *slot = (mrhiPipelineSlot){0};

@@ -235,6 +235,12 @@ void mrhiVulkanBeginPass(mrhiVulkanRecording* recording)
     recording->pipeline = nullptr;
     memset(recording->root, 0, sizeof(recording->root));
     recording->tablesBound = 0;
+    uint32_t depthRead = pass->depthTarget.readOnly ? pass->depthTarget.resource.index1 : 0;
+    for (uint32_t t = 0; t < MRHI_VULKAN_TABLES && depthRead != recording->depthRead; ++t)
+    {
+        recording->lastTables[t].command = nullptr;
+    }
+    recording->depthRead = depthRead;
     recording->dispatched = false;
     if (!HasTargets(pass))
     {
@@ -371,31 +377,36 @@ static VkImageLayout SampledLayout(const mrhiVulkanRecording* recording, uint32_
                : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 }
 
-// Fills one descriptor write from a binding record.
-static void WriteOf(mrhiVulkanRecording* recording, const mrhiCommandBinding* binding,
-                    VkWriteDescriptorSet* write, VkDescriptorBufferInfo* buffer,
-                    VkDescriptorImageInfo* image)
+static VkDescriptorType TypeOf(mrhiBindingKind kind)
 {
-    write->dstBinding = binding->slot;
-    write->descriptorCount = 1;
-    write->pBufferInfo = buffer;
-    write->pImageInfo = image;
+    static const VkDescriptorType types[] = {
+        [mrhi_bindingUniformBuffer] = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+        [mrhi_bindingStorageBuffer] = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+        [mrhi_bindingReadOnlyStorageBuffer] = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+        [mrhi_bindingSampler] = VK_DESCRIPTOR_TYPE_SAMPLER,
+        [mrhi_bindingSampledTexture] = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+        [mrhi_bindingStorageTexture] = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+    };
+    MRHI_ASSERT(kind != mrhi_bindingNone && kind <= mrhi_bindingStorageTexture);
+    return types[kind];
+}
+
+// What a binding record's descriptor is written from.
+static mrhiVulkanInfo InfoOf(mrhiVulkanRecording* recording, const mrhiCommandBinding* binding)
+{
     switch (binding->kind)
     {
     case mrhi_bindingUniformBuffer:
     case mrhi_bindingStorageBuffer:
     case mrhi_bindingReadOnlyStorageBuffer:
-        write->descriptorType = binding->kind == mrhi_bindingUniformBuffer
-                                    ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
-                                    : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        *buffer = (VkDescriptorBufferInfo){mrhiVulkanFrameBuffer(recording, binding->object),
-                                           binding->offset, binding->size};
-        return;
+        return (mrhiVulkanInfo){
+            .buffer = {mrhiVulkanFrameBuffer(recording, binding->object), binding->offset,
+                       binding->size},
+        };
     case mrhi_bindingSampler:
-        write->descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
-        *image = (VkDescriptorImageInfo){
-            .sampler = recording->frames->objects->samplers[binding->offset - 1]};
-        return;
+        return (mrhiVulkanInfo){
+            .image = {.sampler = recording->frames->objects->samplers[binding->offset - 1]},
+        };
     default:
         break;
     }
@@ -411,43 +422,132 @@ static void WriteOf(mrhiVulkanRecording* recording, const mrhiCommandBinding* bi
         .layers = (uint32_t)binding->size,
         .usage = storage ? VK_IMAGE_USAGE_STORAGE_BIT : VK_IMAGE_USAGE_SAMPLED_BIT,
     };
-    write->descriptorType =
-        storage ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-    *image = (VkDescriptorImageInfo){
-        .imageView = TakeView(recording, &texture, &shape),
-        .imageLayout =
-            storage ? VK_IMAGE_LAYOUT_GENERAL : SampledLayout(recording, binding->object),
+    return (mrhiVulkanInfo){
+        .image = {.imageView = TakeView(recording, &texture, &shape),
+                  .imageLayout = storage ? VK_IMAGE_LAYOUT_GENERAL
+                                         : SampledLayout(recording, binding->object)},
     };
+}
+
+// Whether two pipelines are of one container, whose sets fit both, be it of
+// one shader made from it or of two.
+MRHI_NODISCARD static bool IsOfContainer(const mrhiVulkanPipeline* a, const mrhiVulkanPipeline* b)
+{
+    return a == b || memcmp(a->digest, b->digest, MRHI_DIGEST_BYTES) == 0;
+}
+
+static void BindSet(mrhiVulkanRecording* recording, uint32_t table, VkDescriptorSet set)
+{
+    const mrhiVulkanPipeline* pipeline = recording->pipeline;
+    recording->frames->api->vkCmdBindDescriptorSets(recording->slot->commands, pipeline->bindPoint,
+                                                    pipeline->layout, table, 1, &set, 0, nullptr);
+    recording->tables[table] = set;
+    recording->tableOwners[table] = pipeline;
+    recording->tablesBound |= 1u << table;
+}
+
+// Whether a binding's record is the one at its place in the table before.
+MRHI_NODISCARD static bool IsSame(const mrhiCommand* record, const mrhiCommand* before)
+{
+    return memcmp(record, before, sizeof(*record)) == 0;
 }
 
 void mrhiVulkanBindTable(mrhiVulkanRecording* recording, const mrhiCommand* command)
 {
     const mrhiVulkanPipeline* pipeline = recording->pipeline;
     MRHI_ASSERT(pipeline != nullptr && command->a < pipeline->setCount);
-    VkDescriptorSet set = TakeSet(recording, pipeline->sets[command->a]);
-    if (set == VK_NULL_HANDLE)
+    uint32_t count = (uint32_t)command->b;
+    MRHI_ASSERT(count <= MRHI_MAX_TABLE_BINDINGS);
+    // A program that draws many objects sets much the same table again, so
+    // only what differs from the last one is looked up.
+    mrhiVulkanTable* last = &recording->lastTables[command->a];
+    const mrhiCommand* before = last->command;
+    uint32_t countBefore = before != nullptr ? (uint32_t)before->b : 0;
+    last->command = nullptr;
+    uint32_t changed = 0;
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        const mrhiCommand* record = &command[1 + i];
+        if (i >= countBefore || !IsSame(record, &before[1 + i]))
+        {
+            mrhiCommandBinding binding;
+            memcpy(&binding, record, sizeof(binding));
+            last->infos[i] = InfoOf(recording, &binding);
+            ++changed;
+        }
+    }
+    VkDescriptorSetLayout layout = pipeline->sets[command->a];
+    if (before == nullptr || changed != 0 || count != countBefore || last->layout != layout)
+    {
+        last->set = TakeSet(recording, layout);
+        if (last->set == VK_NULL_HANDLE)
+        {
+            return;
+        }
+        VkWriteDescriptorSet writes[MRHI_MAX_TABLE_BINDINGS];
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            mrhiCommandBinding binding;
+            memcpy(&binding, &command[1 + i], sizeof(binding));
+            writes[i] = (VkWriteDescriptorSet){
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .dstSet = last->set,
+                .dstBinding = binding.slot,
+                .descriptorCount = 1,
+                .descriptorType = TypeOf(binding.kind),
+                .pImageInfo = &last->infos[i].image,
+                .pBufferInfo = &last->infos[i].buffer,
+            };
+        }
+        recording->frames->api->vkUpdateDescriptorSets(recording->frames->device, count, writes, 0,
+                                                       nullptr);
+    }
+    last->layout = layout;
+    last->command = command;
+    BindSet(recording, command->a, last->set);
+}
+
+void mrhiVulkanBindPipeline(mrhiVulkanRecording* recording)
+{
+    const mrhiVulkanPipeline* pipeline = recording->pipeline;
+    recording->frames->api->vkCmdBindPipeline(recording->slot->commands, pipeline->bindPoint,
+                                              pipeline->pipeline);
+    if (pipeline->rootStages != 0)
+    {
+        recording->frames->api->vkCmdPushConstants(recording->slot->commands, pipeline->layout,
+                                                   pipeline->rootStages, 0, pipeline->rootBytes,
+                                                   recording->root);
+    }
+    // The pass's heap, bound again with each pipeline reading heaps,
+    // since pipelines of other table layouts disturb it.
+    uint64_t heap = recording->pass->heap;
+    if (pipeline->heap && heap != 0)
+    {
+        VkDescriptorSet set = mrhiVulkanHeapSet(recording->frames->heaps, heap);
+        recording->frames->api->vkCmdBindDescriptorSets(recording->slot->commands,
+                                                        pipeline->bindPoint, pipeline->layout,
+                                                        MRHI_VULKAN_TABLES, 1, &set, 0, nullptr);
+    }
+}
+
+void mrhiVulkanSetPipeline(mrhiVulkanRecording* recording, const mrhiCommand* command)
+{
+    const mrhiVulkanPipeline* before = recording->pipeline;
+    const mrhiVulkanPipeline* pipeline = &recording->frames->pipelines->pipelines[command->b - 1];
+    recording->pipeline = pipeline;
+    mrhiVulkanBindPipeline(recording);
+    if (before == nullptr || IsOfContainer(before, pipeline))
     {
         return;
     }
-    VkWriteDescriptorSet writes[MRHI_MAX_TABLE_BINDINGS];
-    VkDescriptorBufferInfo buffers[MRHI_MAX_TABLE_BINDINGS];
-    VkDescriptorImageInfo images[MRHI_MAX_TABLE_BINDINGS];
-    uint32_t count = (uint32_t)command->b;
-    MRHI_ASSERT(count <= MRHI_MAX_TABLE_BINDINGS);
-    for (uint32_t i = 0; i < count; ++i)
+    // A set bound under another layout may have disturbed the tables set for
+    // this one, which stay set all the same.
+    for (uint32_t t = 0; t < pipeline->setCount; ++t)
     {
-        mrhiCommandBinding binding;
-        memcpy(&binding, &command[1 + i], sizeof(binding));
-        writes[i] = (VkWriteDescriptorSet){
-            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-            .dstSet = set,
-        };
-        WriteOf(recording, &binding, &writes[i], &buffers[i], &images[i]);
+        if ((recording->tablesBound & (1u << t)) != 0 &&
+            IsOfContainer(recording->tableOwners[t], pipeline))
+        {
+            BindSet(recording, t, recording->tables[t]);
+        }
     }
-    const mrhiVulkanDevice* api = recording->frames->api;
-    api->vkUpdateDescriptorSets(recording->frames->device, count, writes, 0, nullptr);
-    api->vkCmdBindDescriptorSets(recording->slot->commands, pipeline->bindPoint, pipeline->layout,
-                                 command->a, 1, &set, 0, nullptr);
-    recording->tables[command->a] = set;
-    recording->tablesBound |= 1u << command->a;
 }

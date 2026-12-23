@@ -390,8 +390,8 @@ static mrhiDiagnosticCode PlanResource(mrhiDevice* device, uint32_t slot)
         const mrhiFrameUse* use = &device->frameUses[at - 1];
         uint32_t p = use->pass;
         const mrhiFramePass* pass = &device->framePasses[p];
-        device->frameUses[pass->firstUse + device->frameCounts[p]++].byResource =
-            at - 1 - pass->firstUse;
+        device->frameUsePlaces[pass->firstUse + device->frameCounts[p]++] =
+            (mrhiUsePlace){.resource = slot, .use = at - 1 - pass->firstUse};
         at = use->next;
         if (!pass->kept)
         {

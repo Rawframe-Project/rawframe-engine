@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
 //
-// The Metal driver's shaders and pipelines. MSL is compiled without fast
+// The Metal driver's shaders and pipelines. An entry's MSL is compiled when
+// the first pipeline needs it, on that pipeline's thread, without fast
 // math, which the family's floating-point rules forbid; a metallib
 // carries the choices its cook made. Each entry point is a function of
 // its own name, specialized with the pipeline's constants as function
@@ -16,11 +17,27 @@
 #include "metal_names.h"
 #include "reflection.h"
 
+#include <os/lock.h>
 #include <stdalign.h>
 #include <string.h>
 
-// A shader: a library per entry, the root block's buffer index, each
-// entry's buffer sizes index and each binding's index in its class.
+// An entry's code: where its MSL lies in the shader's, and its library, once
+// the first pipeline has had it compiled, or nil for one Metal refused. The
+// lock is held for the compile, so that threads that need the entry at once
+// compile it once.
+typedef struct MetalEntry
+{
+    os_unfair_lock lock;
+    bool compiled;
+    uint32_t mslOffset;
+    uint32_t mslLength;
+    id<MTLLibrary> library;
+} MetalEntry;
+
+// A shader: its label, its container's MSL, which is one copy however many
+// entries name a part of it (NULL with a metallib), its entries' code, the
+// root block's buffer index, each entry's buffer sizes index and each
+// binding's index in its class.
 typedef struct MetalShader
 {
     size_t bytes;
@@ -28,7 +45,9 @@ typedef struct MetalShader
     uint32_t bindingCount;
     uint8_t root;
     mrhiMetalHeaps heaps;
-    id<MTLLibrary>* libraries;
+    NSString* label;
+    const uint8_t* msl;
+    MetalEntry* entries;
     uint8_t* sizes;
     uint8_t* indices;
 } MetalShader;
@@ -66,8 +85,8 @@ MTLCompileOptions* mrhiMetalCompileOptions(void)
 }
 
 // Fills every entry's library from the metallib, which holds them all.
-static bool TakeMetallib(id<MTLDevice> device, const mrhiContainer* container, NSString* label,
-                         id<MTLLibrary>* libraries)
+static bool TakeMetallib(id<MTLDevice> device, const mrhiContainer* container,
+                         const MetalShader* shader)
 {
     dispatch_data_t data = dispatch_data_create(container->metallib, container->metallibBytes,
                                                 nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
@@ -78,47 +97,55 @@ static bool TakeMetallib(id<MTLDevice> device, const mrhiContainer* container, N
     {
         return false;
     }
-    if (label != nil)
+    if (shader->label != nil)
     {
-        library.label = label;
+        library.label = shader->label;
     }
     for (uint32_t i = 0; i < container->entryCount; ++i)
     {
-        libraries[i] = [library retain];
+        shader->entries[i].library = [library retain];
+        shader->entries[i].compiled = true;
     }
     [library release];
     return true;
 }
 
-// Fills each entry's library from its MSL, releasing those made when
-// Metal refuses one.
-static bool CompileMsl(id<MTLDevice> device, const mrhiContainer* container, NSString* label,
-                       id<MTLLibrary>* libraries)
+// An entry's library, compiled by the first to ask, while others that need
+// it wait: nil when Metal refuses it, now or before.
+static id<MTLLibrary> LibraryOf(id<MTLDevice> device, const MetalShader* shader, uint32_t index)
 {
-    MTLCompileOptions* options = mrhiMetalCompileOptions();
-    for (uint32_t i = 0; i < container->entryCount; ++i)
+    MetalEntry* entry = &shader->entries[index];
+    os_unfair_lock_lock(&entry->lock);
+    if (!entry->compiled)
     {
-        mrhiMetalEntry entry = mrhiContainerMetalEntry(container, i);
-        NSString* source = [[[NSString alloc] initWithBytes:container->msl + entry.mslOffset
-                                                     length:entry.mslLength
-                                                   encoding:NSUTF8StringEncoding] autorelease];
+        NSString* source = [[NSString alloc] initWithBytes:shader->msl + entry->mslOffset
+                                                    length:entry->mslLength
+                                                  encoding:NSUTF8StringEncoding];
         NSError* error = nil;
-        libraries[i] =
-            source == nil ? nil : [device newLibraryWithSource:source options:options error:&error];
-        if (libraries[i] == nil)
+        entry->library = source == nil ? nil
+                                       : [device newLibraryWithSource:source
+                                                              options:mrhiMetalCompileOptions()
+                                                                error:&error];
+        [source release];
+        if (shader->label != nil)
         {
-            for (uint32_t made = 0; made < i; ++made)
-            {
-                [libraries[made] release];
-            }
-            return false;
+            entry->library.label = shader->label;
         }
-        if (label != nil)
-        {
-            libraries[i].label = label;
-        }
+        entry->compiled = true;
     }
-    return true;
+    id<MTLLibrary> library = entry->library;
+    os_unfair_lock_unlock(&entry->lock);
+    return library;
+}
+
+static void FreeShader(const mrhiMetalPipelines* pipelines, MetalShader* shader)
+{
+    for (uint32_t i = 0; i < shader->entryCount; ++i)
+    {
+        [shader->entries[i].library release];
+    }
+    [shader->label release];
+    mrhiRelease(pipelines->allocator, shader, shader->bytes, alignof(MetalShader));
 }
 
 mrhiResult mrhiMetalCreateShader(const mrhiMetalPipelines* pipelines, const mrhiShaderDef* def,
@@ -129,7 +156,10 @@ mrhiResult mrhiMetalCreateShader(const mrhiMetalPipelines* pipelines, const mrhi
         return mrhi_errorUnsupported;
     }
     mrhiLayout layout = {.size = sizeof(MetalShader)};
-    size_t librariesAt = mrhiLayoutAdd(&layout, container->entryCount, sizeof(id), alignof(id));
+    size_t entriesAt =
+        mrhiLayoutAdd(&layout, container->entryCount, sizeof(MetalEntry), alignof(MetalEntry));
+    size_t mslBytes = container->metallib == nullptr ? container->mslBytes : 0;
+    size_t mslAt = mrhiLayoutAdd(&layout, mslBytes, 1, 1);
     size_t sizesAt = mrhiLayoutAdd(&layout, container->entryCount, 1, 1);
     size_t indicesAt = mrhiLayoutAdd(&layout, container->bindingCount, 1, 1);
     MetalShader* shader =
@@ -146,29 +176,38 @@ mrhiResult mrhiMetalCreateShader(const mrhiMetalPipelines* pipelines, const mrhi
         .bindingCount = container->bindingCount,
         .root = mrhiContainerMetalRoot(container),
         .heaps = mrhiContainerMetalHeaps(container),
-        .libraries = (id<MTLLibrary>*)(void*)(block + librariesAt),
+        .msl = mslBytes != 0 ? block + mslAt : nullptr,
+        .entries = (MetalEntry*)(void*)(block + entriesAt),
         .sizes = block + sizesAt,
         .indices = block + indicesAt,
     };
     for (uint32_t i = 0; i < container->entryCount; ++i)
     {
-        shader->sizes[i] = mrhiContainerMetalEntry(container, i).sizesIndex;
+        mrhiMetalEntry entry = mrhiContainerMetalEntry(container, i);
+        shader->sizes[i] = entry.sizesIndex;
+        shader->entries[i] = (MetalEntry){
+            .lock = OS_UNFAIR_LOCK_INIT,
+            .mslOffset = entry.mslOffset,
+            .mslLength = entry.mslLength,
+        };
     }
     for (uint32_t i = 0; i < container->bindingCount; ++i)
     {
         shader->indices[i] = mrhiContainerMetalIndex(container, i);
     }
+    if (mslBytes != 0)
+    {
+        memcpy(block + mslAt, container->msl, mslBytes);
+    }
     bool made = false;
     @autoreleasepool
     {
-        NSString* label = mrhiMetalLabel(def->label, def->labelLength);
-        made = container->metallib != nullptr
-                   ? TakeMetallib(pipelines->device, container, label, shader->libraries)
-                   : CompileMsl(pipelines->device, container, label, shader->libraries);
+        shader->label = [mrhiMetalLabel(def->label, def->labelLength) retain];
+        made = container->metallib == nullptr || TakeMetallib(pipelines->device, container, shader);
     }
     if (!made)
     {
-        mrhiRelease(pipelines->allocator, shader, shader->bytes, alignof(MetalShader));
+        FreeShader(pipelines, shader);
         return mrhi_errorPlatform;
     }
     *handleOut = HandleOf(shader);
@@ -177,12 +216,7 @@ mrhiResult mrhiMetalCreateShader(const mrhiMetalPipelines* pipelines, const mrhi
 
 void mrhiMetalDestroyShader(const mrhiMetalPipelines* pipelines, uint64_t handle)
 {
-    MetalShader* shader = PointerOf(handle);
-    for (uint32_t i = 0; i < shader->entryCount; ++i)
-    {
-        [shader->libraries[i] release];
-    }
-    mrhiRelease(pipelines->allocator, shader, shader->bytes, alignof(MetalShader));
+    FreeShader(pipelines, PointerOf(handle));
 }
 
 // Sets one constant, in its type, on the values a function is made with.
@@ -220,9 +254,9 @@ static void SetConstant(MTLFunctionConstantValues* values, mrhiConstantType type
 
 // An entry's function with a pipeline's constants, retained; nil when
 // Metal refuses.
-static id<MTLFunction> NewFunction(const MetalShader* shader, const mrhiReflection* reflection,
-                                   uint32_t entry, const mrhiConstantValue* constants,
-                                   uint32_t count)
+static id<MTLFunction> NewFunction(id<MTLDevice> device, const MetalShader* shader,
+                                   const mrhiReflection* reflection, uint32_t entry,
+                                   const mrhiConstantValue* constants, uint32_t count)
 {
     const mrhiShaderEntry* found = &reflection->entries[entry];
     NSString* name = [[[NSString alloc] initWithBytes:reflection->names + found->nameOffset
@@ -241,7 +275,9 @@ static id<MTLFunction> NewFunction(const MetalShader* shader, const mrhiReflecti
         SetConstant(values, type, constants[i].id, constants[i].value);
     }
     NSError* error = nil;
-    return [shader->libraries[entry] newFunctionWithName:name constantValues:values error:&error];
+    return [LibraryOf(device, shader, entry) newFunctionWithName:name
+                                                  constantValues:values
+                                                           error:&error];
 }
 
 // A pipeline of a shader, with its bindings taken from the reflection
@@ -303,6 +339,62 @@ static void Answer(mrhiMetalPipelines* pipelines, const mrhiMetalPipeline* pipel
     ++pipelines->pendingCount;
 }
 
+// Finishes a pipeline's creation: its answer queued, or none for one the
+// program has built, or all of it freed with the status.
+static mrhiResult Finish(mrhiMetalPipelines* pipelines, mrhiMetalPipeline* made, mrhiResult status,
+                         bool byProgram, uint64_t tag, uint64_t* handleOut)
+{
+    if (status != mrhi_success)
+    {
+        FreePipeline(pipelines, made);
+        return status;
+    }
+    if (byProgram)
+    {
+        *handleOut = HandleOf(made);
+        return mrhi_success;
+    }
+    Answer(pipelines, made, tag, handleOut);
+    return mrhi_success;
+}
+
+// Makes a compute pipeline state, on any thread: it writes nothing but the
+// pipeline and, behind its lock, the entry's library.
+static mrhiResult MakeCompute(const mrhiMetalPipelines* pipelines, const MetalShader* shader,
+                              const mrhiDriverComputePipeline* pipeline, mrhiMetalPipeline* made)
+{
+    @autoreleasepool
+    {
+        id<MTLFunction> function =
+            NewFunction(pipelines->device, shader, pipeline->reflection, pipeline->entry,
+                        pipeline->constants, pipeline->constantCount);
+        if (function == nil)
+        {
+            return mrhi_errorPlatform;
+        }
+        MTLComputePipelineDescriptor* descriptor =
+            [[[MTLComputePipelineDescriptor alloc] init] autorelease];
+        descriptor.computeFunction = function;
+        if (pipeline->labelLength > 0)
+        {
+            descriptor.label = mrhiMetalLabel(pipeline->label, pipeline->labelLength);
+        }
+        NSError* error = nil;
+        id<MTLComputePipelineState> state =
+            [pipelines->device newComputePipelineStateWithDescriptor:descriptor
+                                                             options:MTLPipelineOptionNone
+                                                          reflection:nil
+                                                               error:&error];
+        [function release];
+        made->state = state;
+        uint64_t threads =
+            (uint64_t)made->workgroup.width * made->workgroup.height * made->workgroup.depth;
+        return state == nil                                    ? mrhi_errorPlatform
+               : threads > state.maxTotalThreadsPerThreadgroup ? mrhi_errorUnsupported
+                                                               : mrhi_success;
+    }
+}
+
 mrhiResult mrhiMetalCreateCompute(mrhiMetalPipelines* pipelines,
                                   const mrhiDriverComputePipeline* pipeline, uint64_t tag,
                                   uint64_t* handleOut)
@@ -322,40 +414,9 @@ mrhiResult mrhiMetalCreateCompute(mrhiMetalPipelines* pipelines,
     made->invocations = entry->workgroup[0] * entry->workgroup[1] * entry->workgroup[2];
 
     made->sizes[0] = shader->sizes[pipeline->entry];
-    mrhiResult status = mrhi_errorPlatform;
-    @autoreleasepool
-    {
-        id<MTLFunction> function = NewFunction(shader, pipeline->reflection, pipeline->entry,
-                                               pipeline->constants, pipeline->constantCount);
-        MTLComputePipelineDescriptor* descriptor =
-            [[[MTLComputePipelineDescriptor alloc] init] autorelease];
-        descriptor.computeFunction = function;
-        if (pipeline->labelLength > 0)
-        {
-            descriptor.label = mrhiMetalLabel(pipeline->label, pipeline->labelLength);
-        }
-        NSError* error = nil;
-        id<MTLComputePipelineState> state =
-            function == nil
-                ? nil
-                : [pipelines->device newComputePipelineStateWithDescriptor:descriptor
-                                                                   options:MTLPipelineOptionNone
-                                                                reflection:nil
-                                                                     error:&error];
-        [function release];
-        made->state = state;
-        uint64_t threads = (uint64_t)size[0] * size[1] * size[2];
-        status = state == nil                                    ? mrhi_errorPlatform
-                 : threads > state.maxTotalThreadsPerThreadgroup ? mrhi_errorUnsupported
-                                                                 : mrhi_success;
-    }
-    if (status != mrhi_success)
-    {
-        FreePipeline(pipelines, made);
-        return status;
-    }
-    Answer(pipelines, made, tag, handleOut);
-    return mrhi_success;
+    mrhiResult status =
+        pipeline->byProgram ? mrhi_success : MakeCompute(pipelines, shader, pipeline, made);
+    return Finish(pipelines, made, status, pipeline->byProgram, tag, handleOut);
 }
 
 // Whether vertex buffers reach an index the container's vertex entry
@@ -395,7 +456,8 @@ static bool IsDrawable(const MetalShader* shader, const mrhiDriverGraphicsPipeli
                                  def->vertexBufferCount);
 }
 
-// Makes a render pipeline state and its depth and stencil state.
+// Makes a render pipeline state and its depth and stencil state, on any
+// thread, as MakeCompute does.
 static mrhiResult MakeRender(const mrhiMetalPipelines* pipelines, const MetalShader* shader,
                              const mrhiDriverGraphicsPipeline* pipeline, mrhiMetalPipeline* made)
 {
@@ -404,20 +466,25 @@ static mrhiResult MakeRender(const mrhiMetalPipelines* pipelines, const MetalSha
     mrhiResult status = mrhi_errorPlatform;
     @autoreleasepool
     {
-        id<MTLFunction> vertex = NewFunction(shader, pipeline->reflection, pipeline->vertexEntry,
-                                             def->constants, def->constantCount);
+        id<MTLFunction> vertex =
+            NewFunction(pipelines->device, shader, pipeline->reflection, pipeline->vertexEntry,
+                        def->constants, def->constantCount);
         id<MTLFunction> shading =
-            fragment ? NewFunction(shader, pipeline->reflection, pipeline->fragmentEntry,
-                                   def->constants, def->constantCount)
+            fragment ? NewFunction(pipelines->device, shader, pipeline->reflection,
+                                   pipeline->fragmentEntry, def->constants, def->constantCount)
                      : nil;
+        if (vertex == nil || (shading == nil && fragment))
+        {
+            [vertex release];
+            [shading release];
+            return mrhi_errorPlatform;
+        }
         MTLRenderPipelineDescriptor* descriptor = mrhiMetalDescribeRender(def);
         descriptor.vertexFunction = vertex;
         descriptor.fragmentFunction = shading;
         NSError* error = nil;
-        bool functions = vertex != nil && (shading != nil || !fragment);
-        made->state = functions ? [pipelines->device newRenderPipelineStateWithDescriptor:descriptor
-                                                                                    error:&error]
-                                : nil;
+        made->state = [pipelines->device newRenderPipelineStateWithDescriptor:descriptor
+                                                                        error:&error];
         [vertex release];
         [shading release];
         made->depthStencil = mrhiMetalNewDepthStencil(pipelines->device, def);
@@ -445,14 +512,18 @@ mrhiResult mrhiMetalCreateGraphics(mrhiMetalPipelines* pipelines,
     made->raster = mrhiMetalRasterOf(pipeline->def);
     made->sizes[0] = shader->sizes[pipeline->vertexEntry];
     made->sizes[1] = fragment ? shader->sizes[pipeline->fragmentEntry] : MRHI_METAL_NONE;
-    mrhiResult status = MakeRender(pipelines, shader, pipeline, made);
-    if (status != mrhi_success)
-    {
-        FreePipeline(pipelines, made);
-        return status;
-    }
-    Answer(pipelines, made, tag, handleOut);
-    return mrhi_success;
+    mrhiResult status =
+        pipeline->byProgram ? mrhi_success : MakeRender(pipelines, shader, pipeline, made);
+    return Finish(pipelines, made, status, pipeline->byProgram, tag, handleOut);
+}
+
+mrhiResult mrhiMetalBuild(const mrhiMetalPipelines* pipelines, uint64_t handle,
+                          const mrhiDriverComputePipeline* compute,
+                          const mrhiDriverGraphicsPipeline* graphics)
+{
+    mrhiMetalPipeline* made = PointerOf(handle);
+    return compute != nullptr ? MakeCompute(pipelines, PointerOf(compute->shader), compute, made)
+                              : MakeRender(pipelines, PointerOf(graphics->shader), graphics, made);
 }
 
 void mrhiMetalForgetPipeline(mrhiMetalPipelines* pipelines, uint64_t handle)

@@ -137,6 +137,7 @@ add_library(maul-rhi ${MAUL_LIBRARY_KIND}
     src/notify.c
     src/pass.c
     src/pipeline.c
+    src/pipeline_build.c
     src/plan.c
     src/pool.c
     src/present_time.c
@@ -265,13 +266,15 @@ if(MAUL_RHI_BUILD_TESTS)
         maul_add_test(vulkan_frame WHITEBOX)
         maul_add_test(vulkan_memory_types WHITEBOX)
         maul_add_test(vulkan_transients WHITEBOX)
+        maul_add_test(vulkan_tables WHITEBOX)
         maul_add_test(vulkan_views WHITEBOX)
         maul_add_test(vulkan_zero)
         maul_add_test(vulkan_dispatch)
         maul_add_test(vulkan_cache WHITEBOX)
         foreach(test vulkan_label vulkan_limits vulkan_facts vulkan_surface vulkan_swapchain
                      vulkan_timing vulkan_memory vulkan_external vulkan_frame vulkan_memory_types
-                     vulkan_transients vulkan_views vulkan_zero vulkan_cache vulkan_dispatch)
+                     vulkan_transients vulkan_tables vulkan_views vulkan_zero vulkan_cache
+                     vulkan_dispatch)
             if(TARGET test_${test})
                 target_include_directories(test_${test} SYSTEM PRIVATE
                                            ${PROJECT_SOURCE_DIR}/khronos)
@@ -384,6 +387,13 @@ if(MAUL_RHI_BUILD_TESTS)
         maul_add_test(shader WHITEBOX)
         maul_add_test(container_d3d12 WHITEBOX)
         maul_add_test(pipeline WHITEBOX)
+        if(NOT maul_rhi_web)
+            maul_add_test(pipeline_build WHITEBOX)
+            # No target where the library hides what the suite looks into.
+            if(TARGET test_pipeline_build AND NOT WIN32)
+                target_link_libraries(test_pipeline_build PRIVATE Threads::Threads)
+            endif()
+        endif()
         maul_add_test(pipeline_walk WHITEBOX)
         maul_add_test(graphics WHITEBOX)
         maul_add_test(cache WHITEBOX)

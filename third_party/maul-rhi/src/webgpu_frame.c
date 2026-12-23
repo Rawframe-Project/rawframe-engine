@@ -237,7 +237,7 @@ EM_JS(void, mrhiJsBeginPass, (int state, int work, const char* label, int labelL
     if (frame.labelled) {
         frame.encoder.pushDebugGroup(UTF8ToString(label, labelLength));
     }
-    frame.bound = {pipeline: null, entry: null, groups: [], high: 0,
+    frame.bound = {pipeline: null, entry: null, groups: [], kept: [], high: 0,
                    immediates: new Uint8Array(self.device.limits.maxImmediateSize)};
     const writes = timestamps ? {querySet: self.objects[timestamps]} : null;
     [begin, end].forEach(query => writes && query !== none && frame.write(writes.querySet, query));
@@ -283,7 +283,8 @@ EM_JS(void, mrhiJsEndPass, (int state), {
     }
 });
 
-// Sets a pipeline, the empty bind groups of its tables without bindings,
+// Sets a pipeline, the empty bind groups of its tables without bindings, a
+// table's own again where another pipeline's empty one took its place,
 // and the pass's root block as far as it reads, zeros where the pass
 // wrote none: WebGPU refuses a draw or dispatch reading immediates not
 // set.
@@ -299,10 +300,12 @@ EM_JS(void, mrhiJsSetPipeline, (int state, int handle), {
         pass.setImmediates(0, frame.bound.immediates.subarray(0, entry.immediates));
         frame.bound.high = Math.max(frame.bound.high, entry.immediates);
     }
-    entry.empty.forEach((group, table) => {
-        if (group) {
+    const bound = frame.bound;
+    entry.empty.forEach((empty, table) => {
+        const group = empty || bound.kept[table];
+        if (group && bound.groups[table] !== group) {
             pass.setBindGroup(table, group);
-            frame.bound.groups[table] = group;
+            bound.groups[table] = group;
         }
     });
 });
@@ -359,6 +362,7 @@ EM_JS(void, mrhiJsBindTable, (int state, uint32_t table), {
     frame.entries = [];
     pass.setBindGroup(table, group);
     bound.groups[table] = group;
+    bound.kept[table] = group;
 });
 
 EM_JS(void, mrhiJsSetVertexBuffer, (int state, uint32_t slot, uint32_t resource, double offset,

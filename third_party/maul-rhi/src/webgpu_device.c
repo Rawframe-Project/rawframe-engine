@@ -558,6 +558,18 @@ static mrhiResult CreateGraphicsPipeline(void* self, const mrhiDriverGraphicsPip
     return mrhi_success;
 }
 
+// The browser compiles from the creation on, and its answer is polled.
+static mrhiResult BuildPipeline(void* self, uint64_t handle,
+                                const mrhiDriverComputePipeline* compute,
+                                const mrhiDriverGraphicsPipeline* graphics)
+{
+    (void)self;
+    (void)handle;
+    (void)compute;
+    (void)graphics;
+    return mrhi_empty;
+}
+
 static void DestroyPipeline(void* self, uint64_t handle)
 {
     WebGpuDevice* device = self;
@@ -684,6 +696,7 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .destroyShader = DestroyObject,
     .createComputePipeline = CreateComputePipeline,
     .createGraphicsPipeline = CreateGraphicsPipeline,
+    .buildPipeline = BuildPipeline,
     .destroyPipeline = DestroyPipeline,
     .lossReport = LossReport,
     .acquireImage = AcquireImage,

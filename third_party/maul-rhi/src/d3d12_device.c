@@ -185,6 +185,14 @@ static mrhiResult CreateGraphicsPipeline(void* self, const mrhiDriverGraphicsPip
     return mrhiD3d12CreateGraphics(&device->pipelines, pipeline, tag, handleOut);
 }
 
+static mrhiResult BuildPipeline(void* self, uint64_t handle,
+                                const mrhiDriverComputePipeline* compute,
+                                const mrhiDriverGraphicsPipeline* graphics)
+{
+    D3d12Device* device = self;
+    return mrhiD3d12Build(&device->pipelines, handle, compute, graphics);
+}
+
 static void DestroyPipeline(void* self, uint64_t handle)
 {
     D3d12Device* device = self;
@@ -227,8 +235,8 @@ static double TimestampPeriod(void* self)
                : 0.0;
 }
 
-// No pipeline is made yet, so the driver's cache is empty: it takes an
-// empty one and declines any other.
+// The driver keeps no cache, as the GPU's own driver keeps its compiled
+// pipelines: it takes an empty one and declines any other.
 MRHI_NODISCARD static bool ImportPipelineCache(void* self, const void* bytes, size_t size)
 {
     (void)self;
@@ -337,6 +345,7 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .destroyShader = DestroyShader,
     .createComputePipeline = CreateComputePipeline,
     .createGraphicsPipeline = CreateGraphicsPipeline,
+    .buildPipeline = BuildPipeline,
     .destroyPipeline = DestroyPipeline,
     .lossReport = LossReport,
     .acquireImage = AcquireImage,
