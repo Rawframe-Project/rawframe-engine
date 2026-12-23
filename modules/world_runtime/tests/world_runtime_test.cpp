@@ -10,6 +10,7 @@
 #include "rawframe/world_runtime/players.h"
 #include "rawframe/world_runtime/registrar.h"
 #include "rawframe/world_runtime/simulation.h"
+#include "rawframe/world_runtime/system_failures.h"
 
 #include <array>
 #include <cstdint>
@@ -456,4 +457,51 @@ RAWFRAME_TEST(APlayersIdentityIsTheirSessions) {
                     world_runtime::playerIdentity(kBytes("runner-1")) != kRunner);
     // Asking for no session is playing without one.
     RAWFRAME_EXPECT(!world_runtime::playerIdentity({}).has_value());
+}
+
+namespace {
+
+/// The records said, by their code and the count of failures each tells.
+struct Said final : diagnostics::Sink {
+    std::vector<std::pair<std::string, std::string>> records;
+    void accept(const diagnostics::Record& record) noexcept override {
+        records.emplace_back(record.identity.code, "");
+        for (const diagnostics::Field& field : record.fields) {
+            if (field.key.text == "failures") {
+                records.back().second = std::to_string(field.value.integer);
+            }
+        }
+    }
+};
+
+} // namespace
+
+RAWFRAME_TEST(ASystemThatFailsEveryTickIsSaidOnceAMinute) {
+    Said said;
+    diagnostics::Sink* const kSinks[] = {&said};
+    diagnostics::Router router{diagnostics::RouterSettings{}, kSinks};
+    diagnostics::Emitter emitter = router.emitter();
+    world_runtime::SystemFailures failures{{"test", "failed"}, {"test", "runs_again"}, "a system failed"};
+    std::uint64_t tick = 0;
+    const auto kRun = [&](int ticks, const char* error) {
+        for (int each = 0; each < ticks; ++each, ++tick) {
+            world::TickReport report{.tick = {tick}};
+            if (error != nullptr) {
+                report.failures.push_back(
+                    {"game.dig",
+                     result::fail(result::ErrorClass::Internal,
+                                  world_runtime::kWorldRuntimeDomain,
+                                  code(world_runtime::WorldRuntimeError::AlreadyStarted),
+                                  error)
+                         .error()});
+            }
+            failures.report(report, tick, world::TickRate{}, emitter);
+        }
+    };
+    // Ninety seconds of one error, a second of another, and then none.
+    kRun(90 * 60, "too deep");
+    kRun(60, "too wide");
+    kRun(120, nullptr);
+    RAWFRAME_EXPECT(said.records == (std::vector<std::pair<std::string, std::string>>{
+                                        {"failed", "1"}, {"failed", "3600"}, {"failed", "1800"}, {"runs_again", "5460"}}));
 }

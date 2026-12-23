@@ -20,6 +20,7 @@
 #include "rawframe/world_kest/starts.h"
 #include "rawframe/world_kest/ui_queries.h"
 #include "rawframe/world_replication/client_worlds.h"
+#include "rawframe/world_runtime/system_failures.h"
 #include "sequences.h"
 #include "splines.h"
 #include "ui_doors.h"
@@ -40,6 +41,7 @@ namespace rawframe::world_kest {
 namespace {
 
 constexpr diagnostics::EventIdentity kPresentFailed{"world_kest", "present_failed"};
+constexpr diagnostics::EventIdentity kPresentRunsAgain{"world_kest", "present_runs_again"};
 
 const GameComponent* componentNamed(const GameDescription& game, std::string_view name) {
     const auto kFound = std::ranges::find(game.components, name, &GameComponent::name);
@@ -93,6 +95,9 @@ struct ClientPresentation::State {
     std::optional<std::uint64_t> startsRevision;
     std::vector<std::pair<schema::ComponentTypeId, std::vector<std::byte>>> startedAs;
     PresentationStatistics statistics;
+    world_runtime::SystemFailures failures{kPresentFailed,
+                                           kPresentRunsAgain,
+                                           "a present system returned an error; its commands were discarded"};
 
     /// The present systems and the animation made for `mirror`'s registry.
     result::Status bind(world::World& mirror) {
@@ -386,15 +391,8 @@ result::Status ClientPresentation::present(world::World& mirror,
         state.log->showTick(shown);
     }
     RAWFRAME_TRY_ASSIGN(const world::TickReport kReport, state.schedule->runTick(mirror, state.tick, rate, emitter));
-    for (const world::TickReport::Failure& failure : kReport.failures) {
-        ++state.statistics.systemsFailed;
-        emitter.log(diagnostics::Severity::Warning,
-                    kPresentFailed,
-                    "a present system returned an error; its commands were discarded",
-                    {diagnostics::field("system", std::string_view{failure.system}),
-                     diagnostics::field("tick", shown),
-                     diagnostics::field("error", failure.error.description())});
-    }
+    state.statistics.systemsFailed += kReport.failures.size();
+    state.failures.report(kReport, shown, rate, emitter);
     if (state.animation != nullptr) {
         RAWFRAME_TRY(state.animation->play(mirror, rate));
     }
