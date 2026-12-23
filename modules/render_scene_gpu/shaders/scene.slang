@@ -144,24 +144,22 @@ struct Exposure
     float4 value;
 }
 
-// The frame's reflection probes: each one's box's middle
-// relative to the eye and its cube of the atlas, below nought for none;
-// its half sides, with one where its picture's light is known; how the box
-// and its picture are turned (a quaternion); its light's scale; the
-// irradiance over π its picture gives, as the frame has the sky's; and the
-// places in its box, where it is lit by place.
+// One of the frame's reflection probes, fifteen times sixteen bytes of
+// `rooms` from `first`: its box's middle relative to the eye and its cube of
+// the atlas, below nought for none; its half sides, with one where its
+// picture's light is known; and how the box and its picture are turned (a
+// quaternion). Then come its light's scale, the nine terms of the irradiance
+// over π its picture gives, and the places in its box, where it is lit by
+// place: the half sides of their box with what their light is told in, nought
+// where it has none, and how many there are along each axis with where their
+// light begins, in sixteen bytes. Those are read for a point in the box alone,
+// since most points of a cluster lie in few of its boxes.
 struct Probe
 {
     float4 place;
     float4 extent;
     float4 turn;
-    float4 light;
-    float4 irradiance[9];
-    // The box of the places it is lit by (places.slang), half its sides, and
-    // what their light is told in, nought where it has none; how many there
-    // are along each axis, and where their light begins, in sixteen bytes.
-    float4 within;
-    uint4 places;
+    uint first;
 }
 
 // The frame's decals: each one's box, tint, and layer of the atlas
@@ -865,19 +863,37 @@ void decalled(uint4 range,
 
 Probe probeAt(uint at)
 {
-    const uint first = (at + uint(frame.decals.y)) * 15u;
     Probe probe;
-    probe.place = asfloat(rooms[first]);
-    probe.extent = asfloat(rooms[first + 1u]);
-    probe.turn = asfloat(rooms[first + 2u]);
-    probe.light = asfloat(rooms[first + 3u]);
+    probe.first = (at + uint(frame.decals.y)) * 15u;
+    probe.place = asfloat(rooms[probe.first]);
+    probe.extent = asfloat(rooms[probe.first + 1u]);
+    probe.turn = asfloat(rooms[probe.first + 2u]);
+    return probe;
+}
+
+// The light's scale of `probe`'s picture.
+float3 scaleOf(Probe probe)
+{
+    return asfloat(rooms[probe.first + 3u]).rgb;
+}
+
+// The irradiance over π `probe`'s picture gives a surface facing `way`, along
+// the box's axes.
+float3 picturedAt(Probe probe, float3 way)
+{
+    float4 terms[9];
     for (uint term = 0u; term < 9u; ++term)
     {
-        probe.irradiance[term] = asfloat(rooms[first + 4u + term]);
+        terms[term] = asfloat(rooms[probe.first + 4u + term]);
     }
-    probe.within = asfloat(rooms[first + 13u]);
-    probe.places = rooms[first + 14u];
-    return probe;
+    return scaleOf(probe) * irradianceOf(terms, way);
+}
+
+// The half sides of the box of `probe`'s places, and what their light is told
+// in: nought where it has none.
+float4 withinOf(Probe probe)
+{
+    return asfloat(rooms[probe.first + 13u]);
 }
 
 // Where a reflection from `placed` along `mirrored` meets the probe's box,
@@ -906,12 +922,14 @@ float heldBy(Probe probe, float3 placed)
 // (light_volume::lightAt).
 float3 placedAt(Probe probe, float3 at, float3 normal, float3 toward)
 {
-    const float3 count = float3(probe.places.xyz);
-    const float3 apart = 2.0 * probe.within.xyz / (count - 0.8);
+    const float4 within = withinOf(probe);
+    const uint4 places = rooms[probe.first + 14u];
+    const float3 count = float3(places.xyz);
+    const float3 apart = 2.0 * within.xyz / (count - 0.8);
     // A surface asks a little before itself, so that what is behind it does
     // not light it.
     const float3 asked = at + normal * 0.1 * apart;
-    const float3 along = clamp((asked + probe.within.xyz) / apart - 0.1, float3(0.0), count - 1.0);
+    const float3 along = clamp((asked + within.xyz) / apart - 0.1, float3(0.0), count - 1.0);
     const float3 low = min(floor(along), count - 2.0);
     const float3 between = along - low;
     const float farthest = 2.0 * length(apart);
@@ -925,9 +943,9 @@ float3 placedAt(Probe probe, float3 at, float3 normal, float3 toward)
     {
         const float3 up = float3(float(corner & 1u), float((corner >> 1u) & 1u), float(corner >> 2u));
         const float3 stands = low + up;
-        const uint first = probe.places.w +
-                           (uint(stands.x) + probe.places.x * (uint(stands.y) + probe.places.y * uint(stands.z))) * 8u;
-        const float3 toward = asked - ((stands + 0.1) * apart - probe.within.xyz);
+        const uint first =
+            places.w + (uint(stands.x) + places.x * (uint(stands.y) + places.y * uint(stands.z))) * 8u;
+        const float3 toward = asked - ((stands + 0.1) * apart - within.xyz);
         // The distances begin at the place's fifteenth word.
         const uint way = 56u + wayOf(toward);
         const uint seen = (rooms[first + way / 16u][(way / 4u) % 4u] >> ((way % 4u) * 8u)) & 255u;
@@ -959,7 +977,7 @@ float3 placedAt(Probe probe, float3 at, float3 normal, float3 toward)
                              float4(sums[4].zw, sums[5].x, 0.0),
                              float4(sums[5].yzw, 0.0),
                              float4(sums[6].xyz, 0.0)};
-    return irradianceOf(terms, toward) * (probe.within.w / max(whole, 1e-12));
+    return irradianceOf(terms, toward) * (within.w / max(whole, 1e-12));
 }
 
 // The light the cluster `range`'s probes that hold `placed` show around a
@@ -980,9 +998,9 @@ float3 probedAround(uint4 range, float3 placed, float3 normal, out float left)
             continue;
         }
         const float3 facing = unturned(probe.turn, normal);
-        around += holds * (probe.within.w > 0.0
+        around += holds * (withinOf(probe).w > 0.0
                                ? placedAt(probe, unturned(probe.turn, placed - probe.place.xyz), facing, facing)
-                               : probe.light.rgb * irradianceOf(probe.irradiance, facing));
+                               : picturedAt(probe, facing));
         open -= holds;
     }
     left = open;
@@ -995,7 +1013,7 @@ float3 givenAt(uint4 range, float3 placed, float3 normal)
 {
     float open;
     const float3 indoors = probedAround(range, placed, normal, open);
-    return indoors + open * givenFrom(normal);
+    return open > 0.0 ? indoors + open * givenFrom(normal) : indoors;
 }
 
 // What the cluster `range`'s probes that hold `placed` reflect along
@@ -1023,10 +1041,10 @@ float3 probedAlong(uint4 range, float3 placed, float3 normal, float3 mirrored, f
         float3 shown;
         if (probe.place.w >= 0.0)
         {
-            shown = probe.light.rgb *
+            shown = scaleOf(probe) *
                     probeAtlas.SampleLevel(environmentSampler, float4(toward, probe.place.w), roughness * 7.0).rgb;
         }
-        else if (probe.within.w > 0.0)
+        else if (withinOf(probe).w > 0.0)
         {
             shown = placedAt(probe,
                              unturned(probe.turn, placed - probe.place.xyz),
@@ -1035,7 +1053,7 @@ float3 probedAlong(uint4 range, float3 placed, float3 normal, float3 mirrored, f
         }
         else
         {
-            shown = probe.light.rgb * irradianceOf(probe.irradiance, normalize(toward));
+            shown = picturedAt(probe, normalize(toward));
         }
         probed += left * holds * shown;
         left *= 1.0 - holds;
