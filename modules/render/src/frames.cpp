@@ -219,7 +219,7 @@ public:
         unchanged_.clear();
         waiting_ = false;
         now_ = frame.now;
-        if (devices_ == nullptr || failed_ || joined_.empty()) {
+        if (devices_ == nullptr || failed_ || joined_.recorders().empty()) {
             return;
         }
         // How the last frame keeps up with the device, seen in every
@@ -426,7 +426,7 @@ public:
     }
 
     bool resting(const composition::HostFrame& frame) noexcept override {
-        return devices_ != nullptr && !failed_ && !joined_.empty() && restIn(frame) != Rest::None;
+        return devices_ != nullptr && !failed_ && !joined_.recorders().empty() && restIn(frame) != Rest::None;
     }
 
     std::optional<std::pair<std::uint32_t, std::uint32_t>> planned() const noexcept override {
@@ -443,14 +443,16 @@ public:
 
     void join(FrameRecorder& recorder, std::uint32_t order) override {
         leave(recorder);
-        joined_.insert(std::ranges::upper_bound(joined_, order, {}, &Joined::order),
-                       Joined{.recorder = &recorder, .order = order});
+        joined_.join(recorder, order);
+    }
+
+    void joinLast(FrameRecorder& recorder) override {
+        leave(recorder);
+        joined_.joinLast(recorder);
     }
 
     void leave(FrameRecorder& recorder) noexcept override {
-        std::erase_if(joined_, [&](const Joined& joined) {
-            return joined.recorder == &recorder;
-        });
+        joined_.leave(recorder);
         ready_.erase(&recorder);
         unchanged_.erase(&recorder);
         // What it drew is gone from the next frame.
@@ -474,8 +476,8 @@ public:
             return;
         }
         ready_.insert(&recorder);
-        if (!std::ranges::all_of(joined_, [&](const Joined& joined) {
-                return ready_.contains(joined.recorder);
+        if (!std::ranges::all_of(joined_.recorders(), [&](FrameRecorder* joined) {
+                return ready_.contains(joined);
             })) {
             return;
         }
@@ -496,21 +498,17 @@ public:
             (now_ - *madeAt_ < kLongestUnchanged || kReadForStream || kSharedLast || kWindowsKeepTheirPictures) &&
             (!target_.readBack || kReadForStream) && (target_.images.empty() || kSharedLast) &&
             target_.width == lastWidth_ && target_.height == lastHeight_ && sameAsides() &&
-            std::ranges::all_of(joined_, [&](const Joined& joined) {
-                return unchanged_.contains(joined.recorder);
+            std::ranges::all_of(joined_.recorders(), [&](FrameRecorder* joined) {
+                return unchanged_.contains(joined);
             })) {
             ++framesUnchanged_;
             tellFrames();
             return;
         }
-        std::vector<FrameRecorder*> recorders;
-        for (const Joined& joined : joined_) {
-            recorders.push_back(joined.recorder);
-        }
         const std::uint64_t kPlacedBefore = framer_->statistics().imagesPlaced;
         // What the device idles while this one is made is not counted as the
         // frame's: whether the one before still runs is seen at the last.
-        const auto kMade = framer_->make(recorders, target_, [this] {
+        const auto kMade = framer_->make(joined_.recorders(), target_, [this] {
             watchPace();
         });
         endHeadset(kMade.has_value() && *kMade);
@@ -539,11 +537,6 @@ public:
     }
 
 private:
-    struct Joined {
-        FrameRecorder* recorder = nullptr;
-        std::uint32_t order = 0;
-    };
-
     static result::Status badConfiguration(std::string_view why) {
         return std::unexpected<result::Error>{result::fail(result::ErrorClass::InvalidArgument,
                                                            composition::kCompositionDomain,
@@ -747,8 +740,7 @@ private:
     bool headsetOpen_ = false;
     std::uint64_t headsetFrames_ = 0;
     std::unique_ptr<Framer> framer_;
-    /// In order.
-    std::vector<Joined> joined_;
+    RecorderOrder joined_;
     std::unordered_set<FrameRecorder*> ready_;
     /// Those of `ready_` that draw what they drew in the last frame made.
     std::unordered_set<FrameRecorder*> unchanged_;

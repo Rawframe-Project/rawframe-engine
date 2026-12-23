@@ -138,7 +138,7 @@ inline std::optional<std::vector<std::byte>> drawn(render::Framer& framer,
                                                    const render_scene::SceneFrame& frame,
                                                    const render_scene_gpu::MeshSource& meshes,
                                                    const render_scene_gpu::TextureSource& textures = {}) {
-    const std::array<render::FrameRecorder*, 1> kRecorders = {&renderer};
+    const std::array<render::FrameRecorder*, 2> kRecorders = {&renderer, &renderer.ahead()};
     const std::uint64_t kBefore = renderer.statistics().frames;
     for (int attempt = 0; attempt < 1000 && renderer.statistics().frames == kBefore; ++attempt) {
         renderer.prepare(&frame, meshes, textures);

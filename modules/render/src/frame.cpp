@@ -715,4 +715,28 @@ float linearOf(std::uint8_t encoded) noexcept {
     return kValue <= 0.04045F ? kValue / 12.92F : std::pow((kValue + 0.055F) / 1.055F, 2.4F);
 }
 
+void RecorderOrder::join(FrameRecorder& recorder, std::uint32_t order) {
+    leave(recorder);
+    const auto kAt = std::ranges::upper_bound(orders_, order) - orders_.begin();
+    orders_.insert(orders_.begin() + kAt, order);
+    recorders_.insert(recorders_.begin() + kAt, &recorder);
+}
+
+void RecorderOrder::joinLast(FrameRecorder& recorder) {
+    leave(recorder);
+    recorders_.push_back(&recorder);
+}
+
+void RecorderOrder::leave(const FrameRecorder& recorder) noexcept {
+    const auto kFound = std::ranges::find(recorders_, &recorder);
+    if (kFound == recorders_.end()) {
+        return;
+    }
+    const auto kAt = kFound - recorders_.begin();
+    if (static_cast<std::size_t>(kAt) < orders_.size()) {
+        orders_.erase(orders_.begin() + kAt);
+    }
+    recorders_.erase(kFound);
+}
+
 } // namespace rawframe::render

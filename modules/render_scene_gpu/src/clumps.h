@@ -43,6 +43,8 @@ public:
     }
     /// The meshes its draws need, each once.
     [[nodiscard]] std::vector<std::uint64_t> meshes() const;
+    /// The textures of the grounds it grows on, some twice.
+    [[nodiscard]] std::vector<std::uint64_t> textures() const;
     /// Chooses the textures of the grounds it grows on, given by `given`.
     void choose(render::DeviceTextures& textures, const TextureSource& given);
     /// Its buffers declared, where it grows anything on a ground whose

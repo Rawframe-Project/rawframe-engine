@@ -19,6 +19,8 @@ constexpr double kMeteringSeconds = 3;
 /// takes from it; `held`, for what an edited World's time plays too.
 bool same(SceneFrame& last, const SceneFrame& frame, bool held) {
     last.time = frame.time;
+    // Nothing of it is drawn: a model may move behind the camera.
+    last.named = frame.named;
     last.temporal.jitter = frame.temporal.jitter;
     last.temporal.history = frame.temporal.history;
     last.metering.elapsed = frame.metering.elapsed;

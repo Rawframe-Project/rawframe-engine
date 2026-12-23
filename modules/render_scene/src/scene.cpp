@@ -176,6 +176,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
     frame.wind = {blowing, before.wind.value_or(blowing)};
     latest.wind = blowing;
     frame.draws.clear();
+    frame.named.clear();
     frame.palette.clear();
     frame.skinned = 0;
     frame.paletteOverLimit = 0;
@@ -216,6 +217,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
         });
     covers.into(materials, settings.limits, frame);
     stands.into(materials, settings.limits, frame);
+    namePlants();
     order.clear();
     for (const ModelInstance& instance : extracted) {
         order.push_back(&instance);
@@ -291,6 +293,10 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
         if (kModel.mesh == 0 || (kModel.color & 0xFFU) == 0 || kModel.scaleX == 0 || kModel.scaleY == 0 ||
             kModel.scaleZ == 0) {
             ++frame.hidden;
+            // It may be shown the next moment: named after all that is drawn.
+            if (const auto kHidden = meshes.find(kModel.mesh); kHidden != meshes.end()) {
+                nameHidden(kHidden->second, kModel);
+            }
             continue;
         }
         // The order is by mesh, so it is mostly the one before's.
@@ -448,6 +454,9 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
             }
             for (const Vector& kPlane : kPlanes) {
                 outside = outside || (kPlane[0] * kSeen[0]) + (kPlane[1] * kSeen[1]) + (kPlane[2] * kSeen[2]) > radius;
+            }
+            for (const SceneDraw& kRun : std::span{seen}.subspan(kFirst)) {
+                name(kRun.mesh, kRun.material, radius / std::max(kAway - radius, kNear), !outside);
             }
             if (outside) {
                 seen.resize(kFirst);
@@ -628,6 +637,63 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
     }
     frame.ground = ground && kSees;
     return frame;
+}
+
+void Scene::State::name(std::uint64_t mesh, std::uint32_t material, float size, bool inView) {
+    // Models come by mesh, so what one draws was named where its material was
+    // last, if at all. The places of frames before are told by what is there.
+    if (material >= namedAt.size()) {
+        namedAt.resize(std::size_t{material} + 1);
+    }
+    std::size_t& at = namedAt[material];
+    if (at >= frame.named.size() || frame.named[at].mesh != mesh || frame.named[at].material != material) {
+        at = frame.named.size();
+        frame.named.push_back({.mesh = mesh, .material = material, .size = size, .seen = inView});
+        return;
+    }
+    SceneNamed& known = frame.named[at];
+    if ((inView && !known.seen) || (inView == known.seen && size > known.size)) {
+        // The largest in view, before any that is not.
+        known.size = size;
+        known.seen = inView;
+    }
+}
+
+void Scene::State::nameHidden(const Bounded& bounds, const Model& model) {
+    const auto kName = [&](std::uint64_t mesh, std::span<const Run> runs) {
+        for (const Run& kRun : runs) {
+            const auto kMaterial = materials.find(model.material != 0 ? model.material : kRun.material);
+            name(mesh, kMaterial != materials.end() ? kMaterial->second : 0, 0, false);
+        }
+    };
+    if (bounds.chunks.empty()) {
+        kName(model.mesh, bounds.runs);
+    }
+    for (const Chunked& kChunk : bounds.chunks) {
+        kName(kChunk.mesh, kChunk.levels.front().runs);
+    }
+}
+
+void Scene::State::namePlants() {
+    constexpr float kNear = 1;
+    const auto kName = [this](std::uint64_t mesh, std::uint64_t material) {
+        const auto kMaterial = materials.find(material);
+        name(mesh, kMaterial != materials.end() ? kMaterial->second : 0, kNear, false);
+    };
+    for (const SceneCover& kCover : frame.covers) {
+        for (const cover::Kind& kKind : kCover.cover->kinds) {
+            for (const cover::Draw& kDraw : kKind.draws) {
+                kName(kDraw.mesh, kDraw.material);
+            }
+        }
+    }
+    for (const SceneStand& kStand : frame.stands) {
+        for (const stand::PackedKind& kKind : kStand.stand->kinds) {
+            for (const stand::PackedLevel& kLevel : kKind.levels) {
+                kName(kLevel.mesh, kLevel.material);
+            }
+        }
+    }
 }
 
 void Scene::State::castIntoCascades() {

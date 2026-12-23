@@ -213,11 +213,21 @@ RAWFRAME_TEST(WhatCannotBeSeenIsLeftOutAndCounted) {
     rig.spawn(Model{.mesh = kBox, .scaleX = std::nanf("")}, kAt(0, 0, -10));
     rig.spawn(Model{.mesh = kBox}, physics3d::Pose3D{.x = std::numeric_limits<double>::infinity(), .qw = 1});
     rig.spawn(Model{.mesh = 0xdead}, kAt(0, 0, -10));
+    rig.spawn(Model{.mesh = kCylinder, .scaleX = 0}, kAt(0, 0, -10));
     // Wider than tall (16:9): at 10 meters ahead, the side is about 17.8
     // meters out.
     const SceneFrame& kFrame = rig.frame({.fovY = std::numbers::pi_v<float> / 2});
-    RAWFRAME_EXPECT(kFrame.drawn == 2 && kFrame.culled == 4 && kFrame.hidden == 3 && kFrame.malformed == 2 &&
+    RAWFRAME_EXPECT(kFrame.drawn == 2 && kFrame.culled == 4 && kFrame.hidden == 4 && kFrame.malformed == 2 &&
                     kFrame.unknownMeshes == 1);
+    // What each mesh is held for, once: the boxes by the largest in view, the
+    // sphere out of view, the cylinder that would draw nothing after both.
+    const auto kNamed = [&kFrame](std::uint64_t mesh) {
+        const auto kFound = std::ranges::find(kFrame.named, mesh, &SceneNamed::mesh);
+        return kFound != kFrame.named.end() ? *kFound : SceneNamed{};
+    };
+    RAWFRAME_EXPECT(kFrame.named.size() == 3 && kNamed(kBox).seen && kNamed(kBox).size > 0);
+    RAWFRAME_EXPECT(kNamed(kSphere).mesh == kSphere && !kNamed(kSphere).seen && kNamed(kSphere).size > 0);
+    RAWFRAME_EXPECT(kNamed(kCylinder).mesh == kCylinder && !kNamed(kCylinder).seen && kNamed(kCylinder).size == 0);
     // A camera that sees nothing culls all.
     const SceneFrame& kBlind = rig.frame({.fovY = 0});
     RAWFRAME_EXPECT(kBlind.drawn == 0 && kBlind.culled == 6);

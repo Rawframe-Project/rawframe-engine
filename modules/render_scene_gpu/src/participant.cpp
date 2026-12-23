@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <system_error>
@@ -36,6 +37,8 @@ constexpr diagnostics::EventIdentity kFailed{"scene", "scene_drawing_failed"};
 constexpr diagnostics::EventIdentity kTextureRefused{"scene", "scene_texture_refused"};
 constexpr diagnostics::EventIdentity kProgramRefused{"scene", "scene_program_refused"};
 constexpr diagnostics::EventIdentity kProgramsOfAnotherScene{"scene", "scene_programs_of_another_scene"};
+constexpr diagnostics::EventIdentity kMeshesPast{"scene", "scene_meshes_past"};
+constexpr diagnostics::EventIdentity kHeldSummary{"scene", "scene_held_summary"};
 constexpr diagnostics::EventIdentity kCoversSummary{"scene", "scene_covers_summary"};
 constexpr diagnostics::EventIdentity kStandsSummary{"scene", "scene_stands_summary"};
 constexpr diagnostics::EventIdentity kEyesDrawingSummary{"scene", "scene_eyes_drawing_summary"};
@@ -167,6 +170,7 @@ public:
             }
             frames_->join(*renderer_, kOrder);
             frames_->join(renderer_->composed(), kComposedOrder);
+            frames_->joinLast(renderer_->ahead());
         }
         // What the frames so far wanted, for the next run.
         keepStates();
@@ -205,24 +209,10 @@ public:
                 return each.width != 0 && each.height != 0;
             });
             renderer_->prepare(kInRegions ? nullptr : scene_->queued(), meshes_, textures_, viewPointers_);
-            // A texture cooked in a format this device cannot sample, past
-            // those held, or that it could not make, is drawn as nothing, never as garbage, and
-            // said once.
-            for (const render::RefusedTexture& kRefused : renderer_->refusedTextures()) {
-                char id[17];
-                std::snprintf(id, sizeof id, "%016llx", static_cast<unsigned long long>(kRefused.id));
-                emitter_.log(
-                    diagnostics::Severity::Error,
-                    kTextureRefused,
-                    kRefused.noRoom ? "the scene has more textures than are held at once: this one is sampled as white"
-                    : kRefused.notMade
-                        ? "the graphics device could not make a texture, so it is sampled as white: its memory "
-                          "may be full"
-                        : "a texture's format is one this device cannot sample: cook it for this target",
-                    {diagnostics::field("texture", std::string_view{id}),
-                     diagnostics::field("format", texture::nameOf(kRefused.format))});
-            }
         }
+        sayLeftOut();
+        // No frame is made for it alone.
+        frames_->unchanged(renderer_->ahead());
         const std::span<const render_scene::TextureFrame> kTextures = scene_->textureFrames();
         // An editor's edited World stands while time alone moves it.
         const bool kTimeHeld = preview_ != nullptr && preview_->edited();
@@ -472,6 +462,7 @@ public:
             if (!kSplit) {
                 statistics = renderer_->statistics();
             }
+            frames_->leave(renderer_->ahead());
             frames_->leave(renderer_->composed());
             frames_->leave(*renderer_);
             renderer_.reset();
@@ -520,6 +511,14 @@ public:
                       diagnostics::field("regionFrames", regionFrames),
                       diagnostics::field("modelsSkinned", statistics.modelsSkinned)});
         // Apart, as the eyes are: the summary above is at its fields' limit.
+        if (statistics.uploadsAhead + statistics.framesNoRoomAhead + statistics.meshesLetGo > 0) {
+            emitter_.log(diagnostics::Severity::Info,
+                         kHeldSummary,
+                         "what the device was given of one client's scene before a view drew it, and what it let go",
+                         {diagnostics::field("uploadsAhead", statistics.uploadsAhead),
+                          diagnostics::field("framesNoRoomAhead", statistics.framesNoRoomAhead),
+                          diagnostics::field("meshesLetGo", statistics.meshesLetGo)});
+        }
         if (statistics.clumpDraws + statistics.clumpsLeftOut + statistics.coverGroundsLeftOut > 0) {
             emitter_.log(diagnostics::Severity::Info,
                          kCoversSummary,
@@ -585,6 +584,50 @@ private:
                      {diagnostics::field("states", writePipelineStates(*states)),
                       diagnostics::field("effectsAsked", renderer_->statistics().effectsPrewarmed)});
 #endif
+    }
+
+    /// Says what the views' last frames went without, once whichever of them
+    /// it was: a texture cooked in a format this device cannot sample, past
+    /// those held, or that it could not make, sampled as white; and the meshes
+    /// a frame had no room for.
+    void sayLeftOut() {
+        const auto kSay = [this](auto& view) {
+            for (const render::RefusedTexture& kRefused : view.refusedTextures()) {
+                if (!texturesSaid_.insert(kRefused.id).second) {
+                    continue;
+                }
+                char id[17];
+                std::snprintf(id, sizeof id, "%016llx", static_cast<unsigned long long>(kRefused.id));
+                emitter_.log(
+                    diagnostics::Severity::Error,
+                    kTextureRefused,
+                    kRefused.noRoom ? "the scene has more textures than are held at once: this one is sampled as white"
+                    : kRefused.notMade
+                        ? "the graphics device could not make a texture, so it is sampled as white: its memory "
+                          "may be full"
+                        : "a texture's format is one this device cannot sample: cook it for this target",
+                    {diagnostics::field("texture", std::string_view{id}),
+                     diagnostics::field("format", texture::nameOf(kRefused.format))});
+            }
+            if (const std::optional<MeshesPast> kPast = view.meshesPast(); kPast.has_value() && !meshesSaid_) {
+                meshesSaid_ = true;
+                char id[17];
+                std::snprintf(id, sizeof id, "%016llx", static_cast<unsigned long long>(kPast->mesh));
+                emitter_.log(diagnostics::Severity::Error,
+                             kMeshesPast,
+                             "a frame draws more meshes than there is room for: the models of those past them are "
+                             "not drawn",
+                             {diagnostics::field("mesh", std::string_view{id}),
+                              diagnostics::field("leftOut", kPast->count),
+                              diagnostics::field("drawn", kPast->drawn)});
+            }
+        };
+        kSay(*renderer_);
+        for (const auto* kViews : {&views_, &regions_, &eyes_}) {
+            for (const auto& kView : *kViews) {
+                kSay(*kView);
+            }
+        }
     }
 
     /// Says which materials' programs the device refused, each once; those
@@ -686,6 +729,10 @@ private:
     std::vector<std::unique_ptr<TextureView>> regions_;
     /// A headset's eyes' views.
     std::vector<std::unique_ptr<TextureView>> eyes_;
+    /// The textures any of the views said it goes without, and whether one
+    /// said that a frame had no room for its meshes.
+    std::set<std::uint64_t> texturesSaid_;
+    bool meshesSaid_ = false;
     /// Whether the scene's picture has stood.
     render_scene::Stillness stillness_;
     /// And each render texture's view's.

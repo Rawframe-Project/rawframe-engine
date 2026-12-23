@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iterator>
 #include <utility>
 
 namespace rawframe::render_scene_gpu {
@@ -120,6 +121,19 @@ std::vector<std::uint64_t> Clumps::meshes() const {
     for (const cover_gpu::Range& kRange : plan_.ranges) {
         if (kRange.room > 0 && !std::ranges::contains(made, kRange.mesh)) {
             made.push_back(kRange.mesh);
+        }
+    }
+    return made;
+}
+
+std::vector<std::uint64_t> Clumps::textures() const {
+    std::vector<std::uint64_t> made;
+    for (std::size_t at = 0; at < grounds_.size(); ++at) {
+        if (usable_[at] != 0) {
+            made.push_back(grounds_[at]->height);
+            std::ranges::copy_if(grounds_[at]->weights, std::back_inserter(made), [](std::uint64_t id) {
+                return id != 0;
+            });
         }
     }
     return made;

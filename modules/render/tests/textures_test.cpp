@@ -203,16 +203,50 @@ RAWFRAME_TEST(ATextureThereIsNoRoomForIsRefusedOnce) {
     texture::Texture made{.format = texture::Format::Rgba8};
     made.levels.push_back(texture::Level{.width = 1, .height = 1, .bytes = std::vector<std::byte>(4)});
     const auto kImage = std::make_shared<const texture::Texture>(std::move(made));
+    // One loaded ahead gives its place up to one that is drawn from, and takes
+    // none of its.
+    share = render::UploadShare{std::uint64_t{1} << 20U};
+    held.begin(share);
+    RAWFRAME_EXPECT(held.prepare(3, kImage, share) > 0);
+    held.endedAhead(true);
+    RAWFRAME_EXPECT(held.holds(3));
     for (int frame = 0; frame < 2; ++frame) {
         share = render::UploadShare{std::uint64_t{1} << 20U};
         held.begin(share);
-        RAWFRAME_EXPECT(held.choose(1, kImage) && !held.choose(2, kImage));
+        RAWFRAME_EXPECT(held.choose(1, kImage) && !held.choose(2, kImage) && held.prepare(3, kImage, share) == 0);
         const std::vector<render::RefusedTexture> kSaid = held.refused();
         RAWFRAME_EXPECT(frame > 0 ? kSaid.empty()
                                   : (kSaid.size() == 1 && kSaid[0] == render::RefusedTexture{.id = 2, .noRoom = true}));
         held.ended(true);
     }
     RAWFRAME_EXPECT(held.statistics().formatsRefused == 0);
+    // Room for three: the one longest not drawn from goes for a fourth, and no
+    // other.
+    held.keep(3);
+    for (const std::uint64_t kFirst : {1U, 2U, 4U}) {
+        held.begin(share);
+        RAWFRAME_EXPECT(held.choose(kFirst, kImage));
+        held.ended(true);
+    }
+    held.begin(share);
+    RAWFRAME_EXPECT(held.choose(5, kImage) && !held.holds(1) && held.holds(2) && held.holds(4));
+    held.ended(true);
+    // What is loaded ahead takes the place of none drawn from lately, and later
+    // that of one no longer named.
+    const std::array<std::uint64_t, 2> kNamed = {2, 4};
+    for (std::uint64_t frame = 0; frame <= render::kFramesAtRest; ++frame) {
+        RAWFRAME_EXPECT(held.places() == 0);
+        held.begin(share);
+        held.makeRoomAhead(1, kNamed);
+        held.ended(true);
+    }
+    RAWFRAME_EXPECT(held.prepare(6, kImage, share) > 0 && !held.holds(5) && held.holds(2) && held.holds(4));
+    held.endedAhead(true);
+    // What no frame drew from goes at once where nothing is loaded ahead any
+    // more, and nothing else.
+    RAWFRAME_EXPECT(held.holds(6));
+    held.dropAhead();
+    RAWFRAME_EXPECT(!held.holds(6) && held.holds(2) && held.holds(4));
 }
 
 // A texture of each block-compressed format is drawn where the device

@@ -106,6 +106,14 @@ bool TextureView::settled() const {
     return state_->renderer->settled();
 }
 
+std::optional<MeshesPast> TextureView::meshesPast() noexcept {
+    return state_->renderer->meshesPast();
+}
+
+std::vector<render::RefusedTexture> TextureView::refusedTextures() {
+    return state_->renderer->refusedTextures();
+}
+
 result::Status TextureView::resize(std::uint32_t width, std::uint32_t height) {
     State& state = *state_;
     if (width == state.width && height == state.height) {
