@@ -21,7 +21,8 @@
 #   tools/check.sh nightly   also clang-shipping and wasm-shipping, the
 #                            tick and web download budgets measured in them,
 #                            the elementary functions' errors against long
-#                            double, and the tests labeled quarantined.
+#                            double, and the tests labeled quarantined, whose
+#                            failures it names and does not count.
 #
 #   tools/check.sh <pr|full|nightly> <part>
 #                            one part of a tier, as CI runs them, each on a
@@ -190,13 +191,12 @@ build_and_test() {
         return
     }
     # A test that fails now and then carries the label `quarantined`, with
-    # its issue on the line above: it runs only in the nightly tier until it
-    # is fixed, never retried.
-    local filter=() excluded=()
+    # its issue on the line above: until it is fixed it runs only in the
+    # nightly tier, on its own (quarantined_tests), and is never retried.
+    local filter=() excluded=(quarantined)
     [ "$labels" = unit ] && excluded+=(integration)
-    [ "$tier" = nightly ] || excluded+=(quarantined)
     [ "$labels" = integration ] && filter+=(-L "$integration")
-    [ "${#excluded[@]}" -gt 0 ] && filter+=(-LE "^($(IFS='|'; echo "${excluded[*]}"))\$")
+    filter+=(-LE "^($(IFS='|'; echo "${excluded[*]}"))\$")
     if [ "$select" = reached ]; then
         local reached
         mapfile -t reached < <(python3 tools/affected.py "out/$preset")
@@ -242,6 +242,28 @@ build_and_test() {
         sed -n '/^[0-9]*% tests passed/,$p' "out/$preset.$labels.log"
         fail "$preset $labels tests"
     fi
+    [ "$tier" = nightly ] && quarantined_tests "$preset" "$labels" "$test_jobs"
+    return 0
+}
+
+# Runs a tree's quarantined tests of `labels`, as build_and_test names them,
+# and says which failed, each with its issue. They do not fail the check: one
+# that is known to fail now and then would hide the failure beside it.
+quarantined_tests() {
+    local preset=$1 labels=$2 run_jobs=$3
+    local filter=(-L '^quarantined$') name
+    [ "$labels" = unit ] && filter+=(-LE '^integration$')
+    [ "$labels" = integration ] && filter+=(-L "$integration")
+    local log="out/$preset.$labels.quarantined.log"
+    python3 tools/reap.py ctest --test-dir "out/$preset" "${filter[@]}" --output-on-failure --timeout 1200 \
+        -j "$run_jobs" >"$log" 2>&1 || true
+    printf '   %s: quarantined %s tests: %s\n' "$preset" "$labels" \
+        "$(grep -oE '[0-9]+ tests failed out of [0-9]+' "$log" || echo none)"
+    while read -r name; do
+        printf '   quarantined and failed: %s, %s\n' "$name" \
+            "$(git grep -h -B 2 "set_tests_properties($name .*quarantined" -- '*CMakeLists.txt' |
+                grep -oE 'https://[^ ]*/issues/[0-9]+' | tail -1)"
+    done < <(sed -nE 's/^[[:space:]]*[0-9]+ - ([^ ]+) \(.*/\1/p' "$log")
 }
 
 # Runs build_and_test for each "preset select labels [weight]" spec at
