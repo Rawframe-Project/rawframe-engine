@@ -42,6 +42,10 @@ static void Free(const mrhiVulkanSwapchains* swapchains, mrhiVulkanSwapchain* sl
     {
         api->vkDestroySemaphore(swapchains->device, slot->acquired[i], nullptr);
     }
+    for (uint32_t i = 0; i < slot->imageCount; ++i)
+    {
+        mrhiVulkanDropViews(swapchains->views, slot->numbers + i, true);
+    }
     api->vkDestroySwapchainKHR(swapchains->device, slot->swapchain, nullptr);
     *slot = (mrhiVulkanSwapchain){.generation = slot->generation + 1};
 }
@@ -118,6 +122,7 @@ static VkResult Fill(const mrhiVulkanSwapchains* swapchains, mrhiVulkanSwapchain
         return result == VK_INCOMPLETE ? VK_ERROR_INITIALIZATION_FAILED : result;
     }
     slot->imageCount = count;
+    slot->numbers = mrhiVulkanNumberImages(swapchains->views, count);
     const VkSemaphoreCreateInfo info = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     for (uint32_t i = 0; i < count && result == VK_SUCCESS; ++i)
     {
@@ -424,12 +429,12 @@ void mrhiVulkanGiveBack(mrhiVulkanSwapchains* swapchains, uint64_t handle, uint6
     slot->acquiredBy[slot->waitOf[image - 1]] = UINT64_MAX;
 }
 
-VkImage mrhiVulkanSwapchainImage(const mrhiVulkanSwapchains* swapchains, uint64_t handle,
-                                 uint64_t image)
+mrhiVulkanViewed mrhiVulkanSwapchainImage(const mrhiVulkanSwapchains* swapchains, uint64_t handle,
+                                          uint64_t image)
 {
     const mrhiVulkanSwapchain* slot = Find(swapchains, handle);
     MRHI_ASSERT(slot != nullptr && image != 0 && image <= slot->imageCount);
-    return slot->images[image - 1];
+    return (mrhiVulkanViewed){slot->images[image - 1], slot->numbers + image - 1};
 }
 
 uint32_t mrhiVulkanPresentSemaphores(mrhiVulkanSwapchains* swapchains, const mrhiDriverFrame* frame,

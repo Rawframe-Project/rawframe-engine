@@ -10,20 +10,26 @@
 
 #include "allocator.h"
 #include "d3d12_api.h"
+#include "d3d12_kept.h"
 #include "d3d12_slots.h"
 #include "driver.h"
 
+// A buffer, with a number the device gives no other resource. Its pointer
+// alone would not do to know it by: D3D12 may give it again to a resource
+// made after this one is gone.
 typedef struct mrhiD3d12Buffer
 {
     ID3D12Resource* resource;
+    uint64_t number;
     uint64_t size;
 } mrhiD3d12Buffer;
 
-// A texture and its def, without its label, and a shared texture's
-// timeline, a shared fence (nullptr for another texture).
+// A texture, with its number as a buffer's, its def without its label, and
+// a shared texture's timeline, a shared fence (nullptr for another texture).
 typedef struct mrhiD3d12Texture
 {
     ID3D12Resource* resource;
+    uint64_t number;
     mrhiTextureDef def;
     ID3D12Fence* fence;
 } mrhiD3d12Texture;
@@ -93,6 +99,10 @@ typedef struct mrhiD3d12Objects
     mrhiD3d12Slots samplerSlots;
     mrhiD3d12Slots querySetSlots;
     mrhiD3d12Slots heapSlots;
+    // The views tables name, kept for the tables after.
+    mrhiD3d12KeptViews kept;
+    // The numbers given to resources.
+    uint64_t numbers;
 } mrhiD3d12Objects;
 
 // Where the tables lie in a device's block.
@@ -103,6 +113,7 @@ typedef struct mrhiD3d12ObjectRoom
     size_t views;
     size_t querySets;
     size_t slots;
+    size_t kept;
 } mrhiD3d12ObjectRoom;
 
 // Adds the tables a device's budgets need to its layout, and sets them

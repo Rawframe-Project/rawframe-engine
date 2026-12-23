@@ -11,16 +11,17 @@
 
 #include "metal_lanes.h"
 #include "metal_state.h"
+#include "metal_transient.h"
 
 #include "maul-rhi/frame.h"
 
 // The frames a device lets run at once.
 #define MRHI_METAL_FRAMES 3
 
-// A running frame: its tag and the command buffers it committed; its
-// staging and readback buffers, kept for the frames that use the slot
-// after it; and the core's readback ring, with the range the frame
-// writes.
+// A running frame: its tag, and the command buffers it committed with its
+// set of transients; its staging and readback buffers, kept for the frames
+// that use the slot after it; and the core's readback ring, with the range
+// the frame writes.
 typedef struct mrhiMetalSlot
 {
     uint64_t tag;
@@ -54,6 +55,7 @@ typedef struct mrhiMetalFrames
     // sampler entries (metal_resource.h).
     uint64_t heapResourcesAt;
     mrhiMetalSlot slots[MRHI_METAL_FRAMES];
+    mrhiMetalTransients sets[MRHI_METAL_FRAMES];
     uint64_t submitted;
     uint64_t reported;
     // Room for a frame's objects, as many as a frame has resources.

@@ -5,12 +5,12 @@
 // command buffers on the device's lanes (metal_lanes.h): its uploads are copied into the
 // slot's shared staging buffer, and its readbacks land in the slot's
 // shared mirror of the readback ring, copied into the ring once the
-// frame has finished. Declared resources are made for the frame in
-// private memory, each its own object, and released as soon as the
-// command buffers are committed, since they hold them until they finish.
+// frame has finished. Declared resources are in private memory, each its
+// own object, in a set that is kept for later frames (metal_transient.h).
 // The query sets a frame resolves are cleared to 0 before its passes, so
 // a query it never writes resolves to 0. The last command buffer's
-// completion hands the frame's shared textures over and signals a
+// completion hands the frame's shared textures over, lets the system take
+// its transients' memory back if it runs short, and signals a
 // semaphore, which waits take with their deadline; polls read the
 // command buffers' status, and report a frame only once that completion
 // has settled it, so that the core sees a hand-over by then.
@@ -197,6 +197,7 @@ void mrhiMetalCloseFrames(mrhiMetalFrames* frames)
     }
     for (int i = 0; i < MRHI_METAL_FRAMES; ++i)
     {
+        mrhiMetalCloseSet(&frames->sets[i]);
         [frames->slots[i].staging release];
         [frames->slots[i].readback release];
         [frames->slots[i].clamped release];
@@ -220,40 +221,6 @@ static bool Reserve(id<MTLDevice> device, id<MTLBuffer>* buffer, uint64_t bytes)
     return *buffer != nil;
 }
 
-// Makes a declared resource for the frame, retained: nil when Metal
-// makes nothing.
-static id MakeTransient(id<MTLDevice> device, const mrhiDriverResource* resource)
-{
-    uint64_t handle = 0;
-    if (resource->kind == mrhiDriverTransientBuffer)
-    {
-        mrhiBufferDef def = mrhiDefaultBufferDef();
-        def.size = resource->size;
-        def.usage = resource->usage;
-        (void)mrhiMetalCreateBuffer(device, &def, &handle);
-    }
-    else
-    {
-        mrhiTextureDef def = *resource->texture;
-        def.usage = resource->usage;
-        (void)mrhiMetalCreateTexture(device, &def, &handle);
-    }
-    return handle != 0 ? mrhiMetalObject(handle) : nil;
-}
-
-// Releases the frame's declared resources, from the first up to end.
-static void ReleaseTransients(mrhiMetalFrames* frames, const mrhiDriverFrame* frame, uint32_t end)
-{
-    for (uint32_t i = 0; i < end; ++i)
-    {
-        mrhiDriverResourceKind kind = frame->resources[i].kind;
-        if (kind == mrhiDriverTransientBuffer || kind == mrhiDriverTransientTexture)
-        {
-            [frames->objects[i] release];
-        }
-    }
-}
-
 // Releases the frame's images once its command buffer, which presents
 // them, holds them.
 static void ReleaseImages(const mrhiDriverFrame* frame)
@@ -268,9 +235,9 @@ static void ReleaseImages(const mrhiDriverFrame* frame)
 }
 
 // Names the frame's objects by slot: device objects as they are,
-// declared ones made; false when Metal makes one not, with those made
-// released.
-static bool TakeObjects(mrhiMetalFrames* frames, const mrhiDriverFrame* frame)
+// declared ones from its set; false when Metal makes one not.
+static bool TakeObjects(mrhiMetalFrames* frames, mrhiMetalTransients* set,
+                        const mrhiDriverFrame* frame)
 {
     MRHI_ASSERT(frame->resourceCount <= frames->objectLimit);
     for (uint32_t i = 0; i < frame->resourceCount; ++i)
@@ -284,11 +251,10 @@ static bool TakeObjects(mrhiMetalFrames* frames, const mrhiDriverFrame* frame)
             continue;
         }
         frames->objects[i] = !resource->needed ? nil
-                             : transient       ? MakeTransient(frames->device, resource)
-                                               : mrhiMetalObject(resource->handle);
+                             : transient ? mrhiMetalTakeTransient(set, frames->device, resource)
+                                         : mrhiMetalObject(resource->handle);
         if (transient && resource->needed && frames->objects[i] == nil)
         {
-            ReleaseTransients(frames, frame, i);
             return false;
         }
     }
@@ -433,13 +399,15 @@ mrhiResult mrhiMetalSubmitFrame(mrhiMetalFrames* frames, const mrhiDriverFrame* 
 {
     mrhiMetalSlot* slot = &frames->slots[frames->submitted % MRHI_METAL_FRAMES];
     MRHI_ASSERT(frames->submitted - frames->reported < MRHI_METAL_FRAMES && slot->tag == 0);
+    slot->commits.transients =
+        mrhiMetalTakeSet(frames->sets, MRHI_METAL_FRAMES, frames->submitted + 1);
     bool made = false;
     @autoreleasepool
     {
         made = Reserve(frames->device, &slot->staging, frame->stagingBytes) &&
                Reserve(frames->device, &slot->readback, frame->readbackBytes) &&
                Reserve(frames->device, &slot->clamped, mrhiMetalClampedBytes(frame)) &&
-               TakeObjects(frames, frame);
+               TakeObjects(frames, slot->commits.transients, frame);
         if (made)
         {
             if (frame->stagingBytes > 0)
@@ -447,12 +415,12 @@ mrhiResult mrhiMetalSubmitFrame(mrhiMetalFrames* frames, const mrhiDriverFrame* 
                 memcpy(slot->staging.contents, frame->staging, (size_t)frame->stagingBytes);
             }
             Record(frames, slot, frame);
-            ReleaseTransients(frames, frame, frame->resourceCount);
             ReleaseImages(frame);
         }
     }
     if (!made)
     {
+        mrhiMetalDropSet(slot->commits.transients);
         return mrhi_errorCapacity;
     }
     slot->tag = tag;
@@ -502,7 +470,9 @@ size_t mrhiMetalPollFrames(mrhiMetalFrames* frames, mrhiDriverEvent* events, siz
         }
         events[moved++] = (mrhiDriverEvent){.tag = slot->tag, .outcome = mrhi_success};
         Finish(slot);
+        mrhiMetalGiveSet(slot->commits.transients);
         ++frames->reported;
+        mrhiMetalTrimSets(frames->sets, MRHI_METAL_FRAMES, frames->reported);
     }
     return moved;
 }

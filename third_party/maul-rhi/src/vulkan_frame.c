@@ -303,20 +303,20 @@ mrhiResult mrhiVulkanFramesInit(mrhiVulkanFrames* frames, const mrhiDeviceBudget
     return result == VK_SUCCESS ? mrhi_success : mrhiVulkanStatus(result);
 }
 
-// Destroys a slot's transients and views, and resets its descriptor
-// pools.
-static void DropTransients(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot)
+static mrhiVulkanMaker MakerOf(const mrhiVulkanFrames* frames)
 {
-    for (uint32_t i = 0; i < slot->transients; ++i)
-    {
-        frames->api->vkDestroyImage(frames->device, slot->images[i], nullptr);
-        frames->api->vkDestroyBuffer(frames->device, slot->buffers[i], nullptr);
-        frames->api->vkFreeMemory(frames->device, slot->own[i], nullptr);
-        slot->images[i] = VK_NULL_HANDLE;
-        slot->buffers[i] = VK_NULL_HANDLE;
-        slot->own[i] = VK_NULL_HANDLE;
-    }
-    slot->transients = 0;
+    return (mrhiVulkanMaker){.api = frames->api,
+                             .device = frames->device,
+                             .memory = frames->memory,
+                             .depthStencil = frames->depthStencil,
+                             .sharing = frames->sharing,
+                             .views = frames->views};
+}
+
+// Destroys a slot's own views and resets its descriptor pools: a frame's that
+// ended, or one's that failed.
+static void ClearSlot(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot)
+{
     for (uint32_t i = 0; i < slot->viewCount; ++i)
     {
         frames->api->vkDestroyImageView(frames->device, slot->views[i], nullptr);
@@ -383,12 +383,13 @@ void mrhiVulkanRetireLater(mrhiVulkanFrames* frames, mrhiVulkanRetired kind, uin
 
 void mrhiVulkanFramesDestroy(mrhiVulkanFrames* frames)
 {
+    const mrhiVulkanMaker maker = MakerOf(frames);
     RetireUpTo(frames, UINT64_MAX);
     for (uint32_t i = 0; i < frames->slotCount; ++i)
     {
         mrhiVulkanSlot* slot = &frames->slots[i];
-        DropTransients(frames, slot);
-        frames->api->vkFreeMemory(frames->device, slot->memory, nullptr);
+        ClearSlot(frames, slot);
+        mrhiVulkanCloseTransients(&slot->transients, &maker);
         frames->api->vkDestroyBuffer(frames->device, slot->staging, nullptr);
         frames->api->vkFreeMemory(frames->device, slot->stagingMemory, nullptr);
         frames->api->vkDestroyBuffer(frames->device, slot->guards, nullptr);
@@ -413,146 +414,6 @@ void mrhiVulkanFramesDestroy(mrhiVulkanFrames* frames)
     {
         frames->api->vkDestroySemaphore(frames->device, frames->lanes[l], nullptr);
     }
-}
-
-// Makes a transient's object and reports its memory requirements.
-static VkResult MakeTransient(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot, uint32_t index,
-                              const mrhiDriverResource* resource, VkMemoryRequirements* needsOut)
-{
-    VkMemoryRequirements2 needs = {.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
-    VkResult result = VK_SUCCESS;
-    if (resource->kind == mrhiDriverTransientBuffer)
-    {
-        const mrhiBufferDef def = {.size = resource->size, .usage = resource->usage};
-        const VkBufferCreateInfo info = mrhiVulkanBufferOf(&def, frames->sharing);
-        result = frames->api->vkCreateBuffer(frames->device, &info, nullptr, &slot->buffers[index]);
-        const VkBufferMemoryRequirementsInfo2 query = {
-            .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_REQUIREMENTS_INFO_2,
-            .buffer = slot->buffers[index]};
-        if (result == VK_SUCCESS)
-        {
-            frames->api->vkGetBufferMemoryRequirements2(frames->device, &query, &needs);
-        }
-    }
-    else
-    {
-        mrhiTextureDef def = *resource->texture;
-        def.usage = resource->usage;
-        mrhiVulkanImage image;
-        mrhiVulkanImageOf(&def, frames->depthStencil, frames->sharing, &image);
-        result =
-            frames->api->vkCreateImage(frames->device, &image.info, nullptr, &slot->images[index]);
-        const VkImageMemoryRequirementsInfo2 query = {
-            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2,
-            .image = slot->images[index]};
-        if (result == VK_SUCCESS)
-        {
-            frames->api->vkGetImageMemoryRequirements2(frames->device, &query, &needs);
-        }
-    }
-    *needsOut = needs.memoryRequirements;
-    return result;
-}
-
-static VkResult Bind(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot, uint32_t index,
-                     VkDeviceMemory memory, VkDeviceSize offset)
-{
-    return slot->buffers[index] != VK_NULL_HANDLE
-               ? frames->api->vkBindBufferMemory(frames->device, slot->buffers[index], memory,
-                                                 offset)
-               : frames->api->vkBindImageMemory(frames->device, slot->images[index], memory,
-                                                offset);
-}
-
-// Gives a target the core placed nowhere memory of its own, lazily
-// allocated as a tile GPU keeps it on chip.
-static VkResult OnChip(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot, uint32_t index,
-                       const VkMemoryRequirements* needs)
-{
-    uint32_t type = mrhiVulkanMemoryType(frames->memory, needs->memoryTypeBits,
-                                         VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT, 0, 0);
-    const VkMemoryAllocateInfo info = {
-        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-        .allocationSize = needs->size,
-        .memoryTypeIndex = type,
-    };
-    VkResult result =
-        type == UINT32_MAX
-            ? VK_ERROR_FEATURE_NOT_PRESENT
-            : frames->api->vkAllocateMemory(frames->device, &info, nullptr, &slot->own[index]);
-    return result == VK_SUCCESS ? Bind(frames, slot, index, slot->own[index], 0) : result;
-}
-
-// Makes the slot's block hold a frame's placed transients: kept when
-// its type suits them all and it is large enough.
-static VkResult Reserve(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot, uint32_t types,
-                        VkDeviceSize bytes)
-{
-    uint32_t type = mrhiVulkanMemoryType(frames->memory, types, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-                                         0, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
-    if (type == UINT32_MAX)
-    {
-        return VK_ERROR_FEATURE_NOT_PRESENT;
-    }
-    if (slot->memory != VK_NULL_HANDLE && slot->memoryType == type && slot->memoryBytes >= bytes)
-    {
-        return VK_SUCCESS;
-    }
-    frames->api->vkFreeMemory(frames->device, slot->memory, nullptr);
-    slot->memory = VK_NULL_HANDLE;
-    slot->memoryBytes = 0;
-    const VkMemoryAllocateInfo info = {
-        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-        .allocationSize = bytes,
-        .memoryTypeIndex = type,
-    };
-    VkResult result = frames->api->vkAllocateMemory(frames->device, &info, nullptr, &slot->memory);
-    if (result == VK_SUCCESS)
-    {
-        slot->memoryBytes = bytes;
-        slot->memoryType = type;
-    }
-    return result;
-}
-
-// Makes a frame's transients in the slot and binds them where the core
-// placed them.
-static VkResult MakeTransients(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot,
-                               const mrhiDriverFrame* frame)
-{
-    slot->transients = frame->resourceCount;
-    uint32_t types = UINT32_MAX;
-    VkResult result = VK_SUCCESS;
-    for (uint32_t i = 0; i < frame->resourceCount && result == VK_SUCCESS; ++i)
-    {
-        const mrhiDriverResource* resource = &frame->resources[i];
-        bool transient = resource->kind == mrhiDriverTransientTexture ||
-                         resource->kind == mrhiDriverTransientBuffer;
-        if (!transient || !resource->needed)
-        {
-            continue;
-        }
-        VkMemoryRequirements needs;
-        result = MakeTransient(frames, slot, i, resource, &needs);
-        if (result == VK_SUCCESS && resource->memoryBytes == 0)
-        {
-            result = OnChip(frames, slot, i, &needs);
-        }
-        types &= resource->memoryBytes > 0 ? needs.memoryTypeBits : UINT32_MAX;
-    }
-    if (result != VK_SUCCESS || frame->memoryBytes == 0)
-    {
-        return result;
-    }
-    result = Reserve(frames, slot, types, frame->memoryBytes);
-    for (uint32_t i = 0; i < frame->resourceCount && result == VK_SUCCESS; ++i)
-    {
-        const mrhiDriverResource* resource = &frame->resources[i];
-        bool placed = (slot->buffers[i] != VK_NULL_HANDLE || slot->images[i] != VK_NULL_HANDLE) &&
-                      resource->memoryBytes > 0;
-        result = placed ? Bind(frames, slot, i, slot->memory, resource->memoryOffset) : result;
-    }
-    return result;
 }
 
 // A timeline semaphore's value, waited for or signalled at any stage.
@@ -624,8 +485,9 @@ MRHI_NODISCARD [[maybe_unused]] static bool WaitsOn(const VkSubmitInfo2* info,
 
 // Whether the submissions hold every edge of the frame view between
 // lanes: a pass that follows a pass of another lane, by its waitFor or as
-// the pass of its class before it, is in a batch that waits for the value
-// the followed pass's batch, submitted before it, signals. Worked out
+// the pass of its class before it, is in a batch that waits, or follows one
+// of its lane that waits, for the value the followed pass's batch,
+// submitted before that one, signals. Worked out
 // again from the passes' waitFor, their lanes and the submissions
 // themselves, apart from the batches' own waits; only an assertion calls
 // it.
@@ -649,7 +511,13 @@ MRHI_NODISCARD [[maybe_unused]] static bool HoldsFollows(const mrhiVulkanFrames*
             VkSemaphore lane = frames->lanes[frames->passLanes[followed]];
             uint32_t earlier = frames->passBatches[followed];
             uint64_t value = earlier == 0 ? 0 : SignalOn(&slot->infos[earlier - 1], lane);
-            if (earlier >= held || value == 0 || !WaitsOn(&slot->infos[held - 1], lane, value))
+            bool waits = false;
+            for (uint32_t b = earlier; b < held; ++b)
+            {
+                waits = waits || (slot->batches[b].lane == slot->batches[held - 1].lane &&
+                                  WaitsOn(&slot->infos[b], lane, value));
+            }
+            if (earlier >= held || value == 0 || !waits)
             {
                 return false;
             }
@@ -805,7 +673,8 @@ mrhiResult mrhiVulkanSubmit(mrhiVulkanFrames* frames, const mrhiDriverFrame* fra
     }
     mrhiVulkanSlot* slot = &frames->slots[frames->submitted % frames->slotCount];
     MRHI_ASSERT(slot->tag == 0 && tag != 0);
-    VkResult result = MakeTransients(frames, slot, frame);
+    const mrhiVulkanMaker maker = MakerOf(frames);
+    VkResult result = mrhiVulkanTakeTransients(&slot->transients, &maker, frame);
     if (result == VK_SUCCESS && frame->stagingBytes > 0)
     {
         memcpy(slot->stagingBytes, frame->staging, frame->stagingBytes);
@@ -818,7 +687,9 @@ mrhiResult mrhiVulkanSubmit(mrhiVulkanFrames* frames, const mrhiDriverFrame* fra
     }
     if (result != VK_SUCCESS || status != mrhi_success)
     {
-        DropTransients(frames, slot);
+        ClearSlot(frames, slot);
+        mrhiVulkanFailViews(frames->views, frames->submitted + 1);
+        mrhiVulkanDropTransients(&slot->transients, &maker);
         slot->readbackCount = 0;
         frames->lost = result == VK_ERROR_DEVICE_LOST;
         // A recording names what ran out; Vulkan itself runs out of
@@ -879,12 +750,15 @@ size_t mrhiVulkanPollFrames(mrhiVulkanFrames* frames, mrhiDriverEvent* events, s
         events[0] = (mrhiDriverEvent){.tag = 0, .outcome = mrhi_errorDeviceLost};
         return 1;
     }
+    const mrhiVulkanMaker maker = MakerOf(frames);
     size_t moved = 0;
     while (moved < capacity && frames->finished < frames->submitted && frames->finished < done)
     {
         mrhiVulkanSlot* slot = &frames->slots[frames->finished % frames->slotCount];
         FillReadbacks(frames, slot);
-        DropTransients(frames, slot);
+        ClearSlot(frames, slot);
+        mrhiVulkanFinishViews(frames->views, slot->serial);
+        mrhiVulkanKeepTransients(&slot->transients, &maker);
         RetireUpTo(frames, slot->serial);
         events[moved++] = (mrhiDriverEvent){.tag = slot->tag, .outcome = mrhi_success};
         slot->tag = 0;

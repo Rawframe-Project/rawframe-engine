@@ -32,13 +32,29 @@ static const mrhiDriverResource* Find(const mrhiDriverFrame* frame, uint32_t ind
 mrhiVulkanFrameTexture mrhiVulkanFrameImage(const mrhiVulkanRecording* recording, uint32_t index1)
 {
     const mrhiDriverResource* resource = Find(recording->frame, index1);
-    VkImage image = resource->kind == mrhiDriverDeviceTexture
-                        ? recording->frames->objects->textures[resource->handle - 1].image
-                    : resource->kind == mrhiDriverSurfaceImage
-                        ? mrhiVulkanSwapchainImage(recording->frames->swapchains, resource->handle,
-                                                   resource->image)
-                        : recording->slot->images[index1 - 1];
-    return (mrhiVulkanFrameTexture){.image = image, .def = resource->texture};
+    mrhiVulkanFrameTexture texture = {.def = resource->texture, .lasting = true};
+    if (resource->kind == mrhiDriverDeviceTexture)
+    {
+        const mrhiVulkanTexture* object =
+            &recording->frames->objects->textures[resource->handle - 1];
+        texture.image = object->image;
+        texture.number = object->number;
+        texture.lasting = !object->adopted || !object->ended;
+    }
+    else if (resource->kind == mrhiDriverSurfaceImage)
+    {
+        const mrhiVulkanViewed acquired = mrhiVulkanSwapchainImage(
+            recording->frames->swapchains, resource->handle, resource->image);
+        texture.image = acquired.image;
+        texture.number = acquired.number;
+    }
+    else
+    {
+        const mrhiVulkanTransient* transient = &recording->slot->transients.used[index1 - 1];
+        texture.image = transient->image;
+        texture.number = transient->number;
+    }
+    return texture;
 }
 
 VkBuffer mrhiVulkanFrameBuffer(const mrhiVulkanRecording* recording, uint32_t index1)
@@ -46,7 +62,7 @@ VkBuffer mrhiVulkanFrameBuffer(const mrhiVulkanRecording* recording, uint32_t in
     const mrhiDriverResource* resource = Find(recording->frame, index1);
     return resource->kind == mrhiDriverDeviceBuffer
                ? recording->frames->objects->buffers[resource->handle - 1].buffer
-               : recording->slot->buffers[index1 - 1];
+               : recording->slot->transients.used[index1 - 1].buffer;
 }
 
 VkImageAspectFlags mrhiVulkanAspect(mrhiTextureAspect aspect, mrhiFormat format)
@@ -65,48 +81,28 @@ VkImageAspectFlags mrhiVulkanAspect(mrhiTextureAspect aspect, mrhiFormat format)
     return flags != 0 ? flags : VK_IMAGE_ASPECT_COLOR_BIT;
 }
 
-// What a view is: its type, format, aspects and part, and the one use
-// it has, so that a format the image's other usages refuse still views.
-typedef struct ViewShape
-{
-    VkImageViewType type;
-    mrhiFormat format;
-    VkImageAspectFlags aspects;
-    uint32_t mip;
-    uint32_t mips;
-    uint32_t layer;
-    uint32_t layers;
-    VkImageUsageFlags usage;
-} ViewShape;
-
-// Makes a view the slot destroys with the frame; VK_NULL_HANDLE, with
-// the recording failed, when the device refuses.
-static VkImageView MakeView(mrhiVulkanRecording* recording, VkImage image, const ViewShape* shape)
+// A view for the frame, kept or new; VK_NULL_HANDLE, with the recording
+// failed, when the device refuses.
+static VkImageView TakeView(mrhiVulkanRecording* recording, const mrhiVulkanFrameTexture* texture,
+                            const mrhiVulkanViewShape* shape)
 {
     mrhiVulkanSlot* slot = recording->slot;
-    MRHI_ASSERT(slot->viewCount < recording->frames->viewLimit);
-    const VkImageViewUsageCreateInfo usage = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO,
-        .usage = shape->usage,
-    };
-    const VkImageViewCreateInfo info = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-        .pNext = &usage,
-        .image = image,
-        .viewType = shape->type,
-        .format = mrhiVulkanFormat(shape->format, recording->frames->depthStencil),
-        .subresourceRange = {shape->aspects, shape->mip, shape->mips, shape->layer, shape->layers},
-    };
     VkImageView view = VK_NULL_HANDLE;
-    VkResult result =
-        recording->frames->api->vkCreateImageView(recording->frames->device, &info, nullptr, &view);
+    bool kept = texture->lasting;
+    const mrhiVulkanViewed viewed = {texture->image, texture->number};
+    VkResult result = mrhiVulkanTakeView(recording->frames->views, &viewed, shape,
+                                         recording->frames->submitted + 1, &view, &kept);
     if (result != VK_SUCCESS)
     {
         recording->status = mrhiVulkanStatus(result);
         recording->budget = mrhi_diagnosticSubmitMemory;
         return VK_NULL_HANDLE;
     }
-    slot->views[slot->viewCount++] = view;
+    if (!kept)
+    {
+        MRHI_ASSERT(slot->viewCount < recording->frames->viewLimit);
+        slot->views[slot->viewCount++] = view;
+    }
     return view;
 }
 
@@ -119,7 +115,7 @@ static VkImageView TargetView(mrhiVulkanRecording* recording, uint32_t index1, u
     mrhiVulkanFrameTexture texture = mrhiVulkanFrameImage(recording, index1);
     uint32_t views = recording->pass->viewCount;
     mrhiFormat viewed = format != mrhi_formatNone ? format : texture.def->format;
-    const ViewShape shape = {
+    const mrhiVulkanViewShape shape = {
         .type = views > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D,
         .format = viewed,
         .aspects = mrhiVulkanAspect(mrhi_aspectAll, viewed),
@@ -129,7 +125,7 @@ static VkImageView TargetView(mrhiVulkanRecording* recording, uint32_t index1, u
         .layers = views,
         .usage = use,
     };
-    return MakeView(recording, texture.image, &shape);
+    return TakeView(recording, &texture, &shape);
 }
 
 static VkClearColorValue ClearOf(const mrhiColor* clear, mrhiFormat format)
@@ -405,7 +401,7 @@ static void WriteOf(mrhiVulkanRecording* recording, const mrhiCommandBinding* bi
     }
     bool storage = binding->kind == mrhi_bindingStorageTexture;
     mrhiVulkanFrameTexture texture = mrhiVulkanFrameImage(recording, binding->object);
-    const ViewShape shape = {
+    const mrhiVulkanViewShape shape = {
         .type = ViewTypeOf(binding->viewKind),
         .format = binding->viewFormat,
         .aspects = mrhiVulkanAspect(binding->aspect, binding->viewFormat),
@@ -418,7 +414,7 @@ static void WriteOf(mrhiVulkanRecording* recording, const mrhiCommandBinding* bi
     write->descriptorType =
         storage ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
     *image = (VkDescriptorImageInfo){
-        .imageView = MakeView(recording, texture.image, &shape),
+        .imageView = TakeView(recording, &texture, &shape),
         .imageLayout =
             storage ? VK_IMAGE_LAYOUT_GENERAL : SampledLayout(recording, binding->object),
     };

@@ -66,6 +66,7 @@ typedef struct VulkanDevice
     bool adopted;
     size_t bytes;
     mrhiVulkanMemory memory;
+    mrhiVulkanViews views;
     mrhiVulkanObjects objects;
     mrhiVulkanPipelines pipelines;
     mrhiVulkanHeaps heaps;
@@ -133,6 +134,7 @@ static void Destroy(void* self)
     // Nothing runs once a device is destroyed; a lost device answers at
     // once.
     (void)device->api.vkDeviceWaitIdle(device->device);
+    mrhiVulkanCloseViews(&device->views);
     mrhiVulkanSwapchainsDestroy(&device->swapchains);
     mrhiVulkanFramesDestroy(&device->frames);
     mrhiVulkanPipelinesDestroy(&device->pipelines);
@@ -227,6 +229,15 @@ static mrhiResult CreateTexture(void* self, const mrhiTextureDef* def, uint64_t*
 static void DestroyTexture(void* self, uint64_t handle)
 {
     VulkanDevice* device = self;
+    // The program may destroy an image of its own once the frames that use
+    // it have finished, before the texture retires. A frame open now keeps
+    // no view of it either.
+    mrhiVulkanTexture* texture = &device->objects.textures[handle - 1];
+    texture->ended = true;
+    if (texture->adopted)
+    {
+        mrhiVulkanDropViews(&device->views, texture->number, false);
+    }
     mrhiVulkanRetireLater(&device->frames, mrhiVulkanRetiredTexture, handle);
 }
 
@@ -605,6 +616,7 @@ static void PlaceTables(VulkanDevice* device, const mrhiVulkanLayout* at,
     objects->sharing = &device->sharing;
     objects->buffers = (mrhiVulkanBuffer*)(block + at->buffers);
     objects->textures = (mrhiVulkanTexture*)(block + at->textures);
+    objects->frameViews = &device->views;
     objects->views = (VkImageView*)(block + at->views);
     objects->samplers = (VkSampler*)(block + at->samplers);
     objects->querySets = (mrhiVulkanQuerySet*)(block + at->querySets);
@@ -654,6 +666,7 @@ static void PlaceSwapchains(VulkanDevice* device, const mrhiVulkanLayout* at, ui
         .timeline = device->timeline,
         .mutableFormat = mutableFormat,
         .depthStencil = device->depthStencil,
+        .views = &device->views,
         .slots = (mrhiVulkanSwapchain*)(block + at->swapchains),
         .capacity = surfaces,
         .waits = (VkSemaphoreSubmitInfo*)(block + at->waits),
@@ -666,6 +679,24 @@ static void PlaceSwapchains(VulkanDevice* device, const mrhiVulkanLayout* at, ui
         .presentIds = (uint64_t*)(block + at->presentIds),
         .presentTimings = (VkPresentTimingInfoEXT*)(block + at->presentTimings),
     };
+}
+
+// Sets up the kept views over their tables in the device's block.
+static void PlaceViews(VulkanDevice* device, const mrhiVulkanLayout* at)
+{
+    unsigned char* block = (unsigned char*)device;
+    uint32_t buckets = mrhiVulkanViewBuckets(at->keptViewCount);
+    device->views = (mrhiVulkanViews){
+        .api = &device->api,
+        .device = device->device,
+        .depthStencil = device->depthStencil,
+        .entries = (mrhiVulkanView*)(block + at->keptViews),
+        .capacity = at->keptViewCount,
+        .byShape = (uint32_t*)(block + at->viewBuckets),
+        .byImage = (uint32_t*)(block + at->viewBuckets) + buckets,
+        .bucketCount = buckets,
+    };
+    memset(device->views.byShape, 0, 2 * (size_t)buckets * sizeof(uint32_t));
 }
 
 // Sets up the frames over their tables in the device's block.
@@ -685,6 +716,7 @@ static void PlaceFrames(VulkanDevice* device, const mrhiVulkanLayout* at, const 
         .pipelines = &device->pipelines,
         .heaps = &device->heaps,
         .swapchains = &device->swapchains,
+        .views = &device->views,
         .slots = (mrhiVulkanSlot*)(block + at->frames),
         .slotCount = def->limits.framesInFlight,
         .partLimit = at->partLimit,
@@ -706,11 +738,12 @@ static void PlaceFrames(VulkanDevice* device, const mrhiVulkanLayout* at, const 
     MRHI_ASSERT(frames->poolCount == at->poolCount);
     for (uint32_t i = 0; i < frames->slotCount; ++i)
     {
-        size_t first = (size_t)i * limits->frameResources;
+        mrhiVulkanTransient* transients =
+            (mrhiVulkanTransient*)(block + at->transients) + (size_t)i * 2 * limits->frameResources;
         frames->slots[i] = (mrhiVulkanSlot){
-            .images = (VkImage*)(block + at->images) + first,
-            .buffers = (VkBuffer*)(block + at->buffers2) + first,
-            .own = (VkDeviceMemory*)(block + at->own) + first,
+            .transients = {.used = transients,
+                           .kept = transients + limits->frameResources,
+                           .limit = limits->frameResources},
             .readbacks = (mrhiVulkanRange*)(block + at->readbacks) + (size_t)i * limits->readbacks,
             .views = (VkImageView*)(block + at->frameViews) + (size_t)i * at->viewLimit,
             .submits = (VkCommandBufferSubmitInfo*)(block + at->submits) +
@@ -802,6 +835,7 @@ mrhiResult mrhiCreateVulkanDevice(const mrhiAllocator* allocator, const mrhiVulk
         return status == mrhi_errorDeviceLost ? mrhi_errorPlatform : status;
     }
     PlaceTables(device, &at, &def->budgets, &properties);
+    PlaceViews(device, &at);
     PlaceSwapchains(device, &at, def->budgets.surfaces);
     // A swapchain's queue holds reports of presents given up on until
     // they come, beside those owed, and never fewer than 64, since a

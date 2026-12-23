@@ -147,8 +147,10 @@ typedef struct mrhiBufferSlot
     // clear left, no program pass having used it since.
     bool zeroState;
     mrhiImport import;
-    // The state frames leave it in.
+    // The state frames leave it in, and whether, in the sealed state, it is
+    // no longer sealed: a frame unsealed it, and no pass has used it since.
     mrhiResourceState state;
+    bool unsealed;
     // The heap entries naming it, which its destruction empties.
     uint32_t heapRefs;
 } mrhiBufferSlot;
@@ -175,9 +177,11 @@ typedef struct mrhiTextureSlot
     // are.
     bool fresh;
     mrhiImport import;
-    // The state frames leave it in, and the one every frame ends an
+    // The state frames leave it in, whether, in the sealed state, it is no
+    // longer sealed, as a buffer's, and the state every frame ends an
     // adopted image or a shared texture in (undefined for the others).
     mrhiResourceState state;
+    bool unsealed;
     mrhiResourceState resting;
     // For a shared texture, its side, and the value of its timeline this
     // side's next turn begins at: the value the other side signals when it
@@ -238,6 +242,9 @@ typedef struct mrhiFrameResource
     // only the reads of the sealed state, and whether it ends sealed.
     bool sealed;
     bool seal;
+    // The passes the frame had when it was unsealed, the library's among
+    // them, 0 for one it did not unseal: a heap may have read it in each.
+    uint32_t unsealedAt;
     // The state an adopted image or a shared texture ends every frame in,
     // undefined for the others.
     mrhiResourceState resting;
@@ -861,6 +868,12 @@ MRHI_NODISCARD bool mrhiIsImported(const mrhiFrameResource* resource);
 // Whether what the frame writes to a resource is seen after it: an
 // imported object's or a surface image's.
 MRHI_NODISCARD bool mrhiOutlivesFrame(const mrhiFrameResource* resource);
+
+// Orders each kept pass that uses a resource after the frame unsealed it
+// after the passes of other classes before the unseal that name a heap, as
+// a heap may read a sealed object without its pass declaring it. For the planning, which
+// has cleared what each pass follows.
+void mrhiFollowHeapReaders(mrhiDevice* device, const mrhiFrameResource* resource);
 
 // Gives the driver back the images the open frame acquired, for a frame
 // dropped or whose submission failed.

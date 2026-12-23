@@ -15,7 +15,8 @@
 // it is released.
 #define MRHI_D3D12_IDLE_FRAMES 8
 
-// A transient: what it was made from, by which a later frame knows it,
+// A transient, with its number as a buffer's (d3d12_resource.h): what it
+// was made from, by which a later frame knows it,
 // the state a texture was left in whole, whether a later frame may use
 // it, whether another transient of its frame lay over its bytes (none
 // where it was not placed), the slot's frames since one used it, and the
@@ -23,6 +24,7 @@
 typedef struct mrhiD3d12Transient
 {
     ID3D12Resource* resource;
+    uint64_t number;
     D3D12_RESOURCE_DESC desc;
     uint64_t offset;
     uint64_t bytes;
@@ -63,8 +65,7 @@ typedef struct mrhiD3d12Transients
 // committed. The table's entries are set and hold no transient's
 // resource yet. False when D3D12 makes one not, with those taken still
 // in the set.
-MRHI_NODISCARD bool mrhiD3d12TakeTransients(mrhiD3d12Transients* set,
-                                            const mrhiD3d12Objects* objects,
+MRHI_NODISCARD bool mrhiD3d12TakeTransients(mrhiD3d12Transients* set, mrhiD3d12Objects* objects,
                                             const mrhiDriverFrame* frame, bool placing,
                                             mrhiD3d12Object* table);
 

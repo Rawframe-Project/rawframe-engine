@@ -10,6 +10,7 @@
 
 #include "vulkan_memory.h"
 #include "vulkan_resource.h"
+#include "vulkan_view.h"
 
 #include "maul-rhi/resources.h"
 
@@ -30,6 +31,8 @@ typedef struct mrhiVulkanBuffer
 typedef struct mrhiVulkanTexture
 {
     VkImage image;
+    // Its number among the images views are taken of (vulkan_view.h).
+    uint64_t number;
     mrhiVulkanAllocation allocation;
     // A shared texture's timeline (vulkan_shared.h), VK_NULL_HANDLE for
     // another texture.
@@ -37,6 +40,9 @@ typedef struct mrhiVulkanTexture
     // Made elsewhere and adopted: neither it nor its memory is the
     // library's to destroy.
     bool adopted;
+    // Destroyed by the program, while an open frame may still use it: an
+    // adopted image may then be gone once that frame has finished.
+    bool ended;
 } mrhiVulkanTexture;
 
 // The most queries a set has, and the words of a set's bits.
@@ -68,6 +74,8 @@ typedef struct mrhiVulkanObjects
     mrhiVulkanTexture* textures;
     mrhiVulkanSlots textureSlots;
     VkImageView* views;
+    // The views frames take, dropped with their texture.
+    mrhiVulkanViews* frameViews;
     mrhiVulkanSlots viewSlots;
     VkSampler* samplers;
     mrhiVulkanSlots samplerSlots;

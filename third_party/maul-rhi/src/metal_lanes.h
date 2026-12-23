@@ -35,6 +35,7 @@
 #define MAUL_RHI_SRC_METAL_LANES_H
 
 #include "driver.h"
+#include "metal_transient.h"
 
 #include <IOSurface/IOSurfaceRef.h>
 #import <Metal/Metal.h>
@@ -65,15 +66,16 @@ typedef struct mrhiMetalHandOver
 // The command buffers a frame committed, retained, in the order they
 // were committed, the native passes' among them, and the shared textures
 // it hands over. The frame is done when all have completed; the last
-// completion handler to run settles it: it hands the textures over,
-// signals done, and marks the frame settled last, after which it touches
-// nothing of the frame's.
+// completion handler to run settles it: it hands the textures over, puts
+// the frame's transients to rest, signals done, and marks the frame settled last, after which it
+// touches nothing of the frame's.
 typedef struct mrhiMetalCommits
 {
     id<MTLCommandBuffer>* buffers;
     uint32_t count;
     mrhiMetalHandOver* handOvers;
     uint32_t handOverCount;
+    mrhiMetalTransients* transients;
     _Atomic uint32_t running;
     _Atomic bool settled;
     dispatch_semaphore_t done;
@@ -122,7 +124,11 @@ typedef struct mrhiMetalLanes
     uint32_t open[mrhiMetalLaneCount];
     id<MTLCommandBuffer> commands[mrhiMetalLaneCount];
     bool started[mrhiMetalLaneCount];
+    // Whether a pass in each lane's open batch names a heap.
+    bool heaped[mrhiMetalLaneCount];
     uint32_t lastOf[MRHI_PASS_CLASSES];
+    // The frame's barriers looked at so far, which are in the passes' order.
+    uint32_t barrierAt;
 } mrhiMetalLanes;
 
 // Makes the async compute and transfer queues beside the device's, each
@@ -148,9 +154,9 @@ id<MTLCommandBuffer> mrhiMetalBeginLanes(mrhiMetalLanes* lanes, const mrhiDriver
                                          mrhiMetalCommits* commits);
 
 // Before a pass records: returns its lane's command buffer, in a new
-// batch where it follows another lane's pass, waiting first for the
-// timestamps the frame wrote so far to be settled where the pass
-// resolves some.
+// batch where it follows another lane's pass, or where it takes an object
+// out of the sealed state that a heap may have read, waiting first for the timestamps the frame
+// wrote so far to be settled where the pass resolves some.
 id<MTLCommandBuffer> mrhiMetalEnterPass(mrhiMetalLanes* lanes, const mrhiDriverPass* pass,
                                         bool resolvesTimestamps);
 

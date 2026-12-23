@@ -15,6 +15,8 @@
 #include "d3d12_shared.h"
 #include "invariant.h"
 
+#include <string.h>
+
 // The states a copy list takes.
 #define COPY_STATES (D3D12_RESOURCE_STATE_COPY_DEST | D3D12_RESOURCE_STATE_COPY_SOURCE)
 
@@ -184,6 +186,7 @@ void mrhiD3d12BeginLanes(mrhiD3d12Lanes* lanes, mrhiD3d12LaneSlot* slot,
         lanes->laneRunCount[lane] = 0;
         lanes->last[lane] = 0;
         lanes->started[lane] = false;
+        memset(lanes->waited[lane], 0, sizeof(lanes->waited[lane]));
         slot->listsUsed[lane] = 0;
         if (FAILED(ID3D12CommandAllocator_Reset(slot->allocators[lane])))
         {
@@ -204,18 +207,32 @@ void mrhiD3d12BeginLanes(mrhiD3d12Lanes* lanes, mrhiD3d12LaneSlot* slot,
     }
     Place(lanes);
     // Each pass follows those its waitFor names and the last of its class.
+    // Of those on another lane, only the latest is waited for, and only if
+    // the pass's lane has not waited for it or a later one: a pass's index
+    // rises in the frame's order.
     uint32_t lastOf[MRHI_PASS_CLASSES] = {0};
+    uint32_t met[mrhiD3d12LaneCount][mrhiD3d12LaneCount] = {0};
     for (uint32_t p = 0; p < frame->passCount; ++p)
     {
         const mrhiDriverPass* pass = &frame->passes[p];
+        MRHI_ASSERT(p == 0 || frame->passes[p - 1].id.index1 < pass->id.index1);
         mrhiD3d12Lane lane = lanes->passLanes[pass->id.index1];
         lanes->several = lanes->several || lane != mrhiD3d12LaneDirect;
+        uint32_t latest[mrhiD3d12LaneCount] = {0};
         for (uint32_t c = 0; c <= MRHI_PASS_CLASSES; ++c)
         {
             uint32_t followed =
                 c < MRHI_PASS_CLASSES ? pass->waitFor[c].index1 : lastOf[pass->passClass];
-            lanes->followed[followed] =
-                lanes->followed[followed] || (followed != 0 && lanes->passLanes[followed] != lane);
+            uint32_t* on = &latest[followed != 0 ? lanes->passLanes[followed] : lane];
+            *on = followed > *on ? followed : *on;
+        }
+        for (int other = 0; other < mrhiD3d12LaneCount; ++other)
+        {
+            if (other != (int)lane && latest[other] > met[lane][other])
+            {
+                met[lane][other] = latest[other];
+                lanes->followed[latest[other]] = true;
+            }
         }
         lastOf[pass->passClass] = pass->id.index1;
     }
@@ -223,10 +240,11 @@ void mrhiD3d12BeginLanes(mrhiD3d12Lanes* lanes, mrhiD3d12LaneSlot* slot,
 
 // Starts a part on a lane: its list begun, which has no root signature
 // until a pipeline sets its own, and on the direct and compute lanes the
-// slot's shader-visible heaps set, and its sealed buffers moved into
-// every read a heap may make of them on the lane, since a heap may read
-// one in any pass without it being declared. Buffers start the part in
-// the common state they decayed to.
+// slot's shader-visible heaps set. Buffers start the part in the common
+// state they decayed to. A sealed one is counted in every read a heap may
+// make of it on the lane, since a heap may read one in any pass without it
+// being declared: D3D12 promotes it to those reads without a barrier, and
+// a pass that writes it after the frame unseals it needs one from them.
 static void BeginPart(mrhiD3d12Lanes* lanes, mrhiD3d12Lane lane)
 {
     mrhiD3d12Recorder* recorder = lanes->recorder;
@@ -281,7 +299,6 @@ static void BeginPart(mrhiD3d12Lanes* lanes, mrhiD3d12Lane lane)
             mrhiD3d12Use(recorder, i + 1, mrhiD3d12BufferState(mrhi_stateSealed));
         }
     }
-    mrhiD3d12FlushBarriers(recorder);
 }
 
 // Ends a lane's part, if one is recording, and adds it, then a list of
@@ -319,6 +336,7 @@ static void Open(mrhiD3d12Lanes* lanes, mrhiD3d12Lane lane, const uint64_t* wait
     for (int l = 0; l < mrhiD3d12LaneCount; ++l)
     {
         batch->waits[l] = l == (int)lane ? 0 : waits[l];
+        lanes->waited[lane][l] = batch->waits[l] != 0 ? batch->waits[l] : lanes->waited[lane][l];
     }
     if (lane != mrhiD3d12LaneDirect && !lanes->started[lane])
     {
@@ -363,6 +381,21 @@ MRHI_NODISCARD static bool Close(mrhiD3d12Lanes* lanes, mrhiD3d12Lane lane)
     return closed;
 }
 
+// Leaves out of a lane's waits those its batches of the frame have waited
+// for: whether one is left.
+MRHI_NODISCARD static bool LeaveNew(const mrhiD3d12Lanes* lanes, mrhiD3d12Lane lane,
+                                    uint64_t* waits)
+{
+    bool left = false;
+    for (int other = 0; other < mrhiD3d12LaneCount; ++other)
+    {
+        waits[other] =
+            other != (int)lane && waits[other] > lanes->waited[lane][other] ? waits[other] : 0;
+        left = left || waits[other] != 0;
+    }
+    return left;
+}
+
 // Makes a lane's list the recorder's. The roots the recorder knows are
 // those set on its list, so they are forgotten when the list changes.
 static void Switch(mrhiD3d12Lanes* lanes, mrhiD3d12Lane lane)
@@ -385,7 +418,6 @@ void mrhiD3d12EnterPass(mrhiD3d12Lanes* lanes, const mrhiDriverPass* pass)
     mrhiD3d12LaneSlot* slot = lanes->slot;
     mrhiD3d12Lane lane = lanes->passLanes[pass->id.index1];
     uint64_t waits[mrhiD3d12LaneCount] = {0};
-    bool follows = false;
     for (uint32_t c = 0; c <= MRHI_PASS_CLASSES; ++c)
     {
         uint32_t followed =
@@ -394,15 +426,15 @@ void mrhiD3d12EnterPass(mrhiD3d12Lanes* lanes, const mrhiDriverPass* pass)
         {
             continue;
         }
-        // Each pass another lane follows ends its batch.
+        // The latest pass of a lane that is waited for has ended its batch,
+        // so those before it have too.
         const mrhiD3d12Batch* batch = &slot->batches[lanes->passBatches[followed] - 1];
         MRHI_ASSERT(batch->signal != 0);
         mrhiD3d12Lane other = lanes->passLanes[followed];
         waits[other] = batch->signal > waits[other] ? batch->signal : waits[other];
-        follows = true;
     }
     lanes->lastOf[pass->passClass] = pass->id.index1;
-    if (follows && !Close(lanes, lane))
+    if (LeaveNew(lanes, lane, waits) && !Close(lanes, lane))
     {
         Fail(recorder, mrhi_errorDeviceLost);
     }
@@ -433,13 +465,18 @@ void mrhiD3d12LeavePass(mrhiD3d12Lanes* lanes, const mrhiDriverPass* pass)
 void mrhiD3d12EndLanes(mrhiD3d12Lanes* lanes)
 {
     uint64_t waits[mrhiD3d12LaneCount] = {0};
-    for (int lane = 0; lanes->several && lane < mrhiD3d12LaneCount; ++lane)
+    // The direct lane, the first, is closed only for a wait it has not had.
+    for (int lane = mrhiD3d12LaneDirect + 1; lane < mrhiD3d12LaneCount; ++lane)
     {
         if (!Close(lanes, (mrhiD3d12Lane)lane))
         {
             Fail(lanes->recorder, mrhi_errorDeviceLost);
         }
         waits[lane] = lanes->last[lane];
+    }
+    if (LeaveNew(lanes, mrhiD3d12LaneDirect, waits) && !Close(lanes, mrhiD3d12LaneDirect))
+    {
+        Fail(lanes->recorder, mrhi_errorDeviceLost);
     }
     if (lanes->recorder->status != mrhi_success)
     {
@@ -476,8 +513,8 @@ void mrhiD3d12NextPart(mrhiD3d12Lanes* lanes, void* native)
     BeginPart(lanes, mrhiD3d12LaneDirect);
 }
 
-// Whether a batch waits on a lane for a batch that runs before it, for
-// at least the value that one signals.
+// Whether a batch, or one of its lane's before it, waits on a lane for a
+// batch that runs before it, for at least the value that one signals.
 MRHI_NODISCARD static bool WaitsFor(const mrhiD3d12LaneSlot* slot, uint32_t held, uint32_t earlier,
                                     mrhiD3d12Lane lane)
 {
@@ -486,17 +523,24 @@ MRHI_NODISCARD static bool WaitsFor(const mrhiD3d12LaneSlot* slot, uint32_t held
         return false;
     }
     const mrhiD3d12Batch* before = &slot->batches[earlier - 1];
-    return before->lane == lane && before->signal != 0 &&
-           slot->batches[held - 1].waits[lane] >= before->signal;
+    bool waits = false;
+    for (uint32_t b = earlier; b < held; ++b)
+    {
+        const mrhiD3d12Batch* batch = &slot->batches[b];
+        waits = waits || (batch->lane == slot->batches[held - 1].lane &&
+                          batch->waits[lane] >= before->signal);
+    }
+    return waits && before->lane == lane && before->signal != 0;
 }
 
 // Whether a recorded frame's batches order every pass after the passes
 // it follows, worked out again from the frame view: those its waitFor
 // names and the pass of its class before it, on its own lane in an
-// earlier or the same batch, on another lane through its batch's wait.
-// The compute and copy lanes' first batches wait for the frame before,
-// and with work beyond the direct lane the frame's last batch is on it
-// and waits for every lane's last. Only an assertion calls it.
+// earlier or the same batch, on another lane through a wait of its batch or
+// of an earlier one of its lane. The compute and copy lanes' first batches
+// wait for the frame before, and with work beyond the direct lane the
+// frame's last batch on it follows every lane's last so. Only an assertion
+// calls it.
 MRHI_NODISCARD [[maybe_unused]] static bool HoldsFollows(const mrhiD3d12Lanes* lanes,
                                                          const mrhiD3d12LaneSlot* slot,
                                                          const mrhiDriverFrame* frame)
@@ -528,7 +572,11 @@ MRHI_NODISCARD [[maybe_unused]] static bool HoldsFollows(const mrhiD3d12Lanes* l
         lastOf[pass->passClass] = pass->id.index1;
     }
     bool seen[mrhiD3d12LaneCount] = {0};
-    const mrhiD3d12Batch* end = &slot->batches[slot->batchCount - 1];
+    uint32_t end = slot->batchCount;
+    while (end > 0 && slot->batches[end - 1].lane != mrhiD3d12LaneDirect)
+    {
+        --end;
+    }
     for (uint32_t b = 0; b < slot->batchCount; ++b)
     {
         const mrhiD3d12Batch* batch = &slot->batches[b];
@@ -538,12 +586,12 @@ MRHI_NODISCARD [[maybe_unused]] static bool HoldsFollows(const mrhiD3d12Lanes* l
             return false;
         }
         seen[batch->lane] = true;
-        if (lanes->several && other && end->waits[batch->lane] < batch->signal)
+        if (other && !WaitsFor(slot, end, b + 1, batch->lane))
         {
             return false;
         }
     }
-    return end->lane == mrhiD3d12LaneDirect;
+    return end != 0;
 }
 
 mrhiResult mrhiD3d12RunLanes(const mrhiD3d12Lanes* lanes, const mrhiD3d12LaneSlot* slot,

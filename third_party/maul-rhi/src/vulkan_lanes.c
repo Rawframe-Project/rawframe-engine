@@ -175,6 +175,8 @@ static void Open(mrhiVulkanRecording* recording, uint32_t lane, const uint64_t* 
     for (uint32_t l = 0; l < MRHI_VULKAN_LANES; ++l)
     {
         batch->waits[l] = l == lane ? 0 : waits[l];
+        recording->laneWaited[lane][l] =
+            batch->waits[l] != 0 ? batch->waits[l] : recording->laneWaited[lane][l];
     }
     bool first = !recording->laneStarted[lane];
     recording->laneBatch[lane] = slot->batchCount;
@@ -332,14 +334,30 @@ void mrhiVulkanBeginLanes(mrhiVulkanRecording* recording)
         frames->passLanes[pass->id.index1] = LaneOf(recording, pass);
         recording->several = recording->several || frames->passLanes[pass->id.index1] != 0;
     }
+    // Of the passes a pass follows on another lane, only the latest is
+    // waited for, and only if the pass's lane has not waited for it or a
+    // later one: a pass's index rises in the frame's order.
     uint32_t lastOf[MRHI_PASS_CLASSES] = {0};
+    uint32_t met[MRHI_VULKAN_LANES][MRHI_VULKAN_LANES] = {0};
     for (uint32_t p = 0; p < frame->passCount; ++p)
     {
         const mrhiDriverPass* pass = &frame->passes[p];
-        for (uint32_t c = 0; c <= MRHI_PASS_CLASSES; ++c)
+        MRHI_ASSERT(p == 0 || frame->passes[p - 1].id.index1 < pass->id.index1);
+        uint32_t lane = frames->passLanes[pass->id.index1];
+        for (uint32_t other = 0; other < MRHI_VULKAN_LANES; ++other)
         {
-            uint32_t followed = FollowedOn(recording, pass, c, lastOf);
-            frames->followed[followed] = frames->followed[followed] || followed != 0;
+            uint32_t latest = 0;
+            for (uint32_t c = 0; c <= MRHI_PASS_CLASSES; ++c)
+            {
+                uint32_t followed = FollowedOn(recording, pass, c, lastOf);
+                latest =
+                    followed > latest && frames->passLanes[followed] == other ? followed : latest;
+            }
+            if (latest > met[lane][other])
+            {
+                met[lane][other] = latest;
+                frames->followed[latest] = true;
+            }
         }
         lastOf[pass->passClass] = pass->id.index1;
     }
@@ -360,6 +378,21 @@ void mrhiVulkanBeginLanes(mrhiVulkanRecording* recording)
     }
 }
 
+// Leaves out of a lane's waits those its batches of the frame have waited
+// for: whether one is left.
+MRHI_NODISCARD static bool LeaveNew(const mrhiVulkanRecording* recording, uint32_t lane,
+                                    uint64_t* waits)
+{
+    bool left = false;
+    for (uint32_t other = 0; other < MRHI_VULKAN_LANES; ++other)
+    {
+        waits[other] =
+            other != lane && waits[other] > recording->laneWaited[lane][other] ? waits[other] : 0;
+        left = left || waits[other] != 0;
+    }
+    return left;
+}
+
 void mrhiVulkanEnterPass(mrhiVulkanRecording* recording)
 {
     mrhiVulkanFrames* frames = recording->frames;
@@ -367,7 +400,6 @@ void mrhiVulkanEnterPass(mrhiVulkanRecording* recording)
     const mrhiDriverPass* pass = recording->pass;
     uint32_t lane = frames->passLanes[pass->id.index1];
     uint64_t waits[MRHI_VULKAN_LANES] = {0};
-    bool follows = false;
     for (uint32_t c = 0; c <= MRHI_PASS_CLASSES; ++c)
     {
         uint32_t followed = FollowedOn(recording, pass, c, recording->lastOf);
@@ -375,19 +407,19 @@ void mrhiVulkanEnterPass(mrhiVulkanRecording* recording)
         {
             continue;
         }
-        // Each pass another lane follows ends its batch.
+        // The latest pass of a lane that is waited for has ended its batch,
+        // so those before it have too.
         uint32_t other = frames->passLanes[followed];
         const mrhiVulkanBatch* batch = &slot->batches[frames->passBatches[followed] - 1];
         MRHI_ASSERT(batch->signal != 0);
         waits[other] = batch->signal > waits[other] ? batch->signal : waits[other];
-        follows = true;
     }
     recording->lastOf[pass->passClass] = pass->id.index1;
     if (!recording->laneStarted[lane])
     {
         waits[0] = slot->batches[0].signal > waits[0] ? slot->batches[0].signal : waits[0];
     }
-    if (follows)
+    if (LeaveNew(recording, lane, waits))
     {
         Close(recording, lane);
     }
@@ -417,13 +449,22 @@ void mrhiVulkanEndLanes(mrhiVulkanRecording* recording)
         recording->slot->commands = recording->laneCommands[0];
         return;
     }
-    uint64_t waits[MRHI_VULKAN_LANES];
-    for (uint32_t l = 0; l < MRHI_VULKAN_LANES; ++l)
+    uint64_t waits[MRHI_VULKAN_LANES] = {0};
+    for (uint32_t l = 1; l < MRHI_VULKAN_LANES; ++l)
     {
         Close(recording, l);
         waits[l] = recording->laneLast[l];
     }
-    Open(recording, 0, waits);
+    // The graphics lane's open batch ends only for a wait it has not had.
+    if (LeaveNew(recording, 0, waits))
+    {
+        Close(recording, 0);
+    }
+    if (recording->laneBatch[0] == 0)
+    {
+        Open(recording, 0, waits);
+    }
+    recording->slot->commands = recording->laneCommands[0];
 }
 
 void mrhiVulkanCloseLanes(mrhiVulkanRecording* recording)
