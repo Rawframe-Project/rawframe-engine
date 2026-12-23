@@ -1400,10 +1400,10 @@ static void completion(Server *server, const KestJson *id) {
     kest_wire_say(&out, "{\"isIncomplete\":false,\"items\":[");
     bool first = true;
     static const char *const WORDS[] = {
-        "break",  "const", "continue", "defer",   "else",  "enum",
-        "extern", "false", "fn",       "for",     "if",    "import",
-        "in",     "let",   "match",    "module",  "none",  "return",
-        "struct", "true",  "while",    "scratch", "flags", "own",
+        "break",   "const",  "continue", "defer",  "else",   "enum", "extern",
+        "false",   "fn",     "for",      "if",     "import", "in",   "let",
+        "match",   "module", "none",     "return", "struct", "true", "while",
+        "scratch", "flags",  "own",      "try",
     };
     for (size_t i = 0; i < sizeof(WORDS) / sizeof(WORDS[0]); i++) {
         kest_wire_say(&out, first ? "" : ",");

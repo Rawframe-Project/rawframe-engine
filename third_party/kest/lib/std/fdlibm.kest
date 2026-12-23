@@ -1,7 +1,10 @@
 module std.fdlibm
 
-// The sine, the cosine, where two numbers point and one number to the power of
-// another, in `f64`, which `std.math` hands its own on to in both widths. They
+import std.wrapping
+
+// The sine, the cosine, where two numbers point, one number to the power of
+// another, the exponential and the logarithms, in `f64`, which `std.math`
+// hands its own on to in both widths. They
 // are written in Kest rather than declared, so that they are in the
 // deterministic profile: every step of each is an addition, a multiplication or
 // a division, which IEEE-754 rounds the same way on every machine, and the two
@@ -13,9 +16,9 @@ module std.fdlibm
 // constant is written as the bits of the one in those sources: a reduction by
 // quarter turns in three rounds, and a polynomial on the quarter turn. Against
 // glibc's they are within an ulp. Past two to the twentieth quarter turns,
-// about 1.6 million, the reduction musl hands to a longer algorithm is this
-// one still, so a sine or a cosine that far out is the same on every machine
-// and further from the true one than an ulp.
+// about 1.6 million, the angle is multiplied by as many bits of two over pi as
+// matter to it, in whole numbers, which is what fdlibm's longer reduction does
+// in doubles: a sine that far out is as near the true one as any other.
 //
 // Copyright (C) 1993, 2004 by Sun Microsystems, Inc. All rights reserved.
 // Developed at SunPro, a Sun Microsystems, Inc. business. Permission to use,
@@ -24,8 +27,12 @@ module std.fdlibm
 
 // How fdlibm reads a double: its high thirty-two bits with their sign, which
 // is where the exponent and the top of the fraction are, and its low ones.
+//
+// The high word comes out of `bits` below 2^32 and is read as a signed number
+// by moving its sign bit to the middle of the range and back: no wrap, so no
+// call, which is nine hundred thousand calls in `bench/determinism`.
 fn highWord(value: f64) -> i32 no.alloc no.host deterministic {
-    return i32(bits(value) >> 32)
+    return i32(i64(bits(value) >> 32 ^ u64(0x80000000)) - 0x80000000)
 }
 
 fn lowWord(value: f64) -> u32 no.alloc no.host deterministic {
@@ -39,7 +46,8 @@ fn lowCleared(value: f64) -> f64 no.alloc no.host deterministic {
 }
 
 fn withHighWord(value: f64, word: i32) -> f64 no.alloc no.host deterministic {
-    return float(u64(u32(word)) << 32 | bits(value) & u64(0xFFFFFFFF))
+    return float(u64(i64(word) & 0xFFFFFFFF) << 32 |
+        bits(value) & u64(0xFFFFFFFF))
 }
 
 // The other sign, nought included: `0.0 - value` is nought with no sign when
@@ -105,10 +113,7 @@ struct Reduced {
 
 fn reduced(x: f64) -> Reduced no.alloc no.host deterministic {
     let turns = x * INV_PIO2 + TO_INT - TO_INT
-    let quarter = 0
-    if magnitude(turns) < 4.0e18 {
-        quarter = i32(i64(turns) & 3)
-    }
+    let quarter = i32(i64(turns) & 3)
     let t = x - turns * PIO2_1
     let w = turns * PIO2_2
     let r = t - w
@@ -119,6 +124,136 @@ fn reduced(x: f64) -> Reduced no.alloc no.host deterministic {
     w = turns * PIO2_3T - (t - r - w)
     let head = r - w
     return Reduced(head, r - head - w, quarter)
+}
+
+// Two over pi, thirty-two bits a word and the highest first, after two words
+// of nought that let an angle of any size start reading at a word that is
+// there.
+const TWO_OVER_PI: [u64; 40] = [
+    0x00000000,
+    0x00000000,
+    0xA2F9836E,
+    0x4E441529,
+    0xFC2757D1,
+    0xF534DDC0,
+    0xDB629599,
+    0x3C439041,
+    0xFE5163AB,
+    0xDEBBC561,
+    0xB7246E3A,
+    0x424DD2E0,
+    0x06492EEA,
+    0x09D1921C,
+    0xFE1DEB1C,
+    0xB129A73E,
+    0xE88235F5,
+    0x2EBB4484,
+    0xE99C7026,
+    0xB45F7E41,
+    0x3991D639,
+    0x835339F4,
+    0x9C845F8B,
+    0xBDF9283B,
+    0x1FF897FF,
+    0xDE05980F,
+    0xEF2F118B,
+    0x5A0A6D1F,
+    0x6D367ECF,
+    0x27CB09B7,
+    0x4F463F66,
+    0x9E5FEA2D,
+    0x7527BAC7,
+    0xEBE5F17B,
+    0x3D0739F7,
+    0x8A5292EA,
+    0x6BFB5FB1,
+    0x1F8D5D08,
+    0x56033046,
+    0xFC7B6BAB
+]
+
+// The thirty-two bits of `TWO_OVER_PI` that start at bit `at`.
+fn wordAt(at: i32) -> u64 no.alloc no.host deterministic {
+    let shift = at & 31
+    return (TWO_OVER_PI[at >> 5] << shift |
+        TWO_OVER_PI[(at >> 5) + 1] >> 32 - shift) & 0xFFFFFFFF
+}
+
+const LOW_WORD: u64 = 0xFFFFFFFF
+const PIO2: f64 = float(u64(0x3FF921FB54442D18))
+const PIO2_HEAD: f64 = float(u64(0x3FF921FB00000000))
+const PIO2_REST: f64 = float(u64(0x3E95110B46000000))
+const PIO2_TAIL: f64 = float(u64(0x3C91A62633145C07))
+const TWO_TO_MINUS_30: f64 = float(u64(0x3E10000000000000))
+const TWO_TO_MINUS_32: f64 = float(u64(0x3DF0000000000000))
+
+// The same of a number so far out that its own last bit is worth more than
+// what `reduced` keeps of a quarter turn. The number is `whole` times a power
+// of two, and its quarter turns are that times two over pi. Every bit of two
+// over pi whose share is a multiple of four quarters is left out, so what is
+// kept of the product starts at the two bits that say which quarter it is, and
+// the hundred and ninety under them are how far past it: the nearest any
+// double comes to a multiple of a quarter turn leaves sixty-two of those
+// nought.
+fn farReduced(x: f64) -> Reduced no.alloc no.host deterministic {
+    let raw = bits(x)
+    let whole = raw & u64(0xFFFFFFFFFFFFF) | u64(0x10000000000000)
+    let low = whole & LOW_WORD
+    let high = whole >> 32
+    let from = i32(raw >> 52 & 0x7ff) - 1013
+    let product: [u64; 6] = [0, 0, 0, 0, 0, 0]
+    let carry: u64 = 0
+    let under: u64 = 0
+    for i in 0..6 {
+        let word = wordAt(from + 32 * (5 - i))
+        let one = word * low
+        let two = under * high
+        let sum = carry + (one & LOW_WORD) + (two & LOW_WORD)
+        product[i] = sum & LOW_WORD
+        carry = (sum >> 32) + (one >> 32) + (two >> 32)
+        under = word
+    }
+    let quarter = i32(product[5] >> 30)
+    let part = product[5] & 0x3FFFFFFF
+    // Past the middle of a quarter turn it is short of the next one instead.
+    let short = part >> 29 == 1
+    let turn: u64 = 0
+    if short {
+        quarter += 1
+        part = 0x3FFFFFFF - part
+        turn = LOW_WORD
+    }
+    // The sum of the words as a head and a tail, each step of it exact.
+    let head = f64(part) * TWO_TO_MINUS_30
+    let tail: f64 = 0.0
+    let scale = TWO_TO_MINUS_30
+    for i in 1..5 {
+        scale *= TWO_TO_MINUS_32
+        let more = f64(product[5 - i] ^ turn) * scale
+        let sum = head + more
+        tail += more - (sum - head)
+        head = sum
+    }
+    let sum = head + tail
+    tail -= sum - head
+    head = sum
+    // And by a quarter turn, in halves whose products are exact.
+    let top = lowCleared(head)
+    let rest = head - top
+    let first = top * PIO2_HEAD
+    let second = rest * PIO2_HEAD +
+        top * PIO2_REST +
+        (rest * PIO2_REST + head * PIO2_TAIL + tail * PIO2)
+    let angle = first + second
+    let over = first - angle + second
+    if raw >> 63 == 1 {
+        quarter = 0 - quarter
+        short = !short
+    }
+    if short {
+        return Reduced(negated(angle), negated(over), quarter & 3)
+    }
+    return Reduced(angle, over, quarter & 3)
 }
 
 fn sin(value: f64) -> f64 no.alloc no.host deterministic {
@@ -132,7 +267,7 @@ fn sin(value: f64) -> f64 no.alloc no.host deterministic {
     if high >= 0x7ff00000 {
         return value - value
     }
-    let r = reduced(value)
+    let r = if high < 0x413921fb -> reduced(value) else -> farReduced(value)
     return if r.quarter == 0 -> sinKernel(r.head, r.tail, true)
         else -> if r.quarter == 1 -> cosKernel(r.head, r.tail)
         else -> if r.quarter == 2 -> negated(sinKernel(r.head, r.tail, true))
@@ -150,7 +285,7 @@ fn cos(value: f64) -> f64 no.alloc no.host deterministic {
     if high >= 0x7ff00000 {
         return value - value
     }
-    let r = reduced(value)
+    let r = if high < 0x413921fb -> reduced(value) else -> farReduced(value)
     return if r.quarter == 0 -> cosKernel(r.head, r.tail)
         else -> if r.quarter == 1 -> negated(sinKernel(r.head, r.tail, true))
         else -> if r.quarter == 2 -> negated(cosKernel(r.head, r.tail))
@@ -291,6 +426,9 @@ const LG2: f64 = float(u64(0x3FE62E42FEFA39EF))
 const LG2_H: f64 = float(u64(0x3FE62E4300000000))
 const LG2_L: f64 = float(u64(0xBE205C610CA86C39))
 const OVT: f64 = float(u64(0x3C971547652B82FE))
+// What fdlibm writes 0xc090cc00: the high word of -1075, past which `pow`
+// comes to nought, read with its sign the way `highWord` reads one.
+const POW_UNDER: i32 = 0 - 1064252416
 const CP: f64 = float(u64(0x3FEEC709DC3A03FD))
 const CP_H: f64 = float(u64(0x3FEEC709E0000000))
 const CP_L: f64 = float(u64(0xBE3E2FE0145B01F5))
@@ -468,7 +606,7 @@ fn pow(x: f64, y: f64) -> f64 no.alloc no.host deterministic {
             return s * HUGE * HUGE
         }
     } else if j & 0x7fffffff >= 0x4090cc00 {
-        if j != i32(u32(0xc090cc00)) || i != u32(0) {
+        if j != POW_UNDER || i != u32(0) {
             return s * TINY * TINY
         }
         if pl <= z - ph {
@@ -497,7 +635,7 @@ fn pow(x: f64, y: f64) -> f64 no.alloc no.host deterministic {
     let t1b = zz - tt * (P1 + tt * (P2 + tt * (P3 + tt * (P4 + tt * P5))))
     let r = zz * t1b / (t1b - 2.0) - (w + zz * w)
     zz = 1.0 - (r - zz)
-    let jj = highWord(zz) + i32(u32(n) << u32(20))
+    let jj = wrapping.add(highWord(zz), n << 20)
     if jj >> 20 > 0 {
         return s * withHighWord(zz, jj)
     }
@@ -517,4 +655,219 @@ fn pow(x: f64, y: f64) -> f64 no.alloc no.host deterministic {
         }
     }
     return s * (zz * float(u64(i64(0x3ff + down)) << 52))
+}
+
+const EXP_MOST: f64 = float(u64(0x40862E42FEFA39EF))
+const EXP_LEAST: f64 = float(u64(0xC0874910D52D3051))
+const LN2_HI: f64 = float(u64(0x3FE62E42FEE00000))
+const LN2_LO: f64 = float(u64(0x3DEA39EF35793C76))
+const INV_LN2: f64 = float(u64(0x3FF71547652B82FE))
+const EXP1: f64 = float(u64(0x3FC555555555553E))
+const EXP2: f64 = float(u64(0xBF66C16C16BEBD93))
+const EXP3: f64 = float(u64(0x3F11566AAF25DE2C))
+const EXP4: f64 = float(u64(0xBEBBBD41C5D26BF1))
+const EXP5: f64 = float(u64(0x3E66376972BEA4D0))
+
+// Two to the `power`, for a power whose answer is neither infinite nor below
+// the least number with a whole fraction.
+fn twoTo(power: i32) -> f64 no.alloc no.host deterministic {
+    return float(u64(power + 0x3ff) << 52)
+}
+
+// A number between a half and two times two to the `power`. One that lands
+// where fractions grow short is taken there in one multiplication from where
+// they are whole, because two would round it twice.
+fn scaled(value: f64, power: i32) -> f64 no.alloc no.host deterministic {
+    if power > 1023 {
+        return value * twoTo(1023) * twoTo(power - 1023)
+    }
+    if power < -1022 {
+        return value * twoTo(-969) * twoTo(power + 969)
+    }
+    return value * twoTo(power)
+}
+
+fn exp(value: f64) -> f64 no.alloc no.host deterministic {
+    let whole = highWord(value)
+    let high = whole & 0x7fffffff
+    let below = whole < 0
+    if high >= 0x4086232b {
+        if value != value {
+            return value
+        }
+        if value > EXP_MOST {
+            return HUGE * HUGE
+        }
+        if value < EXP_LEAST {
+            return 0.0
+        }
+    }
+    if high <= 0x3e300000 {
+        return 1.0 + value
+    }
+    let power = 0
+    let hi = value
+    let lo: f64 = 0.0
+    if high > 0x3fd62e42 {
+        power = if below -> -1 else -> 1
+        if high >= 0x3ff0a2b2 {
+            power = i32(INV_LN2 * value + 0.5 * f64(power))
+        }
+        hi = value - f64(power) * LN2_HI
+        lo = f64(power) * LN2_LO
+    }
+    let x = hi - lo
+    let xx = x * x
+    let c = x -
+        xx * (EXP1 + xx * (EXP2 + xx * (EXP3 + xx * (EXP4 + xx * EXP5))))
+    let y = 1.0 + (x * c / (2.0 - c) - lo + hi)
+    return if power == 0 -> y else -> scaled(y, power)
+}
+
+const LOG1: f64 = float(u64(0x3FE5555555555593))
+const LOG2: f64 = float(u64(0x3FD999999997FA04))
+const LOG3: f64 = float(u64(0x3FD2492494229359))
+const LOG4: f64 = float(u64(0x3FCC71C51D8E78AF))
+const LOG5: f64 = float(u64(0x3FC7466496CB03DE))
+const LOG6: f64 = float(u64(0x3FC39A09D078C69F))
+const LOG7: f64 = float(u64(0x3FC2F112DF3E5244))
+const INV_LN2_HI: f64 = float(u64(0x3FF7154765200000))
+const INV_LN2_LO: f64 = float(u64(0x3DE705FC2EEFA200))
+const INV_LN10_HI: f64 = float(u64(0x3FDBCB7B15200000))
+const INV_LN10_LO: f64 = float(u64(0x3DBB9438CA9AADD5))
+const LOG10_2_HI: f64 = float(u64(0x3FD34413509F6000))
+const LOG10_2_LO: f64 = float(u64(0x3D59FEF311F12B36))
+
+// Whether a logarithm has an answer to work out, and where it has not, what it
+// is: one of nought is an infinity below, one of a number below nought is not
+// a number, and one of an infinity or of what is not a number is that.
+fn hasLog(value: f64) -> bool no.alloc no.host deterministic {
+    let whole = highWord(value)
+    return whole >= 0 && whole < 0x7ff00000 && value != 0.0
+}
+
+fn logOfNone(value: f64) -> f64 no.alloc no.host deterministic {
+    if value == 0.0 {
+        return -1.0 / 0.0
+    }
+    return if value < 0.0 -> (value - value) / 0.0 else -> value
+}
+
+// A number as two to a whole power times one near 1, between the root of a
+// half and the root of two, and the parts every logarithm is put together
+// from: how far that one is from 1, half the square of it, and what the series
+// adds.
+struct LogParts {
+    power: f64
+    far: f64
+    half: f64
+    series: f64
+}
+
+fn logParts(value: f64) -> LogParts no.alloc no.host deterministic {
+    let x = value
+    let power = 0
+    if highWord(x) < 0x00100000 {
+        x = x * TWO53
+        power = -53
+    }
+    let high = highWord(x) + (0x3ff00000 - 0x3fe6a09e)
+    power += (high >> 20) - 0x3ff
+    let far = withHighWord(x, (high & 0x000fffff) + 0x3fe6a09e) - 1.0
+    let half = 0.5 * far * far
+    let s = far / (2.0 + far)
+    let z = s * s
+    let w = z * z
+    let t1 = w * (LOG2 + w * (LOG4 + w * LOG6))
+    let t2 = z * (LOG1 + w * (LOG3 + w * (LOG5 + w * LOG7)))
+    return LogParts(f64(power), far, half, s * (half + (t2 + t1)))
+}
+
+fn log(value: f64) -> f64 no.alloc no.host deterministic {
+    if !hasLog(value) {
+        return logOfNone(value)
+    }
+    let p = logParts(value)
+    return p.series + p.power * LN2_LO - p.half + p.far + p.power * LN2_HI
+}
+
+fn log2(value: f64) -> f64 no.alloc no.host deterministic {
+    if !hasLog(value) {
+        return logOfNone(value)
+    }
+    let p = logParts(value)
+    let hi = lowCleared(p.far - p.half)
+    let lo = p.far - hi - p.half + p.series
+    let top = hi * INV_LN2_HI
+    let rest = (lo + hi) * INV_LN2_LO + lo * INV_LN2_HI
+    let sum = p.power + top
+    return rest + (p.power - sum + top) + sum
+}
+
+fn log10(value: f64) -> f64 no.alloc no.host deterministic {
+    if !hasLog(value) {
+        return logOfNone(value)
+    }
+    let p = logParts(value)
+    let hi = lowCleared(p.far - p.half)
+    let lo = p.far - hi - p.half + p.series
+    let top = hi * INV_LN10_HI
+    let from = p.power * LOG10_2_HI
+    let rest = p.power * LOG10_2_LO + (lo + hi) * INV_LN10_LO + lo * INV_LN10_HI
+    let sum = from + top
+    return rest + (from - sum + top) + sum
+}
+
+const SPLIT: f64 = 134217729.0
+const TWO_TO_MINUS_64: f64 = float(u64(0x3BF0000000000000))
+const TWO_TO_510: f64 = float(u64(0x5FD0000000000000))
+const TWO_TO_700: f64 = float(u64(0x6BB0000000000000))
+const TWO_TO_MINUS_450: f64 = float(u64(0x23D0000000000000))
+const TWO_TO_MINUS_700: f64 = float(u64(0x1430000000000000))
+
+// What rounding left out of `square`, which is `value * value`.
+fn leftOver(value: f64, square: f64) -> f64 no.alloc no.host deterministic {
+    let spread = value * SPLIT
+    let head = value - spread + spread
+    let tail = value - head
+    return head * head - square + 2.0 * head * tail + tail * tail
+}
+
+// The sum of two squares, of numbers both divided by `scale` first where the
+// squares would not fit as they are. A root is the host's to take, so what is
+// here is everything of a length but that. A `scale` of nought says `square`
+// is the length already.
+struct Squares {
+    square: f64
+    scale: f64
+}
+
+fn squares(x: f64, y: f64) -> Squares no.alloc no.host deterministic {
+    let a = magnitude(x)
+    let b = magnitude(y)
+    // An infinite side is an infinite length, whatever the other is.
+    let infinite: f64 = 1.0 / 0.0
+    if a == infinite || b == infinite {
+        return Squares(infinite, 0.0)
+    }
+    if a != a || b != b {
+        return Squares(a + b, 0.0)
+    }
+    let long = if a < b -> b else -> a
+    let short = if a < b -> a else -> b
+    // Nought, or too short beside the other to move its last bit but once.
+    if short == 0.0 || long * TWO_TO_MINUS_64 > short {
+        return Squares(long + short, 0.0)
+    }
+    let scale: f64 = 1.0
+    if long > TWO_TO_510 {
+        scale = TWO_TO_700
+    } else if short < TWO_TO_MINUS_450 {
+        scale = TWO_TO_MINUS_700
+    }
+    let p = long / scale
+    let q = short / scale
+    let pp = p * p
+    let qq = q * q
+    return Squares(leftOver(p, pp) + leftOver(q, qq) + qq + pp, scale)
 }

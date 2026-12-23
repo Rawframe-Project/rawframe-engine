@@ -25,4 +25,12 @@ bool kest_parse_block_again(KestArena *arena, const KestSource *source,
 // `+` drops the brackets that keep `(a | b) + c` what it says.
 int kest_binary_precedence(KestTokenKind kind);
 
+// How tightly `-`, `!` and `~` hold what follows them: tighter than every
+// binary operator, so a binary operand of one is written in brackets.
+#define KEST_UNARY_PRECEDENCE 11
+
+// And how tightly a call, a field and an index hold what they are of: tighter
+// still, so `(-a).next()` keeps its brackets and is not `-(a.next())`.
+#define KEST_POSTFIX_PRECEDENCE 12
+
 #endif

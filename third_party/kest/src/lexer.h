@@ -35,6 +35,7 @@ typedef enum {
     KEST_TOK_RETURN,
     KEST_TOK_STRUCT,
     KEST_TOK_TRUE,
+    KEST_TOK_TRY,
     KEST_TOK_WHILE,
 
     KEST_TOK_LPAREN,

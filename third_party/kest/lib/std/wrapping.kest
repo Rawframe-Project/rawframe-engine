@@ -1,0 +1,396 @@
+module std.wrapping
+
+// Arithmetic that wraps. `+`, `-`, `*`, unary `-`, `/` and a conversion stop
+// a program when the answer does not fit the type, and a shift stops it when
+// the count is as wide as the type or wider: an overflow is far more often a
+// mistake than a meaning. A hash, a generator, a checksum or a reading of a
+// number's bits means it, and asks for it here, by name, where a reader sees
+// it.
+//
+// Each answer is the true one cut to the width, in two's complement: what
+// C's unsigned arithmetic gives and what every engine gives. The cut is
+// written in Kest, out of masks and arithmetic that cannot overflow, so it is
+// the same steps on every machine and keeps every promise.
+//
+// A conversion takes an `i64`, a `u64` or an `i32`. A narrower number widens
+// into one of those without losing anything, so `wrapping.toU8(i64(x))` cuts
+// any whole number to a byte.
+
+// What a `u64` reads as when its bits are an `i64`: past the top of an `i64`,
+// the top bit is the sign.
+fn toI64(value: u64) -> i64 no.alloc no.host deterministic {
+    if value < 9223372036854775808 {
+        return i64(value)
+    }
+    return i64(value - 9223372036854775808) - 9223372036854775807 - 1
+}
+
+// And the other way: a negative number's bits, read without a sign.
+fn toU64(value: i64) -> u64 no.alloc no.host deterministic {
+    if value >= 0 {
+        return u64(value)
+    }
+    return u64(value + 9223372036854775807 + 1) + 9223372036854775808
+}
+
+fn toI64(value: i64) -> i64 no.alloc no.host deterministic {
+    return value
+}
+
+fn toU64(value: u64) -> u64 no.alloc no.host deterministic {
+    return value
+}
+
+// From the width a frame counts in, cut as the widest it widens to.
+fn toI8(value: i32) -> i8 no.alloc no.host deterministic {
+    return toI8(i64(value))
+}
+
+fn toI16(value: i32) -> i16 no.alloc no.host deterministic {
+    return toI16(i64(value))
+}
+
+fn toI32(value: i32) -> i32 no.alloc no.host deterministic {
+    return toI32(i64(value))
+}
+
+fn toI64(value: i32) -> i64 no.alloc no.host deterministic {
+    return toI64(i64(value))
+}
+
+fn toU8(value: i32) -> u8 no.alloc no.host deterministic {
+    return toU8(i64(value))
+}
+
+fn toU16(value: i32) -> u16 no.alloc no.host deterministic {
+    return toU16(i64(value))
+}
+
+fn toU32(value: i32) -> u32 no.alloc no.host deterministic {
+    return toU32(i64(value))
+}
+
+fn toU64(value: i32) -> u64 no.alloc no.host deterministic {
+    return toU64(i64(value))
+}
+
+fn toI8(value: i64) -> i8 no.alloc no.host deterministic {
+    let low = i64(value & 255)
+    if low >= 128 {
+        return i8(low - 256)
+    }
+    return i8(low)
+}
+
+fn toI8(value: u64) -> i8 no.alloc no.host deterministic {
+    let low = i64(value & 255)
+    if low >= 128 {
+        return i8(low - 256)
+    }
+    return i8(low)
+}
+
+fn toI16(value: i64) -> i16 no.alloc no.host deterministic {
+    let low = i64(value & 65535)
+    if low >= 32768 {
+        return i16(low - 65536)
+    }
+    return i16(low)
+}
+
+fn toI16(value: u64) -> i16 no.alloc no.host deterministic {
+    let low = i64(value & 65535)
+    if low >= 32768 {
+        return i16(low - 65536)
+    }
+    return i16(low)
+}
+
+fn toI32(value: i64) -> i32 no.alloc no.host deterministic {
+    let low = i64(value & 4294967295)
+    if low >= 2147483648 {
+        return i32(low - 4294967296)
+    }
+    return i32(low)
+}
+
+fn toI32(value: u64) -> i32 no.alloc no.host deterministic {
+    let low = i64(value & 4294967295)
+    if low >= 2147483648 {
+        return i32(low - 4294967296)
+    }
+    return i32(low)
+}
+
+fn toU8(value: i64) -> u8 no.alloc no.host deterministic {
+    return u8(value & 255)
+}
+
+fn toU8(value: u64) -> u8 no.alloc no.host deterministic {
+    return u8(value & 255)
+}
+
+fn toU16(value: i64) -> u16 no.alloc no.host deterministic {
+    return u16(value & 65535)
+}
+
+fn toU16(value: u64) -> u16 no.alloc no.host deterministic {
+    return u16(value & 65535)
+}
+
+fn toU32(value: i64) -> u32 no.alloc no.host deterministic {
+    return u32(value & 4294967295)
+}
+
+fn toU32(value: u64) -> u32 no.alloc no.host deterministic {
+    return u32(value & 4294967295)
+}
+
+// The sum, the difference and the product of two `u64`, each the true one
+// less as many times two to the sixty-fourth as it takes to fit.
+fn add(a: u64, b: u64) -> u64 no.alloc no.host deterministic {
+    if a <= 18446744073709551615 - b {
+        return a + b
+    }
+    return a - (18446744073709551615 - b) - 1
+}
+
+fn sub(a: u64, b: u64) -> u64 no.alloc no.host deterministic {
+    if a >= b {
+        return a - b
+    }
+    return 18446744073709551615 - (b - a) + 1
+}
+
+// Out of halves: each product of two halves fits, and of the two that cross
+// only the low half is left after the shift.
+fn mul(a: u64, b: u64) -> u64 no.alloc no.host deterministic {
+    let aLow = a & 0xFFFFFFFF
+    let aHigh = a >> 32
+    let bLow = b & 0xFFFFFFFF
+    let bHigh = b >> 32
+    let cross = (aHigh * bLow & 0xFFFFFFFF) + (aLow * bHigh & 0xFFFFFFFF)
+    return add(aLow * bLow, (cross & 0xFFFFFFFF) << 32)
+}
+
+fn neg(a: u64) -> u64 no.alloc no.host deterministic {
+    return sub(0, a)
+}
+
+// An `i64` is the same bits as a `u64`, and two's complement adds, takes
+// away and multiplies them the same way.
+fn add(a: i64, b: i64) -> i64 no.alloc no.host deterministic {
+    return toI64(add(toU64(a), toU64(b)))
+}
+
+fn sub(a: i64, b: i64) -> i64 no.alloc no.host deterministic {
+    return toI64(sub(toU64(a), toU64(b)))
+}
+
+fn mul(a: i64, b: i64) -> i64 no.alloc no.host deterministic {
+    return toI64(mul(toU64(a), toU64(b)))
+}
+
+fn neg(a: i64) -> i64 no.alloc no.host deterministic {
+    return toI64(sub(0, toU64(a)))
+}
+
+// The least `i64` over minus one is the one quotient that does not fit, and
+// wraps to itself. Over nought is no number, and stops the program here too.
+fn div(a: i64, b: i64) -> i64 no.alloc no.host deterministic {
+    if a == -9223372036854775807 - 1 && b == -1 {
+        return a
+    }
+    return a / b
+}
+
+fn div(a: u64, b: u64) -> u64 no.alloc no.host deterministic {
+    return a / b
+}
+
+fn add(a: i8, b: i8) -> i8 no.alloc no.host deterministic {
+    return toI8(i64(a) + i64(b))
+}
+
+fn sub(a: i8, b: i8) -> i8 no.alloc no.host deterministic {
+    return toI8(i64(a) - i64(b))
+}
+
+fn mul(a: i8, b: i8) -> i8 no.alloc no.host deterministic {
+    return toI8(i64(a) * i64(b))
+}
+
+fn neg(a: i8) -> i8 no.alloc no.host deterministic {
+    return toI8(0 - i64(a))
+}
+
+fn div(a: i8, b: i8) -> i8 no.alloc no.host deterministic {
+    return toI8(i64(a) / i64(b))
+}
+
+fn add(a: i16, b: i16) -> i16 no.alloc no.host deterministic {
+    return toI16(i64(a) + i64(b))
+}
+
+fn sub(a: i16, b: i16) -> i16 no.alloc no.host deterministic {
+    return toI16(i64(a) - i64(b))
+}
+
+fn mul(a: i16, b: i16) -> i16 no.alloc no.host deterministic {
+    return toI16(i64(a) * i64(b))
+}
+
+fn neg(a: i16) -> i16 no.alloc no.host deterministic {
+    return toI16(0 - i64(a))
+}
+
+fn div(a: i16, b: i16) -> i16 no.alloc no.host deterministic {
+    return toI16(i64(a) / i64(b))
+}
+
+fn add(a: i32, b: i32) -> i32 no.alloc no.host deterministic {
+    return toI32(i64(a) + i64(b))
+}
+
+fn sub(a: i32, b: i32) -> i32 no.alloc no.host deterministic {
+    return toI32(i64(a) - i64(b))
+}
+
+fn mul(a: i32, b: i32) -> i32 no.alloc no.host deterministic {
+    return toI32(i64(a) * i64(b))
+}
+
+fn neg(a: i32) -> i32 no.alloc no.host deterministic {
+    return toI32(0 - i64(a))
+}
+
+fn div(a: i32, b: i32) -> i32 no.alloc no.host deterministic {
+    return toI32(i64(a) / i64(b))
+}
+
+fn add(a: u8, b: u8) -> u8 no.alloc no.host deterministic {
+    return toU8(i64(a) + i64(b))
+}
+
+fn sub(a: u8, b: u8) -> u8 no.alloc no.host deterministic {
+    return toU8(i64(a) - i64(b))
+}
+
+fn mul(a: u8, b: u8) -> u8 no.alloc no.host deterministic {
+    return toU8(i64(a) * i64(b))
+}
+
+fn neg(a: u8) -> u8 no.alloc no.host deterministic {
+    return toU8(0 - i64(a))
+}
+
+fn div(a: u8, b: u8) -> u8 no.alloc no.host deterministic {
+    return toU8(i64(a) / i64(b))
+}
+
+fn add(a: u16, b: u16) -> u16 no.alloc no.host deterministic {
+    return toU16(i64(a) + i64(b))
+}
+
+fn sub(a: u16, b: u16) -> u16 no.alloc no.host deterministic {
+    return toU16(i64(a) - i64(b))
+}
+
+fn mul(a: u16, b: u16) -> u16 no.alloc no.host deterministic {
+    return toU16(i64(a) * i64(b))
+}
+
+fn neg(a: u16) -> u16 no.alloc no.host deterministic {
+    return toU16(0 - i64(a))
+}
+
+fn div(a: u16, b: u16) -> u16 no.alloc no.host deterministic {
+    return toU16(i64(a) / i64(b))
+}
+
+fn add(a: u32, b: u32) -> u32 no.alloc no.host deterministic {
+    return toU32(u64(a) + u64(b))
+}
+
+fn sub(a: u32, b: u32) -> u32 no.alloc no.host deterministic {
+    return toU32(i64(a) - i64(b))
+}
+
+fn mul(a: u32, b: u32) -> u32 no.alloc no.host deterministic {
+    return toU32(u64(a) * u64(b))
+}
+
+fn neg(a: u32) -> u32 no.alloc no.host deterministic {
+    return toU32(0 - i64(a))
+}
+
+fn div(a: u32, b: u32) -> u32 no.alloc no.host deterministic {
+    return toU32(i64(a) / i64(b))
+}
+
+// A shift by the count less as many widths as it takes to be below one, which
+// is what the machine under most programs does with the count it is given.
+
+fn shl(a: i8, by: i8) -> i8 no.alloc no.host deterministic {
+    return a << (by & 7)
+}
+
+fn shr(a: i8, by: i8) -> i8 no.alloc no.host deterministic {
+    return a >> (by & 7)
+}
+
+fn shl(a: i16, by: i16) -> i16 no.alloc no.host deterministic {
+    return a << (by & 15)
+}
+
+fn shr(a: i16, by: i16) -> i16 no.alloc no.host deterministic {
+    return a >> (by & 15)
+}
+
+fn shl(a: i32, by: i32) -> i32 no.alloc no.host deterministic {
+    return a << (by & 31)
+}
+
+fn shr(a: i32, by: i32) -> i32 no.alloc no.host deterministic {
+    return a >> (by & 31)
+}
+
+fn shl(a: i64, by: i64) -> i64 no.alloc no.host deterministic {
+    return a << (by & 63)
+}
+
+fn shr(a: i64, by: i64) -> i64 no.alloc no.host deterministic {
+    return a >> (by & 63)
+}
+
+fn shl(a: u8, by: u8) -> u8 no.alloc no.host deterministic {
+    return a << (by & 7)
+}
+
+fn shr(a: u8, by: u8) -> u8 no.alloc no.host deterministic {
+    return a >> (by & 7)
+}
+
+fn shl(a: u16, by: u16) -> u16 no.alloc no.host deterministic {
+    return a << (by & 15)
+}
+
+fn shr(a: u16, by: u16) -> u16 no.alloc no.host deterministic {
+    return a >> (by & 15)
+}
+
+fn shl(a: u32, by: u32) -> u32 no.alloc no.host deterministic {
+    return a << (by & 31)
+}
+
+fn shr(a: u32, by: u32) -> u32 no.alloc no.host deterministic {
+    return a >> (by & 31)
+}
+
+fn shl(a: u64, by: u64) -> u64 no.alloc no.host deterministic {
+    return a << (by & 63)
+}
+
+fn shr(a: u64, by: u64) -> u64 no.alloc no.host deterministic {
+    return a >> (by & 63)
+}

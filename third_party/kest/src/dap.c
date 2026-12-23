@@ -226,12 +226,46 @@ static void after(Adapter *adapter, KestDebugState state, const char *why) {
     event(adapter, "terminated", NULL);
 }
 
+// Releases every resource held for one launched program and resets the session
+// fields so a relaunch or shutdown never leaks or carries over stale state.
+static void clear_session(Adapter *adapter) {
+    if (adapter->debugging) {
+        kest_debugger_close(&adapter->debugger);
+        adapter->debugging = false;
+    }
+    memset(&adapter->debugger, 0, sizeof adapter->debugger);
+    if (adapter->runtime != NULL) {
+        kest_runtime_free(adapter->runtime);
+        adapter->runtime = NULL;
+    }
+    if (adapter->build != NULL) {
+        kest_build_free(adapter->build);
+        adapter->build = NULL;
+    }
+    if (adapter->host != NULL) {
+        kest_host_free(adapter->host);
+        adapter->host = NULL;
+    }
+    if (adapter->wrote != NULL) {
+        fclose(adapter->wrote);
+        adapter->wrote = NULL;
+    }
+    if (adapter->nothing != NULL) {
+        fclose(adapter->nothing);
+        adapter->nothing = NULL;
+    }
+    adapter->entry = 0;
+    adapter->read_to = 0;
+    adapter->exit_code = 0;
+}
+
 // The program the editor named, built the way `kest debug` builds one -- every
 // call a call, so a frame stands for every body the program wrote -- and a
 // machine started on it with the command line's own host. Answers why not, or
 // NULL.
 static const char *launch(Adapter *adapter, const char *program,
                           FILE *diagnostics) {
+    clear_session(adapter);
     char *paths[1] = {(char *)program};
     adapter->build = kest_build_open(adapter->library, paths, 1, 0);
     if (adapter->build == NULL) {
@@ -240,25 +274,30 @@ static const char *launch(Adapter *adapter, const char *program,
     kest_build_calls_as_written(adapter->build);
     if (!kest_build_emit(adapter->build)) {
         kest_build_report(adapter->build, diagnostics, KEST_FORM_TEXT);
+        clear_session(adapter);
         return "the program does not compile";
     }
     adapter->wrote = kest_scratch_file();
     adapter->nothing = kest_scratch_file();
     if (adapter->wrote == NULL || adapter->nothing == NULL) {
+        clear_session(adapter);
         return "there is nowhere to put what the program writes";
     }
     adapter->host = adapter->make(adapter->wrote, adapter->nothing);
     if (adapter->host == NULL) {
+        clear_session(adapter);
         return "there is not enough memory for a host";
     }
     adapter->runtime = kest_start(adapter->build, adapter->host, NULL);
     if (adapter->runtime == NULL) {
         kest_build_report(adapter->build, diagnostics, KEST_FORM_TEXT);
+        clear_session(adapter);
         return "the program did not start";
     }
     if (!kest_entry(adapter->runtime,
                     kest_build_name(adapter->build, KEST_MAIN),
                     &adapter->entry)) {
+        clear_session(adapter);
         return "this program has no `main` to run";
     }
     kest_debugger_open(&adapter->debugger, adapter->build, adapter->runtime,
@@ -494,6 +533,7 @@ static void handle(Adapter *adapter, const KestJson *request) {
         moving(adapter, request, KEST_STEP_OUT, true);
     } else if (command_is(command, "disconnect") ||
                command_is(command, "terminate")) {
+        clear_session(adapter);
         answer(adapter, request, true, NULL, NULL);
         adapter->over = true;
     } else {
@@ -552,24 +592,7 @@ int kest_dap_serve(const char *library, KestHostMaker make, FILE *in,
         kest_arena_rewind(arena, before);
         free(body);
     }
-    if (adapter.debugging) {
-        kest_debugger_close(&adapter.debugger);
-    }
-    if (adapter.runtime != NULL) {
-        kest_runtime_free(adapter.runtime);
-    }
-    if (adapter.build != NULL) {
-        kest_build_free(adapter.build);
-    }
-    if (adapter.host != NULL) {
-        kest_host_free(adapter.host);
-    }
-    if (adapter.wrote != NULL) {
-        fclose(adapter.wrote);
-    }
-    if (adapter.nothing != NULL) {
-        fclose(adapter.nothing);
-    }
+    clear_session(&adapter);
     kest_arena_free(arena);
     return 0;
 }

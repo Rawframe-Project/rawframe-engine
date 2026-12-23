@@ -26,6 +26,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 // A bump allocator for everything the compiler produces before the program
 // runs: tokens, syntax nodes, types, diagnostic strings. None of it outlives
@@ -213,6 +214,21 @@ bool kest_arena_holds(KestArena *arena, const void *at);
 // is what the number means rather than a thing anything does.
 void kest_arena_cap(KestArena *arena, size_t bytes);
 
+// How many bytes `count` things of `each` take with `more` beside them, or more
+// than any block is where that is more than a size can say: a size is 32 bits
+// on a 32-bit machine, WebAssembly among them, and a program may ask there for
+// an array of more than it holds. Nothing gives out what is past half of what a
+// size can say, so what comes back is refused and never comes out small.
+static inline size_t kest_room(size_t each, uint64_t count, size_t more) {
+    uint64_t whole = (uint64_t)each * count + more;
+#if SIZE_MAX < UINT64_MAX
+    if (whole > SIZE_MAX / 2) {
+        return SIZE_MAX;
+    }
+#endif
+    return (size_t)whole;
+}
+
 #define KEST_ARENA_NEW(arena, type)                                            \
     ((type *)kest_arena_alloc((arena), sizeof(type), _Alignof(type)))
 
@@ -221,8 +237,9 @@ void kest_arena_cap(KestArena *arena, size_t bytes);
 // smaller one is a host built against an older header and the fields it never
 // had are nought; one smaller than `least` is no options this library ever
 // had; and a larger one is read up to `known` and asks for something this
-// library cannot do unless every byte past that is nought. More than a page
-// past `known` is refused unread, because a size is only a number.
+// library cannot do unless every byte past that is nought. One more than a page
+// past `known` is read up to `known` and refused with the bytes past it left
+// unread, because a size is only a number.
 typedef enum {
     KEST_SIZED_READ,
     KEST_SIZED_SHORT,
@@ -241,6 +258,7 @@ bool kest_sized_out(void *into, size_t least, size_t known);
 bool kest_sized_give(void *into, size_t least, const void *full, size_t known);
 
 #define KEST_ARENA_ARRAY(arena, type, count)                                   \
-    ((type *)kest_arena_alloc((arena), sizeof(type) * (count), _Alignof(type)))
+    ((type *)kest_arena_alloc((arena), kest_room(sizeof(type), (count), 0),    \
+                              _Alignof(type)))
 
 #endif

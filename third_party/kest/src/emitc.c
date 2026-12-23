@@ -1,4 +1,5 @@
 #include "emitc.h"
+#include "lower.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -79,6 +80,9 @@ struct KestEmitC {
     //: a third copy here would be a third answer the day one of
     // them moves, so the file calls the library's.
     bool wants_library;
+    // And whether a body takes a sine or a cosine, which the file writes out.
+    bool wants_sine;
+    bool wants_cosine;
     bool out_of_memory;
 };
 
@@ -188,6 +192,13 @@ typedef struct {
     // a loop, and so a place a host that has asked the program to stop is
     // asked about.
     uint32_t at;
+    // While the second copy of a walk is written, where it begins and the
+    // operation it goes round from: the copy run where every question its
+    // elements ask was answered yes on the way in, so it asks none of them.
+    // See `write_sure`.
+    bool sure;
+    uint32_t sure_from;
+    uint32_t sure_to;
 } Walk;
 
 // Where a slot of a body on the machine's stack is kept; see `at_frame`
@@ -283,6 +294,23 @@ static bool carried_here(const Walk *walk, uint32_t which) {
     const KestChunk *chunk = module->functions[caller];
     for (uint16_t i = 0; chunk != NULL && i < chunk->carried_count; i++) {
         if (chunk->carried[i] == which) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether a body carried into this one holds something that can stop the
+// program, which the machine keeps a range for, so that the stop is said with
+// the call it stands for.
+static bool carried_stops(const Walk *walk, uint32_t which) {
+    const KestModule *module = walk->c->module;
+    uint32_t caller = (uint32_t)(walk->into - walk->c->bodies);
+    const KestChunk *chunk = module == NULL || caller >= module->count
+                                 ? NULL
+                                 : module->functions[caller];
+    for (uint16_t i = 0; chunk != NULL && i < chunk->stopping_count; i++) {
+        if (chunk->stopping[i].callee == which) {
             return true;
         }
     }
@@ -475,9 +503,10 @@ static bool reaches_no_heap(const KestEmitC *c, const KestIrBody *body) {
 // read at the top of it. Asked before anything is written, because the
 // reading goes in the preamble and what is in the body is not known until
 // after.
-static bool calls_anything(const KestIrBody *body) {
+static bool calls_anything(const KestEmitC *c, const KestIrBody *body) {
     for (uint32_t i = 0; i < body->op_count; i++) {
-        if (body->ops[i].kind == KEST_IR_CALL) {
+        if (body->ops[i].kind == KEST_IR_CALL &&
+            kest_lower_answers(c->module, body->ops[i].imm[0]) == 0) {
             return true;
         }
     }
@@ -627,6 +656,19 @@ static void held_to_its_type(Walk *walk, const KestType *type, uint32_t slot,
     }
 }
 
+// And the byte after what an optional holds, which says whether it holds it:
+// nought or one, held to that as a truth is.
+static void held_or_not(Walk *walk, uint32_t slot, uint32_t where) {
+    Where held;
+    at_stack(walk, held, slot);
+    say(walk->c, &walk->into->wrote,
+        "        if ((uint64_t)%s.integer > 1u) {\n"
+        "            return kest_native_unheld(rt, %u,\n"
+        "                (unsigned long long)%s.integer);\n"
+        "        }\n",
+        held, where, held);
+}
+
 // A whole value moved between memory and slots, by walking the type rather
 // than the flat list of pieces a layout carries. The machine has both walks
 // and picks between them -- a run of pieces for anything with no tag in it,
@@ -674,6 +716,9 @@ static uint16_t move_value(Walk *walk, const KestType *type, uint32_t slot,
             move_value(walk, type->element, slot, byte, reading, where);
         move_one(walk, KEST_L_HELD, slot + used,
                  byte + type->element->byte_size, reading);
+        if (reading) {
+            held_or_not(walk, (uint32_t)(slot + used), where);
+        }
         return (uint16_t)(used + 1);
     }
     if (type->tag != KEST_T_ENUM) {
@@ -1194,13 +1239,28 @@ static bool write_elem(Walk *walk, const KestIrOp *op, const KestIrPlace *place,
     if (still_here(walk, place)) {
         snprintf(base, sizeof base, "at_%u_%u", (unsigned)place->guard_held,
                  (unsigned)place->guard_from);
-        snprintf(gap, sizeof gap, "gap_%u_%u", (unsigned)place->guard_held,
-                 (unsigned)place->guard_from);
+        if (walk->sure) {
+            snprintf(gap, sizeof gap, "%uu", (unsigned)layout->size);
+        } else {
+            snprintf(gap, sizeof gap, "gap_%u_%u", (unsigned)place->guard_held,
+                     (unsigned)place->guard_from);
+        }
     } else {
         snprintf(base, sizeof base, "run->bytes");
         snprintf(gap, sizeof gap, "run->stride");
     }
-    if (place->guarded && !place->in_bounds) {
+    if (walk->sure && (place->guarded || place->in_bounds)) {
+        say(c, out, "    {\n");
+        if (!still_here(walk, place)) {
+            say(c, out,
+                "        const KestRun *run = (const KestRun *)%s.object;\n",
+                held);
+        }
+        say(c, out,
+            "        unsigned char *at = %s +\n"
+            "            (size_t)%s.integer * %s + %u;\n",
+            base, index, gap, (unsigned)place->offset);
+    } else if (place->guarded && !place->in_bounds) {
         Guard name;
         guard_name(name, place);
         say(c, out,
@@ -1326,7 +1386,10 @@ static void write_branch(Walk *walk, uint32_t target, uint32_t leaving,
             "    }\n    ",
             KEST_TURNS_ASKED, where);
     }
-    say(walk->c, &walk->into->wrote, "goto L%u;\n", target);
+    say(walk->c, &walk->into->wrote, "goto L%u%s;\n", target,
+        walk->sure && target >= walk->sure_from && target <= walk->sure_to
+            ? "s"
+            : "");
 }
 
 // Whether a body goes round anything, which is whether it counts its turns.
@@ -1535,6 +1598,7 @@ static bool in_memory(const Walk *walk, const KestIrOp *op) {
     case KEST_IR_ASK:
     case KEST_IR_NEXT:
     case KEST_IR_GIVE:
+    case KEST_IR_BROKEN:
         return false;
     // Two runs of slots and two pieces of text are weighed by the library,
     // which is handed where they are.
@@ -1546,6 +1610,9 @@ static bool in_memory(const Walk *walk, const KestIrOp *op) {
     case KEST_IR_NE:
         return kest_is_a_run(op->type) ||
                (op->type != NULL && op->type->tag == KEST_T_TEXT);
+    // A call the file answers where it is written calls nothing.
+    case KEST_IR_CALL:
+        return kest_lower_answers(walk->c->module, op->imm[0]) == 0;
     default:
         return true;
     }
@@ -1823,6 +1890,25 @@ static void write_op(Walk *walk, uint32_t index, const KestIrOp *op) {
         at_stack(walk, first, base);
         at_stack(walk, second, base);
         at_stack(walk, third, base + 1);
+        // A whole number as wide as a slot has no cut after it, so its
+        // arithmetic asks whether it overflowed, through the helpers at the
+        // top of the file -- unless the range walk proved it never does.
+        if (op->type != NULL && op->type->tag == KEST_T_INT &&
+            op->type->width == 64 && !op->proved &&
+            (op->kind == KEST_IR_ADD || op->kind == KEST_IR_SUB ||
+             op->kind == KEST_IR_MUL)) {
+            say(c, out,
+                "    if (!kest_fits_%s_%s(%s.integer, %s.integer, "
+                "&%s.integer)) {\n"
+                "        return kest_native_stopped(rt, %u, \"K0671\",\n"
+                "            \"this does not fit in `%s`\");\n    }\n",
+                op->kind == KEST_IR_ADD   ? "add"
+                : op->kind == KEST_IR_SUB ? "sub"
+                                          : "mul",
+                op->type->is_signed ? "s" : "u", second, third, first,
+                op->span.offset, op->type->is_signed ? "i64" : "u64");
+            break;
+        }
         say(c, out, "    ");
         say(c, out, how, first, second, third);
         say(c, out, "\n");
@@ -1852,9 +1938,36 @@ static void write_op(Walk *walk, uint32_t index, const KestIrOp *op) {
                 second, third);
             break;
         }
+        // Proved by the range walk: a divisor that is never nought and
+        // never the minus one under the least `i64`. Nothing is asked, and
+        // the division is still written so that neither can trap: a proof
+        // that was wrong is a wrong number, never undefined behaviour. Nought
+        // divides as one and minus one is taken apart, which a C compiler
+        // folds away for a divisor written as a number.
+        if (op->proved) {
+            if (kest_is_unsigned(op->type)) {
+                say(c, out,
+                    "    %s.integer = (int64_t)((uint64_t)%s.integer %s "
+                    "((uint64_t)%s.integer + (uint64_t)(%s.integer == 0)));\n",
+                    first, second, op->kind == KEST_IR_DIV ? "/" : "%", third,
+                    third);
+            } else if (op->kind == KEST_IR_DIV) {
+                say(c, out,
+                    "    %s.integer = %s.integer == -1 ? (int64_t)(0 - "
+                    "(uint64_t)%s.integer) : %s.integer / (%s.integer + "
+                    "(%s.integer == 0));\n",
+                    first, third, second, second, third, third);
+            } else {
+                say(c, out,
+                    "    %s.integer = %s.integer == -1 ? 0 : %s.integer %% "
+                    "(%s.integer + (%s.integer == 0));\n",
+                    first, third, second, third, third);
+            }
+            break;
+        }
         // Dividing by nought stops the program where the machine stops it,
-        // and the one pair whose quotient does not fit answers what wrapping
-        // says rather than what the host's machine traps on.
+        // and so does the one pair whose quotient does not fit, which only
+        // an `i64` can hold; its remainder fits, and is nought.
         say(c, out, "    if (%s.integer == 0) {\n", third);
         say(c, out,
             "        return kest_native_stopped(rt, %u, \"K0601\",\n"
@@ -1866,12 +1979,19 @@ static void write_op(Walk *walk, uint32_t index, const KestIrOp *op) {
             say(c, out, "\n");
             break;
         }
+        if (op->kind == KEST_IR_DIV) {
+            say(c, out,
+                "    if (%s.integer == INT64_MIN && %s.integer == -1) {\n"
+                "        return kest_native_stopped(rt, %u, \"K0671\",\n"
+                "            \"this does not fit in `i64`\");\n    }\n"
+                "    %s.integer = %s.integer / %s.integer;\n",
+                second, third, op->span.offset, first, second, third);
+            break;
+        }
         say(c, out,
             "    %s.integer = (%s.integer == INT64_MIN && %s.integer == -1) ? "
-            "%s : (%s.integer %s "
-            "%s.integer);\n",
-            first, second, third, op->kind == KEST_IR_DIV ? "INT64_MIN" : "0",
-            second, op->kind == KEST_IR_DIV ? "/" : "%", third);
+            "0 : (%s.integer %% %s.integer);\n",
+            first, second, third, second, third);
         break;
     }
     case KEST_IR_NEG:
@@ -1891,8 +2011,20 @@ static void write_op(Walk *walk, uint32_t index, const KestIrOp *op) {
                 kest_is_narrow(op->type) ? "(double)(float)" : "", second);
             break;
         }
-        // The smallest number negated is itself, which is what wrapping says
-        // and what negating it signed would leave undefined.
+        // At the width of a slot, nought less the number, which asks
+        // whether it overflowed: the least `i64` negated is itself, and
+        // every `u64` but nought has no negative to be.
+        if (op->type != NULL && op->type->tag == KEST_T_INT &&
+            op->type->width == 64 && !op->proved) {
+            say(c, out,
+                "    if (!kest_fits_sub_%s(0, %s.integer, &%s.integer)) {\n"
+                "        return kest_native_stopped(rt, %u, \"K0671\",\n"
+                "            \"this does not fit in `%s`\");\n    }\n",
+                op->type->is_signed ? "s" : "u", second, first, op->span.offset,
+                op->type->is_signed ? "i64" : "u64");
+            break;
+        }
+        // Narrower than a slot, what is past the width is the cut's to see.
         say(c, out, "    %s.integer = (int64_t)(0 - (uint64_t)%s.integer);\n",
             first, second);
         break;
@@ -1909,39 +2041,54 @@ static void write_op(Walk *walk, uint32_t index, const KestIrOp *op) {
         // The machine says how far it was asked to shift, in those words,
         // and so does this: two engines that refuse the same program with
         // two sentences are two languages, and what holds them to one is a
-        // check that reads both.
-        say(c, out, "    if (%s.integer < 0) {\n", third);
-        say(c, out,
-            "        char said[64];\n"
-            "        snprintf(said, sizeof said, \"a shift of %%lld is not "
-            "a count\",\n"
-            "                 (long long)%s.integer);\n"
-            "        return kest_native_stopped(rt, %u, \"K0604\", said);\n"
-            "    }\n",
-            third, op->span.offset);
-        // A count past the width of a slot has no meaning in C, so it is
-        // answered here rather than left to the machine: everything shifts
-        // out, and a signed number keeps its sign.
+        // check that reads both. Neither is written where the range walk
+        // proved the count is one.
+        if (!op->proved) {
+            say(c, out, "    if (%s.integer < 0) {\n", third);
+            say(c, out,
+                "        char said[64];\n"
+                "        snprintf(said, sizeof said, \"a shift of %%lld is "
+                "not a count\",\n"
+                "                 (long long)%s.integer);\n"
+                "        return kest_native_stopped(rt, %u, \"K0604\", "
+                "said);\n"
+                "    }\n",
+                third, op->span.offset);
+            // And a count as wide as the type or wider, which the machine
+            // refuses with the same words.
+            uint16_t scalar = kest_scalar_of(op->type);
+            say(c, out, "    if (%s.integer >= %lld) {\n", third,
+                (long long)kest_scalar_bits(scalar));
+            say(c, out,
+                "        char said[96];\n"
+                "        snprintf(said, sizeof said, \"a shift of %%lld is "
+                "past the width of `%s`\",\n"
+                "                 (long long)%s.integer);\n"
+                "        return kest_native_stopped(rt, %u, \"K0604\", "
+                "said);\n"
+                "    }\n",
+                kest_scalar_name((uint8_t)scalar), third, op->span.offset);
+        }
+        // A count the walk proved is masked to the width of a slot, which
+        // the shift is done in: the same count where the proof holds, and a
+        // defined shift where it did not, never undefined behaviour.
+        const char *mask = op->proved ? " & 63" : "";
         if (op->kind == KEST_IR_SHL) {
             say(c, out,
-                "    %s.integer = %s.integer >= 64 ? 0 : "
-                "(int64_t)((uint64_t)%s.integer << "
-                "%s.integer);\n",
-                first, third, second, third);
+                "    %s.integer = (int64_t)((uint64_t)%s.integer << "
+                "(%s.integer%s));\n",
+                first, second, third, mask);
             break;
         }
         if (kest_is_unsigned(op->type)) {
             say(c, out,
-                "    %s.integer = %s.integer >= 64 ? 0 : "
-                "(int64_t)((uint64_t)%s.integer >> "
-                "%s.integer);\n",
-                first, third, second, third);
+                "    %s.integer = (int64_t)((uint64_t)%s.integer >> "
+                "(%s.integer%s));\n",
+                first, second, third, mask);
             break;
         }
-        say(c, out,
-            "    %s.integer = %s.integer >= 64 ? (%s.integer < 0 ? -1 : 0) : "
-            "(%s.integer >> %s.integer);\n",
-            first, third, second, second, third);
+        say(c, out, "    %s.integer = %s.integer >> (%s.integer%s);\n", first,
+            second, third, mask);
         break;
     }
     case KEST_IR_NARROW: {
@@ -1950,15 +2097,60 @@ static void write_op(Walk *walk, uint32_t index, const KestIrOp *op) {
             cannot(walk, "a cut of something other than a number");
             break;
         }
+        at_stack(walk, first, base);
+        at_stack(walk, second, base);
+        // A checking cut the range walk proved the number always fits is
+        // no cut at all: written as one anyway, as a hint to the C compiler,
+        // it cost more than it gave under gcc and as much under clang.
+        if (op->imm[1] == 0 && op->proved) {
+            break;
+        }
+        uint16_t scalar = (uint16_t)(op->imm[0] & ~KEST_NARROW_FROM_U64);
+        if (scalar != op->imm[0]) {
+            how = narrow_c(scalar);
+            // A `u64` past the top of an `i64`, whatever the width after.
+            say(c, out,
+                "    if (%s.integer < 0) {\n"
+                "        return kest_native_stopped(rt, %u, \"K0671\",\n"
+                "            \"this does not fit in `%s`\");\n    }\n",
+                second, op->span.offset, kest_scalar_name((uint8_t)scalar));
+            if (scalar == KEST_L_I64) {
+                break;
+            }
+        }
+        // A cut that is meant: the bits a shift moved out, and the like.
+        if (op->imm[1] != 0) {
+            if (how != NULL) {
+                say(c, out, "    ");
+                say(c, out, how, first, second);
+                say(c, out, "\n");
+            }
+            break;
+        }
+        // A change of sign at the width of a slot, which fits while the top
+        // bit is clear.
+        if (scalar == KEST_L_U64) {
+            say(c, out,
+                "    if (%s.integer < 0) {\n"
+                "        return kest_native_stopped(rt, %u, \"K0671\",\n"
+                "            \"this does not fit in `%s`\");\n    }\n",
+                second, op->span.offset, kest_scalar_name((uint8_t)scalar));
+            break;
+        }
         if (how == NULL) {
             // A width a slot already holds, which is no cut at all.
             break;
         }
-        at_stack(walk, first, base);
-        at_stack(walk, second, base);
-        say(c, out, "    ");
-        say(c, out, how, first, second);
-        say(c, out, "\n");
+        // Cut into a copy and stopped where the copy is another number, the
+        // question the machine asks with the same words.
+        say(c, out, "    {\n        KestValue cut;\n        ");
+        say(c, out, how, "cut", second);
+        say(c, out,
+            "\n        if (cut.integer != %s.integer) {\n"
+            "            return kest_native_stopped(rt, %u, \"K0671\",\n"
+            "                \"this does not fit in `%s`\");\n"
+            "        }\n        %s = cut;\n    }\n",
+            second, op->span.offset, kest_scalar_name((uint8_t)scalar), first);
         break;
     }
     case KEST_IR_IN_RUN:
@@ -2691,6 +2883,22 @@ static void write_op(Walk *walk, uint32_t index, const KestIrOp *op) {
                          "read");
             break;
         }
+        // The sine and the cosine, which the machine answers in one
+        // instruction and gives no frame, answered here by the same lines.
+        uint8_t answers = kest_lower_answers(c->module, which);
+        if (answers != 0) {
+            if (reads != 1 || leaves != 1) {
+                cannot(walk, "a sine of something other than one number");
+                break;
+            }
+            bool sine = answers == KEST_OP_SIN_F;
+            c->wants_sine = c->wants_sine || sine;
+            c->wants_cosine = c->wants_cosine || !sine;
+            at_stack(walk, first, base);
+            say(c, out, "    %s.real = %s(%s.real);\n", first,
+                sine ? "sine_of" : "cosine_of", first);
+            break;
+        }
         if (walk->into->call_count == walk->into->call_room) {
             uint32_t room =
                 walk->into->call_room == 0 ? 8 : walk->into->call_room * 2;
@@ -2747,20 +2955,23 @@ static void write_op(Walk *walk, uint32_t index, const KestIrOp *op) {
         // it had to see.
         Where needs;
         snprintf(needs, sizeof(Where), "KN_%u", which);
-        if (carried_here(walk, which)) {
+        bool carried = carried_here(walk, which);
+        if (carried) {
             c->bodies[which].carried_in = true;
+        }
+        if (carried && !carried_stops(walk, which)) {
             // A body the machine carries into this one rather than calling it
             // is given no frame there, so it is given none here: nothing in
-            // one can stop the program, so there is nothing a frame would be
-            // asked for, and two engines that count frames differently are
-            // two numbers a host is told to find.
+            // this one can stop the program, so there is nothing a frame
+            // would be asked for, and two engines that count frames
+            // differently are two numbers a host is told to find.
             say(c, out,
                 "    {\n        KV *stands = %s;\n"
-                "        if (stands + %s > led.limit) {\n"
+                "        if (stands + %s > led->limit) {\n"
                 "            return kest_native_crowded(rt, %u, %u, false);\n"
                 "        }\n"
-                "        if (stands + %s > *led.reached) {\n"
-                "            *led.reached = stands + %s;\n"
+                "        if (stands + %s > *led->reached) {\n"
+                "            *led->reached = stands + %s;\n"
                 "        }\n",
                 handed, needs, which, op->span.offset, needs, needs);
             leave_arguments(walk, out, which, base, reads);
@@ -2776,28 +2987,45 @@ static void write_op(Walk *walk, uint32_t index, const KestIrOp *op) {
                 "        }\n    }\n");
             break;
         }
+        // One that can stop is given a frame, which is what says the call
+        // when it does, as the machine's range for it says it. It is not
+        // counted against how deep calls may nest, because the machine gives
+        // it no frame: the frames have room for one more, and a carried body
+        // calls nothing, so one is all it can take.
+        //
+        // One that cannot stop is asked for the same depth and the same room,
+        // so both engines refuse the same call, and given no frame: it calls
+        // nothing and asks the machine nothing, so nothing reads the entry.
+        // Whether it can is known once it is written, as `KS_`.
         say(c, out,
-            "    {\n        uint32_t was = *led.many;\n"
-            "        if (was > 0) {\n"
-            "            led.calls[was - 1].said_at = %u;\n"
-            "        }\n"
-            "        if (was == led.most) {\n"
-            "            return kest_native_crowded(rt, %u, %u, true);\n"
-            "        }\n"
+            "    {\n        uint32_t was = *led->many;\n"
+            "        if (KS_%u && was > 0) {\n"
+            "            led->calls[was - 1].said_at = %u;\n"
+            "        }\n",
+            which, op->span.offset);
+        if (!carried) {
+            say(c, out,
+                "        if (was == led->most) {\n"
+                "            return kest_native_crowded(rt, %u, %u, true);\n"
+                "        }\n",
+                which, op->span.offset);
+        }
+        say(c, out,
             "        KV *stands = %s;\n"
-            "        if (stands + %s > led.limit) {\n"
+            "        if (stands + %s > led->limit) {\n"
             "            return kest_native_crowded(rt, %u, %u, false);\n"
             "        }\n"
-            "        led.calls[was].chunk = led.chunks[%u];\n"
-            "        led.calls[was].ip = NULL;\n"
-            "        led.calls[was].base = stands;\n"
-            "        led.calls[was].said_at = 0;\n"
-            "        *led.many = was + 1;\n"
-            "        if (stands + %s > *led.reached) {\n"
-            "            *led.reached = stands + %s;\n"
+            "        if (KS_%u) {\n"
+            "            led->calls[was].chunk = led->chunks[%u];\n"
+            "            led->calls[was].ip = NULL;\n"
+            "            led->calls[was].base = stands;\n"
+            "            led->calls[was].said_at = 0;\n"
+            "            *led->many = was + 1;\n"
+            "        }\n"
+            "        if (stands + %s > *led->reached) {\n"
+            "            *led->reached = stands + %s;\n"
             "        }\n",
-            op->span.offset, which, op->span.offset, handed, needs, which,
-            op->span.offset, which, needs, needs);
+            handed, needs, which, op->span.offset, which, which, needs, needs);
         leave_arguments(walk, out, which, base, reads);
         say(c, out, "        bool went = kf_%u(rt, stands, %s%s KC_%u(", which,
             leaves > 0 ? "&" : "", leaves > 0 ? first : "NULL", which);
@@ -2806,19 +3034,22 @@ static void write_op(Walk *walk, uint32_t index, const KestIrOp *op) {
             say(c, out, "%s%s", k == 0 ? "" : ", ", second);
         }
         say(c, out,
-            "));\n        *led.many = was;\n"
-            "        if (!went) {\n            return false;\n        }\n"
-            "    }\n");
+            "));\n        if (KS_%u) {\n"
+            "            *led->many = was;\n"
+            "            if (!went) {\n                return false;\n"
+            "            }\n        }\n"
+            "    }\n",
+            which);
         break;
     }
     case KEST_IR_CALL_VALUE: {
         // A call whose callee is decided while it runs. Everything the
         // machine asks before it enters one -- that the value names a
-        // function, that the function is of the shape the call was written
-        // against, and that it keeps what this body promised -- is asked
-        // behind one door, because none of it can be worked out here. What a
-        // body reaching one of these can do is refused before this: it may
-        // hold a handle in a local only if nothing it does can reach the
+        // function, that the function is of the type the call was written
+        // as, and that it keeps what that type and this body promise -- is
+        // asked behind one door, because none of it can be worked out here.
+        // What a body reaching one of these can do is refused before this: it
+        // may hold a handle in a local only if nothing it does can reach the
         // heap, and a call through a value can. So this body is on the
         // machine's stack, the arguments are already where the callee's
         // frame goes, and what comes back lands over them.
@@ -2828,14 +3059,20 @@ static void write_op(Walk *walk, uint32_t index, const KestIrOp *op) {
                          "other than what it read");
             break;
         }
+        int32_t as =
+            c->module == NULL ? -1 : kest_module_laid_out(c->module, op->type);
+        if (as < 0 || as > UINT16_MAX) {
+            cannot(walk, "a call through a value of a type nothing laid out");
+            break;
+        }
         at_stack(walk, first, base + op->imm[0]);
         say(c, out,
             "    {\n        KV what = %s;\n        uint16_t gave = 0;\n"
-            "        if (!kest_call_value(rt, what, sf + %u, %u, %u, %u,\n"
+            "        if (!kest_call_value(rt, what, sf + %u, %u, %u, %u, %u,\n"
             "                             &gave)) {\n"
             "            return false;\n        }\n    }\n",
-            first, base, (unsigned)op->imm[0], (unsigned)op->imm[1],
-            op->span.offset);
+            first, base, (unsigned)as, (unsigned)op->imm[0],
+            (unsigned)op->imm[1], op->span.offset);
         break;
     }
     case KEST_IR_CALL_HOST: {
@@ -2935,6 +3172,17 @@ static void write_op(Walk *walk, uint32_t index, const KestIrOp *op) {
         say(c, out, "    return true;\n");
         break;
     }
+    case KEST_IR_BROKEN:
+        // In the machine's words, so a contract broken in compiled code
+        // reads as one broken in the instructions.
+        say(c, out,
+            "    return kest_native_stopped(rt, %u, \"K0670\",\n"
+            "        \"%s does not hold\");\n",
+            op->span.offset,
+            op->imm[0] == 0   ? "a `requires`"
+            : op->imm[0] == 1 ? "an `ensures`"
+                              : "an enum tag");
+        break;
     default:
         // Everything else: the heap, text, stores, the host, working memory,
         // and every place that is not a run of the frame. A `default` here is
@@ -2945,6 +3193,27 @@ static void write_op(Walk *walk, uint32_t index, const KestIrOp *op) {
         break;
     }
     walk->stack = base + leaves;
+}
+
+// Whether a body can stop the program, read off what was written: every way
+// out of one that stops gives back something other than `true`. A body that
+// cannot calls no other, because a call may be refused for depth or room, and
+// takes nothing from the heap and asks nothing of the host, because those may
+// refuse it too. One the machine runs is one it may stop.
+static bool can_stop(const Body *body) {
+    if (!body->written || body->wrote.bytes == NULL) {
+        return true;
+    }
+    static const char leaving[] = "return ";
+    static const char well[] = "true;";
+    const char *at = body->wrote.bytes;
+    while ((at = strstr(at, leaving)) != NULL) {
+        at += sizeof(leaving) - 1;
+        if (strncmp(at, well, sizeof(well) - 1) != 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // What a body is declared as. It answers whether it ran rather than what it
@@ -3030,6 +3299,184 @@ KestEmitC *kest_emitc_new(KestArena *arena, const KestModule *module) {
 void kest_emitc_drop(KestEmitC *c) {
     kest_arena_free(c->scratch);
     c->scratch = NULL;
+}
+
+// The most operations a walk has for a second copy of it to be written.
+#define SURE_OPS 256u
+
+// Where the walk beginning at `head` goes round from, when a second copy of it
+// is worth writing: a walk with no other inside it, entered only at its head,
+// and short enough. Nought for any other, since an operation goes round to
+// one before it.
+static uint32_t sure_until(const Walk *walk, uint32_t head) {
+    const KestIrBody *body = walk->body;
+    uint32_t last = 0;
+    for (uint32_t i = head; i < body->op_count; i++) {
+        if (walk->known[i] && body->ops[i].kind == KEST_IR_NEXT &&
+            body->ops[i].target == head) {
+            last = i;
+        }
+    }
+    if (last == 0 || last - head > SURE_OPS || last + 1 >= body->op_count ||
+        !walk->landed[last + 1]) {
+        return 0;
+    }
+    for (uint32_t i = 0; i < body->op_count; i++) {
+        const KestIrOp *op = &body->ops[i];
+        bool branches = op->kind == KEST_IR_GO || op->kind == KEST_IR_ASK ||
+                        op->kind == KEST_IR_NEXT ||
+                        op->kind == KEST_IR_SEEK_FROM ||
+                        op->kind == KEST_IR_SEEK_NEXT;
+        if (!walk->known[i] || !branches) {
+            continue;
+        }
+        bool inside = i >= head && i <= last;
+        if (inside ? op->target > head && op->target <= i
+                   : op->target >= head && op->target <= last) {
+            return 0;
+        }
+    }
+    return last;
+}
+
+static void write_ops(Walk *walk, uint32_t from, uint32_t to);
+
+// Whether an operation of the walk before this one asks what this one's place
+// asks: the same guard, or the same array's stride.
+static bool sure_asked(const Walk *walk, uint32_t head, uint32_t at,
+                       bool guard) {
+    const KestIrBody *body = walk->body;
+    const KestIrPlace *place = &body->places[body->ops[at].place];
+    for (uint32_t i = head; i < at; i++) {
+        const KestIrOp *op = &body->ops[i];
+        if (!walk->known[i] || op->place == KEST_IR_NO_PLACE ||
+            op->place >= body->place_count) {
+            continue;
+        }
+        const KestIrPlace *other = &body->places[op->place];
+        if (guard ? other->guarded && !other->in_bounds &&
+                        same_guard(other, place)
+                  : still_here(walk, other) &&
+                        other->guard_held == place->guard_held &&
+                        other->guard_from == place->guard_from &&
+                        other->layout == place->layout) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// A walk written a second time, for the turns it takes when every question
+// its elements ask was answered yes on the way in: that each index it reads
+// or writes is inside its array, and that a still array's elements are as far
+// apart as this program lays them out, which a lend's need not be. Asked
+// together where the walk begins, they are asked of no element, and the
+// host's compiler sees a loop of loads and stores at a stride it knows rather
+// than one with a test and a call beside each. Where any is no, the walk below
+// asks each element as it reads it, and stops where the machine does.
+static void write_sure(Walk *walk, uint32_t head) {
+    const KestIrBody *body = walk->body;
+    uint32_t last = sure_until(walk, head);
+    if (last == 0 || walk->c->module == NULL) {
+        return;
+    }
+    Text *out = &walk->into->wrote;
+    uint32_t asked = 0;
+    for (uint32_t i = head; i <= last; i++) {
+        const KestIrOp *op = &body->ops[i];
+        if (!walk->known[i] || op->place == KEST_IR_NO_PLACE ||
+            op->place >= body->place_count) {
+            continue;
+        }
+        const KestIrPlace *place = &body->places[op->place];
+        if (place->layout >= walk->c->module->layout_count) {
+            continue;
+        }
+        if (place->guarded && !place->in_bounds &&
+            !sure_asked(walk, head, i, true)) {
+            Guard name;
+            guard_name(name, place);
+            say(walk->c, out, "%s%s",
+                asked++ == 0 ? "    if (" : " &&\n        ", name);
+        }
+        if (still_here(walk, place) && !sure_asked(walk, head, i, false)) {
+            say(walk->c, out, "%sgap_%u_%u == %uu",
+                asked++ == 0 ? "    if (" : " &&\n        ",
+                (unsigned)place->guard_held, (unsigned)place->guard_from,
+                (unsigned)walk->c->module->layouts[place->layout].size);
+        }
+    }
+    if (asked == 0) {
+        return;
+    }
+    say(walk->c, out, ") {\n");
+    walk->sure = true;
+    walk->sure_from = head;
+    walk->sure_to = last;
+    write_ops(walk, head, last + 1);
+    walk->sure = false;
+    say(walk->c, out, "    goto L%u;\n    }\n", last + 1);
+}
+
+// The operations from one to another, each as the C it does, with what one
+// leaves on the machine's stack kept for the next.
+static void write_ops(Walk *walk, uint32_t from, uint32_t to) {
+    KestEmitC *c = walk->c;
+    const KestIrBody *body = walk->body;
+    Body *into = walk->into;
+    for (uint32_t i = from; i < to && walk->why == NULL; i++) {
+        if (!walk->known[i]) {
+            continue;
+        }
+        if (walk->landed[i]) {
+            if (!walk->sure) {
+                ask_guards(walk, i);
+                write_sure(walk, i);
+            }
+            say(c, &into->wrote, "L%u%s:;\n", i, walk->sure ? "s" : "");
+        }
+        walk->stack = walk->depth[i];
+        walk->in_memory = in_memory(walk, &body->ops[i]);
+        // What an operation reads away and leaves, which is which of the
+        // operands it writes: those from where its reads begin.
+        uint32_t reads = 0;
+        uint32_t leaves = 0;
+        moves(body, &body->ops[i], &reads, &leaves);
+        uint32_t first = walk->stack >= reads ? walk->stack - reads : 0;
+        // Where two ways of arriving meet, what the machine's stack
+        // holds is what one of them left, so nothing is taken as written.
+        if (walk->clean != NULL && walk->landed[i]) {
+            memset(walk->clean, 0, sizeof(bool) * (walk->deepest + 1));
+        }
+        for (uint32_t k = 0; walk->in_memory && k < walk->stack; k++) {
+            if (!walk->clean[k]) {
+                say(c, &into->wrote, "    sf[%u] = s[%u];\n", k, k);
+                walk->clean[k] = true;
+            }
+        }
+        walk->at = i;
+        write_op(walk, i, &body->ops[i]);
+        for (uint32_t k = first;
+             walk->clean != NULL && k < walk->stack && k <= walk->deepest;
+             k++) {
+            if (walk->in_memory) {
+                say(c, &into->wrote, "    s[%u] = sf[%u];\n", k, k);
+            }
+            walk->clean[k] = walk->in_memory;
+        }
+        walk->in_memory = false;
+        // And the same where an operation falls into the next with less
+        // than the next is written for, which is the other end of what
+        // `arrives` allows.
+        if (i + 1 < body->op_count && walk->known[i + 1] &&
+            walk->depth[i + 1] > walk->stack) {
+            say(c, &into->wrote,
+                "    return kest_native_stopped(rt, %u, \"K0655\",\n"
+                "        \"no way to this operation left a value for "
+                "it\");\n",
+                body->ops[i].span.offset);
+        }
+    }
 }
 
 bool kest_emitc_body(void *writing, const KestIrBody *body) {
@@ -3154,15 +3601,17 @@ bool kest_emitc_body(void *writing, const KestIrBody *body) {
                 say(c, &into->wrote, "    KV s[%u];\n", walk.deepest);
             }
         }
-        if (calls_anything(body)) {
+        if (calls_anything(c, body)) {
             // Where the machine keeps what is standing, read once. Every
             // call below writes its own ledger entry rather than asking a
             // door to: three comparisons and four stores, which a call is a
-            // wall in front of.
+            // wall in front of. The ledger is the first thing a machine
+            // holds, so it is read where it is rather than asked for: a door
+            // asked on the way into every body that calls is a call per
+            // call, and a body as short as a sine is short enough to show it.
             say(c, &into->wrote,
-                "    KestLedger led;\n"
-                "    if (!kest_ledger(rt, &led)) {\n"
-                "        return false;\n    }\n");
+                "    const KestLedger *led = (const KestLedger *)(const void "
+                "*)rt;\n");
         }
         // A body on the machine's stack is handed the frame its caller
         // left the arguments in -- the machine, the wrapper it enters one
@@ -3206,56 +3655,7 @@ bool kest_emitc_body(void *writing, const KestIrBody *body) {
         if (walk.on_the_stack) {
             say(c, &into->wrote, "    (void)sf;\n");
         }
-        for (uint32_t i = 0; i < body->op_count && walk.why == NULL; i++) {
-            if (!walk.known[i]) {
-                continue;
-            }
-            if (walk.landed[i]) {
-                ask_guards(&walk, i);
-                say(c, &into->wrote, "L%u:;\n", i);
-            }
-            walk.stack = walk.depth[i];
-            walk.in_memory = in_memory(&walk, &body->ops[i]);
-            // What an operation reads away and leaves, which is which of the
-            // operands it writes: those from where its reads begin.
-            uint32_t reads = 0;
-            uint32_t leaves = 0;
-            moves(body, &body->ops[i], &reads, &leaves);
-            uint32_t from = walk.stack >= reads ? walk.stack - reads : 0;
-            // Where two ways of arriving meet, what the machine's stack
-            // holds is what one of them left, so nothing is taken as written.
-            if (walk.clean != NULL && walk.landed[i]) {
-                memset(walk.clean, 0, sizeof(bool) * (walk.deepest + 1));
-            }
-            for (uint32_t k = 0; walk.in_memory && k < walk.stack; k++) {
-                if (!walk.clean[k]) {
-                    say(c, &into->wrote, "    sf[%u] = s[%u];\n", k, k);
-                    walk.clean[k] = true;
-                }
-            }
-            walk.at = i;
-            write_op(&walk, i, &body->ops[i]);
-            for (uint32_t k = from;
-                 walk.clean != NULL && k < walk.stack && k <= walk.deepest;
-                 k++) {
-                if (walk.in_memory) {
-                    say(c, &into->wrote, "    s[%u] = sf[%u];\n", k, k);
-                }
-                walk.clean[k] = walk.in_memory;
-            }
-            walk.in_memory = false;
-            // And the same where an operation falls into the next with less
-            // than the next is written for, which is the other end of what
-            // `arrives` allows.
-            if (i + 1 < body->op_count && walk.known[i + 1] &&
-                walk.depth[i + 1] > walk.stack) {
-                say(c, &into->wrote,
-                    "    return kest_native_stopped(rt, %u, \"K0655\",\n"
-                    "        \"no way to this operation left a value for "
-                    "it\");\n",
-                    body->ops[i].span.offset);
-            }
-        }
+        write_ops(&walk, 0, body->op_count);
         // A body whose last written operation goes back to an earlier one --
         // a loop that never ends, which is a program, with the `return` after
         // it never reached and so never written -- runs off the end of
@@ -3497,22 +3897,39 @@ const char *kest_emitc_done(KestEmitC *c, const char *entry, const char *from,
         "// hands the library the shapes they were written for and is\n"
         "// refused by any other. Link against the `libkest.a` of the `kest`\n"
         "// that wrote this.\n" KEST_SHAPES_TEXT "\n"
+        "bool kest_native_from(KestRuntime *runtime, uint32_t shapes,\n"
+        "                      const char *version, uint32_t profile,\n"
+        "                      uint64_t mark);\n"
         "bool kest_native_at(KestRuntime *runtime, uint32_t shapes,\n"
         "                    uint32_t index, const char *symbol,\n"
         "                    bool (*body)(KestRuntime *, KestValue *,\n"
         "                                 uint16_t *));\n"
-        "bool kest_native_stopped(KestRuntime *runtime, uint32_t offset,\n"
-        "                         const char *code, const char *message);\n"
-        "bool kest_native_no_case(KestRuntime *runtime, uint32_t offset,\n"
-        "                         const char *type, long long tag);\n"
-        "bool kest_native_unmade(KestRuntime *runtime, uint32_t offset,\n"
-        "                        const char *set, unsigned long long held);\n"
+        // The doors that say a program stopped are cold where the host's
+        // compiler can be told so: a check that fails ends the program, so
+        // the way past it is laid out first and the call goes out of the
+        // loop. One and a half per cent of `bench/control` through C.
+        "#if defined(__GNUC__)\n#define KEST_COLD __attribute__((cold))\n"
+        "#else\n#define KEST_COLD\n#endif\n"
+        "KEST_COLD bool kest_native_stopped(KestRuntime *runtime,\n"
+        "                                   uint32_t offset, const char "
+        "*code,\n"
+        "                                   const char *message);\n"
+        "KEST_COLD bool kest_native_no_case(KestRuntime *runtime,\n"
+        "                                   uint32_t offset, const char "
+        "*type,\n"
+        "                                   long long tag);\n"
+        "KEST_COLD bool kest_native_unmade(KestRuntime *runtime,\n"
+        "                                  uint32_t offset, const char *set,\n"
+        "                                  unsigned long long held);\n"
+        "KEST_COLD bool kest_native_unheld(KestRuntime *runtime,\n"
+        "                                  uint32_t offset,\n"
+        "                                  unsigned long long held);\n"
         "const volatile int *kest_native_asking(KestRuntime *runtime);\n"
         "bool kest_call_body(KestRuntime *runtime, uint32_t which,\n"
         "                    KestValue *base, uint16_t handed,\n"
         "                    uint16_t *gave);\n"
         "bool kest_call_value(KestRuntime *runtime, KestValue what,\n"
-        "                     KestValue *base, uint16_t handed,\n"
+        "                     KestValue *base, uint16_t as, uint16_t handed,\n"
         "                     uint16_t coming_back, uint32_t where,\n"
         "                     uint16_t *gave);\n"
         "bool kest_call_host(KestRuntime *runtime, uint16_t index,\n"
@@ -3529,7 +3946,6 @@ const char *kest_emitc_done(KestEmitC *c, const char *entry, const char *from,
         "                            uint32_t where);\n"
         "bool kest_elem_count(KestRuntime *runtime, KestValue handle,\n"
         "                     uint32_t where, int64_t *into);\n"
-        "bool kest_ledger(KestRuntime *runtime, KestLedger *into);\n"
         "bool kest_native_crowded(KestRuntime *runtime, uint32_t which,\n"
         "                         uint32_t where, bool deep);\n"
         "bool kest_store_new(KestRuntime *runtime, uint16_t layout,\n"
@@ -3639,6 +4055,15 @@ const char *kest_emitc_done(KestEmitC *c, const char *entry, const char *from,
             "int64_t kest_real_to_int(uint16_t scalar, double value);\n"
             "double kest_left_over(double left, double right);\n\n");
     }
+    if (c->wants_sine || c->wants_cosine) {
+        say(c, &file,
+            "// The library's sine and cosine, as the machine works them out,\n"
+            "// written here so the host's compiler sees into them.\n"
+            "%s%s%s\n",
+            KEST_SINE_PARTS(KEST_AS_TEXT),
+            c->wants_sine ? KEST_SINE_CODE(KEST_AS_TEXT) : "",
+            c->wants_cosine ? KEST_COSINE_CODE(KEST_AS_TEXT) : "");
+    }
 
     uint32_t written = 0;
     for (uint32_t i = 0; i < c->count; i++) {
@@ -3661,6 +4086,37 @@ const char *kest_emitc_done(KestEmitC *c, const char *entry, const char *from,
         "#if defined(__GNUC__)\n"
         "#define KEST_CARRIED inline __attribute__((always_inline))\n"
         "#else\n#define KEST_CARRIED inline\n#endif\n\n");
+    // Whether `+`, `-` and `*` as wide as a slot overflowed, which the
+    // machine asks with the same arithmetic: the host's compiler's own where
+    // it has one, and the bounds written out where it has not.
+    say(c, &file,
+        "static inline int kest_fits_add_s(int64_t a, int64_t b, int64_t *r) "
+        "{\n#if defined(__GNUC__)\n    return !__builtin_add_overflow(a, b, "
+        "r);\n#else\n    *r = (int64_t)((uint64_t)a + (uint64_t)b);\n"
+        "    return b >= 0 ? a <= INT64_MAX - b : a >= INT64_MIN - b;\n"
+        "#endif\n}\n"
+        "static inline int kest_fits_sub_s(int64_t a, int64_t b, int64_t *r) "
+        "{\n#if defined(__GNUC__)\n    return !__builtin_sub_overflow(a, b, "
+        "r);\n#else\n    *r = (int64_t)((uint64_t)a - (uint64_t)b);\n"
+        "    return b >= 0 ? a >= INT64_MIN + b : a <= INT64_MAX + b;\n"
+        "#endif\n}\n"
+        "static inline int kest_fits_mul_s(int64_t a, int64_t b, int64_t *r) "
+        "{\n#if defined(__GNUC__)\n    return !__builtin_mul_overflow(a, b, "
+        "r);\n#else\n    *r = (int64_t)((uint64_t)a * (uint64_t)b);\n"
+        "    if (a == 0 || b == 0) {\n        return 1;\n    }\n"
+        "    if (a > 0) {\n        return b > 0 ? a <= INT64_MAX / b : "
+        "b >= INT64_MIN / a;\n    }\n"
+        "    return b > 0 ? a >= INT64_MIN / b : a >= INT64_MAX / b;\n"
+        "#endif\n}\n"
+        "static inline int kest_fits_add_u(int64_t a, int64_t b, int64_t *r) "
+        "{\n    uint64_t s = (uint64_t)a + (uint64_t)b;\n"
+        "    *r = (int64_t)s;\n    return s >= (uint64_t)a;\n}\n"
+        "static inline int kest_fits_sub_u(int64_t a, int64_t b, int64_t *r) "
+        "{\n    *r = (int64_t)((uint64_t)a - (uint64_t)b);\n"
+        "    return (uint64_t)a >= (uint64_t)b;\n}\n"
+        "static inline int kest_fits_mul_u(int64_t a, int64_t b, int64_t *r) "
+        "{\n    *r = (int64_t)((uint64_t)a * (uint64_t)b);\n"
+        "    return a == 0 || (uint64_t)b <= UINT64_MAX / (uint64_t)a;\n}\n\n");
 
     for (uint32_t i = 0; i < c->count; i++) {
         if (!c->bodies[i].written && !c->bodies[i].handed_over) {
@@ -3691,6 +4147,13 @@ const char *kest_emitc_done(KestEmitC *c, const char *entry, const char *from,
     for (uint32_t i = 0; i < c->count; i++) {
         say(c, &file, "#define KA_%u %u\n", i,
             c->bodies[i].written && c->bodies[i].reads_frame ? 1u : 0u);
+    }
+    say(c, &file, "\n");
+    // And whether each can stop, which is whether a call of it is written
+    // down where a refusal reads it.
+    for (uint32_t i = 0; i < c->count; i++) {
+        say(c, &file, "#define KS_%u %u\n", i,
+            can_stop(&c->bodies[i]) ? 1u : 0u);
     }
     say(c, &file, "\n");
     // And what a call hands over as values, out of every argument it has:
@@ -3803,12 +4266,16 @@ const char *kest_emitc_done(KestEmitC *c, const char *entry, const char *from,
             (unsigned)body->results);
     }
 
-    // And which chunk each of them belongs to. The number is where the body
-    // is in the module, which is what this file names them by; the name is
-    // held against what is there, so a file written from another version of
-    // the program refuses rather than putting one body's C under another
-    // body's name.
-    say(c, &file, "\nstatic bool bound(KestRuntime *rt) {\n    return true");
+    // And which chunk each of them belongs to, once the machine has said that
+    // the program and the library are the ones this was written from. The
+    // number is where the body is in the module, which is what this file names
+    // them by, and the name is held against what is there.
+    say(c, &file,
+        "\nstatic bool bound(KestRuntime *rt) {\n"
+        "    return kest_native_from(rt, %uu, \"%s\", %uu, 0x%016llxull)",
+        (unsigned)KEST_NATIVE_SHAPES, KEST_VERSION_STRING,
+        (unsigned)KEST_PROFILE_VERSION,
+        (unsigned long long)kest_module_text_mark(c->module));
     for (uint32_t i = 0; i < c->count; i++) {
         if (!c->bodies[i].written || c->bodies[i].symbol == NULL) {
             continue;
@@ -4119,10 +4586,7 @@ const char *kest_emitc_done(KestEmitC *c, const char *entry, const char *from,
         "        return 1;\n"
         "    }\n"
         "    if (!bound(rt)) {\n"
-        "        fprintf(stderr,\n"
-        "                \"this C was written from another `%%s`, or\"\n"
-        "                \" by a `kest` other than this library's\\n\",\n"
-        "                path);\n"
+        "        kest_report(rt, stderr, KEST_FORM_TEXT);\n"
         "        kest_runtime_free(rt);\n"
         "        kest_build_free(build);\n"
         "        return 1;\n"

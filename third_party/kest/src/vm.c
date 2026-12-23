@@ -241,6 +241,11 @@ static inline WHERE_IT_IS_READ void read_piece(KestValue *out, uint8_t kind,
         out[0].real = v;
         break;
     }
+    // A struct with no fields is a slot that nothing reads and a byte that
+    // nothing writes.
+    case KEST_L_NOTHING:
+        out[0].integer = 0;
+        break;
     default:
         memcpy(&out[0], at, 8);
         break;
@@ -289,6 +294,8 @@ static inline void write_piece(unsigned char *at, uint8_t kind,
         memcpy(at, &v, 8);
         break;
     }
+    case KEST_L_NOTHING:
+        break;
     default:
         memcpy(at, &from[0], 8);
         break;
@@ -566,9 +573,20 @@ static void walk_out(unsigned char *to_bytes, const KestMoving *walk,
 // a walk of one.
 static void unpack(KestValue *out, const KestLaid *layout,
                    const unsigned char *from, TagRead *told) {
-    if (layout->count == 1 && !layout->tagged) {
-        read_piece(out, layout->pieces[0].kind,
-                   from + layout->pieces[0].offset);
+    if (layout->lone != 0) {
+        read_piece(out, (uint8_t)(layout->lone - 1), from);
+        return;
+    }
+    // And a value that is one run of words, a struct of numbers most often,
+    // is copied rather than walked: the call, the loop over steps and the
+    // switch on their kinds were half of what `bench/kernel.kest` ran, for a
+    // copy of four words each way. A word at a time, as the walk copies a
+    // run: one copy of them all timed the same, and is the wide read of
+    // slots written one at a time that `READ_RUN` says was once slower.
+    if (layout->words > 0) {
+        for (uint16_t k = 0; k < layout->words; k++) {
+            memcpy(&out[k], from + k * 8u, 8);
+        }
         return;
     }
     const KestMoving *walk = layout->walk;
@@ -577,13 +595,36 @@ static void unpack(KestValue *out, const KestLaid *layout,
 
 static void pack(unsigned char *to, const KestLaid *layout,
                  const KestValue *from) {
-    if (layout->count == 1 && !layout->tagged) {
-        write_piece(to + layout->pieces[0].offset, layout->pieces[0].kind,
-                    from);
+    if (layout->lone != 0) {
+        write_piece(to, (uint8_t)(layout->lone - 1), from);
+        return;
+    }
+    if (layout->words > 0) {
+        for (uint16_t k = 0; k < layout->words; k++) {
+            memcpy(to + k * 8u, &from[k], 8);
+        }
         return;
     }
     const KestMoving *walk = layout->walk;
     walk_out(to, walk, 0, walk->count, from);
+}
+
+// An element written: an `i32` and a struct of whole words, which most arrays a
+// loop writes hold, where it is written, and anything else through the call.
+static inline WHERE_IT_IS_READ void
+pack_element(unsigned char *to, const KestLaid *layout, const KestValue *from) {
+    if (layout->lone == KEST_LONE(KEST_L_I32)) {
+        int32_t v = (int32_t)from[0].integer;
+        memcpy(to, &v, 4);
+        return;
+    }
+    if (layout->words > 0) {
+        for (uint16_t k = 0; k < layout->words; k++) {
+            memcpy(to + k * 8u, &from[k], 8);
+        }
+        return;
+    }
+    pack(to, layout, from);
 }
 
 // A slot map. Removing marks the slot dead and steps its generation, so a
@@ -694,19 +735,19 @@ typedef struct {
     uint8_t written[KEST_NUMBERED_MOST];
 } Numbered;
 
-static size_t numbered_length(const KestValue *pieces, uint16_t count,
-                              uint16_t which, Numbered *numbers) {
-    size_t length = 0;
+static uint64_t numbered_length(const KestValue *pieces, uint16_t count,
+                                uint16_t which, Numbered *numbers) {
+    uint64_t length = 0;
     uint32_t at = 0;
     for (uint16_t i = 0; i < count; i++) {
         if (i < KEST_NUMBERED_MOST && (((uint32_t)which >> i) & 1u)) {
             int written = kest_write_whole(numbers->digits[i],
                                            (uint64_t)pieces[at].integer, true);
             numbers->written[i] = (uint8_t)written;
-            length += (size_t)written;
+            length += (uint64_t)written;
             at += 1;
         } else {
-            length += (size_t)pieces[at + 1].integer;
+            length += (uint64_t)pieces[at + 1].integer;
             at += 2;
         }
     }
@@ -777,7 +818,23 @@ typedef struct {
     uintptr_t end;
 } TextRun;
 
+// One thing a walk has met and not yet read, and what kind of thing it is,
+// which the lookup that marked it already said: reading it does not ask the
+// ground a second time.
+typedef struct {
+    void *at;
+    KestGroundKind kind;
+} Grey;
+
 struct KestRuntime {
+    // Where the calls stand, which a body the host's compiler compiled reads
+    // on its way in when it makes calls: what that body then writes for each
+    // call is what `kest_native_room` writes, and the two are the same
+    // sequence because one of them is the other written out. First, so that a
+    // generated file, which knows nothing else of this struct, reads it at
+    // the machine's own address. Written once the machine is made; nothing in
+    // it moves after that.
+    KestLedger ledger;
     // What this machine is made of, in an arena of its own: the stack, the
     // frames, the table of what the host provides, and this struct. It goes
     // when the machine goes, rather than sitting on the build's arena until
@@ -791,7 +848,6 @@ struct KestRuntime {
     void **contexts;
     KestDiags *diags;
     KestValue *stack;
-    KestValue *limit;
     // Separate from the arena the compiler used, so what a running program
     // allocates is visibly its own. What is on it is what lasts as long as the
     // machine does and is never given back a piece at a time: the frames of a
@@ -832,16 +888,6 @@ struct KestRuntime {
     uint64_t handout_next;
     uint64_t handout_upto;
     size_t walk_at;
-    // Whether to walk before every allocation rather than when enough has
-    // been taken. It is how a handle held somewhere a walk does not read is
-    // found: under it, the first allocation after such a handle is made
-    // gives the handle's memory away, and the program reads something else
-    // where it was. `KEST_WALK_EVERY` asks for it.
-    bool walk_every;
-    // How many times what it is holding may be handed out before that is
-    // worth a walk. One by default, which is the shortest pause; a host that
-    // is not budgeting a frame says otherwise.
-    uint32_t walk_after;
     // The most this machine was ever holding at once, which is what says a
     // world has settled where the number above says only what it holds now.
     size_t most;
@@ -849,10 +895,16 @@ struct KestRuntime {
     // remember. Kept on the machine rather than made for each walk, because a
     // walk happens where a program has just failed to get memory and is not a
     // place to be asking the host for more of it than it must.
-    void **grey;
+    Grey *grey;
     uint32_t grey_count;
     uint32_t grey_room;
     bool walk_broke;
+    // Whether to walk before every allocation rather than when enough has
+    // been taken. It is how a handle held somewhere a walk does not read is
+    // found: under it, the first allocation after such a handle is made
+    // gives the handle's memory away, and the program reads something else
+    // where it was. `KEST_WALK_EVERY` asks for it.
+    bool walk_every;
     // What the machine has just made and has not yet written anywhere a walk
     // can read. Making a store is four runs and a header, and until the last
     // of them is there the first four are named by nothing but a local
@@ -862,6 +914,13 @@ struct KestRuntime {
     // elements of an array in front of its header.
     const void *in_hand[6];
     uint32_t hands;
+    // How many times what it is holding may be handed out before that is
+    // worth a walk. One by default, which is the shortest pause; a host that
+    // is not budgeting a frame says otherwise.
+    uint32_t walk_after;
+    // The least a walk waits for: what the host's options said, or
+    // `KEST_WALK_FLOOR`.
+    size_t walk_floor;
     // What the host allowed the heap, kept so a reset gets the same ceiling
     // and so a refusal can say which of the two it was.
     size_t heap_bytes;
@@ -888,6 +947,10 @@ struct KestRuntime {
     // stopped and carried on can hand back what came out of it: the copy out
     // is at the end of `kest_call` and a resume does not go through there.
     KestValue *called_floor;
+    // And which function that call is, for how wide what comes back is: a
+    // resume is handed a frame of its own and is held to the width the call
+    // was held to, before the rest of it runs.
+    const KestChunk *called;
     // Written by a host that may not be this thread and read by the machine.
     // An `_Atomic int` and nothing weaker: `volatile sig_atomic_t` says the
     // compiler will not cache it and says nothing at all about what another
@@ -909,7 +972,6 @@ struct KestRuntime {
     Frame *frames;
     uint32_t frame_count;
     uint32_t stack_slots;
-    uint32_t call_depth;
 #if KEST_CHECKED
     // The deepest this machine ever got, in slots and in frames, which only
     // the build that checks itself counts. The same is asked of each body;
@@ -1011,16 +1073,16 @@ struct KestRuntime {
     // report and is not reported twice.
     uint32_t said_before;
     uint32_t reported;
-    // And whether this machine has said the one thing a run with no memory
-    // can say, which is not in the list because making a list entry is what
-    // there was no room for.
-    bool starve_said;
     // Where the machine is while a host function it called is running. A host
     // may call back in from there, and what it starts has to stand above what
     // is already on the stack rather than on top of it. NULL when nothing of
     // the program's is running.
     KestValue *running_top;
     uint32_t running_frames;
+    // And whether this machine has said the one thing a run with no memory
+    // can say, which is not in the list because making a list entry is what
+    // there was no room for.
+    bool starve_said;
     // Which instruction the machine was running when it last asked a door
     // for something. A door takes where it was asked from so that a refusal
     // inside it is reported where the machine would have reported it, and
@@ -1039,6 +1101,14 @@ struct KestRuntime {
     // budget that grows for a program that does the same thing every time.
     // The link is the block pointer, which an ended lend has no use for.
     Array *spare_lends;
+    // The elements of every array `kest_array_new` makes with nothing in it,
+    // which is how compiled code and a host make one: a header in front of no
+    // room, which is never read, because an array is read only below its
+    // length. It is not on the heap, so no walk follows it, no array grows
+    // into it, and the first push takes a block of its own. So an empty array
+    // is one place, its header, rather than that and a block of no elements
+    // for every small array a program makes.
+    uint64_t no_room[4];
     // Where a host asked the heap to be put back to, newest last, and the
     // number each was handed out under. A mark is a place in this list and the
     // number that says which time it was: a host that keeps one past a rewind
@@ -1121,15 +1191,6 @@ struct KestRuntime {
 
 typedef struct KestRuntime Vm;
 
-// How much may be taken before a walk of what can still be reached is worth
-// doing. Under this a program that makes almost nothing would walk on every
-// other allocation, and what it would find is nothing. A megabyte rather than
-// the quarter it was: `bench/words` holds a fifth of one and walked it every
-// quarter, which was a tenth of what it ran, and a game's heap is megabytes
-// before its first frame. A host that sets a ceiling is walked for at the
-// ceiling whatever this says.
-#define WALK_FLOOR (1024u * 1024u)
-
 // What sits in front of the elements of an array, so that a walk that met
 // those elements without meeting the header can still read them. An address of
 // an element is a thing a program holds -- that is what `KEST_OP_ELEM_ADDR`
@@ -1151,6 +1212,14 @@ typedef struct {
     // type a payload slot holds depends on the tag beside it.
     bool loose;
 } Elems;
+
+_Static_assert(sizeof(Elems) + 1 <= sizeof(((KestRuntime *)0)->no_room),
+               "the elements of an empty array are a header and a byte");
+
+// Where the elements of an array with no room in it start.
+static unsigned char *no_room_in(Vm *rt) {
+    return (unsigned char *)(void *)rt->no_room + sizeof(Elems);
+}
 
 static void follow(Vm *rt, const void *at);
 
@@ -1242,10 +1311,10 @@ static void follow_slots(Vm *rt, const KestValue *entry, const KestLaid *layout,
 // whose places name arrays whose elements name worlds is as deep as somebody
 // wrote it, and a walk that went as deep as that in calls would run off the
 // stack of the host rather than say anything.
-static bool later(Vm *rt, void *at) {
+static bool later(Vm *rt, void *at, KestGroundKind kind) {
     if (rt->grey_count == rt->grey_room) {
         uint32_t bigger = rt->grey_room == 0 ? 256 : rt->grey_room * 2;
-        void **grown = realloc(rt->grey, (size_t)bigger * sizeof(void *));
+        Grey *grown = realloc(rt->grey, (size_t)bigger * sizeof(Grey));
         if (grown == NULL) {
             rt->walk_broke = true;
             return false;
@@ -1253,7 +1322,9 @@ static bool later(Vm *rt, void *at) {
         rt->grey = grown;
         rt->grey_room = bigger;
     }
-    rt->grey[rt->grey_count++] = at;
+    rt->grey[rt->grey_count].at = at;
+    rt->grey[rt->grey_count].kind = kind;
+    rt->grey_count++;
     return true;
 }
 
@@ -1271,11 +1342,11 @@ static void follow(Vm *rt, const void *at) {
     if (start == NULL || kind == KEST_GROUND_PLAIN) {
         return;
     }
-    later(rt, start);
+    later(rt, start, kind);
 }
 
-static void read_one(Vm *rt, void *start) {
-    switch (kest_ground_kind(rt->ground, start)) {
+static void read_one(Vm *rt, void *start, KestGroundKind kind) {
+    switch (kind) {
     case KEST_GROUND_PLAIN:
         break;
     case KEST_GROUND_ARRAY: {
@@ -1360,7 +1431,8 @@ static bool gather(Vm *rt, KestValue *reach) {
         follow(rt, spare);
     }
     while (rt->grey_count > 0 && !rt->walk_broke) {
-        read_one(rt, rt->grey[--rt->grey_count]);
+        const Grey *next = &rt->grey[--rt->grey_count];
+        read_one(rt, next->at, next->kind);
     }
     if (rt->walk_broke) {
         // A walk that could not remember where it had got to has not seen
@@ -1374,7 +1446,7 @@ static bool gather(Vm *rt, KestValue *reach) {
     kest_ground_sweep(rt->ground);
     size_t standing = kest_ground_used(rt->ground);
     size_t want = standing * (rt->walk_after == 0 ? 1 : rt->walk_after);
-    rt->walk_at = want < WALK_FLOOR ? WALK_FLOOR : want;
+    rt->walk_at = want < rt->walk_floor ? rt->walk_floor : want;
     uint64_t ended = rt->clock == NULL ? 0 : rt->clock(rt->clock_context);
     if (rt->clock != NULL) {
         uint64_t took = ended - began;
@@ -2087,10 +2159,10 @@ KestValue kest_borrow(KestRuntime *runtime, void *data, uint32_t length,
 // Writes what a program would write to build this value, in the manner of
 // snprintf: it returns the length it needed whether or not it fitted, so the
 // caller measures with room of nought and then writes.
-static size_t format_value(char *out, size_t room, const KestType *type,
-                           const KestValue *slots);
+static uint64_t format_value(char *out, size_t room, const KestType *type,
+                             const KestValue *slots);
 
-static size_t put_text(char *out, size_t room, const char *text) {
+static uint64_t put_text(char *out, size_t room, const char *text) {
     size_t length = strlen(text);
     for (size_t i = 0; i < length && i < room; i++) {
         out[i] = text[i];
@@ -2101,9 +2173,9 @@ static size_t put_text(char *out, size_t room, const char *text) {
 // A string is written as a string, quotes and escapes and all, because what
 // is being written is the source and not the content. A hole holding text on
 // its own is the content, and that is the one exception.
-static size_t put_quoted(char *out, size_t room, const char *text,
-                         size_t length) {
-    size_t used = 0;
+static uint64_t put_quoted(char *out, size_t room, const char *text,
+                           size_t length) {
+    uint64_t used = 0;
     if (used < room) {
         out[used] = '"';
     }
@@ -2141,10 +2213,10 @@ static size_t put_quoted(char *out, size_t room, const char *text,
     return used + 1;
 }
 
-static size_t format_flags(char *out, size_t room, const KestType *set,
-                           uint64_t bits) {
+static uint64_t format_flags(char *out, size_t room, const KestType *set,
+                             uint64_t bits) {
     const char *named = kest_type_written(set);
-    size_t used = 0;
+    uint64_t used = 0;
     bool any = false;
     for (uint32_t c = 0; c < set->case_count; c++) {
         if ((bits & ((uint64_t)1 << c)) == 0) {
@@ -2170,15 +2242,18 @@ static size_t format_flags(char *out, size_t room, const KestType *set,
     return used;
 }
 
-// Only this file writes a value now: what a host asks is `kest_gave_text`,
-// and the command line is a host.
-static size_t kest_write_value(char *out, size_t room, const KestType *type,
-                               const KestValue *slots) {
-    return format_value(out, room, type, slots);
+// How long a value is written as text, or false where that is more than `len`
+// can count and the counting was given up part way. What was counted until then
+// is no length, so nobody is handed it: this is the one door to it.
+static bool text_length(const KestType *type, const KestValue *slots,
+                        size_t *length) {
+    uint64_t counted = format_value(NULL, 0, type, slots);
+    *length = counted > (uint64_t)MAX_COUNTED ? 0 : (size_t)counted;
+    return counted <= (uint64_t)MAX_COUNTED;
 }
 
-static size_t format_value(char *out, size_t room, const KestType *type,
-                           const KestValue *slots) {
+static uint64_t format_value(char *out, size_t room, const KestType *type,
+                             const KestValue *slots) {
     char buffer[64];
     switch (type->tag) {
     case KEST_T_BOOL:
@@ -2203,7 +2278,7 @@ static size_t format_value(char *out, size_t room, const KestType *type,
             return put_text(out, room, named);
         }
         const KestVariantType *variant = &type->cases[which];
-        size_t used = put_text(out, room, named);
+        uint64_t used = put_text(out, room, named);
         used += put_text(out + (used < room ? used : room),
                          used < room ? room - used : 0, ".");
         used += put_text(out + (used < room ? used : room),
@@ -2234,7 +2309,7 @@ static size_t format_value(char *out, size_t room, const KestType *type,
     // inside a case, because the bytes on their own do not say where one field
     // ends.
     case KEST_T_STRUCT: {
-        size_t used = put_text(out, room, kest_type_written(type));
+        uint64_t used = put_text(out, room, kest_type_written(type));
         used += put_text(out + (used < room ? used : room),
                          used < room ? room - used : 0, "(");
         for (uint32_t m = 0; m < type->member_count; m++) {
@@ -2256,8 +2331,13 @@ static size_t format_value(char *out, size_t room, const KestType *type,
     // from.
     case KEST_T_FIXED: {
         uint16_t stride = type->element->slots == 0 ? 1 : type->element->slots;
-        size_t used = put_text(out, room, "[");
-        for (uint32_t i = 0; i < type->count; i++) {
+        uint64_t used = put_text(out, room, "[");
+        // Past what a text may hold, how much more there is says nothing: a
+        // long text that stands in a run a thousand times over is counted
+        // until it is too much and no further.
+        for (uint32_t i = 0;
+             i < type->count && (out != NULL || used <= (uint64_t)MAX_COUNTED);
+             i++) {
             if (i > 0) {
                 used += put_text(out + (used < room ? used : room),
                                  used < room ? room - used : 0, ", ");
@@ -2408,8 +2488,12 @@ static bool values_equal(const KestType *type, const KestValue *a,
 // goes on writing to after the lend was made, or a copy of one.
 #define NOT_A_TRUTH "`bool` here holds %lld, which is neither true nor false"
 #define NO_NAMES_FOR "`%s` here holds %llu, which has bits it has no names for"
+#define NOT_HELD_OR_NOT                                                        \
+    "an optional here says whether it holds something with %llu, which is "    \
+    "neither nought nor one"
 #define NOT_ITS_HELP                                                           \
-    "a truth is nought or one and a set is the bits it has names for, and "    \
+    "a truth is nought or one, a set is the bits it has names for and an "     \
+    "optional says whether it holds something with nought or one, and "        \
     "memory this machine did not write is the host's to get right"
 
 typedef struct {
@@ -2438,8 +2522,15 @@ static void unmade_in(const KestType *type, const KestValue *slots, uint32_t at,
             *found = (Unmade){type, (uint64_t)slots[at].integer, true};
         }
         return;
+    // And the byte after what it holds, which says whether it holds it: the
+    // same nought or one as a truth, read wherever the value is.
     case KEST_T_OPTIONAL:
         unmade_in(type->element, slots, at, found);
+        if (!found->found && type->element != NULL &&
+            (uint64_t)slots[at + type->element->slots].integer > 1) {
+            *found = (Unmade){
+                type, (uint64_t)slots[at + type->element->slots].integer, true};
+        }
         return;
     case KEST_T_FIXED: {
         uint32_t each = type->element == NULL || type->element->slots == 0
@@ -2500,6 +2591,9 @@ static bool in_a_lend(const KestRuntime *rt, const unsigned char *at) {
         if (unmade.found && unmade.type->tag == KEST_T_BOOL) {                 \
             fail(vmp, frame, instruction, "K0668", NOT_A_TRUTH,                \
                  (long long)unmade.held);                                      \
+        } else if (unmade.found && unmade.type->tag == KEST_T_OPTIONAL) {      \
+            fail(vmp, frame, instruction, "K0668", NOT_HELD_OR_NOT,            \
+                 (unsigned long long)unmade.held);                             \
         } else if (unmade.found) {                                             \
             fail(vmp, frame, instruction, "K0668", NO_NAMES_FOR,               \
                  kest_type_written(unmade.type) != NULL                        \
@@ -2525,18 +2619,17 @@ static bool in_a_lend(const KestRuntime *rt, const unsigned char *at) {
         /* One piece with no tag in it is most of what a program reads out */  \
         /* of a run -- a number, a handle, a piece of text -- and is read   */ \
         /* here rather than through a call and a walk of one.    */            \
-        if ((layout)->count == 1 && !(layout)->tagged) {                       \
+        if ((layout)->lone != 0) {                                             \
             /* And an `i32`, which is what a count, a timer and an index   */  \
             /* are, before the switch rather than as one of its cases.     */  \
             /*                                                  */             \
-            if ((layout)->pieces[0].kind == KEST_L_I32) {                      \
+            if ((layout)->lone == KEST_LONE(KEST_L_I32)) {                     \
                 int32_t read_i32;                                              \
-                memcpy(&read_i32, (from) + (layout)->pieces[0].offset, 4);     \
+                memcpy(&read_i32, (from), 4);                                  \
                 (where)[0].integer = read_i32;                                 \
                 break;                                                         \
             }                                                                  \
-            read_piece((where), (layout)->pieces[0].kind,                      \
-                       (from) + (layout)->pieces[0].offset);                   \
+            read_piece((where), (uint8_t)((layout)->lone - 1), (from));        \
             if ((lent) && LOOKED_AT(layout)) {                                 \
                 READ_WHOLE((where), (layout));                                 \
             }                                                                  \
@@ -2668,6 +2761,9 @@ static void mark_live(Store *store, uint32_t index, bool live) {
 // one at a time. The order is the order the slots are in, which is what the
 // simulation profile promises a walk of a store is.
 static int64_t live_from(const Store *store, int64_t from) {
+    if (from >= (int64_t)store->used) {
+        return -1;
+    }
     uint32_t at = from < 0 ? 0 : (uint32_t)from;
     while (at < store->used) {
         // What is left of the word this slot is in, with the slots before it
@@ -2727,8 +2823,22 @@ static KestSpan where_asked(const KestRuntime *rt, uint32_t where) {
 // instruction. A body the host's compiler compiled has no instruction to point
 // at and does have the source offset the resolved form carried, so it comes in
 // here and is reported exactly where the machine would have reported it.
+static void said_within(Vm *vm, const KestSource *source, KestSpan span,
+                        const KestCarriedRange *carried, const char *code,
+                        const char *format, va_list args);
+
 static void said_at(Vm *vm, const KestSource *source, KestSpan span,
                     const char *code, const char *format, va_list args) {
+    said_within(vm, source, span, NULL, code, format, args);
+}
+
+// The same, said from inside a body carried into the innermost frame rather
+// than called from it, which is one more place on the way in: the carried
+// body stands where its frame would have, and the call it stands for is
+// where the frame under it called.
+static void said_within(Vm *vm, const KestSource *source, KestSpan span,
+                        const KestCarriedRange *carried, const char *code,
+                        const char *format, va_list args) {
     kest_diags_in(vm->diags, source);
     kest_diags_addv(vm->diags, KEST_SEVERITY_ERROR, code, span, format, args);
 
@@ -2740,13 +2850,20 @@ static void said_at(Vm *vm, const KestSource *source, KestSpan span,
     // Eight is what a diagnostic holds; a run of calls deeper than that says
     // how many were left out, because a number is what a reader of a deep one
     // wants and the middle of it is not.
-    uint32_t depth = vm->frame_count;
+    uint32_t depth = vm->frame_count + (carried != NULL ? 1u : 0u);
     uint32_t shown =
         depth > KEST_MOST_PLACES + 1 ? KEST_MOST_PLACES : depth - 1;
     for (uint32_t i = 1; i <= shown && i < depth; i++) {
         const Frame *caller = &vm->frames[i - 1];
         const KestChunk *chunk = caller->chunk;
         if (chunk == NULL || chunk->origins == NULL) {
+            continue;
+        }
+        if (i == vm->frame_count) {
+            KestSpan call = {carried->at, 1};
+            const char *written = vm->module->functions[carried->callee]->wrote;
+            kest_diags_note(vm->diags, chunk->source, call,
+                            "`%s` was called here", written);
             continue;
         }
         // A frame a compiled body made has no instruction to point at and
@@ -2784,12 +2901,34 @@ static void said_here(Vm *vm, const KestSource *source, KestSpan span,
     va_end(args);
 }
 
+// The body carried into this frame's code that the instruction at `offset`
+// is in, where that body can stop the program, or NULL.
+static const KestCarriedRange *carried_at(const Vm *vm, const Frame *frame,
+                                          uint32_t offset) {
+    const KestChunk *chunk = frame->chunk;
+    if (vm->frame_count == 0 || frame != &vm->frames[vm->frame_count - 1] ||
+        chunk == NULL) {
+        return NULL;
+    }
+    for (uint16_t i = 0; i < chunk->stopping_count; i++) {
+        const KestCarriedRange *range = &chunk->stopping[i];
+        if (offset >= range->from && offset < range->to &&
+            range->callee < vm->module->count &&
+            vm->module->functions[range->callee] != NULL) {
+            return range;
+        }
+    }
+    return NULL;
+}
+
 static void failv(Vm *vm, const Frame *frame, const uint8_t *instruction,
                   const char *code, const char *format, va_list args) {
     // The file the instruction came from was set when it was compiled, and
-    // the machine does not change it.
-    said_at(vm, frame->chunk->source, where_it_is(frame, instruction), code,
-            format, args);
+    // the machine does not change it. A body carried here came from the same
+    // file, which is the one thing that lets it be carried.
+    uint32_t offset = (uint32_t)(instruction - frame->chunk->code);
+    said_within(vm, frame->chunk->source, where_it_is(frame, instruction),
+                carried_at(vm, frame, offset), code, format, args);
 }
 
 static void fail(Vm *vm, const Frame *frame, const uint8_t *instruction,
@@ -2890,7 +3029,7 @@ static void what_it_needed(Vm *vm, const KestRuntime *rt, int32_t called) {
         kest_diags_suggest(vm->diags,
                            "this program needs %u slots and %u frames, and "
                            "this machine was given %u and %u",
-                           slots, deep, rt->stack_slots, rt->call_depth);
+                           slots, deep, rt->stack_slots, rt->ledger.most);
         // And what the call a host made needs on its own, at the declaration
         // of the function it called. The number above is the worst of
         // everything the program defines, so a host sized for the functions it
@@ -2950,8 +3089,8 @@ static void what_it_needed(Vm *vm, const KestRuntime *rt, int32_t called) {
                        &off_the_turns);
     bool by_turns =
         in_a_turn > 0 &&
-        (uint64_t)off_the_turns + (uint64_t)in_a_turn * rt->call_depth <
-            (uint64_t)widest * rt->call_depth;
+        (uint64_t)off_the_turns + (uint64_t)in_a_turn * rt->ledger.most <
+            (uint64_t)widest * rt->ledger.most;
     uint32_t a_frame = by_turns ? in_a_turn : widest;
     uint32_t besides = by_turns ? off_the_turns : 0;
     if (widest == 0) {
@@ -2961,14 +3100,15 @@ static void what_it_needed(Vm *vm, const KestRuntime *rt, int32_t called) {
         kest_arena_rewind(rt->heap, before);
         return;
     }
-    kest_diags_suggest(
-        vm->diags,
-        "there is no number to ask for: `%s` %s, and this "
-        "machine was given %u frame(s) of %u slot(s) each and "
-        "%u besides, so twice the frames is %llu slots",
-        why.where == NULL ? "something here" : why.where,
-        kest_reach_name(why.reach), rt->call_depth, a_frame, besides,
-        (unsigned long long)(besides + (uint64_t)a_frame * rt->call_depth * 2));
+    kest_diags_suggest(vm->diags,
+                       "there is no number to ask for: `%s` %s, and this "
+                       "machine was given %u frame(s) of %u slot(s) each and "
+                       "%u besides, so twice the frames is %llu slots",
+                       why.where == NULL ? "something here" : why.where,
+                       kest_reach_name(why.reach), rt->ledger.most, a_frame,
+                       besides,
+                       (unsigned long long)(besides + (uint64_t)a_frame *
+                                                          rt->ledger.most * 2));
     kest_arena_rewind(rt->heap, before);
 }
 
@@ -3036,13 +3176,17 @@ static KestValue *resolve_ref(Store *store, int64_t handle) {
     return store->elements + (size_t)index * store->stride;
 }
 
-// Room for the elements of an array, with what they are in front of them. The
-// one extra byte is what an array of nothing is: a block of nought bytes is a
-// place nothing was handed out at, and two arrays with no elements would be
-// the same array.
+// Room for the elements of an array, with what they are in front of them and
+// one byte more. Every count of what a place holds takes the byte off again,
+// and it stays because that count is what a grown array holds, which `fit`
+// answers. An array `kest_array_new` makes with nothing in it does not come
+// here: it points at the runtime's `no_room`, which any number of arrays share
+// safely, because an array is its header and not its elements. Nothing reads
+// an element below a length of nought, nothing writes or frees that block, no
+// walk follows it, and growing never grows in place into it.
 static unsigned char *elements_for(Vm *rt, KestValue *reach,
                                    const KestLaid *layout, uint32_t places) {
-    size_t span = sizeof(Elems) + (size_t)places * layout->size + 1;
+    size_t span = kest_room(layout->size, places, sizeof(Elems) + 1);
     Elems *head = take(rt, reach, span, KEST_GROUND_ELEMS);
     if (head == NULL) {
         return NULL;
@@ -3059,21 +3203,45 @@ static unsigned char *elements_for(Vm *rt, KestValue *reach,
 // built by pushing costs what it holds rather than twice that, which is what
 // this is for: the place a run of a hundred and twenty-eight bytes sits in
 // holds two hundred and fifty-six.
+static uint32_t all_it_holds(Vm *rt, unsigned char *bytes,
+                             const KestLaid *layout, uint32_t asked);
+
+static uint32_t places_of(const unsigned char *bytes) {
+    return (((const Elems *)(const void *)bytes) - 1)->places;
+}
+
+// Room for `capacity` elements of `array`, where it stands when its place has
+// the room and in a fresh block when not, with what is there copied over.
+// `whole` asks for all a place holds, which is what growing by doubling wants:
+// a fresh block is then the whole width of its place from the start, so
+// nothing has to look up later how much more it could have had. Without it
+// the block holds exactly `capacity`, which `room` asks for. How many it holds
+// is the `places` of its header, which is where a caller reads it.
 static unsigned char *elements_grown(Vm *rt, KestValue *reach, Array *array,
-                                     const KestLaid *layout,
-                                     uint32_t capacity) {
-    size_t want = sizeof(Elems) + (size_t)capacity * layout->size + 1;
-    if (array->bytes != NULL) {
+                                     const KestLaid *layout, uint32_t capacity,
+                                     bool whole) {
+    uint32_t holds = capacity;
+    size_t want = kest_room(layout->size, capacity, sizeof(Elems) + 1);
+    if (array->bytes != NULL && array->bytes != no_room_in(rt)) {
         Elems *head = ((Elems *)(void *)array->bytes) - 1;
         size_t had = sizeof(Elems) + (size_t)array->capacity * layout->size + 1;
         if (kest_ground_grow(rt->ground, head, had, want) != NULL) {
-            head->places = capacity;
+            if (whole) {
+                holds = all_it_holds(rt, array->bytes, layout, capacity);
+            }
+            head->places = holds;
             return array->bytes;
         }
     }
+    if (whole && layout->size != 0) {
+        size_t width = kest_ground_width(want);
+        size_t fits = (width - sizeof(Elems) - 1) / layout->size;
+        if (fits > capacity && fits <= UINT32_MAX) {
+            holds = (uint32_t)fits;
+        }
+    }
     uint32_t hands = rt->hands;
-    unsigned char *fresh =
-        in_hand(rt, elements_for(rt, reach, layout, capacity));
+    unsigned char *fresh = in_hand(rt, elements_for(rt, reach, layout, holds));
     hands_off(rt, hands);
     if (fresh == NULL) {
         return NULL;
@@ -3124,25 +3292,27 @@ static bool room_for(Vm *rt, KestValue *reach, Store *store,
     // would find the ones before it named by nothing. So each is held until
     // the store names them all.
     uint32_t hands = rt->hands;
-    KestValue *elements =
-        in_hand(rt, take(rt, reach,
-                         sizeof(KestValue) * (size_t)capacity * store->stride,
-                         KEST_GROUND_PLAIN));
+    KestValue *elements = in_hand(
+        rt, take(rt, reach,
+                 kest_room(sizeof(KestValue) * store->stride, capacity, 0),
+                 KEST_GROUND_PLAIN));
     uint64_t *serials =
         elements == NULL
             ? NULL
-            : in_hand(rt, take(rt, reach, sizeof(uint64_t) * capacity,
-                               KEST_GROUND_PLAIN));
+            : in_hand(rt,
+                      take(rt, reach, kest_room(sizeof(uint64_t), capacity, 0),
+                           KEST_GROUND_PLAIN));
     uint64_t *live =
         serials == NULL
             ? NULL
             : in_hand(rt,
-                      take(rt, reach, sizeof(uint64_t) * LIVE_WORDS(capacity),
+                      take(rt, reach,
+                           kest_room(sizeof(uint64_t), LIVE_WORDS(capacity), 0),
                            KEST_GROUND_PLAIN));
     uint32_t *free_slots =
-        live == NULL
-            ? NULL
-            : take(rt, reach, sizeof(uint32_t) * capacity, KEST_GROUND_PLAIN);
+        live == NULL ? NULL
+                     : take(rt, reach, kest_room(sizeof(uint32_t), capacity, 0),
+                            KEST_GROUND_PLAIN);
     hands_off(rt, hands);
     if (elements == NULL || serials == NULL || live == NULL ||
         free_slots == NULL) {
@@ -3870,56 +4040,108 @@ static uint16_t read_u16(const uint8_t **ip) {
     return (uint16_t)(at[0] | ((uint16_t)at[1] << 8));
 }
 
+// Why a call through a function value is refused once the one test in
+// `the_function` failed: the function is of another type than the call is
+// made as, or keeps less than is owed.
+#if defined(__GNUC__)
+__attribute__((cold, noinline))
+#endif
+static void function_refused(KestRuntime *runtime, const Saying *saying,
+                             const KestChunk *mine, const KestChunk *callee,
+                             uint32_t owed, uint16_t handed,
+                             uint16_t coming_back) {
+    uint32_t has = callee->called;
+    if (((has ^ owed) & ~KEST_KEEPS_ALL) != 0) {
+        if (callee->param_slots != handed ||
+            callee->result_slots != coming_back) {
+            crossing_failed(runtime, saying, "K0657",
+                            "this calls something taking %u slot(s) and "
+                            "giving %u, and `%s` takes %u and gives %u",
+                            handed, coming_back, callee->wrote,
+                            callee->param_slots, callee->result_slots);
+        } else {
+            crossing_failed(runtime, saying, "K0657",
+                            "this calls something taking %u slot(s) and "
+                            "giving %u, and `%s` takes and gives other things "
+                            "in them",
+                            handed, coming_back, callee->wrote);
+        }
+        kest_diags_suggest(runtime->diags,
+                           "a function value is one slot holding which "
+                           "function it is, and `kest_entry` is what a host "
+                           "reads one from");
+        return;
+    }
+    // Any of the three, and the one that is broken is the one said: a body
+    // promising two and entering one that promises neither is two things
+    // wrong with one call, and a reader told the first fixes it and is told
+    // the second.
+    uint32_t broken = owed & ~has;
+    uint32_t bit = (broken & KEST_KEEPS_NO_ALLOC) != 0 ? KEST_KEEPS_NO_ALLOC
+                   : (broken & KEST_KEEPS_NO_HOST) != 0
+                       ? KEST_KEEPS_NO_HOST
+                       : KEST_KEEPS_DETERMINISTIC;
+    const char *word = bit == KEST_KEEPS_NO_ALLOC  ? "no.alloc"
+                       : bit == KEST_KEEPS_NO_HOST ? "no.host"
+                                                   : "deterministic";
+    if ((mine->called & bit) != 0) {
+        crossing_failed(runtime, saying, "K0623",
+                        "`%s` promises `%s` and this enters `%s`, which does "
+                        "not",
+                        mine->wrote, word, callee->wrote);
+    } else {
+        crossing_failed(runtime, saying, "K0623",
+                        "this calls a function promising `%s` and enters "
+                        "`%s`, which does not",
+                        word, callee->wrote);
+    }
+    kest_diags_fault(runtime->diags, "the shape it was held in promises and "
+                                     "the body does not");
+}
+
 // The three questions asked before a call through a function value enters
 // anything: whether the value names a function at all, whether that function
-// is of the shape the call was written against, and whether it keeps what the
-// body making the call promised. Answers the chunk to enter, or nothing once
-// it has said why, the way `saying` says it -- so that the machine and a body
-// the host's compiler compiled refuse the same call with the same words rather
-// than with two copies of them. The words go straight into the report: written
-// into 160 bytes first, a function's long name cut the sentence short.
+// is of the type the call was written as, and whether it keeps what the body
+// making the call and the type it calls it as promise. Answers the chunk to
+// enter, or nothing once it has said why, the way `saying` says it -- so that
+// the machine and a body the host's compiler compiled refuse the same call
+// with the same words rather than with two copies of them. The words go
+// straight into the report: written into 160 bytes first, a function's long
+// name cut the sentence short.
 //
-// A program cannot get here with the wrong shape: the shape is the type and
-// the type is checked. What can is a host, which writes a number into the
-// slot and a number is only in range or not. The promise is asked here
-// because which chunk this enters is not known until it runs, which is the
-// one call the proof over the emitted code cannot see through.
-static const KestChunk *the_function(KestRuntime *runtime, const Saying *saying,
-                                     const KestModule *module,
-                                     const KestChunk *mine, int64_t which,
-                                     uint16_t handed, uint16_t coming_back) {
+// A program's own function values are typed where they are made. What is
+// not is a number a host wrote into a slot, and nought, which an optional
+// holds where it holds no function and which is the first function there is.
+// Either may be any function, and one that takes as many slots as the call
+// hands over may take other things in them: a `[i32]` where an `i32` was
+// handed is the number read as an array. So the type is asked of every call.
+//
+// `as` is the word `called_as` holds for the type: the type's number above
+// what it promises. What the call is owed is that and what the calling body
+// promises, and the function has to be of that number and promise at least
+// that, which is one test of two words.
+//
+// Kept out of the loop that runs instructions: written into it, it moved how
+// clang gave out registers there, and every instruction of every program
+// paid for it, not only a call through a value.
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static const KestChunk *
+the_function(KestRuntime *runtime, const Saying *saying,
+             const KestModule *module, const KestChunk *mine, int64_t which,
+             uint32_t as, uint16_t handed, uint16_t coming_back) {
     if (module == NULL || mine == NULL || which < 0 ||
         (uint64_t)which >= module->count) {
         crossing_failed(runtime, saying, "K0609", "this is not a function");
         return NULL;
     }
     const KestChunk *callee = module->functions[which];
-    if (callee->param_slots != handed || callee->result_slots != coming_back) {
-        crossing_failed(runtime, saying, "K0657",
-                        "this calls something taking %u slot(s) and giving "
-                        "%u, and `%s` takes %u and gives %u",
-                        handed, coming_back, callee->wrote, callee->param_slots,
-                        callee->result_slots);
-        kest_diags_suggest(runtime->diags,
-                           "a function value is one slot holding which "
-                           "function it is, and `kest_entry` is what a host "
-                           "reads one from");
-        return NULL;
-    }
-    // Either promise, and the one that is broken is the one said: a body
-    // promising both and entering one that promises neither is two things
-    // wrong with one call, and a reader told the first fixes it and is told
-    // the second.
-    const char *broken = mine->no_alloc && !callee->no_alloc ? "no.alloc"
-                         : mine->no_host && !callee->no_host ? "no.host"
-                                                             : NULL;
-    if (broken != NULL) {
-        crossing_failed(runtime, saying, "K0623",
-                        "`%s` promises `%s` and this enters `%s`, which does "
-                        "not",
-                        mine->wrote, broken, callee->wrote);
-        kest_diags_fault(runtime->diags, "the shape it was held in promises "
-                                         "and the body does not");
+    uint32_t owed = as | (mine->called & KEST_KEEPS_ALL);
+    uint32_t has = callee->called;
+    if ((((has ^ owed) & ~KEST_KEEPS_ALL) | (owed & ~has)) != 0) {
+        function_refused(runtime, saying, mine, callee, owed, handed,
+                         coming_back);
         return NULL;
     }
     return callee;
@@ -3955,8 +4177,8 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
     KestValue *floor = rt->running_top != NULL ? rt->running_top : rt->stack;
     uint32_t under = rt->running_frames;
     if (!carrying_on &&
-        (under >= rt->call_depth ||
-         floor + chunk->slot_count + chunk->stack_needed > rt->limit)) {
+        (under >= rt->ledger.most ||
+         floor + chunk->slot_count + chunk->stack_needed > rt->ledger.limit)) {
         KestSpan nowhere = {0, 0};
         kest_diags_in(rt->diags, NULL);
         kest_diags_add(rt->diags, KEST_SEVERITY_ERROR, "K0602", nowhere,
@@ -4186,6 +4408,7 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
         [KEST_OP_INDEX] = &&thread_KEST_OP_INDEX,
         [KEST_OP_INDEX_LL] = &&thread_KEST_OP_INDEX_LL,
         [KEST_OP_INDEX_L] = &&thread_KEST_OP_INDEX_L,
+        [KEST_OP_INDEX_LLL] = &&thread_KEST_OP_INDEX_LLL,
         [KEST_OP_INDEX_TO] = &&thread_KEST_OP_INDEX_TO,
         [KEST_OP_INDEX_TO_LL] = &&thread_KEST_OP_INDEX_TO_LL,
         [KEST_OP_ELEM_FROM_LL] = &&thread_KEST_OP_ELEM_FROM_LL,
@@ -4202,6 +4425,7 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
         [KEST_OP_LOAD_AT] = &&thread_KEST_OP_LOAD_AT,
         [KEST_OP_LOAD_ELEM] = &&thread_KEST_OP_LOAD_ELEM,
         [KEST_OP_STORE_ELEM] = &&thread_KEST_OP_STORE_ELEM,
+        [KEST_OP_STORE_ELEM_LL] = &&thread_KEST_OP_STORE_ELEM_LL,
         [KEST_OP_LOAD_ELEM_RUN] = &&thread_KEST_OP_LOAD_ELEM_RUN,
         [KEST_OP_STORE_ELEM_RUN] = &&thread_KEST_OP_STORE_ELEM_RUN,
         [KEST_OP_NEW_STORE] = &&thread_KEST_OP_NEW_STORE,
@@ -4274,9 +4498,11 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
         [KEST_OP_BITS_F32] = &&thread_KEST_OP_BITS_F32,
         [KEST_OP_F2I] = &&thread_KEST_OP_F2I,
         [KEST_OP_NARROW] = &&thread_KEST_OP_NARROW,
+        [KEST_OP_WRAP] = &&thread_KEST_OP_WRAP,
         [KEST_OP_ADD_I_NARROW] = &&thread_KEST_OP_ADD_I_NARROW,
         [KEST_OP_SUB_I_NARROW] = &&thread_KEST_OP_SUB_I_NARROW,
         [KEST_OP_MUL_I_NARROW] = &&thread_KEST_OP_MUL_I_NARROW,
+        [KEST_OP_NEG_I_NARROW] = &&thread_KEST_OP_NEG_I_NARROW,
         [KEST_OP_ADD_I_NARROW_TO] = &&thread_KEST_OP_ADD_I_NARROW_TO,
         [KEST_OP_STORE_K] = &&thread_KEST_OP_STORE_K,
         [KEST_OP_ADD_K_SELF] = &&thread_KEST_OP_ADD_K_SELF,
@@ -4390,6 +4616,7 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
         [KEST_OP_CALL] = &&thread_KEST_OP_CALL,
         [KEST_OP_CALL_VALUE] = &&thread_KEST_OP_CALL_VALUE,
         [KEST_OP_CALL_HOST] = &&thread_KEST_OP_CALL_HOST,
+        [KEST_OP_BROKEN] = &&thread_KEST_OP_BROKEN,
         [KEST_OP_STOP] = &&thread_KEST_OP_STOP,
         [KEST_OP_STOP + 1 ... 255] = &&thread_nothing,
         [KEST_OP_RETURN] = &&thread_KEST_OP_RETURN,
@@ -4770,8 +4997,8 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
                 // loop of pushes pays for a run of them.
                 if (wanted > (int64_t)array->capacity) {
                     uint32_t capacity = (uint32_t)wanted;
-                    unsigned char *grown =
-                        elements_grown(rt, reach, array, layout, capacity);
+                    unsigned char *grown = elements_grown(
+                        rt, reach, array, layout, capacity, false);
                     if (grown == NULL) {
                         no_room(vmp, frame, instruction, rt);
                         return false;
@@ -4869,8 +5096,8 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
                     // What is still live while this may walk: the array and the
                     // piece, both of which are above where the stack now ends.
                     unsigned char *was = array->bytes;
-                    unsigned char *grown =
-                        elements_grown(rt, top + 3, array, layout, capacity);
+                    unsigned char *grown = elements_grown(
+                        rt, top + 3, array, layout, capacity, false);
                     if (grown == NULL) {
                         no_room_growing(vmp, frame, instruction, rt, "an array",
                                         array->length, layout->size, capacity);
@@ -4993,6 +5220,45 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
                 top += layout->slots;
                 NEXT;
             }
+        // `index.ll` of a row and `index.l` of what is in it, as one. The
+        // row is an array's handle, which is one word however it is held, so
+        // it is read here rather than put on the stack to be taken off.
+        case KEST_OP_INDEX_LLL:
+            THREADED(KEST_OP_INDEX_LLL) {
+                uint16_t holds = READ_U16();
+                uint16_t row_at = READ_U16();
+                uint16_t at = READ_U16();
+                uint16_t of_rows = READ_U16();
+                uint16_t of_which = READ_U16();
+                OF_THE_MODULE(of_rows, module->layout_count, "a layout");
+                OF_THE_MODULE(of_which, module->layout_count, "a layout");
+#if KEST_CHECKED
+                if (!own_slots(vmp, frame, instruction, holds, holds + 1u) ||
+                    !own_slots(vmp, frame, instruction, row_at, row_at + 1u) ||
+                    !own_slots(vmp, frame, instruction, at, at + 1u)) {
+                    return false;
+                }
+#endif
+                (void)of_rows;
+                MOVED(moved_loaded, 3 * sizeof(KestValue));
+                const KestLaid *layout = &module->layouts[of_which];
+                int64_t index = mine[row_at].integer;
+                const Array *rows = mine[holds].object;
+                HOLD(rows, KEST_IS_ARRAY, "an array");
+                IN_ARRAY(index, rows);
+                const Array *array;
+                MOVED(moved_unpacked, sizeof array);
+                memcpy(&array, rows->bytes + (size_t)index * rows->stride,
+                       sizeof array);
+                index = mine[at].integer;
+                HOLD(array, KEST_IS_ARRAY, "an array");
+                IN_ARRAY(index, array);
+                READ_INTO(top, layout,
+                          array->bytes + (size_t)index * array->stride,
+                          array->borrowed);
+                top += layout->slots;
+                NEXT;
+            }
         // The two above, each with the move at the other end taken into it.
         // `index` unpacks a struct onto the stack and the store that follows
         // copies it off again; this writes it where it is going.
@@ -5066,8 +5332,9 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
                 Array *array = mine[holds].object;
                 HOLD(array, KEST_IS_ARRAY, "an array");
                 IN_ARRAY(index, array);
-                pack(array->bytes + (size_t)index * array->stride + offset,
-                     layout, mine + slot);
+                pack_element(array->bytes + (size_t)index * array->stride +
+                                 offset,
+                             layout, mine + slot);
                 NEXT;
             }
         case KEST_OP_ELEM_FROM:
@@ -5088,8 +5355,9 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
                 }
 #endif
                 MOVED(moved_packed, layout->size);
-                pack(array->bytes + (size_t)index * array->stride + offset,
-                     layout, mine + slot);
+                pack_element(array->bytes + (size_t)index * array->stride +
+                                 offset,
+                             layout, mine + slot);
                 NEXT;
             }
         case KEST_OP_POP_LAST:
@@ -5298,8 +5566,35 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
                 HOLD(array, KEST_IS_ARRAY, "an array");
                 IN_ARRAY(index, array);
                 MOVED(moved_packed, layout->size);
-                pack(array->bytes + (size_t)index * array->stride + offset,
-                     layout, value);
+                pack_element(array->bytes + (size_t)index * array->stride +
+                                 offset,
+                             layout, value);
+                NEXT;
+            }
+        case KEST_OP_STORE_ELEM_LL:
+            THREADED(KEST_OP_STORE_ELEM_LL) {
+                uint16_t offset = READ_U16();
+                uint16_t of_which = READ_U16();
+                uint16_t holds = READ_U16();
+                uint16_t at = READ_U16();
+                OF_THE_MODULE(of_which, module->layout_count, "a layout");
+                const KestLaid *layout = &module->layouts[of_which];
+#if KEST_CHECKED
+                if (!own_slots(vmp, frame, instruction, holds, holds + 1u) ||
+                    !own_slots(vmp, frame, instruction, at, at + 1u)) {
+                    return false;
+                }
+#endif
+                MOVED(moved_loaded, 2 * sizeof(KestValue));
+                top -= layout->slots;
+                int64_t index = mine[at].integer;
+                Array *array = mine[holds].object;
+                HOLD(array, KEST_IS_ARRAY, "an array");
+                IN_ARRAY(index, array);
+                MOVED(moved_packed, layout->size);
+                pack_element(array->bytes + (size_t)index * array->stride +
+                                 offset,
+                             layout, top);
                 NEXT;
             }
         // The same with one of a run inside the element, at an index worked
@@ -5566,14 +5861,21 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
                 const KestType *type = module->layout_types[READ_U16()];
                 uint16_t held = type->slots;
                 top -= held;
-                size_t length = format_value(NULL, 0, type, top);
+                size_t length = 0;
+                if (!text_length(type, top, &length)) {
+                    fail(vmp, frame, instruction, "K0630",
+                         "a value written as text would hold more than %d "
+                         "bytes, which is as far as `len` can count",
+                         MAX_COUNTED);
+                    return false;
+                }
                 char *text =
                     take(rt, top + held, length + 1, KEST_GROUND_PLAIN);
                 if (text == NULL) {
                     no_room(vmp, frame, instruction, rt);
                     kest_diags_suggest(vmp->diags,
-                                       "it was writing a value as %zu bytes of "
-                                       "text",
+                                       "it was writing a value as %zu bytes "
+                                       "of text",
                                        length);
                     return false;
                 }
@@ -5628,7 +5930,7 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
             THREADED(KEST_OP_CONCAT) {
                 uint16_t count = READ_U16();
                 top -= (uint32_t)count * 2;
-                size_t length = 0;
+                uint64_t length = 0;
                 for (uint16_t i = 0; i < count; i++) {
                     length += said(top + i * 2).length;
                 }
@@ -5636,22 +5938,22 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
                 // reaches it without meaning to: two of these joined is a new
                 // one as long as both, so a program doubling one arrives here
                 // in thirty steps. `len` counts bytes and gives back an `i32`.
-                if (length > (size_t)MAX_COUNTED) {
+                if (length > (uint64_t)MAX_COUNTED) {
                     fail(vmp, frame, instruction, "K0630",
-                         "this text would hold %zu, which is more than `len` "
+                         "this text would hold %llu, which is more than `len` "
                          "can "
                          "count",
-                         length);
+                         (unsigned long long)length);
                     return false;
                 }
                 SPEND_WORK(length);
-                char *text = take(rt, top + (uint32_t)count * 2, length + 1,
-                                  KEST_GROUND_PLAIN);
+                char *text = take(rt, top + (uint32_t)count * 2,
+                                  (size_t)length + 1, KEST_GROUND_PLAIN);
                 if (text == NULL) {
                     no_room(vmp, frame, instruction, rt);
                     kest_diags_suggest(vmp->diags,
-                                       "it was joining text into %zu bytes",
-                                       length);
+                                       "it was joining text into %llu bytes",
+                                       (unsigned long long)length);
                     return false;
                 }
                 size_t used = 0;
@@ -5672,23 +5974,23 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
                 uint32_t slots = 2u * count - kest_pieces_numbered(which);
                 top -= slots;
                 Numbered numbers;
-                size_t length = numbered_length(top, count, which, &numbers);
-                if (length > (size_t)MAX_COUNTED) {
+                uint64_t length = numbered_length(top, count, which, &numbers);
+                if (length > (uint64_t)MAX_COUNTED) {
                     fail(vmp, frame, instruction, "K0630",
-                         "this text would hold %zu, which is more than `len` "
+                         "this text would hold %llu, which is more than `len` "
                          "can "
                          "count",
-                         length);
+                         (unsigned long long)length);
                     return false;
                 }
                 SPEND_WORK(length);
-                char *text =
-                    take(rt, top + slots, length + 1, KEST_GROUND_PLAIN);
+                char *text = take(rt, top + slots, (size_t)length + 1,
+                                  KEST_GROUND_PLAIN);
                 if (text == NULL) {
                     no_room(vmp, frame, instruction, rt);
                     kest_diags_suggest(vmp->diags,
-                                       "it was joining text into %zu bytes",
-                                       length);
+                                       "it was joining text into %llu bytes",
+                                       (unsigned long long)length);
                     return false;
                 }
                 size_t used = numbered_copy(text, top, count, which, &numbers);
@@ -5967,6 +6269,27 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
         fail(vmp, frame, instruction, "K0601", "division by zero");            \
         return false;                                                          \
     } while (0)
+// And what every whole number that overflows its width says, which names the
+// width and not the operation: a cut that arrived on its own after the
+// arithmetic, with the fusions off, says the same as the two fused.
+#define OVERFLOWED(KIND)                                                       \
+    do {                                                                       \
+        fail(vmp, frame, instruction, "K0671", "this does not fit in `%s`",    \
+             kest_scalar_name((uint8_t)((KIND) & 0xffu)));                     \
+        return false;                                                          \
+    } while (0)
+#define ARITH_FITS(ARITH)                                                      \
+    do {                                                                       \
+        KestValue right = *--top;                                              \
+        KestValue left = *--top;                                               \
+        uint16_t kind = READ_U16();                                            \
+        int64_t made = 0;                                                      \
+        if (!kest_arith_fits(kind, (ARITH), left.integer, right.integer,       \
+                             &made)) {                                         \
+            OVERFLOWED(kind);                                                  \
+        }                                                                      \
+        (top++)->integer = made;                                               \
+    } while (0)
         case KEST_OP_DIV_I:
             THREADED(KEST_OP_DIV_I)
         case KEST_OP_MOD_I:
@@ -5977,11 +6300,14 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
                     BY_NOUGHT();
                 }
                 // The one pair of operands whose quotient does not fit, which
-                // on most machines traps rather than wrapping.
+                // only an `i64` can hold: a narrower number is never this
+                // far down. The remainder fits, and is nought.
                 if (left.integer == INT64_MIN && right.integer == -1) {
-                    (top++)->integer =
-                        instruction[0] == KEST_OP_DIV_I ? INT64_MIN : 0;
-                    break;
+                    if (instruction[0] == KEST_OP_DIV_I) {
+                        OVERFLOWED(KEST_L_I64);
+                    }
+                    (top++)->integer = 0;
+                    NEXT;
                 }
                 (top++)->integer = divided(left.integer, right.integer,
                                            instruction[0] == KEST_OP_DIV_I);
@@ -6004,12 +6330,21 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
         if (right == 0) {                                                      \
             BY_NOUGHT();                                                       \
         }                                                                      \
+        if ((QUOTIENT) && left == INT64_MIN && right == -1) {                  \
+            OVERFLOWED(KEST_L_I64);                                            \
+        }                                                                      \
         (top++)->integer = left == INT64_MIN && right == -1                    \
-                               ? ((QUOTIENT) ? INT64_MIN : 0)                  \
+                               ? 0                                             \
                                : divided(left, right, (QUOTIENT));             \
     } while (0)
-#define CUT(KIND, MADE)                                                        \
-    ((top++)->integer = kest_narrow_to((KIND), (int64_t)(MADE)))
+#define CUT(KIND, ARITH)                                                       \
+    do {                                                                       \
+        int64_t made = 0;                                                      \
+        if (!kest_arith_fits((KIND), (ARITH), left, right, &made)) {           \
+            OVERFLOWED(KIND);                                                  \
+        }                                                                      \
+        (top++)->integer = made;                                               \
+    } while (0)
         case KEST_OP_MOD_I_C:
             THREADED(KEST_OP_MOD_I_C)
             BY_CONSTANT((--top)->integer, DIVIDED(false));
@@ -6037,22 +6372,19 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
         case KEST_OP_ADD_I_NARROW_C:
             THREADED(KEST_OP_ADD_I_NARROW_C) {
                 uint16_t kind = READ_U16();
-                BY_CONSTANT((--top)->integer,
-                            CUT(kind, (uint64_t)left + (uint64_t)right));
+                BY_CONSTANT((--top)->integer, CUT(kind, KEST_ARITH_ADD));
                 NEXT;
             }
         case KEST_OP_SUB_I_NARROW_C:
             THREADED(KEST_OP_SUB_I_NARROW_C) {
                 uint16_t kind = READ_U16();
-                BY_CONSTANT((--top)->integer,
-                            CUT(kind, (uint64_t)left - (uint64_t)right));
+                BY_CONSTANT((--top)->integer, CUT(kind, KEST_ARITH_SUB));
                 NEXT;
             }
         case KEST_OP_MUL_I_NARROW_C:
             THREADED(KEST_OP_MUL_I_NARROW_C) {
                 uint16_t kind = READ_U16();
-                BY_CONSTANT((--top)->integer,
-                            CUT(kind, (uint64_t)left * (uint64_t)right));
+                BY_CONSTANT((--top)->integer, CUT(kind, KEST_ARITH_MUL));
                 NEXT;
             }
         case KEST_OP_ADD_I_NARROW_K:
@@ -6061,8 +6393,7 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
                 uint16_t slot = READ_U16();
                 OWN_SLOT(slot);
                 MOVED(moved_loaded, sizeof(KestValue));
-                BY_CONSTANT(mine[slot].integer,
-                            CUT(kind, (uint64_t)left + (uint64_t)right));
+                BY_CONSTANT(mine[slot].integer, CUT(kind, KEST_ARITH_ADD));
                 NEXT;
             }
         case KEST_OP_SUB_I_NARROW_K:
@@ -6071,8 +6402,7 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
                 uint16_t slot = READ_U16();
                 OWN_SLOT(slot);
                 MOVED(moved_loaded, sizeof(KestValue));
-                BY_CONSTANT(mine[slot].integer,
-                            CUT(kind, (uint64_t)left - (uint64_t)right));
+                BY_CONSTANT(mine[slot].integer, CUT(kind, KEST_ARITH_SUB));
                 NEXT;
             }
         case KEST_OP_MUL_I_NARROW_K:
@@ -6081,8 +6411,7 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
                 uint16_t slot = READ_U16();
                 OWN_SLOT(slot);
                 MOVED(moved_loaded, sizeof(KestValue));
-                BY_CONSTANT(mine[slot].integer,
-                            CUT(kind, (uint64_t)left * (uint64_t)right));
+                BY_CONSTANT(mine[slot].integer, CUT(kind, KEST_ARITH_MUL));
                 NEXT;
             }
 #undef BY_CONSTANT
@@ -6122,48 +6451,46 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
             THREADED(KEST_OP_NOT_I)
             top[-1].integer = ~top[-1].integer;
             NEXT;
-        // A shift is done in a slot and narrowed after, the same way every
-        // other arithmetic is. A count past the width of the slot has
-        // no meaning in C, so it is answered here rather than left to the
-        // machine: everything shifts out.
+            // A shift is done in a slot and narrowed after, the same way every
+            // other arithmetic is, and what it moves out of the width is meant
+            // to go. A count is below the width of the type: one as wide or
+            // wider shifts out everything the number was, which is a mistake
+            // far more often than it is meant.
+#define SHIFT_COUNT()                                                          \
+    int64_t by = (--top)->integer;                                             \
+    uint16_t kind = READ_U16();                                                \
+    if (by < 0) {                                                              \
+        fail(vmp, frame, instruction, "K0604",                                 \
+             "a shift of %lld is not a count", (long long)by);                 \
+        return false;                                                          \
+    }                                                                          \
+    if (by >= kest_scalar_bits(kind)) {                                        \
+        fail(vmp, frame, instruction, "K0604",                                 \
+             "a shift of %lld is past the width of `%s`", (long long)by,       \
+             kest_scalar_name((uint8_t)kind));                                 \
+        return false;                                                          \
+    }
         case KEST_OP_SHL:
             THREADED(KEST_OP_SHL) {
-                int64_t by = (--top)->integer;
-                if (by < 0) {
-                    fail(vmp, frame, instruction, "K0604",
-                         "a shift of %lld is not a count", (long long)by);
-                    return false;
-                }
-                top[-1].integer =
-                    by >= 64 ? 0 : (int64_t)((uint64_t)top[-1].integer << by);
+                SHIFT_COUNT();
+                top[-1].integer = (int64_t)((uint64_t)top[-1].integer << by);
                 NEXT;
             }
         case KEST_OP_SHR_I:
             THREADED(KEST_OP_SHR_I) {
-                int64_t by = (--top)->integer;
-                if (by < 0) {
-                    fail(vmp, frame, instruction, "K0604",
-                         "a shift of %lld is not a count", (long long)by);
-                    return false;
-                }
+                SHIFT_COUNT();
                 // Signed, so the sign is what shifts in and a negative number
-                // stays negative however far it goes.
-                int64_t value = top[-1].integer;
-                top[-1].integer = by >= 64 ? (value < 0 ? -1 : 0) : value >> by;
+                // stays negative.
+                top[-1].integer = top[-1].integer >> by;
                 NEXT;
             }
         case KEST_OP_SHR_U:
             THREADED(KEST_OP_SHR_U) {
-                int64_t by = (--top)->integer;
-                if (by < 0) {
-                    fail(vmp, frame, instruction, "K0604",
-                         "a shift of %lld is not a count", (long long)by);
-                    return false;
-                }
-                uint64_t value = (uint64_t)top[-1].integer;
-                top[-1].integer = by >= 64 ? 0 : (int64_t)(value >> by);
+                SHIFT_COUNT();
+                top[-1].integer = (int64_t)((uint64_t)top[-1].integer >> by);
                 NEXT;
             }
+#undef SHIFT_COUNT
         case KEST_OP_NEG_I:
             THREADED(KEST_OP_NEG_I)
             // The smallest number negated is itself, which is what wrapping
@@ -6217,35 +6544,57 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
             top[-1].integer = kest_real_to_int(READ_U16(), top[-1].real);
             NEXT;
         case KEST_OP_NARROW:
-            THREADED(KEST_OP_NARROW)
-            // Every integer in a slot is kept at its declared width, sign
-            // extended or zero extended, so a comparison and a division do not
-            // each need to know how wide it is.
+            THREADED(KEST_OP_NARROW) {
+                // Every integer in a slot is kept at its declared width, sign
+                // extended or zero extended, so a comparison and a division do
+                // not each need to know how wide it is. A number the width
+                // does not hold is not cut to one it does: it overflowed.
+                uint16_t kind = READ_U16();
+                if (!kest_narrow_fits(kind, top[-1].integer)) {
+                    OVERFLOWED(kind);
+                }
+                NEXT;
+            }
+
+        // The cut where what is past the width is meant to go: the bits a
+        // shift moved out, and the one quotient that is defined to wrap.
+        case KEST_OP_WRAP:
+            THREADED(KEST_OP_WRAP)
             top[-1].integer = kest_narrow_to(READ_U16(), top[-1].integer);
             NEXT;
 
         // The same cut, arriving with the arithmetic that needed it. Written
         // out rather than falling through a shared macro because the whole
         // point of them is that there is one dispatch and one read of the
-        // width between the operands and the answer.
+        // width between the operands and the answer. At the two widths of a
+        // slot these are the arithmetic itself, and there it is the
+        // arithmetic that overflows rather than the cut.
         case KEST_OP_ADD_I_NARROW:
             THREADED(KEST_OP_ADD_I_NARROW)
-            BINARY_I(integer, (int64_t)((uint64_t)left.integer +
-                                        (uint64_t)right.integer));
-            top[-1].integer = kest_narrow_to(READ_U16(), top[-1].integer);
+            ARITH_FITS(KEST_ARITH_ADD);
             NEXT;
         case KEST_OP_SUB_I_NARROW:
             THREADED(KEST_OP_SUB_I_NARROW)
-            BINARY_I(integer, (int64_t)((uint64_t)left.integer -
-                                        (uint64_t)right.integer));
-            top[-1].integer = kest_narrow_to(READ_U16(), top[-1].integer);
+            ARITH_FITS(KEST_ARITH_SUB);
             NEXT;
         case KEST_OP_MUL_I_NARROW:
             THREADED(KEST_OP_MUL_I_NARROW)
-            BINARY_I(integer, (int64_t)((uint64_t)left.integer *
-                                        (uint64_t)right.integer));
-            top[-1].integer = kest_narrow_to(READ_U16(), top[-1].integer);
+            ARITH_FITS(KEST_ARITH_MUL);
             NEXT;
+        // Nought less a number, at its width, which is the one negation that
+        // can overflow and the only way to see it at sixty-four bits: the
+        // negation of the least `i64` is itself once it has happened.
+        case KEST_OP_NEG_I_NARROW:
+            THREADED(KEST_OP_NEG_I_NARROW) {
+                uint16_t kind = READ_U16();
+                int64_t made = 0;
+                if (!kest_arith_fits(kind, KEST_ARITH_SUB, 0, top[-1].integer,
+                                     &made)) {
+                    OVERFLOWED(kind);
+                }
+                top[-1].integer = made;
+                NEXT;
+            }
 
         // The same four with the store they were feeding taken in. What goes
         // is the push and the pop between them, which is a dependency through
@@ -6262,9 +6611,12 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
                 }
 #endif
                 MOVED(moved_stored, sizeof(KestValue));
-                mine[slot].integer =
-                    kest_narrow_to(kind, (int64_t)((uint64_t)left.integer +
-                                                   (uint64_t)right.integer));
+                int64_t made = 0;
+                if (!kest_arith_fits(kind, KEST_ARITH_ADD, left.integer,
+                                     right.integer, &made)) {
+                    OVERFLOWED(kind);
+                }
+                mine[slot].integer = made;
                 NEXT;
             }
         // A constant written into a local.
@@ -6295,12 +6647,15 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
                 MOVED(moved_loaded, sizeof(KestValue));
                 MOVED(moved_held, sizeof(KestValue));
                 MOVED(moved_stored, sizeof(KestValue));
-                uint64_t by = (uint64_t)constants[which].integer;
-                uint64_t was = (uint64_t)mine[slot].integer;
-                mine[slot].integer = kest_narrow_to(
-                    kind,
-                    (int64_t)(which_way == KEST_OP_ADD_K_SELF ? was + by
-                                                              : was - by));
+                int64_t made = 0;
+                if (!kest_arith_fits(
+                        kind,
+                        which_way == KEST_OP_ADD_K_SELF ? KEST_ARITH_ADD
+                                                        : KEST_ARITH_SUB,
+                        mine[slot].integer, constants[which].integer, &made)) {
+                    OVERFLOWED(kind);
+                }
+                mine[slot].integer = made;
                 NEXT;
             }
         case KEST_OP_SUB_I_NARROW_TO:
@@ -6315,9 +6670,12 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
                 }
 #endif
                 MOVED(moved_stored, sizeof(KestValue));
-                mine[slot].integer =
-                    kest_narrow_to(kind, (int64_t)((uint64_t)left.integer -
-                                                   (uint64_t)right.integer));
+                int64_t made = 0;
+                if (!kest_arith_fits(kind, KEST_ARITH_SUB, left.integer,
+                                     right.integer, &made)) {
+                    OVERFLOWED(kind);
+                }
+                mine[slot].integer = made;
                 NEXT;
             }
         case KEST_OP_ADD_F_TO:
@@ -6983,9 +7341,9 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
                     rt->entered[index]++;
                 }
 
-                if (rt->frame_count == rt->call_depth) {
+                if (rt->frame_count == rt->ledger.most) {
                     fail(vmp, frame, instruction, "K0602",
-                         "calls nest more than %u deep", rt->call_depth);
+                         "calls nest more than %u deep", rt->ledger.most);
                     what_it_needed(vmp, rt, entry);
                     return false;
                 }
@@ -7015,7 +7373,7 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
                     return false;
                 }
                 // And what is in them, which the count says nothing about. A
-                // body says what each argument is made of, a piece a slot, and
+                // body says what each argument is made of, a kind a piece, and
                 // that is what a host is held to at a crossing -- a host is
                 // asked and the compiler is trusted, which is the same division
                 // `handed_well` draws from the other side. Turned inward: the
@@ -7057,7 +7415,7 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
                 }
 #endif
                 if (base + callee->slot_count + callee->stack_needed >
-                    rt->limit) {
+                    rt->ledger.limit) {
                     // With the number, because `out of stack` on its own tells
                     // a reader nothing about how much there was: the two ways
                     // to answer it are fewer frames and a host that asks for
@@ -7126,26 +7484,27 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
                 SPEND();
                 uint16_t argument_slots = READ_U16();
                 uint16_t coming_back = READ_U16();
+                uint16_t as = READ_U16();
                 int64_t which = (--top)->integer;
                 // The three questions in front of this call, asked in the one
                 // place a body the host's compiler compiled asks them too.
                 Saying calling = {false, frame, instruction, 0};
-                const KestChunk *callee =
-                    the_function(vmp, &calling, module, frame->chunk, which,
-                                 argument_slots, coming_back);
+                const KestChunk *callee = the_function(
+                    vmp, &calling, module, frame->chunk, which,
+                    module->called_as[as], argument_slots, coming_back);
                 if (callee == NULL) {
                     return false;
                 }
 
-                if (rt->frame_count == rt->call_depth) {
+                if (rt->frame_count == rt->ledger.most) {
                     fail(vmp, frame, instruction, "K0602",
-                         "calls nest more than %u deep", rt->call_depth);
+                         "calls nest more than %u deep", rt->ledger.most);
                     what_it_needed(vmp, rt, entry);
                     return false;
                 }
                 KestValue *base = top - argument_slots;
                 if (base + callee->slot_count + callee->stack_needed >
-                    rt->limit) {
+                    rt->ledger.limit) {
                     // The same sentence in front of the other call instruction,
                     // so the two read alike.
                     fail(
@@ -7216,6 +7575,18 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
         // instruction the byte was written over and where the operand stack
         // had got to, so `kest_resume` picks both up and carries on. Nothing
         // is unwound and nothing is said -- a stop is not a refusal.
+        case KEST_OP_BROKEN:
+            THREADED(KEST_OP_BROKEN) {
+                uint16_t which = READ_U16();
+                // The words the C backend writes too, so a broken contract
+                // reads the same from either engine.
+                const char *what = which == 0   ? "a `requires`"
+                                   : which == 1 ? "an `ensures`"
+                                                : "an enum tag";
+                fail(vmp, frame, instruction, "K0670", "%s does not hold",
+                     what);
+                return false;
+            }
         case KEST_OP_STOP:
             THREADED(KEST_OP_STOP) {
                 // Unless the run this is in is one the host made from inside a
@@ -7398,7 +7769,7 @@ static bool execute(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
 KestRuntime *kest_runtime_new(KestArena *own, KestModule *stamped,
                               const KestHost *host, KestDiags *diags,
                               const KestLimits *limits, const KestWalk *walked,
-                              bool untrusted) {
+                              bool untrusted, uint64_t walk_floor) {
     // The machine's own arena, made by whoever asked for the machine: the
     // report is in it and the report is written before there is a machine to
     // hold it, so the two cannot be made in that order here.
@@ -7447,9 +7818,9 @@ KestRuntime *kest_runtime_new(KestArena *own, KestModule *stamped,
     if (rt->host_measured && reached + rt->host_slots > 0) {
         wants_frames = deep + rt->host_frames;
     }
-    rt->call_depth = limits == NULL || limits->call_depth == 0
-                         ? wants_frames
-                         : limits->call_depth;
+    rt->ledger.most = limits == NULL || limits->call_depth == 0
+                          ? wants_frames
+                          : limits->call_depth;
 
     uint32_t wants_slots = STACK_SLOTS;
 #if KEST_CHECKED
@@ -7477,7 +7848,7 @@ KestRuntime *kest_runtime_new(KestArena *own, KestModule *stamped,
         // slots for. The usual number when even this is more, because that is
         // what it was before and no worse. The frames are settled first,
         // because the slots are worked out from them.
-        uint64_t a_frame_each = (uint64_t)walked->widest * rt->call_depth;
+        uint64_t a_frame_each = (uint64_t)walked->widest * rt->ledger.most;
         // And the same chain read the other way round: the frames that go
         // round cost the widest body that does, and the ones that do not can
         // each stand in the chain once, because twice would be a run of calls
@@ -7487,7 +7858,7 @@ KestRuntime *kest_runtime_new(KestArena *own, KestModule *stamped,
         // one whose loop is narrow and whose bodies are many is smaller by
         // the second. Both are true, so the smaller is.
         uint64_t a_turn_each = (uint64_t)walked->off_the_turns +
-                               (uint64_t)walked->in_a_turn * rt->call_depth;
+                               (uint64_t)walked->in_a_turn * rt->ledger.most;
         if (walked->in_a_turn > 0 && a_turn_each < a_frame_each) {
             a_frame_each = a_turn_each;
         }
@@ -7499,7 +7870,11 @@ KestRuntime *kest_runtime_new(KestArena *own, KestModule *stamped,
                           ? wants_slots
                           : limits->stack_slots;
     rt->stack = KEST_ARENA_ARRAY(own, KestValue, rt->stack_slots);
-    rt->frames = KEST_ARENA_ARRAY(own, Frame, rt->call_depth);
+    // One frame more than calls may nest: a body compiled to C that the
+    // machine carries, and that can stop the program, stands in a frame of its
+    // own on top so that a stop says the call, and the machine gives it none,
+    // so it is not counted. It calls nothing, so it is only ever one.
+    rt->frames = KEST_ARENA_ARRAY(own, Frame, (size_t)rt->ledger.most + 1u);
     rt->natives = KEST_ARENA_ARRAY(own, KestNative, module->extern_count + 1);
     rt->contexts = KEST_ARENA_ARRAY(own, void *, module->extern_count + 1);
     rt->said_extern = KEST_ARENA_ARRAY(own, uint8_t, module->extern_count + 1);
@@ -7510,7 +7885,8 @@ KestRuntime *kest_runtime_new(KestArena *own, KestModule *stamped,
     // said knowing the room had gone, as everything its own arena holds is.
     kest_arena_watched_by(rt->heap, own);
     rt->ground = kest_ground_new();
-    rt->walk_at = WALK_FLOOR;
+    rt->walk_floor = walk_floor > SIZE_MAX ? SIZE_MAX : (size_t)walk_floor;
+    rt->walk_at = rt->walk_floor;
     rt->walk_after = 1;
     rt->walk_every = getenv("KEST_WALK_EVERY") != NULL;
     rt->heap_bytes = limits == NULL ? 0 : limits->heap_bytes;
@@ -7555,7 +7931,7 @@ KestRuntime *kest_runtime_new(KestArena *own, KestModule *stamped,
             kest_diags_add(diags, KEST_SEVERITY_ERROR, "K0638", nowhere,
                            "this host asked for calls %u deep and this machine "
                            "cannot have that many",
-                           rt->call_depth);
+                           rt->ledger.most);
         }
         if (rt->stack == NULL || rt->frames == NULL) {
             kest_diags_suggest(diags,
@@ -7567,7 +7943,11 @@ KestRuntime *kest_runtime_new(KestArena *own, KestModule *stamped,
         kest_arena_free(rt->heap);
         return NULL;
     }
-    rt->limit = rt->stack + rt->stack_slots;
+    rt->ledger.limit = rt->stack + rt->stack_slots;
+    rt->ledger.calls = (KestCall *)(void *)rt->frames;
+    rt->ledger.many = &rt->frame_count;
+    rt->ledger.reached = &rt->running_top;
+    rt->ledger.chunks = (const void *const *)rt->module->functions;
     // This machine's own, not the build's. It was the build's, so two machines
     // started from one build wrote the same counter from whatever threads they
     // were on -- a data race, and the one piece of mutable state a build had
@@ -7691,7 +8071,8 @@ bool kest_runtime_free(KestRuntime *runtime) {
     if (getenv("KEST_DEEP") != NULL && runtime->went_slots > 0) {
         fprintf(stderr, "run %s asked %u slots %u frames went %u %u\n",
                 runtime->had_least ? "least" : "bound", runtime->stack_slots,
-                runtime->call_depth, runtime->went_slots, runtime->went_frames);
+                runtime->ledger.most, runtime->went_slots,
+                runtime->went_frames);
         // And what it ran on the way, the ones it ran at all and in the order
         // the machine holds them, because an order chosen here would be a
         // second thing to keep in step with the list. Whoever reads this can
@@ -7868,7 +8249,7 @@ void kest_allowed(const KestRuntime *runtime, KestLimits *limits) {
         return;
     }
     limits->stack_slots = runtime->stack_slots;
-    limits->call_depth = runtime->call_depth;
+    limits->call_depth = runtime->ledger.most;
     limits->heap_bytes = runtime->heap_bytes;
     limits->fuel = runtime->fuel_given;
 }
@@ -7946,6 +8327,25 @@ bool kest_stopped_in(const KestRuntime *runtime, int32_t *entry) {
 
 bool kest_resume(KestRuntime *runtime, KestValue *frame, uint32_t room) {
     if (runtime == NULL || runtime->stopped_at == NULL) {
+        return false;
+    }
+    // What comes back is as wide as it was when the call was made, and a
+    // frame narrower than that is refused before the rest runs, as
+    // `kest_call` refuses one. Copying what fitted handed a host the address
+    // of a piece of text without its length, or nothing at all, and answered
+    // true. The machine is still stopped where it was, so the host carries on
+    // with a frame that holds the answer.
+    const KestChunk *called = runtime->called;
+    if (frame != NULL && called != NULL && room < called->result_slots) {
+        KestSpan nowhere = {0, 0};
+        kest_diags_in(runtime->diags, NULL);
+        kest_diags_add(runtime->diags, KEST_SEVERITY_ERROR, "K0611", nowhere,
+                       "`%s` gives %u slot%s back and this frame holds %u",
+                       called->wrote, called->result_slots,
+                       called->result_slots == 1 ? "" : "s", room);
+        kest_diags_suggest(runtime->diags,
+                           "`kest_frame_slots` says how wide it has to be, "
+                           "and NULL is a host that does not want it");
         return false;
     }
     uint16_t returned = 0;
@@ -8453,7 +8853,7 @@ bool kest_heap_reset(KestRuntime *runtime) {
     // same ground, emptied, for the reason the line above keeps the same
     // arena.
     kest_ground_empty(runtime->ground);
-    runtime->walk_at = WALK_FLOOR;
+    runtime->walk_at = runtime->walk_floor;
     runtime->most = 0;
     runtime->held_count = 0;
     runtime->handed_count = 0;
@@ -8774,6 +9174,19 @@ uint32_t kest_frame_at(KestRuntime *runtime, int32_t entry, uint32_t which) {
     return at;
 }
 
+const KestType *kest_frame_type(KestRuntime *runtime, int32_t entry,
+                                uint32_t which) {
+    const KestChunk *chunk = frame_of(runtime, entry, NULL, 0);
+    if (chunk == NULL) {
+        return NULL;
+    }
+    if (which < chunk->takes_count) {
+        return runtime->module->layout_types[chunk->takes[which]];
+    }
+    return chunk->returns_value ? runtime->module->layout_types[chunk->gives]
+                                : NULL;
+}
+
 const KestLayout *kest_frame_gives(KestRuntime *runtime, int32_t entry) {
     const KestChunk *chunk = frame_of(runtime, entry, NULL, 0);
     if (chunk == NULL) {
@@ -9030,15 +9443,22 @@ bool kest_gave_text(KestRuntime *runtime, int32_t entry, const KestValue *frame,
     // Text on its own is what it holds rather than the source that spells it,
     // which is the one exception: a hole holding one writes the
     // content, and this is the same question asked from outside.
-    size_t needed = type->tag == KEST_T_TEXT
-                        ? (size_t)frame[1].integer
-                        : kest_write_value(NULL, 0, type, frame);
+    size_t needed = 0;
+    if (type->tag == KEST_T_TEXT) {
+        needed = (size_t)frame[1].integer;
+    } else if (!text_length(type, frame, &needed)) {
+        kest_diags_add(runtime->diags, KEST_SEVERITY_ERROR, "K0630", nothing,
+                       "what `%s` gives would hold more than %d bytes written "
+                       "as text, which is as far as `len` can count",
+                       called, MAX_COUNTED);
+        return false;
+    }
     if (out != NULL && room > 0) {
         size_t fits = needed < room - 1 ? needed : room - 1;
         if (type->tag == KEST_T_TEXT) {
             memcpy(out, frame[0].text, fits);
         } else {
-            kest_write_value(out, fits, type, frame);
+            format_value(out, fits, type, frame);
         }
         out[fits] = '\0';
     }
@@ -9060,10 +9480,15 @@ const KestLayout *kest_frame_layout(KestRuntime *runtime, int32_t entry,
     return &runtime->module->layouts[chunk->takes[which]].seen;
 }
 
-// What a host says about a run of slots, against what the program says they
+// What a host says about a run of pieces, against what the program says they
 // are. Filling a frame and reading one back are the same disagreement in the
 // two directions, so they are the same walk: the layouts are the arguments in
 // one and what comes back in the other, and the words are what differ.
+//
+// A kind a piece and not a slot: a piece of text is one kind over two slots.
+// The words said slots and counted pieces, so a host taking text that counted
+// the slots its header told it to was told a number of slots that was the
+// pieces, one short for every piece of text.
 static bool frame_agrees(KestRuntime *runtime, const KestChunk *chunk,
                          const uint16_t *which, uint32_t layouts,
                          const uint8_t *kinds, uint32_t count, const char *said,
@@ -9071,18 +9496,22 @@ static bool frame_agrees(KestRuntime *runtime, const KestChunk *chunk,
     KestSpan nowhere = {0, 0};
     const char *name = chunk->wrote;
 
-    // How many slots there are before what is in them: a host that said too
-    // few has not checked the rest, and telling it about the first slot it did
-    // say would send it looking at the wrong end of its own frame.
+    // How many pieces there are before what is in them: a host that said too
+    // few has not checked the rest, and telling it about the first piece it
+    // did say would send it looking at the wrong end of its own frame.
+    uint32_t pieces = 0;
     uint32_t slots = 0;
     for (uint32_t i = 0; i < layouts; i++) {
-        slots += runtime->module->layouts[which[i]].count;
+        pieces += runtime->module->layouts[which[i]].count;
+        slots += runtime->module->layouts[which[i]].slots;
     }
-    if (count != slots) {
+    if (count != pieces) {
         kest_diags_add(runtime->diags, KEST_SEVERITY_ERROR, "K0634", nowhere,
-                       "`%s` %s %u slot%s and this host says what %u of them "
-                       "hold",
-                       name, said, slots, slots == 1 ? "" : "s", count);
+                       "`%s` %s %u slot%s in %u piece%s and this host says "
+                       "what %u %s",
+                       name, said, slots, slots == 1 ? "" : "s", pieces,
+                       pieces == 1 ? "" : "s", count,
+                       count == 1 ? "piece holds" : "pieces hold");
         // The door that gives the number this was judged by, which is not
         // `kest_frame_slots`: that one answers how wide a frame has to be,
         // which is the wider of what a function takes and what it gives, and
@@ -9094,17 +9523,22 @@ static bool frame_agrees(KestRuntime *runtime, const KestChunk *chunk,
         return false;
     }
 
+    // Which piece the host's list is at, and which slot of the frame that
+    // piece starts at: the host wrote the frame and finds its mistake there,
+    // so the message names both, and after a piece of text they differ.
     uint32_t at = 0;
+    uint32_t slot = 0;
     for (uint32_t i = 0; i < layouts; i++) {
         const KestLaid *layout = &runtime->module->layouts[which[i]];
         for (uint16_t p = 0; p < layout->count; p++) {
-            if (kinds[at] != layout->pieces[p].kind) {
-                kest_diags_add(
-                    runtime->diags, KEST_SEVERITY_ERROR, "K0634", nowhere,
-                    "`%s` %s `%s` in slot %u and this host says "
-                    "`%s`",
-                    name, said, kest_scalar_name(layout->pieces[p].kind), at,
-                    kest_scalar_name(kinds[at]));
+            uint8_t kind = layout->pieces[p].kind;
+            if (kinds[at] != kind) {
+                kest_diags_add(runtime->diags, KEST_SEVERITY_ERROR, "K0634",
+                               nowhere,
+                               "`%s` %s `%s` in slot %u, piece %u, and this "
+                               "host says `%s`",
+                               name, said, kest_scalar_name(kind), slot, at,
+                               kest_scalar_name(kinds[at]));
                 // The words are the caller's and the numbers are none, which
                 // is the one shape a message can have that says nothing about
                 // what to put where.
@@ -9112,6 +9546,7 @@ static bool frame_agrees(KestRuntime *runtime, const KestChunk *chunk,
                 return false;
             }
             at++;
+            slot += kest_slot_of(kind) == KEST_S_TEXT ? 2u : 1u;
         }
     }
     return true;
@@ -9125,19 +9560,20 @@ static const KestChunk *frame_of(KestRuntime *runtime, int32_t entry,
     }
     KestSpan nowhere = {0, 0};
     kest_diags_in(runtime->diags, NULL);
-    // A host that says how many slots it is about to describe and hands
+    // A host that says how many pieces it is about to describe and hands
     // nothing to read them from. This was the sentence below, which is about
     // an index and says nothing about what is wrong here: the index may be a
     // function and often is. It is said every time, because it is about this
     // call rather than about the program.
     if (kinds == NULL && count > 0) {
         kest_diags_add(runtime->diags, KEST_SEVERITY_ERROR, "K0634", nowhere,
-                       "this host says what %u slot%s hold and handed nothing "
-                       "to read them from",
-                       count, count == 1 ? "" : "s");
+                       "this host says what %u %s and handed nothing to "
+                       "read %s from",
+                       count, count == 1 ? "piece holds" : "pieces hold",
+                       count == 1 ? "it" : "them");
         kest_diags_suggest(runtime->diags,
-                           "what a frame holds is a kind a slot, and no slots "
-                           "is nought of them");
+                           "what a frame holds is a kind a piece, and no "
+                           "pieces is nought of them");
         return NULL;
     }
     if (entry < 0 || (uint32_t)entry >= runtime->module->count) {
@@ -9177,7 +9613,8 @@ bool kest_frame_fills(KestRuntime *runtime, int32_t entry, const uint8_t *kinds,
     return frame_agrees(runtime, chunk, chunk->takes, chunk->takes_count, kinds,
                         count, "takes",
                         "`kest_frame_layout` says what each argument is made "
-                        "of, a piece a slot");
+                        "of, a kind a piece, and a piece of text is one kind "
+                        "over two slots");
 }
 
 bool kest_frame_reads(KestRuntime *runtime, int32_t entry, const uint8_t *kinds,
@@ -9187,13 +9624,14 @@ bool kest_frame_reads(KestRuntime *runtime, int32_t entry, const uint8_t *kinds,
         return false;
     }
     // A function that gives nothing back has nothing to read, and a host that
-    // says a slot is read out of it is wrong about that rather than about a
+    // says a piece is read out of it is wrong about that rather than about a
     // kind.
     uint16_t gives = chunk->gives;
     return frame_agrees(runtime, chunk, &gives, chunk->returns_value ? 1 : 0,
                         kinds, count, "gives back",
                         "`kest_frame_gives` says what comes back over the "
-                        "frame, a piece a slot");
+                        "frame, a kind a piece, and a piece of text is one "
+                        "kind over two slots");
 }
 
 bool kest_takes_text(KestRuntime *runtime, int32_t entry, KestValue *frame,
@@ -9598,8 +10036,9 @@ bool kest_call(KestRuntime *runtime, int32_t entry, KestValue *frame,
     // protecting had already been written over. The arithmetic is the same as
     // the one below it, and it is here because a check after a write is not a
     // check.
-    if (runtime->running_frames >= runtime->call_depth ||
-        floor + chunk->slot_count + chunk->stack_needed > runtime->limit) {
+    if (runtime->running_frames >= runtime->ledger.most ||
+        floor + chunk->slot_count + chunk->stack_needed >
+            runtime->ledger.limit) {
         kest_diags_in(runtime->diags, NULL);
         kest_diags_add(runtime->diags, KEST_SEVERITY_ERROR, "K0602", nowhere,
                        "there is no room to call in from here");
@@ -9611,14 +10050,62 @@ bool kest_call(KestRuntime *runtime, int32_t entry, KestValue *frame,
     }
 
     uint16_t returned = 0;
+    // A call in from a bound function is a call inside the one running, and
+    // the outer one may stop after it has come back: what a resume copies out
+    // then is the outer call's answer, at the outer call's floor. Put back
+    // once this call is over. Left at this one's, a resume handed back
+    // whatever the call in had answered, and said it had worked.
+    KestValue *outer_floor = runtime->called_floor;
+    const KestChunk *outer_called = runtime->called;
     runtime->called_floor = floor;
-    if (!execute(runtime, index, chunk->param_slots, &returned)) {
+    runtime->called = chunk;
+    bool went = execute(runtime, index, chunk->param_slots, &returned);
+    if (runtime->stopped_at == NULL) {
+        runtime->called_floor = outer_floor;
+        runtime->called = outer_called;
+    }
+    if (!went) {
         return false;
     }
     if (returned > 0) {
         memcpy(frame, floor, sizeof(KestValue) * returned);
     }
     return true;
+}
+
+bool kest_native_from(KestRuntime *runtime, uint32_t shapes,
+                      const char *version, uint32_t profile, uint64_t mark) {
+    if (runtime == NULL || runtime->module == NULL) {
+        return false;
+    }
+    KestSpan nowhere = {0, 0};
+    if (shapes != KEST_NATIVE_SHAPES) {
+        kest_diags_add(runtime->diags, KEST_SEVERITY_ERROR, "K0673", nowhere,
+                       "this C was written by a `kest` other than this "
+                       "library's");
+    } else if (version == NULL || strcmp(version, KEST_VERSION_STRING) != 0) {
+        kest_diags_add(runtime->diags, KEST_SEVERITY_ERROR, "K0673", nowhere,
+                       "this C was written by `kest` %s, and this library is "
+                       "%s",
+                       version == NULL ? "of no version" : version,
+                       KEST_VERSION_STRING);
+    } else if (profile != KEST_PROFILE_VERSION) {
+        kest_diags_add(runtime->diags, KEST_SEVERITY_ERROR, "K0673", nowhere,
+                       "this C was written for `%s %u`, and this library is "
+                       "`%s %u`",
+                       KEST_PROFILE_NAME, (unsigned)profile, KEST_PROFILE_NAME,
+                       (unsigned)KEST_PROFILE_VERSION);
+    } else if (mark != kest_module_text_mark(runtime->module)) {
+        kest_diags_add(runtime->diags, KEST_SEVERITY_ERROR, "K0673", nowhere,
+                       "this C was written from another text of this program, "
+                       "or of the standard library, than this machine runs");
+    } else {
+        return true;
+    }
+    kest_diags_suggest(runtime->diags,
+                       "`kest emit --c` with this library's `kest` writes it "
+                       "again");
+    return false;
 }
 
 bool kest_native_at(KestRuntime *runtime, uint32_t shapes, uint32_t index,
@@ -9668,12 +10155,17 @@ static bool stopped_saying(KestRuntime *rt, uint32_t where, const char *code,
 // two there are: the tag at the front of a header, and the one other thing it
 // can be that a program is told about by name. It is the door's half of what
 // `HOLD` does for an instruction.
-static void *the_handle(KestRuntime *rt, KestValue handle, uint32_t what,
-                        const char *called, uint32_t where) {
-    void *at = handle.object;
-    if (KEST_HANDLE_IS(at, what)) {
-        return at;
-    }
+//
+// The test is written into every door that asks it and what is said when it
+// fails is not. Left to itself, the compiler made that choice differently
+// whenever anything else in this file changed size: a call out to the test on
+// every `get` of a store was 13 per cent of `bench/graph` through C, and
+// whether it was there moved with code that never runs on that path.
+#if defined(__GNUC__)
+__attribute__((cold, noinline))
+#endif
+static void *not_the_handle(KestRuntime *rt, void *at, const char *called,
+                            uint32_t where) {
     if (KEST_HANDLE_IS(at, KEST_WAS_LENT)) {
         kest_native_stopped(rt, where, "K0637",
                             "the host has taken this lend back");
@@ -9681,6 +10173,18 @@ static void *the_handle(KestRuntime *rt, KestValue handle, uint32_t what,
     }
     stopped_saying(rt, where, "K0612", "this is not %s", called);
     return NULL;
+}
+
+#if defined(__GNUC__)
+__attribute__((always_inline))
+#endif
+static inline void *the_handle(KestRuntime *rt, KestValue handle, uint32_t what,
+                               const char *called, uint32_t where) {
+    void *at = handle.object;
+    if (KEST_HANDLE_IS(at, what)) {
+        return at;
+    }
+    return not_the_handle(rt, at, called, where);
 }
 
 unsigned char *kest_elem_at(KestRuntime *runtime, KestValue handle,
@@ -9715,19 +10219,6 @@ bool kest_elem_count(KestRuntime *runtime, KestValue handle, uint32_t where,
     return true;
 }
 
-bool kest_ledger(KestRuntime *rt, KestLedger *into) {
-    if (rt == NULL || rt->module == NULL || into == NULL) {
-        return false;
-    }
-    into->calls = (KestCall *)(void *)rt->frames;
-    into->many = &rt->frame_count;
-    into->most = rt->call_depth;
-    into->limit = rt->limit;
-    into->reached = &rt->running_top;
-    into->chunks = (const void *const *)rt->module->functions;
-    return true;
-}
-
 bool kest_native_crowded(KestRuntime *rt, uint32_t which, uint32_t where,
                          bool deep) {
     if (rt == NULL || rt->module == NULL || which >= rt->module->count) {
@@ -9735,7 +10226,7 @@ bool kest_native_crowded(KestRuntime *rt, uint32_t which, uint32_t where,
     }
     if (deep) {
         stopped_saying(rt, where, "K0602", "calls nest more than %u deep",
-                       rt->call_depth);
+                       rt->ledger.most);
     } else {
         stopped_saying(rt, where, "K0602",
                        "this call wants more than the %u slots of stack there "
@@ -9756,11 +10247,11 @@ bool kest_native_crowded(KestRuntime *rt, uint32_t which, uint32_t where,
 // cannot keep a counter in a register or inline across a call.
 static bool kest_native_room(KestRuntime *runtime, KestValue *base,
                              uint32_t which, uint32_t where, uint32_t *was) {
-    KestLedger led;
     if (runtime == NULL || runtime->module == NULL || was == NULL ||
-        which >= runtime->module->count || !kest_ledger(runtime, &led)) {
+        which >= runtime->module->count) {
         return false;
     }
+    KestLedger led = runtime->ledger;
     const KestChunk *callee = runtime->module->functions[which];
     uint32_t needs =
         (uint32_t)callee->slot_count + (uint32_t)callee->stack_needed;
@@ -10049,19 +10540,32 @@ bool kest_call_host(KestRuntime *rt, uint16_t index, KestValue *base,
 static void kest_native_left(KestRuntime *runtime, uint32_t was);
 
 bool kest_call_value(KestRuntime *rt, KestValue what, KestValue *base,
-                     uint16_t handed, uint16_t coming_back, uint32_t where,
-                     uint16_t *gave) {
+                     uint16_t as, uint16_t handed, uint16_t coming_back,
+                     uint32_t where, uint16_t *gave) {
     if (rt == NULL || rt->module == NULL || rt->frame_count == 0 ||
-        gave == NULL) {
+        gave == NULL || as >= rt->module->layout_count) {
         return false;
     }
     int64_t which = what.integer;
-    Saying asking = {false, NULL, NULL, where};
-    const KestChunk *callee = the_function(
-        rt, &asking, rt->module, rt->frames[rt->frame_count - 1].chunk, which,
-        handed, coming_back);
-    if (callee == NULL) {
-        return false;
+    const KestModule *module = rt->module;
+    const KestChunk *mine = rt->frames[rt->frame_count - 1].chunk;
+    // The test `the_function` makes, written here as well so that a call
+    // that passes it is not a call to it: this door is every call through a
+    // value a compiled body makes, a comparison of a sort among them.
+    const KestChunk *callee =
+        which >= 0 && (uint64_t)which < module->count && mine != NULL
+            ? module->functions[which]
+            : NULL;
+    uint32_t owed = module->called_as[as] |
+                    (mine == NULL ? 0u : mine->called & KEST_KEEPS_ALL);
+    if (callee == NULL || (((callee->called ^ owed) & ~KEST_KEEPS_ALL) |
+                           (owed & ~callee->called)) != 0) {
+        Saying asking = {false, NULL, NULL, where};
+        callee = the_function(rt, &asking, module, mine, which,
+                              module->called_as[as], handed, coming_back);
+        if (callee == NULL) {
+            return false;
+        }
     }
     // Room, the ledger frame, and how deep this has got: the same door a call
     // by name goes through, because a call through a value is a call.
@@ -10182,8 +10686,9 @@ bool kest_array_new(KestRuntime *rt, uint16_t layout, int64_t count,
     }
     uint32_t hands = rt->hands;
     unsigned char *bytes =
-        count > (int64_t)UINT32_MAX
-            ? NULL
+        count > (int64_t)UINT32_MAX ? NULL
+        : count == 0
+            ? no_room_in(rt)
             : in_hand(rt, elements_for(rt, NULL, what, (uint32_t)count));
     Array *array =
         bytes == NULL ? NULL : take(rt, NULL, sizeof(Array), KEST_GROUND_ARRAY);
@@ -10261,10 +10766,10 @@ bool kest_array_push(KestRuntime *rt, KestValue handle, uint16_t layout,
         // which is what a loop filling one array is. Then there is no copy
         // and no place left behind.
         unsigned char *was = array->bytes;
-        unsigned char *grown = elements_grown(rt, NULL, array, what, capacity);
+        unsigned char *grown =
+            elements_grown(rt, NULL, array, what, capacity, true);
         if (grown != NULL) {
-            capacity = all_it_holds(rt, grown, what, capacity);
-            (((Elems *)(void *)grown) - 1)->places = capacity;
+            capacity = places_of(grown);
         }
         if (grown == NULL) {
             no_room_growing_at(rt, where_from(rt), where_asked(rt, where), rt,
@@ -10332,7 +10837,8 @@ bool kest_array_room(KestRuntime *rt, KestValue handle, uint16_t layout,
     if (wanted > (int64_t)array->capacity) {
         const KestLaid *what = &rt->module->layouts[layout];
         uint32_t capacity = (uint32_t)wanted;
-        unsigned char *grown = elements_grown(rt, NULL, array, what, capacity);
+        unsigned char *grown =
+            elements_grown(rt, NULL, array, what, capacity, false);
         if (grown == NULL) {
             no_room_growing_at(rt, where_from(rt), where_asked(rt, where), rt,
                                "an array", array->length, what->size, capacity);
@@ -10481,14 +10987,14 @@ bool kest_array_push_text(KestRuntime *rt, KestValue handle, uint16_t layout,
             capacity *= 2;
         }
         unsigned char *was = array->bytes;
-        unsigned char *grown = elements_grown(rt, NULL, array, what, capacity);
+        unsigned char *grown =
+            elements_grown(rt, NULL, array, what, capacity, true);
         if (grown == NULL) {
             no_room_growing_at(rt, where_from(rt), where_asked(rt, where), rt,
                                "an array", array->length, what->size, capacity);
             return false;
         }
-        capacity = all_it_holds(rt, grown, what, capacity);
-        (((Elems *)(void *)grown) - 1)->places = capacity;
+        capacity = places_of(grown);
         if (grown != was) {
             kest_fuel_spend(rt, array->length);
         }
@@ -10571,7 +11077,7 @@ bool kest_store_new(KestRuntime *rt, uint16_t layout, int64_t room,
         layout >= rt->module->layout_count) {
         return false;
     }
-    if (room < 0) {
+    if (room < 0 || room > MAX_COUNTED) {
         return stopped_saying(rt, where, "K0604",
                               "a store cannot have room for %lld",
                               (long long)room);
@@ -10748,8 +11254,17 @@ bool kest_store_ref(KestRuntime *rt, KestValue handle, int64_t index,
     const Store *store =
         rt == NULL ? NULL
                    : the_handle(rt, handle, KEST_IS_STORE, "a store", where);
-    if (store == NULL || into == NULL || index < 0) {
+    if (store == NULL || into == NULL) {
         return false;
+    }
+    // A loop over a store asks for places it found, which are below `high`;
+    // bytecode a host loaded, or C a host changed, may ask for any. A place
+    // at `high` or past it has never been counted, and its count is not
+    // there to read.
+    if (index < 0 || store->serials == NULL || (uint64_t)index >= store->high) {
+        return stopped_saying(rt, where, "K0604",
+                              "index %lld is outside %u of them",
+                              (long long)index, store->high);
     }
     *into = pack_ref(store->serials[(uint32_t)index], (uint32_t)index);
     return true;
@@ -10805,8 +11320,8 @@ bool kest_text_at(KestRuntime *runtime, const char *bytes, int64_t length,
     }
     if (index < 0 || index >= length) {
         return stopped_saying(runtime, where, "K0604",
-                              "index %lld is outside text of %u bytes",
-                              (long long)index, (unsigned)length);
+                              "index %lld is outside text of %lld bytes",
+                              (long long)index, (long long)length);
     }
     *into = (unsigned char)bytes[index];
     return true;
@@ -10819,8 +11334,8 @@ bool kest_text_in(KestRuntime *runtime, const char *bytes, int64_t length,
     }
     if (index < 0 || index >= length) {
         stopped_saying(runtime, where, "K0645",
-                       "a walk read byte %lld of text of %u bytes",
-                       (long long)index, (unsigned)length);
+                       "a walk read byte %lld of text of %lld bytes",
+                       (long long)index, (long long)length);
         kest_diags_fault(runtime->diags,
                          "a walk over text takes its length before its first "
                          "turn and reads without asking");
@@ -10836,12 +11351,14 @@ bool kest_text_cut(KestRuntime *runtime, const char *bytes, int64_t length,
     if (runtime == NULL || at == NULL || many == NULL) {
         return false;
     }
-    if (from < 0 || count < 0 || from + count > length) {
+    // Taken away rather than added, so that no place and count, however
+    // large, come round to one that is inside.
+    if (from < 0 || count < 0 || from > length || count > length - from) {
         return stopped_saying(runtime, where, "K0604",
-                              "%lld bytes from %lld is outside text of %u "
+                              "%lld bytes from %lld is outside text of %lld "
                               "bytes",
                               (long long)count, (long long)from,
-                              (unsigned)length);
+                              (long long)length);
     }
     *at = bytes + from;
     *many = count;
@@ -10856,8 +11373,9 @@ bool kest_text_rest(KestRuntime *runtime, const char *bytes, int64_t length,
     }
     if (from < 0 || from > length) {
         return stopped_saying(runtime, where, "K0604",
-                              "the rest from %lld is outside text of %u bytes",
-                              (long long)from, (unsigned)length);
+                              "the rest from %lld is outside text of %lld "
+                              "bytes",
+                              (long long)from, (long long)length);
     }
     *at = bytes + from;
     *many = length - from;
@@ -10872,11 +11390,11 @@ bool kest_text_matches(KestRuntime *runtime, const char *bytes, int64_t length,
     }
     if (at < 0 || at > length) {
         return stopped_saying(runtime, where, "K0604",
-                              "looking at %lld, which is outside text of %u "
+                              "looking at %lld, which is outside text of %lld "
                               "bytes",
-                              (long long)at, (unsigned)length);
+                              (long long)at, (long long)length);
     }
-    bool same = at + needle_length <= length;
+    bool same = needle_length >= 0 && needle_length <= length - at;
     int64_t read = 0;
     while (same && read < needle_length && bytes[at + read] == needle[read]) {
         read++;
@@ -10893,11 +11411,13 @@ bool kest_text_find(KestRuntime *runtime, const char *bytes, int64_t length,
     }
     if (from < 0 || from > length) {
         return stopped_saying(runtime, where, "K0604",
-                              "looking from %lld, which is outside text of %u "
-                              "bytes",
-                              (long long)from, (unsigned)length);
+                              "looking from %lld, which is outside text of "
+                              "%lld bytes",
+                              (long long)from, (long long)length);
     }
-    int64_t where_it_is = found_at(bytes, length, needle, needle_length, from);
+    int64_t where_it_is = needle_length < 0 ? -1
+                                            : found_at(bytes, length, needle,
+                                                       needle_length, from);
     *at = where_it_is < 0 ? 0 : where_it_is;
     *found = where_it_is >= 0;
     return true;
@@ -10984,7 +11504,13 @@ bool kest_text_of_value(KestRuntime *rt, uint16_t layout,
     if (type == NULL || slots == NULL || into == NULL) {
         return false;
     }
-    size_t length = format_value(NULL, 0, type, slots);
+    size_t length = 0;
+    if (!text_length(type, slots, &length)) {
+        return stopped_saying(rt, where, "K0630",
+                              "a value written as text would hold more than "
+                              "%d bytes, which is as far as `len` can count",
+                              MAX_COUNTED);
+    }
     char *text = take(rt, NULL, length + 1, KEST_GROUND_PLAIN);
     if (text == NULL) {
         no_room_at(rt, where_from(rt), where_asked(rt, where), rt);
@@ -11004,20 +11530,20 @@ bool kest_text_join(KestRuntime *rt, const KestValue *pieces, uint16_t count,
         return false;
     }
     Numbered numbers;
-    size_t length = numbered_length(pieces, count, which, &numbers);
+    uint64_t length = numbered_length(pieces, count, which, &numbers);
     // The same ceiling an array has, and text is where a program reaches it
     // without meaning to: two of these joined is a new one as long as both.
-    if (length > (size_t)MAX_COUNTED) {
+    if (length > (uint64_t)MAX_COUNTED) {
         return stopped_saying(rt, where, "K0630",
-                              "this text would hold %zu, which is more than "
+                              "this text would hold %llu, which is more than "
                               "`len` can count",
-                              length);
+                              (unsigned long long)length);
     }
-    char *text = take(rt, NULL, length + 1, KEST_GROUND_PLAIN);
+    char *text = take(rt, NULL, (size_t)length + 1, KEST_GROUND_PLAIN);
     if (text == NULL) {
         no_room_at(rt, where_from(rt), where_asked(rt, where), rt);
-        kest_diags_suggest(rt->diags, "it was joining text into %zu bytes",
-                           length);
+        kest_diags_suggest(rt->diags, "it was joining text into %llu bytes",
+                           (unsigned long long)length);
         return false;
     }
     size_t used = numbered_copy(text, pieces, count, which, &numbers);
@@ -11093,6 +11619,17 @@ bool kest_native_unmade(KestRuntime *runtime, uint32_t offset, const char *set,
         said_here(runtime, where_from(runtime), where_asked(runtime, offset),
                   "K0668", NO_NAMES_FOR, set, held);
     }
+    kest_diags_suggest(runtime->diags, NOT_ITS_HELP);
+    return false;
+}
+
+bool kest_native_unheld(KestRuntime *runtime, uint32_t offset,
+                        unsigned long long held) {
+    if (runtime == NULL) {
+        return false;
+    }
+    said_here(runtime, where_from(runtime), where_asked(runtime, offset),
+              "K0668", NOT_HELD_OR_NOT, held);
     kest_diags_suggest(runtime->diags, NOT_ITS_HELP);
     return false;
 }

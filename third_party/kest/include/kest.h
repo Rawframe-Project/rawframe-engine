@@ -19,13 +19,13 @@ extern "C" {
 #define KEST_VERSION_MAJOR 0
 // x-release-please-end
 // x-release-please-start-minor
-#define KEST_VERSION_MINOR 9
+#define KEST_VERSION_MINOR 16
 // x-release-please-end
 // x-release-please-start-patch
 #define KEST_VERSION_PATCH 0
 // x-release-please-end
 // x-release-please-start-version
-#define KEST_VERSION_STRING "0.9.0"
+#define KEST_VERSION_STRING "0.16.0"
 // x-release-please-end
 
 // What shape the JSON every command writes is in, which is a different thing
@@ -61,7 +61,7 @@ extern "C" {
 // replay or ships a save reads this and writes it down beside them, because a
 // run under one profile and a run under another are two runs.
 #define KEST_PROFILE_NAME "kest-det"
-#define KEST_PROFILE_VERSION 5
+#define KEST_PROFILE_VERSION 9
 
 // Which edition of the language a program is written in, which is a fifth
 // thing and the one a program chooses: a change that would stop a program
@@ -660,8 +660,9 @@ bool kest_text(KestRuntime *runtime, const char *bytes, uint32_t length,
 //
 // What the program reads out of the block is held to its type where it is
 // read, because the host may go on writing to it: a tag with no case is
-// `K0651`, and a `bool` that is not nought or one, or a set with a bit none of
-// its names cover, is `K0668`.
+// `K0651`, and a `bool` that is not nought or one, a set with a bit none of
+// its names cover, or the byte after what an optional holds, which says
+// whether it holds it, when that is not nought or one, is `K0668`.
 KestValue kest_borrow(KestRuntime *runtime, void *data, uint32_t length,
                       const char *element, size_t size);
 
@@ -976,19 +977,23 @@ const KestLayout *kest_frame_gives(KestRuntime *runtime, int32_t entry);
 // could get in. What a host writes it narrows the way the program would.
 //
 // What this host is about to write, said back to the program before it writes
-// it: one kind a slot, in the order the arguments are laid out, which is the
-// order `kest_frame_layout` gives them in. A frame of the right width with the
-// wrong things in it is the mistake this is for -- `kest_call` can see how wide
-// a frame is and not what a host meant to put in it.
+// it: one kind a piece, in the order the arguments are laid out, which is the
+// order `kest_frame_layout` gives them and their pieces in. A frame of the
+// right width with the wrong things in it is the mistake this is for --
+// `kest_call` can see how wide a frame is and not what a host meant to put in
+// it.
 //
-// `count` has to be every slot the arguments take: saying what some of them
-// hold is not checking the rest, and a host that stops short is told so rather
-// than told nothing.
+// `count` has to be every piece the arguments are made of: saying what some of
+// them hold is not checking the rest, and a host that stops short is told so
+// rather than told nothing.
 //
 // The kinds are the ones a layout is made of, and a slot holds what a piece of
-// that type holds: a struct of three `f32` is three slots of `KEST_L_F32`,
-// each read as a `double` in the slot, which is what the layout said and this
-// says again where a host can be wrong about it.
+// that type holds: a struct of three `f32` is three pieces of `KEST_L_F32` in
+// three slots, each read as a `double` in the slot, which is what the layout
+// said and this says again where a host can be wrong about it. A piece is a
+// slot except a piece of text, which is one `KEST_L_TEXT` over the two slots
+// `kest_text` writes, so `count` is the pieces of each layout and not its
+// `slots`.
 //
 // True when they agree. False when they do not, and when there is nothing at
 // `entry`; both say why into `kest_report`.
@@ -997,13 +1002,13 @@ bool kest_frame_fills(KestRuntime *runtime, int32_t entry, const uint8_t *kinds,
 
 // And what this host is about to read back out of one, which is the same
 // mistake in the other direction: a slot holding a float read as a number of
-// the host's own is a number nobody wrote. One kind a slot again, over what
+// the host's own is a number nobody wrote. One kind a piece again, over what
 // the function gives back, which is nothing at all for one that gives nothing.
 //
-// `count` has to be every slot it gives back, the same as above and for the
-// other reason: a host reading more slots than came back reads the slot above
-// the answer, which is the machine's and not the answer's. The width and what
-// is in it are two questions, and this asks both.
+// `count` has to be every piece it gives back, the same as above and for the
+// other reason: a host reading more than came back reads the slot above the
+// answer, which is the machine's and not the answer's. The width and what is
+// in it are two questions, and this asks both.
 //
 // True when they agree, and false in the same three ways.
 bool kest_frame_reads(KestRuntime *runtime, int32_t entry, const uint8_t *kinds,
@@ -1054,7 +1059,9 @@ bool kest_takes_text(KestRuntime *runtime, int32_t entry, KestValue *frame,
 // them is the host's to decide. Which of the two it was is
 // `K0646` into `kest_report`, naming the type where there is one: the answer
 // says no and cannot say why, and an index that is no function is a third
-// thing that also answers false. So is no `length` to write to.
+// thing that also answers false. So is no `length` to write to. And one whose
+// text would be longer than 2147483647 bytes is `K0630` and false, as it is in
+// a program that writes one: `length` is nought and nothing is written.
 bool kest_gave_text(KestRuntime *runtime, int32_t entry, const KestValue *frame,
                     char *out, size_t room, size_t *length);
 
@@ -1435,6 +1442,14 @@ bool kest_stopped_in(const KestRuntime *runtime, int32_t *entry);
 // A resume is the rest of the call that stopped, so it answers the same way:
 // `frame` and `room` are where what comes back is written, the same frame the
 // call was made with. NULL for a host that does not want it.
+//
+// The call is the one the host made, and a call back in from a bound function
+// while it ran is not it: what comes back is the outer call's answer. `room`
+// is held to that answer's width the way `kest_call` holds `slots` to it: a
+// frame narrower than what comes back is refused with `K0611` before anything
+// runs, and the machine is still stopped where it was. That is the one false
+// after which `kest_stopped` is true without having stopped again, and the
+// report says so.
 bool kest_resume(KestRuntime *runtime, KestValue *frame, uint32_t room);
 
 // The bytes a body was compiled to, and how many, so a debugger can write a
@@ -2052,7 +2067,27 @@ typedef struct {
     // where it does: a `bool` here left seven bytes a setting added after it
     // would have fitted in.
     uint64_t untrusted;
+    // How many bytes the program may be handed before the machine first walks
+    // its heap on its own, and the least it waits for after each walk; after
+    // a walk it otherwise waits for `kest_collect_after` times what the walk
+    // left standing. Nought is `KEST_WALK_FLOOR`. A host on a console, or one
+    // running many small worlds, sets less and walks more often; less than
+    // `KEST_LEAST_WALK_FLOOR` is refused with `K0672` in the build's report.
+    // It does not change what a program answers, for the reason
+    // `kest_collect` does not.
+    uint64_t walk_floor;
 } KestStartOptions;
+
+// The bytes a machine is handed before it walks its heap, when its options do
+// not say, and the least they may say. Under the floor a program that makes
+// almost nothing would walk at every other allocation and find nothing, and a
+// small world that makes and drops a great deal walks for every floor's worth
+// of it: `bench/luau/binarytrees.kest` holds well under a megabyte and walked
+// thirty-two times at one, which four took to eight. A game's heap is
+// megabytes before its first frame. A host that sets `KestLimits.heap_bytes`
+// is walked for at that ceiling whatever this says.
+#define KEST_WALK_FLOOR (4u * 1024u * 1024u)
+#define KEST_LEAST_WALK_FLOOR (64u * 1024u)
 
 // The same for a machine: `kest_start(build, host,
 // KEST_START_OPTIONS(.limits = &limits, .untrusted = true))`.
@@ -2144,7 +2179,12 @@ bool kest_held_begin(KestHeld *held, const char *entry, const KestValue *args,
 // Calls `entry` with the world in front of `count` more values, and writes
 // what it answered into `answer` where that is not NULL. A door is found by
 // name the first time it is called and remembered, and a reload holds every
-// door remembered to still being there and taking what it took.
+// door remembered to still being there, taking the types it took after the
+// world and giving the type it gave -- or the new world, for a door that gave
+// the world. A type is its layout and everything the layout does not say,
+// however far down: what a handle points at, what a function value takes,
+// gives and promises, and what every field of a struct and every case of an
+// enum holds. A reload refused for want of room to ask says so.
 bool kest_held_call(KestHeld *held, const char *entry, const KestValue *args,
                     uint32_t count, KestValue *answer);
 

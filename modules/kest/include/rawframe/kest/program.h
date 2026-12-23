@@ -34,6 +34,13 @@ struct CompileSettings {
     /// The most memory reading, checking, and compiling may take. Compiling is
     /// where cost is unbounded, so this is never "as much as there is".
     std::size_t roomBytes = std::size_t{64} * 1024 * 1024;
+    /// The most work it may take, in Kest's count, which is the same on every
+    /// machine (kest_build_work), so a program that compiles in one place
+    /// compiles in all. A small source can ask for minutes of it within the
+    /// room, so this is finite too. A game's takes some hundred thousand, 45
+    /// thousand of it the library's mathematics; this is some tenth of a
+    /// second.
+    std::uint64_t work = 2'000'000;
 };
 
 /// Immutable once compiled and shared by every machine started from it, which

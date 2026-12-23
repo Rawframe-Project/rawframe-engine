@@ -26,7 +26,7 @@ extern fn Host.fileRead(path: text) -> text?
 // Writing one, answering whether it arrived. The bytes are text, which is what
 // this language has: a file of anything else is a lend, and that is the host's
 // own door rather than this one.
-extern fn Host.fileWrite(path: text, bytes: text) -> bool
+extern fn Host.fileWrite(path: text, bytes: text) -> bool fails
 
 // And whether it is there at all, which is a question a program asks before it
 // does something rather than after it has failed.
@@ -53,7 +53,7 @@ fn read(path: text) -> text? {
     return Host.fileRead(path)
 }
 
-fn write(path: text, bytes: text) -> bool {
+fn write(path: text, bytes: text) -> bool fails {
     return Host.fileWrite(path, bytes)
 }
 

@@ -186,6 +186,7 @@ static bool holds_a_body(const KestExpr *expr) {
     case KEST_EXPR_NONE:
         return false;
     case KEST_EXPR_UNARY:
+    case KEST_EXPR_TRY:
         return holds_a_body(expr->unary.operand);
     case KEST_EXPR_BINARY:
         return holds_a_body(expr->binary.left) ||
@@ -229,9 +230,11 @@ static bool holds_a_body(const KestExpr *expr) {
     // long as that value.
     case KEST_EXPR_BLOCK:
         return expr->lambda->value == NULL || holds_a_body(expr->lambda->value);
+    // An `if` of blocks is lines of its own however few statements are in
+    // them: asking whether they held any lifted the comments out of an empty
+    // one, which is all such a block holds.
     case KEST_EXPR_IF:
-        return expr->branch->then_body.count > 0 ||
-               expr->branch->else_body.count > 0 ||
+        return expr->branch->then_value == NULL ||
                holds_a_body(expr->branch->condition) ||
                holds_a_body(expr->branch->then_value) ||
                holds_a_body(expr->branch->else_value) ||
@@ -335,6 +338,8 @@ static void print_operator(Printer *printer, KestTokenKind op) {
 static void print_expr(Printer *printer, const KestExpr *expr, int outer);
 static void print_block(Printer *printer, const KestBlock *block,
                         uint32_t closing);
+static void print_block_at(Printer *printer, const KestBlock *block,
+                           uint32_t closing, uint32_t through);
 static void print_condition(Printer *printer, const KestExpr *expr,
                             uint32_t tail);
 static void lead(Printer *printer, uint32_t offset);
@@ -431,9 +436,14 @@ static bool takes_what_follows(const KestExpr *expr) {
 }
 
 static void print_operand(Printer *printer, const KestExpr *expr, int limit) {
-    bool needs = expr != NULL && ((expr->kind == KEST_EXPR_BINARY &&
-                                   precedence_of(expr->binary.op) < limit) ||
-                                  takes_what_follows(expr));
+    int holds = 0;
+    if (expr != NULL && expr->kind == KEST_EXPR_BINARY) {
+        holds = precedence_of(expr->binary.op);
+    } else if (expr != NULL &&
+               (expr->kind == KEST_EXPR_UNARY || expr->kind == KEST_EXPR_TRY)) {
+        holds = KEST_UNARY_PRECEDENCE;
+    }
+    bool needs = (holds != 0 && holds < limit) || takes_what_follows(expr);
     if (needs) {
         put_char(printer, '(');
     }
@@ -503,7 +513,11 @@ static void print_expr(Printer *printer, const KestExpr *expr, int outer) {
         break;
     case KEST_EXPR_UNARY:
         print_operator(printer, expr->unary.op);
-        print_operand(printer, expr->unary.operand, 6);
+        print_operand(printer, expr->unary.operand, KEST_UNARY_PRECEDENCE);
+        break;
+    case KEST_EXPR_TRY:
+        put(printer, "try ");
+        print_operand(printer, expr->unary.operand, KEST_UNARY_PRECEDENCE);
         break;
     case KEST_EXPR_BINARY: {
         int level = precedence_of(expr->binary.op);
@@ -557,10 +571,12 @@ static void print_expr(Printer *printer, const KestExpr *expr, int outer) {
         // operator a line may end after, because `ref<Npc>` ends in one. A
         // chain holding one of those is written on the line it is on however
         // long that is: breaking before the operator would end the line on a
-        // value, which is the same refusal from the other side.
+        // value, which is the same refusal from the other side. `>>` may end a
+        // line for the same reason, and the parser reads on after a shift.
         bool carries_on = true;
         for (uint32_t i = 0; i < count; i++) {
-            if (kest_lexer_ends_statement(operators[i])) {
+            if (operators[i] != KEST_TOK_GTGT &&
+                kest_lexer_ends_statement(operators[i])) {
                 carries_on = false;
             }
         }
@@ -590,19 +606,19 @@ static void print_expr(Printer *printer, const KestExpr *expr, int outer) {
     }
     case KEST_EXPR_CALL: {
         bool broken = !fits(printer, expr, expr->call.arg_count);
-        print_operand(printer, expr->call.callee, 6);
+        print_operand(printer, expr->call.callee, KEST_POSTFIX_PRECEDENCE);
         put_char(printer, '(');
         print_items(printer, expr->call.args, expr->call.arg_count, broken);
         put_char(printer, ')');
         break;
     }
     case KEST_EXPR_FIELD:
-        print_operand(printer, expr->field.object, 6);
+        print_operand(printer, expr->field.object, KEST_POSTFIX_PRECEDENCE);
         put_char(printer, '.');
         print_span(printer, expr->field.name);
         break;
     case KEST_EXPR_INDEX:
-        print_operand(printer, expr->index.object, 6);
+        print_operand(printer, expr->index.object, KEST_POSTFIX_PRECEDENCE);
         put_char(printer, '[');
         print_expr(printer, expr->index.index, 0);
         put_char(printer, ']');
@@ -640,6 +656,13 @@ static void print_expr(Printer *printer, const KestExpr *expr, int outer) {
         if (branch->then_value != NULL) {
             put(printer, " -> ");
             print_expr(printer, branch->then_value, 0);
+        } else if (branch->has_else) {
+            // Closed at its own brace and no further: what is written after it
+            // on that line follows the `else` and is about the arm the `else`
+            // opens, as is everything below it. The end of the whole chain
+            // took all of that up into this arm.
+            print_block_at(printer, &branch->then_body, branch->then_ends,
+                           branch->then_ends);
         } else {
             print_block(printer, &branch->then_body, after);
         }
@@ -754,8 +777,10 @@ static void print_expr(Printer *printer, const KestExpr *expr, int outer) {
                 printer->previous_line = line_of(
                     printer, arm->value->span.offset + arm->value->span.length);
             } else {
-                print_block(printer, &arm->body,
-                            expr->span.offset + expr->span.length);
+                // Closed at the line of its own brace: what is below it was
+                // written in the arms after it, and the end of the whole
+                // `match` took those up into this one.
+                print_block(printer, &arm->body, arm->body_ends);
                 put_char(printer, '\n');
             }
         }
@@ -863,7 +888,7 @@ static void print_stmt(Printer *printer, const KestStmt *stmt, bool bare) {
         break;
 
     case KEST_STMT_DEFER:
-        put(printer, "defer ");
+        put(printer, stmt->drops ? "defer let _ = " : "defer ");
         print_expr(printer, stmt->value, 0);
         put_char(printer, '\n');
         break;
@@ -930,6 +955,11 @@ static void print_stmt(Printer *printer, const KestStmt *stmt, bool bare) {
         for (uint32_t i = 0; i < stmt->block.count; i++) {
             print_stmt(printer, stmt->block.items[i], false);
         }
+        // What was written inside the block after its last statement, as
+        // every other block keeps it: without this it was put out after the
+        // brace, between blank lines, about nothing.
+        flush_comments(printer, rest_of_line(printer, stmt->span.offset +
+                                                          stmt->span.length));
         printer->depth--;
         indent(printer);
         put(printer, "}\n");
@@ -945,8 +975,11 @@ static void print_stmt(Printer *printer, const KestStmt *stmt, bool bare) {
     }
 }
 
-static void print_block(Printer *printer, const KestBlock *block,
-                        uint32_t closing) {
+// A block that closes at `closing`, taking the comments written before
+// `through`: the end of the line its brace is on, for every block but an arm
+// of an `if` chain that an `else` follows.
+static void print_block_at(Printer *printer, const KestBlock *block,
+                           uint32_t closing, uint32_t through) {
     put(printer, " {\n");
     printer->depth++;
     // Nothing is separated from the brace that opened it, so a blank line
@@ -960,13 +993,18 @@ static void print_block(Printer *printer, const KestBlock *block,
     // ending, and stopping at the brace left it above whatever came next --
     // the next declaration, the next statement, or the end of the file. It is
     // the same rule `lead` keeps and the same one `match` arms were missing.
-    flush_comments(printer, rest_of_line(printer, closing));
+    flush_comments(printer, through);
     printer->depth--;
     indent(printer);
     put_char(printer, '}');
     // Where the closing brace is, so a blank line the author left after it
     // survives. Forgetting this ate every blank line that followed a block.
     printer->previous_line = closing > 0 ? line_of(printer, closing - 1) : 0;
+}
+
+static void print_block(Printer *printer, const KestBlock *block,
+                        uint32_t closing) {
+    print_block_at(printer, block, closing, rest_of_line(printer, closing));
 }
 
 static void print_type_params(Printer *printer, const KestDecl *decl) {
@@ -997,7 +1035,65 @@ static void print_type_params(Printer *printer, const KestDecl *decl) {
     put_char(printer, '>');
 }
 
+// Where a function's signature ends: the brace its body opens with, or the
+// end of an `extern` -- past the `)`, the words after it, and every comment
+// written among them. The last of its parameters' types, its result and its
+// contracts are not the end: a comment after the last parameter, or before an
+// empty list's `)`, is past all of them and is still the signature's.
+static uint32_t signature_ends(const Printer *printer, const KestDecl *decl) {
+    uint32_t ends = decl->name.offset + decl->name.length;
+    for (uint32_t i = 0; i < decl->function.param_count; i++) {
+        const KestTypeRef *type = decl->function.params[i]->type;
+        if (type != NULL && type->span.offset + type->span.length > ends) {
+            ends = type->span.offset + type->span.length;
+        }
+    }
+    const KestTypeRef *result = decl->function.result;
+    if (result != NULL && result->span.offset + result->span.length > ends) {
+        ends = result->span.offset + result->span.length;
+    }
+    KestContracts held = kest_contracts(decl);
+    for (uint32_t c = 0; c < held.count; c++) {
+        KestSpan span = held.items[c]->span;
+        if (span.offset + span.length > ends) {
+            ends = span.offset + span.length;
+        }
+    }
+    if (decl->function.is_extern) {
+        uint32_t whole = decl->span.offset + decl->span.length;
+        return whole > ends ? whole : ends;
+    }
+    // What lies between is `)`, an arrow, words and comments, and only a
+    // comment can hold a brace.
+    const char *text = printer->source->text;
+    size_t length = printer->source->length;
+    while (ends < length && text[ends] != '{') {
+        if (text[ends] == '/' && ends + 1 < length && text[ends + 1] == '/') {
+            while (ends < length && text[ends] != '\n') {
+                ends++;
+            }
+            continue;
+        }
+        ends++;
+    }
+    return ends;
+}
+
 static void print_signature(Printer *printer, const KestDecl *decl) {
+    // What was written between the pieces of a signature broken over lines
+    // was written about the function, and goes above it. Left where it was,
+    // the signature joined onto one line and the comments came out at the
+    // top of the body, after a blank line nobody wrote. Each is put on the
+    // line the signature starts on: the line it was written on is further
+    // down, and measured from there it gained a blank line above it that the
+    // form, read again, took out.
+    uint32_t ends = signature_ends(printer, decl);
+    if (printer->comment_next < printer->comment_count &&
+        printer->comments[printer->comment_next].offset < ends) {
+        flush_comments_above(printer, ends,
+                             line_of(printer, decl->span.offset));
+        indent(printer);
+    }
     put(printer, decl->function.is_extern ? "extern fn " : "fn ");
     if (decl->function.receiver.length > 0) {
         print_span(printer, decl->function.receiver);
@@ -1017,6 +1113,9 @@ static void print_signature(Printer *printer, const KestDecl *decl) {
         put(printer, " -> ");
         print_type(printer, decl->function.result);
     }
+    if (decl->function.fails) {
+        put(printer, " fails");
+    }
     KestSpan resumed;
     KestSpan resumed_field;
     if (kest_resumes_spans(printer->source, decl, &resumed, &resumed_field)) {
@@ -1034,6 +1133,17 @@ static void print_signature(Printer *printer, const KestDecl *decl) {
     if (decl->function.deterministic) {
         put(printer, " deterministic");
     }
+    // Each contract on a line of its own, one level in, the way a condition
+    // reads in front of the body it holds: the brace closes the last line.
+    printer->depth++;
+    KestContracts held = kest_contracts(decl);
+    for (uint32_t c = 0; c < held.count; c++) {
+        put_char(printer, '\n');
+        indent(printer);
+        put(printer, c < held.requires_count ? "requires " : "ensures ");
+        print_condition(printer, held.items[c], c + 1 == held.count ? 2 : 0);
+    }
+    printer->depth--;
 }
 
 // A declaration that occupies one line. A run of them is a list and reads as
@@ -1154,6 +1264,9 @@ static void print_decl(Printer *printer, const KestDecl *decl,
         put(printer, "enum ");
         print_span(printer, decl->name);
         print_type_params(printer, decl);
+        if (decl->choice.failure) {
+            put(printer, " failure");
+        }
         put(printer, " {\n");
         printer->depth++;
         printer->previous_line = 0;
@@ -1175,6 +1288,9 @@ static void print_decl(Printer *printer, const KestDecl *decl,
             }
             lead(printer, variant->name.offset);
             indent(printer);
+            if (variant->ok) {
+                put(printer, "ok ");
+            }
             print_span(printer, variant->name);
             if (variant->payload_count > 0) {
                 put_char(printer, '(');

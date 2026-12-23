@@ -119,6 +119,7 @@ bool kest_build_check(KestBuild *build) {
     build->spent.naming += kest_ir_ticked(build->now, build->now_context) - at;
     at = kest_ir_ticked(build->now, build->now_context);
     kest_check_bodies(build->program, &build->units);
+    kest_types_hold_together(build->program);
     build->spent.bodies += kest_ir_ticked(build->now, build->now_context) - at;
     if (build->diags.error_count > 0) {
         return false;
@@ -153,17 +154,17 @@ static bool write_body(void *reading, const KestIrBody *body) {
 static void say_what_the_optimizer_found(const KestIrBody *body,
                                          const KestIrFound *found) {
     if (found->slot_copies == 0 && found->reloads == 0 &&
-        found->materialized == 0) {
+        found->materialized == 0 && found->checks == 0) {
         return;
     }
     fprintf(stderr,
             "ir %s ops %u copies %u/%u took %u reloads %u/%u slots %u "
-            "dead %u/%u made %u/%u\n",
+            "dead %u/%u made %u/%u proved %u/%u\n",
             body->symbol == NULL ? "(no name)" : body->symbol, found->ops,
             found->hot_copies, found->slot_copies, found->copies_taken,
             found->hot_reloads, found->reloads, found->reloaded_slots,
             found->hot_dead, found->dead_writes, found->hot_materialized,
-            found->materialized);
+            found->materialized, found->proved, found->checks);
 }
 
 bool kest_build_emit(KestBuild *build) {
@@ -191,10 +192,15 @@ bool kest_build_emit(KestBuild *build) {
     // and what they held at their widest is what the build cost.
     KestIrProgram ir;
     KestArena *bodies = kest_arena_new_under(build->arena);
+    KestArena *kept = bodies != NULL && build->c_writer != NULL
+                          ? kest_arena_new_under(build->arena)
+                          : NULL;
     KestLower *writes =
-        bodies == NULL ? NULL
-                       : kest_lower_new(build->program, &build->module, bodies);
+        bodies == NULL || (build->c_writer != NULL && kept == NULL)
+            ? NULL
+            : kest_lower_new(build->program, &build->module, bodies);
     if (writes == NULL) {
+        kest_arena_free(kept);
         kest_arena_free(bodies);
         kest_diags_starve(&build->diags);
         return false;
@@ -207,12 +213,14 @@ bool kest_build_emit(KestBuild *build) {
     if (build->c_writer != NULL) {
         both.c = build->c_writer->begin(build->arena, &build->module);
         if (both.c == NULL) {
+            kest_arena_free(kept);
             kest_arena_free(bodies);
             kest_diags_starve(&build->diags);
             return false;
         }
     }
-    kest_ir_program_init(&ir, bodies, write_body, &both);
+    kest_ir_program_init(&ir, bodies, kept, write_body, &both);
+    ir.proves = both.c != NULL;
     ir.now = build->now;
     ir.now_context = build->now_context;
     // What the optimizer found, said per body, when somebody asks. It is a
@@ -240,11 +248,34 @@ bool kest_build_emit(KestBuild *build) {
     build->spent.copies += ir.copies;
     uint64_t inside = ir.verifying + ir.optimizing + ir.lowering;
     build->spent.writing += compiling > inside ? compiling - inside : 0;
+    kest_arena_free(bodies);
+    if (!compiled || build->module.out_of_room) {
+        kest_diags_starve(&build->diags);
+    }
+    // The promise was checked against the tree; this holds it against what was
+    // emitted. If the two disagree the tree walk missed something, and finding
+    // that out here beats finding it out in a frame.
+    if (build->diags.error_count == 0) {
+        at = kest_ir_ticked(build->now, build->now_context);
+        // What was emitted is handed on only once it is proved. Every way the
+        // proof is refused says why; the one that said nothing was a proof
+        // with no room to start in, and a module nobody proved went on as
+        // one that had been.
+        if ((!kest_module_type_calls(&build->module, build->arena) ||
+             !kest_module_prove(&build->module, build->arena, &build->diags)) &&
+            build->diags.error_count == 0) {
+            kest_diags_starve(&build->diags);
+        }
+        build->spent.finishing +=
+            kest_ir_ticked(build->now, build->now_context) - at;
+    }
     // Written once every body has been through, because what one body calls
     // may be a body that had not arrived yet: a call to something this
     // backend did not write is a call with nowhere to go, and which those are
-    // is a question about the whole program.
-    if (both.c != NULL && compiled) {
+    // is a question about the whole program. And once it is proved, because the
+    // mark the file is bound by is over what the machine will run, how deep
+    // each body goes included.
+    if (both.c != NULL && build->diags.error_count == 0) {
         // Every file the program was read from, and the manifest that said
         // where its imports resolve, when the program is to carry them.
         KestFile *carried = NULL;
@@ -274,26 +305,7 @@ bool kest_build_emit(KestBuild *build) {
     } else if (both.c != NULL) {
         build->c_writer->drop(both.c);
     }
-    kest_arena_free(bodies);
-    if (!compiled || build->module.out_of_room) {
-        kest_diags_starve(&build->diags);
-    }
-    // The promise was checked against the tree; this holds it against what was
-    // emitted. If the two disagree the tree walk missed something, and finding
-    // that out here beats finding it out in a frame.
-    if (build->diags.error_count == 0) {
-        at = kest_ir_ticked(build->now, build->now_context);
-        // What was emitted is handed on only once it is proved. Every way the
-        // proof is refused says why; the one that said nothing was a proof
-        // with no room to start in, and a module nobody proved went on as
-        // one that had been.
-        if (!kest_module_prove(&build->module, build->arena, &build->diags) &&
-            build->diags.error_count == 0) {
-            kest_diags_starve(&build->diags);
-        }
-        build->spent.finishing +=
-            kest_ir_ticked(build->now, build->now_context) - at;
-    }
+    kest_arena_free(kept);
     build->compiled = build->diags.error_count == 0;
     // And the trees, which nothing reads once every copy has been compiled and
     // the promise has been held against what was emitted. What it cost is
@@ -319,8 +331,12 @@ bool kest_build_emit(KestBuild *build) {
 // may hand over.
 _Static_assert(sizeof(KestBuildOptions) == KEST_BUILD_OPTIONS_SIZE_1_0,
                "KestBuildOptions ends where its last field does, as at 1.0");
-_Static_assert(sizeof(KestStartOptions) == KEST_START_OPTIONS_SIZE_1_0,
-               "KestStartOptions ends where its last field does, as at 1.0");
+_Static_assert(sizeof(KestStartOptions) ==
+                   offsetof(KestStartOptions, walk_floor) + sizeof(uint64_t),
+               "KestStartOptions ends where its last field does");
+_Static_assert(KEST_START_OPTIONS_SIZE_1_0 < sizeof(KestStartOptions),
+               "KestStartOptions of 1.0's size is still the least a host "
+               "may hand over");
 _Static_assert(sizeof(KestLimits) == KEST_LIMITS_SIZE_1_0,
                "KestLimits ends where its last field does, as at 1.0");
 _Static_assert(sizeof(KestCounted) == KEST_COUNTED_SIZE_1_0,
@@ -364,7 +380,8 @@ static bool build_options(const KestBuildOptions *given,
         char said[160];
         snprintf(said, sizeof said,
                  "the options a build was handed are %zu bytes and this "
-                 "library reads %zu, and the rest are not nought",
+                 "library reads %zu, and the rest are set or are more than a "
+                 "later header could add",
                  into->size, sizeof *into);
         kest_diags_say_one(into->errors, into->form == KEST_FORM_JSON, "K0669",
                            said);
@@ -1088,7 +1105,8 @@ bool kest_bound_from(KestBuild *build, const char *name, uint32_t frames,
 }
 
 static KestRuntime *start(KestBuild *build, const KestHost *host,
-                          const KestLimits *limits, bool untrusted) {
+                          const KestLimits *limits, bool untrusted,
+                          uint64_t walk_floor) {
     // A build that is not there is the more likely of the two: `kest_build`
     // answers NULL for a program that did not compile, which is the first
     // thing a host meets, and the next line a host writes is this one. No
@@ -1117,8 +1135,9 @@ static KestRuntime *start(KestBuild *build, const KestHost *host,
         return NULL;
     }
     kest_diags_init(said, own);
-    KestRuntime *runtime = kest_runtime_new(own, &build->module, host, said,
-                                            limits, walk_it(build), untrusted);
+    KestRuntime *runtime = kest_runtime_new(
+        own, &build->module, host, said, limits, walk_it(build), untrusted,
+        walk_floor == 0 ? KEST_WALK_FLOOR : walk_floor);
     if (runtime == NULL) {
         // A machine that never started has nothing to be asked, so what it
         // said on the way out is given to the build: that is what a host has
@@ -1137,7 +1156,8 @@ static KestRuntime *start(KestBuild *build, const KestHost *host,
 }
 
 static KestRuntime *start_untrusted(KestBuild *build, const KestHost *host,
-                                    const KestLimits *limits);
+                                    const KestLimits *limits,
+                                    uint64_t walk_floor);
 
 KestRuntime *kest_start(KestBuild *build, const KestHost *host,
                         const KestStartOptions *options) {
@@ -1187,12 +1207,28 @@ KestRuntime *kest_start(KestBuild *build, const KestHost *host,
         }
         allowed = &limits;
     }
-    return o.untrusted ? start_untrusted(build, host, allowed)
-                       : start(build, host, allowed, false);
+    if (o.walk_floor != 0 && o.walk_floor < KEST_LEAST_WALK_FLOOR) {
+        KestSpan nowhere = {0, 0};
+        kest_diags_in(&build->diags, NULL);
+        kest_diags_add(&build->diags, KEST_SEVERITY_ERROR, "K0672", nowhere,
+                       "a machine was asked to walk its heap after %llu "
+                       "bytes, and the least is %u",
+                       (unsigned long long)o.walk_floor,
+                       (unsigned)KEST_LEAST_WALK_FLOOR);
+        kest_diags_suggest(&build->diags,
+                           "set `walk_floor` to nought for %u bytes, or to "
+                           "%u or more",
+                           (unsigned)KEST_WALK_FLOOR,
+                           (unsigned)KEST_LEAST_WALK_FLOOR);
+        return NULL;
+    }
+    return o.untrusted ? start_untrusted(build, host, allowed, o.walk_floor)
+                       : start(build, host, allowed, false, o.walk_floor);
 }
 
 static KestRuntime *start_untrusted(KestBuild *build, const KestHost *host,
-                                    const KestLimits *limits) {
+                                    const KestLimits *limits,
+                                    uint64_t walk_floor) {
     // A program nobody trusts is one that may never end and may ask for
     // everything, so what bounds it is not a default a host forgot to
     // change: nought is refused here rather than read as no ceiling. Said to
@@ -1219,5 +1255,5 @@ static KestRuntime *start_untrusted(KestBuild *build, const KestHost *host,
     if (!bounded) {
         return NULL;
     }
-    return start(build, host, limits, true);
+    return start(build, host, limits, true, walk_floor);
 }

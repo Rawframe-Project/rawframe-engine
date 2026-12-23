@@ -59,6 +59,12 @@ typedef struct {
     // `KEST_MOST_PLACES` of them says how many it left out rather than stopping
     // where a reader would take it for the end of the list.
     uint32_t left_out;
+    // Where it stood before the list was sorted, which `kest_diags_sort`
+    // writes.
+    uint32_t reported;
+    // Whether it is said only because nothing was wanted of what it is about:
+    // `none` has no type until something says what it is the absence of.
+    bool unwanted;
 } KestDiag;
 
 // A source file, with its line offsets precomputed so a byte offset can be
@@ -89,6 +95,8 @@ typedef struct {
     // rather than passed through every call that might report.
     const KestSource *source;
     bool muted;
+    // How many errors were not kept because of that.
+    uint32_t unheard;
     // Whether something could not be said for want of memory. A diagnostic is
     // written into the arena, so a run with none of it left records nothing,
     // says nothing, and answers with a count of nought -- which every caller
@@ -192,8 +200,28 @@ void kest_diags_in(KestDiags *diags, const KestSource *source);
 
 // Stops anything being recorded, for a pass whose purpose is to find out
 // rather than to report. Reporting the same thing twice is worse than not
-// reporting it once.
-void kest_diags_mute(KestDiags *diags, bool muted);
+// reporting it once. Answers whether it was stopped already, which is what the
+// caller hands back when it is done: one pass runs inside another.
+bool kest_diags_mute(KestDiags *diags, bool muted);
+
+// What a list holds, by what each says and where.
+typedef struct {
+    uint32_t *at;
+    uint32_t room;
+    uint32_t upto;
+} KestSpoken;
+
+// Takes out everything from `from` on that an earlier one says word for word at
+// the same place. `said` begins empty and is handed in again for the next.
+void kest_diags_once(KestDiags *diags, KestSpoken *said, uint32_t from);
+
+// Says of the last one that it is there only because nothing was wanted.
+void kest_diags_unwanted(KestDiags *diags);
+
+// Takes out everything of that kind from `from` on, where something else was
+// said: `otherwise`, or an error among them of another kind. Where nothing was,
+// they stay, because a refusal nobody is told of is worse than either.
+void kest_diags_drop_unwanted(KestDiags *diags, uint32_t from, bool otherwise);
 
 // What the words a message is written in say about the numbers put in them.
 // A `%u` handed an `i64` prints a number nobody wrote, and it is the one kind

@@ -37,7 +37,7 @@ handle crate_opened opened
 provide pricing price
 ```
 
-A mod with code names one program, compiled from the `kest.project` beside it. It runs on its own machine under Kest's untrusted profile, with only doors marked safe for untrusted code, its own heap (`kest.mod_heap_bytes`) and fuel per handler (`kest.mod_fuel_per_handler`). A handler that fails or runs out of fuel changes nothing.
+A mod with code names one program, compiled from the `kest.project` beside it. It runs on its own machine under Kest's untrusted profile, with only doors marked safe for untrusted code, its own heap (`kest.mod_heap_bytes`) and fuel per handler (`kest.mod_fuel_per_handler`). A handler that fails or runs out of fuel changes nothing. A player's machine compiles the program as the mod is loaded, and refuses one that asks for more than 64 MB or far more work than any game takes.
 
 ## Playing with mods
 

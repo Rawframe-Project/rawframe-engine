@@ -13,6 +13,11 @@ import std.fdlibm
 // IEEE-754 rounds a square root correctly, and a floor and a ceiling round
 // nothing.
 
+// Half a turn and a whole one, in radians. The nearest `f64` to each; an `f32`
+// is `f32(math.PI)`.
+const PI: f64 = float(u64(0x400921FB54442D18))
+const TAU: f64 = float(u64(0x401921FB54442D18))
+
 extern fn Math.sqrt(value: f64) -> f64 no.alloc deterministic
 extern fn Math.floor(value: f64) -> f64 no.alloc deterministic
 extern fn Math.ceil(value: f64) -> f64 no.alloc deterministic
@@ -50,10 +55,9 @@ fn max(a: f64, b: f64) -> f64 no.alloc no.host deterministic {
 }
 
 // The smallest `i32` is one further out than the largest, so its distance from
-// nought is not an `i32` and `abs` of it is itself: negating it wraps, which is
-// what arithmetic does at the end of a width. Nothing here refuses
-// it, because a value that wraps is what its type says happens; a program that
-// cannot have that answer holds the value away from the edge before asking.
+// nought is not an `i32`, and `abs` of it stops the program as negating it
+// does. A program that can be handed that number holds it away from the edge
+// before asking, or widens it first.
 fn abs(value: i32) -> i32 no.alloc no.host deterministic {
     return if value < 0 -> 0 - value else -> value
 }
@@ -158,6 +162,43 @@ fn pow(base: f64, exponent: f64) -> f64 no.alloc no.host deterministic {
     return fdlibm.pow(base, exponent)
 }
 
+// `e` to the power of `value`. `1.0 - math.exp(-rate * dt)` is how much of the
+// way to go in a step of `dt` seconds to arrive as fast at any frame rate.
+fn exp(value: f64) -> f64 no.alloc no.host deterministic {
+    return fdlibm.exp(value)
+}
+
+fn exp(value: f32) -> f32 no.alloc no.host deterministic {
+    return f32(fdlibm.exp(f64(value)))
+}
+
+// The power of `e`, of two and of ten that `value` is. Of nought each is an
+// infinity below nought, and of a number below nought it is not a number, as
+// `sqrt` of one is.
+fn log(value: f64) -> f64 no.alloc no.host deterministic {
+    return fdlibm.log(value)
+}
+
+fn log(value: f32) -> f32 no.alloc no.host deterministic {
+    return f32(fdlibm.log(f64(value)))
+}
+
+fn log2(value: f64) -> f64 no.alloc no.host deterministic {
+    return fdlibm.log2(value)
+}
+
+fn log2(value: f32) -> f32 no.alloc no.host deterministic {
+    return f32(fdlibm.log2(f64(value)))
+}
+
+fn log10(value: f64) -> f64 no.alloc no.host deterministic {
+    return fdlibm.log10(value)
+}
+
+fn log10(value: f32) -> f32 no.alloc no.host deterministic {
+    return f32(fdlibm.log10(f64(value)))
+}
+
 // Where two numbers point, in radians from the positive `x` axis and between
 // -pi and pi. A program turning towards something has a difference and wants
 // an angle, and working that out from `sin` and `cos` is working backwards.
@@ -200,7 +241,8 @@ fn tan(value: f32) -> f32 no.alloc no.host deterministic {
 }
 
 // Nothing outside -1 to 1 has an angle, and asking for one is a question with
-// no answer rather than a number to make up.
+// no answer rather than a number to make up. NaN is a number that has gone
+// wrong already, not one outside, and answers NaN as it does everywhere here.
 fn asin(value: f64) -> f64? no.alloc deterministic {
     if value < 0.0 - 1.0 || value > 1.0 {
         return none
@@ -285,4 +327,78 @@ fn lerp(from: f32, to: f32, amount: f32) -> f32 no.alloc no.host deterministic {
 
 fn lerp(from: f64, to: f64, amount: f64) -> f64 no.alloc no.host deterministic {
     return from + (to - from) * amount
+}
+
+// The length of the side across from a right angle between sides of `x` and
+// `y`. It is right wherever the length itself fits, though the squares of the
+// sides may not.
+fn hypot(x: f64, y: f64) -> f64 no.alloc deterministic {
+    let sum = fdlibm.squares(x, y)
+    if sum.scale == 0.0 {
+        return sum.square
+    }
+    return sum.scale * Math.sqrt(sum.square)
+}
+
+fn hypot(x: f32, y: f32) -> f32 no.alloc deterministic {
+    return f32(hypot(f64(x), f64(y)))
+}
+
+// `value` moved by whole steps of `around`, which is above nought, until it is
+// from nought up to `around`, and never `around` itself: a heading held within
+// a turn, a place on a ring, a texture that repeats. Below nought it comes in
+// from the top, where `%` keeps the sign. The remainder is exact, so this is
+// right however many steps away `value` is.
+fn wrap(value: f64, around: f64) -> f64 no.alloc no.host deterministic {
+    let rest = value % around
+    if rest < 0.0 {
+        // A hair below nought is `around` once it is rounded.
+        let within = rest + around
+        return if within >= around -> 0.0 else -> within
+    }
+    // Nought come to from below is written without its sign.
+    return rest + 0.0
+}
+
+fn wrap(value: f32, around: f32) -> f32 no.alloc no.host deterministic {
+    let rest = value % around
+    if rest < 0.0 {
+        // A hair below nought is `around` once it is rounded.
+        let within = rest + around
+        return if within >= around -> 0.0 else -> within
+    }
+    // Nought come to from below is written without its sign.
+    return rest + 0.0
+}
+
+// How far `value` is from `from` to `to`, held between 0 and 1 and eased at
+// both ends. `from` may be the larger, and the answer then falls as `value`
+// grows. Between two that are one there is a step: 0 below it, 1 at it and
+// above. What is not a number answers as itself.
+fn smoothstep(from: f64, to: f64, value: f64) -> f64 no.alloc no.host deterministic {
+    if from == to {
+        return if value < from -> 0.0 else if value >= from -> 1.0 else -> value
+    }
+    let t = (value - from) / (to - from)
+    if t <= 0.0 {
+        return 0.0
+    }
+    if t >= 1.0 {
+        return 1.0
+    }
+    return t * t * (3.0 - 2.0 * t)
+}
+
+fn smoothstep(from: f32, to: f32, value: f32) -> f32 no.alloc no.host deterministic {
+    if from == to {
+        return if value < from -> 0.0 else if value >= from -> 1.0 else -> value
+    }
+    let t = (value - from) / (to - from)
+    if t <= 0.0 {
+        return 0.0
+    }
+    if t >= 1.0 {
+        return 1.0
+    }
+    return t * t * (3.0 - 2.0 * t)
 }

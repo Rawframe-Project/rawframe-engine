@@ -97,13 +97,14 @@ result::Status checkAbi() {
 }
 
 /// What a build is handed: the library named, if one is, its report written
-/// into `errors` as text, and the room it compiles in.
+/// into `errors` as text, and the room and the work it may take.
 KestBuildOptions buildOptions(const CompileSettings& settings, ReportFile& errors) {
     KestBuildOptions options = kest_build_options();
     options.library = settings.library.empty() ? nullptr : settings.library.c_str();
     options.errors = errors.file();
     options.form = KEST_FORM_TEXT;
     options.room = settings.roomBytes;
+    options.work = settings.work;
     return options;
 }
 
@@ -159,11 +160,11 @@ Program::~Program() = default;
 result::Result<std::shared_ptr<const Program>>
 Program::compile(std::span<const SourceFile> files, const CompileSettings& settings, std::string* report) {
     RAWFRAME_TRY(checkAbi());
-    if (files.empty() || settings.roomBytes == 0) {
+    if (files.empty() || settings.roomBytes == 0 || settings.work == 0) {
         return result::fail(result::ErrorClass::InvalidArgument,
                             kKestDomain,
                             code(KestError::DoesNotCompile),
-                            "a program needs at least one file and a finite room to compile in");
+                            "a program needs at least one file, and finite room and work to compile in");
     }
     std::vector<KestFile> handed;
     handed.reserve(files.size());
@@ -179,11 +180,11 @@ Program::compile(std::span<const SourceFile> files, const CompileSettings& setti
 result::Result<std::shared_ptr<const Program>>
 Program::compileFile(const std::string& path, const CompileSettings& settings, std::string* report) {
     RAWFRAME_TRY(checkAbi());
-    if (path.empty() || settings.roomBytes == 0) {
+    if (path.empty() || settings.roomBytes == 0 || settings.work == 0) {
         return result::fail(result::ErrorClass::InvalidArgument,
                             kKestDomain,
                             code(KestError::DoesNotCompile),
-                            "a program needs a path and a finite room to compile in");
+                            "a program needs a path, and finite room and work to compile in");
     }
     ReportFile errors;
     const KestBuildOptions kOptions = buildOptions(settings, errors);

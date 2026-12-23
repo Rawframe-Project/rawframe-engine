@@ -16,7 +16,7 @@ Kest is the one language for gameplay and tooling. A game is a Kest program plus
 
 A program runs on a machine with its own stack and heap. A machine is thread-affine: one thread calls it at a time, and only `cancel` may come from another. Every machine has finite limits: its heap and its fuel are required, and its stack and call depth default to the least the program provably needs, or the start is refused when Kest cannot prove one.
 
-Fuel is the number of steps a call may take. A system has one budget per tick, spent across every archetype it runs over (`kest.fuel_per_system`, `kest.heap_bytes`); a system that runs out is stopped and changes nothing that tick. A system that never ends therefore costs its fuel, not the server.
+Fuel is the number of steps a call may take. A system has one budget per tick, spent across every archetype it runs over (`kest.fuel_per_system`, `kest.heap_bytes`); a system that runs out is stopped and changes nothing that tick. A system that never ends therefore costs its fuel, not the server. Compiling has limits of its own (`CompileSettings`), since a client compiles what it downloaded: its memory, and its work in a count that is the same on every machine.
 
 Who wrote the code decides what it may do. A game's own program is trusted. A mod's runs on a machine of its own under Kest's untrusted profile: only what the verifier proved runs, within its heap and fuel ceilings, and only doors marked safe for untrusted code bind.
 

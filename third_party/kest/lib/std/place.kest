@@ -1,0 +1,56 @@
+module std.place
+
+import std.math
+import std.turn
+
+// Where something is, in a world too wide for `f32`: ten kilometers from the
+// origin an `f32` holds a place to a millimeter, and a thousand from it to six
+// centimeters. An `f64` holds it to far less than a hair anywhere on a planet.
+//
+// Only where something is needs the width. What is near it, an offset or a
+// speed, is a `vec3`, which has the operators; so a place is moved by a `vec3`
+// and two places are a `vec3` apart, and there are no other vectors to learn.
+
+struct Place {
+    x: f64
+    y: f64
+    z: f64
+}
+
+// A place and which way what stands there is turned, which is what everything
+// fixed to it is found from.
+struct Frame {
+    at: Place
+    turn: turn.Turn
+}
+
+fn moved(at: Place, by: vec3) -> Place no.alloc no.host deterministic {
+    return Place(at.x + f64(by.x), at.y + f64(by.y), at.z + f64(by.z))
+}
+
+// Part of the way from one to the other, and past either end for an amount
+// outside 0 to 1.
+fn between(from: Place, to: Place, amount: f64) -> Place no.alloc no.host deterministic {
+    return Place(
+        math.lerp(from.x, to.x, amount),
+        math.lerp(from.y, to.y, amount),
+        math.lerp(from.z, to.z, amount)
+    )
+}
+
+// From one to the other, as an offset. Taken away in `f64` and only then made
+// an `f32`: the other way round, two places near each other and far from the
+// origin would be nought apart.
+fn apart(from: Place, to: Place) -> vec3 no.alloc no.host deterministic {
+    return vec3(f32(to.x - from.x), f32(to.y - from.y), f32(to.z - from.z))
+}
+
+fn distance(a: Place, b: Place) -> f64 no.alloc deterministic {
+    return math.hypot(math.hypot(b.x - a.x, b.y - a.y), b.z - a.z)
+}
+
+// Where something fixed to a frame is, `offset` from it along its own axes:
+// a wheel under a carriage, a lamp on its front, a seat in it.
+fn within(frame: Frame, offset: vec3) -> Place no.alloc no.host deterministic {
+    return moved(frame.at, turn.turned(frame.turn, offset))
+}
