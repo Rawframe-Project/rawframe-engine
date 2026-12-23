@@ -1,5 +1,8 @@
 #include "sampled.h"
 
+#include <algorithm>
+#include <ranges>
+
 namespace rawframe::render_scene_gpu {
 
 std::vector<std::uint64_t> sampledTexturesOf(const render_scene::SceneFrame& scene) {
@@ -36,33 +39,29 @@ std::vector<std::uint64_t> sampledTexturesOf(const render_scene::SceneFrame& sce
             ids.push_back(kDecal.normal);
         }
     }
-    // Each draw's material's maps, its shadows' too.
+    // Every map of each material something is drawn with, or shades with, once
+    // however much is: a wood's hundreds of casters have one between them.
+    std::vector<bool> listed(scene.textures.size(), false);
+    const auto kMaps = [&](std::uint32_t material) {
+        if (material >= listed.size() || listed[material]) {
+            return;
+        }
+        listed[material] = true;
+        scene.textures[material].forEach([&ids](const render_scene::SceneTexture& texture) {
+            ids.push_back(texture.id);
+        });
+    };
     for (const std::vector<render_scene::SceneDraw>* kList :
          {&scene.draws, &scene.shadows.casters, &scene.lightShadows.casters}) {
         for (const render_scene::SceneDraw& draw : *kList) {
-            if (draw.material >= scene.textures.size()) {
-                continue;
-            }
-            scene.textures[draw.material].forEach([&ids](const render_scene::SceneTexture& texture) {
-                ids.push_back(texture.id);
-            });
+            kMaps(draw.material);
         }
     }
-    // Each cover's and each stand's materials' maps.
-    const auto kMaps = [&](const std::map<std::uint64_t, std::uint32_t>& materials) {
-        for (const auto& [kId, kPlace] : materials) {
-            if (kPlace < scene.textures.size()) {
-                scene.textures[kPlace].forEach([&ids](const render_scene::SceneTexture& texture) {
-                    ids.push_back(texture.id);
-                });
-            }
-        }
-    };
     for (const render_scene::SceneCover& kCover : scene.covers) {
-        kMaps(kCover.materials);
+        std::ranges::for_each(kCover.materials | std::views::values, kMaps);
     }
     for (const render_scene::SceneStand& kStand : scene.stands) {
-        kMaps(kStand.materials);
+        std::ranges::for_each(kStand.materials | std::views::values, kMaps);
     }
     return ids;
 }

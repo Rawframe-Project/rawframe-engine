@@ -8,6 +8,7 @@
 #include "clusters.h"
 #include "covers.h"
 #include "lights.h"
+#include "placements.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/world/column_query.h"
@@ -117,19 +118,11 @@ struct Scene::State {
     bool gradedSky = false;
     std::vector<const ModelInstance*> order;
     SceneFrame frame;
-    /// What a frame drew of a model: its turn and scale, and its place in the
-    /// World.
-    struct Placement {
-        std::array<float, 9> turned{};
-        std::array<double, 3> position{};
-        /// The palette it was posed with, if posed.
-        std::vector<Matrix> palette;
-    };
     /// What a later frame measures its motion from: each model as it was drawn,
     /// by entity and component; the World's time and wind; the eye, if it saw,
     /// and its view and projection, unjittered; and whether it was metered.
     struct Drawn {
-        std::map<std::pair<world::EntityHandle, std::uint32_t>, Placement> placed;
+        Placements placed;
         std::optional<double> seconds;
         std::optional<SceneWind> wind;
         std::optional<std::array<double, 3>> eye;
