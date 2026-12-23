@@ -132,7 +132,6 @@ render_scene::SceneDraw placed(const mesh::Mesh& mesh, std::uint64_t id) {
     for (std::size_t column = 0; column < 3; ++column) {
         for (std::size_t row = 0; row < 3; ++row) {
             draw.model[(column * 4) + row] = kTurn[row][column] * kScale;
-            draw.normal[(column * 4) + row] = kTurn[row][column];
         }
     }
     // The middle moved three radii ahead of the eye.
@@ -266,7 +265,6 @@ render_scene::SceneDraw ball() {
     render_scene::SceneDraw draw{.mesh = render_scene::kSphere, .color = {1, 1, 1, 1}};
     for (std::size_t axis = 0; axis < 3; ++axis) {
         draw.model[(axis * 4) + axis] = 1;
-        draw.normal[(axis * 4) + axis] = 1;
     }
     draw.model[14] = -3.4F;
     draw.model[15] = 1;

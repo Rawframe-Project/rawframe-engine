@@ -183,29 +183,27 @@ result::Status Pipelines::make() {
     RAWFRAME_TRY(makeShader(kTemporalContainer, temporalShader));
     RAWFRAME_TRY(makeShader(kSkyContainer, skyShader));
     RAWFRAME_TRY(makeShader(kMeterContainer, meterShader));
-    // Each vertex of the mesh, then each draw's placement, then each vertex
-    // as it was the frame before.
-    static constexpr std::array<mrhiVertexBufferLayout, 3> kBuffers = {
-        mrhiVertexBufferLayout{.stride = kVertexBytes, .stepMode = mrhi_stepVertex},
+    // Each vertex's position, then each draw's placement, then the rest of
+    // each vertex, then its position as it was the frame before.
+    static constexpr std::array<mrhiVertexBufferLayout, 4> kBuffers = {
+        mrhiVertexBufferLayout{.stride = kPositionBytes, .stepMode = mrhi_stepVertex},
         mrhiVertexBufferLayout{.stride = kInstanceBytes, .stepMode = mrhi_stepInstance},
-        mrhiVertexBufferLayout{.stride = kVertexBytes, .stepMode = mrhi_stepVertex}};
-    static constexpr std::array<mrhiVertexAttribute, 16> kAttributes = {
+        mrhiVertexBufferLayout{.stride = kShadingBytes, .stepMode = mrhi_stepVertex},
+        mrhiVertexBufferLayout{.stride = kPositionBytes, .stepMode = mrhi_stepVertex}};
+    // A caster reads all but the last four: where it was the frame before.
+    static constexpr std::array<mrhiVertexAttribute, 12> kAttributes = {
         mrhiVertexAttribute{.buffer = 0, .location = 0, .format = mrhi_vertexFloat32x3, .offset = 0},
-        mrhiVertexAttribute{.buffer = 0, .location = 1, .format = mrhi_vertexFloat32x3, .offset = 12},
-        mrhiVertexAttribute{.buffer = 0, .location = 13, .format = mrhi_vertexFloat32x2, .offset = 24},
+        mrhiVertexAttribute{.buffer = 2, .location = 1, .format = mrhi_vertexUint32x2, .offset = 0},
+        mrhiVertexAttribute{.buffer = 2, .location = 13, .format = mrhi_vertexFloat32x2, .offset = 8},
         mrhiVertexAttribute{.buffer = 1, .location = 2, .format = mrhi_vertexFloat32x4, .offset = 0},
         mrhiVertexAttribute{.buffer = 1, .location = 3, .format = mrhi_vertexFloat32x4, .offset = 16},
         mrhiVertexAttribute{.buffer = 1, .location = 4, .format = mrhi_vertexFloat32x4, .offset = 32},
-        mrhiVertexAttribute{.buffer = 1, .location = 5, .format = mrhi_vertexFloat32x3, .offset = 48},
-        mrhiVertexAttribute{.buffer = 1, .location = 6, .format = mrhi_vertexFloat32x3, .offset = 60},
-        mrhiVertexAttribute{.buffer = 1, .location = 7, .format = mrhi_vertexFloat32x3, .offset = 72},
-        mrhiVertexAttribute{.buffer = 1, .location = 8, .format = mrhi_vertexFloat32x4, .offset = 84},
-        mrhiVertexAttribute{.buffer = 1, .location = 9, .format = mrhi_vertexFloat32x4, .offset = 100},
-        mrhiVertexAttribute{.buffer = 1, .location = 10, .format = mrhi_vertexFloat32x4, .offset = 116},
-        mrhiVertexAttribute{.buffer = 1, .location = 11, .format = mrhi_vertexFloat32x4, .offset = 132},
-        mrhiVertexAttribute{.buffer = 1, .location = 12, .format = mrhi_vertexFloat32, .offset = 148},
-        mrhiVertexAttribute{.buffer = 0, .location = 14, .format = mrhi_vertexFloat32x4, .offset = 32},
-        mrhiVertexAttribute{.buffer = 2, .location = 15, .format = mrhi_vertexFloat32x3, .offset = 0}};
+        mrhiVertexAttribute{.buffer = 1, .location = 8, .format = mrhi_vertexFloat32x4, .offset = 48},
+        mrhiVertexAttribute{.buffer = 1, .location = 12, .format = mrhi_vertexFloat32, .offset = 112},
+        mrhiVertexAttribute{.buffer = 1, .location = 9, .format = mrhi_vertexFloat32x4, .offset = 64},
+        mrhiVertexAttribute{.buffer = 1, .location = 10, .format = mrhi_vertexFloat32x4, .offset = 80},
+        mrhiVertexAttribute{.buffer = 1, .location = 11, .format = mrhi_vertexFloat32x4, .offset = 96},
+        mrhiVertexAttribute{.buffer = 3, .location = 15, .format = mrhi_vertexFloat32x3, .offset = 0}};
     mrhiGraphicsPipelineDef models = mrhiDefaultGraphicsPipelineDef();
     models.shader = sceneShader;
     models.vertexEntry = "vs";
@@ -239,25 +237,14 @@ result::Status Pipelines::make() {
     // coordinates, which a material moving its vertices reads, and
     // its material, which WGSL keeps in the caster's struct though only a
     // masked caster reads it.
-    static constexpr std::array<mrhiVertexAttribute, 11> kCasterAttributes = {kAttributes[0],
-                                                                              kAttributes[1],
-                                                                              kAttributes[2],
-                                                                              kAttributes[3],
-                                                                              kAttributes[4],
-                                                                              kAttributes[5],
-                                                                              kAttributes[6],
-                                                                              kAttributes[7],
-                                                                              kAttributes[8],
-                                                                              kAttributes[9],
-                                                                              kAttributes[13]};
+    constexpr std::uint32_t kCasterAttributes = kAttributes.size() - 4;
     mrhiGraphicsPipelineDef casters = prepass;
     constexpr std::string_view kCastingLabel = "rawframe.scene.shadows";
     casters.label = kCastingLabel.data();
     casters.labelLength = kCastingLabel.size();
     casters.shader = shadowShader;
-    casters.vertexBufferCount = 2;
-    casters.vertexAttributes = kCasterAttributes.data();
-    casters.vertexAttributeCount = static_cast<std::uint32_t>(kCasterAttributes.size());
+    casters.vertexBufferCount = 3;
+    casters.vertexAttributeCount = kCasterAttributes;
     casters.depthStencilFormat = kShadowFormat;
     casters.depthBiasSlopeScale = -2.0F;
     RAWFRAME_TRY(ask(casters, casting));

@@ -92,6 +92,7 @@ namespace {
 constexpr auto kInInputs = std::to_array<std::string_view>({"in"});
 constexpr auto kNameParams = std::to_array<std::string_view>({"name"});
 constexpr auto kChannelParams = std::to_array<std::string_view>({"channel"});
+constexpr auto kSetParams = std::to_array<std::string_view>({"set"});
 constexpr auto kScaleParams = std::to_array<std::string_view>({"scale"});
 constexpr auto kPatternParams = std::to_array<std::string_view>({"pattern"});
 constexpr auto kOperatorParams = std::to_array<std::string_view>({"operator"});
@@ -112,6 +113,7 @@ constexpr auto kTexelOutputs = std::to_array<std::string_view>({"alpha", "color"
 constexpr auto kOut = std::to_array<std::string_view>({"out"});
 constexpr auto kColorOutputs = std::to_array<std::string_view>({"alpha", "color"});
 constexpr auto kUvOutputs = std::to_array<std::string_view>({"uv"});
+constexpr auto kValuesOutputs = std::to_array<std::string_view>({"color", "values"});
 constexpr auto kRGBOutputs = std::to_array<std::string_view>({"b", "g", "r"});
 constexpr auto kRGBAOutputs = std::to_array<std::string_view>({"a", "b", "g", "r"});
 constexpr auto kXYOutputs = std::to_array<std::string_view>({"x", "y"});
@@ -152,6 +154,7 @@ constexpr auto kOwnNodes =
                             {kSeparate2Type, {{}, kInInputs, kXYOutputs}},
                             {kSwizzleType, {kPatternParams, kInInputs, kOut}},
                             {kVertexColorType, {{}, {}, kColorOutputs}},
+                            {kVertexValuesType, {kSetParams, {}, kValuesOutputs}},
                             {kViewDirectionType, {{}, {}, kDirectionOutputs}},
                             {kWorldTangentType, {{}, {}, kTangentOutputs}},
                             {kCompareType, {kOperatorParams, kABInputs, kOut}},
@@ -205,6 +208,18 @@ result::Result<std::uint32_t> uvIn(const graph::Node& node) {
         return invalid("a uv node's channel is from one to seven, when not nought");
     }
     return static_cast<std::uint32_t>(*kNumber);
+}
+
+result::Result<std::uint32_t> valuesIn(const graph::Node& node) {
+    RAWFRAME_TRY_ASSIGN(const auto kParts, ownPartsOf(node));
+    const Value* kSet = kParts.first->find("set");
+    if (kSet == nullptr) {
+        return 0U;
+    }
+    if (kSet->kind() != Value::Kind::Number || kSet->integer() != 1) {
+        return invalid("a mesh's second set of values is set 1, and its first is left out");
+    }
+    return 1U;
 }
 
 result::Result<Operand> operandOf(const Graph& surface, const Value& value) {
@@ -780,6 +795,8 @@ result::Status nodeChecked(const Graph& surface, const graph::Node& node) {
         RAWFRAME_TRY(timeIn(node));
     } else if (typeOf(node) == kWindType) {
         RAWFRAME_TRY(windIn(surface, node));
+    } else if (typeOf(node) == kVertexValuesType) {
+        RAWFRAME_TRY(valuesIn(node));
     } else if (typeOf(node) == kWorldPositionType || typeOf(node) == kWorldNormalType ||
                typeOf(node) == kVertexColorType || typeOf(node) == kViewDirectionType ||
                typeOf(node) == kWorldTangentType || typeOf(node) == kFrontFacingType) {
@@ -912,6 +929,10 @@ result::Result<std::optional<Carried>> findCarried(const Graph& surface, const g
     if (kType == kVertexColorType) {
         RAWFRAME_TRY(streamIn(*kSource));
         return std::optional{from.output == "color" ? Carried::Color3 : Carried::Float};
+    }
+    if (kType == kVertexValuesType) {
+        RAWFRAME_TRY(valuesIn(*kSource));
+        return std::optional{from.output == "color" ? Carried::Color3 : Carried::Vec4};
     }
     if (kType == kTimeType) {
         RAWFRAME_TRY(timeIn(*kSource));

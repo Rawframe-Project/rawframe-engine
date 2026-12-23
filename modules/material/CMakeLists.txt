@@ -51,6 +51,12 @@ if(TARGET rawframe_material_tests)
     rawframe_embedded_file(TARGET rawframe_material_tests
                            FILE "${PROJECT_SOURCE_DIR}/modules/render_scene_gpu/tests/materials/windy_graph.slang"
                            HEADER "windy_graph.h" SYMBOL "kWindyGraph")
+    # A graph colored and lifted by its mesh's own values, and its Slang.
+    rawframe_embedded_file(TARGET rawframe_material_tests FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/seeds/valued.material"
+                           HEADER "valued_material.h" SYMBOL "kValuedMaterial")
+    rawframe_embedded_file(TARGET rawframe_material_tests
+                           FILE "${PROJECT_SOURCE_DIR}/modules/render_scene_gpu/tests/materials/valued_graph.slang"
+                           HEADER "valued_graph.h" SYMBOL "kValuedGraph")
     # A graph reading textures in both stages, and its Slang.
     rawframe_embedded_file(TARGET rawframe_material_tests FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/seeds/heights.material"
                            HEADER "heights_material.h" SYMBOL "kHeightsMaterial")

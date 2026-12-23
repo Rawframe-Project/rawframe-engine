@@ -42,5 +42,6 @@ Without the shader toolchain, a program material is refused by the cook and ever
 
 - An unconnected input at its default is left out of the document; writing the default is refused, so a document has one form.
 - A program material reads at most six textures in the fragment stage and eight in the vertex stage; one read in both counts in each. A device lets a stage bind sixteen; the scene's fragment stage binds ten of its own and declares its four material slots in every container, used or not, so the six fill those four first.
+- A mesh's values (`rawframe/vertex_values@1`) go to the fragment stage only in containers of a graph that reads them there, two four-part inputs at most; the vertex stage reads them from the mesh's buffer.
 - In the vertex stage a texture is sampled only at a level the graph names (`sample_texture_2d`'s `level`), or read by the texel (`texel_2d`): no pixel's size picks a level there. A normal map and a tangent are refused in it.
 - A material input left unread by a fragment entry is dropped by Slang, which is why the check refuses fragment inputs that are never read.

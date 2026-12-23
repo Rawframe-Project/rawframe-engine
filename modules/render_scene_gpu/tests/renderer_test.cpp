@@ -56,9 +56,6 @@ SceneFrame lamplit(bool spot) {
     floor.model[0] = 10;
     floor.model[5] = 0.1F;
     floor.model[10] = 10;
-    floor.normal[0] = 0.1F;
-    floor.normal[5] = 10;
-    floor.normal[10] = 0.1F;
     floor.model[13] = -2;
     SceneDraw cube = box(8, 0.5F, {1, 1, 1, 1});
     cube.model[13] = -1.4F;
@@ -277,9 +274,6 @@ RAWFRAME_TEST(TheSunCastsShadows) {
     floor.model[0] = 10;
     floor.model[5] = 0.1F;
     floor.model[10] = 10;
-    floor.normal[0] = 0.1F;
-    floor.normal[5] = 10;
-    floor.normal[10] = 0.1F;
     floor.model[13] = -2;
     frame.draws = {floor, box(8, 0.5F, {1, 1, 1, 1})};
     // Both cast into every cascade.
@@ -333,9 +327,6 @@ RAWFRAME_TEST(PointAndSpotLightsLightWhatTheyReach) {
     floor.model[0] = 10;
     floor.model[5] = 0.1F;
     floor.model[10] = 10;
-    floor.normal[0] = 0.1F;
-    floor.normal[5] = 10;
-    floor.normal[10] = 0.1F;
     floor.model[13] = -2;
     frame.draws = {floor};
     const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
@@ -394,9 +385,6 @@ RAWFRAME_TEST(LampsSharingAClusterEachLightWithTheirOwnColor) {
     floor.model[0] = 10;
     floor.model[5] = 0.1F;
     floor.model[10] = 10;
-    floor.normal[0] = 0.1F;
-    floor.normal[5] = 10;
-    floor.normal[10] = 0.1F;
     floor.model[13] = -2;
     frame.draws = {floor};
     frame.lights3d = {{.position = {-3, -1, -8}, .range = 2.5F, .intensity = {3, 0, 0}},
@@ -773,10 +761,6 @@ RAWFRAME_TEST(FxaaSoftensSlantedEdgesAlone) {
     turned.model[1] = 2 * kSin;
     turned.model[4] = -2 * kSin;
     turned.model[5] = 2 * kCos;
-    turned.normal[0] = kCos / 2;
-    turned.normal[1] = kSin / 2;
-    turned.normal[4] = -kSin / 2;
-    turned.normal[5] = kCos / 2;
     frame.draws = {turned};
     const auto kHard = drawn(**framer, **made, frame, kMeshes);
     frame.fxaa = true;

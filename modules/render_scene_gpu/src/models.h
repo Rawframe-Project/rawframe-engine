@@ -20,7 +20,7 @@
 namespace rawframe::render_scene_gpu {
 
 /// The slots of the scene's table, as the lit shaders read it.
-inline constexpr std::size_t kTableSlots = 29;
+inline constexpr std::size_t kTableSlots = 30;
 
 /// What a frame's models' passes draw with: the pipelines, the meshes and
 /// textures held, the frame's placements and their runs, and the scene's

@@ -5,6 +5,7 @@
 // exactly, nor one that glows without end.
 
 #include "fixture.h"
+#include "rawframe/mesh/shape.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render_scene_gpu/renderer.h"
 #include "rawframe/test/test.h"
@@ -16,6 +17,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <limits>
+#include <memory>
 #include <vector>
 
 using namespace rawframe;
@@ -131,21 +133,25 @@ RAWFRAME_TEST(ASurfaceThatFacesTheEyeIsNeverBlack) {
     if (!framer.has_value()) {
         return;
     }
-    const auto kBall = render_scene::engineMesh(render_scene::kSphere);
-    const render_scene_gpu::MeshSource kMeshes = [&](std::uint64_t) {
-        return kBall;
-    };
     // The inside of a ball about the eye, its normals turned inward: every
     // pixel's surface faces the eye exactly, and the cosine between them
     // rounds to a hair over one in about a quarter of them. With the bloom
     // one that is not a number would take the whole picture.
     SceneFrame frame = looking();
     frame.shadows.count = 0;
-    SceneDraw inside = box(0, 3, {1, 1, 1, 1}, render_scene::kSphere);
-    for (std::size_t axis = 0; axis < 3; ++axis) {
-        inside.normal[(axis * 4) + axis] *= -1;
+    frame.draws = {box(0, 3, {1, 1, 1, 1})};
+    const auto kSphere = render_scene::engineMesh(render_scene::kSphere);
+    mesh::Shape inside{.positions = kSphere->positions,
+                       .indices = kSphere->indices,
+                       .parts = {{.indexCount = static_cast<std::uint32_t>(kSphere->indices.size())}}};
+    for (const mesh::Shading& kShading : kSphere->shading) {
+        const mesh::Vector3 kOut = mesh::normalOf(kShading);
+        inside.normals.push_back({-kOut[0], -kOut[1], -kOut[2]});
     }
-    frame.draws = {inside};
+    const auto kBall = std::make_shared<const mesh::Mesh>(*mesh::cooked(inside));
+    const render_scene_gpu::MeshSource kMeshes = [&](std::uint64_t) {
+        return kBall;
+    };
     for (const bool kBlooms : {false, true}) {
         auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
         RAWFRAME_EXPECT(made.has_value());

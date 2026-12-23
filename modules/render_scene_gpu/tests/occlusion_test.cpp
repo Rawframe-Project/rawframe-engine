@@ -34,9 +34,6 @@ SceneFrame yard(bool occluded) {
     floor.model[0] = 20;
     floor.model[5] = 0.5F;
     floor.model[10] = 20;
-    floor.normal[0] = 1.0F / 20;
-    floor.normal[5] = 2;
-    floor.normal[10] = 1.0F / 20;
     floor.model[13] = -2.5F;
     render_scene::SceneDraw block = box(5, 1, {1, 0, 0, 1});
     block.model[13] = -1;

@@ -317,9 +317,6 @@ struct SceneDraw {
     std::uint32_t indexCount = 0;
     /// Model space to eye-relative World space: turn, scale, and place.
     Matrix model{};
-    /// Normals' turn: the inverse transpose of the model's upper 3 by 3,
-    /// columns of four with the last nought.
-    Matrix normal{};
     std::array<float, 4> color{1, 1, 1, 1};
     /// Its material's place in the frame's materials: the Model's
     /// when it names one, else its parts' own.

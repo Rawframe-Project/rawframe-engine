@@ -21,10 +21,15 @@
 #include "generated/spaced_graph_shadow_container.h"
 #include "generated/tinted_graph_scene_container.h"
 #include "generated/tinted_graph_shadow_container.h"
+#include "generated/valued_graph_scene_container.h"
+#include "generated/valued_graph_shadow_container.h"
 #include "generated/windy_graph_scene_container.h"
 #include "generated/windy_graph_shadow_container.h"
 #include "programs.h"
+#include "rawframe/base/color.h"
+#include "rawframe/base/half.h"
 #include "rawframe/material/material.h"
+#include "rawframe/mesh/mesh.h"
 #include "rawframe/render/device.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render_scene/wind.h"
@@ -217,9 +222,6 @@ RAWFRAME_TEST(AMaskedProgramMaterialCastsOnlyWhatItsProgramLeaves) {
     floor.model[0] = 10;
     floor.model[5] = 0.1F;
     floor.model[10] = 10;
-    floor.normal[0] = 0.1F;
-    floor.normal[5] = 10;
-    floor.normal[10] = 0.1F;
     floor.model[13] = -2;
     SceneDraw cube = box(8, 0.5F, {1, 1, 1, 1});
     cube.material = 1;
@@ -375,9 +377,6 @@ RAWFRAME_TEST(AMovingMaterialRisesWithThePresentedWorldsTimeAndItsShadowWithIt) 
     floor.model[0] = 10;
     floor.model[5] = 0.1F;
     floor.model[10] = 10;
-    floor.normal[0] = 0.1F;
-    floor.normal[5] = 10;
-    floor.normal[10] = 0.1F;
     floor.model[13] = -2;
     SceneDraw cube = box(8, 0.5F, {1, 0, 0, 1});
     cube.material = 1;
@@ -470,9 +469,6 @@ RAWFRAME_TEST(AMaterialReadsTexturesInBothStages) {
     floor.model[0] = 10;
     floor.model[5] = 0.1F;
     floor.model[10] = 10;
-    floor.normal[0] = 0.1F;
-    floor.normal[5] = 10;
-    floor.normal[10] = 0.1F;
     floor.model[13] = -2;
     SceneDraw cube = box(8, 0.5F, {1, 1, 1, 1});
     cube.material = 1;
@@ -691,15 +687,11 @@ RAWFRAME_TEST(AMirroredModelsFrontCastsTheShadowItsDrawnFrontShould) {
         floor.model[0] = 10;
         floor.model[5] = 0.1F;
         floor.model[10] = 10;
-        floor.normal[0] = 0.1F;
-        floor.normal[5] = 10;
-        floor.normal[10] = 0.1F;
         floor.model[13] = -2;
         SceneDraw one = box(5, 1, {1, 1, 1, 1}, 0x1eaf);
         one.material = 1;
         // Its up along the view, its front up.
         one.model = {across, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, -0.8F, -5, 1};
-        one.normal = {across, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0};
         frame.draws = {floor, one};
         frame.shadows.casters = frame.draws;
         for (std::size_t at = 0; at < frame.shadows.count; ++at) {
@@ -914,4 +906,93 @@ RAWFRAME_TEST(AMaterialReadsItsModelsAndItsEyesSpaces) {
     for (std::size_t channel = 0; channel < 3; ++channel) {
         RAWFRAME_EXPECT(std::abs(kNear.at(channel) - kFar.at(channel)) <= 6);
     }
+}
+
+RAWFRAME_TEST(AMeshIsPaintedAndGivesItsMaterialItsValues) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    // The engine's box with a dark paint at every vertex, and with the paint
+    // and both sets of values: a color, and half a meter up.
+    constexpr std::uint32_t kPaint = 0x102080FF;
+    constexpr std::array<float, 3> kValue = {0.5F, 0.25F, 0.75F};
+    auto painted = std::make_shared<mesh::Mesh>(*render_scene::engineMesh(render_scene::kBox));
+    painted->colors.assign(painted->positions.size(), 0xFF802010U);
+    auto valued = std::make_shared<mesh::Mesh>(*painted);
+    valued->values[0].assign(valued->positions.size(),
+                             {base::halfOf(kValue[0]), base::halfOf(kValue[1]), base::halfOf(kValue[2]), 0});
+    valued->values[1].assign(valued->positions.size(), {0, base::halfOf(0.5F), 0, 0});
+    const render_scene_gpu::MeshSource kMeshes = [&](std::uint64_t id) -> std::shared_ptr<const mesh::Mesh> {
+        return id == 0xa1 ? painted : id == 0xa2 ? valued : render_scene::engineMesh(id);
+    };
+    // Lit, over a floor its shadow falls on: a painted box is a plain one of
+    // that color, and leaves the plain one drawn after it as it is.
+    SceneFrame frame = looking();
+    SceneDraw floor = box(8, 1, {1, 1, 1, 1});
+    floor.model[0] = 10;
+    floor.model[5] = 0.1F;
+    floor.model[10] = 10;
+    floor.model[13] = -2;
+    render_scene::MaterialBlob states = render_scene::noMaterial();
+    states[15] = 1;
+    material::ProgramMaterial moved = *programOf(kValuedGraphScene, kValuedGraphShadow, material::Shading::Unlit);
+    moved.moves = true;
+    frame.materials = {render_scene::noMaterial(), states, states};
+    std::ranges::copy(kValue, frame.materials[2].begin() + material::kBlobFloats);
+    frame.programs = {nullptr,
+                      std::make_shared<const material::ProgramMaterial>(std::move(moved)),
+                      programOf(kTintedGraphScene, kTintedGraphShadow, material::Shading::Unlit)};
+    const auto kPicture = [&](std::uint64_t mesh, std::array<float, 4> color, std::uint32_t with, float up) {
+        SceneDraw shown = box(8, 0.5F, color, mesh);
+        shown.model[12] = -1.5F;
+        shown.model[13] = up;
+        shown.material = with;
+        SceneDraw plain = box(8, 0.5F, {1, 1, 1, 1});
+        plain.model[12] = 1.5F;
+        frame.draws = {shown, plain, floor};
+        for (SceneDraw& draw : frame.draws) {
+            draw.previous = draw.model;
+        }
+        frame.shadows.casters = frame.draws;
+        for (std::size_t at = 0; at < frame.shadows.count; ++at) {
+            frame.shadows.cascades[at].firstCaster = 0;
+            frame.shadows.cascades[at].casterCount = 3;
+        }
+        return (with == 0
+                    ? drawn(**framer, **made, frame, kMeshes)
+                    : drawnWith(
+                          **framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::programModelsDrawn))
+            .value_or(std::vector<std::byte>{});
+    };
+    const auto kFurthest = [](const std::vector<std::byte>& left, const std::vector<std::byte>& right) {
+        int most = left.empty() || left.size() != right.size() ? 255 : 0;
+        for (std::size_t at = 0; most < 255 && at < left.size(); ++at) {
+            most = std::max(most, std::abs(std::to_integer<int>(left[at]) - std::to_integer<int>(right[at])));
+        }
+        return most;
+    };
+    const std::vector<std::byte> kPlain = kPicture(render_scene::kBox, base::colorAndAlphaOf(kPaint), 0, 0);
+    const int kPaintOff = kFurthest(kPicture(0xa1, {1, 1, 1, 1}, 0, 0), kPlain);
+    // The paint tints a program's color as it does the engine's own; the
+    // second set moves the box and its shadow, the first is its color.
+    const std::vector<std::byte> kTinted = kPicture(render_scene::kBox, base::colorAndAlphaOf(kPaint), 2, 0.5F);
+    const int kValueOff = kFurthest(kPicture(0xa2, {1, 1, 1, 1}, 1, 0), kTinted);
+    // A mesh without values gives noughts.
+    const std::array<int, 3> kNone = at(kPicture(render_scene::kBox, {1, 1, 1, 1}, 1, 0), 26, 32);
+    std::printf("the paint %d off, the values %d, a plain mesh's %d %d %d; the pictures %d apart\n",
+                kPaintOff,
+                kValueOff,
+                kNone[0],
+                kNone[1],
+                kNone[2],
+                kFurthest(kPlain, kTinted));
+    RAWFRAME_EXPECT(kPaintOff <= 1 && kValueOff <= 1 && kFurthest(kPlain, kTinted) > 40);
+    RAWFRAME_EXPECT(kNone[0] + kNone[1] + kNone[2] < 12);
 }

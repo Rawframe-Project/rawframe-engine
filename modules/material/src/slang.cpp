@@ -157,6 +157,8 @@ struct Code {
     std::vector<std::string_view> helpers;
     /// Each inline-Slang node's function, by its name.
     std::vector<std::pair<std::string, std::string>> inlined;
+    /// Which of its mesh's sets of values it reads.
+    std::array<bool, 2> values{};
     std::size_t next = 0;
 };
 
@@ -218,6 +220,11 @@ public:
         }
         if (kType == kVertexColorType) {
             return at_ + (from.output == "alpha" ? ".color.a" : ".color.rgb");
+        }
+        if (kType == kVertexValuesType) {
+            RAWFRAME_TRY_ASSIGN(const std::uint32_t kSet, surface_graph::valuesIn(*kNode));
+            code_->values.at(kSet) = true;
+            return at_ + ".values" + std::to_string(kSet) + (from.output == "color" ? ".rgb" : "");
         }
         if (kType == kSeparate2Type) {
             RAWFRAME_TRY_ASSIGN(const surface_graph::Operand kIn, surface_graph::separate2In(surface_, *kNode));
@@ -442,6 +449,10 @@ public:
         return code_->inlined;
     }
 
+    [[nodiscard]] const std::array<bool, 2>& values() const noexcept {
+        return code_->values;
+    }
+
     /// What the stage reads, in the order it first does.
     [[nodiscard]] const std::vector<ProgramTexture>& textures() const noexcept {
         return code_->textures;
@@ -653,7 +664,9 @@ struct OwnTable {
     std::string bindings;
 };
 
-OwnTable ownTableOf(std::span<const ProgramTexture> fragment, std::span<const ProgramTexture> vertex) {
+OwnTable ownTableOf(std::span<const ProgramTexture> fragment,
+                    std::span<const ProgramTexture> vertex,
+                    const std::array<bool, 2>& values) {
     std::vector<ProgramTexture> all{fragment.begin(), fragment.end()};
     all.insert(all.end(), vertex.begin(), vertex.end());
     const std::vector<TextureSlot> kPlaces = textureSlots(all);
@@ -689,6 +702,13 @@ OwnTable ownTableOf(std::span<const ProgramTexture> fragment, std::span<const Pr
         if (kPlace.sampler) {
             kDeclare(kPlace.slot + 1, "SamplerState", "Sampler");
             kBind(kPlace.slot + 1, R"("kind": "sampler", "sampler": "filtering")");
+        }
+    }
+    // The vertex stage reads the mesh's values itself.
+    for (std::size_t set = 0; set < values.size(); ++set) {
+        if (values.at(set)) {
+            made.bindings +=
+                (made.bindings.empty() ? "" : ",\n ") + std::string{R"({"values": )"} + std::to_string(set) + "}";
         }
     }
     made.declared += made.declared.empty() ? "" : "\n";
@@ -813,7 +833,7 @@ result::Result<GeneratedSlang> generateSlang(const graph::Document& document, Qu
     }
     RAWFRAME_TRY(takeStage(made.textures, writer.textures(), kFragmentTextures));
     RAWFRAME_TRY(takeStage(made.textures, placing.textures(), kVertexTextures));
-    OwnTable table = ownTableOf(writer.textures(), placing.textures());
+    OwnTable table = ownTableOf(writer.textures(), placing.textures(), writer.values());
     made.bindings = std::move(table.bindings);
     made.source = "// A surface material written by rawframe.material; generated, never edited.\n"
                   "import material;\n\n" +

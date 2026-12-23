@@ -17,6 +17,8 @@
 #include "generated/scene_interface.h"
 #include "generated/tinted_graph.h"
 #include "generated/tinted_material.h"
+#include "generated/valued_graph.h"
+#include "generated/valued_material.h"
 #include "generated/windy_graph.h"
 #include "generated/windy_material.h"
 #include "rawframe/document/json.h"
@@ -580,6 +582,29 @@ RAWFRAME_TEST(AConstantIsWrittenAsItsTypedValue) {
                         objectOf({{"specular_roughness", from(kWave, "out")}}),
                         {nodeOf(kWave, kConstantType, objectOf({{"type", Value::string("float")}}), Value::object())})),
                     MaterialError::Invalid));
+}
+
+RAWFRAME_TEST(AGraphReadsItsMeshsValuesInBothStages) {
+    // valued.material is colored by the first set and moved by the second;
+    // the scene's tests draw what it is written as, valued_graph.slang, word
+    // for word. Only what the fragment stage reads is handed there.
+    const std::string_view kDocument{reinterpret_cast<const char*>(kValuedMaterial.data()), kValuedMaterial.size()};
+    const auto kRead = readMaterial(kDocument);
+    const auto kWritten = kRead.has_value() ? generateSlang(*kRead) : result::Result<GeneratedSlang>{GeneratedSlang{}};
+    const std::string_view kGolden{reinterpret_cast<const char*>(kValuedGraph.data()), kValuedGraph.size()};
+    RAWFRAME_EXPECT(kWritten.has_value() && kWritten->moves && kWritten->source == kGolden &&
+                    kWritten->bindings == "[{\"values\": 0}]\n");
+    if (kWritten.has_value() && kWritten->source != kGolden) {
+        std::printf("%s", kWritten->source.c_str());
+    }
+    // Its first set is no param, and there is no third.
+    for (const std::int64_t kSet : {0, 2}) {
+        const graph::Document kWrong =
+            surfaceOf(objectOf({{"base_metalness", from(kAxes, "x")}}),
+                      {nodeOf(kWorld, kVertexValuesType, objectOf({{"set", Value::integer(kSet)}}), Value::object()),
+                       unaryOf(kAxes, kSeparate4Type, from(kWorld, "values"))});
+        RAWFRAME_EXPECT(refusedWith(validateSurface(kWrong), MaterialError::Invalid));
+    }
 }
 
 RAWFRAME_TEST(AGraphReadsTheWindInBothStagesAndIsWrittenAsTheSlangTheScenesTestsDraw) {

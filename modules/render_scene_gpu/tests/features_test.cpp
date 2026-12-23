@@ -428,9 +428,6 @@ RAWFRAME_TEST(ASeeThroughCasterCastsAsMuchShadowAsItCovers) {
     floor.model[0] = 10;
     floor.model[5] = 0.1F;
     floor.model[10] = 10;
-    floor.normal[0] = 0.1F;
-    floor.normal[5] = 10;
-    floor.normal[10] = 0.1F;
     floor.model[13] = -2;
     SceneDraw cube = box(8, 0.5F, {1, 1, 1, 1});
     cube.material = 1;
@@ -517,7 +514,6 @@ RAWFRAME_TEST(ADoubleSidedModelsBackIsLitAsItsFront) {
         SceneDraw draw = box(2, 1, {1, 1, 1, 1}, mesh);
         draw.material = material;
         draw.model[0] = across;
-        draw.normal[0] = across;
         frame.draws = {draw};
         const auto kPixels = drawn(**framer, **made, frame, kMeshes);
         RAWFRAME_EXPECT(kPixels.has_value());
@@ -680,7 +676,6 @@ RAWFRAME_TEST(WhatIsSeenThroughGlassGetsTheAirOnce) {
         if (glazed) {
             SceneDraw pane = box(1095, 100, {1, 1, 1, 1});
             pane.model[10] = 1;
-            pane.normal[10] = 1;
             frame.draws.push_back(pane);
         }
         frame.lights.sky = {light, light, light};
@@ -807,12 +802,10 @@ RAWFRAME_TEST(ALeafOverheadIsLitThroughByTheSunAndTheSkyUnlessInShadow) {
         }
         SceneDraw flat = box(4, 1, {1, 1, 1, 1}, 1);
         flat.model = {3, 0, 0, 0, 0, 0, 3, 0, 0, -3, 0, 0, 0, 1.5F, -4, 1};
-        flat.normal = {1 / 3.0F, 0, 0, 0, 0, 0, 1 / 3.0F, 0, 0, -1 / 3.0F, 0, 0, 0, 0, 0, 0};
         flat.previous = flat.model;
         flat.material = 1;
         SceneDraw slab = box(4, 1, {1, 1, 1, 1});
         slab.model[0] = slab.model[10] = 12;
-        slab.normal[0] = slab.normal[10] = 1 / 12.0F;
         slab.model[13] = 5;
         render_scene::MaterialBlob sided = render_scene::noMaterial();
         sided[render_scene::kFlagsAt] = 64;

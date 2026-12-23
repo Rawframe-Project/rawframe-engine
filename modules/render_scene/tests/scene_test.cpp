@@ -162,8 +162,6 @@ RAWFRAME_TEST(AModelIsPlacedRelativeToTheEye) {
                     near(kDraw.model[5], 1) && near(kDraw.model[10], 0));
     RAWFRAME_EXPECT(near(kDraw.model[12], 0) && near(kDraw.model[13], 0) && near(kDraw.model[14], -3) &&
                     kDraw.model[15] == 1);
-    // Normals scale inversely.
-    RAWFRAME_EXPECT(near(kDraw.normal[2], -0.5F) && near(kDraw.normal[8], 2));
     // sRGB red is linear red.
     RAWFRAME_EXPECT(near(kDraw.color[0], 1) && near(kDraw.color[1], 0) && near(kDraw.color[3], 1));
     // No pose: at the origin, unturned.

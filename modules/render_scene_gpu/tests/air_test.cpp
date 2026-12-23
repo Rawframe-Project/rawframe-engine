@@ -51,7 +51,6 @@ const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
 render_scene::SceneDraw wall(float z) {
     render_scene::SceneDraw draw = box(z, z, {0, 0, 0, 1});
     draw.model[10] = 0.01F;
-    draw.normal[10] = 100;
     draw.model[13] = -z;
     return draw;
 }

@@ -955,7 +955,7 @@ struct SceneRenderer::State {
         // white seen as an array where none bends the normals; 28
         // what the opaque models made, which a transmitting model reads,
         // the model passes' own copy where one is drawn, white
-        // here.
+        // here; 29 each mesh's color and values.
         const mrhiBinding kPicture = cubeAt(18, now.environment);
         const mrhiBinding kPictureSampler =
             samplerAt(19, pipelines->materialSamplers[samplerOf(material::Filter::Linear, material::Address::Clamp)]);
@@ -988,7 +988,8 @@ struct SceneRenderer::State {
             arrayAt(25, decalAtlas->drawn() > 0 ? decalAtlas->colors() : resourceOf(textures->resource(0))),
             cubesAt(26, probeAtlas->drawn() > 0 ? probeAtlas->atlas() : resourceOf(textures->resource(kNoEnvironment))),
             arrayAt(27, decalAtlas->bent() > 0 ? decalAtlas->normals() : resourceOf(textures->resource(0))),
-            textureAt(28, resourceOf(textures->resource(0)))};
+            textureAt(28, resourceOf(textures->resource(0))),
+            bufferAt(kPaintSlot, {}, 0)};
         std::array<mrhiBinding, 4> skyBinding = {bufferAt(0, now.skyResource, sizeof(SkyBlock)),
                                                  bufferAt(1, metering->exposure(), sizeof(ExposureBlock)),
                                                  kPicture,

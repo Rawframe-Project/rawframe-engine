@@ -65,7 +65,7 @@ result::Status DeviceSkinning::declare(const render_scene::SceneFrame& frame,
     std::vector<const HeldMesh*> order;
     const auto kSkin = [&](const render_scene::SceneDraw& draw, std::uint32_t palette) {
         const auto kMesh = usable.find(draw.mesh);
-        if (draw.joints == 0 || kMesh == usable.end() || kMesh->second->influences.index1 == 0 ||
+        if (draw.joints == 0 || kMesh == usable.end() || !kMesh->second->has(Stream::Influences) ||
             palette + std::uint64_t{draw.joints} > frame.palette.size() ||
             draw.joints != kMesh->second->source->joints.size() || found_.contains({kMesh->second, palette})) {
             return;
@@ -109,11 +109,12 @@ result::Status DeviceSkinning::declare(const render_scene::SceneFrame& frame,
     for (std::size_t at = 0; at < meshed_.size(); ++at) {
         blocks_[at * kBlockWords] = static_cast<std::uint32_t>(meshed_[at].mesh->source->positions.size());
         blocks_[(at * kBlockWords) + 1] = meshed_[at].firstJob;
+        blocks_[(at * kBlockWords) + 2] = static_cast<std::uint32_t>(vertices_);
     }
     for (const auto& [kBytes, kMade] : {std::pair{std::uint64_t{palette_.size()} * 4, &paletteResource_},
                                         std::pair{std::uint64_t{blocks_.size()} * 4, &blocksResource_},
                                         std::pair{std::uint64_t{table_.size()} * 4, &tableResource_},
-                                        std::pair{vertices_ * kVertexBytes, &posedResource_}}) {
+                                        std::pair{vertices_ * (kPositionBytes + kShadingBytes), &posedResource_}}) {
         mrhiBufferDef def = mrhiDefaultBufferDef();
         def.size = kBytes;
         if (const mrhiResult kOutcome = mrhiDeclareBuffer(native_, &def, kMade); kOutcome != mrhi_success) {
@@ -136,8 +137,7 @@ result::Status DeviceSkinning::addPass(const DeviceMeshes& meshes, std::vector<m
                                         wholeOf(posedResource_, mrhi_accessStorageWrite)};
     for (const Meshed& kMeshed : meshed_) {
         const FrameMesh& kMade = meshes.frameMeshOf(*kMeshed.mesh);
-        accesses.push_back(wholeOf(kMade.vertices, mrhi_accessStorageRead));
-        accesses.push_back(wholeOf(kMade.influences, mrhi_accessStorageRead));
+        accesses.push_back(wholeOf(kMade.at(Stream::Positions).buffer, mrhi_accessStorageRead));
     }
     mrhiPassDef def = mrhiDefaultPassDef();
     def.accesses = accesses.data();
@@ -181,12 +181,20 @@ result::Status DeviceSkinning::record(const Pipelines& pipelines, const DeviceMe
         const std::uint64_t kVertices = kMeshed.mesh->source->positions.size();
         mrhiBinding block = bufferAt(4, blocksResource_, kBlockBytes);
         block.offset = std::uint64_t{at} * kBlockBytes;
-        const std::array<mrhiBinding, 6> kBindings = {bufferAt(0, kMade.vertices, kVertices * kVertexBytes),
-                                                      bufferAt(1, kMade.influences, kVertices * kInfluenceWords * 4),
-                                                      bufferAt(2, paletteResource_, palette_.size() * 4),
-                                                      bufferAt(3, posedResource_, vertices_ * kVertexBytes),
-                                                      block,
-                                                      bufferAt(5, tableResource_, table_.size() * 4)};
+        const auto kStreamAt = [&](std::uint32_t slot, Stream stream, std::uint64_t each) {
+            const StreamAt kFrom = kMade.at(stream);
+            mrhiBinding made = bufferAt(slot, kFrom.buffer, kVertices * each);
+            made.offset = kFrom.offset;
+            return made;
+        };
+        const std::array<mrhiBinding, 7> kBindings = {
+            kStreamAt(0, Stream::Positions, kPositionBytes),
+            kStreamAt(1, Stream::Influences, sizeof(mesh::Influence)),
+            bufferAt(2, paletteResource_, palette_.size() * 4),
+            bufferAt(3, posedResource_, vertices_ * (kPositionBytes + kShadingBytes)),
+            block,
+            bufferAt(5, tableResource_, table_.size() * 4),
+            kStreamAt(6, Stream::Shading, kShadingBytes)};
         if (mrhiResult outcome = mrhi_success;
             (outcome = mrhiPass_SetBindings(native_, pass_, 0, kBindings.data(), kBindings.size())) != mrhi_success ||
             (outcome = mrhiPass_Dispatch(
@@ -206,7 +214,11 @@ std::optional<VerticesAt> DeviceSkinning::posedOf(const HeldMesh* mesh, std::uin
     if (kFound == found_.end()) {
         return std::nullopt;
     }
-    return VerticesAt{.buffer = posedResource_, .offset = std::uint64_t{jobs_[kFound->second].first} * kVertexBytes};
+    // Every position, then the rest of every vertex.
+    const std::uint64_t kFirst = jobs_[kFound->second].first;
+    return VerticesAt{.buffer = posedResource_,
+                      .positions = kFirst * kPositionBytes,
+                      .shading = (vertices_ * kPositionBytes) + (kFirst * kShadingBytes)};
 }
 
 } // namespace rawframe::render_scene_gpu

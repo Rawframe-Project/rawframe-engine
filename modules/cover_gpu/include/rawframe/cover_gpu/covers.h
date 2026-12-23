@@ -22,10 +22,9 @@
 namespace rawframe::cover_gpu {
 
 /// The bytes of a clump's instance, as the scene's models are placed: the
-/// model's rows relative to the eye, the normals' columns, the color, the
-/// model's rows the frame before (the same: a clump stands), and its
+/// model's rows relative to the eye, the color, the model's rows the frame before (the same: a clump stands), and its
 /// material's place among the frame's.
-inline constexpr std::uint32_t kInstanceBytes = 152;
+inline constexpr std::uint32_t kInstanceBytes = 116;
 
 /// The bytes of a range's arguments: the indices, the instances, the first
 /// index, the base vertex, and the first instance, always nought.

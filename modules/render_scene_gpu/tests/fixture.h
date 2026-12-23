@@ -78,7 +78,6 @@ box(float z, float half, std::array<float, 4> color, std::uint64_t mesh = render
     render_scene::SceneDraw draw{.mesh = mesh, .color = color};
     for (std::size_t axis = 0; axis < 3; ++axis) {
         draw.model[(axis * 4) + axis] = half;
-        draw.normal[(axis * 4) + axis] = 1 / half;
     }
     draw.model[14] = -z;
     draw.model[15] = 1;
