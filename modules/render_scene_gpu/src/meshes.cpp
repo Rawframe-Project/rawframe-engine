@@ -322,6 +322,14 @@ void DeviceMeshes::rest() noexcept {
     }
 }
 
+void DeviceMeshes::keep(std::span<const std::uint64_t> ids) {
+    wanted_.clear();
+    for (const std::uint64_t kId : ids) {
+        wanted_.push_back({.id = kId});
+    }
+    rest();
+}
+
 void DeviceMeshes::begin(render::UploadShare* share) noexcept {
     join();
     chosen_.clear();
@@ -334,10 +342,11 @@ void DeviceMeshes::begin(render::UploadShare* share) noexcept {
 
 void DeviceMeshes::makeRoomAhead(std::size_t places,
                                  std::span<const std::uint64_t> named,
+                                 std::uint64_t rest,
                                  RendererStatistics& statistics) {
     store_->letGoUntil(
         [&](std::uint64_t id, const HeldMesh& mesh) {
-            return mesh.used + render::kFramesAtRest < frame_ && !std::ranges::binary_search(named, id);
+            return mesh.used + rest < frame_ && mesh.kept != frame_ && !std::ranges::binary_search(named, id);
         },
         [&] {
             return places <= store_->places();
@@ -399,6 +408,10 @@ std::size_t DeviceMeshes::prepare(std::uint64_t id, const MeshSource& given) {
     }
     upload(*mesh);
     return countOf(*mesh);
+}
+
+bool DeviceMeshes::couldHold(std::uint64_t id, const MeshSource& given) const {
+    return !store_->held_.contains(id) && given && sound(given(id));
 }
 
 bool DeviceMeshes::holds(std::uint64_t id) const noexcept {

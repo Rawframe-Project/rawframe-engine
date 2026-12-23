@@ -513,6 +513,11 @@ void DeviceTextures::rest() noexcept {
     }
 }
 
+void DeviceTextures::keep(std::span<const std::uint64_t> ids) {
+    state_->wanted.assign(ids.begin(), ids.end());
+    rest();
+}
+
 void DeviceTextures::settle(UploadShare& share) {
     Store& store = *state_->store;
     const std::uint64_t kNow = store.frame.now();
@@ -592,10 +597,11 @@ void DeviceTextures::begin(UploadShare& share) noexcept {
     state_->given = share.left();
 }
 
-void DeviceTextures::makeRoomAhead(std::size_t places, std::span<const std::uint64_t> named) {
+void DeviceTextures::makeRoomAhead(std::size_t places, std::span<const std::uint64_t> named, std::uint64_t rest) {
     state_->store->letGoUntil(
         [&](std::uint64_t id, const Held& texture) {
-            return texture.used + kFramesAtRest < state_->frame && !std::ranges::binary_search(named, id);
+            return texture.used + rest < state_->frame && texture.kept != state_->frame &&
+                   !std::ranges::binary_search(named, id);
         },
         [&] {
             return places <= this->places();
@@ -732,8 +738,12 @@ bool chosenOf(DeviceTextures::State& state,
     if (!state.upload(id, found->second, always)) {
         return false;
     }
-    // A revision still coming is of an image given up since.
-    store.drop(id);
+    // A revision still coming is of an image given up since, unless another
+    // drawer writes it in this frame.
+    if (const auto kComing = store.coming.find(id);
+        kComing != store.coming.end() && kComing->second.uploaded != state.frame) {
+        store.drop(id);
+    }
     state.draw(id, found->second);
     return true;
 }
@@ -770,6 +780,12 @@ std::size_t DeviceTextures::prepare(std::uint64_t id, const std::shared_ptr<cons
     const std::size_t kWrites = state_->uploadInto(id, found->second, state_->share->left());
     found->second.used = kWrites > 0 ? state_->frame : found->second.used;
     return kWrites;
+}
+
+bool DeviceTextures::couldHold(std::uint64_t id, const std::shared_ptr<const texture::Texture>& image) const {
+    const Store& store = *state_->store;
+    return !store.held.contains(id) && image != nullptr && !image->levels.empty() &&
+           store.device->adapter().has_value() && samples(*store.device->adapter(), image->format);
 }
 
 bool DeviceTextures::holds(std::uint64_t id) const noexcept {

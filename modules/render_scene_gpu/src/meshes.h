@@ -211,6 +211,8 @@ public:
     /// The view draws nothing in the next frame: what it drew last is let go
     /// after all else.
     void rest() noexcept;
+    /// As `rest`, with `ids` as what it drew last.
+    void keep(std::span<const std::uint64_t> ids);
     /// Starts choosing what the frame being declared draws, which is settled, or
     /// preparing with what `share` has, which outlives that.
     void begin(render::UploadShare* share = nullptr) noexcept;
@@ -222,11 +224,17 @@ public:
     /// How many buffers join the frame for it.
     std::size_t prepare(std::uint64_t id, const MeshSource& given);
     /// Makes `places` free for `prepare`, if it can, of those that were not
-    /// used for some seconds and are not among `named`, in order.
-    void makeRoomAhead(std::size_t places, std::span<const std::uint64_t> named, RendererStatistics& statistics);
+    /// used for more than `rest` frames, that no resting view drew and that are
+    /// not among `named`, in order.
+    void makeRoomAhead(std::size_t places,
+                       std::span<const std::uint64_t> named,
+                       std::uint64_t rest,
+                       RendererStatistics& statistics);
     [[nodiscard]] const MeshStore& store() const noexcept {
         return *store_;
     }
+    /// Whether the mesh `id` is not held, and what `given` gives could be.
+    [[nodiscard]] bool couldHold(std::uint64_t id, const MeshSource& given) const;
     /// Whether the mesh `id` is held whole.
     [[nodiscard]] bool holds(std::uint64_t id) const noexcept;
     /// How many the frame being declared draws.

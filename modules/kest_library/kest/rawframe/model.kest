@@ -112,6 +112,30 @@ struct Camera {
     anchor: u32
 }
 
+// A view a client is about to turn to, on any entity: a presentation
+// component, or one that replicates. What a `Camera` of these fields would
+// draw, and what casts shadows into it, is put on the graphics card before
+// anything else that is out of view, so a cut to it finds it there. A model
+// with a scale or an alpha of nought counts as it would be shown. The place
+// is the entity's pose's or, where `anchor` is FIXED, the World's origin's, as
+// a camera's is. Nothing is drawn for it.
+//
+// Name it early: at most some 4 MB go ahead in a frame, so a view of 100 MB
+// takes some 25 frames, half a second at 60 frames a second, and longer where
+// the present view takes the uploads for itself. It can load only what the
+// client holds: what the server has not sent yet comes later. A client goes by
+// the first four, in the order of their entities; one with a field of view not
+// above nought is none, so it can stay on its entity between two uses.
+struct Coming {
+    offsetX: f32
+    offsetY: f32
+    offsetZ: f32
+    yaw: f32
+    pitch: f32
+    fovY: f32
+    anchor: u32
+}
+
 // A view, on an entity with a camera: what the camera
 // sees from the entity's pose drawn into the game's render texture
 // `target` (a `rendertexture` line's identity), which a material samples

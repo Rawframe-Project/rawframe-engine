@@ -225,14 +225,48 @@ RAWFRAME_TEST(WhatCannotBeSeenIsLeftOutAndCounted) {
         const auto kFound = std::ranges::find(kFrame.named, mesh, &SceneNamed::mesh);
         return kFound != kFrame.named.end() ? *kFound : SceneNamed{};
     };
-    RAWFRAME_EXPECT(kFrame.named.size() == 3 && kNamed(kBox).seen && kNamed(kBox).size > 0);
-    RAWFRAME_EXPECT(kNamed(kSphere).mesh == kSphere && !kNamed(kSphere).seen && kNamed(kSphere).size > 0);
-    RAWFRAME_EXPECT(kNamed(kCylinder).mesh == kCylinder && !kNamed(kCylinder).seen && kNamed(kCylinder).size == 0);
+    RAWFRAME_EXPECT(kFrame.named.size() == 3 && kNamed(kBox).why == NamedFor::View && kNamed(kBox).size > 0);
+    RAWFRAME_EXPECT(kNamed(kSphere).mesh == kSphere && kNamed(kSphere).why == NamedFor::World &&
+                    kNamed(kSphere).size > 0);
+    RAWFRAME_EXPECT(kNamed(kCylinder).mesh == kCylinder && kNamed(kCylinder).why == NamedFor::World &&
+                    kNamed(kCylinder).size == 0);
     // A camera that sees nothing culls all.
     const SceneFrame& kBlind = rig.frame({.fovY = 0});
     RAWFRAME_EXPECT(kBlind.drawn == 0 && kBlind.culled == 6);
     const SceneFrame& kNotANumber = rig.frame({.eye = {std::nan(""), 0, 0}});
     RAWFRAME_EXPECT(kNotANumber.drawn == 0 && kNotANumber.culled == 6 && std::isfinite(kNotANumber.view[0]));
+}
+
+RAWFRAME_TEST(AViewToComeNamesWhatItWouldDraw) {
+    Rig rig;
+    const auto kAt = [](double x, double z) {
+        return physics3d::Pose3D{.x = x, .z = z, .qw = 1};
+    };
+    // All behind the eye: one before the view to come, one behind that near
+    // enough to cast into it, and one farther behind.
+    rig.spawn(Model{.mesh = kSphere}, kAt(900, 1000));
+    rig.spawn(Model{.mesh = kRock}, kAt(1005, 1000));
+    rig.spawn(Model{.mesh = kBox}, kAt(3000, 1000));
+    // And two that draw nothing yet, which the view to come may show.
+    rig.spawn(Model{.mesh = kCylinder, .scaleX = 0, .scaleY = 0, .scaleZ = 0}, kAt(700, 1000));
+    rig.spawn(Model{.mesh = kCapsule, .color = 0xFFFFFF00}, kAt(600, 1000));
+    const auto kWhy = [&rig](std::uint64_t mesh) {
+        const SceneFrame& kFrame = rig.frame({.fovY = 1});
+        const auto kFound = std::ranges::find(kFrame.named, mesh, &SceneNamed::mesh);
+        return kFound != kFrame.named.end() ? kFound->why : NamedFor::View;
+    };
+    RAWFRAME_EXPECT(kWhy(kSphere) == NamedFor::World);
+    // From its entity's pose, a quarter turn to the left, along -X.
+    const world::EntityHandle kEntity = *rig.world.create();
+    Coming coming{.offsetX = 100, .yaw = std::numbers::pi_v<float> / 2, .fovY = 1};
+    RAWFRAME_EXPECT(rig.world.insertErased(kEntity, *rig.schema->find(kComingId), &coming).has_value());
+    RAWFRAME_EXPECT(rig.world.insert(kEntity, *rig.schema->key<physics3d::Pose3D>(), kAt(900, 1000)).has_value());
+    RAWFRAME_EXPECT(kWhy(kSphere) == NamedFor::Coming && kWhy(kRock) == NamedFor::Coming &&
+                    kWhy(kBox) == NamedFor::World);
+    RAWFRAME_EXPECT(kWhy(kCylinder) == NamedFor::Coming && kWhy(kCapsule) == NamedFor::Coming);
+    // One of no field of view is none.
+    static_cast<Coming*>(rig.world.getErased(kEntity, *rig.schema->find(kComingId)))->fovY = 0;
+    RAWFRAME_EXPECT(kWhy(kSphere) == NamedFor::World);
 }
 
 RAWFRAME_TEST(ModelsDrawInTheOrderOfTheirMeshesThenEntities) {
@@ -395,7 +429,7 @@ RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
         "        processes: [model.PostProcess], fountains: [model.ParticleEmitter], trails: [model.Trail],\n"
         "        beams: [model.Beam], fogs: [model.Fog],\n"
         "        gifts: [model.SkyLight], discs: [model.SunDisc], turns: [model.SkyChange],\n"
-        "        reaches: [model.SunShadows]) {\n}\n";
+        "        reaches: [model.SunShadows], nexts: [model.Coming]) {\n}\n";
     const std::string kModel = "component 3c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.look rawframe.model.Model\n";
     const std::string kLights = "component 5c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.sun rawframe.model.Sun\n"
                                 "component 6c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.sky rawframe.model.Sky\n"
@@ -411,6 +445,7 @@ RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
     const std::string kView =
         "component 7c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.view rawframe.model.Camera\n"
         "component 7f8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.lens rawframe.model.Camera\n"
+        "component ec8e1f52-7d04-4a2b-9e61-0f5a2c7d3b20 shown.next rawframe.model.Coming\n"
         "component bc8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.meter rawframe.model.AutoExposure\n"
         "component cc8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.grade rawframe.model.Grading\n"
         "component ec8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.hidden "
@@ -439,6 +474,7 @@ RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
         kLoaded->meshes.empty() && kLoaded->points == (std::vector<schema::ComponentTypeId>{kPointId}) &&
         kLoaded->spots == (std::vector<schema::ComponentTypeId>{kSpotId}) &&
         kLoaded->probes == (std::vector<schema::ComponentTypeId>{kProbeId}) &&
+        kLoaded->comings == (std::vector<schema::ComponentTypeId>{kComingId}) &&
         kLoaded->autoExposure == schema::ComponentTypeId::fromText("bc8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18") &&
         kLoaded->grading == schema::ComponentTypeId::fromText("cc8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18") &&
         kLoaded->occlusion == schema::ComponentTypeId::fromText("ec8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18") &&
