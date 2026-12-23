@@ -224,8 +224,10 @@ struct SceneRenderer::State {
         const std::uint64_t kDeferred = statistics.uploadsDeferred;
         std::map<std::uint64_t, const HeldMesh*> usable;
         for (const std::vector<render_scene::SceneDraw>* kList : lists) {
+            // Most draws are of the mesh of the one before.
+            std::optional<std::uint64_t> last;
             for (const render_scene::SceneDraw& draw : *kList) {
-                if (!usable.contains(draw.mesh)) {
+                if (std::exchange(last, draw.mesh) != draw.mesh && !usable.contains(draw.mesh)) {
                     if (const HeldMesh* kMesh = held->choose(draw.mesh, kNoted, statistics); kMesh != nullptr) {
                         usable.emplace(draw.mesh, kMesh);
                     }

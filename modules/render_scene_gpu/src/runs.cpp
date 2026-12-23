@@ -3,6 +3,7 @@
 #include "tables.h"
 
 #include <algorithm>
+#include <array>
 #include <maul-rhi/encoder.h>
 #include <span>
 #include <utility>
@@ -11,65 +12,106 @@ namespace rawframe::render_scene_gpu {
 
 namespace {
 
-/// The draws' placements, and their runs; `solidCasters`' by mesh and
-/// program alone, but where the program moves their vertices.
-void append(std::span<const render_scene::SceneDraw> draws,
-            const std::map<std::uint64_t, const HeldMesh*>& usable,
-            std::span<const render_scene::SceneTextures> materialTextures,
-            std::span<const std::shared_ptr<const material::ProgramMaterial>> materialPrograms,
-            Placed& placed,
-            Runs& runs,
-            std::uint32_t& count,
-            bool counted,
-            std::uint64_t& modelsLeftOut,
-            bool solidCasters = false) {
+/// The numbers of an instance: the rows of its model, its color, the rows of
+/// its model the frame before, and its material's place.
+constexpr std::size_t kInstance = 12 + 4 + 12 + 1;
+
+/// What the draws of a frame are placed from and into.
+struct Placing {
+    const render_scene::SceneFrame& scene;
+    const std::map<std::uint64_t, const HeldMesh*>& usable;
+    /// Of each material, whether what is drawn with it is cut: one with a
+    /// cutoff, and, among casters, one that blends, which casts as much shadow
+    /// as it covers.
+    std::vector<bool> masked;
+    Placed& placed;
+    std::uint32_t count = 0;
+
+    [[nodiscard]] bool cut(std::uint32_t material) const {
+        return material < masked.size() && masked[material];
+    }
+};
+
+/// Which of the draws are placed.
+enum class Part : std::uint8_t {
+    All,
+    Solid,
+    Masked
+};
+
+/// The placements of `part` of `draws`, and their runs, `solidCasters`' by
+/// mesh and program alone, but where the program moves their vertices; how
+/// many were left out for their mesh.
+std::uint64_t append(Placing& placing,
+                     std::span<const render_scene::SceneDraw> draws,
+                     Part part,
+                     Runs& runs,
+                     bool solidCasters = false) {
     const render_scene::SceneTextures kNone;
+    std::uint64_t leftOut = 0;
+    // The mesh looked for last, mostly the next one's too, and the material of
+    // the last run, whose textures and program need no second look.
+    auto lastMesh = placing.usable.end();
+    std::uint32_t lastMaterial = 0;
     for (const render_scene::SceneDraw& draw : draws) {
-        const auto kMesh = usable.find(draw.mesh);
-        if (kMesh == usable.end()) {
-            modelsLeftOut += counted ? 1 : 0;
+        if (part != Part::All && placing.cut(draw.material) != (part == Part::Masked)) {
             continue;
         }
-        // The model's rows, then the color.
+        if (lastMesh == placing.usable.end() || lastMesh->first != draw.mesh) {
+            lastMesh = placing.usable.find(draw.mesh);
+        }
+        if (lastMesh == placing.usable.end()) {
+            ++leftOut;
+            continue;
+        }
+        const HeldMesh* const kMesh = lastMesh->second;
+        std::array<float, kInstance> instance{};
         for (std::size_t row = 0; row < 3; ++row) {
             for (std::size_t column = 0; column < 4; ++column) {
-                placed.instances.push_back(draw.model[(column * 4) + row]);
+                instance[(row * 4) + column] = draw.model[(column * 4) + row];
+                instance[16 + (row * 4) + column] = draw.previous[(column * 4) + row];
             }
         }
-        placed.instances.insert(placed.instances.end(), draw.color.begin(), draw.color.end());
-        for (std::size_t row = 0; row < 3; ++row) {
-            for (std::size_t column = 0; column < 4; ++column) {
-                placed.instances.push_back(draw.previous[(column * 4) + row]);
-            }
-        }
-        placed.instances.push_back(static_cast<float>(draw.material));
-        const material::ProgramMaterial* kProgram =
-            draw.material < materialPrograms.size() ? materialPrograms[draw.material].get() : nullptr;
-        // A solid caster's textures matter only where its material moves
-        // its vertices by them.
-        const bool kRead = !solidCasters || (kProgram != nullptr && kProgram->moves);
-        const render_scene::SceneTextures& kTexture =
-            kRead && draw.material < materialTextures.size() ? materialTextures[draw.material] : kNone;
-        const auto kIndices = static_cast<std::uint32_t>(kMesh->second->source->indices.size());
+        std::ranges::copy(draw.color, instance.begin() + 12);
+        instance.back() = static_cast<float>(draw.material);
+        placing.placed.instances.insert(placing.placed.instances.end(), instance.begin(), instance.end());
+        const auto kIndices = static_cast<std::uint32_t>(kMesh->source->indices.size());
         const std::uint32_t kCount = draw.indexCount != 0 ? draw.indexCount : kIndices - draw.firstIndex;
-        if (runs.empty() || runs.back().mesh != kMesh->second || runs.back().firstIndex != draw.firstIndex ||
-            runs.back().indexCount != kCount || runs.back().texture != kTexture || runs.back().program != kProgram ||
-            runs.back().palette != draw.palette || runs.back().joints != draw.joints ||
-            runs.back().previousPalette != draw.previousPalette) {
-            runs.push_back({.mesh = kMesh->second,
-                            .firstIndex = draw.firstIndex,
-                            .indexCount = kCount,
-                            .first = count,
-                            .count = 0,
-                            .texture = kTexture,
-                            .program = kProgram,
-                            .palette = draw.palette,
-                            .joints = draw.joints,
-                            .previousPalette = draw.previousPalette});
+        const bool kLike = !runs.empty() && runs.back().mesh == kMesh && runs.back().firstIndex == draw.firstIndex &&
+                           runs.back().indexCount == kCount && runs.back().palette == draw.palette &&
+                           runs.back().joints == draw.joints && runs.back().previousPalette == draw.previousPalette;
+        if (!kLike || draw.material != lastMaterial) {
+            const material::ProgramMaterial* kProgram =
+                draw.material < placing.scene.programs.size() ? placing.scene.programs[draw.material].get() : nullptr;
+            // A solid caster's textures matter only where its material moves
+            // its vertices by them.
+            const bool kRead = !solidCasters || (kProgram != nullptr && kProgram->moves);
+            const render_scene::SceneTextures& kTexture =
+                kRead && draw.material < placing.scene.textures.size() ? placing.scene.textures[draw.material] : kNone;
+            if (!kLike || runs.back().program != kProgram || runs.back().texture != kTexture) {
+                runs.push_back({.mesh = kMesh,
+                                .firstIndex = draw.firstIndex,
+                                .indexCount = kCount,
+                                .first = placing.count,
+                                .count = 0,
+                                .texture = kTexture,
+                                .program = kProgram,
+                                .palette = draw.palette,
+                                .joints = draw.joints,
+                                .previousPalette = draw.previousPalette});
+            }
+            lastMaterial = draw.material;
         }
         ++runs.back().count;
-        ++count;
+        ++placing.count;
     }
+    return leftOut;
+}
+
+/// The placements of a shadow's casters, and their runs.
+void appendCasters(Placing& placing, std::span<const render_scene::SceneDraw> draws, Casters& casters) {
+    static_cast<void>(append(placing, draws, Part::Solid, casters.solid, true));
+    static_cast<void>(append(placing, draws, Part::Masked, casters.masked));
 }
 
 } // namespace
@@ -100,76 +142,27 @@ Placed placeDraws(const render_scene::SceneFrame& scene,
                   const std::map<std::uint64_t, const HeldMesh*>& usable,
                   std::uint64_t& modelsLeftOut) {
     Placed placed;
-    std::uint32_t count = 0;
+    std::vector<bool> masked;
+    masked.reserve(scene.materials.size());
+    for (const render_scene::MaterialBlob& kBlob : scene.materials) {
+        masked.push_back(kBlob[14] > 0 ||
+                         (static_cast<std::uint32_t>(kBlob[render_scene::kFlagsAt]) & render_scene::kBlendsFlag) != 0);
+    }
+    Placing placing{.scene = scene, .usable = usable, .masked = std::move(masked), .placed = placed};
     const std::span<const render_scene::SceneDraw> kDraws = scene.draws;
-    const std::size_t kOpaque = kDraws.size() - std::min(scene.translucent, kDraws.size());
-    // The opaque, then the masked: a material with a cutoff, and,
-    // among casters, one that blends, which casts as much shadow as it
-    // covers.
-    const auto kSplit = [&scene](std::span<const render_scene::SceneDraw> draws) {
-        std::pair<std::vector<render_scene::SceneDraw>, std::vector<render_scene::SceneDraw>> split;
-        for (const render_scene::SceneDraw& draw : draws) {
-            const render_scene::MaterialBlob* kBlob =
-                draw.material < scene.materials.size() ? &scene.materials[draw.material] : nullptr;
-            const bool kMasked =
-                kBlob != nullptr && ((*kBlob)[14] > 0 || (static_cast<std::uint32_t>((*kBlob)[render_scene::kFlagsAt]) &
-                                                          render_scene::kBlendsFlag) != 0);
-            (kMasked ? split.second : split.first).push_back(draw);
-        }
-        return split;
-    };
-    const auto [kSolid, kMasked] = kSplit(kDraws.first(kOpaque));
-    append(kSolid, usable, scene.textures, scene.programs, placed, placed.runs, count, true, modelsLeftOut);
-    append(kMasked, usable, scene.textures, scene.programs, placed, placed.maskedRuns, count, true, modelsLeftOut);
-    append(kDraws.subspan(kOpaque),
-           usable,
-           scene.textures,
-           scene.programs,
-           placed,
-           placed.translucentRuns,
-           count,
-           true,
-           modelsLeftOut);
     const std::span<const render_scene::SceneDraw> kSunCasters = scene.shadows.casters;
+    const std::span<const render_scene::SceneDraw> kCasters = scene.lightShadows.casters;
+    placed.instances.reserve((kDraws.size() + kSunCasters.size() + kCasters.size()) * kInstance);
+    const std::size_t kOpaque = kDraws.size() - std::min(scene.translucent, kDraws.size());
+    modelsLeftOut += append(placing, kDraws.first(kOpaque), Part::Solid, placed.runs);
+    modelsLeftOut += append(placing, kDraws.first(kOpaque), Part::Masked, placed.maskedRuns);
+    modelsLeftOut += append(placing, kDraws.subspan(kOpaque), Part::All, placed.translucentRuns);
     for (std::size_t at = 0; at < scene.shadows.count && at < placed.cascadeRuns.size(); ++at) {
         const render_scene::ShadowCascade& kCascade = scene.shadows.cascades[at];
-        const auto [kCastSolid, kCastMasked] = kSplit(kSunCasters.subspan(kCascade.firstCaster, kCascade.casterCount));
-        append(kCastSolid,
-               usable,
-               scene.textures,
-               scene.programs,
-               placed,
-               placed.cascadeRuns[at].solid,
-               count,
-               false,
-               modelsLeftOut,
-               true);
-        append(kCastMasked,
-               usable,
-               scene.textures,
-               scene.programs,
-               placed,
-               placed.cascadeRuns[at].masked,
-               count,
-               false,
-               modelsLeftOut);
+        appendCasters(placing, kSunCasters.subspan(kCascade.firstCaster, kCascade.casterCount), placed.cascadeRuns[at]);
     }
-    const std::span<const render_scene::SceneDraw> kCasters = scene.lightShadows.casters;
     for (const render_scene::ShadowSlot& slot : scene.lightShadows.slots) {
-        const auto [kCastSolid, kCastMasked] = kSplit(kCasters.subspan(slot.firstCaster, slot.casterCount));
-        Casters& casters = placed.slotRuns.emplace_back();
-        append(kCastSolid,
-               usable,
-               scene.textures,
-               scene.programs,
-               placed,
-               casters.solid,
-               count,
-               false,
-               modelsLeftOut,
-               true);
-        append(
-            kCastMasked, usable, scene.textures, scene.programs, placed, casters.masked, count, false, modelsLeftOut);
+        appendCasters(placing, kCasters.subspan(slot.firstCaster, slot.casterCount), placed.slotRuns.emplace_back());
     }
     return placed;
 }
