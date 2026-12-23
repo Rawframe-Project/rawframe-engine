@@ -1049,9 +1049,10 @@ void withoutProbes(SceneFrame& frame) noexcept;
 
 /// The frame as a reflection probe's picture holds it: no probe's old
 /// picture in it, its rooms lit by their volumes alone, no mirror, whose
-/// frame is the scene's until it queues the next, nothing that needs the
-/// frames before, the sky at the share the surfaces reflect of it, and no
-/// sun's disc or glow, whose reflection is each surface's highlight.
+/// frame is the scene's until it queues the next, no particles, which have
+/// moved on by the time it is seen, nothing that needs the frames before,
+/// the sky at the share the surfaces reflect of it, and no sun's disc or
+/// glow, whose reflection is each surface's highlight.
 void asReflected(SceneFrame& frame) noexcept;
 
 /// The views to come a frame goes by.

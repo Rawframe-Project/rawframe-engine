@@ -536,7 +536,13 @@ public:
             return nullptr;
         }
         queued_ = &scene_->queue(camera);
+        // What only this camera sees is asked for too.
+        pictures_.askAll(*queued_);
         return queued_;
+    }
+
+    std::optional<std::uint64_t> reading() const noexcept override {
+        return pictures_.reading();
     }
 
     std::span<const ProbeInstance> probes() const noexcept override {

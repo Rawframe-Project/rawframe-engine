@@ -654,6 +654,7 @@ struct SceneRenderer::State {
         now.block.mode = {static_cast<float>(frame->mode), 0, 0, 0};
         RAWFRAME_TRY_ASSIGN(const bool kProbing, made(!frame->probes.empty(), Effect::Probes));
         RAWFRAME_TRY(probeAtlas->declare(*frame, kProbing, *textures));
+        unfinished = unfinished || probeAtlas->waits();
         // The rooms lit by place, told in the probes' blocks before anything
         // reads those.
         RAWFRAME_TRY_ASSIGN(const bool kPlacing,

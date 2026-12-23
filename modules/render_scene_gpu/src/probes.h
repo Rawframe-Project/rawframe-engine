@@ -81,6 +81,12 @@ public:
     /// How many blocks lie before those of the probes its mirror shows, which
     /// follow the frame's own in the same buffer.
     [[nodiscard]] std::size_t mirrored() const noexcept;
+
+    /// Whether a picture that is there waits for a later frame to be drawn
+    /// into its cube.
+    [[nodiscard]] bool waits() const noexcept {
+        return waits_;
+    }
     /// Gives the mirror's probes the light by place of `frame`'s own rooms
     /// that are the same: it is made once and read by both. A room the mirror
     /// alone shows is lit as without its volume.
@@ -143,6 +149,7 @@ private:
     std::array<Cube, kCubes> cubes_{};
     std::map<std::uint64_t, std::array<std::array<float, 4>, 9>> learned_;
     std::vector<Fill> fills_;
+    bool waits_ = false;
     /// The frame's own, then those of the probes its mirror shows.
     std::vector<ProbeBlock> blocks_;
     std::size_t own_ = 0;

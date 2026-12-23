@@ -69,4 +69,13 @@ std::uint64_t AskedTextures::ready() const noexcept {
     return ready;
 }
 
+std::optional<std::uint64_t> AskedTextures::pending() const noexcept {
+    for (const auto& [kId, kReader] : asked_) {
+        if (kReader != nullptr && kReader->pending().has_value()) {
+            return kId;
+        }
+    }
+    return std::nullopt;
+}
+
 } // namespace rawframe::game_textures

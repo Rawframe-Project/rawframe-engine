@@ -22,5 +22,7 @@ scene.shadow_side = 512
 bake.directory = @BAKED@
 bake.after = 60
 bake.width = 256
+# One turn: more would need more frames than a loaded machine has.
+bake.bounces = 1
 world.degraded_ms = 600000
 world.overload_ms = 0

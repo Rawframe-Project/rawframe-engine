@@ -94,6 +94,12 @@ void ParticipantContext::reportHealth(Health health, std::string_view reason) no
     slot.healthReason = health == Health::Healthy ? std::string_view{} : reason;
 }
 
+void ParticipantContext::reportUndone(std::string_view reason) noexcept {
+    if (!composition_->undone_.has_value()) {
+        composition_->undone_ = Undone{.reason = reason, .participant = composition_->slots_[index_].planned->identity};
+    }
+}
+
 result::Result<CapabilityObject> ParticipantContext::resolve(std::string_view capability) noexcept {
     for (const auto& resolved : composition_->slots_[index_].planned->capabilities) {
         if (resolved.capability != capability) {
@@ -164,6 +170,7 @@ result::Status Composition::start() {
     RAWFRAME_CHECK(!running_ && slots_.empty(), "start on a composition that is already running");
     const auto kParticipants = plan_->participants();
     slots_.resize(kParticipants.size());
+    undone_.reset();
 
     // Construction, in plan order. Nothing starts work yet.
     for (std::size_t index = 0; index < kParticipants.size(); ++index) {

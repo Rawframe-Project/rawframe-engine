@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -54,6 +55,12 @@ inline constexpr std::string_view kOverloaded = "overloaded";
 struct HealthReport {
     Health health = Health::Healthy;
     /// A fixed category, such as `tick_failed`; empty while healthy.
+    std::string_view reason;
+    std::string_view participant;
+};
+
+/// Who has not done all it was asked for, and the reason it gave.
+struct Undone {
     std::string_view reason;
     std::string_view participant;
 };
@@ -113,6 +120,10 @@ public:
     /// with `reason` a fixed category that outlives the participant.
     void reportConnections(std::size_t connections) noexcept;
     void reportHealth(Health health, std::string_view reason) noexcept;
+    /// For a tool, as it stops at the latest: it has not done all that it was
+    /// asked for, and a run that ended in order fails for it. `reason` is a
+    /// fixed category, as with the health.
+    void reportUndone(std::string_view reason) noexcept;
     /// The bytes this participant holds, as it counts them: its
     /// memory attribution, what the Host logs beside the process's resident
     /// memory. Nought until reported.
@@ -171,6 +182,11 @@ public:
     /// together, and the worst health, the first reporter's on a tie.
     [[nodiscard]] std::size_t connections() const noexcept;
     [[nodiscard]] HealthReport health() const noexcept;
+    /// The first participant that has not done all it was asked for, and why;
+    /// known after a stop too.
+    [[nodiscard]] const std::optional<Undone>& undone() const noexcept {
+        return undone_;
+    }
     /// The bytes each running participant last reported holding, by its
     /// identity, which outlives the composition; those that reported none
     /// are left out.
@@ -219,6 +235,7 @@ private:
     std::vector<Slot> slots_;
     bool running_ = false;
     bool overran_ = false;
+    std::optional<Undone> undone_;
 };
 
 } // namespace rawframe::composition

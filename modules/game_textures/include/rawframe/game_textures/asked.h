@@ -51,6 +51,8 @@ public:
         return read_;
     }
     [[nodiscard]] std::uint64_t ready() const noexcept;
+    /// The first asked for that is neither ready nor failed yet.
+    [[nodiscard]] std::optional<std::uint64_t> pending() const noexcept;
 
 private:
     std::optional<TextureReading> reading_;
