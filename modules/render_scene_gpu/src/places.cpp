@@ -272,7 +272,7 @@ result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
             }
             const light_volume::Terms kTerms = light_volume::comingOf(termsOf(kOuter.irradiance));
             for (const Even& kEven : kEvenly) {
-                const Vector3 kLight = light_volume::taken(kTerms, into(axes[outer], kEven.way));
+                const Vector3 kLight = light_volume::along(kTerms, into(axes[outer], kEven.way));
                 const std::array<float, 9> kBy = harmonics(kEven.way);
                 for (std::size_t term = 0; term < 9; ++term) {
                     for (std::size_t channel = 0; channel < 3; ++channel) {
@@ -296,8 +296,8 @@ result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
             const light_volume::Terms kMean = light_volume::litBy(mean, [&](const Vector3& way) {
                 const Vector3 kWay = outOf(axes[kAt], way);
                 const float kUp = kWay[1] > 0 ? 1.0F : 0.0F;
-                const Vector3 kPicture = light_volume::taken(kSky, kWay);
-                Vector3 light = light_volume::taken(kRooms, kWay);
+                const Vector3 kPicture = light_volume::along(kSky, kWay);
+                Vector3 light = light_volume::along(kRooms, kWay);
                 for (std::size_t channel = 0; channel < 3; ++channel) {
                     const float kLooks = view.environment[3] > 0.5F
                                              ? view.sky[channel] * kPicture[channel]

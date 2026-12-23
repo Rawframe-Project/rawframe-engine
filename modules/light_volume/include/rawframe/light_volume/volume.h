@@ -23,10 +23,15 @@ using Terms = std::array<Vector3, 9>;
 [[nodiscard]] Vector3 taken(const Terms& terms, const Vector3& normal) noexcept;
 
 /// The light that comes from each side where surfaces take `terms`, as far as
-/// nine terms tell it: read by `taken` along a way in place of a normal. What
-/// gathers light from all around gathers this. `terms` themselves are gathered
-/// already, and would come out a third too even.
+/// nine terms tell it. What gathers light from all around gathers this:
+/// `terms` themselves are gathered already, and would come out a third too
+/// even.
 [[nodiscard]] Terms comingOf(const Terms& terms) noexcept;
+
+/// The light of `coming` along `way`. Beside one far brighter side the terms
+/// fall below nought elsewhere, and so does this: a sum cut off there would
+/// be too bright. What reads the sum cuts it off, as `taken` does.
+[[nodiscard]] Vector3 along(const Terms& coming, const Vector3& way) noexcept;
 
 /// The places stand in rows along the box's axes, x first, then y, then z,
 /// the first and the last of a row a little before the box's sides.

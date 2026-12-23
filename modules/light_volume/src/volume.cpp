@@ -39,14 +39,21 @@ float apartAlong(const Volume& volume, std::size_t axis) noexcept {
 
 } // namespace
 
-Vector3 taken(const Terms& terms, const Vector3& normal) noexcept {
-    const std::array<float, 9> kBy = harmonics(normal);
+Vector3 along(const Terms& coming, const Vector3& way) noexcept {
+    const std::array<float, 9> kBy = harmonics(way);
     Vector3 light{};
     for (std::size_t color = 0; color < 3; ++color) {
         for (std::size_t term = 0; term < 9; ++term) {
-            light.at(color) += terms.at(term).at(color) * kBy.at(term);
+            light.at(color) += coming.at(term).at(color) * kBy.at(term);
         }
-        light.at(color) = std::max(light.at(color), 0.0F);
+    }
+    return light;
+}
+
+Vector3 taken(const Terms& terms, const Vector3& normal) noexcept {
+    Vector3 light = along(terms, normal);
+    for (float& color : light) {
+        color = std::max(color, 0.0F);
     }
     return light;
 }

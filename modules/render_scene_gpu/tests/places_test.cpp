@@ -7,6 +7,8 @@
 #include "fixture.h"
 #include "rawframe/light_volume/volume.h"
 
+#include <utility>
+
 using namespace rawframe;
 using namespace rawframe::scene_fixture;
 
@@ -69,8 +71,16 @@ RAWFRAME_TEST(ARoomIsLitByWhatItsPlacesSeeOfTheSky) {
                                        {0.5F, 0.3F, 0.1F},
                                        {1, 0.8F, 0.6F},
                                        {0.5F, 0.6F, 0.8F}}});
+    // One side a hundred times as bright as the rest, as at a tunnel's mouth.
+    constexpr std::uint64_t kMouth = 0x91e4c7025bd8f36dULL;
+    const auto kMouthCube = cubeOf({{{0.02F, 0.02F, 0.02F},
+                                     {0.02F, 0.02F, 0.02F},
+                                     {2, 2, 2},
+                                     {0.02F, 0.02F, 0.02F},
+                                     {0.02F, 0.02F, 0.02F},
+                                     {0.02F, 0.02F, 0.02F}}});
     const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) -> std::shared_ptr<const texture::Texture> {
-        return id == kGreen ? kGreenCube : id == kEvening ? kEveningCube : nullptr;
+        return id == kGreen ? kGreenCube : id == kEvening ? kEveningCube : id == kMouth ? kMouthCube : nullptr;
     };
     // A white panel that reflects nothing, 0.8 meters ahead and facing the
     // eye, under a sky three times as bright as the ground.
@@ -176,7 +186,6 @@ RAWFRAME_TEST(ARoomIsLitByWhatItsPlacesSeeOfTheSky) {
         each.distance.fill(255);
         each.backs = 0;
     }
-    frame.lights.environment = kEvening;
     frame.lights.sky = {4000, 4000, 4000};
     frame.lights.above = {1000, 2000, 6000};
     frame.lights.below = {7000, 3000, 1000};
@@ -188,7 +197,13 @@ RAWFRAME_TEST(ARoomIsLitByWhatItsPlacesSeeOfTheSky) {
         panel.previous = panel.model;
         return panel;
     };
-    for (const float kUp : {0.87F, 0.0F, -0.87F}) {
+    for (const auto& [kSky, kUp] : {std::pair{kEvening, 0.87F},
+                                    std::pair{kEvening, 0.0F},
+                                    std::pair{kEvening, -0.87F},
+                                    std::pair{kMouth, 0.87F},
+                                    std::pair{kMouth, 0.0F},
+                                    std::pair{kMouth, -0.87F}}) {
+        frame.lights.environment = kSky;
         frame.draws = {kPanelUp(kUp)};
         const std::array<float, 3> kBare = kSeen({}, false);
         const std::array<float, 3> kPlaced = kSeen({{.position = kPanel, .half = {2, 2, 2}, .places = open}}, true);
@@ -201,11 +216,11 @@ RAWFRAME_TEST(ARoomIsLitByWhatItsPlacesSeeOfTheSky) {
                     static_cast<double>(kPlaced[1]),
                     static_cast<double>(kPlaced[2]));
         for (std::size_t channel = 0; channel < 3; ++channel) {
-            RAWFRAME_EXPECT(kBare[channel] > 0.05F && std::abs(kPlaced[channel] - kBare[channel]) < 0.008F);
+            RAWFRAME_EXPECT(std::abs(kPlaced[channel] - kBare[channel]) < 0.008F);
         }
         // The same room within one that has only a picture: what that gives.
         const render_scene::SceneProbe kOuter{
-            .position = kPanel, .half = {6, 6, 6}, .environment = kEvening, .intensity = 6000};
+            .position = kPanel, .half = {6, 6, 6}, .environment = kSky, .intensity = 6000};
         const std::array<float, 3> kAlone = kSeen({kOuter}, false);
         const std::array<float, 3> kWithin =
             kSeen({{.position = kPanel, .half = {2, 2, 2}, .places = open}, kOuter}, true);

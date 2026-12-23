@@ -62,16 +62,17 @@ float3 turned(float4 turn, float3 toward)
     return unturned(float4(-turn.xyz, turn.w), toward);
 }
 
+// Below nought beside one far brighter side, as nine terms tell it: cut off
+// here, the sum of all ways would be too bright.
 float3 roomsToward(float3 way)
 {
     const float4 terms[9] = placing.rooms;
-    return max(terms[0].rgb * 0.282095 +
-                   (terms[1].rgb * way.y + terms[2].rgb * way.z + terms[3].rgb * way.x) * 0.488603 +
-                   (terms[4].rgb * (way.x * way.y) + terms[5].rgb * (way.y * way.z) + terms[7].rgb * (way.x * way.z)) *
-                       1.092548 +
-                   terms[6].rgb * (0.315392 * (3.0 * way.z * way.z - 1.0)) +
-                   terms[8].rgb * (0.546274 * (way.x * way.x - way.y * way.y)),
-               float3(0.0));
+    return terms[0].rgb * 0.282095 +
+           (terms[1].rgb * way.y + terms[2].rgb * way.z + terms[3].rgb * way.x) * 0.488603 +
+           (terms[4].rgb * (way.x * way.y) + terms[5].rgb * (way.y * way.z) + terms[7].rgb * (way.x * way.z)) *
+               1.092548 +
+           terms[6].rgb * (0.315392 * (3.0 * way.z * way.z - 1.0)) +
+           terms[8].rgb * (0.546274 * (way.x * way.x - way.y * way.y));
 }
 
 // What comes from beyond the room along `way`, in the World's axes. A way is
