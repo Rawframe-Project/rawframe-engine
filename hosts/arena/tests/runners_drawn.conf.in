@@ -9,7 +9,9 @@
 # is checked does not hang on how fast a loaded machine draws.
 host.maximum_iterations = 36000
 host.iteration_rate = 120
-world.tick_rate = 60
+# Slow enough that a loaded machine still ticks and steps the players' input
+# again in time: with none heard, nobody shoots and no spark is drawn.
+world.tick_rate = 20
 kest.game = @PROJECT_SOURCE_DIR@/games/runners/runners.game
 content.root = @CONTENT@
 network.loopback.latency_ms = 10
