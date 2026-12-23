@@ -1,7 +1,8 @@
 // A room lit by place on any adapter: a white panel at any point of a room
 // with a window takes what the same volume gives there in plain code, however
-// the room is turned; its probe's picture gives what the walls do; and a room
-// in a closed one takes nothing of the sky.
+// the room is turned; its probe's picture gives what the walls do; a room in a
+// closed one takes nothing of the sky; and one that sees all of the sky takes
+// what is under none.
 
 #include "fixture.h"
 #include "rawframe/light_volume/volume.h"
@@ -61,8 +62,15 @@ RAWFRAME_TEST(ARoomIsLitByWhatItsPlacesSeeOfTheSky) {
     };
     constexpr std::uint64_t kGreen = 0x7c2d5e18a94b03f1ULL;
     const auto kGreenCube = cubeOf({{{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}}});
+    constexpr std::uint64_t kEvening = 0x2b91f0c76de3485aULL;
+    const auto kEveningCube = cubeOf({{{2, 1, 0.5F},
+                                       {0.4F, 0.5F, 0.8F},
+                                       {0.3F, 0.6F, 1.5F},
+                                       {0.5F, 0.3F, 0.1F},
+                                       {1, 0.8F, 0.6F},
+                                       {0.5F, 0.6F, 0.8F}}});
     const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) -> std::shared_ptr<const texture::Texture> {
-        return id == kGreen ? kGreenCube : nullptr;
+        return id == kGreen ? kGreenCube : id == kEvening ? kEveningCube : nullptr;
     };
     // A white panel that reflects nothing, 0.8 meters ahead and facing the
     // eye, under a sky three times as bright as the ground.
@@ -110,7 +118,7 @@ RAWFRAME_TEST(ARoomIsLitByWhatItsPlacesSeeOfTheSky) {
         std::vector<light_volume::Terms> terms;
         for (const light_volume::Seen& kPlace : kRoom->seen) {
             terms.push_back(light_volume::litBy(kPlace, [&](const Vector3& way) {
-                const float kLight = 10000 + (5000 * turned(kTurn, way)[1]);
+                const float kLight = turned(kTurn, way)[1] > 0 ? 15000 : 5000;
                 return Vector3{kLight, kLight, kLight};
             }));
         }
@@ -156,6 +164,41 @@ RAWFRAME_TEST(ARoomIsLitByWhatItsPlacesSeeOfTheSky) {
                 static_cast<double>(kInside));
     RAWFRAME_EXPECT(std::abs(kWith[1] - kWithout[1]) < kWithout[1] * 0.03F && kWith[0] < 0.001F);
     RAWFRAME_EXPECT(kInside < 0.001F);
+
+    // Places that see the whole sky light a panel turned up, to the side, and
+    // down as the sky does with no room there, in every color: by its picture,
+    // and by what the game adds from above and below.
+    auto open = std::make_shared<light_volume::Volume>(*kRoom);
+    for (light_volume::Seen& each : open->seen) {
+        each.outside.fill(255);
+        each.distance.fill(255);
+        each.backs = 0;
+    }
+    frame.lights.environment = kEvening;
+    frame.lights.sky = {4000, 4000, 4000};
+    frame.lights.above = {1000, 2000, 6000};
+    frame.lights.below = {7000, 3000, 1000};
+    for (const float kUp : {0.87F, 0.0F, -0.87F}) {
+        const float kLevel = std::sqrt(1 - (kUp * kUp));
+        render_scene::SceneDraw panel = box(1, 1, {1, 1, 1, 1});
+        panel.model = {
+            0.2F, 0, 0, 0, 0, 0.2F * kLevel, -0.2F * kUp, 0, 0, 0.01F * kUp, 0.01F * kLevel, 0, 0, 0, kPanel[2], 1};
+        panel.previous = panel.model;
+        frame.draws = {panel};
+        const std::array<float, 3> kBare = kSeen({}, false);
+        const std::array<float, 3> kPlaced = kSeen({{.position = kPanel, .half = {2, 2, 2}, .places = open}}, true);
+        std::printf("turned up by %.2f: %.3f %.3f %.3f under the sky, %.3f %.3f %.3f by places\n",
+                    static_cast<double>(kUp),
+                    static_cast<double>(kBare[0]),
+                    static_cast<double>(kBare[1]),
+                    static_cast<double>(kBare[2]),
+                    static_cast<double>(kPlaced[0]),
+                    static_cast<double>(kPlaced[1]),
+                    static_cast<double>(kPlaced[2]));
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            RAWFRAME_EXPECT(kBare[channel] > 0.05F && std::abs(kPlaced[channel] - kBare[channel]) < 0.015F);
+        }
+    }
 
     // As its probe's picture is taken, the closed room is dark: its old
     // picture is not in it, nor does the sky come through its walls.

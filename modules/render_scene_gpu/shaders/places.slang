@@ -76,10 +76,12 @@ float3 roomsToward(float3 way)
 
 // What comes from beyond the room along `way`, in the World's axes. A way is
 // some 25 degrees wide, as wide as a surface of a third's roughness spreads
-// what it reflects.
+// what it reflects. The ground's light comes from below the horizon and the
+// other from above it, all of it: a surface that sees both takes them by how
+// far it is turned up, which is how the scene mixes them where no place does.
 float3 outsideAlong(float3 way)
 {
-    const float up = 0.5 + 0.5 * way.y;
+    const float up = way.y > 0.0 ? 1.0 : 0.0;
     const float3 looks =
         placing.sky.w > 0.5
             ? placing.sky.rgb * environment.SampleLevel(blended, way, 0.35 * (placing.sky.w - 1.0)).rgb
