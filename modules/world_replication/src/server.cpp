@@ -310,10 +310,6 @@ void ReplicationServer::State::applyInputs(world::World& world) {
     }
     const std::size_t kWire = settings.input->wireSize();
     for (auto& [id, peer] : peers) {
-        std::byte* const kValue = static_cast<std::byte*>(world.getErased(peer.player, *input));
-        if (kValue == nullptr) {
-            continue;
-        }
         std::vector<std::byte> command;
         if (peer.heardInput) {
             const std::int64_t kLead =
@@ -359,9 +355,14 @@ void ReplicationServer::State::applyInputs(world::World& world) {
         // Held or neutral, the tick is consumed all the same: a command
         // for it arriving later is too late.
         peer.consumedInputTick = peer.nextInputTick++;
-        network::Reader reader{command};
-        const PeerNames kNames{peer};
-        static_cast<void>(settings.input->decode(reader, kValue, &kNames));
+        // A game may keep the input from its player for a while, as a stun
+        // does. Its ticks are consumed too, or the client would be early by
+        // all of them once it is back, and not heard until it had waited.
+        if (auto* const kValue = static_cast<std::byte*>(world.getErased(peer.player, *input)); kValue != nullptr) {
+            network::Reader reader{command};
+            const PeerNames kNames{peer};
+            static_cast<void>(settings.input->decode(reader, kValue, &kNames));
+        }
     }
 }
 
