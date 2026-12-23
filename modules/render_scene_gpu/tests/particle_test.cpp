@@ -480,6 +480,24 @@ RAWFRAME_TEST(LightFallsOnALitParticle) {
     const int kBuried = kFacing(-100, 0x4800);
     std::printf("lit: toward the sun %d, between %d, away %d, buried %d\n", kToward, kBetween, kAway, kBuried);
     RAWFRAME_EXPECT(kToward > kBetween + 10 && kBetween > kAway + 10 && kAway > kBuried + 5 && kBuried > 0);
+    // Under a sky of one color it has that color's hue, and most of its
+    // light however deep it stands.
+    const auto kUnder = [&](std::uint16_t deep) {
+        SceneFrame given = frame;
+        given.lights.sun = {0, 0, 0};
+        given.lights.sky = {0, 0, 4000};
+        given.lights.ground = {0, 0, 4000};
+        given.particles.records[0].cover = {deep, deep};
+        const auto kPixels =
+            drawnWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
+        return kPixels.has_value() ? at(*kPixels, 32, 32) : std::array<int, 3>{-1, -1, -1};
+    };
+    const auto kHue = kUnder(0);
+    const auto kDeepHue = kUnder(0x4800);
+    std::printf(
+        "under a blue sky %d %d %d, deep %d %d %d\n", kHue[0], kHue[1], kHue[2], kDeepHue[0], kDeepHue[1], kDeepHue[2]);
+    RAWFRAME_EXPECT(kHue[2] > 60 && kHue[0] < 3 && kHue[1] < 3);
+    RAWFRAME_EXPECT(kDeepHue[2] < kHue[2] && kDeepHue[2] * 5 > kHue[2] * 4);
     // In a room of its own light, in place of the sky's: red from the right
     // and green from above, in the World's axes though the room is turned a
     // quarter about the eye's way; half of it where the room's side ends a
@@ -652,9 +670,12 @@ RAWFRAME_TEST(AWornParticleTearsUntilItIsGone) {
     const auto kWhole = kSeen(0.5F);
     frame.particles.emitters[0].wear =
         particles::WearDraw{.wear = {.from = 0, .to = 1, .after = 0, .scale = 1}, .across = 4};
-    // Its noise is made for the first that asks.
-    static_cast<void>(
-        drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn));
+    // Its noise is made for the first that asks, and the picture is not
+    // finished before.
+    static_cast<void>(drawn(**framer, **made, frame, kMeshes));
+    for (int attempt = 0; attempt < 1000 && !(**made).settled(); ++attempt) {
+        static_cast<void>(drawn(**framer, **made, frame, kMeshes));
+    }
     const auto kWorn = kSeen(0.5F);
     const auto kGone = kSeen(1);
     std::printf("whole %d uneven %d, worn %d uneven %d, gone %d\n",

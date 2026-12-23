@@ -465,8 +465,10 @@ struct Particles::State {
     mrhiResourceId exposure{};
     mrhiResourceId billows{};
     std::optional<mrhiPassId> billowsPass;
-    /// Whether the open frame draws what wears.
+    /// Whether the open frame draws what wears; and whether it leaves some
+    /// out for what is still being made.
     bool wearing = false;
+    bool waits = false;
     std::optional<mrhiPassId> uploadPass;
     std::optional<mrhiPassId> depthPass;
     std::optional<mrhiPassId> drawPass;
@@ -604,6 +606,7 @@ struct Particles::State {
         drawing.clear();
         records.clear();
         leftOut = 0;
+        waits = false;
         blocks.clear();
         points.clear();
         ribbonBlocks.clear();
@@ -633,6 +636,7 @@ struct Particles::State {
         }
         RAWFRAME_TRY_ASSIGN(const bool kReady, programs->ready(wanted));
         if (!kReady) {
+            waits = true;
             return {};
         }
         wearing = std::ranges::any_of(frame.emitters, [](const particles::EmitterDraw& each) {
@@ -640,6 +644,7 @@ struct Particles::State {
         });
         if (wearing) {
             RAWFRAME_TRY_ASSIGN(wearing, programs->wears());
+            waits = !wearing;
         }
         const Fitting kFits = fittingOf(frame, drawingWith.uploadBytes);
         declareEmitters(frame, kFits);
@@ -941,6 +946,10 @@ result::Status Particles::record() {
 
 bool Particles::enabled() const noexcept {
     return state_->drawPass.has_value();
+}
+
+bool Particles::waits() const noexcept {
+    return state_->waits;
 }
 
 std::size_t Particles::emittersDrawn() const noexcept {

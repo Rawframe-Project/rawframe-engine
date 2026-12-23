@@ -197,6 +197,10 @@ public:
     /// Whether the open frame draws any.
     [[nodiscard]] bool enabled() const noexcept;
 
+    /// Whether the open frame leaves some out that wait for a pipeline still
+    /// being made, or for their noise.
+    [[nodiscard]] bool waits() const noexcept;
+
     /// The open frame's emitters, particles, and ribbons drawn.
     [[nodiscard]] std::size_t emittersDrawn() const noexcept;
     [[nodiscard]] std::uint64_t particlesDrawn() const noexcept;
