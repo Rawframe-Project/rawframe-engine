@@ -28,9 +28,9 @@ struct Placing
     // goes, in sixteen bytes; and the places a row and the rows a layer.
     uint4 what;
     uint4 count;
-    // What of outside is another room's, as the irradiance over π that room's
-    // picture gives in the World's axes; in the first's last number what the
-    // rooms leave to the sky.
+    // What of outside is another room's: the light that comes from each side
+    // by that room's picture, in the World's axes; in the first's last number
+    // what the rooms leave to the sky.
     float4 rooms[9];
     // The share of all directions each way has.
     float4 shares[18];

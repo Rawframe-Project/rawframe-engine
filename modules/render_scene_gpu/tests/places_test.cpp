@@ -180,13 +180,16 @@ RAWFRAME_TEST(ARoomIsLitByWhatItsPlacesSeeOfTheSky) {
     frame.lights.sky = {4000, 4000, 4000};
     frame.lights.above = {1000, 2000, 6000};
     frame.lights.below = {7000, 3000, 1000};
-    for (const float kUp : {0.87F, 0.0F, -0.87F}) {
-        const float kLevel = std::sqrt(1 - (kUp * kUp));
+    const auto kPanelUp = [&kPanel](float up) {
+        const float kLevel = std::sqrt(1 - (up * up));
         render_scene::SceneDraw panel = box(1, 1, {1, 1, 1, 1});
         panel.model = {
-            0.2F, 0, 0, 0, 0, 0.2F * kLevel, -0.2F * kUp, 0, 0, 0.01F * kUp, 0.01F * kLevel, 0, 0, 0, kPanel[2], 1};
+            0.2F, 0, 0, 0, 0, 0.2F * kLevel, -0.2F * up, 0, 0, 0.01F * up, 0.01F * kLevel, 0, 0, 0, kPanel[2], 1};
         panel.previous = panel.model;
-        frame.draws = {panel};
+        return panel;
+    };
+    for (const float kUp : {0.87F, 0.0F, -0.87F}) {
+        frame.draws = {kPanelUp(kUp)};
         const std::array<float, 3> kBare = kSeen({}, false);
         const std::array<float, 3> kPlaced = kSeen({{.position = kPanel, .half = {2, 2, 2}, .places = open}}, true);
         std::printf("turned up by %.2f: %.3f %.3f %.3f under the sky, %.3f %.3f %.3f by places\n",
@@ -198,7 +201,36 @@ RAWFRAME_TEST(ARoomIsLitByWhatItsPlacesSeeOfTheSky) {
                     static_cast<double>(kPlaced[1]),
                     static_cast<double>(kPlaced[2]));
         for (std::size_t channel = 0; channel < 3; ++channel) {
-            RAWFRAME_EXPECT(kBare[channel] > 0.05F && std::abs(kPlaced[channel] - kBare[channel]) < 0.015F);
+            RAWFRAME_EXPECT(kBare[channel] > 0.05F && std::abs(kPlaced[channel] - kBare[channel]) < 0.008F);
+        }
+        // The same room within one that has only a picture: what that gives.
+        const render_scene::SceneProbe kOuter{
+            .position = kPanel, .half = {6, 6, 6}, .environment = kEvening, .intensity = 6000};
+        const std::array<float, 3> kAlone = kSeen({kOuter}, false);
+        const std::array<float, 3> kWithin =
+            kSeen({{.position = kPanel, .half = {2, 2, 2}, .places = open}, kOuter}, true);
+        // The room has no picture, so a mirror shows its light on the mean:
+        // turned half as far, it looks where the white panel does.
+        render_scene::MaterialBlob mirror = matte;
+        mirror[3] = 1;
+        mirror[7] = 0;
+        frame.materials = {mirror};
+        frame.draws = {kPanelUp(std::sin(std::asin(kUp) / 2))};
+        const std::array<float, 3> kShown = kSeen({{.position = kPanel, .half = {2, 2, 2}, .places = open}}, true);
+        frame.materials = {matte};
+        std::printf("within a room %.3f %.3f %.3f, by it alone %.3f %.3f %.3f; a mirror shows %.3f %.3f %.3f\n",
+                    static_cast<double>(kWithin[0]),
+                    static_cast<double>(kWithin[1]),
+                    static_cast<double>(kWithin[2]),
+                    static_cast<double>(kAlone[0]),
+                    static_cast<double>(kAlone[1]),
+                    static_cast<double>(kAlone[2]),
+                    static_cast<double>(kShown[0]),
+                    static_cast<double>(kShown[1]),
+                    static_cast<double>(kShown[2]));
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            RAWFRAME_EXPECT(std::abs(kWithin[channel] - kAlone[channel]) < 0.008F &&
+                            std::abs(kShown[channel] - kBare[channel]) < 0.008F);
         }
     }
 

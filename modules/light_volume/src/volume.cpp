@@ -51,6 +51,16 @@ Vector3 taken(const Terms& terms, const Vector3& normal) noexcept {
     return light;
 }
 
+Terms comingOf(const Terms& terms) noexcept {
+    Terms coming = terms;
+    for (std::size_t term = 0; term < 9; ++term) {
+        for (float& color : coming.at(term)) {
+            color /= kKept.at(term);
+        }
+    }
+    return coming;
+}
+
 std::array<std::uint32_t, 3> countsOf(const Vector3& half, float apart) noexcept {
     std::array<std::uint32_t, 3> counts{};
     for (std::size_t axis = 0; axis < 3; ++axis) {

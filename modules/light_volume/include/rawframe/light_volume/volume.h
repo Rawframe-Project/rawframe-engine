@@ -22,6 +22,12 @@ using Terms = std::array<Vector3, 9>;
 /// What a surface facing `normal` takes of it, over pi.
 [[nodiscard]] Vector3 taken(const Terms& terms, const Vector3& normal) noexcept;
 
+/// The light that comes from each side where surfaces take `terms`, as far as
+/// nine terms tell it: read by `taken` along a way in place of a normal. What
+/// gathers light from all around gathers this. `terms` themselves are gathered
+/// already, and would come out a third too even.
+[[nodiscard]] Terms comingOf(const Terms& terms) noexcept;
+
 /// The places stand in rows along the box's axes, x first, then y, then z,
 /// the first and the last of a row a little before the box's sides.
 struct Volume {
