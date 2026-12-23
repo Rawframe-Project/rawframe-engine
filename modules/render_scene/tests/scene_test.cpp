@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <map>
 #include <memory>
 #include <numbers>
 #include <string>
@@ -783,6 +784,35 @@ RAWFRAME_TEST(OpaqueModelsAreGroupedByTheirMaterialsTexture) {
         order.emplace_back(kFrame.textures[draw.material], draw.mesh);
     }
     RAWFRAME_EXPECT(kFrame.draws.size() == 12 && std::ranges::is_sorted(order));
+}
+
+RAWFRAME_TEST(AMaskedParticleIsASurfaceAndNoHaze) {
+    MaterialBlob leaf = noMaterial();
+    leaf[kCutoffAt] = 0.5F;
+    MaterialBlob glow = leaf;
+    glow[kFlagsAt] = static_cast<float>(kUnlitFlag);
+    Rig rig;
+    rig.scene = *Scene::create(
+        *rig.schema,
+        {.emitters = {kEmitterId},
+         .materials = {{.id = 0xa1, .blob = noMaterial()}, {.id = 0xa2, .blob = leaf}, {.id = 0xa3, .blob = glow}}});
+    for (const std::uint64_t kMaterial : {0xa1ULL, 0xa2ULL, 0xa3ULL}) {
+        particles::ParticleEmitter emitter{.rate = 10, .lifetime = 1, .speed = 1, .sizeStart = 0.1F};
+        emitter.material = kMaterial;
+        const world::EntityHandle kEntity = *rig.world.create();
+        RAWFRAME_EXPECT(rig.world.insertErased(kEntity, *rig.schema->find(kEmitterId), &emitter).has_value());
+        const physics3d::Pose3D kPose{.z = -10, .qw = 1};
+        RAWFRAME_EXPECT(rig.world.insert(kEntity, *rig.schema->key<physics3d::Pose3D>(), kPose).has_value());
+    }
+    // Each by its material's place, whether it is lit and whether a surface.
+    std::map<std::uint32_t, std::pair<bool, bool>> lit;
+    const SceneFrame& kFrame = rig.frame({.fovY = 1.2F, .aspect = 1, .elapsed = 0.1F});
+    for (const particles::EmitterDraw& kDraw : kFrame.particles.emitters) {
+        lit[kDraw.material] = {kDraw.lit, kDraw.surface};
+    }
+    const std::map<std::uint32_t, std::pair<bool, bool>> kWanted = {
+        {1, {true, false}}, {2, {true, true}}, {3, {false, false}}};
+    RAWFRAME_EXPECT(lit == kWanted);
 }
 
 RAWFRAME_TEST(AnEmitterEmitsTheWayItsPoseTurnsIt) {

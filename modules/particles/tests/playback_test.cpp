@@ -584,7 +584,7 @@ RAWFRAME_TEST(ALitEffectKnowsItsBody) {
     rig.materials = {{5, 1}};
     rig.viewer.sun = Vector{1, 0, 0};
     rig.viewer.lit = [](std::uint32_t material) {
-        return material == 1;
+        return material == 1 ? Falls::Haze : Falls::Nothing;
     };
     static_cast<void>(rig.run(12, 0.125F));
     RAWFRAME_EXPECT(rig.frame.emitters.size() == 3);
@@ -631,11 +631,48 @@ RAWFRAME_TEST(ALitEffectKnowsItsBody) {
     RAWFRAME_EXPECT(turned.frame.shadowCells == rig.frame.shadowCells);
 }
 
+RAWFRAME_TEST(ASurfaceIsNoPartOfAnyBody) {
+    vfx::Emitter leaves = steam();
+    leaves.name = "leaves";
+    leaves.material = 6;
+    leaves.shape.at = {2, 0, 0};
+    const auto kPlayed = [](std::vector<vfx::Emitter> emitters) {
+        Rig rig{effectOf(std::move(emitters))};
+        static_cast<void>(rig.place(-5));
+        rig.materials = {{6, 1}};
+        rig.viewer.sun = Vector{1, 0, 0};
+        rig.viewer.lit = [](std::uint32_t material) {
+            return material == 1 ? Falls::Surface : Falls::Haze;
+        };
+        static_cast<void>(rig.run(12, 0.125F));
+        return rig;
+    };
+    const Rig kAlone = kPlayed({steam()});
+    const Rig kAmong = kPlayed({steam(), leaves});
+    // The steam knows nothing of the leaves between it and the sun, and they
+    // nothing of it or of one another.
+    std::vector<ParticleRecord> hazy;
+    std::size_t leafy = 0;
+    for (const EmitterDraw& kDraw : kAmong.frame.emitters) {
+        RAWFRAME_EXPECT(kDraw.lit && kDraw.surface == (kDraw.material == 1));
+        for (const ParticleRecord& kRecord : std::span{kAmong.frame.records}.subspan(kDraw.first, kDraw.count)) {
+            if (!kDraw.surface) {
+                hazy.push_back(kRecord);
+                continue;
+            }
+            ++leafy;
+            RAWFRAME_EXPECT(kRecord.body == ParticleRecord{}.body && kRecord.cover == ParticleRecord{}.cover);
+        }
+    }
+    RAWFRAME_EXPECT(leafy > 60 && hazy == kAlone.frame.records);
+    RAWFRAME_EXPECT(kAmong.frame.shadowCells == kAlone.frame.shadowCells && !kAlone.frame.shadowCells.empty());
+}
+
 RAWFRAME_TEST(ABodyKeepsItsChannelWhileItIsLit) {
     Rig rig{effectOf({steam()})};
     rig.viewer.sun = Vector{1, 0, 0};
     rig.viewer.lit = [](std::uint32_t) {
-        return true;
+        return Falls::Haze;
     };
     for (const double kAhead : {-10.0, -20.0, -30.0, -40.0, -50.0}) {
         static_cast<void>(rig.place(kAhead));
@@ -677,7 +714,7 @@ RAWFRAME_TEST(APausedWorldIsShadedForTheEyeItIsSeenBy) {
     static_cast<void>(rig.place(-50));
     rig.viewer.sun = Vector{0, 1, 0};
     rig.viewer.lit = [](std::uint32_t) {
-        return true;
+        return Falls::Haze;
     };
     // Only what stands before the eye is seen.
     rig.viewer.sees = [](const Vector& center, float radius) {
@@ -727,7 +764,7 @@ RAWFRAME_TEST(WornSmokeHidesLessAndItsNoiseGoesAlong) {
         static_cast<void>(rig.place(-5));
         rig.viewer.sun = Vector{0, 1, 0};
         rig.viewer.lit = [](std::uint32_t) {
-            return true;
+            return Falls::Haze;
         };
         static_cast<void>(rig.run(32, 1.0F / 16));
         return rig;

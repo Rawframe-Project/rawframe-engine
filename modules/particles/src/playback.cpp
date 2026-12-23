@@ -154,7 +154,7 @@ Seen Particles::Playback::seenOf(const vfx::Vfx& document) const {
     if (viewer_->sun.has_value() && viewer_->lit) {
         for (std::size_t at = 0; at < document.emitters.size(); ++at) {
             const auto kMaterial = materials_->find(document.emitters[at].material);
-            const bool kLit = viewer_->lit(kMaterial != materials_->end() ? kMaterial->second : 0);
+            const bool kLit = viewer_->lit(kMaterial != materials_->end() ? kMaterial->second : 0) == Falls::Haze;
             seen.lit |= std::uint64_t{kLit ? 1U : 0U} << at;
         }
     }

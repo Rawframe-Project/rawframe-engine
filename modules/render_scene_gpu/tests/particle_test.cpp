@@ -773,6 +773,51 @@ RAWFRAME_TEST(ALitParticlesNormalTextureTurnsWithIt) {
     const int kAway = kShown(0x4248);
     std::printf("leaning toward the sun %d, up %d, away %d\n", kToward, kUp, kAway);
     RAWFRAME_EXPECT(kToward > kUp + 5 && kUp > kAway + 3 && kAway > 0);
+    // Many in one place are a thick body, whose light knows no crease.
+    const std::vector<particles::ParticleRecord> kDeep(16, frame.particles.records[0]);
+    const auto kDeepAt = [&](std::uint16_t angle) {
+        frame.particles.records = kDeep;
+        for (particles::ParticleRecord& record : frame.particles.records) {
+            record.angle = angle;
+        }
+        frame.particles.emitters[0].count = static_cast<std::uint32_t>(kDeep.size());
+        const auto kPixels = drawn(**framer, **made, frame, kMeshes, kTextures);
+        return kPixels.has_value() ? at(*kPixels, 32, 32)[0] : -1;
+    };
+    const int kDeepToward = kDeepAt(0);
+    const int kDeepAway = kDeepAt(0x4248);
+    std::printf("sixteen deep, leaning toward the sun %d, away %d\n", kDeepToward, kDeepAway);
+    RAWFRAME_EXPECT(kDeepAway > 0 && std::abs(kDeepToward - kDeepAway) < 3);
+    // Stones and leaves are lit as if each were alone: as deep one keeps its
+    // creases, and its particle's color.
+    frame.particles.emitters[0].surface = true;
+    const int kStoneToward = kDeepAt(0);
+    const int kStoneAway = kDeepAt(0x4248);
+    const auto kLeaf = [&](std::size_t many) {
+        frame.particles.records.assign(many, kDeep[0]);
+        for (particles::ParticleRecord& record : frame.particles.records) {
+            record.color = {0.4F, 0.8F, 0.2F, 1};
+        }
+        frame.particles.emitters[0].count = static_cast<std::uint32_t>(many);
+        const auto kPixels = drawn(**framer, **made, frame, kMeshes, kTextures);
+        return kPixels.has_value() ? at(*kPixels, 32, 32) : std::array<int, 3>{-1, -1, -1};
+    };
+    const auto kOne = kLeaf(1);
+    const auto kMany = kLeaf(16);
+    std::printf("stones as deep %d and %d; a leaf %d %d %d, as deep %d %d %d\n",
+                kStoneToward,
+                kStoneAway,
+                kOne[0],
+                kOne[1],
+                kOne[2],
+                kMany[0],
+                kMany[1],
+                kMany[2]);
+    RAWFRAME_EXPECT(std::abs(kStoneToward - kToward) < 3 && std::abs(kStoneAway - kAway) < 3);
+    RAWFRAME_EXPECT(kOne[1] > kOne[0] + 10 && kOne[0] > kOne[2] + 10);
+    for (std::size_t channel = 0; channel < 3; ++channel) {
+        RAWFRAME_EXPECT(std::abs(kMany.at(channel) - kOne.at(channel)) < 4);
+    }
 }
 
 RAWFRAME_TEST(AWornParticleTearsUntilItIsGone) {

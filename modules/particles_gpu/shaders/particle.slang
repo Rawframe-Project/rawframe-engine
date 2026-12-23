@@ -171,7 +171,8 @@ struct Corner
     [[vk::location(5)]] float3 body;
     [[vk::location(6)]] float3 across;
     // The share of the sun's light that reaches it, and that of the light
-    // from around that does so straight; and one where light falls on it.
+    // from around that does so straight; and one where light falls on it, two
+    // where it is a surface and no haze.
     [[vk::location(7)]] float3 lit;
     // The cosine and the sine of its angle.
     [[vk::location(8)]] float2 angled;
@@ -428,7 +429,7 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
             const float2 away = float2((side & 1u) != 0u ? 1.0 : -1.0, (side & 2u) != 0u ? 1.0 : -1.0);
             reached += sunlit(here + (view.right.xyz * away.x + view.up.xyz * away.y) * size);
         }
-        corner.lit = float3(reached / 5.0, exp(-max(unpackHalf2x16ToFloat(particle.cell.z).y, 0.0)), 1.0);
+        corner.lit = float3(reached / 5.0, exp(-max(unpackHalf2x16ToFloat(particle.cell.z).y, 0.0)), 1.0 + emitter.lit.w);
     }
     return corner;
 }
@@ -541,7 +542,11 @@ float3 lightOn(Corner corner, float3 bent, float thick)
         const float3 up = view.up.xyz * corner.angled.x - view.right.xyz * corner.angled.y;
         round = normalize(right * bent.x + up * bent.y + toEye * bent.z);
     }
-    const float3 faces = corner.body + kOwnRound * round;
+    // Its creases show where it stands alone. In a body thicker than one
+    // opaque particle light goes about for longer than a crease is wide, and
+    // comes out as if there were none: there it is a face toward the eye.
+    const float alone = kColored / max(thick, kColored);
+    const float3 faces = corner.body + kOwnRound * lerp(toEye, round, alone * alone);
     const float3 normal = faces / max(length(faces), 1e-3);
     const float3 toSun = view.light.toSun.xyz;
     const float3 sun = view.light.sun.rgb * (sunThrough(thick, -dot(toEye, toSun), dot(normal, toSun)) * corner.lit.x);
@@ -663,14 +668,18 @@ float4 fs(Corner corner) : SV_Target0
     // Where light falls on it, its color is what it gives back of it.
     if (corner.lit.z > 0.5)
     {
-        // One alone is as thick as it is drawn.
-        const float thick = kThickOfDrawn * max(thickAt(corner.placed, corner.gone.z), -log(1.0 - min(opacity, 0.98)));
+        // One alone is as thick as it is drawn, and so is a surface: what
+        // lies before or behind it is no part of it.
+        const bool surface = corner.lit.z > 1.5;
+        const float drawn = -log(1.0 - min(opacity, 0.98));
+        const float thick = kThickOfDrawn * (surface ? drawn : max(thickAt(corner.placed, corner.gone.z), drawn));
         // What is brighter than white takes nothing: that light is on top.
         // The particle's color is what is in the air, the material's what
         // the surface looks like: that one is as it is however thick.
         const float3 air = corner.color.rgb;
         const float over = max(max(max(air.r, air.g), air.b), 1.0);
-        const float3 left = tinted.rgb * over * pow(max(air / over, float3(1e-4)), float3(sqrt(thick / kColored)));
+        const float3 taken = over * pow(max(air / over, float3(1e-4)), float3(sqrt(thick / kColored)));
+        const float3 left = tinted.rgb * (surface ? air : taken);
         color = bounded(left * lightOn(corner, bent, thick) * exposure[0].value.y);
     }
     // Seen through the air: what arrives of it, and the air's own light
