@@ -50,7 +50,9 @@ constexpr std::array<std::string_view, 26> kLabels = {"rawframe.scene.program.li
                                                       "rawframe.scene.program.depth.multisampled",
                                                       "rawframe.scene.program.shadows",
                                                       "rawframe.scene.program.depth.surfaces.bent",
-                                                      "rawframe.scene.program.depth.surfaces.bent.masked"};
+                                                      "rawframe.scene.program.depth.surfaces.bent.masked",
+                                                      "rawframe.scene.program.depth.surfaces.bent.multisampled",
+                                                      "rawframe.scene.program.depth.surfaces.bent.masked.multisampled"};
 
 /// What the device said refusing a program's `part`: the error and what it
 /// names, one line.
@@ -93,11 +95,12 @@ void Pipelines::wantPrograms(std::span<const std::shared_ptr<const material::Pro
         // The prepass's surfaces are wanted once a view wants them.
         const bool kSurfaced = asked_.at(static_cast<std::size_t>(Effect::Surfaces));
         const bool kReflecting = asked_.at(static_cast<std::size_t>(Effect::Reflections));
+        const bool kMirrorSampled = asked_.at(static_cast<std::size_t>(Effect::MultisampledMirror));
         const std::array<mrhiGraphicsPipelineDef, 2> kSurfacing = surfacing(prepass_);
         for (std::size_t variant = 0; variant < shading.variants.size() && !shading.refused; ++variant) {
             // The lit twelve, the prepass's six, then the masked casters';
             // then a moving material's depth, two, and its solid casters';
-            // then the surfaces with the bent normals, two (`variantOf`).
+            // then the surfaces with the bent normals, four (`variantOf`).
             const bool kLit = variant < 12;
             const bool kCasting = variant == 18 || variant == 21;
             const bool kBent = variant >= 22;
@@ -107,10 +110,11 @@ void Pipelines::wantPrograms(std::span<const std::shared_ptr<const material::Pro
             const bool kDecaled = kLit && (variant % 6) >= 3;
             const bool kMultisampled = kLit     ? variant >= 6
                                        : kDepth ? variant == 20
-                                                : !kCasting && !kBent && variant >= 15;
+                                       : kBent  ? variant >= 24
+                                                : !kCasting && variant >= 15;
             if (shading.asked.at(variant) || (kDecaled && !decaled) || (kMultisampled && !sampled) ||
                 (!kLit && variant < 18 && kPrepass > 0 && !kSurfaced) || (kMoving && !kProgram->moves) ||
-                (kBent && !kReflecting)) {
+                (kBent && (kMultisampled ? !kMirrorSampled : !kReflecting))) {
                 continue;
             }
             mrhiGraphicsPipelineDef def = kLit            ? shading_.at(variant % 3)

@@ -58,13 +58,15 @@ public:
         return waits_;
     }
     /// Joins the open frame, once `made`: tells `blocks`, the frame's probes
-    /// in their order, which rooms are lit by place and from where on, and
+    /// in their order, which rooms are lit by place and from where on, their
+    /// light `before` bytes behind the first block, and
     /// gives a room of no probe the light it has on the mean. Adds what the
     /// upload pass writes to `writes`.
     result::Status declare(const render_scene::SceneFrame& frame,
                            bool made,
                            const FrameBlock& view,
                            std::span<ProbeBlock> blocks,
+                           std::uint64_t before,
                            std::vector<mrhiAccess>& writes);
     /// The bytes its light takes behind the blocks, and the rooms it lights.
     [[nodiscard]] std::uint64_t litBytes() const noexcept;

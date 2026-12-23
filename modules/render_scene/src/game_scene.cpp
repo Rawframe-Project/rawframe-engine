@@ -132,6 +132,8 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
             loaded.points.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.model.SpotLight")) {
             loaded.spots.push_back(component.id);
+        } else if (world_kest::ofEngineType(component, "rawframe.model.Mirror")) {
+            RAWFRAME_TRY(kOne(loaded.mirror, component.id, "a game declares its mirrors as one component"));
         } else if (world_kest::ofEngineType(component, "rawframe.model.ReflectionProbe")) {
             loaded.probes.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.model.Decal")) {
@@ -347,6 +349,14 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
                            {"outer", offsetof(SpotLight, outer)},
                            {"color", offsetof(SpotLight, color)},
                            {"shadows", offsetof(SpotLight, shadows)}}));
+    RAWFRAME_TRY(kLaidOut(loaded.mirror.has_value(),
+                          "rawframe.model.Mirror",
+                          sizeof(Mirror),
+                          {{"resolution", offsetof(Mirror, resolution)},
+                           {"reach", offsetof(Mirror, reach)},
+                           {"smallest", offsetof(Mirror, smallest)},
+                           {"withoutLayer", offsetof(Mirror, withoutLayer)},
+                           {"waves", offsetof(Mirror, waves)}}));
     RAWFRAME_TRY(kLaidOut(!loaded.probes.empty(),
                           "rawframe.model.ReflectionProbe",
                           sizeof(ReflectionProbe),

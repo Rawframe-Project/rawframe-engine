@@ -51,7 +51,7 @@ A native client reads its settings from `client.conf` beside it, and a phone's f
 | Setting | Meaning |
 |---|---|
 | `scene.quality` | Which of their qualities the game's materials are drawn at: `low`, `medium`, or `high` (the default). |
-| `scene.anti_aliasing`, `scene.msaa_samples` | `taa` (the default), `fxaa`, `msaa`, or `off`; multisampling takes 2 or 4 (the default) samples. |
+| `scene.anti_aliasing`, `scene.msaa_samples` | `taa` (the default), `fxaa`, `msaa`, or `off`; multisampling takes 2 or 4 (the default) samples. What a rough `Mirror` shows is smoothest with `taa`. |
 | `scene.shadow_cascades`, `scene.shadow_side`, `scene.shadow_distance` | The sun's shadows: 0 to 4 cascades (4), each 64 to 4,096 texels a side (1,024), reaching 1 to 10,000 meters (100) unless the game says how far (`rawframe.model.SunShadows`). |
 | `scene.shadow_filter` | How shadow edges are filtered: `hardware`, `soft` (the default), or `contact_hardening`. |
 | `scene.light_shadow_side` | The point and spot lights' shadow atlas: a power of two from 64 to 8,192 texels (2,048), or 0 for none. |

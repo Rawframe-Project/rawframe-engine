@@ -18,11 +18,15 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
 
 namespace rawframe::render_scene {
+
+/// Whether an instance's values are all ones it can be drawn with.
+[[nodiscard]] bool wellFormed(const ModelInstance& instance) noexcept;
 
 struct Scene::State {
     SceneSettings settings;
@@ -42,6 +46,9 @@ struct Scene::State {
     std::optional<world::ColumnQuery> sunShadows;
     std::optional<world::ColumnQuery> fog;
     std::optional<world::ColumnQuery> wind;
+    /// The mirrors' query, and what the frame extracted.
+    std::optional<world::ColumnQuery> mirror;
+    std::vector<MirrorInstance> mirrors;
     /// The point lights' queries, then the spot lights'.
     std::vector<std::pair<world::ColumnQuery, bool>> lightQueries;
     /// The reflection probes' queries, and what the frame extracted.
@@ -155,6 +162,35 @@ struct Scene::State {
     /// Whether the eye went on from the frame drawn last, not first nor cut
     /// away.
     bool continuous = false;
+
+    /// What a mirror's view is cut by: the plane of its surface, as
+    /// `SceneMirror` gives one, and the surface's entity, which it does not
+    /// show. None for any other view.
+    struct Behind {
+        std::array<float, 3> normal{0, 1, 0};
+        float offset = 0;
+        world::EntityHandle surface;
+        /// The part of the picture that is seen (`SceneMirror::window`), and
+        /// what its mirror leaves out: beyond so far, smaller than so much
+        /// of half the picture's height, on this layer; nought for none.
+        std::array<float, 4> window{-1, -1, 1, 1};
+        float reach = 0;
+        float smallest = 0;
+        std::uint32_t withoutLayer = 0;
+    };
+    std::optional<Behind> behind;
+    /// The scene as the view's mirror shows it, made when one is first in
+    /// view, and the mirror the frame before had.
+    std::unique_ptr<State> reflecting;
+    std::optional<world::EntityHandle> mirrorBefore;
+    /// Whether the sun's shadows were drawn for it alone in that frame.
+    bool shadowedAlone = false;
+
+    /// The frame's mirror, chosen and queued: of the flat surfaces in view
+    /// that have one, that which fills most of the picture (mirror.cpp).
+    void reflect(const SceneCamera& camera);
+    /// Whether all of a model lets through what is behind it.
+    [[nodiscard]] bool seenThrough(const ModelInstance& instance, const Bounded& mesh) const;
 
     /// The camera's post processes as the frame runs them.
     void postProcessesOf(const SceneCamera& camera);

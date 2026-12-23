@@ -47,6 +47,8 @@ public:
 
 private:
     std::optional<SceneFrame> last_;
+    /// What its mirror showed.
+    std::optional<SceneFrame> shown_;
     std::uint64_t stood_ = 0;
     /// The seconds of adaptation it has stood for.
     double stoodSeconds_ = 0;

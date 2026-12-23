@@ -86,8 +86,8 @@ result::Status
 ProbeAtlas::declare(const render_scene::SceneFrame& frame, bool made, const render::DeviceTextures& textures) {
     ++frame_;
     fills_.clear();
-    blocks_.clear();
     drawn_ = 0;
+    behind_ = 0;
     atlas_ = {};
     // The atlas joins only a frame with probes to draw: a frame without
     // leaves its every face and mip out of the frame's tracking.
@@ -115,38 +115,60 @@ ProbeAtlas::declare(const render_scene::SceneFrame& frame, bool made, const rend
                 Fill{.cube = static_cast<std::uint32_t>(kTaken - cubes_.begin()), .source = resourceOf(kSource)});
         }
     }
-    for (const render_scene::SceneProbe& kProbe : frame.probes) {
-        ProbeBlock& block =
-            blocks_.emplace_back(ProbeBlock{.place = {kProbe.position[0], kProbe.position[1], kProbe.position[2], -1},
-                                            .extent = {kProbe.half[0], kProbe.half[1], kProbe.half[2], 0},
-                                            .turn = kProbe.turn,
-                                            .light = {kProbe.intensity, kProbe.intensity, kProbe.intensity, 0}});
-        const auto kLearned = learned_.find(kProbe.environment);
-        if (kLearned == learned_.end()) {
-            continue;
-        }
-        block.extent[3] = 1;
-        block.irradiance = kLearned->second;
-        const auto kHeld = std::ranges::find(cubes_, kProbe.environment, &Cube::picture);
-        if (made && kHeld != cubes_.end()) {
-            block.place[3] = static_cast<float>(kHeld - cubes_.begin());
-            ++drawn_;
-        }
+    joined_ = atlas_.index1 != 0;
+    blocks_ = blocksOf(frame);
+    const auto kHasCube = [](const ProbeBlock& block) {
+        return block.place[3] >= 0;
+    };
+    drawn_ = static_cast<std::size_t>(std::ranges::count_if(blocks_, kHasCube));
+    own_ = blocks_.size();
+    if (frame.mirror.has_value() && frame.mirror->frame != nullptr) {
+        const std::vector<ProbeBlock> kShown = blocksOf(*frame.mirror->frame);
+        blocks_.insert(blocks_.end(), kShown.begin(), kShown.end());
     }
+    // Without a cube to read its faces may never have been drawn into.
+    read_ = std::ranges::any_of(blocks_, kHasCube);
     if (learned_.size() > kMostLearned) {
         std::erase_if(learned_, [&frame](const auto& each) {
             return std::ranges::find(frame.probes, each.first, &render_scene::SceneProbe::environment) ==
                    frame.probes.end();
         });
     }
-    if (blocks_.empty()) {
-        blocks_.push_back(ProbeBlock{.place = {0, 0, 0, -1}});
-    }
     return {};
 }
 
 std::span<ProbeBlock> ProbeAtlas::rooms() noexcept {
-    return blocks_;
+    return std::span{blocks_}.first(own_);
+}
+
+std::size_t ProbeAtlas::mirrored() const noexcept {
+    return own_;
+}
+
+void ProbeAtlas::shareRooms(const render_scene::SceneFrame& frame) noexcept {
+    if (own_ == blocks_.size()) {
+        return;
+    }
+    const render_scene::SceneFrame& kShown = *frame.mirror->frame;
+    for (std::size_t at = 0; at < kShown.probes.size(); ++at) {
+        const render_scene::SceneProbe& kProbe = kShown.probes[at];
+        const auto kSame = std::ranges::find_if(frame.probes, [&](const render_scene::SceneProbe& probe) {
+            double apart = 0;
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                apart = std::max(
+                    apart,
+                    std::abs((frame.eye[axis] + probe.position[axis]) - (kShown.eye[axis] + kProbe.position[axis])));
+            }
+            return probe.places != nullptr && probe.places == kProbe.places && probe.turn == kProbe.turn &&
+                   probe.environment == kProbe.environment && apart < 0.01;
+        });
+        if (kSame == frame.probes.end()) {
+            continue;
+        }
+        const std::array<float, 4> kPlace = blocks_[own_ + at].place;
+        blocks_[own_ + at] = blocks_[static_cast<std::size_t>(kSame - frame.probes.begin())];
+        blocks_[own_ + at].place = kPlace;
+    }
 }
 
 result::Status ProbeAtlas::declareBlocks(std::uint64_t behind, std::vector<mrhiAccess>& writes) {
@@ -160,8 +182,33 @@ result::Status ProbeAtlas::declareBlocks(std::uint64_t behind, std::vector<mrhiA
     return {};
 }
 
+std::vector<ProbeBlock> ProbeAtlas::blocksOf(const render_scene::SceneFrame& frame) const {
+    std::vector<ProbeBlock> made;
+    for (const render_scene::SceneProbe& kProbe : frame.probes) {
+        ProbeBlock& block =
+            made.emplace_back(ProbeBlock{.place = {kProbe.position[0], kProbe.position[1], kProbe.position[2], -1},
+                                         .extent = {kProbe.half[0], kProbe.half[1], kProbe.half[2], 0},
+                                         .turn = kProbe.turn,
+                                         .light = {kProbe.intensity, kProbe.intensity, kProbe.intensity, 0}});
+        const auto kLearned = learned_.find(kProbe.environment);
+        if (kLearned == learned_.end()) {
+            continue;
+        }
+        block.extent[3] = 1;
+        block.irradiance = kLearned->second;
+        const auto kHeld = std::ranges::find(cubes_, kProbe.environment, &Cube::picture);
+        if (joined_ && kHeld != cubes_.end()) {
+            block.place[3] = static_cast<float>(kHeld - cubes_.begin());
+        }
+    }
+    if (made.empty()) {
+        made.push_back(ProbeBlock{.place = {0, 0, 0, -1}});
+    }
+    return made;
+}
+
 mrhiResourceId ProbeAtlas::atlas() const noexcept {
-    return atlas_;
+    return read_ ? atlas_ : mrhiResourceId{};
 }
 
 mrhiResourceId ProbeAtlas::blocks() const noexcept {

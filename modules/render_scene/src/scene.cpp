@@ -7,6 +7,7 @@
 #include "gizmo.h"
 #include "lights.h"
 #include "lines.h"
+#include "mirror.h"
 #include "probes.h"
 #include "rawframe/material/material.h"
 #include "rawframe/physics3d/components.h"
@@ -55,7 +56,8 @@ constexpr std::uint64_t kFirstChunk = 0xC400'0000'0000'0000;
 /// game gives.
 constexpr std::uint64_t kFirstGroundTexture = 0xC401'0000'0000'0000;
 
-/// Whether an instance's values are all ones it can be drawn with.
+} // namespace
+
 bool wellFormed(const ModelInstance& instance) noexcept {
     const Model& kModel = instance.model;
     return std::isfinite(kModel.scaleX) && std::isfinite(kModel.scaleY) && std::isfinite(kModel.scaleZ) &&
@@ -67,8 +69,6 @@ bool wellFormed(const ModelInstance& instance) noexcept {
                return std::isfinite(value);
            });
 }
-
-} // namespace
 
 void Scene::State::postProcessesOf(const SceneCamera& camera) {
     frame.postProcesses.clear();
@@ -225,14 +225,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
                std::tuple{right->model.mesh, right->entity, right->component};
     });
     // A camera that sees nothing culls everything.
-    const bool kSees = std::ranges::all_of(camera.eye,
-                                           [](double value) {
-                                               return std::isfinite(value);
-                                           }) &&
-                       std::isfinite(camera.yaw) && std::isfinite(camera.pitch) && std::isfinite(camera.fovY) &&
-                       std::isfinite(camera.near) && std::isfinite(camera.aspect) && camera.fovY > 0 &&
-                       camera.fovY < std::numbers::pi_v<float> && camera.near > 0 && camera.aspect > 0 &&
-                       orientationSound(camera);
+    const bool kSees = seesOf(camera);
     const auto [kRight, kUp, kForward] = kSees ? axesOf(camera) : axesOf(0, 0);
     const float kHalf = kSees ? camera.fovY / 2 : 0.5F;
     const float kAspect = kSees ? camera.aspect : 1.0F;
@@ -244,7 +237,9 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
                                                             .aspect = kAspect,
                                                             .orientation = kSees ? camera.orientation : std::nullopt});
     frame.view = kMatrices.view;
-    frame.projection = kMatrices.projection;
+    frame.projection = behind.has_value()
+                           ? clippedAt(kMatrices.projection, kMatrices.view, behind->normal, behind->offset)
+                           : kMatrices.projection;
     frame.exposure = std::isfinite(camera.exposure) ? camera.exposure : 15.0F;
     frame.metering = meteringOf(camera, unmetered);
     frame.grading = gradingOf(camera.grading);
@@ -267,17 +262,28 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
     }
     // The view's side planes in the eye's axes, each normal pointing
     // out: what lies past one by more than its radius is out of view.
-    const float kWide = std::atan(std::tan(kHalf) * kAspect);
-    const std::array<Vector, 4> kPlanes = {{{0, std::cos(kHalf), std::sin(kHalf)},
-                                            {0, -std::cos(kHalf), std::sin(kHalf)},
-                                            {std::cos(kWide), 0, std::sin(kWide)},
-                                            {-std::cos(kWide), 0, std::sin(kWide)}}};
+    // A mirror's view is seen in a part of its picture.
+    const float kTall = std::tan(kHalf);
+    const std::array<float, 4> kWindow = behind.has_value() ? behind->window : std::array<float, 4>{-1, -1, 1, 1};
+    const float kLeft = std::atan(-kWindow[0] * kTall * kAspect);
+    const float kDown = std::atan(-kWindow[1] * kTall);
+    const float kRightward = std::atan(kWindow[2] * kTall * kAspect);
+    const float kHigh = std::atan(kWindow[3] * kTall);
+    const std::array<Vector, 4> kPlanes = {{{0, std::cos(kHigh), std::sin(kHigh)},
+                                            {0, -std::cos(kDown), std::sin(kDown)},
+                                            {std::cos(kRightward), 0, std::sin(kRightward)},
+                                            {-std::cos(kLeft), 0, std::sin(kLeft)}}};
     bool full = false;
     // The mesh and the material looked for last.
     auto lastMesh = meshes.end();
     auto lastMaterial = materials.end();
     for (const ModelInstance* instance : order) {
         const Model& kModel = instance->model;
+        // A mirror shows what is before it, not itself.
+        if (behind.has_value() && (behind->surface == instance->entity ||
+                                   (behind->withoutLayer != 0 && behind->withoutLayer == instance->layer))) {
+            continue;
+        }
         if (!wellFormed(*instance)) {
             ++frame.malformed;
             continue;
@@ -399,6 +405,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
                 into.push_back(draw);
             }
         };
+        bool hidden = false;
         // Draws `runs` of what lies within a sphere: into the shadows
         // whether seen or not, or `casts` in their place where given, and
         // among what is seen where it is in view.
@@ -431,7 +438,14 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
             const Vector kSeen = {(kRight[0] * center[0]) + (kRight[1] * center[1]) + (kRight[2] * center[2]),
                                   (kUp[0] * center[0]) + (kUp[1] * center[1]) + (kUp[2] * center[2]),
                                   -((kForward[0] * center[0]) + (kForward[1] * center[1]) + (kForward[2] * center[2]))};
-            bool outside = !kSees || kSeen[2] - radius > -kNear;
+            bool outside = !kSees || hidden || kSeen[2] - radius > -kNear ||
+                           (behind.has_value() && (behind->normal[0] * center[0]) + (behind->normal[1] * center[1]) +
+                                                          (behind->normal[2] * center[2]) + behind->offset <
+                                                      -radius);
+            if (behind.has_value()) {
+                outside = outside || (behind->reach > 0 && kAway - radius > behind->reach) ||
+                          radius < behind->smallest * kTall * kAway;
+            }
             for (const Vector& kPlane : kPlanes) {
                 outside = outside || (kPlane[0] * kSeen[0]) + (kPlane[1] * kSeen[1]) + (kPlane[2] * kSeen[2]) > radius;
             }
@@ -441,6 +455,32 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
             return !outside;
         };
         std::size_t chunks = 0;
+        // What lies wholly under a mirror's surface is not in it, though its
+        // sphere may reach over it: another water as level, or a river's bed.
+        const auto kUnder = [&] {
+            float above = behind->offset;
+            const Vector kMiddle = kPlaced({(kBounds.low[0] + kBounds.high[0]) / 2,
+                                            (kBounds.low[1] + kBounds.high[1]) / 2,
+                                            (kBounds.low[2] + kBounds.high[2]) / 2});
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                above += behind->normal[axis] * kMiddle[axis];
+                float along = 0;
+                for (std::size_t row = 0; row < 3; ++row) {
+                    along += kTurn[axis][row] * behind->normal[row];
+                }
+                above += std::abs(along * kScale[axis]) * (kBounds.high[axis] - kBounds.low[axis]) / 2;
+            }
+            return above < 1e-3F;
+        };
+        if (behind.has_value() && kBounds.chunks.empty() && instance->joints == 0 && kUnder()) {
+            // The sun may still stand behind it: a wall shades the room its
+            // glass hangs in.
+            if (frame.shadows.count == 0) {
+                ++frame.culled;
+                continue;
+            }
+            hidden = true;
+        }
         if (kBounds.chunks.empty()) {
             // A posed mesh may reach past its bind's bounds: twice as far
             // holds a limb swung about its middle.
@@ -777,6 +817,9 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
     for (const SceneVolumeDocument& kDocument : settings.volumeDocuments) {
         state->volumes.insert_or_assign(kDocument.id, kDocument.volume);
     }
+    if (settings.mirror.has_value()) {
+        RAWFRAME_TRY_ASSIGN(state->mirror, kQueryOf(*settings.mirror, sizeof(Mirror)));
+    }
     for (const schema::ComponentTypeId kId : settings.decals) {
         RAWFRAME_TRY_ASSIGN(world::ColumnQuery query, kQueryOf(kId, sizeof(Decal)));
         state->decalQueries.push_back(std::move(query));
@@ -880,7 +923,9 @@ void Scene::undrawn() noexcept {
 }
 
 const SceneFrame& Scene::queue(const SceneCamera& camera) {
-    return state_->queue(camera);
+    const SceneFrame& kFrame = state_->queue(camera);
+    state_->reflect(camera);
+    return kFrame;
 }
 
 void Scene::replaceMaterials(std::vector<SceneMaterial> materials,

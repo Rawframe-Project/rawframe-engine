@@ -1,14 +1,18 @@
 // The screen-space reflections on lavapipe: a mirror floor shows
 // the red block standing on it below the block's foot with the
 // reflections, where without them it shows only the sky's light; and the
-// first frame, with no picture before, draws none. Where the floor's normal
+// first frame, with no picture before, draws none. Where the floor is the
+// view's mirror it shows the block from the first. Where the floor's normal
 // map leans, what it mirrors moves, and the ambient occlusion does not.
 
 #include "fixture.h"
+#include "rawframe/light_volume/volume.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render_scene_gpu/renderer.h"
+#include "rawframe/stand/stand.h"
 #include "rawframe/test/test.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -58,6 +62,30 @@ SceneFrame hall(bool reflecting,
         draw.previous = draw.model;
     }
     return made;
+}
+
+/// `frame`, a hall, with its floor the view's mirror, which shows `shown`:
+/// the hall but for the floor, from as far below it as the eye is above it.
+void mirror(SceneFrame& frame, SceneFrame& shown) {
+    const auto kSchema = *schema::RegistryBuilder{}.freeze();
+    auto scene = *render_scene::Scene::create(*kSchema, {});
+    // The eye turned over in the floor and half round its own way.
+    shown = scene->queue({.fovY = 1.5707964F,
+                          .near = 0.1F,
+                          .exposure = 12,
+                          .aspect = 1,
+                          .orientation = std::array<float, 4>{0, -std::sin(0.35F), std::cos(0.35F), 0}});
+    shown.lights = frame.lights;
+    shown.air = frame.air;
+    shown.materials = frame.materials;
+    shown.draws = {frame.draws[1]};
+    shown.draws[0].model[13] += 4;
+    shown.eye = {0, -4, 0};
+    shown.probes = frame.probes;
+    for (render_scene::SceneProbe& probe : shown.probes) {
+        probe.position[1] += 4;
+    }
+    frame.mirror = render_scene::SceneMirror{.normal = {0, 1, 0}, .offset = 2, .resolution = 1, .frame = &shown};
 }
 
 bool red(const std::array<int, 3>& pixel) {
@@ -149,6 +177,108 @@ RAWFRAME_TEST(AMirrorFloorShowsTheBlockOnItWithScreenSpaceReflections) {
     }
     std::printf("the block's side at column %d, in the mirror %d\n", side[0], side[1]);
     RAWFRAME_EXPECT(side[0] >= 31 && side[0] <= 32 && std::abs(side[0] - side[1]) <= 1);
+    // The floor as the view's mirror, which needs no picture before: a frame
+    // without one shows it once its pipelines are made, multisampled too.
+    SceneFrame once = hall(false);
+    SceneFrame shown;
+    mirror(once, shown);
+    once.temporal.enabled = false;
+    for (const std::uint32_t kSamples : {1U, 4U}) {
+        once.samples = kSamples;
+        std::optional<std::vector<std::byte>> mirrored;
+        for (int index = 0; index < 8; ++index) {
+            mirrored = drawn(**framer, **made, once, kMeshes);
+        }
+        RAWFRAME_EXPECT(mirrored.has_value() && red(at(*mirrored, kSide / 2, foot + 4)) &&
+                        !red(at(*mirrored, 2, kSide - 3)));
+    }
+    RAWFRAME_EXPECT((*made)->statistics().framesMirrored > 8 && (*made)->statistics().framesMultisampled > 0);
+    // Moved off the mirror's plane by its material, as waves are, the floor
+    // shows it only where the mirror says how far they go.
+    once.draws[0].model[13] -= 0.2F;
+    for (const float kWaves : {0.0F, 0.3F}) {
+        once.mirror->waves = kWaves;
+        const auto kMoved = drawn(**framer, **made, once, kMeshes);
+        int reds = 0;
+        for (std::uint32_t row = foot + 3; kMoved.has_value() && row < foot + 9; ++row) {
+            reds += red(at(*kMoved, kSide / 2, row)) ? 1 : 0;
+        }
+        std::printf("a floor off its mirror's plane, waves of %.1f: %d red\n", static_cast<double>(kWaves), reds);
+        RAWFRAME_EXPECT(kMoved.has_value() && (reds > 3) == (kWaves > 0) && (kWaves > 0 || reds == 0));
+    }
+    once.draws[0].model[13] += 0.2F;
+    // A bank from side to side in the block's place, black and then far
+    // brighter than the sky, the floor rough: the mirror sees into the ground
+    // the bank is cut from, and none of that shows on the floor along the
+    // shore. The mirror's sky is the brighter one, so that it is what the floor
+    // shows.
+    SceneFrame shore = hall(false);
+    SceneFrame above;
+    shore.lights.ground = shore.lights.sky;
+    shore.materials[1][7] = 0.4F;
+    render_scene::MaterialBlob unlit = render_scene::noMaterial();
+    unlit[render_scene::kFlagsAt] = 1;
+    shore.materials.push_back(unlit);
+    shore.draws[1].material = 2;
+    shore.draws[1].model[0] = shore.draws[1].model[10] = 20;
+    shore.draws[1].model[13] = -2.95F;
+    shore.draws[1].model[14] = -24;
+    shore.draws[1].previous = shore.draws[1].model;
+    mirror(shore, above);
+    shore.lights.sky = shore.lights.ground = {1000, 1000, 1000};
+    // Its near plane laid on the floor, as the engine does, two meters over
+    // its eye: the depth of a place is how far before that it is.
+    const std::array<float, 3> kUp = {above.view[4], above.view[5], above.view[6]};
+    const float kMost = (std::abs(kUp[0]) / above.projection[0]) + (std::abs(kUp[1]) / above.projection[5]) - kUp[2];
+    above.projection[2] = -kUp[0] / kMost;
+    above.projection[6] = -kUp[1] / kMost;
+    above.projection[10] = -1 - (kUp[2] / kMost);
+    above.projection[14] = 2 / kMost;
+    for (const float kBank : {0.0F, 8.0F}) {
+        above.draws[0].color = shore.draws[1].color = {kBank, kBank, kBank, 1};
+        for (const bool kSmoothed : {true, false}) {
+            shore.temporal.enabled = kSmoothed;
+            const auto kBanked = kDrawn(shore);
+            RAWFRAME_EXPECT(kBanked.has_value());
+            if (!kBanked.has_value()) {
+                return;
+            }
+            const float kOpen = lightAt(*kBanked, kSide / 2, kSide - 4)[1];
+            float least = 1;
+            float most = 0;
+            for (std::uint32_t row = 25; row < 32; ++row) {
+                const float kAlong = lightAt(*kBanked, kSide / 2, row)[1];
+                least = std::min(least, kAlong);
+                most = std::max(most, kAlong);
+            }
+            std::printf("smoothed %d: the open floor %.3f, along a bank of %.0f between %.3f and %.3f\n",
+                        kSmoothed,
+                        static_cast<double>(kOpen),
+                        static_cast<double>(kBank),
+                        static_cast<double>(least),
+                        static_cast<double>(most));
+            RAWFRAME_EXPECT(kOpen > 0.4F && least > kOpen * 0.96F && most < kOpen * 1.04F);
+        }
+    }
+    // A plant of a stand in the block's place is mirrored as the block is.
+    const auto kRead = stand::parseStand("stand 1\nkind stone 1 1\nlevel 50 0 3ff8cd61f01cf46b 00000000000000a1\n"
+                                         "plant stone 0 -1 -5 0 1 1\n");
+    RAWFRAME_EXPECT(kRead.has_value());
+    if (!kRead.has_value()) {
+        return;
+    }
+    render_scene::MaterialBlob scarlet = render_scene::noMaterial();
+    scarlet[1] = scarlet[2] = 0;
+    once.materials.push_back(scarlet);
+    once.draws.pop_back();
+    once.stands.push_back({.stand = std::make_shared<const stand::Packed>(stand::packed(*kRead)),
+                           .position = {},
+                           .materials = {{0xA1, 2}}});
+    shown.materials = once.materials;
+    shown.draws.clear();
+    const auto kPlanted = drawnWith(**framer, **made, once, kMeshes, &render_scene_gpu::RendererStatistics::plantDraws);
+    RAWFRAME_EXPECT(kPlanted.has_value() && red(at(*kPlanted, kSide / 2, foot - 2)) &&
+                    red(at(*kPlanted, kSide / 2, foot + 4)) && !red(at(*kPlanted, 2, kSide - 3)));
 }
 
 RAWFRAME_TEST(WhatAMirrorShowsGetsTheAirOnce) {
@@ -167,41 +297,160 @@ RAWFRAME_TEST(WhatAMirrorShowsGetsTheAirOnce) {
     };
     // An unlit block five meters off in an air that lets about half through:
     // the mirror shows its foot as it looks itself, a pixel or two away.
-    const auto kLook = [&](float color, float light, std::uint32_t row) {
-        SceneFrame frame = hall(true);
-        frame.tonemapper = render_scene::Tonemapper::Linear;
-        frame.dither = false;
-        frame.lights.sky = {light, light, light};
-        frame.lights.ground = {light, light, light};
-        frame.air = render_scene::airOf(render_scene::Fog{.visibility = 25}, 0);
-        render_scene::MaterialBlob unlit = render_scene::noMaterial();
-        unlit[render_scene::kFlagsAt] = 1;
-        frame.materials.push_back(unlit);
-        frame.draws[1].material = 2;
-        frame.draws[1].color = {color, color, color, 1};
-        std::optional<std::vector<std::byte>> pixels;
-        for (std::uint64_t index = 0; index < 8; ++index) {
-            frame.temporal.jitter = render_scene::temporalJitter(index);
-            frame.temporal.history = index > 0;
-            pixels = drawn(**framer, **made, frame, kMeshes);
-        }
-        RAWFRAME_EXPECT(pixels.has_value());
-        return pixels.has_value() ? lightAt(*pixels, kSide / 2, row)[1] : 0.0F;
-    };
+    const std::shared_ptr<const texture::Texture> kEven =
+        cubeOf({{{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}});
+    const auto kLook =
+        [&](float color, float light, std::uint32_t row, bool mirroring, float room = 0, bool film = false) {
+            SceneFrame frame = hall(!mirroring);
+            frame.tonemapper = render_scene::Tonemapper::Linear;
+            frame.dither = false;
+            frame.lights.sky = {light, light, light};
+            frame.lights.ground = {light, light, light};
+            frame.air = render_scene::airOf(render_scene::Fog{.visibility = 25}, 0);
+            render_scene::MaterialBlob unlit = render_scene::noMaterial();
+            unlit[render_scene::kFlagsAt] = 1;
+            frame.materials.push_back(unlit);
+            frame.draws[1].material = 2;
+            frame.draws[1].color = {color, color, color, 1};
+            // A film, whose far side shows through its near one.
+            if (film) {
+                frame.materials[2][render_scene::kFlagsAt] = 1.0F + static_cast<float>(render_scene::kBlendsFlag);
+                frame.draws[1].color[3] = 0.5F;
+                frame.translucent = 1;
+            }
+            // A room no higher than the eye, with the ways to the block in it.
+            if (room > 0) {
+                frame.probes = {
+                    {.position = {0, -1, -2.6F}, .half = {1, 1.1F, 2.8F}, .environment = 0x51, .intensity = room}};
+            }
+            SceneFrame shown;
+            if (mirroring) {
+                mirror(frame, shown);
+                shown.translucent = frame.translucent;
+            }
+            std::optional<std::vector<std::byte>> pixels;
+            for (std::uint64_t index = 0; index < 8; ++index) {
+                frame.temporal.jitter = render_scene::temporalJitter(index);
+                frame.temporal.history = index > 0;
+                pixels = drawn(**framer, **made, frame, kMeshes, [&](std::uint64_t id) {
+                    return id == 0x51 ? kEven : nullptr;
+                });
+            }
+            RAWFRAME_EXPECT(pixels.has_value());
+            return pixels.has_value() ? lightAt(*pixels, kSide / 2, row)[1] : 0.0F;
+        };
     // The block's foot is where a white one ends, in black air.
     constexpr std::uint32_t kAbove = 21;
     constexpr std::uint32_t kUnder = 25;
-    const float kWhite = kLook(1, 0, kAbove);
-    const float kWhiteShown = kLook(1, 0, kUnder);
-    const float kBlack = kLook(0, 4000, kAbove);
-    const float kBlackShown = kLook(0, 4000, kUnder);
-    std::printf("a white block %.3f, in the mirror %.3f; a black one in bright air %.3f, in the mirror %.3f\n",
-                kWhite,
-                kWhiteShown,
-                kBlack,
-                kBlackShown);
-    RAWFRAME_EXPECT(kWhite > 0.2F && std::abs(kWhite - kWhiteShown) < kWhite * 0.15F);
-    RAWFRAME_EXPECT(kBlack > 0.05F && kBlack < 0.95F && std::abs(kBlack - kBlackShown) < kBlack * 0.15F);
+    // By the picture before, then as the view's mirror.
+    for (const bool kMirroring : {false, true}) {
+        const float kWhite = kLook(1, 0, kAbove, kMirroring);
+        const float kWhiteShown = kLook(1, 0, kUnder, kMirroring);
+        const float kBlack = kLook(0, 4000, kAbove, kMirroring);
+        const float kBlackShown = kLook(0, 4000, kUnder, kMirroring);
+        std::printf("a white block %.3f, in the mirror %.3f; a black one in bright air %.3f, in the mirror %.3f\n",
+                    kWhite,
+                    kWhiteShown,
+                    kBlack,
+                    kBlackShown);
+        RAWFRAME_EXPECT(kWhite > 0.2F && std::abs(kWhite - kWhiteShown) < kWhite * 0.15F);
+        RAWFRAME_EXPECT(kBlack > 0.05F && kBlack < 0.95F && std::abs(kBlack - kBlackShown) < kBlack * 0.15F);
+    }
+    // Higher up, where the film's far side stands before the sky in both.
+    const float kFilm = kLook(1, 0, kAbove - 4, true, 0, true) / kLook(1, 0, kAbove - 4, true);
+    const float kFilmShown = kLook(1, 0, kUnder + 1, true, 0, true) / kLook(1, 0, kUnder + 1, true);
+    std::printf("a film %.3f of a solid block, in the mirror %.3f\n", kFilm, kFilmShown);
+    RAWFRAME_EXPECT(std::abs(kFilm - kFilmShown) < 0.05F);
+    // In a room as bright as that air, its own is all there is of the way,
+    // before the mirror and after it: as much of it as there is seen directly.
+    const float kOpen = kLook(0, 4000, kUnder, true) / kLook(0, 4000, kAbove, true);
+    const float kRoomed = kLook(0, 0, kUnder, true, 4000) / kLook(0, 0, kAbove, true, 4000);
+    std::printf("in the mirror through open air %.3f of what it is without, through a room's %.3f\n", kOpen, kRoomed);
+    RAWFRAME_EXPECT(std::abs(kOpen - kRoomed) < 0.02F);
+}
+
+RAWFRAME_TEST(ARoomLitByPlaceIsLitSoInTheMirrorToo) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    // A white block in a room whose places see nothing of the sky, and in one
+    // whose places see all of it.
+    const auto kBlock = [&](bool closed) {
+        auto volume = std::make_shared<light_volume::Volume>(
+            light_volume::volumeOf(light_volume::Tracer{std::vector<light_volume::Face>{}}, {}, {1.5F, 1.5F, 3}, 0.5F));
+        for (light_volume::Seen& each : volume->seen) {
+            each.outside.fill(closed ? 0 : 255);
+        }
+        SceneFrame frame = hall(false);
+        frame.dither = false;
+        frame.lights.ground = frame.lights.sky;
+        frame.draws[1].color = {1, 1, 1, 1};
+        frame.probes = {{.position = {0, -1, -5}, .half = {1.5F, 1.5F, 3}, .places = volume}};
+        SceneFrame shown;
+        mirror(frame, shown);
+        for (SceneFrame* each : {&frame, &shown}) {
+            each->clusters = {.tilesX = 1, .tilesY = 1, .slices = 1};
+            each->clusters.ranges = {0, 0, 0, 1};
+            each->clusters.indices = {0};
+        }
+        const auto kPixels =
+            drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::roomsLitByPlace);
+        RAWFRAME_EXPECT(kPixels.has_value());
+        return kPixels.has_value()
+                   ? std::array{lightAt(*kPixels, kSide / 2, 20)[1], lightAt(*kPixels, kSide / 2, 26)[1]}
+                   : std::array<float, 2>{};
+    };
+    const std::array<float, 2> kDark = kBlock(true);
+    const std::array<float, 2> kLit = kBlock(false);
+    std::printf("a block in a closed room %.3f, in the mirror %.3f; in an open one %.3f and %.3f\n",
+                static_cast<double>(kDark[0]),
+                static_cast<double>(kDark[1]),
+                static_cast<double>(kLit[0]),
+                static_cast<double>(kLit[1]));
+    RAWFRAME_EXPECT(kLit[0] > 0.1F && kLit[1] > kLit[0] * 0.8F);
+    RAWFRAME_EXPECT(kDark[0] < 0.01F && kDark[1] < 0.01F);
+
+    // A steel block in the mirror alone, in a room whose picture the view has
+    // seen before, while the eye stands in one without a picture.
+    constexpr std::uint64_t kGreen = 0x7c2d5e18a94b03f1ULL;
+    const auto kGreenCube = cubeOf({{{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}}});
+    const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) -> std::shared_ptr<const texture::Texture> {
+        return id == kGreen ? kGreenCube : nullptr;
+    };
+    SceneFrame steel = hall(false);
+    steel.dither = false;
+    steel.lights.sky = {0, 0, 0};
+    steel.draws[1].color = {1, 1, 1, 1};
+    steel.draws[1].material = 1;
+    steel.probes = {{.position = {0, -1, -5}, .half = {1.5F, 1.5F, 3}, .environment = kGreen, .intensity = 4000}};
+    SceneFrame shown;
+    mirror(steel, shown);
+    for (SceneFrame* each : {&steel, &shown}) {
+        each->clusters = {.tilesX = 1, .tilesY = 1, .slices = 1};
+        each->clusters.ranges = {0, 0, 0, 1};
+        each->clusters.indices = {0};
+    }
+    RAWFRAME_EXPECT(
+        drawnWith(**framer, **made, steel, kMeshes, &render_scene_gpu::RendererStatistics::probesDrawn, kTextures)
+            .has_value());
+    steel.probes[0].environment = 0;
+    const auto kPixels = drawn(**framer, **made, steel, kMeshes, kTextures);
+    RAWFRAME_EXPECT(kPixels.has_value());
+    if (kPixels.has_value()) {
+        const float kSteel = lightAt(*kPixels, kSide / 2, 26)[1];
+        std::printf("steel in a room only the mirror shows %.3f\n", static_cast<double>(kSteel));
+        RAWFRAME_EXPECT(kSteel > 0.1F);
+    }
 }
 
 RAWFRAME_TEST(ALeaningNormalMapTurnsWhatAFloorMirrorsAndDoesNotDarkenIt) {

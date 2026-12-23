@@ -57,9 +57,13 @@ std::uint64_t writtenBytesOf(const render_scene::SceneFrame& frame) noexcept {
     bytes += written(kSlots, sizeof(SlotBlock));
     bytes += skinnedBytesOf(frame);
     // A block an effect, asked for or not: some kilobytes in all.
-    bytes += written(1, sizeof(TemporalBlock)) + written(1, sizeof(OcclusionBlock)) +
-             written(1, sizeof(ReflectionBlock)) + written(1, sizeof(ContactBlock)) + written(1, sizeof(MotionBlock)) +
-             written(1, sizeof(GatherBlock)) + written(1, sizeof(LensBlock)) + (2 * written(1, sizeof(PictureBlock)));
+    bytes += written(1, sizeof(TemporalBlock)) + written(1, sizeof(OcclusionBlock)) + written(1, sizeof(ContactBlock)) +
+             written(1, sizeof(MotionBlock)) + written(1, sizeof(GatherBlock)) + written(1, sizeof(LensBlock)) +
+             (2 * written(1, sizeof(PictureBlock)));
+    // The reflections' has the air and its rooms, so it counts where asked for.
+    if (frame.reflections.enabled || frame.mirror.has_value()) {
+        bytes += written(1, sizeof(ReflectionBlock));
+    }
     bytes += written(1, sizeof(ExposureBlock)) + written(1, sizeof(MeterBlock)) +
              written(kHistogramBins, sizeof(std::uint32_t));
     bytes += (frame.postProcesses.size() + 1) * written(1, sizeof(PostBlock));
@@ -68,6 +72,21 @@ std::uint64_t writtenBytesOf(const render_scene::SceneFrame& frame) noexcept {
     bytes += written(frame.particles.shadows.size(), sizeof(particles::BodyShadow)) +
              written(frame.particles.shadowCells.size(), sizeof(particles::ShadowCell));
     bytes += particles_gpu::besideBytesOf(frame.particles, frame.materials.size());
+    // What a mirror shows is drawn with buffers of its own.
+    if (frame.mirror.has_value()) {
+        const render_scene::SceneFrame& shown = *frame.mirror->frame;
+        std::uint64_t placed = shown.draws.size();
+        for (std::size_t at = 0; at < shown.shadows.count; ++at) {
+            placed += shown.shadows.cascades[at].casterCount;
+        }
+        bytes += shown.shadows.count * written(1, sizeof(CasterBlock));
+        bytes += written(placed, kInstanceBytes) + written(1, sizeof(FrameBlock)) + written(1, sizeof(SkyBlock)) +
+                 written(shown.lights3d.size(), sizeof(LightBlock)) +
+                 written(shown.materials.size(), sizeof(render_scene::MaterialBlob)) +
+                 written(std::max<std::size_t>(shown.clusters.ranges.size(), 4), sizeof(std::uint32_t)) +
+                 written(shown.clusters.indices.size(), sizeof(std::uint32_t)) +
+                 written(shown.probes.size(), sizeof(ProbeBlock)) + skinnedBytesOf(shown);
+    }
     return bytes;
 }
 

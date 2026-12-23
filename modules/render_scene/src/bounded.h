@@ -59,6 +59,9 @@ struct Bounded {
     std::shared_ptr<const mesh::Mesh> mesh;
     Vector center{};
     float radius = 0;
+    /// Its least and its greatest along each axis.
+    Vector low{};
+    Vector high{};
     /// Its parts, the next joined to one of the same material.
     std::vector<Run> runs;
     /// What it is drawn as instead where it is a ground.

@@ -15,6 +15,7 @@
 #include <maul-rhi/frame.h>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace rawframe::render_scene_gpu {
@@ -47,7 +48,7 @@ public:
 
     /// The targets declared for a frame of `width` by `height`, taking
     /// `samples` a pixel, with surfaces when `surfaced` and the normals the
-    /// materials bent when it also `bends`, one sample a pixel, and the copy of
+    /// materials bent when it also `bends`, and the copy of
     /// what the opaque models made when one of its models `transmits`,
     /// halved into its levels when `blurred`.
     result::Status declare(std::uint32_t width,
@@ -84,9 +85,11 @@ public:
     [[nodiscard]] std::uint32_t samples() const noexcept;
     [[nodiscard]] bool surfaced() const noexcept;
 
-    /// What times its passes on the GPU.
-    void timeBy(const PassTimer& timer) noexcept {
+    /// What times its passes on the GPU, and the names of two of them.
+    void timeBy(const PassTimer& timer, std::string_view depth = "depth", std::string_view lit = "lit") noexcept {
         timer_ = &timer;
+        depthNamed_ = depth;
+        litNamed_ = lit;
     }
 
 private:
@@ -111,6 +114,8 @@ private:
     [[nodiscard]] mrhiDepthTarget depthTarget() const noexcept;
 
     const PassTimer* timer_ = nullptr;
+    std::string_view depthNamed_;
+    std::string_view litNamed_;
     mrhiDevice* native_ = nullptr;
     std::uint32_t samples_ = 1;
     bool surfaced_ = false;
@@ -124,6 +129,7 @@ private:
     mrhiResourceId sampledMotion_{};
     mrhiResourceId sampledDepth_{};
     mrhiResourceId sampledSurfaces_{};
+    mrhiResourceId sampledBent_{};
     mrhiPassId prepass_{};
     mrhiPassId resolve_{};
     mrhiPassId lit_{};

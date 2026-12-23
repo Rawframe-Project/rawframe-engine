@@ -69,6 +69,13 @@ struct Casters {
     }
 };
 
+/// The plants a frame's mirror shows, and those that cast into each cascade
+/// of its own shadow maps.
+struct MirroredPlants {
+    Casters seen;
+    std::array<Casters, 4> cascades;
+};
+
 struct Placed {
     std::vector<float> instances;
     /// The opaque draws', the translucent draws', then each of the

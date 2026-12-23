@@ -76,8 +76,8 @@ struct Frame
     // Whether the view's ambient occlusion is on, and how far this frame moves
     // the noise that shares the pixels out between two levels of a plant, a
     // share of its whole range; whether its screen-space
-    // reflections, its contact shadows, and whether it has
-    // decals.
+    // reflections, its contact shadows, and whether it has decals; and how
+    // many probes lie before its own: a mirror's follow the view's.
     float4 occlusion;
     float4 reflections;
     float4 contact;
@@ -100,6 +100,9 @@ struct Frame
     // How an editor's preview draws: nought lit, one its surfaces'
     // own colors, two their normals as colors.
     float4 mode;
+    // In a mirror's picture, the plane of its surface from the mirror's eye:
+    // its normal, and how far before the eye it is, nought in any other.
+    float4 mirror;
     // What reaches every surface besides from straight up and from straight
     // down.
     float4 above;
@@ -862,7 +865,7 @@ void decalled(uint4 range,
 
 Probe probeAt(uint at)
 {
-    const uint first = at * 15u;
+    const uint first = (at + uint(frame.decals.y)) * 15u;
     Probe probe;
     probe.place = asfloat(rooms[first]);
     probe.extent = asfloat(rooms[first + 1u]);
@@ -1315,9 +1318,35 @@ Lit shade(Corner corner, bool decaled, bool front)
     // Seen through the air, but for an editor's view of the surfaces.
     if (frame.air.around.w > 0.5 && frame.mode.x < 0.5)
     {
-        lit.color.rgb = airOver(frame.air, corner.placed, lit.color.rgb, exposure[0].value.y);
+        if (frame.mirror.w > 0.0)
+        {
+            // From where its way crosses the mirror on, which the air knows
+            // from the view's eye; the way there is the reflections' to lay.
+            const float3 crossed =
+                corner.placed * min(frame.mirror.w / max(dot(frame.mirror.xyz, corner.placed), 1e-6), 1.0);
+            lit.color.rgb = airOnward(frame.air,
+                                      crossed - 2.0 * frame.mirror.w * frame.mirror.xyz,
+                                      corner.placed - crossed,
+                                      lit.color.rgb,
+                                      exposure[0].value.y);
+        }
+        else
+        {
+            lit.color.rgb = airOver(frame.air, corner.placed, lit.color.rgb, exposure[0].value.y);
+        }
     }
     lit.color.rgb = bounded(lit.color.rgb);
+    // A mirror's picture holds each light times its alpha, so that it can be
+    // blurred: one, but what blends has its opacity there and is blended in by
+    // it. The inside of a model that has none, the ground from below, has next
+    // to nothing: beside anything else it is not seen, and where it is all
+    // there is, whoever divides gets its light, the bank's.
+    if (frame.mirror.w > 0.0)
+    {
+        const uint states = uint(materials[blobOf(corner.material) + 3u].w);
+        lit.color.a = (states & 32u) != 0u ? lit.color.a : 1.0;
+        lit.color = !frontOf(corner, front) && (states & 96u) == 0u ? float4(lit.color.rgb, 1.0) / 1024.0 : lit.color;
+    }
     lit.color = unreadable(corner) ? float4(0.0) : lit.color;
     return lit;
 }

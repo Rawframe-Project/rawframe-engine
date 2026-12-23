@@ -11,6 +11,7 @@
 #include "focus.h"
 #include "meshes.h"
 #include "metering.h"
+#include "mirror.h"
 #include "models.h"
 #include "motion.h"
 #include "occlusion.h"
@@ -34,6 +35,7 @@
 #include "stands.h"
 #include "tables.h"
 #include "temporal.h"
+#include "view_buffers.h"
 #include "writes.h"
 
 #include <algorithm>
@@ -93,6 +95,8 @@ struct SceneRenderer::State {
     std::optional<OcclusionPass> occlusion;
     /// Its screen-space reflections, when a view asks.
     std::optional<ReflectionPass> reflecting;
+    /// The mirror in its view, when it has one.
+    std::optional<MirrorPass> mirroring;
     /// Its contact shadows, when a view asks.
     std::optional<ContactPass> contact;
     /// The shadow maps.
@@ -205,6 +209,12 @@ struct SceneRenderer::State {
     /// The meshes this frame draws, uploading within the scene's share. A draw whose mesh is not chosen is left out.
     std::map<std::uint64_t, const HeldMesh*>
     meshesOf(const render_scene::SceneFrame& scene, const MeshSource& given, render::UploadShare& share) {
+        std::vector<const std::vector<render_scene::SceneDraw>*> lists = {
+            &scene.draws, &scene.shadows.casters, &scene.lightShadows.casters};
+        if (scene.mirror.has_value()) {
+            lists.push_back(&scene.mirror->frame->draws);
+            lists.push_back(&scene.mirror->frame->shadows.casters);
+        }
         held->begin(share);
         const MeshSource kNoted = [&](std::uint64_t id) {
             std::shared_ptr<const mesh::Mesh> made = given ? given(id) : nullptr;
@@ -213,8 +223,7 @@ struct SceneRenderer::State {
         };
         const std::uint64_t kDeferred = statistics.uploadsDeferred;
         std::map<std::uint64_t, const HeldMesh*> usable;
-        for (const std::vector<render_scene::SceneDraw>* kList :
-             {&scene.draws, &scene.shadows.casters, &scene.lightShadows.casters}) {
+        for (const std::vector<render_scene::SceneDraw>* kList : lists) {
             for (const render_scene::SceneDraw& draw : *kList) {
                 if (!usable.contains(draw.mesh)) {
                     if (const HeldMesh* kMesh = held->choose(draw.mesh, kNoted, statistics); kMesh != nullptr) {
@@ -294,22 +303,32 @@ struct SceneRenderer::State {
         }
         // The light of each reflection probe's picture, if it is one, and the
         // pictures the atlas is to draw and does not hold already.
-        for (const render_scene::SceneProbe& kProbe : scene.probes) {
-            if (kProbe.environment == 0 || probeAtlas->knows(kProbe.environment)) {
-                continue;
+        const auto kLearn = [this](const std::vector<render_scene::SceneProbe>& probes) {
+            for (const render_scene::SceneProbe& kProbe : probes) {
+                if (kProbe.environment == 0 || probeAtlas->knows(kProbe.environment)) {
+                    continue;
+                }
+                const std::shared_ptr<const texture::Texture> kPicture = textureGiven(kProbe.environment);
+                if (kPicture != nullptr && texture::isEnvironment(*kPicture)) {
+                    probeAtlas->learn(kProbe.environment, *kPicture);
+                }
             }
-            const std::shared_ptr<const texture::Texture> kPicture = textureGiven(kProbe.environment);
-            if (kPicture != nullptr && texture::isEnvironment(*kPicture)) {
-                probeAtlas->learn(kProbe.environment, *kPicture);
-            }
+        };
+        kLearn(scene.probes);
+        if (scene.mirror.has_value()) {
+            kLearn(scene.mirror->frame->probes);
         }
         for (const std::uint64_t kId : probeAtlas->lacks(scene)) {
             static_cast<void>(textures->choose(kId, textureGiven(kId)));
         }
         // What the frame's emitters, ribbons, post processes, decals, and
         // draws sample.
-        for (const std::uint64_t kId : sampledTexturesOf(scene)) {
-            static_cast<void>(textures->choose(kId, textureGiven(kId)));
+        for (const render_scene::SceneFrame* kFrame :
+             {&scene, scene.mirror.has_value() ? scene.mirror->frame : nullptr}) {
+            for (const std::uint64_t kId :
+                 kFrame != nullptr ? sampledTexturesOf(*kFrame) : std::vector<std::uint64_t>{}) {
+                static_cast<void>(textures->choose(kId, textureGiven(kId)));
+            }
         }
         // Those of the grounds something grows on.
         clumps->choose(*textures, [this](std::uint64_t id) {
@@ -334,34 +353,14 @@ struct SceneRenderer::State {
     }
 
     /// What the open frame declared, until it is recorded and ends.
-    struct Declared {
-        Placed placed;
-        FrameBlock block;
-        mrhiResourceId instances{};
-        mrhiResourceId blockResource{};
+    struct Declared : ViewBuffers {
         mrhiPassId upload{};
         /// The light the bloom and the picture take.
         mrhiResourceId shown{};
-        /// The frame's lights, each cluster's first index and count, and
-        /// the indices, as written and as declared.
-        std::vector<LightBlock> lights;
-        std::vector<std::uint32_t> ranges;
-        std::vector<std::uint32_t> indices;
-        mrhiResourceId lightsResource{};
-        /// The frame's materials' blobs.
-        std::vector<render_scene::MaterialBlob> materials;
-        mrhiResourceId materialsResource{};
-        mrhiResourceId rangesResource{};
-        mrhiResourceId indicesResource{};
-        /// The sky's light, as its pass reads it; the target's size.
-        SkyBlock sky;
-        mrhiResourceId skyResource{};
         /// The sky's picture bound this frame, or the dark cube.
         mrhiResourceId environment{};
         std::uint32_t width = 0;
         std::uint32_t height = 0;
-        /// Whether it places any model.
-        bool places = false;
     };
 
     /// What the next frame writes anew, as said before any share is given.
@@ -427,18 +426,11 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(stood->hold(*frame, share));
         const std::map<std::uint64_t, const HeldMesh*> kUsable = meshesOf(*frame, meshes, share);
         texturesOf(*frame, share);
-        now.placed = placeDraws(*frame, kUsable, statistics.modelsLeftOut);
+        now.take(*frame, kUsable, open.width, open.height, statistics.modelsLeftOut);
         RAWFRAME_TRY(clumps->declare(*frame, kUsable, now.placed));
         unfinished = unfinished || clumps->waiting();
         RAWFRAME_TRY(stood->declare(*frame, kUsable, now.placed));
         unfinished = unfinished || stood->waits();
-        now.block = blockOf(*frame, open.width, open.height);
-        now.lights = lightsOf(*frame);
-        // The clusters, where the lights or the decals are clustered.
-        const bool kClustered = now.block.clusterDepth[1] > 0;
-        now.ranges = kClustered ? frame->clusters.ranges : std::vector<std::uint32_t>{0, 0, 0, 0};
-        now.indices =
-            kClustered && !frame->clusters.indices.empty() ? frame->clusters.indices : std::vector<std::uint32_t>{0};
         // Everything this frame uses: the meshes it draws, imported; its
         // placements and view; and its targets.
         std::vector<mrhiAccess> meshWrites;
@@ -453,14 +445,6 @@ struct SceneRenderer::State {
         }
         for (const std::uint64_t kTexture : textures->uploading()) {
             meshWrites.push_back(wholeOf(resourceOf(kTexture), mrhi_accessCopyDestination));
-        }
-        now.places = !now.placed.instances.empty();
-        if (now.places) {
-            mrhiBufferDef def = mrhiDefaultBufferDef();
-            def.size = now.placed.instances.size() * sizeof(float);
-            if (const mrhiResult kOutcome = mrhiDeclareBuffer(native, &def, &now.instances); kOutcome != mrhi_success) {
-                return failed("the frame's placements could not be declared", kOutcome);
-            }
         }
         now.width = open.width;
         now.height = open.height;
@@ -522,39 +506,9 @@ struct SceneRenderer::State {
         }
         now.block.air = airBlockOf(*frame, now.block, horizon);
         now.sky = skyOf(*frame, now.block, inverseOf(now.block.viewProjection));
-        mrhiBufferDef skyDef = mrhiDefaultBufferDef();
-        skyDef.size = sizeof(SkyBlock);
-        if (const mrhiResult kOutcome = mrhiDeclareBuffer(native, &skyDef, &now.skyResource);
-            kOutcome != mrhi_success) {
-            return failed("the sky's light could not be declared", kOutcome);
-        }
-        mrhiBufferDef blockDef = mrhiDefaultBufferDef();
-        blockDef.size = sizeof(FrameBlock);
-        if (const mrhiResult kOutcome = mrhiDeclareBuffer(native, &blockDef, &now.blockResource);
-            kOutcome != mrhi_success) {
-            return failed("the frame's view could not be declared", kOutcome);
-        }
-        now.materials = frame->materials.empty() ? std::vector{render_scene::noMaterial()} : frame->materials;
-        for (const auto& [kBytes, kMade] :
-             {std::pair{now.materials.size() * sizeof(render_scene::MaterialBlob), &now.materialsResource},
-              std::pair{now.lights.size() * sizeof(LightBlock), &now.lightsResource},
-              std::pair{now.ranges.size() * sizeof(std::uint32_t), &now.rangesResource},
-              std::pair{now.indices.size() * sizeof(std::uint32_t), &now.indicesResource}}) {
-            mrhiBufferDef def = mrhiDefaultBufferDef();
-            def.size = kBytes;
-            if (const mrhiResult kOutcome = mrhiDeclareBuffer(native, &def, kMade); kOutcome != mrhi_success) {
-                return failed("the frame's lights could not be declared", kOutcome);
-            }
-        }
         // The upload pass writes what the drawing reads.
-        std::vector<mrhiAccess> writes = {wholeOf(now.blockResource, mrhi_accessCopyDestination),
-                                          wholeOf(now.lightsResource, mrhi_accessCopyDestination),
-                                          wholeOf(now.materialsResource, mrhi_accessCopyDestination),
-                                          wholeOf(now.rangesResource, mrhi_accessCopyDestination),
-                                          wholeOf(now.indicesResource, mrhi_accessCopyDestination)};
-        if (now.places) {
-            writes.push_back(wholeOf(now.instances, mrhi_accessCopyDestination));
-        }
+        std::vector<mrhiAccess> writes;
+        RAWFRAME_TRY(now.declare(native, writes));
         // Posed models' vertices, skinned before anything draws them.
         RAWFRAME_TRY_ASSIGN(const bool kSkinning, made(!frame->palette.empty(), Effect::Skinning));
         RAWFRAME_TRY(skinning->declare(*frame, kUsable, kSkinning, writes));
@@ -563,13 +517,22 @@ struct SceneRenderer::State {
         // Antialiased over time, the temporal pass blends the frame with the
         // picture before into the other kept picture.
         RAWFRAME_TRY(temporal->declare(*frame, open.width, open.height, writes));
+        // Multisampled where the view asks it, the device renders every
+        // target so, and the pipelines, asked for the first count a view
+        // asks, are made.
+        if (pipelines->samples == 0 && frame->samples > 1 && (sampleCounts & frame->samples) != 0) {
+            pipelines->samples = frame->samples;
+        }
+        RAWFRAME_TRY_ASSIGN(const bool kSampling,
+                            made(frame->samples > 1 && frame->samples == pipelines->samples, Effect::Multisampled));
         // Each effect the view wants, once its pipelines are made.
         RAWFRAME_TRY_ASSIGN(const bool kOccluding, made(frame->occlusion.enabled, Effect::Occlusion));
         // The reflections read the picture before, which only a view
-        // antialiased over time keeps.
-        RAWFRAME_TRY_ASSIGN(
-            const bool kReflecting,
-            made(frame->reflections.enabled && frame->temporal.enabled && frame->samples == 1, Effect::Reflections));
+        // antialiased over time keeps; a mirror is of the frame itself.
+        const bool kReflects = frame->mirror.has_value() || (frame->reflections.enabled && frame->temporal.enabled);
+        RAWFRAME_TRY_ASSIGN(const bool kReflectable, made(kReflects, Effect::Reflections));
+        RAWFRAME_TRY_ASSIGN(const bool kMirrorSampling, made(kReflects && kSampling, Effect::MultisampledMirror));
+        const bool kReflecting = kReflectable && (!kSampling || kMirrorSampling);
         // The prepass's surfaces: with the bent normals beside them, a part of
         // the reflections' effect, or for the occlusion alone; also while the
         // reflections' own are being made, so the occlusion does not go out.
@@ -595,11 +558,25 @@ struct SceneRenderer::State {
                                                          return probe.places != nullptr;
                                                      }),
                                  Effect::Places));
-        RAWFRAME_TRY(places->declare(*frame, kPlacing, now.block, probeAtlas->rooms(), writes));
+        RAWFRAME_TRY(
+            places->declare(*frame, kPlacing, now.block, probeAtlas->rooms(), probeAtlas->blockBytes(), writes));
+        probeAtlas->shareRooms(*frame);
         RAWFRAME_TRY(probeAtlas->declareBlocks(places->litBytes(), writes));
         probeAtlas->giveRooms(now.block.air, *frame, frame->air.albedo);
         now.sky.air = skyAirOf(now.block.air, now.block.environment[3] > 0.5F);
         RAWFRAME_TRY(occlusion->declare(*frame, kSurfaces && kOccluding, now.block, open.width, open.height, writes));
+        // The mirror's picture, whose levels the bloom's halving makes.
+        RAWFRAME_TRY_ASSIGN(const bool kMirroring, made(frame->mirror.has_value(), Effect::Bloom));
+        RAWFRAME_TRY(mirroring->declare(*frame,
+                                        kMirroring && kReflecting,
+                                        kSkinning,
+                                        kUsable,
+                                        stood->mirrored(),
+                                        now,
+                                        *probeAtlas,
+                                        open.width,
+                                        open.height,
+                                        writes));
         // The reflections read the picture before, so only where it is
         // reused.
         RAWFRAME_TRY(
@@ -607,20 +584,14 @@ struct SceneRenderer::State {
                                 kReflecting,
                                 now.block,
                                 temporal->enabled() && temporal->reused() ? temporal->before() : mrhiResourceId{},
+                                mirroring->seen(),
+                                resourceOf(textures->resource(0)),
                                 open.width,
                                 open.height,
                                 writes));
         now.block.reflections = {reflecting->enabled() ? 1.0F : 0.0F, 0, 0, 0};
         RAWFRAME_TRY(contact->declare(*frame, kContacting, now.block, open.width, open.height, writes));
         now.block.contact = {contact->enabled() ? 1.0F : 0.0F, 0, 0, 0};
-        // Multisampled where the view asks it, the device renders every
-        // target so, and the pipelines, asked for the first count a view
-        // asks, are made.
-        if (pipelines->samples == 0 && frame->samples > 1 && (sampleCounts & frame->samples) != 0) {
-            pipelines->samples = frame->samples;
-        }
-        RAWFRAME_TRY_ASSIGN(const bool kSampling,
-                            made(frame->samples > 1 && frame->samples == pipelines->samples, Effect::Multisampled));
         // With the ambient occlusion or the reflections, each point's
         // surface beside its depth.
         // Where a translucent model transmits, a copy of what the opaque made
@@ -698,7 +669,6 @@ struct SceneRenderer::State {
                                       post->at(material::Insertion::BeforeTonemap) > 0,
                                       writes));
         RAWFRAME_TRY(overlay->declare(*frame, kOverlaying, now.block.unjittered, open.width, open.height, writes));
-        writes.push_back(wholeOf(now.skyResource, mrhi_accessCopyDestination));
         RAWFRAME_TRY(metering->declare(*frame, writes));
         writes.insert(writes.end(), meshWrites.begin(), meshWrites.end());
         mrhiPassDef uploadDef = mrhiDefaultPassDef();
@@ -715,50 +685,48 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(skyMix->addPasses());
         // The rooms' places, lit by both.
         RAWFRAME_TRY(places->addPass(now.environment,
-                                     probeAtlas->drawn() > 0 ? probeAtlas->atlas()
-                                                             : resourceOf(textures->resource(kNoEnvironment)),
+                                     probeAtlas->atlas().index1 != 0 ? probeAtlas->atlas()
+                                                                     : resourceOf(textures->resource(kNoEnvironment)),
                                      probeAtlas->blocks()));
-        RAWFRAME_TRY(skinning->addPass(*held, meshReads));
-        RAWFRAME_TRY(clumps->addPasses(open, *textures, meshReads));
         RAWFRAME_TRY(stood->addPasses(open, meshReads));
-        // The shadow map first: its casters from each cascade's view.
-        if (now.places) {
-            meshReads.push_back(wholeOf(now.instances, mrhi_accessVertex));
-        }
-        // Every pass drawing models reads the materials and their textures:
-        // the shadow passes to cut masked casters.
-        meshReads.push_back(wholeOf(now.materialsResource, mrhi_accessStorageRead));
+        // Every pass drawing models reads the meshes and the materials'
+        // textures: the shadow passes to cut masked casters.
         for (const std::uint64_t kTexture : textures->chosen()) {
             meshReads.push_back(wholeOf(resourceOf(kTexture), mrhi_accessSampled));
         }
-        RAWFRAME_TRY(shadows->addPasses(meshReads));
-        // The models' passes read the shadow map too: the scene's table
-        // holds it for both.
-        std::vector<mrhiAccess> reads = meshReads;
-        reads.push_back(wholeOf(now.blockResource, mrhi_accessUniform));
-        reads.push_back(wholeOf(now.skyResource, mrhi_accessUniform));
-        reads.push_back(wholeOf(decalAtlas->blocks(), mrhi_accessStorageRead));
+        std::vector<mrhiAccess> ownReads = meshReads;
+        RAWFRAME_TRY(skinning->addPass(*held, ownReads));
+        RAWFRAME_TRY(clumps->addPasses(open, *textures, ownReads));
+        now.drawnBy(ownReads);
+        // The shadow map first: its casters from each cascade's view.
+        RAWFRAME_TRY(shadows->addPasses(ownReads));
+        // What the models' passes read besides, the view's and its mirror's:
+        // the shadow map too, which the scene's table holds for both.
+        std::vector<mrhiAccess> shared;
+        shared.push_back(wholeOf(decalAtlas->blocks(), mrhi_accessStorageRead));
         if (decalAtlas->drawn() > 0) {
-            reads.push_back(wholeOf(decalAtlas->colors(), mrhi_accessSampled));
+            shared.push_back(wholeOf(decalAtlas->colors(), mrhi_accessSampled));
         }
         if (decalAtlas->bent() > 0) {
-            reads.push_back(wholeOf(decalAtlas->normals(), mrhi_accessSampled));
+            shared.push_back(wholeOf(decalAtlas->normals(), mrhi_accessSampled));
         }
-        reads.push_back(wholeOf(probeAtlas->blocks(), mrhi_accessStorageRead));
-        if (probeAtlas->drawn() > 0) {
-            reads.push_back(wholeOf(probeAtlas->atlas(), mrhi_accessSampled));
+        shared.push_back(wholeOf(probeAtlas->blocks(), mrhi_accessStorageRead));
+        if (probeAtlas->atlas().index1 != 0) {
+            shared.push_back(wholeOf(probeAtlas->atlas(), mrhi_accessSampled));
         }
         if (skyMix->cube().index1 != 0) {
-            reads.push_back(wholeOf(skyMix->cube(), mrhi_accessSampled));
+            shared.push_back(wholeOf(skyMix->cube(), mrhi_accessSampled));
         }
-        reads.push_back(wholeOf(metering->exposure(), mrhi_accessStorageRead));
-        for (const mrhiResourceId kLights : {now.lightsResource, now.rangesResource, now.indicesResource}) {
-            reads.push_back(wholeOf(kLights, mrhi_accessStorageRead));
-        }
-        shadows->readBy(reads);
+        shared.push_back(wholeOf(metering->exposure(), mrhi_accessStorageRead));
+        shadows->readBy(shared);
+        std::vector<mrhiAccess> reads = ownReads;
+        now.litBy(reads);
+        reads.insert(reads.end(), shared.begin(), shared.end());
+        meshReads.insert(meshReads.end(), shared.begin(), shared.end());
+        RAWFRAME_TRY(mirroring->addPasses(*held, meshReads));
         RAWFRAME_TRY(models->addPrepass(reads));
         RAWFRAME_TRY(occlusion->addPasses(models->depth(), models->surfaces()));
-        RAWFRAME_TRY(reflecting->addPasses(models->depth(), models->surfaces(), models->bent()));
+        RAWFRAME_TRY(reflecting->addPasses(models->depth(), models->surfaces(), models->bent(), metering->exposure()));
         RAWFRAME_TRY(contact->addPasses(models->depth()));
         // The models, then the sky where none lies, drawn with the exposure
         // the device holds, reading what the occlusion found and
@@ -892,57 +860,16 @@ struct SceneRenderer::State {
             return {};
         }
         const Declared& now = *declared;
-        if (mrhiResult outcome = mrhi_success;
-            (outcome = mrhiPass_Begin(native, now.upload)) != mrhi_success ||
-            (outcome = mrhiPass_WriteBuffer(
-                 native, now.upload, now.blockResource, 0, &now.block, sizeof(FrameBlock))) != mrhi_success ||
-            (now.places &&
-             (outcome = mrhiPass_WriteBuffer(native,
-                                             now.upload,
-                                             now.instances,
-                                             0,
-                                             now.placed.instances.data(),
-                                             now.placed.instances.size() * sizeof(float))) != mrhi_success)) {
-            return failed("the frame's placements could not be written", outcome);
+        if (const mrhiResult kOutcome = mrhiPass_Begin(native, now.upload); kOutcome != mrhi_success) {
+            return failed("the upload pass could not begin", kOutcome);
         }
-        if (mrhiResult outcome = mrhi_success;
-            (outcome = mrhiPass_WriteBuffer(native,
-                                            now.upload,
-                                            now.lightsResource,
-                                            0,
-                                            now.lights.data(),
-                                            now.lights.size() * sizeof(LightBlock))) != mrhi_success ||
-            (outcome = mrhiPass_WriteBuffer(native,
-                                            now.upload,
-                                            now.materialsResource,
-                                            0,
-                                            now.materials.data(),
-                                            now.materials.size() * sizeof(render_scene::MaterialBlob))) !=
-                mrhi_success ||
-            (outcome = mrhiPass_WriteBuffer(native,
-                                            now.upload,
-                                            now.rangesResource,
-                                            0,
-                                            now.ranges.data(),
-                                            now.ranges.size() * sizeof(std::uint32_t))) != mrhi_success ||
-            (outcome = mrhiPass_WriteBuffer(native,
-                                            now.upload,
-                                            now.indicesResource,
-                                            0,
-                                            now.indices.data(),
-                                            now.indices.size() * sizeof(std::uint32_t))) != mrhi_success) {
-            return failed("the frame's lights could not be written", outcome);
-        }
-        if (const mrhiResult kOutcome =
-                mrhiPass_WriteBuffer(native, now.upload, now.skyResource, 0, &now.sky, sizeof(SkyBlock));
-            kOutcome != mrhi_success) {
-            return failed("the sky's light could not be written", kOutcome);
-        }
+        RAWFRAME_TRY(now.write(native, now.upload));
         RAWFRAME_TRY(picture->write(now.upload));
         RAWFRAME_TRY(overlay->write(now.upload));
         RAWFRAME_TRY(metering->write(now.upload));
         RAWFRAME_TRY(temporal->write(now.upload));
         RAWFRAME_TRY(occlusion->write(now.upload));
+        RAWFRAME_TRY(mirroring->write(now.upload));
         RAWFRAME_TRY(reflecting->write(now.upload));
         RAWFRAME_TRY(contact->write(now.upload));
         RAWFRAME_TRY(decalAtlas->write(now.upload));
@@ -982,17 +909,17 @@ struct SceneRenderer::State {
         const mrhiBinding kPicture = cubeAt(18, now.environment);
         const mrhiBinding kPictureSampler =
             samplerAt(19, pipelines->materialSamplers[samplerOf(material::Filter::Linear, material::Address::Clamp)]);
-        const std::array<mrhiBinding, kTableSlots> kFrameBinding = {
-            bufferAt(0, now.blockResource, sizeof(FrameBlock)),
+        std::array<mrhiBinding, kTableSlots> table = {
+            mrhiBinding{},
             depthAt(1, shadows->sunMap()),
             samplerAt(2, pipelines->shadowSampler),
-            bufferAt(3, now.lightsResource, now.lights.size() * sizeof(LightBlock)),
-            bufferAt(4, now.rangesResource, now.ranges.size() * 4),
-            bufferAt(5, now.indicesResource, now.indices.size() * 4),
+            mrhiBinding{},
+            mrhiBinding{},
+            mrhiBinding{},
             depthAt(6, shadows->lightMap()),
             bufferAt(7, shadows->squares(), shadows->squareBytes()),
             bufferAt(8, metering->exposure(), sizeof(ExposureBlock)),
-            bufferAt(9, now.materialsResource, now.materials.size() * sizeof(render_scene::MaterialBlob)),
+            mrhiBinding{},
             textureAt(10, {}),
             samplerAt(11, {}),
             textureAt(12, {}),
@@ -1009,10 +936,13 @@ struct SceneRenderer::State {
             textureAt(23, contact->enabled() ? contact->lit() : resourceOf(textures->resource(0))),
             bufferAt(24, decalAtlas->blocks(), decalAtlas->blockBytes()),
             arrayAt(25, decalAtlas->drawn() > 0 ? decalAtlas->colors() : resourceOf(textures->resource(0))),
-            cubesAt(26, probeAtlas->drawn() > 0 ? probeAtlas->atlas() : resourceOf(textures->resource(kNoEnvironment))),
+            cubesAt(26,
+                    probeAtlas->atlas().index1 != 0 ? probeAtlas->atlas()
+                                                    : resourceOf(textures->resource(kNoEnvironment))),
             arrayAt(27, decalAtlas->bent() > 0 ? decalAtlas->normals() : resourceOf(textures->resource(0))),
             textureAt(28, resourceOf(textures->resource(0))),
             bufferAt(kPaintSlot, {}, 0)};
+        now.bind(table);
         std::array<mrhiBinding, 4> skyBinding = {bufferAt(0, now.skyResource, sizeof(SkyBlock)),
                                                  bufferAt(1, metering->exposure(), sizeof(ExposureBlock)),
                                                  kPicture,
@@ -1029,7 +959,13 @@ struct SceneRenderer::State {
                                .textures = textures.get(),
                                .instances = now.instances,
                                .placed = &now.placed,
-                               .table = kFrameBinding};
+                               .table = table};
+        // The mirror first, with white wherever only the view has something.
+        Drawing mirrored = kDrawing;
+        for (const std::uint32_t kSlot : {21U, 22U, 23U}) {
+            mirrored.table[kSlot] = textureAt(kSlot, resourceOf(textures->resource(0)));
+        }
+        RAWFRAME_TRY(mirroring->record(mirrored, skyBinding));
         RAWFRAME_TRY(models->recordPrepass(kDrawing));
         RAWFRAME_TRY(occlusion->record(*pipelines, models->depth()));
         RAWFRAME_TRY(reflecting->record(*pipelines));
@@ -1073,6 +1009,7 @@ struct SceneRenderer::State {
             statistics.framesOccluded += occlusion->enabled() ? 1 : 0;
             statistics.framesBloomed += bloom->enabled() ? 1 : 0;
             statistics.framesReflected += reflecting->enabled() ? 1 : 0;
+            statistics.framesMirrored += mirroring->seen() != nullptr ? 1 : 0;
             statistics.framesMotionBlurred += motionBlur->enabled() ? 1 : 0;
             statistics.framesFocused += focus->enabled() ? 1 : 0;
             statistics.framesContactShadowed += contact->enabled() ? 1 : 0;
@@ -1097,7 +1034,7 @@ struct SceneRenderer::State {
             statistics.plantDraws += stood->drawn();
             statistics.plantsLeftOut += stood->leftOut();
             statistics.drawCalls += declared->placed.runs.size() + declared->placed.maskedRuns.size() +
-                                    declared->placed.translucentRuns.size();
+                                    declared->placed.translucentRuns.size() + mirroring->drawn();
         }
         temporal->ended(submitted);
         decalAtlas->ended(submitted);
@@ -1164,11 +1101,13 @@ SceneRenderer::made(render::Device& device, RendererLimits limits, const SceneRe
     state->capturing.emplace(device);
     state->occlusion.emplace(device.native());
     state->occlusion->timeBy(state->timer);
+    state->mirroring.emplace(device.native());
+    state->mirroring->timeBy(state->timer);
     state->reflecting.emplace(device.native());
     state->reflecting->timeBy(state->timer);
     state->contact.emplace(device.native());
     state->sampleCounts = 0xFF;
-    for (const mrhiFormat kFormat : {kSceneFormat, kMotionFormat, kDepthFormat, kSurfaceFormat}) {
+    for (const mrhiFormat kFormat : {kSceneFormat, kMotionFormat, kDepthFormat, kSurfaceFormat, kBentFormat}) {
         state->sampleCounts &= device.sampleCounts(static_cast<std::uint32_t>(kFormat));
     }
     state->shadows.emplace(device.native());
@@ -1281,7 +1220,7 @@ result::Status SceneRenderer::prewarm(const PipelineStates& states) {
         // The multisampled passes are asked for at the count the first frame
         // that multisamples chooses: one claimed here from the last run
         // would leave a view asking another count never multisampled.
-        if (kEffect == Effect::Multisampled || pipelines.askedFor(kEffect)) {
+        if (kEffect == Effect::Multisampled || kEffect == Effect::MultisampledMirror || pipelines.askedFor(kEffect)) {
             continue;
         }
         RAWFRAME_TRY(pipelines.wanted(kEffect).transform([](bool) {}));

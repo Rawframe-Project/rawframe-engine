@@ -44,8 +44,16 @@ template <typename Part> std::vector<Run> joined(std::span<const Part> parts) {
     return runs;
 }
 
-/// The sphere round `positions`, one at least: its center and its radius.
-std::pair<Vector, float> sphereOf(std::span<const mesh::Vector3> positions) {
+/// What is round `positions`, one at least: a sphere, and their least and
+/// greatest along each axis.
+struct Round {
+    Vector center{};
+    float radius = 0;
+    Vector low{};
+    Vector high{};
+};
+
+Round roundOf(std::span<const mesh::Vector3> positions) {
     Vector low = positions.front();
     Vector high = low;
     for (const mesh::Vector3& kPosition : positions) {
@@ -60,7 +68,7 @@ std::pair<Vector, float> sphereOf(std::span<const mesh::Vector3> positions) {
         const Vector kAway = {kPosition[0] - kCenter[0], kPosition[1] - kCenter[1], kPosition[2] - kCenter[2]};
         radius = std::max(radius, std::sqrt((kAway[0] * kAway[0]) + (kAway[1] * kAway[1]) + (kAway[2] * kAway[2])));
     }
-    return {kCenter, radius};
+    return {.center = kCenter, .radius = radius, .low = low, .high = high};
 }
 
 } // namespace
@@ -70,13 +78,18 @@ std::vector<Run> runsOf(std::span<const mesh::Part> parts) {
 }
 
 Bounded bounded(std::shared_ptr<const mesh::Mesh> made) {
-    const auto [kCenter, kRadius] = sphereOf(made->positions);
+    const Round kRound = roundOf(made->positions);
     std::vector<Run> runs = runsOf(made->parts);
-    return Bounded{.mesh = std::move(made), .center = kCenter, .radius = kRadius, .runs = std::move(runs)};
+    return Bounded{.mesh = std::move(made),
+                   .center = kRound.center,
+                   .radius = kRound.radius,
+                   .low = kRound.low,
+                   .high = kRound.high,
+                   .runs = std::move(runs)};
 }
 
 Chunked packed(const terrain::Chunk& chunk, mesh::Shape& pack, std::uint64_t mesh) {
-    const auto [kCenter, kRadius] = sphereOf(chunk.mesh.positions);
+    const Round kRound = roundOf(chunk.mesh.positions);
     const auto kFirstVertex = static_cast<std::uint32_t>(pack.positions.size());
     const auto kFirstIndex = static_cast<std::uint32_t>(pack.indices.size());
     pack.positions.insert(pack.positions.end(), chunk.mesh.positions.begin(), chunk.mesh.positions.end());
@@ -90,7 +103,7 @@ Chunked packed(const terrain::Chunk& chunk, mesh::Shape& pack, std::uint64_t mes
         part.firstIndex += kFirstIndex;
         pack.parts.push_back(part);
     }
-    Chunked made{.mesh = mesh, .center = kCenter, .radius = kRadius, .levels = {}};
+    Chunked made{.mesh = mesh, .center = kRound.center, .radius = kRound.radius, .levels = {}};
     for (const terrain::ChunkLevel& kLevel : chunk.levels) {
         const auto kRuns = [&](std::size_t count) {
             std::vector<Run> runs = joined(std::span{chunk.mesh.parts}.subspan(kLevel.firstPart, count));

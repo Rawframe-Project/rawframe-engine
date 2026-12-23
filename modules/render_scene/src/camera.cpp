@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace rawframe::render_scene {
 
@@ -62,6 +63,16 @@ bool orientationSound(const SceneCamera& camera) noexcept {
     const auto& [kX, kY, kZ, kW] = *camera.orientation;
     const float kLength = (kX * kX) + (kY * kY) + (kZ * kZ) + (kW * kW);
     return std::isfinite(kLength) && std::abs(kLength - 1) < 1e-3F;
+}
+
+bool seesOf(const SceneCamera& camera) noexcept {
+    return std::ranges::all_of(camera.eye,
+                               [](double value) {
+                                   return std::isfinite(value);
+                               }) &&
+           std::isfinite(camera.yaw) && std::isfinite(camera.pitch) && std::isfinite(camera.fovY) &&
+           std::isfinite(camera.near) && std::isfinite(camera.aspect) && camera.fovY > 0 &&
+           camera.fovY < std::numbers::pi_v<float> && camera.near > 0 && camera.aspect > 0 && orientationSound(camera);
 }
 
 std::array<Vector, 3> axesOf(const SceneCamera& camera) noexcept {

@@ -61,6 +61,10 @@ struct Multisampled {
     Asked cutout;
     Asked surfaces;
     Asked cutSurfaces;
+    /// Those with the bent normals beside them, for a mirror, which alone
+    /// reflects in a multisampled view (`Effect::MultisampledMirror`).
+    Asked bentSurfaces;
+    Asked cutBentSurfaces;
     Asked lit;
     Asked maskedLit;
     Asked glass;
@@ -102,8 +106,8 @@ struct ProgramShading {
     mrhiShaderId shader{};
     /// The shadow's shader, which its masked casters are cut by.
     mrhiShaderId shadowShader{};
-    std::array<Asked, 24> variants{};
-    std::array<bool, 24> asked{};
+    std::array<Asked, 26> variants{};
+    std::array<bool, 26> asked{};
     bool refused = false;
     /// What refused it, as the device said, and whether that was told.
     std::string refusal;
@@ -116,7 +120,7 @@ struct ProgramShading {
 /// twelve, then the prepass's six, which no decal changes, then the masked
 /// casters', which no view multisamples; then a moving material's depth,
 /// single and multisampled, and its solid casters'; then the surfaces with
-/// the bent normals, whole and masked, which no multisampled view has.
+/// the bent normals, whole and masked, single and multisampled.
 [[nodiscard]] constexpr std::size_t variantOf(Shade shade, bool decaled, bool multisampled) noexcept {
     const auto kShade = static_cast<std::size_t>(shade);
     if (shade == Shade::CutCasting) {
@@ -129,7 +133,7 @@ struct ProgramShading {
         return 21;
     }
     if (shade == Shade::BentSurfaces || shade == Shade::CutBentSurfaces) {
-        return shade == Shade::CutBentSurfaces ? 23 : 22;
+        return 22U + (shade == Shade::CutBentSurfaces ? 1U : 0U) + (multisampled ? 2U : 0U);
     }
     if (kShade >= 3) {
         return 12U + (kShade - 3U) + (multisampled ? 3U : 0U);
@@ -157,9 +161,10 @@ enum class Effect : std::uint8_t {
     Skinning,
     Overlay,
     Skies,
-    Places
+    Places,
+    MultisampledMirror
 };
-inline constexpr std::size_t kEffects = 16;
+inline constexpr std::size_t kEffects = 17;
 
 /// The scene's shaders, samplers, and pipelines: what every
 /// frame draws with asked of the device at once, each effect's when a view
@@ -269,6 +274,7 @@ struct Pipelines {
     /// the level above.
     Asked bloomFirst;
     Asked bloomDown;
+    Asked mirrorDown;
     Asked bloomUp;
     /// The overlay's pieces into its target, and its target over the
     /// picture; and the samples a pixel of its target takes, set before

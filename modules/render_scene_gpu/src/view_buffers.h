@@ -1,0 +1,62 @@
+#pragma once
+
+// What a view's models are drawn with that is that view's own: its
+// placements, its block, its sky's, its lights, their clusters, and its
+// materials, as the shaders read them and as the open frame declared them.
+// The view has one, and so has the mirror in it.
+
+#include "blocks.h"
+#include "meshes.h"
+#include "models.h"
+#include "rawframe/render_scene/scene.h"
+#include "rawframe/result/result.h"
+#include "runs.h"
+
+#include <array>
+#include <cstdint>
+#include <map>
+#include <maul-rhi/frame.h>
+#include <vector>
+
+namespace rawframe::render_scene_gpu {
+
+struct ViewBuffers {
+    Placed placed;
+    FrameBlock block;
+    SkyBlock sky;
+    std::vector<LightBlock> lights;
+    /// Each cluster's first index and count, and the indices.
+    std::vector<std::uint32_t> ranges;
+    std::vector<std::uint32_t> indices;
+    std::vector<render_scene::MaterialBlob> materials;
+    mrhiResourceId instances{};
+    mrhiResourceId blockResource{};
+    mrhiResourceId skyResource{};
+    mrhiResourceId lightsResource{};
+    mrhiResourceId rangesResource{};
+    mrhiResourceId indicesResource{};
+    mrhiResourceId materialsResource{};
+
+    /// `frame`'s own, for a target of `width` by `height`: the draws whose
+    /// mesh is `usable`, each other counted in `modelsLeftOut`.
+    void take(const render_scene::SceneFrame& frame,
+              const std::map<std::uint64_t, const HeldMesh*>& usable,
+              std::uint32_t width,
+              std::uint32_t height,
+              std::uint64_t& modelsLeftOut);
+
+    /// The buffers declared for what was taken, what the upload pass writes
+    /// added to `writes`. The blocks may still change until they are written.
+    result::Status declare(mrhiDevice* native, std::vector<mrhiAccess>& writes);
+    result::Status write(mrhiDevice* native, mrhiPassId upload) const;
+
+    /// What any pass drawing these models reads of them, a shadow's too; and
+    /// what the lit passes read besides.
+    void drawnBy(std::vector<mrhiAccess>& reads) const;
+    void litBy(std::vector<mrhiAccess>& reads) const;
+
+    /// Their slots of the scene's table.
+    void bind(std::array<mrhiBinding, kTableSlots>& table) const noexcept;
+};
+
+} // namespace rawframe::render_scene_gpu

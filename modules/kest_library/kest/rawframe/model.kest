@@ -403,6 +403,52 @@ struct Fog {
     glow: f32
 }
 
+// A mirror, on an entity with a flat model: a calm lake, a
+// wet street, a polished floor. The scene is drawn once more as the
+// surface shows it, its picture's sides `resolution` of the view's, at most
+// one, and the model's material reflects that, bent by its
+// normals and blurred by its roughness, in place of the sky's picture, a
+// probe's, or what the screen-space reflections find. The model is one that
+// is flat along its own up axis, seen from above, and solid or masked: a
+// translucent one mirrors nothing. A view has one mirror a frame, the
+// surface that fills most of its picture; the others reflect as any model
+// does. The sun's shadows are in it: a surface that lies shows the view's
+// own, and one that stands, such as a glass on a wall, has the scene cast
+// once more for what lies behind the eye, at half as many texels a side.
+// It shows the sky as it is seen, whatever `SkyLight` has it light, but
+// not the sun's disc and glow, which are the surface's own highlight.
+// Particles, decals, what grows on the grounds, and the lamps' shadows are
+// not in it. A resolution not above nought is no mirror, and neither is a
+// surface that fills less than a thousandth of the picture.
+//
+// The scene is drawn once more, and what that costs is mostly its triangles
+// and not the picture's size: start with a `resolution` of one, and save time by
+// what the mirror leaves out:
+// models farther than `reach` meters (nought for any distance), models on
+// the layer `withoutLayer` (`rawframe.world.layer`; nought for none), and
+// models whose radius is under `smallest` of half the picture's height.
+// Nought there is a hundredth, which moving water hides; below nought, every
+// model is drawn, however small. The plants of a `Stand` are drawn whatever
+// these say, each as detailed as it is large there.
+//
+// A material that moves the vertices of its model, as waves do on a `GRID`,
+// moves them off the plane that mirrors. `waves` is how far it does at most,
+// in meters: what is farther off reflects as any model does, and nought is
+// for a surface whose normals alone ripple. The scene shows as the resting
+// plane has it, so the higher the waves, the less exactly.
+//
+// A rough surface shows a thing the softer the farther that is behind it, and
+// drawn out toward the eye where one looks flat over it. That looks best with
+// the temporal antialiasing (`scene.anti_aliasing` at `taa`, the default);
+// with any other, the blur is coarser and the same to all sides.
+struct Mirror {
+    resolution: f32
+    reach: f32
+    smallest: f32
+    withoutLayer: u32
+    waves: f32
+}
+
 // A reflection probe, on any entity, at its pose: a box `halfX`, `halfY`,
 // and `halfZ` meters from its middle to its sides along the entity's axes,
 // and what is seen from its middle along them, `environment`, a game texture

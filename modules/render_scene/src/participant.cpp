@@ -197,6 +197,7 @@ public:
                                   .sunShadows = game->sunShadows,
                                   .fog = game->fog,
                                   .wind = game->wind,
+                                  .mirror = game->mirror,
                                   .points = std::move(game->points),
                                   .spots = std::move(game->spots),
                                   .probes = std::move(game->probes),
