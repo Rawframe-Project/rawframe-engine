@@ -2,7 +2,8 @@
 // frame's light counted into a histogram, then the exposure the device
 // holds moved toward what it meters.
 
-// The exposure's EV100 and the factor it scales light by.
+// The exposure's EV100, the factor it scales light by, and that factor over
+// the one the frame just metered was drawn with (reexpose.slang).
 struct Exposure
 {
     float4 value;
@@ -93,6 +94,8 @@ void histogram(uint3 invocation : SV_DispatchThreadID, uint index : SV_GroupInde
 [numthreads(1, 1, 1)]
 void adapt()
 {
+    // A picture without any light is metered to nothing and stays as drawn.
+    exposure[0].value.z = 1.0;
     float total = 0.0;
     for (uint bin = 1u; bin < 128u; ++bin)
     {
@@ -130,5 +133,5 @@ void adapt()
                         : change < 0.0       ? max(change, -meter.bounds.z * meter.fractions.w)
                                            : min(change, meter.bounds.w * meter.fractions.w);
     const float ev = clamp(now + moved, meter.bounds.x, meter.bounds.y);
-    exposure[0].value = float4(ev, 1.0 / (1.2 * exp2(ev)), 0.0, 0.0);
+    exposure[0].value = float4(ev, 1.0 / (1.2 * exp2(ev)), exp2(now - ev), 0.0);
 }

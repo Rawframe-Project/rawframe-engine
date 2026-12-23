@@ -639,9 +639,10 @@ RAWFRAME_TEST(AMeteredExposureFindsTheScenesLight) {
     RAWFRAME_EXPECT(kAtOnce.has_value() && kThen.has_value());
     if (kAtOnce.has_value() && kThen.has_value()) {
         std::printf("at once %d, then %d\n", at(*kAtOnce, 32, 32)[0], at(*kThen, 32, 32)[0]);
-        // The first frame is drawn with the camera's exposure; the next
-        // with the one measured.
-        RAWFRAME_EXPECT(at(*kAtOnce, 32, 32)[0] < 10 && std::abs(at(*kThen, 32, 32)[0] - shades.back()) < 3);
+        // The first frame already, though it is drawn before it is metered:
+        // nobody sees a dark picture at a cut.
+        RAWFRAME_EXPECT(std::abs(at(*kAtOnce, 32, 32)[0] - shades.back()) < 3 &&
+                        std::abs(at(*kThen, 32, 32)[0] - shades.back()) < 3);
     }
 }
 

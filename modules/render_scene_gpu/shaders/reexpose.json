@@ -1,0 +1,12 @@
+{
+  "root_block_bytes": 0,
+  "entries": [
+    {"name": "vs", "stage": "vertex"},
+    {"name": "fs", "stage": "fragment",
+     "outputs": [{"location": 0, "type": "float32", "components": 4}]}
+  ],
+  "bindings": [
+    {"table": 0, "slot": 0, "kind": "read_only_storage_buffer", "stages": ["fragment"], "min_size": 16}
+  ],
+  "constants": []
+}

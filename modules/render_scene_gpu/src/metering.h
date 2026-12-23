@@ -33,7 +33,10 @@ public:
     /// The exposure's resource in the open frame.
     [[nodiscard]] mrhiResourceId exposure() const noexcept;
 
-    /// The metering's passes, after the models' pass that drew `scene`.
+    /// The metering's passes, after the models' pass that drew `scene`. Where
+    /// the exposure goes at once, at a start or a cut, `scene` is then scaled
+    /// to the one it was metered to: the frame just drawn has it too, and not
+    /// only the next.
     result::Status addPasses(mrhiResourceId scene);
 
     /// Its writes, in the upload pass.
@@ -50,6 +53,9 @@ public:
     [[nodiscard]] bool metered() const noexcept;
 
 private:
+    /// Whether the open frame's exposure goes at once to what it is metered to.
+    [[nodiscard]] bool atOnce() const noexcept;
+
     mrhiDevice* native_ = nullptr;
     mrhiBufferId buffer_{};
     /// Whether the buffer holds a metered exposure to carry on from.
@@ -65,6 +71,7 @@ private:
     mrhiResourceId meterResource_{};
     mrhiPassId histogramPass_{};
     mrhiPassId adaptPass_{};
+    mrhiPassId reexposePass_{};
 };
 
 } // namespace rawframe::render_scene_gpu

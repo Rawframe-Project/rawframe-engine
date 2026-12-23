@@ -193,6 +193,7 @@ struct Pipelines {
     mrhiShaderId placesShader{};
     mrhiShaderId skiesShader{};
     mrhiShaderId resolveShader{};
+    mrhiShaderId reexposeShader{};
     mrhiShaderId postShader{};
     mrhiShaderId overlayShader{};
     mrhiShaderId overlaidShader{};
@@ -257,6 +258,8 @@ struct Pipelines {
     Asked sky;
     Asked histogram;
     Asked adapt;
+    /// A cut's picture scaled by the exposure it was metered to.
+    Asked reexpose;
     /// Posed models' vertices skinned.
     Asked skin;
     /// What the places of light volumes make of the sky.
