@@ -38,6 +38,7 @@ std::unexpected<result::Error> badConfiguration(std::string_view why) {
 /// A probe to bake: where its box's middle is, how the box is turned, and
 /// the texture its picture is.
 struct Wanted {
+    world::EntityHandle entity;
     std::array<double, 3> position{};
     std::array<float, 4> rotation{0, 0, 0, 1};
     std::uint64_t environment = 0;
@@ -122,6 +123,7 @@ public:
             }
             return;
         }
+        follow(wanted_[at_]);
         const float kAspect = static_cast<float>(scene_->width()) / static_cast<float>(std::max(scene_->height(), 1U));
         const render_scene::SceneCamera kCamera = faceCameras(wanted_[at_].position, kAspect, exposure_)[face_];
         const render_scene::SceneFrame* queued = scene_->queueFrom(kCamera);
@@ -165,8 +167,22 @@ private:
                              {diagnostics::field("texture", graph::nodeIdText(kId))});
                 continue;
             }
-            wanted_.push_back(Wanted{
-                .position = kProbe.position, .rotation = kProbe.rotation, .environment = kId, .path = kDeclared->path});
+            wanted_.push_back(Wanted{.entity = kProbe.entity,
+                                     .position = kProbe.position,
+                                     .rotation = kProbe.rotation,
+                                     .environment = kId,
+                                     .path = kDeclared->path});
+        }
+    }
+
+    /// A room may move while it and those before it are taken, a carriage's
+    /// for one: each face looks from where its probe is by then.
+    void follow(Wanted& probe) const {
+        const auto& kProbes = scene_->probes();
+        const auto kNow = std::ranges::find(kProbes, probe.entity, &render_scene::ProbeInstance::entity);
+        if (kNow != kProbes.end()) {
+            probe.position = kNow->position;
+            probe.rotation = kNow->rotation;
         }
     }
 
