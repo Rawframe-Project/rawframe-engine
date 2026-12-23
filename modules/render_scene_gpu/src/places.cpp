@@ -295,7 +295,7 @@ result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
             const light_volume::Terms kRooms = termsOf(placing.rooms);
             const light_volume::Terms kMean = light_volume::litBy(mean, [&](const Vector3& way) {
                 const Vector3 kWay = outOf(axes[kAt], way);
-                const float kUp = 0.5F + (0.5F * kWay[1]);
+                const float kUp = kWay[1] > 0 ? 1.0F : 0.0F;
                 const Vector3 kPicture = light_volume::taken(kSky, kWay);
                 Vector3 light = light_volume::taken(kRooms, kWay);
                 for (std::size_t channel = 0; channel < 3; ++channel) {
