@@ -145,6 +145,10 @@ struct Pace {
     std::uint64_t greatestLead = 0;
 };
 
+/// How many ticks past the lead it is asked for a client's input may be before
+/// it is held back. A command so far ahead is still played.
+inline constexpr std::uint64_t kInputLeadSlack = 2;
+
 /// The farthest lead a pace signal may name: a minute of ticks at the
 /// fastest rate a World ticks.
 inline constexpr std::uint64_t kMaximumPaceLead = 1U << 16U;

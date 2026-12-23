@@ -300,8 +300,9 @@ void ReplicationServer::State::onInput(Peer& peer, const network::SessionEvent& 
 
 std::uint64_t ReplicationServer::State::maximumAgeTicks(const Peer& peer) const noexcept {
     const std::uint64_t kSeconds = std::max<std::uint64_t>(peer.accept.tickRateSeconds, 1);
-    return (settings.inputMaximumAgeMilliseconds * peer.accept.tickRateTicks + (1000 * kSeconds) - 1) /
-           (1000 * kSeconds);
+    const std::uint64_t kAge =
+        (settings.inputMaximumAgeMilliseconds * peer.accept.tickRateTicks + (1000 * kSeconds) - 1) / (1000 * kSeconds);
+    return std::max(kAge, settings.targetInputLead + kInputLeadSlack);
 }
 
 void ReplicationServer::State::applyInputs(world::World& world) {

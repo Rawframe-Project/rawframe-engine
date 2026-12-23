@@ -120,7 +120,9 @@ struct ServerReplicationSettings {
     std::uint32_t inputHoldLast = 4;
     /// The replaceable input age: a command that waited longer than
     /// this for its tick is dropped when the tick comes, and the tick is
-    /// played as if it had not arrived.
+    /// played as if it had not arrived. Never less than the ticks the server
+    /// lets a client be ahead (`targetInputLead` and `kInputLeadSlack`),
+    /// which are longer than this in a World of few ticks a second.
     std::uint64_t inputMaximumAgeMilliseconds = 100;
     /// How many ticks ahead of consumption input should arrive, and how
     /// often each connection is told how far ahead its input stood at the
