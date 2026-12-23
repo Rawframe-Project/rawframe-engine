@@ -244,10 +244,8 @@ std::uint32_t Particles::Playback::Player::holds() const {
     return all;
 }
 
-std::vector<Particles::Playback::Kept> Particles::Playback::choose(Frame& frame,
-                                                                   std::span<const VfxInstance> effects,
-                                                                   const Viewer& viewer,
-                                                                   const Limits& limits) {
+std::vector<Particles::Playback::Kept> Particles::Playback::choose(
+    Frame& frame, std::span<const VfxInstance> effects, const Viewer& viewer, const Limits& limits, double elapsed) {
     std::vector<Kept> kept;
     for (const VfxInstance& kInstance : effects) {
         const auto kKnown = players_.find(Key{kInstance.entity, kInstance.component});
@@ -272,7 +270,7 @@ std::vector<Particles::Playback::Kept> Particles::Playback::choose(Frame& frame,
         each.distance = static_cast<float>(each.away);
         if (kPlayer != nullptr) {
             // One that played through does not again until it is told to.
-            if (!kInstance.player.playing || kPlayer->restarts != kInstance.player.restarts ||
+            if (!kInstance.player.playing || kPlayer->restarts.to(kInstance.player.restarts, elapsed) > 0 ||
                 kPlayer->spent != kDocument) {
                 kPlayer->spent = nullptr;
             }
@@ -305,7 +303,7 @@ std::vector<Particles::Playback::Kept> Particles::Playback::keep(Frame& frame,
                                                                  const Limits& limits,
                                                                  double elapsed,
                                                                  std::uint32_t& room) {
-    std::vector<Kept> kept = choose(frame, effects, viewer, limits);
+    std::vector<Kept> kept = choose(frame, effects, viewer, limits, elapsed);
     // What no longer plays stops, and what it left in the air keeps its room
     // until it is gone.
     for (Kept& each : kept) {
@@ -316,7 +314,7 @@ std::vector<Particles::Playback::Kept> Particles::Playback::keep(Frame& frame,
         if (player.playing) {
             const Document kPlayed = player.stages.back().effect->first.first;
             const bool kOther = kPlayed != each.document;
-            const bool kAgain = player.restarts != each.instance->player.restarts;
+            const bool kAgain = player.restarts.to(each.instance->player.restarts, elapsed) > 0;
             const bool kThrough = mvfxInstance_IsFinished(context_, player.stages.back().instance);
             // One a limit stops halfway does not start anew where it would
             // have ended by now.
@@ -330,7 +328,7 @@ std::vector<Particles::Playback::Kept> Particles::Playback::keep(Frame& frame,
                 player.playing = false;
             }
         }
-        player.restarts = each.instance->player.restarts;
+        player.restarts.take(each.instance->player.restarts, elapsed);
         std::erase_if(player.stages, [&](const Stage& stage) {
             const bool kDone = !(player.playing && &stage == &player.stages.back()) &&
                                mvfxInstance_IsFinished(context_, stage.instance);
@@ -356,7 +354,7 @@ std::vector<Particles::Playback::Kept> Particles::Playback::keep(Frame& frame,
             room -= std::min(room, each.capacity);
             if (each.player == nullptr) {
                 each.player = &players_[kKey];
-                each.player->restarts = kInstance.player.restarts;
+                each.player->restarts = base::Steps{kInstance.player.restarts};
             }
             if (each.player->stages.empty()) {
                 each.player->position = each.position;

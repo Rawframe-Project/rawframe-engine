@@ -209,6 +209,11 @@ RAWFRAME_TEST(AnEffectStartsOverWhenToldTo) {
     ++rig.effects[0].player.restarts;
     static_cast<void>(rig.update(0.125F));
     RAWFRAME_EXPECT(rig.frame.records.size() == 10);
+    // A prediction that takes that back and tells it again starts nothing.
+    --rig.effects[0].player.restarts;
+    static_cast<void>(rig.update(1.0F / 128));
+    ++rig.effects[0].player.restarts;
+    RAWFRAME_EXPECT(rig.update(1.0F / 128).records.size() == 10);
     // Told again at once, the first ten live on beside the next.
     ++rig.effects[0].player.restarts;
     static_cast<void>(rig.update(0.125F));

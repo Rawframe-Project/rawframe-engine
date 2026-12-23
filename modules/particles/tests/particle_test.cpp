@@ -154,6 +154,33 @@ RAWFRAME_TEST(ABurstEachFrameIsWhole) {
     RAWFRAME_EXPECT(rig.of(0).size() == 3);
 }
 
+RAWFRAME_TEST(ABurstTakenBackIsNotShownTwice) {
+    Rig rig;
+    const std::size_t kSparks = rig.place(sparks(3), -5);
+    std::uint32_t& bursts = rig.emitters[kSparks].emitter.bursts;
+    bursts = 7;
+    static_cast<void>(rig.update(0));
+    // Predicted, rolled back, and predicted again: one burst.
+    for (const std::uint32_t kCount : {8U, 7U, 8U}) {
+        bursts = kCount;
+        static_cast<void>(rig.update(1.0F / 128));
+        RAWFRAME_EXPECT(rig.of(0).size() == 3 && rig.frame.particlesLeftOut == 0);
+    }
+    // The next is another.
+    bursts = 9;
+    static_cast<void>(rig.update(1.0F / 128));
+    RAWFRAME_EXPECT(rig.of(0).size() == 6);
+    // Set back on purpose, it counts on from there after a while.
+    bursts = 0;
+    for (int frame = 0; frame < 5; ++frame) {
+        static_cast<void>(rig.update(0.125F));
+    }
+    RAWFRAME_EXPECT(rig.of(0).size() == 6);
+    bursts = 1;
+    static_cast<void>(rig.update(1.0F / 128));
+    RAWFRAME_EXPECT(rig.of(0).size() == 9);
+}
+
 RAWFRAME_TEST(AParticleMovesAsTheClosedFormSays) {
     Rig rig;
     ParticleEmitter emitter = sparks(1);

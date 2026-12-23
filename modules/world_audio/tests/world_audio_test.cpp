@@ -352,6 +352,12 @@ RAWFRAME_TEST(CuesPlayOneShotsFromWhenFirstSeen) {
     rig.emitterOf(kClicker).cue = 107;
     static_cast<void>(rig.frame());
     RAWFRAME_EXPECT(rig.heard->statistics().cues == 2 + kMaximumCuesPerUpdate);
+    // A prediction that takes one back and gives it again plays nothing.
+    for (const std::uint32_t kCue : {106U, 107U}) {
+        rig.emitterOf(kClicker).cue = kCue;
+        static_cast<void>(rig.frame());
+        RAWFRAME_EXPECT(rig.heard->statistics().cues == 2 + kMaximumCuesPerUpdate);
+    }
     // A looping sound is never cued.
     const auto kHummer = rig.spawn(Emitter{.sound = kHum}, std::nullopt, 0);
     static_cast<void>(rig.frame());

@@ -7,6 +7,7 @@
 
 #include "effect.h"
 #include "placed.h"
+#include "rawframe/base/steps.h"
 #include "rawframe/particles/particles.h"
 
 #include <map>
@@ -69,7 +70,7 @@ private:
         std::vector<Stage> stages;
         std::array<double, 3> position{};
         std::array<float, 4> rotation{0, 0, 0, 1};
-        std::uint32_t restarts = 0;
+        base::Steps restarts;
         std::uint32_t started = 0;
         /// Where the noise its smoke wears away by has gone, along with the
         /// smoke, and how fast that goes on the mean, what is worn most
@@ -120,8 +121,8 @@ private:
     void start(Player& player, const VfxInstance& instance, const Document& document);
     /// The effects that can play, nearest first, those the view has room for
     /// in the long run said so.
-    [[nodiscard]] std::vector<Kept>
-    choose(Frame& frame, std::span<const VfxInstance> effects, const Viewer& viewer, const Limits& limits);
+    [[nodiscard]] std::vector<Kept> choose(
+        Frame& frame, std::span<const VfxInstance> effects, const Viewer& viewer, const Limits& limits, double elapsed);
     /// The effects that play or have something in the air, their players
     /// brought to what their entities say, in `room`, which is what is left
     /// of the view's particles after them.

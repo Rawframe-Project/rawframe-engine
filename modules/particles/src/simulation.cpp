@@ -385,8 +385,9 @@ void Particles::Simulation::share(Frame& frame, std::vector<Kept>& kept, const L
         const std::uint32_t kAsks = kBirths + (!kNew && kKnown->second.waits ? kSteady / kWaitsFor : 0);
         each.drains = kBirths > 0 && (kAsks > open || stays[at] + kAsks > kMost);
         // Bursts leave its steady particles the room they come to need.
-        const std::uint64_t kBursting =
-            kNew ? 0 : std::uint64_t{kEmitter.bursts - kKnown->second.bursts} * std::uint64_t{kEmitter.burstCount};
+        const std::uint64_t kBursting = kNew ? 0
+                                             : std::uint64_t{kKnown->second.bursts.to(kEmitter.bursts, elapsed)} *
+                                                   std::uint64_t{kEmitter.burstCount};
         if (!each.drains) {
             open -= kBirths;
             std::uint32_t flying = 0;
@@ -601,7 +602,7 @@ void Particles::Simulation::prepare(Frame& frame, std::vector<Kept>& kept, doubl
         Emitter& emitter = kAt->second;
         if (kNew) {
             emitter.position = kInstance.position;
-            emitter.bursts = kInstance.emitter.bursts;
+            emitter.bursts = base::Steps{kInstance.emitter.bursts};
             emitter.seed =
                 kInstance.emitter.seed != 0 ? kInstance.emitter.seed : seedOf(kInstance.entity, kInstance.component);
         }
@@ -623,7 +624,7 @@ void Particles::Simulation::prepare(Frame& frame, std::vector<Kept>& kept, doubl
                 set(emitter.stages.back(), each.flow);
             }
             pour(emitter, 0, kLongest, kBegins);
-            emitter.bursts = kInstance.emitter.bursts;
+            emitter.bursts.take(kInstance.emitter.bursts, elapsed);
             continue;
         }
         // It has none; its motion changed, and the one it has it had long
@@ -649,7 +650,7 @@ void Particles::Simulation::prepare(Frame& frame, std::vector<Kept>& kept, doubl
             set(emitter.stages.back(), each.flow);
             pour(emitter, each.flow.rate, kLongest, kBegins);
         }
-        emitter.bursts = kInstance.emitter.bursts;
+        emitter.bursts.take(kInstance.emitter.bursts, elapsed);
     }
 }
 

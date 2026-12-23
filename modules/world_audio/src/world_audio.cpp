@@ -1,6 +1,7 @@
 #include "rawframe/world_audio/world_audio.h"
 
 #include "rawframe/audio/acoustic_scene.h"
+#include "rawframe/base/steps.h"
 #include "rawframe/physics2d/components.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/world/column_query.h"
@@ -48,7 +49,7 @@ std::unexpected<result::Error> refuse(result::ErrorClass errorClass, WorldAudioE
 /// An emitter as the owner follows it between updates.
 struct Tracked {
     std::optional<audio::Instance> continuous;
-    std::uint32_t lastCue = 0;
+    base::Steps cues;
     std::uint8_t despawn = kStop;
     /// The sound it plays, by index in the Sounds.
     std::size_t sound = 0;
@@ -370,10 +371,10 @@ struct WorldAudio::State {
             // What the cue counted before it was first seen is history, and
             // it counts whether or not the emitter names a sound yet.
             if (kNew) {
-                follow.lastCue = kEmitter.cue;
+                follow.cues = base::Steps{kEmitter.cue};
             }
-            const std::uint32_t kCues = kEmitter.cue - follow.lastCue;
-            follow.lastCue = kEmitter.cue;
+            const std::uint32_t kCues = follow.cues.to(kEmitter.cue, seconds);
+            follow.cues.take(kEmitter.cue, seconds);
             // Sound nought is none: an emitter that is quiet for now.
             if (kEmitter.sound == 0) {
                 continue;

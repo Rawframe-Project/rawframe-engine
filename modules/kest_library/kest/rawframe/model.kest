@@ -581,10 +581,12 @@ struct PostProcess {
 // `colorEnd` (0xRRGGBBAA, sRGB, the alpha their opacity) between; pushed
 // by the acceleration (meters a second squared: gravity is (0, -9.8, 0))
 // and slowed by `drag` (a second); each one's life, speed, and size varied
-// by up to `variation` of them (nought to one). Each time `bursts` moves,
-// `burstCount` more leave at once. The particles in the air when a value
-// changes keep the way they move, and take its size, color, flipbook, and
-// streak. A nought `seed` takes one from the entity. A particle takes
+// by up to `variation` of them (nought to one). Each step up `bursts` takes,
+// `burstCount` more leave at once; one taken back shows nothing, nor does the
+// same one again within half a second. So let it run on into a new life: set
+// back to nought, its first half second may show nothing. The particles in the
+// air when a value changes keep the way they move, and take its size, color,
+// flipbook, and streak. A nought `seed` takes one from the entity. A particle takes
 // `inherit` (nought to one) of the emitter's own velocity at its birth, so
 // a moving emitter's particles keep up with it.
 // With `columns` and `rows` above one, its material's texture is a
@@ -744,9 +746,9 @@ fn kelvin(temperature: f32) -> u32 {
 // A visual effect an entity plays, by the identity the game's `vfx` line
 // gives its document: every emitter of it together, placed and turned as
 // the entity's pose is, seen while `playing` and, once that is false,
-// until its last particle dies. Each time `restarts` moves it starts over;
-// one that ends by itself plays through once until then. `first` to
-// `fourth` are the values of the document's first four parameters, as many
+// until its last particle dies. Each step up `restarts` takes starts it over,
+// as an emitter's `bursts` counts; one that ends by itself plays through once
+// until then. `first` to `fourth` are the values of the document's first four parameters, as many
 // of them as `given` says: the rest, and all at nought, keep the document's.
 // A nought `seed` takes one from the entity. Cosmetic, as a ParticleEmitter
 // is.
