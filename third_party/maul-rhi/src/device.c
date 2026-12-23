@@ -14,6 +14,7 @@
 #include "invariant.h"
 #include "label.h"
 #include "outputs.h"
+#include "pipeline_build.h"
 
 #include "generated/out_copies.h"
 #include "maul-rhi/vulkan.h"
@@ -206,6 +207,7 @@ typedef struct ObjectParts
     TableParts swapchains;
     TableParts shaders;
     TableParts pipelines;
+    size_t builds;
     size_t vertex;
 } ObjectParts;
 
@@ -231,6 +233,8 @@ static ObjectParts AddObjectParts(mrhiLayout* layout, const mrhiDeviceDef* def)
         AddTable(layout, limits->shaders, sizeof(mrhiShaderSlot), alignof(mrhiShaderSlot));
     parts.pipelines =
         AddTable(layout, limits->pipelines, sizeof(mrhiPipelineSlot), alignof(mrhiPipelineSlot));
+    parts.builds = mrhiLayoutAdd(layout, limits->pipelines, sizeof(_Atomic uint64_t),
+                                 alignof(_Atomic uint64_t));
     parts.vertex =
         mrhiLayoutAdd(layout, mrhiLayoutTimes(layout, limits->pipelines, def->limits.vertexBuffers),
                       sizeof(mrhiVertexFacts), alignof(mrhiVertexFacts));
@@ -271,6 +275,11 @@ static void PlaceObjectParts(mrhiDevice* device, unsigned char* block, const Obj
     {
         device->pipelineSlots[i] = (mrhiPipelineSlot){0};
     }
+    device->pipelineBuilds = (_Atomic uint64_t*)(block + parts->builds);
+    for (uint32_t i = 0; i < limits->pipelines; ++i)
+    {
+        atomic_init(&device->pipelineBuilds[i], 0);
+    }
     device->pipelineVertex = (mrhiVertexFacts*)(block + parts->vertex);
 }
 
@@ -280,6 +289,7 @@ typedef struct FrameParts
     size_t resources;
     size_t passes;
     size_t uses;
+    size_t usePlaces;
     size_t barriers;
     size_t scratch;
     size_t barrierLimit;
@@ -336,6 +346,8 @@ static FrameParts AddFrameParts(mrhiLayout* layout, const mrhiDeviceDef* def)
     parts.passes = mrhiLayoutAdd(layout, passes, sizeof(mrhiFramePass), alignof(mrhiFramePass));
     parts.uses = mrhiLayoutAdd(layout, limits->frameAccesses + clears, sizeof(mrhiFrameUse),
                                alignof(mrhiFrameUse));
+    parts.usePlaces = mrhiLayoutAdd(layout, limits->frameAccesses + clears, sizeof(mrhiUsePlace),
+                                    alignof(mrhiUsePlace));
     parts.barriers = mrhiLayoutAdd(layout, barriers, sizeof(mrhiBarrier), alignof(mrhiBarrier));
     parts.scratch = mrhiLayoutAdd(layout, barriers, sizeof(mrhiBarrier), alignof(mrhiBarrier));
     parts.counts = mrhiLayoutAdd(layout, passes + 2, sizeof(uint32_t), alignof(uint32_t));
@@ -364,6 +376,7 @@ static void PlaceFrameParts(mrhiDevice* device, unsigned char* block, const Fram
     device->frameResources = (mrhiFrameResource*)(block + parts->resources);
     device->framePasses = (mrhiFramePass*)(block + parts->passes);
     device->frameUses = (mrhiFrameUse*)(block + parts->uses);
+    device->frameUsePlaces = (mrhiUsePlace*)(block + parts->usePlaces);
     device->frameBarriers = (mrhiBarrier*)(block + parts->barriers);
     device->frameBarrierScratch = (mrhiBarrier*)(block + parts->scratch);
     device->frameBarrierLimit = (uint32_t)parts->barrierLimit;
@@ -570,6 +583,11 @@ void mrhiDestroyDevice(mrhiDevice* device)
     if (device->allocatorGuard.busy || instance->allocatorGuard.busy)
     {
         mrhiDeviceBusy(device);
+        return;
+    }
+    if (mrhiIsBuilding(device))
+    {
+        (void)mrhiDeviceMisuse(device, mrhi_diagnosticPipelineBuild);
         return;
     }
     // The device's answer, configurations and count are the instance's,

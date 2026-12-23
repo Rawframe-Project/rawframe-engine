@@ -13,6 +13,7 @@
 #include "capabilities_core.h"
 #include "invariant.h"
 #include "label.h"
+#include "pipeline_build.h"
 #include "pipeline_core.h"
 
 #include <math.h>
@@ -573,6 +574,11 @@ static mrhiShaderSlot* CheckGraphicsDef(mrhiDevice* device, const mrhiGraphicsPi
         *statusOut = mrhiDeviceOverLimit(device, mrhi_diagnosticGraphicsTargets);
         return nullptr;
     }
+    if (!mrhiCheckPipelineBuild(device, def->build))
+    {
+        *statusOut = mrhi_errorInvalid;
+        return nullptr;
+    }
     mrhiResult found = FindStages(shader, def, stagesOut);
     if (found != mrhi_success)
     {
@@ -689,17 +695,16 @@ mrhiResult mrhiCreateGraphicsPipeline(mrhiDevice* device, const mrhiGraphicsPipe
         .vertexEntry = slot->entries[0],
         .fragmentEntry = slot->entries[1],
         .def = &driverDef,
+        .byProgram = def->build == mrhi_buildByProgram,
     };
-    status = mrhiDriverStatus(device, device->driver.vtable->createGraphicsPipeline(
-                                          device->driver.self, &pipeline,
-                                          mrhiPipelineTag(device, index1), &slot->handle));
+    status = mrhiMakePipeline(device, index1, nullptr, &pipeline);
     if (status != mrhi_success)
     {
         mrhiUntakePipelineSlot(device, index1);
         return status;
     }
     *pipelineOut = (mrhiGraphicsPipelineId){index1, generation};
-    *requestOut = mrhiStartPipeline(device, index1);
+    *requestOut = mrhiStartPipeline(device, index1, generation);
     return mrhi_success;
 }
 

@@ -475,20 +475,20 @@ static void DestroyShader(void* self, uint64_t handle)
     --device->shaders;
 }
 
-// Holds a pipeline's creation for the next poll: its handle, or
-// mrhi_errorPlatform once the device holds 64 or its budget is spent.
-static mrhiResult HoldPipeline(TestDevice* device, uint64_t tag, uint64_t* handleOut)
+// Holds a pipeline's creation for the next poll, unless a build answers
+// it: its handle, or mrhi_errorPlatform once the device holds 64 or its
+// budget is spent.
+static mrhiResult HoldPipeline(TestDevice* device, bool byProgram, uint64_t tag,
+                               uint64_t* handleOut)
 {
-    if (device->pendingCount == TEST_PIPELINES)
-    {
-        return mrhi_errorPlatform;
-    }
-    mrhiResult status = MakeObject(device, handleOut);
-    if (status == mrhi_success)
+    mrhiResult status = !byProgram && device->pendingCount == TEST_PIPELINES
+                            ? mrhi_errorPlatform
+                            : MakeObject(device, handleOut);
+    device->pipelines += status == mrhi_success ? 1 : 0;
+    device->pipelinesMade += status == mrhi_success ? 1 : 0;
+    if (status == mrhi_success && !byProgram)
     {
         device->pending[device->pendingCount++] = (TestPipeline){tag, *handleOut};
-        ++device->pipelines;
-        ++device->pipelinesMade;
     }
     return status;
 }
@@ -512,11 +512,8 @@ static mrhiResult CreateComputePipeline(void* self, const mrhiDriverComputePipel
 {
     TestDevice* device = self;
     Name(device, pipeline->label, pipeline->labelLength);
-    MRHI_ASSERT(pipeline->shader != 0 && tag > UINT32_MAX &&
-                pipeline->entry < pipeline->reflection->entryCount &&
-                pipeline->reflection->entries[pipeline->entry].stage == mrhi_stageCompute);
-    MRHI_ASSERT(mrhiWalkComputePipeline(pipeline) == 0);
-    return HoldPipeline(device, tag, handleOut);
+    MRHI_ASSERT(tag > UINT32_MAX && mrhiWalkComputePipeline(pipeline) == 0);
+    return HoldPipeline(device, pipeline->byProgram, tag, handleOut);
 }
 
 static mrhiResult CreateGraphicsPipeline(void* self, const mrhiDriverGraphicsPipeline* pipeline,
@@ -524,14 +521,21 @@ static mrhiResult CreateGraphicsPipeline(void* self, const mrhiDriverGraphicsPip
 {
     TestDevice* device = self;
     Name(device, pipeline->def->label, pipeline->def->labelLength);
-    MRHI_ASSERT(
-        pipeline->shader != 0 && tag > UINT32_MAX &&
-        pipeline->vertexEntry < pipeline->reflection->entryCount &&
-        pipeline->reflection->entries[pipeline->vertexEntry].stage == mrhi_stageVertex &&
-        (pipeline->fragmentEntry == pipeline->reflection->entryCount ||
-         pipeline->reflection->entries[pipeline->fragmentEntry].stage == mrhi_stageFragment));
-    MRHI_ASSERT(mrhiWalkGraphicsPipeline(pipeline, &device->limits) == 0);
-    return HoldPipeline(device, tag, handleOut);
+    MRHI_ASSERT(tag > UINT32_MAX && mrhiWalkGraphicsPipeline(pipeline, &device->limits) == 0);
+    return HoldPipeline(device, pipeline->byProgram, tag, handleOut);
+}
+
+// Traps, as the creation did, on what breaks a rule: a copy gone wrong. On
+// any thread, it reads only what stays as it was made.
+static mrhiResult BuildPipeline(void* self, uint64_t handle,
+                                const mrhiDriverComputePipeline* compute,
+                                const mrhiDriverGraphicsPipeline* graphics)
+{
+    const TestDevice* device = self;
+    MRHI_ASSERT(handle != 0 &&
+                (compute != nullptr ? mrhiWalkComputePipeline(compute)
+                                    : mrhiWalkGraphicsPipeline(graphics, &device->limits)) == 0);
+    return device->pipelineOutcome;
 }
 
 // Destroys a pipeline, dropping its answer if it is still pending.
@@ -847,6 +851,7 @@ static const mrhiDeviceDriverVtable s_deviceVtable = {
     .destroyShader = DestroyShader,
     .createComputePipeline = CreateComputePipeline,
     .createGraphicsPipeline = CreateGraphicsPipeline,
+    .buildPipeline = BuildPipeline,
     .destroyPipeline = DestroyPipeline,
     .createQuerySet = CreateQuerySet,
     .destroyQuerySet = DestroyQuerySet,

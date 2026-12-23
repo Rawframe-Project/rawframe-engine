@@ -20,10 +20,10 @@
 // The SPI version a driver's vtable must carry. Any change to the SPI
 // headers or to a public type they reach, or to what a driver must do or
 // may assume, raises it; 4 is the first installed.
-#define MRHI_SPI_VERSION 23
+#define MRHI_SPI_VERSION 24
 // What a driver sees at this version, as tools/check_spi_version.py
 // digests it; --write records it.
-// SPI digest: dde59be0daef26d5234eb27e3cef09bc60fcba32999a19f7781082c9dcba80de
+// SPI digest: a8e947b35d96c90a952a0e0c14a843e6f5075d33ff75e66078665a4a3ad23fa1
 
 // The pass classes (mrhiPassClass): graphics, async compute and transfer.
 #define MRHI_PASS_CLASSES 3
@@ -84,6 +84,11 @@ typedef struct mrhiDriverComputePipeline
     uint32_t entry;
     const mrhiConstantValue* constants;
     uint32_t constantCount;
+    // Whether the program asks for its compiling apart, by buildPipeline.
+    // The creation then only takes its handle and what it may need the
+    // allocator for, and no poll answers it. A driver that compiles it all
+    // the same answers it as any other.
+    bool byProgram;
 } mrhiDriverComputePipeline;
 
 // A graphics pipeline the core has checked, as its driver makes it: its
@@ -100,6 +105,8 @@ typedef struct mrhiDriverGraphicsPipeline
     uint32_t vertexEntry;
     uint32_t fragmentEntry;
     const mrhiGraphicsPipelineDef* def;
+    // As a compute pipeline's.
+    bool byProgram;
 } mrhiDriverGraphicsPipeline;
 
 // What a submitted frame's resource is to the driver.
@@ -294,8 +301,10 @@ typedef struct mrhiDeviceDriverVtable
     void (*unconfigureSurface)(void* self, uint64_t swapchain);
     // Makes a shader from a container the core has checked, labeled by
     // the def; its handle, never zero. The container's bytes are only
-    // read during the call. The core destroys every shader before its
-    // device.
+    // read during the call. Code the platform refuses is told here, as
+    // mrhi_errorPlatform, or, by a driver that compiles it only for a
+    // pipeline, by each pipeline made of it. The core destroys every shader
+    // before its device.
     mrhiResult (*createShader)(void* self, const mrhiShaderDef* def, const mrhiContainer* container,
                                uint64_t* handleOut);
     void (*destroyShader)(void* self, uint64_t handle);
@@ -308,6 +317,19 @@ typedef struct mrhiDeviceDriverVtable
     // one.
     mrhiResult (*createGraphicsPipeline)(void* self, const mrhiDriverGraphicsPipeline* pipeline,
                                          uint64_t tag, uint64_t* handleOut);
+    // Compiles a pipeline whose creation said byProgram, given what the
+    // creation was given again, and returns what became of it; or
+    // mrhi_empty where the creation has started that itself, which a poll
+    // event with its tag then answers, before this call or after it. It is
+    // called once for such a pipeline at most, from any thread, while others
+    // call anything of the device but destroy, other builds among them. So
+    // it writes nothing but its own pipeline and what the driver guards
+    // against other threads itself, such as code of a shader compiled for
+    // the first pipeline that needs it, and calls nothing of the allocator. The core destroys
+    // neither the pipeline nor its shader before it has returned. One of the two is NULL.
+    mrhiResult (*buildPipeline)(void* self, uint64_t handle,
+                                const mrhiDriverComputePipeline* compute,
+                                const mrhiDriverGraphicsPipeline* graphics);
     // Destroys a pipeline, pending or not; a pending one is never
     // reported.
     void (*destroyPipeline)(void* self, uint64_t handle);
@@ -332,7 +354,9 @@ typedef struct mrhiDeviceDriverVtable
     // only read during the call.
     bool (*importPipelineCache)(void* self, const void* bytes, size_t size);
     // Writes its pipeline cache blob when capacity allows and returns its
-    // size either way.
+    // size either way: of what it wrote, or a size past capacity when it
+    // did not fit. The blob may grow from one call to the next while
+    // buildPipeline runs on another thread.
     size_t (*exportPipelineCache)(void* self, void* bytes, size_t capacity);
     // The bytes a declared texture with its derived usages takes, and
     // their alignment, a power of two; 0 bytes when the GPU keeps it on

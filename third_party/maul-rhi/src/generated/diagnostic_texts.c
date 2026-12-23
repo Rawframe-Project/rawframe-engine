@@ -322,6 +322,8 @@ const char* mrhiGetDiagnosticText(mrhiDiagnosticCode code)
         return TEXT(mrhi_diagnosticPresentTarget, "A target time set on a resource that is not a surface image.");
     case mrhi_diagnosticPresentTargetHorizon:
         return TEXT(mrhi_diagnosticPresentTargetHorizon, "A target time more than a second past the host's clock.");
+    case mrhi_diagnosticPipelineBuild:
+        return TEXT(mrhi_diagnosticPipelineBuild, "A pipeline def's build is none the library knows, or a device was destroyed while a pipeline of it was being built.");
     default:
         return "An unknown diagnostic code.";
     }

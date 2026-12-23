@@ -38,8 +38,17 @@ void mrhiUntakePipelineSlot(mrhiDevice* device, uint32_t index1);
 // The driver tag of a slot's creation: its slot above its request.
 uint64_t mrhiPipelineTag(const mrhiDevice* device, uint32_t index1);
 
-// Counts a started pipeline pending and gives its request.
-mrhiRequestId mrhiStartPipeline(mrhiDevice* device, uint32_t index1);
+// Counts a started pipeline pending, opens its slot to builds where the
+// program builds it, and gives its request.
+mrhiRequestId mrhiStartPipeline(mrhiDevice* device, uint32_t index1, uint32_t generation);
+
+// Answers a pending pipeline's request and makes it usable or not; one no
+// longer pending was answered already.
+void mrhiAnswerPipeline(mrhiDevice* device, uint32_t index1, mrhiResult outcome);
+
+// Frees a slot whose id has gone stale: its driver object, its hold on
+// the reflection and the slot.
+void mrhiFreePipelineSlot(mrhiDevice* device, uint32_t index1);
 
 // Destroys a live pipeline of a kind: its pending request answered
 // stale, its driver object and its slot; mrhi_errorStale for an id that

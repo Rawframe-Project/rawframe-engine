@@ -332,7 +332,8 @@ extern "C"
     /// for a root block, bindings, a workgroup or interface variables past the
     /// device's limits within the adapter's, or when the device's shader limit
     /// is reached or its allocator fails; `mrhi_errorPlatform` when the driver
-    /// refuses the code; `mrhi_errorBusy` for a call from inside the device's
+    /// refuses the code, which a driver that compiles it only for a pipeline
+    /// tells there; `mrhi_errorBusy` for a call from inside the device's
     /// allocator.
     /// @par Thread safety
     /// Safe from any thread; the device is used by one thread at a time.

@@ -388,6 +388,14 @@ static mrhiResult CreateGraphics(void* self, const mrhiDriverGraphicsPipeline* p
     return mrhiVulkanCreateGraphics(&device->pipelines, pipeline, tag, handleOut);
 }
 
+static mrhiResult BuildPipeline(void* self, uint64_t handle,
+                                const mrhiDriverComputePipeline* compute,
+                                const mrhiDriverGraphicsPipeline* graphics)
+{
+    VulkanDevice* device = self;
+    return mrhiVulkanBuild(&device->pipelines, handle, compute, graphics);
+}
+
 static void DestroyPipeline(void* self, uint64_t handle)
 {
     VulkanDevice* device = self;
@@ -460,6 +468,7 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .destroyShader = DestroyShader,
     .createComputePipeline = CreateCompute,
     .createGraphicsPipeline = CreateGraphics,
+    .buildPipeline = BuildPipeline,
     .destroyPipeline = DestroyPipeline,
     .lossReport = LossReport,
     .acquireImage = AcquireImage,
@@ -632,6 +641,7 @@ static void PlaceTables(VulkanDevice* device, const mrhiVulkanLayout* at,
     mrhiVulkanSlotsInit(&objects->querySetSlots, slots, limits->querySets);
     slots += limits->querySets;
     mrhiVulkanPipelines* pipelines = &device->pipelines;
+    pipelines->allocator = &device->allocator;
     pipelines->api = &device->api;
     pipelines->device = device->device;
     pipelines->depthStencil = device->depthStencil;
@@ -639,7 +649,7 @@ static void PlaceTables(VulkanDevice* device, const mrhiVulkanLayout* at,
     pipelines->pipelines = (mrhiVulkanPipeline*)(block + at->pipelines);
     pipelines->pending = (mrhiDriverEvent*)(block + at->pending);
     pipelines->pendingHandles = (uint64_t*)(block + at->pendingHandles);
-    pipelines->constants = (mrhiVulkanConstants*)(block + at->constants);
+    pipelines->constants = (mrhiVulkanConstant*)(block + at->constants);
     mrhiVulkanSlotsInit(&pipelines->shaderSlots, slots, limits->shaders);
     slots += limits->shaders;
     mrhiVulkanSlotsInit(&pipelines->pipelineSlots, slots, limits->pipelines);

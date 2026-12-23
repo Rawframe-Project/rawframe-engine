@@ -79,8 +79,19 @@ static uint32_t WalkConstants(const mrhiReflection* reflection, const mrhiConsta
     return faults;
 }
 
+// Whether an entry point is one of the shader's, of a stage.
+MRHI_NODISCARD static bool IsStage(const mrhiReflection* reflection, uint32_t entry,
+                                   mrhiShaderStages stage)
+{
+    return entry < reflection->entryCount && reflection->entries[entry].stage == stage;
+}
+
 uint32_t mrhiWalkComputePipeline(const mrhiDriverComputePipeline* pipeline)
 {
+    if (pipeline->shader == 0 || !IsStage(pipeline->reflection, pipeline->entry, mrhi_stageCompute))
+    {
+        return 1;
+    }
     return WalkConstants(pipeline->reflection, pipeline->constants, pipeline->constantCount);
 }
 
@@ -237,6 +248,13 @@ uint32_t mrhiWalkGraphicsPipeline(const mrhiDriverGraphicsPipeline* pipeline,
                                   const mrhiLimits* limits)
 {
     const mrhiGraphicsPipelineDef* def = pipeline->def;
+    const mrhiReflection* reflection = pipeline->reflection;
+    if (pipeline->shader == 0 || !IsStage(reflection, pipeline->vertexEntry, mrhi_stageVertex) ||
+        (pipeline->fragmentEntry != reflection->entryCount &&
+         !IsStage(reflection, pipeline->fragmentEntry, mrhi_stageFragment)))
+    {
+        return 1;
+    }
     return WalkConstants(pipeline->reflection, def->constants, def->constantCount) +
            WalkVertex(pipeline, limits) + WalkFragment(pipeline) + WalkInterface(pipeline, limits);
 }

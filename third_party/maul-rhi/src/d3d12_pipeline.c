@@ -138,6 +138,7 @@ mrhiResult mrhiD3d12CreateShader(mrhiD3d12Pipelines* pipelines, const mrhiShader
         .constantCount = container->constantCount,
         .bindings = (const mrhiD3d12Binding*)(block + room.bindings),
     };
+    memcpy(shader->digest, container->digest, MRHI_DIGEST_BYTES);
     FillShader(shader, &room, container);
     mrhiResult status = mrhiD3d12MakeRoot(
         pipelines->allocator, pipelines->api, pipelines->device, container, &shader->layout,
@@ -247,6 +248,7 @@ static uint32_t NewPipeline(mrhiD3d12Pipelines* pipelines, const mrhiD3d12Shader
         .bindings = (const mrhiD3d12Binding*)block,
         .constants = block != nullptr ? (uint32_t*)(block + bindingBytes) : nullptr,
     };
+    memcpy(pipelines->pipelines[handle - 1].digest, shader->digest, MRHI_DIGEST_BYTES);
     return handle;
 }
 
@@ -287,23 +289,40 @@ static void Answer(mrhiD3d12Pipelines* pipelines, uint32_t handle, uint64_t tag,
     *handleOut = handle;
 }
 
-// Finishes a pipeline once D3D12 has made or refused its state: its
-// answer queued, or its slot freed with the status.
+// Finishes a pipeline's creation: its answer queued, or none for one the
+// program has built, or its slot freed with the status.
 static mrhiResult Finish(mrhiD3d12Pipelines* pipelines, uint32_t handle, mrhiResult status,
-                         const char* label, size_t labelLength, uint64_t tag, uint64_t* handleOut)
+                         bool byProgram, uint64_t tag, uint64_t* handleOut)
 {
-    mrhiD3d12Pipeline* made = &pipelines->pipelines[handle - 1];
-    if (status == mrhi_success && made->state == nullptr)
-    {
-        status = mrhi_errorPlatform;
-    }
     if (status != mrhi_success)
     {
         FreePipeline(pipelines, handle);
         return status;
     }
-    mrhiD3d12Label((ID3D12Object*)made->state, label, labelLength);
+    if (byProgram)
+    {
+        *handleOut = handle;
+        return mrhi_success;
+    }
     Answer(pipelines, handle, tag, handleOut);
+    return mrhi_success;
+}
+
+// Has D3D12 make a compute pipeline's state, on any thread: it writes
+// nothing but the pipeline.
+static mrhiResult CompileCompute(const mrhiD3d12Pipelines* pipelines, mrhiD3d12Pipeline* made,
+                                 const mrhiDriverComputePipeline* pipeline)
+{
+    const mrhiD3d12Shader* shader = &pipelines->shaders[pipeline->shader - 1];
+    const D3D12_COMPUTE_PIPELINE_STATE_DESC desc = {.pRootSignature = made->root,
+                                                    .CS = shader->code[pipeline->entry]};
+    if (FAILED(ID3D12Device_CreateComputePipelineState(
+            pipelines->device, &desc, &IID_ID3D12PipelineState, (void**)&made->state)) ||
+        made->state == nullptr)
+    {
+        return mrhi_errorPlatform;
+    }
+    mrhiD3d12Label((ID3D12Object*)made->state, pipeline->label, pipeline->labelLength);
     return mrhi_success;
 }
 
@@ -329,15 +348,9 @@ mrhiResult mrhiD3d12CreateCompute(mrhiD3d12Pipelines* pipelines,
     if (Specialize(shader, pipeline->reflection, pipeline->constants, pipeline->constantCount,
                    made->constants))
     {
-        D3D12_COMPUTE_PIPELINE_STATE_DESC desc = {.pRootSignature = shader->root,
-                                                  .CS = shader->code[pipeline->entry]};
-        status = FAILED(ID3D12Device_CreateComputePipelineState(
-                     pipelines->device, &desc, &IID_ID3D12PipelineState, (void**)&made->state))
-                     ? mrhi_errorPlatform
-                     : mrhi_success;
+        status = pipeline->byProgram ? mrhi_success : CompileCompute(pipelines, made, pipeline);
     }
-    return Finish(pipelines, handle, status, pipeline->label, pipeline->labelLength, tag,
-                  handleOut);
+    return Finish(pipelines, handle, status, pipeline->byProgram, tag, handleOut);
 }
 
 // An indirect draw's command signature that first sets the vertex
@@ -439,6 +452,45 @@ static HRESULT CreateViewed(ID3D12Device* device, const D3D12_GRAPHICS_PIPELINE_
     return result;
 }
 
+// Has D3D12 make a graphics pipeline's state, as CompileCompute does a
+// compute one's.
+static mrhiResult CompileGraphics(const mrhiD3d12Pipelines* pipelines, mrhiD3d12Pipeline* made,
+                                  const mrhiDriverGraphicsPipeline* pipeline)
+{
+    const mrhiD3d12Shader* shader = &pipelines->shaders[pipeline->shader - 1];
+    const mrhiGraphicsPipelineDef* def = pipeline->def;
+    mrhiD3d12Graphics graphics;
+    mrhiD3d12DescribeGraphics(def, &graphics);
+    graphics.desc.pRootSignature = made->root;
+    graphics.desc.VS = shader->code[pipeline->vertexEntry];
+    if (pipeline->fragmentEntry < shader->entryCount)
+    {
+        graphics.desc.PS = shader->code[pipeline->fragmentEntry];
+    }
+    made->topology = graphics.topology;
+    HRESULT result =
+        def->viewCount > 1
+            ? CreateViewed(pipelines->device, &graphics.desc, def->viewCount, &made->state)
+            : ID3D12Device_CreateGraphicsPipelineState(pipelines->device, &graphics.desc,
+                                                       &IID_ID3D12PipelineState,
+                                                       (void**)&made->state);
+    if (FAILED(result) || made->state == nullptr)
+    {
+        return mrhi_errorPlatform;
+    }
+    mrhiD3d12Label((ID3D12Object*)made->state, def->label, def->labelLength);
+    return mrhi_success;
+}
+
+mrhiResult mrhiD3d12Build(mrhiD3d12Pipelines* pipelines, uint64_t handle,
+                          const mrhiDriverComputePipeline* compute,
+                          const mrhiDriverGraphicsPipeline* graphics)
+{
+    mrhiD3d12Pipeline* made = &pipelines->pipelines[handle - 1];
+    return compute != nullptr ? CompileCompute(pipelines, made, compute)
+                              : CompileGraphics(pipelines, made, graphics);
+}
+
 mrhiResult mrhiD3d12CreateGraphics(mrhiD3d12Pipelines* pipelines,
                                    const mrhiDriverGraphicsPipeline* pipeline, uint64_t tag,
                                    uint64_t* handleOut)
@@ -462,22 +514,7 @@ mrhiResult mrhiD3d12CreateGraphics(mrhiD3d12Pipelines* pipelines,
     if (Specialize(shader, pipeline->reflection, def->constants, def->constantCount,
                    made->constants))
     {
-        mrhiD3d12Graphics graphics;
-        mrhiD3d12DescribeGraphics(def, &graphics);
-        graphics.desc.pRootSignature = shader->root;
-        graphics.desc.VS = shader->code[pipeline->vertexEntry];
-        if (pipeline->fragmentEntry < shader->entryCount)
-        {
-            graphics.desc.PS = shader->code[pipeline->fragmentEntry];
-        }
-        made->topology = graphics.topology;
-        HRESULT result =
-            def->viewCount > 1
-                ? CreateViewed(pipelines->device, &graphics.desc, def->viewCount, &made->state)
-                : ID3D12Device_CreateGraphicsPipelineState(pipelines->device, &graphics.desc,
-                                                           &IID_ID3D12PipelineState,
-                                                           (void**)&made->state);
-        status = FAILED(result) ? mrhi_errorPlatform : mrhi_success;
+        status = pipeline->byProgram ? mrhi_success : CompileGraphics(pipelines, made, pipeline);
     }
     if (status == mrhi_success && made->vertexInfo)
     {
@@ -486,7 +523,7 @@ mrhiResult mrhiD3d12CreateGraphics(mrhiD3d12Pipelines* pipelines,
         status = made->draw != nullptr && made->drawIndexed != nullptr ? mrhi_success
                                                                        : mrhi_errorPlatform;
     }
-    return Finish(pipelines, handle, status, def->label, def->labelLength, tag, handleOut);
+    return Finish(pipelines, handle, status, pipeline->byProgram, tag, handleOut);
 }
 
 void mrhiD3d12ForgetPipeline(mrhiD3d12Pipelines* pipelines, uint64_t handle)

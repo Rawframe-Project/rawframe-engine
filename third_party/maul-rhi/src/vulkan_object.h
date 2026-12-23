@@ -81,6 +81,8 @@ typedef struct mrhiVulkanObjects
     mrhiVulkanSlots samplerSlots;
     mrhiVulkanQuerySet* querySets;
     mrhiVulkanSlots querySetSlots;
+    // How many of the query sets hold pipeline statistics.
+    uint32_t statisticsSets;
 } mrhiVulkanObjects;
 
 // Sets up a table's free slots over an array of capacity entries.

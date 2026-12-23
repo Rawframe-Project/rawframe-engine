@@ -4,7 +4,7 @@
 // A Vulkan device's shaders, pipeline layouts, compute pipelines,
 // answers and cache (vulkan_pipeline.h). Pipelines are made at the call,
 // with no thread, and answered at the next poll as the contract's
-// requests are.
+// requests are, or compiled by the program's thread (mrhiVulkanBuild).
 
 #include "vulkan_pipeline.h"
 
@@ -13,6 +13,7 @@
 #include "reflection.h"
 #include "vulkan_label.h"
 
+#include <stdalign.h>
 #include <string.h>
 
 mrhiResult mrhiVulkanStatus(VkResult result)
@@ -41,6 +42,12 @@ static void DestroyPipeline(mrhiVulkanPipelines* pipelines, mrhiVulkanPipeline* 
 {
     pipelines->api->vkDestroyPipeline(pipelines->device, pipeline->pipeline, nullptr);
     mrhiVulkanDropLayout(pipelines, pipeline);
+    if (pipeline->constants != nullptr)
+    {
+        mrhiRelease(pipelines->allocator, pipeline->constants,
+                    pipeline->constantCount * sizeof(mrhiVulkanConstant),
+                    alignof(mrhiVulkanConstant));
+    }
     *pipeline = (mrhiVulkanPipeline){0};
 }
 
@@ -154,6 +161,7 @@ mrhiResult mrhiVulkanMakeLayout(mrhiVulkanPipelines* pipelines, const mrhiReflec
                                 VkShaderStageFlags rootStages, mrhiVulkanPipeline* pipelineOut)
 {
     *pipelineOut = (mrhiVulkanPipeline){0};
+    memcpy(pipelineOut->digest, reflection->digest, MRHI_DIGEST_BYTES);
     // A container reading heaps has the heap's set after every table's,
     // empty layouts standing for the tables it lacks.
     bool heap = reflection->heapUses != 0;
@@ -231,12 +239,14 @@ static uint32_t BitsOf(mrhiConstantType type, double value)
     }
 }
 
-void mrhiVulkanSpecialize(mrhiVulkanPipelines* pipelines, const mrhiReflection* reflection,
+void mrhiVulkanSpecialize(mrhiVulkanConstant* room, const mrhiReflection* reflection,
                           const mrhiConstantValue* values, uint32_t count,
                           VkSpecializationInfo* infoOut)
 {
-    mrhiVulkanConstants* room = pipelines->constants;
     MRHI_ASSERT(count <= MRHI_VULKAN_CONSTANTS);
+    // The entries come first, then the values they point into.
+    VkSpecializationMapEntry* entries = (VkSpecializationMapEntry*)room;
+    uint32_t* data = (uint32_t*)(entries + count);
     for (uint32_t i = 0; i < count; ++i)
     {
         mrhiConstantType type = mrhi_constantNone;
@@ -246,8 +256,8 @@ void mrhiVulkanSpecialize(mrhiVulkanPipelines* pipelines, const mrhiReflection* 
                 reflection->constants[c].id == values[i].id ? reflection->constants[c].type : type;
         }
         MRHI_ASSERT(type != mrhi_constantNone);
-        room->data[i] = BitsOf(type, values[i].value);
-        room->entries[i] = (VkSpecializationMapEntry){
+        data[i] = BitsOf(type, values[i].value);
+        entries[i] = (VkSpecializationMapEntry){
             .constantID = values[i].id,
             .offset = i * (uint32_t)sizeof(uint32_t),
             .size = sizeof(uint32_t),
@@ -255,10 +265,23 @@ void mrhiVulkanSpecialize(mrhiVulkanPipelines* pipelines, const mrhiReflection* 
     }
     *infoOut = (VkSpecializationInfo){
         .mapEntryCount = count,
-        .pMapEntries = room->entries,
+        .pMapEntries = entries,
         .dataSize = count * sizeof(uint32_t),
-        .pData = room->data,
+        .pData = data,
     };
+}
+
+mrhiResult mrhiVulkanKeepRoom(mrhiVulkanPipelines* pipelines, uint32_t constantCount,
+                              mrhiVulkanPipeline* made)
+{
+    if (constantCount == 0)
+    {
+        return mrhi_success;
+    }
+    made->constants = mrhiAllocate(pipelines->allocator, constantCount * sizeof(mrhiVulkanConstant),
+                                   alignof(mrhiVulkanConstant));
+    made->constantCount = made->constants != nullptr ? constantCount : 0;
+    return made->constants != nullptr ? mrhi_success : mrhi_errorCapacity;
 }
 
 void mrhiVulkanEntryName(const mrhiReflection* reflection, uint32_t entry, char* nameOut)
@@ -279,7 +302,7 @@ void mrhiVulkanGivePipeline(mrhiVulkanPipelines* pipelines, uint32_t handle)
     mrhiVulkanGiveSlot(&pipelines->pipelineSlots, handle);
 }
 
-void mrhiVulkanAnswer(mrhiVulkanPipelines* pipelines, uint32_t handle, uint64_t tag)
+static void Answer(mrhiVulkanPipelines* pipelines, uint32_t handle, uint64_t tag)
 {
     // One answer per pipeline slot at most, so the queue never fills.
     MRHI_ASSERT(pipelines->pendingCount < pipelines->pipelineSlots.capacity);
@@ -287,6 +310,67 @@ void mrhiVulkanAnswer(mrhiVulkanPipelines* pipelines, uint32_t handle, uint64_t 
         (mrhiDriverEvent){.tag = tag, .outcome = mrhi_success};
     pipelines->pendingHandles[pipelines->pendingCount] = handle;
     ++pipelines->pendingCount;
+}
+
+mrhiResult mrhiVulkanFinish(mrhiVulkanPipelines* pipelines, uint32_t handle, mrhiResult status,
+                            bool byProgram, uint64_t tag, uint64_t* handleOut)
+{
+    if (status != mrhi_success)
+    {
+        DestroyPipeline(pipelines, &pipelines->pipelines[handle - 1]);
+        mrhiVulkanGiveSlot(&pipelines->pipelineSlots, handle);
+        return status;
+    }
+    if (!byProgram)
+    {
+        Answer(pipelines, handle, tag);
+    }
+    *handleOut = handle;
+    return mrhi_success;
+}
+
+// Has Vulkan make a compute pipeline, its constants in the room given, on
+// any thread: it writes nothing but the pipeline.
+static mrhiResult Compile(const mrhiVulkanPipelines* pipelines, mrhiVulkanPipeline* made,
+                          const mrhiDriverComputePipeline* pipeline, mrhiVulkanConstant* room)
+{
+    char name[MRHI_VULKAN_NAME];
+    mrhiVulkanEntryName(pipeline->reflection, pipeline->entry, name);
+    VkSpecializationInfo constants;
+    mrhiVulkanSpecialize(room, pipeline->reflection, pipeline->constants, pipeline->constantCount,
+                         &constants);
+    const VkComputePipelineCreateInfo info = {
+        .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+        .stage =
+            {
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                .stage = VK_SHADER_STAGE_COMPUTE_BIT,
+                .module = pipelines->shaders[pipeline->shader - 1],
+                .pName = name,
+                .pSpecializationInfo = &constants,
+            },
+        .layout = made->layout,
+    };
+    VkResult result = pipelines->api->vkCreateComputePipelines(pipelines->device, pipelines->cache,
+                                                               1, &info, nullptr, &made->pipeline);
+    if (result != VK_SUCCESS)
+    {
+        made->pipeline = VK_NULL_HANDLE;
+        return mrhiVulkanStatus(result);
+    }
+    mrhiVulkanName(pipelines->api, pipelines->device, VK_OBJECT_TYPE_PIPELINE,
+                   MRHI_VULKAN_HANDLE(made->pipeline), pipeline->label, pipeline->labelLength);
+    return mrhi_success;
+}
+
+mrhiResult mrhiVulkanBuild(mrhiVulkanPipelines* pipelines, uint64_t handle,
+                           const mrhiDriverComputePipeline* compute,
+                           const mrhiDriverGraphicsPipeline* graphics)
+{
+    mrhiVulkanPipeline* made = &pipelines->pipelines[handle - 1];
+    return compute != nullptr
+               ? Compile(pipelines, made, compute, made->constants)
+               : mrhiVulkanCompileGraphics(pipelines, made, graphics, made->constants);
 }
 
 mrhiResult mrhiVulkanCreateCompute(mrhiVulkanPipelines* pipelines,
@@ -311,37 +395,10 @@ mrhiResult mrhiVulkanCreateCompute(mrhiVulkanPipelines* pipelines,
                         ((entry->builtins & mrhi_builtinGlobalInvocationIndex) != 0 ? 2u : 0u);
     // The core held each size within the device's, so the product is small.
     made->invocations = entry->workgroup[0] * entry->workgroup[1] * entry->workgroup[2];
-    char name[MRHI_VULKAN_NAME];
-    mrhiVulkanEntryName(pipeline->reflection, pipeline->entry, name);
-    VkSpecializationInfo constants;
-    mrhiVulkanSpecialize(pipelines, pipeline->reflection, pipeline->constants,
-                         pipeline->constantCount, &constants);
-    const VkComputePipelineCreateInfo info = {
-        .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-        .stage =
-            {
-                .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-                .stage = VK_SHADER_STAGE_COMPUTE_BIT,
-                .module = pipelines->shaders[pipeline->shader - 1],
-                .pName = name,
-                .pSpecializationInfo = &constants,
-            },
-        .layout = made->layout,
-    };
-    VkResult result = pipelines->api->vkCreateComputePipelines(pipelines->device, pipelines->cache,
-                                                               1, &info, nullptr, &made->pipeline);
-    if (result != VK_SUCCESS)
-    {
-        mrhiVulkanDropLayout(pipelines, made);
-        mrhiVulkanGivePipeline(pipelines, handle);
-        return mrhiVulkanStatus(result);
-    }
     made->bindPoint = VK_PIPELINE_BIND_POINT_COMPUTE;
-    mrhiVulkanName(pipelines->api, pipelines->device, VK_OBJECT_TYPE_PIPELINE,
-                   MRHI_VULKAN_HANDLE(made->pipeline), pipeline->label, pipeline->labelLength);
-    mrhiVulkanAnswer(pipelines, handle, tag);
-    *handleOut = handle;
-    return mrhi_success;
+    status = pipeline->byProgram ? mrhiVulkanKeepRoom(pipelines, pipeline->constantCount, made)
+                                 : Compile(pipelines, made, pipeline, pipelines->constants);
+    return mrhiVulkanFinish(pipelines, handle, status, pipeline->byProgram, tag, handleOut);
 }
 
 void mrhiVulkanForgetPipeline(mrhiVulkanPipelines* pipelines, uint64_t handle)
@@ -416,17 +473,20 @@ bool mrhiVulkanImportCache(mrhiVulkanPipelines* pipelines, const void* bytes, si
 
 size_t mrhiVulkanExportCache(mrhiVulkanPipelines* pipelines, void* bytes, size_t capacity)
 {
+    size_t written = capacity;
+    VkResult result = bytes == nullptr ? VK_INCOMPLETE
+                                       : pipelines->api->vkGetPipelineCacheData(
+                                             pipelines->device, pipelines->cache, &written, bytes);
+    if (result != VK_INCOMPLETE)
+    {
+        return result == VK_SUCCESS ? written : 0;
+    }
+    // Too large for the room, by a build on another thread perhaps.
     size_t size = 0;
     if (pipelines->api->vkGetPipelineCacheData(pipelines->device, pipelines->cache, &size,
                                                nullptr) != VK_SUCCESS)
     {
         return 0;
     }
-    if (bytes != nullptr && capacity >= size)
-    {
-        VkResult result = pipelines->api->vkGetPipelineCacheData(pipelines->device,
-                                                                 pipelines->cache, &size, bytes);
-        return result == VK_SUCCESS ? size : 0;
-    }
-    return size;
+    return bytes != nullptr && size <= capacity ? capacity + 1 : size;
 }

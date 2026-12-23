@@ -101,8 +101,8 @@ mrhiVulkanLayout mrhiVulkanLayoutOf(const mrhiDeviceDef* def, const mrhiVulkanFr
         mrhiLayoutAdd(layout, limits->pipelines, sizeof(mrhiDriverEvent), alignof(mrhiDriverEvent));
     at.pendingHandles =
         mrhiLayoutAdd(layout, limits->pipelines, sizeof(uint64_t), alignof(uint64_t));
-    at.constants =
-        mrhiLayoutAdd(layout, 1, sizeof(mrhiVulkanConstants), alignof(mrhiVulkanConstants));
+    at.constants = mrhiLayoutAdd(layout, MRHI_VULKAN_CONSTANTS, sizeof(mrhiVulkanConstant),
+                                 alignof(mrhiVulkanConstant));
     uint64_t links = (uint64_t)limits->buffers + limits->textures + limits->views +
                      limits->samplers + limits->querySets + limits->shaders + limits->pipelines;
     at.slots = mrhiLayoutAdd(layout, mrhiLayoutPlus(layout, links, limits->heaps), sizeof(uint32_t),

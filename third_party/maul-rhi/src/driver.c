@@ -43,11 +43,12 @@ MRHI_NODISCARD static bool HasResources(const mrhiDeviceDriverVtable* vtable)
            vtable->createView != nullptr && vtable->destroyView != nullptr &&
            vtable->createShader != nullptr && vtable->destroyShader != nullptr &&
            vtable->createComputePipeline != nullptr && vtable->createGraphicsPipeline != nullptr &&
-           vtable->destroyPipeline != nullptr && vtable->createQuerySet != nullptr &&
-           vtable->destroyQuerySet != nullptr && vtable->createHeap != nullptr &&
-           vtable->destroyHeap != nullptr && vtable->writeHeapEntry != nullptr &&
-           vtable->writeHeapSampler != nullptr && vtable->exportTexture != nullptr &&
-           vtable->importTexture != nullptr && vtable->sharedReady != nullptr;
+           vtable->buildPipeline != nullptr && vtable->destroyPipeline != nullptr &&
+           vtable->createQuerySet != nullptr && vtable->destroyQuerySet != nullptr &&
+           vtable->createHeap != nullptr && vtable->destroyHeap != nullptr &&
+           vtable->writeHeapEntry != nullptr && vtable->writeHeapSampler != nullptr &&
+           vtable->exportTexture != nullptr && vtable->importTexture != nullptr &&
+           vtable->sharedReady != nullptr;
 }
 
 mrhiResult mrhiCheckDeviceVtable(const mrhiDeviceDriverVtable* vtable)

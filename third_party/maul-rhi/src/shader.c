@@ -313,7 +313,14 @@ mrhiResult mrhiDestroyShader(mrhiDevice* device, mrhiShaderId shader)
     mrhiShaderSlot ended = device->shaderSlots[shader.index1 - 1];
     device->shaderSlots[shader.index1 - 1] = (mrhiShaderSlot){0};
     mrhiPoolRelease(&device->shaders, shader.index1);
-    device->driver.vtable->destroyShader(device->driver.self, ended.handle);
+    if (ended.reflection->unbuilt > 0)
+    {
+        ended.reflection->shaderEnded = true;
+    }
+    else
+    {
+        device->driver.vtable->destroyShader(device->driver.self, ended.handle);
+    }
     mrhiReleaseReflection(&device->allocator, ended.reflection);
     return mrhi_success;
 }

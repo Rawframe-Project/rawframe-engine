@@ -11,6 +11,7 @@
 #ifndef MAUL_RHI_SRC_VULKAN_PIPELINE_H
 #define MAUL_RHI_SRC_VULKAN_PIPELINE_H
 
+#include "allocator.h"
 #include "driver.h"
 #include "vulkan_object.h"
 
@@ -21,10 +22,20 @@
 // The constants one pipeline sets at most, a container's record bound.
 #define MRHI_VULKAN_CONSTANTS 4096
 
+// The bytes a constant takes to translate: its entry and its value, which
+// lie apart in a room of them.
+typedef struct mrhiVulkanConstant
+{
+    VkSpecializationMapEntry entry;
+    uint32_t value;
+} mrhiVulkanConstant;
+
 typedef struct mrhiVulkanPipeline
 {
     VkPipeline pipeline;
     VkPipelineLayout layout;
+    // Its container's: pipelines of one have the same layouts.
+    uint8_t digest[MRHI_DIGEST_BYTES];
     // The tables' set layouts, which it owns, and the device's heap
     // layout after them when it reads heaps.
     VkDescriptorSetLayout sets[MRHI_VULKAN_TABLES + 1];
@@ -45,17 +56,15 @@ typedef struct mrhiVulkanPipeline
     // dispatch does nothing past 2^32 - 1 workgroups, or invocations.
     uint32_t flatIndices;
     uint32_t invocations;
+    // Its own room to translate its constants where the program has it
+    // built, as the device's serves one pipeline at a time.
+    mrhiVulkanConstant* constants;
+    uint32_t constantCount;
 } mrhiVulkanPipeline;
-
-// Room to translate one pipeline's constants.
-typedef struct mrhiVulkanConstants
-{
-    VkSpecializationMapEntry entries[MRHI_VULKAN_CONSTANTS];
-    uint32_t data[MRHI_VULKAN_CONSTANTS];
-} mrhiVulkanConstants;
 
 typedef struct mrhiVulkanPipelines
 {
+    const mrhiAllocator* allocator;
     const mrhiVulkanDevice* api;
     VkDevice device;
     VkFormat depthStencil;
@@ -72,7 +81,8 @@ typedef struct mrhiVulkanPipelines
     mrhiDriverEvent* pending;
     uint64_t* pendingHandles;
     uint32_t pendingCount;
-    mrhiVulkanConstants* constants;
+    // Room for the constants of the pipeline a creation compiles.
+    mrhiVulkanConstant* constants;
 } mrhiVulkanPipelines;
 
 // Makes the device's empty pipeline cache: mrhi_success, or the error.
@@ -95,6 +105,12 @@ mrhiResult mrhiVulkanCreateCompute(mrhiVulkanPipelines* pipelines,
 mrhiResult mrhiVulkanCreateGraphics(mrhiVulkanPipelines* pipelines,
                                     const mrhiDriverGraphicsPipeline* pipeline, uint64_t tag,
                                     uint64_t* handleOut);
+
+// Compiles a pipeline whose creation left that to the program, on any
+// thread: success, or the status Vulkan's error stands for.
+mrhiResult mrhiVulkanBuild(mrhiVulkanPipelines* pipelines, uint64_t handle,
+                           const mrhiDriverComputePipeline* compute,
+                           const mrhiDriverGraphicsPipeline* graphics);
 
 // Drops a pipeline's answer if it is still pending.
 void mrhiVulkanForgetPipeline(mrhiVulkanPipelines* pipelines, uint64_t handle);
@@ -122,8 +138,8 @@ mrhiResult mrhiVulkanMakeLayout(mrhiVulkanPipelines* pipelines, const mrhiReflec
 void mrhiVulkanDropLayout(mrhiVulkanPipelines* pipelines, mrhiVulkanPipeline* pipeline);
 
 // Fills a specialization from the program's constants, typed by the
-// reflection.
-void mrhiVulkanSpecialize(mrhiVulkanPipelines* pipelines, const mrhiReflection* reflection,
+// reflection, in room for as many.
+void mrhiVulkanSpecialize(mrhiVulkanConstant* room, const mrhiReflection* reflection,
                           const mrhiConstantValue* values, uint32_t count,
                           VkSpecializationInfo* infoOut);
 
@@ -132,13 +148,25 @@ void mrhiVulkanSpecialize(mrhiVulkanPipelines* pipelines, const mrhiReflection* 
 #define MRHI_VULKAN_NAME 257
 void mrhiVulkanEntryName(const mrhiReflection* reflection, uint32_t entry, char* nameOut);
 
-// Takes a pipeline slot and records its answer: the handle, or 0 for
-// none free.
+// Takes a pipeline slot: the handle, or 0 for none free. A slot whose
+// layout failed is given back.
 uint32_t mrhiVulkanTakePipeline(mrhiVulkanPipelines* pipelines);
-void mrhiVulkanAnswer(mrhiVulkanPipelines* pipelines, uint32_t handle, uint64_t tag);
-
-// Gives back a slot whose pipeline failed.
 void mrhiVulkanGivePipeline(mrhiVulkanPipelines* pipelines, uint32_t handle);
+
+// Gives a pipeline the program has built its own room for constants:
+// success, or mrhi_errorCapacity.
+mrhiResult mrhiVulkanKeepRoom(mrhiVulkanPipelines* pipelines, uint32_t constantCount,
+                              mrhiVulkanPipeline* made);
+
+// Has Vulkan make a graphics pipeline, as mrhiVulkanBuild does.
+mrhiResult mrhiVulkanCompileGraphics(const mrhiVulkanPipelines* pipelines, mrhiVulkanPipeline* made,
+                                     const mrhiDriverGraphicsPipeline* pipeline,
+                                     mrhiVulkanConstant* room);
+
+// Finishes a laid-out pipeline's creation: its answer queued, or none for
+// one the program has built, or all of it given back with the status.
+mrhiResult mrhiVulkanFinish(mrhiVulkanPipelines* pipelines, uint32_t handle, mrhiResult status,
+                            bool byProgram, uint64_t tag, uint64_t* handleOut);
 
 // The status a failed Vulkan call stands for.
 mrhiResult mrhiVulkanStatus(VkResult result);

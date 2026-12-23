@@ -529,36 +529,6 @@ static void ClearTexture(const mrhiVulkanRecording* recording, const mrhiCommand
     CopyZeros(recording, image);
 }
 
-// Binds the pass's pipeline with its push constants and the pass's heap.
-static void BindPipeline(mrhiVulkanRecording* recording)
-{
-    const mrhiVulkanPipeline* pipeline = recording->pipeline;
-    recording->frames->api->vkCmdBindPipeline(recording->slot->commands, pipeline->bindPoint,
-                                              pipeline->pipeline);
-    if (pipeline->rootStages != 0)
-    {
-        recording->frames->api->vkCmdPushConstants(recording->slot->commands, pipeline->layout,
-                                                   pipeline->rootStages, 0, pipeline->rootBytes,
-                                                   recording->root);
-    }
-    // The pass's heap, bound again with each pipeline reading heaps,
-    // since pipelines of other table layouts disturb it.
-    uint64_t heap = recording->pass->heap;
-    if (pipeline->heap && heap != 0)
-    {
-        VkDescriptorSet set = mrhiVulkanHeapSet(recording->frames->heaps, heap);
-        recording->frames->api->vkCmdBindDescriptorSets(recording->slot->commands,
-                                                        pipeline->bindPoint, pipeline->layout,
-                                                        MRHI_VULKAN_TABLES, 1, &set, 0, nullptr);
-    }
-}
-
-static void SetPipeline(mrhiVulkanRecording* recording, const mrhiCommand* command)
-{
-    recording->pipeline = &recording->frames->pipelines->pipelines[command->b - 1];
-    BindPipeline(recording);
-}
-
 // Makes the dependency of one range of a buffer.
 static void Depend(mrhiVulkanRecording* recording, VkBuffer buffer, VkDeviceSize offset,
                    VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess,
@@ -658,7 +628,7 @@ static void GuardedDispatch(mrhiVulkanRecording* recording, const mrhiCommand* c
     Depend(recording, slot->guards, at, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
            VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
            VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
-    BindPipeline(recording);
+    mrhiVulkanBindPipeline(recording);
     const mrhiVulkanPipeline* pipeline = recording->pipeline;
     for (uint32_t t = 0; t < MRHI_VULKAN_TABLES; ++t)
     {
@@ -813,7 +783,7 @@ static void RecordCommand(mrhiVulkanRecording* recording, const mrhiCommand* com
     {
     case mrhiCommandGraphicsPipeline:
     case mrhiCommandComputePipeline:
-        SetPipeline(recording, command);
+        mrhiVulkanSetPipeline(recording, command);
         break;
     case mrhiCommandRootBlock:
     case mrhiCommandViewport:

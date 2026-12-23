@@ -1098,6 +1098,11 @@
               "name": "diagnostic_present_target_horizon",
               "value": 169,
               "doc": "A target time more than a second past the host's clock."
+            },
+            {
+              "name": "diagnostic_pipeline_build",
+              "value": 170,
+              "doc": "A pipeline def's build is none the library knows, or a device was destroyed while a pipeline of it was being built."
             }
           ],
           "library": "names the library's own checks"
@@ -7038,7 +7043,7 @@
         {
           "kind": "function",
           "name": "destroy_device",
-          "doc": "Destroys a device in any state, and ends the configurations of the surfaces it configured. A device still opening answers its request with mrhi_errorStale. From inside its allocator, or while its instance is busy, it refuses, counting the call as misuse and destroying nothing.",
+          "doc": "Destroys a device in any state, and ends the configurations of the surfaces it configured. A device still opening answers its request with mrhi_errorStale. From inside its allocator, while its instance is busy, or while a thread builds one of its pipelines, it refuses, counting the call as misuse and destroying nothing.",
           "args": [
             {
               "name": "device",
@@ -12707,10 +12712,10 @@
           "kind": "function",
           "name": "device_wait_notification",
           "object": "device",
-          "doc": "Waits until the device's notification queue holds a record, or the deadline passes, without taking it; the record is then taken with mrhiDevice_TakeNotification. It first takes in what the driver finished, and then waits for the oldest running frame, whose end is the next answer GPU work brings. On the web, where nothing may block, it only takes in what the browser has settled: with nothing settled it times out at once, whatever the deadline, and a program keeps yielding to the browser between calls.",
+          "doc": "Waits until the device's notification queue holds a record, or the deadline passes, without taking it; the record is then taken with mrhiDevice_TakeNotification. It first takes in what the driver finished, and then waits for the oldest running frame, whose end is the next answer GPU work brings. A pipeline the program builds itself (mrhi_buildByProgram) is not waited for: with nothing else owed, it times out at once. On the web, where nothing may block, it only takes in what the browser has settled: with nothing settled it times out at once, whatever the deadline, and a program keeps yielding to the browser between calls.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success` once the queue holds a record, a lost device's notice included; `mrhi_timeout` when the deadline passed first, or at once on the web; `mrhi_empty` at once when the queue is empty and the device owes no answer, with no pipeline pending and no frame running (a readback is owed only once its frame is submitted); `mrhi_errorInvalid` for a NULL device; `mrhi_errorBusy` for a call from inside the device's allocator."
+            "doc": "`mrhi_success` once the queue holds a record, a lost device's notice included; `mrhi_timeout` when the deadline passed first, or at once on the web or with only pipelines the program builds pending; `mrhi_empty` at once when the queue is empty and the device owes no answer, with no pipeline pending and no frame running (a readback is owed only once its frame is submitted); `mrhi_errorInvalid` for a NULL device; `mrhi_errorBusy` for a call from inside the device's allocator."
           },
           "args": [
             {
@@ -16449,7 +16454,7 @@
           "doc": "Loads a shader container on a ready device, checking every byte of it as hostile input.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a bad label, or bytes that are not 8-byte aligned; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorFormat` for a container that is malformed, damaged or contradicts itself, or holds a table of more than MRHI_MAX_TABLE_BINDINGS bindings; `mrhi_errorVersion` for a container of another version or holding a section type the library does not know; `mrhi_errorUnsupported` for a root block, bindings, a workgroup or interface variables past the adapter's limits, 16-bit floats on a device without shaderF16, the primitive index builtin, heap uses on a device without bindless_sampling, or storage ones without bindless_heterogeneous, a storage texture of a format the device does not store, or a critical extension the library does not know; `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity` for a root block, bindings, a workgroup or interface variables past the device's limits within the adapter's, or when the device's shader limit is reached or its allocator fails; `mrhi_errorPlatform` when the driver refuses the code; `mrhi_errorBusy` for a call from inside the device's allocator."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a bad label, or bytes that are not 8-byte aligned; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorFormat` for a container that is malformed, damaged or contradicts itself, or holds a table of more than MRHI_MAX_TABLE_BINDINGS bindings; `mrhi_errorVersion` for a container of another version or holding a section type the library does not know; `mrhi_errorUnsupported` for a root block, bindings, a workgroup or interface variables past the adapter's limits, 16-bit floats on a device without shaderF16, the primitive index builtin, heap uses on a device without bindless_sampling, or storage ones without bindless_heterogeneous, a storage texture of a format the device does not store, or a critical extension the library does not know; `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity` for a root block, bindings, a workgroup or interface variables past the device's limits within the adapter's, or when the device's shader limit is reached or its allocator fails; `mrhi_errorPlatform` when the driver refuses the code, which a driver that compiles it only for a pipeline tells there; `mrhi_errorBusy` for a call from inside the device's allocator."
           },
           "args": [
             {
@@ -16486,7 +16491,7 @@
             },
             "metal": {
               "class": "restricted",
-              "note": "newLibraryWithData from the metallib, or newLibraryWithSource from each entry's MSL; a container with neither is refused with mrhi_errorUnsupported"
+              "note": "newLibraryWithData from the metallib; without one each entry's MSL is kept, and compiled with newLibraryWithSource when the first pipeline needs it; a container with neither is refused with mrhi_errorUnsupported"
             },
             "web_gpu": {
               "class": "direct",
@@ -19177,6 +19182,61 @@
           }
         },
         {
+          "kind": "enum",
+          "name": "pipeline_build",
+          "mapped": true,
+          "doc": "Who has a pipeline compiled, and when.",
+          "values": [
+            {
+              "name": "build_at_creation",
+              "value": 0,
+              "doc": "The creation compiles it, inside the call on the native drivers.",
+              "mapping": {
+                "vulkan": {
+                  "class": "direct",
+                  "note": "when vkCreate*Pipelines is called"
+                },
+                "d3d12": {
+                  "class": "direct",
+                  "note": "when the pipeline state is created"
+                },
+                "metal": {
+                  "class": "direct",
+                  "note": "when the pipeline state is created"
+                },
+                "web_gpu": {
+                  "class": "direct",
+                  "note": "createComputePipelineAsync and createRenderPipelineAsync, called by the creation"
+                }
+              }
+            },
+            {
+              "name": "build_by_program",
+              "value": 1,
+              "doc": "The program does, on a thread it chooses, with mrhiComputePipeline_Build or mrhiGraphicsPipeline_Build. The creation checks the def, copies what the build needs and returns without compiling. The pipeline is pending until it was built.",
+              "mapping": {
+                "vulkan": {
+                  "class": "direct",
+                  "note": "when vkCreate*Pipelines is called"
+                },
+                "d3d12": {
+                  "class": "direct",
+                  "note": "when the pipeline state is created"
+                },
+                "metal": {
+                  "class": "direct",
+                  "note": "when the pipeline state is created"
+                },
+                "web_gpu": {
+                  "class": "emulated",
+                  "cost": "none: the answer is held back until the build call",
+                  "note": "the browser compiles by itself from the creation on"
+                }
+              }
+            }
+          ]
+        },
+        {
           "kind": "id",
           "name": "graphics_pipeline_id",
           "doc": "A graphics pipeline of a device."
@@ -19363,6 +19423,11 @@
               "name": "view_count",
               "type": "uint32",
               "doc": "The views of the passes the pipeline draws in, as mrhiPassDef's viewCount: 0 and 1 mean one view. More needs the multiview feature and at most the device's multiviewViews limit."
+            },
+            {
+              "name": "build",
+              "type": "enum.pipeline_build",
+              "doc": "Who has the pipeline compiled: its creation, the default, or the program."
             }
           ],
           "mapping": {
@@ -19401,10 +19466,10 @@
         {
           "kind": "function",
           "name": "create_graphics_pipeline",
-          "doc": "Makes a graphics pipeline on a ready device, checked against its shader's reflection and the device as WebGPU checks it. It returns at once with the pipeline pending, and the device's queue answers the request with mrhi_devicePipelineReady; a pipeline is usable once that answer is mrhi_success.",
+          "doc": "Makes a graphics pipeline on a ready device, checked against its shader's reflection and the device as WebGPU checks it. It returns at once with the pipeline pending, and the device's queue answers the request with mrhi_devicePipelineReady; a pipeline is usable once that answer is mrhi_success. One made with mrhi_buildByProgram is not compiled here, and is answered only after the program had it built.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success` with the pipeline pending; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a bad label, a NULL vertex entry, a NULL fragment entry with a length, constants as for compute pipelines, or state that contradicts itself or WebGPU's rules; `mrhi_errorLimit` for more than MRHI_MAX_COLOR_TARGETS color targets or a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorFormat` for entries the shader has not as vertex and fragment entries, constants as for compute pipelines, or state the reflection refuses: a vertex input without an attribute of its scalar class, a fragment depth without a depth format, a target its fragment output does not fit, blending by an alpha or a second source the output lacks, alpha to coverage with a written sample mask, or a fragment input no vertex output matches; more color targets than the bound are refused first, unread; invalid input outranks format, format outranks unsupported, and unsupported outranks capacity; `mrhi_errorStale` for a shader the device no longer has; `mrhi_errorUnsupported` for vertex buffers, attributes, strides, inter-stage variables or color bytes past the adapter's limits, target formats the device cannot render, blend or multisample as asked, unclipped depth or dual-source blending without its feature, views past one without multiview or past the adapter's limit, a critical extension the library does not know; `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity` for vertex buffers, attributes, strides, inter-stage variables, color bytes or views past the device's limits within the adapter's, or when the device's pipeline limit is reached or its queue has no room for the answer; `mrhi_errorPlatform` when the driver refuses at once; `mrhi_errorBusy` for a call from inside the device's allocator."
+            "doc": "`mrhi_success` with the pipeline pending; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a bad label, a build the library does not know, a NULL vertex entry, a NULL fragment entry with a length, constants as for compute pipelines, or state that contradicts itself or WebGPU's rules; `mrhi_errorLimit` for more than MRHI_MAX_COLOR_TARGETS color targets or a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorFormat` for entries the shader has not as vertex and fragment entries, constants as for compute pipelines, or state the reflection refuses: a vertex input without an attribute of its scalar class, a fragment depth without a depth format, a target its fragment output does not fit, blending by an alpha or a second source the output lacks, alpha to coverage with a written sample mask, or a fragment input no vertex output matches; more color targets than the bound are refused first, unread; invalid input outranks format, format outranks unsupported, and unsupported outranks capacity; `mrhi_errorStale` for a shader the device no longer has; `mrhi_errorUnsupported` for vertex buffers, attributes, strides, inter-stage variables or color bytes past the adapter's limits, target formats the device cannot render, blend or multisample as asked, unclipped depth or dual-source blending without its feature, views past one without multiview or past the adapter's limit, a critical extension the library does not know; `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity` for vertex buffers, attributes, strides, inter-stage variables, color bytes or views past the device's limits within the adapter's, or when the device's pipeline limit is reached or its queue has no room for the answer, or when the allocator fails to hold what the build of a pipeline made with mrhi_buildByProgram needs; `mrhi_errorPlatform` when the driver refuses at once, the shader's code included; `mrhi_errorBusy` for a call from inside the device's allocator."
           },
           "args": [
             {
@@ -19458,7 +19523,7 @@
         {
           "kind": "function",
           "name": "destroy_graphics_pipeline",
-          "doc": "Destroys a graphics pipeline. A pending one's request is answered with mrhi_errorStale.",
+          "doc": "Destroys a graphics pipeline. A pending one's request is answered with mrhi_errorStale. One that a thread is building at the time keeps its place among the device's pipelines until the build has ended and the device's queue or a frame's begin has looked for it.",
           "returns": {
             "type": "result",
             "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device; `mrhi_errorStale` for a pipeline the device no longer has; `mrhi_errorBusy` for a call from inside the device's allocator."
@@ -19496,6 +19561,51 @@
             "web_gpu": {
               "class": "direct",
               "note": "the pipeline dropped"
+            }
+          }
+        },
+        {
+          "kind": "function",
+          "name": "graphics_pipeline_build",
+          "object": "graphics_pipeline",
+          "doc": "Compiles a graphics pipeline made with mrhi_buildByProgram, on the calling thread, and returns when that is done or has failed. It may run while another thread uses the device in any way but destroying it, and beside other builds, each of its own pipeline. The outcome comes in the device's queue, as mrhi_devicePipelineReady for the creation's request; the call itself says only whether it built. A build cannot be stopped: destroying its pipeline or its shader meanwhile is allowed and does not shorten it, and destroying the device is refused until it has returned. It calls no function of the program's allocator.",
+          "returns": {
+            "type": "result",
+            "doc": "`mrhi_success` when it built the pipeline, whatever came of it; `mrhi_errorInvalid` for a NULL device; `mrhi_errorStale` for a pipeline the device no longer has; `mrhi_errorState` for one that does not wait for a build: made with mrhi_buildAtCreation, built already or being built, or of a lost device."
+          },
+          "args": [
+            {
+              "name": "device",
+              "type": "opaque.device",
+              "pointer": "mutable",
+              "doc": "The device."
+            },
+            {
+              "name": "pipeline",
+              "type": "id.graphics_pipeline_id",
+              "doc": "The pipeline."
+            }
+          ],
+          "thread_safety": {
+            "class": "any"
+          },
+          "mapping": {
+            "vulkan": {
+              "class": "direct",
+              "note": "vkCreateGraphicsPipelines"
+            },
+            "d3d12": {
+              "class": "direct",
+              "note": "CreateGraphicsPipelineState, or CreatePipelineState with views"
+            },
+            "metal": {
+              "class": "direct",
+              "note": "newRenderPipelineStateWithDescriptor"
+            },
+            "web_gpu": {
+              "class": "emulated",
+              "cost": "none",
+              "note": "createRenderPipelineAsync ran at the creation; the answer may come from here on"
             }
           }
         },
@@ -19547,6 +19657,11 @@
               "name": "constant_count",
               "type": "uint32",
               "doc": "The values."
+            },
+            {
+              "name": "build",
+              "type": "enum.pipeline_build",
+              "doc": "Who has the pipeline compiled: its creation, the default, or the program."
             }
           ],
           "mapping": {
@@ -19585,10 +19700,10 @@
         {
           "kind": "function",
           "name": "create_compute_pipeline",
-          "doc": "Makes a compute pipeline on a ready device. It returns at once with the pipeline pending, and the device's queue answers the request with mrhi_devicePipelineReady; a pipeline is usable once that answer is mrhi_success.",
+          "doc": "Makes a compute pipeline on a ready device. It returns at once with the pipeline pending, and the device's queue answers the request with mrhi_devicePipelineReady; a pipeline is usable once that answer is mrhi_success. One made with mrhi_buildByProgram is not compiled here, and is answered only after the program had it built.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success` with the pipeline pending; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a bad label, a NULL entry, NULL constants with a count, or a constant given twice; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorFormat` for an entry the shader has not as a compute entry, a constant the shader has not or with a value its type cannot hold, or a constant without a default left unset; `mrhi_errorStale` for a shader the device no longer has; `mrhi_errorUnsupported` for a critical extension the library does not know; `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity` when the device's pipeline limit is reached or its queue has no room for the answer; `mrhi_errorPlatform` when the driver refuses at once; `mrhi_errorBusy` for a call from inside the device's allocator."
+            "doc": "`mrhi_success` with the pipeline pending; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a bad label, a build the library does not know, a NULL entry, NULL constants with a count, or a constant given twice; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorFormat` for an entry the shader has not as a compute entry, a constant the shader has not or with a value its type cannot hold, or a constant without a default left unset; `mrhi_errorStale` for a shader the device no longer has; `mrhi_errorUnsupported` for a critical extension the library does not know; `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity` when the device's pipeline limit is reached or its queue has no room for the answer, or when the allocator fails to hold what the build of a pipeline made with mrhi_buildByProgram needs; `mrhi_errorPlatform` when the driver refuses at once, the shader's code included; `mrhi_errorBusy` for a call from inside the device's allocator."
           },
           "args": [
             {
@@ -19642,7 +19757,7 @@
         {
           "kind": "function",
           "name": "destroy_compute_pipeline",
-          "doc": "Destroys a compute pipeline. A pending one's request is answered with mrhi_errorStale.",
+          "doc": "Destroys a compute pipeline. A pending one's request is answered with mrhi_errorStale. One that a thread is building at the time keeps its place among the device's pipelines until the build has ended and the device's queue or a frame's begin has looked for it.",
           "returns": {
             "type": "result",
             "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device; `mrhi_errorStale` for a pipeline the device no longer has; `mrhi_errorBusy` for a call from inside the device's allocator."
@@ -19685,9 +19800,54 @@
         },
         {
           "kind": "function",
+          "name": "compute_pipeline_build",
+          "object": "compute_pipeline",
+          "doc": "Compiles a compute pipeline made with mrhi_buildByProgram, on the calling thread, and returns when that is done or has failed. It may run while another thread uses the device in any way but destroying it, and beside other builds, each of its own pipeline. The outcome comes in the device's queue, as mrhi_devicePipelineReady for the creation's request; the call itself says only whether it built. A build cannot be stopped: destroying its pipeline or its shader meanwhile is allowed and does not shorten it, and destroying the device is refused until it has returned. It calls no function of the program's allocator.",
+          "returns": {
+            "type": "result",
+            "doc": "`mrhi_success` when it built the pipeline, whatever came of it; `mrhi_errorInvalid` for a NULL device; `mrhi_errorStale` for a pipeline the device no longer has; `mrhi_errorState` for one that does not wait for a build: made with mrhi_buildAtCreation, built already or being built, or of a lost device."
+          },
+          "args": [
+            {
+              "name": "device",
+              "type": "opaque.device",
+              "pointer": "mutable",
+              "doc": "The device."
+            },
+            {
+              "name": "pipeline",
+              "type": "id.compute_pipeline_id",
+              "doc": "The pipeline."
+            }
+          ],
+          "thread_safety": {
+            "class": "any"
+          },
+          "mapping": {
+            "vulkan": {
+              "class": "direct",
+              "note": "vkCreateComputePipelines"
+            },
+            "d3d12": {
+              "class": "direct",
+              "note": "CreateComputePipelineState"
+            },
+            "metal": {
+              "class": "direct",
+              "note": "newComputePipelineStateWithDescriptor"
+            },
+            "web_gpu": {
+              "class": "emulated",
+              "cost": "none",
+              "note": "createComputePipelineAsync ran at the creation; the answer may come from here on"
+            }
+          }
+        },
+        {
+          "kind": "function",
           "name": "device_get_pipeline_cache",
           "object": "device",
-          "doc": "Writes the device's pipeline cache, for a later device's def: the driver's compiled pipelines in a checked envelope.",
+          "doc": "Writes the device's pipeline cache, for a later device's def: the driver's compiled pipelines in a checked envelope. It may run while other threads build pipelines: what they have finished by then is in it. The cache may grow between a call that learns its size and one that writes it, and then the second answers mrhi_errorCapacity with the new size, so a caller asks again.",
           "returns": {
             "type": "result",
             "doc": "`mrhi_success` with the cache written, or only its size when bytesOut is NULL; `mrhi_errorInvalid` for a NULL device or sizeOut; `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity` when capacity is less than the size, which sizeOut receives; `mrhi_errorPlatform` when the driver fails to write it, or gives a size too large to hold with the envelope's header."
@@ -20300,7 +20460,7 @@
           "kind": "function",
           "name": "pass_set_bindings",
           "object": "pass",
-          "doc": "Sets every slot of one binding table for later draws or dispatches, checked against the pass's pipeline and its declared accesses.",
+          "doc": "Sets every slot of one binding table for later draws or dispatches, checked against the pass's pipeline and its declared accesses. The table stays set for the pass's pipelines of the same container until the pass sets it again, also while it sets pipelines of other containers.",
           "returns": {
             "type": "result",
             "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device or bindings with a count, a pass that copies, bindings that are not exactly the table's slots in the shader, a binding its slot's kind does not take (a range out of bounds, a view invalid for its texture or of another kind, format or sample type, a sampler of another kind), or a resource the pass declares no covering access of the needed kind for; `mrhi_errorStale` for a pass of another frame, a destroyed pipeline, or a resource or sampler that is not live; `mrhi_errorState` for a pass that is not recording or has no pipeline set; `mrhi_errorUnsupported` for a table past the adapter's bindingTables, or a range off the adapter's offset alignment or past its binding size; `mrhi_errorCapacity` for a table or a range past the device's limits within the adapter's, or when the frame's commands are full."
@@ -20320,7 +20480,7 @@
             {
               "name": "table",
               "type": "uint32",
-              "doc": "The table, one the pipeline's shader declares."
+              "doc": "The table. One the pipeline's shader lacks takes no bindings, and setting it does nothing."
             },
             {
               "name": "bindings",
@@ -23526,5 +23686,5 @@
       ]
     }
   ],
-  "contract_version": 53
+  "contract_version": 55
 }

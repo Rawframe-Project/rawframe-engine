@@ -31,7 +31,9 @@ static void Reset(const mrhiVulkanRecording* recording, uint64_t handle)
                                                 set->count);
 }
 
-static void ResetNamed(const mrhiVulkanRecording* recording, const mrhiDriverPass* pass)
+// Resets the statistics sets a pass begins queries of, which only its
+// commands name.
+static void ResetStatistics(const mrhiVulkanRecording* recording, const mrhiDriverPass* pass)
 {
     const mrhiDriverFrame* frame = recording->frame;
     for (uint32_t chunk = pass->firstChunk; chunk != 0; chunk = frame->chunks[chunk - 1].next)
@@ -40,9 +42,7 @@ static void ResetNamed(const mrhiVulkanRecording* recording, const mrhiDriverPas
         for (uint32_t i = 0; i < at->count; i += 1u + at->commands[i].payload)
         {
             const mrhiCommand* command = &at->commands[i];
-            if (command->type == mrhiCommandBeginOcclusionQuery ||
-                command->type == mrhiCommandBeginStatisticsQuery ||
-                command->type == mrhiCommandResolveQueries)
+            if (command->type == mrhiCommandBeginStatisticsQuery)
             {
                 Reset(recording, command->b);
             }
@@ -60,7 +60,16 @@ void mrhiVulkanResetQueries(const mrhiVulkanRecording* recording)
         {
             Reset(recording, pass->timestampSet);
         }
-        ResetNamed(recording, pass);
+        if (pass->occlusionSet != 0)
+        {
+            Reset(recording, pass->occlusionSet);
+        }
+        // Looking through every command of a frame takes long, so not where
+        // no set of the kind exists.
+        if (recording->frames->objects->statisticsSets != 0)
+        {
+            ResetStatistics(recording, pass);
+        }
     }
 }
 
@@ -69,9 +78,13 @@ static void Mark(mrhiVulkanQuerySet* set, uint32_t query)
     set->written[query / 64] |= UINT64_C(1) << (query % 64);
 }
 
-MRHI_NODISCARD static bool IsWritten(const mrhiVulkanQuerySet* set, uint32_t query)
+// Whether the recording has written a query: none of a set it did not
+// reset, whose marks are an earlier recording's.
+MRHI_NODISCARD static bool IsWritten(const mrhiVulkanRecording* recording,
+                                     const mrhiVulkanQuerySet* set, uint32_t query)
 {
-    return (set->written[query / 64] >> (query % 64) & 1u) != 0;
+    return set->resetRecorded == recording->recorded &&
+           (set->written[query / 64] >> (query % 64) & 1u) != 0;
 }
 
 void mrhiVulkanPassTimestamp(const mrhiVulkanRecording* recording, bool end)
@@ -145,9 +158,9 @@ static void Resolve(const mrhiVulkanRecording* recording, const mrhiCommand* com
     uint32_t i = 0;
     while (i < count)
     {
-        bool written = IsWritten(set, first + i);
+        bool written = IsWritten(recording, set, first + i);
         uint32_t run = 1;
-        while (i + run < count && IsWritten(set, first + i + run) == written)
+        while (i + run < count && IsWritten(recording, set, first + i + run) == written)
         {
             ++run;
         }
