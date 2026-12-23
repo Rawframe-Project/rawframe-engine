@@ -853,6 +853,26 @@ extern "C"
         bool aliasing;
     } mrhiBarrier;
 
+    // What a device made with fillTransients put in a declared resource before
+    // the first kept pass that uses it.
+    typedef int32_t mrhiTransientFill;
+
+    enum
+    {
+        // Nothing: the device was made without fillTransients, the resource is
+        // imported or unused, its first pass clears it whole and keeps that, or
+        // it is a transient texture, which no pass reads.
+        mrhi_transientFillNone = 0,
+        // Every bit of a buffer, and of a texture whose format is floating
+        // point, integer or compressed: NaN, the greatest unsigned integer or
+        // -1. Magenta (1, 0, 1, 1) in a normalized format. A depth of 0.8 and a
+        // stencil of 205.
+        mrhi_transientFillLoud = 1,
+        // Zeros: a buffer a kept pass reads indirect arguments from, whose
+        // greatest integers could hang the GPU.
+        mrhi_transientFillZeros = 2,
+    };
+
     // What a compiled frame does with a resource.
     typedef struct mrhiResourcePlan
     {
@@ -867,7 +887,8 @@ extern "C"
         // which WebGPU keeps off chip.
         bool transient;
         // The first kept pass using it, or a null id when none does; for a new
-        // buffer, the library's own pass that zeroes it.
+        // buffer, the library's own pass that zeroes it, and for a filled
+        // resource the one that fills it.
         mrhiPassId firstPass;
         // The last kept pass using it, or a null id when none does.
         mrhiPassId lastPass;
@@ -877,6 +898,9 @@ extern "C"
         // The bytes it takes there; 0 for an imported object, an unused
         // resource, or a transient texture the GPU keeps on chip.
         uint64_t memoryBytes;
+        // What the library filled it with before its first pass, on a device
+        // made with fillTransients.
+        mrhiTransientFill fill;
     } mrhiResourcePlan;
 
     /// Copies the barriers of the compiled frame, in the order they run.

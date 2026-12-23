@@ -11,6 +11,7 @@
 #include "capabilities_core.h"
 #include "invariant.h"
 #include "vulkan_adapter.h"
+#include "vulkan_clear.h"
 #include "vulkan_heap.h"
 #include "vulkan_label.h"
 #include "vulkan_lanes.h"
@@ -426,109 +427,6 @@ static void CopyTextures(const mrhiVulkanRecording* recording, const mrhiCommand
                                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
 }
 
-// The regions one copy of zeros takes at most.
-#define ZERO_REGIONS 32
-
-// The copies of zeros that cover a mip's layer or depth slice from the
-// band of rows of blocks at *nextBand on, at most `room` of them: bands
-// of as many rows as the device's zeros hold, each laid out tightly from
-// their start. The zeros hold a row of the widest texture the device
-// takes. Returns the regions it added.
-static uint32_t ZeroRegions(VkBufferImageCopy* regions, uint32_t room, const mrhiTextureDef* def,
-                            uint64_t zeroBytes, uint32_t mip, uint32_t z, uint32_t* nextBand)
-{
-    mrhiFormatBlock block = mrhiGetFormatBlock(def->format);
-    bool volume = def->kind == mrhi_texture3d;
-    uint32_t width = def->width >> mip > 0 ? def->width >> mip : 1;
-    uint32_t height = def->height >> mip > 0 ? def->height >> mip : 1;
-    uint64_t rowBytes = (uint64_t)((width + block.width - 1) / block.width) *
-                        mrhiGetFormatCopy(def->format, mrhi_aspectAll).bytes;
-    MRHI_ASSERT(rowBytes > 0 && rowBytes <= zeroBytes);
-    uint32_t down = (height + block.height - 1) / block.height;
-    uint32_t rows = (uint32_t)(zeroBytes / rowBytes);
-    uint32_t added = 0;
-    for (; *nextBand < down && added < room; *nextBand += rows)
-    {
-        uint32_t y = *nextBand * block.height;
-        regions[added++] = (VkBufferImageCopy){
-            .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, volume ? 0 : z, 1},
-            .imageOffset = {0, (int32_t)y, volume ? (int32_t)z : 0},
-            .imageExtent = {width,
-                            height - y < rows * block.height ? height - y : rows * block.height, 1},
-        };
-    }
-    return added;
-}
-
-// Zeroes a compressed texture, which no clear takes, by copies from the
-// device's zeros, ZERO_REGIONS at a time.
-static void CopyZeros(const mrhiVulkanRecording* recording, mrhiVulkanFrameTexture image)
-{
-    const mrhiTextureDef* def = image.def;
-    const mrhiVulkanFrames* frames = recording->frames;
-    bool volume = def->kind == mrhi_texture3d;
-    VkBufferImageCopy regions[ZERO_REGIONS];
-    uint32_t count = 0;
-    for (uint32_t mip = 0; mip < def->mipLevels; ++mip)
-    {
-        uint32_t depth = def->depthOrLayers >> mip > 0 ? def->depthOrLayers >> mip : 1;
-        for (uint32_t z = 0; z < (volume ? depth : def->depthOrLayers); ++z)
-        {
-            uint32_t band = 0;
-            uint32_t added = 0;
-            do
-            {
-                added = ZeroRegions(&regions[count], ZERO_REGIONS - count, def, frames->zeroBytes,
-                                    mip, z, &band);
-                count += added;
-                if (count == ZERO_REGIONS)
-                {
-                    frames->api->vkCmdCopyBufferToImage(
-                        recording->slot->commands, frames->zeros, image.image,
-                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, count, regions);
-                    count = 0;
-                }
-            } while (added > 0);
-        }
-    }
-    if (count > 0)
-    {
-        frames->api->vkCmdCopyBufferToImage(recording->slot->commands, frames->zeros, image.image,
-                                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, count, regions);
-    }
-}
-
-// Zeroes a whole texture in the transfer destination layout: one clear
-// of every mip and layer for a color or depth format, copies of zeros
-// for a compressed one.
-static void ClearTexture(const mrhiVulkanRecording* recording, const mrhiCommand* command)
-{
-    mrhiVulkanFrameTexture image = mrhiVulkanFrameImage(recording, command->a);
-    const mrhiTextureDef* def = image.def;
-    const mrhiVulkanDevice* api = recording->frames->api;
-    const VkImageSubresourceRange range = {
-        .aspectMask = mrhiVulkanAspect(mrhi_aspectAll, def->format),
-        .levelCount = VK_REMAINING_MIP_LEVELS,
-        .layerCount = VK_REMAINING_ARRAY_LAYERS,
-    };
-    if (mrhiFormatHasDepth(def->format) || mrhiFormatHasStencil(def->format))
-    {
-        const VkClearDepthStencilValue zero = {0};
-        api->vkCmdClearDepthStencilImage(recording->slot->commands, image.image,
-                                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &range);
-        return;
-    }
-    mrhiFormatBlock block = mrhiGetFormatBlock(def->format);
-    if (block.width == 1 && block.height == 1)
-    {
-        const VkClearColorValue zero = {0};
-        api->vkCmdClearColorImage(recording->slot->commands, image.image,
-                                  VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &range);
-        return;
-    }
-    CopyZeros(recording, image);
-}
-
 // Makes the dependency of one range of a buffer.
 static void Depend(mrhiVulkanRecording* recording, VkBuffer buffer, VkDeviceSize offset,
                    VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess,
@@ -824,12 +722,12 @@ static void RecordCommand(mrhiVulkanRecording* recording, const mrhiCommand* com
         CopyTextures(recording, command);
         break;
     case mrhiCommandClearBuffer:
-        recording->frames->api->vkCmdFillBuffer(recording->slot->commands,
-                                                mrhiVulkanFrameBuffer(recording, command->a),
-                                                command->c, command->d, 0);
+        recording->frames->api->vkCmdFillBuffer(
+            recording->slot->commands, mrhiVulkanFrameBuffer(recording, command->a), command->c,
+            command->d, command->b == mrhiClearOnes ? UINT32_MAX : 0);
         break;
     case mrhiCommandClearTexture:
-        ClearTexture(recording, command);
+        mrhiVulkanClearTexture(recording, command);
         break;
     case mrhiCommandBeginOcclusionQuery:
     case mrhiCommandEndOcclusionQuery:

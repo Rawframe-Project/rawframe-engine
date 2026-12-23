@@ -178,7 +178,7 @@ def main():
         entries = reflection["entries"]
         bindings = reflection.get("bindings", [])
         remapped, root = remap(writer, code, bindings)
-        remapped, _ = spirv_loads.copy_loop_loads(remapped)
+        remapped, _ = spirv_loads.copy_late_loads(remapped, metal=True)
         heaps = any(e.get("heap_uses") for e in entries)
         numbers = heap_numbers(writer, bindings, entries) if heaps else {}
     except (OSError, ValueError, KeyError, TypeError, writer.ContainerError) as error:

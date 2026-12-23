@@ -85,7 +85,7 @@ static mrhiD3d12Lane ClearLane(const mrhiD3d12Recorder* recorder, const mrhiDriv
         {
             const mrhiCommand* command = &at->commands[i];
             if (command->type == mrhiCommandClearTexture &&
-                mrhiD3d12ClearsOnDirect(recorder->table[command->a - 1].texture))
+                mrhiD3d12ClearsOnDirect(command, recorder->table[command->a - 1].texture))
             {
                 return mrhiD3d12LaneDirect;
             }

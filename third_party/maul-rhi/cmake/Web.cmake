@@ -7,6 +7,7 @@
 set(MRHI_WEB_SOURCES
     src/driver_webgpu.c
     src/webgpu_device.c
+    src/webgpu_fill.c
     src/webgpu_frame.c
     src/webgpu_names.c
     src/webgpu_pipeline.c)

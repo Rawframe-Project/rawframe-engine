@@ -872,8 +872,8 @@ mrhiResult mrhiCreateVulkanDevice(const mrhiAllocator* allocator, const mrhiVulk
     device->frames.multiDraw = def->features.multiDrawIndirectCount;
     if (status == mrhi_success)
     {
-        status =
-            mrhiVulkanFramesInit(&device->frames, &def->budgets, def->limits.textureDimension2d);
+        status = mrhiVulkanFramesInit(&device->frames, &def->budgets,
+                                      def->limits.textureDimension2d, def->fillTransients);
     }
     if (status != mrhi_success)
     {

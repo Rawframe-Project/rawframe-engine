@@ -259,7 +259,7 @@ static VkResult MakeLanes(mrhiVulkanFrames* frames)
 }
 
 mrhiResult mrhiVulkanFramesInit(mrhiVulkanFrames* frames, const mrhiDeviceBudgets* limits,
-                                uint32_t widest)
+                                uint32_t widest, bool fills)
 {
     // Each indirect dispatch is a command record of the frame's.
     uint64_t dispatches = limits->frameCommandBytes / sizeof(mrhiCommand);
@@ -281,13 +281,14 @@ mrhiResult mrhiVulkanFramesInit(mrhiVulkanFrames* frames, const mrhiDeviceBudget
         // each at least 4 texels across.
         uint64_t row = ((uint64_t)widest + 3) / 4 * 16;
         frames->zeroBytes = row > MRHI_VULKAN_ZERO_BYTES ? row : MRHI_VULKAN_ZERO_BYTES;
-        result =
-            MakeMapped(frames, frames->zeroBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                       0, &frames->zeros, &frames->zerosMemory, &zeros, &flags);
+        result = MakeMapped(
+            frames, frames->zeroBytes * (fills ? 2 : 1), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0,
+            &frames->zeros, &frames->zerosMemory, &zeros, &flags);
         if (zeros != nullptr)
         {
             memset(zeros, 0, frames->zeroBytes);
+            memset(zeros + frames->zeroBytes, 0xFF, fills ? frames->zeroBytes : 0);
         }
     }
     if (result == VK_SUCCESS && limits->readbackBytes > 0)

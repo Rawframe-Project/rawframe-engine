@@ -8,6 +8,7 @@
 
 #include "frame_walk.h"
 
+#include "capabilities_core.h"
 #include "label.h"
 
 #include <string.h>
@@ -52,6 +53,24 @@ MRHI_NODISCARD static bool Names(const Walk* walk, uint64_t object, bool buffer)
 {
     return object != 0 && object <= walk->frame->resourceCount &&
            IsBuffer(walk->frame->resources[object - 1].kind) == buffer;
+}
+
+// Checks a texture's clear: zeros for a texture of the device's, a color
+// for a target and set bits for a format a copy writes whole.
+static void CheckClearTexture(Walk* walk, const mrhiCommand* command)
+{
+    if (!Holds(walk, Names(walk, command->a, false) && command->payload == 0 &&
+                         command->b <= mrhiClearColor))
+    {
+        return;
+    }
+    const mrhiDriverResource* resource = &walk->frame->resources[command->a - 1];
+    const mrhiTextureDef* def = resource->texture;
+    WALK_CHECK((command->b == mrhiClearZeros) == (resource->kind == mrhiDriverDeviceTexture));
+    WALK_CHECK(command->b != mrhiClearColor || (resource->usage & mrhi_textureRenderTarget) != 0);
+    WALK_CHECK(command->b != mrhiClearOnes ||
+               (def->sampleCount == 1 && !mrhiFormatHasDepth(def->format)));
+    walk->counts.fills += command->b != mrhiClearZeros ? 1u : 0u;
 }
 
 // Checks a table's bindings: frame resources, or samplers by handle,
@@ -184,11 +203,12 @@ static void CheckCommand(Walk* walk, const mrhiCommand* command)
         CheckCopy(walk, command, false, false);
         break;
     case mrhiCommandClearBuffer:
-        WALK_CHECK(Names(walk, command->a, true) && command->c % 4 == 0 && command->d > 0 &&
-                   command->d % 4 == 0);
+        WALK_CHECK(Names(walk, command->a, true) && command->b <= mrhiClearOnes &&
+                   command->c % 4 == 0 && command->d > 0 && command->d % 4 == 0);
+        walk->counts.fills += command->b != mrhiClearZeros ? 1u : 0u;
         break;
     case mrhiCommandClearTexture:
-        WALK_CHECK(Names(walk, command->a, false) && command->payload == 0);
+        CheckClearTexture(walk, command);
         break;
     default:
         WALK_CHECK(command->type != 0 && command->type < mrhiCommandTypeEnd);

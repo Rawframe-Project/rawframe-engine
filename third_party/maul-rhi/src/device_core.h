@@ -132,7 +132,9 @@ typedef struct mrhiQuerySetSlot
 
 // The passes of every frame that are the library's own, before the
 // program's: the first zeroes the buffers no frame has run with yet, and
-// is culled when the frame imports none.
+// is culled when the frame imports none. A device that fills transients
+// has another of its own before each of the program's, which fills those
+// that pass is the first to use.
 #define MRHI_LIBRARY_PASSES 1
 
 // A buffer as its device keeps it: whether no submitted frame has
@@ -262,7 +264,9 @@ typedef struct mrhiFrameResource
     uint64_t targetNs;
     // Whether a pass declared so far writes it; imports count as written.
     bool written;
-    // Whether it begins the program's passes in the state the first
+    // What the frame's compile filled it with before its first pass.
+    mrhiTransientFill fill;
+    // Whether it begins the program's passes in the state a library
     // pass's clear leaves, in this frame or carried from an earlier one:
     // the barrier its first program use may then take is the library's.
     bool zeroState;
@@ -387,6 +391,8 @@ typedef struct mrhiFramePass
     mrhiPassClass passClass;
     bool neverCull;
     bool kept;
+    // Whether it is the library's own, which no program's id names.
+    bool library;
     // Whether the program records it in a native command buffer, and
     // that buffer once handed over (0 before).
     bool native;
@@ -546,6 +552,8 @@ struct mrhiDevice
     mrhiLimits limits;
     mrhiLimits adapterLimits;
     mrhiDeviceBudgets budgets;
+    // Whether each frame fills its transients (mrhiDeviceDef).
+    bool fillTransients;
     mrhiDeviceState state;
     // The open request, answered when the device leaves opening.
     uint32_t request;
@@ -943,6 +951,43 @@ void mrhiBeginZeroPass(mrhiDevice* device);
 // Gives the first pass a whole copy destination use of a fresh buffer or
 // texture the frame has just imported, by its frame slot plus one.
 void mrhiZeroOnFirstUse(mrhiDevice* device, uint32_t resource);
+
+// On a device that fills transients, opens the library's pass before the
+// program pass added next.
+void mrhiAddFillPass(mrhiDevice* device);
+
+// Drops the fills an earlier compile of the open frame made, before the
+// passes are culled again.
+void mrhiDropFills(mrhiDevice* device);
+
+// Has the library's passes fill the transients of a planned frame, each
+// whole before the first kept pass that uses it, but for one that pass
+// clears whole and keeps, and one the plan found living only inside its
+// render passes. The frame is then planned again.
+void mrhiAddFills(mrhiDevice* device);
+
+// Gives the filled textures the usages their fills need, once the
+// program's own were checked.
+void mrhiUseFills(mrhiDevice* device);
+
+// The command that fills a resource.
+mrhiCommand mrhiFillOf(const mrhiDevice* device, uint32_t slot);
+
+// Whether a pass overwrites all of a texture with a clear it keeps: one
+// mip and layer, its color or depth target.
+MRHI_NODISCARD bool mrhiClearsWhole(const mrhiDevice* device, const mrhiFramePass* pass,
+                                    uint32_t slot);
+
+// A whole copy destination use of a buffer or texture, by its frame slot
+// plus one.
+mrhiFrameUse mrhiWholeCopy(const mrhiDevice* device, uint32_t slot);
+
+// The program's passes among the open frame's.
+uint32_t mrhiProgramPasses(const mrhiDevice* device);
+
+// The program's pass an id names in the open frame, or NULL for a stale
+// one.
+mrhiFramePass* mrhiFindPass(mrhiDevice* device, mrhiPassId id);
 
 // After a frame was submitted: the buffers and textures it imported are
 // no longer fresh.

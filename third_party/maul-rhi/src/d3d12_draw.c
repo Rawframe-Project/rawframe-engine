@@ -4,22 +4,20 @@
 // The D3D12 driver's draws (d3d12_draw.h). D3D12's vertex and instance
 // ids leave out the first vertex and instance, so a pipeline whose
 // vertex entry reads them gets them as root constants: set before a
-// direct draw, and for an indirect one copied from its arguments into
-// the slot's scratch buffer ahead of them, where the pipeline's command
-// signature sets them. Other indirect draws read their arguments in
-// place; an indirect dispatch reads a copy of its counts in the scratch
-// buffer, which the library's guard kernel zeroed when one passes the
-// workgroup limit. A resolve copies the queries the frame wrote,
-// occlusion as D3D12's binary occlusion (0 or 1) and timestamps in the
-// queue's ticks, and zeros for the others, which D3D12 would leave
-// undefined.
+// direct draw, and for an indirect one by the pipeline's command
+// signature, from the records the pass wrote again before its first draw
+// (d3d12_expand.h). Other indirect draws read their arguments in place; an indirect dispatch reads
+// a copy of its counts in the scratch buffer, which the library's guard kernel zeroed when one
+// passes the workgroup limit. A resolve copies the queries the frame wrote, occlusion as D3D12's
+// binary occlusion (0 or 1) and timestamps in the queue's ticks, and zeros for the others, which
+// D3D12 would leave undefined.
 
 #include "d3d12_draw.h"
 
 #include "d3d12_barrier.h"
 #include "d3d12_bind.h"
 #include "d3d12_copy.h"
-#include "d3d12_resource.h"
+#include "d3d12_expand.h"
 #include "invariant.h"
 
 #include "maul-rhi/encoder.h"
@@ -77,81 +75,29 @@ static void SetVertexInfo(const mrhiD3d12Recorder* recorder, int32_t baseVertex,
     }
 }
 
-// Takes bytes of the slot's scratch buffer, making it at its first use:
-// false, failing the frame, when it cannot.
-MRHI_NODISCARD static bool TakeScratch(mrhiD3d12Recorder* recorder, uint64_t bytes,
-                                       uint64_t* offsetOut)
+// An indirect draw or dispatch reading its one record in place, or for a
+// pipeline reading the vertex information where the pass wrote it again
+// before its first draw.
+static void Indirect(mrhiD3d12Recorder* recorder, const mrhiCommand* command,
+                     mrhiD3d12Indirect kind, bool info)
 {
-    if (*recorder->scratch == nullptr)
-    {
-        // The kernels guarding dispatches and expanding counted draws
-        // write it as a UAV.
-        const mrhiBufferDef def = {
-            .size = recorder->scratchBytes,
-            .usage = mrhi_bufferStorage,
-        };
-        *recorder->scratch = mrhiD3d12CommitBuffer(recorder->objects, &def);
-    }
-    if (*recorder->scratch == nullptr || recorder->scratchBytes - recorder->scratchUsed < bytes)
-    {
-        mrhiD3d12RunOut(recorder, mrhi_diagnosticSubmitScratch);
-        return false;
-    }
-    *offsetOut = recorder->scratchUsed;
-    recorder->scratchUsed += bytes;
-    return true;
-}
-
-static void MoveScratch(mrhiD3d12Recorder* recorder, D3D12_RESOURCE_STATES state)
-{
-    if (recorder->scratchState != state)
-    {
-        mrhiD3d12Transition(recorder, *recorder->scratch, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
-                            recorder->scratchState, state);
-        recorder->scratchState = state;
-    }
-}
-
-// An indirect draw whose pipeline reads the vertex information: its
-// base vertex and first instance copied ahead of its arguments.
-static void DrawWithInfo(mrhiD3d12Recorder* recorder, uint32_t object, uint64_t offset,
-                         bool indexed)
-{
-    // The draw's arguments, and where the base vertex and first
-    // instance lie in them.
-    uint64_t bytes = indexed ? sizeof(D3D12_DRAW_INDEXED_ARGUMENTS) : sizeof(D3D12_DRAW_ARGUMENTS);
-    uint64_t info = indexed ? 3 * sizeof(uint32_t) : 2 * sizeof(uint32_t);
-    uint64_t at = 0;
-    if (!TakeScratch(recorder, 2 * sizeof(uint32_t) + bytes, &at))
-    {
-        return;
-    }
-    mrhiD3d12Use(recorder, object, D3D12_RESOURCE_STATE_COPY_SOURCE);
-    MoveScratch(recorder, D3D12_RESOURCE_STATE_COPY_DEST);
-    mrhiD3d12FlushBarriers(recorder);
-    ID3D12Resource* arguments = recorder->table[object - 1].resource;
-    ID3D12Resource* scratch = *recorder->scratch;
-    ID3D12GraphicsCommandList_CopyBufferRegion(recorder->list, scratch, at, arguments,
-                                               offset + info, 2 * sizeof(uint32_t));
-    ID3D12GraphicsCommandList_CopyBufferRegion(recorder->list, scratch, at + 2 * sizeof(uint32_t),
-                                               arguments, offset, bytes);
-    MoveScratch(recorder, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
-    mrhiD3d12Ready(recorder);
     const mrhiD3d12Pipeline* pipeline = recorder->pipeline;
-    ID3D12GraphicsCommandList_ExecuteIndirect(recorder->list,
-                                              indexed ? pipeline->drawIndexed : pipeline->draw, 1,
-                                              scratch, at, nullptr, 0);
-}
-
-// An indirect draw or dispatch reading its arguments in place.
-static void Indirect(mrhiD3d12Recorder* recorder, uint32_t object, uint64_t offset,
-                     mrhiD3d12Indirect kind)
-{
-    mrhiD3d12Use(recorder, object, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+    ID3D12CommandSignature* signature = recorder->signatures[kind];
+    ID3D12Resource* arguments = recorder->table[command->a - 1].resource;
+    uint64_t offset = command->c;
+    if (info)
+    {
+        signature = kind == mrhiD3d12IndirectDrawIndexed ? pipeline->drawIndexed : pipeline->draw;
+        arguments = *recorder->scratch;
+        offset = mrhiD3d12TakeExpanded(recorder, command);
+    }
+    else
+    {
+        mrhiD3d12Use(recorder, command->a, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+    }
     mrhiD3d12Ready(recorder);
-    ID3D12GraphicsCommandList_ExecuteIndirect(recorder->list, recorder->signatures[kind], 1,
-                                              recorder->table[object - 1].resource, offset, nullptr,
-                                              0);
+    ID3D12GraphicsCommandList_ExecuteIndirect(recorder->list, signature, 1, arguments, offset,
+                                              nullptr, 0);
 }
 
 // An indirect dispatch, as WebGPU's: its counts first copied into the
@@ -164,13 +110,13 @@ static void GuardedDispatch(mrhiD3d12Recorder* recorder, uint32_t object, uint64
 {
     ID3D12GraphicsCommandList* list = recorder->list;
     uint64_t at = 0;
-    if (!TakeScratch(recorder, 3 * sizeof(uint32_t), &at))
+    if (!mrhiD3d12TakeScratch(recorder, 3 * sizeof(uint32_t), &at))
     {
         return;
     }
     mrhiD3d12OrderDispatch(recorder);
     mrhiD3d12Use(recorder, object, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    MoveScratch(recorder, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    mrhiD3d12MoveScratch(recorder, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     mrhiD3d12FlushBarriers(recorder);
     ID3D12GraphicsCommandList_SetComputeRootSignature(list, recorder->guardRoot);
     recorder->computeRoot = recorder->guardRoot;
@@ -185,78 +131,43 @@ static void GuardedDispatch(mrhiD3d12Recorder* recorder, uint32_t object, uint64
         list, 2, ID3D12Resource_GetGPUVirtualAddress(*recorder->scratch) + at);
     ID3D12GraphicsCommandList_Dispatch(list, 1, 1, 1);
     mrhiD3d12RestoreCompute(recorder);
-    MoveScratch(recorder, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+    mrhiD3d12MoveScratch(recorder, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
     mrhiD3d12Ready(recorder);
     ID3D12GraphicsCommandList_ExecuteIndirect(list, recorder->signatures[mrhiD3d12IndirectDispatch],
                                               1, *recorder->scratch, at, nullptr, 0);
 }
 
-// A counted multi-draw, reading its records in place; or, for a
-// pipeline reading the vertex information, its records first expanded
-// into the scratch buffer by the library's kernel, each after a copy
-// of its base vertex and first instance for the pipeline's command
-// signature. Without a count, ExecuteIndirect has no count buffer and
-// draws the most.
+// A counted multi-draw, its records found as Indirect finds them. Without
+// a count, ExecuteIndirect has no count buffer and draws the most.
 static void Counted(mrhiD3d12Recorder* recorder, const mrhiCommand* command, bool indexed,
-                    bool expanded)
+                    bool info)
 {
-    ID3D12GraphicsCommandList* list = recorder->list;
-    uint32_t object = command->a;
+    const mrhiD3d12Pipeline* pipeline = recorder->pipeline;
+    ID3D12CommandSignature* signature =
+        recorder->signatures[indexed ? mrhiD3d12IndirectDrawIndexed : mrhiD3d12IndirectDraw];
+    ID3D12Resource* records = recorder->table[command->a - 1].resource;
+    uint64_t offset = command->c;
     uint32_t count = (uint32_t)command->b;
     uint32_t most = (uint32_t)(command->b >> 32);
-    ID3D12Resource* records = recorder->table[object - 1].resource;
-    ID3D12Resource* counts = count == 0 ? nullptr : recorder->table[count - 1].resource;
-    if (!expanded)
+    if (info)
     {
-        mrhiD3d12Use(recorder, object, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
-        if (count != 0)
-        {
-            mrhiD3d12Use(recorder, count, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
-        }
-        mrhiD3d12Ready(recorder);
-        ID3D12GraphicsCommandList_ExecuteIndirect(
-            list,
-            recorder->signatures[indexed ? mrhiD3d12IndirectDrawIndexed : mrhiD3d12IndirectDraw],
-            most, records, command->c, counts, command->d);
-        return;
+        signature = indexed ? pipeline->drawIndexed : pipeline->draw;
+        records = *recorder->scratch;
+        offset = mrhiD3d12TakeExpanded(recorder, command);
     }
-    const mrhiD3d12Pipeline* pipeline = recorder->pipeline;
-    // A record's words, and where its base vertex and first instance lie.
-    uint32_t words = indexed ? 5 : 4;
-    uint32_t first = indexed ? 3 : 2;
-    uint64_t at = 0;
-    if (!TakeScratch(recorder, (uint64_t)most * (words + 2) * sizeof(uint32_t), &at))
+    else
     {
-        return;
+        mrhiD3d12Use(recorder, command->a, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
     }
-    mrhiD3d12Use(recorder, object, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    MoveScratch(recorder, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    mrhiD3d12FlushBarriers(recorder);
-    // The kernel replaces the compute root signature, so the next compute
-    // pipeline sets its own again, and the graphics pipeline state, which
-    // is set back after it.
-    ID3D12GraphicsCommandList_SetComputeRootSignature(list, recorder->expandRoot);
-    recorder->computeRoot = recorder->expandRoot;
-    memset(recorder->boundCounts[1], 0, sizeof(recorder->boundCounts[1]));
-    recorder->computeTablesSet = 0;
-    ID3D12GraphicsCommandList_SetPipelineState(list, recorder->expand);
-    const uint32_t shape[3] = {most, words, first};
-    ID3D12GraphicsCommandList_SetComputeRoot32BitConstants(list, 0, 3, shape, 0);
-    ID3D12GraphicsCommandList_SetComputeRootShaderResourceView(
-        list, 1, ID3D12Resource_GetGPUVirtualAddress(records) + command->c);
-    ID3D12GraphicsCommandList_SetComputeRootUnorderedAccessView(
-        list, 2, ID3D12Resource_GetGPUVirtualAddress(*recorder->scratch) + at);
-    ID3D12GraphicsCommandList_Dispatch(list, (most + 63) / 64, 1, 1);
-    ID3D12GraphicsCommandList_SetPipelineState(list, pipeline->state);
-    MoveScratch(recorder, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+    ID3D12Resource* counts = nullptr;
     if (count != 0)
     {
         mrhiD3d12Use(recorder, count, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+        counts = recorder->table[count - 1].resource;
     }
     mrhiD3d12Ready(recorder);
-    ID3D12GraphicsCommandList_ExecuteIndirect(list,
-                                              indexed ? pipeline->drawIndexed : pipeline->draw,
-                                              most, *recorder->scratch, at, counts, command->d);
+    ID3D12GraphicsCommandList_ExecuteIndirect(recorder->list, signature, most, records, offset,
+                                              counts, command->d);
 }
 
 void mrhiD3d12Draw(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
@@ -288,19 +199,11 @@ void mrhiD3d12Draw(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
         break;
     case mrhiCommandDrawIndirect:
     case mrhiCommandDrawIndexedIndirect:
-    {
-        bool indexed = command->type == mrhiCommandDrawIndexedIndirect;
-        if (info)
-        {
-            DrawWithInfo(recorder, command->a, command->c, indexed);
-        }
-        else
-        {
-            Indirect(recorder, command->a, command->c,
-                     indexed ? mrhiD3d12IndirectDrawIndexed : mrhiD3d12IndirectDraw);
-        }
+        Indirect(recorder, command,
+                 command->type == mrhiCommandDrawIndexedIndirect ? mrhiD3d12IndirectDrawIndexed
+                                                                 : mrhiD3d12IndirectDraw,
+                 info);
         break;
-    }
     case mrhiCommandDrawIndirectCount:
     case mrhiCommandDrawIndexedIndirectCount:
         Counted(recorder, command, command->type == mrhiCommandDrawIndexedIndirectCount, info);

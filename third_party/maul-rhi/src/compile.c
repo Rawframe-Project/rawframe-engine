@@ -9,7 +9,9 @@
 // buffer and texture no frame has run with yet, the first time a frame
 // imports it, so that every backend's new object reads as zeros. A
 // texture of one mip and layer whose first use clears it whole as a
-// target is left out, since nothing could see its zeros.
+// target is left out, since nothing could see its zeros. A device made
+// with fillTransients has another library pass before each of the
+// program's (fill.c).
 
 #include "capabilities_core.h"
 #include "device_core.h"
@@ -27,6 +29,7 @@ void mrhiBeginZeroPass(mrhiDevice* device)
 {
     device->framePasses[0] = (mrhiFramePass){
         .passClass = mrhi_passTransfer,
+        .library = true,
         .firstUse = device->budgets.frameAccesses,
         .labelLength = MAUL_RHI_LABELS ? (uint32_t)(sizeof(s_zeroLabel) - 1) : 0,
     };
@@ -37,17 +40,13 @@ void mrhiBeginZeroPass(mrhiDevice* device)
     device->framePassCount = MRHI_LIBRARY_PASSES;
 }
 
-void mrhiZeroOnFirstUse(mrhiDevice* device, uint32_t resource)
+mrhiFrameUse mrhiWholeCopy(const mrhiDevice* device, uint32_t slot)
 {
-    mrhiFramePass* pass = &device->framePasses[0];
-    // A frame imports each object once, so its fresh ones fit.
-    MRHI_ASSERT(pass->useCount < device->budgets.frameResources);
-    const mrhiFrameResource* object = &device->frameResources[resource - 1];
+    const mrhiFrameResource* object = &device->frameResources[slot - 1];
     const mrhiTextureDef* def = &object->texture;
-    bool texture = object->kind == mrhiImportedTexture;
-    uint32_t use = pass->firstUse + pass->useCount++;
-    device->frameUses[use] = (mrhiFrameUse){
-        .resource = resource,
+    bool texture = object->kind == mrhiImportedTexture || object->kind == mrhiFrameTexture;
+    return (mrhiFrameUse){
+        .resource = slot,
         .use = mrhi_accessCopyDestination,
         .state = mrhi_stateCopyDestination,
         .planes = texture ? mrhiFormatPlanes(def->format) : 1,
@@ -55,35 +54,37 @@ void mrhiZeroOnFirstUse(mrhiDevice* device, uint32_t resource)
         .mipCount = texture ? def->mipLevels : 1,
         .layerCount = texture && def->kind != mrhi_texture3d ? def->depthOrLayers : 1,
     };
+}
+
+void mrhiZeroOnFirstUse(mrhiDevice* device, uint32_t resource)
+{
+    mrhiFramePass* pass = &device->framePasses[0];
+    // A frame imports each object once, so its fresh ones fit.
+    MRHI_ASSERT(pass->useCount < device->budgets.frameResources);
+    uint32_t use = pass->firstUse + pass->useCount++;
+    device->frameUses[use] = mrhiWholeCopy(device, resource);
     mrhiLinkUse(device, use, 0);
 }
 
-// Whether a texture's first use in the program's passes, linked after the
-// library's, overwrites all of it with a clear it keeps: one mip and layer,
-// which a pass's color or depth target loads with a clear and stores, its
-// stencil too.
-MRHI_NODISCARD static bool IsClearedFirst(const mrhiDevice* device, const mrhiFrameUse* zero)
+bool mrhiClearsWhole(const mrhiDevice* device, const mrhiFramePass* pass, uint32_t slot)
 {
-    uint32_t resource = zero->resource;
-    const mrhiTextureDef* def = &device->frameResources[resource - 1].texture;
-    if (def->mipLevels != 1 || def->depthOrLayers != 1 || def->kind == mrhi_texture3d ||
-        zero->next == 0)
+    const mrhiTextureDef* def = &device->frameResources[slot - 1].texture;
+    if (def->mipLevels != 1 || def->depthOrLayers != 1 || def->kind == mrhi_texture3d)
     {
         return false;
     }
     // A pass uses a target's one subresource in no other way, as its uses'
     // scope allows.
-    const mrhiFramePass* pass = &device->framePasses[device->frameUses[zero->next - 1].pass];
     for (uint32_t c = 0; c < pass->colorTargetCount; ++c)
     {
         const mrhiColorTarget* color = &pass->colorTargets[c];
-        if (color->resource.index1 == resource)
+        if (color->resource.index1 == slot)
         {
             return color->load == mrhi_loadClear && color->store == mrhi_storeKeep;
         }
     }
     const mrhiDepthTarget* depth = &pass->depthTarget;
-    return depth->resource.index1 == resource && !depth->readOnly &&
+    return depth->resource.index1 == slot && !depth->readOnly &&
            depth->depthLoad == mrhi_loadClear && depth->depthStore == mrhi_storeKeep &&
            (!mrhiFormatHasStencil(def->format) ||
             (depth->stencilLoad == mrhi_loadClear && depth->stencilStore == mrhi_storeKeep));
@@ -100,7 +101,13 @@ static void ElideZeroes(mrhiDevice* device)
     for (uint32_t i = 0; i < pass->useCount; ++i)
     {
         mrhiFrameResource* resource = &device->frameResources[uses[i].resource - 1];
-        if (resource->kind == mrhiImportedTexture && IsClearedFirst(device, &uses[i]))
+        // The first use in the program's passes is linked after the
+        // library's.
+        const mrhiFramePass* first =
+            uses[i].next == 0 ? nullptr
+                              : &device->framePasses[device->frameUses[uses[i].next - 1].pass];
+        if (resource->kind == mrhiImportedTexture && first != nullptr &&
+            mrhiClearsWhole(device, first, uses[i].resource))
         {
             resource->firstUse = uses[i].next;
             continue;
@@ -112,25 +119,33 @@ static void ElideZeroes(mrhiDevice* device)
     pass->useCount = count;
 }
 
-// Records the first pass's clears once the compile kept it, from the
-// start of the arena, which holds a chunk for each MRHI_CHUNK_COMMANDS of
-// the frameResources clears past the program's chunks. Then the
-// program's passes may take their own frameCommandBytes past them.
-static void RecordZeroes(mrhiDevice* device)
+// Records the library's clears once the compile kept their passes, from
+// the start of the arena, which holds a chunk for each
+// MRHI_CHUNK_COMMANDS of the frameResources clears past the program's
+// chunks, and one more for each pass that may fill. Then the program's
+// passes may take their own frameCommandBytes past them.
+static void RecordClears(mrhiDevice* device)
 {
-    mrhiFramePass* pass = &device->framePasses[0];
-    MRHI_ASSERT(pass->firstChunk == 0 && pass->useCount <= device->budgets.frameResources);
-    for (uint32_t i = 0; pass->kept && i < pass->useCount; ++i)
+    uint32_t passes = device->fillTransients ? device->framePassCount : MRHI_LIBRARY_PASSES;
+    for (uint32_t p = 0; p < passes; ++p)
     {
-        uint32_t object = device->frameUses[pass->firstUse + i].resource;
-        mrhiCommand* record = mrhiTakeCommands(device, pass, 1);
-        MRHI_ASSERT(record != nullptr);
-        bool texture = device->frameResources[object - 1].kind == mrhiImportedTexture;
-        record[0] = (mrhiCommand){
-            .type = texture ? mrhiCommandClearTexture : mrhiCommandClearBuffer,
-            .a = object,
-            .d = texture ? 0 : mrhiBufferAllocation(device->frameResources[object - 1].size),
-        };
+        mrhiFramePass* pass = &device->framePasses[p];
+        for (uint32_t i = 0; pass->library && pass->kept && i < pass->useCount; ++i)
+        {
+            uint32_t object = device->frameUses[pass->firstUse + i].resource;
+            const mrhiFrameResource* resource = &device->frameResources[object - 1];
+            mrhiCommand* record = mrhiTakeCommands(device, pass, 1);
+            MRHI_ASSERT(record != nullptr);
+            bool texture = resource->kind == mrhiImportedTexture;
+            record[0] =
+                resource->fill != mrhi_transientFillNone
+                    ? mrhiFillOf(device, object)
+                    : (mrhiCommand){
+                          .type = texture ? mrhiCommandClearTexture : mrhiCommandClearBuffer,
+                          .a = object,
+                          .d = texture ? 0 : mrhiBufferAllocation(resource->size),
+                      };
+        }
     }
     device->frameChunkLimit = device->frameProgramChunks +
                               atomic_load_explicit(&device->frameChunksTaken, memory_order_relaxed);
@@ -234,9 +249,20 @@ MRHI_NODISCARD [[maybe_unused]] static bool AreLinked(const mrhiDevice* device)
 mrhiResult mrhiCompile(mrhiDevice* device)
 {
     ElideZeroes(device);
+    if (device->fillTransients)
+    {
+        mrhiDropFills(device);
+    }
     MRHI_ASSERT(AreLinked(device));
     Cull(device);
     mrhiResult status = mrhiPlan(device);
+    // The first plan says which kept pass uses each transient first.
+    if (status == mrhi_success && device->fillTransients)
+    {
+        mrhiAddFills(device);
+        MRHI_ASSERT(AreLinked(device));
+        status = mrhiPlan(device);
+    }
     if (status != mrhi_success)
     {
         return status;
@@ -257,6 +283,10 @@ mrhiResult mrhiCompile(mrhiDevice* device)
             return status;
         }
     }
+    if (device->fillTransients)
+    {
+        mrhiUseFills(device);
+    }
     status = mrhiPlace(device);
     if (status == mrhi_success)
     {
@@ -268,7 +298,7 @@ mrhiResult mrhiCompile(mrhiDevice* device)
     }
     mrhiOrderPasses(device);
     mrhiDeriveStores(device);
-    RecordZeroes(device);
+    RecordClears(device);
     device->frameCompiled = true;
     return mrhi_success;
 }
@@ -305,11 +335,11 @@ mrhiResult mrhiPass_IsKept(mrhiDevice* device, mrhiPassId pass, bool* keptOut)
     {
         return mrhi_errorState;
     }
-    if (pass.generation != device->frameSerial || pass.index1 <= MRHI_LIBRARY_PASSES ||
-        pass.index1 > device->framePassCount)
+    const mrhiFramePass* asked = mrhiFindPass(device, pass);
+    if (asked == nullptr)
     {
         return mrhi_errorStale;
     }
-    *keptOut = device->framePasses[pass.index1 - 1].kept;
+    *keptOut = asked->kept;
     return mrhi_success;
 }

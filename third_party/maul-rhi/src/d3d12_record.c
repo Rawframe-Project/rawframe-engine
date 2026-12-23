@@ -22,6 +22,7 @@
 #include "d3d12_bind.h"
 #include "d3d12_copy.h"
 #include "d3d12_draw.h"
+#include "d3d12_expand.h"
 #include "d3d12_names.h"
 #include "invariant.h"
 
@@ -334,6 +335,7 @@ void mrhiD3d12RecordPass(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass
         Mark(recorder, pass->label, pass->labelLength, true);
     }
     mrhiD3d12PassTimestamp(recorder, false);
+    mrhiD3d12ExpandPass(recorder, pass);
     bool targets = pass->colorTargetCount > 0 || pass->depthTarget.resource.index1 != 0;
     if (pass->passClass != mrhi_passTransfer && targets)
     {

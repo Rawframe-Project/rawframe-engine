@@ -84,6 +84,10 @@ typedef struct mrhiD3d12Object
     // A shared texture's state so far, which begins and ends each frame
     // common (d3d12_barrier.c).
     D3D12_RESOURCE_STATES shared;
+    // The view the frame's passes read a buffer's indirect arguments
+    // through where a kernel writes them again (d3d12_expand.c): null
+    // until the first does.
+    D3D12_GPU_DESCRIPTOR_HANDLE records;
 } mrhiD3d12Object;
 
 // A range of the readback ring a frame fills.
@@ -238,14 +242,24 @@ typedef struct mrhiD3d12Recorder
     // and a clear copies, MRHI_D3D12_ZERO_BYTES of them, and the CPU-only
     // views a clear of a buffer's view names.
     ID3D12Resource* zeros;
+    // As many set bytes, on a device that fills transients.
+    ID3D12Resource* ones;
     mrhiD3d12Ring clears;
-    // The slot's buffer that indirect draws setting the vertex
-    // information copy their arguments into, made at its first use, and
-    // its state.
+    // The slot's buffer that the arguments of indirect draws setting the
+    // vertex information and of guarded dispatches are written to, made at
+    // its first use, its state, and where in it the arguments of the
+    // pass's next such draw lie.
     ID3D12Resource** scratch;
     uint64_t scratchBytes;
     uint64_t scratchUsed;
     D3D12_RESOURCE_STATES scratchState;
+    uint64_t expandedAt;
+    // Where the frame's single draws of that kind have their records: in
+    // the staging buffer from a byte on, past the core's part of it.
+    uint32_t* places;
+    uint64_t placesAt;
+    uint32_t placeCount;
+    uint32_t placeLimit;
     // The kernel expanding counted draws' records.
     ID3D12RootSignature* expandRoot;
     ID3D12PipelineState* expand;

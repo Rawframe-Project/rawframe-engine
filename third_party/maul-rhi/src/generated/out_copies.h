@@ -292,6 +292,7 @@ static inline void mrhiOutResourcePlan(
     out->lastPass = value.lastPass;
     out->memoryOffset = value.memoryOffset;
     out->memoryBytes = value.memoryBytes;
+    out->fill = value.fill;
 }
 
 static inline void mrhiOutPassPlan(

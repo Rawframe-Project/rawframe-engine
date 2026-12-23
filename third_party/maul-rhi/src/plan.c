@@ -345,15 +345,15 @@ static void ForgetPasses(mrhiFrameResource* resource)
     }
 }
 
-// Whether a use in pass index p makes the library's barriers: one of the
-// first pass's, which a texture's clear takes from the undefined state,
-// or the first program use of a buffer the clear left in its state,
-// after which it no longer is.
-MRHI_NODISCARD static bool IsLibraryMove(bool* zeroState, uint32_t p)
+// Whether a use in a pass makes the library's barriers: one of a pass of
+// its own, which a texture's clear takes from the undefined state, or the
+// first program use of a buffer the clear left in its state, after which it
+// no longer is.
+MRHI_NODISCARD static bool IsLibraryMove(bool* zeroState, const mrhiFramePass* pass)
 {
-    bool library = *zeroState && p >= MRHI_LIBRARY_PASSES;
+    bool library = *zeroState && !pass->library;
     *zeroState = *zeroState && !library;
-    return library || p < MRHI_LIBRARY_PASSES;
+    return library || pass->library;
 }
 
 // Plans one resource over its uses in the kept passes, then its end: an
@@ -409,7 +409,7 @@ static mrhiDiagnosticCode PlanResource(mrhiDevice* device, uint32_t slot)
         MRHI_ASSERT(cut.baseMip + cut.mipCount <= whole.mipCount &&
                     cut.baseLayer + cut.layerCount <= whole.layerCount &&
                     (cut.planes & ~whole.planes) == 0);
-        map.library = IsLibraryMove(&zeroState, p);
+        map.library = IsLibraryMove(&zeroState, pass);
         Move(&map, p + 1, cut);
         map.library = false;
     }
@@ -989,6 +989,7 @@ mrhiResult mrhiResource_GetPlan(mrhiDevice* device, mrhiResourceId resource,
         .lastPass = {planned->lastPass, planned->lastPass == 0 ? 0 : serial},
         .memoryOffset = planned->memoryOffset,
         .memoryBytes = planned->memoryBytes,
+        .fill = planned->fill,
     };
     mrhiOutResourcePlan(planOut, &plan);
     return mrhi_success;

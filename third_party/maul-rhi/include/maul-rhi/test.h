@@ -61,6 +61,9 @@ extern "C"
         uint32_t chunks;
         // Its commands, a clear for each new buffer among them.
         uint32_t commands;
+        // Its fills of declared resources but those with zeros, on a device
+        // made with fillTransients.
+        uint32_t fills;
         // Its records, commands and their payloads.
         uint32_t records;
         // Its upload bytes.

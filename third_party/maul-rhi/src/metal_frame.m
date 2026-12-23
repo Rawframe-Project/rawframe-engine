@@ -28,6 +28,10 @@
 
 #include <sched.h>
 #include <string.h>
+#include <unistd.h>
+
+// How long a loss waits for the command buffers still running to end.
+#define LOSS_WAIT_MS 250
 
 // Clamps counted multi-draws' records: each thread copies a record of
 // `words` words, setting the instance count of a record at or past the
@@ -110,11 +114,14 @@ mrhiResult mrhiMetalOpenFrames(mrhiMetalFrames* frames)
         frames->clamp =
             frames->counted ? MakeKernel(frames->device, s_clampSource, @"clampRecords") : nil;
         frames->guard = MakeKernel(frames->device, s_guardSource, @"guardDispatch");
-        frames->zeros = [frames->device newBufferWithLength:MRHI_METAL_ZERO_BYTES
-                                                    options:MTLResourceStorageModeShared];
+        frames->zeros = [frames->device
+            newBufferWithLength:(NSUInteger)MRHI_METAL_ZERO_BYTES * (frames->fills ? 2 : 1)
+                        options:MTLResourceStorageModeShared];
         if (frames->zeros != nil)
         {
             memset(frames->zeros.contents, 0, MRHI_METAL_ZERO_BYTES);
+            memset((uint8_t*)frames->zeros.contents + MRHI_METAL_ZERO_BYTES, 0xFF,
+                   frames->fills ? MRHI_METAL_ZERO_BYTES : 0);
         }
     }
     return frames->noDepth != nil && frames->zeros != nil && frames->guard != nil &&
@@ -151,9 +158,9 @@ static void Settle(const mrhiMetalCommits* commits)
     }
 }
 
-// The slot's state: the first command buffer that failed, else whether
-// all have completed.
-static MTLCommandBufferStatus StatusOf(const mrhiMetalSlot* slot, uint32_t* failedOut)
+// The slot's state: whether a command buffer has failed, else whether all
+// have completed.
+static MTLCommandBufferStatus StatusOf(const mrhiMetalSlot* slot)
 {
     MTLCommandBufferStatus status = MTLCommandBufferStatusCompleted;
     for (uint32_t i = 0; i < slot->commits.count; ++i)
@@ -161,7 +168,6 @@ static MTLCommandBufferStatus StatusOf(const mrhiMetalSlot* slot, uint32_t* fail
         MTLCommandBufferStatus one = slot->commits.buffers[i].status;
         if (one == MTLCommandBufferStatusError)
         {
-            *failedOut = i;
             return one;
         }
         status = one != MTLCommandBufferStatusCompleted ? one : status;
@@ -428,13 +434,102 @@ mrhiResult mrhiMetalSubmitFrame(mrhiMetalFrames* frames, const mrhiDriverFrame* 
     return mrhi_success;
 }
 
-// Keeps the failed command buffer's error as the loss's message.
-static void Lose(mrhiMetalFrames* frames, const mrhiMetalSlot* slot, uint32_t failed)
+// How much a command buffer's error says of why the device was lost, the
+// least first.
+typedef enum Telling
+{
+    // Metal's own word for an error that fits no other: one that another's
+    // error took down has it too, as far as reports tell, so it accuses
+    // nobody.
+    TELLING_NOTHING,
+    // The device taken from a program after too many hangs: what follows an
+    // error, not one itself.
+    TELLING_REVOKED,
+    // An error of its own kind, such as a page fault, that the contract has
+    // no reason for.
+    TELLING_OTHER,
+    TELLING_TIMEOUT,
+} Telling;
+
+static Telling TellingOf(const NSError* error)
+{
+    if (error == nil || ![error.domain isEqualToString:MTLCommandBufferErrorDomain])
+    {
+        return TELLING_NOTHING;
+    }
+    switch (error.code)
+    {
+    case MTLCommandBufferErrorTimeout:
+        return TELLING_TIMEOUT;
+    case MTLCommandBufferErrorAccessRevoked:
+        return TELLING_REVOKED;
+    case MTLCommandBufferErrorNone:
+    case MTLCommandBufferErrorInternal:
+        return TELLING_NOTHING;
+    default:
+        return TELLING_OTHER;
+    }
+}
+
+// Whether every command buffer of the frames that run has ended.
+MRHI_NODISCARD static bool AreEnded(const mrhiMetalFrames* frames)
+{
+    for (uint64_t serial = frames->reported; serial < frames->submitted; ++serial)
+    {
+        const mrhiMetalCommits* commits = &frames->slots[serial % MRHI_METAL_FRAMES].commits;
+        for (uint32_t i = 0; i < commits->count; ++i)
+        {
+            MTLCommandBufferStatus status = commits->buffers[i].status;
+            if (status != MTLCommandBufferStatusCompleted && status != MTLCommandBufferStatusError)
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+// The error that says most among the command buffers of the frames that
+// run, the first of its kind in their order; nil for none.
+static NSError* TellingError(const mrhiMetalFrames* frames)
+{
+    NSError* most = nil;
+    for (uint64_t serial = frames->reported; serial < frames->submitted; ++serial)
+    {
+        const mrhiMetalCommits* commits = &frames->slots[serial % MRHI_METAL_FRAMES].commits;
+        for (uint32_t i = 0; i < commits->count; ++i)
+        {
+            NSError* error = commits->buffers[i].status == MTLCommandBufferStatusError
+                                 ? commits->buffers[i].error
+                                 : nil;
+            if (error != nil && (most == nil || TellingOf(error) > TellingOf(most)))
+            {
+                most = error;
+            }
+        }
+    }
+    return most;
+}
+
+// Keeps why the device was lost, once a command buffer has failed. The one
+// at fault may be another than the first found, on another queue or in a
+// later frame, and may still run: so the others get a moment to end, which
+// a device that never answers again does not hold up for long.
+static void Lose(mrhiMetalFrames* frames)
 {
     frames->lost = true;
+    for (uint32_t waited = 0; waited < LOSS_WAIT_MS && !AreEnded(frames); ++waited)
+    {
+        (void)usleep(1000);
+    }
     @autoreleasepool
     {
-        const char* text = slot->commits.buffers[failed].error.localizedDescription.UTF8String;
+        const NSError* error = TellingError(frames);
+        Telling telling = TellingOf(error);
+        frames->reason = telling == TELLING_TIMEOUT || telling == TELLING_REVOKED
+                             ? mrhi_lossHung
+                             : mrhi_lossUnknown;
+        const char* text = error.localizedDescription.UTF8String;
         size_t length = text != nullptr ? strlen(text) : 0;
         length = length < MRHI_LOSS_MESSAGE_BYTES ? length : MRHI_LOSS_MESSAGE_BYTES;
         while (length > 0 && length < strlen(text) && ((unsigned char)text[length] & 0xC0) == 0x80)
@@ -455,11 +550,10 @@ size_t mrhiMetalPollFrames(mrhiMetalFrames* frames, mrhiDriverEvent* events, siz
     while (moved < capacity && !frames->lost && frames->reported < frames->submitted)
     {
         mrhiMetalSlot* slot = &frames->slots[frames->reported % MRHI_METAL_FRAMES];
-        uint32_t failed = 0;
-        MTLCommandBufferStatus status = StatusOf(slot, &failed);
+        MTLCommandBufferStatus status = StatusOf(slot);
         if (status == MTLCommandBufferStatusError)
         {
-            Lose(frames, slot, failed);
+            Lose(frames);
             events[moved++] = (mrhiDriverEvent){.tag = 0, .outcome = mrhi_errorDeviceLost};
             break;
         }

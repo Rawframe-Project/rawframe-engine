@@ -464,6 +464,7 @@ mrhiResult mrhiCreateD3d12Device(const mrhiAllocator* allocator, const mrhiD3d12
         .swapchains = {.factory = factory, .queue = queue},
     };
     Lay(made, &room, def);
+    made->frames.fills = def->fillTransients;
     if (mrhiD3d12OpenObjects(&made->objects) != mrhi_success ||
         mrhiD3d12OpenFrames(&made->frames) != mrhi_success)
     {

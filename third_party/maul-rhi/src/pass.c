@@ -696,7 +696,7 @@ static mrhiResult CheckDef(mrhiDevice* device, const mrhiPassDef* def)
     // A pass has at most its accesses, two uses per color target and its
     // depth target.
     uint64_t most = (uint64_t)def->accessCount + 2u * def->colorTargetCount + 1u;
-    if (device->framePassCount - MRHI_LIBRARY_PASSES == device->budgets.framePasses)
+    if (mrhiProgramPasses(device) == device->budgets.framePasses)
     {
         return mrhiDeviceFull(device, mrhi_diagnosticFramePasses);
     }
@@ -834,6 +834,7 @@ mrhiResult mrhiAddPass(mrhiDevice* device, const mrhiPassDef* def, mrhiPassId* p
         return status == mrhi_errorInvalid ? mrhiDeviceMisuse(device, mrhi_diagnosticPassUses)
                                            : status;
     }
+    mrhiAddFillPass(device);
     const mrhiFrameUse* uses = &device->frameUses[device->frameUseCount];
     for (uint32_t i = 0; i < count; ++i)
     {

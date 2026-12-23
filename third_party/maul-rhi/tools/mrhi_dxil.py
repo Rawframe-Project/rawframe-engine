@@ -207,7 +207,7 @@ def main():
             reflection = json.load(f)
         entries = reflection["entries"]
         placed = place_heaps(writer, place_root(writer, code))
-        placed, _ = spirv_loads.copy_loop_loads(placed)
+        placed, _ = spirv_loads.copy_late_loads(placed, metal=False)
         float16 = writer.CAPABILITY_FLOAT16 in writer.capabilities(code)
         declaration, defines = constant_defines(writer, reflection.get("constants", []),
                                                 writer.fixed_constants(code))

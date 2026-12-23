@@ -183,7 +183,7 @@ void mrhiMetalCopy(mrhiMetalEncoder* encoder, const mrhiCommand* command)
     case mrhiCommandClearBuffer:
         [encoder->blit fillBuffer:BufferOf(encoder, command->a, false)
                             range:NSMakeRange((NSUInteger)command->c, (NSUInteger)command->d)
-                            value:0];
+                            value:command->b == mrhiClearOnes ? 0xFF : 0];
         break;
     default:
         CopyWithTexture(encoder, command);
@@ -191,11 +191,12 @@ void mrhiMetalCopy(mrhiMetalEncoder* encoder, const mrhiCommand* command)
     }
 }
 
-// Copies the device's zeros over a mip's layer or depth slice, in bands
+// Copies the device's zeros, or the set bytes `from` bytes into the same
+// buffer, over a mip's layer or depth slice, in bands
 // of as many rows of blocks as the zeros hold, which hold a row of the
 // widest texture.
 static void CopyZerosToMip(const mrhiMetalEncoder* encoder, id<MTLTexture> texture,
-                           const mrhiTextureDef* def, uint32_t mip, uint32_t z)
+                           const mrhiTextureDef* def, NSUInteger from, uint32_t mip, uint32_t z)
 {
     mrhiFormatBlock block = mrhiGetFormatBlock(def->format);
     bool volume = def->kind == mrhi_texture3d;
@@ -210,7 +211,7 @@ static void CopyZerosToMip(const mrhiMetalEncoder* encoder, id<MTLTexture> textu
         uint32_t h = height - y < band ? height - y : band;
         uint32_t rows = (h + block.height - 1) / block.height;
         [encoder->blit copyFromBuffer:encoder->zeros
-                         sourceOffset:0
+                         sourceOffset:from
                     sourceBytesPerRow:rowBytes
                   sourceBytesPerImage:volume ? rowBytes * rows : 0
                            sourceSize:MTLSizeMake(width, h, 1)
@@ -233,7 +234,8 @@ void mrhiMetalCopyZeros(mrhiMetalEncoder* encoder, const mrhiCommand* command)
         uint32_t slices = def->kind == mrhi_texture3d ? depth : def->depthOrLayers;
         for (uint32_t z = 0; z < slices; ++z)
         {
-            CopyZerosToMip(encoder, texture, def, mip, z);
+            CopyZerosToMip(encoder, texture, def,
+                           command->b == mrhiClearOnes ? MRHI_METAL_ZERO_BYTES : 0, mip, z);
         }
     }
 }

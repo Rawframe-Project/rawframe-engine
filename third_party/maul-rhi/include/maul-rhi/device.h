@@ -131,6 +131,12 @@ extern "C"
         const void* pipelineCache;
         // Its size.
         size_t pipelineCacheBytes;
+        // For debugging: fills every declared buffer and texture the frame
+        // keeps just before the first pass that uses it, in every frame, so
+        // that a part no pass wrote shows; false by default. mrhiTransientFill
+        // says with what. It costs GPU time and memory for the device's tables;
+        // without it neither is taken.
+        bool fillTransients;
     } mrhiDeviceDef;
 
     /// Returns the default device def: no adapter, no optional features, the
