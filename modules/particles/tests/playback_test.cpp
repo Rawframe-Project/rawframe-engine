@@ -19,6 +19,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace rawframe;
@@ -260,6 +261,27 @@ RAWFRAME_TEST(AParameterTurnsAValue) {
     RAWFRAME_EXPECT(std::ranges::all_of(other.frame.records, [](const auto& record) {
         return near(record.velocity[1], 3);
     }));
+    // And a color's light, at its birth, its opacity left as it is.
+    vfx::Emitter sooty = steam();
+    sooty.brightnessParameter = 0;
+    Rig fired{effectOf({sooty}, {{.name = "clean", .value = 1}})};
+    fired.place(-5).player.given = 1;
+    fired.effects[0].player.values[0] = 0.5F;
+    static_cast<void>(fired.run(3, 0.125F));
+    const auto kLit = [&fired](float light) {
+        return std::ranges::count_if(fired.frame.records, [light](const auto& record) {
+            return near(record.color[0], light) && near(record.color[2], light) && near(record.color[3], 1);
+        });
+    };
+    const auto kDim = kLit(0.5F);
+    RAWFRAME_EXPECT(kDim > 0 && std::cmp_equal(kDim, fired.frame.records.size()));
+    fired.effects[0].player.values[0] = 1;
+    static_cast<void>(fired.run(2, 0.125F));
+    RAWFRAME_EXPECT(kLit(0.5F) == kDim && kLit(1) > 0);
+    // One below nought leaves the one before.
+    fired.effects[0].player.values[0] = -1;
+    static_cast<void>(fired.run(12, 0.125F));
+    RAWFRAME_EXPECT(std::cmp_equal(kLit(1), fired.frame.records.size()));
 }
 
 RAWFRAME_TEST(ParticlesAreBornOfOthers) {

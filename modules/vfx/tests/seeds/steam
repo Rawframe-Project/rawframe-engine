@@ -85,6 +85,7 @@
         }
       ],
       "brightness": 4,
+      "brightnessParameter": "throttle",
       "colorOverLife": [
         {
           "time": 0,

@@ -254,9 +254,9 @@ A visual effect, `*.rfvfx`, is a JSON document of emitters of particles that pla
 
 It is written in one form: fields in the order below, and a field at its default left out. Lengths are in meters, times in seconds, angles in radians, and colors eight hex digits, `rrggbbaa`, as a color picker shows them. Places and ways are in the effect's own space, which its entity places and turns.
 
-A value a particle draws (`lifetime`, `speed`, `size`, `angle`, `turn`) is a number, or `minimum` and `maximum` it is drawn between, which `parameter` multiplies by one of the effect's parameters. A rate and a force's `strength` are one number for all the particles, times `rateParameter` and `strengthParameter`.
+A value a particle draws (`lifetime`, `speed`, `size`, `angle`, `turn`) is a number, or `minimum` and `maximum` it is drawn between, which `parameter` multiplies by one of the effect's parameters. A rate, a force's `strength` and a color's `brightness` are one number for all the particles, times `rateParameter`, `strengthParameter` and `brightnessParameter`.
 
-A color's light is times its `brightness`, up to 1,000, which leaves its opacity alone. At 1, the default, `ffffff` is white. Above 1 it is brighter than white, so a spark or a flame blooms.
+A color's light is times its `brightness`, up to 1,000, which leaves its opacity alone. At 1, the default, `ffffff` is white. Above 1 it is brighter than white, so a spark or a flame blooms. With `brightnessParameter` it is also times what a parameter is when the particle is born, which the particle keeps: a fire that dies, or a chimney whose smoke goes dark as the engine works harder. On a lit particle that is soot, which darkens the thick places and leaves the thin edges bright. A value below 0 is not taken, and the one before stays.
 
 An effect has up to 13 parameters and 16 emitters, whose capacities together are at most 65,536, as many particles as a view draws. With `warmup`, up to 30 seconds, it starts as if it had played that long already, so a chimney smokes from the first frame. All of that is played in the frame it starts in, so the seconds times the capacities may be at most 65,536: 512 particles for the whole 30 seconds, 65,536 for one. An emitter's fields:
 
@@ -272,7 +272,7 @@ An effect has up to 13 parameters and 16 emitters, whose capacities together are
 | `gravity`, `drag`, `forces` | Its acceleration in the World's axes, its drag a second, and up to eight forces: `wind`, `game_wind`, `attractor`, `vortex`, `turbulence`. One with a `reach` fades to nothing that far from `at` |
 | `collision` | `bounce`, `friction`, `lifeLoss`, `radius`, and up to eight `colliders`: `plane`, `sphere`, `box` |
 | `size`, `sizeOverLife` | Its size, and what multiplies it over its life, as keys of a `time`, which rises from 0 to 1, and a `value` |
-| `color`, `brightness`, `colorOverLife` | Its color and that color's brightness, and what multiplies both over its life, as keys of a `time`, a `color` and a `brightness` |
+| `color`, `brightness`, `brightnessParameter`, `colorOverLife` | Its color, that color's brightness and the parameter it is times, and what multiplies them over its life, as keys of a `time`, a `color` and a `brightness` |
 | `angle`, `turn`, `flipbook`, `streak` | Its angle and how fast it turns; its material's `columns` and `rows`, and how many `cycles` it runs through them in its life (0: it keeps one cell, drawn at random); and the seconds of its past drawn as a streak |
 | `wear` | What the air eats of its particles as they age: `from` (0) at birth and `to` (1) at death, 1 being all of it, the share of its life `after` which it begins to grow (0; 1 for never), and `scale`, how large its largest billows are, in meters. Not for a streak |
 
