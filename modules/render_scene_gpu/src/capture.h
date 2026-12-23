@@ -24,7 +24,7 @@ public:
     /// Joins the open frame if asked, reading `scene`, `width` by `height`,
     /// drawn at `exposure` (the factor light was scaled by); a target past
     /// what the device reads back at once is not read, and the ask is
-    /// dropped.
+    /// refused.
     result::Status declare(mrhiResourceId scene, std::uint32_t width, std::uint32_t height, float exposure);
 
     /// Its pass recorded, if it joined.
@@ -32,12 +32,15 @@ public:
 
     void ended(bool submitted) noexcept;
 
-    /// The light read, once the device finished the frame; given once.
-    [[nodiscard]] std::optional<LightCapture> taken();
+    /// The light read, once the device finished the frame; given once. An
+    /// error, once too, for a light that will not come.
+    [[nodiscard]] result::Result<std::optional<LightCapture>> taken();
 
 private:
     render::Device* device_ = nullptr;
     bool asked_ = false;
+    /// Why the last ask is not answered, until it is told.
+    std::optional<result::Error> refused_;
     std::optional<mrhiPassId> pass_;
     std::optional<mrhiRequestId> reading_;
     std::uint32_t width_ = 0;

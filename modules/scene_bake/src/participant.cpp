@@ -108,8 +108,7 @@ public:
             pending_ = false;
             if (!light.has_value()) {
                 // No picture is better than one with something missing.
-                missed(wanted_[at_],
-                       "a reflection probe's frame lacked something to the last: its picture is not baked");
+                missed(wanted_[at_], light.error().description());
                 face_ = 0;
                 ++at_;
                 return;

@@ -1337,7 +1337,7 @@ void SceneRenderer::capture() noexcept {
     state_->capturing->ask();
 }
 
-std::optional<LightCapture> SceneRenderer::captured() {
+result::Result<std::optional<LightCapture>> SceneRenderer::captured() {
     return state_->capturing->taken();
 }
 

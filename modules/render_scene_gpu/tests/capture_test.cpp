@@ -1,6 +1,7 @@
 // A frame's light read back: a glowing box reads as its emission in
 // candela per square meter, whatever the exposure it was drawn at, and the
-// unlit sky around it as nought; a capture is given once.
+// unlit sky around it as nought; a capture is given once, and one larger than
+// is read back at once is refused once.
 
 #include "fixture.h"
 #include "rawframe/render/frame.h"
@@ -50,7 +51,7 @@ RAWFRAME_TEST(AFramesLightIsReadBackInPhysicalUnits) {
         frame.draws = {glow};
         (*made)->capture();
         RAWFRAME_EXPECT(drawn(**framer, **made, frame, kMeshes).has_value());
-        const auto kLight = (*made)->captured();
+        const auto kLight = (*made)->captured().value_or(std::nullopt);
         RAWFRAME_EXPECT(kLight.has_value() && kLight->width == kSide && kLight->height == kSide &&
                         kLight->light.size() == std::size_t{kSide} * kSide * 3);
         if (!kLight.has_value() || kLight->light.size() != std::size_t{kSide} * kSide * 3) {
@@ -66,6 +67,18 @@ RAWFRAME_TEST(AFramesLightIsReadBackInPhysicalUnits) {
         RAWFRAME_EXPECT(std::abs(kLight->light[kCenter] - 1000) < 10 &&
                         std::abs(kLight->light[kCenter + 1] - 500) < 5 &&
                         std::abs(kLight->light[kCenter + 2] - 250) < 2.5F && kLight->light[0] < 0.01F);
-        RAWFRAME_EXPECT(!(*made)->captured().has_value());
+        const auto kAgain = (*made)->captured();
+        RAWFRAME_EXPECT(kAgain.has_value() && !kAgain->has_value());
+    }
+    // One larger than is read back at once is refused, once, and the next
+    // is read as ever.
+    for (const std::uint32_t kWide : {1500U, kSide}) {
+        (*made)->capture();
+        RAWFRAME_EXPECT(drawn(**framer, **made, looking(), kMeshes, {}, kWide).has_value());
+        const auto kLight = (*made)->captured();
+        RAWFRAME_EXPECT(kLight.has_value() == (kWide == kSide) &&
+                        kLight.value_or(std::nullopt).has_value() == (kWide == kSide));
+        const auto kAgain = (*made)->captured();
+        RAWFRAME_EXPECT(kAgain.has_value() && !kAgain->has_value());
     }
 }

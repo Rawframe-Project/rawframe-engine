@@ -416,8 +416,8 @@ public:
         if (renderer_ == nullptr || !capturing_.has_value() || !asked_) {
             return std::nullopt;
         }
-        std::optional<LightCapture> taken = renderer_->captured();
-        if (taken.has_value()) {
+        result::Result<std::optional<LightCapture>> taken = renderer_->captured();
+        if (!taken.has_value() || taken->has_value()) {
             capturing_.reset();
             asked_ = false;
         }

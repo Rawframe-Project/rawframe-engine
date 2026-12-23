@@ -137,13 +137,14 @@ inline std::optional<std::vector<std::byte>> drawn(render::Framer& framer,
                                                    render_scene_gpu::SceneRenderer& renderer,
                                                    const render_scene::SceneFrame& frame,
                                                    const render_scene_gpu::MeshSource& meshes,
-                                                   const render_scene_gpu::TextureSource& textures = {}) {
+                                                   const render_scene_gpu::TextureSource& textures = {},
+                                                   std::uint32_t side = kSide) {
     const std::array<render::FrameRecorder*, 2> kRecorders = {&renderer, &renderer.ahead()};
     const std::uint64_t kBefore = renderer.statistics().frames;
     for (int attempt = 0; attempt < 1000 && renderer.statistics().frames == kBefore; ++attempt) {
         renderer.prepare(&frame, meshes, textures);
         RAWFRAME_EXPECT(framer.finish(kFrameWait).has_value());
-        const auto kMade = framer.make(kRecorders, {.width = kSide, .height = kSide, .readBack = true});
+        const auto kMade = framer.make(kRecorders, {.width = side, .height = side, .readBack = true});
         RAWFRAME_EXPECT(kMade.has_value());
         if (!kMade.has_value()) {
             std::printf("%s\n", std::string{kMade.error().description()}.c_str());
