@@ -833,7 +833,8 @@ HostExit runHost(const HostRequest& request) noexcept {
     execution::Sleeper sleeper;
     while (host.iterate()) {
         const execution::MonotonicInstant kNow = clock.now();
-        if (kNow < host.due()) {
+        static const bool kSteps = std::getenv("RF_STEP") != nullptr; // MEASURING, never pushed: as fast as it goes
+        if (!kSteps && kNow < host.due()) {
             sleeper.sleep(host.due() - kNow);
         }
     }
