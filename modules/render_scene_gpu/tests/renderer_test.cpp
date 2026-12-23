@@ -473,6 +473,18 @@ RAWFRAME_TEST(TemporalAntiAliasingBlendsEdgesWithoutGhosts) {
     }
     std::printf("where it was %d, where it is %d\n", at(*kMoved, 30, 32)[0], at(*kMoved, 42, 32)[0]);
     RAWFRAME_EXPECT(std::abs(at(*kMoved, 30, 32)[0] - kSky) < 6 && std::abs(at(*kMoved, 42, 32)[0] - kBox) < 6);
+    // The eye turns about on the spot: what it sees was behind it, so nothing
+    // of the picture before is in this one.
+    SceneFrame about = frame;
+    for (const std::size_t kColumn : {0U, 2U}) {
+        for (std::size_t row = 0; row < 4; ++row) {
+            about.temporal.previousViewProjection[(kColumn * 4) + row] *= -1;
+        }
+    }
+    const auto kAbout = drawn(**framer, **made, about, kMeshes);
+    about.temporal.history = false;
+    const auto kFresh = drawn(**framer, **made, about, kMeshes);
+    RAWFRAME_EXPECT(kAbout.has_value() && kAbout == kFresh);
     // A dark wire half a texel thick, aslant before the sky, moving sideways
     // by `step` meters a frame, a quarter meter a texel: how much it darkens
     // the sky where it is seen least, of the columns it crosses.

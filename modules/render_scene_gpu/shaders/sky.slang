@@ -4,7 +4,8 @@
 // meter times the exposure the device holds, which a metered camera moves
 // from frame to frame; and no motion. With the sky's picture, its
 // light the way each point looks, and how far that way moved on the target
-// since the frame before, for the temporal pass.
+// since the frame before, for the temporal pass; a thousand targets for a way
+// that was behind the eye, as the models have it (scene.slang).
 
 import air;
 import light;
@@ -124,6 +125,6 @@ Written fs(Corner corner)
     const float4 now = mul(sky.unjittered, float4(toward, 0.0));
     const float4 before = mul(sky.previous, float4(toward, 0.0));
     written.motion =
-        before.w > 0.0 && now.w > 0.0 ? (now.xy / now.w - before.xy / before.w) * float2(0.5, -0.5) : float2(0.0);
+        before.w > 0.0 && now.w > 0.0 ? (now.xy / now.w - before.xy / before.w) * float2(0.5, -0.5) : float2(1000.0);
     return written;
 }
