@@ -939,7 +939,8 @@ struct Lit
 {
     float4 color : SV_Target0;
     // Where the point is on the target less where it was, in the target's
-    // coordinates, rows top first.
+    // coordinates, rows top first; a thousand targets for a point that was
+    // behind the eye, which no picture shows (temporal.slang, motion.slang).
     float2 motion : SV_Target1;
 }
 
@@ -988,7 +989,9 @@ Lit shaded(Corner corner, bool decaled, bool front)
     const float occlusion = evaluated.occlusion;
     const float3 glowing = evaluated.glowing;
     Lit lit;
-    lit.motion = (corner.now.xy / corner.now.z - corner.before.xy / corner.before.z) * float2(0.5, -0.5);
+    lit.motion = corner.before.z > 0.0
+                     ? (corner.now.xy / corner.now.z - corner.before.xy / corner.before.z) * float2(0.5, -0.5)
+                     : float2(1000.0);
     // Unlit (KHR_materials_unlit): its color stands in the picture as it
     // is, whatever the exposure.
     if (evaluated.unlit)

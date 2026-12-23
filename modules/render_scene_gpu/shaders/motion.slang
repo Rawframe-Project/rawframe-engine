@@ -31,6 +31,15 @@ int2 sizeOf(Texture2D texture)
     return int2(int(width), int(height));
 }
 
+// What stands at `at` moved, in targets. A point no picture showed before, as
+// after a turn about, is not blurred, nor one whose samples hold such a point,
+// or that stood so near the eye's plane that its motion is no finite number.
+float2 movedAt(int2 at)
+{
+    const float2 moved = motion.Load(int3(at, 0)).xy;
+    return all(abs(moved) < float2(100.0)) ? moved : float2(0.0);
+}
+
 [shader("vertex")]
 Bare vs(uint vertex : SV_VulkanVertexID)
 {
@@ -51,7 +60,7 @@ float2 tile(Bare bare) : SV_Target0
         for (int x = 0; x < side; ++x)
         {
             const int2 at = min(first + int2(x, y), size - 1);
-            const float2 spread = motion.Load(int3(at, 0)).xy * float2(size) * blur.settings.x;
+            const float2 spread = movedAt(at) * float2(size) * blur.settings.x;
             if (dot(spread, spread) > dot(longest, longest))
             {
                 longest = spread;
@@ -87,7 +96,7 @@ float2 neighbor(Bare bare) : SV_Target0
 // A point's blur in pixels, at most the longest.
 float2 blurAt(int2 at, float2 size)
 {
-    const float2 spread = motion.Load(int3(at, 0)).xy * size * blur.settings.x;
+    const float2 spread = movedAt(at) * size * blur.settings.x;
     const float reach = length(spread);
     return reach > blur.settings.y ? spread * (blur.settings.y / reach) : spread;
 }
