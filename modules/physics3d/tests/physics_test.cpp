@@ -70,7 +70,7 @@ RAWFRAME_TEST(TheSameWorldAndWritesGiveTheSameBits) {
     RAWFRAME_EXPECT(kFirst.second == kSecond.second);
     // The same bits on every compiler and target the check builds, x86-64
     // and wasm32 alike: a moved digest says why in its commit.
-    RAWFRAME_EXPECT(kFirst.second == 0xb7dfef2b1b43fbf9ULL);
+    RAWFRAME_EXPECT(kFirst.second == 0xf0f143b43051db53ULL);
     RAWFRAME_EXPECT(kFirst.first.size() == kSecond.first.size() &&
                     std::memcmp(kFirst.first.data(), kSecond.first.data(), kFirst.first.size() * sizeof(Pose3D)) == 0);
     // They moved: a pile spread by the pushes, not a still picture.
@@ -200,6 +200,33 @@ RAWFRAME_TEST(ABallThatLandsIsToldWhatItHit) {
     scene.run(60);
     const Contact3D kAfter = scene.contact(kBallEntity);
     RAWFRAME_EXPECT(kAfter.began == 0 && kAfter.touching == 1 && kAfter.hit.isNull());
+    // One that falls five millimeters beside a box touches nothing on its way.
+    scene.body(Body3D{.motion = static_cast<std::uint8_t>(Motion::Static),
+                      .shape = static_cast<std::uint8_t>(Shape::Box),
+                      .width = 1,
+                      .height = 1,
+                      .depth = 1},
+               {.x = 3, .y = 2});
+    const world::EntityHandle kPassing = scene.body(kBall, {.x = 4.255, .y = 5});
+    std::uint32_t touched = 0;
+    std::uint32_t listed = 0;
+    for (int tick = 0; tick < 120 && scene.pose(kPassing).y > 1; ++tick) {
+        scene.run(1);
+        touched += scene.pose(kPassing).y > 1 ? scene.contact(kPassing).touching : 0;
+        listed += scene.contact(kPassing).began;
+    }
+    RAWFRAME_EXPECT(scene.pose(kPassing).y <= 1 && touched == 0 && listed > 0);
+    // The first one, asleep by now, rests on the ground all the same; and a door
+    // that a target moves touches the wall it stands in.
+    scene.run(300);
+    const world::EntityHandle kDoor = scene.body(Body3D{.motion = static_cast<std::uint8_t>(Motion::Kinematic),
+                                                        .shape = static_cast<std::uint8_t>(Shape::Box),
+                                                        .width = 1,
+                                                        .height = 1,
+                                                        .depth = 1},
+                                                 {.x = 3, .y = 3.9});
+    scene.run(2);
+    RAWFRAME_EXPECT(scene.contact(kBallEntity).touching == 1 && scene.contact(kDoor).touching == 1);
 }
 
 RAWFRAME_TEST(ASensorIsEnteredAndLeftOnce) {
