@@ -14,7 +14,7 @@
                    {"location": 9, "type": "float32", "components": 4},
                    {"location": 10, "type": "float32", "components": 4},
                    {"location": 11, "type": "float32", "components": 4},
-                   {"location": 12, "type": "float32", "components": 2}]},
+                   {"location": 12, "type": "float32", "components": 3}]},
     {"name": "ribbon", "stage": "vertex",
      "variables": [{"location": 0, "type": "float32", "components": 2},
                    {"location": 1, "type": "float32", "components": 4},
@@ -28,7 +28,7 @@
                    {"location": 9, "type": "float32", "components": 4},
                    {"location": 10, "type": "float32", "components": 4},
                    {"location": 11, "type": "float32", "components": 4},
-                   {"location": 12, "type": "float32", "components": 2}]},
+                   {"location": 12, "type": "float32", "components": 3}]},
     {"name": "fs", "stage": "fragment",
      "variables": [{"location": 0, "type": "float32", "components": 2},
                    {"location": 1, "type": "float32", "components": 4},
@@ -42,7 +42,18 @@
                    {"location": 9, "type": "float32", "components": 4},
                    {"location": 10, "type": "float32", "components": 4},
                    {"location": 11, "type": "float32", "components": 4},
-                   {"location": 12, "type": "float32", "components": 2}],
+                   {"location": 12, "type": "float32", "components": 3}],
+     "outputs": [{"location": 0, "type": "float32", "components": 4}]},
+    {"name": "thickVs", "stage": "vertex",
+     "variables": [{"location": 0, "type": "float32", "components": 2},
+                   {"location": 1, "type": "float32", "components": 1},
+                   {"location": 2, "type": "float32", "components": 2},
+                   {"location": 3, "type": "float32", "components": 1}]},
+    {"name": "thick", "stage": "fragment",
+     "variables": [{"location": 0, "type": "float32", "components": 2},
+                   {"location": 1, "type": "float32", "components": 1},
+                   {"location": 2, "type": "float32", "components": 2},
+                   {"location": 3, "type": "float32", "components": 1}],
      "outputs": [{"location": 0, "type": "float32", "components": 4}]}
   ],
   "bindings": [
@@ -66,7 +77,9 @@
     {"table": 0, "slot": 12, "kind": "sampler", "stages": ["fragment"], "sampler": "filtering"},
     {"table": 0, "slot": 13, "kind": "sampled_texture", "stages": ["fragment"],
      "sample_type": "float", "view_dimension": "3d", "multisampled": false},
-    {"table": 0, "slot": 14, "kind": "sampler", "stages": ["fragment"], "sampler": "filtering"}
+    {"table": 0, "slot": 14, "kind": "sampler", "stages": ["fragment"], "sampler": "filtering"},
+    {"table": 0, "slot": 15, "kind": "sampled_texture", "stages": ["fragment"],
+     "sample_type": "float", "view_dimension": "2d", "multisampled": false}
   ],
   "constants": []
 }

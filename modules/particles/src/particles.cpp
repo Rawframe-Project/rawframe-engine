@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <memory>
 
 namespace rawframe::particles {
@@ -182,6 +183,27 @@ void Particles::lightBodies(Frame& frame, std::span<Placed> drawn, const Viewer&
     }
 }
 
+void Particles::giveChannels(std::span<Placed> drawn) {
+    std::map<std::uint64_t, std::uint32_t> kept;
+    std::array<std::size_t, kBodyChannels> have{};
+    for (const Placed& kEach : drawn) {
+        if (const auto kFound = channels_.find(kEach.body);
+            kEach.draw.lit && kFound != channels_.end() && kept.insert(*kFound).second) {
+            ++have.at(kFound->second);
+        }
+    }
+    for (Placed& each : drawn) {
+        if (!each.draw.lit) {
+            continue;
+        }
+        const auto kFewest = static_cast<std::uint32_t>(std::ranges::min_element(have) - have.begin());
+        const auto [kFound, kNew] = kept.try_emplace(each.body, kFewest);
+        have.at(kFewest) += kNew ? 1 : 0;
+        each.draw.channel = kFound->second;
+    }
+    channels_ = std::move(kept);
+}
+
 void Particles::update(Frame& frame,
                        std::span<const EmitterInstance> emitters,
                        std::span<const TrailInstance> trails,
@@ -208,6 +230,7 @@ void Particles::update(Frame& frame,
         playback_->update(frame, drawn, effects, viewer, materials, limits, simulation_->flying(), clock_, kElapsed);
     simulation_->update(frame, drawn, emitters, viewer, materials, left, clock_, kElapsed);
     lightBodies(frame, drawn, viewer);
+    giveChannels(drawn);
     std::ranges::stable_sort(drawn, std::ranges::greater{}, &Placed::distance);
     frame.emitters.reserve(drawn.size());
     std::ranges::transform(drawn, std::back_inserter(frame.emitters), &Placed::draw);
