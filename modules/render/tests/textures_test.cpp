@@ -303,6 +303,18 @@ RAWFRAME_TEST(WhatOneDrawerHoldsIsThereForAnother) {
     images = {kWide, kWide};
     share = render::UploadShare{std::uint64_t{1} << 20U};
     RAWFRAME_EXPECT(kFrame(7, 7, true) && other.image(7) == kWide);
+    // Nor is a revision that the first writes over some frames, by one that
+    // still asks for the old one: it takes the old one's place once whole.
+    images = {kSquare(64), nullptr};
+    images[1] = images[0];
+    RAWFRAME_EXPECT(kFrame(8, 8, true));
+    images[0] = kSquare(64);
+    const std::uint64_t kReplaced = one.statistics().texturesReplaced;
+    for (int frame = 0; frame < 4; ++frame) {
+        share = render::UploadShare{std::uint64_t{1} << 12U};
+        RAWFRAME_EXPECT(kFrame(8, 8, true));
+    }
+    RAWFRAME_EXPECT(one.statistics().texturesReplaced == kReplaced + 1);
 }
 
 // A texture of each block-compressed format is drawn where the device

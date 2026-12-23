@@ -235,7 +235,7 @@ struct SceneRenderer::State {
         std::map<std::uint64_t, float> sizes;
         std::map<std::uint64_t, float> textureSizes;
         for (const render_scene::SceneNamed& kNamed : frame->named) {
-            if (!kNamed.seen) {
+            if (kNamed.why != render_scene::NamedFor::View) {
                 continue;
             }
             float& size = sizes[kNamed.mesh];

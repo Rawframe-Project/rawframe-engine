@@ -1128,18 +1128,25 @@ RAWFRAME_TEST(ACutFindsThereWhatTheWorldsModelsDraw) {
     after.draws = {box(4, 1, {1, 1, 1, 1}, render_scene::kSphere)};
     // The frames a cut to the sphere goes without it, where a frame uploads a
     // part of it, after sixty of the box: with `ahead` bytes a frame for what
-    // is out of view, the sphere among it.
+    // is out of view: there is room for one. The cylinder, which the World
+    // alone shows, has it, until a view to come shows the sphere, small.
     const auto kWithout = [&](std::uint64_t ahead) -> std::uint64_t {
         auto made = render_scene_gpu::SceneRenderer::create(
             *kDevice,
-            {.uploadBytesPerFrame = (before.clusters.ranges.size() * sizeof(std::uint32_t)) + 24000,
-             .uploadBytesAhead = ahead});
+            {.maximumMeshes = 1,
+             .uploadBytesPerFrame = (before.clusters.ranges.size() * sizeof(std::uint32_t)) + 24000,
+             .uploadBytesAhead = ahead,
+             .meshesAhead = 1});
         RAWFRAME_EXPECT(made.has_value());
         if (!made.has_value()) {
             return 0;
         }
-        before.named = {{.mesh = render_scene::kBox, .size = 1, .seen = true},
-                        {.mesh = render_scene::kSphere, .size = 0.1F}};
+        before.named = {{.mesh = render_scene::kBox, .why = render_scene::NamedFor::View, .size = 1},
+                        {.mesh = render_scene::kCylinder, .size = 1}};
+        for (int frame = 0; frame < 30; ++frame) {
+            RAWFRAME_EXPECT(drawn(**framer, **made, before, kMeshes).has_value());
+        }
+        before.named.push_back({.mesh = render_scene::kSphere, .why = render_scene::NamedFor::Coming, .size = 0.1F});
         for (int frame = 0; frame < 60; ++frame) {
             RAWFRAME_EXPECT(drawn(**framer, **made, before, kMeshes).has_value());
         }
@@ -1242,8 +1249,10 @@ RAWFRAME_TEST(WhatIsLoadedAheadCostsNoFrameItsRoom) {
         frame.draws.push_back(box(4, 1, {1, 1, 1, 1}, 0x1000 + at));
         frame.draws.back().material = static_cast<std::uint32_t>(at);
         frame.textures[at].base.id = 0x1000 + at;
-        frame.named.push_back(
-            {.mesh = 0x1000 + at, .material = static_cast<std::uint32_t>(at), .size = 1, .seen = true});
+        frame.named.push_back({.mesh = 0x1000 + at,
+                               .material = static_cast<std::uint32_t>(at),
+                               .why = render_scene::NamedFor::View,
+                               .size = 1});
     }
     for (std::uint64_t each = 0; each < 4000; ++each) {
         frame.named.push_back({.mesh = 0x10000 + each, .size = 0.1F});
@@ -1315,7 +1324,7 @@ RAWFRAME_TEST(TheMeshLongestNotDrawnGoesForAnothersRoom) {
         SceneFrame frame = looking();
         for (const std::uint64_t kMesh : meshes) {
             frame.draws.push_back(box(4, 1, {1, 1, 1, 1}, kMesh));
-            frame.named.push_back({.mesh = kMesh, .size = 1, .seen = true});
+            frame.named.push_back({.mesh = kMesh, .why = render_scene::NamedFor::View, .size = 1});
         }
         const std::uint64_t kLeftOut = renderer.statistics().modelsLeftOut;
         RAWFRAME_EXPECT(drawn(**framer, renderer, frame, kMeshes).has_value());

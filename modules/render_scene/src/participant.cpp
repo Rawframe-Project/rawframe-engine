@@ -201,6 +201,7 @@ public:
                                   .points = std::move(game->points),
                                   .spots = std::move(game->spots),
                                   .probes = std::move(game->probes),
+                                  .comings = std::move(game->comings),
                                   .decals = std::move(game->decals),
                                   .emitters = std::move(game->emitters),
                                   .trails = std::move(game->trails),

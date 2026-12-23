@@ -2,7 +2,9 @@
 
 #include "tables.h"
 
+#include <array>
 #include <maul-rhi/device.h>
+#include <set>
 
 namespace rawframe::render_scene_gpu {
 
@@ -54,60 +56,80 @@ Left leftOf(mrhiDevice* native) noexcept {
 
 } // namespace
 
-void Ahead::makeRoom(std::size_t meshes, std::size_t textures) {
-    if (meshes <= held_.store().places() && textures <= textures_->places()) {
-        return;
-    }
-    std::vector<std::uint64_t> namedMeshes;
-    std::vector<std::uint64_t> namedTextures;
-    for (const View& kView : views_) {
-        for (const render_scene::SceneNamed& kNamed : kView.frame->named) {
-            namedMeshes.push_back(kNamed.mesh);
-            if (kNamed.material < kView.frame->textures.size()) {
-                kView.frame->textures[kNamed.material].forEach([&](const render_scene::SceneTexture& texture) {
-                    namedTextures.push_back(texture.id);
+void Ahead::makeRoom(const Places& all, const Places& coming) {
+    const auto kFits = [this](const Places& places) {
+        return places.meshes <= held_.store().places() && places.textures <= textures_->places();
+    };
+    if (!kFits(all)) {
+        // Of what no model names any more.
+        std::vector<std::uint64_t> meshes;
+        std::vector<std::uint64_t> textures;
+        for (const View& kView : views_) {
+            for (const render_scene::SceneNamed& kNamed : kView.frame->named) {
+                meshes.push_back(kNamed.mesh);
+                forTextures(kView, kNamed, [&textures](std::uint64_t id) {
+                    textures.push_back(id);
                 });
             }
         }
+        std::ranges::sort(meshes);
+        std::ranges::sort(textures);
+        held_.makeRoomAhead(all.meshes, meshes, render::kFramesAtRest, *statistics_);
+        textures_->makeRoomAhead(all.textures, textures, render::kFramesAtRest);
     }
-    std::ranges::sort(namedMeshes);
-    std::ranges::sort(namedTextures);
-    held_.makeRoomAhead(meshes, namedMeshes, *statistics_);
-    textures_->makeRoomAhead(textures, namedTextures);
+    const bool kRefused = refusedIn_.has_value() && held_.store().frame() < *refusedIn_ + render::kFramesAtRest;
+    if (!kFits(coming) && !kRefused) {
+        // Of what is held for no view: what one draws was used in this frame.
+        held_.makeRoomAhead(coming.meshes, comingMeshes_, 0, *statistics_);
+        textures_->makeRoomAhead(coming.textures, comingTextures_, 0);
+    }
 }
 
 std::vector<Ahead::Lacking> Ahead::lacking() {
     std::vector<Lacking> lacking;
-    std::vector<std::uint64_t> meshes;
-    std::vector<std::uint64_t> textures;
+    std::set<std::uint64_t> meshes;
+    std::set<std::uint64_t> textures;
+    std::set<std::uint64_t> coming;
+    std::set<std::uint64_t> comingTextures;
+    Places places;
     for (const View& kView : views_) {
         for (const render_scene::SceneNamed& kNamed : kView.frame->named) {
-            if (kNamed.seen) {
+            if (kNamed.why == render_scene::NamedFor::View) {
                 continue;
+            }
+            if (kNamed.why == render_scene::NamedFor::Coming) {
+                // What never can be held asks for no place: it would have
+                // another let go in every frame.
+                places.meshes += coming.insert(kNamed.mesh).second && held_.couldHold(kNamed.mesh, *kView.meshes);
+                forTextures(kView, kNamed, [&](std::uint64_t id) {
+                    places.textures += comingTextures.insert(id).second && *kView.sampled &&
+                                       textures_->couldHold(id, (*kView.sampled)(id));
+                });
             }
             const bool kMesh = !held_.holds(kNamed.mesh);
             if (kMesh) {
-                meshes.push_back(kNamed.mesh);
+                meshes.insert(kNamed.mesh);
             }
-            const bool kTextures =
-                *kView.sampled && lackedTextures(*kView.frame, kNamed, *textures_, [&](std::uint64_t id) {
-                    textures.push_back(id);
-                });
-            if (kMesh || kTextures) {
+            bool lacksTextures = false;
+            forTextures(kView, kNamed, [&](std::uint64_t id) {
+                if (*kView.sampled && !textures_->holds(id)) {
+                    lacksTextures = true;
+                    textures.insert(id);
+                }
+            });
+            if (kMesh || lacksTextures) {
                 lacking.push_back({.view = &kView, .named = &kNamed});
             }
         }
     }
+    comingMeshes_.assign(coming.begin(), coming.end());
+    comingTextures_.assign(comingTextures.begin(), comingTextures.end());
+    // What a view to come would draw goes before the rest.
     std::ranges::stable_sort(lacking, std::ranges::greater{}, [](const Lacking& each) {
-        return each.named->size;
+        return std::pair{each.named->why, each.named->size};
     });
-    for (std::vector<std::uint64_t>* ids : {&meshes, &textures}) {
-        std::ranges::sort(*ids);
-        const auto kTwice = std::ranges::unique(*ids);
-        ids->erase(kTwice.begin(), kTwice.end());
-    }
     if (!lacking.empty()) {
-        makeRoom(meshes.size(), textures.size());
+        makeRoom({.meshes = meshes.size(), .textures = textures.size()}, places);
     }
     return lacking;
 }
@@ -135,16 +157,22 @@ result::Status Ahead::declare(render::Frame& open) {
         if (share_->left() < kLeast) {
             break;
         }
+        const bool kComing = kEach.named->why == render_scene::NamedFor::Coming;
         noRoom_ = noRoom_ || (held_.store().places() == 0 && !held_.holds(kEach.named->mesh));
         if (const std::size_t kBuffers = held_.prepare(kEach.named->mesh, *kEach.view->meshes); kBuffers > 0) {
             joins -= kBuffers;
             writes -= kStreams;
             ++statistics_->uploadsAhead;
+        } else if (kComing && held_.store().places() > 0 && held_.couldHold(kEach.named->mesh, *kEach.view->meshes)) {
+            refusedIn_ = held_.store().frame();
         }
         if (!*kEach.view->sampled) {
             continue;
         }
-        lackedTextures(*kEach.view->frame, *kEach.named, *textures_, [&](std::uint64_t id) {
+        forTextures(*kEach.view, *kEach.named, [&](std::uint64_t id) {
+            if (textures_->holds(id)) {
+                return;
+            }
             noRoom_ = noRoom_ || textures_->places() == 0;
             if (joins == 0 || writes == 0) {
                 return;
@@ -153,6 +181,8 @@ result::Status Ahead::declare(render::Frame& open) {
                 --joins;
                 writes -= std::min<std::uint64_t>(writes, kWrites);
                 ++statistics_->uploadsAhead;
+            } else if (kComing && textures_->places() > 0 && textures_->couldHold(id, (*kEach.view->sampled)(id))) {
+                refusedIn_ = held_.store().frame();
             }
         });
     }

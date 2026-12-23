@@ -31,6 +31,7 @@ inline constexpr auto kPointId = schema::ComponentTypeId::fromText("9c8e1f52-7d0
 inline constexpr auto kSpotId = schema::ComponentTypeId::fromText("ac8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
 inline constexpr auto kProbeId = schema::ComponentTypeId::fromText("dc8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
 inline constexpr auto kVolumeId = schema::ComponentTypeId::fromText("ec8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
+inline constexpr auto kComingId = schema::ComponentTypeId::fromText("ec8e1f52-7d04-4a2b-9e61-0f5a2c7d3b20");
 inline constexpr auto kDecalId = schema::ComponentTypeId::fromText("4d8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
 inline constexpr auto kEmitterId = schema::ComponentTypeId::fromText("7d8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
 inline constexpr auto kPlacedId = schema::ComponentTypeId::fromText("8d8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
@@ -64,6 +65,7 @@ inline std::shared_ptr<const schema::SchemaRegistry> registry() {
     builder.add(plain<SpotLight>(kSpotId, "test.torch"));
     builder.add(plain<ReflectionProbe>(kProbeId, "test.probe"));
     builder.add(plain<LightVolume>(kVolumeId, "test.volume"));
+    builder.add(plain<Coming>(kComingId, "test.coming"));
     builder.add(plain<Decal>(kDecalId, "test.decal"));
     builder.add(plain<particles::ParticleEmitter>(kEmitterId, "test.emitter"));
     builder.add(plain<Placed>(kPlacedId, "test.placed"));
@@ -111,6 +113,7 @@ struct Rig {
                                 .points = {kPointId},
                                 .spots = {kSpotId},
                                 .probes = {kProbeId},
+                                .comings = {kComingId},
                                 .decals = {kDecalId},
                                 .emitters = {kEmitterId},
                                 .meshes = {{.id = kRock, .mesh = rock()}},

@@ -88,6 +88,8 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
             loaded.models.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.model.Camera")) {
             loaded.cameras.push_back(component.id);
+        } else if (world_kest::ofEngineType(component, "rawframe.model.Coming")) {
+            loaded.comings.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.model.View")) {
             RAWFRAME_TRY(kOne(loaded.view, component.id, "a game has at most one view component"));
         } else if (world_kest::ofEngineType(component, "rawframe.model.AutoExposure")) {
@@ -252,6 +254,16 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
                           "rawframe.model.DepthOfField",
                           sizeof(DepthOfField),
                           {{"focus", offsetof(DepthOfField, focus)}, {"aperture", offsetof(DepthOfField, aperture)}}));
+    RAWFRAME_TRY(kLaidOut(!loaded.comings.empty(),
+                          "rawframe.model.Coming",
+                          sizeof(Coming),
+                          {{"offsetX", offsetof(Coming, offsetX)},
+                           {"offsetY", offsetof(Coming, offsetY)},
+                           {"offsetZ", offsetof(Coming, offsetZ)},
+                           {"yaw", offsetof(Coming, yaw)},
+                           {"pitch", offsetof(Coming, pitch)},
+                           {"fovY", offsetof(Coming, fovY)},
+                           {"anchor", offsetof(Coming, anchor)}}));
     RAWFRAME_TRY(kLaidOut(loaded.contactShadows.has_value(),
                           "rawframe.model.ContactShadows",
                           sizeof(ContactShadows),

@@ -41,6 +41,25 @@ fn lens(count: i32, orbits: [Orbit], hidden: [model.AmbientOcclusion], blooms: [
 
 `tonemapper` is `model.AGX` (the default), `model.PBR_NEUTRAL` for colors as they were authored, `model.ACES` for a film's stronger contrast, or `model.LINEAR` for measuring.
 
+## A cut to another place
+
+What a view shows for the first time has to go to the graphics card, a part of it each frame. After a cut to a new place the hills or the trees can therefore be missing for some pictures. A game that knows its next camera says so with a `Coming`, on any entity of the client's:
+
+```text
+component 9f0c5d1e-6a43-4b7e-8f35-2d1c7b90a6e4 mygame.next rawframe.model.Coming
+```
+
+```kest
+nexts[i] = model.Coming(120.0, 14.0, -30.0, 1.57, -0.1, 0.9, model.FIXED)
+```
+
+Its fields are those of a `Camera` with the same names: `offsetX`, `offsetY`, `offsetZ`, `yaw`, `pitch`, `fovY`, `anchor`. Nothing is drawn for it. What that camera would show, and what casts shadows into it, is loaded before all else that is out of view.
+
+- **Name it early.** At most some 4 MB go ahead in a frame, so a view of 100 MB takes half a second at 60 frames a second, and longer while the present view has much to load itself. Two seconds are a good start, and a game that knows its cuts can name them all the time.
+- **A model that is hidden until the cut counts,** by a scale or an alpha of nought. One with no `mesh` yet does not: give it its mesh and hide it by its scale.
+- **At most four count,** in the order of their entities. One whose `fovY` is nought is none, so it can stay where it is between two cuts.
+- **Only what the client holds can be loaded.** What the server has not sent yet, or what is still read from the disk, comes later.
+
 ## White balance and color
 
 `Grading` works on the scene's light, before it is mapped for display, in this order:
