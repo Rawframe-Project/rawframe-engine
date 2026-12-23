@@ -283,8 +283,8 @@ public:
     /// tool.
     void capture() noexcept;
     /// The light captured, once the device finished its frame; given once.
-    /// Never waits.
-    [[nodiscard]] std::optional<LightCapture> captured();
+    /// Never waits. An error, once too, for a light that will not come.
+    [[nodiscard]] result::Result<std::optional<LightCapture>> captured();
 
     /// The effects this run's frames wanted so far, and the samples its
     /// multisampled passes take: what the next run's renderer is handed to

@@ -2,11 +2,14 @@
 
 #include "pipelines.h"
 #include "rawframe/base/half.h"
+#include "rawframe/render_scene_gpu/errors.h"
 #include "rawframe/texture/texture.h"
 
 #include <cstring>
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/frame.h>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace rawframe::render_scene_gpu {
@@ -16,6 +19,7 @@ LightCapturing::LightCapturing(render::Device& device) noexcept : device_(&devic
 
 void LightCapturing::ask() noexcept {
     asked_ = true;
+    refused_.reset();
 }
 
 result::Status
@@ -26,6 +30,13 @@ LightCapturing::declare(mrhiResourceId scene, std::uint32_t width, std::uint32_t
     }
     if (std::uint64_t{width} * height * 8 > render::kReadbackBytes || width == 0 || height == 0) {
         asked_ = false;
+        refused_ = result::fail(result::ErrorClass::OutOfRange,
+                                kSceneGpuDomain,
+                                code(SceneGpuError::OverLimit),
+                                "a frame's light is read back at once, and this one is larger than that takes")
+                       .error()
+                       .withContext("width", std::to_string(width))
+                       .withContext("height", std::to_string(height));
         return {};
     }
     const mrhiAccess kRead{
@@ -81,25 +92,29 @@ void LightCapturing::ended(bool submitted) noexcept {
     exposure_ = frameExposure_;
 }
 
-std::optional<LightCapture> LightCapturing::taken() {
+result::Result<std::optional<LightCapture>> LightCapturing::taken() {
+    if (refused_.has_value()) {
+        return std::unexpected<result::Error>{*std::exchange(refused_, std::nullopt)};
+    }
     if (!reading_.has_value() || asked_) {
         return std::nullopt;
     }
     device_->pump();
-    const auto kAnswer = device_->answer(render::requestKey(reading_->index1, reading_->generation));
-    if (!kAnswer.has_value()) {
+    auto answered = device_->answer(render::requestKey(reading_->index1, reading_->generation));
+    if (!answered.has_value()) {
         return std::nullopt;
     }
     const mrhiRequestId kReading = *reading_;
     reading_.reset();
-    if (!kAnswer->has_value()) {
-        return std::nullopt;
+    if (!answered->has_value()) {
+        return std::unexpected<result::Error>{std::move(answered->error())};
     }
     std::vector<std::byte> bytes(std::size_t{width_} * height_ * 8);
     std::size_t read = 0;
-    if (mrhiRequest_TakeReadback(device_->native(), kReading, bytes.data(), bytes.size(), &read) != mrhi_success ||
-        read != bytes.size()) {
-        return std::nullopt;
+    if (const mrhiResult kTaken =
+            mrhiRequest_TakeReadback(device_->native(), kReading, bytes.data(), bytes.size(), &read);
+        kTaken != mrhi_success || read != bytes.size()) {
+        return failed("the light read back could not be taken", kTaken);
     }
     LightCapture made{.width = width_, .height = height_};
     made.light.reserve(std::size_t{width_} * height_ * 3);

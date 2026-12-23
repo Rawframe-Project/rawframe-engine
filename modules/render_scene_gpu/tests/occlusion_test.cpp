@@ -70,7 +70,7 @@ RAWFRAME_TEST(TheFloorAtABlocksFootIsDarkerWithAmbientOcclusion) {
         (*made)->capture();
         const auto kPixels = drawn(**framer, **made, yard(occluded), kMeshes);
         RAWFRAME_EXPECT(kPixels.has_value());
-        return std::pair{kPixels, (*made)->captured()};
+        return std::pair{kPixels, (*made)->captured().value_or(std::nullopt)};
     };
     const auto [kPlain, kPlainLight] = kLit(false);
     // The occlusion's pipelines asked for and made first.

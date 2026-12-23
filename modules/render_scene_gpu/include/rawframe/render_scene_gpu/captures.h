@@ -30,7 +30,8 @@ public:
     [[nodiscard]] virtual bool capture(render_scene::SceneFrame frame) = 0;
     /// The light captured, once the device finished its frame; given once.
     /// Never waits. Once, an error for a frame that still lacked something
-    /// after `kMostCaptureWait`: it is no longer captured.
+    /// after `kMostCaptureWait`, or whose light could not be read: it is no
+    /// longer captured.
     [[nodiscard]] virtual result::Result<std::optional<LightCapture>> captured() = 0;
 };
 

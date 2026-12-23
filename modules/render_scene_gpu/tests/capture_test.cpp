@@ -1,6 +1,7 @@
 // A frame's light read back: a glowing box reads as its emission in
 // candela per square meter, whatever the exposure it was drawn at, and the
-// unlit sky around it as nought; a capture is given once.
+// unlit sky around it as nought; a capture is given once, and one larger than
+// is read back at once, or lost with the device, is refused once.
 
 #include "fixture.h"
 #include "rawframe/render/frame.h"
@@ -10,6 +11,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <maul-rhi/device.h>
 
 using namespace rawframe;
 using namespace rawframe::scene_fixture;
@@ -50,7 +52,7 @@ RAWFRAME_TEST(AFramesLightIsReadBackInPhysicalUnits) {
         frame.draws = {glow};
         (*made)->capture();
         RAWFRAME_EXPECT(drawn(**framer, **made, frame, kMeshes).has_value());
-        const auto kLight = (*made)->captured();
+        const auto kLight = (*made)->captured().value_or(std::nullopt);
         RAWFRAME_EXPECT(kLight.has_value() && kLight->width == kSide && kLight->height == kSide &&
                         kLight->light.size() == std::size_t{kSide} * kSide * 3);
         if (!kLight.has_value() || kLight->light.size() != std::size_t{kSide} * kSide * 3) {
@@ -66,6 +68,46 @@ RAWFRAME_TEST(AFramesLightIsReadBackInPhysicalUnits) {
         RAWFRAME_EXPECT(std::abs(kLight->light[kCenter] - 1000) < 10 &&
                         std::abs(kLight->light[kCenter + 1] - 500) < 5 &&
                         std::abs(kLight->light[kCenter + 2] - 250) < 2.5F && kLight->light[0] < 0.01F);
-        RAWFRAME_EXPECT(!(*made)->captured().has_value());
+        const auto kAgain = (*made)->captured();
+        RAWFRAME_EXPECT(kAgain.has_value() && !kAgain->has_value());
     }
+    // One larger than is read back at once is refused, once, and the next
+    // is read as ever.
+    for (const std::uint32_t kWide : {1500U, kSide}) {
+        (*made)->capture();
+        RAWFRAME_EXPECT(drawn(**framer, **made, looking(), kMeshes, {}, kWide).has_value());
+        const auto kLight = (*made)->captured();
+        RAWFRAME_EXPECT(kLight.has_value() == (kWide == kSide) &&
+                        kLight.value_or(std::nullopt).has_value() == (kWide == kSide));
+        const auto kAgain = (*made)->captured();
+        RAWFRAME_EXPECT(kAgain.has_value() && !kAgain->has_value());
+    }
+}
+
+// A device lost with the frame still on it answers the capture with an
+// error, once, and no later call waits for it.
+RAWFRAME_TEST(ALightLostWithTheDeviceIsRefusedOnce) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    const render_scene::SceneFrame kFrame = looking();
+    RAWFRAME_EXPECT(drawn(**framer, **made, kFrame, kMeshes).has_value());
+    (*made)->capture();
+    (*made)->prepare(&kFrame, kMeshes, {});
+    const std::array<render::FrameRecorder*, 2> kRecorders = {made->get(), &(*made)->ahead()};
+    RAWFRAME_EXPECT((*framer)->make(kRecorders, {.width = kSide, .height = kSide, .readBack = true}).has_value());
+    RAWFRAME_EXPECT(mrhiDevice_SimulateLoss(kDevice->native()) == mrhi_success);
+    RAWFRAME_EXPECT(!(*made)->captured().has_value());
+    const auto kAgain = (*made)->captured();
+    RAWFRAME_EXPECT(kAgain.has_value() && !kAgain->has_value());
 }
