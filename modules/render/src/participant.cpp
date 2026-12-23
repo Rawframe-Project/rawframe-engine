@@ -27,6 +27,7 @@ namespace {
 
 constexpr diagnostics::EventIdentity kReady{"render", "device_ready"};
 constexpr diagnostics::EventIdentity kAdapterNotFound{"render", "adapter_not_found"};
+constexpr diagnostics::EventIdentity kAdapterRefused{"render", "adapter_refused"};
 constexpr diagnostics::EventIdentity kUnavailable{"render", "device_unavailable"};
 constexpr diagnostics::EventIdentity kLost{"render", "device_lost"};
 constexpr diagnostics::EventIdentity kSurfaceMade{"render", "surface_made"};
@@ -322,6 +323,13 @@ private:
         }
         if (!opened_) {
             const auto kOpen = device_->open();
+            for (; refusedSaid_ < device_->refusedAdapters().size(); ++refusedSaid_) {
+                const RefusedAdapter& refused = device_->refusedAdapters()[refusedSaid_];
+                emitter_.log(diagnostics::Severity::Warning,
+                             kAdapterRefused,
+                             "a graphics card made no device: the next one is tried, if there is one",
+                             {diagnostics::field("adapter", refused.name), diagnostics::field("why", refused.why)});
+            }
             if (!kOpen.has_value()) {
                 unavailable(kOpen.error());
                 device_.reset();
@@ -507,6 +515,8 @@ private:
     bool cacheTooLarge_ = false;
     bool says_ = false;
     bool said_ = false;
+    /// How many adapters that made no device were told in the log.
+    std::size_t refusedSaid_ = 0;
     std::optional<std::string> failure_;
     PresentPolicy policy_ = PresentPolicy::Vsync;
     OutputMode output_ = OutputMode::SdrSrgb;
