@@ -45,9 +45,10 @@ double saneReach(double reach) noexcept {
     return reach > 0 ? reach : 0;
 }
 
-/// The most a state record's head takes before its value: two varints,
-/// the entity's name and the component's.
-constexpr std::size_t kRecordHead = 10;
+/// What a state record takes whose value is `length` bytes.
+std::size_t recordBytes(NetEntityId entity, std::size_t component, std::size_t length) noexcept {
+    return network::varintSize(entity.value) + network::varintSize(component) + length;
+}
 
 /// The cell a finite coordinate is in, for cells `width` wide. Far out,
 /// cells are clamped, which keeps coordinates in the same cell or the next
@@ -784,8 +785,8 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
     // The values of the entities looked at, in entity order, each found
     // among the present values.
     candidates.clear();
+    entitiesWaiting.clear();
     named.clear();
-    std::size_t smallest = std::numeric_limits<std::size_t>::max();
     const PeerNames kNames{peer};
     const auto kValueOf = [this](std::size_t index, std::size_t namedAt) {
         const PresentValue& value = present[index];
@@ -838,6 +839,7 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
         const bool kPlayer = entity == peer.player;
         playerMapped = playerMapped || kPlayer;
         held.replicas.resize(settings.table.components.size());
+        EntityWaiting group{.first = candidates.size()};
         for (std::size_t kIndex = valuesAt[entity.slot]; kIndex != valuesAt[entity.slot + 1]; ++kIndex) {
             const PresentValue& value = present[kIndex];
             // Another's own values are never this connection's.
@@ -869,9 +871,13 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
                 continue;
             }
             replica.priority += value.entity == peer.player ? kOwnedPriority : 1;
-            smallest = std::min(smallest, kRecordHead + value.length);
+            group.bytes += recordBytes(held.id, value.component, value.length);
             candidates.push_back(
                 Candidate{.priority = replica.priority, .present = kIndex, .named = kNamedAt, .mapping = &held});
+        }
+        group.count = candidates.size() - group.first;
+        if (group.count > 0) {
+            entitiesWaiting.push_back(group);
         }
         if (!settled) {
             unsettling.push_back(entity);
@@ -889,30 +895,54 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
         }
     }
     peer.unsettled.swap(unsettling);
-    // Longest waiting first; ties in entity order, so a run repeats. Taken
-    // in that order from a heap, and only while the budget has room for the
-    // smallest record: the rest are deferred unsorted, as a large first
-    // sending defers thousands a turn.
-    const auto kAfter = [](const Candidate& left, const Candidate& right) {
-        return left.priority != right.priority ? left.priority < right.priority : left.present > right.present;
+    // What a publish holds so far: the bytes of the datagram being made, and of
+    // those before it.
+    struct Filled {
+        std::size_t used = 0;
+        std::size_t spent = 0;
     };
-    std::ranges::make_heap(candidates, kAfter);
-    auto waiting = candidates.end();
-    while (waiting != candidates.begin() && spent + used + smallest + kStateHeaderRoom <= kAllowed) {
-        std::pop_heap(candidates.begin(), waiting, kAfter);
-        --waiting;
-        const Candidate& candidate = *waiting;
+    const auto kBytesOf = [this](const Candidate& candidate) {
+        const PresentValue& value = present[candidate.present];
+        return recordBytes(candidate.mapping->id, value.component, value.length);
+    };
+    const auto kNext = [](Filled& into) {
+        into.spent += into.used > 0 ? into.used + kStateHeaderRoom : 0;
+        into.used = 0;
+    };
+    // Adds a record where the publish has room for it.
+    const auto kPut = [&](Filled& into, std::size_t bytes) {
+        if (into.used + bytes + kStateHeaderRoom > kRoom) {
+            kNext(into);
+        }
+        if (bytes + kStateHeaderRoom > kRoom || into.spent + into.used + bytes + kStateHeaderRoom > kAllowed) {
+            return false;
+        }
+        into.used += bytes;
+        return true;
+    };
+    // Whether what waits of an entity goes in one datagram, but not in what is
+    // left of this one: it begins the next, so none of it is lost alone.
+    const auto kBegins = [&](std::size_t inThis, const EntityWaiting& entity) {
+        return inThis + entity.bytes + kStateHeaderRoom > kRoom && entity.bytes + kStateHeaderRoom <= kRoom;
+    };
+    const auto kValuesOf = [this](const EntityWaiting& entity) {
+        return std::span{candidates}.subspan(entity.first, entity.count);
+    };
+    const auto kHolds = [&](Filled into, const EntityWaiting& entity) {
+        if (kBegins(into.used, entity)) {
+            kNext(into);
+        }
+        return std::ranges::all_of(kValuesOf(entity), [&](const Candidate& each) {
+            return kPut(into, kBytesOf(each));
+        });
+    };
+    const auto kSend = [&](const Candidate& candidate) {
         const PresentValue& value = present[candidate.present];
         Replica& replica = candidate.mapping->replicas[value.component];
         const std::span<const std::byte> kValue = kValueOf(candidate.present, candidate.named);
-        const std::size_t kRecord = kRecordHead + value.length;
+        const std::size_t kRecord = kBytesOf(candidate);
         if (used + kRecord + kStateHeaderRoom > kRoom) {
             kFlush();
-        }
-        if (spent + used + kRecord + kStateHeaderRoom > kAllowed) {
-            ++statistics.recordsDeferred;
-            ++peer.recordsDeferred;
-            continue;
         }
         if (!encodeStateRecordHead(recordWriter, {.entity = candidate.mapping->id, .component = value.component})
                  .has_value() ||
@@ -923,7 +953,7 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
             used = 0;
             playerWritten = 0;
             inDatagram.clear();
-            continue;
+            return;
         }
         if (!replica.sent || !sameBytes(replica.lastSent.bytes(), kValue)) {
             replica.lastSent.assign(kValue);
@@ -943,9 +973,123 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
         ++count;
         ++statistics.recordsSent;
         ++peer.recordsSent;
+    };
+    std::size_t deferred = 0;
+    // An entity whole where the publish holds it. Else, where it may go in
+    // parts, what fits of it, what waited longest first.
+    const auto kSendEntity = [&](const EntityWaiting& entity, bool inParts) {
+        const std::span<Candidate> kValues = kValuesOf(entity);
+        const bool kWhole = kHolds({.used = used, .spent = spent}, entity);
+        if (!kWhole && !inParts) {
+            deferred += entity.count;
+            return;
+        }
+        if (kWhole && kBegins(used, entity)) {
+            kFlush();
+        } else if (!kWhole) {
+            std::ranges::sort(kValues, [](const Candidate& left, const Candidate& right) {
+                return left.priority != right.priority ? left.priority > right.priority : left.present < right.present;
+            });
+        }
+        for (const Candidate& kEach : kValues) {
+            if (Filled now{.used = used, .spent = spent}; kPut(now, kBytesOf(kEach))) {
+                kSend(kEach);
+            } else {
+                ++deferred;
+            }
+        }
+    };
+    // The rule: in every publish, the value that waited longest among those
+    // that can go beside the player's does go, with what else waits of its
+    // entity where that fits. Whatever goes begins to wait anew, so a value
+    // waits for no more publishes that had room for it than values wait before
+    // it, and those in which one stood aside, below. One too large for what the player leaves keeps no turn from the
+    // others, nor from its own entity's. So what can go is settled first, and
+    // who goes after it.
+    EntityWaiting* own = nullptr;
+    Filled beside;
+    for (EntityWaiting& each : entitiesWaiting) {
+        if (present[candidates[each.first].present].entity == peer.player) {
+            own = &each;
+            for (const Candidate& kEach : kValuesOf(each)) {
+                static_cast<void>(kPut(beside, kBytesOf(kEach)));
+            }
+        }
     }
-    statistics.recordsDeferred += static_cast<std::uint64_t>(waiting - candidates.begin());
-    peer.recordsDeferred += static_cast<std::uint64_t>(waiting - candidates.begin());
+    const auto kBefore = [](const Candidate& left, const Candidate* right) {
+        return right == nullptr || left.priority > right->priority;
+    };
+    EntityWaiting* first = nullptr;
+    EntityWaiting* tooLarge = nullptr;
+    const Candidate* longest = nullptr;
+    const Candidate* longestTooLarge = nullptr;
+    for (EntityWaiting& each : entitiesWaiting) {
+        if (&each == own) {
+            continue;
+        }
+        for (const Candidate& kEach : kValuesOf(each)) {
+            Filled alone;
+            if (Filled with = beside; kPut(with, kBytesOf(kEach))) {
+                each.priority = std::max(each.priority, kEach.priority);
+                if (kBefore(kEach, longest)) {
+                    longest = &kEach;
+                    first = &each;
+                }
+            } else if (kPut(alone, kBytesOf(kEach)) && kBefore(kEach, longestTooLarge)) {
+                longestTooLarge = &kEach;
+                tooLarge = &each;
+            }
+        }
+    }
+    // One that no publish holds beside the player's goes before them once it
+    // waited for a second, and the player's after it if they can: never in two
+    // publishes in a row, so the player's wait for one more at the most.
+    const std::uint64_t kSecond = std::max<std::uint64_t>(
+        peer.accept.tickRateTicks / std::max<std::uint64_t>(peer.accept.tickRateSeconds, 1) / settings.statePeriod, 1);
+    const bool kAside =
+        own != nullptr && tooLarge != nullptr && longestTooLarge->priority >= kSecond && !peer.stoodAside;
+    peer.stoodAside = kAside;
+    if (kAside) {
+        first = tooLarge;
+        kSendEntity(*tooLarge, true);
+    }
+    if (own != nullptr) {
+        kSendEntity(*own, true);
+    }
+    if (first != nullptr && !kAside) {
+        kSendEntity(*first, true);
+    }
+    // The others whole, longest waiting first, ties in entity order, so a run
+    // repeats. Taken in that order from a heap, and only while there is room
+    // for the least that is waited for: the rest are deferred unsorted, as a
+    // large first sending defers thousands a turn.
+    std::size_t smallest = std::numeric_limits<std::size_t>::max();
+    for (EntityWaiting& each : entitiesWaiting) {
+        // Those that went are taken last and passed over.
+        if (&each == own || &each == first) {
+            each.count = 0;
+            each.priority = 0;
+        } else {
+            smallest = std::min(smallest, each.bytes);
+        }
+    }
+    const auto kAfter = [](const EntityWaiting& left, const EntityWaiting& right) {
+        return left.priority != right.priority ? left.priority < right.priority : left.first > right.first;
+    };
+    std::ranges::make_heap(entitiesWaiting, kAfter);
+    auto rest = entitiesWaiting.end();
+    while (rest != entitiesWaiting.begin() && spent + used + smallest + kStateHeaderRoom <= kAllowed) {
+        std::pop_heap(entitiesWaiting.begin(), rest, kAfter);
+        --rest;
+        if (rest->count > 0) {
+            kSendEntity(*rest, false);
+        }
+    }
+    for (const EntityWaiting& kEach : std::ranges::subrange(entitiesWaiting.begin(), rest)) {
+        deferred += kEach.count;
+    }
+    statistics.recordsDeferred += deferred;
+    peer.recordsDeferred += deferred;
     kFlush();
     // Nothing changed, yet the client still needs to hear which of its
     // input the server consumed: without it an idle player's predictions

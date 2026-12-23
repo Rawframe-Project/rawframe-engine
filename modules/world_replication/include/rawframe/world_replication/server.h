@@ -137,9 +137,13 @@ struct ServerReplicationSettings {
     std::uint32_t statePeriod = 1;
     /// State bytes one connection is sent per publish, datagram framing
     /// included and the transport's own not. When more has changed than
-    /// fits, what has waited longest goes first and the rest waits; the
-    /// connection's own player always goes first. The default is 64 KiB/s
-    /// at 60 publishes a second. A connection is sent less while what it
+    /// fits, the connection's own player goes first, then the value that has
+    /// waited longest of those that find room beside the player's, with all
+    /// that changed of its entity where that fits, then other entities that fit
+    /// whole. A value that finds none beside the player's goes before them once
+    /// it waited a second, and never in two publishes in a row. A server is
+    /// not made with a component whose value no publish or no datagram holds. The default is
+    /// 64 KiB/s at 60 publishes a second. A connection is sent less while what it
     /// was sent and has not said it received fills its window: two seconds
     /// of this budget, and no more than its transport holds unread beside
     /// the mappings.

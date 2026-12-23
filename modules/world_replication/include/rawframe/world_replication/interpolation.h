@@ -2,14 +2,18 @@
 
 // Snapshot interpolation: a client shows remote
 // entities as they were a little in the past, between two states it has
-// received, rather than jumping to each state as it arrives. The moment shown
+// received, rather than jumping to each state as it arrives. An entity is
+// shown as of one moment: the server sends what changed of it together, so a
+// component a state leaves out is as it was, and holds its value until the
+// entity's last state before the one it changes in. The moment shown
 // is a fixed number of ticks behind the newest tick the server is estimated
 // to have run; the estimate follows the least delayed state datagrams of the
 // last two seconds, so jitter moves it little.
 //
 // Tick blending: the client's own player, which interpolation leaves out,
 // changes tick by tick as predicted or heard; it is shown a tick late,
-// between its last two values by the time since the newer one arrived. A
+// between its last two states by the time since the newer one arrived, and
+// what did not change in the newer as it is by then. A
 // client given tick blending and no interpolation blends every entity so;
 // the client the bots participant builds pairs the two. It is
 // presentation only: prediction keeps its own state, and nothing is read
@@ -32,9 +36,9 @@ struct InterpolationSettings {
     const execution::MonotonicSource* clock = nullptr;
     /// Ticks the moment shown stays behind the server's estimated tick.
     std::uint32_t delay = 6;
-    /// Two states further apart than this are a jump, not movement: the
-    /// earlier is shown until this many ticks before the later, and only
-    /// then do the two blend.
+    /// An entity's states further apart than this are a jump, not movement:
+    /// the earlier value is shown until this many ticks before the later,
+    /// and only then do the two blend.
     std::uint32_t maximumSpan = 12;
     /// States kept per entity and component.
     std::uint32_t samples = 32;
@@ -47,8 +51,8 @@ struct TickBlendSettings {
     std::vector<schema::ComponentTypeId> blended;
     /// Where "now" comes from; it must outlive the client.
     const execution::MonotonicSource* clock = nullptr;
-    /// Two values further apart than this many ticks blend over the last
-    /// tick alone: what rested starts moving a tick late, and what jumped
+    /// Where an entity's last two states are further apart than this many
+    /// ticks, its values blend over the last tick alone: what rested starts moving a tick late, and what jumped
     /// far is not slid towards for long. A predicted value a correction
     /// changed, and the first, are shown at once.
     std::uint32_t maximumSpan = 12;
