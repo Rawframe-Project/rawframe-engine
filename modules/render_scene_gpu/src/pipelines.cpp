@@ -15,6 +15,7 @@
 #include "generated/places_container.h"
 #include "generated/post_container.h"
 #include "generated/probe_container.h"
+#include "generated/reexpose_container.h"
 #include "generated/reflect_container.h"
 #include "generated/resolve_container.h"
 #include "generated/scene_container.h"
@@ -123,7 +124,7 @@ Pipelines::~Pipelines() {
          {sceneShader,   tonemapShader, shadowShader,    temporalShader, skyShader,    meterShader,
           skinShader,    fxaaShader,    occlusionShader, bloomShader,    gatherShader, reflectShader,
           motionShader,  focusShader,   contactShader,   decalShader,    probeShader,  skiesShader,
-          resolveShader, postShader,    overlayShader,   overlaidShader, placesShader}) {
+          resolveShader, postShader,    overlayShader,   overlaidShader, placesShader, reexposeShader}) {
         static_cast<void>(mrhiDestroyShader(native, kShader));
     }
     for (auto& [kProgram, shading] : programs) {
@@ -187,6 +188,7 @@ result::Status Pipelines::make() {
     RAWFRAME_TRY(makeShader(kTemporalContainer, temporalShader));
     RAWFRAME_TRY(makeShader(kSkyContainer, skyShader));
     RAWFRAME_TRY(makeShader(kMeterContainer, meterShader));
+    RAWFRAME_TRY(makeShader(kReexposeContainer, reexposeShader));
     // Each vertex's position, then each draw's placement, then the rest of
     // each vertex, then its position as it was the frame before.
     static constexpr std::array<mrhiVertexBufferLayout, 4> kBuffers = {
@@ -357,6 +359,23 @@ result::Status Pipelines::make() {
         metering.entryLength = kEntry.size();
         RAWFRAME_TRY(ask(metering, *kAsked));
     }
+    mrhiGraphicsPipelineDef exposing = mrhiDefaultGraphicsPipelineDef();
+    constexpr std::string_view kExposeLabel = "rawframe.scene.reexpose";
+    exposing.label = kExposeLabel.data();
+    exposing.labelLength = kExposeLabel.size();
+    exposing.shader = reexposeShader;
+    exposing.vertexEntry = "vs";
+    exposing.vertexEntryLength = 2;
+    exposing.fragmentEntry = "fs";
+    exposing.fragmentEntryLength = 2;
+    exposing.colorTargetCount = 1;
+    exposing.colorTargets[0].format = kSceneFormat;
+    exposing.colorTargets[0].blend = true;
+    exposing.colorTargets[0].color = {
+        .srcFactor = mrhi_blendZero, .dstFactor = mrhi_blendSrc, .operation = mrhi_blendAdd};
+    exposing.colorTargets[0].alpha = {
+        .srcFactor = mrhi_blendZero, .dstFactor = mrhi_blendOne, .operation = mrhi_blendAdd};
+    RAWFRAME_TRY(ask(exposing, reexpose));
     // The temporal pass: the frame and the picture before, into the
     // picture kept for the next.
     mrhiGraphicsPipelineDef resolving = mrhiDefaultGraphicsPipelineDef();
@@ -823,6 +842,7 @@ result::Result<bool> Pipelines::ready() {
                      &sky,
                      &histogram,
                      &adapt,
+                     &reexpose,
                      &temporal,
                      &tonemap});
 }

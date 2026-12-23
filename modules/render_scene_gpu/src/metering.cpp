@@ -82,8 +82,8 @@ result::Status Metering::addPasses(mrhiResourceId scene) {
         return {};
     }
     // The histogram counts the frame; the adaptation reads it and moves the
-    // exposure the next frame draws with, which nothing in this frame reads
-    // after it: never culled. Both bind the container's whole table, so
+    // exposure the next frame draws with, which nothing in this frame need
+    // read after it: never culled. Both bind the container's whole table, so
     // both name all it holds.
     const std::array<mrhiAccess, 4> kCounting = {wholeOf(scene, mrhi_accessSampled),
                                                  wholeOf(exposure_, mrhi_accessStorageReadWrite),
@@ -105,6 +105,20 @@ result::Status Metering::addPasses(mrhiResourceId scene) {
     adaptingDef.neverCull = true;
     if (const mrhiResult kAdded = mrhiAddPass(native_, &adaptingDef, &adaptPass_); kAdded != mrhi_success) {
         return failed("the metering's adaptation could not be added", kAdded);
+    }
+    if (!atOnce()) {
+        return {};
+    }
+    const mrhiAccess kReads = wholeOf(exposure_, mrhi_accessStorageRead);
+    mrhiPassDef exposingDef = mrhiDefaultPassDef();
+    exposingDef.colorTargets[0].resource = scene;
+    exposingDef.colorTargets[0].load = mrhi_loadKeep;
+    exposingDef.colorTargets[0].store = mrhi_storeKeep;
+    exposingDef.colorTargetCount = 1;
+    exposingDef.accesses = &kReads;
+    exposingDef.accessCount = 1;
+    if (const mrhiResult kAdded = mrhiAddPass(native_, &exposingDef, &reexposePass_); kAdded != mrhi_success) {
+        return failed("a cut's exposure could not be added", kAdded);
     }
     return {};
 }
@@ -154,11 +168,27 @@ Metering::record(const Pipelines& pipelines, mrhiResourceId scene, std::uint32_t
         (outcome = mrhiPass_End(native_, adaptPass_)) != mrhi_success) {
         return failed("the metering's adaptation could not be recorded", outcome);
     }
+    if (!atOnce()) {
+        return {};
+    }
+    const mrhiBinding kExposure = bufferAt(0, exposure_, sizeof(ExposureBlock));
+    if (mrhiResult outcome = mrhi_success;
+        (outcome = mrhiPass_Begin(native_, reexposePass_)) != mrhi_success ||
+        (outcome = mrhiPass_SetGraphicsPipeline(native_, reexposePass_, pipelines.reexpose.pipeline)) != mrhi_success ||
+        (outcome = mrhiPass_SetBindings(native_, reexposePass_, 0, &kExposure, 1)) != mrhi_success ||
+        (outcome = mrhiPass_Draw(native_, reexposePass_, 3, 1, 0, 0)) != mrhi_success ||
+        (outcome = mrhiPass_End(native_, reexposePass_)) != mrhi_success) {
+        return failed("a cut's exposure could not be recorded", outcome);
+    }
     return {};
 }
 
 void Metering::ended(bool submitted) noexcept {
     carried_ = submitted && metered_;
+}
+
+bool Metering::atOnce() const noexcept {
+    return meter_.snap[0] > 0.5F;
 }
 
 bool Metering::metered() const noexcept {

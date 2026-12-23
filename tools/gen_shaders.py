@@ -161,6 +161,7 @@ CONTAINERS = (
     ("render_scene_gpu", "places"),
     ("render_scene_gpu", "skies"),
     ("render_scene_gpu", "resolve"),
+    ("render_scene_gpu", "reexpose"),
     ("render_scene_gpu", "fxaa"),
     ("render_scene_gpu", "overlay"),
     ("render_scene_gpu", "overlaid"),

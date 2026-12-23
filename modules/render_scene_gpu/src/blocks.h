@@ -130,7 +130,8 @@ struct SlotBlock {
 static_assert(sizeof(SlotBlock) == 80, "the scene's shaders read a shadow square as 80 bytes");
 
 /// The exposure the device holds: its EV100 and the factor it
-/// scales light by, 1 / (1.2 * 2^EV100).
+/// scales light by, 1 / (1.2 * 2^EV100); and, once metered, that factor over
+/// the one of the frame it was metered from.
 struct ExposureBlock {
     std::array<float, 4> value{};
 };
