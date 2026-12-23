@@ -148,10 +148,17 @@ result::Status DevicePlaces::hold(const render_scene::SceneFrame& frame, render:
         if (found == held_.end()) {
             Held made{.source = kProbe.places, .words = wordsOf(*kProbe.places)};
             made.bytes = made.words.size() * sizeof(std::uint32_t);
-            for (const light_volume::Seen& kSeen : kProbe.places->seen) {
-                for (std::size_t way = 0; way < kWays; ++way) {
-                    made.open[way] +=
-                        static_cast<float>(kSeen.outside[way]) / 255 / static_cast<float>(kProbe.places->seen.size());
+            // A place inside a wall is not in the room, as the surfaces have it
+            // (places.slang): it counts only where all are.
+            const auto kInside = [](const light_volume::Seen& seen) {
+                return seen.backs > 64;
+            };
+            const std::vector<light_volume::Seen>& kAll = kProbe.places->seen;
+            const auto kBuried = static_cast<std::size_t>(std::ranges::count_if(kAll, kInside));
+            const std::size_t kCounted = kBuried == kAll.size() ? kAll.size() : kAll.size() - kBuried;
+            for (const light_volume::Seen& kSeen : kAll) {
+                for (std::size_t way = 0; way < kWays && (kCounted == kAll.size() || !kInside(kSeen)); ++way) {
+                    made.open[way] += static_cast<float>(kSeen.outside[way]) / 255 / static_cast<float>(kCounted);
                 }
             }
             mrhiBufferDef def = mrhiDefaultBufferDef();

@@ -135,10 +135,12 @@ RAWFRAME_TEST(ARoomIsLitByWhatItsPlacesSeeOfTheSky) {
     }
 
     // A closed room gets what its probe's picture shows of its walls, as one
-    // without a volume does; and the open room in a closed one nothing.
+    // without a volume does; and the open room in a closed one nothing, though
+    // every other place of that one lies in its walls and sees the outside.
     auto closed = std::make_shared<light_volume::Volume>(*kRoom);
-    for (light_volume::Seen& each : closed->seen) {
-        each.outside = {};
+    for (std::size_t at = 0; at < closed->seen.size(); ++at) {
+        closed->seen[at].backs = at % 2 == 0 ? 0 : 255;
+        closed->seen[at].outside.fill(at % 2 == 0 ? 0 : 255);
     }
     render_scene::SceneProbe green{
         .position = {0.3F, 0.2F, -1}, .half = {2, 2, 2}, .environment = kGreen, .intensity = 9000};

@@ -6,6 +6,7 @@
 #include "rawframe/render_scene/frames.h"
 #include "rawframe/render_scene/still.h"
 #include "rawframe/render_scene_gpu/captures.h"
+#include "rawframe/render_scene_gpu/errors.h"
 #include "rawframe/render_scene_gpu/registrar.h"
 #include "rawframe/render_scene_gpu/renderer.h"
 #include "rawframe/render_scene_gpu/states.h"
@@ -96,7 +97,7 @@ public:
         return {};
     }
 
-    void runHostPhase(composition::HostPhase /*phase*/, const composition::HostFrame& /*frame*/) noexcept override {
+    void runHostPhase(composition::HostPhase /*phase*/, const composition::HostFrame& frame) noexcept override {
         if (frames_ == nullptr || failed_) {
             return;
         }
@@ -188,10 +189,14 @@ public:
         scene_->resize(kPlanned->first, kPlanned->second);
         if (capturing_.has_value()) {
             renderer_->prepare(&*capturing_, meshes_, textures_);
-            if (!asked_) {
+            // The first frame of it may be what asks for a pipeline or an
+            // upload: its light is read only after one that lacked nothing.
+            capturingSince_ = capturingSince_.value_or(frame.now);
+            if (!asked_ && renderer_->statistics().frames > drawnBefore_ && renderer_->settled()) {
                 renderer_->capture();
                 asked_ = true;
             }
+            neverWhole_ = !asked_ && frame.now - *capturingSince_ >= kMostCaptureWait;
         } else {
             // In split-screen the players' views draw the scene, as a
             // split preview's do.
@@ -403,10 +408,21 @@ public:
         }
         capturing_ = std::move(frame);
         asked_ = false;
+        drawnBefore_ = renderer_->statistics().frames;
+        capturingSince_.reset();
         return true;
     }
 
-    std::optional<LightCapture> captured() override {
+    result::Result<std::optional<LightCapture>> captured() override {
+        if (std::exchange(neverWhole_, false)) {
+            capturing_.reset();
+            return std::unexpected<result::Error>{
+                result::fail(result::ErrorClass::Unavailable,
+                             kSceneGpuDomain,
+                             code(SceneGpuError::State),
+                             "a frame to capture still lacked something it draws with after the longest wait")
+                    .error()};
+        }
         if (renderer_ == nullptr || !capturing_.has_value() || !asked_) {
             return std::nullopt;
         }
@@ -675,9 +691,13 @@ private:
     /// And each render texture's view's.
     std::vector<render_scene::Stillness> textureStillness_;
     /// The frame a tool asked to capture, and whether the renderer was
-    /// asked to read it.
+    /// asked to read it; the frames drawn before it, when it was first
+    /// drawn, and whether it lacked something for the longest wait.
     std::optional<render_scene::SceneFrame> capturing_;
     bool asked_ = false;
+    std::uint64_t drawnBefore_ = 0;
+    std::optional<execution::MonotonicInstant> capturingSince_;
+    bool neverWhole_ = false;
     bool failed_ = false;
     /// The frames done the scene was told of.
     std::uint64_t paced_ = 0;

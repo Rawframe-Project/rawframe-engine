@@ -101,12 +101,20 @@ public:
             }
         }
         if (pending_) {
-            std::optional<render_scene_gpu::LightCapture> light = captures_->captured();
-            if (!light.has_value()) {
+            auto light = captures_->captured();
+            if (light.has_value() && !light->has_value()) {
                 return;
             }
-            faces_[face_].light = std::move(*light);
             pending_ = false;
+            if (!light.has_value()) {
+                // No picture is better than one with something missing.
+                missed(wanted_[at_],
+                       "a reflection probe's frame lacked something to the last: its picture is not baked");
+                face_ = 0;
+                ++at_;
+                return;
+            }
+            faces_[face_].light = std::move(**light);
             if (++face_ == faces_.size()) {
                 write(wanted_[at_]);
                 face_ = 0;
@@ -162,6 +170,16 @@ private:
         }
     }
 
+    /// The probe has no picture from this bake, for `why`.
+    void missed(const Wanted& probe, std::string_view why) {
+        ++notBaked_;
+        emitter_.log(diagnostics::Severity::Warning,
+                     kNotBaked,
+                     why,
+                     {diagnostics::field("texture", graph::nodeIdText(probe.environment)),
+                      diagnostics::field("path", (std::filesystem::path{directory_} / probe.path).generic_string())});
+    }
+
     /// The probe's six faces resampled into its picture, written as
     /// Radiance where its texture is.
     void write(const Wanted& probe) {
@@ -175,12 +193,7 @@ private:
             written = base::replaceFile(kFile, kBytes);
         }
         if (!written) {
-            ++notBaked_;
-            emitter_.log(diagnostics::Severity::Warning,
-                         kNotBaked,
-                         "a reflection probe's picture could not be written",
-                         {diagnostics::field("texture", graph::nodeIdText(probe.environment)),
-                          diagnostics::field("path", kFile.generic_string())});
+            missed(probe, "a reflection probe's picture could not be written");
             return;
         }
         ++baked_;
