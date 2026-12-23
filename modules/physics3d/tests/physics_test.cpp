@@ -256,6 +256,17 @@ RAWFRAME_TEST(ASensorIsEnteredAndLeftOnce) {
     RAWFRAME_EXPECT(inside > 15 && inside < 30);
     // A sensor pushes nothing.
     RAWFRAME_EXPECT(std::abs(scene.velocity(kBallEntity).x - 6) < 0.001F);
+    // A lift that stands in it is inside and touches nothing.
+    const world::EntityHandle kLift = scene.body(Body3D{.motion = static_cast<std::uint8_t>(Motion::Kinematic),
+                                                        .shape = static_cast<std::uint8_t>(Shape::Box),
+                                                        .width = 0.5F,
+                                                        .height = 0.5F,
+                                                        .depth = 0.5F},
+                                                 {});
+    scene.run(2);
+    for (const world::EntityHandle kEach : {kLift, kZone}) {
+        RAWFRAME_EXPECT(scene.contact(kEach).overlapping == 1 && scene.contact(kEach).touching == 0);
+    }
 }
 
 RAWFRAME_TEST(RaysFindBodiesNowAndThen) {

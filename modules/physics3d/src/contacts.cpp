@@ -29,6 +29,10 @@ bool dynamic(const m3World* world, m3ShapeId shape) {
 /// edge that a body passes, or a level seam that it rolls over: nothing there
 /// holds it. Of two that nothing moves there never is one.
 bool touches(const m3World* world, const m3ContactData& contact) {
+    // A sensor is overlapped, not touched.
+    if (m3Shape_IsSensor(world, contact.shapeIdA) || m3Shape_IsSensor(world, contact.shapeIdB)) {
+        return false;
+    }
     const std::span kImpulses =
         std::span{contact.normalImpulses}.first(static_cast<std::size_t>(std::max(contact.pointCount, 0)));
     return !kImpulses.empty() && (std::ranges::any_of(kImpulses,
