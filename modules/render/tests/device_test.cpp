@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <maul-rhi/device.h>
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/frame.h>
@@ -302,6 +303,25 @@ RAWFRAME_TEST(ASoftwareDeviceIsARasterizerOnTheCpuThoughAGpuIsListedFirst) {
         }
     }
     RAWFRAME_EXPECT(false);
+}
+
+RAWFRAME_TEST(EveryAdapterIsTriedBeforeTheDeviceFails) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    // More passes a frame than any device counts: none can be made with them.
+    auto device = render::Device::request(
+        {.adapters = render::Adapters::Any, .framePasses = std::numeric_limits<std::uint32_t>::max()});
+    RAWFRAME_EXPECT(device.has_value());
+    if (!device.has_value()) {
+        return;
+    }
+    RAWFRAME_EXPECT(!openToTheEnd(**device).has_value());
+    const std::vector<std::string>& found = kDevice->adapter()->found;
+    const auto kRefused = (*device)->refusedAdapters();
+    RAWFRAME_EXPECT(kRefused.size() == found.size() && kRefused.back().name == found.back() &&
+                    !kRefused.back().why.empty());
 }
 
 RAWFRAME_TEST(AnAdapterIsNamedByAPartOfItsName) {

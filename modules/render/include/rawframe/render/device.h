@@ -183,6 +183,12 @@ struct AdapterDescription {
     bool timestamps = false;
 };
 
+/// An adapter that made no device, and why.
+struct RefusedAdapter {
+    std::string name;
+    std::string why;
+};
+
 /// A texture another process shares, as its maker described it: plain
 /// data, every field hostile to the importer. Its handles are the maker's
 /// own (an NT handle on Windows, a file descriptor on Linux and Android, a
@@ -267,11 +273,14 @@ public:
 
     /// Moves the opening on: true once the device is ready, false while it
     /// is still opening, and an error once it failed (`NoAdapter` when no
-    /// adapter the settings allow answered). Never waits.
+    /// adapter the settings allow answered). Where an adapter makes no device
+    /// the next one is tried. Never waits.
     [[nodiscard]] result::Result<bool> open();
 
     /// Once found.
     [[nodiscard]] const std::optional<AdapterDescription>& adapter() const noexcept;
+    /// Those that made no device, in the order they were tried.
+    [[nodiscard]] std::span<const RefusedAdapter> refusedAdapters() const noexcept;
 
     /// The device, once ready; for the rendering cluster only.
     [[nodiscard]] mrhiDevice* native() const noexcept;

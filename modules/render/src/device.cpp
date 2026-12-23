@@ -298,8 +298,16 @@ struct Device::State {
     mrhiAdapterId chosen{};
     std::optional<AdapterDescription> adapter;
     std::map<std::uint64_t, Held> surfaces;
-    /// The names of the adapters that could have served, until one is opened.
+    /// The adapters that may serve, the one the settings name first and then the
+    /// fastest kind, and which is tried after the one that is; the names of all.
+    struct Serving {
+        mrhiAdapterId id{};
+        std::string name;
+    };
+    std::vector<Serving> serving;
+    std::size_t next = 0;
     std::vector<std::string> names;
+    std::vector<RefusedAdapter> refused;
     /// The first surface associated before the adapters were asked for.
     std::optional<mrhiSurfaceId> compatible;
     std::optional<result::Error> failure;
@@ -397,22 +405,51 @@ struct Device::State {
                           : "the runtime's adapter did not answer");
     }
 
-    /// Chooses among those found: the one the settings name, or the first.
-    bool choose() {
-        std::vector<mrhiAdapterId> serving;
+    /// Lists those that may serve, in the order they are tried. Whether there
+    /// is one.
+    bool list() {
         for (const mrhiAdapterId kEach : listed()) {
             mrhiAdapterInfo info{};
             if (mrhiAdapter_GetInfo(instance, kEach, &info) == mrhi_success &&
                 (settings.adapters != Adapters::Software || info.kind == mrhi_adapterSoftware)) {
-                serving.push_back(kEach);
                 names.emplace_back(info.name, info.nameLength);
+                serving.push_back({.id = kEach, .name = names.back()});
             }
         }
-        if (serving.empty()) {
-            return false;
+        if (const auto kNamed = adapterNamed(names, settings.adapter); kNamed.has_value()) {
+            const auto kPlace = serving.begin() + static_cast<std::ptrdiff_t>(*kNamed);
+            std::rotate(serving.begin(), kPlace, kPlace + 1);
         }
-        chosen = serving[adapterNamed(names, settings.adapter).value_or(0)];
-        return true;
+        return !serving.empty();
+    }
+
+    /// Opens the next of those that may serve, past each that refuses at once;
+    /// the last one's refusal where there is no other.
+    result::Status openNext() {
+        for (;;) {
+            chosen = serving[next++].id;
+            result::Status opening = openChosen();
+            if (opening.has_value() || !refuses(opening.error())) {
+                return opening;
+            }
+        }
+    }
+
+    /// The adapter chosen makes no device, for `why`. Whether another is left
+    /// to try; where none is, the device failed.
+    bool refuses(const result::Error& why) {
+        mrhiDestroyDevice(std::exchange(device, nullptr));
+        std::string reason{why.description()};
+        for (const result::ContextField& each : why.context()) {
+            reason.append(": ").append(each.value);
+        }
+        refused.push_back({.name = serving[next - 1].name, .why = std::move(reason)});
+        adapter.reset();
+        if (next < serving.size()) {
+            return true;
+        }
+        static_cast<void>(fail(why.clone()));
+        return false;
     }
 
     /// Why no adapter served, as the settings asked for one.
@@ -434,8 +471,7 @@ struct Device::State {
         return std::unexpected<result::Error>{std::move(error)};
     }
 
-    /// The adapters found: the first the settings allow, best first by
-    /// Maul RHI's order, is opened.
+    /// The adapters found: the first that may serve is opened.
     result::Status found(const mrhiInstanceNotification& record) {
         if (record.outcome != mrhi_success) {
             return fail(failed("the adapters could not be listed", record.outcome).error());
@@ -444,30 +480,37 @@ struct Device::State {
             if (const result::Status kChosen = chooseTheRuntimes(); !kChosen.has_value()) {
                 return fail(kChosen.error().clone());
             }
-        } else if (!choose()) {
+            result::Status opening = openChosen();
+            return opening.has_value() ? std::move(opening) : fail(std::move(opening.error()));
+        }
+        if (!list()) {
             result::Error none = refuse(result::ErrorClass::NotFound, RenderError::NoAdapter, noneWhy()).error();
             if (const std::string kSeen = vulkanDevicesSeen(); !kSeen.empty()) {
                 none = std::move(none).withContext("vulkan", kSeen);
             }
             return fail(std::move(none));
         }
+        return openNext();
+    }
+
+    /// Asks for a device on the adapter chosen, whose answer comes later.
+    result::Status openChosen() {
         mrhiAdapterInfo info{};
         if (const mrhiResult kRead = mrhiAdapter_GetInfo(instance, chosen, &info); kRead != mrhi_success) {
-            return fail(failed("the adapter could not be read", kRead).error());
+            return failed("the adapter could not be read", kRead);
         }
         // A runtime presents from its own adapter, which may be a GPU.
         if (settings.adapters == Adapters::Software && info.kind != mrhi_adapterSoftware) {
-            return fail(refuse(result::ErrorClass::NotFound,
-                               RenderError::NoAdapter,
-                               "the runtime's adapter is not a software rasterizer")
-                            .error());
+            return refuse(result::ErrorClass::NotFound,
+                          RenderError::NoAdapter,
+                          "the runtime's adapter is not a software rasterizer");
         }
         mrhiFeatures features{};
         if (const mrhiResult kRead = mrhiAdapter_GetFeatures(instance, chosen, &features); kRead != mrhi_success) {
-            return fail(failed("the adapter's features could not be read", kRead).error());
+            return failed("the adapter's features could not be read", kRead);
         }
         adapter = AdapterDescription{.name = std::string{info.name, info.nameLength},
-                                     .found = std::exchange(names, {}),
+                                     .found = names,
                                      .software = info.kind == mrhi_adapterSoftware,
                                      .blockCompression = features.textureCompressionBc,
                                      .astc = features.textureCompressionAstc,
@@ -518,11 +561,11 @@ struct Device::State {
             void* physical = nullptr;
             if (const mrhiResult kDescribed = mrhiInstance_DescribeVulkanDevice(instance, &def, &create, &physical);
                 kDescribed != mrhi_success) {
-                return fail(failed("the device could not be described for the runtime", kDescribed).error());
+                return failed("the device could not be described for the runtime", kDescribed);
             }
             auto made = settings.vulkan->device(physical, create, reinterpret_cast<void*>(adopted->loader.entry()));
             if (!made.has_value()) {
-                return fail(std::move(made.error()));
+                return std::unexpected<result::Error>{std::move(made.error())};
             }
             adopted->device = static_cast<VkDevice>(*made);
             adopt.chain.type = mrhi_structDeviceVulkanAdopt;
@@ -532,7 +575,7 @@ struct Device::State {
         mrhiRequestId request{};
         if (const mrhiResult kMade = mrhiCreateDevice(instance, &def, &device, &request); kMade != mrhi_success) {
             device = nullptr;
-            return fail(failed("the device could not be made", kMade).error());
+            return failed("the device could not be made", kMade);
         }
         phase = Phase::Opening;
         return {};
@@ -604,7 +647,15 @@ result::Result<bool> Device::open() {
             RAWFRAME_TRY(state.found(record));
         } else if (record.kind == mrhi_instanceDeviceReady && state.phase == Phase::Opening) {
             if (record.outcome != mrhi_success) {
-                RAWFRAME_TRY(state.fail(failed("the device did not open", record.outcome).error()));
+                const result::Error kWhy = failed("the device did not open", record.outcome).error();
+                if (state.settings.vulkan != nullptr) {
+                    RAWFRAME_TRY(state.fail(kWhy.clone()));
+                }
+                if (!state.refuses(kWhy)) {
+                    return std::unexpected<result::Error>{state.failure->clone()};
+                }
+                RAWFRAME_TRY(state.openNext());
+                continue;
             }
             state.phase = Phase::Ready;
             // Read once made; not held past it.
@@ -616,6 +667,10 @@ result::Result<bool> Device::open() {
 
 const std::optional<AdapterDescription>& Device::adapter() const noexcept {
     return state_->adapter;
+}
+
+std::span<const RefusedAdapter> Device::refusedAdapters() const noexcept {
+    return state_->refused;
 }
 
 mrhiDevice* Device::native() const noexcept {
