@@ -51,7 +51,7 @@ static inline int32_t m3CellFromF(float f, float nanPark)
 // integration order, constants). It is part of the snapshot config hash,
 // so a snapshot from another behavior revision is refused instead of
 // silently diverging.
-#define M3_SOLVER_REV 42
+#define M3_SOLVER_REV 44
 
 // Def cookies: a def that did not come from its m3Default*Def factory
 // is rejected loudly (the Maul2D pattern).
@@ -711,6 +711,7 @@ typedef struct m3Voxels
     int32_t* voxelRefCounts;
     struct m3VoxelSurface* voxelSurface; // derived, not snapshot
     int32_t* voxelShape;                 // owning shape per slot, -1 free
+    int32_t* voxelTwin;                  // derived: the next lower slot in its place, or -1
     int32_t* voxelNeighbors;             // derived: 6 welded slots per
     // Each slot's surface tree, M3_VOXEL_TREE_BYTES sized for
     // M3_MAX_VOXEL_SURFACE_BOXES boxes and taken when a chunk first lands in the
