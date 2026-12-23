@@ -592,6 +592,16 @@ RAWFRAME_TEST(ALitEffectKnowsItsBody) {
                         [](const ShadowCell& cell) {
                             return cell[0] > 0x3000;
                         }));
+    // And the same one where a parameter makes them as large.
+    behind.size.parameter = 0;
+    toward.size.parameter = 0;
+    Rig turned{effectOf({behind, toward}, {{.name = "girth", .value = 1}})};
+    static_cast<void>(turned.place(-5));
+    turned.emitters = rig.emitters;
+    turned.materials = rig.materials;
+    turned.viewer = rig.viewer;
+    static_cast<void>(turned.run(12, 0.125F));
+    RAWFRAME_EXPECT(turned.frame.shadowCells == rig.frame.shadowCells);
 }
 
 RAWFRAME_TEST(APausedWorldIsShadedForTheEyeItIsSeenBy) {

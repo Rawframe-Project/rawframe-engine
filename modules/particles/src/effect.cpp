@@ -368,7 +368,7 @@ mvfxResult createEffect(
     }
     std::vector<float> parameters;
     for (const vfx::Parameter& kParameter : effect.parameters) {
-        parameters.insert(parameters.end(), {kParameter.value, 0, 0, 0});
+        parameters.insert(parameters.end(), 4, kParameter.value);
     }
     mvfxEffectDef def = mvfxDefaultEffectDef();
     def.emitters = emitters.data();
