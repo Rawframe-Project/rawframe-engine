@@ -165,8 +165,8 @@ struct Corner
     // and where this is across the particle, one at its edge.
     [[vk::location(5)]] float3 body;
     [[vk::location(6)]] float3 across;
-    // The shares of the sun's light and of the light from above that reach
-    // it; and one where light falls on it.
+    // The share of the sun's light that reaches it, and that of the light
+    // from around that does so straight; and one where light falls on it.
     [[vk::location(7)]] float3 lit;
     // The cosine and the sine of its angle.
     [[vk::location(8)]] float2 angled;
@@ -283,11 +283,14 @@ float signedByte(uint word, uint at)
     return max(float(int(word << (24u - 8u * at)) >> 24) / 127.0, -1.0);
 }
 
-// What of the sun's light and of the light from above is left a particle
-// however deep in its body it stands: steam takes next to none of the light
-// and scatters it on, many times, so its inside is grey and not black. What a
-// dark smoke takes is its color's.
-static const float2 kLeast = float2(0.2, 0.15);
+// What of the sun's light is left a particle however deep in its body it
+// stands, and what of the light from around: steam takes next to none of the
+// light and scatters it on, many times, so its inside is grey and not black.
+// What a dark smoke takes is its color's. The light from around that has come
+// so deep has lost where it came from: it is the mean of all sides, in its
+// own hue. Both followed through a plume of 420 puffs, by day and at dusk.
+static const float kLeast = 0.2;
+static const float kFromAll = 0.8;
 
 // What wear leaves of a puff on the mean, as `wornTo` in effect.cpp has it: a
 // particle's opacity comes with it, for its body to be shaded by.
@@ -400,10 +403,7 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
         // The sun's cover, fine or coarse, the other nought; and the sky's.
         const float2 deep = unpackHalf2x16ToFloat(particle.cell.z) + float2(unpackHalf2x16ToFloat(particle.cell.w).x, 0.0);
         const float2 passed = exp(-max(deep, float2(0.0)));
-        const float2 left = lerp(kLeast, float2(1.0), passed);
-        corner.lit = float3(left.x * reached / 5.0,
-                            left.y,
-                            1.0);
+        corner.lit = float3(lerp(kLeast, 1.0, passed.x) * reached / 5.0, passed.y, 1.0);
     }
     return corner;
 }
@@ -461,14 +461,14 @@ static const float kAheadWay = 0.5;
 static const float kAhead = 5.0;
 static const float kOwnAhead = 1.5;
 static const float kDeep = 2.0;
-// How much of its color the light from around loses, scattered about.
-static const float kMixed = 0.65;
 
-// What `around` gives a surface that faces `normal`.
-float3 facing(float4 around[4], float3 normal)
+// What `around` gives what faces `normal` in a body: the share `open` of it
+// straight, and of the rest what comes through the body, from all sides.
+float3 facing(float4 around[4], float3 normal, float open)
 {
-    return max(around[0].rgb + around[1].rgb * normal.x + around[2].rgb * normal.y + around[3].rgb * normal.z,
-               float3(0.0));
+    const float3 straight = max(
+        around[0].rgb + around[1].rgb * normal.x + around[2].rgb * normal.y + around[3].rgb * normal.z, float3(0.0));
+    return straight * open + around[0].rgb * (kFromAll * (1.0 - open));
 }
 
 // The light a white particle gives back toward the eye, in physical units:
@@ -503,17 +503,16 @@ float3 lightOn(Corner corner, float3 bent, float opacity)
     const float ahead = straight * (kAhead * exp(-depth) * (1.0 - 0.5 * opacity) + kOwnAhead * thin * thin * exp(-0.6 * depth));
     const float3 sun = view.light.sun.rgb *
                        ((lerp(wrapped, 1.0, kWithin) + ahead) * corner.lit.x / 3.14159265);
-    float3 around = facing(view.light.around, normal) * (1.0 - corner.rooms.y - corner.rooms.w);
+    float3 around = facing(view.light.around, normal, corner.lit.y) * (1.0 - corner.rooms.y - corner.rooms.w);
     if (corner.rooms.y > 0.0)
     {
-        around += facing(view.light.rooms[uint(corner.rooms.x)].around, normal) * corner.rooms.y;
+        around += facing(view.light.rooms[uint(corner.rooms.x)].around, normal, corner.lit.y) * corner.rooms.y;
     }
     if (corner.rooms.w > 0.0)
     {
-        around += facing(view.light.rooms[uint(corner.rooms.z)].around, normal) * corner.rooms.w;
+        around += facing(view.light.rooms[uint(corner.rooms.z)].around, normal, corner.lit.y) * corner.rooms.w;
     }
-    const float3 mixed = lerp(around, float3(dot(around, float3(0.2126, 0.7152, 0.0722))), kMixed);
-    return sun + mixed * corner.lit.y;
+    return sun + around;
 }
 
 // How much of a noise is left where a pixel is `wide` of its texels and its

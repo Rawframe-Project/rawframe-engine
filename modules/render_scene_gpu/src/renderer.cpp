@@ -882,6 +882,7 @@ struct SceneRenderer::State {
                                          .sunMap = kKey(shadows->sunMap()),
                                          .uploadBytes = kParticleBytes,
                                          .timed = &open}));
+        unfinished = unfinished || particles->waits();
         RAWFRAME_TRY(capturing->declare(models->scene(), open.width, open.height, now.block.exposure[0]));
         RAWFRAME_TRY(metering->addPasses(models->scene()));
         RAWFRAME_TRY(temporal->addPass(models->scene(), models->motion(), models->depth()));
