@@ -18,6 +18,7 @@
 #include "particles.h"
 #include "picture.h"
 #include "pipelines.h"
+#include "places.h"
 #include "post.h"
 #include "probes.h"
 #include "rawframe/cover_gpu/covers.h"
@@ -102,6 +103,7 @@ struct SceneRenderer::State {
     std::optional<DecalAtlas> decalAtlas;
     /// The reflection probes' pictures.
     std::optional<ProbeAtlas> probeAtlas;
+    std::optional<DevicePlaces> places;
     /// Its motion blur, when a view asks.
     std::optional<MotionBlurPass> motionBlur;
     /// Its depth of field, when a view asks.
@@ -293,7 +295,7 @@ struct SceneRenderer::State {
         // The light of each reflection probe's picture, if it is one, and the
         // pictures the atlas is to draw and does not hold already.
         for (const render_scene::SceneProbe& kProbe : scene.probes) {
-            if (probeAtlas->knows(kProbe.environment)) {
+            if (kProbe.environment == 0 || probeAtlas->knows(kProbe.environment)) {
                 continue;
             }
             const std::shared_ptr<const texture::Texture> kPicture = textureGiven(kProbe.environment);
@@ -418,6 +420,10 @@ struct SceneRenderer::State {
         open.uploads->needs(kParticleBytes);
         render::UploadShare share =
             open.uploads->share(this, limits.uploadBytesPerFrame - std::min(limits.uploadBytesPerFrame, needed));
+        // The rooms first: they are small, and one that comes into view at a
+        // cut is then lit by place from its first frame.
+        RAWFRAME_TRY(places->hold(*frame, share));
+        unfinished = unfinished || places->waits();
         RAWFRAME_TRY(stood->hold(*frame, share));
         const std::map<std::uint64_t, const HeldMesh*> kUsable = meshesOf(*frame, meshes, share);
         texturesOf(*frame, share);
@@ -580,7 +586,17 @@ struct SceneRenderer::State {
         now.block.decals = {decalAtlas->drawn() > 0 ? 1.0F : 0.0F, 0, 0, 0};
         now.block.mode = {static_cast<float>(frame->mode), 0, 0, 0};
         RAWFRAME_TRY_ASSIGN(const bool kProbing, made(!frame->probes.empty(), Effect::Probes));
-        RAWFRAME_TRY(probeAtlas->declare(*frame, kProbing, *textures, writes));
+        RAWFRAME_TRY(probeAtlas->declare(*frame, kProbing, *textures));
+        // The rooms lit by place, told in the probes' blocks before anything
+        // reads those.
+        RAWFRAME_TRY_ASSIGN(const bool kPlacing,
+                            made(std::ranges::any_of(frame->probes,
+                                                     [](const render_scene::SceneProbe& probe) {
+                                                         return probe.places != nullptr;
+                                                     }),
+                                 Effect::Places));
+        RAWFRAME_TRY(places->declare(*frame, kPlacing, now.block, probeAtlas->rooms(), writes));
+        RAWFRAME_TRY(probeAtlas->declareBlocks(places->litBytes(), writes));
         probeAtlas->giveRooms(now.block.air, *frame, frame->air.albedo);
         now.sky.air = skyAirOf(now.block.air, now.block.environment[3] > 0.5F);
         RAWFRAME_TRY(occlusion->declare(*frame, kSurfaces && kOccluding, now.block, open.width, open.height, writes));
@@ -697,6 +713,11 @@ struct SceneRenderer::State {
         // New probes' pictures into the atlas, and the sky's two into one.
         RAWFRAME_TRY(probeAtlas->addPasses());
         RAWFRAME_TRY(skyMix->addPasses());
+        // The rooms' places, lit by both.
+        RAWFRAME_TRY(places->addPass(now.environment,
+                                     probeAtlas->drawn() > 0 ? probeAtlas->atlas()
+                                                             : resourceOf(textures->resource(kNoEnvironment)),
+                                     probeAtlas->blocks()));
         RAWFRAME_TRY(skinning->addPass(*held, meshReads));
         RAWFRAME_TRY(clumps->addPasses(open, *textures, meshReads));
         RAWFRAME_TRY(stood->addPasses(open, meshReads));
@@ -926,6 +947,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(contact->write(now.upload));
         RAWFRAME_TRY(decalAtlas->write(now.upload));
         RAWFRAME_TRY(probeAtlas->write(now.upload));
+        RAWFRAME_TRY(places->write(now.upload));
         RAWFRAME_TRY(motionBlur->write(now.upload));
         RAWFRAME_TRY(bloom->write(now.upload));
         RAWFRAME_TRY(focus->write(now.upload));
@@ -940,6 +962,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(decalAtlas->record(*pipelines));
         RAWFRAME_TRY(probeAtlas->record(*pipelines));
         RAWFRAME_TRY(skyMix->record(*pipelines));
+        RAWFRAME_TRY(places->record(*pipelines, probeAtlas->blockBytes()));
         RAWFRAME_TRY(skinning->record(*pipelines, *held));
         RAWFRAME_TRY(clumps->record());
         RAWFRAME_TRY(stood->record());
@@ -1056,6 +1079,7 @@ struct SceneRenderer::State {
             statistics.decalsDrawn += decalAtlas->drawn();
             statistics.framesMultisampled += models->samples() > 1 ? 1 : 0;
             statistics.probesDrawn += probeAtlas->drawn();
+            statistics.roomsLitByPlace += places->rooms();
             statistics.postProcessesRun += post->run();
             statistics.postProcessesLeftOut += post->leftOut();
             statistics.emittersDrawn += particles->emittersDrawn();
@@ -1078,6 +1102,7 @@ struct SceneRenderer::State {
         temporal->ended(submitted);
         decalAtlas->ended(submitted);
         probeAtlas->ended(submitted);
+        places->ended(submitted);
         skyMix->ended(submitted);
         if (submitted && metering->metered()) {
             ++statistics.framesMetered;
@@ -1154,6 +1179,7 @@ SceneRenderer::made(render::Device& device, RendererLimits limits, const SceneRe
     RAWFRAME_TRY(state->decalAtlas->make());
     state->skyMix.emplace(device.native());
     state->probeAtlas.emplace(device.native());
+    state->places.emplace(device.native());
     RAWFRAME_TRY(state->probeAtlas->make());
     state->motionBlur.emplace(device.native());
     state->focus.emplace(device.native());

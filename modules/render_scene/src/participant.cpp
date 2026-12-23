@@ -45,6 +45,8 @@ constexpr diagnostics::EventIdentity kRenderScaleChanged{"scene", "render_scale_
 constexpr diagnostics::EventIdentity kEyesSummary{"scene", "scene_eyes_summary"};
 constexpr diagnostics::EventIdentity kCoverUnknown{"scene", "scene_cover_unknown"};
 constexpr diagnostics::EventIdentity kStandUnknown{"scene", "scene_stand_unknown"};
+constexpr diagnostics::EventIdentity kVolumeUnknown{"scene", "scene_light_volume_unknown"};
+constexpr diagnostics::EventIdentity kVolumeUncooked{"scene", "scene_light_volume_uncooked"};
 constexpr diagnostics::EventIdentity kPlacedSummary{"scene", "scene_placed_summary"};
 constexpr diagnostics::EventIdentity kDebugSummary{"scene", "scene_debug_summary"};
 constexpr std::string_view kMaybe[] = {world_replication::kClientWorlds.name,
@@ -210,6 +212,8 @@ public:
                                   .splinePoints = std::move(game->splinePoints),
                                   .stands = std::move(game->stands),
                                   .standDocuments = std::move(game->standDocuments),
+                                  .volumes = std::move(game->volumes),
+                                  .volumeDocuments = std::move(game->volumeDocuments),
                                   .meshes = std::move(game->meshes),
                                   .materials = std::move(materials),
                                   .postProcesses = std::move(postProcesses),
@@ -317,6 +321,20 @@ public:
             malformed_ += kFrame.malformed;
             unknownMeshes_ += kFrame.unknownMeshes;
             unknownMaterials_ += kFrame.unknownMaterials;
+            if (kFrame.unknownVolumes != 0 && !volumeUnknown_) {
+                volumeUnknown_ = true;
+                emitter_.log(diagnostics::Severity::Warning,
+                             kVolumeUnknown,
+                             "an entity shows a light volume the game has no `volume` line for",
+                             {diagnostics::field("entities", static_cast<std::uint64_t>(kFrame.unknownVolumes))});
+            }
+            if (kFrame.uncookedVolumes != 0 && !volumeUncooked_) {
+                volumeUncooked_ = true;
+                emitter_.log(diagnostics::Severity::Warning,
+                             kVolumeUncooked,
+                             "a light volume lights nothing until the game is cooked",
+                             {diagnostics::field("entities", static_cast<std::uint64_t>(kFrame.uncookedVolumes))});
+            }
             if (kFrame.unknownStands != 0 && !standUnknown_) {
                 standUnknown_ = true;
                 emitter_.log(diagnostics::Severity::Warning,
@@ -1097,6 +1115,8 @@ private:
     /// enough.
     bool coverUnknown_ = false;
     bool standUnknown_ = false;
+    bool volumeUnknown_ = false;
+    bool volumeUncooked_ = false;
     /// The particles' frames, summed.
     rawframe::particles::Tally particles_;
     std::size_t gameMaterials_ = 0;

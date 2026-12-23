@@ -9,6 +9,7 @@
 #include "motion.h"
 #include "occlusion.h"
 #include "overlay.h"
+#include "places.h"
 #include "post.h"
 #include "probes.h"
 #include "rawframe/particles_gpu/particles.h"
@@ -49,7 +50,7 @@ std::uint64_t writtenBytesOf(const render_scene::SceneFrame& frame) noexcept {
     bytes += written(std::max<std::size_t>(frame.clusters.ranges.size(), 4), sizeof(std::uint32_t));
     bytes += written(frame.clusters.indices.size(), sizeof(std::uint32_t));
     bytes += written(frame.decals.size(), sizeof(DecalBlock));
-    bytes += written(frame.probes.size(), sizeof(ProbeBlock));
+    bytes += written(frame.probes.size(), sizeof(ProbeBlock)) + placedBytesOf(frame);
     // The shadows': a view a cascade and a square, and the squares' table.
     const std::uint64_t kSlots = frame.lightShadows.slots.size();
     bytes += (frame.shadows.count + kSlots) * written(1, sizeof(CasterBlock));

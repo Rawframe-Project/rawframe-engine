@@ -1,0 +1,159 @@
+// A room lit by place on any adapter: a white panel at any point of a room
+// with a window takes what the same volume gives there in plain code, however
+// the room is turned; its probe's picture gives what the walls do; and a room
+// in a closed one takes nothing of the sky.
+
+#include "fixture.h"
+#include "rawframe/light_volume/volume.h"
+
+using namespace rawframe;
+using namespace rawframe::scene_fixture;
+
+namespace {
+
+using light_volume::Vector3;
+
+/// `way` turned by the quaternion `turn`.
+Vector3 turned(const std::array<float, 4>& turn, const Vector3& way) {
+    const auto kCross = [](const Vector3& a, const Vector3& b) {
+        return Vector3{(a[1] * b[2]) - (a[2] * b[1]), (a[2] * b[0]) - (a[0] * b[2]), (a[0] * b[1]) - (a[1] * b[0])};
+    };
+    const Vector3 kAxis = {turn[0], turn[1], turn[2]};
+    const Vector3 kOnce = kCross(kAxis, way);
+    const Vector3 kTwice = kCross(kAxis, kOnce);
+    return {way[0] + (2 * ((turn[3] * kOnce[0]) + kTwice[0])),
+            way[1] + (2 * ((turn[3] * kOnce[1]) + kTwice[1])),
+            way[2] + (2 * ((turn[3] * kOnce[2]) + kTwice[2]))};
+}
+
+/// A room four meters wide each way round the origin, all wall but for its
+/// side at +X, which is open.
+std::shared_ptr<const light_volume::Volume> openAtItsSide() {
+    std::vector<light_volume::Face> faces;
+    const auto kWall = [&faces](const Vector3& a, const Vector3& b, const Vector3& c, const Vector3& d) {
+        faces.push_back({{a, b, c}});
+        faces.push_back({{a, c, d}});
+    };
+    kWall({-2, -2, -2}, {-2, -2, 2}, {2, -2, 2}, {2, -2, -2});
+    kWall({-2, 2, -2}, {2, 2, -2}, {2, 2, 2}, {-2, 2, 2});
+    kWall({-2, -2, -2}, {-2, 2, -2}, {-2, 2, 2}, {-2, -2, 2});
+    kWall({-2, -2, -2}, {2, -2, -2}, {2, 2, -2}, {-2, 2, -2});
+    kWall({-2, -2, 2}, {-2, 2, 2}, {2, 2, 2}, {2, -2, 2});
+    return std::make_shared<const light_volume::Volume>(
+        light_volume::volumeOf(light_volume::Tracer{faces}, {}, {2, 2, 2}, 0.5F));
+}
+
+} // namespace
+
+RAWFRAME_TEST(ARoomIsLitByWhatItsPlacesSeeOfTheSky) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    constexpr std::uint64_t kGreen = 0x7c2d5e18a94b03f1ULL;
+    const auto kGreenCube = cubeOf({{{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}}});
+    const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) -> std::shared_ptr<const texture::Texture> {
+        return id == kGreen ? kGreenCube : nullptr;
+    };
+    // A white panel that reflects nothing, 0.8 meters ahead and facing the
+    // eye, under a sky three times as bright as the ground.
+    constexpr Vector3 kPanel = {0, 0, -0.8F};
+    render_scene::SceneFrame frame = looking();
+    frame.tonemapper = render_scene::Tonemapper::Linear;
+    frame.dither = false;
+    frame.shadows.count = 0;
+    frame.lights.sun = {0, 0, 0};
+    frame.lights.sky = {15000, 15000, 15000};
+    frame.lights.ground = {5000, 5000, 5000};
+    render_scene::MaterialBlob matte = render_scene::noMaterial();
+    matte[4] = matte[5] = matte[6] = 0;
+    frame.materials = {matte};
+    frame.draws = {box(1, 0.2F, {1, 1, 1, 1})};
+    frame.clusters = {.tilesX = 1, .tilesY = 1, .slices = 1};
+    const auto kSeen = [&](std::vector<render_scene::SceneProbe> rooms, bool placed) {
+        frame.probes = std::move(rooms);
+        frame.clusters.ranges = {0, 0, 0, static_cast<std::uint32_t>(frame.probes.size())};
+        frame.clusters.indices.clear();
+        for (std::uint32_t at = 0; at < frame.probes.size(); ++at) {
+            frame.clusters.indices.push_back(at);
+        }
+        const auto kPixels = placed ? drawnWith(**framer,
+                                                **made,
+                                                frame,
+                                                kMeshes,
+                                                &render_scene_gpu::RendererStatistics::roomsLitByPlace,
+                                                kTextures)
+                                    : drawn(**framer, **made, frame, kMeshes, kTextures);
+        RAWFRAME_EXPECT(kPixels.has_value());
+        return kPixels.has_value() ? lightAt(*kPixels, kSide / 2, kSide / 2) : std::array<float, 3>{};
+    };
+    // Under the open sky it takes the mean of both.
+    const float kOpen = kSeen({}, false)[1] / 10000;
+    std::printf("under the open sky %.3f\n", kOpen * 10000);
+    RAWFRAME_EXPECT(kOpen * 10000 > 0.05F && kOpen * 10000 < 0.95F);
+
+    const std::shared_ptr<const light_volume::Volume> kRoom = openAtItsSide();
+    const float kHalfTurn = std::sqrt(0.5F);
+    for (const std::array<float, 4>& kTurn : {std::array<float, 4>{0, 0, 0, 1},
+                                              std::array<float, 4>{0, kHalfTurn, 0, kHalfTurn},
+                                              std::array<float, 4>{0, 0, kHalfTurn, kHalfTurn}}) {
+        const std::array<float, 4> kBack = {-kTurn[0], -kTurn[1], -kTurn[2], kTurn[3]};
+        std::vector<light_volume::Terms> terms;
+        for (const light_volume::Seen& kPlace : kRoom->seen) {
+            terms.push_back(light_volume::litBy(kPlace, [&](const Vector3& way) {
+                const float kLight = 10000 + (5000 * turned(kTurn, way)[1]);
+                return Vector3{kLight, kLight, kLight};
+            }));
+        }
+        for (const Vector3& kPoint :
+             {Vector3{1.4F, 0.3F, -0.9F}, Vector3{0.1F, -1.1F, 0.7F}, Vector3{-1.6F, 0.6F, 0.2F}}) {
+            const float kPlain = light_volume::lightAt(*kRoom, terms, kPoint, turned(kBack, {0, 0, 1}))[1];
+            const Vector3 kFrom = turned(kTurn, kPoint);
+            const float kDrawn = kSeen({{.position = {kPanel[0] - kFrom[0], kPanel[1] - kFrom[1], kPanel[2] - kFrom[2]},
+                                         .turn = kTurn,
+                                         .half = {2, 2, 2},
+                                         .places = kRoom}},
+                                       true)[1] /
+                                 kOpen;
+            std::printf("at %.1f %.1f %.1f: %.0f, in plain code %.0f\n",
+                        static_cast<double>(kPoint[0]),
+                        static_cast<double>(kPoint[1]),
+                        static_cast<double>(kPoint[2]),
+                        static_cast<double>(kDrawn),
+                        static_cast<double>(kPlain));
+            RAWFRAME_EXPECT(std::abs(kDrawn - kPlain) < (kPlain * 0.03F) + 60);
+        }
+    }
+
+    // A closed room gets what its probe's picture shows of its walls, as one
+    // without a volume does; and the open room in a closed one nothing.
+    auto closed = std::make_shared<light_volume::Volume>(*kRoom);
+    for (light_volume::Seen& each : closed->seen) {
+        each.outside = {};
+    }
+    render_scene::SceneProbe green{
+        .position = {0.3F, 0.2F, -1}, .half = {2, 2, 2}, .environment = kGreen, .intensity = 9000};
+    const std::array<float, 3> kWithout = kSeen({green}, false);
+    green.places = closed;
+    const std::array<float, 3> kWith = kSeen({green}, true);
+    const float kInside = kSeen({{.position = {0, 0, -1}, .half = {2, 2, 2}, .places = kRoom},
+                                 {.position = {0, 0, -1}, .half = {6, 6, 6}, .places = closed}},
+                                true)[1];
+    std::printf("by its walls %.3f %.3f %.3f, without a volume %.3f; within a closed room %.3f\n",
+                static_cast<double>(kWith[0]),
+                static_cast<double>(kWith[1]),
+                static_cast<double>(kWith[2]),
+                static_cast<double>(kWithout[1]),
+                static_cast<double>(kInside));
+    RAWFRAME_EXPECT(std::abs(kWith[1] - kWithout[1]) < kWithout[1] * 0.03F && kWith[0] < 0.001F);
+    RAWFRAME_EXPECT(kInside < 0.001F);
+}

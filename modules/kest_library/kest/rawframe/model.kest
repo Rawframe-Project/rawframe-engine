@@ -435,6 +435,18 @@ struct Cover {
     thinned: f32
 }
 
+// A room lit by place, on any entity, at its pose: `volume`, a light volume the
+// game's description names, whose document says how large its box is. Each
+// place in the box takes the sky's light as much as it sees of the sky, past
+// walls and through windows, so a room is bright by its window and dim at its
+// back, whatever the hour. With a `ReflectionProbe` on the same entity, walls
+// give what the probe's picture shows of them; without one they give nothing.
+// Only a cook works out what the places see: a game played from its sources
+// is lit as without it.
+struct LightVolume {
+    volume: u64
+}
+
 // Plants at given places, on any entity, from its place on: `stand`, a stand
 // document the game's description names, each of its plants drawn with the
 // mesh for its distance from the camera. Turning the entity does nothing.

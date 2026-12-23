@@ -47,6 +47,8 @@ struct Scene::State {
     /// The reflection probes' queries, and what the frame extracted.
     std::vector<world::ColumnQuery> probeQueries;
     std::vector<ProbeInstance> probes;
+    std::vector<world::ColumnQuery> volumeQueries;
+    std::map<std::uint64_t, std::shared_ptr<const light_volume::Volume>> volumes;
     /// The decals' queries, and what the frame extracted.
     std::vector<world::ColumnQuery> decalQueries;
     std::vector<DecalInstance> decals;

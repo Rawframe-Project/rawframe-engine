@@ -124,6 +124,22 @@ struct GameStandResource {
     bool cooked = false;
 };
 
+/// The resource a light volume is cooked into: what its places see
+/// (rawframe/light_volume/packed.h).
+inline constexpr base::Bits128 kVolumeType = base::parseBits128Hex("71c3ae5802f94d6bb7d05e9c4a18f236").value;
+inline constexpr std::string_view kVolumeRepresentation = "rawframe.light.volume";
+
+/// A light volume a `volume` line names, by the identity the line gives it and
+/// the resource it is.
+struct GameVolumeResource {
+    std::uint64_t id = 0;
+    std::string path;
+    base::Bits128 volume{};
+    /// What its places see, as cooked. None in development: only a cook works
+    /// it out.
+    std::string bytes;
+};
+
 /// A scatter a `scatter` line names and its copies' placements:
 /// computed from its sources in development, its terrain read beside it,
 /// and read as cooked from content, so both place them alike.
@@ -306,6 +322,10 @@ public:
     [[nodiscard]] const std::vector<GameStandResource>& stands() const noexcept {
         return stands_;
     }
+    /// Every volume the description names, in the order of its lines.
+    [[nodiscard]] const std::vector<GameVolumeResource>& volumes() const noexcept {
+        return volumes_;
+    }
     /// Every scatter the description names, placed, in the order of its
     /// lines.
     [[nodiscard]] const std::vector<GameScatterResource>& scatters() const noexcept {
@@ -442,6 +462,7 @@ private:
     std::vector<GameVfxResource> vfx_;
     std::vector<GameCoverResource> covers_;
     std::vector<GameStandResource> stands_;
+    std::vector<GameVolumeResource> volumes_;
     std::vector<GameFontResource> fonts_;
     std::vector<content::BuildReference> modBuilds_;
     std::vector<SetAsideClaim> setAside_;

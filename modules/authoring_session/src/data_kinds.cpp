@@ -10,6 +10,7 @@
 #include "rawframe/document/json.h"
 #include "rawframe/document/record.h"
 #include "rawframe/input/actions.h"
+#include "rawframe/light_volume/document.h"
 #include "rawframe/localization/table.h"
 #include "rawframe/scatter/scatter.h"
 #include "rawframe/sequence/sequence.h"
@@ -184,6 +185,13 @@ result::Status readsSequence(std::string_view text) {
 result::Status readsCover(std::string_view text) {
     return readsAs("cover", [text]() -> result::Status {
         RAWFRAME_TRY(cover::parseCover(text));
+        return {};
+    });
+}
+
+result::Status readsVolume(std::string_view text) {
+    return readsAs("volume", [text]() -> result::Status {
+        RAWFRAME_TRY(light_volume::parseDocument(text));
         return {};
     });
 }

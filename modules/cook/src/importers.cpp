@@ -7,6 +7,7 @@
 #include "rawframe/cook/font.h"
 #include "rawframe/cook/game.h"
 #include "rawframe/cook/kest.h"
+#include "rawframe/cook/light_volume.h"
 #include "rawframe/cook/mesh.h"
 #include "rawframe/cook/mod.h"
 #include "rawframe/cook/scatter.h"
@@ -25,12 +26,12 @@
 namespace rawframe::cook {
 
 std::vector<Importer> engineImporters(std::optional<ShaderTools> tools) {
-    return {animationImporter(), audioImporter(),    blockoutImporter(),    canvasImporter(),
-            fontImporter(),      gameImporter(),     kestImporter(),        materialImporter(std::move(tools)),
-            meshImporter(),      modImporter(),      postProcessImporter(), scatterImporter(),
-            sceneImporter(),     sequenceImporter(), coverImporter(),       standImporter(),
-            terrainImporter(),   textImporter(),     textureImporter(),     tilemapImporter(),
-            vfxImporter()};
+    return {animationImporter(),   audioImporter(),    blockoutImporter(),    canvasImporter(),
+            fontImporter(),        gameImporter(),     kestImporter(),        materialImporter(std::move(tools)),
+            meshImporter(),        modImporter(),      postProcessImporter(), scatterImporter(),
+            sceneImporter(),       sequenceImporter(), coverImporter(),       standImporter(),
+            lightVolumeImporter(), terrainImporter(),  textImporter(),        textureImporter(),
+            tilemapImporter(),     vfxImporter()};
 }
 
 const Importer* importerNamed(std::span<const Importer> importers, std::string_view identity) noexcept {

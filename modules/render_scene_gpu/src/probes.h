@@ -13,6 +13,7 @@
 #include <map>
 #include <maul-rhi/frame.h>
 #include <maul-rhi/resources.h>
+#include <span>
 #include <vector>
 
 namespace rawframe::render_scene_gpu {
@@ -20,16 +21,21 @@ namespace rawframe::render_scene_gpu {
 /// A reflection probe as the lit pass reads it (std430): its
 /// box's middle relative to the eye and its cube of the atlas, below nought
 /// for none this frame; its half sides, with one where its picture's light
-/// is known; its turn; its light's scale; and the irradiance over π its
-/// picture gives, as the frame's block has the sky's.
+/// is known; its turn; its light's scale; the irradiance over π its picture
+/// gives, as the frame's block has the sky's; and, where it is lit by place,
+/// the half sides of the box its places stand in and what their light is told
+/// in, how many there are along each axis, and where their light begins, in
+/// sixteen bytes.
 struct ProbeBlock {
     std::array<float, 4> place{};
     std::array<float, 4> extent{};
     std::array<float, 4> turn{0, 0, 0, 1};
     std::array<float, 4> light{};
     std::array<std::array<float, 4>, 9> irradiance{};
+    std::array<float, 4> within{};
+    std::array<std::uint32_t, 4> places{};
 };
-static_assert(sizeof(ProbeBlock) == 208, "the lit shader reads a probe as 208 bytes");
+static_assert(sizeof(ProbeBlock) == 240, "the lit shader reads a probe as 240 bytes");
 
 /// The reflection probes' pictures as the lit pass samples them: one cube
 /// array kept from frame to frame, each cube's mips the light as ever rougher
@@ -67,12 +73,14 @@ public:
 
     /// Joins the open frame: the atlas imported; when `made`, its pipeline is
     /// made, the pictures of the nearest probes given cubes, the new ones to
-    /// be drawn from `textures`; its blocks declared, and what the upload
-    /// pass writes added to `writes`.
-    result::Status declare(const render_scene::SceneFrame& frame,
-                           bool made,
-                           const render::DeviceTextures& textures,
-                           std::vector<mrhiAccess>& writes);
+    /// be drawn from `textures`.
+    result::Status declare(const render_scene::SceneFrame& frame, bool made, const render::DeviceTextures& textures);
+    /// Its probes' blocks in the frame's order, to be told what lights their
+    /// rooms by place.
+    [[nodiscard]] std::span<ProbeBlock> rooms() noexcept;
+    /// The blocks' buffer declared, with `behind` more bytes after them for
+    /// the places' light, and what the upload pass writes added to `writes`.
+    result::Status declareBlocks(std::uint64_t behind, std::vector<mrhiAccess>& writes);
 
     /// The atlas joined to the open frame, none for a frame without
     /// probes; its probes' blocks, and how many it draws.
@@ -125,6 +133,7 @@ private:
     std::vector<Fill> fills_;
     std::vector<ProbeBlock> blocks_;
     mrhiResourceId blocksResource_{};
+    std::uint64_t behind_ = 0;
     std::size_t drawn_ = 0;
     std::uint64_t frame_ = 0;
 };

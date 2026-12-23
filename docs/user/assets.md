@@ -35,6 +35,7 @@ The resource's identity stays the same when the file is renamed or moved, so not
 | `*.terrain` | `rawframe.terrain` | A ground ([terrains](#terrains)), drawn as a mesh and collided with as a height field of the same triangles |
 | `*.rfvfx` | `rawframe.vfx` | A [visual effect](#visual-effects): emitters of particles played together |
 | `*.cover` | `rawframe.cover` | What grows on the grounds ([covers](#covers)), checked and kept as written |
+| `*.volume` | `rawframe.light_volume` | A room lit by place ([light volumes](#light-volumes)): what each place in it sees past the glTFs it names |
 | blockouts, tilemaps, scatters, sequences | their own importers | Meshes, tiles, placements and timelines |
 | `*.strings`, `*.translations` | `rawframe.text` | String tables and translations |
 | `kest.project` and its `.kest` sources | `rawframe.kest` | The compiled program |
@@ -168,6 +169,34 @@ plant oak -3 0.1 -352 90 1.2 1.1 e0ffd0
 | `plant <kind> <x> <y> <z> [<turn>] [<height>] [<width>] [<color>]` | One plant, after all the kinds: its foot in meters from the entity, its turn about +Y in degrees, from 0 to below 360, its height and width as times of its mesh's (0.01 to 15), and six hex digits its color is multiplied by. At most 1,048,576. |
 
 A view shows at most 8 stands, an entity each; the rest are left out and counted (`stands_over_limit`).
+
+## Light volumes
+
+A light volume lights a room by what each place in it sees of the sky: bright by the window, dim at the back, whatever the hour. Its document names the box and what stands in and round it, and the cook works out the rest by itself, as it does a texture. The game's `volume` line names it, and an entity's `rawframe.model.LightVolume` shows it at the entity's pose, so a coach takes its light along as it drives.
+
+```
+volume 1
+box 1.4 1.2 9.6
+apart 0.5
+mesh coach.glb
+mesh chair.glb 0.6 -1.1 -3 90
+sheet curtain.glb 1.3 0 2
+clear window_glass 0.85
+```
+
+| Line | Meaning |
+|---|---|
+| `box <x m> <y m> <z m>` | Half the sides of the box, along the entity's axes. |
+| `apart <m>` | How far from one another its places may stand. Half a meter suits a room, and keeps the light of the next room out through a wall of nine centimeters; two meters do not. A volume has at most 32,768 places. |
+| `mesh <glTF> [<x> <y> <z> [<turn>]]` | What keeps light out: a glTF by its path from the document, where it stands in the box and its turn about +Y in degrees. At most 256. Name the room's own walls, and what stands before its windows for good. |
+| `sheet <glTF> [<x> <y> <z> [<turn>]]` | The same for a mesh without thickness that is seen from both sides, as a curtain or a partition of one sheet. In a `mesh`, the back of a face means the inside of a wall, and places there are left out; so a curtain given as a `mesh` can take the light of the room behind it. A material the glTF itself says is double sided needs no `sheet`; the cook does not know one that only the game's material makes so. |
+| `clear <material> <share>` | A material of theirs, by its name in the glTF, lets that share of the light through. Every other one lets none. At most 64. A name that none of the meshes has fails the cook. |
+
+With a `rawframe.model.ReflectionProbe` on the same entity, the walls give back what the probe's picture shows of them. Without one they give nothing back, and the box is the volume's own. A room inside another's box takes its light from that room: a coach goes dark in a tunnel.
+
+Only sky and ground come in through a volume. The sun's own beam and lamps light the room as they light everything, but the light they throw from wall to wall is only what the probe's picture holds. What moves, as a door does, is not in it: name in the document what is there for good.
+
+A game played from its sources has no worked out volume: the room is lit as without one, and the log says so once (`scene_light_volume_uncooked`). A frame lights at most 32,768 places, of the rooms nearest the camera; the other rooms are lit as without a volume and counted (`light_volumes_over_limit`). A changed wall is worked out again when the game is next cooked, and only for the volumes that name it.
 
 ## Cooking
 

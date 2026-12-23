@@ -209,6 +209,26 @@ RAWFRAME_TEST(ACookedGamesStandsKeepTheirBytes) {
     RAWFRAME_EXPECT(refused(kOver) && kOver.error().description().find("stands") != std::string_view::npos);
 }
 
+RAWFRAME_TEST(ACookedGamesLightVolumesKeepTheirBytes) {
+    CookedGame lit{.text = "volume 00000000000000e3 hall.volume\n"};
+    lit.volumes = {{.path = "hall.volume", .volume = {.high = 1, .low = 9}}};
+    const auto kWritten = writeCookedGame(lit);
+    RAWFRAME_EXPECT(kWritten.has_value());
+    if (!kWritten.has_value()) {
+        return;
+    }
+    const std::string kEntry = R"({"path":"hall.volume","volume":"00000000000000010000000000000009"})";
+    const std::size_t kAt = kWritten->find(R"("volumes":[)" + kEntry + "]");
+    RAWFRAME_EXPECT(kAt != std::string::npos);
+    const auto kRead = readCookedGame(*kWritten);
+    RAWFRAME_EXPECT(kRead.has_value() && kRead->volume("hall.volume") != nullptr &&
+                    kRead->volume("hall.volume")->volume.low == 9);
+    // Named twice.
+    std::string twice = *kWritten;
+    twice.insert(twice.find(kEntry), kEntry + ",");
+    RAWFRAME_EXPECT(refused(readCookedGame(twice)));
+}
+
 RAWFRAME_TEST(ACookedGameIsRefusedInAnyOtherForm) {
     CookedGame twice = sample();
     twice.files.push_back(twice.files[0]);

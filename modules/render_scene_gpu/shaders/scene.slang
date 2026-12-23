@@ -32,6 +32,7 @@
 // screen-space effect asks for them.
 
 import air;
+import ways;
 import light;
 import lighting;
 import material;
@@ -143,8 +144,9 @@ struct Exposure
 // The frame's reflection probes: each one's box's middle
 // relative to the eye and its cube of the atlas, below nought for none;
 // its half sides, with one where its picture's light is known; how the box
-// and its picture are turned (a quaternion); its light's scale; and the
-// irradiance over π its picture gives, as the frame has the sky's.
+// and its picture are turned (a quaternion); its light's scale; the
+// irradiance over π its picture gives, as the frame has the sky's; and the
+// places in its box, where it is lit by place.
 struct Probe
 {
     float4 place;
@@ -152,6 +154,11 @@ struct Probe
     float4 turn;
     float4 light;
     float4 irradiance[9];
+    // The box of the places it is lit by (places.slang), half its sides, and
+    // what their light is told in, nought where it has none; how many there
+    // are along each axis, and where their light begins, in sixteen bytes.
+    float4 within;
+    uint4 places;
 }
 
 // The frame's decals: each one's box, tint, and layer of the atlas
@@ -178,7 +185,9 @@ struct Decal
 // reflects it.
 [[vk::binding(18, 0)]] TextureCube environmentTexture;
 [[vk::binding(19, 0)]] SamplerState environmentSampler;
-[[vk::binding(20, 0)]] StructuredBuffer<Probe> probes;
+// The probes, fifteen times sixteen bytes each, then their places' light: a
+// browser gives a fragment no more buffers than the pass has.
+[[vk::binding(20, 0)]] StructuredBuffer<uint4> rooms;
 // What of the light from all around reaches each texel, where the
 // view's ambient occlusion is on: at half the target's size.
 [[vk::binding(21, 0)]] Texture2D occlusionTexture;
@@ -851,6 +860,23 @@ void decalled(uint4 range,
     }
 }
 
+Probe probeAt(uint at)
+{
+    const uint first = at * 15u;
+    Probe probe;
+    probe.place = asfloat(rooms[first]);
+    probe.extent = asfloat(rooms[first + 1u]);
+    probe.turn = asfloat(rooms[first + 2u]);
+    probe.light = asfloat(rooms[first + 3u]);
+    for (uint term = 0u; term < 9u; ++term)
+    {
+        probe.irradiance[term] = asfloat(rooms[first + 4u + term]);
+    }
+    probe.within = asfloat(rooms[first + 13u]);
+    probe.places = rooms[first + 14u];
+    return probe;
+}
+
 // Where a reflection from `placed` along `mirrored` meets the probe's box,
 // as seen from its middle along the box's axes, the way its picture was
 // taken: a point outside the box as if on its side.
@@ -871,6 +897,67 @@ float heldBy(Probe probe, float3 placed)
     return probe.extent.w < 0.5 ? 0.0 : clamp(1.0 - max(max(past.x, past.y), past.z), 0.0, 1.0);
 }
 
+// The light at `at` on a surface facing `normal`, both along the axes of
+// `probe`'s box, over π: that of the eight places round it, without those
+// that something stands before (light_volume::lightAt).
+float3 placedAt(Probe probe, float3 at, float3 normal)
+{
+    const float3 count = float3(probe.places.xyz);
+    const float3 apart = 2.0 * probe.within.xyz / (count - 0.8);
+    // A surface asks a little before itself, so that what is behind it does
+    // not light it.
+    const float3 asked = at + normal * 0.1 * apart;
+    const float3 along = clamp((asked + probe.within.xyz) / apart - 0.1, float3(0.0), count - 1.0);
+    const float3 low = min(floor(along), count - 2.0);
+    const float3 between = along - low;
+    const float farthest = 2.0 * length(apart);
+    float4 sums[7];
+    for (uint four = 0u; four < 7u; ++four)
+    {
+        sums[four] = float4(0.0);
+    }
+    float whole = 0.0;
+    for (uint corner = 0u; corner < 8u; ++corner)
+    {
+        const float3 up = float3(float(corner & 1u), float((corner >> 1u) & 1u), float(corner >> 2u));
+        const float3 stands = low + up;
+        const uint first = probe.places.w +
+                           (uint(stands.x) + probe.places.x * (uint(stands.y) + probe.places.y * uint(stands.z))) * 8u;
+        const float3 toward = asked - ((stands + 0.1) * apart - probe.within.xyz);
+        // The distances begin at the place's fifteenth word.
+        const uint way = 56u + wayOf(toward);
+        const uint seen = (rooms[first + way / 16u][(way / 4u) % 4u] >> ((way % 4u) * 8u)) & 255u;
+        const float sees = float(seen) / 255.0 * farthest;
+        const float3 shares = lerp(1.0 - between, between, up);
+        const float past = clamp((length(toward) - sees) / max(0.25 * sees, 1e-3), 0.0, 1.0);
+        float share = max(shares.x * shares.y * shares.z, 1e-3) * max((1.0 - past) * (1.0 - past), 1e-4);
+        const uint4 last = rooms[first + 3u];
+        share *= unpackHalf2x16ToFloat(last.y).y;
+        for (uint four = 0u; four < 4u; ++four)
+        {
+            const uint4 halves = four == 3u ? last : rooms[first + four];
+            sums[four * 2u] += share * float4(unpackHalf2x16ToFloat(halves.x), unpackHalf2x16ToFloat(halves.y));
+            if (four < 3u)
+            {
+                sums[four * 2u + 1u] +=
+                    share * float4(unpackHalf2x16ToFloat(halves.z), unpackHalf2x16ToFloat(halves.w));
+            }
+        }
+        whole += share;
+    }
+    // Nine terms of three, laid end to end.
+    const float4 terms[9] = {float4(sums[0].xyz, 0.0),
+                             float4(sums[0].w, sums[1].xy, 0.0),
+                             float4(sums[1].zw, sums[2].x, 0.0),
+                             float4(sums[2].yzw, 0.0),
+                             float4(sums[3].xyz, 0.0),
+                             float4(sums[3].w, sums[4].xy, 0.0),
+                             float4(sums[4].zw, sums[5].x, 0.0),
+                             float4(sums[5].yzw, 0.0),
+                             float4(sums[6].xyz, 0.0)};
+    return irradianceOf(terms, normal) * (probe.within.w / max(whole, 1e-12));
+}
+
 // The light the cluster `range`'s probes that hold `placed` show around a
 // surface facing `normal`, over π, as they take the reflection: the first a
 // point takes first, each over what the ones before left; and in `left`
@@ -882,13 +969,16 @@ float3 probedAround(uint4 range, float3 placed, float3 normal, out float left)
     const uint firstProbe = range.x + range.y + range.z;
     for (uint each = 0u; each < range.w && open > 0.0; ++each)
     {
-        const Probe probe = probes[indices[firstProbe + each]];
+        const Probe probe = probeAt(indices[firstProbe + each]);
         const float holds = open * heldBy(probe, placed);
         if (holds <= 0.0)
         {
             continue;
         }
-        around += holds * probe.light.rgb * irradianceOf(probe.irradiance, unturned(probe.turn, normal));
+        const float3 facing = unturned(probe.turn, normal);
+        around += holds * (probe.within.w > 0.0
+                               ? placedAt(probe, unturned(probe.turn, placed - probe.place.xyz), facing)
+                               : probe.light.rgb * irradianceOf(probe.irradiance, facing));
         open -= holds;
     }
     left = open;
@@ -918,7 +1008,7 @@ float3 probedAlong(uint4 range, float3 placed, float3 mirrored, float roughness,
     const uint firstProbe = range.x + range.y + range.z;
     for (uint each = firstProbe; each < firstProbe + range.w && left > 0.0; ++each)
     {
-        const Probe probe = probes[indices[each]];
+        const Probe probe = probeAt(indices[each]);
         const float holds = heldBy(probe, placed);
         if (holds <= 0.0)
         {

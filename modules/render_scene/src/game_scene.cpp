@@ -1,3 +1,4 @@
+#include "rawframe/light_volume/packed.h"
 #include "rawframe/render_scene/errors.h"
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/stand/stand.h"
@@ -137,6 +138,8 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
             loaded.decals.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.model.Cover")) {
             loaded.covers.push_back(component.id);
+        } else if (world_kest::ofEngineType(component, "rawframe.model.LightVolume")) {
+            loaded.volumes.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.model.Stand")) {
             loaded.stands.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.spline.Spline")) {
@@ -385,6 +388,21 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
                            {"index", offsetof(SplinePoint, index)}}));
     RAWFRAME_TRY(
         kLaidOut(!loaded.stands.empty(), "rawframe.model.Stand", sizeof(Stand), {{"stand", offsetof(Stand, stand)}}));
+    RAWFRAME_TRY(kLaidOut(!loaded.volumes.empty(),
+                          "rawframe.model.LightVolume",
+                          sizeof(LightVolume),
+                          {{"volume", offsetof(LightVolume, volume)}}));
+    for (const world_kest::GameVolumeResource& kVolume : game.volumes()) {
+        SceneVolumeDocument document{.id = kVolume.id, .volume = nullptr};
+        if (!kVolume.bytes.empty()) {
+            auto read = light_volume::volumeFrom(std::as_bytes(std::span{kVolume.bytes}));
+            if (!read.has_value()) {
+                return std::unexpected<result::Error>{std::move(read).error().withContext("name", kVolume.path)};
+            }
+            document.volume = std::make_shared<const light_volume::Volume>(*std::move(read));
+        }
+        loaded.volumeDocuments.push_back(std::move(document));
+    }
     for (const world_kest::GameStandResource& kStand : game.stands()) {
         auto read = [&kStand]() -> result::Result<stand::Packed> {
             if (kStand.cooked) {

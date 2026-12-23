@@ -538,6 +538,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
                   named);
     clusterProbes(frame,
                   probes,
+                  volumes,
                   camera,
                   {kRight, kUp, kForward},
                   {.sees = kSees, .half = kHalf, .aspect = kAspect, .near = kNear},
@@ -768,6 +769,13 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
     for (const schema::ComponentTypeId kId : settings.probes) {
         RAWFRAME_TRY_ASSIGN(world::ColumnQuery query, kQueryOf(kId, sizeof(ReflectionProbe)));
         state->probeQueries.push_back(std::move(query));
+    }
+    for (const schema::ComponentTypeId kId : settings.volumes) {
+        RAWFRAME_TRY_ASSIGN(world::ColumnQuery query, kQueryOf(kId, sizeof(LightVolume)));
+        state->volumeQueries.push_back(std::move(query));
+    }
+    for (const SceneVolumeDocument& kDocument : settings.volumeDocuments) {
+        state->volumes.insert_or_assign(kDocument.id, kDocument.volume);
     }
     for (const schema::ComponentTypeId kId : settings.decals) {
         RAWFRAME_TRY_ASSIGN(world::ColumnQuery query, kQueryOf(kId, sizeof(Decal)));

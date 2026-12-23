@@ -324,6 +324,16 @@ result::Result<GameDescription> parseGame(std::string_view text) {
                 return badLine(number, WorldKestError::BadGameLine, "a stand's identity and file are used once");
             }
             game.stands.push_back(GameStand{.id = *kId, .path = std::string{kWords[2]}});
+        } else if (kKeyword == "volume") {
+            const auto kId = kWords.size() == 3 ? base::parseHex64(kWords[1]) : std::nullopt;
+            if (!kId || *kId == 0) {
+                return badLine(number, WorldKestError::BadGameLine, "a volume line is `volume <16 hex digits> <file>`");
+            }
+            if (std::ranges::contains(game.volumes, *kId, &GameVolume::id) ||
+                std::ranges::contains(game.volumes, kWords[2], &GameVolume::path)) {
+                return badLine(number, WorldKestError::BadGameLine, "a volume's identity and file are used once");
+            }
+            game.volumes.push_back(GameVolume{.id = *kId, .path = std::string{kWords[2]}});
         } else if (kKeyword == "rendertexture") {
             const bool kShaped = kWords.size() == 4 || kWords.size() == 5;
             const auto kId = kShaped ? base::parseHex64(kWords[1]) : std::nullopt;
@@ -1311,6 +1321,15 @@ std::string spawnValue(const GameDescription& game, std::string_view component, 
         if (kStand != game.stands.end() && kComponent != game.components.end() &&
             ofEngineType(*kComponent, "rawframe.model.Stand")) {
             return std::to_string(kStand->id);
+        }
+    }
+    // And a volume by its file.
+    if (value.field == "volume") {
+        const auto kComponent = std::ranges::find(game.components, component, &GameComponent::name);
+        const auto kVolume = std::ranges::find(game.volumes, value.value, &GameVolume::path);
+        if (kVolume != game.volumes.end() && kComponent != game.components.end() &&
+            ofEngineType(*kComponent, "rawframe.model.LightVolume")) {
+            return std::to_string(kVolume->id);
         }
     }
     if (value.field == "texture") {

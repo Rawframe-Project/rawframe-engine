@@ -842,6 +842,19 @@ result::Result<GameFiles> GameFiles::fromReader(std::string_view description,
         game.stands_.push_back(GameStandResource{
             .id = each.id, .path = each.path, .stand = (*kSidecarRead)->id.value, .bytes = std::move(text)});
     }
+    // Each light volume named, and none of what it holds: a cook alone works
+    // that out.
+    for (const GameVolume& each : game.description_.volumes) {
+        const auto kSidecarText = reader.read(each.path + std::string{content::kSidecarSuffix});
+        const auto kSidecarRead =
+            kSidecarText.has_value() ? std::optional{content::readSidecar(*kSidecarText)} : std::nullopt;
+        if (!kSidecarRead.has_value() || !kSidecarRead->has_value() ||
+            (*kSidecarRead)->importer != "rawframe.light_volume") {
+            return unreadable("a volume the game names has a sidecar naming rawframe.light_volume", each.path);
+        }
+        game.volumes_.push_back(
+            GameVolumeResource{.id = each.id, .path = each.path, .volume = (*kSidecarRead)->id.value, .bytes = {}});
+    }
     // Each scatter placed from its text and the terrain it names, beside
     // it, as the cook places it.
     for (const std::string& path : game.description_.scatters) {
@@ -1159,6 +1172,27 @@ result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& cont
         }
         game.stands_.push_back(GameStandResource{
             .id = each.id, .path = each.path, .stand = kStand->stand, .bytes = std::string{*bytes}, .cooked = true});
+    }
+    // Each volume as cooked.
+    if (!game.description_.volumes.empty()) {
+        const std::array<content::AdmittedRepresentation, 1> kVolumeAdmitted = {content::AdmittedRepresentation{
+            .type = content::ResourceTypeId{kVolumeType},
+            .representation = *content::RepresentationId::parse(kVolumeRepresentation)}};
+        RAWFRAME_TRY(content.admit(kVolumeAdmitted));
+    }
+    for (const GameVolume& each : game.description_.volumes) {
+        const CookedGameVolume* const kVolume = kCooked.volume(each.path);
+        if (kVolume == nullptr) {
+            return invalid("the cooked description does not name the resource of a volume it names", each.path);
+        }
+        auto bytes = readResource(content.store(),
+                                  content::ResourceRef{.id = content::ResourceId{kVolume->volume},
+                                                       .type = content::ResourceTypeId{kVolumeType}});
+        if (!bytes.has_value()) {
+            return std::unexpected<result::Error>{std::move(bytes).error().withContext("name", each.path)};
+        }
+        game.volumes_.push_back(GameVolumeResource{
+            .id = each.id, .path = each.path, .volume = kVolume->volume, .bytes = std::string{*bytes}});
     }
     // Each scatter's placements as cooked.
     if (!game.description_.scatters.empty()) {
