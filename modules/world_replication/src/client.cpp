@@ -24,10 +24,9 @@ std::unexpected<result::Error> refuse(result::ErrorClass errorClass, Replication
     return result::fail(errorClass, kReplicationDomain, code(error), why);
 }
 
-/// The client time dilation: input more than `kLeadSlack`
+/// The client time dilation: input more than `kInputLeadSlack`
 /// ticks ahead of the target lead is brought back by leaving one sample in
 /// `kDilationSamples` unlabelled (`client_dilation_max`, a fifth).
-constexpr std::int64_t kLeadSlack = 2;
 constexpr std::uint64_t kDilationSamples = 5;
 
 struct Staged {
@@ -119,6 +118,9 @@ struct ReplicationClient::State {
         /// last.
         std::uint64_t holdBack = 0;
         std::uint64_t sinceHeld = 0;
+        /// Whether every sample is left so, not one in a few: so far ahead
+        /// that the server plays none of its commands.
+        bool unheard = false;
         /// Whether the next pace measured mostly before the last jump ahead;
         /// and the lead the last signal measured, or the one a jump made.
         bool jumped = false;
@@ -258,7 +260,10 @@ struct ReplicationClient::State {
     /// The server says how early this client's input arrives; a client that
     /// is late labels its next commands further ahead at once, and one far
     /// early, as a client is that stalled, was paced ahead, and made up what
-    /// it owed, leaves samples unlabelled, one in five, until it is not.
+    /// it owed, leaves samples unlabelled until it is not: one in five, or
+    /// all of them where it is past the greatest lead. None of its commands
+    /// is played there, so there is nothing to spare, and the ticks a
+    /// predicting client steps again for each state are as many as its lead.
     /// A client late after a stall is making up the ticks it owed,
     /// over a frame or a few, and a jump for that left it as far early once
     /// it had, a burst's commands waiting past their age and dropped, for
@@ -283,6 +288,11 @@ struct ReplicationClient::State {
         if (std::exchange(session.jumped, false)) {
             return;
         }
+        // The paces that come while it stands still measured less and less of
+        // what it holds back already.
+        if (session.unheard) {
+            return;
+        }
         const auto kTarget = static_cast<std::int64_t>(kPace->targetLead);
         const std::optional<std::int64_t> kBefore = std::exchange(session.lastLead, kPace->measuredLead);
         if (kPace->measuredLead < kTarget) {
@@ -302,9 +312,10 @@ struct ReplicationClient::State {
                 // makes.
                 session.lastLead = kPace->measuredLead + kJump;
             }
-        } else if (kPace->measuredLead > kTarget + kLeadSlack) {
+        } else if (kPace->measuredLead > kTarget + static_cast<std::int64_t>(kInputLeadSlack)) {
             // Set, not added: the paces in flight measure the same lead.
             session.holdBack = static_cast<std::uint64_t>(kPace->measuredLead - kTarget);
+            session.unheard = kPace->measuredLead > static_cast<std::int64_t>(kPace->greatestLead);
         } else {
             session.holdBack = 0;
         }
@@ -922,8 +933,14 @@ result::Status ReplicationClient::sampleInput(std::span<const std::byte> value) 
                                    state.session.unconsumed.upper_bound(state.session.consumedInputTick));
     // Far early: this sample is left unlabelled and unpredicted, so the
     // input's lead shrinks by a tick; the window goes out as ever.
-    if (state.session.holdBack > 0 && state.session.sinceHeld + 1 >= kDilationSamples) {
+    if (state.session.holdBack > 0 && (state.session.unheard || state.session.sinceHeld + 1 >= kDilationSamples)) {
         --state.session.holdBack;
+        if (state.session.unheard && state.session.holdBack == 0) {
+            // The next pace measured mostly before this.
+            state.session.unheard = false;
+            state.session.jumped = true;
+            state.session.lastLead.reset();
+        }
         state.session.sinceHeld = 0;
         ++state.statistics.samplesHeldBack;
         return {};

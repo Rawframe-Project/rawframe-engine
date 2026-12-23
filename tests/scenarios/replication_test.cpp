@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdio>
 #include <limits>
 #include <map>
 #include <span>
@@ -715,6 +716,47 @@ void fallBehindAndPlayOn(MonotonicDuration latency) {
 }
 
 } // namespace
+
+RAWFRAME_TEST(AClientTooEarlyIsHeardAgain) {
+    // How many ticks a second the World has, and how many a client's labels
+    // are suddenly further ahead than asked: far, and by the one or two it is
+    // let be, which are longer than a command's age where a tick is. Within 45
+    // ticks every command is heard, over a slow link that jitters too.
+    struct Early {
+        std::uint64_t rate = 0;
+        std::uint64_t ahead = 0;
+        std::int64_t latency = 20;
+        std::int64_t jitter = 0;
+    };
+    for (const auto [rate, ahead, latency, jitter] : {Early{60, 20},
+                                                      Early{20, 20},
+                                                      Early{20, 1},
+                                                      Early{20, 2},
+                                                      Early{20, 2, 100, 40},
+                                                      Early{10, 1},
+                                                      Early{10, 2}}) {
+        Scenario scenario{
+            {.latency = MonotonicDuration::fromMilliseconds(latency),
+             .jitter = MonotonicDuration::fromMilliseconds(jitter)},
+            {.tickRate = rate, .stepLength = MonotonicDuration{static_cast<std::int64_t>(1'000'000'000 / rate)}}};
+        const auto kHeard = [&](int steps) {
+            const std::uint64_t kBefore = scenario.server->statistics().inputsConsumed;
+            for (int step = 0; step < steps; ++step) {
+                scenario.step(Steer{1, 0});
+            }
+            return scenario.server->statistics().inputsConsumed - kBefore;
+        };
+        static_cast<void>(kHeard(60));
+        scenario.client->skipInputTo(scenario.client->nextInputTick() + ahead);
+        static_cast<void>(kHeard(45));
+        const std::uint64_t kThen = kHeard(60);
+        std::printf("%llu ticks a second, %llu ahead: %llu of 60 heard\n",
+                    static_cast<unsigned long long>(rate),
+                    static_cast<unsigned long long>(ahead),
+                    static_cast<unsigned long long>(kThen));
+        RAWFRAME_EXPECT(kThen >= 58);
+    }
+}
 
 RAWFRAME_TEST(AClientThatFellBehindIsHeardAgain) {
     // Near its server, and far from it.

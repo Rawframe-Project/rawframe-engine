@@ -173,6 +173,8 @@ struct Options {
     /// Positions shown between their last two ticks where interpolation
     /// does not show them.
     bool blending = false;
+    /// The World's ticks a second, as the server tells a client.
+    std::uint64_t tickRate = 60;
     /// How much time one step is.
     MonotonicDuration stepLength = MonotonicDuration::fromMilliseconds(16);
     /// The game's commands' sizes; the command lane is declared with any.
@@ -233,10 +235,13 @@ struct Scenario {
 
     explicit Scenario(network::LinkConditions conditions, Options options = {})
         : network(clock, conditions), stepLength(options.stepLength) {
-        serverSessions = *network::Sessions::server(
-            *serverTransport,
-            clock,
-            {.profile = sessionsFor(options), .expected = compatibility(), .lanes = lanesFor(options), .seed = 1});
+        serverSessions = *network::Sessions::server(*serverTransport,
+                                                    clock,
+                                                    {.profile = sessionsFor(options),
+                                                     .expected = compatibility(),
+                                                     .tickRateTicks = options.tickRate,
+                                                     .lanes = lanesFor(options),
+                                                     .seed = 1});
         RAWFRAME_EXPECT(serverSessions->listen({"server"}).has_value());
         server = *world_replication::ReplicationServer::create(
             *serverSessions,
