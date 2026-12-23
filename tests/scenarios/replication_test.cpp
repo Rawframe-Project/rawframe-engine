@@ -703,16 +703,15 @@ void fallBehindAndPlayOn(MonotonicDuration latency) {
         static_cast<void>(kFrames(75, 1));
         RAWFRAME_EXPECT(kFrames(60, 1) >= 58);
     }
-    // A game that takes the input from its player for a second: the server's
-    // count of it stands still, so the client is early and holds back until it
-    // is not, one sample in five.
+    // A game that takes the input from its player for a second: what the client
+    // sends meanwhile does nothing, and it is heard at once when it is back.
     const world::EntityHandle kPlayer = scenario.server->player(network::ConnectionId{1});
     const auto kInput = *scenario.schema->key<Steer>();
     RAWFRAME_EXPECT(scenario.serverWorld.remove(kPlayer, kInput).has_value());
     static_cast<void>(kFrames(60, 1));
     RAWFRAME_EXPECT(scenario.serverWorld.insert(kPlayer, kInput, Steer{}).has_value());
-    static_cast<void>(kFrames(330, 1));
     RAWFRAME_EXPECT(kFrames(60, 1) >= 58);
+    RAWFRAME_EXPECT(scenario.serverWorld.get(kPlayer, kInput)->dx == 1);
 }
 
 } // namespace

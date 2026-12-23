@@ -41,10 +41,9 @@ void InputClock::begin(ReplicationClient& client, const Frame& frame) noexcept {
     taken_ = 0;
     through_.reset();
 
-    // What the server has played, by its count of this client's input, which
-    // stands still while the game keeps the input from the player. A frame
-    // longer than a command may wait (a loaded headset's), between its pump
-    // and its samples, adds the ticks played meanwhile.
+    // What the server has played, by its count of this client's input. A
+    // frame longer than a command may wait (a loaded headset's), between its
+    // pump and its samples, adds the ticks played meanwhile.
     std::uint64_t played = client.consumedInputTick();
     const std::uint64_t kSinceHeard = kRate.ticksIn(frame.now - frame.heard);
     const bool kLate = kHeard != 0 && kSinceHeard > kLateLead && client.nextInputTick() <= played + kSinceHeard;
