@@ -429,8 +429,12 @@ try {
     };
     if (!stalls && !quarry && !lighting) {
         // Stalls, Quarry, and the Lighting Test predict nothing, so
-        // confirm nothing.
-        checks.confirmed = field('confirmed') > 100;
+        // confirm nothing. A page that a slow machine draws a few frames a
+        // second of confirms fewer ticks in the same time, yet several for
+        // each frame; one the server no longer hears stays below one, and
+        // below twenty in all.
+        const frames = Number(drawing?.[1] ?? 100);
+        checks.confirmed = field('confirmed') > Math.max(20, Math.min(100, frames));
     }
     if (stalls) {
         const typing = /"code":"ui_summary"[^\n]*"focused":(\d+),"typed":(\d+),"submitted":(\d+)/.exec(clientLog);
