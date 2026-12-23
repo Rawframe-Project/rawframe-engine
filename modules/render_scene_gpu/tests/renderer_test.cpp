@@ -25,10 +25,19 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
+#include <limits>
+#include <map>
+#include <maul-rhi/device.h>
+#include <maul-rhi/encoder.h>
+#include <maul-rhi/frame.h>
+#include <maul-rhi/resources.h>
 #include <memory>
 #include <numbers>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 using namespace rawframe;
 using render_scene::SceneDraw;
@@ -1096,4 +1105,263 @@ RAWFRAME_TEST(AMaskedCasterCastsOnlyWhatIsLeftOfIt) {
     const int kLit = kFloor(std::byte{0});
     std::printf("left of the box: opaque %d, clear %d\n", kShadowed, kLit);
     RAWFRAME_EXPECT(kLit > 60 && kShadowed < kLit / 3);
+}
+
+RAWFRAME_TEST(ACutFindsThereWhatTheWorldsModelsDraw) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(framer.has_value());
+    if (!framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    SceneFrame before = looking();
+    before.shadows.count = 0;
+    before.dither = false;
+    before.draws = {box(4, 1, {1, 1, 1, 1})};
+    SceneFrame after = before;
+    after.draws = {box(4, 1, {1, 1, 1, 1}, render_scene::kSphere)};
+    // The frames a cut to the sphere goes without it, where a frame uploads a
+    // part of it, after sixty of the box: with `ahead` bytes a frame for what
+    // is out of view, the sphere among it.
+    const auto kWithout = [&](std::uint64_t ahead) -> std::uint64_t {
+        auto made = render_scene_gpu::SceneRenderer::create(
+            *kDevice,
+            {.uploadBytesPerFrame = (before.clusters.ranges.size() * sizeof(std::uint32_t)) + 24000,
+             .uploadBytesAhead = ahead});
+        RAWFRAME_EXPECT(made.has_value());
+        if (!made.has_value()) {
+            return 0;
+        }
+        before.named = {{.mesh = render_scene::kBox, .size = 1, .seen = true},
+                        {.mesh = render_scene::kSphere, .size = 0.1F}};
+        for (int frame = 0; frame < 60; ++frame) {
+            RAWFRAME_EXPECT(drawn(**framer, **made, before, kMeshes).has_value());
+        }
+        RAWFRAME_EXPECT((**made).settled());
+        const std::uint64_t kLeftOut = (**made).statistics().modelsLeftOut;
+        for (int frame = 0; frame < 60; ++frame) {
+            RAWFRAME_EXPECT(drawn(**framer, **made, after, kMeshes).has_value());
+        }
+        RAWFRAME_EXPECT((**made).settled());
+        return (**made).statistics().modelsLeftOut - kLeftOut;
+    };
+    const std::uint64_t kAhead = kWithout(render_scene_gpu::RendererLimits{}.uploadBytesAhead);
+    const std::uint64_t kNone = kWithout(0);
+    std::printf("frames without what a cut shows: %llu loaded ahead, %llu not\n",
+                static_cast<unsigned long long>(kAhead),
+                static_cast<unsigned long long>(kNone));
+    RAWFRAME_EXPECT(kAhead == 0 && kNone > 1);
+}
+
+/// A recorder of many small writes, as an interface that joins the frames
+/// after the scene has.
+class Late final : public render::FrameRecorder {
+public:
+    explicit Late(render::Device& device) : native_(device.native()) {
+        mrhiBufferDef def = mrhiDefaultBufferDef();
+        def.size = 256;
+        def.usage = mrhi_bufferStorage | mrhi_bufferCopyDestination;
+        RAWFRAME_EXPECT(mrhiCreateBuffer(native_, &def, &buffer_) == mrhi_success);
+    }
+    Late(const Late&) = delete;
+    Late& operator=(const Late&) = delete;
+    ~Late() override {
+        static_cast<void>(mrhiDestroyBuffer(native_, buffer_));
+    }
+
+    void plan(render::UploadBudget& uploads) override {
+        uploads.needs(kWrites * render::bufferUploadBytes(4));
+    }
+    result::Status declare(render::Frame& /*frame*/) override {
+        RAWFRAME_EXPECT(mrhiImportBuffer(native_, buffer_, &resource_) == mrhi_success);
+        const mrhiAccess kAccess{.resource = resource_,
+                                 .kind = mrhi_accessCopyDestination,
+                                 .range = {.mipCount = MRHI_REMAINING, .layerCount = MRHI_REMAINING}};
+        mrhiPassDef def = mrhiDefaultPassDef();
+        def.accesses = &kAccess;
+        def.accessCount = 1;
+        def.neverCull = true;
+        RAWFRAME_EXPECT(mrhiAddPass(native_, &def, &pass_) == mrhi_success);
+        return {};
+    }
+    result::Status record(render::Frame& /*frame*/) override {
+        const std::uint32_t kWord = 0;
+        bool whole = mrhiPass_Begin(native_, pass_) == mrhi_success;
+        for (std::uint64_t each = 0; each < kWrites; ++each) {
+            whole = whole && mrhiPass_WriteBuffer(native_, pass_, resource_, 0, &kWord, 4) == mrhi_success;
+        }
+        whole = mrhiPass_End(native_, pass_) == mrhi_success && whole;
+        written += whole ? 1 : 0;
+        return {};
+    }
+    void ended(bool /*submitted*/) noexcept override {
+    }
+
+    std::uint64_t written = 0;
+
+private:
+    static constexpr std::uint64_t kWrites = 9000;
+    mrhiDevice* native_ = nullptr;
+    mrhiBufferId buffer_{};
+    mrhiResourceId resource_{};
+    mrhiPassId pass_{};
+};
+
+RAWFRAME_TEST(WhatIsLoadedAheadCostsNoFrameItsRoom) {
+    // A view of nearly as many models as it draws, each with a texture, and
+    // an interface that joined after it: with 4,000 models named out of view the
+    // frames have the commands they need and little beside, and every one of
+    // them is made whole.
+    constexpr std::size_t kModels = 900;
+    constexpr std::uint64_t kFrames = 12;
+    const auto kBoxMesh = render_scene::engineMesh(render_scene::kBox);
+    const render_scene_gpu::MeshSource kMeshes = [&](std::uint64_t) {
+        return kBoxMesh;
+    };
+    std::map<std::uint64_t, std::shared_ptr<const texture::Texture>> images;
+    const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) {
+        std::shared_ptr<const texture::Texture>& image = images[id];
+        if (image == nullptr) {
+            texture::Texture made{.format = texture::Format::Rgba8Srgb};
+            made.levels.push_back({.width = 1, .height = 1, .bytes = std::vector<std::byte>(4, std::byte{0x80})});
+            image = std::make_shared<const texture::Texture>(std::move(made));
+        }
+        return image;
+    };
+    SceneFrame frame = looking();
+    frame.shadows.count = 0;
+    frame.materials.resize(kModels + 1, render_scene::noMaterial());
+    frame.textures.resize(kModels + 1);
+    for (std::size_t at = 1; at <= kModels; ++at) {
+        frame.draws.push_back(box(4, 1, {1, 1, 1, 1}, 0x1000 + at));
+        frame.draws.back().material = static_cast<std::uint32_t>(at);
+        frame.textures[at].base.id = 0x1000 + at;
+        frame.named.push_back(
+            {.mesh = 0x1000 + at, .material = static_cast<std::uint32_t>(at), .size = 1, .seen = true});
+    }
+    for (std::uint64_t each = 0; each < 4000; ++each) {
+        frame.named.push_back({.mesh = 0x10000 + each, .size = 0.1F});
+    }
+    // The commands of its richest frame, on a device with room for `commands`.
+    const auto kDrawn = [&](std::uint32_t commands, std::uint64_t ahead) -> std::uint32_t {
+        const auto kDevice = opened({.adapters = render::Adapters::Any, .frameCommandBytes = commands});
+        if (kDevice == nullptr) {
+            return 0;
+        }
+        auto framer = render::Framer::create(*kDevice);
+        auto view = render_scene_gpu::SceneRenderer::create(*kDevice, {.uploadBytesAhead = ahead});
+        RAWFRAME_EXPECT(framer.has_value() && view.has_value());
+        if (!framer.has_value() || !view.has_value()) {
+            return 0;
+        }
+        Late late{*kDevice};
+        render::RecorderOrder order;
+        order.join(**view, 0);
+        order.joinLast((**view).ahead());
+        order.join(late, 3);
+        for (int each = 0; each < 400 && (**view).statistics().frames < kFrames; ++each) {
+            (**view).prepare(&frame, kMeshes, kTextures);
+            RAWFRAME_EXPECT(framer->get()->finish(kFrameWait).has_value());
+            const auto kMade = framer->get()->make(order.recorders(), {.width = kSide, .height = kSide});
+            RAWFRAME_EXPECT(kMade.has_value());
+            if (!kMade.has_value()) {
+                return 0;
+            }
+        }
+        RAWFRAME_EXPECT(framer->get()->finish(kFrameWait).has_value());
+        const render_scene_gpu::RendererStatistics kDid = (**view).statistics();
+        const render::FrameUsage kMost = framer->get()->statistics().mostUsed;
+        std::printf("room for %u command bytes: %u used, %d loaded ahead, %d of %d frames had no room for more\n",
+                    commands,
+                    kMost.commandBytes,
+                    static_cast<int>(kDid.uploadsAhead),
+                    static_cast<int>(kDid.framesNoRoomAhead),
+                    static_cast<int>(kDid.frames));
+        RAWFRAME_EXPECT(late.written >= kFrames && kDid.modelsLeftOut == 0 && kDid.drawCalls == kFrames * kModels);
+        RAWFRAME_EXPECT((ahead > 0) == (kDid.uploadsAhead > 0));
+        return kMost.commandBytes;
+    };
+    constexpr std::uint32_t kPlenty = std::uint32_t{4} << 20U;
+    const std::uint32_t kAlone = kDrawn(kPlenty, 0);
+    if (kAlone > 0) {
+        static_cast<void>(kDrawn(kAlone + (std::uint32_t{96} << 10U), std::uint64_t{8} << 20U));
+    }
+}
+
+RAWFRAME_TEST(TheMeshLongestNotDrawnGoesForAnothersRoom) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    // Room for two. Every mesh is the engine's box, by another identity.
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice, {.maximumMeshes = 2, .meshesAhead = 0});
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    render_scene_gpu::SceneRenderer& renderer = **made;
+    const auto kBoxMesh = render_scene::engineMesh(render_scene::kBox);
+    const render_scene_gpu::MeshSource kMeshes = [&](std::uint64_t) {
+        return kBoxMesh;
+    };
+    const auto kDraws = [&](std::initializer_list<std::uint64_t> meshes) {
+        SceneFrame frame = looking();
+        for (const std::uint64_t kMesh : meshes) {
+            frame.draws.push_back(box(4, 1, {1, 1, 1, 1}, kMesh));
+            frame.named.push_back({.mesh = kMesh, .size = 1, .seen = true});
+        }
+        const std::uint64_t kLeftOut = renderer.statistics().modelsLeftOut;
+        RAWFRAME_EXPECT(drawn(**framer, renderer, frame, kMeshes).has_value());
+        return renderer.statistics().modelsLeftOut - kLeftOut;
+    };
+    // The third takes the room of the first, not of the second, drawn since.
+    RAWFRAME_EXPECT(kDraws({1, 2}) == 0 && kDraws({2}) == 0 && renderer.statistics().meshesUploaded == 2);
+    RAWFRAME_EXPECT(kDraws({3}) == 0 && kDraws({2, 3}) == 0);
+    RAWFRAME_EXPECT(renderer.statistics().meshesUploaded == 3 && renderer.statistics().meshesLetGo == 1);
+    RAWFRAME_EXPECT(!renderer.meshesPast().has_value());
+    // More than there is room for in one frame: those past it are left out,
+    // and it is said once.
+    RAWFRAME_EXPECT(kDraws({4, 5, 6, 7}) == 2);
+    const auto kPast = renderer.meshesPast();
+    RAWFRAME_EXPECT(kPast.has_value() && kPast->mesh == 6 && kPast->count == 2 && kPast->drawn == 2);
+    // Those there stay for as long as they are drawn: nothing is uploaded
+    // for one that finds no room.
+    const std::uint64_t kUploaded = renderer.statistics().meshesUploaded;
+    for (int frame = 0; frame < 5; ++frame) {
+        RAWFRAME_EXPECT(kDraws({4, 5, 6, 7}) == 2 && kDraws({3, 4, 5}) == 1);
+    }
+    RAWFRAME_EXPECT(renderer.statistics().meshesUploaded == kUploaded && !renderer.meshesPast().has_value());
+    // A view that turns to one it lacks and one it holds keeps the latter,
+    // the one longer not drawn.
+    RAWFRAME_EXPECT(kDraws({5}) == 0 && kDraws({3, 4}) == 0);
+    RAWFRAME_EXPECT(renderer.statistics().meshesUploaded == kUploaded + 1);
+    // One with a place beside them for what it loads ahead gives it back when a
+    // second view begins, and loads nothing ahead from then on; what it lacks
+    // it draws still.
+    auto first = render_scene_gpu::SceneRenderer::create(*kDevice, {.maximumMeshes = 2, .meshesAhead = 1});
+    RAWFRAME_EXPECT(first.has_value());
+    if (!first.has_value()) {
+        return;
+    }
+    SceneFrame frame = looking();
+    frame.draws = {box(4, 1, {1, 1, 1, 1}, 1), box(4, 1, {1, 1, 1, 1}, 2)};
+    frame.named = {{.mesh = 1, .size = 1, .seen = true}, {.mesh = 2, .size = 1, .seen = true}, {.mesh = 3}};
+    for (int each = 0; each < 3; ++each) {
+        RAWFRAME_EXPECT(drawn(**framer, **first, frame, kMeshes).has_value());
+    }
+    RAWFRAME_EXPECT((**first).statistics().uploadsAhead == 1 && (**first).statistics().meshesLetGo == 0);
+    auto second = render_scene_gpu::SceneRenderer::create(*kDevice, **first);
+    RAWFRAME_EXPECT(second.has_value());
+    frame.draws = {box(4, 1, {1, 1, 1, 1}, 4), box(4, 1, {1, 1, 1, 1}, 5)};
+    frame.named = {{.mesh = 4, .size = 1, .seen = true}, {.mesh = 5, .size = 1, .seen = true}, {.mesh = 3}};
+    RAWFRAME_EXPECT(drawn(**framer, **first, frame, kMeshes).has_value());
+    RAWFRAME_EXPECT((**first).statistics().modelsLeftOut == 0 && (**first).statistics().meshesLetGo == 3);
+    RAWFRAME_EXPECT((**first).statistics().uploadsAhead == 1);
 }

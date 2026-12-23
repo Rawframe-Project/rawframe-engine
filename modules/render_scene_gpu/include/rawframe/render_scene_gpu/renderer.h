@@ -42,8 +42,10 @@ using TextureSource = std::function<std::shared_ptr<const texture::Texture>(std:
 
 /// The limit points as the scene's GPU half has them.
 struct RendererLimits {
-    /// Meshes held on the device at once; a draw naming one past them is
-    /// left out.
+    /// Meshes a frame draws at the most, and held on the device at once beside
+    /// `meshesAhead`: where a frame draws one more than are held, the one longest
+    /// not drawn goes. One that draws more than these leaves out those past
+    /// them, and `meshesPast` says so.
     std::size_t maximumMeshes = 1024;
     /// Textures held at once; a material sampling one past them samples
     /// white, and `refusedTextures` names it. What they take is bounded
@@ -57,6 +59,16 @@ struct RendererLimits {
     /// by default, and less where other views, the canvas or the UI draw in
     /// the same frame (`render::UploadBudget`).
     std::uint64_t uploadBytesPerFrame = render::kFrameUploadBytes / 4 * 3;
+    /// The most a frame uploads of what the World's models draw out of its view
+    /// (`SceneFrame::named`), so that a cut finds it there: a third of what is
+    /// left for what is in view, so the frames before a cut are no slower for
+    /// it. Nought loads nothing ahead, and nor does a view that is not alone on
+    /// its device: each holds its own meshes and textures.
+    std::uint64_t uploadBytesAhead = render::kFrameUploadBytes / 4;
+    /// The meshes and the textures it holds for that beside those a frame may
+    /// draw.
+    std::size_t meshesAhead = 3072;
+    std::size_t texturesAhead = 1024;
     /// The clumps of its covers a view has room for, 116 bytes each on the
     /// device for the frame; past them, the furthest blocks go without
     /// (`clumpsLeftOut`).
@@ -67,6 +79,14 @@ struct RendererLimits {
     /// The same of its stands' plants, the camera's view and the shadows'
     /// together (`plantsLeftOut`).
     std::uint32_t maximumPlants = 1U << 18U;
+};
+
+/// A frame's meshes left out for want of room: how many, one of them, and how
+/// many are drawn.
+struct MeshesPast {
+    std::uint64_t mesh = 0;
+    std::size_t count = 0;
+    std::size_t drawn = 0;
 };
 
 struct RendererStatistics {
@@ -94,6 +114,13 @@ struct RendererStatistics {
     /// Effects whose pipelines a prewarm asked for before a frame did.
     std::uint64_t effectsPrewarmed = 0;
     std::uint64_t meshesUploaded = 0;
+    /// Meshes let go for another's room.
+    std::uint64_t meshesLetGo = 0;
+    /// Uploads begun or gone on with for what no frame drew yet.
+    std::uint64_t uploadsAhead = 0;
+    /// Frames that had no room left for any of it, though something was lacking:
+    /// where they are many, a cut finds as little there as without.
+    std::uint64_t framesNoRoomAhead = 0;
     /// The materials' textures uploaded, and their bytes, apart
     /// from the meshes'.
     std::uint64_t texturesUploaded = 0;
@@ -212,7 +239,6 @@ public:
                  MeshSource meshes,
                  TextureSource textures = {},
                  std::span<TextureView* const> views = {});
-
     void plan(render::UploadBudget& uploads) override;
     [[nodiscard]] result::Status declare(render::Frame& frame) override;
     [[nodiscard]] result::Status record(render::Frame& frame) override;
@@ -221,8 +247,8 @@ public:
     /// Whether the last frame drew the whole of what it was given, and what
     /// it asked for is given the same now: no mesh or texture was still
     /// uploading, no pipeline still being made, and none it went without has
-    /// come since, nor another texture under one's name. A mesh once held
-    /// is held for good. A picture that only looks finished is not.
+    /// come since, nor another texture under one's name. A picture that only
+    /// looks finished is not.
     [[nodiscard]] bool settled() const;
 
     [[nodiscard]] const RendererStatistics& statistics() const noexcept;
@@ -232,6 +258,9 @@ public:
     /// The materials' programs the device refused since this was last asked,
     /// each once, whichever of the scene's views wanted them.
     [[nodiscard]] std::vector<RefusedProgram> refusedPrograms();
+    /// The first frame's that drew more meshes than there was room for; none
+    /// again after it is taken.
+    [[nodiscard]] std::optional<MeshesPast> meshesPast() noexcept;
 
     /// What the scene draws over the composed picture (`final_output` post
     /// processes): a recorder of its own, to be recorded after every
@@ -239,6 +268,10 @@ public:
     /// scene's frame in the same frame asks. Without it, those are left
     /// out and counted.
     [[nodiscard]] render::FrameRecorder& composed() noexcept;
+    /// What it loads ahead (`RendererLimits::uploadBytesAhead`): a recorder of
+    /// its own, to be recorded after every other (`render::Frames::joinLast`), so
+    /// it takes only what they left of the frame.
+    [[nodiscard]] render::FrameRecorder& ahead() noexcept;
 
     /// Reads back the light of the next frame submitted with a scene, one
     /// the device reads back at once (`render::kReadbackBytes`), for a
@@ -327,6 +360,9 @@ public:
     /// Whether its last frame drew the whole of what it was given
     /// (`SceneRenderer::settled`).
     [[nodiscard]] bool settled() const;
+    /// As the scene's (`SceneRenderer::meshesPast`, `refusedTextures`).
+    [[nodiscard]] std::optional<MeshesPast> meshesPast() noexcept;
+    [[nodiscard]] std::vector<render::RefusedTexture> refusedTextures();
     /// Its picture made `width` by `height` from the next frame, nothing
     /// drawn in it yet, when it is not that already.
     [[nodiscard]] result::Status resize(std::uint32_t width, std::uint32_t height);

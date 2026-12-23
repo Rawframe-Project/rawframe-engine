@@ -7,9 +7,11 @@
 // counts it, and what finds no room goes in a later frame. What a frame
 // writes anew each time, placements and particles, comes before it.
 
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <vector>
 
 namespace rawframe::render {
 
@@ -93,5 +95,35 @@ private:
     std::uint64_t needed_ = 0;
     std::map<const void*, Drawer> drawers_;
 };
+
+/// The frames after which what a store let go is free on the device for sure,
+/// more than are ever in flight.
+inline constexpr std::uint64_t kFramesUntilFree = 5;
+/// The frames for which what was drawn is left alone by what is loaded ahead.
+inline constexpr std::uint64_t kFramesAtRest = 600;
+
+/// Lets go of what a store holds by identity, the longest not `used` first, of
+/// what `may` go, until there is `enough`: `letGo` takes each by its place.
+template <typename Held, typename May, typename Enough, typename LetGo>
+void letOldestGo(Held& held, May&& may, Enough&& enough, LetGo&& letGo) {
+    if (enough()) {
+        return;
+    }
+    std::vector<typename Held::iterator> oldest;
+    for (auto each = held.begin(); each != held.end(); ++each) {
+        if (may(each->first, each->second)) {
+            oldest.push_back(each);
+        }
+    }
+    std::ranges::stable_sort(oldest, {}, [](const auto& each) {
+        return each->second.used;
+    });
+    for (const auto& kEach : oldest) {
+        if (enough()) {
+            return;
+        }
+        letGo(kEach);
+    }
+}
 
 } // namespace rawframe::render

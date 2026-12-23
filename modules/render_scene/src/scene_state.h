@@ -153,6 +153,8 @@ struct Scene::State {
     /// kept for the view asks for shadows.
     std::vector<ShadowCandidate> candidates;
     std::vector<bool> shadowed;
+    /// Where each material was last named for the uploads.
+    std::vector<std::size_t> namedAt;
     /// What the clusters name this frame.
     std::vector<ClusterName> named;
     /// The models near enough to cast into the sun's cascades.
@@ -206,6 +208,14 @@ struct Scene::State {
     /// Its depth reaches the shadows' distance toward the sun, for casters
     /// between the sun and the view.
     const SceneFrame& queue(const SceneCamera& camera);
+
+    /// Names `mesh` drawn with `material` for the frame, `size` large.
+    void name(std::uint64_t mesh, std::uint32_t material, float size, bool inView);
+    /// Names what a model that draws nothing now would draw, after all else.
+    void nameHidden(const Bounded& bounds, const Model& model);
+    /// Names what grows and stands, of every kind and level: whichever the
+    /// view needs next, it stands about the eye in numbers.
+    void namePlants();
 
     /// Each cascade's casters: the models whose bounding spheres
     /// reach its box, which runs from the shadows' distance toward the sun

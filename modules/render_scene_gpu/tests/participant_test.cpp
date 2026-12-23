@@ -46,11 +46,7 @@ public:
 
     /// The iteration's frame, drawn whole.
     void draw() {
-        std::vector<render::FrameRecorder*> recorders;
-        for (const auto& [kOrder, kRecorder] : joined_) {
-            recorders.push_back(kRecorder);
-        }
-        RAWFRAME_EXPECT(framer_->make(recorders, {.width = kSide, .height = kSide}).has_value());
+        RAWFRAME_EXPECT(framer_->make(joined_.recorders(), {.width = kSide, .height = kSide}).has_value());
         RAWFRAME_EXPECT(framer_->finish(kFrameWait).has_value());
     }
 
@@ -70,12 +66,13 @@ public:
         return {};
     }
     void join(render::FrameRecorder& recorder, std::uint32_t order) override {
-        joined_.emplace(order, &recorder);
+        joined_.join(recorder, order);
+    }
+    void joinLast(render::FrameRecorder& recorder) override {
+        joined_.joinLast(recorder);
     }
     void leave(render::FrameRecorder& recorder) noexcept override {
-        std::erase_if(joined_, [&](const auto& each) {
-            return each.second == &recorder;
-        });
+        joined_.leave(recorder);
     }
     void ready(render::FrameRecorder& /*recorder*/) noexcept override {
     }
@@ -101,7 +98,7 @@ public:
 private:
     render::Device* device_;
     std::unique_ptr<render::Framer> framer_;
-    std::multimap<std::uint32_t, render::FrameRecorder*> joined_;
+    render::RecorderOrder joined_;
 };
 
 /// A view that shows nothing moving, and a render texture whose view sees

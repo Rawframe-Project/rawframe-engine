@@ -74,6 +74,13 @@ inline constexpr std::uint32_t kUiImageUploadBytes = kFrameUploadBytes / 4;
 inline constexpr std::uint32_t kMostFrameTransferBytes = std::uint32_t{256} << 20U;
 inline constexpr std::uint32_t kReadbackBytes = std::uint32_t{16} << 20U;
 
+/// The buffers and the textures the device holds at once, whoever draws them:
+/// what one frame draws at the most, what a scene loads ahead of it, and what a
+/// cut brings in one frame while what it let go is still in use
+/// (render_scene_gpu/src/together.h).
+inline constexpr std::uint32_t kDeviceBuffers = 16384;
+inline constexpr std::uint32_t kDeviceTextures = 6144;
+
 /// Which adapters may serve a device.
 enum class Adapters : std::uint8_t {
     /// A GPU only: a product's choice.

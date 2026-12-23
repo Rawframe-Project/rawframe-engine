@@ -311,6 +311,23 @@ struct FramePace {
     execution::MonotonicInstant doneAt{};
 };
 
+/// Who records a frame, as they joined (`Frames::join`, `Frames::joinLast`).
+class RecorderOrder {
+public:
+    void join(FrameRecorder& recorder, std::uint32_t order);
+    void joinLast(FrameRecorder& recorder);
+    void leave(const FrameRecorder& recorder) noexcept;
+    /// In the order they record.
+    [[nodiscard]] const std::vector<FrameRecorder*>& recorders() const noexcept {
+        return recorders_;
+    }
+
+private:
+    std::vector<FrameRecorder*> recorders_;
+    /// Of all but the one that is last.
+    std::vector<std::uint32_t> orders_;
+};
+
 class Frames {
 public:
     Frames() = default;
@@ -338,8 +355,11 @@ public:
     [[nodiscard]] virtual std::span<const FrameTarget::Aside> plannedAsides() const noexcept = 0;
     /// Joins every frame from the next ready on, recorded in `order`'s
     /// order: the scene is 0, the canvas 1, and the scene's post processes
-    /// over the composed picture 2.
+    /// over the composed picture 2. Of one order, who joined first.
     virtual void join(FrameRecorder& recorder, std::uint32_t order) = 0;
+    /// Joins every frame after all that ever join, one alone: it may take what
+    /// the others left of the frame.
+    virtual void joinLast(FrameRecorder& recorder) = 0;
     /// Leaves the frames, before the recorder ends.
     virtual void leave(FrameRecorder& recorder) noexcept = 0;
     /// The recorder has prepared what it records in the planned frame, or

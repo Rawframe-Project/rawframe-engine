@@ -863,6 +863,20 @@ struct SceneStand {
     friend bool operator==(const SceneStand&, const SceneStand&) = default;
 };
 
+/// A mesh and a material that a model or a plant of the World would draw, seen
+/// in this frame or not, each pair once or a few times: what a device should hold
+/// before a view turns to it. A model with a scale or an alpha of nought is
+/// named too, with a size of nought.
+struct SceneNamed {
+    std::uint64_t mesh = 0;
+    /// Its place among the frame's materials.
+    std::uint32_t material = 0;
+    /// The largest it is from the eye: its radius over its distance.
+    float size = 0;
+    bool seen = false;
+    friend bool operator==(const SceneNamed&, const SceneNamed&) = default;
+};
+
 struct SceneFrame {
     /// World axes to the eye's, and the eye's to clip space (reversed-Z,
     /// infinite far).
@@ -947,6 +961,8 @@ struct SceneFrame {
     /// then the last `translucent` of them the translucent ones,
     /// farthest first.
     std::vector<SceneDraw> draws;
+    /// What the World's models draw, by mesh, those out of view too.
+    std::vector<SceneNamed> named;
     std::size_t translucent = 0;
     std::size_t drawn = 0;
     /// Of those drawn, those where their entity is placed, and

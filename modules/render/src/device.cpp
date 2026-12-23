@@ -490,6 +490,10 @@ struct Device::State {
         def.budgets.frameResources = 8192;
         def.budgets.frameAccesses = 262144;
         def.budgets.frameBarriers = 32768;
+        // What it holds from one frame to the next, loaded ahead included, some
+        // 5 MB more than the defaults.
+        def.budgets.buffers = kDeviceBuffers;
+        def.budgets.textures = kDeviceTextures;
         // Where Maul RHI says which check or limit refused a call: a frame's
         // failure names its limit, a pipeline's refusal its check. Maul RHI
         // keeps none unless asked; frames take what is there as each begins.

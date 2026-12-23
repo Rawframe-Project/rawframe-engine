@@ -30,6 +30,10 @@ RAWFRAME_TEST(AFrameThatChangesWithTimeAloneStandsStill) {
     Stillness stillness;
     RAWFRAME_EXPECT(!stillness.still(aFrame(1), true));
     RAWFRAME_EXPECT(stillness.still(aFrame(2), true) && stillness.still(aFrame(3), true) && stillness.stood() == 2);
+    // So does one that moves where the view does not see it.
+    SceneFrame behind = aFrame(3);
+    behind.named.push_back({.mesh = 2, .size = 0.5F});
+    RAWFRAME_EXPECT(stillness.still(behind, true) && stillness.stood() == 3);
     // A model moved, or the eye: drawn again, and counted afresh.
     SceneFrame moved = aFrame(4);
     moved.draws[0].model[12] = 1;

@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace rawframe::render {
@@ -41,6 +42,13 @@ struct RefusedTexture {
     bool noRoom = false;
     bool notMade = false;
     friend bool operator==(const RefusedTexture&, const RefusedTexture&) noexcept = default;
+};
+
+/// What uploads take of a frame: their writes, each a command, and the bytes
+/// staged.
+struct UploadTakes {
+    std::uint64_t writes = 0;
+    std::uint64_t staged = 0;
 };
 
 struct TextureStatistics {
@@ -76,7 +84,15 @@ public:
     /// several frames, row by row; one past the whole of it that replaces a
     /// texture of its shape is made beside that one, which is drawn until
     /// the new one is whole.
+    /// The frame draws from `TextureLimits::maximumTextures` at the most.
     void begin(UploadShare& share) noexcept;
+    /// Holds `most` at the most from now on, `TextureLimits::maximumTextures`
+    /// before, letting go of those longest not used; before `begin`.
+    void keep(std::size_t most);
+    /// The frame is to draw from `ids`, each once: those held keep their
+    /// places, and those longest not used go for the others, all at once.
+    /// Without it one goes for each that finds no place.
+    void expect(std::span<const std::uint64_t> ids);
     /// Chooses the texture the drawer names `id`, decoded as `image`: made
     /// on the device if it is not held, or held from another image. Whether
     /// the frame can draw from it: not for no image, a format the device
@@ -85,6 +101,25 @@ public:
     /// The same for one of a few bytes that every frame samples, uploaded
     /// whatever is left of the share.
     bool chooseAlways(std::uint64_t id, const std::shared_ptr<const texture::Texture>& image);
+    /// Uploads what `share` has room for of a texture the frame does not draw
+    /// from, so it is there when one does: nothing is chosen, refused or said,
+    /// and it takes only a place that is free. How many writes the frame has
+    /// for it.
+    std::size_t prepare(std::uint64_t id, const std::shared_ptr<const texture::Texture>& image, UploadShare& share);
+    /// Makes `places` free for `prepare`, if it can, of those that were not
+    /// used for some seconds and are not among `named`, in order.
+    void makeRoomAhead(std::size_t places, std::span<const std::uint64_t> named);
+    /// How many places are free, and how many textures are held.
+    [[nodiscard]] std::size_t places() const noexcept;
+    [[nodiscard]] std::size_t count() const noexcept;
+    /// What `prepare` began, in a pass of its own: brought into the open frame,
+    /// what writing it takes, the writing, and the frame's end.
+    [[nodiscard]] result::Result<std::vector<std::uint64_t>> importAhead();
+    [[nodiscard]] UploadTakes aheadTakes() const noexcept;
+    [[nodiscard]] result::Status writeAhead(std::uint64_t pass);
+    void endedAhead(bool submitted) noexcept;
+    /// Whether the texture `id` is held whole.
+    [[nodiscard]] bool holds(std::uint64_t id) const noexcept;
     /// The textures `choose` refused since this was last asked, for a
     /// format the device does not sample or for want of room, each once:
     /// drawn as nothing, never as garbage, for the drawer to say which.

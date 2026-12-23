@@ -23,7 +23,8 @@ public:
     /// Takes the next frame a view draws: whether its picture has stood
     /// long enough to be the last one's. Equal leaves out what changes
     /// with time alone (the World's time, the temporal jitter and its
-    /// history, the metering's step, the particles' clock); it has stood
+    /// history, the metering's step, the particles' clock) and what is only
+    /// named for the uploads; it has stood
     /// one frame before counting, as many as a temporal resolve takes to
     /// settle where the frame resolves one, and three seconds of adaptation where
     /// its exposure adapts to what it sees, by the metering's own steps, so
