@@ -34,6 +34,7 @@ constexpr diagnostics::EventIdentity kDrawingSummary{"scene", "scene_drawing_sum
 constexpr diagnostics::EventIdentity kFailed{"scene", "scene_drawing_failed"};
 constexpr diagnostics::EventIdentity kTextureRefused{"scene", "scene_texture_refused"};
 constexpr diagnostics::EventIdentity kProgramRefused{"scene", "scene_program_refused"};
+constexpr diagnostics::EventIdentity kProgramsOfAnotherScene{"scene", "scene_programs_of_another_scene"};
 constexpr diagnostics::EventIdentity kCoversSummary{"scene", "scene_covers_summary"};
 constexpr diagnostics::EventIdentity kStandsSummary{"scene", "scene_stands_summary"};
 constexpr diagnostics::EventIdentity kEyesDrawingSummary{"scene", "scene_eyes_drawing_summary"};
@@ -570,9 +571,38 @@ private:
 #endif
     }
 
-    /// Says which materials' programs the device refused, each once.
+    /// Says which materials' programs the device refused, each once; those
+    /// linked with another engine's scene, which are a whole game's at once,
+    /// together, once a run, after a frame that brought no more of them.
     void sayRefusedPrograms() {
-        for (const RefusedProgram& kRefused : renderer_->refusedPrograms()) {
+        const std::vector<RefusedProgram> kAll = renderer_->refusedPrograms();
+        const auto kStrange = std::ranges::find_if(kAll, [](const RefusedProgram& refused) {
+            return refused.scene.has_value();
+        });
+        if (kStrange != kAll.end()) {
+            strangers_ += static_cast<std::uint64_t>(std::ranges::count_if(kAll, [](const RefusedProgram& refused) {
+                return refused.scene.has_value();
+            }));
+            strangersScene_ = *kStrange->scene;
+        } else if (strangers_ > 0 && !strangersTold_) {
+            strangersTold_ = true;
+            const auto kText = [](const base::Bits128& digest) {
+                std::array<char, base::kBits128HexDigits> text{};
+                base::formatBits128Hex(digest, text);
+                return std::string{text.data(), text.size()};
+            };
+            emitter_.log(diagnostics::Severity::Warning,
+                         kProgramsOfAnotherScene,
+                         "materials were cooked with another engine's scene shaders, so their models are drawn as if "
+                         "they had no program of their own: cook the game again with this engine's",
+                         {diagnostics::field("materials", strangers_),
+                          diagnostics::field("cookedWith", kText(strangersScene_)),
+                          diagnostics::field("engine", kText(programScene()))});
+        }
+        for (const RefusedProgram& kRefused : kAll) {
+            if (kRefused.scene.has_value()) {
+                continue;
+            }
             char id[17];
             std::snprintf(id, sizeof id, "%016llx", static_cast<unsigned long long>(kRefused.material));
             emitter_.log(
@@ -651,6 +681,11 @@ private:
     bool failed_ = false;
     /// The frames done the scene was told of.
     std::uint64_t paced_ = 0;
+    /// The materials linked with another engine's scene, that scene, and
+    /// whether the run's log was told.
+    std::uint64_t strangers_ = 0;
+    base::Bits128 strangersScene_;
+    bool strangersTold_ = false;
     diagnostics::Emitter emitter_;
 };
 

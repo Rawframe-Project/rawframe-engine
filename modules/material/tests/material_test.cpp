@@ -569,6 +569,7 @@ RAWFRAME_TEST(AProgramMaterialRoundTripsAndRefusesWhatItWouldNotWrite) {
     // and a shadow's container a backend.
     ProgramMaterial made{
         .shading = Shading::Unlit, .blend = Blend::Masked, .alphaCutoff = 0.25F, .doubleSided = true, .moves = true};
+    made.scene = {.high = 0x0123456789abcdefULL, .low = 0xfedcba9876543210ULL};
     made.textures = {{.texture = {.id = 0xa44ecb4a39ac5cc8ULL}},
                      {.texture = {.id = 7, .filter = Filter::Nearest, .address = Address::Clamp}, .input = 3},
                      {.texture = {.id = 8}, .stage = TextureStage::Vertex, .read = TextureRead::Texel}};
@@ -596,10 +597,11 @@ RAWFRAME_TEST(AProgramMaterialRoundTripsAndRefusesWhatItWouldNotWrite) {
     bad.shadows[2].clear();
     RAWFRAME_EXPECT(refusedWith(decodeProgram(encodeProgram(bad)), MaterialError::Invalid));
     // Formats 1 to 3, without the shadow's, the parameters, or the texture
-    // inputs, and 5, without a texture's stage, are read no more; nor a parameter not finite, nor a texture
-    // given by a ninth input.
+    // inputs, 5, without a texture's stage, and 6, without the scene it was
+    // linked with, are read no more; nor a parameter not finite, nor a
+    // texture given by a ninth input.
     std::vector<std::byte> older = kBytes;
-    for (const std::byte kFormat : {std::byte{1}, std::byte{2}, std::byte{3}, std::byte{5}}) {
+    for (const std::byte kFormat : {std::byte{1}, std::byte{2}, std::byte{3}, std::byte{5}, std::byte{6}}) {
         older[4] = kFormat;
         RAWFRAME_EXPECT(refusedWith(decodeProgram(older), MaterialError::Invalid));
     }

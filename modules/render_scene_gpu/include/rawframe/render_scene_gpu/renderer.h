@@ -13,6 +13,7 @@
 // Its own module, apart from the CPU half, as the canvas's is: the
 // device is not on every client yet. Client only.
 
+#include "rawframe/base/bits128.h"
 #include "rawframe/mesh/mesh.h"
 #include "rawframe/render/device.h"
 #include "rawframe/render/frame.h"
@@ -149,20 +150,27 @@ struct RendererStatistics {
     /// they were refused.
     std::uint64_t programModelsDrawn = 0;
     std::uint64_t programModelsWaiting = 0;
-    /// Material programs the device refused, and why the first was: its
-    /// shader or a pipeline of it, as the device said.
+    /// Material programs refused, and why the first was: linked with another
+    /// scene's shaders, or its shader or a pipeline of it, as the device said.
     std::uint64_t programsRefused = 0;
     std::string programRefusal;
     /// Material programs whose pipelines are held now.
     std::uint64_t programsHeld = 0;
 };
 
-/// A material's own program that the device refused: the material by its
-/// identity, nought for one without, and why, as the device said.
+/// A material's own program that is not drawn: the material by its identity,
+/// nought for one without, and why, as the device said.
 struct RefusedProgram {
     std::uint64_t material = 0;
     std::string reason;
+    /// What it was linked with, where that is another scene's shaders than
+    /// this renderer's: the device was not asked then.
+    std::optional<base::Bits128> scene = std::nullopt;
 };
+
+/// The digest of the scene's shaders this renderer is built of, which a
+/// material's program was linked with too, or is not drawn.
+[[nodiscard]] base::Bits128 programScene() noexcept;
 
 /// The bytes of one draw's placement as the scene pipeline reads it: the
 /// model's rows, the color, the model's rows the frame before, and its material's place among the frame's.

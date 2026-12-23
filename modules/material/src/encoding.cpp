@@ -239,7 +239,7 @@ std::vector<std::byte> encodeProgram(const ProgramMaterial& made) {
     for (const char kLetter : {'R', 'F', 'M', 'P'}) {
         bytes.push_back(static_cast<std::byte>(kLetter));
     }
-    putWord(bytes, 6);
+    putWord(bytes, 7);
     bytes.push_back(static_cast<std::byte>(made.shading));
     bytes.push_back(static_cast<std::byte>(made.blend));
     bytes.push_back(static_cast<std::byte>(made.doubleSided ? 1 : 0));
@@ -247,6 +247,11 @@ std::vector<std::byte> encodeProgram(const ProgramMaterial& made) {
     // transmits.
     bytes.push_back(static_cast<std::byte>((made.moves ? 1 : 0) | (made.transmits ? 2 : 0)));
     putWord(bytes, std::bit_cast<std::uint32_t>(made.alphaCutoff));
+    // What it was linked with (format 7).
+    for (const std::uint64_t kHalf : {made.scene.high, made.scene.low}) {
+        putWord(bytes, static_cast<std::uint32_t>(kHalf >> 32U));
+        putWord(bytes, static_cast<std::uint32_t>(kHalf));
+    }
     for (const float kNumber : made.parameters) {
         putWord(bytes, std::bit_cast<std::uint32_t>(kNumber));
     }
@@ -294,8 +299,8 @@ result::Result<ProgramMaterial> decodeProgram(std::span<const std::byte> bytes) 
                    return each == static_cast<std::byte>(letter);
                });
     };
-    if (!kIs(kTake(4), "RFMP") || kWord() != 6) {
-        return invalid("a program material is RFMP, format 6");
+    if (!kIs(kTake(4), "RFMP") || kWord() != 7) {
+        return invalid("a program material is RFMP, format 7");
     }
     ProgramMaterial made;
     const std::span<const std::byte> kStates = kTake(4);
@@ -311,6 +316,10 @@ result::Result<ProgramMaterial> decodeProgram(std::span<const std::byte> bytes) 
     made.moves = (std::to_integer<std::uint8_t>(kStates[3]) & 1U) != 0;
     made.transmits = (std::to_integer<std::uint8_t>(kStates[3]) & 2U) != 0;
     made.alphaCutoff = kCutoff;
+    for (std::uint64_t* const kHalf : {&made.scene.high, &made.scene.low}) {
+        *kHalf = static_cast<std::uint64_t>(kWord()) << 32U;
+        *kHalf |= kWord();
+    }
     for (float& number : made.parameters) {
         number = std::bit_cast<float>(kWord());
         if (!std::isfinite(number)) {

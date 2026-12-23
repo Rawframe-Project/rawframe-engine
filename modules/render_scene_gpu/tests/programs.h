@@ -4,6 +4,7 @@
 // tools/gen_shaders.py built as the cook builds a game's.
 
 #include "rawframe/material/material.h"
+#include "rawframe/render_scene_gpu/renderer.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -19,7 +20,7 @@ namespace rawframe::scene_fixture {
 /// takes.
 inline std::shared_ptr<const material::ProgramMaterial>
 programOf(std::span<const std::uint8_t> scene, std::span<const std::uint8_t> shadow, material::Shading shading) {
-    material::ProgramMaterial made{.shading = shading};
+    material::ProgramMaterial made{.shading = shading, .scene = render_scene_gpu::programScene()};
     const auto kBytes = [](std::span<const std::uint8_t> embedded) {
         std::vector<std::byte> copied(embedded.size());
         for (std::size_t at = 0; at < embedded.size(); ++at) {

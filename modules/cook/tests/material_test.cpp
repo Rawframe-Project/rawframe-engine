@@ -263,6 +263,7 @@ RAWFRAME_TEST(AGraphTheBlobCannotFoldCooksWithItsOwnProgram) {
     bool reddened = false;
     bool transmitting = false;
     bool heights = false;
+    bool linked = true;
     for (const content::ManifestEntry& each :
          kManifest.has_value() ? *kManifest : std::vector<content::ManifestEntry>{}) {
         if (each.type.value == material::kMaterialType &&
@@ -282,6 +283,7 @@ RAWFRAME_TEST(AGraphTheBlobCannotFoldCooksWithItsOwnProgram) {
             rising = rising || (kRead.has_value() && kRead->textures.empty() && kRead->moves);
             heights = heights || (kRead.has_value() && kRead->textures.size() == 8 && kRead->moves &&
                                   kRead->textures[7].stage == material::TextureStage::Vertex);
+            linked = linked && kRead.has_value() && kRead->scene != base::Bits128{};
             transmitting = transmitting || (kRead.has_value() && kRead->transmits && !kRead->moves);
             tinted = tinted || (kRead.has_value() && kRead->parameters[0] == 0 && kRead->parameters[1] == 1 &&
                                 kRead->parameters[2] == 0 && kRead->shading == material::Shading::Unlit);
@@ -295,7 +297,7 @@ RAWFRAME_TEST(AGraphTheBlobCannotFoldCooksWithItsOwnProgram) {
                         kRead.has_value() ? kRead->shadows[2].size() : 0);
         }
     }
-    RAWFRAME_EXPECT(found && rising && tinted && reddened && transmitting && heights);
+    RAWFRAME_EXPECT(found && rising && tinted && reddened && transmitting && heights && linked);
 }
 
 RAWFRAME_TEST(AnInstanceCooksOnlyAgainstABaseItFits) {
