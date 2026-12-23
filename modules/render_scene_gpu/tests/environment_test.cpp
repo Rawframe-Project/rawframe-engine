@@ -687,6 +687,14 @@ RAWFRAME_TEST(TheAirOfARoomHasTheRoomsLight) {
     const auto kPasses = [&frame](float meters) {
         return std::exp(-frame.air.extinction[0] * meters);
     };
+    // Two pictures get their cubes a frame, and none is whole before all
+    // sixteen near it have theirs.
+    frame.probes = many;
+    std::uint64_t frames = 0;
+    for (; frames < 1000 && (frames == 0 || !(*made)->settled()); ++frames) {
+        static_cast<void>(drawn(**framer, **made, frame, kMeshes, kTextures));
+    }
+    RAWFRAME_EXPECT(frames >= kMost / 2 && frames < 1000);
     const std::array<float, 3> kOpen = kSeen({});
     const float kWhole = kOpen[0] / (1 - kPasses(100));
     // Six coaches in a green tunnel round the eye, each of a light of its own:

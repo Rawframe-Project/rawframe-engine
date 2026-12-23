@@ -137,4 +137,14 @@ TextureCounts GameTextures::counts() const noexcept {
     return counts;
 }
 
+std::optional<std::uint64_t> GameTextures::pending() const noexcept {
+    for (const Wanted& wanted : state_->wanted) {
+        const assets::Readiness kReadiness = state_->set->readiness(wanted.requester);
+        if (kReadiness != assets::Readiness::Ready && kReadiness != assets::Readiness::Failed) {
+            return wanted.id;
+        }
+    }
+    return std::nullopt;
+}
+
 } // namespace rawframe::game_textures

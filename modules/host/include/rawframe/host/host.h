@@ -43,8 +43,9 @@ enum class HostExit : std::uint8_t {
     /// The start was refused for any other reason. Nothing ran; everything
     /// that started was rolled back.
     StartupFailure,
-    /// A participant reported the Host unhealthy: it drained and stopped in
-    /// order, and a supervisor should not count the run a success.
+    /// A participant reported the Host unhealthy, or a tool's that it has not
+    /// done all it was asked for: the Host drained and stopped in order, and a
+    /// supervisor should not count the run a success.
     RuntimeFailure,
     /// The run ended in order, but its composition took longer to stop than
     /// its shutdown budget: a supervisor's retry may help.

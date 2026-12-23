@@ -6,12 +6,16 @@
 #include "rawframe/render_scene_gpu/captures.h"
 #include "rawframe/scene_bake/bake.h"
 #include "rawframe/scene_bake/registrar.h"
+#include "rawframe/texture/texture.h"
+#include "rawframe/texture_import/import.h"
 #include "rawframe/world_kest/game_files.h"
 
 #include <algorithm>
+#include <array>
+#include <cstdint>
 #include <filesystem>
-#include <fstream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -43,11 +47,26 @@ struct Wanted {
     std::array<float, 4> rotation{0, 0, 0, 1};
     std::uint64_t environment = 0;
     std::string path;
+    /// The turns taken, or given up: its light with one bounce more each.
+    std::uint64_t turns = 0;
+    /// What it saw in the last turn, and in the one before as the others see
+    /// it now; none before its first, and for one that was missed.
+    std::shared_ptr<const texture::Texture> taken;
+    std::shared_ptr<const texture::Texture> shown;
 };
+
+/// The identity a probe's picture has in a frame, by how often what the
+/// probes show has changed: another each time, for the light of a picture is
+/// taken once for each identity.
+std::uint64_t identityOf(std::uint64_t environment, std::uint64_t changes) noexcept {
+    return environment ^ (0x9E3779B97F4A7C15ULL * changes);
+}
 
 /// Bakes the scene's reflection probes, one face a capture: the
 /// scene queued from the face's camera, drawn with no probe reflected, so
-/// no probe's old picture is baked into another's.
+/// no probe's old picture is baked into another's. Then again, lit by what
+/// the probes saw in the turn before: the light that comes back from walls
+/// lights walls, one bounce more each turn.
 class BakeParticipant final : public composition::Participant {
 public:
     result::Status load(composition::ParticipantContext& context) {
@@ -56,11 +75,15 @@ public:
         RAWFRAME_TRY_ASSIGN(after_, configuration.unsignedInteger("bake.after", 120));
         RAWFRAME_TRY_ASSIGN(const std::uint64_t kExposure, configuration.unsignedInteger("bake.exposure", 10));
         RAWFRAME_TRY_ASSIGN(const std::uint64_t kWidth, configuration.unsignedInteger("bake.width", 512));
+        RAWFRAME_TRY_ASSIGN(bounces_, configuration.unsignedInteger("bake.bounces", 4));
         if (kExposure > 24) {
             return badConfiguration("bake.exposure is an EV100 from 0 to 24");
         }
         if (kWidth < 16 || kWidth > 8192 || kWidth % 2 != 0) {
             return badConfiguration("bake.width is an even number of texels from 16 to 8192");
+        }
+        if (bounces_ < 1 || bounces_ > 16) {
+            return badConfiguration("bake.bounces is from 1 to 16");
         }
         if (!kDirectory.has_value()) {
             return {};
@@ -81,10 +104,11 @@ public:
 
     result::Status start(composition::ParticipantContext& context) noexcept override {
         emitter_ = context.emitter();
+        context_ = &context;
         return {};
     }
 
-    void runHostPhase(composition::HostPhase /*phase*/, const composition::HostFrame& /*frame*/) noexcept override {
+    void runHostPhase(composition::HostPhase /*phase*/, const composition::HostFrame& hostFrame) noexcept override {
         if (scene_ == nullptr) {
             return;
         }
@@ -95,12 +119,13 @@ public:
         // The probes the scene has extracted by now, each listed once: one
         // the World gives the client late, as a loaded machine's may, is
         // baked when it comes.
-        if (at_ == wanted_.size()) {
+        if (!next()) {
             list();
-            if (at_ == wanted_.size()) {
+            if (!next()) {
                 return;
             }
         }
+        Wanted& probe = wanted_[at_];
         if (pending_) {
             auto light = captures_->captured();
             if (light.has_value() && !light->has_value()) {
@@ -109,50 +134,95 @@ public:
             pending_ = false;
             if (!light.has_value()) {
                 // No picture is better than one with something missing.
-                missed(wanted_[at_], light.error().description());
-                face_ = 0;
-                ++at_;
+                missed(probe, light.error().description());
                 return;
             }
             faces_[face_].light = std::move(**light);
             if (++face_ == faces_.size()) {
-                write(wanted_[at_]);
-                face_ = 0;
-                ++at_;
+                write(probe);
             }
             return;
         }
-        if (!follow(wanted_[at_])) {
-            missed(wanted_[at_], "a reflection probe was gone before its picture was whole: it is not baked");
-            face_ = 0;
-            ++at_;
+        if (!follow(probe)) {
+            missed(probe, "a reflection probe was gone before its picture was whole: it is not baked");
             return;
         }
         const float kAspect = static_cast<float>(scene_->width()) / static_cast<float>(std::max(scene_->height(), 1U));
-        const render_scene::SceneCamera kCamera = faceCameras(wanted_[at_].position, kAspect, exposure_)[face_];
+        const render_scene::SceneCamera kCamera = faceCameras(probe.position, kAspect, exposure_)[face_];
         const render_scene::SceneFrame* queued = scene_->queueFrom(kCamera);
         if (queued == nullptr) {
             return;
         }
+        // A texture still being read would be missing without a word.
+        if (const std::optional<std::uint64_t> kReading = scene_->reading(); kReading.has_value()) {
+            readingSince_ = readingSince_.value_or(hostFrame.now);
+            if (hostFrame.now - *readingSince_ >= render_scene_gpu::kMostCaptureWait) {
+                missed(
+                    probe, "a texture was still being read after the longest wait: the probe is not baked", kReading);
+                readingSince_.reset();
+            }
+            return;
+        }
+        readingSince_.reset();
         render_scene::SceneFrame frame = *queued;
         render_scene::asReflected(frame);
-        faces_[face_] = BakedFace{.view = along(frame.view, wanted_[at_].rotation), .projection = frame.projection};
-        pending_ = captures_->capture(std::move(frame));
+        // What the turn before saw, as bright as it was: the picture is of
+        // the light there is now, which nothing dims.
+        render_scene_gpu::CapturePictures pictures;
+        for (std::size_t at = 0; at < frame.probes.size(); ++at) {
+            const auto kSeen = std::ranges::find(wanted_, queued->probes[at].environment, &Wanted::environment);
+            if (kSeen != wanted_.end() && kSeen->shown != nullptr) {
+                frame.probes[at].environment = identityOf(kSeen->environment, changes_);
+                frame.probes[at].intensity = 1;
+                pictures[frame.probes[at].environment] = kSeen->shown;
+            }
+        }
+        faces_[face_] = BakedFace{.view = along(frame.view, probe.rotation), .projection = frame.projection};
+        pending_ = captures_->capture(std::move(frame), std::move(pictures));
     }
 
     void stop() noexcept override {
         if (scene_ == nullptr) {
             return;
         }
+        // One still waiting as the run ends has too few turns, or none.
+        const auto kUnfinished = static_cast<std::uint64_t>(std::ranges::count_if(wanted_, [this](const Wanted& each) {
+            return each.turns < bounces_;
+        }));
         emitter_.log(diagnostics::Severity::Info,
                      kSummary,
                      "the reflection probes baked",
                      {diagnostics::field("probes", static_cast<std::uint64_t>(wanted_.size())),
-                      diagnostics::field("baked", baked_),
-                      diagnostics::field("notBaked", notBaked_)});
+                      diagnostics::field("baked", static_cast<std::uint64_t>(wanted_.size()) - missed_ - kUnfinished),
+                      diagnostics::field("notBaked", missed_ + undeclared_),
+                      diagnostics::field("unfinished", kUnfinished),
+                      diagnostics::field("bounces", bounces_)});
+        // A client that never saw its World has no probes either.
+        if (listed_.empty() || missed_ + undeclared_ + kUnfinished > 0) {
+            context_->reportUndone(listed_.empty() ? "no_probe_seen" : "not_baked");
+        }
     }
 
 private:
+    /// The probe to take next is `at_`: the first with the fewest turns. None
+    /// once each has had all of them. As a turn begins, what the one before
+    /// saw is what the probes show.
+    [[nodiscard]] bool next() {
+        const auto kLeast = std::ranges::min_element(wanted_, {}, &Wanted::turns);
+        if (kLeast == wanted_.end() || kLeast->turns >= bounces_) {
+            return false;
+        }
+        if (kLeast->turns + 1 != turn_) {
+            turn_ = kLeast->turns + 1;
+            ++changes_;
+            for (Wanted& each : wanted_) {
+                each.shown = each.taken;
+            }
+        }
+        at_ = static_cast<std::size_t>(kLeast - wanted_.begin());
+        return true;
+    }
+
     /// The probes the scene extracted, one for each picture not listed
     /// before, those whose picture the game declares.
     void list() {
@@ -164,7 +234,7 @@ private:
             listed_.push_back(kId);
             const auto kDeclared = std::ranges::find(textures_, kId, &world_kest::GameTextureResource::id);
             if (kDeclared == textures_.end()) {
-                ++notBaked_;
+                ++undeclared_;
                 emitter_.log(diagnostics::Severity::Warning,
                              kNotBaked,
                              "a reflection probe names a picture the game does not declare: it is not baked",
@@ -193,33 +263,52 @@ private:
         return true;
     }
 
-    /// The probe has no picture from this bake, for `why`.
-    void missed(const Wanted& probe, std::string_view why) {
-        ++notBaked_;
-        emitter_.log(diagnostics::Severity::Warning,
-                     kNotBaked,
-                     why,
-                     {diagnostics::field("texture", graph::nodeIdText(probe.environment)),
-                      diagnostics::field("path", (std::filesystem::path{directory_} / probe.path).generic_string())});
+    /// The probe has no picture from this bake, for `why`; `lacking` names
+    /// the texture it lacked, if one is to blame.
+    void missed(Wanted& probe, std::string_view why, std::optional<std::uint64_t> lacking = std::nullopt) {
+        ++missed_;
+        face_ = 0;
+        probe.turns = bounces_;
+        probe.taken = nullptr;
+        emitter_.log(
+            diagnostics::Severity::Warning,
+            kNotBaked,
+            why,
+            {diagnostics::field("texture", graph::nodeIdText(probe.environment)),
+             diagnostics::field("path", (std::filesystem::path{directory_} / probe.path).generic_string()),
+             diagnostics::field("lacking", lacking.has_value() ? graph::nodeIdText(*lacking) : std::string{})});
     }
 
-    /// The probe's six faces resampled into its picture, written as
-    /// Radiance where its texture is.
-    void write(const Wanted& probe) {
+    /// The probe's six faces resampled into its picture: what it shows in
+    /// the next turn, and written as Radiance where its texture is after the
+    /// last.
+    void write(Wanted& probe) {
         const std::optional<texture_import::LightImage> kPicture = pictureOf(faces_, width_);
+        if (!kPicture.has_value()) {
+            missed(probe, "a reflection probe's sides hold no light: it is not baked");
+            return;
+        }
+        if (bounces_ > 1) {
+            auto cube = texture_import::cookEnvironment(*kPicture);
+            if (!cube.has_value()) {
+                missed(probe, cube.error().description());
+                return;
+            }
+            probe.taken = std::make_shared<const texture::Texture>(std::move(*cube));
+        }
+        face_ = 0;
+        if (probe.turns + 1 < bounces_) {
+            ++probe.turns;
+            return;
+        }
         const std::filesystem::path kFile = std::filesystem::path{directory_} / probe.path;
         std::error_code error;
         std::filesystem::create_directories(kFile.parent_path(), error);
-        bool written = false;
-        if (kPicture.has_value()) {
-            const std::vector<std::byte> kBytes = texture_import::encodeRadiance(*kPicture);
-            written = base::replaceFile(kFile, kBytes);
-        }
-        if (!written) {
+        if (!base::replaceFile(kFile, texture_import::encodeRadiance(*kPicture))) {
             missed(probe, "a reflection probe's picture could not be written");
             return;
         }
-        ++baked_;
+        probe.turns = bounces_;
         emitter_.log(diagnostics::Severity::Info,
                      kBaked,
                      "a reflection probe's picture baked",
@@ -245,8 +334,16 @@ private:
     std::size_t face_ = 0;
     bool pending_ = false;
     std::array<BakedFace, 6> faces_{};
-    std::uint64_t baked_ = 0;
-    std::uint64_t notBaked_ = 0;
+    /// The turn being taken, from one, and how many there are to be.
+    std::uint64_t turn_ = 0;
+    /// How often a turn began: a probe that comes late begins them again.
+    std::uint64_t changes_ = 0;
+    std::uint64_t bounces_ = 4;
+    std::uint64_t missed_ = 0;
+    std::uint64_t undeclared_ = 0;
+    /// Since when a texture being read has held the next side up.
+    std::optional<execution::MonotonicInstant> readingSince_;
+    composition::ParticipantContext* context_ = nullptr;
     diagnostics::Emitter emitter_;
 };
 

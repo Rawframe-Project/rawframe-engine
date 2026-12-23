@@ -252,6 +252,11 @@ std::shared_ptr<const texture::Texture> ScenePictures::texture(std::uint64_t id,
     return textures_ != nullptr ? textures_->texture(id, tick) : nullptr;
 }
 
+std::optional<std::uint64_t> ScenePictures::reading() const noexcept {
+    const std::optional<std::uint64_t> kPicture = pictures_.pending();
+    return kPicture.has_value() || textures_ == nullptr ? kPicture : textures_->pending();
+}
+
 std::uint64_t ScenePictures::texturesReady() const noexcept {
     return textures_ != nullptr ? static_cast<std::uint64_t>(textures_->counts().ready) : 0;
 }
