@@ -169,7 +169,8 @@ void Particles::Playback::giveParameters(mvfxInstanceId playing, const VfxInstan
     for (std::size_t at = 0; at < std::min(kValues.size(), effect.parameters.size()); ++at) {
         // What the entity does not give is the document's own.
         const float kGiven = at < instance.player.given ? kValues.at(at) : effect.parameters[at].value;
-        const std::array<float, 4> kValue = {kGiven, 0, 0, 0};
+        // A size takes one for each of its axes.
+        const std::array<float, 4> kValue = {kGiven, kGiven, kGiven, kGiven};
         if (std::isfinite(kGiven)) {
             static_cast<void>(
                 mvfxInstance_SetParameter(context_, playing, static_cast<std::int32_t>(at), kValue.data()));
