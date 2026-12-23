@@ -173,6 +173,8 @@ struct Options {
     /// Positions shown between their last two ticks where interpolation
     /// does not show them.
     bool blending = false;
+    /// What the two above are for.
+    std::vector<schema::ComponentTypeId> shownBetween = {Position::kComponentTypeId};
     /// The World's ticks a second, as the server tells a client.
     std::uint64_t tickRate = 60;
     /// How much time one step is.
@@ -279,12 +281,11 @@ struct Scenario {
                                                     .predictor = &predictor,
                                                     .predicted = {Position::kComponentTypeId, Steer::kComponentTypeId}}}
                                               : std::nullopt,
-             .interpolation = options.interpolating
-                                  ? std::optional{world_replication::InterpolationSettings{
-                                        .interpolated = {Position::kComponentTypeId}, .clock = &clock}}
-                                  : std::nullopt,
+             .interpolation = options.interpolating ? std::optional{world_replication::InterpolationSettings{
+                                                          .interpolated = options.shownBetween, .clock = &clock}}
+                                                    : std::nullopt,
              .tickBlend = options.blending ? std::optional{world_replication::TickBlendSettings{
-                                                 .blended = {Position::kComponentTypeId}, .clock = &clock}}
+                                                 .blended = options.shownBetween, .clock = &clock}}
                                            : std::nullopt,
              .messages = options.messages,
              .messageDeliveries = options.messageDeliveries,

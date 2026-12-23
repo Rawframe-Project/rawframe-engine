@@ -25,6 +25,12 @@ void blendFields(const ComponentCodec& codec,
 
 /// A client's interpolation bookkeeping: the server tick estimate, and the
 /// states received for each remote entity's interpolated components.
+///
+/// A component is sent only when it changed, so one that is not in a state is
+/// as it was: its value holds until the last state of its entity before the
+/// one it changed in, and only from there does it blend. All of an entity is
+/// then shown as of one moment, and one that rested does not set out before
+/// the others.
 class Interpolation {
 public:
     /// `interpolated` is by replication table index.
@@ -63,7 +69,15 @@ public:
 private:
     struct State {
         std::uint64_t tick = 0;
+        /// The tick of the entity's state before this one; nought if unknown.
+        std::uint64_t before = 0;
         std::vector<std::byte> value;
+    };
+
+    /// The ticks of an entity's last two states.
+    struct Ticks {
+        std::uint64_t earlier = 0;
+        std::uint64_t later = 0;
     };
 
     [[nodiscard]] double nowTicks() const noexcept;
@@ -76,14 +90,30 @@ private:
     /// greatest first: its front is the least delayed of the window.
     std::deque<std::pair<std::int64_t, double>> offsets_;
     std::map<std::pair<std::uint32_t, std::size_t>, std::deque<State>> states_;
+    std::map<std::uint32_t, Ticks> heard_;
     std::vector<std::byte> shown_;
     InterpolationStatistics statistics_;
 };
 
 /// A client's tick blending: each blended value's last two, by entity ID
-/// and replication table index, and when the newer arrived.
+/// and replication table index, and the moment each entity is shown at.
+///
+/// The moment is the entity's and not a component's: it goes from the state
+/// before the newest to the newest, and a component that did not change in the
+/// newest is as it was by then. Where two states arrive in one frame, a value
+/// that changed only in the first is so shown with those that changed in both.
 class TickBlend {
 public:
+    /// Whose ticks a value is by, and how it is shown.
+    enum class Kind : std::uint8_t {
+        /// The server's tick, of a state heard.
+        Heard,
+        /// The client's input tick, of its own player's prediction.
+        Predicted,
+        /// The same, changed by a correction: shown at once.
+        Corrected,
+    };
+
     /// `blended` is by replication table index.
     TickBlend(const TickBlendSettings& settings, std::span<const ComponentCodec> table, std::vector<bool> blended);
 
@@ -94,13 +124,10 @@ public:
     /// Admitted at this tick rate.
     void admitted(std::uint64_t ticks, std::uint64_t seconds) noexcept;
     /// One entity's component's value at `tick`, in memory layout, arrived
-    /// just now; with `jump`, shown at once. One older than the newest held
-    /// is passed over.
-    void sample(std::uint32_t net,
-                std::size_t component,
-                std::uint64_t tick,
-                std::span<const std::byte> value,
-                bool jump = false);
+    /// just now. One older than the newest held is passed over, but for a
+    /// correction.
+    void
+    sample(std::uint32_t net, std::size_t component, std::uint64_t tick, std::span<const std::byte> value, Kind kind);
     /// The newest value held of one entity's component; empty if none.
     [[nodiscard]] std::span<const std::byte> newest(std::uint32_t net, std::size_t component) const noexcept;
     void retire(std::uint32_t net);
@@ -121,11 +148,20 @@ private:
     struct Held {
         std::vector<std::byte> earlier;
         std::vector<std::byte> later;
+        std::uint64_t laterTick = 0;
+        /// Whether the two still blend, and by which of the entity's moments.
+        bool blending = false;
+        bool predicted = false;
+    };
+    /// From which tick to which an entity is shown, and when the later came.
+    struct Moment {
         std::uint64_t earlierTick = 0;
         std::uint64_t laterTick = 0;
-        /// When the later arrived, and whether the two still blend.
         std::int64_t at = 0;
-        bool blending = false;
+    };
+    struct Moments {
+        std::optional<Moment> heard;
+        std::optional<Moment> predicted;
     };
 
     TickBlendSettings settings_;
@@ -133,6 +169,7 @@ private:
     std::vector<bool> blended_;
     double nanosecondsPerTick_ = 0;
     std::map<std::pair<std::uint32_t, std::size_t>, Held> held_;
+    std::map<std::uint32_t, Moments> moments_;
     std::vector<std::byte> shown_;
     std::uint64_t shownBlended_ = 0;
     std::uint64_t jumps_ = 0;

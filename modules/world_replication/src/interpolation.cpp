@@ -68,13 +68,18 @@ void Interpolation::sample(std::uint32_t net,
                            std::size_t component,
                            std::uint64_t tick,
                            std::span<const std::byte> value) {
+    Ticks& heard = heard_[net];
+    if (tick > heard.later) {
+        heard = Ticks{.earlier = heard.later, .later = tick};
+    }
     std::deque<State>& states = states_[{net, component}];
     // States arrive in tick order but for loss and reordering; one older
     // than the newest kept was already passed over.
     if (!states.empty() && states.back().tick >= tick) {
         return;
     }
-    states.push_back(State{.tick = tick, .value = {value.begin(), value.end()}});
+    states.push_back(
+        State{.tick = tick, .before = tick == heard.later ? heard.earlier : 0, .value = {value.begin(), value.end()}});
     while (states.size() > settings_.samples) {
         states.pop_front();
     }
@@ -89,11 +94,13 @@ std::span<const std::byte> Interpolation::newest(std::uint32_t net, std::size_t 
 
 void Interpolation::retire(std::uint32_t net) {
     states_.erase(states_.lower_bound({net, 0}), states_.lower_bound({net + 1, 0}));
+    heard_.erase(net);
 }
 
 void Interpolation::reset() noexcept {
     offsets_.clear();
     states_.clear();
+    heard_.clear();
 }
 
 std::optional<double> Interpolation::perceivedTick() const noexcept {
@@ -135,7 +142,7 @@ void Interpolation::show(world::World& world,
             ++statistics_.newest;
         } else {
             const State& to = states[1];
-            const double kStart = std::max(static_cast<double>(from.tick),
+            const double kStart = std::max(static_cast<double>(std::max(from.tick, to.before)),
                                            static_cast<double>(to.tick) - static_cast<double>(settings_.maximumSpan));
             const double kFraction = kAt <= kStart ? 0 : (kAt - kStart) / (static_cast<double>(to.tick) - kStart);
             blendFields(codec, from.value, to.value, std::clamp(kFraction, 0.0, 1.0), shown_);
@@ -161,34 +168,42 @@ void TickBlend::admitted(std::uint64_t ticks, std::uint64_t seconds) noexcept {
 }
 
 void TickBlend::sample(
-    std::uint32_t net, std::size_t component, std::uint64_t tick, std::span<const std::byte> value, bool jump) {
+    std::uint32_t net, std::size_t component, std::uint64_t tick, std::span<const std::byte> value, Kind kind) {
     const auto [kAt, kNew] = held_.try_emplace({net, component});
     Held& held = kAt->second;
-    if (!kNew && !jump && tick < held.laterTick) {
+    const bool kJump = kind == Kind::Corrected;
+    if (!kNew && !kJump && tick < held.laterTick) {
         return;
     }
-    if (!kNew && !jump && tick == held.laterTick) {
-        // The same tick again: what it is now, on the same blend.
-        held.later.assign(value.begin(), value.end());
-        return;
-    }
-    const std::uint64_t kSpan = tick - held.laterTick;
-    // The first or a correction: shown at once, never slid towards; a
-    // respawned thing does not glide there.
-    held.blending = !kNew && !jump && nanosecondsPerTick_ > 0;
-    if (held.blending) {
-        held.earlier = std::move(held.later);
+    // The entity's moment, which its first component of a new state moves on.
+    Moments& moments = moments_[net];
+    held.predicted = kind != Kind::Heard;
+    std::optional<Moment>& moment = held.predicted ? moments.predicted : moments.heard;
+    if (!moment.has_value() || tick > moment->laterTick) {
         // Further apart than the span, after a rest the server sent nothing
         // for or a long silence: over the last tick alone, so what starts
         // moving again is a tick late like the rest, and what jumped far
         // is there a tick on, not slid towards for long.
-        held.earlierTick = kSpan <= settings_.maximumSpan ? held.laterTick : tick - 1;
+        const bool kNear = moment.has_value() && tick - moment->laterTick <= settings_.maximumSpan;
+        moment = Moment{.earlierTick = kNear ? moment->laterTick : tick - std::min<std::uint64_t>(tick, 1),
+                        .laterTick = tick,
+                        .at = settings_.clock->now().nanoseconds};
+    }
+    if (!kNew && !kJump && tick == held.laterTick) {
+        // The same tick again: what it is now, on the same blend.
+        held.later.assign(value.begin(), value.end());
+        return;
+    }
+    // The first or a correction: shown at once, never slid towards; a
+    // respawned thing does not glide there.
+    held.blending = !kNew && !kJump && nanosecondsPerTick_ > 0;
+    if (held.blending) {
+        held.earlier = std::move(held.later);
     } else {
         ++jumps_;
     }
     held.later.assign(value.begin(), value.end());
     held.laterTick = tick;
-    held.at = settings_.clock->now().nanoseconds;
 }
 
 std::span<const std::byte> TickBlend::newest(std::uint32_t net, std::size_t component) const noexcept {
@@ -198,10 +213,12 @@ std::span<const std::byte> TickBlend::newest(std::uint32_t net, std::size_t comp
 
 void TickBlend::retire(std::uint32_t net) {
     held_.erase(held_.lower_bound({net, 0}), held_.lower_bound({net + 1, 0}));
+    moments_.erase(net);
 }
 
 void TickBlend::reset() noexcept {
     held_.clear();
+    moments_.clear();
 }
 
 void TickBlend::show(world::World& world,
@@ -209,9 +226,14 @@ void TickBlend::show(world::World& world,
                      std::span<const schema::ComponentRuntimeId> table) {
     const std::int64_t kNow = settings_.clock->now().nanoseconds;
     auto entity = mirrored.begin();
+    // Each held value's entity has its moments, so the two go side by side.
+    auto moments = moments_.begin();
     for (auto& [key, held] : held_) {
         while (entity != mirrored.end() && entity->first < key.first) {
             ++entity;
+        }
+        while (moments->first < key.first) {
+            ++moments;
         }
         if (entity == mirrored.end() || entity->first != key.first) {
             continue;
@@ -219,10 +241,13 @@ void TickBlend::show(world::World& world,
         const ComponentCodec& codec = table_[key.second];
         std::span<const std::byte> value = held.later;
         if (held.blending) {
-            // A tick late: the earlier at the later's arrival, the later
-            // once the ticks between them have passed again.
-            const double kLength = static_cast<double>(held.laterTick - held.earlierTick) * nanosecondsPerTick_;
-            const double kFraction = static_cast<double>(kNow - held.at) / kLength;
+            // A tick late: the earlier at the newest state's arrival, that
+            // state once the ticks between them have passed again. What did
+            // not change in it is already as it was.
+            const Moment& kMoment = held.predicted ? *moments->second.predicted : *moments->second.heard;
+            const double kLength = static_cast<double>(kMoment.laterTick - kMoment.earlierTick) * nanosecondsPerTick_;
+            const double kFraction =
+                held.laterTick < kMoment.laterTick ? 1 : static_cast<double>(kNow - kMoment.at) / kLength;
             if (kFraction >= 1) {
                 held.blending = false;
                 held.earlier.clear();

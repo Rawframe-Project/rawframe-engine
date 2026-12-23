@@ -355,38 +355,42 @@ RAWFRAME_TEST(WhatIsUnansweredIsNotSentWithoutEnd) {
 
 RAWFRAME_TEST(ANarrowBudgetSendsThePlayerFirstAndTheRestInTurn) {
     // Room for the header and two or three records a tick: far less than
-    // twenty moving props need.
-    Scenario scenario{{.latency = MonotonicDuration::fromMilliseconds(20)}, {.stateBytesPerPublish = 64}};
-    const auto kPosition = *scenario.schema->key<Position>();
-    const auto kSteer = *scenario.schema->key<Steer>();
-    for (int index = 0; index < 20; ++index) {
-        const world::EntityHandle kProp = *scenario.serverWorld.create();
-        RAWFRAME_EXPECT(
-            scenario.serverWorld.insert(kProp, kPosition, Position{static_cast<float>(index), 0}).has_value());
-        RAWFRAME_EXPECT(scenario.serverWorld.insert(kProp, kSteer, Steer{0, 1}).has_value());
+    // twenty moving props need. With 64 bytes no publish holds both values of
+    // a prop; with 70 one does, but not beside the player's, which go every
+    // tick: a prop goes in parts then, and is not put off for good.
+    for (const std::size_t kBudget : {64U, 70U}) {
+        Scenario scenario{{.latency = MonotonicDuration::fromMilliseconds(20)}, {.stateBytesPerPublish = kBudget}};
+        const auto kPosition = *scenario.schema->key<Position>();
+        const auto kSteer = *scenario.schema->key<Steer>();
+        for (int index = 0; index < 20; ++index) {
+            const world::EntityHandle kProp = *scenario.serverWorld.create();
+            RAWFRAME_EXPECT(
+                scenario.serverWorld.insert(kProp, kPosition, Position{static_cast<float>(index), 0}).has_value());
+            RAWFRAME_EXPECT(scenario.serverWorld.insert(kProp, kSteer, Steer{0, 1}).has_value());
+        }
+        for (int step = 0; step < 120; ++step) {
+            scenario.step(Steer{1, 0});
+        }
+        const auto kServer = scenario.server->statistics();
+        RAWFRAME_EXPECT(kServer.recordsDeferred > 0);
+        RAWFRAME_EXPECT(kServer.stateBytes <= kServer.stateDatagrams * kBudget);
+        // The player's own position is never deferred: it is exactly what the
+        // server committed at the newest tick the client heard of.
+        const Position* mirror = scenario.clientWorld.get(scenario.client->owned(), kPosition);
+        const auto kCommitted = scenario.history.find(scenario.client->serverTick());
+        RAWFRAME_EXPECT(mirror != nullptr && kCommitted != scenario.history.end() && kCommitted->second.x == mirror->x);
+        // Every prop has been sent within the last few ticks, the longest waiting
+        // first: none is further behind than the budget's turn around them.
+        int fresh = 0;
+        auto query = world::Query<world::Read<Position>>::resolve(*scenario.schema);
+        query->forEach(scenario.clientWorld, [&fresh](world::EntityHandle, const Position& position) {
+            fresh += position.y > 90 ? 1 : 0;
+        });
+        RAWFRAME_EXPECT(fresh == 20);
     }
-    for (int step = 0; step < 120; ++step) {
-        scenario.step(Steer{1, 0});
-    }
-    const auto kServer = scenario.server->statistics();
-    RAWFRAME_EXPECT(kServer.recordsDeferred > 0);
-    RAWFRAME_EXPECT(kServer.stateBytes <= kServer.stateDatagrams * 64);
-    // The player's own position is never deferred: it is exactly what the
-    // server committed at the newest tick the client heard of.
-    const Position* mirror = scenario.clientWorld.get(scenario.client->owned(), kPosition);
-    const auto kCommitted = scenario.history.find(scenario.client->serverTick());
-    RAWFRAME_EXPECT(mirror != nullptr && kCommitted != scenario.history.end() && kCommitted->second.x == mirror->x);
-    // Every prop has been sent within the last few ticks, the longest waiting
-    // first: none is further behind than the budget's turn around them.
-    int fresh = 0;
-    auto query = world::Query<world::Read<Position>>::resolve(*scenario.schema);
-    query->forEach(scenario.clientWorld, [&fresh](world::EntityHandle, const Position& position) {
-        fresh += position.y > 90 ? 1 : 0;
-    });
-    RAWFRAME_EXPECT(fresh == 20);
 }
 
-RAWFRAME_TEST(AMappingBudgetPastItsMostIsRefused) {
+RAWFRAME_TEST(ABudgetPastItsBoundsIsRefused) {
     // Half of what a client's transport holds unread is the most; one byte
     // more could let a single publish fill it.
     Scenario scenario{{}};
@@ -397,6 +401,13 @@ RAWFRAME_TEST(AMappingBudgetPastItsMostIsRefused) {
     RAWFRAME_EXPECT(kWith(world_replication::kMostMappingBytesPerPublish).has_value());
     RAWFRAME_EXPECT(!kWith(world_replication::kMostMappingBytesPerPublish + 1).has_value());
     RAWFRAME_EXPECT(!kWith(std::size_t{512} << 10U).has_value());
+    // A publish that does not hold one value of a component would never send it.
+    const auto kHolding = [&scenario](std::size_t bytes) {
+        return world_replication::ReplicationServer::create(
+            *scenario.serverSessions, {.table = {.components = {positionCodec()}}, .stateBytesPerPublish = bytes});
+    };
+    const std::size_t kLeast = positionCodec().wireSize() + 42;
+    RAWFRAME_EXPECT(kHolding(kLeast).has_value() && !kHolding(kLeast - 1).has_value());
 }
 
 RAWFRAME_TEST(APredictingClientRunsAheadAndIsConfirmed) {

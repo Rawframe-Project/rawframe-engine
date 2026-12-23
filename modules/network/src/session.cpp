@@ -892,6 +892,10 @@ std::uint64_t Sessions::droppedDatagrams() const noexcept {
     return core_->dropped_;
 }
 
+std::size_t Sessions::maximumDatagramPayload() const noexcept {
+    return core_->profile_.maximumDatagramPayload;
+}
+
 std::uint64_t Sessions::struckOut() const noexcept {
     return core_->struckOut_;
 }

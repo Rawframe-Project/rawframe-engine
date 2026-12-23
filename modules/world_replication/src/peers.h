@@ -331,6 +331,8 @@ struct Peer {
     /// for that tick.
     std::uint64_t commandsTick = 0;
     std::size_t commandsThisTick = 0;
+    /// Whether the player's values went after another's in its last publish.
+    bool stoodAside = false;
     /// Closed by this side, for breaking the protocol or striking out: to
     /// be forgotten once its event is handled.
     bool gone = false;

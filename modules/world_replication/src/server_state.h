@@ -78,6 +78,9 @@ inline constexpr std::size_t kLeastFramePayload = 8 + 8 + 8 + 1;
 
 /// Bytes a state datagram's framing takes around its payload, at most.
 inline constexpr std::size_t kStateHeaderRoom = 4 * 8;
+/// The most a state record's head takes before its value: two varints,
+/// the entity's name and the component's.
+inline constexpr std::size_t kRecordHead = 10;
 
 struct ReplicationServer::State {
     network::Sessions* sessions = nullptr;
@@ -234,9 +237,28 @@ struct ReplicationServer::State {
         /// Where a value that names entities was encoded for this
         /// connection in `named`.
         std::size_t named = 0;
+        /// What its record takes.
+        std::size_t bytes = 0;
         Mapping* mapping = nullptr;
     };
     std::vector<Candidate> candidates;
+    /// An entity's waiting values, next to one another among the candidates:
+    /// sent together, so a client shows the entity from one tick.
+    struct EntityWaiting {
+        /// The longest wait among those that can go beside the player's.
+        std::uint64_t priority = 0;
+        std::size_t first = 0;
+        std::size_t count = 0;
+        /// What their records take.
+        std::size_t bytes = 0;
+    };
+    std::vector<EntityWaiting> entitiesWaiting;
+    /// The values a publish sends, in order, and which begin a datagram.
+    struct Laid {
+        const Candidate* candidate = nullptr;
+        bool begins = false;
+    };
+    std::vector<Laid> laid;
     std::vector<std::byte> records;
     std::vector<std::byte> datagram;
     std::vector<std::byte> frame;

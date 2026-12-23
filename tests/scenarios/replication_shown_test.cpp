@@ -6,10 +6,13 @@
 #include "replication_scenario.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <map>
 #include <optional>
+#include <utility>
 #include <vector>
 
 using namespace rawframe;
@@ -198,6 +201,130 @@ RAWFRAME_TEST(WithoutInterpolationEntitiesAreDrawnATickLate) {
         });
     }
     RAWFRAME_EXPECT(arrived && !slid);
+}
+
+RAWFRAME_TEST(AnEntitysValuesShareTheBudgetsTurn) {
+    // Four movers whose place and direction both change every tick, and room
+    // for three values a publish: an entity's two go together and not each at
+    // its own turn, so they are shown of one moment, and evenly.
+    for (const bool kInterpolating : {false, true}) {
+        Scenario scenario{{},
+                          {.stateBytesPerPublish = 90,
+                           .interpolating = kInterpolating,
+                           .blending = true,
+                           .shownBetween = {Position::kComponentTypeId, Steer::kComponentTypeId},
+                           .stepLength = MonotonicDuration{16'666'667}}};
+        const auto kPosition = *scenario.schema->key<Position>();
+        const auto kSteer = *scenario.schema->key<Steer>();
+        std::array<world::EntityHandle, 4> movers;
+        for (world::EntityHandle& mover : movers) {
+            mover = *scenario.serverWorld.create();
+            RAWFRAME_EXPECT(scenario.serverWorld.insert(mover, kPosition, Position{}).has_value());
+            RAWFRAME_EXPECT(scenario.serverWorld.insert(mover, kSteer, Steer{}).has_value());
+        }
+        int apart = 0;
+        float least = 100;
+        float most = 0;
+        std::map<world::EntityHandle, float> before;
+        for (int ran = 0; ran < 120; ++ran) {
+            // The World's own system adds the direction to the place: three
+            // times the direction after it, a tick and a half further on.
+            for (const world::EntityHandle kMover : movers) {
+                const auto kTick = static_cast<float>(ran);
+                *scenario.serverWorld.get(kMover, kPosition) = Position{kTick, 0};
+                *scenario.serverWorld.get(kMover, kSteer) = Steer{kTick / 2, 0};
+            }
+            scenario.clock.advance(scenario.stepLength);
+            scenario.server->pump(scenario.serverWorld, scenario.tick);
+            RAWFRAME_EXPECT(
+                scenario.schedule->runTick(scenario.serverWorld, scenario.tick, *world::TickRate::of(60)).has_value());
+            scenario.betweenTicks(MonotonicDuration{0});
+            auto query = world::Query<world::Read<Position>, world::Read<Steer>>::resolve(*scenario.schema);
+            query->forEach(scenario.clientWorld,
+                           [&](world::EntityHandle entity, const Position& place, const Steer& direction) {
+                               if (entity == scenario.client->owned()) {
+                                   return;
+                               }
+                               apart += std::abs(place.x - (3 * direction.dx)) > 0.01F ? 1 : 0;
+                               const auto kBefore = before.find(entity);
+                               if (ran > 60 && kBefore != before.end()) {
+                                   least = std::min(least, place.x - kBefore->second);
+                                   most = std::max(most, place.x - kBefore->second);
+                               }
+                               before[entity] = place.x;
+                           });
+        }
+        std::printf("a mover's steps, interpolated %d: %.3f to %.3f\n", kInterpolating ? 1 : 0, least, most);
+        RAWFRAME_EXPECT(before.size() == movers.size() && scenario.server->statistics().recordsDeferred > 0);
+        RAWFRAME_EXPECT(apart == 0 && least > 1.4F && most < 1.6F);
+    }
+}
+
+RAWFRAME_TEST(AnEntityIsShownAsOfOneMoment) {
+    // A camera's place changes every tick and its direction only at a cut. The
+    // client hears of one, two or three ticks at a time, and draws in between:
+    // the two are always those of one moment of the server's.
+    for (const bool kInterpolating : {false, true}) {
+        for (const int kTicks : {1, 2, 3}) {
+            Scenario scenario{{},
+                              {.interpolating = kInterpolating,
+                               .blending = true,
+                               .shownBetween = {Position::kComponentTypeId, Steer::kComponentTypeId},
+                               .stepLength = MonotonicDuration{16'666'667}}};
+            const auto kPosition = *scenario.schema->key<Position>();
+            const auto kSteer = *scenario.schema->key<Steer>();
+            const world::EntityHandle kCamera = *scenario.serverWorld.create();
+            RAWFRAME_EXPECT(scenario.serverWorld.insert(kCamera, kPosition, Position{}).has_value());
+            RAWFRAME_EXPECT(scenario.serverWorld.insert(kCamera, kSteer, Steer{}).has_value());
+            for (int step = 0; step < 30; ++step) {
+                scenario.step(Steer{});
+            }
+            std::vector<std::pair<float, float>> truth = {{0.0F, 0.0F}};
+            const auto kOfOneMoment = [&truth](float place, float direction) {
+                for (std::size_t at = 0; at + 1 < truth.size(); ++at) {
+                    const auto [kFrom, kFromDirection] = truth[at];
+                    const auto [kTo, kToDirection] = truth[at + 1];
+                    const float kShare = kTo == kFrom ? 0 : (place - kFrom) / (kTo - kFrom);
+                    if (kShare > -0.001F && kShare < 1.001F && (kTo != kFrom || place == kFrom) &&
+                        std::abs(direction - std::lerp(kFromDirection, kToDirection, kShare)) < 0.001F) {
+                        return true;
+                    }
+                }
+                return place == truth.back().first && direction == truth.back().second;
+            };
+            int apart = 0;
+            for (int ran = 0; ran < 36;) {
+                for (int each = 0; each < kTicks; ++each, ++ran) {
+                    // Cuts after a rest and after some ticks of riding on.
+                    if (ran % 9 == 4) {
+                        const auto kCut = static_cast<float>(1 + (ran / 9));
+                        *scenario.serverWorld.get(kCamera, kPosition) = Position{100 * kCut, 0};
+                        *scenario.serverWorld.get(kCamera, kSteer) = Steer{kCut, 0};
+                    }
+                    scenario.clock.advance(scenario.stepLength);
+                    scenario.server->pump(scenario.serverWorld, scenario.tick);
+                    RAWFRAME_EXPECT(
+                        scenario.schedule->runTick(scenario.serverWorld, scenario.tick, *world::TickRate::of(60))
+                            .has_value());
+                    truth.emplace_back(scenario.serverWorld.get(kCamera, kPosition)->x,
+                                       scenario.serverWorld.get(kCamera, kSteer)->dx);
+                }
+                for (int frame = 0; frame < 3; ++frame) {
+                    scenario.betweenTicks(MonotonicDuration{frame == 0 ? 0 : 4'000'000});
+                    auto query = world::Query<world::Read<Position>, world::Read<Steer>>::resolve(*scenario.schema);
+                    query->forEach(
+                        scenario.clientWorld,
+                        [&](world::EntityHandle entity, const Position& place, const Steer& direction) {
+                            apart += entity != scenario.client->owned() && !kOfOneMoment(place.x, direction.dx) ? 1 : 0;
+                        });
+                }
+            }
+            RAWFRAME_EXPECT(apart == 0);
+            RAWFRAME_EXPECT(scenario.client->interpolationStatistics().blended +
+                                scenario.client->interpolationStatistics().tickBlended >
+                            0);
+        }
+    }
 }
 
 RAWFRAME_TEST(AClientKnowsTheTickItIsShown) {

@@ -1,5 +1,6 @@
 #include "rawframe/world_replication/server.h"
 
+#include "rawframe/schema/stable_id.h"
 #include "rawframe/world_replication/checksum.h"
 #include "server_state.h"
 
@@ -11,6 +12,7 @@
 #include <map>
 #include <optional>
 #include <span>
+#include <string>
 
 namespace rawframe::world_replication {
 
@@ -516,6 +518,21 @@ result::Result<std::unique_ptr<ReplicationServer>> ReplicationServer::create(net
             return refuse(result::ErrorClass::InvalidArgument,
                           ReplicationError::FieldUnsupported,
                           "a replicated component's field lies outside its value");
+        }
+        // It would never arrive, and nothing would say so.
+        const std::size_t kHolds = std::min(settings.stateBytesPerPublish, sessions.maximumDatagramPayload());
+        if (codec.wireSize() + kRecordHead + kStateHeaderRoom > kHolds) {
+            const auto kId = schema::formatStableIdText(codec.component.value);
+            return std::unexpected<result::Error>{
+                refuse(result::ErrorClass::InvalidArgument,
+                       ReplicationError::Malformed,
+                       "a replicated component's value is larger than a publish or a datagram holds")
+                    .error()
+                    .clone()
+                    .withContext("component", std::string_view{kId.data(), kId.size()})
+                    .withContext("bytes", std::to_string(codec.wireSize()))
+                    .withContext("bytesHeld",
+                                 std::to_string(kHolds - std::min(kHolds, kRecordHead + kStateHeaderRoom)))};
         }
     }
     if ((settings.input && !settings.input->valid()) || (settings.perception && !settings.input) ||

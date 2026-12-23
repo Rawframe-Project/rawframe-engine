@@ -208,6 +208,9 @@ public:
     [[nodiscard]] std::uint64_t droppedDatagrams() const noexcept;
     /// Connections ended for their strikes.
     [[nodiscard]] std::uint64_t struckOut() const noexcept;
+    /// The most payload a datagram of any session here may have; a peer may ask
+    /// for less.
+    [[nodiscard]] std::size_t maximumDatagramPayload() const noexcept;
 
     explicit Sessions(std::unique_ptr<SessionCore> core) noexcept;
 

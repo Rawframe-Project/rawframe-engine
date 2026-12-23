@@ -479,7 +479,7 @@ struct ReplicationClient::State {
             if (tickBlend && tickBlend->blends(record.component) &&
                 !(record.net == session.ownedNet && predictedIndex[record.component].has_value())) {
                 // Shown a tick late, once the pump ends.
-                tickBlend->sample(record.net, record.component, kHeader->serverTick, kStaged);
+                tickBlend->sample(record.net, record.component, kHeader->serverTick, kStaged, TickBlend::Kind::Heard);
                 continue;
             }
             const schema::ComponentRuntimeId kId = table[record.component];
@@ -623,7 +623,11 @@ struct ReplicationClient::State {
             if (tickBlend && tickBlend->blends(index)) {
                 const std::span<const std::byte> kHeld = tickBlend->newest(session.ownedNet, index);
                 if (!correction || !std::ranges::equal(kHeld, *kValue)) {
-                    tickBlend->sample(session.ownedNet, index, kTick, *kValue, correction);
+                    tickBlend->sample(session.ownedNet,
+                                      index,
+                                      kTick,
+                                      *kValue,
+                                      correction ? TickBlend::Kind::Corrected : TickBlend::Kind::Predicted);
                 }
                 continue;
             }
