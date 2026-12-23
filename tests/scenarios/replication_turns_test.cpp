@@ -1,8 +1,9 @@
 // Who goes when not everything fits: a search through small Worlds of random
-// entities, value sizes, budgets, comings, goings and rests, none of which may
-// keep a value from its client for longer than the turns before it take, pass
-// the player over twice in a row, nor show an entity that fits a publish as of
-// two moments.
+// players, entities, value sizes, budgets, comings, goings and rests, none of
+// which may keep a value from its client for longer than the turns before it
+// take, pass the player over twice in a row, show an entity that fits a publish
+// as of two moments, leave room that something waiting fits in, nor have the
+// player stand aside for nothing.
 
 #include "rawframe/network_loopback/loopback.h"
 #include "rawframe/test/test.h"
@@ -28,43 +29,49 @@ using execution::MonotonicDuration;
 
 namespace {
 
-/// A value of `Words` words: whose it is, when it was written, and filling.
-template <std::size_t Words> struct Block {
+/// A value: whose it is, when it was written, and filling, of which each World
+/// sends as many words as it draws.
+struct Block {
     std::uint32_t whose = 0;
     std::uint32_t when = 0;
-    std::array<std::uint32_t, Words - 2> filling{};
+    std::array<std::uint32_t, 228> filling{};
 };
-struct Small : Block<3> {
+struct Kind0 : Block {
     static constexpr auto kComponentTypeId = schema::ComponentTypeId::fromText("1a1e2f3c-9d84-4b57-a0c6-2e7f1b9d3c01");
-    static constexpr std::string_view kComponentName = "turns.small";
+    static constexpr std::string_view kComponentName = "turns.kind0";
 };
-struct Middling : Block<15> {
+struct Kind1 : Block {
     static constexpr auto kComponentTypeId = schema::ComponentTypeId::fromText("1a1e2f3c-9d84-4b57-a0c6-2e7f1b9d3c02");
-    static constexpr std::string_view kComponentName = "turns.middling";
+    static constexpr std::string_view kComponentName = "turns.kind1";
 };
-struct Wide : Block<50> {
+struct Kind2 : Block {
     static constexpr auto kComponentTypeId = schema::ComponentTypeId::fromText("1a1e2f3c-9d84-4b57-a0c6-2e7f1b9d3c03");
-    static constexpr std::string_view kComponentName = "turns.wide";
+    static constexpr std::string_view kComponentName = "turns.kind2";
 };
-struct Large : Block<115> {
+struct Kind3 : Block {
     static constexpr auto kComponentTypeId = schema::ComponentTypeId::fromText("1a1e2f3c-9d84-4b57-a0c6-2e7f1b9d3c04");
-    static constexpr std::string_view kComponentName = "turns.large";
+    static constexpr std::string_view kComponentName = "turns.kind3";
 };
-struct Huge : Block<230> {
+struct Kind4 : Block {
     static constexpr auto kComponentTypeId = schema::ComponentTypeId::fromText("1a1e2f3c-9d84-4b57-a0c6-2e7f1b9d3c05");
-    static constexpr std::string_view kComponentName = "turns.huge";
+    static constexpr std::string_view kComponentName = "turns.kind4";
 };
-constexpr std::size_t kKinds = 5;
-constexpr std::array<std::size_t, kKinds> kWire = {
-    sizeof(Small), sizeof(Middling), sizeof(Wide), sizeof(Large), sizeof(Huge)};
-/// What a record takes beside its value, and a publish beside its records, at
-/// the most.
+struct Kind5 : Block {
+    static constexpr auto kComponentTypeId = schema::ComponentTypeId::fromText("1a1e2f3c-9d84-4b57-a0c6-2e7f1b9d3c06");
+    static constexpr std::string_view kComponentName = "turns.kind5";
+};
+constexpr std::size_t kKinds = 6;
+/// What a record takes beside its value, at the most and at the least, and a
+/// publish beside its records, at the most.
 constexpr std::size_t kRecord = 10;
+constexpr std::size_t kLeastRecord = 2;
 constexpr std::size_t kPublish = 32;
+/// The most one datagram takes; a budget past it is several.
+constexpr std::size_t kDatagram = 1100;
 
-template <typename T> world_replication::ComponentCodec codecOf() {
+template <typename T> world_replication::ComponentCodec codecOf(std::size_t bytes) {
     world_replication::ComponentCodec codec{.component = T::kComponentTypeId, .size = sizeof(T), .fields = {}};
-    for (std::uint32_t at = 0; at < sizeof(T); at += sizeof(std::uint32_t)) {
+    for (std::uint32_t at = 0; at < bytes; at += sizeof(std::uint32_t)) {
         codec.fields.push_back({at, world_replication::WireKind::U32});
     }
     return codec;
@@ -74,15 +81,17 @@ template <typename T> world_replication::ComponentCodec codecOf() {
 template <typename Each> void ofKind(std::size_t kind, Each&& each) {
     switch (kind) {
     case 0:
-        return each(static_cast<Small*>(nullptr));
+        return each(static_cast<Kind0*>(nullptr));
     case 1:
-        return each(static_cast<Middling*>(nullptr));
+        return each(static_cast<Kind1*>(nullptr));
     case 2:
-        return each(static_cast<Wide*>(nullptr));
+        return each(static_cast<Kind2*>(nullptr));
     case 3:
-        return each(static_cast<Large*>(nullptr));
+        return each(static_cast<Kind3*>(nullptr));
+    case 4:
+        return each(static_cast<Kind4*>(nullptr));
     default:
-        return each(static_cast<Huge*>(nullptr));
+        return each(static_cast<Kind5*>(nullptr));
     }
 }
 
@@ -101,6 +110,11 @@ struct Moved {
     std::array<std::uint32_t, kKinds> waited{};
     /// The same for a value that finds room only alone.
     std::array<std::uint32_t, kKinds> alone{};
+    /// The name its values bear, whether each came in the last publish, and for
+    /// how many the client has known it.
+    std::uint32_t name = 0;
+    std::array<bool, kKinds> came{};
+    std::uint32_t known = 0;
 };
 
 /// What a World's search found against the rule.
@@ -109,9 +123,17 @@ struct Found {
     std::uint32_t bound = 0;
     std::uint32_t longestAlone = 0;
     bool late = false;
-    /// Two publishes in a row went without a moving player's values.
+    /// A value of the player's waited for longer than its own turns.
     bool passedOver = false;
     bool apart = false;
+    /// A publish had room for what it left waiting.
+    bool idle = false;
+    /// The player's went later for nothing that needed it.
+    bool forNothing = false;
+
+    [[nodiscard]] bool any() const noexcept {
+        return late || passedOver || apart || idle || forNothing;
+    }
 };
 
 network::Compatibility compatibility() {
@@ -125,10 +147,10 @@ Found searched(std::uint32_t seed) {
     const auto kOf = [&random](std::uint32_t most) {
         return static_cast<std::uint32_t>(random() / 7 % most);
     };
-    constexpr std::array<std::size_t, 5> kBudgets = {120, 300, 600, 900, 1092};
+    constexpr std::array<std::size_t, 7> kBudgets = {120, 300, 600, 900, 1092, 1500, 2400};
     const std::size_t kBudget = kBudgets.at(kOf(kBudgets.size()));
     schema::RegistryBuilder builder;
-    builder.add<Small>().add<Middling>().add<Wide>().add<Large>().add<Huge>();
+    builder.add<Kind0>().add<Kind1>().add<Kind2>().add<Kind3>().add<Kind4>().add<Kind5>();
     const std::shared_ptr<const schema::SchemaRegistry> kSchema = *builder.freeze();
 
     constexpr network::ProviderProfile kTransport{.maximumConnections = 2,
@@ -156,30 +178,38 @@ Found searched(std::uint32_t seed) {
         *network::Sessions::client(*kClientSide, clock, {.profile = kSessions, .lanes = kLanes, .seed = 2});
     static_cast<void>(kServerSessions->listen({"server"}));
 
-    // A server is not made with a kind that no publish holds.
-    const auto kFits = [kBudget](std::size_t kind) {
-        return kWire.at(kind) + kRecord + kPublish <= kBudget;
-    };
-    // The player: some of the three smaller kinds, all written in each tick it
-    // moves in.
+    // How long each kind is, most of them short, and some as long as another:
+    // no longer than a publish holds, since a server is not made with one.
+    std::array<std::size_t, kKinds> wire{};
+    const auto kMost = static_cast<std::uint32_t>(
+        std::min(sizeof(Block), std::min<std::size_t>(kBudget, 1000) - kRecord - kPublish) / sizeof(std::uint32_t));
+    for (std::size_t kind = 0; kind < kKinds; ++kind) {
+        wire.at(kind) = kind > 0 && kOf(3) == 0
+                            ? wire.at(kOf(static_cast<std::uint32_t>(kind)))
+                            : (3 + std::min(kOf(kMost - 2), kOf(kMost - 2))) * sizeof(std::uint32_t);
+    }
+    // The player: some of the kinds, which may be more than a publish holds, all
+    // written in each tick it moves in.
     Moved player;
-    for (std::size_t kind = 0; kind < 3; ++kind) {
-        if (kind == 0 || (kOf(2) == 0 && kFits(kind))) {
+    for (std::size_t kind = 0; kind < kKinds; ++kind) {
+        if (kOf(2) == 0) {
             player.kinds.push_back(kind);
         }
     }
     std::size_t players = 0;
+    std::size_t playersLeast = 0;
     std::vector<schema::ComponentTypeId> playerComponents;
     for (const std::size_t kKind : player.kinds) {
-        players += kRecord + kWire.at(kKind);
+        players += kRecord + wire.at(kKind);
+        playersLeast += kLeastRecord + wire.at(kKind);
         ofKind(kKind, [&]<typename T>(T*) {
             playerComponents.push_back(T::kComponentTypeId);
         });
     }
     world_replication::ReplicationTable table;
-    for (std::size_t kind = 0; kind < kKinds && kFits(kind); ++kind) {
+    for (std::size_t kind = 0; kind < kKinds; ++kind) {
         ofKind(kind, [&]<typename T>(T*) {
-            table.components.push_back(codecOf<T>());
+            table.components.push_back(codecOf<T>(wire.at(kind)));
         });
     }
     const auto kServer = *world_replication::ReplicationServer::create(
@@ -196,30 +226,37 @@ Found searched(std::uint32_t seed) {
     const auto kSpawn = [&](std::uint32_t tick) {
         Moved made{.entity = *serverWorld.create(), .together = kOf(3) != 0, .every = 1 + kOf(3), .born = tick};
         for (std::size_t kind = 0; kind < kKinds; ++kind) {
-            // The larger, the fewer; and only what a publish holds at all.
-            if (kOf(2 + static_cast<std::uint32_t>(kind)) == 0 && kFits(kind)) {
+            // The larger, the fewer.
+            if (kOf(2 + static_cast<std::uint32_t>(wire.at(kind) / 150)) == 0) {
                 made.kinds.push_back(kind);
             }
         }
         if (made.kinds.empty()) {
             made.kinds.push_back(0);
         }
-        const std::uint32_t kName = names++;
+        made.name = names++;
         for (const std::size_t kKind : made.kinds) {
             made.written.at(kKind) = tick;
             ofKind(kKind, [&]<typename T>(T*) {
                 T value;
-                value.whose = kName;
+                value.whose = made.name;
                 value.when = tick;
                 static_cast<void>(serverWorld.insert(made.entity, *kSchema->key<T>(), value));
             });
         }
         others.push_back(made);
     };
-    const std::uint32_t kEntities = 1 + kOf(8);
+    // Now and then so many that small values wait for a second too.
+    const std::uint32_t kEntities = kOf(20) == 0 ? 60 + kOf(60) : 1 + kOf(8);
     for (std::uint32_t at = 0; at < kEntities; ++at) {
         kSpawn(1);
     }
+
+    // What `bytes` of records leave of a publish, at the least.
+    const auto kLeaves = [kBudget](std::size_t bytes) {
+        const std::size_t kDatagrams = kBudget > kDatagram ? (bytes / (kDatagram / 2)) + 2 : 1;
+        return kBudget - std::min(kBudget, bytes + (kDatagrams * kPublish));
+    };
 
     const auto kWrite = [&](Moved& moved, std::size_t kind, std::uint32_t tick) {
         ofKind(kind, [&]<typename T>(T*) {
@@ -230,22 +267,10 @@ Found searched(std::uint32_t seed) {
         });
     };
 
-    // The player's value on the client: the one of the kind it has that no
-    // other's name is on.
-    const auto playerHeld = [&](world::World& world) {
-        std::uint32_t when = 0;
-        auto query = world::Query<world::Read<Small>>::resolve(*kSchema);
-        query->forEach(world, [&](world::EntityHandle, const Small& value) {
-            when = value.whose == 0 ? std::max(when, value.when) : when;
-        });
-        return when;
-    };
-    std::uint32_t playerHad = 0;
-    std::uint32_t passed = 0;
-
     Found found;
     world::TickIndex at;
     bool moving = true;
+    std::uint32_t withoutLarge = 0;
     std::uint32_t moves = 0;
     constexpr std::uint32_t kTicks = 240;
     for (std::uint32_t tick = 1; tick <= kTicks; ++tick) {
@@ -272,7 +297,7 @@ Found searched(std::uint32_t seed) {
         for (Moved& moved : others) {
             values += static_cast<std::uint32_t>(moved.kinds.size());
             large += static_cast<std::uint32_t>(std::ranges::count_if(moved.kinds, [&](std::size_t kind) {
-                return kPublish + players + kRecord + kWire.at(kind) > kBudget;
+                return kLeaves(players) < kRecord + wire.at(kind);
             }));
             if (tick % moved.every != 0) {
                 continue;
@@ -294,9 +319,8 @@ Found searched(std::uint32_t seed) {
             ofKind(kind, [&]<typename T>(T*) {
                 auto query = world::Query<world::Read<T>>::resolve(*kSchema);
                 query->forEach(clientWorld, [&](world::EntityHandle, const T& value) {
-                    if (value.whose != 0) {
-                        held[value.whose].at(kind) = value.when;
-                    }
+                    // The player's own bear no name.
+                    held[value.whose].at(kind) = value.when;
                 });
             });
         }
@@ -305,52 +329,92 @@ Found searched(std::uint32_t seed) {
         // the entity and a changed value's first look add a few ticks.
         constexpr std::uint32_t kWay = 8;
         found.bound = std::max(found.bound, values + kWay);
-        // One the player leaves too little for goes alone, one a second.
+        // One the player leaves too little for goes alone once it waited a
+        // second, in every other publish.
         constexpr std::uint32_t kSecond = 60;
-        const std::uint32_t kAlone = (kSecond * (large + 1)) + values + kWay;
-        if (moving && kPublish + players <= kBudget && !player.entity.isNull()) {
-            const std::uint32_t kHas = playerHeld(clientWorld);
-            passed = kHas == playerHad && kHas != 0 ? passed + 1 : 0;
-            playerHad = kHas;
-            found.passedOver = found.passedOver || passed > 1;
-        } else {
-            passed = 0;
-        }
-        const std::size_t kLeft = kBudget - std::min(kBudget, kPublish + (moving ? players : 0));
-        for (Moved& moved : others) {
-            const std::uint32_t kName = [&] {
-                std::uint32_t name = 0;
-                ofKind(moved.kinds.front(), [&]<typename T>(T*) {
-                    name = serverWorld.get(moved.entity, *kSchema->key<T>())->whose;
-                });
-                return name;
-            }();
-            const auto kHeld = held.find(kName);
-            std::size_t whole = 0;
+        const std::uint32_t kAlone = kSecond + (2 * large) + values + kWay;
+
+        // What this publish brought of an entity: bytes, at the most.
+        const auto kNews = [&](Moved& moved, std::uint32_t name) {
+            const auto kHeld = held.find(name);
+            std::size_t bytes = 0;
             for (const std::size_t kKind : moved.kinds) {
-                whole += kRecord + kWire.at(kKind);
                 const std::uint32_t kHas = kHeld != held.end() ? kHeld->second.at(kKind) : 0;
-                if (kHas == moved.written.at(kKind) || kHas != moved.heard.at(kKind)) {
+                moved.came.at(kKind) = kHas != moved.heard.at(kKind);
+                moved.heard.at(kKind) = kHas;
+                bytes += moved.came.at(kKind) ? kRecord + wire.at(kKind) : 0;
+            }
+            moved.known = kHeld != held.end() ? moved.known + 1 : 0;
+            return bytes;
+        };
+        const auto kWaits = [](const Moved& moved, std::size_t kind) {
+            return !moved.came.at(kind) && moved.heard.at(kind) != moved.written.at(kind);
+        };
+        const std::size_t kOwn = kNews(player, 0);
+        std::size_t all = kOwn;
+        for (Moved& moved : others) {
+            all += kNews(moved, moved.name);
+        }
+        const std::size_t kLeft = kLeaves(kOwn);
+        const std::size_t kEnd = kLeaves(all);
+        // The player stood aside where one of its own would have found room and
+        // did not go.
+        const bool kKnown = player.known > kWay;
+        const bool kAside = kKnown && std::ranges::any_of(player.kinds, [&](std::size_t kind) {
+                                return kWaits(player, kind) && kRecord + wire.at(kind) <= kLeft;
+                            });
+        // Its own waits for as many publishes as it has others, and where all go
+        // at once for none, and for one in two more that others go alone in.
+        const std::uint32_t kTurns = kLeaves(players) > 0 ? 1 : 2 * static_cast<std::uint32_t>(player.kinds.size());
+        for (const std::size_t kKind : player.kinds) {
+            player.waited.at(kKind) = kKnown && kWaits(player, kKind) ? player.waited.at(kKind) + 1 : 0;
+            found.passedOver = found.passedOver || player.waited.at(kKind) > kTurns;
+        }
+        // Whether some value came that does not fit beside the player's.
+        const bool kOver = kLeaves(players) == 0;
+        bool largeCame = false;
+        bool due = false;
+        for (Moved& moved : others) {
+            std::size_t whole = 0;
+            std::size_t waiting = 0;
+            std::size_t least = kBudget;
+            bool came = false;
+            for (const std::size_t kKind : moved.kinds) {
+                const std::size_t kBytes = kRecord + wire.at(kKind);
+                whole += kBytes;
+                came = came || moved.came.at(kKind);
+                largeCame = largeCame || (moved.came.at(kKind) && kBytes > kLeaves(players));
+                if (!kWaits(moved, kKind)) {
                     moved.waited.at(kKind) = 0;
                     moved.alone.at(kKind) = 0;
-                } else if (kRecord + kWire.at(kKind) <= kLeft) {
-                    ++moved.waited.at(kKind);
-                } else {
-                    ++moved.alone.at(kKind);
+                    continue;
                 }
-                moved.heard.at(kKind) = kHas;
+                waiting += kBytes;
+                least = std::min(least, kBytes);
+                ++(kBytes <= kLeft && !kAside ? moved.waited : moved.alone).at(kKind);
+                // Too large for certain, by the least its record and the
+                // player's could take.
+                const std::size_t kLeast = wire.at(kKind) + kLeastRecord + playersLeast;
+                due = due || (kOwn >= players && kLeast + kPublish > kBudget && moved.alone.at(kKind) > kSecond + kWay);
                 found.longest = std::max(found.longest, moved.waited.at(kKind));
                 found.longestAlone = std::max(found.longestAlone, moved.alone.at(kKind));
                 found.late = found.late || moved.waited.at(kKind) > values + kWay || moved.alone.at(kKind) > kAlone;
             }
+            // What is left holds neither all that waits of an entity nor, where
+            // some of it went, any of the rest.
+            found.idle = found.idle || (moved.known > kWay && waiting > 0 && (came ? least : waiting) <= kEnd);
             // Written together and never too large to go beside the player's:
             // never of two moments.
-            if (moved.together && whole + kPublish + players <= kBudget && kHeld != held.end()) {
+            if (moved.together && moved.known > 0 && whole <= kLeaves(players)) {
                 for (const std::size_t kKind : moved.kinds) {
-                    found.apart = found.apart || kHeld->second.at(kKind) != kHeld->second.at(moved.kinds.front());
+                    found.apart = found.apart || moved.heard.at(kKind) != moved.heard.at(moved.kinds.front());
                 }
             }
         }
+        // Where one has waited past its second, one of those too large goes in
+        // every other publish.
+        withoutLarge = due && !largeCame ? withoutLarge + 1 : 0;
+        found.forNothing = found.forNothing || (kAside && !kOver && !largeCame) || withoutLarge > 1;
     }
     return found;
 }
@@ -361,6 +425,9 @@ RAWFRAME_TEST(NoValueWaitsLongerThanTheTurnsBeforeIt) {
     std::uint32_t late = 0;
     std::uint32_t apart = 0;
     std::uint32_t passed = 0;
+    std::uint32_t idle = 0;
+    std::uint32_t forNothing = 0;
+    std::uint32_t broken = 0;
     std::uint32_t longest = 0;
     std::uint32_t longestAlone = 0;
     constexpr std::uint32_t kWorlds = 2000;
@@ -368,24 +435,35 @@ RAWFRAME_TEST(NoValueWaitsLongerThanTheTurnsBeforeIt) {
         const Found kFound = searched(seed);
         longest = std::max(longest, kFound.longest);
         longestAlone = std::max(longestAlone, kFound.longestAlone);
-        if ((kFound.late && late++ < 3) || (kFound.apart && apart++ < 3) || (kFound.passedOver && passed++ < 3)) {
-            std::printf("world %u: a value waited %u publishes, at most %u may, and %u for one alone; of two moments "
-                        "%d; the player passed over %d\n",
+        late += kFound.late ? 1 : 0;
+        apart += kFound.apart ? 1 : 0;
+        passed += kFound.passedOver ? 1 : 0;
+        idle += kFound.idle ? 1 : 0;
+        forNothing += kFound.forNothing ? 1 : 0;
+        if (kFound.any() && broken++ < 6) {
+            std::printf("world %u: a value waited %u publishes, at most %u may, and %u for one alone; late %d, of two "
+                        "moments %d, the player passed over %d, room left idle %d, aside for nothing %d\n",
                         seed,
                         kFound.longest,
                         kFound.bound,
                         kFound.longestAlone,
+                        kFound.late ? 1 : 0,
                         kFound.apart ? 1 : 0,
-                        kFound.passedOver ? 1 : 0);
+                        kFound.passedOver ? 1 : 0,
+                        kFound.idle ? 1 : 0,
+                        kFound.forNothing ? 1 : 0);
         }
     }
     std::printf("%u worlds: %u with a value too late, %u with an entity of two moments, %u with the player passed "
-                "over twice; the longest wait %u, of a value that goes alone %u\n",
+                "over, %u with room left idle, %u with the player aside for nothing; the longest wait %u, of a value "
+                "that goes alone %u\n",
                 kWorlds,
                 late,
                 apart,
                 passed,
+                idle,
+                forNothing,
                 longest,
                 longestAlone);
-    RAWFRAME_EXPECT(late == 0 && apart == 0 && passed == 0);
+    RAWFRAME_EXPECT(broken == 0);
 }
