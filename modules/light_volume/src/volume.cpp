@@ -25,9 +25,6 @@ std::array<float, 9> harmonics(const Vector3& way) noexcept {
 constexpr std::array<float, 9> kKept = {1, 2.0F / 3, 2.0F / 3, 2.0F / 3, 0.25F, 0.25F, 0.25F, 0.25F, 0.25F};
 constexpr float kAllAround = 12.5663706F;
 
-/// A place that sees so many backs lies inside something.
-constexpr std::uint8_t kMostBacks = 64;
-
 /// How far before the box's sides the first and the last place of a row
 /// stand, in lengths between two: near enough that a wall is lit as at the
 /// wall, and not in it.
@@ -162,7 +159,7 @@ lightAt(const Volume& volume, std::span<const Terms> terms, const Vector3& point
         // sky does not show in a cellar, a ten thousandth as light.
         const float kPast = std::clamp((kFar - kSees) / std::max(0.25F * kSees, 1e-3F), 0.0F, 1.0F);
         share *= std::max((1 - kPast) * (1 - kPast), 1e-7F);
-        share *= kSeen.backs > kMostBacks ? 1e-4F : 1.0F;
+        share *= standsOutside(kSeen) ? 1e-4F : 1.0F;
         for (std::size_t term = 0; term < 9; ++term) {
             for (std::size_t color = 0; color < 3; ++color) {
                 sum.at(term).at(color) += terms[kAt].at(term).at(color) * share;

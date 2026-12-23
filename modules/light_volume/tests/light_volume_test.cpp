@@ -212,7 +212,7 @@ RAWFRAME_TEST(ARoomIsLitByItsWindowAndNotThroughItsWalls) {
         pinned += kDigits[std::to_integer<std::size_t>(kByte) & 15];
     }
     std::printf("the room's bytes: %s\n", pinned.c_str());
-    RAWFRAME_EXPECT(pinned == "e726b7e67c85a36c722c07319e64b3cf44285541c2953cf629ed4ca7b7430ec2");
+    RAWFRAME_EXPECT(pinned == "acaa44a4659e62b727b8b6126202307125eff0ae79c3e50c41ad084e0f3ca27c");
     const auto kRead = volumeFrom(bytes);
     RAWFRAME_EXPECT(kRead.has_value() && *kRead == kVolume);
     bytes.pop_back();
@@ -282,6 +282,16 @@ RAWFRAME_TEST(WhatStandsOutsideARoomOfOneSheetGivesItNothing) {
             (static_cast<float>(at % 20) - 9.5F) * 0.2F, -1.999F, (static_cast<float>(at / 20) - 9.5F) * 0.2F};
         most = std::max(most, lightAt(kVolume, terms, kPoint, {0, 1, 0})[0]);
     }
+    // And what stands out there is told from what stands in the room.
+    int wrong = 0;
+    for (std::size_t at = 0; at < kVolume.seen.size(); ++at) {
+        const Vector3 kPlace = placeOf(kVolume, at);
+        const bool kOut = std::ranges::any_of(kPlace, [](float along) {
+            return std::abs(along) > 2;
+        });
+        wrong += standsOutside(kVolume.seen[at]) != kOut ? 1 : 0;
+    }
+    RAWFRAME_EXPECT(wrong == 0);
     std::printf("of the light outside a shut room takes %.7f at most\n", static_cast<double>(most));
     RAWFRAME_EXPECT(most < 1e-5F);
 }
@@ -294,6 +304,7 @@ RAWFRAME_TEST(ABackFarOutsideAWindowBlindsNoPlace) {
         std::vector<Face> faces = room();
         turned == 0 ? side(faces, {5, -2, -6}, {0, 0, 12}, {0, 3, 0}) : side(faces, {5, -2, -6}, {0, 3, 0}, {0, 0, 12});
         const Volume kVolume = volumeOf(Tracer{faces}, {}, {2, 2, 2}, 0.5F);
+        RAWFRAME_EXPECT(std::ranges::none_of(kVolume.seen, standsOutside));
         std::vector<Terms> terms;
         for (const Seen& each : kVolume.seen) {
             terms.push_back(litBy(each, [](const Vector3&) {

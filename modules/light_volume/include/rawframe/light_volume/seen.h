@@ -44,12 +44,20 @@ struct Seen {
     /// of that, the back of something that has one: a place outside a room
     /// looks so at the room's walls.
     std::array<std::uint8_t, kWays> distance{};
-    /// Of all that the place sees, how much is the back of something that has
-    /// one, as near, in 255ths: a place inside a wall sees little else.
+    /// Of all that the place meets, however far off, how much is the back of
+    /// something that has one, in 128ths. In a wall, or outside a room of one
+    /// sheet, it meets little else; by a window it meets its own room's fronts
+    /// too, however much out there turns its back.
     std::uint8_t backs = 0;
 
     friend bool operator==(const Seen&, const Seen&) noexcept = default;
 };
+
+/// Whether the place stands in a wall or outside the room, by meeting more
+/// backs than fronts: it then counts only where all the others do too.
+[[nodiscard]] constexpr bool standsOutside(const Seen& seen) noexcept {
+    return seen.backs > 64;
+}
 
 /// What a face is to the light.
 struct Skin {

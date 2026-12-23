@@ -52,7 +52,7 @@ RAWFRAME_TEST(ALightVolumeIsCookedByWhatStandsRoundIt) {
     writeText(kLevel / "room.volume.rfmeta", sidecar("000000000000000000000000000000f4", "", "rawframe.light_volume"));
     static const std::array<Importer, 2> kImporters = {audioImporter(), lightVolumeImporter()};
     // What the first of its places sees straight up, of 255, and what of all
-    // it sees is the back of something.
+    // it meets is the back of something, of 128.
     int backs = 0;
     const auto kUp = [&kProject, &backs](std::size_t cooked) -> int {
         const auto kReport = cookSources(CookRequest{
@@ -78,11 +78,10 @@ RAWFRAME_TEST(ALightVolumeIsCookedByWhatStandsRoundIt) {
     writeText(kLevel / "roof.gltf", roof(100));
     writeText(kLevel / "room.volume", "volume 1\nbox 1 1 1\napart 1\nmesh roof.gltf 0 2 0\nclear Pane 0.5\n");
     RAWFRAME_EXPECT(kUp(1) == 128);
-    // Close below the places it turns its back to them, as the inside of something
+    // Below the places it turns its back to them, as the inside of something
     // does; not where its material is double sided, or it is a sheet.
     const auto kBelow = [&](std::string_view line) {
-        writeText(kLevel / "room.volume",
-                  "volume 1\nbox 1 1 1\napart 1\n" + std::string{line} + " roof.gltf 0 -1.2 0\n");
+        writeText(kLevel / "room.volume", "volume 1\nbox 1 1 1\napart 1\n" + std::string{line} + " roof.gltf 0 -2 0\n");
         return kUp(1) == 255 ? backs : -1;
     };
     RAWFRAME_EXPECT(kBelow("mesh") > 64);
