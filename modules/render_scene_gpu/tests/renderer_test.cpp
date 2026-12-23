@@ -1175,7 +1175,7 @@ public:
         static_cast<void>(mrhiDestroyBuffer(native_, buffer_));
     }
 
-    void plan(render::UploadBudget& uploads) override {
+    void plan(render::UploadBudget& uploads, std::uint32_t /*height*/) override {
         uploads.needs(kWrites * render::bufferUploadBytes(4));
     }
     result::Status declare(render::Frame& /*frame*/) override {
@@ -1342,27 +1342,4 @@ RAWFRAME_TEST(TheMeshLongestNotDrawnGoesForAnothersRoom) {
     // the one longer not drawn.
     RAWFRAME_EXPECT(kDraws({5}) == 0 && kDraws({3, 4}) == 0);
     RAWFRAME_EXPECT(renderer.statistics().meshesUploaded == kUploaded + 1);
-    // One that loads ahead lets go of what it never drew when a second view
-    // begins, though both find room, and loads nothing ahead from then on.
-    auto first = render_scene_gpu::SceneRenderer::create(*kDevice);
-    RAWFRAME_EXPECT(first.has_value());
-    if (!first.has_value()) {
-        return;
-    }
-    SceneFrame frame = looking();
-    frame.draws = {box(4, 1, {1, 1, 1, 1}, 1)};
-    frame.named = {{.mesh = 1, .size = 1, .seen = true}, {.mesh = 2}};
-    for (int each = 0; each < 5 && (**first).statistics().uploadsAhead == 0; ++each) {
-        RAWFRAME_EXPECT(drawn(**framer, **first, frame, kMeshes).has_value());
-    }
-    RAWFRAME_EXPECT((**first).statistics().uploadsAhead == 1 && (**first).statistics().meshesLetGo == 0);
-    auto second = render_scene_gpu::SceneRenderer::create(*kDevice, **first);
-    RAWFRAME_EXPECT(second.has_value());
-    RAWFRAME_EXPECT(drawn(**framer, **first, frame, kMeshes).has_value());
-    RAWFRAME_EXPECT((**first).statistics().meshesLetGo == 1 && (**first).statistics().meshesUploaded == 2);
-    frame.draws = {box(4, 1, {1, 1, 1, 1}, 2)};
-    frame.named = {{.mesh = 1}, {.mesh = 2, .size = 1, .seen = true}};
-    RAWFRAME_EXPECT(drawn(**framer, **first, frame, kMeshes).has_value());
-    RAWFRAME_EXPECT((**first).statistics().modelsLeftOut == 0 && (**first).statistics().meshesUploaded == 3);
-    RAWFRAME_EXPECT((**first).statistics().uploadsAhead == 1);
 }

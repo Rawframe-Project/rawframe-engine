@@ -387,3 +387,137 @@ RAWFRAME_TEST(AnEditorsViewModesDrawColorsAndNormals) {
     RAWFRAME_EXPECT(std::abs((*kNormals)[0] - (*kNormals)[1]) < 12 && (*kNormals)[2] > (*kNormals)[0] + 30 &&
                     (*kNormals)[0] > 60);
 }
+
+RAWFRAME_TEST(ViewsHoldOnceWhatTheyAllDraw) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(framer.has_value());
+    if (!framer.has_value()) {
+        return;
+    }
+    const auto kBox = render_scene::engineMesh(render_scene::kBox);
+    const render_scene_gpu::MeshSource kMeshes = [&](std::uint64_t id) {
+        return id == render_scene::kSphere ? render_scene::engineMesh(id) : kBox;
+    };
+    // Boxes and the sphere by their identities, the later the smaller.
+    const auto kSeeing = [](std::initializer_list<std::uint64_t> meshes) {
+        SceneFrame frame = looking();
+        frame.shadows.count = 0;
+        frame.dither = false;
+        float size = 1;
+        for (const std::uint64_t kMesh : meshes) {
+            frame.draws.push_back(box(4, 1, {1, 1, 1, 1}, kMesh));
+            frame.named.push_back({.mesh = kMesh, .size = size, .seen = true});
+            size /= 2;
+        }
+        return frame;
+    };
+    struct Two {
+        std::unique_ptr<render_scene_gpu::SceneRenderer> window;
+        std::unique_ptr<render_scene_gpu::TextureView> screen;
+    };
+    const auto kMade = [&](render_scene_gpu::RendererLimits limits) {
+        Two two;
+        auto window = render_scene_gpu::SceneRenderer::create(*kDevice, limits);
+        RAWFRAME_EXPECT(window.has_value());
+        if (window.has_value()) {
+            auto screen = render_scene_gpu::TextureView::create(*kDevice, **window, 0, 16, 16, limits);
+            RAWFRAME_EXPECT(screen.has_value());
+            two = {.window = std::move(*window), .screen = screen.has_value() ? std::move(*screen) : nullptr};
+        }
+        return two;
+    };
+    const auto kFrame = [&](const Two& two, const SceneFrame* window, const SceneFrame* screen, bool screenFirst) {
+        std::vector<render::FrameRecorder*> recorders = {two.window.get()};
+        two.window->prepare(window, kMeshes);
+        if (two.screen != nullptr) {
+            two.screen->prepare(screen, kMeshes);
+            recorders.insert(screenFirst ? recorders.begin() : recorders.end(), two.screen.get());
+        }
+        RAWFRAME_EXPECT((*framer)->finish(kFrameWait).has_value() &&
+                        (*framer)->make(recorders, {.width = kSide, .height = kSide}).has_value());
+    };
+    const auto kUploaded = [](const Two& two) {
+        return two.window->statistics().meshesUploaded +
+               (two.screen != nullptr ? two.screen->statistics().meshesUploaded : 0);
+    };
+    // A mesh past what a frame uploads is whole in two views of it after as
+    // many frames as in one, uploaded once; until then neither is settled.
+    const SceneFrame kSmall = kSeeing({1});
+    const SceneFrame kLarge = kSeeing({render_scene::kSphere});
+    const render_scene_gpu::RendererLimits kLittle{
+        .uploadBytesPerFrame = (2 * kSmall.clusters.ranges.size() * sizeof(std::uint32_t)) + 48000,
+        .uploadBytesAhead = 0};
+    const auto kSettledSmall = [&](const Two& two) {
+        for (int frame = 0; frame < 400 && !(two.window->settled() && two.screen->settled()); ++frame) {
+            kFrame(two, &kSmall, &kSmall, true);
+        }
+        return two.window->settled() && two.screen->settled();
+    };
+    const auto kFrames = [&](bool both) {
+        const Two kTwo = kMade(kLittle);
+        if (kTwo.window == nullptr || kTwo.screen == nullptr) {
+            return 0;
+        }
+        RAWFRAME_EXPECT(kSettledSmall(kTwo));
+        int frames = 0;
+        do {
+            kFrame(kTwo, &kLarge, both ? &kLarge : &kSmall, true);
+            RAWFRAME_EXPECT(kTwo.screen->settled() == (!both || kTwo.window->settled()));
+        } while (!kTwo.window->settled() && ++frames < 400);
+        RAWFRAME_EXPECT(kUploaded(kTwo) == 2);
+        return frames;
+    };
+    const int kAlone = kFrames(false);
+    const int kBoth = kFrames(true);
+    std::printf("frames until a large mesh is whole: %d in one view, %d in two\n", kAlone, kBoth);
+    RAWFRAME_EXPECT(kAlone > 2 && kBoth == kAlone);
+
+    // Room for three. What a resting view drew last goes after all that no view
+    // names.
+    Two two = kMade({.maximumMeshes = 2, .uploadBytesAhead = 0, .meshesAhead = 1});
+    if (two.window == nullptr || two.screen == nullptr) {
+        return;
+    }
+    const SceneFrame kOwn = kSeeing({9});
+    for (int frame = 0; frame < 400 && !(two.window->settled() && two.screen->settled()); ++frame) {
+        kFrame(two, &kSmall, &kOwn, true);
+    }
+    for (const std::uint64_t kFirst : {2U, 4U, 6U}) {
+        const SceneFrame kCut = kSeeing({kFirst, kFirst + 1});
+        kFrame(two, &kCut, nullptr, true);
+        RAWFRAME_EXPECT(two.window->settled());
+    }
+    const std::uint64_t kBefore = kUploaded(two);
+    kFrame(two, &kSmall, &kOwn, true);
+    RAWFRAME_EXPECT(two.screen->settled() && kUploaded(two) == kBefore + 1);
+    // Where not all find room the smallest goes without, whoever draws first.
+    for (const bool kScreenFirst : {true, false}) {
+        const std::uint64_t kNew = kScreenFirst ? 20 : 30;
+        const SceneFrame kWindow = kSeeing({kNew + 2, kNew + 3});
+        SceneFrame screen = kSeeing({kNew, kNew + 1});
+        screen.named[0].size = 0.6F;
+        // Larger than the window's last from the eye, and not in pixels.
+        screen.named[1].size = 0.55F;
+        kFrame(two, &kWindow, &screen, kScreenFirst);
+        const auto kPast = two.screen->meshesPast();
+        RAWFRAME_EXPECT(two.window->settled() && !two.window->meshesPast().has_value());
+        RAWFRAME_EXPECT(!kScreenFirst || (kPast.has_value() && kPast->mesh == kNew + 1 && kPast->count == 1));
+        RAWFRAME_EXPECT(two.window->statistics().modelsLeftOut == 0);
+    }
+    // One that goes away leaves what it had begun for the other to finish.
+    two = kMade(kLittle);
+    if (two.window == nullptr || two.screen == nullptr) {
+        return;
+    }
+    RAWFRAME_EXPECT(kSettledSmall(two));
+    kFrame(two, &kSmall, &kLarge, true);
+    two.screen.reset();
+    for (int frame = 0; frame < kAlone + 1; ++frame) {
+        kFrame(two, &kLarge, nullptr, true);
+    }
+    RAWFRAME_EXPECT(two.window->settled());
+}

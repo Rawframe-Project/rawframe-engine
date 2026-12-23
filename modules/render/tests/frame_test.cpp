@@ -76,7 +76,7 @@ public:
 
     bool refuse = false;
 
-    void plan(render::UploadBudget& /*uploads*/) override {
+    void plan(render::UploadBudget& /*uploads*/, std::uint32_t /*height*/) override {
     }
 
     bool cleared = false;
@@ -145,7 +145,7 @@ public:
     explicit Taking(std::uint64_t texture, bool handsBack = true) : texture_(texture), handsBack_(handsBack) {
     }
 
-    void plan(render::UploadBudget& /*uploads*/) override {
+    void plan(render::UploadBudget& /*uploads*/, std::uint32_t /*height*/) override {
     }
 
     result::Status declare(render::Frame& frame) override {

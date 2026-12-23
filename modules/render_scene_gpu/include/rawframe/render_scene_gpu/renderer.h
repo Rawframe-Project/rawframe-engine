@@ -42,14 +42,12 @@ using TextureSource = std::function<std::shared_ptr<const texture::Texture>(std:
 
 /// The limit points as the scene's GPU half has them.
 struct RendererLimits {
-    /// Meshes a frame draws at the most, and held on the device at once beside
-    /// `meshesAhead`: where a frame draws one more than are held, the one longest
-    /// not drawn goes. One that draws more than these leaves out those past
-    /// them, and `meshesPast` says so.
+    /// Meshes a view draws in a frame at the most. One that would draw more
+    /// leaves out those past them, and `meshesPast` says so.
     std::size_t maximumMeshes = 1024;
-    /// Textures held at once; a material sampling one past them samples
-    /// white, and `refusedTextures` names it. What they take is bounded
-    /// where they are read.
+    /// Textures the views of a frame draw from together at the most; a material
+    /// sampling one past them samples white, and `refusedTextures` names it.
+    /// What they take is bounded where they are read.
     std::size_t maximumTextures = 4096;
     /// The `upload_bytes_per_frame`: the frame's placements first,
     /// then meshes, then the materials' textures; one that would pass it
@@ -59,14 +57,15 @@ struct RendererLimits {
     /// by default, and less where other views, the canvas or the UI draw in
     /// the same frame (`render::UploadBudget`).
     std::uint64_t uploadBytesPerFrame = render::kFrameUploadBytes / 4 * 3;
-    /// The most a frame uploads of what the World's models draw out of its view
-    /// (`SceneFrame::named`), so that a cut finds it there: a third of what is
-    /// left for what is in view, so the frames before a cut are no slower for
-    /// it. Nought loads nothing ahead, and nor does a view that is not alone on
-    /// its device: each holds its own meshes and textures.
+    /// The most a frame uploads of what the Worlds' models draw out of every
+    /// view (`SceneFrame::named`), so that a cut finds it there: a third of what
+    /// is left for what is in view, so the frames before a cut are no slower for
+    /// it. Nought loads nothing ahead.
     std::uint64_t uploadBytesAhead = render::kFrameUploadBytes / 4;
-    /// The meshes and the textures it holds for that beside those a frame may
-    /// draw.
+    /// The meshes and the textures held on the device beside `maximumMeshes` and
+    /// `maximumTextures`, all views' together: where room is short, the one
+    /// longest not drawn goes. Of these, as of the bytes ahead, a view that
+    /// shares another's (`create`) takes the first one's.
     std::size_t meshesAhead = 3072;
     std::size_t texturesAhead = 1024;
     /// The clumps of its covers a view has room for, 116 bytes each on the
@@ -121,6 +120,10 @@ struct RendererStatistics {
     /// Frames that had no room left for any of it, though something was lacking:
     /// where they are many, a cut finds as little there as without.
     std::uint64_t framesNoRoomAhead = 0;
+    /// The bytes of the meshes and the textures that lie on the device now, for
+    /// all views that share them.
+    std::uint64_t meshBytesHeld = 0;
+    std::uint64_t textureBytesHeld = 0;
     /// The materials' textures uploaded, and their bytes, apart
     /// from the meshes'.
     std::uint64_t texturesUploaded = 0;
@@ -222,9 +225,10 @@ public:
     /// then draw no scene.
     [[nodiscard]] static result::Result<std::unique_ptr<SceneRenderer>> create(render::Device& device,
                                                                                RendererLimits limits = {});
-    /// Drawing with `sharing`'s shaders, samplers, and pipelines, on its
-    /// device: a second view's renderer makes none of its own, so
-    /// the device compiles each once.
+    /// Drawing with `sharing`'s shaders, samplers, and pipelines, and holding
+    /// its meshes and textures with it, on its device: a second view's renderer
+    /// makes none of its own, so the device compiles and holds each once. Both
+    /// name a mesh and a texture alike.
     [[nodiscard]] static result::Result<std::unique_ptr<SceneRenderer>>
     create(render::Device& device, const SceneRenderer& sharing, RendererLimits limits = {});
 
@@ -239,7 +243,7 @@ public:
                  MeshSource meshes,
                  TextureSource textures = {},
                  std::span<TextureView* const> views = {});
-    void plan(render::UploadBudget& uploads) override;
+    void plan(render::UploadBudget& uploads, std::uint32_t height) override;
     [[nodiscard]] result::Status declare(render::Frame& frame) override;
     [[nodiscard]] result::Status record(render::Frame& frame) override;
     void ended(bool submitted) noexcept override;
@@ -268,9 +272,10 @@ public:
     /// scene's frame in the same frame asks. Without it, those are left
     /// out and counted.
     [[nodiscard]] render::FrameRecorder& composed() noexcept;
-    /// What it loads ahead (`RendererLimits::uploadBytesAhead`): a recorder of
-    /// its own, to be recorded after every other (`render::Frames::joinLast`), so
-    /// it takes only what they left of the frame.
+    /// What is loaded ahead for all views that share with this one
+    /// (`RendererLimits::uploadBytesAhead`), as long as the first of them is
+    /// there: a recorder of its own, to be recorded once a frame after every
+    /// other (`render::Frames::joinLast`), so it takes only what they left.
     [[nodiscard]] render::FrameRecorder& ahead() noexcept;
 
     /// Reads back the light of the next frame submitted with a scene, one
@@ -335,7 +340,8 @@ struct Covering {
 class TextureView final : public render::FrameRecorder {
 public:
     /// On `device`, which must be ready and must outlive this, its renderer
-    /// drawing with `sharing`'s pipelines (the player's view's).
+    /// drawing with `sharing`'s pipelines, meshes and textures (the player's
+    /// view's).
     [[nodiscard]] static result::Result<std::unique_ptr<TextureView>> create(render::Device& device,
                                                                              const SceneRenderer& sharing,
                                                                              std::uint64_t id,
@@ -373,7 +379,7 @@ public:
     /// missed when the frame is not drawn.
     void stands() noexcept;
 
-    void plan(render::UploadBudget& uploads) override;
+    void plan(render::UploadBudget& uploads, std::uint32_t height) override;
     [[nodiscard]] result::Status declare(render::Frame& frame) override;
     [[nodiscard]] result::Status record(render::Frame& frame) override;
     void ended(bool submitted) noexcept override;

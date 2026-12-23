@@ -335,9 +335,9 @@ RAWFRAME_TEST(ParticlesFitBesideAViewThatLoads) {
     RAWFRAME_EXPECT(kMade.has_value() && (*framer)->finish(kFrameWait).has_value());
     const std::uint64_t kDrawn = (**scene).statistics().particlesDrawn - kBefore;
     std::printf("beside a view that loads: %d particles\n", static_cast<int>(kDrawn));
-    // Two megabytes of them: the view took twelve of the frame's sixteen,
-    // and two are for what nobody names.
-    RAWFRAME_EXPECT(kDrawn > 31000 && kDrawn <= 32768);
+    // Two megabytes of them: the view took twelve of the frame's sixteen, less
+    // what both write anew, and two are for what nobody names.
+    RAWFRAME_EXPECT(kDrawn > 31000 && kDrawn < 34000);
 }
 
 RAWFRAME_TEST(ParticlesFitBesideAsManyCastersAsAViewHas) {

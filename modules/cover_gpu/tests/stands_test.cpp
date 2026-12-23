@@ -122,7 +122,7 @@ public:
     bool chosen = false;
 
     /// Alone in its frames, it shares them with nobody.
-    void plan(render::UploadBudget& /*uploads*/) override {
+    void plan(render::UploadBudget& /*uploads*/, std::uint32_t /*height*/) override {
     }
 
     result::Status declare(render::Frame& frame) override {

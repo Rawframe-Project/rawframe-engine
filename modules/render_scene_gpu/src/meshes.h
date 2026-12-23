@@ -46,8 +46,8 @@ struct StreamAt {
 };
 
 /// A mesh held on the device: the mesh it was made from, and how many of
-/// its streams' bytes are there yet, one stream after another; drawn once
-/// all are.
+/// its streams' bytes are there yet, one stream after another, and will be once
+/// the open frame is submitted; drawn once all are.
 struct HeldMesh {
     std::shared_ptr<const mesh::Mesh> source;
     /// None for what the mesh has not.
@@ -58,12 +58,17 @@ struct HeldMesh {
     /// Its color and values as the device takes them, while they go there.
     std::vector<std::uint32_t> paint;
     std::uint64_t written = 0;
-    /// The last frame that drew it, or loaded it ahead, and the last that
-    /// asked for it.
+    std::uint64_t coming = 0;
+    /// How many of them the frame `granted` in has the uploads for.
+    std::uint64_t until = 0;
+    /// The last frame that wanted it, or loaded it ahead; the last in which a
+    /// view that rests had drawn it before; the last its buffers joined; the
+    /// last that had uploads for it, and the last that uploaded some of it.
     std::uint64_t used = 0;
-    std::uint64_t asked = 0;
-    /// Whether a frame has asked for it, not only what is loaded ahead.
-    bool wanted = false;
+    std::uint64_t kept = 0;
+    std::uint64_t joined = 0;
+    std::uint64_t granted = 0;
+    std::uint64_t uploaded = 0;
 
     [[nodiscard]] bool has(Stream stream) const noexcept {
         return sizes.at(static_cast<std::size_t>(stream)) != 0;
@@ -99,47 +104,128 @@ struct VerticesAt {
     std::uint64_t shading = 0;
 };
 
-/// The meshes held on the device: each made once from the mesh the
-/// first draw naming it gives, its streams uploaded within the
-/// scene's share of a frame's; one that would pass it has what is left of it,
-/// and the rest in later frames, and is drawn once it is whole. Where there
-/// is no room for another, the one longest not used goes, never one this
-/// frame draws.
+/// The meshes held on the device, for all its views together: each made once
+/// from the mesh the first draw naming it gives.
+///
+/// Every view plans what its next frame wants before the first one chooses.
+/// Then the frame is settled for all of them at once: what is there joins it,
+/// and what is lacking follows by its size in the picture, whichever view it is
+/// in, up to what may join and what may be held. For what is new, the one
+/// longest not used goes, never one that a view of this frame wants, and one
+/// that a resting view drew last only after all others. So the order of the
+/// views decides only which of them records an upload.
+class MeshStore {
+public:
+    /// Holds `most` at the most, and has a frame read `mostJoined` of their
+    /// buffers.
+    MeshStore(mrhiDevice* native, std::size_t most, std::size_t mostJoined) noexcept
+        : native_(native), most_(most), mostJoined_(mostJoined) {
+    }
+    MeshStore(const MeshStore&) = delete;
+    MeshStore& operator=(const MeshStore&) = delete;
+    ~MeshStore();
+
+    [[nodiscard]] std::size_t places() const noexcept {
+        return most_ - std::min(most_, held_.size());
+    }
+    /// Settles the planned frame, once, and gives what it lacks its uploads from
+    /// `share`.
+    void settle(render::UploadShare& share, RendererStatistics& statistics);
+    /// The frame it is in, counted from its first.
+    [[nodiscard]] std::uint64_t frame() const noexcept {
+        return frame_.now();
+    }
+    /// The bytes of those held.
+    [[nodiscard]] std::uint64_t bytes() const noexcept {
+        return bytes_;
+    }
+
+private:
+    friend class DeviceMeshes;
+
+    /// Lets those longest not used go until there is `enough`, none that this
+    /// frame wants, of what `may` go.
+    template <typename May, typename Enough>
+    void letGoUntil(May&& may, Enough&& enough, RendererStatistics& statistics);
+    /// `source` held, nothing of it written; none where the device has no
+    /// buffers for it.
+    HeldMesh* made(std::uint64_t id, std::shared_ptr<const mesh::Mesh> source);
+    /// Whether the open frame has room for `mesh`'s buffers, which it then has.
+    bool joins(HeldMesh& mesh) noexcept;
+    /// Whether all of `mesh` is on the device for what the open frame records
+    /// from now on.
+    [[nodiscard]] bool there(const HeldMesh& mesh) const noexcept;
+    /// Notes that a mesh found no buffers on the device. Whether that has gone
+    /// on for as long as what is let go takes to be free.
+    bool lacksBuffers() noexcept;
+
+    mrhiDevice* native_ = nullptr;
+    std::size_t most_ = 0;
+    std::size_t mostJoined_ = 0;
+    render::StoreFrame frame_;
+    /// What the views of a frame want, which frame that is, and what gives what
+    /// they lack; the last frame settled, and those it had no room for.
+    std::vector<render::Wanted> wanted_;
+    std::uint64_t wantedIn_ = 0;
+    std::vector<const MeshSource*> given_;
+    std::uint64_t settledIn_ = 0;
+    std::set<std::uint64_t> past_;
+    std::map<std::uint64_t, HeldMesh> held_;
+    std::uint64_t bytes_ = 0;
+    /// The buffers in the open frame, and which frame that is.
+    std::size_t joined_ = 0;
+    std::uint64_t joinedIn_ = 0;
+    /// Since which frame one after another lacked a buffer on the device, and
+    /// the last that did.
+    std::uint64_t lackingSince_ = 0;
+    std::uint64_t lackedLast_ = 0;
+    /// What a mesh with no color and no values is drawn with: a buffer that
+    /// says so, written with the first mesh, and the frame that writes it.
+    mrhiBufferId bare_{};
+    bool bareWritten_ = false;
+    std::uint64_t bareIn_ = 0;
+};
+
+/// What one view draws of the store's meshes in a frame, or what is loaded ahead
+/// of all. The streams of what lacks are uploaded within the scene's share of a
+/// frame's; one that would pass it has what is left of it, and the rest in later
+/// frames, and is drawn once it is whole, by every view declared after its last
+/// bytes.
 class DeviceMeshes {
 public:
-    /// Draws `most` at the most a frame, and holds as many.
-    DeviceMeshes(mrhiDevice* native, std::size_t most) noexcept;
+    /// Draws `most` at the most a frame.
+    DeviceMeshes(mrhiDevice* native, std::shared_ptr<MeshStore> store, std::size_t most) noexcept
+        : native_(native), store_(std::move(store)), most_(most) {
+    }
     DeviceMeshes(const DeviceMeshes&) = delete;
     DeviceMeshes& operator=(const DeviceMeshes&) = delete;
-    ~DeviceMeshes();
+    /// A frame dropped before it was settled still names what this one gave.
+    ~DeviceMeshes() {
+        store_->given_.clear();
+    }
 
-    /// Holds `beside` more than it draws from now on, letting go of those
-    /// longest not used, but none of the frame before; before `begin`. For none
-    /// beside, all that was only loaded ahead goes, whatever the count.
-    void keep(std::size_t beside, RendererStatistics& statistics);
-    /// Starts choosing what the frame being declared draws, uploading
-    /// within `share`, which outlives the choosing, where `buffers` more may
-    /// be held.
-    void begin(render::UploadShare& share, std::size_t buffers) noexcept;
-    /// The frame is to draw `ids`, each once: those held keep their places,
-    /// and those longest not used go for the others, all at once.
-    void expect(std::span<const std::uint64_t> ids, const MeshSource& given, RendererStatistics& statistics);
+    /// The next frame is to draw `wanted`, made from what `given` gives, which
+    /// outlives the frame: the largest of them, where they are more than one
+    /// draws. Every view says so before the first one chooses.
+    void plan(std::vector<render::Wanted> wanted, const MeshSource& given);
+    /// The view draws nothing in the next frame: what it drew last is let go
+    /// after all else.
+    void rest() noexcept;
+    /// Starts choosing what the frame being declared draws, which is settled, or
+    /// preparing with what `share` has, which outlives that.
+    void begin(render::UploadShare* share = nullptr) noexcept;
     /// The mesh `id` for the frame, made from what `given` gives if it is
     /// not held; none while the frame cannot draw it.
     const HeldMesh* choose(std::uint64_t id, const MeshSource& given, RendererStatistics& statistics);
-    /// Uploads what `share` has room for of a mesh the frame does not draw, so
-    /// it is there when one does, and takes only a place that is free. How many
-    /// buffers join the frame for it.
-    std::size_t prepare(std::uint64_t id, const MeshSource& given, render::UploadShare& share);
+    /// Uploads what the share has room for of a mesh that no view of the frame
+    /// draws, so it is there when one does, and takes only a place that is free.
+    /// How many buffers join the frame for it.
+    std::size_t prepare(std::uint64_t id, const MeshSource& given);
     /// Makes `places` free for `prepare`, if it can, of those that were not
     /// used for some seconds and are not among `named`, in order.
     void makeRoomAhead(std::size_t places, std::span<const std::uint64_t> named, RendererStatistics& statistics);
-    /// How many places are free, and how many buffers those held have.
-    [[nodiscard]] std::size_t places() const noexcept {
-        return most_ + beside_ - std::min(most_ + beside_, held_.size());
-    }
-    [[nodiscard]] std::size_t buffers() const noexcept {
-        return buffersHeld_;
+    [[nodiscard]] const MeshStore& store() const noexcept {
+        return *store_;
     }
     /// Whether the mesh `id` is held whole.
     [[nodiscard]] bool holds(std::uint64_t id) const noexcept;
@@ -158,13 +244,8 @@ public:
 
     /// Writes those uploading, in the upload pass.
     result::Status write(mrhiPassId upload) const;
-    /// The same for what `prepare` began, in a pass of its own: what it writes,
-    /// how many writes that is and what they take of the frame's uploads; and
-    /// the writing, or that there was no room for it after all.
-    result::Status importAhead(std::vector<mrhiAccess>& writes);
-    [[nodiscard]] render::UploadTakes aheadTakes() const noexcept;
-    result::Status writeAhead(mrhiPassId upload) const;
-    void endedAhead(bool submitted, RendererStatistics& statistics) noexcept;
+    /// How many writes that is, and what they take of the frame's uploads.
+    [[nodiscard]] render::UploadTakes takes() const noexcept;
     /// A chosen mesh's buffers in the open frame, once imported.
     [[nodiscard]] const FrameMesh& frameMeshOf(const HeldMesh& mesh) const;
     /// Sets a chosen mesh's vertices and indices to draw from in `pass`;
@@ -184,47 +265,30 @@ public:
     void ended(bool submitted, RendererStatistics& statistics) noexcept;
 
 private:
-    /// Lets those longest not used go until there is `enough`, none that this
-    /// frame draws, of what `may` go.
-    template <typename May, typename Enough>
-    void letGoUntil(May&& may, Enough&& enough, RendererStatistics& statistics);
-    /// `source` held, nothing of it written; none where the device has no
-    /// buffers for it.
-    HeldMesh* made(std::uint64_t id, std::shared_ptr<const mesh::Mesh> source);
-    /// Has the frame upload what `share` has room for of what is left of
-    /// `mesh`, among `uploads`. How many bytes that is.
-    std::uint64_t upload(HeldMesh& mesh, render::UploadShare& share, std::vector<MeshUpload>& uploads);
-    result::Status writeAll(mrhiPassId upload, const std::vector<MeshUpload>& uploads) const;
-    static void written(const std::vector<MeshUpload>& uploads, RendererStatistics& statistics) noexcept;
+    /// Joins the store's frame, once for a frame of its own.
+    void join() noexcept;
+    /// Has the frame upload `mesh` up to where it has the uploads for.
+    void upload(HeldMesh& mesh);
     /// Brings `mesh`'s buffers into the open frame.
     result::Result<FrameMesh> imported(const HeldMesh& mesh) const;
 
     mrhiDevice* native_ = nullptr;
-    /// The most a frame draws, and that are held beside them.
+    std::shared_ptr<MeshStore> store_;
+    /// The most a frame draws.
     std::size_t most_ = 0;
-    std::size_t beside_ = 0;
-    /// Since which frame one after another lacked a buffer on the device, and
-    /// the last that did.
-    std::uint64_t lackingSince_ = 0;
-    std::uint64_t lackedLast_ = 0;
-    std::map<std::uint64_t, HeldMesh> held_;
-    std::size_t buffersHeld_ = 0;
+    /// The store's frame it is in, and whether it has planned what comes next;
+    /// what it planned last, and what of that is past what a frame draws.
+    std::uint64_t frame_ = 0;
+    bool planned_ = false;
+    std::vector<render::Wanted> wanted_;
+    std::set<std::uint64_t> pastMost_;
     std::map<std::uint64_t, HeldMesh*> chosen_;
     std::vector<MeshUpload> uploads_;
-    std::vector<MeshUpload> ahead_;
     std::map<const HeldMesh*, FrameMesh> imported_;
-    /// What a mesh with no color and no values is drawn with: a buffer that
-    /// says so, written with the first mesh.
-    mrhiBufferId bare_{};
     mrhiResourceId bareResource_{};
-    bool bareWritten_ = false;
+    bool writesBare_ = false;
     render::UploadShare* share_ = nullptr;
-    std::uint64_t frame_ = 0;
     std::set<std::uint64_t> past_;
-    /// How many meshes the frame may draw still, and how many buffers may be
-    /// made still.
-    std::size_t meshesLeft_ = 0;
-    std::size_t buffersLeft_ = 0;
 };
 
 } // namespace rawframe::render_scene_gpu

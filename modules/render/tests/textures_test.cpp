@@ -199,54 +199,110 @@ RAWFRAME_TEST(ATextureThereIsNoRoomForIsRefusedOnce) {
         return;
     }
     render::DeviceTextures& held = **textures;
-    render::UploadShare share{0};
     texture::Texture made{.format = texture::Format::Rgba8};
     made.levels.push_back(texture::Level{.width = 1, .height = 1, .bytes = std::vector<std::byte>(4)});
     const auto kImage = std::make_shared<const texture::Texture>(std::move(made));
     // One loaded ahead gives its place up to one that is drawn from, and takes
     // none of its.
-    share = render::UploadShare{std::uint64_t{1} << 20U};
+    render::UploadShare share{std::uint64_t{1} << 20U};
     held.begin(share);
-    RAWFRAME_EXPECT(held.prepare(3, kImage, share) > 0);
-    held.endedAhead(true);
+    RAWFRAME_EXPECT(held.prepare(3, kImage) > 0);
+    held.ended(true);
     RAWFRAME_EXPECT(held.holds(3));
     for (int frame = 0; frame < 2; ++frame) {
         share = render::UploadShare{std::uint64_t{1} << 20U};
         held.begin(share);
-        RAWFRAME_EXPECT(held.choose(1, kImage) && !held.choose(2, kImage) && held.prepare(3, kImage, share) == 0);
+        RAWFRAME_EXPECT(held.choose(1, kImage) && !held.choose(2, kImage) && held.prepare(3, kImage) == 0);
         const std::vector<render::RefusedTexture> kSaid = held.refused();
         RAWFRAME_EXPECT(frame > 0 ? kSaid.empty()
                                   : (kSaid.size() == 1 && kSaid[0] == render::RefusedTexture{.id = 2, .noRoom = true}));
         held.ended(true);
     }
     RAWFRAME_EXPECT(held.statistics().formatsRefused == 0);
-    // Room for three: the one longest not drawn from goes for a fourth, and no
-    // other.
-    held.keep(3);
-    for (const std::uint64_t kFirst : {1U, 2U, 4U}) {
-        held.begin(share);
-        RAWFRAME_EXPECT(held.choose(kFirst, kImage));
-        held.ended(true);
+}
+
+// Two that share their textures: what one uploads the other draws from in the
+// same frame, what either is to draw goes for none of the other's, and of a
+// frame that is not submitted nothing counts for either.
+RAWFRAME_TEST(WhatOneDrawerHoldsIsThereForAnother) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
     }
-    held.begin(share);
-    RAWFRAME_EXPECT(held.choose(5, kImage) && !held.holds(1) && held.holds(2) && held.holds(4));
-    held.ended(true);
+    auto textures = render::DeviceTextures::create(*kDevice, {.maximumTextures = 2, .beside = 1});
+    RAWFRAME_EXPECT(textures.has_value());
+    if (!textures.has_value()) {
+        return;
+    }
+    render::DeviceTextures& one = **textures;
+    const std::unique_ptr<render::DeviceTextures> kOther = one.sharing();
+    render::DeviceTextures& other = *kOther;
+    texture::Texture made{.format = texture::Format::Rgba8};
+    made.levels.push_back(texture::Level{.width = 1, .height = 1, .bytes = std::vector<std::byte>(4)});
+    const auto kImage = std::make_shared<const texture::Texture>(std::move(made));
+    const auto kSquare = [](std::uint32_t side) {
+        texture::Texture square{.format = texture::Format::Rgba8};
+        square.levels.push_back(texture::Level{
+            .width = side, .height = side, .bytes = std::vector<std::byte>(std::size_t{4} * side * side)});
+        return std::make_shared<const texture::Texture>(std::move(square));
+    };
+    // What each of them asks for.
+    std::array<std::shared_ptr<const texture::Texture>, 2> images = {kImage, kImage};
+    render::UploadShare share{std::uint64_t{1} << 20U};
+    render::UploadShare none{0};
+    const render::TextureGiven kGiven = [&](std::uint64_t) {
+        return images[0];
+    };
+    const auto kFrame = [&](std::uint64_t first, std::uint64_t second, bool submitted) {
+        one.plan({{.id = first}}, {}, kGiven);
+        other.plan({{.id = second}}, {}, kGiven);
+        one.settle(share);
+        one.begin(share);
+        const bool kFirst = one.choose(first, images[0]);
+        other.begin(none);
+        const bool kSecond = other.choose(second, images[1]);
+        one.ended(submitted);
+        other.ended(submitted);
+        return kFirst && kSecond;
+    };
+    RAWFRAME_EXPECT(kFrame(1, 1, false) && !one.holds(1) && !other.holds(1));
+    RAWFRAME_EXPECT(kFrame(1, 1, true) && other.holds(1) && other.statistics().texturesUploaded == 0);
+    RAWFRAME_EXPECT(kFrame(2, 1, true) && kFrame(3, 1, true));
+    // The room is full, and the one that the other is to draw is the oldest but
+    // for this frame's plan.
+    RAWFRAME_EXPECT(kFrame(2, 3, true) && kFrame(4, 1, true) && other.holds(1));
     // What is loaded ahead takes the place of none drawn from lately, and later
     // that of one no longer named.
-    const std::array<std::uint64_t, 2> kNamed = {2, 4};
-    for (std::uint64_t frame = 0; frame <= render::kFramesAtRest; ++frame) {
-        RAWFRAME_EXPECT(held.places() == 0);
-        held.begin(share);
-        held.makeRoomAhead(1, kNamed);
-        held.ended(true);
+    const std::array<std::uint64_t, 2> kNamed = {1, 4};
+    for (std::uint64_t frame = 0; frame < render::kFramesAtRest; ++frame) {
+        RAWFRAME_EXPECT(one.places() == 0);
+        one.begin(share);
+        one.makeRoomAhead(1, kNamed);
+        one.ended(true);
     }
-    RAWFRAME_EXPECT(held.prepare(6, kImage, share) > 0 && !held.holds(5) && held.holds(2) && held.holds(4));
-    held.endedAhead(true);
-    // What no frame drew from goes at once where nothing is loaded ahead any
-    // more, and nothing else.
-    RAWFRAME_EXPECT(held.holds(6));
-    held.dropAhead();
-    RAWFRAME_EXPECT(!held.holds(6) && held.holds(2) && held.holds(4));
+    one.begin(share);
+    RAWFRAME_EXPECT(one.prepare(6, kImage) > 0);
+    one.ended(true);
+    RAWFRAME_EXPECT(other.holds(6) && other.holds(1) && other.holds(4) && one.places() == 0);
+    // A reload in another shape is there in the next frame, for both, though
+    // both want it: one that asked sooner still draws the old one with it.
+    const auto kWide = kSquare(2);
+    images = {kImage, kWide};
+    RAWFRAME_EXPECT(kFrame(1, 1, true) && one.image(1) == kImage && other.image(1) == kImage);
+    images = {kWide, kWide};
+    RAWFRAME_EXPECT(kFrame(1, 1, true) && one.image(1) == kWide && other.image(1) == kWide);
+    one.plan({{.id = 1}}, {}, kGiven);
+    one.settle(share);
+    one.begin(share);
+    RAWFRAME_EXPECT(one.choose(1, kImage) && one.image(1) == kImage);
+    one.ended(true);
+    // One that the first has only begun to write is not taken from it.
+    images = {kSquare(64), kWide};
+    share = render::UploadShare{std::uint64_t{1} << 12U};
+    RAWFRAME_EXPECT(!kFrame(7, 7, true) && !one.holds(7));
+    images = {kWide, kWide};
+    share = render::UploadShare{std::uint64_t{1} << 20U};
+    RAWFRAME_EXPECT(kFrame(7, 7, true) && other.image(7) == kWide);
 }
 
 // A texture of each block-compressed format is drawn where the device

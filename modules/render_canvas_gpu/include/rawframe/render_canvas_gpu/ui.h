@@ -77,7 +77,7 @@ public:
     /// the picture; none draws over the picture again.
     void aim(std::optional<std::uint64_t> window) noexcept;
 
-    void plan(render::UploadBudget& uploads) override;
+    void plan(render::UploadBudget& uploads, std::uint32_t height) override;
     [[nodiscard]] result::Status declare(render::Frame& frame) override;
     [[nodiscard]] result::Status record(render::Frame& frame) override;
     void ended(bool submitted) noexcept override;

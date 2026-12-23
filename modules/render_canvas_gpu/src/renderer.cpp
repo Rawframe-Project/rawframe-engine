@@ -763,7 +763,7 @@ void CanvasRenderer::prepare(const render_canvas::CanvasFrame* frame,
     state_->bars = bars;
 }
 
-void CanvasRenderer::plan(render::UploadBudget& uploads) {
+void CanvasRenderer::plan(render::UploadBudget& uploads, std::uint32_t /*height*/) {
     state_->plan(uploads);
 }
 

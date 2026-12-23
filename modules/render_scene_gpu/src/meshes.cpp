@@ -82,12 +82,14 @@ std::size_t countOf(const HeldMesh& mesh) noexcept {
     return source != nullptr && !source->positions.empty() && !source->indices.empty();
 }
 
-} // namespace
-
-DeviceMeshes::DeviceMeshes(mrhiDevice* native, std::size_t most) noexcept : native_(native), most_(most) {
+/// How many buffers `source` is held in.
+std::size_t buffersOf(const mesh::Mesh& source) noexcept {
+    return paintBytesOf(source) > 0 ? kMeshBuffers : kMeshBuffers - 1;
 }
 
-DeviceMeshes::~DeviceMeshes() {
+} // namespace
+
+MeshStore::~MeshStore() {
     for (const auto& [id, made] : held_) {
         destroy(native_, made);
     }
@@ -97,113 +99,23 @@ DeviceMeshes::~DeviceMeshes() {
 }
 
 template <typename May, typename Enough>
-void DeviceMeshes::letGoUntil(May&& may, Enough&& enough, RendererStatistics& statistics) {
+void MeshStore::letGoUntil(May&& may, Enough&& enough, RendererStatistics& statistics) {
     render::letOldestGo(
         held_,
+        frame_.now(),
         [&](std::uint64_t id, const HeldMesh& mesh) {
-            return (mesh.used != frame_ || !mesh.wanted) && may(id, mesh);
+            return mesh.used != frame_.now() && may(id, mesh);
         },
         enough,
         [&](std::map<std::uint64_t, HeldMesh>::iterator oldest) {
-            const std::size_t kBuffers = countOf(oldest->second);
-            buffersHeld_ -= kBuffers;
-            buffersLeft_ += std::min(kBuffers, std::numeric_limits<std::size_t>::max() - buffersLeft_);
+            bytes_ -= wholeSizeOf(oldest->second);
             destroy(native_, oldest->second);
             held_.erase(oldest);
             ++statistics.meshesLetGo;
         });
 }
 
-namespace {
-
-constexpr auto kAnyMay = [](std::uint64_t, const HeldMesh&) {
-    return true;
-};
-
-/// How many buffers `source` is held in.
-std::size_t buffersOf(const std::shared_ptr<const mesh::Mesh>& source) noexcept {
-    return !sound(source) ? 0 : paintBytesOf(*source) > 0 ? kMeshBuffers : kMeshBuffers - 1;
-}
-
-} // namespace
-
-void DeviceMeshes::keep(std::size_t beside, RendererStatistics& statistics) {
-    if (beside == 0 && beside_ != 0) {
-        letGoUntil(
-            [](std::uint64_t, const HeldMesh& mesh) {
-                return !mesh.wanted;
-            },
-            [] {
-                return false;
-            },
-            statistics);
-    }
-    beside_ = beside;
-    letGoUntil(
-        kAnyMay,
-        [this] {
-            return held_.size() <= most_ + beside_;
-        },
-        statistics);
-}
-
-void DeviceMeshes::begin(render::UploadShare& share, std::size_t buffers) noexcept {
-    chosen_.clear();
-    uploads_.clear();
-    ahead_.clear();
-    imported_.clear();
-    share_ = &share;
-    meshesLeft_ = most_;
-    buffersLeft_ = buffers;
-    past_.clear();
-    ++frame_;
-}
-
-void DeviceMeshes::expect(std::span<const std::uint64_t> ids, const MeshSource& given, RendererStatistics& statistics) {
-    std::size_t meshes = 0;
-    for (const std::uint64_t kId : ids) {
-        if (const auto kFound = held_.find(kId); kFound != held_.end()) {
-            kFound->second.used = frame_;
-            kFound->second.wanted = true;
-            ++meshes;
-        }
-    }
-    std::size_t lacking = 0;
-    std::size_t buffers = 0;
-    for (const std::uint64_t kId : ids) {
-        if (meshes + lacking >= most_) {
-            break;
-        }
-        if (!held_.contains(kId)) {
-            ++lacking;
-            buffers += buffersOf(given ? given(kId) : nullptr);
-        }
-    }
-    letGoUntil(
-        kAnyMay,
-        [&] {
-            return lacking <= places() && buffers <= buffersLeft_;
-        },
-        statistics);
-}
-
-void DeviceMeshes::makeRoomAhead(std::size_t places,
-                                 std::span<const std::uint64_t> named,
-                                 RendererStatistics& statistics) {
-    letGoUntil(
-        [&](std::uint64_t id, const HeldMesh& mesh) {
-            return mesh.used + render::kFramesAtRest < frame_ && !std::ranges::binary_search(named, id);
-        },
-        [&] {
-            return places <= this->places();
-        },
-        statistics);
-}
-
-HeldMesh* DeviceMeshes::made(std::uint64_t id, std::shared_ptr<const mesh::Mesh> source) {
-    if (buffersOf(source) > buffersLeft_) {
-        return nullptr;
-    }
+HeldMesh* MeshStore::made(std::uint64_t id, std::shared_ptr<const mesh::Mesh> source) {
     const std::array<std::uint64_t, kStreams> kSizes = sizesOf(*source);
     // A skinned mesh's vertices are read by skinning too.
     const bool kSkinned = !source->joints.empty();
@@ -232,103 +144,266 @@ HeldMesh* DeviceMeshes::made(std::uint64_t id, std::shared_ptr<const mesh::Mesh>
             return nullptr;
         }
     }
-    buffersHeld_ += countOf(made);
-    buffersLeft_ -= buffersLeft_ == std::numeric_limits<std::size_t>::max() ? 0 : countOf(made);
+    bytes_ += wholeSizeOf(made);
     return &held_.emplace(id, std::move(made)).first->second;
 }
 
-std::uint64_t DeviceMeshes::upload(HeldMesh& mesh, render::UploadShare& share, std::vector<MeshUpload>& uploads) {
-    // What the share has room for, in whole words: the rest in later
-    // frames, so a mesh larger than any frame's uploads is drawn too.
-    // Each stream is a write of its own, begun at a boundary.
+bool MeshStore::joins(HeldMesh& mesh) noexcept {
+    if (joinedIn_ != frame_.now()) {
+        joinedIn_ = frame_.now();
+        joined_ = 0;
+    }
+    if (mesh.joined == frame_.now()) {
+        return true;
+    }
+    if (joined_ + countOf(mesh) > mostJoined_) {
+        return false;
+    }
+    joined_ += countOf(mesh);
+    mesh.joined = frame_.now();
+    return true;
+}
+
+bool MeshStore::there(const HeldMesh& mesh) const noexcept {
+    return (mesh.uploaded == frame_.now() ? mesh.coming : mesh.written) == wholeSizeOf(mesh);
+}
+
+namespace {
+
+/// Grants `mesh` what `share` has room for of what is left of it, in whole
+/// words: the rest in later frames, so a mesh larger than any frame's uploads is
+/// drawn too. Each stream is a write of its own, begun at a boundary.
+bool grant(HeldMesh& mesh, std::uint64_t frame, render::UploadShare& share) noexcept {
     const std::uint64_t kRest = wholeSizeOf(mesh) - mesh.written;
     const std::uint64_t kLeft = share.left();
     const std::uint64_t kEnds = std::uint64_t{kStreams} * render::bufferUploadBytes(1);
     const std::uint64_t kTaken = std::min(kRest, (kLeft - std::min(kLeft, kEnds)) / 4 * 4);
-    if (kTaken > 0) {
-        if (mesh.has(Stream::Paint) && mesh.paint.empty()) {
-            mesh.paint = paintOf(*mesh.source);
-        }
-        share.take(std::min(kLeft, kTaken + kEnds));
-        uploads.push_back(MeshUpload{.mesh = &mesh, .from = mesh.written, .to = mesh.written + kTaken});
+    if (kTaken == 0) {
+        return false;
     }
-    return kTaken;
+    share.take(std::min(kLeft, kTaken + kEnds));
+    mesh.granted = frame;
+    mesh.until = mesh.written + kTaken;
+    return true;
+}
+
+} // namespace
+
+void MeshStore::settle(render::UploadShare& share, RendererStatistics& statistics) {
+    if (std::exchange(settledIn_, frame_.now()) == frame_.now()) {
+        return;
+    }
+    past_.clear();
+    if (wantedIn_ != frame_.now()) {
+        wanted_.clear();
+        given_.clear();
+    }
+    const std::vector<render::Wanted> kRanked = render::ranked(std::move(wanted_), [this](std::uint64_t id) {
+        const auto kFound = held_.find(id);
+        return kFound != held_.end() && there(kFound->second);
+    });
+    wanted_.clear();
+    // Who joins, and what of that is new; then room for all of it at once.
+    std::vector<HeldMesh*> parts;
+    std::vector<std::pair<std::uint64_t, std::shared_ptr<const mesh::Mesh>>> lacking;
+    std::size_t buffers = 0;
+    std::vector<std::pair<bool, std::size_t>> order;
+    for (const render::Wanted& kEach : kRanked) {
+        if (const auto kFound = held_.find(kEach.id); kFound != held_.end()) {
+            HeldMesh& mesh = kFound->second;
+            if (buffers + countOf(mesh) > mostJoined_) {
+                past_.insert(kEach.id);
+                continue;
+            }
+            buffers += countOf(mesh);
+            static_cast<void>(joins(mesh));
+            if (!there(mesh)) {
+                order.emplace_back(true, parts.size());
+                parts.push_back(&mesh);
+            }
+            continue;
+        }
+        std::shared_ptr<const mesh::Mesh> source;
+        for (auto given = given_.begin(); given != given_.end() && source == nullptr; ++given) {
+            source = **given ? (**given)(kEach.id) : nullptr;
+        }
+        if (!sound(source)) {
+            continue;
+        }
+        if (const std::size_t kBuffers = buffersOf(*source);
+            buffers + kBuffers <= mostJoined_ && lacking.size() < most_) {
+            buffers += kBuffers;
+            order.emplace_back(false, lacking.size());
+            lacking.emplace_back(kEach.id, std::move(source));
+        } else {
+            past_.insert(kEach.id);
+        }
+    }
+    given_.clear();
+    letGoUntil(
+        [](std::uint64_t, const HeldMesh&) {
+            return true;
+        },
+        [&] {
+            return lacking.size() <= places();
+        },
+        statistics);
+    bool uploads = true;
+    for (const auto& [kHeld, kAt] : order) {
+        HeldMesh* mesh = kHeld ? parts[kAt] : nullptr;
+        if (mesh == nullptr && places() > 0) {
+            mesh = made(lacking[kAt].first, lacking[kAt].second);
+            // The places of what went for it are free some frames later.
+            if (mesh == nullptr && lacksBuffers()) {
+                past_.insert(lacking[kAt].first);
+            }
+            if (mesh != nullptr) {
+                mesh->used = frame_.now();
+                static_cast<void>(joins(*mesh));
+            }
+        } else if (mesh == nullptr) {
+            past_.insert(lacking[kAt].first);
+        }
+        if (mesh != nullptr) {
+            uploads = uploads && grant(*mesh, frame_.now(), share) && mesh->until == wholeSizeOf(*mesh);
+        }
+    }
+    if (!uploads) {
+        share.waits();
+    }
+}
+
+bool MeshStore::lacksBuffers() noexcept {
+    if (lackedLast_ + 1 < frame_.now()) {
+        lackingSince_ = frame_.now();
+    }
+    lackedLast_ = frame_.now();
+    return frame_.now() - lackingSince_ > render::kFramesUntilFree;
+}
+
+void DeviceMeshes::join() noexcept {
+    if (!std::exchange(planned_, false)) {
+        store_->frame_.join(frame_);
+    }
+}
+
+void DeviceMeshes::plan(std::vector<render::Wanted> wanted, const MeshSource& given) {
+    planned_ = false;
+    join();
+    planned_ = true;
+    if (std::exchange(store_->wantedIn_, frame_) != frame_) {
+        store_->wanted_.clear();
+        store_->given_.clear();
+    }
+    wanted_ = render::ranked(std::move(wanted), [this](std::uint64_t id) {
+        return holds(id);
+    });
+    pastMost_.clear();
+    for (; wanted_.size() > most_; wanted_.pop_back()) {
+        pastMost_.insert(wanted_.back().id);
+    }
+    for (const render::Wanted& kEach : wanted_) {
+        if (const auto kFound = store_->held_.find(kEach.id); kFound != store_->held_.end()) {
+            kFound->second.used = frame_;
+        }
+    }
+    store_->wanted_.insert(store_->wanted_.end(), wanted_.begin(), wanted_.end());
+    store_->given_.push_back(&given);
+}
+
+void DeviceMeshes::rest() noexcept {
+    planned_ = false;
+    join();
+    planned_ = true;
+    for (const render::Wanted& kEach : wanted_) {
+        if (const auto kFound = store_->held_.find(kEach.id); kFound != store_->held_.end()) {
+            kFound->second.kept = frame_;
+        }
+    }
+}
+
+void DeviceMeshes::begin(render::UploadShare* share) noexcept {
+    join();
+    chosen_.clear();
+    uploads_.clear();
+    imported_.clear();
+    past_.clear();
+    writesBare_ = false;
+    share_ = share;
+}
+
+void DeviceMeshes::makeRoomAhead(std::size_t places,
+                                 std::span<const std::uint64_t> named,
+                                 RendererStatistics& statistics) {
+    store_->letGoUntil(
+        [&](std::uint64_t id, const HeldMesh& mesh) {
+            return mesh.used + render::kFramesAtRest < frame_ && !std::ranges::binary_search(named, id);
+        },
+        [&] {
+            return places <= store_->places();
+        },
+        statistics);
+}
+
+void DeviceMeshes::upload(HeldMesh& mesh) {
+    if (mesh.has(Stream::Paint) && mesh.paint.empty()) {
+        mesh.paint = paintOf(*mesh.source);
+    }
+    uploads_.push_back(MeshUpload{.mesh = &mesh, .from = mesh.written, .to = mesh.until});
+    mesh.uploaded = frame_;
+    mesh.coming = mesh.until;
 }
 
 const HeldMesh* DeviceMeshes::choose(std::uint64_t id, const MeshSource& given, RendererStatistics& statistics) {
     if (const auto kChosen = chosen_.find(id); kChosen != chosen_.end()) {
         return kChosen->second;
     }
-    const auto kFound = held_.find(id);
-    HeldMesh* mesh = kFound != held_.end() ? &kFound->second : nullptr;
-    // One this frame has begun to upload is asked for again by another draw.
-    if (mesh != nullptr && mesh->asked == frame_) {
-        share_->waits();
-        return nullptr;
-    }
-    if (meshesLeft_ == 0) {
+    if (pastMost_.contains(id) || store_->past_.contains(id)) {
         past_.insert(id);
         return nullptr;
     }
-    if (mesh == nullptr) {
-        std::shared_ptr<const mesh::Mesh> source = given ? given(id) : nullptr;
-        if (!sound(source)) {
-            return nullptr;
-        }
-        if (places() == 0) {
-            past_.insert(id);
-            return nullptr;
-        }
-        mesh = made(id, std::move(source));
-        if (mesh == nullptr) {
-            // The places of what went for it are free some frames later.
-            if (lackedLast_ + 1 < frame_) {
-                lackingSince_ = frame_;
-            }
-            lackedLast_ = frame_;
-            if (frame_ - lackingSince_ > render::kFramesUntilFree) {
-                past_.insert(id);
-            } else {
-                ++statistics.uploadsDeferred;
-            }
-            return nullptr;
-        }
+    const auto kFound = store_->held_.find(id);
+    HeldMesh* mesh = kFound != store_->held_.end() ? &kFound->second : nullptr;
+    if (mesh == nullptr && !sound(given ? given(id) : nullptr)) {
+        return nullptr;
     }
-    --meshesLeft_;
-    mesh->wanted = true;
-    mesh->asked = frame_;
-    mesh->used = frame_;
-    if (const std::uint64_t kRest = wholeSizeOf(*mesh) - mesh->written;
-        kRest > 0 && upload(*mesh, *share_, uploads_) < kRest) {
+    // The first view that draws it uploads what the frame has uploads for, and
+    // those after it draw what is whole by then.
+    if (mesh != nullptr && mesh->granted == frame_ && mesh->uploaded != frame_) {
+        upload(*mesh);
+    }
+    if (mesh == nullptr || mesh->joined != frame_ || !store_->there(*mesh)) {
         ++statistics.uploadsDeferred;
-        share_->waits();
         return nullptr;
     }
     chosen_.emplace(id, mesh);
     return mesh;
 }
 
-std::size_t DeviceMeshes::prepare(std::uint64_t id, const MeshSource& given, render::UploadShare& share) {
-    const auto kFound = held_.find(id);
-    HeldMesh* mesh = kFound != held_.end() ? &kFound->second : nullptr;
+std::size_t DeviceMeshes::prepare(std::uint64_t id, const MeshSource& given) {
+    const auto kFound = store_->held_.find(id);
+    HeldMesh* mesh = kFound != store_->held_.end() ? &kFound->second : nullptr;
     if (mesh == nullptr) {
         std::shared_ptr<const mesh::Mesh> source = given ? given(id) : nullptr;
-        if (!sound(source) || places() == 0 || (mesh = made(id, std::move(source))) == nullptr) {
+        if (!sound(source) || store_->places() == 0 || (mesh = store_->made(id, std::move(source))) == nullptr) {
             return 0;
         }
     }
     // One the frame uploads already has all it can of it.
-    if (mesh->written == wholeSizeOf(*mesh) || mesh->asked == frame_) {
+    if (store_->there(*mesh) || mesh->granted == frame_ || !store_->joins(*mesh)) {
         return 0;
     }
-    mesh->asked = frame_;
     mesh->used = frame_;
-    return upload(*mesh, share, ahead_) > 0 ? countOf(*mesh) : 0;
+    if (!grant(*mesh, frame_, *share_)) {
+        return 0;
+    }
+    upload(*mesh);
+    return countOf(*mesh);
 }
 
 bool DeviceMeshes::holds(std::uint64_t id) const noexcept {
-    const auto kFound = held_.find(id);
-    return kFound != held_.end() && kFound->second.written == wholeSizeOf(kFound->second);
+    const auto kFound = store_->held_.find(id);
+    return kFound != store_->held_.end() && store_->there(kFound->second);
 }
 
 result::Result<FrameMesh> DeviceMeshes::imported(const HeldMesh& mesh) const {
@@ -348,18 +423,22 @@ result::Result<FrameMesh> DeviceMeshes::imported(const HeldMesh& mesh) const {
 result::Status DeviceMeshes::import(std::vector<mrhiAccess>& writes, std::vector<mrhiAccess>& reads) {
     bareResource_ = {};
     if (!chosen_.empty()) {
-        if (bare_.index1 == 0) {
+        if (store_->bare_.index1 == 0) {
             mrhiBufferDef def = mrhiDefaultBufferDef();
             def.size = sizeof(kBare);
             def.usage = mrhi_bufferStorage | mrhi_bufferCopyDestination;
-            if (const mrhiResult kMade = mrhiCreateBuffer(native_, &def, &bare_); kMade != mrhi_success) {
+            if (const mrhiResult kMade = mrhiCreateBuffer(native_, &def, &store_->bare_); kMade != mrhi_success) {
                 return failed("what unpainted meshes are drawn with could not be made", kMade);
             }
         }
-        if (const mrhiResult kImported = mrhiImportBuffer(native_, bare_, &bareResource_); kImported != mrhi_success) {
+        if (const mrhiResult kImported = mrhiImportBuffer(native_, store_->bare_, &bareResource_);
+            kImported != mrhi_success) {
             return failed("a mesh could not join the frame", kImported);
         }
-        if (!bareWritten_) {
+        // The first view of a frame that has none yet writes it for the others.
+        if (!store_->bareWritten_ && store_->bareIn_ != frame_) {
+            store_->bareIn_ = frame_;
+            writesBare_ = true;
             writes.push_back(wholeOf(bareResource_, mrhi_accessCopyDestination));
         }
         reads.push_back(wholeOf(bareResource_, mrhi_accessStorageRead));
@@ -390,18 +469,14 @@ result::Status DeviceMeshes::import(std::vector<mrhiAccess>& writes, std::vector
 }
 
 result::Status DeviceMeshes::write(mrhiPassId upload) const {
-    if (bareResource_.index1 != 0 && !bareWritten_) {
+    if (writesBare_) {
         if (const mrhiResult kOutcome =
                 mrhiPass_WriteBuffer(native_, upload, bareResource_, 0, kBare.data(), sizeof(kBare));
             kOutcome != mrhi_success) {
             return failed("a mesh could not be written", kOutcome);
         }
     }
-    return writeAll(upload, uploads_);
-}
-
-result::Status DeviceMeshes::writeAll(mrhiPassId upload, const std::vector<MeshUpload>& uploads) const {
-    for (const MeshUpload& kUpload : uploads) {
+    for (const MeshUpload& kUpload : uploads_) {
         const FrameMesh& kMade = imported_.at(kUpload.mesh);
         // The mesh's bytes one stream after another, each written what of
         // it lies between the upload's ends.
@@ -426,30 +501,13 @@ result::Status DeviceMeshes::writeAll(mrhiPassId upload, const std::vector<MeshU
     return {};
 }
 
-result::Status DeviceMeshes::importAhead(std::vector<mrhiAccess>& writes) {
-    for (const MeshUpload& kUpload : ahead_) {
-        RAWFRAME_TRY_ASSIGN(const FrameMesh kMade, imported(*kUpload.mesh));
-        imported_.insert_or_assign(kUpload.mesh, kMade);
-        for (const mrhiResourceId kBuffer : kMade.buffers) {
-            if (kBuffer.index1 != 0) {
-                writes.push_back(wholeOf(kBuffer, mrhi_accessCopyDestination));
-            }
-        }
-    }
-    return {};
-}
-
-render::UploadTakes DeviceMeshes::aheadTakes() const noexcept {
+render::UploadTakes DeviceMeshes::takes() const noexcept {
     render::UploadTakes takes;
-    for (const MeshUpload& kUpload : ahead_) {
+    for (const MeshUpload& kUpload : uploads_) {
         takes.writes += kStreams;
         takes.staged += kUpload.to - kUpload.from + (kStreams * render::bufferUploadBytes(1));
     }
     return takes;
-}
-
-result::Status DeviceMeshes::writeAhead(mrhiPassId upload) const {
-    return writeAll(upload, ahead_);
 }
 
 const FrameMesh& DeviceMeshes::frameMeshOf(const HeldMesh& mesh) const {
@@ -495,30 +553,24 @@ bool DeviceMeshes::bindPaint(const HeldMesh& mesh, mrhiBinding& binding) const {
     return true;
 }
 
-void DeviceMeshes::written(const std::vector<MeshUpload>& uploads, RendererStatistics& statistics) noexcept {
-    for (const MeshUpload& kUpload : uploads) {
-        kUpload.mesh->written = kUpload.to;
-        statistics.uploadBytes += kUpload.to - kUpload.from;
-        if (kUpload.to == wholeSizeOf(*kUpload.mesh)) {
-            kUpload.mesh->paint = {};
-            ++statistics.meshesUploaded;
+void DeviceMeshes::ended(bool submitted, RendererStatistics& statistics) noexcept {
+    store_->frame_.end();
+    for (const MeshUpload& kUpload : uploads_) {
+        kUpload.mesh->uploaded = 0;
+    }
+    if (submitted) {
+        store_->bareWritten_ = store_->bareWritten_ || writesBare_;
+        for (const MeshUpload& kUpload : uploads_) {
+            kUpload.mesh->written = kUpload.to;
+            statistics.uploadBytes += kUpload.to - kUpload.from;
+            if (kUpload.to == wholeSizeOf(*kUpload.mesh)) {
+                kUpload.mesh->paint = {};
+                ++statistics.meshesUploaded;
+            }
         }
     }
-}
-
-void DeviceMeshes::ended(bool submitted, RendererStatistics& statistics) noexcept {
-    if (submitted) {
-        bareWritten_ = bareWritten_ || bareResource_.index1 != 0;
-        written(uploads_, statistics);
-    }
+    writesBare_ = false;
     uploads_.clear();
-}
-
-void DeviceMeshes::endedAhead(bool submitted, RendererStatistics& statistics) noexcept {
-    if (submitted) {
-        written(ahead_, statistics);
-    }
-    ahead_.clear();
 }
 
 } // namespace rawframe::render_scene_gpu

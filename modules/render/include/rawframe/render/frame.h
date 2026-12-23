@@ -129,8 +129,8 @@ public:
     /// declare into writes whatever room there is, said to `uploads`
     /// (`UploadBudget::needs`), so that what can wait, which each takes as it
     /// declares, takes only what is truly left. Nothing for a frame it has
-    /// nothing in.
-    virtual void plan(UploadBudget& uploads) = 0;
+    /// nothing in. `height` is that of the frame's picture in pixels.
+    virtual void plan(UploadBudget& uploads, std::uint32_t height) = 0;
     /// Before the frame compiles: what it records, declared (resources,
     /// then passes in order), its draws into the picture after those of
     /// the recorders before it; nothing for a frame it has nothing in. An

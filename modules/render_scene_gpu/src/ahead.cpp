@@ -55,76 +55,101 @@ Left leftOf(mrhiDevice* native) noexcept {
 } // namespace
 
 void Ahead::makeRoom(std::size_t meshes, std::size_t textures) {
-    if (meshes <= held_->places() && textures <= textures_->places()) {
+    if (meshes <= held_.store().places() && textures <= textures_->places()) {
         return;
     }
     std::vector<std::uint64_t> namedMeshes;
     std::vector<std::uint64_t> namedTextures;
-    for (const render_scene::SceneNamed& kNamed : frame_->named) {
-        namedMeshes.push_back(kNamed.mesh);
-        if (kNamed.material < frame_->textures.size()) {
-            frame_->textures[kNamed.material].forEach([&](const render_scene::SceneTexture& texture) {
-                namedTextures.push_back(texture.id);
-            });
+    for (const View& kView : views_) {
+        for (const render_scene::SceneNamed& kNamed : kView.frame->named) {
+            namedMeshes.push_back(kNamed.mesh);
+            if (kNamed.material < kView.frame->textures.size()) {
+                kView.frame->textures[kNamed.material].forEach([&](const render_scene::SceneTexture& texture) {
+                    namedTextures.push_back(texture.id);
+                });
+            }
         }
     }
     std::ranges::sort(namedMeshes);
     std::ranges::sort(namedTextures);
-    held_->makeRoomAhead(meshes, namedMeshes, *statistics_);
+    held_.makeRoomAhead(meshes, namedMeshes, *statistics_);
     textures_->makeRoomAhead(textures, namedTextures);
+}
+
+std::vector<Ahead::Lacking> Ahead::lacking() {
+    std::vector<Lacking> lacking;
+    std::vector<std::uint64_t> meshes;
+    std::vector<std::uint64_t> textures;
+    for (const View& kView : views_) {
+        for (const render_scene::SceneNamed& kNamed : kView.frame->named) {
+            if (kNamed.seen) {
+                continue;
+            }
+            const bool kMesh = !held_.holds(kNamed.mesh);
+            if (kMesh) {
+                meshes.push_back(kNamed.mesh);
+            }
+            const bool kTextures =
+                *kView.sampled && lackedTextures(*kView.frame, kNamed, *textures_, [&](std::uint64_t id) {
+                    textures.push_back(id);
+                });
+            if (kMesh || kTextures) {
+                lacking.push_back({.view = &kView, .named = &kNamed});
+            }
+        }
+    }
+    std::ranges::stable_sort(lacking, std::ranges::greater{}, [](const Lacking& each) {
+        return each.named->size;
+    });
+    for (std::vector<std::uint64_t>* ids : {&meshes, &textures}) {
+        std::ranges::sort(*ids);
+        const auto kTwice = std::ranges::unique(*ids);
+        ids->erase(kTwice.begin(), kTwice.end());
+    }
+    if (!lacking.empty()) {
+        makeRoom(meshes.size(), textures.size());
+    }
+    return lacking;
 }
 
 result::Status Ahead::declare(render::Frame& open) {
     pass_.reset();
-    if (frame_ == nullptr) {
+    if (views_.empty() || most_ == 0) {
         return {};
     }
-    std::size_t meshes = 0;
-    std::vector<std::uint64_t> textures;
-    const auto kLacking = lackingOf(*frame_, false, [&](const render_scene::SceneNamed& each) {
-        const bool kMesh = !held_->holds(each.mesh);
-        meshes += kMesh ? 1 : 0;
-        return (*sampled_ && lackedTextures(*frame_,
-                                            each,
-                                            *textures_,
-                                            [&](std::uint64_t id) {
-                                                textures.push_back(id);
-                                            })) ||
-               kMesh;
-    });
+    share_ = open.uploads->share(this, most_);
+    held_.begin(&*share_);
+    textures_->begin(*share_);
+    const std::vector<Lacking> kLacking = lacking();
     if (kLacking.empty()) {
         return {};
     }
-    std::ranges::sort(textures);
-    const auto kTwice = std::ranges::unique(textures);
-    makeRoom(meshes, textures.size() - kTwice.size());
     const Left kLeft = leftOf(native_);
     std::uint64_t joins = kLeft.pass ? std::min(kLeft.resources, kLeft.accesses) : 0;
     std::uint64_t writes = writesLeft_;
-    render::UploadShare share = open.uploads->share(this, most_);
-    for (const render_scene::SceneNamed* named : kLacking) {
+    for (const Lacking& kEach : kLacking) {
         if (joins <= kMeshBuffers || writes <= kStreams) {
             noRoom_ = true;
             break;
         }
-        if (share.left() < kLeast) {
+        if (share_->left() < kLeast) {
             break;
         }
-        noRoom_ = noRoom_ || (held_->places() == 0 && !held_->holds(named->mesh));
-        if (const std::size_t kBuffers = held_->prepare(named->mesh, *meshes_, share); kBuffers > 0) {
+        noRoom_ = noRoom_ || (held_.store().places() == 0 && !held_.holds(kEach.named->mesh));
+        if (const std::size_t kBuffers = held_.prepare(kEach.named->mesh, *kEach.view->meshes); kBuffers > 0) {
             joins -= kBuffers;
             writes -= kStreams;
             ++statistics_->uploadsAhead;
         }
-        if (!*sampled_) {
+        if (!*kEach.view->sampled) {
             continue;
         }
-        lackedTextures(*frame_, *named, *textures_, [&](std::uint64_t id) {
+        lackedTextures(*kEach.view->frame, *kEach.named, *textures_, [&](std::uint64_t id) {
             noRoom_ = noRoom_ || textures_->places() == 0;
             if (joins == 0 || writes == 0) {
                 return;
             }
-            if (const std::size_t kWrites = textures_->prepare(id, (*sampled_)(id), share); kWrites > 0) {
+            if (const std::size_t kWrites = textures_->prepare(id, (*kEach.view->sampled)(id)); kWrites > 0) {
                 --joins;
                 writes -= std::min<std::uint64_t>(writes, kWrites);
                 ++statistics_->uploadsAhead;
@@ -134,11 +159,11 @@ result::Status Ahead::declare(render::Frame& open) {
     // Where one cannot join, nothing is loaded ahead in this frame, and what
     // the others declared stands.
     std::vector<mrhiAccess> taken;
-    const auto kTextures = textures_->importAhead();
-    if (!held_->importAhead(taken).has_value() || !kTextures.has_value()) {
+    std::vector<mrhiAccess> drawn;
+    if (!held_.import(taken, drawn).has_value() || !textures_->import().has_value()) {
         return {};
     }
-    for (const std::uint64_t kTexture : *kTextures) {
+    for (const std::uint64_t kTexture : textures_->uploading()) {
         taken.push_back(wholeOf(resourceOf(kTexture), mrhi_accessCopyDestination));
     }
     if (taken.empty()) {
@@ -161,22 +186,22 @@ result::Status Ahead::record(render::Frame& /*open*/) {
     if (!pass_.has_value()) {
         return {};
     }
-    const render::UploadTakes kMeshes = held_->aheadTakes();
-    const render::UploadTakes kTextures = textures_->aheadTakes();
+    const render::UploadTakes kMeshes = held_.takes();
+    const render::UploadTakes kTextures = textures_->takes();
     const bool kRoom =
         kMeshes.writes + kTextures.writes <= kLeft.writes && kMeshes.staged + kTextures.staged <= kLeft.stagedBytes;
     noRoom_ = noRoom_ || !kRoom;
-    written_ = mrhiPass_Begin(native_, *pass_) == mrhi_success && kRoom && held_->writeAhead(*pass_).has_value() &&
-               textures_->writeAhead(render::requestKey(pass_->index1, pass_->generation)).has_value();
+    written_ = mrhiPass_Begin(native_, *pass_) == mrhi_success && kRoom && held_.write(*pass_).has_value() &&
+               textures_->write(render::requestKey(pass_->index1, pass_->generation)).has_value();
     static_cast<void>(mrhiPass_End(native_, *pass_));
     return {};
 }
 
 void Ahead::ended(bool submitted) noexcept {
     const bool kThere = submitted && pass_.has_value() && written_;
-    held_->endedAhead(kThere, *statistics_);
+    held_.ended(kThere, *statistics_);
     const render::TextureStatistics kBefore = textures_->statistics();
-    textures_->endedAhead(kThere);
+    textures_->ended(kThere);
     statistics_->texturesUploaded += textures_->statistics().texturesUploaded - kBefore.texturesUploaded;
     statistics_->textureBytes += textures_->statistics().uploadBytes - kBefore.uploadBytes;
     statistics_->framesNoRoomAhead += submitted && noRoom_ ? 1 : 0;
