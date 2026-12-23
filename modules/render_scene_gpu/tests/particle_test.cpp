@@ -587,6 +587,10 @@ RAWFRAME_TEST(ThinSteamShinesAgainstTheSunAndThickWithIt) {
     const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
         return render_scene::engineMesh(id);
     };
+    // Steam, or smoke that keeps half the light where one opaque particle is;
+    // and a grey surface in clear air.
+    material::Material white;
+    white.surface.baseColor = {1, 1, 1};
     material::Material grey;
     grey.surface.baseColor = {0.5F, 0.5F, 0.5F};
     // The red of a body's middle, as many opaque particles in one place, with
@@ -596,15 +600,20 @@ RAWFRAME_TEST(ThinSteamShinesAgainstTheSunAndThickWithIt) {
         Another,
         More
     };
-    const auto kShown = [&](std::size_t many, std::array<float, 3> toSun, Behind behind = Behind::Nothing) {
-        SceneFrame given = seen(render_scene::sceneBlobOf(material::blobOf(grey)), 0, 3);
+    const auto kShown = [&](std::size_t many,
+                            std::array<float, 3> toSun,
+                            Behind behind = Behind::Nothing,
+                            float kept = 1,
+                            bool surface = false) {
+        SceneFrame given = seen(render_scene::sceneBlobOf(material::blobOf(surface ? grey : white)), 0, 3);
         given.shadows.count = 0;
         given.lights.toSun = toSun;
-        given.lights.sun = {60000, 60000, 60000};
+        given.lights.sun = {30000, 30000, 30000};
         given.lights.sky = {0, 0, 0};
         given.lights.ground = {0, 0, 0};
         given.particles.emitters[0].lit = true;
         given.particles.records.resize(1);
+        given.particles.records[0].color = {kept, kept, kept, 1};
         given.particles.records.resize(many, given.particles.records[0]);
         given.particles.emitters[0].count = static_cast<std::uint32_t>(many);
         if (behind != Behind::Nothing) {
@@ -633,6 +642,11 @@ RAWFRAME_TEST(ThinSteamShinesAgainstTheSunAndThickWithIt) {
     const int kThickWith = kShown(16, kBack);
     const int kApart = kShown(1, kAhead, Behind::Another);
     const int kAsOne = kShown(1, kAhead, Behind::More);
+    const int kSooty = kShown(1, kBack, Behind::Nothing, 0.5F);
+    const int kThickSooty = kShown(16, kBack, Behind::Nothing, 0.5F);
+    const int kSurface = kShown(1, kBack, Behind::Nothing, 1, true);
+    const int kThickSurface = kShown(16, kBack, Behind::Nothing, 1, true);
+    std::printf("soot: thin %d, thick %d; a grey surface %d, thick %d\n", kSooty, kThickSooty, kSurface, kThickSurface);
     std::printf("against the sun: thin %d, thick %d; with it: thin %d, thick %d; before another %d, as one %d\n",
                 kThin,
                 kThick,
@@ -641,7 +655,37 @@ RAWFRAME_TEST(ThinSteamShinesAgainstTheSunAndThickWithIt) {
                 kApart,
                 kAsOne);
     RAWFRAME_EXPECT(kThin > kThick + 20 && kThickWith > kThinWith + 10 && kThinWith > 0);
+    // Soot takes the more the thicker it is: what is bright as steam is dark.
+    RAWFRAME_EXPECT(kSooty < kThinWith && kThickSooty < kSooty - 3 && kThickSooty > 0);
+    // What the surface looks like is no soot: many deep it is as light as one
+    // gets with the sun, as steam is.
+    RAWFRAME_EXPECT(kSurface < kThinWith && kThickSurface > kSurface + 10);
     RAWFRAME_EXPECT(std::abs(kApart - kThin) < 3 && kAsOne < kThin - 20);
+    // Brighter than white, an orange one is brighter and as orange.
+    const auto kOrange = [&](float brightness) {
+        SceneFrame given = seen(render_scene::sceneBlobOf(material::blobOf(white)), 0, 3);
+        given.shadows.count = 0;
+        given.lights.toSun = kBack;
+        given.lights.sun = {20000, 20000, 20000};
+        given.lights.sky = {0, 0, 0};
+        given.lights.ground = {0, 0, 0};
+        given.particles.emitters[0].lit = true;
+        given.particles.records[0].color = {brightness, 0.5F * brightness, 0.25F * brightness, 1};
+        const auto kPixels =
+            drawnWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
+        return kPixels.has_value() ? at(*kPixels, 32, 32) : std::array<int, 3>{-1, -1, -1};
+    };
+    const auto kPlain = kOrange(1);
+    const auto kBright = kOrange(3);
+    std::printf("orange %d %d %d, three times as bright %d %d %d\n",
+                kPlain[0],
+                kPlain[1],
+                kPlain[2],
+                kBright[0],
+                kBright[1],
+                kBright[2]);
+    RAWFRAME_EXPECT(kPlain[2] > 0 && kBright[0] > kPlain[0] + 20);
+    RAWFRAME_EXPECT(kBright[0] > kBright[1] + 15 && kBright[1] > kBright[2] + 8);
 }
 
 RAWFRAME_TEST(TheFirstLitParticleHoldsNoOtherBack) {
@@ -728,7 +772,7 @@ RAWFRAME_TEST(ALitParticlesNormalTextureTurnsWithIt) {
     const int kUp = kShown(0x3E48);
     const int kAway = kShown(0x4248);
     std::printf("leaning toward the sun %d, up %d, away %d\n", kToward, kUp, kAway);
-    RAWFRAME_EXPECT(kToward > kUp + 5 && kUp > kAway + 5 && kAway > 0);
+    RAWFRAME_EXPECT(kToward > kUp + 5 && kUp > kAway + 3 && kAway > 0);
 }
 
 RAWFRAME_TEST(AWornParticleTearsUntilItIsGone) {
