@@ -668,6 +668,7 @@ void placeMaterials(Scene::State& state, std::span<const SceneMaterial> material
     state.frame.materials = {noMaterial()};
     state.frame.textures = {SceneTextures{}};
     state.frame.programs = {nullptr};
+    state.frame.materialIds = {0};
     state.translucent = {false};
     for (const SceneMaterial& kMaterial : materials) {
         if (kMaterial.id == 0) {
@@ -684,6 +685,7 @@ void placeMaterials(Scene::State& state, std::span<const SceneMaterial> material
             state.frame.materials.push_back(blob);
             state.frame.textures.push_back(kMaterial.textures);
             state.frame.programs.push_back(kMaterial.program);
+            state.frame.materialIds.push_back(kMaterial.id);
             state.translucent.push_back(kMaterial.translucent);
         } else {
             state.frame.materials[kAt->second] = blob;

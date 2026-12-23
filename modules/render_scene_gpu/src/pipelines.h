@@ -105,8 +105,11 @@ struct ProgramShading {
     std::array<Asked, 24> variants{};
     std::array<bool, 24> asked{};
     bool refused = false;
-    /// What refused it, as the device said.
+    /// What refused it, as the device said, and whether that was told.
     std::string refusal;
+    bool told = false;
+    /// The material that named it first, nought for one without a name.
+    std::uint64_t material = 0;
 };
 
 /// Where a program's pipeline for `shade` lies among its variants: the lit
@@ -312,9 +315,12 @@ struct Pipelines {
     /// Each of `named`'s programs' lit pipelines a frame draws with asked
     /// for, plain and, where the frame wants them, under decals and
     /// multisampled (`sampled`); those asked before polled. A program refused
-    /// is refused for good, and is no frame's failure.
-    void
-    wantPrograms(std::span<const std::shared_ptr<const material::ProgramMaterial>> named, bool decaled, bool sampled);
+    /// is refused for good, and is no frame's failure. `ids` are the materials'
+    /// identities, at the places of `named`.
+    void wantPrograms(std::span<const std::shared_ptr<const material::ProgramMaterial>> named,
+                      std::span<const std::uint64_t> ids,
+                      bool decaled,
+                      bool sampled);
 
     /// The pipeline `program` draws `shade` with, made; none before, and
     /// for a program refused.
@@ -328,6 +334,8 @@ struct Pipelines {
     /// The programs refused into `statistics`: how many, and why the first
     /// was, if none was told before; and how many are held.
     void tellRefused(RendererStatistics& statistics) const;
+    /// The programs refused since this was last asked, each once.
+    [[nodiscard]] std::vector<RefusedProgram> refusedPrograms();
     /// Lets go of each program no material holds any longer, its pipelines
     /// all answered: a material's program changed while the game plays
     /// leaves its old one, whose pipelines would otherwise live as

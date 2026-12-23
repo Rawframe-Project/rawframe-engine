@@ -947,6 +947,9 @@ struct SceneFrame {
     /// Every material's own program, at its blob's place: none for
     /// one the blob says, and for every place past the list's end.
     std::vector<std::shared_ptr<const material::ProgramMaterial>> programs;
+    /// Every material's identity in the game, at its blob's place, to name one
+    /// by: nought for none, and for every place past the list's end.
+    std::vector<std::uint64_t> materialIds;
     std::size_t overLimit = 0;
     /// The posed skinned meshes' joint matrices, from their meshes' bind
     /// space to their models', the draws naming theirs; skinned

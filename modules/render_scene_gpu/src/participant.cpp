@@ -33,6 +33,7 @@ namespace {
 constexpr diagnostics::EventIdentity kDrawingSummary{"scene", "scene_drawing_summary"};
 constexpr diagnostics::EventIdentity kFailed{"scene", "scene_drawing_failed"};
 constexpr diagnostics::EventIdentity kTextureRefused{"scene", "scene_texture_refused"};
+constexpr diagnostics::EventIdentity kProgramRefused{"scene", "scene_program_refused"};
 constexpr diagnostics::EventIdentity kCoversSummary{"scene", "scene_covers_summary"};
 constexpr diagnostics::EventIdentity kStandsSummary{"scene", "scene_stands_summary"};
 constexpr diagnostics::EventIdentity kEyesDrawingSummary{"scene", "scene_eyes_drawing_summary"};
@@ -180,6 +181,8 @@ public:
         if (!scene_->seen() || !drawn()) {
             frames_->waiting();
         }
+        // What any of the scene's views wanted, the players' of a split too.
+        sayRefusedPrograms();
         // The view follows the frame from the next one.
         scene_->resize(kPlanned->first, kPlanned->second);
         if (capturing_.has_value()) {
@@ -564,6 +567,20 @@ private:
                      {diagnostics::field("states", writePipelineStates(*states)),
                       diagnostics::field("effectsAsked", renderer_->statistics().effectsPrewarmed)});
 #endif
+    }
+
+    /// Says which materials' programs the device refused, each once.
+    void sayRefusedPrograms() {
+        for (const RefusedProgram& kRefused : renderer_->refusedPrograms()) {
+            char id[17];
+            std::snprintf(id, sizeof id, "%016llx", static_cast<unsigned long long>(kRefused.material));
+            emitter_.log(
+                diagnostics::Severity::Error,
+                kProgramRefused,
+                "the graphics device refused a material's own program, so its models are drawn as if it had "
+                "none: cook the game again with this engine's shaders",
+                {diagnostics::field("material", std::string_view{id}), diagnostics::field("reason", kRefused.reason)});
+        }
     }
 
     void refusedStates(std::string_view why) noexcept {

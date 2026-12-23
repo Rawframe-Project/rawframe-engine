@@ -628,7 +628,7 @@ struct SceneRenderer::State {
         // drawn in that runs a material's code has its program's pipeline.
         const bool kDecaled = decalAtlas->drawn() > 0;
         const bool kSurfaced = occlusion->enabled() || reflecting->enabled();
-        pipelines->wantPrograms(frame->programs, kDecaled, kSampling);
+        pipelines->wantPrograms(frame->programs, frame->materialIds, kDecaled, kSampling);
         unfinished = unfinished || pipelines->programsWaiting();
         pipelines->forgetPrograms();
         pipelines->tellRefused(statistics);
@@ -1220,6 +1220,10 @@ const RendererStatistics& SceneRenderer::statistics() const noexcept {
 
 std::vector<render::RefusedTexture> SceneRenderer::refusedTextures() {
     return state_->textures != nullptr ? state_->textures->refused() : std::vector<render::RefusedTexture>{};
+}
+
+std::vector<RefusedProgram> SceneRenderer::refusedPrograms() {
+    return state_->pipelines->refusedPrograms();
 }
 
 void SceneRenderer::capture() noexcept {

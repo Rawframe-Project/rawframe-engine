@@ -153,6 +153,13 @@ struct RendererStatistics {
     std::uint64_t programsHeld = 0;
 };
 
+/// A material's own program that the device refused: the material by its
+/// identity, nought for one without, and why, as the device said.
+struct RefusedProgram {
+    std::uint64_t material = 0;
+    std::string reason;
+};
+
 /// The bytes of one draw's placement as the scene pipeline reads it: the
 /// model's rows, the color, the model's rows the frame before, and its material's place among the frame's.
 inline constexpr std::uint32_t kInstanceBytes = 116;
@@ -210,6 +217,9 @@ public:
     /// The scene's textures refused since this was last asked for a format
     /// the device does not sample, each once (`DeviceTextures::refused`).
     [[nodiscard]] std::vector<render::RefusedTexture> refusedTextures();
+    /// The materials' programs the device refused since this was last asked,
+    /// each once, whichever of the scene's views wanted them.
+    [[nodiscard]] std::vector<RefusedProgram> refusedPrograms();
 
     /// What the scene draws over the composed picture (`final_output` post
     /// processes): a recorder of its own, to be recorded after every
