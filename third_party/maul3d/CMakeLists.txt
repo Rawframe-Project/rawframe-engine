@@ -59,6 +59,7 @@ add_library(rawframe_maul3d_vendor STATIC
     src/key_sort.c
     src/manifold.c
     src/manifold_mesh.c
+    src/manifold_voxel.c
     src/math_functions.c
     src/mesh_bvh.c
     src/mesh_dense.c
