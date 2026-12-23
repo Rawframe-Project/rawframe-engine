@@ -168,6 +168,20 @@ struct ParticleRecord {
 };
 static_assert(sizeof(ParticleRecord) == 64, "the particles' shader reads a particle as 64 bytes");
 
+/// What the air eats of an emitter's particles in a frame, as its document
+/// has it; how many meters the cube of its billows' noise is across; and where
+/// the eye is in those cubes, nought to two, after which it is all the same
+/// again. The noise goes along with the smoke. `gone` is how far its smaller billows have gone on over the great
+/// ones, in cubes of their own, nought to one.
+struct WearDraw {
+    vfx::Wear wear;
+    float across = 1;
+    std::array<float, 3> eye{};
+    float gone = 0;
+
+    friend bool operator==(const WearDraw&, const WearDraw&) = default;
+};
+
 /// An emitter a frame draws: its material's place among the view's
 /// materials; its particles among the frame's, at least one, in the order to
 /// draw; its flipbook's columns and rows, one each for none; and the
@@ -189,6 +203,7 @@ struct EmitterDraw {
     /// Whether light falls on it: its particles know their body and what
     /// light is left them.
     bool lit = false;
+    std::optional<WearDraw> wear;
 
     friend bool operator==(const EmitterDraw&, const EmitterDraw&) = default;
 };

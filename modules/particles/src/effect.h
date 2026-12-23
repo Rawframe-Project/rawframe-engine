@@ -46,6 +46,10 @@ inline constexpr std::size_t kCoverCount = 3;
 /// they grow. Of the document alone too.
 [[nodiscard]] double reachOf(const vfx::Vfx& effect, const Seen& seen) noexcept;
 
+/// What wear leaves of a puff on the mean, one for none and nought for all of
+/// it, as leftOf in particle.slang takes it from puffs of any size.
+[[nodiscard]] float wornTo(float wear) noexcept;
+
 /// `effect` compiled in `context`; what Maul VFX refuses of it, where it
 /// refuses.
 [[nodiscard]] mvfxResult createEffect(

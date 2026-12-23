@@ -33,6 +33,18 @@ constexpr double kWarmingStep = 1.0 / 16;
 /// hold: as much as one document may ask for alone.
 constexpr double kWarmedInAFrame = 65536;
 
+/// The cubes of its own the smaller billows of what the air eats go on by in
+/// a second, over the great ones: a tear opens and closes, and is not only
+/// carried along.
+constexpr double kBillowsGo = 0.05;
+
+/// The cubes of the billows' noise after which it is all the same again: its
+/// smaller ones are asked one and a half times as finely.
+constexpr double kBillowsRepeat = 2;
+
+/// How large the cube of the billows' noise is, in its largest billows.
+constexpr double kBillowsAcross = 4;
+
 /// How far away an effect that plays counts as, of how far it is: another
 /// takes its place only once it is this much nearer, so two at the border of
 /// a limit do not stop and start each other as the eye moves.
@@ -74,6 +86,20 @@ Particles::Playback::Playback(Documents documents) noexcept : documents_(std::mo
 
 Particles::Playback::~Playback() {
     mvfxDestroyContext(context_);
+}
+
+WearDraw Particles::Playback::wearOf(const vfx::Wear& wear, const Player& player, const Viewer& viewer) const {
+    const double kAcross = kBillowsAcross * wear.scale;
+    WearDraw made{.wear = wear, .across = static_cast<float>(kAcross)};
+    // In doubles, and only the rest a float: it is the same far from the
+    // World's middle.
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        const double kCubes = (viewer.eye.at(axis) - player.carried.at(axis)) / (kAcross * kBillowsRepeat);
+        made.eye.at(axis) = static_cast<float>((kCubes - std::floor(kCubes)) * kBillowsRepeat);
+    }
+    const double kGone = static_cast<double>(ticks_) / kTicksPerSecond * kBillowsGo;
+    made.gone = static_cast<float>(kGone - std::floor(kGone));
+    return made;
 }
 
 bool Particles::Playback::open(const Limits& limits) {
@@ -522,6 +548,7 @@ void Particles::Playback::draw(Frame& frame,
     // Any way across will do: no particle is expanded here.
     view.up[std::abs(kForward[1]) < std::abs(kForward[0]) ? 1 : 0] = 1;
     for (const Kept& kKept : kept) {
+        std::array<double, 4> goes{};
         for (const Stage& kStage : kKept.player->stages) {
             const vfx::Vfx& kEffect = *kStage.effect->first.first;
             for (std::size_t at = 0; at < kEffect.emitters.size(); ++at) {
@@ -563,6 +590,17 @@ void Particles::Playback::draw(Frame& frame,
                     frame.records.resize(kFirst);
                     continue;
                 }
+                std::optional<WearDraw> wear;
+                if (kEmitter.wear.has_value()) {
+                    wear = wearOf(*kEmitter.wear, *kKept.player, viewer);
+                    for (const ParticleRecord& kRecord : std::span{frame.records}.subspan(kFirst)) {
+                        const double kEaten = kEmitter.wear->at(kRecord.through);
+                        for (std::size_t axis = 0; axis < 3; ++axis) {
+                            goes.at(axis) += kEaten * kRecord.velocity.at(axis);
+                        }
+                        goes[3] += kEaten;
+                    }
+                }
                 const auto kMaterial = materials.find(kEmitter.material);
                 drawn.push_back(Placed{.distance = std::hypot(middle[0], middle[1], middle[2]),
                                        .body = bodyOf(kKept.instance->entity, kKept.instance->component, true),
@@ -574,8 +612,13 @@ void Particles::Playback::draw(Frame& frame,
                                                 .streak = std::min(kEmitter.streak, kEmitter.lifetime.maximum),
                                                 .lifetime = kEmitter.lifetime.minimum,
                                                 .acceleration = kEmitter.gravity,
-                                                .drag = kEmitter.drag}});
+                                                .drag = kEmitter.drag,
+                                                .wear = wear}});
             }
+        }
+        // One no one sees goes on as it did.
+        if (goes[3] > 0) {
+            kKept.player->goes = {goes[0] / goes[3], goes[1] / goes[3], goes[2] / goes[3]};
         }
     }
 }
@@ -636,6 +679,10 @@ std::uint32_t Particles::Playback::update(Frame& frame,
     if (kTicks > 0) {
         for (const Kept& kEach : kKept) {
             kEach.player->position = kEach.position;
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                kEach.player->carried.at(axis) +=
+                    kEach.player->goes.at(axis) * static_cast<double>(kTicks) / kTicksPerSecond;
+            }
         }
     }
     draw(frame, drawn, kKept, viewer, materials);

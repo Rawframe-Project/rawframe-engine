@@ -24,11 +24,12 @@ using document::Value;
 constexpr std::array<std::string_view, 5> kDocumentFields = {
     "kind", "formatVersion", "warmup", "parameters", "emitters"};
 constexpr std::array<std::string_view, 2> kParameterFields = {"name", "value"};
-constexpr std::array<std::string_view, 32> kEmitterFields = {
-    "name",         "material", "capacity",   "attached",      "rate",     "ratePerMeter", "rateParameter", "bursts",
-    "from",         "delay",    "duration",   "loops",         "lifetime", "shape",        "heading",       "way",
-    "spread",       "speed",    "inherit",    "gravity",       "drag",     "forces",       "collision",     "size",
-    "sizeOverLife", "color",    "brightness", "colorOverLife", "angle",    "turn",         "flipbook",      "streak"};
+constexpr std::array<std::string_view, 33> kEmitterFields = {
+    "name",    "material",  "capacity", "attached",     "rate",    "ratePerMeter", "rateParameter",
+    "bursts",  "from",      "delay",    "duration",     "loops",   "lifetime",     "shape",
+    "heading", "way",       "spread",   "speed",        "inherit", "gravity",      "drag",
+    "forces",  "collision", "size",     "sizeOverLife", "color",   "brightness",   "colorOverLife",
+    "angle",   "turn",      "flipbook", "streak",       "wear"};
 constexpr std::array<std::string_view, 3> kDrawnFields = {"minimum", "maximum", "parameter"};
 constexpr std::array<std::string_view, 5> kBurstFields = {"time", "minimum", "maximum", "cycles", "interval"};
 constexpr std::array<std::string_view, 6> kFromFields = {"emitter", "event", "minimum", "maximum", "inherit", "color"};
@@ -50,6 +51,7 @@ constexpr std::array<std::string_view, 7> kColliderFields = {
 constexpr std::array<std::string_view, 2> kKeyFields = {"time", "value"};
 constexpr std::array<std::string_view, 3> kColorKeyFields = {"time", "color", "brightness"};
 constexpr std::array<std::string_view, 3> kFlipbookFields = {"columns", "rows", "cycles"};
+constexpr std::array<std::string_view, 4> kWearFields = {"from", "to", "after", "scale"};
 
 template <typename Enum, std::size_t Count> using Words = std::array<std::pair<std::string_view, Enum>, Count>;
 constexpr Words<ShapeKind, 7> kShapes = {{{"point", ShapeKind::Point},
@@ -79,6 +81,9 @@ constexpr double kMostFrequency = 1000;
 /// effect's velocity a particle takes.
 constexpr double kWidestCone = 1.5;
 constexpr double kMostInherited = 10;
+/// The smallest the largest billows of what the air eats are, in meters.
+constexpr double kSmallestBillow = 0.05;
+
 /// The most cells a flipbook has each way.
 constexpr std::int64_t kMostCells = 256;
 /// The most loops of an emitter, and firings of a burst.
@@ -550,6 +555,21 @@ private:
         return {};
     }
 
+    result::Status wear(Emitter& into, const Value& value, std::string path) const {
+        RAWFRAME_TRY_ASSIGN(const Record kRecord, Record::of(value, kWearFields, std::move(path)));
+        Wear made;
+        RAWFRAME_TRY(real(made.from, kRecord, "from", 0, 1));
+        RAWFRAME_TRY(real(made.to, kRecord, "to", 0, 1));
+        RAWFRAME_TRY(real(made.after, kRecord, "after", 0, 1));
+        RAWFRAME_TRY(only(value, kRecord, "scale", true, true));
+        RAWFRAME_TRY(real(made.scale, kRecord, "scale", kSmallestBillow, limits_.extent));
+        if (into.streak > 0) {
+            return invalid(kRecord.path(), "what is drawn as a streak does not wear");
+        }
+        into.wear = made;
+        return {};
+    }
+
     /// Reads the object at `field`, where there is one.
     template <typename Read>
     result::Status part(Emitter& into, const Record& record, std::string_view field, Read read) const {
@@ -655,7 +675,8 @@ private:
         RAWFRAME_TRY(drawn(into.turn, value, record, "turn", -limits_.extent, limits_.extent));
         RAWFRAME_TRY(within(largestOf(into.turn), limits_.extent, record, "turn"));
         RAWFRAME_TRY(part(into, record, "flipbook", &Reader::flipbook));
-        return real(into.streak, record, "streak", 0, limits_.seconds);
+        RAWFRAME_TRY(real(into.streak, record, "streak", 0, limits_.seconds));
+        return part(into, record, "wear", &Reader::wear);
     }
 
     result::Status emitter(const Value& value, std::string path) {

@@ -654,3 +654,43 @@ RAWFRAME_TEST(APausedWorldIsShadedForTheEyeItIsSeenBy) {
     rig.limits.maximumCoverCells = 0;
     RAWFRAME_EXPECT(rig.update(0).bodiesUncovered == 2 && rig.frame.shadows.empty() && !kShaded());
 }
+
+RAWFRAME_TEST(WornSmokeHidesLessAndItsNoiseGoesAlong) {
+    const auto kLitOf = [](float from) {
+        vfx::Emitter worn = steam();
+        worn.wear = vfx::Wear{.from = from, .to = 1, .scale = 2};
+        Rig rig{effectOf({worn})};
+        static_cast<void>(rig.place(-5));
+        rig.viewer.sun = Vector{0, 1, 0};
+        rig.viewer.lit = [](std::uint32_t) {
+            return true;
+        };
+        static_cast<void>(rig.run(32, 1.0F / 16));
+        return rig;
+    };
+    const auto kDeepest = [](const Rig& rig) {
+        std::uint16_t deepest = 0;
+        for (const ShadowCell& kCell : rig.frame.shadowCells) {
+            deepest = std::max(deepest, kCell[0]);
+        }
+        return deepest;
+    };
+    // What the air has eaten whole is there and hides nothing.
+    Rig rig = kLitOf(0);
+    const Rig kGone = kLitOf(1);
+    RAWFRAME_EXPECT(!kGone.frame.records.empty() && kDeepest(kGone) == 0 && kDeepest(rig) > 0x3000);
+    // Its noise goes as fast as its smoke does, and the eye, at rest, the
+    // other way through it.
+    float smokes = 0;
+    float eaten = 0;
+    for (const ParticleRecord& kRecord : rig.frame.records) {
+        smokes += kRecord.through * kRecord.velocity[1];
+        eaten += kRecord.through;
+    }
+    const WearDraw kLast = rig.frame.emitters.at(0).wear.value_or(WearDraw{});
+    static_cast<void>(rig.update(1.0F / 16));
+    const WearDraw kNow = rig.frame.emitters.at(0).wear.value_or(WearDraw{});
+    const float kWent = (smokes / eaten) / 16 / kNow.across;
+    RAWFRAME_EXPECT(smokes > 0 && kNow.across == 8);
+    RAWFRAME_EXPECT(near(std::remainder(kLast.eye[1] - kNow.eye[1], 2.0F), kWent, 1e-4F));
+}

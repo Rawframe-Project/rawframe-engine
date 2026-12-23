@@ -176,6 +176,7 @@ CONTAINERS = (
     ("render_scene_gpu", "post"),
     ("cover_gpu", "choose"),
     ("cover_gpu", "grow"),
+    ("particles_gpu", "billows"),
     ("particles_gpu", "particle"),
 )
 

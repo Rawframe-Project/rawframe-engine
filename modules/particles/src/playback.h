@@ -71,6 +71,11 @@ private:
         std::array<float, 4> rotation{0, 0, 0, 1};
         std::uint32_t restarts = 0;
         std::uint32_t started = 0;
+        /// Where the noise its smoke wears away by has gone, along with the
+        /// smoke, and how fast that goes on the mean, what is worn most
+        /// counting most (meters a second).
+        std::array<double, 3> carried{};
+        std::array<double, 3> goes{};
         /// Whether its last instance still emits.
         bool playing = false;
         /// The document it played through, which does not play again until
@@ -100,6 +105,9 @@ private:
         bool planned = false;
     };
 
+    /// What a frame draws of `wear` for an effect: where the eye is in its
+    /// noise now.
+    [[nodiscard]] WearDraw wearOf(const vfx::Wear& wear, const Player& player, const Viewer& viewer) const;
     bool open(const Limits& limits);
     [[nodiscard]] Document documentOf(std::uint64_t id) const;
     /// The effect of a document, made the first time; none where it is
