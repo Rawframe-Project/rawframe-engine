@@ -298,6 +298,8 @@ struct Device::State {
     mrhiAdapterId chosen{};
     std::optional<AdapterDescription> adapter;
     std::map<std::uint64_t, Held> surfaces;
+    /// The names of the adapters that could have served, until one is opened.
+    std::vector<std::string> names;
     /// The first surface associated before the adapters were asked for.
     std::optional<mrhiSurfaceId> compatible;
     std::optional<result::Error> failure;
@@ -395,16 +397,22 @@ struct Device::State {
                           : "the runtime's adapter did not answer");
     }
 
-    /// The first software rasterizer among those found.
-    bool chooseSoftware() {
+    /// Chooses among those found: the one the settings name, or the first.
+    bool choose() {
+        std::vector<mrhiAdapterId> serving;
         for (const mrhiAdapterId kEach : listed()) {
             mrhiAdapterInfo info{};
-            if (mrhiAdapter_GetInfo(instance, kEach, &info) == mrhi_success && info.kind == mrhi_adapterSoftware) {
-                chosen = kEach;
-                return true;
+            if (mrhiAdapter_GetInfo(instance, kEach, &info) == mrhi_success &&
+                (settings.adapters != Adapters::Software || info.kind == mrhi_adapterSoftware)) {
+                serving.push_back(kEach);
+                names.emplace_back(info.name, info.nameLength);
             }
         }
-        return false;
+        if (serving.empty()) {
+            return false;
+        }
+        chosen = serving[adapterNamed(names, settings.adapter).value_or(0)];
+        return true;
     }
 
     /// Why no adapter served, as the settings asked for one.
@@ -432,15 +440,11 @@ struct Device::State {
         if (record.outcome != mrhi_success) {
             return fail(failed("the adapters could not be listed", record.outcome).error());
         }
-        const auto kChooseFirst = [this] {
-            std::size_t count = 0;
-            return mrhiInstance_GetAdapters(instance, &chosen, 1, &count) == mrhi_success && count > 0;
-        };
         if (settings.vulkan != nullptr) {
             if (const result::Status kChosen = chooseTheRuntimes(); !kChosen.has_value()) {
                 return fail(kChosen.error().clone());
             }
-        } else if (!(settings.adapters == Adapters::Software ? chooseSoftware() : kChooseFirst())) {
+        } else if (!choose()) {
             result::Error none = refuse(result::ErrorClass::NotFound, RenderError::NoAdapter, noneWhy()).error();
             if (const std::string kSeen = vulkanDevicesSeen(); !kSeen.empty()) {
                 none = std::move(none).withContext("vulkan", kSeen);
@@ -463,6 +467,7 @@ struct Device::State {
             return fail(failed("the adapter's features could not be read", kRead).error());
         }
         adapter = AdapterDescription{.name = std::string{info.name, info.nameLength},
+                                     .found = std::exchange(names, {}),
                                      .software = info.kind == mrhi_adapterSoftware,
                                      .blockCompression = features.textureCompressionBc,
                                      .astc = features.textureCompressionAstc,
@@ -539,6 +544,18 @@ Device::Device(std::unique_ptr<State> state) noexcept : state_(std::move(state))
 
 Device::~Device() = default;
 
+std::optional<std::size_t> adapterNamed(std::span<const std::string> names, std::string_view part) {
+    const auto kLower = [](char letter) {
+        return letter >= 'A' && letter <= 'Z' ? static_cast<char>(letter - 'A' + 'a') : letter;
+    };
+    for (std::size_t at = 0; at < names.size() && !part.empty(); ++at) {
+        if (!std::ranges::search(names[at], part, {}, kLower, kLower).empty()) {
+            return at;
+        }
+    }
+    return std::nullopt;
+}
+
 result::Result<std::unique_ptr<Device>> Device::request(const DeviceSettings& settings) {
     auto state = std::make_unique<State>();
     state->settings = settings;
@@ -569,6 +586,7 @@ result::Result<bool> Device::open() {
     }
     if (state.phase == Phase::Asking) {
         mrhiAdapterRequestDef def = mrhiDefaultAdapterRequestDef();
+        def.preference = mrhi_powerHigh;
         def.allowSoftware = state.settings.adapters != Adapters::Hardware;
         if (state.compatible.has_value()) {
             def.compatibleSurface = *state.compatible;
