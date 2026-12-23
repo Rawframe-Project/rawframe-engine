@@ -153,4 +153,7 @@ if(RAWFRAME_BUILD_TESTS AND RAWFRAME_XVFB)
     # A record a test waited for and never saw fails it at once.
     get_property(studio_tests DIRECTORY PROPERTY TESTS)
     set_tests_properties(${studio_tests} PROPERTIES LABELS integration FAIL_REGULAR_EXPRESSION "never saw")
+    # It judges how busy the machine is:
+    # https://github.com/Rawframe-Project/rawframe-engine/issues/642
+    set_tests_properties(studio_viewport_paces PROPERTIES LABELS "integration;quarantined")
 endif()
