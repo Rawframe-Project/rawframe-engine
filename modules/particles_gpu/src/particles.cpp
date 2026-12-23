@@ -393,32 +393,38 @@ struct Programs {
         return asked.made;
     }
 
-    /// Whether every pipeline the frame draws with is made: asked for the
-    /// first time one is wanted.
-    result::Result<bool> ready(const std::array<bool, kBlends>& wanted, bool lit) {
+    /// Which of the pipelines are made.
+    struct Made {
+        std::array<bool, kBlends> particles{};
+        std::array<bool, kBlends> ribbons{};
+        bool thickness = false;
+    };
+
+    /// The pipelines of the blends `wanted`, asked for the first time one is,
+    /// and which of all are made. A scene's first particles ask for the
+    /// thickness too, lit or not, so the first lit ones seldom wait for it.
+    result::Result<Made> ready(const std::array<bool, kBlends>& wanted) {
         if (!made) {
             RAWFRAME_TRY(makeShader());
         }
-        bool all = true;
-        if (lit) {
-            if (!thicknessAsked.asked) {
-                RAWFRAME_TRY(askThickness());
-            }
-            RAWFRAME_TRY_ASSIGN(all, answered(thicknessAsked));
+        Made now;
+        if (target == Target::Light && !thicknessAsked.asked) {
+            RAWFRAME_TRY(askThickness());
         }
+        RAWFRAME_TRY_ASSIGN(now.thickness, answered(thicknessAsked));
         for (std::size_t blend = 0; blend < kBlends; ++blend) {
             if (!wanted.at(blend)) {
                 continue;
             }
             for (const bool kRibbon : {false, true}) {
-                if (!(kRibbon ? ribbonsAsked : particlesAsked).at(blend).asked) {
+                Asked& asked = (kRibbon ? ribbonsAsked : particlesAsked).at(blend);
+                if (!asked.asked) {
                     RAWFRAME_TRY(askDrawing(static_cast<Blend>(blend), kRibbon));
                 }
-                RAWFRAME_TRY_ASSIGN(const bool kMade, answered((kRibbon ? ribbonsAsked : particlesAsked).at(blend)));
-                all = all && kMade;
+                RAWFRAME_TRY_ASSIGN((kRibbon ? now.ribbons : now.particles).at(blend), answered(asked));
             }
         }
-        return all;
+        return now;
     }
 };
 
@@ -517,6 +523,7 @@ struct Particles::State {
     /// out for what is still being made.
     bool wearing = false;
     bool waits = false;
+    Programs::Made pipelines;
     std::optional<mrhiPassId> uploadPass;
     std::optional<mrhiPassId> depthPass;
     std::optional<mrhiPassId> drawPass;
@@ -534,8 +541,11 @@ struct Particles::State {
         for (std::size_t at = 0; at < frame.emitters.size(); ++at) {
             particles::EmitterDraw emitter = frame.emitters[at];
             const std::uint32_t kCount = fits.counts[at];
-            // What wears waits for its noise; the others do not.
-            if (emitter.wear.has_value() && !wearing) {
+            // Each waits for what it is drawn with alone: its blend's
+            // pipeline, its noise if it wears, the thickness if it is lit.
+            if (!pipelines.particles.at(static_cast<std::size_t>(materials[placeOf(emitter.material)].blend)) ||
+                (emitter.wear.has_value() && !wearing) || (emitter.lit && !pipelines.thickness)) {
+                waits = true;
                 continue;
             }
             leftOut += emitter.count - kCount;
@@ -562,8 +572,7 @@ struct Particles::State {
     }
 
     void declareRibbons(const particles::Frame& frame, const Fitting& fits) {
-        ribboned = fits.ribbons;
-        if (!ribboned) {
+        if (!fits.ribbons) {
             return;
         }
         points.reserve(frame.ribbonPoints.size());
@@ -582,6 +591,10 @@ struct Particles::State {
                               0});
         }
         for (const particles::Ribbon& kRibbon : frame.ribbons) {
+            if (!pipelines.ribbons.at(static_cast<std::size_t>(materials[placeOf(kRibbon.material)].blend))) {
+                waits = true;
+                continue;
+            }
             const std::size_t kAt = ribbonBlocks.size();
             ribbonBlocks.resize(kAt + kBlockStride);
             const std::array<std::uint32_t, 4> kRange = {kRibbon.first, kRibbon.count, 0, 0};
@@ -589,6 +602,7 @@ struct Particles::State {
             ribbonCounts.push_back(kRibbon.count);
             ribbonMaterials.push_back(placeOf(kRibbon.material));
         }
+        ribboned = !ribbonCounts.empty();
     }
 
     /// A buffer of `bytes` the open frame makes, written by the upload pass.
@@ -676,8 +690,7 @@ struct Particles::State {
         if (materials.empty()) {
             materials.emplace_back();
         }
-        // The pipelines of the blends the frame draws with: until they are
-        // made, the frame draws none.
+        // The pipelines of the blends the frame draws with.
         std::array<bool, kBlends> wanted{};
         for (const particles::EmitterDraw& kEmitter : frame.emitters) {
             wanted.at(static_cast<std::size_t>(materials[placeOf(kEmitter.material)].blend)) = true;
@@ -685,18 +698,12 @@ struct Particles::State {
         for (const particles::Ribbon& kRibbon : frame.ribbons) {
             wanted.at(static_cast<std::size_t>(materials[placeOf(kRibbon.material)].blend)) = true;
         }
-        RAWFRAME_TRY_ASSIGN(const bool kReady,
-                            programs->ready(wanted, std::ranges::any_of(frame.emitters, &particles::EmitterDraw::lit)));
-        if (!kReady) {
-            waits = true;
-            return {};
-        }
+        RAWFRAME_TRY_ASSIGN(pipelines, programs->ready(wanted));
         wearing = std::ranges::any_of(frame.emitters, [](const particles::EmitterDraw& each) {
             return each.wear.has_value();
         });
         if (wearing) {
             RAWFRAME_TRY_ASSIGN(wearing, programs->wears());
-            waits = !wearing;
         }
         const Fitting kFits = fittingOf(frame, drawingWith.uploadBytes);
         declareEmitters(frame, kFits);

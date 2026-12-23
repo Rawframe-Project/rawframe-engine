@@ -644,6 +644,41 @@ RAWFRAME_TEST(ThinSteamShinesAgainstTheSunAndThickWithIt) {
     RAWFRAME_EXPECT(std::abs(kApart - kThin) < 3 && kAsOne < kThin - 20);
 }
 
+RAWFRAME_TEST(TheFirstLitParticleHoldsNoOtherBack) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    // An unlit one is drawn; then a lit one beside it, whose pipeline may
+    // still be being made: the unlit one is in that very picture, and the lit
+    // one comes.
+    SceneFrame frame = seen(red(), 0, 1);
+    static_cast<void>(
+        drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn));
+    particles::EmitterDraw lit = frame.particles.emitters[0];
+    lit.lit = true;
+    frame.particles.emitters.push_back(lit);
+    const auto kDrawn = [&] {
+        const std::uint64_t kBefore = (**made).statistics().emittersDrawn;
+        static_cast<void>(drawn(**framer, **made, frame, kMeshes));
+        return (**made).statistics().emittersDrawn - kBefore;
+    };
+    RAWFRAME_EXPECT(kDrawn() >= 1);
+    for (int attempt = 0; attempt < 1000 && !(**made).settled(); ++attempt) {
+        static_cast<void>(kDrawn());
+    }
+    RAWFRAME_EXPECT(kDrawn() == 2);
+}
+
 RAWFRAME_TEST(ALitParticlesNormalTextureTurnsWithIt) {
     const auto kDevice = opened();
     if (kDevice == nullptr) {
