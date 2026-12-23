@@ -1,0 +1,74 @@
+# The camera and the light
+
+What a 3D picture looks like is made of components: the camera and its effects on the client's own player, and the sun, the sky and the air on any entity. They are types of `rawframe.model`; a server carries them as plain values and draws nothing. How it is drawn is in [rendering internals](../internals/rendering.md), and the settings a player's device decides, as shadow sizes and antialiasing, are among [the client's picture settings](exporting.md).
+
+## The camera and its effects
+
+A game declares a component for each effect it wants, attaches them to the player's entity, and fills them in a present system:
+
+```text
+component 67ca0422-9c21-40e5-bc10-083deaeff406 lighting.occlusion rawframe.model.AmbientOcclusion
+component 477b7caf-1743-41df-828a-9a73f450ae2c lighting.bloom rawframe.model.Bloom
+presentation lighting.occlusion lighting.bloom on player
+present lighting.lens lens read lighting.orbit write lighting.occlusion write lighting.bloom
+```
+
+```kest
+fn lens(count: i32, orbits: [Orbit], hidden: [model.AmbientOcclusion], blooms: [model.Bloom]) {
+    let i = 0
+    while i < count {
+        hidden[i] = model.AmbientOcclusion(0.8, 1.0)
+        blooms[i] = model.Bloom(0.04, 0.0)
+        i = i + 1
+    }
+}
+```
+
+`games/lighting` is a small game that does this, with its `Camera` in the same way. Fields stand in the order the type has them. An effect that is there but not filled in yet, all nought, does nothing; a `Camera` whose `fovY` or `near` is nought draws nothing at all.
+
+| Component | Fields | What it does |
+|---|---|---|
+| `Camera` | `offsetX`, `offsetY`, `offsetZ`, `yaw`, `pitch`, `fovY`, `near`, `exposure`, `tonemapper`, `anchor` | Where the eye is and where it looks, in meters and radians. `exposure` is its EV100: 15 for a sunny day, lower for dimmer scenes. `anchor` says what the offsets are from: `model.FOLLOW`, the entity it is on, or `model.FIXED`, the World's origin, for a view that stays put. |
+| `AutoExposure` | `minimum`, `maximum`, `brighten`, `darken`, `compensation`, `low`, `high`, `centered` | The exposure measured from the picture and kept between two EV100. It moves by `brighten` and `darken` EV a second. `compensation` makes the picture brighter by that many stops. `low` and `high` are the shares of the darkest and up to the brightest pixels it goes by, as 0.1 and 0.9. `centered`, up to one, lets the middle of the picture count more: at one, sixteen times a corner. |
+| `Grading` | `slopeR` to `slopeB`, `offsetR` to `offsetB`, `powerR` to `powerB`, `saturation`, `contrast`, `temperature`, `tint`, `table` | White balance and color, [below](#white-balance-and-color). |
+| `Bloom` | `intensity`, `threshold` | Bright light spread wide, as a lens spreads it. With no `threshold` that share of the whole picture is spread, and 0.04 is a good start. With one, only what is brighter spreads and is added: one is the light the exposure makes white. |
+| `AmbientOcclusion` | `radius`, `intensity` | Corners and gaps take less of the light from all around, by what stands within `radius` meters. An intensity of one is as it is found. |
+| `ContactShadows` | `length` | The sun's small shadows where things touch, looked for over that many meters. |
+| `ScreenSpaceReflections` | `distance` | Smooth surfaces reflect what the view saw the frame before, up to that many meters off. It needs `scene.anti_aliasing` at `taa`. |
+| `DepthOfField` | `focus`, `aperture` | Sharp at `focus` meters, blurred before and behind it as by a lens of that f-number: 1.4 blurs much, 16 little. |
+| `MotionBlur` | `shutter` | What moves is smeared over that share of a frame's time. A half is a film camera's. |
+| `PostProcess` | `material`, `weight` | The game's own effect: a material of the kind `post_process`, run over the picture `weight` of the way, so a fade is a weight that moves. A camera may have several, a component each, run in the order the game declares them. `games/plaza` has one, `warmth.rfmaterial`. |
+
+`tonemapper` is `model.AGX` (the default), `model.PBR_NEUTRAL` for colors as they were authored, `model.ACES` for a film's stronger contrast, or `model.LINEAR` for measuring.
+
+## White balance and color
+
+`Grading` works on the scene's light, before it is mapped for display, in this order:
+
+1. `temperature` and `tint` balance the white: above nought warmer and more magenta, below cooler and greener, from about -1 to 1. At a low sun everything white is orange; a `temperature` below nought takes that back in part, as an eye or a camera does.
+2. Each channel times its `slope`, plus its `offset`, to the power of its `power`.
+3. `saturation`, where one keeps the color and nought is grey, and `contrast` about middle grey.
+4. `table`, a game texture cooked from a `.cube` file, looked up last. Nought is none.
+
+Slopes, powers, saturation and contrast are one where they change nothing. **All of them nought grades nothing**, so a game that wants the white balance alone still gives the ones:
+
+```kest
+grades[i] = model.Grading(1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, -0.4, 0.0, u64(0))
+```
+
+## The sun, the sky and the air
+
+A game declares at most one of each. Without a `Sun` and a `Sky` it is a clear noon. That is where the component is not declared: one that is there and all nought is a sun and a sky without light, and a `SkyLight` with a `share` of nought keeps the sky's light from every surface. The others do nothing at nought. The server sets them where the game replicates the component; where not, each client's own systems do.
+
+| Component | Fields | What it does |
+|---|---|---|
+| `Sun` | `directionX`, `directionY`, `directionZ`, `illuminance`, `color`, `angle` | The way its light travels and how much, in lux: about 100,000 at noon. `model.kelvin` gives a color by its temperature. `angle` is how wide its disc is, in radians, 0.0093 for the real one; a wider one has softer shadows. |
+| `SunDisc` | `luminance`, `halo`, `spread` | The sun as the sky shows it, a disc and a glow round it. A few hundred times the sky's luminance is white in a picture. |
+| `SunShadows` | `distance`, `first` | How far the sun's shadows reach, and how far the first and sharpest of their maps does: a few meters for a room, ten or twenty for open land. |
+| `Sky` | `luminance`, `color`, `ground`, `environment` | The light from all around in cd/m², about 5,000 on a clear day; and a picture of the sky, which is seen, lights and is reflected. |
+| `SkyLight` | `share`, `luminance`, `above`, `below` | How much of the sky's light the surfaces take, apart from how the sky looks, and a light from above and below that no picture holds. |
+| `SkyChange` | `environment`, `share` | The picture the sky changes to and how far it has gone, for an evening without a step. |
+| `Fog` | `visibility`, `depth`, `mist`, `mistDepth`, `height`, `start`, `color`, `glow` | The air: a haze and a mist, each by how many meters one sees through it and by how it thins upward. `glow`, up to 0.95, makes it brighter toward the sun. |
+| `Wind` | `velocityX`, `velocityZ`, `gust`, `gustSize` | What bends plants and carries smoke. |
+
+Rooms have light of their own from a `ReflectionProbe`, a box with a picture of what is seen from its middle, and a `LightVolume`, by which a room is bright at its window and dim at its back. Lamps are `PointLight` and `SpotLight`, in lumens.
