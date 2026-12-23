@@ -93,254 +93,204 @@ void orderRuns(std::vector<world::EntityHandle>& entities) {
 } // namespace
 
 void ReplicationServer::State::publish(world::World& world, world::TickIndex tick) {
-    // The publish before's values are kept to compare with.
-    std::swap(present, previousPresent);
-    std::swap(encoded, previousEncoded);
-    std::swap(gathered, previousGathered);
-    std::swap(chunks, previousChunks);
     ++publishes;
-    gathered.clear();
-    encoded.clear();
-    chunks.clear();
-    std::uint32_t slots = 0;
-    std::size_t before = 0;
-    for (std::size_t index = 0; index < queries.size(); ++index) {
-        const ComponentCodec& codec = settings.table.components[index];
-        const std::size_t kWire = codec.wireSize();
-        queries[index].forEachChunk(world, [&](const world::ColumnChunk& chunk) {
-            // The same chunk in the publish before, both lists in table then
-            // archetype order.
-            while (before < previousChunks.size() &&
-                   (previousChunks[before].component < index || (previousChunks[before].component == index &&
-                                                                 previousChunks[before].archetype < chunk.archetype))) {
-                ++before;
-            }
-            ChunkSeen seen{.component = index,
-                           .archetype = chunk.archetype,
-                           .version = chunk.version,
-                           .first = gathered.size(),
-                           .count = 0};
-            if (before < previousChunks.size() && previousChunks[before].component == index &&
-                previousChunks[before].archetype == chunk.archetype &&
-                previousChunks[before].version == chunk.version) {
-                // Nothing wrote it and no row came or went: its values are
-                // the publish before's, bytes and all.
-                const ChunkSeen& kThen = previousChunks[before];
-                for (std::size_t at = kThen.first; at < kThen.first + kThen.count; ++at) {
-                    PresentValue value = previousGathered[at];
-                    const std::size_t kOffset = encoded.size();
-                    encoded.insert(encoded.end(),
-                                   previousEncoded.begin() + static_cast<std::ptrdiff_t>(value.offset),
-                                   previousEncoded.begin() + static_cast<std::ptrdiff_t>(value.offset + value.length));
-                    value.offset = kOffset;
-                    value.dormant = true;
-                    slots = std::max(slots, value.entity.slot + 1);
-                    gathered.push_back(value);
-                }
-                statistics.valuesDormant += kThen.count;
-                seen.count = kThen.count;
-                chunks.push_back(seen);
-                return;
-            }
-            for (std::size_t row = 0; row < chunk.entities.size(); ++row) {
-                const std::size_t kOffset = encoded.size();
-                encoded.resize(kOffset + kWire);
-                network::Writer writer{std::span{encoded}.subspan(kOffset)};
-                if (!codec.encode(chunk.columns[0] + (row * codec.size), writer).has_value()) {
-                    encoded.resize(kOffset);
-                    continue;
-                }
-                slots = std::max(slots, chunk.entities[row].slot + 1);
-                gathered.push_back(PresentValue{.entity = chunk.entities[row],
-                                                .component = index,
-                                                .offset = kOffset,
-                                                .length = kWire,
-                                                .source = chunk.columns[0] + (row * codec.size),
-                                                .dormant = false});
-                ++statistics.valuesEncoded;
-            }
-            seen.count = gathered.size() - seen.first;
-            chunks.push_back(seen);
-        });
-    }
-    // Into entity then component order without comparing: a World has one
-    // live entity in a slot, so slot order is entity order, and a counting
-    // sort by slot keeps the component order the values were gathered in.
-    valuesAt.assign(std::size_t{slots} + 1, 0);
-    for (const PresentValue& value : gathered) {
-        ++valuesAt[value.entity.slot + 1];
-    }
-    for (std::size_t slot = 1; slot < valuesAt.size(); ++slot) {
-        valuesAt[slot] += valuesAt[slot - 1];
-    }
-    present.resize(gathered.size());
-    filling.assign(valuesAt.begin(), valuesAt.end() - 1);
-    for (const PresentValue& value : gathered) {
-        present[filling[value.entity.slot]++] = value;
-    }
-    entities.clear();
-    entityAt.assign(slots, kNowhere);
-    for (std::uint32_t slot = 0; slot < slots; ++slot) {
-        if (valuesAt[slot] != valuesAt[slot + 1]) {
-            entityAt[slot] = entities.size();
-            entities.push_back(
-                PresentEntity{.entity = present[valuesAt[slot]].entity, .located = false, .at = {}, .reach = 0});
-        }
-    }
-    noteChanges();
-    locate(world);
-    if (settings.interest) {
-        cellEntities();
-    }
-    unitAt.clear();
-    if (settings.interest && settings.units != nullptr) {
-        unitAt.assign(slots, kNowhere);
-        const std::span<const StreamedUnit> kUnits = settings.units->units();
-        for (std::size_t unit = 0; unit < kUnits.size(); ++unit) {
-            for (const world::EntityHandle kMember : kUnits[unit].entities) {
-                if (isPresent(kMember)) {
-                    unitAt[kMember.slot] = unit;
-                }
-            }
-        }
-    }
-    heldMark.assign(entities.size(), 0);
-    markNow = 0;
-    for (auto& [id, peer] : peers) {
-        publishTo(peer, tick);
-    }
-}
-
-void ReplicationServer::State::noteChanges() {
     // Kept for as many publishes as a connection may go between being
     // published to; one looked at less often looks at everything.
     Changed newest;
     if (changed.size() > settings.statePeriod) {
         newest = std::move(changed.front());
         changed.pop_front();
+        newest.entities.clear();
+        newest.appeared.clear();
+        newest.gone.clear();
     }
     newest.publish = publishes;
-    newest.entities.clear();
-    newest.appeared.clear();
-    newest.gone.clear();
-    // The entities, both in slot order: one in a slot the publish before
-    // held another in, or none, appeared; the other is gone.
-    std::size_t earlier = 0;
-    for (const PresentEntity& kNow : entities) {
-        while (earlier < previousEntities.size() && previousEntities[earlier].slot < kNow.entity.slot) {
-            newest.gone.push_back(previousEntities[earlier++]);
-        }
-        if (earlier < previousEntities.size() && previousEntities[earlier] == kNow.entity) {
-            ++earlier;
-            continue;
-        }
-        if (earlier < previousEntities.size() && previousEntities[earlier].slot == kNow.entity.slot) {
-            newest.gone.push_back(previousEntities[earlier++]);
-        }
-        newest.appeared.push_back(kNow.entity);
-    }
-    newest.gone.insert(
-        newest.gone.end(), previousEntities.begin() + static_cast<std::ptrdiff_t>(earlier), previousEntities.end());
-    previousEntities.clear();
-    for (const PresentEntity& kNow : entities) {
-        previousEntities.push_back(kNow.entity);
-    }
-    // Both in slot, then table, order: walked together.
-    std::size_t before = 0;
-    const auto kEarlier = [](const PresentValue& left, const PresentValue& right) {
-        return left.entity.slot != right.entity.slot ? left.entity.slot < right.entity.slot
-                                                     : left.component < right.component;
-    };
-    for (const PresentValue& value : present) {
-        while (before < previousPresent.size() && kEarlier(previousPresent[before], value)) {
-            ++before;
-        }
-        // A value that names entities is encoded again for each
-        // connection, whose names for them may have changed: always looked
-        // at. A dormant one is the publish before's.
-        const bool kSame =
-            naming[value.component] == 0 &&
-            (value.dormant || (before < previousPresent.size() && previousPresent[before].entity == value.entity &&
-                               previousPresent[before].component == value.component &&
-                               sameBytes(std::span<const std::byte>{previousEncoded}.subspan(
-                                             previousPresent[before].offset, previousPresent[before].length),
-                                         std::span<const std::byte>{encoded}.subspan(value.offset, value.length))));
-        if (!kSame && (newest.entities.empty() || newest.entities.back() != value.entity)) {
-            newest.entities.push_back(value.entity);
-        }
-    }
+    const KeptValues::Counts kCounts = kept.update(world, queries, settings.table.components, naming, newest);
+    statistics.valuesEncoded += kCounts.encoded;
+    statistics.valuesDormant += kCounts.dormant;
+    locate(world, newest);
     changed.push_back(std::move(newest));
+    if (settings.interest && settings.units != nullptr) {
+        readUnits();
+    }
+    heldMark.resize(kept.slots(), 0);
+    for (auto& [id, peer] : peers) {
+        publishTo(peer, tick);
+    }
 }
 
-void ReplicationServer::State::locate(world::World& world) {
-    located.clear();
-    locatedAt.clear();
-    if (!positions) {
-        return;
+void ReplicationServer::State::locate(world::World& world, const Changed& newest) {
+    entities.resize(kept.slots());
+    for (const world::EntityHandle kAppeared : newest.appeared) {
+        moved.add(kAppeared.slot);
     }
+    for (const world::EntityHandle kGone : newest.gone) {
+        moved.add(kGone.slot);
+    }
+    if (positions) {
+        readPlaces(world);
+    }
+    moved.drain([&](std::uint32_t slot) {
+        if (slot >= entities.size()) {
+            return;
+        }
+        PresentEntity& entity = entities[slot];
+        entity = {.entity = kept.entityIn(slot)};
+        if (const std::array<double, 3>* const kAt = locationOf(entity.entity); kAt != nullptr) {
+            entity.located = true;
+            entity.at = *kAt;
+            entity.reach = settings.reach != nullptr ? saneReach(settings.reach->reach(entity.entity)) : 0;
+        }
+        if (settings.interest) {
+            file(slot);
+        }
+    });
+    // A shape may grow where it stands, and nothing says when.
+    for (std::size_t slot = 0; settings.interest && settings.reach != nullptr && slot < entities.size(); ++slot) {
+        PresentEntity& entity = entities[slot];
+        if (entity.located) {
+            entity.reach = saneReach(settings.reach->reach(entity.entity));
+            file(slot);
+        }
+    }
+}
+
+void ReplicationServer::State::readPlaces(world::World& world) {
     const InterestSettings& interest = *settings.interest;
-    positions->forEachChunk(world, [&](const world::ColumnChunk& chunk) {
-        for (std::size_t row = 0; row < chunk.entities.size(); ++row) {
-            const std::byte* const kValue = chunk.columns[0] + (row * positionSize);
-            Located entry{.entity = chunk.entities[row]};
-            for (std::size_t axis = 0; axis < std::min(interest.axes.size(), entry.at.size()); ++axis) {
+    placesLeft.clear();
+    std::size_t at = 0;
+    positions->forEachChunk(world, [&](const world::ColumnChunk& found) {
+        while (at < placeChunks.size() && placeChunks[at].archetype < found.archetype) {
+            ++at;
+        }
+        if (at == placeChunks.size() || placeChunks[at].archetype != found.archetype) {
+            placeChunks.insert(placeChunks.begin() + static_cast<std::ptrdiff_t>(at),
+                               PlaceChunk{.archetype = found.archetype});
+        } else if (placeChunks[at].version == found.version) {
+            placeChunks[at].seen = publishes;
+            return;
+        }
+        PlaceChunk& chunk = placeChunks[at];
+        for (std::size_t row = 0; row < found.entities.size(); ++row) {
+            const std::byte* const kValue = found.columns[0] + (row * positionSize);
+            Place place{.entity = found.entities[row], .seen = publishes};
+            for (std::size_t axis = 0; axis < std::min(interest.axes.size(), place.at.size()); ++axis) {
                 const WireField& field = interest.axes[axis];
                 if (field.kind == WireKind::F32) {
                     float value = 0;
                     std::memcpy(&value, kValue + field.offset, sizeof value);
-                    entry.at[axis] = value;
+                    place.at[axis] = value;
                 } else {
                     double value = 0;
                     std::memcpy(&value, kValue + field.offset, sizeof value);
-                    entry.at[axis] = value;
+                    place.at[axis] = value;
                 }
             }
-            if (entry.entity.slot >= locatedAt.size()) {
-                locatedAt.resize(std::size_t{entry.entity.slot} + 1, kNowhere);
+            if (place.entity.slot >= places.size()) {
+                places.resize(std::size_t{place.entity.slot} + 1);
             }
-            locatedAt[entry.entity.slot] = located.size();
-            located.push_back(entry);
-            if (const std::size_t kIndex = presentIndex(entry.entity); kIndex != kNowhere) {
-                entities[kIndex].located = true;
-                entities[kIndex].at = entry.at;
-                entities[kIndex].reach = settings.reach != nullptr ? saneReach(settings.reach->reach(entry.entity)) : 0;
-            }
+            places[place.entity.slot] = place;
+            moved.add(place.entity.slot);
         }
+        if (!std::ranges::equal(chunk.rows, found.entities)) {
+            placesLeft.insert(placesLeft.end(), chunk.rows.begin(), chunk.rows.end());
+            chunk.rows.assign(found.entities.begin(), found.entities.end());
+        }
+        chunk.version = found.version;
+        chunk.seen = publishes;
     });
+    std::erase_if(placeChunks, [&](const PlaceChunk& chunk) {
+        if (chunk.seen == publishes) {
+            return false;
+        }
+        placesLeft.insert(placesLeft.end(), chunk.rows.begin(), chunk.rows.end());
+        return true;
+    });
+    // One that left a chunk is in another by now, or has no position more.
+    for (const world::EntityHandle kLeft : placesLeft) {
+        if (Place& place = places[kLeft.slot]; place.entity == kLeft && place.seen != publishes) {
+            place = {};
+            moved.add(kLeft.slot);
+        }
+    }
 }
 
-void ReplicationServer::State::cellEntities() {
-    unplaced.clear();
-    const std::size_t kBuckets = std::bit_ceil(std::max<std::size_t>(entities.size() * 2, 16));
-    bucketMask = kBuckets - 1;
-    bucketAt.assign(kBuckets + 1, 0);
-    bucketOf.assign(entities.size(), kNowhere);
-    const double kWidth = cellWidth(settings.interest->radius);
-    const double kCelled = settings.interest->radius * kCelledReach;
-    for (std::size_t index = 0; index < entities.size(); ++index) {
-        const PresentEntity& entity = entities[index];
-        if (!entity.located || !finite(entity.at) || !(entity.reach <= kCelled)) {
-            unplaced.push_back(index);
-            continue;
+void ReplicationServer::State::file(std::size_t slot) {
+    filed.resize(std::max(filed.size(), entities.size()));
+    const PresentEntity& kEntity = entities[slot];
+    const bool kFiling = !kEntity.entity.isNull();
+    if (kFiling && filed[slot].bucket == kNowhere && (filedCount + 1) * 2 + 1 > buckets.size()) {
+        // All of them anew, into twice as many as there are.
+        buckets.assign(std::bit_ceil(std::max<std::size_t>((filedCount + 1) * 2, 16)) + 1, kNowhere);
+        filedCount = 0;
+        std::ranges::fill(filed, Filed{});
+        for (std::size_t other = 0; other < entities.size(); ++other) {
+            if (other != slot && !entities[other].entity.isNull()) {
+                file(other);
+            }
         }
-        bucketOf[index] = bucketFor(
-            {cellOf(entity.at[0], kWidth), cellOf(entity.at[1], kWidth), cellOf(entity.at[2], kWidth)}, bucketMask);
-        ++bucketAt[bucketOf[index] + 1];
     }
-    for (std::size_t bucket = 1; bucket <= kBuckets; ++bucket) {
-        bucketAt[bucket] += bucketAt[bucket - 1];
+    std::size_t bucket = kNowhere;
+    if (kFiling) {
+        const double kWidth = cellWidth(settings.interest->radius);
+        const bool kCelled = kEntity.located && finite(kEntity.at) &&
+                             kEntity.reach <= settings.interest->radius * kCelledReach;
+        bucket = kCelled ? bucketFor({cellOf(kEntity.at[0], kWidth),
+                                      cellOf(kEntity.at[1], kWidth),
+                                      cellOf(kEntity.at[2], kWidth)},
+                                     buckets.size() - 2)
+                         : buckets.size() - 1;
     }
-    bucketed.resize(bucketAt[kBuckets]);
-    filling.assign(bucketAt.begin(), bucketAt.end() - 1);
-    for (std::size_t index = 0; index < entities.size(); ++index) {
-        if (bucketOf[index] != kNowhere) {
-            bucketed[filling[bucketOf[index]]++] = index;
+    Filed& entry = filed[slot];
+    if (entry.bucket == bucket) {
+        return;
+    }
+    if (entry.bucket != kNowhere) {
+        (entry.previous != kNowhere ? filed[entry.previous].next : buckets[entry.bucket]) = entry.next;
+        if (entry.next != kNowhere) {
+            filed[entry.next].previous = entry.previous;
+        }
+        --filedCount;
+    }
+    entry = {.bucket = bucket};
+    if (bucket != kNowhere) {
+        entry.next = std::exchange(buckets[bucket], slot);
+        if (entry.next != kNowhere) {
+            filed[entry.next].previous = slot;
+        }
+        ++filedCount;
+    }
+}
+
+void ReplicationServer::State::readUnits() {
+    if (unitsVersion == settings.units->version()) {
+        return;
+    }
+    unitsVersion = settings.units->version();
+    unitAt.clear();
+    const std::span<const StreamedUnit> kUnits = settings.units->units();
+    for (std::size_t unit = 0; unit < kUnits.size(); ++unit) {
+        for (const world::EntityHandle kMember : kUnits[unit].entities) {
+            if (kMember.slot >= unitAt.size()) {
+                unitAt.resize(std::size_t{kMember.slot} + 1);
+            }
+            unitAt[kMember.slot] = {.entity = kMember, .unit = unit};
         }
     }
 }
 
 void ReplicationServer::State::reach(const std::array<double, 3>& viewer) {
-    reachable.assign(unplaced.begin(), unplaced.end());
+    reachable.clear();
+    if (buckets.empty()) {
+        return;
+    }
+    const auto kTake = [this](std::size_t bucket) {
+        for (std::size_t slot = buckets[bucket]; slot != kNowhere; slot = filed[slot].next) {
+            reachable.push_back(slot);
+        }
+    };
+    // Those no cell holds, for every viewer.
+    kTake(buckets.size() - 1);
     if (!finite(viewer)) {
         // Rare enough to look at everything, and never in reach of what is.
         reachable.resize(entities.size());
@@ -357,39 +307,31 @@ void ReplicationServer::State::reach(const std::array<double, 3>& viewer) {
     // nought. Each bucket once, however many of those cells it holds.
     const std::size_t kAxes = settings.interest->axes.size();
     const std::int64_t kSpan[3] = {1, kAxes > 1 ? 1 : 0, kAxes > 2 ? 1 : 0};
-    std::array<std::size_t, 27> buckets{};
+    std::array<std::size_t, 27> around{};
     std::size_t count = 0;
     for (std::int64_t x = -kSpan[0]; x <= kSpan[0]; ++x) {
         for (std::int64_t y = -kSpan[1]; y <= kSpan[1]; ++y) {
             for (std::int64_t z = -kSpan[2]; z <= kSpan[2]; ++z) {
-                buckets[count++] = bucketFor({kAt[0] + x, kAt[1] + y, kAt[2] + z}, bucketMask);
+                around[count++] = bucketFor({kAt[0] + x, kAt[1] + y, kAt[2] + z}, buckets.size() - 2);
             }
         }
     }
-    std::sort(buckets.begin(), buckets.begin() + static_cast<std::ptrdiff_t>(count));
+    std::sort(around.begin(), around.begin() + static_cast<std::ptrdiff_t>(count));
     for (std::size_t at = 0; at < count; ++at) {
-        if (at == 0 || buckets[at] != buckets[at - 1]) {
-            reachable.insert(reachable.end(),
-                             bucketed.begin() + static_cast<std::ptrdiff_t>(bucketAt[buckets[at]]),
-                             bucketed.begin() + static_cast<std::ptrdiff_t>(bucketAt[buckets[at] + 1]));
+        if (at == 0 || around[at] != around[at - 1]) {
+            kTake(around[at]);
         }
     }
 }
 
 const std::array<double, 3>* ReplicationServer::State::locationOf(world::EntityHandle entity) const noexcept {
-    if (entity.slot >= locatedAt.size() || locatedAt[entity.slot] == kNowhere) {
-        return nullptr;
-    }
-    const Located& place = located[locatedAt[entity.slot]];
-    return place.entity == entity ? &place.at : nullptr;
+    return !entity.isNull() && entity.slot < places.size() && places[entity.slot].entity == entity
+               ? &places[entity.slot].at
+               : nullptr;
 }
 
 std::size_t ReplicationServer::State::presentIndex(world::EntityHandle entity) const noexcept {
-    if (entity.slot >= entityAt.size() || entityAt[entity.slot] == kNowhere) {
-        return kNowhere;
-    }
-    const std::size_t kIndex = entityAt[entity.slot];
-    return entities[kIndex].entity == entity ? kIndex : kNowhere;
+    return kept.holds(entity) ? entity.slot : kNowhere;
 }
 
 bool ReplicationServer::State::relevant(const Peer& peer,
@@ -449,7 +391,7 @@ void ReplicationServer::State::unitsFor(Peer& peer, const std::array<double, 3>*
 }
 
 std::size_t ReplicationServer::State::unitOf(world::EntityHandle entity) const noexcept {
-    return entity.slot < unitAt.size() ? unitAt[entity.slot] : kNowhere;
+    return entity.slot < unitAt.size() && unitAt[entity.slot].entity == entity ? unitAt[entity.slot].unit : kNowhere;
 }
 
 bool ReplicationServer::State::isPresent(world::EntityHandle entity) const noexcept {
@@ -482,11 +424,12 @@ void ReplicationServer::State::keepChecksum(Peer& peer, world::TickIndex tick) {
     }
     scopeValues.assign(predicted.size(), {});
     if (isPresent(peer.player)) {
-        for (std::size_t at = valuesAt[peer.player.slot]; at != valuesAt[peer.player.slot + 1]; ++at) {
-            const auto kPlace = std::ranges::find(predicted, present[at].component);
+        const auto [kFirst, kEnd] = kept.valuesOf(peer.player);
+        for (std::size_t at = kFirst; at != kEnd; ++at) {
+            const auto kPlace = std::ranges::find(predicted, kept[at].component);
             if (kPlace != predicted.end()) {
                 scopeValues[static_cast<std::size_t>(kPlace - predicted.begin())] =
-                    std::span{encoded}.subspan(present[at].offset, present[at].length);
+                    kept.bytesOf(kept[at]);
             }
         }
     }
@@ -661,7 +604,7 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
     // so only they are put in order.
     entering.clear();
     const auto kConsider = [&](std::size_t index) {
-        if (heldMark[index] != markNow && relevant(peer, kViewer, entities[index], false)) {
+        if (!entities[index].entity.isNull() && heldMark[index] != markNow && relevant(peer, kViewer, entities[index], false)) {
             entering.push_back(index);
         }
     };
@@ -683,8 +626,8 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
             kConsider(kIndex);
         }
     } else {
-        for (const std::size_t kIndex : unplaced) {
-            kConsider(kIndex);
+        for (std::size_t slot = buckets.empty() ? kNowhere : buckets.back(); slot != kNowhere; slot = filed[slot].next) {
+            kConsider(slot);
         }
     }
     // Every entity of a district in interest, wherever it stands.
@@ -787,9 +730,9 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
     named.clear();
     const PeerNames kNames{peer};
     const auto kValueOf = [this](std::size_t index, std::size_t namedAt) {
-        const PresentValue& value = present[index];
+        const KeptValues::Value& value = kept[index];
         return naming[value.component] != 0 ? std::span<const std::byte>{named}.subspan(namedAt, value.length)
-                                            : std::span<const std::byte>{encoded}.subspan(value.offset, value.length);
+                                            : kept.bytesOf(value);
     };
     // Only what may need sending is looked at: what changed since
     // the connection was last looked at, and what it was not then known to
@@ -838,8 +781,9 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
         playerMapped = playerMapped || kPlayer;
         held.replicas.resize(settings.table.components.size());
         EntityWaiting group{.first = candidates.size()};
-        for (std::size_t kIndex = valuesAt[entity.slot]; kIndex != valuesAt[entity.slot + 1]; ++kIndex) {
-            const PresentValue& value = present[kIndex];
+        const auto [kFrom, kTo] = kept.valuesOf(entity);
+        for (std::size_t kIndex = kFrom; kIndex != kTo; ++kIndex) {
+            const KeptValues::Value& value = kept[kIndex];
             // Another's own values are never this connection's.
             if (!kPlayer && ownOnly[value.component] != 0) {
                 continue;
@@ -976,7 +920,7 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
     // one after it, and none waits for more than those before it.
     EntityWaiting* own = nullptr;
     for (EntityWaiting& each : entitiesWaiting) {
-        if (present[candidates[each.first].present].entity == peer.player) {
+        if (kept[candidates[each.first].present].entity == peer.player) {
             own = &each;
             kLay(each, true);
         }
@@ -1060,7 +1004,7 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
             kFlush();
         }
         const Candidate& candidate = *kEach.candidate;
-        const PresentValue& value = present[candidate.present];
+        const KeptValues::Value& value = kept[candidate.present];
         Replica& replica = candidate.mapping->replicas[value.component];
         const std::span<const std::byte> kValue = kValueOf(candidate.present, candidate.named);
         [[maybe_unused]] const bool kWritten =

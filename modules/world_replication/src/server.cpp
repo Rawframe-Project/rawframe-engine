@@ -677,15 +677,16 @@ void ReplicationServer::forgetWorld() noexcept {
         state.sessions->close(peer.connection);
     }
     state.peers.clear();
-    // Another World's values are no earlier state of the next one's.
-    state.previousPresent.clear();
-    state.previousEncoded.clear();
-    state.previousEntities.clear();
+    // Another World's values are no earlier state of the next one's, and its
+    // archetypes and their versions no earlier chunks.
+    state.kept.clear();
     state.changed.clear();
-    // Its archetypes and their versions are no earlier chunks of the next
-    // one's.
-    state.previousGathered.clear();
-    state.previousChunks.clear();
+    state.places.clear();
+    state.placeChunks.clear();
+    state.entities.clear();
+    state.filed.clear();
+    state.buckets.clear();
+    state.filedCount = 0;
 }
 
 void ReplicationServer::pump(world::World& world, world::TickIndex tick) {
@@ -815,17 +816,16 @@ constexpr std::size_t kNodeOverhead = 32;
 std::size_t ReplicationServer::heldBytes() const noexcept {
     const State& state = *state_;
     std::size_t bytes =
-        capacityBytes(state.present) + capacityBytes(state.gathered) + capacityBytes(state.encoded) +
-        capacityBytes(state.named) + capacityBytes(state.valuesAt) + capacityBytes(state.filling) +
-        capacityBytes(state.located) + capacityBytes(state.locatedAt) + capacityBytes(state.entities) +
-        capacityBytes(state.entityAt) + capacityBytes(state.bucketed) + capacityBytes(state.bucketAt) +
-        capacityBytes(state.bucketOf) + capacityBytes(state.unplaced) + capacityBytes(state.reachable) +
-        capacityBytes(state.entering) + capacityBytes(state.heldMark) + capacityBytes(state.candidates) +
-        capacityBytes(state.records) + capacityBytes(state.datagram) + capacityBytes(state.frame) +
-        capacityBytes(state.inDatagram) + capacityBytes(state.previousPresent) + capacityBytes(state.previousEncoded) +
-        capacityBytes(state.looking) + capacityBytes(state.unsettling) + capacityBytes(state.previousEntities) +
-        capacityBytes(state.comings) + capacityBytes(state.previousGathered) + capacityBytes(state.chunks) +
-        capacityBytes(state.previousChunks);
+        state.kept.heldBytes() + capacityBytes(state.named) + capacityBytes(state.places) +
+        capacityBytes(state.placeChunks) + capacityBytes(state.placesLeft) + state.moved.heldBytes() +
+        capacityBytes(state.entities) + capacityBytes(state.filed) + capacityBytes(state.buckets) +
+        capacityBytes(state.unitAt) + capacityBytes(state.reachable) + capacityBytes(state.entering) +
+        capacityBytes(state.heldMark) + capacityBytes(state.candidates) + capacityBytes(state.records) +
+        capacityBytes(state.datagram) + capacityBytes(state.frame) + capacityBytes(state.inDatagram) +
+        capacityBytes(state.looking) + capacityBytes(state.unsettling) + capacityBytes(state.comings);
+    for (const State::PlaceChunk& kChunk : state.placeChunks) {
+        bytes += capacityBytes(kChunk.rows);
+    }
     for (const State::Changed& kChanged : state.changed) {
         bytes += sizeof(State::Changed) + capacityBytes(kChanged.entities) + capacityBytes(kChanged.appeared) +
                  capacityBytes(kChanged.gone);
