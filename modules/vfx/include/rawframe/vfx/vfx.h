@@ -209,6 +209,25 @@ struct ColorKey {
     friend bool operator==(const ColorKey&, const ColorKey&) = default;
 };
 
+/// What the air eats of an emitter's particles as they age, the thin parts
+/// first: how much at birth and how much at death, one being all of it; the
+/// share of its life after which it goes from the one to the other, one being
+/// never; and how large its largest billows are, in meters.
+struct Wear {
+    float from = 0;
+    float to = 1;
+    float after = 0;
+    float scale = 0;
+
+    /// How much is eaten `through` its life, nought to one.
+    [[nodiscard]] float at(float through) const noexcept {
+        const float kGone = through > after ? (through - after) / (1 - after) : 0;
+        return from + ((to - from) * kGone);
+    }
+
+    friend bool operator==(const Wear&, const Wear&) = default;
+};
+
 /// An emitter of an effect.
 struct Emitter {
     std::string name;
@@ -268,6 +287,8 @@ struct Emitter {
     /// The seconds of its past it is drawn as a streak through; nought for
     /// none.
     float streak = 0;
+    /// What the air eats of its particles as they age.
+    std::optional<Wear> wear;
 
     friend bool operator==(const Emitter&, const Emitter&) = default;
 };

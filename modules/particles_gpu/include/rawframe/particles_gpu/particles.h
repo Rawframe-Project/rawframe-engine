@@ -15,6 +15,7 @@
 #include "rawframe/particles/particles.h"
 #include "rawframe/render/air.h"
 #include "rawframe/render/device.h"
+#include "rawframe/render/frame.h"
 #include "rawframe/result/result.h"
 
 #include <array>
@@ -152,6 +153,9 @@ struct Drawing {
     std::optional<std::array<std::uint32_t, 4>> region;
     /// The most to upload of the emitters and ribbons (`uploadBytesOf`).
     std::uint64_t uploadBytes = std::numeric_limits<std::uint64_t>::max();
+    /// The open frame, whose timed passes the drawing is one of, as
+    /// `particles`; none to leave it untimed.
+    render::Frame* timed = nullptr;
 };
 
 /// The bytes the emitters and ribbons of `frame` upload where they may take

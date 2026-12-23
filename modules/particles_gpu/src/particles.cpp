@@ -1,7 +1,9 @@
 #include "rawframe/particles_gpu/particles.h"
 
+#include "generated/billows_container.h"
 #include "generated/particle_container.h"
 #include "rawframe/particles_gpu/errors.h"
+#include "rawframe/render/timing.h"
 #include "rawframe/render/uploads.h"
 
 #include <algorithm>
@@ -91,13 +93,19 @@ constexpr std::uint64_t kBlockStride = 256;
 /// An emitter as the shader reads it (std140): the acceleration its
 /// particles have, and their drag; and the seconds of a particle's past its
 /// streak shows, the fewest seconds one lives, and its flipbook's columns
-/// and rows; and one where light falls on it.
+/// and rows; one where light falls on it, and the share of its life after
+/// which the air eats more of it; and what that is: at birth, by how much more
+/// at death, cubes of the billows' noise a meter, and
+/// one where it does; and where the eye is in those, and how far the smaller
+/// billows have gone on.
 struct EmitterBlock {
     std::array<float, 4> acceleration{};
     std::array<float, 4> shown{};
     std::array<float, 4> lit{};
+    std::array<float, 4> wear{};
+    std::array<float, 4> billows{};
 };
-static_assert(sizeof(EmitterBlock) == 48, "the particles' shader reads an emitter as 48 bytes");
+static_assert(sizeof(EmitterBlock) == 80, "the particles' shader reads an emitter as 80 bytes");
 
 /// A ribbon's point as the ribbons' shader reads it (std430): where
 /// it is relative to the eye and its width; its color; and its texture's
@@ -105,13 +113,19 @@ static_assert(sizeof(EmitterBlock) == 48, "the particles' shader reads an emitte
 constexpr std::uint64_t kPointBytes = 48;
 
 EmitterBlock blockOf(const particles::EmitterDraw& emitter) noexcept {
+    const particles::WearDraw kWear = emitter.wear.value_or(particles::WearDraw{});
     return EmitterBlock{
         .acceleration = {emitter.acceleration[0], emitter.acceleration[1], emitter.acceleration[2], emitter.drag},
         .shown = {emitter.streak,
                   emitter.lifetime,
                   static_cast<float>(emitter.columns),
                   static_cast<float>(emitter.rows)},
-        .lit = {emitter.lit ? 1.0F : 0.0F, 0, 0, 0}};
+        .lit = {emitter.lit ? 1.0F : 0.0F, kWear.wear.after, 0, 0},
+        .wear = {kWear.wear.from,
+                 kWear.wear.to - kWear.wear.from,
+                 1 / kWear.across,
+                 emitter.wear.has_value() ? 1.0F : 0.0F},
+        .billows = {kWear.eye[0], kWear.eye[1], kWear.eye[2], kWear.gone}};
 }
 
 /// A resource or sampler of the open frame from the key the host names it
@@ -147,6 +161,10 @@ struct Drawn {
 /// A streak's corners: eight quads, as the shaders cut it.
 constexpr std::uint32_t kStreakCorners = 8 * 6;
 
+/// The cells of the billows' noise a side, and those its shader fills at once.
+constexpr std::uint32_t kBillowsSide = 64;
+constexpr std::uint32_t kBillowsGroup = 4;
+
 /// The drawing's shader and pipelines on one device, for one picture's
 /// format: made once and shared by every view drawing into a picture of it,
 /// so the device compiles them once.
@@ -161,6 +179,16 @@ struct Programs {
     std::array<mrhiGraphicsPipelineId, kBlends> ribbons{};
     std::array<Asked, kBlends> particlesAsked{};
     std::array<Asked, kBlends> ribbonsAsked{};
+    /// The noise smoke wears away by, and what fills it, once: made for the
+    /// first frame that draws any that wears. A frame that draws none binds
+    /// `noBillows`, one cell nothing reads.
+    mrhiShaderId billowsShader{};
+    mrhiComputePipelineId billowsPipeline{};
+    Asked billowsAsked{};
+    mrhiTextureId billows{};
+    mrhiTextureId noBillows{};
+    mrhiSamplerId billowsSampler{};
+    bool billowsFilled = false;
 
     Programs() = default;
     Programs(const Programs&) = delete;
@@ -176,6 +204,11 @@ struct Programs {
                 static_cast<void>(mrhiDestroyGraphicsPipeline(native, kPipeline));
             }
         }
+        static_cast<void>(mrhiDestroyComputePipeline(native, billowsPipeline));
+        static_cast<void>(mrhiDestroyShader(native, billowsShader));
+        static_cast<void>(mrhiDestroySampler(native, billowsSampler));
+        static_cast<void>(mrhiDestroyTexture(native, billows));
+        static_cast<void>(mrhiDestroyTexture(native, noBillows));
         static_cast<void>(mrhiDestroyShader(native, shader));
     }
 
@@ -192,8 +225,64 @@ struct Programs {
         if (const mrhiResult kMade = mrhiCreateShader(native, &def, &shader); kMade != mrhi_success) {
             return failed("the particles' shader could not be made", kMade);
         }
+        mrhiSamplerDef samplerDef = mrhiDefaultSamplerDef();
+        samplerDef.magFilter = mrhi_filterLinear;
+        samplerDef.minFilter = mrhi_filterLinear;
+        samplerDef.addressU = mrhi_addressRepeat;
+        samplerDef.addressV = mrhi_addressRepeat;
+        samplerDef.addressW = mrhi_addressRepeat;
+        if (const mrhiResult kMade = mrhiCreateSampler(native, &samplerDef, &billowsSampler); kMade != mrhi_success) {
+            return failed("the billows' sampler could not be made", kMade);
+        }
+        RAWFRAME_TRY(makeNoise(1, mrhi_textureSampled, noBillows));
         made = true;
         return {};
+    }
+
+    /// A noise's texture, `side` cells a side.
+    result::Status makeNoise(std::uint32_t side, mrhiTextureUsage usage, mrhiTextureId& noise) {
+        mrhiTextureDef def = mrhiDefaultTextureDef();
+        def.kind = mrhi_texture3d;
+        def.format = mrhi_formatRgba8Unorm;
+        def.width = side;
+        def.height = side;
+        def.depthOrLayers = side;
+        def.usage = usage;
+        if (const mrhiResult kMade = mrhiCreateTexture(native, &def, &noise); kMade != mrhi_success) {
+            return failed("the billows could not be made", kMade);
+        }
+        return {};
+    }
+
+    result::Status makeBillows() {
+        mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
+        const std::span<const std::uint8_t> kContainer{kBillowsContainer};
+        shaderDef.bytes = kContainer.data();
+        shaderDef.byteCount = kContainer.size();
+        if (const mrhiResult kMade = mrhiCreateShader(native, &shaderDef, &billowsShader); kMade != mrhi_success) {
+            return failed("the billows' shader could not be made", kMade);
+        }
+        mrhiComputePipelineDef def = mrhiDefaultComputePipelineDef();
+        constexpr std::string_view kEntry = "billows";
+        def.shader = billowsShader;
+        def.entry = kEntry.data();
+        def.entryLength = kEntry.size();
+        mrhiRequestId request{};
+        if (const mrhiResult kMade = mrhiCreateComputePipeline(native, &def, &billowsPipeline, &request);
+            kMade != mrhi_success) {
+            return failed("the billows' pipeline could not be asked for", kMade);
+        }
+        RAWFRAME_TRY(makeNoise(kBillowsSide, mrhi_textureSampled | mrhi_textureStorage, billows));
+        billowsAsked = Asked{.request = render::requestKey(request.index1, request.generation), .asked = true};
+        return {};
+    }
+
+    /// Whether what wears can be drawn, asked for the first time one is.
+    result::Result<bool> wears() {
+        if (!billowsAsked.asked) {
+            RAWFRAME_TRY(makeBillows());
+        }
+        return answered(billowsAsked);
     }
 
     /// The particles' or the ribbons' pipeline for `blend` asked for:
@@ -374,6 +463,10 @@ struct Particles::State {
     mrhiResourceId depth{};
     mrhiResourceId sunMap{};
     mrhiResourceId exposure{};
+    mrhiResourceId billows{};
+    std::optional<mrhiPassId> billowsPass;
+    /// Whether the open frame draws what wears.
+    bool wearing = false;
     std::optional<mrhiPassId> uploadPass;
     std::optional<mrhiPassId> depthPass;
     std::optional<mrhiPassId> drawPass;
@@ -391,6 +484,10 @@ struct Particles::State {
         for (std::size_t at = 0; at < frame.emitters.size(); ++at) {
             particles::EmitterDraw emitter = frame.emitters[at];
             const std::uint32_t kCount = fits.counts[at];
+            // What wears waits for its noise; the others do not.
+            if (emitter.wear.has_value() && !wearing) {
+                continue;
+            }
             leftOut += emitter.count - kCount;
             if (kCount == 0) {
                 continue;
@@ -462,6 +559,42 @@ struct Particles::State {
         return {};
     }
 
+    /// The noise smoke wears away by, joined to the open frame, and filled in
+    /// it where one that wears is the first to be drawn.
+    result::Status declareBillows() {
+        if (const mrhiResult kImported =
+                mrhiImportTexture(native, wearing ? programs->billows : programs->noBillows, &billows);
+            kImported != mrhi_success) {
+            return failed("the billows could not join the frame", kImported);
+        }
+        if (programs->billowsFilled || !wearing) {
+            return {};
+        }
+        const mrhiAccess kWrites = wholeOf(billows, mrhi_accessStorageWrite);
+        mrhiPassDef def = mrhiDefaultPassDef();
+        def.accesses = &kWrites;
+        def.accessCount = 1;
+        return addPass(def, billowsPass);
+    }
+
+    result::Status recordBillows() {
+        mrhiBinding made = textureAt(0);
+        made.resource = billows;
+        made.viewKind = mrhi_texture3d;
+        made.range.mipCount = 1;
+        constexpr std::uint32_t kGroups = kBillowsSide / kBillowsGroup;
+        if (mrhiResult outcome = mrhi_success;
+            (outcome = mrhiPass_Begin(native, *billowsPass)) != mrhi_success ||
+            (outcome = mrhiPass_SetComputePipeline(native, *billowsPass, programs->billowsPipeline)) != mrhi_success ||
+            (outcome = mrhiPass_SetBindings(native, *billowsPass, 0, &made, 1)) != mrhi_success ||
+            (outcome = mrhiPass_Dispatch(native, *billowsPass, kGroups, kGroups, kGroups)) != mrhi_success ||
+            (outcome = mrhiPass_End(native, *billowsPass)) != mrhi_success) {
+            return failed("the billows could not be filled", outcome);
+        }
+        programs->billowsFilled = true;
+        return {};
+    }
+
     result::Status declare(const particles::Frame& frame,
                            std::span<const Material> given,
                            const ViewBlock& seen,
@@ -476,6 +609,7 @@ struct Particles::State {
         ribbonBlocks.clear();
         ribbonCounts.clear();
         ribbonMaterials.clear();
+        billowsPass.reset();
         uploadPass.reset();
         depthPass.reset();
         drawPass.reset();
@@ -501,6 +635,12 @@ struct Particles::State {
         if (!kReady) {
             return {};
         }
+        wearing = std::ranges::any_of(frame.emitters, [](const particles::EmitterDraw& each) {
+            return each.wear.has_value();
+        });
+        if (wearing) {
+            RAWFRAME_TRY_ASSIGN(wearing, programs->wears());
+        }
         const Fitting kFits = fittingOf(frame, drawingWith.uploadBytes);
         declareEmitters(frame, kFits);
         declareRibbons(frame, kFits);
@@ -513,6 +653,7 @@ struct Particles::State {
         for (std::size_t at = 0; at < materials.size(); ++at) {
             std::memcpy(materialBlocks.data() + (at * kBlockStride), &materials[at].block, sizeof(MaterialBlock));
         }
+        RAWFRAME_TRY(declareBillows());
         // The upload pass writes what the others read.
         std::vector<mrhiAccess> writes;
         RAWFRAME_TRY(declareBuffer(materialBlocks.size(), materialsResource, writes));
@@ -560,7 +701,8 @@ struct Particles::State {
         // The drawing, over the host's picture.
         std::vector<mrhiAccess> reads = {wholeOf(viewResource, mrhi_accessUniform),
                                          wholeOf(materialsResource, mrhi_accessUniform),
-                                         wholeOf(exposure, mrhi_accessStorageRead)};
+                                         wholeOf(exposure, mrhi_accessStorageRead),
+                                         wholeOf(billows, mrhi_accessSampled)};
         mrhiAccess behind = wholeOf(depth, mrhi_accessSampled);
         behind.range.aspect = mrhi_aspectDepthOnly;
         reads.push_back(behind);
@@ -603,6 +745,9 @@ struct Particles::State {
         // Kept even where nothing in the frame reads the picture after: it
         // may be shown or read back outside the frame's passes.
         drawDef.neverCull = true;
+        if (with.timed != nullptr) {
+            render::timePass(*with.timed, drawDef, "particles");
+        }
         return addPass(drawDef, drawPass);
     }
 
@@ -638,7 +783,7 @@ struct Particles::State {
     }
 
     /// A draw's material bound: its block, and its textures.
-    static void bindMaterial(std::array<mrhiBinding, 13>& table, const Material& material, std::uint32_t place) {
+    static void bindMaterial(std::array<mrhiBinding, 15>& table, const Material& material, std::uint32_t place) {
         table[4].offset = place * kBlockStride;
         table[6].resource = resourceOf(material.color.texture);
         table[7].sampler = samplerOf(material.color.sampler);
@@ -668,7 +813,7 @@ struct Particles::State {
                 return failed("the particles' region could not be set", outcome);
             }
         }
-        std::array<mrhiBinding, 13> table = {bufferAt(0, viewResource, sizeof(ViewBlock)),
+        std::array<mrhiBinding, 15> table = {bufferAt(0, viewResource, sizeof(ViewBlock)),
                                              bufferAt(1, {}, sizeof(EmitterBlock)),
                                              bufferAt(2, {}, 0),
                                              bufferAt(3, exposure, 16),
@@ -680,7 +825,12 @@ struct Particles::State {
                                              samplerAt(9),
                                              depthAt(10, sunMap),
                                              textureAt(11),
-                                             samplerAt(12)};
+                                             samplerAt(12),
+                                             textureAt(13),
+                                             samplerAt(14)};
+        table[13].resource = billows;
+        table[13].viewKind = mrhi_texture3d;
+        table[14].sampler = programs->billowsSampler;
         if (ribboned) {
             table[1].resource = ribbonsResource;
             table[2] = bufferAt(2, pointsResource, points.size() * kPointBytes);
@@ -740,6 +890,9 @@ struct Particles::State {
     result::Status record() {
         if (!drawPass.has_value()) {
             return {};
+        }
+        if (billowsPass.has_value()) {
+            RAWFRAME_TRY(recordBillows());
         }
         RAWFRAME_TRY(recordUpload());
         if (mrhiResult outcome = mrhi_success;

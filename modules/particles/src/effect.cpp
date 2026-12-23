@@ -129,8 +129,31 @@ std::array<float, 4> brightened(std::uint32_t color, float brightness) noexcept 
     return made;
 }
 
+/// The keys what wear leaves is told by, beside a document's own.
+constexpr int kWearKeys = 16;
+
+/// The opacity its document gives a particle over its life at `time`, straight
+/// between its keys, times what wear leaves of it.
+float opacityAt(const vfx::Emitter& emitter, float time) noexcept {
+    const std::vector<vfx::ColorKey>& kKeys = emitter.colorOverLife;
+    const auto kAlpha = [](const vfx::ColorKey& key) {
+        return base::colorAndAlphaOf(key.color)[3];
+    };
+    float made = 1;
+    if (!kKeys.empty()) {
+        const auto kNext = std::ranges::upper_bound(kKeys, time, {}, &vfx::ColorKey::time);
+        if (kNext == kKeys.begin() || kNext == kKeys.end()) {
+            made = kAlpha(kNext == kKeys.begin() ? kKeys.front() : kKeys.back());
+        } else {
+            const vfx::ColorKey& kLast = *std::prev(kNext);
+            made = std::lerp(kAlpha(kLast), kAlpha(*kNext), (time - kLast.time) / (kNext->time - kLast.time));
+        }
+    }
+    return made * wornTo(emitter.wear->at(time));
+}
+
 /// How it shows: its size, color, angle, and flipbook.
-void showOf(const vfx::Emitter& emitter, Held& held, mvfxEmitterDef& made) {
+void showOf(const vfx::Emitter& emitter, bool apart, Held& held, mvfxEmitterDef& made) {
     const mvfxScalarSource kSize = sourceOf(emitter.size);
     made.size.kind = kSize.kind;
     made.size.parameter = kSize.parameter;
@@ -156,13 +179,34 @@ void showOf(const vfx::Emitter& emitter, Held& held, mvfxEmitterDef& made) {
     made.color.kind = mvfx_sourceRange;
     std::ranges::copy(kColor, made.color.min);
     std::ranges::copy(kColor, made.color.max);
-    if (!emitter.colorOverLife.empty()) {
+    const bool kWorn = emitter.wear.has_value() && !apart;
+    if (!emitter.colorOverLife.empty() || kWorn) {
         std::vector<mvfxColorKey>& colors = held.colors.emplace_back();
         std::vector<mvfxAlphaKey>& alphas = held.alphas.emplace_back();
         for (const vfx::ColorKey& kKey : emitter.colorOverLife) {
             const std::array<float, 4> kAt = brightened(kKey.color, kKey.brightness);
             colors.push_back({.time = kKey.time, .red = kAt[0], .green = kAt[1], .blue = kAt[2]});
             alphas.push_back({.time = kKey.time, .alpha = kAt[3]});
+        }
+        // A body is shaded by what its particles hide, so what the air has
+        // eaten of them is in their opacity; the shader, which eats it where
+        // the noise is thin, takes this mean out again.
+        if (kWorn) {
+            if (colors.empty()) {
+                colors.push_back({.time = 0, .red = 1, .green = 1, .blue = 1});
+            }
+            // Closer together where it is worn, from where that begins.
+            alphas.push_back({.time = 0, .alpha = 0});
+            for (int at = 0; at <= kWearKeys; ++at) {
+                alphas.push_back(
+                    {.time = std::lerp(emitter.wear->after, 1.0F, static_cast<float>(at) / kWearKeys), .alpha = 0});
+            }
+            std::ranges::sort(alphas, {}, &mvfxAlphaKey::time);
+            const auto kSame = std::ranges::unique(alphas, {}, &mvfxAlphaKey::time);
+            alphas.erase(kSame.begin(), kSame.end());
+            for (mvfxAlphaKey& key : alphas) {
+                key.alpha = opacityAt(emitter, key.time);
+            }
         }
         made.overLife.color.enable = true;
         made.overLife.color.gradient = {.colorKeys = colors.data(),
@@ -219,7 +263,7 @@ std::array<CoverSize, kCoverCount> coversOf(const vfx::Vfx& effect) noexcept {
     return made;
 }
 
-mvfxEmitterDef emitterOf(const vfx::Emitter& emitter, bool sorted, Held& held) {
+mvfxEmitterDef emitterOf(const vfx::Emitter& emitter, bool apart, bool sorted, Held& held) {
     mvfxEmitterDef made = mvfxDefaultEmitterDef();
     made.capacity = static_cast<std::int32_t>(emitter.capacity);
     made.rate = emitter.rate;
@@ -281,13 +325,24 @@ mvfxEmitterDef emitterOf(const vfx::Emitter& emitter, bool sorted, Held& held) {
                            .inheritSize = false,
                            .capacity = made.capacity};
     }
-    showOf(emitter, held, made);
+    showOf(emitter, apart, held, made);
     made.sortMode = sorted ? mvfx_sortBackToFront : mvfx_sortNone;
     made.sortMeasure = mvfx_sortByDepth;
     return made;
 }
 
 } // namespace
+
+float wornTo(float wear) noexcept {
+    return std::pow(std::max(1 - std::pow(wear, 1.62F), 0.0F), 1.75F);
+}
+
+bool wearsApart(const vfx::Vfx& effect, std::size_t emitter) noexcept {
+    return effect.emitters[emitter].wear.has_value() &&
+           std::ranges::any_of(effect.emitters, [emitter](const vfx::Emitter& each) {
+               return each.from.has_value() && each.from->color && each.from->emitter == emitter;
+           });
+}
 
 std::int32_t coversParameterOf(const vfx::Vfx& effect) noexcept {
     return static_cast<std::int32_t>(effect.parameters.size());
@@ -348,8 +403,8 @@ mvfxResult createEffect(
     mvfxContext* context, const vfx::Vfx& effect, const Seen& seen, mvfxEffectId& made, mvfxEffectRefusal& refusal) {
     Held held;
     std::vector<mvfxEmitterDef> emitters;
-    for (const vfx::Emitter& kEmitter : effect.emitters) {
-        emitters.push_back(emitterOf(kEmitter, seen.sorted, held));
+    for (std::size_t at = 0; at < effect.emitters.size(); ++at) {
+        emitters.push_back(emitterOf(effect.emitters[at], wearsApart(effect, at), seen.sorted, held));
     }
     for (std::size_t at = 0; at < emitters.size(); ++at) {
         if ((seen.lit >> at & 1U) != 0) {

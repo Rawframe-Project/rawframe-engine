@@ -58,12 +58,18 @@ struct View
 // The emitter: the acceleration its particles have, and their drag; and
 // the seconds of a particle's past its streak shows (nought for none), the
 // fewest seconds one lives, and its flipbook's columns and rows; and one
-// where light falls on it.
+// where light falls on it, and the share of its life after which the air eats
+// more of a particle; and what the air eats: how much at birth, how much more
+// by death, what makes meters cubes of the billows' noise,
+// and one where it does; where the eye is in those cubes, and how far the
+// smaller billows have gone on over the great ones, in cubes of their own.
 struct Emitter
 {
     float4 acceleration;
     float4 shown;
     float4 lit;
+    float4 wear;
+    float4 billows;
 }
 
 // A particle: where it is relative to the eye, and its size; its color; its
@@ -139,6 +145,9 @@ struct Exposure
 [[vk::binding(10, 0)]] DepthTexture2D sunMap;
 [[vk::binding(11, 0)]] Texture2D normalTexture;
 [[vk::binding(12, 0)]] SamplerState normalSampler;
+// The billows' noise (billows.slang), and a sampler that runs on past its edges.
+[[vk::binding(13, 0)]] Texture3D billowsTexture;
+[[vk::binding(14, 0)]] SamplerState billowsSampler;
 
 struct Corner
 {
@@ -167,6 +176,11 @@ struct Corner
     // Of a lit particle: the two rooms that hold most of its middle, each the
     // room's place and how much of the particle it holds.
     [[vk::location(10)]] nointerpolation float4 rooms;
+    // Where it is in the billows' noise, and how much of the particle the air
+    // has eaten; less than nought where it eats none.
+    [[vk::location(11)]] float4 worn;
+    // How far the smaller billows have gone on, and its flipbook's columns.
+    [[vk::location(12)]] nointerpolation float2 gone;
 }
 
 // The quads a streak is cut into.
@@ -275,6 +289,13 @@ float signedByte(uint word, uint at)
 // dark smoke takes is its color's.
 static const float2 kLeast = float2(0.2, 0.15);
 
+// What wear leaves of a puff on the mean, as `wornTo` in effect.cpp has it: a
+// particle's opacity comes with it, for its body to be shaded by.
+float wornTo(float wear)
+{
+    return pow(max(1.0 - pow(wear, 1.62), 0.0), 1.75);
+}
+
 // What the air does to what is seen at `placed`, as `Corner` holds it.
 float4 airTo(float3 placed)
 {
@@ -304,6 +325,8 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
     corner.lit = float3(0.0);
     corner.angled = float2(1.0, 0.0);
     corner.rooms = float4(0.0);
+    corner.worn = float4(0.0, 0.0, 0.0, -1.0);
+    corner.gone = float2(0.0, 1.0);
     const float streak = emitter.shown.x;
     if (streak > 0.0)
     {
@@ -351,6 +374,15 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
     corner.placed = placed;
     corner.air = airTo(placed);
     corner.position = mul(view.viewProjection, float4(placed, 1.0));
+    if (emitter.wear.w > 0.5)
+    {
+        const float gone = max(particle.velocityThrough.w - emitter.lit.y, 0.0) / max(1.0 - emitter.lit.y, 1e-4);
+        const float wear = clamp(emitter.wear.x + emitter.wear.y * gone, 0.0, 1.0);
+        corner.worn = float4(placed * emitter.wear.z + emitter.billows.xyz, wear);
+        corner.gone = float2(emitter.billows.w, float(cells.x));
+        // Where it is worn away is asked of the noise, not of the mean.
+        corner.color.a = min(corner.color.a / max(wornTo(wear), 1e-3), 1.0);
+    }
     if (emitter.lit.x > 0.5)
     {
         const uint body = particle.cell.y;
@@ -409,6 +441,8 @@ Corner ribbon(uint vertex : SV_VulkanVertexID)
     corner.lit = float3(0.0);
     corner.angled = float2(1.0, 0.0);
     corner.rooms = float4(0.0);
+    corner.worn = float4(0.0, 0.0, 0.0, -1.0);
+    corner.gone = float2(0.0, 1.0);
     return corner;
 }
 
@@ -482,6 +516,56 @@ float3 lightOn(Corner corner, float3 bent, float opacity)
     return sun + mixed * corner.lit.y;
 }
 
+// How much of a noise is left where a pixel is `wide` of its texels and its
+// billows are `across` of them: none before they are smaller than a pixel.
+float seenOf(float wide, float across)
+{
+    return 1.0 - smoothstep(0.25, 0.75, wide / across);
+}
+
+// How thick a puff is here, one at its middle: a ball's, and nought at its
+// texture's own outline, which its smaller pictures tell how near it is. They
+// are the smaller the more is worn, so an old puff's outline is a soft one.
+float thickness(Corner corner)
+{
+    float inside = 1.0;
+    if ((material.flags.x & 1u) != 0u)
+    {
+        uint width;
+        uint height;
+        uint levels;
+        baseTexture.GetDimensions(0u, width, height, levels);
+        const float across = float(width) * abs(material.baseMap.x) / corner.gone.y;
+        const float level = max(log2(across) - 5.0 + 2.0 * corner.worn.w, 0.0);
+        const float covers = baseTexture.SampleLevel(baseSampler, corner.uv * material.baseMap.xy + material.baseMap.zw, level).a;
+        inside = clamp(2.0 * covers - 1.0, 0.0, 1.0);
+    }
+    return sqrt(max(1.0 - dot(corner.shape, corner.shape) / 1.04, 0.0) * inside);
+}
+
+// What the air has left of a puff that covers `alpha` here: its thickness less
+// what the billows' noise takes of it. The rim goes first, and where the noise
+// is thin; every particle asks the same noise at the same place, so a tear
+// runs through the whole plume.
+float leftOf(Corner corner, float alpha, float wide)
+{
+    if (alpha <= 0.0)
+    {
+        return 0.0;
+    }
+    const float4 great = billowsTexture.SampleLevel(billowsSampler, corner.worn.xyz, 0.0);
+    const float3 bent = 1.5 * corner.worn.xyz + float3(0.37, 0.11 - corner.gone.x, 0.71) +
+                        (great.w - 0.5) * float3(0.12, 0.12, -0.12);
+    const float4 small = billowsTexture.SampleLevel(billowsSampler, bent, 0.0);
+    const float noise = 0.5 * (great.x - 0.5) * seenOf(wide, 16.0) + 0.32 * (small.y - 0.5) * seenOf(wide * 1.5, 8.0) +
+                        0.18 * (small.z - 0.5) * seenOf(wide * 1.5, 4.0);
+    const float thin = 1.0 - clamp(noise * 1.7 + 0.5, 0.0, 1.0);
+    const float wear = corner.worn.w;
+    const float thick = alpha * thickness(corner);
+    const float left = clamp((thick - (0.18 + 1.15 * wear) * thin - 0.4 * wear * wear) / 0.75, 0.0, 1.0);
+    return left * (2.0 - left) * (1.0 - wear * wear * wear);
+}
+
 // A particle's or a ribbon's color times its material's color, a
 // constant plus a constant times its texture's, standing as it is whatever
 // the exposure, as an unlit model's does; soft at its edges (a particle a
@@ -503,6 +587,8 @@ float4 fs(Corner corner) : SV_Target0
     float3 bent =
         normalTexture.Sample(normalSampler, corner.uv * material.normalMap.xy + material.normalMap.zw).xyz * 2.0 - 1.0;
     bent.xy *= asfloat(material.flags.y);
+    // How many of the noise's texels a pixel is.
+    const float wide = 64.0 * length(fwidth(corner.worn.xyz));
     // Behind the depth it is given (reversed-Z: nearer is greater), hidden,
     // once its textures are sampled; nearer, faded in over half its size.
     // The sky is never in front. Its texel, held to the depth's sides: a
@@ -523,9 +609,16 @@ float4 fs(Corner corner) : SV_Target0
         behind > 0.0 ? clamp((view.lens.x / behind - view.lens.x / corner.position.z) / corner.soft, 0.0, 1.0) : 1.0;
     const bool shaped = (material.flags.x & 1u) != 0u;
     const float4 tinted = material.color + material.colorTexture * sampled;
-    const float disc = shaped ? sampled.a : 1.0 - smoothstep(0.5, 1.0, length(corner.shape));
+    float disc = shaped ? sampled.a : 1.0 - smoothstep(0.5, 1.0, length(corner.shape));
+    float kept = shaped ? 1.0 : disc;
+    if (corner.worn.w >= 0.0)
+    {
+        const float left = leftOf(corner, disc, wide);
+        kept *= left / max(disc, 1e-4);
+        disc = left;
+    }
     float3 color = corner.color.rgb * tinted.rgb;
-    const float opacity = clamp(tinted.a * corner.color.a * (shaped ? 1.0 : disc) * fade, 0.0, 1.0);
+    const float opacity = clamp(tinted.a * corner.color.a * kept * fade, 0.0, 1.0);
     // Where light falls on it, its color is what it gives back of it.
     if (corner.lit.z > 0.5)
     {

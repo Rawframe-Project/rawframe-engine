@@ -1,0 +1,11 @@
+{
+  "root_block_bytes": 0,
+  "entries": [
+    {"name": "billows", "stage": "compute", "workgroup": [4, 4, 4]}
+  ],
+  "bindings": [
+    {"table": 0, "slot": 0, "kind": "storage_texture", "stages": ["compute"],
+     "access": "write_only", "format": "rgba8_unorm", "view_dimension": "3d"}
+  ],
+  "constants": []
+}

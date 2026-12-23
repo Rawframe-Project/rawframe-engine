@@ -654,3 +654,89 @@ RAWFRAME_TEST(APausedWorldIsShadedForTheEyeItIsSeenBy) {
     rig.limits.maximumCoverCells = 0;
     RAWFRAME_EXPECT(rig.update(0).bodiesUncovered == 2 && rig.frame.shadows.empty() && !kShaded());
 }
+
+RAWFRAME_TEST(WornSmokeHidesLessAndItsNoiseGoesAlong) {
+    const auto kLitOf = [](float from) {
+        vfx::Emitter worn = steam();
+        worn.wear = vfx::Wear{.from = from, .to = 1, .scale = 2};
+        Rig rig{effectOf({worn})};
+        static_cast<void>(rig.place(-5));
+        rig.viewer.sun = Vector{0, 1, 0};
+        rig.viewer.lit = [](std::uint32_t) {
+            return true;
+        };
+        static_cast<void>(rig.run(32, 1.0F / 16));
+        return rig;
+    };
+    const auto kDeepest = [](const Rig& rig) {
+        std::uint16_t deepest = 0;
+        for (const ShadowCell& kCell : rig.frame.shadowCells) {
+            deepest = std::max(deepest, kCell[0]);
+        }
+        return deepest;
+    };
+    // What the air has eaten whole is there and hides nothing.
+    Rig rig = kLitOf(0);
+    const Rig kGone = kLitOf(1);
+    RAWFRAME_EXPECT(!kGone.frame.records.empty() && kDeepest(kGone) == 0 && kDeepest(rig) > 0x3000);
+    // Its noise goes as fast as its smoke does, and the eye, at rest, the
+    // other way through it.
+    float smokes = 0;
+    float eaten = 0;
+    for (const ParticleRecord& kRecord : rig.frame.records) {
+        smokes += kRecord.through * kRecord.velocity[1];
+        eaten += kRecord.through;
+    }
+    const WearDraw kLast = rig.frame.emitters.at(0).wear.value_or(WearDraw{});
+    static_cast<void>(rig.update(1.0F / 16));
+    const WearDraw kNow = rig.frame.emitters.at(0).wear.value_or(WearDraw{});
+    const float kWent = (smokes / eaten) / 16 / kNow.across;
+    RAWFRAME_EXPECT(smokes > 0 && kNow.across == 8);
+    RAWFRAME_EXPECT(near(std::remainder(kLast.eye[1] - kNow.eye[1], 2.0F), kWent, 1e-4F));
+}
+
+RAWFRAME_TEST(ViewsOfAnEffectHaveItsNoiseAtOnePlace) {
+    // A slow plume, and a fast one far to the side that one of two eyes
+    // does not see.
+    vfx::Emitter slow = steam();
+    slow.wear = vfx::Wear{.scale = 2};
+    vfx::Emitter fast = slow;
+    fast.speed = {.minimum = 6, .maximum = 6, .parameter = std::nullopt};
+    fast.shape.at = {50, 0, 0};
+    Rig both{effectOf({slow, fast})};
+    Rig one{effectOf({slow, fast})};
+    static_cast<void>(both.place(-5));
+    static_cast<void>(one.place(-5));
+    one.viewer.sees = [](const Vector& center, float) {
+        return center[0] < 25;
+    };
+    static_cast<void>(both.run(32, 1.0F / 16));
+    static_cast<void>(one.run(32, 1.0F / 16));
+    RAWFRAME_EXPECT(both.frame.emitters.size() == 2 && one.frame.emitters.size() == 1);
+    RAWFRAME_EXPECT(one.frame.records.size() == one.frame.emitters.at(0).count);
+    const WearDraw kOne = one.frame.emitters.at(0).wear.value_or(WearDraw{});
+    const WearDraw kBoth = both.frame.emitters.at(0).wear.value_or(WearDraw{});
+    // Four meters a second on the mean, not the slow one's two.
+    RAWFRAME_EXPECT(kOne == kBoth && kOne.eye[1] != 0);
+}
+
+RAWFRAME_TEST(WhatIsBornOfWornSmokeHasTheColorItWasGiven) {
+    vfx::Emitter worn = steam();
+    worn.color = 0xFF0000FF;
+    worn.wear = vfx::Wear{.scale = 2};
+    vfx::Emitter born = steam();
+    born.rate = 0;
+    born.from = vfx::From{.emitter = 0, .event = vfx::Event::Death, .color = true};
+    Rig rig{effectOf({worn, born})};
+    static_cast<void>(rig.place(-5));
+    static_cast<void>(rig.run(24, 1.0F / 16));
+    RAWFRAME_EXPECT(rig.frame.emitters.size() == 2);
+    for (const EmitterDraw& kDraw : rig.frame.emitters) {
+        for (const ParticleRecord& kRecord : std::span{rig.frame.records}.subspan(kDraw.first, kDraw.count)) {
+            // The worn one's own opacity says what is left of it.
+            const float kLeft =
+                kDraw.wear ? std::pow(1 - std::pow(kDraw.wear->wear.at(kRecord.through), 1.62F), 1.75F) : 1;
+            RAWFRAME_EXPECT(near(kRecord.color[3], kLeft, 1e-2F) && near(kRecord.color[1], 0));
+        }
+    }
+}

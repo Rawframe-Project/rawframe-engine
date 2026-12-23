@@ -12,7 +12,9 @@
                    {"location": 7, "type": "float32", "components": 3},
                    {"location": 8, "type": "float32", "components": 2},
                    {"location": 9, "type": "float32", "components": 4},
-                   {"location": 10, "type": "float32", "components": 4}]},
+                   {"location": 10, "type": "float32", "components": 4},
+                   {"location": 11, "type": "float32", "components": 4},
+                   {"location": 12, "type": "float32", "components": 2}]},
     {"name": "ribbon", "stage": "vertex",
      "variables": [{"location": 0, "type": "float32", "components": 2},
                    {"location": 1, "type": "float32", "components": 4},
@@ -24,7 +26,9 @@
                    {"location": 7, "type": "float32", "components": 3},
                    {"location": 8, "type": "float32", "components": 2},
                    {"location": 9, "type": "float32", "components": 4},
-                   {"location": 10, "type": "float32", "components": 4}]},
+                   {"location": 10, "type": "float32", "components": 4},
+                   {"location": 11, "type": "float32", "components": 4},
+                   {"location": 12, "type": "float32", "components": 2}]},
     {"name": "fs", "stage": "fragment",
      "variables": [{"location": 0, "type": "float32", "components": 2},
                    {"location": 1, "type": "float32", "components": 4},
@@ -36,12 +40,14 @@
                    {"location": 7, "type": "float32", "components": 3},
                    {"location": 8, "type": "float32", "components": 2},
                    {"location": 9, "type": "float32", "components": 4},
-                   {"location": 10, "type": "float32", "components": 4}],
+                   {"location": 10, "type": "float32", "components": 4},
+                   {"location": 11, "type": "float32", "components": 4},
+                   {"location": 12, "type": "float32", "components": 2}],
      "outputs": [{"location": 0, "type": "float32", "components": 4}]}
   ],
   "bindings": [
     {"table": 0, "slot": 0, "kind": "uniform_buffer", "stages": ["vertex", "fragment"], "min_size": 6720},
-    {"table": 0, "slot": 1, "kind": "uniform_buffer", "stages": ["vertex"], "min_size": 48},
+    {"table": 0, "slot": 1, "kind": "uniform_buffer", "stages": ["vertex"], "min_size": 80},
     {"table": 0, "slot": 2, "kind": "read_only_storage_buffer", "stages": ["vertex"], "min_size": 64},
     {"table": 0, "slot": 3, "kind": "read_only_storage_buffer", "stages": ["fragment"], "min_size": 16},
     {"table": 0, "slot": 4, "kind": "uniform_buffer", "stages": ["fragment"], "min_size": 128},
@@ -57,7 +63,10 @@
      "sample_type": "depth", "view_dimension": "2d", "multisampled": false},
     {"table": 0, "slot": 11, "kind": "sampled_texture", "stages": ["fragment"],
      "sample_type": "float", "view_dimension": "2d", "multisampled": false},
-    {"table": 0, "slot": 12, "kind": "sampler", "stages": ["fragment"], "sampler": "filtering"}
+    {"table": 0, "slot": 12, "kind": "sampler", "stages": ["fragment"], "sampler": "filtering"},
+    {"table": 0, "slot": 13, "kind": "sampled_texture", "stages": ["fragment"],
+     "sample_type": "float", "view_dimension": "3d", "multisampled": false},
+    {"table": 0, "slot": 14, "kind": "sampler", "stages": ["fragment"], "sampler": "filtering"}
   ],
   "constants": []
 }

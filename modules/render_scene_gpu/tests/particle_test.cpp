@@ -606,6 +606,68 @@ RAWFRAME_TEST(ALitParticlesNormalTextureTurnsWithIt) {
     RAWFRAME_EXPECT(kToward > kUp + 10 && kUp > kAway + 10 && kAway > 0);
 }
 
+RAWFRAME_TEST(AWornParticleTearsUntilItIsGone) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    SceneFrame frame = seen(red(), 0, 8);
+    const auto kEmpty = drawn(**framer, **made, empty(red()), kMeshes);
+    RAWFRAME_EXPECT(kEmpty.has_value());
+    if (!kEmpty.has_value()) {
+        return;
+    }
+    // The pixels it covers, told from the view without it, and those covered
+    // on the one side of its middle and not as far on the other.
+    const auto kSeen = [&](float through) {
+        frame.particles.records[0].through = through;
+        const auto kPixels = drawn(**framer, **made, frame, kMeshes);
+        std::pair<int, int> counted{};
+        const auto kCovers = [&](std::uint32_t x, std::uint32_t y) {
+            const auto kHere = at(*kPixels, x, y);
+            const auto kBehind = at(*kEmpty, x, y);
+            return std::abs(int{kHere[0]} - int{kBehind[0]}) > 30 || std::abs(int{kHere[1]} - int{kBehind[1]}) > 30;
+        };
+        for (std::uint32_t y = 0; kPixels.has_value() && y < 64; ++y) {
+            for (std::uint32_t x = 0; x < 32; ++x) {
+                const bool kLeft = kCovers(x, y);
+                const bool kRight = kCovers(63 - x, y);
+                counted.first += (kLeft ? 1 : 0) + (kRight ? 1 : 0);
+                counted.second += kLeft != kRight ? 1 : 0;
+            }
+        }
+        return counted;
+    };
+    static_cast<void>(
+        drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn));
+    const auto kWhole = kSeen(0.5F);
+    frame.particles.emitters[0].wear =
+        particles::WearDraw{.wear = {.from = 0, .to = 1, .after = 0, .scale = 1}, .across = 4};
+    // Its noise is made for the first that asks.
+    static_cast<void>(
+        drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn));
+    const auto kWorn = kSeen(0.5F);
+    const auto kGone = kSeen(1);
+    std::printf("whole %d uneven %d, worn %d uneven %d, gone %d\n",
+                kWhole.first,
+                kWhole.second,
+                kWorn.first,
+                kWorn.second,
+                kGone.first);
+    RAWFRAME_EXPECT(kWhole.first > 100 && kWhole.second == 0);
+    RAWFRAME_EXPECT(kWorn.first > 20 && kWorn.first < kWhole.first && kWorn.second > 20);
+    RAWFRAME_EXPECT(kGone.first == 0);
+}
+
 RAWFRAME_TEST(ALineIsDrawnInItsOwnColor) {
     const auto kDevice = opened();
     if (kDevice == nullptr) {
