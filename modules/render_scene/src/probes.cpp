@@ -161,7 +161,11 @@ void withoutProbes(SceneFrame& frame) noexcept {
 }
 
 void asReflected(SceneFrame& frame) noexcept {
-    withoutProbes(frame);
+    // The probes stay without their pictures: a room's volume hangs on its
+    // probe, and without it the sky would light the room through its walls.
+    for (SceneProbe& probe : frame.probes) {
+        probe.environment = 0;
+    }
     frame.temporal.enabled = false;
     frame.temporal.history = false;
     frame.fxaa = false;

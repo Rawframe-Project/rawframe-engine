@@ -156,4 +156,11 @@ RAWFRAME_TEST(ARoomIsLitByWhatItsPlacesSeeOfTheSky) {
                 static_cast<double>(kInside));
     RAWFRAME_EXPECT(std::abs(kWith[1] - kWithout[1]) < kWithout[1] * 0.03F && kWith[0] < 0.001F);
     RAWFRAME_EXPECT(kInside < 0.001F);
+
+    // As its probe's picture is taken, the closed room is dark: its old
+    // picture is not in it, nor does the sky come through its walls.
+    static_cast<void>(kSeen({green}, true));
+    render_scene::asReflected(frame);
+    const auto kTaken = drawn(**framer, **made, frame, kMeshes, kTextures);
+    RAWFRAME_EXPECT(kTaken.has_value() && lightAt(*kTaken, kSide / 2, kSide / 2)[1] < 0.001F);
 }
