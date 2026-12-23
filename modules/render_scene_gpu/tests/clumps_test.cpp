@@ -206,4 +206,23 @@ RAWFRAME_TEST(PlantsAreDrawnAsTheModelsTheyStandFor) {
     }
     std::printf("changing: %d green, %d blue, %d neither\n", greens, blues, others);
     RAWFRAME_EXPECT(others == 0 && greens > 20 && blues > 20 && std::abs(greens - blues) < (greens + blues) / 3);
+    // Antialiased over time every pixel shows both, and none stands out.
+    plants.temporal.enabled = true;
+    std::optional<std::vector<std::byte>> blended;
+    for (std::uint64_t index = 0; index < 32; ++index) {
+        plants.temporal.jitter = render_scene::temporalJitter(index);
+        plants.temporal.history = index > 0;
+        blended = drawn(**framer, **another, plants, kMeshes);
+    }
+    RAWFRAME_EXPECT(blended.has_value());
+    int least = 255;
+    int most = 0;
+    for (std::uint32_t y = 28; blended.has_value() && y < 36; ++y) {
+        for (std::uint32_t x = 28; x < 36; ++x) {
+            least = std::min(least, static_cast<int>(at(*blended, x, y)[1]));
+            most = std::max(most, static_cast<int>(at(*blended, x, y)[1]));
+        }
+    }
+    std::printf("blended: green from %d to %d\n", least, most);
+    RAWFRAME_EXPECT(least * 10 > most * 9);
 }

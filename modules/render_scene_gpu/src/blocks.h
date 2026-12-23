@@ -51,9 +51,11 @@ struct FrameBlock {
     /// spherical harmonics' coefficients.
     std::array<float, 4> environment{};
     std::array<std::array<float, 4>, 9> irradiance{};
-    /// One where the view's ambient occlusion is on, where its
-    /// screen-space reflections are, where its contact shadows are,
-    /// and where it draws decals.
+    /// One where the view's ambient occlusion is on, and how far this frame
+    /// moves the noise that shares the pixels out between two levels of a
+    /// plant, a share of its whole range; then one where its screen-space
+    /// reflections are, where its contact shadows are, and where it draws
+    /// decals.
     std::array<float, 4> occlusion{};
     std::array<float, 4> reflections{};
     std::array<float, 4> contact{};

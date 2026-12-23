@@ -104,7 +104,12 @@ FrameBlock blockOf(const render_scene::SceneFrame& frame, std::uint32_t width, s
     block.above = {kLights.above[0], kLights.above[1], kLights.above[2], 0};
     block.below = {kLights.below[0], kLights.below[1], kLights.below[2], 0};
     block.exposure = {factorOf(frame.exposure), 0, 0, 0};
-    block.occlusion = {frame.occlusion.enabled ? 1.0F : 0.0F, 0, 0, 0};
+    // By an eighth of the noise's range a frame, all eight in turn as the
+    // jitter goes, in another order than its own, so that a pixel's level does
+    // not go with where in it the scene is asked. The jitter's own last step
+    // is a sixteenth, which counts as nought.
+    const float kEighth = frame.temporal.enabled ? std::floor((frame.temporal.jitter[0] + 0.5F) * 8) : 0.0F;
+    block.occlusion = {frame.occlusion.enabled ? 1.0F : 0.0F, std::fmod(kEighth * 3, 8.0F) / 8, 0, 0};
     block.forward = {frame.forward[0], frame.forward[1], frame.forward[2], 0};
     block.eye = {
         static_cast<float>(frame.eye[0]), static_cast<float>(frame.eye[1]), static_cast<float>(frame.eye[2]), 0};

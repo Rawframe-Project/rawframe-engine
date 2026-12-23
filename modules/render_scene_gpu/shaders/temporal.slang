@@ -84,7 +84,7 @@ float4 fs(Screen screen) : SV_Target0
     float3 lowest = ycocgOf(now);
     float3 highest = lowest;
     int2 nearest = texel;
-    float front = -1.0;
+    float front = depth.Load(int3(texel, 0));
     for (int y = -1; y <= 1; ++y)
     {
         for (int x = -1; x <= 1; ++x)
