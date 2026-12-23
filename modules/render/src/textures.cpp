@@ -75,23 +75,6 @@ std::uint64_t bytesOf(const texture::Texture& image) noexcept {
     return bytes;
 }
 
-/// A texture held on the device: the decoded image it was made from, so a
-/// reload's new one is seen, and how many of its bytes are there yet, its
-/// levels in order; drawn once all are.
-struct Held {
-    std::shared_ptr<const texture::Texture> source;
-    mrhiTextureId texture{};
-    std::uint64_t written = 0;
-    /// The last frame that drew from it, or loaded it ahead; and whether one has
-    /// asked for it, not only what is loaded ahead.
-    std::uint64_t used = 0;
-    bool wanted = false;
-
-    [[nodiscard]] bool whole() const noexcept {
-        return written == bytesOf(*source);
-    }
-};
-
 /// What one write takes of a texture: rows of a face of a level, in one
 /// slice of it or whole in every slice, and their bytes in the level.
 struct Piece {
@@ -105,6 +88,38 @@ struct Piece {
     std::uint64_t bytes = 0;
     /// What the write takes of the frame's uploads.
     std::uint64_t staged = 0;
+};
+
+/// A texture held on the device: the decoded image it was made from, so a
+/// reload's new one is seen, and how many of its bytes are there yet, its
+/// levels in order, and will be once the open frame is submitted; drawn once
+/// all are.
+struct Held {
+    std::shared_ptr<const texture::Texture> source;
+    mrhiTextureId texture{};
+    std::uint64_t written = 0;
+    std::uint64_t coming = 0;
+    /// The last frame that wanted it, or loaded it ahead; the last in which it
+    /// had a place among those drawn from; the last in which a drawer chose to
+    /// draw from it; and the last that uploaded some of it.
+    std::uint64_t used = 0;
+    std::uint64_t placed = 0;
+    std::uint64_t drawn = 0;
+    std::uint64_t uploaded = 0;
+    /// The last frame in which a drawer that rests had drawn from it before; and
+    /// the last that had uploads for it, and which.
+    std::uint64_t kept = 0;
+    std::uint64_t granted = 0;
+    std::vector<Piece> pieces;
+
+    [[nodiscard]] bool whole() const noexcept {
+        return written == bytesOf(*source);
+    }
+    /// Whether all of it is there for what `frame`, the open one, records from
+    /// now on.
+    [[nodiscard]] bool there(std::uint64_t frame) const noexcept {
+        return (uploaded == frame ? coming : written) == bytesOf(*source);
+    }
 };
 
 /// A level's rows, of texels or of blocks, and the bytes of each.
@@ -197,53 +212,34 @@ struct Upload {
 
 } // namespace
 
-struct DeviceTextures::State {
+/// The textures held, and those who share them.
+struct DeviceTextures::Store {
     Device* device = nullptr;
     mrhiDevice* native = nullptr;
-    TextureLimits limits;
-    TextureStatistics statistics;
+    /// The most that are held, and that a frame draws from.
+    std::size_t most = 0;
+    std::size_t mostDrawn = 0;
+    StoreFrame frame;
+    /// What the drawers of a frame want, which frame that is, and what gives
+    /// what they lack; and the last frame settled.
+    std::vector<Wanted> wanted;
+    std::uint64_t wantedIn = 0;
+    std::vector<const TextureGiven*> given;
+    std::uint64_t settledIn = 0;
     std::map<std::uint64_t, Held> held;
     /// The new revisions larger than a frame's share, each beside the one
     /// held, which is drawn until this one is whole and takes its place.
     std::map<std::uint64_t, Held> coming;
-    /// What the frame being declared chose, the share of its uploads it was
-    /// given, and what that held at first.
-    std::map<std::uint64_t, Held*> chosen;
-    std::map<std::uint64_t, mrhiResourceId> imported;
-    /// Textures lent for the frame being declared, by identity.
-    std::map<std::uint64_t, mrhiResourceId> lent;
-    std::vector<Upload> uploads;
-    UploadShare* share = nullptr;
-    std::uint64_t given = 0;
-    /// What `prepare` began, written in a pass of its own.
-    std::vector<Upload> ahead;
-    /// The most that are held.
-    std::size_t kept = 0;
-    /// The frame being declared; since which one after another lacked a place
-    /// on the device, and the last that did.
-    std::uint64_t frame = 0;
+    std::uint64_t bytes = 0;
+    /// How many have a place in the open frame, and which frame that is.
+    std::size_t placed = 0;
+    std::uint64_t placedIn = 0;
+    /// Since which frame one after another lacked a place on the device, and
+    /// the last that did.
     std::uint64_t lackingSince = 0;
     std::uint64_t lackedLast = 0;
 
-    /// Refused for their format or for want of room: every one, so each is
-    /// said once, and those not yet asked for.
-    std::vector<RefusedTexture> refusedEver;
-    std::vector<RefusedTexture> refusedNew;
-
-    /// Notes `refused` to be said, once; whether it was not noted before.
-    bool refuseOnce(const RefusedTexture& refused) {
-        if (refusedEver.size() >= limits.maximumTextures || std::ranges::contains(refusedEver, refused)) {
-            return false;
-        }
-        refusedEver.push_back(refused);
-        refusedNew.push_back(refused);
-        return true;
-    }
-
-    ~State() {
-        if (native == nullptr) {
-            return;
-        }
+    ~Store() {
         // Maul RHI retires what a frame still uses once the frame is done.
         for (const auto& kTextures : {&held, &coming}) {
             for (const auto& [id, texture] : *kTextures) {
@@ -254,7 +250,7 @@ struct DeviceTextures::State {
 
     /// `image`'s texture on the device, nothing of it written; none where
     /// the device refuses it.
-    [[nodiscard]] std::optional<Held> made(const std::shared_ptr<const texture::Texture>& image) const {
+    [[nodiscard]] std::optional<Held> made(const std::shared_ptr<const texture::Texture>& image) {
         mrhiTextureDef def = mrhiDefaultTextureDef();
         def.format = formatOf(image->format);
         def.width = image->levels[0].width;
@@ -274,31 +270,57 @@ struct DeviceTextures::State {
         if (mrhiCreateTexture(native, &def, &texture) != mrhi_success) {
             return std::nullopt;
         }
+        bytes += bytesOf(*image);
         return Held{.source = image, .texture = texture};
+    }
+
+    /// Takes `texture` off the device.
+    void destroy(const Held& texture) noexcept {
+        static_cast<void>(mrhiDestroyTexture(native, texture.texture));
+        bytes -= bytesOf(*texture.source);
+    }
+
+    /// Whether `texture` has a place among those the open frame draws from,
+    /// which it takes if there is one.
+    bool places(Held& texture, bool always) noexcept {
+        if (placedIn != frame.now()) {
+            placedIn = frame.now();
+            placed = 0;
+        }
+        if (texture.placed == frame.now()) {
+            return true;
+        }
+        if (!always && placed >= mostDrawn) {
+            return false;
+        }
+        ++placed;
+        texture.placed = frame.now();
+        return true;
     }
 
     /// Notes that a texture the frame draws from finds no place on the device.
     /// Whether that has gone on for as long as one that is let go takes to be
     /// free.
     bool lacksPlace() noexcept {
-        if (lackedLast + 1 < frame) {
-            lackingSince = frame;
+        if (lackedLast + 1 < frame.now()) {
+            lackingSince = frame.now();
         }
-        lackedLast = frame;
-        return frame - lackingSince > kFramesUntilFree;
+        lackedLast = frame.now();
+        return frame.now() - lackingSince > kFramesUntilFree;
     }
 
     /// Lets those longest not used go until there is `enough`, none that this
-    /// frame draws from, of what `may` go. The device keeps one while a frame uses it.
+    /// frame wants, of what `may` go. The device keeps one while a frame uses it.
     template <typename May, typename Enough> void letGoUntil(May&& may, Enough&& enough) {
         letOldestGo(
             held,
+            frame.now(),
             [&](std::uint64_t id, const Held& texture) {
-                return (texture.used != frame || !texture.wanted) && may(id, texture);
+                return texture.used != frame.now() && may(id, texture);
             },
             enough,
             [this](std::map<std::uint64_t, Held>::iterator oldest) {
-                static_cast<void>(mrhiDestroyTexture(native, oldest->second.texture));
+                destroy(oldest->second);
                 drop(oldest->first);
                 held.erase(oldest);
             });
@@ -307,9 +329,51 @@ struct DeviceTextures::State {
     /// Gives up the new revision coming for `id`, if one is.
     void drop(std::uint64_t id) noexcept {
         if (const auto kComing = coming.find(id); kComing != coming.end()) {
-            static_cast<void>(mrhiDestroyTexture(native, kComing->second.texture));
+            destroy(kComing->second);
             coming.erase(kComing);
         }
+    }
+};
+
+/// What one drawer has of them in a frame.
+struct DeviceTextures::State {
+    std::shared_ptr<Store> store;
+    TextureLimits limits;
+    TextureStatistics statistics;
+    /// The store's frame it is in, and whether it has planned what comes next.
+    std::uint64_t frame = 0;
+    bool planned = false;
+    /// What it is to draw from, or did last.
+    std::vector<std::uint64_t> wanted;
+    /// What the frame being declared chose, the share of its uploads it was
+    /// given, and what that held at first.
+    std::map<std::uint64_t, Held*> chosen;
+    std::map<std::uint64_t, mrhiResourceId> imported;
+    /// Textures lent for the frame being declared, by identity.
+    std::map<std::uint64_t, mrhiResourceId> lent;
+    std::vector<Upload> uploads;
+    UploadShare* share = nullptr;
+    std::uint64_t given = 0;
+
+    /// Refused for their format or for want of room: every one, so each is
+    /// said once, and those not yet asked for.
+    std::vector<RefusedTexture> refusedEver;
+    std::vector<RefusedTexture> refusedNew;
+
+    /// Notes `refused` to be said, once; whether it was not noted before.
+    bool refuseOnce(const RefusedTexture& refused) {
+        if (refusedEver.size() >= limits.maximumTextures || std::ranges::contains(refusedEver, refused)) {
+            return false;
+        }
+        refusedEver.push_back(refused);
+        refusedNew.push_back(refused);
+        return true;
+    }
+
+    /// Draws from `texture` in the frame.
+    void draw(std::uint64_t id, Held& texture) {
+        texture.drawn = frame;
+        chosen.emplace(id, &texture);
     }
 
     /// Something waits for a later frame's uploads.
@@ -319,34 +383,41 @@ struct DeviceTextures::State {
     }
 
     /// Has the frame upload what `room` holds of what is left of `texture`,
-    /// from `from`. How many bytes that is.
-    static std::uint64_t
-    uploadInto(std::vector<Upload>& into, std::uint64_t id, Held& texture, UploadShare& from, std::uint64_t room) {
-        Upload made{.id = id, .texture = &texture, .pieces = piecesOf(*texture.source, texture.written, room)};
+    /// unless another drawer does already. How many writes that is.
+    std::size_t uploadInto(std::uint64_t id, Held& texture, std::uint64_t room) {
+        if (texture.uploaded == frame || texture.whole()) {
+            return 0;
+        }
+        // What the frame was settled with is taken from its share already.
+        const bool kGranted = texture.granted == frame;
+        Upload made{.id = id,
+                    .texture = &texture,
+                    .pieces = kGranted ? std::exchange(texture.pieces, {})
+                                       : piecesOf(*texture.source, texture.written, room)};
         for (const Piece& kPiece : made.pieces) {
             made.bytes += kPiece.bytes;
-            from.take(kPiece.staged);
+            if (!kGranted) {
+                share->take(kPiece.staged);
+            }
         }
-        const std::uint64_t kBytes = made.bytes;
-        if (kBytes > 0) {
-            into.push_back(std::move(made));
+        if (made.bytes == 0) {
+            return 0;
         }
-        return kBytes;
+        texture.uploaded = frame;
+        texture.coming = texture.written + made.bytes;
+        uploads.push_back(std::move(made));
+        return uploads.back().pieces.size();
     }
 
     /// Has the frame upload what its share has room for of what is left of
     /// `texture`, or all of it where `always`. Whether that makes it whole.
     bool upload(std::uint64_t id, Held& texture, bool always = false) {
-        if (texture.whole()) {
-            return true;
-        }
-        const std::uint64_t kRoom = always ? std::numeric_limits<std::uint64_t>::max() : share->left();
-        const bool kWhole =
-            texture.written + uploadInto(uploads, id, texture, *share, kRoom) == bytesOf(*texture.source);
-        if (!kWhole) {
+        uploadInto(id, texture, always ? std::numeric_limits<std::uint64_t>::max() : share->left());
+        if (!texture.there(frame)) {
             defer();
+            return false;
         }
-        return kWhole;
+        return true;
     }
 };
 
@@ -374,29 +445,32 @@ bool samples(const AdapterDescription& adapter, texture::Format format) noexcept
 DeviceTextures::DeviceTextures(std::unique_ptr<State> state) noexcept : state_(std::move(state)) {
 }
 
-DeviceTextures::~DeviceTextures() = default;
+DeviceTextures::~DeviceTextures() {
+    // A frame dropped before it was settled still names what this one gave.
+    if (state_ != nullptr && state_->store != nullptr) {
+        state_->store->given.clear();
+    }
+}
 
 result::Result<std::unique_ptr<DeviceTextures>> DeviceTextures::create(Device& device, TextureLimits limits) {
     if (device.native() == nullptr) {
         return refuse(result::ErrorClass::FailedPrecondition, RenderError::State, "textures need a ready device");
     }
     auto state = std::make_unique<State>();
-    state->device = &device;
-    state->native = device.native();
+    state->store = std::make_shared<Store>();
+    state->store->device = &device;
+    state->store->native = device.native();
+    state->store->most = limits.maximumTextures + limits.beside;
+    state->store->mostDrawn = limits.maximumTextures;
     state->limits = limits;
-    state->kept = limits.maximumTextures;
     return std::unique_ptr<DeviceTextures>{new DeviceTextures{std::move(state)}};
 }
 
-void DeviceTextures::begin(UploadShare& share) noexcept {
-    state_->chosen.clear();
-    state_->imported.clear();
-    state_->lent.clear();
-    state_->uploads.clear();
-    state_->ahead.clear();
-    state_->share = &share;
-    state_->given = share.left();
-    ++state_->frame;
+std::unique_ptr<DeviceTextures> DeviceTextures::sharing() const {
+    auto state = std::make_unique<State>();
+    state->store = state_->store;
+    state->limits = state_->limits;
+    return std::unique_ptr<DeviceTextures>{new DeviceTextures{std::move(state)}};
 }
 
 namespace {
@@ -407,55 +481,133 @@ constexpr auto kAnyMay = [](std::uint64_t, const Held&) {
 
 } // namespace
 
-void DeviceTextures::keep(std::size_t most) {
-    state_->kept = most;
-    state_->letGoUntil(kAnyMay, [&] {
-        return state_->held.size() <= most;
-    });
-}
-
-void DeviceTextures::dropAhead() {
-    state_->letGoUntil(
-        [](std::uint64_t, const Held& texture) {
-            return !texture.wanted;
-        },
-        [] {
-            return false;
-        });
-}
-
-void DeviceTextures::expect(std::span<const std::uint64_t> ids) {
-    std::size_t lacking = 0;
-    for (const std::uint64_t kId : ids) {
-        if (const auto kFound = state_->held.find(kId); kFound != state_->held.end()) {
+void DeviceTextures::plan(std::vector<Wanted> wanted, std::span<const std::uint64_t> kept, const TextureGiven& given) {
+    Store& store = *state_->store;
+    store.frame.join(state_->frame);
+    state_->planned = true;
+    if (std::exchange(store.wantedIn, state_->frame) != state_->frame) {
+        store.wanted.clear();
+        store.given.clear();
+    }
+    state_->wanted.assign(kept.begin(), kept.end());
+    for (const Wanted& kEach : wanted) {
+        state_->wanted.push_back(kEach.id);
+    }
+    for (const std::uint64_t kId : state_->wanted) {
+        if (const auto kFound = store.held.find(kId); kFound != store.held.end()) {
             kFound->second.used = state_->frame;
-            kFound->second.wanted = true;
-        } else {
-            ++lacking;
         }
     }
-    lacking = std::min(lacking, state_->limits.maximumTextures);
-    state_->letGoUntil(kAnyMay, [&] {
-        return state_->held.size() + lacking <= state_->kept;
+    store.wanted.insert(store.wanted.end(), wanted.begin(), wanted.end());
+    store.given.push_back(&given);
+}
+
+void DeviceTextures::rest() noexcept {
+    Store& store = *state_->store;
+    store.frame.join(state_->frame);
+    state_->planned = true;
+    for (const std::uint64_t kId : state_->wanted) {
+        if (const auto kFound = store.held.find(kId); kFound != store.held.end()) {
+            kFound->second.kept = state_->frame;
+        }
+    }
+}
+
+void DeviceTextures::settle(UploadShare& share) {
+    Store& store = *state_->store;
+    const std::uint64_t kNow = store.frame.now();
+    if (std::exchange(store.settledIn, kNow) == kNow) {
+        return;
+    }
+    if (store.wantedIn != kNow) {
+        store.wanted.clear();
+        store.given.clear();
+    }
+    const std::vector<Wanted> kRanked = ranked(std::move(store.wanted), [&](std::uint64_t id) {
+        const auto kFound = store.held.find(id);
+        return kFound != store.held.end() && kFound->second.there(kNow);
     });
+    store.wanted.clear();
+    // Who is drawn from, and what of that is new; then room for all of it at
+    // once.
+    std::vector<std::pair<std::uint64_t, std::shared_ptr<const texture::Texture>>> lacking;
+    std::size_t fresh = 0;
+    std::size_t drawn = 0;
+    for (const Wanted& kEach : kRanked) {
+        if (drawn >= store.mostDrawn) {
+            break;
+        }
+        if (const auto kFound = store.held.find(kEach.id); kFound != store.held.end()) {
+            ++drawn;
+            static_cast<void>(store.places(kFound->second, false));
+            if (!kFound->second.there(kNow)) {
+                lacking.emplace_back(kEach.id, nullptr);
+            }
+            continue;
+        }
+        std::shared_ptr<const texture::Texture> image;
+        for (auto given = store.given.begin(); given != store.given.end() && image == nullptr; ++given) {
+            image = **given ? (**given)(kEach.id) : nullptr;
+        }
+        if (image != nullptr && !image->levels.empty() && store.device->adapter().has_value() &&
+            samples(*store.device->adapter(), image->format)) {
+            ++drawn;
+            ++fresh;
+            lacking.emplace_back(kEach.id, std::move(image));
+        }
+    }
+    store.given.clear();
+    store.letGoUntil(kAnyMay, [&] {
+        return fresh <= places();
+    });
+    for (const auto& [id, image] : lacking) {
+        auto found = store.held.find(id);
+        if (image != nullptr) {
+            std::optional<Held> made = places() > 0 ? store.made(image) : std::nullopt;
+            if (!made.has_value()) {
+                continue;
+            }
+            found = store.held.emplace(id, *std::move(made)).first;
+            found->second.used = kNow;
+            static_cast<void>(store.places(found->second, false));
+        }
+        Held& held = found->second;
+        held.granted = kNow;
+        held.pieces = piecesOf(*held.source, held.written, share.left());
+        for (const Piece& kPiece : held.pieces) {
+            share.take(kPiece.staged);
+        }
+    }
+}
+
+void DeviceTextures::begin(UploadShare& share) noexcept {
+    if (!std::exchange(state_->planned, false)) {
+        state_->store->frame.join(state_->frame);
+    }
+    state_->chosen.clear();
+    state_->imported.clear();
+    state_->lent.clear();
+    state_->uploads.clear();
+    state_->share = &share;
+    state_->given = share.left();
 }
 
 void DeviceTextures::makeRoomAhead(std::size_t places, std::span<const std::uint64_t> named) {
-    state_->letGoUntil(
+    state_->store->letGoUntil(
         [&](std::uint64_t id, const Held& texture) {
             return texture.used + kFramesAtRest < state_->frame && !std::ranges::binary_search(named, id);
         },
         [&] {
-            return state_->held.size() + places <= state_->kept;
+            return places <= this->places();
         });
 }
 
 std::size_t DeviceTextures::places() const noexcept {
-    return state_->kept - std::min(state_->kept, state_->held.size());
+    return state_->store->most - std::min(state_->store->most, state_->store->held.size());
 }
 
-std::size_t DeviceTextures::count() const noexcept {
-    return state_->held.size();
+std::uint64_t DeviceTextures::bytes() const noexcept {
+    return state_->store->bytes;
 }
 
 namespace {
@@ -468,48 +620,51 @@ bool chosenOf(DeviceTextures::State& state,
     if (state.chosen.contains(id)) {
         return true;
     }
+    DeviceTextures::Store& store = *state.store;
     if (image == nullptr || image->levels.empty()) {
         return false;
     }
     // A format the device cannot sample is drawn as nothing, and said once.
-    if (!state.device->adapter().has_value() || !samples(*state.device->adapter(), image->format)) {
+    if (!store.device->adapter().has_value() || !samples(*store.device->adapter(), image->format)) {
         state.statistics.formatsRefused += state.refuseOnce({.id = id, .format = image->format}) ? 1 : 0;
         return false;
     }
-    if (!always && state.chosen.size() >= state.limits.maximumTextures) {
+    const auto kPast = [&] {
         static_cast<void>(state.refuseOnce({.id = id, .format = image->format, .noRoom = true}));
         return false;
-    }
-    auto found = state.held.find(id);
-    if (found != state.held.end()) {
+    };
+    auto found = store.held.find(id);
+    if (found != store.held.end()) {
         // Before any of the ways out below: one that is chosen keeps its place
         // for the rest of the frame.
         found->second.used = state.frame;
-        found->second.wanted = true;
     }
     const bool kNewRevision =
-        found != state.held.end() && found->second.source != image && sameShape(*found->second.source, *image);
+        found != store.held.end() && found->second.source != image && sameShape(*found->second.source, *image);
     if (kNewRevision && found->second.whole() && stagedBytesOf(*image) > state.share->left()) {
         // Past what is left of the share: the one held is drawn a frame
         // longer. It was destroyed first, and nothing was drawn: an
         // editor's viewport, streamed a picture a frame, went black
         // whenever a changed glyph atlas took the frame's uploads first.
         Held& held = found->second;
-        state.chosen.emplace(id, &held);
-        auto coming = state.coming.find(id);
-        if (coming == state.coming.end() && stagedBytesOf(*image) <= state.given) {
+        if (!store.places(held, always)) {
+            return kPast();
+        }
+        state.draw(id, held);
+        auto coming = store.coming.find(id);
+        if (coming == store.coming.end() && stagedBytesOf(*image) <= state.given) {
             state.defer();
             return true;
         }
         // Past the whole of it: uploaded beside the one held, over several
         // frames. A newer revision waits for it, so one that changes every
         // frame is shown too, if not each time.
-        if (coming == state.coming.end()) {
-            std::optional<Held> made = state.made(image);
+        if (coming == store.coming.end()) {
+            std::optional<Held> made = store.made(image);
             if (!made.has_value()) {
                 return true;
             }
-            coming = state.coming.emplace(id, *std::move(made)).first;
+            coming = store.coming.emplace(id, *std::move(made)).first;
         }
         if (state.upload(id, coming->second)) {
             // Whole by the end of this frame, which draws the one before:
@@ -528,44 +683,58 @@ bool chosenOf(DeviceTextures::State& state,
         found->second.written = 0;
         ++state.statistics.texturesRewritten;
     }
-    if (found != state.held.end() && found->second.source != image && !kNewRevision) {
-        // A reload's new revision of another shape: the old one is retired
-        // once the frames that draw it are done.
-        static_cast<void>(mrhiDestroyTexture(state.native, found->second.texture));
-        state.held.erase(found);
-        state.drop(id);
-        ++state.statistics.texturesReplaced;
-        found = state.held.end();
-    }
-    if (found == state.held.end()) {
-        state.letGoUntil(kAnyMay, [&] {
-            return state.held.size() < state.kept;
-        });
-        if (state.held.size() >= state.kept) {
-            static_cast<void>(state.refuseOnce({.id = id, .format = image->format, .noRoom = true}));
-            return false;
+    std::uint64_t placed = 0;
+    if (found != store.held.end() && found->second.source != image && !kNewRevision) {
+        // One that a drawer of this frame draws from or writes stays for the
+        // frame. That it is wanted, or has a place, does not hold it.
+        if (found->second.drawn == state.frame || found->second.uploaded == state.frame) {
+            state.defer();
+            if (!found->second.there(state.frame)) {
+                return false;
+            }
+            state.draw(id, found->second);
+            return true;
         }
-        std::optional<Held> made = state.made(image);
+        // A reload's new revision of another shape: the old one is retired
+        // once the frames that draw it are done, and its place is the new one's.
+        placed = found->second.placed;
+        store.destroy(found->second);
+        store.held.erase(found);
+        store.drop(id);
+        ++state.statistics.texturesReplaced;
+        found = store.held.end();
+    }
+    if (found == store.held.end()) {
+        store.letGoUntil(kAnyMay, [&] {
+            return store.held.size() < store.most;
+        });
+        if (store.held.size() >= store.most) {
+            return kPast();
+        }
+        std::optional<Held> made = store.made(image);
         if (!made.has_value()) {
             // The drawer may let go of others for it, whose places are free
             // some frames later.
-            if (state.lacksPlace()) {
+            if (store.lacksPlace()) {
                 static_cast<void>(state.refuseOnce({.id = id, .format = image->format, .notMade = true}));
             } else {
                 state.defer();
             }
             return false;
         }
-        found = state.held.emplace(id, *std::move(made)).first;
+        found = store.held.emplace(id, *std::move(made)).first;
+        found->second.placed = placed;
     }
     found->second.used = state.frame;
-    found->second.wanted = true;
+    if (!store.places(found->second, always)) {
+        return kPast();
+    }
     if (!state.upload(id, found->second, always)) {
         return false;
     }
     // A revision still coming is of an image given up since.
-    state.drop(id);
-    state.chosen.emplace(id, &found->second);
+    store.drop(id);
+    state.draw(id, found->second);
     return true;
 }
 
@@ -579,40 +748,39 @@ bool DeviceTextures::chooseAlways(std::uint64_t id, const std::shared_ptr<const 
     return chosenOf(*state_, id, image, true);
 }
 
-std::size_t
-DeviceTextures::prepare(std::uint64_t id, const std::shared_ptr<const texture::Texture>& image, UploadShare& share) {
-    State& state = *state_;
-    if (image == nullptr || image->levels.empty() || !state.device->adapter().has_value() ||
-        !samples(*state.device->adapter(), image->format)) {
+std::size_t DeviceTextures::prepare(std::uint64_t id, const std::shared_ptr<const texture::Texture>& image) {
+    Store& store = *state_->store;
+    if (image == nullptr || image->levels.empty() || !store.device->adapter().has_value() ||
+        !samples(*store.device->adapter(), image->format)) {
         return 0;
     }
-    auto found = state.held.find(id);
-    if (found == state.held.end()) {
-        std::optional<Held> made = state.held.size() < state.kept ? state.made(image) : std::nullopt;
+    auto found = store.held.find(id);
+    if (found == store.held.end()) {
+        std::optional<Held> made = places() > 0 ? store.made(image) : std::nullopt;
         if (!made.has_value()) {
             return 0;
         }
-        found = state.held.emplace(id, *std::move(made)).first;
+        found = store.held.emplace(id, *std::move(made)).first;
     }
     // One this frame uses has all it can of it, and one of another image is
     // `choose`'s to replace.
-    if (found->second.source != image || found->second.whole() || found->second.used == state.frame) {
+    if (found->second.source != image || found->second.used == state_->frame) {
         return 0;
     }
-    found->second.used = state.frame;
-    return state.uploadInto(state.ahead, id, found->second, share, share.left()) > 0 ? state.ahead.back().pieces.size()
-                                                                                     : 0;
+    const std::size_t kWrites = state_->uploadInto(id, found->second, state_->share->left());
+    found->second.used = kWrites > 0 ? state_->frame : found->second.used;
+    return kWrites;
 }
 
 bool DeviceTextures::holds(std::uint64_t id) const noexcept {
-    const auto kFound = state_->held.find(id);
-    return kFound != state_->held.end() && kFound->second.whole();
+    const auto kFound = state_->store->held.find(id);
+    return kFound != state_->store->held.end() && kFound->second.there(state_->store->frame.now());
 }
 
 result::Status DeviceTextures::import() {
     for (const auto& [id, texture] : state_->chosen) {
         mrhiResourceId resource{};
-        if (const mrhiResult kImported = mrhiImportTexture(state_->native, texture->texture, &resource);
+        if (const mrhiResult kImported = mrhiImportTexture(state_->store->native, texture->texture, &resource);
             kImported != mrhi_success) {
             return failed("a texture could not join the frame", kImported);
         }
@@ -625,7 +793,8 @@ result::Status DeviceTextures::import() {
             continue;
         }
         // One uploaded in part is written and not drawn.
-        if (const mrhiResult kImported = mrhiImportTexture(state_->native, upload.texture->texture, &upload.resource);
+        if (const mrhiResult kImported =
+                mrhiImportTexture(state_->store->native, upload.texture->texture, &upload.resource);
             kImported != mrhi_success) {
             return failed("a texture could not join the frame", kImported);
         }
@@ -727,24 +896,12 @@ result::Status writeAll(mrhiDevice* native, const std::vector<Upload>& uploads, 
 } // namespace
 
 result::Status DeviceTextures::write(std::uint64_t pass) {
-    return writeAll(state_->native, state_->uploads, pass);
+    return writeAll(state_->store->native, state_->uploads, pass);
 }
 
-result::Result<std::vector<std::uint64_t>> DeviceTextures::importAhead() {
-    std::vector<std::uint64_t> resources;
-    for (Upload& upload : state_->ahead) {
-        if (const mrhiResult kImported = mrhiImportTexture(state_->native, upload.texture->texture, &upload.resource);
-            kImported != mrhi_success) {
-            return failed("a texture could not join the frame", kImported);
-        }
-        resources.push_back(requestKey(upload.resource.index1, upload.resource.generation));
-    }
-    return resources;
-}
-
-UploadTakes DeviceTextures::aheadTakes() const noexcept {
+UploadTakes DeviceTextures::takes() const noexcept {
     UploadTakes takes;
-    for (const Upload& kUpload : state_->ahead) {
+    for (const Upload& kUpload : state_->uploads) {
         takes.writes += kUpload.pieces.size();
         for (const Piece& kPiece : kUpload.pieces) {
             takes.staged += kPiece.staged;
@@ -753,23 +910,13 @@ UploadTakes DeviceTextures::aheadTakes() const noexcept {
     return takes;
 }
 
-result::Status DeviceTextures::writeAhead(std::uint64_t pass) {
-    return writeAll(state_->native, state_->ahead, pass);
-}
-
-void DeviceTextures::endedAhead(bool submitted) noexcept {
-    for (const Upload& kUpload : state_->ahead) {
-        if (submitted) {
-            kUpload.texture->written += kUpload.bytes;
-            state_->statistics.uploadBytes += kUpload.bytes;
-            state_->statistics.texturesUploaded += kUpload.texture->whole() ? 1 : 0;
-        }
-    }
-    state_->ahead.clear();
-}
-
 void DeviceTextures::ended(bool submitted) noexcept {
     State& state = *state_;
+    Store& store = *state.store;
+    store.frame.end();
+    for (const Upload& kUpload : state.uploads) {
+        kUpload.texture->uploaded = 0;
+    }
     if (submitted) {
         for (const Upload& kUpload : state.uploads) {
             kUpload.texture->written += kUpload.bytes;
@@ -779,14 +926,13 @@ void DeviceTextures::ended(bool submitted) noexcept {
             }
             ++state.statistics.texturesUploaded;
             // A new revision whole: it takes the place of the one held.
-            if (const auto kComing = state.coming.find(kUpload.id);
-                kComing != state.coming.end() && &kComing->second == kUpload.texture) {
-                Held& held = state.held.at(kUpload.id);
-                static_cast<void>(mrhiDestroyTexture(state.native, held.texture));
+            if (const auto kComing = store.coming.find(kUpload.id);
+                kComing != store.coming.end() && &kComing->second == kUpload.texture) {
+                Held& held = store.held.at(kUpload.id);
+                store.destroy(held);
                 held = std::move(kComing->second);
                 held.used = state.frame;
-                held.wanted = true;
-                state.coming.erase(kComing);
+                store.coming.erase(kComing);
                 ++state.statistics.texturesReplaced;
             }
         }

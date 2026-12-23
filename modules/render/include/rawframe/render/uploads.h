@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <utility>
 #include <vector>
 
 namespace rawframe::render {
@@ -102,10 +103,57 @@ inline constexpr std::uint64_t kFramesUntilFree = 5;
 /// The frames for which what was drawn is left alone by what is loaded ahead.
 inline constexpr std::uint64_t kFramesAtRest = 600;
 
-/// Lets go of what a store holds by identity, the longest not `used` first, of
-/// what `may` go, until there is `enough`: `letGo` takes each by its place.
+/// The frame a store is in, which those who draw from it join: the first to plan
+/// one begins it, and the first to end ends it for all. One that joins again
+/// without an end between has seen a frame that never ended.
+class StoreFrame {
+public:
+    void join(std::uint64_t& mine) noexcept {
+        if (over_ || mine == now_) {
+            ++now_;
+            over_ = false;
+        }
+        mine = now_;
+    }
+    void end() noexcept {
+        over_ = true;
+    }
+    [[nodiscard]] std::uint64_t now() const noexcept {
+        return now_;
+    }
+
+private:
+    std::uint64_t now_ = 0;
+    bool over_ = true;
+};
+
+/// What a drawer wants in a frame, by its identity, and how large it is in the
+/// picture: the largest go first where not all find room.
+struct Wanted {
+    std::uint64_t id = 0;
+    float size = 0;
+};
+
+/// `wanted` with each once, the largest it is asked for, what `there` says of
+/// first and then by size.
+template <typename There> [[nodiscard]] std::vector<Wanted> ranked(std::vector<Wanted> wanted, There&& there) {
+    std::ranges::sort(wanted, [](const Wanted& left, const Wanted& right) {
+        return left.id != right.id ? left.id < right.id : left.size > right.size;
+    });
+    const auto kTwice = std::ranges::unique(wanted, {}, &Wanted::id);
+    wanted.erase(kTwice.begin(), kTwice.end());
+    std::ranges::stable_sort(wanted, std::ranges::greater{}, &Wanted::size);
+    std::ranges::stable_partition(wanted, [&](const Wanted& each) {
+        return there(each.id);
+    });
+    return wanted;
+}
+
+/// Lets go of what a store holds by identity, of what `may` go, until there is
+/// `enough`: first what no drawer that is there names, `kept` by none, and of
+/// those the longest not `used`. `letGo` takes each by its place.
 template <typename Held, typename May, typename Enough, typename LetGo>
-void letOldestGo(Held& held, May&& may, Enough&& enough, LetGo&& letGo) {
+void letOldestGo(Held& held, std::uint64_t frame, May&& may, Enough&& enough, LetGo&& letGo) {
     if (enough()) {
         return;
     }
@@ -115,8 +163,8 @@ void letOldestGo(Held& held, May&& may, Enough&& enough, LetGo&& letGo) {
             oldest.push_back(each);
         }
     }
-    std::ranges::stable_sort(oldest, {}, [](const auto& each) {
-        return each->second.used;
+    std::ranges::stable_sort(oldest, {}, [frame](const auto& each) {
+        return std::pair{each->second.kept == frame, each->second.used};
     });
     for (const auto& kEach : oldest) {
         if (enough()) {

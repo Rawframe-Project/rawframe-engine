@@ -825,7 +825,7 @@ void UiRenderer::aim(std::optional<std::uint64_t> window) noexcept {
     state_->aimed = window;
 }
 
-void UiRenderer::plan(render::UploadBudget& uploads) {
+void UiRenderer::plan(render::UploadBudget& uploads, std::uint32_t /*height*/) {
     state_->plan(uploads);
 }
 

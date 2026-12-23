@@ -136,8 +136,8 @@ std::uint32_t TextureView::height() const noexcept {
     return state_->height;
 }
 
-void TextureView::plan(render::UploadBudget& uploads) {
-    state_->renderer->plan(uploads);
+void TextureView::plan(render::UploadBudget& uploads, std::uint32_t /*height*/) {
+    state_->renderer->plan(uploads, state_->height);
 }
 
 result::Status TextureView::declare(render::Frame& frame) {

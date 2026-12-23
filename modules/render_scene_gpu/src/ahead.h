@@ -1,7 +1,7 @@
 #pragma once
 
-// What a view loads ahead: the meshes and the textures that the World's models
-// draw out of it, so that a cut finds them on the device. It records after
+// What is loaded ahead: the meshes and the textures that the Worlds' models draw
+// out of every view, so that a cut finds them on the device. It records after
 // every other recorder and asks the device what the frame has room for still,
 // so no frame waits for it and none is lost for it.
 
@@ -15,27 +15,12 @@
 #include <functional>
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/frame.h>
+#include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace rawframe::render_scene_gpu {
-
-/// What of `scene`'s models in view, or out of it, the device `lacks`: the
-/// largest first.
-template <typename Lacks>
-[[nodiscard]] std::vector<const render_scene::SceneNamed*>
-lackingOf(const render_scene::SceneFrame& scene, bool seen, Lacks&& lacks) {
-    std::vector<const render_scene::SceneNamed*> lacking;
-    for (const render_scene::SceneNamed& kNamed : scene.named) {
-        if (kNamed.seen == seen && lacks(kNamed)) {
-            lacking.push_back(&kNamed);
-        }
-    }
-    std::ranges::stable_sort(lacking, std::ranges::greater{}, [](const render_scene::SceneNamed* named) {
-        return named->size;
-    });
-    return lacking;
-}
 
 /// Calls `each` with every texture `named`'s material samples that is not held
 /// whole; whether there is one.
@@ -58,43 +43,55 @@ bool lackedTextures(const render_scene::SceneFrame& scene,
 
 class Ahead final : public render::FrameRecorder {
 public:
-    /// Uploads `most` bytes a frame at the most into `held` and `textures`,
-    /// and counts in `statistics`; all of them outlive this.
+    /// Uploads `most` bytes a frame at the most into what `store` and
+    /// `textures` hold, and counts in `statistics`, which outlives this.
     Ahead(mrhiDevice* native,
-          DeviceMeshes& held,
-          render::DeviceTextures& textures,
+          std::shared_ptr<MeshStore> store,
+          const render::DeviceTextures& textures,
           RendererStatistics& statistics,
-          std::uint64_t most) noexcept
-        : native_(native), held_(&held), textures_(&textures), statistics_(&statistics), most_(most) {
+          std::uint64_t most)
+        : native_(native), held_(native, std::move(store), 0), textures_(textures.sharing()), statistics_(&statistics),
+          most_(most) {
     }
 
-    /// The view declared `frame` in the open frame, and loads ahead for it.
+    /// A view declared `frame` in the open frame: what its World's models draw
+    /// out of it is loaded ahead. All it names outlives the frame.
     void loads(const render_scene::SceneFrame& frame, const MeshSource& meshes, const TextureSource& textures) {
-        frame_ = &frame;
-        meshes_ = &meshes;
-        sampled_ = &textures;
+        views_.push_back({.frame = &frame, .meshes = &meshes, .sampled = &textures});
     }
 
-    void plan(render::UploadBudget& /*uploads*/) override {
-        frame_ = nullptr;
+    void plan(render::UploadBudget& /*uploads*/, std::uint32_t /*height*/) override {
+        views_.clear();
     }
     result::Status declare(render::Frame& open) override;
     result::Status record(render::Frame& open) override;
     void ended(bool submitted) noexcept override;
 
 private:
-    /// Makes room for as many meshes and textures, where no model of the World
+    struct View {
+        const render_scene::SceneFrame* frame = nullptr;
+        const MeshSource* meshes = nullptr;
+        const TextureSource* sampled = nullptr;
+    };
+    /// What a view's World names, and is not there.
+    struct Lacking {
+        const View* view = nullptr;
+        const render_scene::SceneNamed* named = nullptr;
+    };
+
+    /// What the views lack, the largest first, and room made for it.
+    [[nodiscard]] std::vector<Lacking> lacking();
+    /// Makes room for as many meshes and textures, where no model of any World
     /// names those that had it any more.
     void makeRoom(std::size_t meshes, std::size_t textures);
 
     mrhiDevice* native_ = nullptr;
-    DeviceMeshes* held_ = nullptr;
-    render::DeviceTextures* textures_ = nullptr;
+    DeviceMeshes held_;
+    std::unique_ptr<render::DeviceTextures> textures_;
     RendererStatistics* statistics_ = nullptr;
     std::uint64_t most_ = 0;
-    const render_scene::SceneFrame* frame_ = nullptr;
-    const MeshSource* meshes_ = nullptr;
-    const TextureSource* sampled_ = nullptr;
+    std::vector<View> views_;
+    std::optional<render::UploadShare> share_;
     std::optional<mrhiPassId> pass_;
     bool written_ = false;
     bool noRoom_ = false;

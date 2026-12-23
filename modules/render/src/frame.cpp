@@ -254,7 +254,7 @@ struct Framer::State {
         // What every recorder writes is known before any takes a share.
         uploads.begin(device->frameTransferBytes());
         for (FrameRecorder* recorder : recorders) {
-            recorder->plan(uploads);
+            recorder->plan(uploads, target.height);
         }
         Frame open{.device = device,
                    .uploads = &uploads,

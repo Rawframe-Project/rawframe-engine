@@ -137,7 +137,7 @@ struct SceneRenderer::State {
     struct Composed final : render::FrameRecorder {
         State* state = nullptr;
         /// What it draws is written with the view it is drawn over.
-        void plan(render::UploadBudget& /*uploads*/) override {
+        void plan(render::UploadBudget& /*uploads*/, std::uint32_t /*height*/) override {
         }
         result::Status declare(render::Frame& open) override {
             return state->declareComposed(open);
@@ -150,12 +150,8 @@ struct SceneRenderer::State {
     };
     Composed composed;
     bool composing = false;
-    /// The device's views, and what of it this one has told them.
+    /// What the device's views share, and what this one draws of it.
     std::shared_ptr<Together> together;
-    std::size_t buffersTold = 0;
-    std::size_t texturesTold = 0;
-    /// Whether it loaded ahead in the frame before.
-    bool loadedAhead = false;
     std::optional<DeviceMeshes> held;
     std::optional<MeshesPast> past;
     bool saidPast = false;
@@ -163,13 +159,6 @@ struct SceneRenderer::State {
     /// sampling none samples, held as texture nought.
     std::unique_ptr<render::DeviceTextures> textures;
     std::optional<Ahead> ahead;
-    std::shared_ptr<const texture::Texture> white;
-    /// The sky's picture: the black cube bound where there is
-    /// none, the picture last seen, and its irradiance.
-    std::shared_ptr<const texture::Texture> dark;
-    /// The grading table that changes nothing, bound where a frame looks up
-    /// none.
-    std::shared_ptr<const texture::Texture> plain;
     /// The sky's pictures last seen, a changing sky's two: each with its
     /// irradiance, taken once, and a count of the readings.
     struct SkyPicture {
@@ -222,39 +211,65 @@ struct SceneRenderer::State {
     std::vector<TextureView*> views;
     /// The meshes this frame wants, each once.
     std::vector<std::uint64_t> wantedMeshes;
+    /// The textures it samples, each once, and those kept beside them.
+    std::vector<std::uint64_t> sampledIds;
+    std::vector<std::uint64_t> keptTextures;
 
     ~State() {
-        if (together != nullptr) {
-            --together->views;
-            together->buffers -= buffersTold;
-            together->textures -= texturesTold;
+        if (ahead.has_value() && together->ahead == &*ahead) {
+            together->ahead = nullptr;
         }
     }
 
-    /// Whether it loads ahead: alone on its device, since each view holds its
-    /// own, and several would hold more than there is room for.
-    [[nodiscard]] bool loadsAhead() const noexcept {
-        return together->views == 1 && limits.uploadBytesAhead > 0;
-    }
-
-    /// Tells the other views what this one holds.
-    void tellHeld() noexcept {
-        together->buffers = together->buffers - buffersTold + held->buffers();
-        together->textures = together->textures - texturesTold + textures->count();
-        buffersTold = held->buffers();
-        texturesTold = textures->count();
-    }
-
-    /// Before any view chooses: what it may hold beside what it draws. One no
-    /// longer alone holds only what a frame of its own has asked for, so the
-    /// others find the room that they would without anything loaded ahead.
-    void planHeld() {
-        if (std::exchange(loadedAhead, loadsAhead()) && !loadsAhead()) {
-            textures->dropAhead();
+    /// Before any view chooses: what this one is to draw, and how large in its
+    /// picture of `height` pixels, so that the frame is settled for all of them
+    /// together.
+    void planHeld(std::uint32_t height) {
+        if (frame == nullptr) {
+            held->rest();
+            textures->rest();
+            return;
         }
-        held->keep(loadsAhead() ? limits.meshesAhead : 0, statistics);
-        textures->keep(limits.maximumTextures + kOwnTextures + (loadsAhead() ? limits.texturesAhead : 0));
-        tellHeld();
+        wantMeshes(*frame);
+        wantTextures(*frame);
+        std::map<std::uint64_t, float> sizes;
+        std::map<std::uint64_t, float> textureSizes;
+        for (const render_scene::SceneNamed& kNamed : frame->named) {
+            if (!kNamed.seen) {
+                continue;
+            }
+            float& size = sizes[kNamed.mesh];
+            size = std::max(size, kNamed.size);
+            if (kNamed.material < frame->textures.size()) {
+                frame->textures[kNamed.material].forEach([&](const render_scene::SceneTexture& texture) {
+                    float& its = textureSizes[texture.id];
+                    its = std::max(its, kNamed.size);
+                });
+            }
+        }
+        // A radius over its distance, in pixels: a small screen's camera may
+        // stand close to what it shows.
+        const float kPixels = std::abs(frame->projection[5]) * static_cast<float>(height) / 2;
+        const auto kSized = [kPixels](const std::vector<std::uint64_t>& ids, const std::map<std::uint64_t, float>& of) {
+            std::vector<render::Wanted> wanted;
+            wanted.reserve(ids.size());
+            for (const std::uint64_t kId : ids) {
+                const auto kFound = of.find(kId);
+                wanted.push_back({.id = kId, .size = kFound == of.end() ? 0 : kFound->second * kPixels});
+            }
+            return wanted;
+        };
+        held->plan(kSized(wantedMeshes, sizes), meshes);
+        // The sky and the grading table color the whole picture.
+        std::vector<render::Wanted> sampledAll = kSized(sampledIds, textureSizes);
+        for (const std::uint64_t kId : {frame->grading.table,
+                                        frame->lights.environment,
+                                        frame->lights.nextShare > 0 ? frame->lights.nextEnvironment : 0}) {
+            if (kId != 0) {
+                sampledAll.push_back({.id = kId, .size = std::numeric_limits<float>::max()});
+            }
+        }
+        textures->plan(std::move(sampledAll), keptTextures, sampled);
     }
 
     /// The meshes `scene` wants, each once.
@@ -282,14 +297,11 @@ struct SceneRenderer::State {
         wantedMeshes.erase(kTwice.begin(), kTwice.end());
     }
 
-    /// The meshes this frame draws, uploading within the scene's share. A draw whose mesh is not chosen is left out.
-    std::map<std::uint64_t, const HeldMesh*>
-    meshesOf(const render_scene::SceneFrame& scene, const MeshSource& given, render::UploadShare& share) {
-        wantMeshes(scene);
-        held->begin(share,
-                    together->views == 1 ? std::numeric_limits<std::size_t>::max()
-                                         : kMostBuffersHeld - std::min(kMostBuffersHeld, together->buffers));
-        held->expect(wantedMeshes, given, statistics);
+    /// The meshes this frame draws, of those it was settled with from `share`. A
+    /// draw whose mesh is not chosen is left out.
+    std::map<std::uint64_t, const HeldMesh*> meshesOf(const MeshSource& given, render::UploadShare& share) {
+        together->meshes->settle(share, statistics);
+        held->begin();
         const MeshSource kNoted = [&](std::uint64_t id) {
             std::shared_ptr<const mesh::Mesh> made = given ? given(id) : nullptr;
             givenMeshes.push_back({.id = id, .what = made, .none = made == nullptr});
@@ -297,27 +309,9 @@ struct SceneRenderer::State {
         };
         const std::uint64_t kDeferred = statistics.uploadsDeferred;
         std::map<std::uint64_t, const HeldMesh*> usable;
-        const auto kChoose = [&](std::uint64_t id) {
-            if (const HeldMesh* kMesh = held->choose(id, kNoted, statistics); kMesh != nullptr) {
-                usable.emplace(id, kMesh);
-            }
-        };
-        // What is there keeps its place in the frame, then what the view lacks
-        // goes there by its size, not by the draws' order.
         for (const std::uint64_t kId : wantedMeshes) {
-            if (held->holds(kId)) {
-                kChoose(kId);
-            }
-        }
-        for (const render_scene::SceneNamed* named :
-             lackingOf(scene, true, [this](const render_scene::SceneNamed& each) {
-                 return !held->holds(each.mesh);
-             })) {
-            kChoose(named->mesh);
-        }
-        for (const std::uint64_t kId : wantedMeshes) {
-            if (!usable.contains(kId)) {
-                kChoose(kId);
+            if (const HeldMesh* kMesh = held->choose(kId, kNoted, statistics); kMesh != nullptr) {
+                usable.emplace(kId, kMesh);
             }
         }
         unfinished = unfinished || statistics.uploadsDeferred != kDeferred;
@@ -366,43 +360,37 @@ struct SceneRenderer::State {
                                                                                                           : nullptr;
     }
 
-    /// The textures this frame's materials sample, white first, chosen
-    /// within `share`; a material whose texture is not chosen samples
-    /// white.
-    void texturesOf(const render_scene::SceneFrame& scene, render::UploadShare& share) {
-        const std::uint64_t kDeferred = textures->statistics().uploadsDeferred;
-        if (together->views > 1) {
-            textures->keep(
-                std::min(limits.maximumTextures + kOwnTextures,
-                         textures->count() + kMostTexturesHeld - std::min(kMostTexturesHeld, together->textures)));
-        }
-        textures->begin(share);
-        std::vector<std::uint64_t> sampledIds = sampledTexturesOf(scene);
+    /// The textures `scene`'s materials sample, and those of its grounds; and
+    /// what is kept without being uploaded for it: what every frame samples, and
+    /// the probes' pictures, which the atlas may hold already.
+    void wantTextures(const render_scene::SceneFrame& scene) {
+        sampledIds = sampledTexturesOf(scene);
         if (scene.mirror.has_value()) {
             const std::vector<std::uint64_t> kMirrored = sampledTexturesOf(*scene.mirror->frame);
             sampledIds.insert(sampledIds.end(), kMirrored.begin(), kMirrored.end());
         }
-        // All that is chosen below, each once.
-        std::vector<std::uint64_t> expected = sampledIds;
         const std::vector<std::uint64_t> kGrounds = clumps->textures();
-        expected.insert(expected.end(), kGrounds.begin(), kGrounds.end());
-        expected.insert(expected.end(), {0, kNoEnvironment, kNoTable});
-        for (const std::uint64_t kId : {scene.grading.table, scene.lights.environment, scene.lights.nextEnvironment}) {
-            if (kId != 0) {
-                expected.push_back(kId);
-            }
-        }
+        sampledIds.insert(sampledIds.end(), kGrounds.begin(), kGrounds.end());
+        std::ranges::sort(sampledIds);
+        const auto kTwice = std::ranges::unique(sampledIds);
+        sampledIds.erase(kTwice.begin(), kTwice.end());
+        keptTextures = {0, kNoEnvironment, kNoTable};
         for (const render_scene::SceneProbe& kProbe : scene.probes) {
-            expected.push_back(kProbe.environment);
+            keptTextures.push_back(kProbe.environment);
         }
-        std::ranges::sort(expected);
-        const auto kTwice = std::ranges::unique(expected);
-        expected.erase(kTwice.begin(), kTwice.end());
-        textures->expect(expected);
+    }
+
+    /// The textures this frame's materials sample, white first, of what the
+    /// frame was settled with and what is left of `share`; a material whose
+    /// texture is not chosen samples white.
+    void texturesOf(const render_scene::SceneFrame& scene, render::UploadShare& share) {
+        const std::uint64_t kDeferred = textures->statistics().uploadsDeferred;
+        textures->settle(share);
+        textures->begin(share);
         // A few bytes each, which every frame samples.
-        static_cast<void>(textures->chooseAlways(0, white));
-        static_cast<void>(textures->chooseAlways(kNoEnvironment, dark));
-        static_cast<void>(textures->chooseAlways(kNoTable, plain));
+        static_cast<void>(textures->chooseAlways(0, together->white));
+        static_cast<void>(textures->chooseAlways(kNoEnvironment, together->dark));
+        static_cast<void>(textures->chooseAlways(kNoTable, together->plain));
         // The grading table, if the grade has one.
         if (const std::uint64_t kTable = scene.grading.table; kTable != 0 && sampled) {
             static_cast<void>(textures->choose(kTable, textureGiven(kTable)));
@@ -432,20 +420,6 @@ struct SceneRenderer::State {
         for (const std::uint64_t kId : probeAtlas->lacks(scene)) {
             static_cast<void>(textures->choose(kId, textureGiven(kId)));
         }
-        // What is there first, as with the meshes, then what the models in view
-        // lack, the largest first.
-        for (const std::uint64_t kId : sampledIds) {
-            if (textures->holds(kId)) {
-                static_cast<void>(textures->choose(kId, textureGiven(kId)));
-            }
-        }
-        for (const render_scene::SceneNamed* named : lackingOf(scene, true, [&](const render_scene::SceneNamed& each) {
-                 return sampled && lackedTextures(scene, each, *textures, [](std::uint64_t) {});
-             })) {
-            lackedTextures(scene, *named, *textures, [this](std::uint64_t id) {
-                static_cast<void>(textures->choose(id, textureGiven(id)));
-            });
-        }
         // What the frame's emitters, ribbons, post processes, decals, and
         // draws sample.
         for (const std::uint64_t kId : sampledIds) {
@@ -457,7 +431,6 @@ struct SceneRenderer::State {
         });
         unfinished = unfinished || textures->statistics().uploadsDeferred != kDeferred;
         statistics.uploadsDeferred += textures->statistics().uploadsDeferred - kDeferred;
-        tellHeld();
     }
 
     struct Declared;
@@ -487,14 +460,19 @@ struct SceneRenderer::State {
 
     /// What the next frame writes anew, as said before any share is given.
     std::uint64_t needed = 0;
-    void plan(render::UploadBudget& uploads) {
+    void plan(render::UploadBudget& uploads, std::uint32_t height) {
         needed = 0;
-        planHeld();
         if (frame != nullptr) {
             clumps->plan(*frame, limits.maximumCoverGrounds, limits.maximumClumps);
             stood->plan(*frame, limits.maximumPlants);
             needed = writtenBytesOf(*frame) + clumps->uploads() + stood->uploads();
         }
+        planHeld(height);
+        if (std::exchange(together->plannedIn, together->meshes->frame()) != together->meshes->frame()) {
+            together->needed = 0;
+            together->share.reset();
+        }
+        together->needed += needed;
         uploads.needs(needed);
     }
 
@@ -540,14 +518,17 @@ struct SceneRenderer::State {
         // scene's share of what is left.
         const std::uint64_t kParticleBytes = particles_gpu::uploadBytesOf(frame->particles, open.uploads->needsLeft());
         open.uploads->needs(kParticleBytes);
-        render::UploadShare share =
-            open.uploads->share(this, limits.uploadBytesPerFrame - std::min(limits.uploadBytesPerFrame, needed));
+        if (!together->share.has_value()) {
+            together->share = open.uploads->share(
+                together.get(), limits.uploadBytesPerFrame - std::min(limits.uploadBytesPerFrame, together->needed));
+        }
+        render::UploadShare& share = *together->share;
         // The rooms first: they are small, and one that comes into view at a
         // cut is then lit by place from its first frame.
         RAWFRAME_TRY(places->hold(*frame, share));
         unfinished = unfinished || places->waits();
         RAWFRAME_TRY(stood->hold(*frame, share));
-        const std::map<std::uint64_t, const HeldMesh*> kUsable = meshesOf(*frame, meshes, share);
+        const std::map<std::uint64_t, const HeldMesh*> kUsable = meshesOf(meshes, share);
         texturesOf(*frame, share);
         now.take(*frame, kUsable, open.width, open.height, statistics.modelsLeftOut);
         RAWFRAME_TRY(clumps->declare(*frame, kUsable, now.placed));
@@ -903,8 +884,8 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(addPicture(open, now.shown));
         RAWFRAME_TRY(overlay->addPasses(models->depth(), resourceOf(open.picture)));
         declared = std::move(now);
-        if (loadsAhead()) {
-            ahead->loads(*frame, meshes, sampled);
+        if (together->ahead != nullptr) {
+            together->ahead->loads(*frame, meshes, sampled);
         }
         return {};
     }
@@ -1118,6 +1099,8 @@ struct SceneRenderer::State {
 
     void ended(bool submitted) noexcept {
         if (!declared.has_value()) {
+            held->ended(false, statistics);
+            textures->ended(false);
             return;
         }
         unfinished = unfinished || !submitted;
@@ -1200,21 +1183,33 @@ SceneRenderer::made(render::Device& device, RendererLimits limits, const SceneRe
         return refuse(
             result::ErrorClass::FailedPrecondition, SceneGpuError::State, "a scene renderer needs a ready device");
     }
+    if (sharing != nullptr && sharing->state_->native != device.native()) {
+        return refuse(result::ErrorClass::FailedPrecondition,
+                      SceneGpuError::State,
+                      "a view shares only what lies on its own device");
+    }
     auto state = std::make_unique<State>();
     state->device = &device;
     state->native = device.native();
     state->limits = limits;
-    state->together = sharing != nullptr ? sharing->state_->together : std::make_shared<Together>();
-    ++state->together->views;
-    state->held.emplace(device.native(), limits.maximumMeshes);
-    RAWFRAME_TRY_ASSIGN(
-        state->textures,
-        render::DeviceTextures::create(device, {.maximumTextures = limits.maximumTextures + kOwnTextures}));
-    texture::Texture white{.format = texture::Format::Rgba8Srgb};
-    white.levels.push_back({.width = 1, .height = 1, .bytes = std::vector<std::byte>(4, std::byte{0xFF})});
-    state->white = std::make_shared<const texture::Texture>(std::move(white));
-    state->dark = darkCube();
-    state->plain = plainTable();
+    if (sharing != nullptr) {
+        state->together = sharing->state_->together;
+        state->textures = sharing->state_->textures->sharing();
+    } else {
+        state->together = std::make_shared<Together>();
+        texture::Texture white{.format = texture::Format::Rgba8Srgb};
+        white.levels.push_back({.width = 1, .height = 1, .bytes = std::vector<std::byte>(4, std::byte{0xFF})});
+        state->together->white = std::make_shared<const texture::Texture>(std::move(white));
+        state->together->dark = darkCube();
+        state->together->plain = plainTable();
+        state->together->meshes =
+            std::make_shared<MeshStore>(device.native(), limits.maximumMeshes + limits.meshesAhead, kMostBuffersJoined);
+        RAWFRAME_TRY_ASSIGN(
+            state->textures,
+            render::DeviceTextures::create(
+                device, {.maximumTextures = limits.maximumTextures + kOwnTextures, .beside = limits.texturesAhead}));
+    }
+    state->held.emplace(device.native(), state->together->meshes, limits.maximumMeshes);
     if (sharing != nullptr) {
         state->pipelines = sharing->state_->pipelines;
     } else {
@@ -1272,7 +1267,11 @@ SceneRenderer::made(render::Device& device, RendererLimits limits, const SceneRe
         RAWFRAME_TRY_ASSIGN(state->particles, particles_gpu::Particles::create(device, particles_gpu::Target::Light));
     }
     state->composed.state = state.get();
-    state->ahead.emplace(device.native(), *state->held, *state->textures, state->statistics, limits.uploadBytesAhead);
+    if (sharing == nullptr) {
+        state->ahead.emplace(
+            device.native(), state->together->meshes, *state->textures, state->statistics, limits.uploadBytesAhead);
+        state->together->ahead = &*state->ahead;
+    }
     RAWFRAME_TRY(state->metering->make());
     return std::unique_ptr<SceneRenderer>{new SceneRenderer{std::move(state)}};
 }
@@ -1288,11 +1287,11 @@ void SceneRenderer::prepare(const render_scene::SceneFrame* frame,
 }
 
 render::FrameRecorder& SceneRenderer::ahead() noexcept {
-    return *state_->ahead;
+    return *state_->together->ahead;
 }
 
-void SceneRenderer::plan(render::UploadBudget& uploads) {
-    state_->plan(uploads);
+void SceneRenderer::plan(render::UploadBudget& uploads, std::uint32_t height) {
+    state_->plan(uploads, height);
 }
 
 result::Status SceneRenderer::declare(render::Frame& frame) {
@@ -1316,6 +1315,9 @@ bool SceneRenderer::settled() const {
 }
 
 const RendererStatistics& SceneRenderer::statistics() const noexcept {
+    // Another view may have brought or let go of something since this one drew.
+    state_->statistics.meshBytesHeld = state_->together->meshes->bytes();
+    state_->statistics.textureBytesHeld = state_->textures->bytes();
     return state_->statistics;
 }
 

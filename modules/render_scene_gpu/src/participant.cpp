@@ -432,9 +432,23 @@ public:
         RendererStatistics statistics;
         // In split-screen, the first player's view's.
         const bool kSplit = !regions_.empty();
+        // What the device was given and let go is of all views together: the
+        // first that draws a thing uploads it for the others.
+        RendererStatistics given;
+        const auto kGiven = [&given](const RendererStatistics& each) {
+            given.meshesUploaded += each.meshesUploaded;
+            given.texturesUploaded += each.texturesUploaded;
+            given.uploadBytes += each.uploadBytes;
+            given.meshesLetGo += each.meshesLetGo;
+            given.uploadsAhead += each.uploadsAhead;
+            given.framesNoRoomAhead += each.framesNoRoomAhead;
+            given.meshBytesHeld = std::max(given.meshBytesHeld, each.meshBytesHeld);
+            given.textureBytesHeld = std::max(given.textureBytesHeld, each.textureBytesHeld);
+        };
         std::uint64_t regionFrames = 0;
         for (const std::unique_ptr<TextureView>& region : regions_) {
             regionFrames += region->statistics().frames;
+            kGiven(region->statistics());
         }
         if (kSplit) {
             statistics = regions_.front()->statistics();
@@ -448,6 +462,7 @@ public:
         std::uint64_t eyeFrames = 0;
         for (const std::unique_ptr<TextureView>& eye : eyes_) {
             eyeFrames += eye->statistics().frames;
+            kGiven(eye->statistics());
             frames_->leave(*eye);
         }
         if (!eyes_.empty()) {
@@ -462,6 +477,7 @@ public:
             if (!kSplit) {
                 statistics = renderer_->statistics();
             }
+            kGiven(renderer_->statistics());
             frames_->leave(renderer_->ahead());
             frames_->leave(renderer_->composed());
             frames_->leave(*renderer_);
@@ -470,55 +486,59 @@ public:
         std::uint64_t viewFrames = 0;
         for (const std::unique_ptr<TextureView>& view : views_) {
             viewFrames += view->statistics().frames;
+            kGiven(view->statistics());
             frames_->leave(*view);
         }
         views_.clear();
         textureStillness_.clear();
         viewPointers_.clear();
-        emitter_.log(diagnostics::Severity::Info,
-                     kDrawingSummary,
-                     "what the device drew of one client's scene",
-                     {diagnostics::field("frames", statistics.frames),
-                      diagnostics::field("framesWaiting", statistics.framesWaiting),
-                      diagnostics::field("models", statistics.models),
-                      diagnostics::field("drawCalls", statistics.drawCalls),
-                      diagnostics::field("modelsLeftOut", statistics.modelsLeftOut),
-                      diagnostics::field("meshesUploaded", statistics.meshesUploaded),
-                      diagnostics::field("texturesUploaded", statistics.texturesUploaded),
-                      diagnostics::field("uploadBytes", statistics.uploadBytes),
-                      diagnostics::field("uploadsDeferred", statistics.uploadsDeferred),
-                      diagnostics::field("framesResolved", statistics.framesResolved),
-                      diagnostics::field("historyReused", statistics.historyReused),
-                      diagnostics::field("framesMetered", statistics.framesMetered),
-                      diagnostics::field("framesSmoothed", statistics.framesSmoothed),
-                      diagnostics::field("framesOccluded", statistics.framesOccluded),
-                      diagnostics::field("framesBloomed", statistics.framesBloomed),
-                      diagnostics::field("framesReflected", statistics.framesReflected),
-                      diagnostics::field("framesMirrored", statistics.framesMirrored),
-                      diagnostics::field("framesMotionBlurred", statistics.framesMotionBlurred),
-                      diagnostics::field("framesFocused", statistics.framesFocused),
-                      diagnostics::field("framesContactShadowed", statistics.framesContactShadowed),
-                      diagnostics::field("decalsDrawn", statistics.decalsDrawn),
-                      diagnostics::field("probesDrawn", statistics.probesDrawn),
-                      diagnostics::field("framesMultisampled", statistics.framesMultisampled),
-                      diagnostics::field("postProcessesRun", statistics.postProcessesRun),
-                      diagnostics::field("postProcessesLeftOut", statistics.postProcessesLeftOut),
-                      diagnostics::field("emittersDrawn", statistics.emittersDrawn),
-                      diagnostics::field("particlesDrawn", statistics.particlesDrawn),
-                      diagnostics::field("particlesLeftOut", statistics.particlesLeftOut),
-                      diagnostics::field("ribbonsDrawn", statistics.ribbonsDrawn),
-                      diagnostics::field("viewFrames", viewFrames),
-                      diagnostics::field("regionFrames", regionFrames),
-                      diagnostics::field("modelsSkinned", statistics.modelsSkinned)});
+        emitter_.log(
+            diagnostics::Severity::Info,
+            kDrawingSummary,
+            "what the device drew of one client's scene in the window, or for the first of several players; what "
+            "was uploaded, for all its views",
+            {diagnostics::field("frames", statistics.frames),
+             diagnostics::field("framesWaiting", statistics.framesWaiting),
+             diagnostics::field("models", statistics.models),
+             diagnostics::field("drawCalls", statistics.drawCalls),
+             diagnostics::field("modelsLeftOut", statistics.modelsLeftOut),
+             diagnostics::field("meshesUploaded", given.meshesUploaded),
+             diagnostics::field("texturesUploaded", given.texturesUploaded),
+             diagnostics::field("uploadBytes", given.uploadBytes),
+             diagnostics::field("uploadsDeferred", statistics.uploadsDeferred),
+             diagnostics::field("framesResolved", statistics.framesResolved),
+             diagnostics::field("historyReused", statistics.historyReused),
+             diagnostics::field("framesMetered", statistics.framesMetered),
+             diagnostics::field("framesSmoothed", statistics.framesSmoothed),
+             diagnostics::field("framesOccluded", statistics.framesOccluded),
+             diagnostics::field("framesBloomed", statistics.framesBloomed),
+             diagnostics::field("framesReflected", statistics.framesReflected),
+             diagnostics::field("framesMirrored", statistics.framesMirrored),
+             diagnostics::field("framesMotionBlurred", statistics.framesMotionBlurred),
+             diagnostics::field("framesFocused", statistics.framesFocused),
+             diagnostics::field("framesContactShadowed", statistics.framesContactShadowed),
+             diagnostics::field("decalsDrawn", statistics.decalsDrawn),
+             diagnostics::field("probesDrawn", statistics.probesDrawn),
+             diagnostics::field("framesMultisampled", statistics.framesMultisampled),
+             diagnostics::field("postProcessesRun", statistics.postProcessesRun),
+             diagnostics::field("postProcessesLeftOut", statistics.postProcessesLeftOut),
+             diagnostics::field("emittersDrawn", statistics.emittersDrawn),
+             diagnostics::field("particlesDrawn", statistics.particlesDrawn),
+             diagnostics::field("particlesLeftOut", statistics.particlesLeftOut),
+             diagnostics::field("ribbonsDrawn", statistics.ribbonsDrawn),
+             diagnostics::field("viewFrames", viewFrames),
+             diagnostics::field("regionFrames", regionFrames),
+             diagnostics::field("modelsSkinned", statistics.modelsSkinned)});
         // Apart, as the eyes are: the summary above is at its fields' limit.
-        if (statistics.uploadsAhead + statistics.framesNoRoomAhead + statistics.meshesLetGo > 0) {
-            emitter_.log(diagnostics::Severity::Info,
-                         kHeldSummary,
-                         "what the device was given of one client's scene before a view drew it, and what it let go",
-                         {diagnostics::field("uploadsAhead", statistics.uploadsAhead),
-                          diagnostics::field("framesNoRoomAhead", statistics.framesNoRoomAhead),
-                          diagnostics::field("meshesLetGo", statistics.meshesLetGo)});
-        }
+        emitter_.log(diagnostics::Severity::Info,
+                     kHeldSummary,
+                     "what of one client's scene lay on the device at the end, for all its views together, what was "
+                     "given before a view drew it, and what was let go",
+                     {diagnostics::field("meshBytesHeld", given.meshBytesHeld),
+                      diagnostics::field("textureBytesHeld", given.textureBytesHeld),
+                      diagnostics::field("uploadsAhead", given.uploadsAhead),
+                      diagnostics::field("framesNoRoomAhead", given.framesNoRoomAhead),
+                      diagnostics::field("meshesLetGo", given.meshesLetGo)});
         if (statistics.clumpDraws + statistics.clumpsLeftOut + statistics.coverGroundsLeftOut > 0) {
             emitter_.log(diagnostics::Severity::Info,
                          kCoversSummary,
