@@ -900,10 +900,11 @@ float heldBy(Probe probe, float3 placed)
     return probe.extent.w < 0.5 ? 0.0 : clamp(1.0 - max(max(past.x, past.y), past.z), 0.0, 1.0);
 }
 
-// The light at `at` on a surface facing `normal`, both along the axes of
-// `probe`'s box, over π: that of the eight places round it, without those
-// that something stands before (light_volume::lightAt).
-float3 placedAt(Probe probe, float3 at, float3 normal)
+// The light at `at`, on a surface facing `normal`, that comes from about
+// `toward`, all along the axes of `probe`'s box, over π: that of the eight
+// places round it, without those that something stands before
+// (light_volume::lightAt).
+float3 placedAt(Probe probe, float3 at, float3 normal, float3 toward)
 {
     const float3 count = float3(probe.places.xyz);
     const float3 apart = 2.0 * probe.within.xyz / (count - 0.8);
@@ -958,7 +959,7 @@ float3 placedAt(Probe probe, float3 at, float3 normal)
                              float4(sums[4].zw, sums[5].x, 0.0),
                              float4(sums[5].yzw, 0.0),
                              float4(sums[6].xyz, 0.0)};
-    return irradianceOf(terms, normal) * (probe.within.w / max(whole, 1e-12));
+    return irradianceOf(terms, toward) * (probe.within.w / max(whole, 1e-12));
 }
 
 // The light the cluster `range`'s probes that hold `placed` show around a
@@ -980,7 +981,7 @@ float3 probedAround(uint4 range, float3 placed, float3 normal, out float left)
         }
         const float3 facing = unturned(probe.turn, normal);
         around += holds * (probe.within.w > 0.0
-                               ? placedAt(probe, unturned(probe.turn, placed - probe.place.xyz), facing)
+                               ? placedAt(probe, unturned(probe.turn, placed - probe.place.xyz), facing, facing)
                                : probe.light.rgb * irradianceOf(probe.irradiance, facing));
         open -= holds;
     }
@@ -1002,9 +1003,10 @@ float3 givenAt(uint4 range, float3 placed, float3 normal)
 // for `roughness` (of eight), projected onto its box, over what the ones
 // before left, fading out across a tenth of its size past its box; and in
 // `left` what they leave to the sky. A picture without a cube shows its
-// irradiance. The base's reflection and a coat's each read them along their
-// own.
-float3 probedAlong(uint4 range, float3 placed, float3 mirrored, float roughness, out float left)
+// irradiance, and a room lit by place what the places about the point do: it
+// may be light at its door and dark within. The base's reflection and a
+// coat's each read them along their own.
+float3 probedAlong(uint4 range, float3 placed, float3 normal, float3 mirrored, float roughness, out float left)
 {
     float3 probed = float3(0.0);
     left = 1.0;
@@ -1018,11 +1020,24 @@ float3 probedAlong(uint4 range, float3 placed, float3 mirrored, float roughness,
             continue;
         }
         const float3 toward = projected(probe, placed, mirrored);
-        const float3 shown =
-            probe.place.w < 0.0
-                ? irradianceOf(probe.irradiance, normalize(toward))
-                : probeAtlas.SampleLevel(environmentSampler, float4(toward, probe.place.w), roughness * 7.0).rgb;
-        probed += left * holds * probe.light.rgb * shown;
+        float3 shown;
+        if (probe.place.w >= 0.0)
+        {
+            shown = probe.light.rgb *
+                    probeAtlas.SampleLevel(environmentSampler, float4(toward, probe.place.w), roughness * 7.0).rgb;
+        }
+        else if (probe.within.w > 0.0)
+        {
+            shown = placedAt(probe,
+                             unturned(probe.turn, placed - probe.place.xyz),
+                             unturned(probe.turn, normal),
+                             unturned(probe.turn, mirrored));
+        }
+        else
+        {
+            shown = probe.light.rgb * irradianceOf(probe.irradiance, normalize(toward));
+        }
+        probed += left * holds * shown;
         left *= 1.0 - holds;
     }
     return probed;
@@ -1232,7 +1247,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
     const float2 scaleBias = environmentBrdf(surface.roughness, nv);
     const float3 split = surface.headOn * scaleBias.x + surface.grazing * scaleBias.y;
     float left;
-    const float3 probed = probedAlong(range, corner.placed, mirrored, surface.roughness, left);
+    const float3 probed = probedAlong(range, corner.placed, normal, mirrored, surface.roughness, left);
     // What they left, the sky's picture's level for the roughness, by the
     // split sum; with none, the sky above and the ground below, by the
     // sheen.
@@ -1299,7 +1314,8 @@ Lit shaded(Corner corner, bool decaled, bool front)
                           .rgb;
         }
         float coatLeft;
-        coatSky = probedAlong(range, corner.placed, coatMirrored, surface.coatRoughness, coatLeft) + coatLeft * coatSky;
+        coatSky = probedAlong(range, corner.placed, surface.coatNormal, coatMirrored, surface.coatRoughness, coatLeft) +
+                  coatLeft * coatSky;
         sky = sky * (1.0 - surface.coat * coatFresnel) +
               occlusion * reaches * surface.coat * (kCoatHeadOn * coatBias.x + coatBias.y) * coatSky;
     }
