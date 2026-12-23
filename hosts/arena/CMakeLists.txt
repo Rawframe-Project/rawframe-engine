@@ -499,6 +499,24 @@ if(RAWFRAME_BUILD_TESTS)
                              SKIP_REGULAR_EXPRESSION "skip: no device"
                              PASS_REGULAR_EXPRESSION
                              "\"code\":\"scene_drawing_summary\"[^\n]*\"modelsLeftOut\":0,[^\n]*\"framesOccluded\":[1-9][0-9]*,\"framesBloomed\":[1-9][0-9]*,\"framesReflected\":[1-9][0-9]*,[^\n]*\"framesContactShadowed\":[1-9][0-9]*,[^\n]*\"probesDrawn\":[1-9][0-9]*,.*\"code\":\"scene_summary\"[^\n]*\"gameMaterials\":14,\"unknownMaterials\":0,[^\n]*\"picturesReady\":2,\"lightsLit\":[1-9][0-9]*,[^\n]*\"shadowSquares\":[1-9][0-9]*,.*lit by every lamp")
+        # Shore: its water, a material as thick as the way to what lies
+        # behind it, cooked by the toolchain and drawn by the renderer.
+        set(SHORE_CONTENT ${CMAKE_CURRENT_BINARY_DIR}/shore_content)
+        add_test(NAME shore_cooked
+                 COMMAND rawframe_host_cook_tool ${PROJECT_SOURCE_DIR}/games/shore ${SHORE_CONTENT}
+                         ${CMAKE_CURRENT_BINARY_DIR}/shore_cook_cache)
+        set_tests_properties(shore_cooked PROPERTIES FIXTURES_SETUP shore_content PASS_REGULAR_EXPRESSION "failed 0")
+        configure_file(tests/shore_drawn.conf.in ${CMAKE_CURRENT_BINARY_DIR}/shore_drawn.conf @ONLY)
+        add_test(NAME shore_drawn
+                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/drawn.py
+                         $<TARGET_FILE:rawframe_host_arena> ${CMAKE_CURRENT_BINARY_DIR}/shore_drawn.conf
+                         "\"code\":\"frames_made\"" 10
+                 WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+        set_tests_properties(shore_drawn PROPERTIES
+                             FIXTURES_REQUIRED shore_content
+                             SKIP_REGULAR_EXPRESSION "skip: no device"
+                             PASS_REGULAR_EXPRESSION
+                             "\"code\":\"scene_drawing_summary\"[^\n]*\"modelsLeftOut\":0,.*\"code\":\"scene_summary\"[^\n]*\"gameMaterials\":5,\"unknownMaterials\":0,")
         add_test(NAME plaza_split
                  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/drawn.py
                          $<TARGET_FILE:rawframe_host_arena> ${CMAKE_CURRENT_BINARY_DIR}/plaza_split.conf

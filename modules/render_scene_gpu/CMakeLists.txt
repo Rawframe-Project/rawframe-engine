@@ -117,6 +117,13 @@ if(TARGET rawframe_render_scene_gpu_tests)
     rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
                            FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/glass_graph.shadow${RAWFRAME_SHADER_SUFFIX}.mrsc"
                            HEADER "glass_graph_shadow_container.h" SYMBOL "kGlassGraphShadow")
+    # A water, as thick as the way to what lies behind it.
+    rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
+                           FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/water_graph.scene${RAWFRAME_SHADER_SUFFIX}.mrsc"
+                           HEADER "water_graph_scene_container.h" SYMBOL "kWaterGraphScene")
+    rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
+                           FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/water_graph.shadow${RAWFRAME_SHADER_SUFFIX}.mrsc"
+                           HEADER "water_graph_shadow_container.h" SYMBOL "kWaterGraphShadow")
     # A frosted glass, its roughness blurring what it lets through.
     rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
                            FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/frosted_graph.scene${RAWFRAME_SHADER_SUFFIX}.mrsc"
