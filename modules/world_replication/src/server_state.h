@@ -237,6 +237,8 @@ struct ReplicationServer::State {
         /// Where a value that names entities was encoded for this
         /// connection in `named`.
         std::size_t named = 0;
+        /// What its record takes.
+        std::size_t bytes = 0;
         Mapping* mapping = nullptr;
     };
     std::vector<Candidate> candidates;
@@ -251,6 +253,12 @@ struct ReplicationServer::State {
         std::size_t bytes = 0;
     };
     std::vector<EntityWaiting> entitiesWaiting;
+    /// The values a publish sends, in order, and which begin a datagram.
+    struct Laid {
+        const Candidate* candidate = nullptr;
+        bool begins = false;
+    };
+    std::vector<Laid> laid;
     std::vector<std::byte> records;
     std::vector<std::byte> datagram;
     std::vector<std::byte> frame;

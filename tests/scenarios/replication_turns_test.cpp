@@ -3,7 +3,7 @@
 // which may keep a value from its client for longer than the turns before it
 // take, pass the player over twice in a row, show an entity that fits a publish
 // as of two moments, leave room that something waiting fits in, nor have the
-// player stand aside for nothing.
+// player stand aside for nothing. Nothing is lost here and no answer is late.
 
 #include "rawframe/network_loopback/loopback.h"
 #include "rawframe/test/test.h"
@@ -15,6 +15,7 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <optional>
@@ -110,6 +111,9 @@ struct Moved {
     std::array<std::uint32_t, kKinds> waited{};
     /// The same for a value that finds room only alone.
     std::array<std::uint32_t, kKinds> alone{};
+    /// How many publishes of each it may wait for, by what waited before it.
+    std::array<std::uint32_t, kKinds> most{};
+    std::array<std::uint32_t, kKinds> mostAlone{};
     /// The name its values bear, whether each came in the last publish, and for
     /// how many the client has known it.
     std::uint32_t name = 0;
@@ -147,8 +151,8 @@ Found searched(std::uint32_t seed) {
     const auto kOf = [&random](std::uint32_t most) {
         return static_cast<std::uint32_t>(random() / 7 % most);
     };
-    constexpr std::array<std::size_t, 7> kBudgets = {120, 300, 600, 900, 1092, 1500, 2400};
-    const std::size_t kBudget = kBudgets.at(kOf(kBudgets.size()));
+    constexpr std::array<std::size_t, 8> kBudgets = {120, 300, 600, 900, 1092, 1500, 2400, 3276};
+    const std::size_t kBudget = kOf(3) != 0 ? kBudgets.at(kOf(kBudgets.size())) : 1100 + kOf(2400);
     schema::RegistryBuilder builder;
     builder.add<Kind0>().add<Kind1>().add<Kind2>().add<Kind3>().add<Kind4>().add<Kind5>();
     const std::shared_ptr<const schema::SchemaRegistry> kSchema = *builder.freeze();
@@ -178,6 +182,11 @@ Found searched(std::uint32_t seed) {
         *network::Sessions::client(*kClientSide, clock, {.profile = kSessions, .lanes = kLanes, .seed = 2});
     static_cast<void>(kServerSessions->listen({"server"}));
 
+    // Now and then so many entities that small values wait for a second too. In
+    // many of those Worlds most have a value too large to go beside the
+    // player's, of which a publish holds two at a time and not three.
+    const bool kCrowded = kOf(12) == 0;
+    const bool kLarge = kCrowded && kBudget < kDatagram && kOf(3) != 0;
     // How long each kind is, most of them short, and some as long as another:
     // no longer than a publish holds, since a server is not made with one.
     std::array<std::size_t, kKinds> wire{};
@@ -194,6 +203,42 @@ Found searched(std::uint32_t seed) {
     for (std::size_t kind = 0; kind < kKinds; ++kind) {
         if (kOf(2) == 0) {
             player.kinds.push_back(kind);
+        }
+    }
+    if (kLarge) {
+        player.kinds = {0, 1, 2};
+        // And one that finds room beside some of the player's and not beside
+        // others, nor beside the large one.
+        const std::size_t kHolds = kBudget - kPublish;
+        const auto kWith = [&](std::initializer_list<std::size_t> kinds) {
+            std::size_t bytes = 0;
+            for (const std::size_t kKind : kinds) {
+                bytes += kRecord + wire.at(kKind);
+            }
+            return bytes;
+        };
+        for (std::uint32_t tries = 0; tries < 1000; ++tries) {
+            for (std::size_t kind = 0; kind < 5; ++kind) {
+                wire.at(kind) = (3 + kOf(kMost - 2)) * sizeof(std::uint32_t);
+            }
+            if (kWith({0, 1}) <= kHolds && kWith({0, 1, 2}) > kHolds && kWith({0, 1, 4}) > kHolds &&
+                kWith({0, 2, 4}) <= kHolds && kWith({2, 3}) <= kHolds && kWith({2, 3, 4}) > kHolds &&
+                kWith({0, 2, 3}) > kHolds) {
+                break;
+            }
+        }
+    }
+    // Often its values fill a publish to within a header's bytes: they just
+    // fit, or just do not.
+    if (!kLarge && player.kinds.size() > 1 && kOf(2) == 0) {
+        std::size_t others = 0;
+        for (const std::size_t kKind : player.kinds) {
+            others += kKind != player.kinds.back() ? kLeastRecord + wire.at(kKind) : 0;
+        }
+        const std::size_t kFull = kBudget - std::min<std::size_t>(kBudget, kOf(3 * kPublish));
+        const std::size_t kLast = (kFull - std::min(kFull, others)) / sizeof(std::uint32_t);
+        if (kLast >= 3 && kLast <= kMost) {
+            wire.at(player.kinds.back()) = kLast * sizeof(std::uint32_t);
         }
     }
     std::size_t players = 0;
@@ -223,16 +268,17 @@ Found searched(std::uint32_t seed) {
 
     std::vector<Moved> others;
     std::uint32_t names = 1;
+    const std::uint32_t kEntities = kCrowded ? 40 + kOf(40) : 1 + kOf(8);
     const auto kSpawn = [&](std::uint32_t tick) {
         Moved made{.entity = *serverWorld.create(), .together = kOf(3) != 0, .every = 1 + kOf(3), .born = tick};
         for (std::size_t kind = 0; kind < kKinds; ++kind) {
-            // The larger, the fewer.
-            if (kOf(2 + static_cast<std::uint32_t>(wire.at(kind) / 150)) == 0) {
+            // The larger, the fewer, but for the one kind.
+            if (kLarge ? kind == 3 && kOf(8) != 0 : kOf(2 + static_cast<std::uint32_t>(wire.at(kind) / 150)) == 0) {
                 made.kinds.push_back(kind);
             }
         }
         if (made.kinds.empty()) {
-            made.kinds.push_back(0);
+            made.kinds.push_back(kLarge ? 4 : 0);
         }
         made.name = names++;
         for (const std::size_t kKind : made.kinds) {
@@ -246,8 +292,6 @@ Found searched(std::uint32_t seed) {
         }
         others.push_back(made);
     };
-    // Now and then so many that small values wait for a second too.
-    const std::uint32_t kEntities = kOf(20) == 0 ? 60 + kOf(60) : 1 + kOf(8);
     for (std::uint32_t at = 0; at < kEntities; ++at) {
         kSpawn(1);
     }
@@ -272,13 +316,17 @@ Found searched(std::uint32_t seed) {
     bool moving = true;
     std::uint32_t withoutLarge = 0;
     std::uint32_t moves = 0;
-    constexpr std::uint32_t kTicks = 240;
-    for (std::uint32_t tick = 1; tick <= kTicks; ++tick) {
+    // In half of the Worlds the player never rests, as each rest lets all that
+    // waits go.
+    const bool kRests = kOf(2) == 0;
+    // Longer than a value may wait, or none could be late here.
+    std::uint32_t ticks = 240;
+    for (std::uint32_t tick = 1; tick <= ticks; ++tick) {
         if (tick >= moves) {
-            moving = kOf(3) != 0;
+            moving = !kRests || kOf(3) != 0;
             moves = tick + 1 + kOf(40);
         }
-        if (kOf(30) == 0) {
+        if (kOf(30) == 0 && others.size() < 2 * kEntities) {
             kSpawn(tick);
         }
         if (kOf(40) == 0 && others.size() > 1) {
@@ -333,6 +381,7 @@ Found searched(std::uint32_t seed) {
         // second, in every other publish.
         constexpr std::uint32_t kSecond = 60;
         const std::uint32_t kAlone = kSecond + (2 * large) + values + kWay;
+        ticks = std::max(ticks, kAlone + (2 * kSecond));
 
         // What this publish brought of an entity: bytes, at the most.
         const auto kNews = [&](Moved& moved, std::uint32_t name) {
@@ -373,7 +422,8 @@ Found searched(std::uint32_t seed) {
         // Whether some value came that does not fit beside the player's.
         const bool kOver = kLeaves(players) == 0;
         bool largeCame = false;
-        bool due = false;
+        std::uint32_t due = 0;
+        std::uint32_t before = 0;
         for (Moved& moved : others) {
             std::size_t whole = 0;
             std::size_t waiting = 0;
@@ -387,6 +437,8 @@ Found searched(std::uint32_t seed) {
                 if (!kWaits(moved, kKind)) {
                     moved.waited.at(kKind) = 0;
                     moved.alone.at(kKind) = 0;
+                    moved.most.at(kKind) = values + kWay;
+                    moved.mostAlone.at(kKind) = kAlone;
                     continue;
                 }
                 waiting += kBytes;
@@ -395,10 +447,16 @@ Found searched(std::uint32_t seed) {
                 // Too large for certain, by the least its record and the
                 // player's could take.
                 const std::size_t kLeast = wire.at(kKind) + kLeastRecord + playersLeast;
-                due = due || (kOwn >= players && kLeast + kPublish > kBudget && moved.alone.at(kKind) > kSecond + kWay);
+                const std::uint32_t kWaited = moved.waited.at(kKind) + moved.alone.at(kKind);
+                (kOwn >= players && kLeast + kPublish > kBudget ? due : before) =
+                    std::max(kOwn >= players && kLeast + kPublish > kBudget ? due : before, kWaited);
                 found.longest = std::max(found.longest, moved.waited.at(kKind));
                 found.longestAlone = std::max(found.longestAlone, moved.alone.at(kKind));
-                found.late = found.late || moved.waited.at(kKind) > values + kWay || moved.alone.at(kKind) > kAlone;
+                // What comes later waits behind it.
+                moved.most.at(kKind) = moved.most.at(kKind) == 0 ? values + kWay : moved.most.at(kKind);
+                moved.mostAlone.at(kKind) = moved.mostAlone.at(kKind) == 0 ? kAlone : moved.mostAlone.at(kKind);
+                found.late = found.late || moved.waited.at(kKind) > moved.most.at(kKind) ||
+                             moved.alone.at(kKind) > moved.mostAlone.at(kKind);
             }
             // What is left holds neither all that waits of an entity nor, where
             // some of it went, any of the rest.
@@ -411,9 +469,9 @@ Found searched(std::uint32_t seed) {
                 }
             }
         }
-        // Where one has waited past its second, one of those too large goes in
-        // every other publish.
-        withoutLarge = due && !largeCame ? withoutLarge + 1 : 0;
+        // Where one has waited past its second, and longer than all that find
+        // room, one of those too large goes in every other publish.
+        withoutLarge = due > std::max(kSecond, before) + kWay && !largeCame ? withoutLarge + 1 : 0;
         found.forNothing = found.forNothing || (kAside && !kOver && !largeCame) || withoutLarge > 1;
     }
     return found;
@@ -455,8 +513,8 @@ RAWFRAME_TEST(NoValueWaitsLongerThanTheTurnsBeforeIt) {
         }
     }
     std::printf("%u worlds: %u with a value too late, %u with an entity of two moments, %u with the player passed "
-                "over, %u with room left idle, %u with the player aside for nothing; the longest wait %u, of a value "
-                "that goes alone %u\n",
+                "over, %u with room left idle, %u with the player aside for nothing; the longest wait %u, of a "
+                "value that goes alone %u\n",
                 kWorlds,
                 late,
                 apart,
