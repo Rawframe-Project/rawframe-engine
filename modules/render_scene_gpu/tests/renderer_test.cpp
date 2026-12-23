@@ -540,6 +540,100 @@ RAWFRAME_TEST(TemporalAntiAliasingBlendsEdgesWithoutGhosts) {
     const int kMoving = kWire(0.33F);
     std::printf("a wire at rest darkens by %d, one that moves by %d\n", kStanding, kMoving);
     RAWFRAME_EXPECT(kStanding > 10 && kMoving * 2 > kStanding);
+    const auto kLightsOf = [](const std::optional<std::vector<std::byte>>& pixels) {
+        std::vector<float> lights;
+        for (std::uint32_t texel = 0; texel < kSide * kSide && pixels.has_value(); ++texel) {
+            lights.push_back(lightAt(*pixels, texel % kSide, texel / kSide)[1]);
+        }
+        lights.resize(std::size_t{kSide} * kSide);
+        return lights;
+    };
+    // How far 24 pictures of `scene` that follow one another are from the mean
+    // of many shifted ones, over how far one alone is.
+    const render_scene::Matrix kStraight = frame.projection;
+    const auto kOffBy = [&](const char* name, const auto& scene) {
+        std::optional<std::vector<std::byte>> followed;
+        for (int index = 0; index < 24; ++index) {
+            frame.draws = scene(index);
+            frame.temporal.jitter = render_scene::temporalJitter(static_cast<std::uint64_t>(index));
+            frame.temporal.history = index > 0;
+            followed = drawn(**framer, **made, frame, kMeshes);
+        }
+        SceneFrame fixed = frame;
+        fixed.temporal.enabled = false;
+        const std::vector<float> kOne = kLightsOf(drawn(**framer, **made, fixed, kMeshes));
+        std::vector<float> mean(kOne.size(), 0.0F);
+        for (std::uint64_t index = 0; index < 16; ++index) {
+            const std::array<float, 2> kOff = render_scene::temporalJitter(index);
+            fixed.projection = kStraight;
+            fixed.projection[8] -= 2 * kOff[0] / static_cast<float>(kSide);
+            fixed.projection[9] += 2 * kOff[1] / static_cast<float>(kSide);
+            const std::vector<float> kShifted = kLightsOf(drawn(**framer, **made, fixed, kMeshes));
+            for (std::size_t texel = 0; texel < mean.size(); ++texel) {
+                mean[texel] += kShifted[texel] / 16;
+            }
+        }
+        const auto kFrom = [&mean](const std::vector<float>& lights) {
+            double sum = 0;
+            for (std::size_t texel = 0; texel < mean.size(); ++texel) {
+                const auto kApart = static_cast<double>(lights[texel] - mean[texel]);
+                sum += kApart * kApart;
+            }
+            return std::sqrt(sum / static_cast<double>(mean.size()));
+        };
+        const double kFollowed = kFrom(kLightsOf(followed));
+        const double kSingle = kFrom(kOne);
+        std::printf("%s: off by %.4f, one picture alone by %.4f\n", name, kFollowed, kSingle);
+        RAWFRAME_EXPECT(kSingle > 0.005);
+        return kFollowed / kSingle;
+    };
+    // Wires before the sky that creep by a twelfth of a texel, as a far fence
+    // does for anybody who walks: an edge, however slow.
+    const auto kFence = [](int index) {
+        std::vector<SceneDraw> wires;
+        for (int at = 0; at < 9; ++at) {
+            SceneDraw wire = box(8, 1, {0, 0, 0, 1});
+            wire.model[0] = 0.07F;
+            wire.model[4] = 4;
+            wire.model[5] = 10;
+            wire.model[10] = 0.004F;
+            wire.model[12] = (static_cast<float>(at - 4) * 1.7F) + (0.02F * static_cast<float>(index - 23));
+            wire.previous = wire.model;
+            wire.previous[12] -= 0.02F;
+            wires.push_back(wire);
+        }
+        return wires;
+    };
+    RAWFRAME_EXPECT(kOffBy("a fence that creeps", kFence) < 0.7);
+    // Speckled ground beside a car: each row of texels goes a third of a texel
+    // farther than the one above. It is one surface, so the past still helps.
+    const auto kGround = [](int index) {
+        std::vector<SceneDraw> pieces;
+        for (int row = 0; row < 9; ++row) {
+            const float kBelow = 6 + (3.0F * static_cast<float>(row));
+            // Its edges, a texel and a half above and below.
+            const float kNear = 48 / (kBelow + 1.5F);
+            const float kFar = 48 / (kBelow - 1.5F);
+            const float kAway = (kNear + kFar) / 2;
+            for (int at = 0; at < 20; ++at) {
+                const float kLight = (at * 7 + row * 5) % 11 < 5 ? 0.1F : 0.9F;
+                SceneDraw piece = box(8, 1, {kLight, kLight, kLight, 1});
+                const float kStarts = (static_cast<float>(at) * 0.15F * kAway) + (0.5F * static_cast<float>(index));
+                const float kRound = 3 * kAway;
+                piece.model[0] = 0.075F * kAway;
+                piece.model[5] = 0.001F;
+                piece.model[10] = (kFar - kNear) / 2;
+                piece.model[12] = kStarts - (std::floor(kStarts / kRound) * kRound) - (kRound / 2);
+                piece.model[13] = -1.5F;
+                piece.model[14] = -kAway;
+                piece.previous = piece.model;
+                piece.previous[12] -= 0.5F;
+                pieces.push_back(piece);
+            }
+        }
+        return pieces;
+    };
+    RAWFRAME_EXPECT(kOffBy("ground beside a car", kGround) < 0.82);
 }
 
 RAWFRAME_TEST(PunctualLightsCastShadowsThroughTheirAtlas) {
