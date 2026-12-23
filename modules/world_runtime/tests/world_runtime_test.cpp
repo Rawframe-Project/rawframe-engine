@@ -487,13 +487,12 @@ RAWFRAME_TEST(ASystemThatFailsEveryTickIsSaidOnceAMinute) {
         for (int each = 0; each < ticks; ++each, ++tick) {
             world::TickReport report{.tick = {tick}};
             if (error != nullptr) {
-                report.failures.push_back(
-                    {"game.dig",
-                     result::fail(result::ErrorClass::Internal,
-                                  world_runtime::kWorldRuntimeDomain,
-                                  code(world_runtime::WorldRuntimeError::AlreadyStarted),
-                                  error)
-                         .error()});
+                report.failures.push_back({"game.dig",
+                                           result::fail(result::ErrorClass::Internal,
+                                                        world_runtime::kWorldRuntimeDomain,
+                                                        code(world_runtime::WorldRuntimeError::AlreadyStarted),
+                                                        error)
+                                               .error()});
             }
             failures.report(report, tick, world::TickRate{}, emitter);
         }
@@ -502,6 +501,7 @@ RAWFRAME_TEST(ASystemThatFailsEveryTickIsSaidOnceAMinute) {
     kRun(90 * 60, "too deep");
     kRun(60, "too wide");
     kRun(120, nullptr);
-    RAWFRAME_EXPECT(said.records == (std::vector<std::pair<std::string, std::string>>{
-                                        {"failed", "1"}, {"failed", "3600"}, {"failed", "1800"}, {"runs_again", "5460"}}));
+    RAWFRAME_EXPECT(said.records ==
+                    (std::vector<std::pair<std::string, std::string>>{
+                        {"failed", "1"}, {"failed", "3600"}, {"failed", "1800"}, {"runs_again", "5460"}}));
 }

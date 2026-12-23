@@ -95,9 +95,8 @@ struct ClientPresentation::State {
     std::optional<std::uint64_t> startsRevision;
     std::vector<std::pair<schema::ComponentTypeId, std::vector<std::byte>>> startedAs;
     PresentationStatistics statistics;
-    world_runtime::SystemFailures failures{kPresentFailed,
-                                           kPresentRunsAgain,
-                                           "a present system returned an error; its commands were discarded"};
+    world_runtime::SystemFailures failures{
+        kPresentFailed, kPresentRunsAgain, "a present system returned an error; its commands were discarded"};
 
     /// The present systems and the animation made for `mirror`'s registry.
     result::Status bind(world::World& mirror) {
