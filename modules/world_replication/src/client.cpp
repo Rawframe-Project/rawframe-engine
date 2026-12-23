@@ -121,6 +121,8 @@ struct ReplicationClient::State {
         /// Whether every sample is left so, not one in a few: so far ahead
         /// that the server plays none of its commands.
         bool unheard = false;
+        /// Samples left unlabelled since the last pace.
+        std::uint64_t heldSince = 0;
         /// Whether the next pace measured mostly before the last jump ahead;
         /// and the lead the last signal measured, or the one a jump made.
         bool jumped = false;
@@ -261,7 +263,7 @@ struct ReplicationClient::State {
     /// is late labels its next commands further ahead at once, and one far
     /// early, as a client is that stalled, was paced ahead, and made up what
     /// it owed, leaves samples unlabelled until it is not: one in five, or
-    /// all of them where it is past the greatest lead. None of its commands
+    /// all of them where it stays past the greatest lead. None of its commands
     /// is played there, so there is nothing to spare, and the ticks a
     /// predicting client steps again for each state are as many as its lead.
     /// A client late after a stall is making up the ticks it owed,
@@ -288,13 +290,22 @@ struct ReplicationClient::State {
         if (std::exchange(session.jumped, false)) {
             return;
         }
-        // The paces that come while it stands still measured less and less of
+        const auto kTarget = static_cast<std::int64_t>(kPace->targetLead);
+        // While it stands still a newer pace may end that sooner, as when the
+        // server makes up ticks it owed, never later: those on the way measured
         // what it holds back already.
         if (session.unheard) {
+            const auto kStill = static_cast<std::uint64_t>(std::max<std::int64_t>(kPace->measuredLead - kTarget, 0));
+            session.holdBack = std::min(session.holdBack, kStill);
+            if (session.holdBack > 0) {
+                return;
+            }
+            session.unheard = false;
+            session.lastLead.reset();
             return;
         }
-        const auto kTarget = static_cast<std::int64_t>(kPace->targetLead);
         const std::optional<std::int64_t> kBefore = std::exchange(session.lastLead, kPace->measuredLead);
+        const auto kHeld = static_cast<std::int64_t>(std::exchange(session.heldSince, 0));
         if (kPace->measuredLead < kTarget) {
             session.holdBack = 0;
             // Late: at once on admission, with no signal before; else only
@@ -315,7 +326,12 @@ struct ReplicationClient::State {
         } else if (kPace->measuredLead > kTarget + static_cast<std::int64_t>(kInputLeadSlack)) {
             // Set, not added: the paces in flight measure the same lead.
             session.holdBack = static_cast<std::uint64_t>(kPace->measuredLead - kTarget);
-            session.unheard = kPace->measuredLead > static_cast<std::int64_t>(kPace->greatestLead);
+            // Only for a lead that two signals find and that shrinks by no
+            // more than what was held back: a server that stood for a moment
+            // makes its ticks up, and such a client is right by itself.
+            const auto kGreatest = static_cast<std::int64_t>(kPace->greatestLead);
+            session.unheard = kPace->measuredLead > kGreatest && kBefore.has_value() && *kBefore > kGreatest &&
+                              kPace->measuredLead + kHeld >= *kBefore;
         } else {
             session.holdBack = 0;
         }
@@ -935,6 +951,7 @@ result::Status ReplicationClient::sampleInput(std::span<const std::byte> value) 
     // input's lead shrinks by a tick; the window goes out as ever.
     if (state.session.holdBack > 0 && (state.session.unheard || state.session.sinceHeld + 1 >= kDilationSamples)) {
         --state.session.holdBack;
+        ++state.session.heldSince;
         if (state.session.unheard && state.session.holdBack == 0) {
             // The next pace measured mostly before this.
             state.session.unheard = false;

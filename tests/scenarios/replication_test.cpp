@@ -720,7 +720,7 @@ void fallBehindAndPlayOn(MonotonicDuration latency) {
 RAWFRAME_TEST(AClientTooEarlyIsHeardAgain) {
     // How many ticks a second the World has, and how many a client's labels
     // are suddenly further ahead than asked: far, and by the one or two it is
-    // let be, which are longer than a command's age where a tick is. Within 45
+    // let be, which are longer than a command's age where a tick is. Within 60
     // ticks every command is heard, over a slow link that jitters too.
     struct Early {
         std::uint64_t rate = 0;
@@ -748,13 +748,47 @@ RAWFRAME_TEST(AClientTooEarlyIsHeardAgain) {
         };
         static_cast<void>(kHeard(60));
         scenario.client->skipInputTo(scenario.client->nextInputTick() + ahead);
-        static_cast<void>(kHeard(45));
+        static_cast<void>(kHeard(60));
         const std::uint64_t kThen = kHeard(60);
         std::printf("%llu ticks a second, %llu ahead: %llu of 60 heard\n",
                     static_cast<unsigned long long>(rate),
                     static_cast<unsigned long long>(ahead),
                     static_cast<unsigned long long>(kThen));
         RAWFRAME_EXPECT(kThen >= 58);
+    }
+    // A server that stands for a quarter of a second and makes it up, four
+    // ticks a frame: the client is told in the middle that it is far ahead, and
+    // is heard all the same, as it is right again once the server is there.
+    for (const int kStands : {12, 16, 20, 30}) {
+        Scenario scenario{{.latency = MonotonicDuration::fromMilliseconds(20)}};
+        const auto kServes = [&scenario] {
+            scenario.server->pump(scenario.serverWorld, scenario.tick);
+            RAWFRAME_EXPECT(
+                scenario.schedule->runTick(scenario.serverWorld, scenario.tick, *world::TickRate::of(60)).has_value());
+        };
+        for (int step = 0; step < 60; ++step) {
+            scenario.step(Steer{1, 0});
+        }
+        int owed = 0;
+        for (int frame = 0; frame < kStands || owed > 0; ++frame) {
+            scenario.clock.advance(scenario.stepLength);
+            ++owed;
+            for (int made = 0; frame >= kStands && made < 4 && owed > 0; ++made, --owed) {
+                kServes();
+            }
+            scenario.client->pump();
+            const Steer kSteer{.dx = 1, .dy = 0};
+            RAWFRAME_EXPECT(scenario.client->submitInput(std::as_bytes(std::span{&kSteer, 1})).has_value());
+        }
+        const std::uint64_t kBefore = scenario.server->statistics().inputsConsumed;
+        for (int step = 0; step < 80; ++step) {
+            scenario.step(Steer{1, 0});
+        }
+        const std::uint64_t kHeard = scenario.server->statistics().inputsConsumed - kBefore;
+        std::printf("a server that stood for %d ticks: %llu of the next 80 heard\n",
+                    kStands,
+                    static_cast<unsigned long long>(kHeard));
+        RAWFRAME_EXPECT(kHeard >= 76);
     }
 }
 
