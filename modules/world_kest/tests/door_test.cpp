@@ -722,6 +722,43 @@ RAWFRAME_TEST(APredictorCountsTimersAsTheServerDoes) {
     RAWFRAME_EXPECT(kFiredAfter(world_kest::GameTimerSettings{.lifespans = {}, .timers = {kBlink}}) == 2);
     RAWFRAME_EXPECT(kFiredAfter(std::nullopt) == 0);
 
+    // A predicted system that fails is said by name, once, however often its
+    // ticks are stepped again.
+    class Failures final : public diagnostics::Sink {
+    public:
+        void accept(const diagnostics::Record& record) noexcept override {
+            for (const diagnostics::Field& field : record.fields) {
+                if (record.identity.code == "predicted_failed" && field.key.text == "system") {
+                    systems.emplace_back(field.value.text);
+                }
+            }
+        }
+        std::vector<std::string> systems;
+    };
+    Failures failures;
+    const std::array<diagnostics::Sink*, 1> kSinks = {&failures};
+    diagnostics::Router router{diagnostics::RouterSettings{}, kSinks};
+    auto full = world_kest::makePredictor(
+        world_kest::PredictorSettings{.program = *kCompiled,
+                                      .game = &kFiles->description(),
+                                      .descriptors = descriptors,
+                                      .limits = {.heapBytes = std::size_t{1} << 20U, .fuelPerCall = 100'000},
+                                      .timers = world_kest::GameTimerSettings{.lifespans = {}, .timers = {kBlink}},
+                                      .emitter = router.emitter()});
+    RAWFRAME_EXPECT(full.has_value());
+    if (full.has_value()) {
+        // A lamp that fires each tick, and a tally with no room for one more.
+        const std::array<std::uint32_t, 3> kLamp = {1, 1, 0};
+        const std::uint32_t kMost = 0xffffffff;
+        const std::array<std::byte, 4> kNoPress{};
+        RAWFRAME_EXPECT((*full)->set(kBlink, std::as_bytes(std::span{kLamp})).has_value());
+        RAWFRAME_EXPECT((*full)->set(kCount, std::as_bytes(std::span{&kMost, 1})).has_value());
+        for (const std::uint64_t kTick : {5U, 6U, 5U, 6U, 7U}) {
+            RAWFRAME_EXPECT(!(*full)->step(kNoPress, world::TickIndex{kTick}).has_value());
+        }
+    }
+    RAWFRAME_EXPECT(failures.systems == std::vector<std::string>{"fuse.tally"});
+
     // A player whose lifespan runs out while predicting is counted to
     // nought and kept: the server destroys it, and the predictor steps on.
     std::string spent = game;

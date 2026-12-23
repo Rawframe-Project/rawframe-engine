@@ -683,7 +683,8 @@ public:
                                                .physics3d = predictedPhysics3d_,
                                                .level = level_,
                                                .timers = timerSettings_,
-                                               .statics = statics_});
+                                               .statics = statics_,
+                                               .emitter = emitter_});
     }
 
     std::span<const schema::ComponentTypeId> nearbyComponents() const noexcept override {

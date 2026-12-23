@@ -6,6 +6,7 @@
 // dimension, also steps the player's body there, among the level's static
 // bodies.
 
+#include "rawframe/diagnostics/emitter.h"
 #include "rawframe/kest/machine.h"
 #include "rawframe/kest/program.h"
 #include "rawframe/physics2d/physics.h"
@@ -65,6 +66,8 @@ struct PredictorSettings {
     /// Where a predictor with 3D physics lends its static geometry while it
     /// lives, for a client's presentation; none for no one.
     std::shared_ptr<PredictedStatics> statics;
+    /// Where a predicted system that fails is said (`predicted_failed`).
+    diagnostics::Emitter emitter;
 };
 
 [[nodiscard]] result::Result<std::unique_ptr<world_replication::Predictor>>

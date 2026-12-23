@@ -18,11 +18,13 @@
 #include "rawframe/world_kest/kest_systems.h"
 #include "rawframe/world_kest/log_doors.h"
 #include "rawframe/world_kest/sound_doors.h"
+#include "rawframe/world_runtime/system_failures.h"
 #include "sequences.h"
 #include "splines.h"
 #include "ui_doors.h"
 #include "waypoints.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstring>
 #include <map>
@@ -33,6 +35,9 @@
 namespace rawframe::world_kest {
 
 namespace {
+
+constexpr diagnostics::EventIdentity kPredictedFailed{"world_kest", "predicted_failed"};
+constexpr diagnostics::EventIdentity kPredictedRunsAgain{"world_kest", "predicted_runs_again"};
 
 class KestPredictor final : public world_replication::Predictor {
 public:
@@ -46,6 +51,7 @@ public:
 
     result::Status build(const PredictorSettings& settings) {
         const GameDescription& game = *settings.game;
+        emitter_ = settings.emitter;
         schema::RegistryBuilder builder;
         for (const schema::ComponentDescriptor& descriptor : settings.descriptors) {
             builder.add(descriptor);
@@ -224,6 +230,8 @@ public:
 
     void rate(world::TickRate rate) noexcept override {
         rate_ = rate;
+        // A session begins, whose ticks may be before the last one's.
+        newest_ = 0;
     }
 
     result::Status place(std::span<const world_replication::NeighborValue> values) override {
@@ -264,6 +272,9 @@ public:
         // Run as the tick it predicts, resimulated or not.
         world::TickIndex running = tick;
         RAWFRAME_TRY_ASSIGN(const world::TickReport kReport, schedule_->runTick(*world_, running, rate_));
+        // By the newest tick: a tick is stepped again after each correction.
+        newest_ = std::max(newest_, tick.value);
+        failures_.report(kReport, newest_, rate_, emitter_);
         if (!kReport.failures.empty()) {
             return result::fail(result::ErrorClass::Internal,
                                 kWorldKestDomain,
@@ -319,6 +330,10 @@ private:
     std::vector<KestComponent> components_;
     std::vector<Declared> declared_;
     std::unique_ptr<ModServices> services_;
+    diagnostics::Emitter emitter_;
+    world_runtime::SystemFailures failures_{
+        kPredictedFailed, kPredictedRunsAgain, "a predicted system returned an error; the tick is the server's to say"};
+    std::uint64_t newest_ = 0;
     /// What each step's predicted systems emitted.
     std::unique_ptr<EffectDoors> effects_;
     std::unique_ptr<MessageDoors> messages_;

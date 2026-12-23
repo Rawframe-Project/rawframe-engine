@@ -3,6 +3,7 @@
 #include "rawframe/world_runtime/errors.h"
 #include "rawframe/world_runtime/registrar.h"
 #include "rawframe/world_runtime/simulation.h"
+#include "rawframe/world_runtime/system_failures.h"
 
 #include <algorithm>
 #include <deque>
@@ -19,6 +20,7 @@ constexpr std::string_view kIdentity = "rawframe.world_runtime.world";
 constexpr std::string_view kProvided[] = {kSimulation.name};
 
 constexpr diagnostics::EventIdentity kSystemFailed{"world_runtime", "system_failed"};
+constexpr diagnostics::EventIdentity kSystemRunsAgain{"world_runtime", "system_runs_again"};
 constexpr diagnostics::EventIdentity kTickFailed{"world_runtime", "tick_failed"};
 constexpr diagnostics::EventIdentity kTickDebt{"world_runtime", "tick_debt"};
 constexpr diagnostics::EventIdentity kOverloadedEvent{"world_runtime", "overloaded"};
@@ -254,24 +256,7 @@ public:
                 context_->reportHealth(composition::Health::Unhealthy, "tick_failed");
                 return;
             }
-            for (const auto& failure : report->failures) {
-                // Why, as the system's owner recorded it: `key: value` pairs.
-                std::string context;
-                for (const result::ContextField& each : failure.error.context()) {
-                    context += context.empty() ? "" : "; ";
-                    context += each.key;
-                    context += ": ";
-                    context += each.value;
-                }
-                emitter_.log(diagnostics::Severity::Warning,
-                             kSystemFailed,
-                             "a system returned an error; its commands were discarded",
-                             {diagnostics::field("system", std::string_view{failure.system}),
-                              diagnostics::field("tick", report->tick.value),
-                              diagnostics::field("error", failure.error.description()),
-                              diagnostics::field("errorClass", result::describe(failure.error.errorClass())),
-                              diagnostics::field("context", std::string_view{context})});
-            }
+            failures_.report(*report, report->tick.value, settings_.rate, emitter_);
             if (paused_) {
                 --steps_;
             } else {
@@ -417,6 +402,8 @@ private:
     /// When its debt was last said, and what it was.
     std::optional<execution::MonotonicInstant> debtSaid_;
     std::uint64_t debtShown_ = 0;
+    SystemFailures failures_{
+        kSystemFailed, kSystemRunsAgain, "a system returned an error; its commands were discarded"};
     bool overloaded_ = false;
 };
 
