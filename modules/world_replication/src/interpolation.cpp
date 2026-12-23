@@ -53,6 +53,7 @@ double Interpolation::nowTicks() const noexcept {
 }
 
 void Interpolation::heard(std::uint64_t serverTick) {
+    newest_ = std::max(newest_, static_cast<double>(serverTick));
     const std::int64_t kNow = settings_.clock->now().nanoseconds;
     const double kOffset = static_cast<double>(serverTick) - nowTicks();
     while (!offsets_.empty() && offsets_.back().second <= kOffset) {
@@ -101,13 +102,15 @@ void Interpolation::reset() noexcept {
     offsets_.clear();
     states_.clear();
     heard_.clear();
+    newest_ = 0;
+    shownAt_ = 0;
 }
 
 std::optional<double> Interpolation::perceivedTick() const noexcept {
     if (offsets_.empty() || ticksPerNanosecond_ == 0) {
         return std::nullopt;
     }
-    return nowTicks() + offsets_.front().second - static_cast<double>(settings_.delay);
+    return std::max(shownAt_, nowTicks() + offsets_.front().second - static_cast<double>(settings_.delay));
 }
 
 void Interpolation::show(world::World& world,
@@ -118,6 +121,7 @@ void Interpolation::show(world::World& world,
         return;
     }
     const double kAt = *kPerceived;
+    shownAt_ = std::max(shownAt_, std::min(kAt, newest_));
     // Both by ID: one walk along the mirrored entities.
     auto entity = mirrored.begin();
     for (auto& [key, states] : states_) {

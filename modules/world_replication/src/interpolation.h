@@ -54,6 +54,7 @@ public:
     void reset() noexcept;
 
     /// The server tick shown now, fractional; none before the first state.
+    /// Never before one that was shown.
     [[nodiscard]] std::optional<double> perceivedTick() const noexcept;
     /// Writes into `world` what each interpolated value is at the moment
     /// shown. `mirrored` maps IDs to entities and `table` indices to
@@ -89,6 +90,12 @@ private:
     /// Server tick less the local time in ticks, per state datagram, the
     /// greatest first: its front is the least delayed of the window.
     std::deque<std::pair<std::int64_t, double>> offsets_;
+    /// The newest tick heard, and the latest shown, never past it. The
+    /// estimate falls as the least delayed state leaves the window, and by all
+    /// of a pause of the server's: then what is shown stands until it is
+    /// reached again.
+    double newest_ = 0;
+    double shownAt_ = 0;
     std::map<std::pair<std::uint32_t, std::size_t>, std::deque<State>> states_;
     std::map<std::uint32_t, Ticks> heard_;
     std::vector<std::byte> shown_;

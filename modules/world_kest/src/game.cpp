@@ -671,10 +671,11 @@ result::Result<GameDescription> parseGame(std::string_view text) {
                 return badLine(number, WorldKestError::BadGameLine, "a system takes at most 8 lifecycle terms");
             }
             game.systems.push_back(std::move(system));
-        } else if (kKeyword == "present") {
+        } else if (kKeyword == "present" || kKeyword == "frame") {
             if (kWords.size() < 3) {
-                return badLine(
-                    number, WorldKestError::BadGameLine, "a present line is `present <identity> <entry>` then columns");
+                return badLine(number,
+                               WorldKestError::BadGameLine,
+                               "a present or frame line is `<present or frame> <identity> <entry>` then columns");
             }
             GameSystem system{.identity = std::string{kWords[1]}, .entry = std::string{kWords[2]}};
             for (std::size_t at = 3; at < kWords.size(); at += 2) {
@@ -693,19 +694,21 @@ result::Result<GameDescription> parseGame(std::string_view text) {
                 if (!kAccess.has_value() || at + 1 == kWords.size()) {
                     return badLine(number,
                                    WorldKestError::BadGameLine,
-                                   "a present system's column is entities, or read, write, with, or without a "
+                                   "a present or frame system's column is entities, or read, write, with, or without a "
                                    "component; a lookup is lookup and a component");
                 }
                 system.columns.push_back(GameColumn{.access = *kAccess, .component = std::string{kWords[at + 1]}});
                 uses.emplace_back(number, std::string{kWords[at + 1]});
             }
             if (writesALookup(system)) {
-                return badLine(number, WorldKestError::BadGameLine, "a present system looks up a component it writes");
+                return badLine(
+                    number, WorldKestError::BadGameLine, "a present or frame system looks up a component it writes");
             }
-            if (std::ranges::contains(game.presented, system.identity, &GameSystem::identity)) {
-                return badLine(number, WorldKestError::BadGameLine, "a present system's identity is its own");
+            if (std::ranges::contains(game.presented, system.identity, &GameSystem::identity) ||
+                std::ranges::contains(game.framed, system.identity, &GameSystem::identity)) {
+                return badLine(number, WorldKestError::BadGameLine, "a present or frame system's identity is its own");
             }
-            game.presented.push_back(std::move(system));
+            (kKeyword == "present" ? game.presented : game.framed).push_back(std::move(system));
         } else if (kKeyword == "ui") {
             if (!game.ui.empty() || kWords.size() != 2) {
                 return badLine(number, WorldKestError::BadGameLine, "a game names one UI document, `ui <file>`");
@@ -1174,8 +1177,8 @@ result::Result<GameDescription> parseGame(std::string_view text) {
         }
     }
     // Presentation state is a client's alone: no server carries,
-    // sends, predicts, or runs a system over it, and only present systems
-    // write it.
+    // sends, predicts, or runs a system over it, and only present and
+    // frame systems write it.
     std::vector<std::string_view> presentational;
     for (const GamePresentation& presentation : game.presentation) {
         for (const std::string& component : presentation.components) {
@@ -1198,10 +1201,18 @@ result::Result<GameDescription> parseGame(std::string_view text) {
                            "presentation state is not replicated, predicted, held by players, or used by a system");
         }
     }
-    for (const GameSystem& system : game.presented) {
-        for (const GameColumn& column : system.columns) {
-            if (column.access == world::Access::Write && !std::ranges::contains(presentational, column.component)) {
-                return badLine(number, WorldKestError::BadGameLine, "a present system writes only presentation state");
+    for (const std::vector<GameSystem>* const kSystems : {&game.presented, &game.framed}) {
+        for (const GameSystem& system : *kSystems) {
+            for (const GameColumn& column : system.columns) {
+                if (column.access == world::Access::Write && !std::ranges::contains(presentational, column.component)) {
+                    return std::unexpected<result::Error>{
+                        badLine(number,
+                                WorldKestError::BadGameLine,
+                                "a present or frame system writes only presentation state")
+                            .error()
+                            .withContext("system", system.identity)
+                            .withContext("component", column.component)};
+                }
             }
         }
     }

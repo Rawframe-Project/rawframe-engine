@@ -35,6 +35,7 @@ The words the code and these pages use, with one meaning each.
 - **Fuel:** the steps a Kest call may take before it is stopped.
 - **Door:** an engine function a Kest program may call, marked safe for untrusted code or not.
 - **Present system:** a client's Kest system over its mirror, writing presentation components.
+- **Frame system:** a present system that runs in every frame drawn rather than once a tick, and changes only its columns.
 - **Sample function:** a client's Kest function that turns committed actions into the player's input and commands.
 - **Checkpoint:** a complete, canonical artifact of one committed World, which restores into a World that carries on as the original would.
 - **Save:** a game's curated record of its persistent entities' declared components.

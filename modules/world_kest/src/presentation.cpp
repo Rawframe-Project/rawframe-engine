@@ -15,6 +15,7 @@
 #include "rawframe/world/schedule.h"
 #include "rawframe/world_kest/debug_doors.h"
 #include "rawframe/world_kest/errors.h"
+#include "rawframe/world_kest/frame_doors.h"
 #include "rawframe/world_kest/kest_systems.h"
 #include "rawframe/world_kest/sound_doors.h"
 #include "rawframe/world_kest/starts.h"
@@ -28,6 +29,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -42,6 +44,8 @@ namespace {
 
 constexpr diagnostics::EventIdentity kPresentFailed{"world_kest", "present_failed"};
 constexpr diagnostics::EventIdentity kPresentRunsAgain{"world_kest", "present_runs_again"};
+constexpr diagnostics::EventIdentity kFrameFailed{"world_kest", "frame_system_failed"};
+constexpr diagnostics::EventIdentity kFrameRunsAgain{"world_kest", "frame_system_runs_again"};
 
 const GameComponent* componentNamed(const GameDescription& game, std::string_view name) {
     const auto kFound = std::ranges::find(game.components, name, &GameComponent::name);
@@ -52,8 +56,9 @@ const GameComponent* componentNamed(const GameDescription& game, std::string_vie
 
 struct ClientPresentation::State {
     PresentationSettings settings;
-    /// Each present system's columns, and the one before it, beside
-    /// `settings.game->presented`.
+    /// The present systems, then the frame systems; and beside them each
+    /// one's columns, and the one before it of its kind.
+    std::vector<const GameSystem*> all;
     std::vector<std::vector<KestColumn>> columns;
     std::vector<std::vector<std::string_view>> after;
     std::vector<std::vector<schema::ComponentTypeId>> lookups;
@@ -67,6 +72,9 @@ struct ClientPresentation::State {
     SoundDoorContext soundDoor;
     CursorDoorContext cursorDoor;
     DebugDoorContext debugDoor;
+    /// What the frame systems are told, and the doors they may not call.
+    FrameDoorContext frameDoor;
+    OncePerTickDoors once;
     const PresentationStarts* starts = nullptr;
     PhysicsDoorContext physicsDoors;
     std::unique_ptr<ModServices> services;
@@ -80,6 +88,8 @@ struct ClientPresentation::State {
     const world::World* bound = nullptr;
     std::unique_ptr<KestSystems> systems;
     std::optional<world::Schedule> schedule;
+    /// The frame systems' order, over the same machine; none without any.
+    std::optional<world::Schedule> frameSchedule;
     std::unique_ptr<world_animation::WorldAnimation> animation;
     /// Each presentation line's components and what has its `on`, in the
     /// mirror's terms; no query for `on player`.
@@ -89,6 +99,8 @@ struct ClientPresentation::State {
     };
     std::vector<Attached> attached;
     world::TickIndex tick;
+    /// The frames the frame systems ran for.
+    world::TickIndex frame;
     std::vector<world::EntityHandle> missing;
     std::vector<std::byte> started;
     /// What each component started as at the starts' revision last seen.
@@ -97,6 +109,8 @@ struct ClientPresentation::State {
     PresentationStatistics statistics;
     world_runtime::SystemFailures failures{
         kPresentFailed, kPresentRunsAgain, "a present system returned an error; its commands were discarded"};
+    world_runtime::SystemFailures frameFailures{
+        kFrameFailed, kFrameRunsAgain, "a frame system returned an error; it changed nothing in that frame"};
 
     /// The present systems and the animation made for `mirror`'s registry.
     result::Status bind(world::World& mirror) {
@@ -104,6 +118,7 @@ struct ClientPresentation::State {
         const GameDescription& game = *settings.game;
         systems.reset();
         schedule.reset();
+        frameSchedule.reset();
         animation.reset();
         attached.clear();
         animationDoors.queries = nullptr;
@@ -123,10 +138,10 @@ struct ClientPresentation::State {
             attached.push_back(std::move(made));
         }
         std::vector<world::SystemDeclaration> scheduled;
-        if (!game.presented.empty()) {
+        if (!all.empty()) {
             std::vector<KestSystemDeclaration> declarations;
-            for (std::size_t index = 0; index < game.presented.size(); ++index) {
-                const GameSystem& system = game.presented[index];
+            for (std::size_t index = 0; index < all.size(); ++index) {
+                const GameSystem& system = *all[index];
                 // In line order: each after the one before it.
                 declarations.push_back(KestSystemDeclaration{.identity = system.identity,
                                                              .phase = world::Phase::Simulation,
@@ -142,13 +157,16 @@ struct ClientPresentation::State {
             RAWFRAME_TRY(addAnimationDoors(doors, &animationDoors));
             RAWFRAME_TRY(addPlayerDoor(doors, &playerDoor));
             RAWFRAME_TRY(addUiDoors(doors, &uiDoor));
-            RAWFRAME_TRY(addSoundDoors(doors, &soundDoor));
-            RAWFRAME_TRY(addCursorDoors(doors, &cursorDoor));
-            RAWFRAME_TRY(addDebugDoors(doors, &debugDoor));
+            RAWFRAME_TRY(addFrameDoors(doors, &frameDoor));
             RAWFRAME_TRY(services->addDoors(doors));
-            RAWFRAME_TRY(effects->addDoors(doors));
-            RAWFRAME_TRY(messages->addDoors(doors));
-            RAWFRAME_TRY(commands->addDoors(doors));
+            kest::DoorTable tickly;
+            RAWFRAME_TRY(addSoundDoors(tickly, &soundDoor));
+            RAWFRAME_TRY(addCursorDoors(tickly, &cursorDoor));
+            RAWFRAME_TRY(addDebugDoors(tickly, &debugDoor));
+            RAWFRAME_TRY(effects->addDoors(tickly));
+            RAWFRAME_TRY(messages->addDoors(tickly));
+            RAWFRAME_TRY(commands->addDoors(tickly));
+            RAWFRAME_TRY(once.addTo(doors, tickly, frameDoor));
             RAWFRAME_TRY(queues->addDoors(doors));
             log = std::make_unique<GameLog>(settings.log);
             RAWFRAME_TRY(log->addDoors(doors));
@@ -171,8 +189,17 @@ struct ClientPresentation::State {
                                                                         .staging = kStaging}));
             RAWFRAME_TRY(systems->declareSystems(registry, scheduled));
         }
-        RAWFRAME_TRY_ASSIGN(world::Schedule made, world::Schedule::compile(scheduled, registry));
+        // Each kind in an order of its own, over the one machine.
+        const auto kFramed = std::ranges::stable_partition(scheduled, [&game](const world::SystemDeclaration& each) {
+            return !std::ranges::contains(game.framed, each.identity, &GameSystem::identity);
+        });
+        RAWFRAME_TRY_ASSIGN(world::Schedule made,
+                            world::Schedule::compile(std::span{scheduled.begin(), kFramed.begin()}, registry));
         schedule.emplace(std::move(made));
+        if (!kFramed.empty()) {
+            RAWFRAME_TRY_ASSIGN(world::Schedule framed, world::Schedule::compile(std::span{kFramed}, registry));
+            frameSchedule.emplace(std::move(framed));
+        }
         if (settings.animation.has_value()) {
             RAWFRAME_TRY_ASSIGN(animation, world_animation::WorldAnimation::create(*settings.animation));
             RAWFRAME_TRY(animation->bind(registry));
@@ -180,6 +207,7 @@ struct ClientPresentation::State {
         }
         bound = &mirror;
         tick = {};
+        frame = {};
         ++statistics.bound;
         return {};
     }
@@ -309,14 +337,21 @@ ClientPresentation::~ClientPresentation() = default;
 
 result::Result<std::unique_ptr<ClientPresentation>> ClientPresentation::create(PresentationSettings settings) {
     const GameDescription& game = *settings.game;
-    if (game.presentation.empty() && game.presented.empty() && !settings.animation.has_value()) {
+    if (game.presentation.empty() && game.presented.empty() && game.framed.empty() && !settings.animation.has_value()) {
         return std::unique_ptr<ClientPresentation>{};
     }
     auto state = std::make_unique<State>();
-    for (const GameSystem& system : game.presented) {
+    for (const std::vector<GameSystem>* const kSystems : {&game.presented, &game.framed}) {
+        for (const GameSystem& system : *kSystems) {
+            state->all.push_back(&system);
+        }
+    }
+    for (std::size_t index = 0; index < state->all.size(); ++index) {
+        const GameSystem& system = *state->all[index];
         std::vector<std::string_view>& after = state->after.emplace_back();
-        if (state->after.size() > 1) {
-            after.emplace_back(game.presented[state->after.size() - 2].identity);
+        // The first frame system is after no present system: they run apart.
+        if (index != 0 && index != game.presented.size()) {
+            after.emplace_back(state->all[index - 1]->identity);
         }
         std::vector<schema::ComponentTypeId>& lookups = state->lookups.emplace_back();
         for (const std::string& name : system.lookups) {
@@ -395,6 +430,39 @@ result::Status ClientPresentation::present(world::World& mirror,
     if (state.animation != nullptr) {
         RAWFRAME_TRY(state.animation->play(mirror, rate));
     }
+    return {};
+}
+
+result::Status ClientPresentation::frame(world::World& mirror,
+                                         world::EntityHandle player,
+                                         ShownFrame shown,
+                                         world::TickRate rate,
+                                         diagnostics::Emitter emitter,
+                                         const execution::MonotonicSource* clock) {
+    State& state = *state_;
+    // Nothing is attached to a mirror before its first tick.
+    if (state.bound != &mirror || !state.frameSchedule.has_value()) {
+        return {};
+    }
+    state.playerDoor.player = player;
+    state.systems->showTick(shown.tick);
+    state.log->showTick(shown.tick);
+    const float kSeconds = std::isfinite(shown.seconds) ? std::clamp(shown.seconds, 0.0F, kMostFrameSeconds) : 0;
+    state.frameDoor = {.framing = true, .seconds = state.frame.value == 0 ? 0 : kSeconds, .tick = shown.at};
+    state.systems->keepToColumns(true);
+    result::Result<world::TickReport> report = state.frameSchedule->runTick(mirror, state.frame, rate, emitter, clock);
+    state.systems->keepToColumns(false);
+    state.frameDoor.framing = false;
+    if (!report.has_value()) {
+        return std::unexpected{std::move(report).error()};
+    }
+    ++state.statistics.frames;
+    for (const world::TickReport::SystemTime& kTime : report->times) {
+        state.statistics.frameNanoseconds += kTime.nanoseconds;
+    }
+    state.statistics.systemsFailed += report->failures.size();
+    // By the ticks presented: a second is then a second at any frame rate.
+    state.frameFailures.report(*report, state.tick.value, rate, emitter);
     return {};
 }
 
@@ -501,6 +569,7 @@ public:
 
     result::Status start(composition::ParticipantContext& context) noexcept override {
         emitter_ = context.emitter();
+        clock_ = &context.clock();
         return {};
     }
 
@@ -544,6 +613,7 @@ public:
         if (!last_.has_value()) {
             last_ = frame.now;
         }
+        const float kSeconds = static_cast<float>((frame.now - *last_).nanoseconds) / 1e9F;
         owed_.nanoseconds += (frame.now - *last_).nanoseconds;
         last_ = frame.now;
         const std::uint64_t kTicks = rate_.ticksIn(owed_);
@@ -566,16 +636,20 @@ public:
             for (std::uint64_t tick = 0; tick < std::min(kTicks, kMostTicksPerFrame); ++tick) {
                 const std::span<const world_replication::ReceivedMessage> kArrived =
                     tick == 0 ? std::span{each.arrived} : std::span<const world_replication::ReceivedMessage>{};
-                const result::Status kPresented = each.presentation->present(
-                    *kView.world, kView.owned, kArrived, kView.tick.value_or(0), rate_, emitter_);
-                if (!kPresented.has_value()) {
-                    emitter_.log(diagnostics::Severity::Warning,
-                                 kUnpresented,
-                                 "a client's World cannot be presented: it is drawn as it arrives",
-                                 {diagnostics::field("reason", std::string{kPresented.error().description()})});
-                    clients_ = nullptr;
+                if (!went(each.presentation->present(
+                        *kView.world, kView.owned, kArrived, kView.tick.value_or(0), rate_, emitter_))) {
                     return;
                 }
+            }
+            // In every frame, whether it owed a tick or not.
+            const std::uint64_t kTick = kView.tick.value_or(0);
+            if (!went(each.presentation->frame(*kView.world,
+                                               kView.owned,
+                                               {.tick = kTick, .at = kView.moment.value_or(0), .seconds = kSeconds},
+                                               rate_,
+                                               emitter_,
+                                               clock_))) {
+                return;
             }
         }
         dropped_ += kTicks - std::min(kTicks, kMostTicksPerFrame);
@@ -597,6 +671,8 @@ public:
                       diagnostics::field("restarted", kPresented.restarted),
                       diagnostics::field("bound", kPresented.bound),
                       diagnostics::field("systemsFailed", kPresented.systemsFailed),
+                      diagnostics::field("frames", kPresented.frames),
+                      diagnostics::field("frameSystemsNanoseconds", kPresented.frameNanoseconds),
                       diagnostics::field("animationSteps", kAnimated.steps),
                       diagnostics::field("instancesMade", kAnimated.instancesMade),
                       diagnostics::field("animatorsRefused", kAnimated.animatorsRefused),
@@ -604,6 +680,19 @@ public:
     }
 
 private:
+    /// Whether a client's World was presented; where it cannot be, it is said
+    /// and none is from here on.
+    bool went(const result::Status& presented) noexcept {
+        if (!presented.has_value()) {
+            emitter_.log(diagnostics::Severity::Warning,
+                         kUnpresented,
+                         "a client's World cannot be presented: it is drawn as it arrives",
+                         {diagnostics::field("reason", std::string{presented.error().description()})});
+            clients_ = nullptr;
+        }
+        return presented.has_value();
+    }
+
     /// The game's program, where it reloaded since the last frame, given
     /// to each player's presentation; refused, the running one stays.
     void follow() noexcept {
@@ -641,6 +730,7 @@ private:
     };
     std::vector<Presented> presented_;
     world::TickRate rate_;
+    const execution::MonotonicSource* clock_ = nullptr;
     std::optional<execution::MonotonicInstant> last_;
     execution::MonotonicDuration owed_;
     std::uint64_t dropped_ = 0;
